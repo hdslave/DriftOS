@@ -232,9 +232,9 @@ public:
         if (const auto* v = mode_ == kPluginMode ? h.viewAs<PluginPageView>("plugin.page") : nullptr)
             pluginChanges_ = v->changes; // drawn with these values (the strip too, whatever holds the focus)
         bindFocused();
-        const auto colour = theme::trackColour(padColour(h, t));
-        dl.fill({16, 152, 1248, 456}, p.surface1, tk::radiusM);
-        dl.stroke({16, 152, 1248, 456}, colour, tk::borderTrackFrame, tk::radiusM);
+        const auto colour = padInk(h, t);
+        dl.fill({16, 152, 1248, 456}, p.classic ? p.bg : p.surface1, p.classic ? 2 : tk::radiusM);
+        dl.stroke({16, 152, 1248, 456}, colour, tk::borderTrackFrame, p.classic ? 2 : tk::radiusM);
         draw::hline(dl, 32, 1248, 256, p.border);
         identity(dl, ctx, t, colour);
         const auto& c = chain();
@@ -631,8 +631,7 @@ private:
             dl.text(x + w / 2, 185, Align::Centre, TextStyleId::Caption, ink, text);
             return x + w + 6;
         };
-        dl.fill({32, 172, 32, 24}, s.hasContent ? colour : theme::trackColour(padColour(*host_, t), true),
-                tk::radiusXs);
+        dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", t);
         dl.text(48, 185, Align::Centre, TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
@@ -674,6 +673,8 @@ private:
         const bool steps = trackFlag(*host_, "track.muteMode", t);
         const auto& r = kMuteMode;
         dl.fill(r, p.surface2, tk::radiusS);
+        if (p.hdslave && focus_ == kMuteItem)
+            theme::drawSelectionInk(dl, r, p.bg);
         if (steps)
             dl.stroke(r, p.accent, 1, tk::radiusS);
         const float cy = r.y + r.h / 2;
@@ -701,11 +702,11 @@ private:
             return;
         case AK::Button:
             Button::draw(dl, ctx, r, {a.label, ButtonStyle::Plain, false, false, focused});
-            if (focused)
+            if (focused && ! p.hdslave)
                 ModuleCard::cornerTriangle(dl, r, p.accent);
             return;
         case AK::Value:
-            dl.fill(r, p.surface2, tk::radiusM);
+            draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focused);
             if (a.binds == "track.input")
                 sourceValue(dl, ctx, r);
             else
@@ -726,13 +727,14 @@ private:
             const bool on = trackFlag(*host_, a.binds, state().selectedTrack);
             if (a.binds == "track.motionRec") // MOTION RECORD: the label raised, ENABLED (rec) / DISABLED under it
             {
-                Toggle::draw(dl, ctx, r, {{}, on, false, false, focused, p.rec});
-                dl.text(r.x + r.w / 2, r.y + 36, Align::Centre, TextStyleId::Label, p.text1, a.label);
+                Toggle::draw(dl, ctx, r, {{}, on, false, false, focused, p.rec}, Toggle::Lamp::FullWidth);
+                dl.text(r.x + r.w / 2, r.y + (p.hdslave ? 34 : 36), Align::Centre, controlLabelStyle(ctx, a.label, r.w),
+                        p.text1, a.label);
                 dl.text(r.x + r.w / 2, r.y + 56, Align::Centre, TextStyleId::Caption, on ? p.rec : p.text3,
                         on ? "ENABLED" : "DISABLED");
                 return;
             }
-            Toggle::draw(dl, ctx, r, {a.label, on, false, false, focused, p.warn});
+            Toggle::draw(dl, ctx, r, {a.label, on, false, false, focused, p.warn}, Toggle::Lamp::FullWidth);
             return;
         }
         }
@@ -819,7 +821,7 @@ private:
             ModuleCard::dashedRect(dl, r, p.border);
             return;
         }
-        dl.fill(r, p.surface2, tk::radiusM);
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, p.text1, "SEQUENCE");
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
@@ -855,7 +857,7 @@ private:
             ModuleCard::dashedRect(dl, r, p.border);
             return;
         }
-        dl.fill(r, p.surface2, tk::radiusM);
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);
         const float cy = r.y + r.h / 2;
         dl.text(r.x + 24, cy, Align::Left, TextStyleId::Label, p.text1, "MOTION");
         const auto* mv = host_->viewAs<MotionView>("motion");

@@ -644,11 +644,13 @@ public:
             drawnDisk_ = v->diskBytes;
             drawnLive_ = liveText(*v);
         }
-        // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note.
-        dl.fill({kX, 152, kTitleW, 48}, p.surface2, tk::radiusM);
-        dl.fill({kX, 192, kTitleW, 8}, p.surface2);
+        // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The Classic
+        // geometry sets the name and the values in Value, its title band in the accent wash (HDSLAVE: surface-2).
+        const auto titleFill = p.classic && ! p.hdslave ? p.accentWeak : p.surface2;
+        dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
+        dl.fill({kX, 192, kTitleW, 8}, titleFill);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, 176, Align::Left, TextStyleId::Title, p.text1, title_);
+        dl.text(kX + 24, 176, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Title, p.text1, title_);
         if (isCategory(page_))
             note_.format("%d setting%s", settings_, settings_ == 1 ? "" : "s");
         else
@@ -685,16 +687,18 @@ public:
                 m.value = value;
             }
             ListRow::draw(dl, ctx, r, m);
+            if (p.hdslave && ! m.focused && ! editingHere && ! value.empty()) // the value sits in a darker cell
+                dl.fill({kDividerX + 1, y + 1, r.right() - kDividerX - 2, h - 3}, theme::withOpacity(p.bg, 0.28f));
             if (row.kind == SettingsRow::Kind::Value || row.kind == SettingsRow::Kind::Info)
                 if (! editingHere)
                     draw::vline(dl, kDividerX, y + 8, y + h - 8, p.border);
             if (! editingHere && ! value.empty())
-                dl.text(kValueX, y + h / 2, Align::Left, TextStyleId::Body,
+                dl.text(kValueX, y + h / 2, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Body,
                         m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value);
             if (! head && experimental(row, editingHere ? editValue_ : currentValue(row)))
                 dl.text(kX + kW - 24, y + h / 2, Align::Right, TextStyleId::Caption, p.warn, "EXPERIMENTAL");
             if (row.track > 0)
-                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(row.track), 2);
+                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, row.track), 2);
             y += h;
             ++shown;
         }
@@ -1117,8 +1121,8 @@ private:
         }
         case Binding::Store::Param:
             values().set(b.key, b.scope, b.spec->clamp(v));
-            if (b.key == "ui.theme")
-                host_->state().dark = v < 0.5f; // UID-051: the palette follows at once
+            if (b.key == "ui.theme") // UID-051: the palette follows at once
+                host_->state().skin = theme::skinFromPreference(b.spec->clamp(v));
             return;
         case Binding::Store::Choice:
         {

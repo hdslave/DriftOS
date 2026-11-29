@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/widgets/Button.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,15 +37,23 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     if (c.locked) // 1.5 lpx mod outline inset 4 lpx
         dl.stroke({x + 4, L::stripY + 28, L::columnW - 8, 108}, p.mod, 1.5f, tk::radiusS);
 
-    // Caption in Label, Caption when it would reach the mod dot / lock glyph room or the FINE flag.
+    // Caption in Label, Caption when it would reach the mod dot / lock glyph room or the FINE flag. The Classic
+    // geometry sets it in Body a little lower and marks a lockable parameter by the mod ink instead of the dot; HDSLAVE
+    // sets it as large as the column allows (controlLabelStyle).
     const float captionRoom = L::columnW - (c.fine && ! c.disabled ? 2 * 48.0f : 2 * 24.0f);
-    const auto captionStyle = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
+    const auto captionStyle =
+        p.hdslave   ? controlLabelStyle(ctx, s.label, L::columnW - (c.locked ? 40.0f : 0.0f))
+        : p.classic ? TextStyleId::Body
+                    : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
+    const float captionY = p.hdslave ? 668.0f : (p.classic ? 672.0f : L::columnCaptionY);
     const float captionW = ctx.measure ? ctx.measure(captionStyle, s.label) : 0;
-    if (s.lockable) // 6 lpx mod dot before the caption (UID-014, UID-165)
+    if (s.lockable && ! p.classic) // 6 lpx mod dot before the caption (UID-014, UID-165)
         dl.fill({cx - captionW / 2 - 13, L::columnCaptionY - 3, 6, 6}, p.mod, 3);
-    dl.text(cx, L::columnCaptionY, Align::Centre, captionStyle, grey ? p.text3 : p.text1, s.label);
+    dl.text(cx, captionY, Align::Centre, captionStyle, grey ? p.text3 : (p.classic && s.lockable ? p.mod : p.text1),
+            s.label);
     if (c.locked) // 12 lpx lock glyph after the caption
-        glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, L::columnCaptionY - 5.5f, 12, p.mod);
+        glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, (p.hdslave ? captionY : L::columnCaptionY) - 5.5f,
+                    12, p.mod);
     if (c.fine && ! c.disabled)
         dl.text(x + L::columnW - 8, L::columnCaptionY, Align::Right, TextStyleId::Caption, p.accent, "FINE");
 
@@ -55,7 +64,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const auto value = c.valueText.empty() ? std::string_view(buf, static_cast<std::size_t>(len)) : c.valueText;
     dl.text(cx, L::columnValueY, Align::Centre,
             fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, value,
-                     L::columnW - 16),
+                     L::columnW - (p.hdslave ? 2 * tk::space[3] : 16.0f)),
             c.locked ? p.mod : (grey ? p.text3 : p.text1), value);
     if (c.touched)
         dl.fill({x + 64, L::columnUnderlineY, 80, 2}, p.accent, 1);
@@ -66,8 +75,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
 
     // Value track 128 × 2 at x + 40 … x + 168.
     const float tx = x + 40, tw = 128, ty = L::columnTrackY;
-    if (s.kind == ColumnSpec::Kind::Bool)
-        return;
+    if (s.kind == ColumnSpec::Kind::Bool || (p.classic && (s.kind == ColumnSpec::Kind::Enum || c.stepped)))
+        return; // the Classic geometry shows a choice by its value alone
     dl.fill({tx, ty, tw, 2}, p.borderStrong, 1);
     if (s.kind == ColumnSpec::Kind::Enum || c.stepped)
     {

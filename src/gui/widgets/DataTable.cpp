@@ -1,5 +1,7 @@
 #include "gui/widgets/DataTable.h"
 
+#include "gui/theme/Draw.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -14,18 +16,19 @@ void DataTable::drawFrame(DrawList& dl, const UiContext& ctx, const DataTableMod
 {
     const auto& p = ctx.palette;
     const auto r = m.panel;
-    dl.fill(r, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, r, tk::radiusM);
     dl.fill({r.x, r.y, r.w, m.headerH}, p.surface3, tk::radiusM);
     dl.fill({r.x, r.y + m.headerH - 8, r.w, 8}, p.surface3);
+    const auto caption = p.hdslave ? TextStyleId::Label : TextStyleId::Caption;
     for (const auto& c : m.columns)
     {
         const float cx = r.x + c.x + c.w / 2;
         if (c.sub.empty())
-            dl.text(cx, r.y + m.headerH / 2, Align::Centre, TextStyleId::Caption, p.text2, c.header);
+            dl.text(cx, r.y + m.headerH / 2, Align::Centre, caption, p.text2, c.header);
         else
         {
-            dl.text(cx, r.y + m.headerH / 2 - 6, Align::Centre, TextStyleId::Caption, p.text2, c.header);
-            dl.text(cx, r.y + m.headerH / 2 + 10, Align::Centre, TextStyleId::Caption, p.text3, c.sub);
+            dl.text(cx, r.y + m.headerH / 2 - 6, Align::Centre, caption, p.text2, c.header);
+            dl.text(cx, r.y + m.headerH / 2 + 10, Align::Centre, caption, p.text3, c.sub);
         }
     }
     // Scrollbar: a 4 lpx thumb over the rows' height (the whole height while every row fits).
@@ -43,7 +46,7 @@ RectF DataTable::drawRow(DrawList& dl, const UiContext& ctx, const DataTableMode
     const RectF rr {m.panel.x, m.panel.y + m.headerH + m.rowH * static_cast<float>(row - m.first), m.panel.w, m.rowH};
     dl.fill(rr, (row & 1) == 0 ? p.surface2 : p.surface1);
     if (row == m.focused)
-        dl.fill(rr, p.accentWeak);
+        draw::selectedRow(dl, p, rr);
     if (row == m.playing && row < m.rows)
     {
         dl.fill({rr.x, rr.y, 3, rr.h}, p.play);

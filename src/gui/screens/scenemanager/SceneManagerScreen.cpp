@@ -158,7 +158,7 @@ int sceneColourIndex(ScreenHost& host, int scene0)
 }
 std::uint32_t sceneColour(ScreenHost& host, int scene0)
 {
-    return theme::trackColour(sceneColourIndex(host, scene0) + 1);
+    return theme::trackColour(theme::palette(host.state().skin), sceneColourIndex(host, scene0) + 1);
 }
 
 // SCENE BPM popup (scene-manager.md "Popups"): a Message-sized panel 640 × 320, centred: the value in `display`
@@ -1105,7 +1105,7 @@ private:
                     p.surface2);
         line_.format("SCENE %02d \xC2\xB7 PATTERN %02d", scene + 1, pattern + 1);
         dl.text(236, 164, Align::Left, TextStyleId::Caption, p.text2, line_.view());
-        dl.fill({224, 176, 1040, 336}, p.surface1, tk::radiusM);
+        draw::plotPanel(dl, p, {224, 176, 1040, 336}, tk::radiusM);
         const int bars = seqBars();
         for (int bar = 0; bar < 4; ++bar)
         {
@@ -1128,14 +1128,14 @@ private:
         {
             const float ry = kRowY0 + static_cast<float>(t - 1) * kRowH;
             const bool has = state_->tracks[static_cast<std::size_t>(t - 1)].hasContent;
-            dl.fill({232, ry + 2, 32, 14}, has ? theme::trackColour(t) : theme::trackColour(t, true), 3);
+            dl.fill({232, ry + 2, 32, 14}, has ? theme::trackColour(p, t) : theme::trackColour(p, t, true), 3);
             dl.text(248, ry + 9, Align::Centre, TextStyleId::Caption, has ? p.onAccent : p.text1, kNumbers[t - 1]);
             if (t % 2 == 0)
                 dl.fill({kGx, ry, 960, kRowH}, theme::withOpacity(p.surface2, 0.35f));
         }
         rebuildOverview();
         for (const auto& h : hits_)
-            dl.fill(h.r, theme::trackColour(h.track + 1), 2);
+            dl.fill(h.r, theme::trackColour(p, h.track + 1), 2);
         for (int bar = bars; bar < 4; ++bar) // beyond the pattern length: 50 % bg over the rows
             dl.fill({kGx + 240 * static_cast<float>(bar), 212, 240, 288}, theme::withOpacity(p.bg, 0.5f));
         // Selection.
@@ -1175,7 +1175,7 @@ private:
         {
             const auto r = trackCell(t);
             const bool has = trackHasContent(t - 1);
-            dl.fill(r, has ? theme::trackColour(padColour(*shell_, t)) : p.surface2, tk::radiusS);
+            dl.fill(r, has ? padInk(*shell_, t) : p.surface2, tk::radiusS);
             dl.text(r.x + 12, r.y + 16, Align::Left, TextStyleId::BodyStrong, has ? p.onAccent : p.text2,
                     kNumbers[t - 1]);
             if (t == chosenTrack_)
@@ -1190,7 +1190,7 @@ private:
         // INCLUDE SEQUENCE: an LED toggle with a two-line label (kit led_toggle).
         const bool on = memory().includeSequence;
         dl.fill(kSlot5, p.surface2, tk::radiusS);
-        dl.fill({kSlot5.x + 12, kSlot5.y + 7, kSlot5.w - 24, 4}, on ? p.accent : p.borderStrong, 2);
+        draw::toggleLamp(dl, p, {kSlot5.x + 12, kSlot5.y + 7, kSlot5.w - 24, 4}, on, p.accent);
         dl.text(kSlot5.x + kSlot5.w / 2, kSlot5.y + kSlot5.h / 2 - 4, Align::Centre, TextStyleId::Label, p.text1,
                 "INCLUDE");
         dl.text(kSlot5.x + kSlot5.w / 2, kSlot5.y + kSlot5.h / 2 + 12, Align::Centre, TextStyleId::Label, p.text1,

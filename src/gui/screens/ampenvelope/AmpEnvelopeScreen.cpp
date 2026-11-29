@@ -53,7 +53,7 @@ public:
         auto& sh = *host_;
         const int t = host_->state().selectedTrack;
         m = shapeOf([&](std::string_view id, float fallback) { return trackParam(sh, id, t, fallback); });
-        m.colour = theme::trackColour(padColour(sh, t));
+        m.colour = padInk(sh, t);
         m.gate = trackFlag(sh, "track.triggerMode", t);
         m.activeHandle = active_;
         m.bpm = static_cast<float>(std::max(20.0, std::strtod(host_->state().bpm.text, nullptr)));
@@ -182,7 +182,7 @@ public:
             return false;
         for (int h = 0; h < 3; ++h)
         {
-            const auto r = EnvelopeEditor::handleRect(m, h);
+            const auto r = EnvelopeEditor::handleRect(m, h, ctx.palette.hdslave);
             if (contains({r.x - 12, r.y - 12, r.w + 24, r.h + 24}, x, y))
             {
                 active_ = drag_ = h;

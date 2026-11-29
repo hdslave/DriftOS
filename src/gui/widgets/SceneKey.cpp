@@ -16,7 +16,10 @@ constexpr const char* kNumbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8"
 void SceneKey::draw(DrawList& dl, const UiContext& ctx, RectF r, const SceneKeyModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(r, p.surface2, tk::radiusS);
+    if (p.hdslave)
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusS, m.focused);
+    else
+        dl.fill(r, p.surface2, tk::radiusS);
     if (m.current && ! m.disabled)
         dl.fill(r, theme::withOpacity(m.colour, 0.2f), tk::radiusS);
     const RectF led{r.x + 8, r.y + 6, r.w - 16, 4};
@@ -30,7 +33,8 @@ void SceneKey::draw(DrawList& dl, const UiContext& ctx, RectF r, const SceneKeyM
     else
         dl.fill(led, m.current ? m.colour : (m.hasContent ? p.text2 : p.border), 2);
     const auto ink = m.disabled ? p.text3 : (m.hasContent || m.current ? p.text1 : p.text2);
-    dl.text(r.x + r.w / 2, r.y + r.h / 2 + 6, Align::Centre, TextStyleId::ValueS, ink, kNumbers[(m.index - 1) & (base::kScenes - 1)]);
+    dl.text(r.x + r.w / 2, r.y + r.h / 2 + 6, Align::Centre, p.hdslave ? TextStyleId::Value : TextStyleId::ValueS, ink,
+            kNumbers[(m.index - 1) & (base::kScenes - 1)]);
     if (m.hasContent && ! m.current && ! m.disabled)
         dl.fill({r.x + r.w / 2 - 3, r.y + r.h - 12, 6, 4}, m.colour, 2);
     if (m.copied)

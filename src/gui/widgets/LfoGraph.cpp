@@ -143,7 +143,9 @@ void LfoGraph::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const auto plot = kPlot;
-    dl.fill(kPanel, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, kPanel, tk::radiusM);
+    const auto scaleStyle = p.hdslave ? TextStyleId::Body : TextStyleId::Caption;
+    const auto scaleInk = p.hdslave ? p.text2 : p.text3;
     const float centre = plot.y + plot.h / 2;
     // Window grid: 5 lines at the quarters of the window; SYNC labels the bars, free the seconds.
     for (int k = 0; k <= 4; ++k)
@@ -157,7 +159,7 @@ void LfoGraph::build(DrawList& dl, const UiContext& ctx) const
         else if (! sync_ && k < 4)
             std::snprintf(lab, sizeof lab, k == 0 ? "0" : "%d s", k);
         if (lab[0] != 0)
-            dl.text(x + 8, plot.bottom() + 20, Align::Left, TextStyleId::Caption, p.text3, lab);
+            dl.text(x + 8, plot.bottom() + 20, Align::Left, scaleStyle, scaleInk, lab);
     }
     draw::hline(dl, plot.x, plot.right(), centre, p.borderStrong);
     const bool dim = noDestination_ || bypassed_;
@@ -166,9 +168,9 @@ void LfoGraph::build(DrawList& dl, const UiContext& ctx) const
         column(dl, p.mod, lockedY_, true);
     char lab[8];
     std::snprintf(lab, sizeof lab, "+%d", depthLabel_);
-    dl.text(plot.x + 8, plot.y + 12, Align::Left, TextStyleId::Caption, p.text3, lab);
+    dl.text(plot.x + 8, plot.y + 12, Align::Left, scaleStyle, scaleInk, lab);
     std::snprintf(lab, sizeof lab, "\xE2\x88\x92%d", depthLabel_); // −depth
-    dl.text(plot.x + 8, plot.bottom() - 12, Align::Left, TextStyleId::Caption, p.text3, lab);
+    dl.text(plot.x + 8, plot.bottom() - 12, Align::Left, scaleStyle, scaleInk, lab);
     if (noDestination_)
         dl.text(plot.x + plot.w / 2, centre - 28, Align::Centre, TextStyleId::Label, p.text3, "NO DESTINATION");
     if (bypassed_) // BYPASS badge top-right of the panel

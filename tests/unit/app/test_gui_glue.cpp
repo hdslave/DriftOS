@@ -1,10 +1,12 @@
 // The application's GUI glue: the UTILITY settings store (defaults, persistence, unknown keys), the ParamSource over the
 // command bus (catalogue reads, undoable writes, the settings fallback) and the HOME summaries from the model.
+#include "app/GuiHost.h"
 #include "app/ModelParamSource.h"
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
 
 #include "edit/CommandBus.h"
+#include "gui/core/Shell.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
 #include "model/Project.h"
@@ -53,6 +55,22 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         s.set("audio.bufferSize", 0, 1e9f); // clamped into range
         CHECK(s.get("audio.bufferSize", 0) <= s.spec("audio.bufferSize")->maxValue);
     }
+}
+
+TEST_CASE("GuiHost: THEME starts as saved, HDSLAVE when nothing is saved")
+{
+    edit::CommandBus bus;
+    {
+        app::GuiHost fresh {bus, nullptr, ""}; // no settings file: the defaults
+        CHECK(fresh.shell().state().skin == gui::theme::Skin::Hdslave);
+    }
+    const auto file = scratch("theme") / "settings.txt";
+    {
+        app::SettingsValues s(file);
+        s.set("ui.theme", 0, 1.0f); // LIGHT, written to the file
+    }
+    app::GuiHost saved {bus, nullptr, "", file};
+    CHECK(saved.shell().state().skin == gui::theme::Skin::Light);
 }
 
 TEST_CASE("ModelParamSource: catalogue values through the bus, settings through the fallback")

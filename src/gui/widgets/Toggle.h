@@ -24,7 +24,14 @@ public:
     ToggleModel& model() noexcept { return model_; }
     RectF bounds() const noexcept override { return rect_; }
     void build(DrawList& dl, const UiContext& ctx) const override { draw(dl, ctx, rect_, model_); }
-    static void draw(DrawList&, const UiContext&, RectF, const ToggleModel&);
+    // The LED bar: the skin's lamp (draw::toggleLamp: on the HDSLAVE panel a short bar when off, a long one when on),
+    // or always the full-width bar (a toggle whose label sits under the lamp's whole width).
+    enum class Lamp
+    {
+        Themed,
+        FullWidth
+    };
+    static void draw(DrawList&, const UiContext&, RectF, const ToggleModel&, Lamp = Lamp::Themed);
 
 private:
     RectF rect_;

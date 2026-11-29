@@ -3,6 +3,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Scrollbar.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 
@@ -74,7 +75,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     dl.fill({kX, ry, kW, kRowH}, zebra % 2 == 0 ? p.surface2 : p.surface1);
     if (focused)
     {
-        dl.fill({kX, ry, kW, kRowH}, p.accentWeak);
+        draw::selectedRow(dl, p, {kX, ry, kW, kRowH});
         dl.fill({kX, ry, 3, kRowH}, p.accent);
     }
     if (r.kind == TreeRowModel::Kind::Message)
@@ -88,16 +89,27 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         draw::vline(dl, ix - 14, ry - (zebra == 0 ? 0 : 8), ry + 22, p.borderStrong);
         draw::hline(dl, ix - 14, ix - 4, ry + 22, p.borderStrong);
     }
-    const auto style = focused ? TextStyleId::BodyStrong : TextStyleId::Body;
+    const auto style = p.hdslave ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
+                                 : (focused ? TextStyleId::BodyStrong : TextStyleId::Body);
+    char fit[512];
     if (r.kind == TreeRowModel::Kind::File)
     {
+        constexpr std::string_view previewLabel = "\xE2\x96\xB6 PREVIEW";
+        std::string_view name = r.name;
+        if (p.hdslave)
+        {
+            const float right = ! r.value.empty() ? kX + 520 : kX + kW - (r.assigned ? 88 : (r.usb ? 64 : 16));
+            const float previewWidth = focused && previewing ? textW(ctx, TextStyleId::Caption, previewLabel) + 16 : 0;
+            name = TrackTile::middleTruncate(name, right - (ix + 28) - 12 - previewWidth, style, ctx.measure, fit,
+                                             sizeof fit);
+        }
         fileIcon(dl, ix, ry + 12, r.assigned ? p.accent : p.text2);
-        dl.text(ix + 28, ry + 22, Align::Left, style, r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1), r.name);
+        dl.text(ix + 28, ry + 22, Align::Left, style, r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1), name);
         if (r.assigned)
             glyph::draw(dl, glyph::Kind::Check, kX + kW - 80 - 8, ry + 14, tk::sizeIconS, p.accent);
         if (focused && previewing)
-            dl.text(ix + 28 + textW(ctx, style, r.name) + 16, ry + 22, Align::Left, TextStyleId::Caption, p.play,
-                    "\xE2\x96\xB6 PREVIEW");
+            dl.text(ix + 28 + textW(ctx, style, name) + 16, ry + 22, Align::Left, TextStyleId::Caption, p.play,
+                    previewLabel);
         if (! r.value.empty())
             dl.text(kX + 520, ry + 22, Align::Left, TextStyleId::Body, p.text2, r.value);
         if (r.usb)
@@ -107,22 +119,25 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     const bool open = r.kind == TreeRowModel::Kind::OpenFolder;
     dl.text(ix - 2, ry + 22, Align::Right, TextStyleId::Body, p.text3, open ? "\xE2\x96\xBE" : "\xE2\x96\xB8");
     folderIcon(dl, ix + 2, ry + 11, open, p.text2);
-    dl.text(ix + 32, ry + 22, Align::Left, style, r.disabled ? p.text3 : p.text1, r.name);
+    const float badgeWidth = r.badge.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.badge) + 16;
+    const float room = kX + kW - 16 - (ix + 32) - (r.badge.empty() ? 0 : badgeWidth + 12);
+    const auto name = p.hdslave ? TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit) : r.name;
+    dl.text(ix + 32, ry + 22, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
     if (! r.badge.empty())
     {
-        const float bx = ix + 32 + textW(ctx, style, r.name) + 12, bw = textW(ctx, TextStyleId::Caption, r.badge) + 16;
-        dl.fill({bx, ry + 11, bw, 22}, p.surface3, tk::radiusXs);
-        dl.text(bx + bw / 2, ry + 23, Align::Centre, TextStyleId::Caption, p.text2, r.badge);
+        const float bx = ix + 32 + textW(ctx, style, name) + 12;
+        dl.fill({bx, ry + 11, badgeWidth, 22}, p.surface3, tk::radiusXs);
+        dl.text(bx + badgeWidth / 2, ry + 23, Align::Centre, TextStyleId::Caption, p.text2, r.badge);
     }
 }
 
 void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(kPanel, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.fill({kX, 152, kW, 48}, p.surface2, tk::radiusM);
     dl.fill({kX, 188, kW, 12}, p.surface2);
-    dl.text(kX + 24, 176, Align::Left, TextStyleId::Title, p.text1, m.title);
+    dl.text(kX + 24, 176, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
     dl.text(kX + kW - 24, 176, Align::Right, TextStyleId::Caption, p.text2, m.sort);
     dl.text(kX + kW - 80, 176, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
     const int count = static_cast<int>(m.rows.size());
@@ -132,7 +147,8 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         const int k = m.first + i;
         if (k >= count)
         {
-            dl.fill({kX, ry, kW, kRowH}, i % 2 == 0 ? p.surface2 : p.surface1);
+            if (! p.hdslave)
+                dl.fill({kX, ry, kW, kRowH}, i % 2 == 0 ? p.surface2 : p.surface1);
             continue;
         }
         drawRow(dl, ctx, ry, i, m.rows[static_cast<std::size_t>(k)], k == m.focused, m.previewing);

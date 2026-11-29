@@ -26,15 +26,21 @@ RectF KnobStrip::bounds() const noexcept
 void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    dl.fill(L::knobStrip, p.surface1);
+    if (p.hdslave) // one continuous wash behind all six readouts
+        theme::drawKnobWash(dl, L::knobStrip);
+    else
+        dl.fill(L::knobStrip, p.classic ? p.bg : p.surface1);
     draw::hline(dl, 0, L::canvasW, L::stripY, p.border);
 
-    // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands.
     const bool step = model_.stepHeld > 0;
-    const auto fill = step ? p.mod : p.surface2;
-    dl.fill({0, L::stripY, L::tabTopW, L::tabH}, fill);
-    for (int k = 0; k < static_cast<int>(L::tabH) / 2; ++k)
-        dl.fill({L::tabTopW, L::stripY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2}, fill);
+    if (! p.hdslave) // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands
+    {
+        const auto fill = step ? p.mod : p.surface2;
+        dl.fill({0, L::stripY, L::tabTopW, L::tabH}, fill);
+        for (int k = 0; k < static_cast<int>(L::tabH) / 2; ++k)
+            dl.fill({L::tabTopW, L::stripY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
+                    fill);
+    }
     char tab[16]; // lint-ok: a text buffer ("STEP 16")
     std::string_view label = model_.tab;
     if (step)
@@ -42,12 +48,13 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         const int n = std::snprintf(tab, sizeof tab, "STEP %d", model_.stepHeld);
         label = std::string_view(tab, static_cast<std::size_t>(n > 0 ? n : 0));
     }
+    // HDSLAVE: no tab; the label on the wash, a held step in the mod ink.
     dl.text(tk::space[4], L::stripY + 13, Align::Left,
             fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, L::tabTopW - 2 * tk::space[4]),
-            step ? p.onAccent : p.text1, label);
+            p.hdslave ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1), label);
 
     for (int n = 1; n < base::kKnobs; ++n)
-        if (model_.groupMask & (1u << n))
+        if (! p.hdslave && (model_.groupMask & (1u << n)))
             draw::vline(dl, L::columnX(n), L::separatorY0, L::separatorY1, p.borderStrong);
     for (int n = 0; n < base::kKnobs; ++n)
         ParamColumn::draw(dl, ctx, n, model_.columns[static_cast<std::size_t>(n)]);

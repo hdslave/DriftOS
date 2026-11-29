@@ -64,15 +64,17 @@ public:
         dl.fill({kListX, 152, kListW, 48}, p.surface1, tk::radiusM);
         dl.fill({kListX, 192, kListW, 8}, p.surface1);
         draw::hline(dl, kListX, kListX + kListW, 200, p.border);
-        dl.text(kListX + 24, 176, Align::Left, TextStyleId::Title, p.text1, set_ == 0 ? "USER1" : "USER2");
+        dl.text(kListX + 24, 176, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
+                set_ == 0 ? "USER1" : "USER2");
         char buf[32];
         std::snprintf(buf, sizeof buf, "%d of %d assigned", count, kPlaces);
         dl.text(kListX + kListW - 24, 176, Align::Right, TextStyleId::Body, p.text2, buf);
         dl.fill({kListX, 200, kListW, 36}, p.surface3);
-        dl.text(kListX + 24, 218, Align::Left, TextStyleId::Caption, p.text2, "#");
-        dl.text(kListX + 72, 218, Align::Left, TextStyleId::Caption, p.text2, "PARAMETER");
-        dl.text(kListX + 520, 218, Align::Left, TextStyleId::Caption, p.text2, "BOTTOM VALUE");
-        dl.text(kListX + 672, 218, Align::Left, TextStyleId::Caption, p.text2, "TOP VALUE");
+        const auto caption = p.hdslave ? TextStyleId::Label : TextStyleId::Caption;
+        dl.text(kListX + 24, 218, Align::Left, caption, p.text2, "#");
+        dl.text(kListX + 72, 218, Align::Left, caption, p.text2, "PARAMETER");
+        dl.text(kListX + 520, 218, Align::Left, caption, p.text2, "BOTTOM VALUE");
+        dl.text(kListX + 672, 218, Align::Left, caption, p.text2, "TOP VALUE");
         const bool bodyFocus = ctx.focus.focused < 0;
         for (int i = 0; i < kPlaces; ++i)
         {
@@ -82,7 +84,7 @@ public:
             const bool focused = bodyFocus && i == place_;
             if (focused)
             {
-                dl.fill(row, p.accentWeak);
+                draw::selectedRow(dl, p, row);
                 dl.fill({row.x, row.y, 3, kRowH}, p.accent);
             }
             char n[4];

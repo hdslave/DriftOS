@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/theme/Draw.h"
+#include "gui/theme/Glyphs.h"
 
 namespace gui
 {
@@ -30,8 +31,22 @@ RectF Modal::content() const noexcept
 void Modal::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto b = bounds();
-    draw::panel(dl, ctx.palette, b);
-    draw::titleBand(dl, ctx.palette, b, L::modalTitleH, title_, false, true, true);
+    const auto& p = ctx.palette;
+    if (p.hdslave)
+    {
+        dl.fill(b, p.surface1);
+        dl.fill({b.x, b.y, b.w, L::modalTitleH}, p.surface3);
+        dl.stroke(b, p.borderStrong, 2);
+        draw::hline(dl, b.x + 2, b.right() - 2, b.y + L::modalTitleH, p.border);
+        const float cy = b.y + L::modalTitleH / 2;
+        dl.text(b.x + 32, cy, Align::Left, TextStyleId::Value, p.text1, title_);
+        glyph::draw(dl, glyph::Kind::Close, b.right() - 40, cy - 12, theme::tk::sizeIcon, p.text2);
+    }
+    else
+    {
+        draw::panel(dl, p, b);
+        draw::titleBand(dl, p, b, L::modalTitleH, title_, false, true, true);
+    }
     if (body_)
         body_->build(dl, ctx);
 }

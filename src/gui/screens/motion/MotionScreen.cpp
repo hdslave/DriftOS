@@ -102,7 +102,7 @@ public:
         auto& h = *host_;
         const auto& st = h.state();
         const int t = st.selectedTrack;
-        const auto colour = theme::trackColour(padColour(h, t));
+        const auto colour = padInk(h, t);
 
         // Header.
         header_.format("TRACK %d", t);
@@ -126,7 +126,7 @@ public:
         // Lanes.
         if (laneCount_ == 0)
         {
-            dl.fill({16, kLaneY, 1248, kLaneH * kVisibleLanes - 4}, p.surface1, tk::radiusM);
+            draw::plotPanel(dl, p, {16, kLaneY, 1248, kLaneH * kVisibleLanes - 4}, tk::radiusM);
             dl.text(640, kLaneY + 130, Align::Centre, TextStyleId::Label, p.text2, "NO MOTION ON THIS TRACK");
             dl.text(640, kLaneY + 162, Align::Centre, TextStyleId::Caption, p.text3,
                     "Enable MOTION RECORD, arm REC and play, then turn a knob \xE2\x80\x94 or ADD PARAMETER and draw");
@@ -576,11 +576,14 @@ private:
         dl.fill(r, selected ? p.surface2 : p.surface1, tk::radiusS);
 
         // Name and the cursor step's value.
-        dl.text(kNameX, r.y + 20, Align::Left, TextStyleId::Label, p.text1, spec.label);
+        dl.text(kNameX, r.y + 20, Align::Left, p.hdslave ? TextStyleId::ValueS : TextStyleId::Label, p.text1,
+                spec.label);
         const bool locked = cursorText(i, valueText_[static_cast<std::size_t>(row)], false);
         dl.text(kNameX, r.y + 42, Align::Left, TextStyleId::Caption, locked ? colour : p.text3,
                 valueText_[static_cast<std::size_t>(row)].view());
 
+        if (p.hdslave)
+            draw::plotPanel(dl, p, listPlot(r), 0);
         drawPlot(dl, ctx, listPlot(r), i, colour, selected, false);
         if (i == focus_)
             draw::focusRing(dl, p, r, tk::radiusS);
@@ -605,6 +608,8 @@ private:
         dl.text(r.right() - 16, r.y + 24, Align::Right, TextStyleId::Caption, p.text3, "BACK: ALL PARAMETERS");
 
         const auto plot = zoomPlot();
+        if (p.hdslave)
+            draw::plotPanel(dl, p, plot, 0);
         // Value scale: top, middle, bottom of the parameter's range, level with the grid lines of drawPlot.
         for (int k = 0; k < 3; ++k)
         {

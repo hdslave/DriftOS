@@ -21,6 +21,15 @@ namespace
 namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
+
+// A pad's tile: the token grid, or the SP-16 Classic grid (the stock display's tiles, a little wider and lower).
+RectF padRect(int track, bool classic)
+{
+    if (! classic)
+        return L::trackTile(track);
+    const int col = (track - 1) % 4, row = 3 - (track - 1) / 4;
+    return {29.0f + 282 * static_cast<float>(col), 173.0f + 112 * static_cast<float>(row), 272, 102};
+}
 constexpr int kTracks = base::kTracks;
 
 constexpr StripSpec kHomeStrip {
@@ -92,7 +101,7 @@ void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
     bindStripForMode();
     for (int t = 1; t <= kTracks; ++t)
-        TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
+        TrackTile::draw(dl, ctx, padRect(t, ctx.palette.classic), model(t, ctx));
 }
 
 bool TrackGrid::dirty(double nowMs) const
@@ -138,7 +147,7 @@ void TrackGrid::swapSelection(int picked)
     host_->command({"track.exchange", sceneIndex, source, destination});
 }
 
-bool TrackGrid::handle(const hal::ControlEvent& e, UiContext&)
+bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
 {
     if (host_ == nullptr)
         return false;
@@ -161,7 +170,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext&)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= kTracks; ++t)
-            if (contains(L::trackTile(t), touch::x(e), touch::y(e)))
+            if (contains(padRect(t, ctx.palette.classic), touch::x(e), touch::y(e)))
             {
                 if (! home)
                     swapSelection(t);

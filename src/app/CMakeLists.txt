@@ -18,14 +18,15 @@ target_compile_definitions(app_app PRIVATE APP_VERSION="${PROJECT_VERSION}")
 add_executable(freesp16 Main.cpp)
 target_link_libraries(freesp16 PRIVATE app::app app::plugin)
 
-# The app-info ELF note (.note.appinfo): the name, version and 128 x 128 icon (resources/icons/app-icon.png) the boot
-# menu shows without running the program (github.com/freesp16/bootmenu, docs/apps.md). Format: tools/gen/gen_app_info.py.
+# The app-info ELF note (.note.appinfo): the name (APP_DISPLAY_NAME), version and 128 x 128 icon
+# (resources/icons/app-icon.png) the boot menu shows without running the program (github.com/freesp16/bootmenu,
+# docs/apps.md). Format: tools/gen/gen_app_info.py.
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 set(APP_INFO_SOURCE ${CMAKE_BINARY_DIR}/generated/app/AppInfoNote.cpp)
 add_custom_command(
     OUTPUT ${APP_INFO_SOURCE}
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py ${PROJECT_SOURCE_DIR}/resources/icons/app-icon.png
-            ${APP_INFO_SOURCE} freesp16 ${PROJECT_VERSION} org.freesp16.app
+            ${APP_INFO_SOURCE} ${APP_DISPLAY_NAME} ${PROJECT_VERSION} org.freesp16.app
     DEPENDS ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py ${PROJECT_SOURCE_DIR}/resources/icons/app-icon.png
     COMMENT "Generating the app-info note"
     VERBATIM)

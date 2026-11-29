@@ -110,7 +110,7 @@ public:
         }
         const int lengthIndex = std::clamp(static_cast<int>(std::lround(settings_.get(kLiveLength))), 0, 5);
         f.bars = kLiveBars[lengthIndex];
-        f.colour = theme::trackColour(padColour(*host_, target() + 1));
+        f.colour = padInk(*host_, target() + 1);
         ring_.setFeed(f);
         ring_.update();
         ring_.build(dl, ctx);
@@ -171,7 +171,7 @@ public:
         if (host_ == nullptr)
             return;
         if (index == kRailLimiter)
-            st.onColour = theme::palette(host_->state().dark).warn;
+            st.onColour = theme::palette(host_->state().skin).warn;
         else if (index == kRailUnload || index == kRailSave)
             st.disabled = ! hasTake();
         else if (index == kRailSource)

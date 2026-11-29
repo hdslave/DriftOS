@@ -2,10 +2,55 @@
 
 #include "gui/theme/Glyphs.h"
 
+#include <algorithm>
+
 namespace gui::draw
 {
+void toggleLamp(DrawList& dl, const tk::Palette& p, RectF slot, bool on, std::uint32_t onColour, bool disabled)
+{
+    if (p.hdslave)
+    {
+        const float width = std::min(slot.w, on ? 40.0f : 14.0f);
+        slot.x += (slot.w - width) / 2;
+        slot.w = width;
+        if (! on)
+            slot.h = 2;
+    }
+    const auto offColour = disabled || p.hdslave ? p.border : p.borderStrong;
+    dl.fill(slot, on ? onColour : offColour, slot.h / 2);
+}
+
+void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
+{
+    // Both inks fade with the screen: mix their colours and keep the panel's transition alpha.
+    const auto fill =
+        p.hdslave ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
+    dl.fill(r, fill, radius);
+}
+
+void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
+{
+    dl.fill(r, p.accentWeak);
+    if (p.hdslave)
+    {
+        theme::drawSelectionInk(dl, r, p.bg);
+        focusRing(dl, p, r, 0);
+    }
+}
+
 void panel(DrawList& dl, const tk::Palette& p, RectF r)
 {
+    if (p.hdslave)
+    {
+        dl.fill(r, p.surface2);
+        dl.stroke(r, p.borderStrong, 2);
+        return;
+    }
+    if (p.classic)
+    {
+        controlFace(dl, p, r, p.surface1, 2);
+        return;
+    }
     // Elevation 2: the token's drop shadow (offset y, 40 % black) drawn as one rect 1 lpx larger (mock.py panel()).
     dl.fill({r.x - 1, r.y + tk::elevation2OffsetY - 1, r.w + 2, r.h + 2},
             theme::withOpacity(tk::elevation2Shadow, (p.bg >> 24) / 255.0f), tk::radiusL + 1);
@@ -16,8 +61,9 @@ void panel(DrawList& dl, const tk::Palette& p, RectF r)
 void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::string_view title, bool centred,
                bool close, bool hairline)
 {
-    dl.fill({r.x, r.y, r.w, bandH}, p.surface2, tk::radiusL);
-    dl.fill({r.x, r.y + bandH - tk::radiusL, r.w, static_cast<float>(tk::radiusL)}, p.surface2);
+    const auto band = p.classic ? p.accentWeak : p.surface2;
+    dl.fill({r.x, r.y, r.w, bandH}, band, p.classic ? 2 : tk::radiusL);
+    dl.fill({r.x, r.y + bandH - tk::radiusL, r.w, static_cast<float>(tk::radiusL)}, band);
     if (hairline)
         hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);
     const float cy = r.y + bandH / 2;

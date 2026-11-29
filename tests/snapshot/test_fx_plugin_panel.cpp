@@ -53,6 +53,7 @@ struct Panel
         slots.changes = 1;
         views["fx.slots"] = &slots;
         views["fx.plugin"] = &plugin;
+        values.set("ui.theme", 0, 0); // DARK: the frame's only image is the plug-in's (HDSLAVE draws its own)
         gui::ShellConfig cfg;
         cfg.screens = &screens;
         cfg.bodies = &bodies;

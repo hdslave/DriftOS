@@ -36,13 +36,16 @@ public:
     {
         const auto& p = ctx.palette;
         const bool loop = afsValue(host_, "afs.loop") >= 0.5f;
-        dl.text(kCaptionX, kExternal.y + kExternal.h / 2, Align::Left, TextStyleId::Label, p.text2, "PROCESSOR");
+        if (p.hdslave) // the page on a recessed panel, its captions one size up
+            draw::plotPanel(dl, p, bounds_, tokens::radiusM);
+        const auto caption = p.hdslave ? TextStyleId::ValueS : TextStyleId::Label;
+        dl.text(kCaptionX, kExternal.y + kExternal.h / 2, Align::Left, caption, p.text2, "PROCESSOR");
         Button::draw(dl, ctx, kExternal, {"EXTERNAL", ButtonStyle::Primary});
-        dl.text(kCaptionX, kLoopState.y + kLoopState.h / 2, Align::Left, TextStyleId::Label, p.text2, "SEND/RETURN");
+        dl.text(kCaptionX, kLoopState.y + kLoopState.h / 2, Align::Left, caption, p.text2, "SEND/RETURN");
         dl.text(kLatencyX, kLoopState.y + kLoopState.h / 2, Align::Left, TextStyleId::Value, loop ? p.text1 : p.warn,
                 loop ? "CONNECTED" : "NOT CONNECTED");
 
-        dl.text(kCaptionX, kMeasure.y + kMeasure.h / 2, Align::Left, TextStyleId::Label, p.text2, "LOOP");
+        dl.text(kCaptionX, kMeasure.y + kMeasure.h / 2, Align::Left, caption, p.text2, "LOOP");
         formatLatency();
         dl.text(kLatencyX, kMeasure.y + kMeasure.h / 2, Align::Left, TextStyleId::Value, loop ? p.text1 : p.text3,
                 std::string_view(text_, static_cast<std::size_t>(textLen_)));

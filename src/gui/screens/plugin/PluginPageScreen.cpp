@@ -84,7 +84,7 @@ public:
         drawnChanges_ = v != nullptr ? v->changes : 0;
         drawnSerial_ = v != nullptr ? v->screen.serial : 0;
         const auto& p = ctx.palette;
-        const auto colour = theme::trackColour(padColour(*host_, host_->state().selectedTrack));
+        const auto colour = theme::trackIndicator(p, padColour(*host_, host_->state().selectedTrack));
         if (v == nullptr || v->status != Status::Live)
         {
             empty(dl, ctx, v, colour);
@@ -243,7 +243,7 @@ private:
     void empty(DrawList& dl, const UiContext& ctx, const PluginPageView* v, std::uint32_t colour) const
     {
         const auto& p = ctx.palette;
-        dl.fill(kBody, p.surface1, tk::radiusM);
+        draw::plotPanel(dl, p, kBody, tk::radiusM);
         dl.stroke(kBody, colour, tk::borderTrackFrame, tk::radiusM);
         const float cx = kBody.x + kBody.w * 0.5f;
         const Status s = v != nullptr ? v->status : Status::None;
@@ -271,7 +271,7 @@ private:
     {
         const auto& p = ctx.palette;
         const bool off = bypassed();
-        dl.fill(kBody, p.surface1, tk::radiusM);
+        draw::plotPanel(dl, p, kBody, tk::radiusM);
         dl.stroke(kBody, colour, tk::borderTrackFrame, tk::radiusM);
         draw::hline(dl, kBody.x + 16, kBody.right() - 16, kRuleY, p.border);
         char buf[96];
@@ -314,8 +314,9 @@ private:
         knobText_[i].format("K%d", col + 1);
         dl.text(r.x + 14, r.y + 22, Align::Left, TextStyleId::Caption, colour, knobText_[i].view());
         char name[64];
-        dl.text(r.x + r.w * 0.5f, r.y + 72, Align::Centre, TextStyleId::Label, p.text2,
-                TrackTile::middleTruncate(k.name, r.w - 16, TextStyleId::Label, ctx.measure, name, sizeof name));
+        const auto nameStyle = p.hdslave ? TextStyleId::ValueS : TextStyleId::Label;
+        dl.text(r.x + r.w * 0.5f, r.y + 72, Align::Centre, nameStyle, p.text2,
+                TrackTile::middleTruncate(k.name, r.w - 16, nameStyle, ctx.measure, name, sizeof name));
         dl.text(
             r.x + r.w * 0.5f, r.y + 156, Align::Centre,
             fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, k.value, r.w - 16),

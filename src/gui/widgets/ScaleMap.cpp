@@ -1,6 +1,7 @@
 #include "gui/widgets/ScaleMap.h"
 
 #include "params/Display.h"
+#include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ RectF ScaleMap::windowFrame() noexcept
 void ScaleMap::draw(DrawList& dl, const UiContext& ctx, const ScaleMapModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(kPanel, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, kPanel, tk::radiusM);
     const int n = params::display::scales::degreeCount(m.mask);
     const float f = flash(ctx.nowMs, m.flashSinceMs);
     for (int r = 0; r < 16; ++r) // lint-ok: the 16 rows of the degree map
@@ -107,7 +108,7 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
         else
         {
             dl.fill(c, p.surface2, tk::radiusM);
-            dl.fill(c, theme::withOpacity(m.colour, 0.35f), tk::radiusM);
+            dl.fill(c, theme::withOpacity(m.colour, p.hdslave ? 0.18f : 0.35f), tk::radiusM);
             dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.text1, lab);
         }
         if (degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption

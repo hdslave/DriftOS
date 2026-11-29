@@ -206,6 +206,35 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.arc(13, 12, 4, -0.3f * pi, 0.3f * pi);
         p.arc(13, 12, 8, -0.3f * pi, 0.3f * pi);
         break;
+    case Kind::Score: // a quaver on five staff lines, the lines broken around it and lighter (182 / 255)
+    {
+        static constexpr float leftEnds[] = {9.3f, 9.3f, 9.3f, 6.7f, 2.6f},
+                               rightStarts[] = {17.0f, 20.7f, 21.4f, 19.1f, 15.4f};
+        const auto staff = (c & 0x00FFFFFFu) | (((c >> 24) * 182u / 255u) << 24);
+        const float lineH = 1.15f * k;
+        for (int i = 0; i < 5; ++i)
+        {
+            const float top = y + (5.15f + 3.43f * static_cast<float>(i)) * k;
+            dl.fill({x - 2.85f * k, top, (leftEnds[i] + 2.85f) * k, lineH}, staff);
+            dl.fill({x + rightStarts[i] * k, top, (26.85f - rightStarts[i]) * k, lineH}, staff);
+        }
+        line(dl, x + 12.35f * k, y + 3.2f * k, x + 12.35f * k, y + 18.0f * k, 1.95f * k, c); // stem
+        line(dl, x + 6.0f * k, y + 20.8f * k, x + 11.3f * k, y + 18.75f * k, 4.8f * k, c);   // head
+        static constexpr float flag[] = {12.4f, 2.4f, 14.7f, 5.1f,  16.9f, 7.0f,
+                                         19.0f, 9.1f, 19.4f, 11.4f, 18.4f, 14.5f};
+        for (int i = 0; i + 3 < 12; i += 2)
+            line(dl, x + flag[i] * k, y + flag[i + 1] * k, x + flag[i + 2] * k, y + flag[i + 3] * k, 1.8f * k, c);
+        break;
+    }
+    case Kind::Gear: // eight teeth round a ring (the hole shows the key's face)
+        dl.stroke({x + 5.26f * k, y + 5.26f * k, 13.48f * k, 13.48f * k}, c, 4.0f * k, 6.74f * k);
+        for (int i = 0; i < 8; ++i)
+        {
+            const float a = static_cast<float>(i) * pi / 4 - pi / 2, ca = std::cos(a), sa = std::sin(a);
+            line(dl, x + (12 + 8.2f * ca) * k, y + (12 + 8.2f * sa) * k, x + (12 + 9.5f * ca) * k,
+                 y + (12 + 9.5f * sa) * k, 3.8f * k, c);
+        }
+        break;
     case Kind::Display: // a monitor on its stand
         p.poly({2, 4, 22, 4, 22, 17, 2, 17}, true);
         p.l(12, 17, 12, 21);

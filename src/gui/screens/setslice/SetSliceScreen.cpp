@@ -259,7 +259,7 @@ public:
         if (host_ == nullptr)
             return m;
         const auto v = view();
-        m.colour = theme::trackColour(padColour(*host_, host_->state().selectedTrack));
+        m.colour = padInk(*host_, host_->state().selectedTrack);
         m.overview = v.sample.empty() ? nullptr : v.sample.overview;
         m.frames = v.frames;
         m.start = 0;

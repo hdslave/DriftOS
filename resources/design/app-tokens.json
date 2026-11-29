@@ -1,0 +1,135 @@
+{
+  "$description": "The app's own palettes (the THEME choices the spec does not define), added to the pinned spec tokens (tokens.json) by tools/gen/gen_theme.py. Not part of SPEC_VERSION. A group here must not exist in the spec.",
+  "color": {
+    "hdslave": {
+      "bg": {
+        "$value": "#020004"
+      },
+      "surface-1": {
+        "$value": "#211333"
+      },
+      "surface-2": {
+        "$value": "#2E1B46"
+      },
+      "surface-3": {
+        "$value": "#38264F"
+      },
+      "overlay": {
+        "$value": "#020004C7"
+      },
+      "border": {
+        "$value": "#493560"
+      },
+      "border-strong": {
+        "$value": "#685080"
+      },
+      "text-1": {
+        "$value": "#F9F3F6"
+      },
+      "text-2": {
+        "$value": "#E0D0EE"
+      },
+      "text-3": {
+        "$value": "#9F8DAE"
+      },
+      "accent": {
+        "$value": "#D398FF"
+      },
+      "accent-weak": {
+        "$value": "#D398FF30"
+      },
+      "on-accent": {
+        "$value": "#020004"
+      },
+      "mod": {
+        "$value": "#A69DFF"
+      },
+      "play": {
+        "$value": "#C2F769"
+      },
+      "rec": {
+        "$value": "#FF6975"
+      },
+      "warn": {
+        "$value": "#FFD473"
+      },
+      "playhead": {
+        "$value": "#F9F3F6"
+      },
+      "meter-low": {
+        "$value": "#C2F769"
+      },
+      "meter-mid": {
+        "$value": "#FFD473"
+      },
+      "meter-high": {
+        "$value": "#FF6975"
+      }
+    },
+    "classic": {
+      "bg": {
+        "$value": "#080B0D"
+      },
+      "surface-1": {
+        "$value": "#101517"
+      },
+      "surface-2": {
+        "$value": "#1C2226"
+      },
+      "surface-3": {
+        "$value": "#303A40"
+      },
+      "overlay": {
+        "$value": "#04070BC7"
+      },
+      "border": {
+        "$value": "#3C474E"
+      },
+      "border-strong": {
+        "$value": "#647983"
+      },
+      "text-1": {
+        "$value": "#E1E8ED"
+      },
+      "text-2": {
+        "$value": "#A8BAC4"
+      },
+      "text-3": {
+        "$value": "#8197A4"
+      },
+      "accent": {
+        "$value": "#52B7FF"
+      },
+      "accent-weak": {
+        "$value": "#214761"
+      },
+      "on-accent": {
+        "$value": "#080C10"
+      },
+      "mod": {
+        "$value": "#FF634E"
+      },
+      "play": {
+        "$value": "#4CE787"
+      },
+      "rec": {
+        "$value": "#FA424C"
+      },
+      "warn": {
+        "$value": "#FFB644"
+      },
+      "playhead": {
+        "$value": "#FFFFFF"
+      },
+      "meter-low": {
+        "$value": "#47D69E"
+      },
+      "meter-mid": {
+        "$value": "#FFBD45"
+      },
+      "meter-high": {
+        "$value": "#FF5157"
+      }
+    }
+  }
+}

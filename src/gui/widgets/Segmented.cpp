@@ -27,11 +27,14 @@ void Segmented::draw(DrawList& dl, const UiContext& ctx, RectF r, const Segmente
         if (i == m.selected)
         {
             dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.accentWeak, tk::radiusS);
+            if (p.hdslave)
+                theme::drawSelectionInk(dl, {sx + 2, r.y + 2, sw - 4, r.h - 4}, p.bg);
             dl.fill({sx + 12, r.y + 2, sw - 24, 3}, p.accent, 1);
         }
         const bool disabled = (m.disabledMask >> i) & 1u;
-        dl.text(sx + sw / 2, r.y + r.h / 2 + 2, Align::Centre, TextStyleId::Label,
-                disabled ? p.text3 : (i == m.selected ? p.text1 : p.text2), m.items[static_cast<std::size_t>(i)]);
+        const auto legend = m.items[static_cast<std::size_t>(i)];
+        dl.text(sx + sw / 2, r.y + r.h / 2 + 2, Align::Centre, controlLabelStyle(ctx, legend, sw),
+                disabled ? p.text3 : (i == m.selected ? p.text1 : p.text2), legend);
     }
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusM);

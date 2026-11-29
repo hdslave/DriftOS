@@ -104,7 +104,7 @@ void duck(const VisualInputs& in, VisualModel& m) noexcept
     m.releaseCurve = 2 * in.knob01[3] - 1;
     m.duckDepth = in.knob01[5];
     m.sourceTrack = in.options[1] >= 0 ? in.options[1] + 1 : 1;
-    m.sourceColour = theme::trackColour(m.sourceTrack);
+    m.sourceColour = theme::trackIndicator(theme::palette(in.skin), m.sourceTrack);
 }
 
 // PITCH · FINE · DELAY · FEEDBACK · AGE · MIX (VINTAGE PITCH; the grids of fx/effects/VintagePitch)

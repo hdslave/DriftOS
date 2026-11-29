@@ -237,11 +237,11 @@ void WaveformEditor::flag(DrawList& dl, const UiContext& ctx, float x, float y, 
 void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, const WaveformModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(r, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, r, tk::radiusM);
     if (m.overview == nullptr || m.frames <= 0)
         return;
     const RectF plot{r.x + 8, r.y, r.w - 16, r.h};
-    const auto col = m.colour;
+    const auto col = p.classic ? p.accent : m.colour;
     const float y0 = r.y + 4, y1 = r.bottom() - 4;
     const bool points = ! m.slicePoints.empty(); // slice starts in frames (moved / added points)
     if (points && m.slices == 0) // PLAYBACK: the grid at the slice points (SLC-011)
@@ -286,7 +286,7 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
     const int columns = static_cast<int>(plot.w / 3);
     const double ws = windowStart(m), wl = windowLength(m);
     const std::int64_t in0 = m.slices > 0 ? 0 : m.start, in1 = m.slices > 0 ? m.frames : m.end;
-    drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, 1.8f, cy,
+    drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, p.hdslave ? 3.0f : 1.8f, cy,
                 bandH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col);
     draw::hline(dl, plot.x, plot.right(), cy, p.border);
 
@@ -395,7 +395,7 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
 void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, const WaveformModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(r, p.surface1, tk::radiusS);
+    draw::plotPanel(dl, p, r, tk::radiusS);
     dl.text(r.x + 12, r.y + r.h / 2, Align::Centre, TextStyleId::Title, p.text3, "\xE2\x80\xB9");
     dl.text(r.right() - 12, r.y + r.h / 2, Align::Centre, TextStyleId::Title, p.text3, "\xE2\x80\xBA");
     if (m.overview == nullptr || m.frames <= 0)
@@ -410,8 +410,8 @@ void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, c
             dl.fill({a, r.y + 4, b - a, r.h - 8}, theme::withOpacity(m.colour, 0.12f));
     }
     const int columns = static_cast<int>(iw / 2);
-    drawColumns(dl, *m.overview, 0, frames, columns, ix, 2, 1.2f, r.y + r.h / 2, (r.h - 12) / 2 * 0.85f, 0, m.frames,
-                m.colour);
+    drawColumns(dl, *m.overview, 0, frames, columns, ix, 2, p.hdslave ? 2.0f : 1.2f, r.y + r.h / 2,
+                (r.h - 12) / 2 * 0.85f, 0, m.frames, p.classic ? p.accent : m.colour);
     draw::hline(dl, ix, ix + iw, r.y + r.h / 2, p.border);
     if (m.slices > 0 && ! m.slicePoints.empty()) // a tick per slice start at its frame
         for (int k = 0; k < m.slices && k + 1 < static_cast<int>(m.slicePoints.size()); ++k)

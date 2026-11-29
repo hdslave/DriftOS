@@ -7,6 +7,7 @@
 
 #include "base/Compiler.h"
 #include "base/Limits.h"
+#include "gui/theme/Skin.h"
 
 #include <array>
 #include <cstdarg>
@@ -81,7 +82,7 @@ struct UiState
     double masterPeakAtMs[2] = {0, 0};
     float masterGain = 1.0f;
     std::array<TrackSummary, base::kTracks> tracks{};
-    bool dark = true;          // UID-051 (SET preference), default dark
+    theme::Skin skin = theme::Skin::Dark; // UID-051 (THEME preference): the shell applies the saved one when it starts
     bool reduceMotion = false; // UID-066
     // The SCENE | PATTERN context item is greyed (UI-206): set by the body each frame while switching is
     // blocked (SAMPLING/EDIT open, SMP-008; the song plays, ARR-007); the shell clears it on every screen entry.

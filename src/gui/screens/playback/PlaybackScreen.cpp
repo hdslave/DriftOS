@@ -82,7 +82,7 @@ public:
         const auto& st = h.state();
         const int t = st.selectedTrack;
         view_ = sampleOf(h, t);
-        m.colour = theme::trackColour(padColour(h, t));
+        m.colour = padInk(h, t);
         m.overview = view_.empty() ? nullptr : view_.overview;
         m.frames = view_.frames;
         m.gridSnap = trackFlag(h, "playback.gridSnap", t);

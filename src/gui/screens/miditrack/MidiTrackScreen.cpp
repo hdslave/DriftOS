@@ -92,7 +92,7 @@ public:
             window_ = std::clamp(octave - 1, 0, 8);
         m.firstOctave = window_;
         m.focusedNote = m.notes[0];
-        m.colour = theme::trackColour(padColour(*host_, host_->state().selectedTrack));
+        m.colour = padInk(*host_, host_->state().selectedTrack);
         return m;
     }
     void build(DrawList& dl, const UiContext& ctx) const override

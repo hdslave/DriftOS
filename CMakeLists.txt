@@ -9,6 +9,9 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(freesp16 VERSION 0.2.0 LANGUAGES C CXX)
+# The name the boot menu shows (the app-info note's). The program, its id, its data folders and settings keep the
+# project's name: a stick's freesp16 file stays freesp16.
+set(APP_DISPLAY_NAME "hdslaveOS-16")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

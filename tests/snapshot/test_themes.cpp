@@ -1,0 +1,329 @@
+// The THEME skins on whole frames (gui/theme/Skin.h, resources/design/app-tokens.json): UTILITY › DISPLAY › THEME
+// offers them (HDSLAVE, SP-16 CLASSIC) and the frame follows at once; HOME or the pads, a TRACK MENU and a popup are
+// drawn with the skin's tokens, its geometry and its artwork. The checks read the frame's commands (which colour,
+// where, which image) and, for the artwork, the rendered pixels at the unit's 800 × 480.
+#include "snapshot/Fixture.h"
+
+#include "gui/core/Layout.h"
+#include "gui/screens/utility/SettingsList.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <string>
+
+namespace
+{
+using Kind = hal::ControlEvent::Kind;
+using gui::DrawCmd;
+using gui::theme::Skin;
+namespace L = gui::layout;
+
+void send(snapshot::ShellFixture& fx, Kind kind, hal::Control c, int value = 0)
+{
+    hal::ControlEvent e;
+    e.kind = kind;
+    e.control = c;
+    e.value = static_cast<std::int16_t>(value);
+    fx.shell->dispatch(e, fx.now);
+    fx.settle();
+}
+void push(snapshot::ShellFixture& fx)
+{
+    send(fx, Kind::Press, hal::Control::SelectorPush);
+    send(fx, Kind::Release, hal::Control::SelectorPush);
+}
+
+bool same(const gui::RectF& a, const gui::RectF& b)
+{
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+bool hasFill(const gui::DrawList& dl, gui::RectF r, std::uint32_t argb)
+{
+    const auto c = dl.commands();
+    return std::any_of(c.begin(), c.end(), [&](const DrawCmd& d)
+                       { return d.op == DrawCmd::Op::Fill && d.argb == argb && same(d.rect, r); });
+}
+bool hasFillColour(const gui::DrawList& dl, std::uint32_t argb)
+{
+    const auto c = dl.commands();
+    return std::any_of(c.begin(), c.end(),
+                       [&](const DrawCmd& d) { return d.op == DrawCmd::Op::Fill && d.argb == argb; });
+}
+// The image drawn into `r` (null when none is).
+const gui::Image* imageAt(const gui::DrawList& dl, gui::RectF r)
+{
+    for (const auto& d : dl.commands())
+        if (d.op == DrawCmd::Op::Image && same(d.rect, r))
+            return d.image;
+    return nullptr;
+}
+int images(const gui::DrawList& dl)
+{
+    const auto c = dl.commands();
+    return static_cast<int>(
+        std::count_if(c.begin(), c.end(), [](const DrawCmd& d) { return d.op == DrawCmd::Op::Image; }));
+}
+const DrawCmd* textCmd(const gui::DrawList& dl, std::string_view text)
+{
+    for (const auto& d : dl.commands())
+        if (d.op == DrawCmd::Op::Text && dl.textOf(d) == text)
+            return &d;
+    return nullptr;
+}
+// No rounded rectangle except circles (indicator dots, round knobs): the HDSLAVE panel is square-cornered.
+bool squareCorners(const gui::DrawList& dl)
+{
+    for (const auto& d : dl.commands())
+        if ((d.op == DrawCmd::Op::Fill || d.op == DrawCmd::Op::Stroke) && d.radius > 0 &&
+            ! (d.rect.w == d.rect.h && 2 * d.radius >= d.rect.w))
+            return false;
+    return true;
+}
+// The pad tiles of the SP-16 Classic grid the HDSLAVE skin draws on (track 1 bottom left).
+constexpr gui::RectF classicPad(int track)
+{
+    return {29.0f + 282 * static_cast<float>((track - 1) % 4), 173.0f + 112 * static_cast<float>(3 - (track - 1) / 4),
+            272, 102};
+}
+} // namespace
+
+TEST_CASE("snapshot.theme: a fresh start is HDSLAVE; a saved THEME is kept", "[snapshot][theme]")
+{
+    {
+        snapshot::ShellFixture fx(false); // nothing saved: the setting's default
+        CHECK(fx.values.get("ui.theme", 0) == 2);
+        CHECK(fx.shell->state().skin == Skin::Hdslave);
+        const auto& dl = fx.settle();
+        REQUIRE_FALSE(dl.commands().empty());
+        CHECK(dl.commands()[0].argb == gui::tokens::hdslave.bg);
+        CHECK(imageAt(dl, L::canvas) != nullptr);
+    }
+    for (const auto& [saved, skin] : {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}})
+    {
+        snapshot::ShellFixture fx(false);
+        fx.values.set("ui.theme", 0, saved);
+        // A shell made over these values (the app's start): the saved choice, not the default.
+        gui::ShellConfig cfg;
+        cfg.screens = &fx.screens;
+        cfg.bodies = &fx.bodies;
+        cfg.popups = &fx.popups;
+        cfg.values = &fx.values;
+        cfg.measure = &snapshot::measure;
+        gui::Shell shell(std::move(cfg));
+        CHECK(shell.state().skin == skin);
+    }
+    // UTILITY › DISPLAY › THEME shows the default.
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx(false);
+    REQUIRE(fx.shell->open("utility.display"));
+    CHECK(textCmd(fx.settle(), "HDSLAVE") != nullptr);
+}
+
+TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once", "[snapshot][theme]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx; // a saved DARK
+    REQUIRE(fx.shell->open("utility.display"));
+    fx.settle();
+    snapshot::TableSource values;
+    const auto labels = gui::screens::utility::rowLabels("utility.display", values, nullptr);
+    REQUIRE_FALSE(labels.empty());
+    REQUIRE(labels.front() == "THEME"); // the first row: the list's focus on entry
+    REQUIRE(fx.shell->state().skin == Skin::Dark);
+    CHECK(images(fx.dl) == 0);
+
+    push(fx);                                        // edit THEME
+    send(fx, Kind::Turn, hal::Control::Selector, 2); // DARK → LIGHT → HDSLAVE, live
+    CHECK(fx.shell->state().skin == Skin::Hdslave);
+    push(fx); // commit
+    CHECK(fx.values.get("ui.theme", 0) == 2);
+    REQUIRE(fx.shell->state().skin == Skin::Hdslave);
+    const auto& dl = fx.settle();
+    REQUIRE(textCmd(dl, "HDSLAVE") != nullptr); // the row shows the choice
+    const auto cmds = dl.commands();
+    REQUIRE(cmds.size() > 2);
+    CHECK(cmds[0].op == DrawCmd::Op::Fill);
+    CHECK(cmds[0].argb == gui::tokens::hdslave.bg);
+    // The backdrop straight after the background: the whole canvas, one 800 × 480 picture.
+    REQUIRE(cmds[1].op == DrawCmd::Op::Image);
+    CHECK(same(cmds[1].rect, L::canvas));
+    REQUIRE(cmds[1].image != nullptr);
+    CHECK(cmds[1].image->width == 800);
+    CHECK(cmds[1].image->height == 480);
+    CHECK(squareCorners(dl));
+
+    push(fx);
+    send(fx, Kind::Turn, hal::Control::Selector, -2); // back to DARK
+    push(fx);
+    CHECK(fx.values.get("ui.theme", 0) == 0);
+    CHECK(fx.shell->state().skin == Skin::Dark);
+    CHECK(images(fx.settle()) == 0);
+}
+
+TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks and the Classic grid",
+          "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->selectTrack(1);
+    const auto& dl = fx.settle();
+    REQUIRE(fx.shell->current().id == "home");
+    const auto& p = gui::tokens::hdslave;
+    const auto* flare = imageAt(dl, L::canvas);
+    REQUIRE(flare != nullptr);
+
+    // The pads on the Classic grid, square, surface-2 (track 1 has a sample); track 1's plate in HDSLAVE's first ink.
+    CHECK(hasFill(dl, classicPad(1), p.surface2));
+    CHECK(hasFill(dl, classicPad(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
+    CHECK(hasFillColour(dl, 0xFFD398FFu));
+    CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
+    // The selected pad carries the selection print, a crop at panel resolution (272 × 102 lpx = 170 × 64 px).
+    const auto* print = imageAt(dl, classicPad(1));
+    REQUIRE(print != nullptr);
+    CHECK(print->width == 170);
+    CHECK(print->height == 64);
+    // The knob strip's wash: one 800 × 90 image over the whole strip.
+    const auto* wash = imageAt(dl, L::knobStrip);
+    REQUIRE(wash != nullptr);
+    CHECK(wash->width == 800);
+    CHECK(wash->height == 90);
+    // The Classic header: PROJECT's key in the stock display's place, the ARRANGER key a note on a staff.
+    CHECK(hasFill(dl, {29, 58, 113, 78}, p.surface2));
+    CHECK(squareCorners(dl));
+
+    // On the unit's 800 × 480 the gap between two pads shows the backdrop's own pixel, the wash its own.
+    const auto image = snapshot::render(dl, 800, 480);
+    const auto at = [&](const gui::Image& img, int x, int y)
+    { return img.pixels[static_cast<std::size_t>(y) * img.stride + static_cast<std::size_t>(x)] & 0x00FFFFFFu; };
+    const int gx = static_cast<int>(870 * 0.625f), gy = static_cast<int>(248 * 0.625f); // between pads 3 and 4
+    CHECK(image.px[static_cast<std::size_t>(gy * 800 + gx)] == at(*flare, gx, gy));
+    CHECK(at(*flare, gx, gy) != (p.bg & 0x00FFFFFFu));
+    const int wy = 470, wx = 400; // in the strip, clear of its readouts' text
+    CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 390));
+}
+
+TEST_CASE("snapshot.theme: HDSLAVE draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Hdslave;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& dl = fx.settle();
+    REQUIRE(fx.shell->current().id == "track.menu");
+    const auto& p = gui::tokens::hdslave;
+    CHECK(imageAt(dl, L::canvas) != nullptr);
+    const gui::RectF frame {16, 152, 1248, 456};
+    CHECK(hasFill(dl, frame, p.bg)); // the Classic geometry: the frame's inside in bg, square
+    const auto cmds = dl.commands();
+    CHECK(std::any_of(
+        cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+        { return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) && d.argb == 0xFFD398FFu && d.radius == 0; }));
+    CHECK(imageAt(dl, L::knobStrip) != nullptr);
+    // The focused module card is printed with the selection ink: an image inside the frame other than the strip's.
+    CHECK(std::any_of(cmds.begin(), cmds.end(),
+                      [&](const DrawCmd& d)
+                      {
+                          return d.op == DrawCmd::Op::Image && d.rect.y >= frame.y &&
+                                 d.rect.bottom() <= frame.bottom() && d.image != nullptr && d.image->stride == 800 &&
+                                 d.image->height < 160;
+                      }));
+    CHECK(squareCorners(dl));
+}
+
+TEST_CASE("snapshot.theme: HDSLAVE draws a modal popup with its title band, square, over its scrim",
+          "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Hdslave;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    const auto& dl = fx.settle();
+    const auto& p = gui::tokens::hdslave;
+    CHECK(hasFill(dl, L::canvas, p.overlay));      // the scrim in the HDSLAVE overlay
+    CHECK(hasFill(dl, L::modalPanel, p.surface1)); // the body
+    CHECK(hasFill(dl, {L::modalPanel.x, L::modalPanel.y, L::modalPanel.w, L::modalTitleH}, p.surface3));
+    const auto* title = textCmd(dl, "BPM/QUANTIZE");
+    REQUIRE(title != nullptr);
+    CHECK(title->style == gui::TextStyleId::Value); // the Modal's own title, left (no centred repaint)
+    CHECK(title->align == gui::Align::Left);
+    CHECK(title->argb == p.text1);
+    const auto* tap = textCmd(dl, "TAP");
+    REQUIRE(tap != nullptr);
+    CHECK(tap->style == gui::TextStyleId::ValueL); // TAP's own large key
+    CHECK(squareCorners(dl));
+}
+
+TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at once", "[snapshot][theme]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx; // a saved DARK
+    REQUIRE(fx.shell->open("utility.display"));
+    fx.settle();
+    push(fx);
+    send(fx, Kind::Turn, hal::Control::Selector, 3); // DARK → LIGHT → HDSLAVE → SP-16 CLASSIC
+    push(fx);
+    CHECK(fx.values.get("ui.theme", 0) == 3);
+    REQUIRE(fx.shell->state().skin == Skin::Classic);
+    const auto& dl = fx.settle();
+    CHECK(textCmd(dl, "SP-16 CLASSIC") != nullptr);
+    REQUIRE_FALSE(dl.commands().empty());
+    CHECK(dl.commands()[0].argb == gui::tokens::classic.bg);
+    CHECK(images(dl) == 0); // no artwork: the stock display's flat surfaces
+    CHECK(hasFill(dl, L::statusRow, gui::tokens::classic.surface1));
+}
+
+TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with saturated track strips",
+          "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    fx.shell->selectTrack(1);
+    REQUIRE(fx.shell->open("trackSetting")); // TRACK SETTING's pads (HOME has a palette of its own)
+    const auto& dl = fx.settle();
+    const auto& p = gui::tokens::classic;
+    CHECK(images(dl) == 0);
+    // The header's PROJECT/BACK key and the pads in the stock display's places, square-ish (radius 2).
+    const auto cmds = dl.commands();
+    const auto pad = classicPad(1);
+    CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+                      { return d.op == DrawCmd::Op::Fill && same(d.rect, {29, 58, 113, 78}) && d.radius == 2; }));
+    CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+                      { return d.op == DrawCmd::Op::Fill && same(d.rect, pad) && d.radius == 2; }));
+    // Track 1's number strip in the saturated red; track 2's colour strip in its orange.
+    CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 30, 28}, 0xFFF04A3Au));
+    CHECK(hasFillColour(dl, 0xFFF2672Bu));
+    // The stock cursor on the selected pad: a text-1 frame inside it (top edge 3 lpx).
+    CHECK(hasFill(dl, {pad.x + 1, pad.y + 1, pad.w - 2, 3}, p.text1));
+    CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
+}
+
+TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")
+{
+    const auto& p = gui::tokens::classic;
+    {
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = Skin::Classic;
+        REQUIRE(fx.shell->open("track.menu"));
+        const auto& dl = fx.settle();
+        const gui::RectF frame {16, 152, 1248, 456};
+        const auto cmds = dl.commands();
+        CHECK(std::any_of(
+            cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+            { return d.op == DrawCmd::Op::Fill && same(d.rect, frame) && d.argb == p.bg && d.radius == 2; }));
+        CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+                          { return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) && d.argb == 0xFFF04A3Au; }));
+        CHECK(images(dl) == 0);
+    }
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    const auto& dl = fx.settle();
+    CHECK(hasFill(dl, L::canvas, p.overlay));
+    CHECK(hasFill(dl, L::modalPanel, p.surface1)); // the panel: a key face, no drop shadow
+    CHECK(hasFill(dl, {L::modalPanel.x, L::modalPanel.y, L::modalPanel.w, L::modalTitleH}, p.accentWeak)); // title band
+    // BPM/QUANTIZE centres its title over the band in the band's own colour (no darker patch).
+    CHECK(hasFill(dl, {L::modalPanel.x + 12, L::modalPanel.y + 8, 360, 40}, p.accentWeak));
+    const auto cmds = dl.commands();
+    CHECK(std::none_of(
+        cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+        { return d.op == DrawCmd::Op::Fill && d.argb == gui::theme::withOpacity(gui::tokens::elevation2Shadow, 1); }));
+}

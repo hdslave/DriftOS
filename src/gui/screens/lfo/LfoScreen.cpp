@@ -219,7 +219,7 @@ private:
         const bool syncOn = sync();
         const auto base = viewOf(speed, depth, phase, shape, syncOn, random, mode);
         graph_.setShape(base.shape, base.depth01, base.phase01, syncOn, bpm(), base.cycles, base.seed, base.oneShot);
-        graph_.setStyle(theme::trackColour(padColour(h, t)), static_cast<int>(std::lround(depth)), ! hasDestination(),
+        graph_.setStyle(padInk(h, t), static_cast<int>(std::lround(depth)), ! hasDestination(),
                         param("lfo.bypass", 0) >= 0.5f);
         // Step held: the locked waveform (UID-166 / amp-envelope-lfo.md "Step held").
         bool locked = false;

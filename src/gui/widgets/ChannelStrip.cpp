@@ -52,7 +52,8 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     if (output)
     {
         dl.fill({x, 152, kW, 28}, p.surface2, tk::radiusXs);
-        dl.text(cx, 167, Align::Centre, TextStyleId::Caption, assigned ? p.text1 : p.text3, m.outAssign);
+        dl.text(cx, 167, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption,
+                assigned ? p.text1 : p.text3, m.outAssign);
     }
     else
         dl.text(cx, 162, Align::Centre, TextStyleId::Caption, assigned ? p.text2 : p.text3, m.outAssign);
@@ -72,8 +73,9 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
         for (const auto& t : toggles)
         {
             dl.fill({x, t.y, kW, 44}, p.surface2, tk::radiusS);
-            dl.fill({x + 8, t.y + 6, kW - 16, 3}, t.on ? t.c : p.borderStrong, 1.5f);
-            dl.text(cx, t.y + 26, Align::Centre, TextStyleId::Caption, t.on ? p.text1 : p.text2, t.label);
+            draw::toggleLamp(dl, p, {x + 8, t.y + 6, kW - 16, 3}, t.on, t.c);
+            dl.text(cx, t.y + 26, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
+                    t.on ? p.text1 : p.text2, t.label);
         }
     }
     MeterModel mm;

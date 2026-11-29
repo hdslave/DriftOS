@@ -70,7 +70,9 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     const float cy = layout::statusCentreY;
     std::array<int, kMaxSegments> idx{};
     const int n = layout(model_.breadcrumb, ctx.measure, idx);
-    float x = layout::breadcrumbX;
+    if (p.classic) // the Classic geometry: a surface band, the breadcrumb level with the header keys
+        dl.fill(layout::statusRow, p.surface1);
+    float x = p.classic ? 29.0f : layout::breadcrumbX;
     for (int i = 0; i < n; ++i)
     {
         const bool last = i == n - 1;

@@ -2,7 +2,8 @@
 // rounded, drawn on a 24 lpx grid), built from the DrawList's rounded rectangles: a diagonal stroke is a run of small
 // squares one lpx apart (exact at every scale ≥ 0.5 because neighbours overlap), circles are fully rounded rects.
 // Used for the glyphs the glyph atlas does not carry (✕ ✓ ⌄ ⌫ ⏎ ⇧ ← lock, info/caution/error) and for the frame icons
-// (PROJECT, BACK, TRACKS, MIXER, ARRANGER, UTILITY) and UTILITY's category tiles (PLAYBACK … DISPLAY). Coordinates are canvas lpx; colours are palette tokens.
+// (PROJECT, BACK, TRACKS, MIXER, ARRANGER, UTILITY), UTILITY's category tiles (PLAYBACK … DISPLAY) and the SP-16
+// Classic header's note on a staff and gear. Coordinates are canvas lpx; colours are palette tokens.
 #pragma once
 
 #include "gui/render/DrawList.h"
@@ -37,7 +38,9 @@ enum class Kind : std::uint8_t
     Midi,
     Pads,
     Speaker,
-    Display
+    Display,
+    Score, // the Classic header's ARRANGER and UTILITY keys: a note on a staff (the staff runs past the grid), a gear
+    Gear
 };
 
 // A straight stroke of `width` lpx from (x1, y1) to (x2, y2) with round caps.

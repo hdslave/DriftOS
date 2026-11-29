@@ -123,7 +123,7 @@ void knobGlyph(DrawList& dl, const tk::Palette& p, float cx, float cy, float pos
 {
     pos = std::clamp(pos, 0.0f, 1.0f);
     dl.stroke({cx - kArcR, cy - kArcR, 2 * kArcR, 2 * kArcR}, p.borderStrong, kArcW, kArcR);
-    dl.fill({cx - 27, cy + 24, 54, 13}, p.surface1); // the open quarter at the bottom
+    draw::plotPanel(dl, p, {cx - 27, cy + 24, 54, 13}, 0); // the open quarter at the bottom, in the panel's ink
     const auto& t = arcTable();
     const int end = static_cast<int>(std::lround(pos * kArcSteps)), mid = kArcSteps / 2;
     const int a = bipolar ? std::min(mid, end) : 0, b = bipolar ? std::max(mid, end) : end;
@@ -172,7 +172,7 @@ public:
             return;
         refresh();
         const auto& p = ctx.palette;
-        dl.fill(kPanel, p.surface1, tk::radiusM);
+        draw::plotPanel(dl, p, kPanel, tk::radiusM);
         paintHeader(dl, ctx);
         if (editing())
         {
@@ -330,7 +330,7 @@ private:
     }
     std::uint32_t ink(const tk::Palette& p) const noexcept
     {
-        return fxIsInsert(slot_) ? theme::trackColour(padColour(*host_, track())) : p.accent; // UID-836
+        return fxIsInsert(slot_) ? padInk(*host_, track()) : p.accent; // UID-836
     }
 
     void rebind(const Key& k) const
@@ -422,13 +422,18 @@ private:
         const auto target = focusTarget();
         const std::string_view effect = fxIsNone(s.effect) ? std::string_view("none") : s.effect;
         EffectIcon::draw(dl, s.icon.empty() ? iconIdFor(effect) : s.icon, 40, 168, 40, p.text1);
-        dl.text(96, 174, Align::Left, TextStyleId::Caption, isPlugin() && ! plugin().loaded ? p.warn : p.text2,
-                caption_.view());
+        dl.text(96, 174, Align::Left, p.hdslave ? TextStyleId::Body : TextStyleId::Caption,
+                isPlugin() && ! plugin().loaded ? p.warn : p.text2, caption_.view());
         std::string_view title = fxIsNone(s.effect) ? std::string_view("NONE") : (s.name.empty() ? s.effect : s.name);
         if (isPlugin() && ! plugin().name.empty()) // the plug-in's name, short of the PRESETS room
             title = TrackTile::middleTruncate(plugin().name, kPresets.x - 16 - 96, TextStyleId::Title, ctx.measure,
                                               titleText_.data(), titleText_.size());
-        dl.text(96, 200, Align::Left, TextStyleId::Title, p.text1, title);
+        // HDSLAVE: the effect's name one size up when it fits before the mix hint.
+        const auto titleStyle =
+            p.hdslave && ! isPlugin() && ctx.measure && ctx.measure(TextStyleId::Value, title) <= kMixHint.x - 112
+                ? TextStyleId::Value
+                : TextStyleId::Title;
+        dl.text(96, 200, Align::Left, titleStyle, p.text1, title);
         if (isPlugin())
         {
             ButtonModel presets;
@@ -614,6 +619,7 @@ private:
         if (in.bpm <= 0)
             in.bpm = 120;
         in.slotColour = ink(ctx.palette);
+        in.skin = st.skin;
         if (const auto* live = host_->viewAs<FxLiveView>("fx.live"); live != nullptr && live->valid)
         {
             in.in = live->in;

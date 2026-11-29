@@ -44,7 +44,7 @@ public:
         }
         auto& h = *host_;
         const int t = h.state().selectedTrack;
-        const auto col = theme::trackColour(padColour(h, t));
+        const auto col = padInk(h, t);
         const int type =
             std::clamp(static_cast<int>(std::lround(trackParam(h, typeKey(), t))), 0, sc::kScales - 1);
         const std::uint16_t mask = sc::scaleMask(type);

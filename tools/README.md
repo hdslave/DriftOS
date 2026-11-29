@@ -6,7 +6,7 @@ run everything from the repository root.
 | Folder | What |
 | --- | --- |
 | `lint/` | CI checks: `check-deps.py` (layer rules), `lint-specifics.py` (OS headers, OS macros, literal counts), `rt-lint.py` (real-time rules) |
-| `gen/` | generators: `gen_theme.py` (theme header, run by the build), `gen_app_info.py` (app-info note, run by the build), `gen_atlas.py` (glyph atlases in `resources/atlas/`, run by hand) |
+| `gen/` | generators: `gen_theme.py` (theme header from the spec's and the app's tokens, run by the build), `gen_app_info.py` (app-info note, run by the build), `gen_image.py` (a PNG as raw pixels the program carries: the HDSLAVE backdrop, run by the build), `gen_atlas.py` (glyph atlases in `resources/atlas/`, run by hand) |
 | `launch-transition/` | the VHS transition a launcher can play while freesp16 starts, and the first-frame handoff (`README.md`; C, built for its test only) |
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |

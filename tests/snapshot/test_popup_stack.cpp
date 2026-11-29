@@ -52,7 +52,7 @@ struct Harness : snapshot::ShellFixture
     }
     bool hasScrim() const
     {
-        const auto& p = gui::theme::palette(shell->state().dark);
+        const auto& p = gui::theme::palette(shell->state().skin);
         for (const auto& c : dl.commands())
             if (c.op == gui::DrawCmd::Op::Fill && c.argb == p.overlay && c.rect.w == gui::layout::canvas.w && c.rect.h == gui::layout::canvas.h)
                 return true;

@@ -36,3 +36,18 @@ The cases under `tests/golden/` were generated from them (by v1's `tools/golden-
 spec's pinned commit `8901c97`; not vendored, not linked). Each case lists the model files it ran with their licence and
 SHA-256. Committed goldens are
 generated signals run through those models; nothing firmware-derived is loaded (the table loaders are stubbed out).
+
+## The HDSLAVE flare
+
+The HDSLAVE theme's backdrop is hdslave's artwork in `resources/theme/hdslave-flare.png` (converted at build time by
+`tools/gen/gen_image.py` and carried in the program). Copyright (C) 2026 hdslave. All rights reserved
+(LicenseRef-Hdslave-Flare). This fork may include the artwork in its source and builds. Other projects must supply
+their own backdrop. The code that converts, embeds and draws it follows the project licence.
+
+## The hdslave logo
+
+The app icon, `resources/icons/app-icon.png` (also embedded in the app-info note the boot menu shows), is hdslave's
+logo artwork, supplied by hdslave for this fork. It is all rights reserved (LicenseRef-Hdslave-Logo) and is not
+covered by the project licence. This fork may include it in its source and builds. A project built from this code
+must use an icon of its own. The code that embeds and shows the icon (`tools/gen/gen_app_info.py`) follows the project
+licence.

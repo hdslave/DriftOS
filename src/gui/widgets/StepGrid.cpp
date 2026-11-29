@@ -24,7 +24,7 @@ int StepGrid::stepAt(float x, float y) noexcept
 void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(kPanel, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, kPanel, tk::radiusM);
     const float dim = m.muted ? 0.4f : 1.0f;
     const auto colour = theme::withOpacity(m.colour, dim);
     for (int n = 1; n <= kStepsPerBar; ++n)
@@ -34,11 +34,12 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const bool boxed = (n - 1) % 4 == 0; // 1, 5, 9, 13 (UID-751)
         if (boxed)
             dl.stroke({cx - 14, 174, 28, 20}, p.text2, 1, tk::radiusXs);
-        dl.text(cx, 184, Align::Centre, TextStyleId::Caption, boxed ? p.text1 : p.text2, kNumbers[n - 1]);
+        dl.text(cx, 184, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
+                boxed ? p.text1 : p.text2, kNumbers[n - 1]);
         const bool target = (m.targets >> (n - 1) & 1u) != 0;
         if (target)
             dl.fill({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.accentWeak, tk::radiusM);
-        dl.fill(r, theme::withOpacity(p.surface3, dim), tk::radiusS);
+        dl.fill(r, theme::withOpacity(p.hdslave ? p.surface2 : p.surface3, dim), tk::radiusS);
         const auto& c = m.cells[static_cast<std::size_t>(n - 1)];
         // A locked step (any p-lock) in a lighter tint of the track colour, as on the step keys.
         const auto cellColour = c.locked ? theme::withOpacity(0xFF000000u | theme::lockedTint(m.colour), dim) : colour;
@@ -57,6 +58,8 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         case StepKind::Empty:
             break;
         }
+        if (p.hdslave && (c.kind == StepKind::Full || c.kind == StepKind::Half))
+            dl.fill({r.x + 1, r.bottom() - 4, r.w - 2, 3}, theme::withOpacity(p.bg, 0.4f * dim));
         if (c.kind != StepKind::Empty && c.retrigCount > 1)
         {
             char buf[16]; // lint-ok: text buffer size
@@ -64,8 +67,10 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             dl.text(cx, r.y + 18, Align::Centre, TextStyleId::Caption, c.kind == StepKind::Param ? p.text1 : p.onAccent,
                     buf);
         }
+        if (p.hdslave && boxed)
+            dl.fill({r.x - 3, r.y, 2, r.h}, p.text2);
         if (n == m.playStep)
-            dl.stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, p.playhead, 2, tk::radiusM);
+            dl.stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, p.hdslave ? p.warn : p.playhead, 2, tk::radiusM);
         if (n == m.heldStep)
             draw::focusRing(dl, p, r, tk::radiusS);
     }

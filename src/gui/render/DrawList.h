@@ -10,9 +10,13 @@
 // redraw only what changed. invalidate()/invalidateAll() add explicit damage on top (the shell forwards Widget::dirty
 // rects, or forces a full redraw); clear() drops it with the commands.
 //
-// Images (Op::Image, a CLAP plug-in's canvas): the list holds a pointer to the producer's Image, which must stay as it
-// is while a frame that names it is drawn. Its serial says when the pixels changed and its dirty rectangles what
-// changed since the serial before, so the damage covers only those and a GPU backend uploads only those.
+// Square corners (setSquareCorners, a skin's choice, the HDSLAVE theme's): every rounded rectangle appended after it is
+// square, except a circle (a square rect with a radius of half its side or more: indicator dots, round knobs).
+//
+// Images (Op::Image, a CLAP plug-in's canvas, a skin's artwork): the list holds a pointer to the producer's Image,
+// which must stay as it is while a frame that names it is drawn. Its serial says when the pixels changed and its dirty
+// rectangles what changed since the serial before, so the damage covers only those and a GPU backend uploads only
+// those.
 #pragma once
 
 #include <cstdint>
@@ -113,16 +117,21 @@ public:
     std::span<const RectF> invalidated() const noexcept { return damage_; }
     bool invalidatedAll() const noexcept { return damageAll_; }
 
+    // Kept across clear(): the shell sets it at the start of every frame.
+    void setSquareCorners(bool square) noexcept { squareCorners_ = square; }
+    bool squareCorners() const noexcept { return squareCorners_; }
+
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, r, radius, 0, argb, 0, 0, nullptr});
+            cmds_.push_back(
+                {DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, r, corner(r, radius), 0, argb, 0, 0, nullptr});
     }
     void stroke(RectF r, std::uint32_t argb, float width, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back(
-                {DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, r, radius, width, argb, 0, 0, nullptr});
+            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, r, corner(r, radius), width, argb, 0,
+                             0, nullptr});
     }
     // `img` scaled into r; only argb's alpha is used (the opacity). An image without pixels draws nothing.
     void image(RectF r, const Image& img, std::uint32_t argb = 0xFFFFFFFFu)
@@ -151,10 +160,15 @@ public:
     std::string_view textOf(const DrawCmd& c) const noexcept { return {text_.data() + c.textOffset, c.textLength}; }
 
 private:
+    float corner(RectF r, float radius) const noexcept
+    {
+        return squareCorners_ && ! (r.w == r.h && 2 * radius >= r.w) ? 0.0f : radius;
+    }
     std::vector<DrawCmd> cmds_;
     std::vector<char> text_;
     std::vector<RectF> damage_;
     bool damageAll_ = false;
+    bool squareCorners_ = false;
 };
 
 // Decodes one UTF-8 code point and advances i; invalid bytes decode as U+FFFD.

@@ -78,8 +78,9 @@ public:
         auto& h = *host_;
         const auto& s = h.state().tracks[static_cast<std::size_t>((t - 1) & (kTracks - 1))];
         const int colour = padColour(h, t);
-        m.colour = theme::trackColour(colour);
-        m.colourDim = theme::trackColour(colour, true);
+        const auto& palette = theme::palette(h.state().skin);
+        m.colour = theme::trackColour(palette, colour);
+        m.colourDim = theme::trackColour(palette, colour, true);
         m.hasContent = s.hasContent;
         m.selected = t == h.state().selectedTrack;
         m.faderDb = volumeDb(trackParam(h, "track.volume", t, 100));

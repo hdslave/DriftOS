@@ -6,6 +6,7 @@
 #pragma once
 
 #include "gui/core/Widget.h"
+#include "gui/theme/Skin.h"
 
 #include <array>
 #include <cstdint>
@@ -75,6 +76,7 @@ struct VisualInputs
     bool sync = false, bus = false;
     double bpm = 120;
     std::uint32_t slotColour = 0;
+    theme::Skin skin = theme::Skin::Dark; // the THEME (a track marker's ink: theme::trackIndicator)
     // Live (FxLiveView; all 0 when the slot is not metered).
     std::array<float, 2> in {}, out {}, telemetry {};
     double lastTriggerMs = -1e9;

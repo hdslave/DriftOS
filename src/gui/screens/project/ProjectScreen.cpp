@@ -27,6 +27,7 @@
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ListRow.h"
 #include "gui/widgets/Progress.h"
+#include "gui/widgets/TrackTile.h"
 #include "gui/screens/Screens.h"
 
 #include <algorithm>
@@ -98,7 +99,8 @@ void panelTitle(DrawList& dl, const UiContext& ctx, std::string_view title, std:
     dl.fill(kTitle, p.surface2, tk::radiusM);
     dl.fill({kTitle.x, kTitle.y + kTitle.h - 8, kTitle.w, 8}, p.surface2);
     draw::hline(dl, kTitle.x, kTitle.x + kTitle.w, kTitle.y + kTitle.h, p.border);
-    dl.text(kTitle.x + 24, kTitle.y + kTitle.h / 2, Align::Left, TextStyleId::Title, p.text1, title);
+    dl.text(kTitle.x + 24, kTitle.y + kTitle.h / 2, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title,
+            p.text1, title);
     if (! right.empty())
         dl.text(kTitle.x + kTitle.w - 24, kTitle.y + kTitle.h / 2, Align::Right, TextStyleId::Body, p.text2, right);
 }
@@ -398,12 +400,12 @@ public:
         panelTitle(dl, ctx, importing_ ? "IMPORT SCENE" : (deleting_ ? "DELETE PROJECT" : "OPEN PROJECT"),
                    summary_.view());
         dl.fill({16, 200, 1248, 48}, p.surface3);
-        dl.text(56, 224, Align::Left, TextStyleId::Caption, byName ? p.text1 : p.text2,
-                byName ? "NAME \xE2\x8C\x84" : "NAME");
-        dl.text(716, 224, Align::Left, TextStyleId::Caption, byName ? p.text2 : p.text1,
+        const auto caption = p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption;
+        dl.text(56, 224, Align::Left, caption, byName ? p.text1 : p.text2, byName ? "NAME \xE2\x8C\x84" : "NAME");
+        dl.text(716, 224, Align::Left, caption, byName ? p.text2 : p.text1,
                 byName ? "MODIFIED" : "MODIFIED \xE2\x8C\x84");
-        dl.text(956, 224, Align::Left, TextStyleId::Caption, p.text2, "SCENES");
-        dl.text(1116, 224, Align::Left, TextStyleId::Caption, p.text2, "LOCATION");
+        dl.text(956, 224, Align::Left, caption, p.text2, "SCENES");
+        dl.text(1116, 224, Align::Left, caption, p.text2, "LOCATION");
         if (rows_.empty())
         {
             dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text3,
@@ -422,17 +424,26 @@ public:
             dl.fill({16, y, 1248, kRowH}, (i - first_) % 2 == 0 ? p.surface2 : p.surface1);
             if (focused)
             {
-                dl.fill({16, y, 1248, kRowH}, p.accentWeak);
+                draw::selectedRow(dl, p, {16, y, 1248, kRowH});
                 dl.fill({16, y, 3, kRowH}, p.accent);
             }
             const float cy = y + kRowH / 2;
-            const auto style = focused ? TextStyleId::BodyStrong : TextStyleId::Body;
-            dl.text(56, cy, Align::Left, style, disabled ? p.text3 : (open ? p.accent : p.text1), r.name);
+            // HDSLAVE: the names one size up, a long one shortened in the middle to keep its "open" mark in view.
+            const auto style = p.hdslave ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
+                                         : (focused ? TextStyleId::BodyStrong : TextStyleId::Body);
+            constexpr std::string_view openLabel = "\xE2\x9C\x93 open";
+            char fit[512];
+            std::string_view name = r.name;
+            if (p.hdslave && ctx.measure)
+            {
+                const float openWidth = open ? ctx.measure(TextStyleId::Body, openLabel) + 16 : 0;
+                name = TrackTile::middleTruncate(name, 716 - 56 - 16 - openWidth, style, ctx.measure, fit, sizeof fit);
+            }
+            dl.text(56, cy, Align::Left, style, disabled ? p.text3 : (open ? p.accent : p.text1), name);
             if (open)
             {
-                const float w = ctx.measure ? ctx.measure(style, r.name) : 9.0f * static_cast<float>(r.name.size());
-                dl.text(56 + w + 16, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent,
-                        "\xE2\x9C\x93 open");
+                const float w = ctx.measure ? ctx.measure(style, name) : 9.0f * static_cast<float>(name.size());
+                dl.text(56 + w + 16, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent, openLabel);
             }
             dl.text(716, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, r.modified);
             scenes_.format("%d", r.scenes);

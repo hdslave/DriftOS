@@ -118,10 +118,23 @@ void Message::build(DrawList& dl, const UiContext& ctx) const
     draw::panel(dl, p, b);
     const auto ink = req_.icon == glyph::Kind::Caution ? p.warn : (req_.icon == glyph::Kind::Error ? p.rec : p.accent);
     glyph::draw(dl, req_.icon, b.x + tk::space[5], b.y + 20, 32, ink);
-    dl.text(b.x + 72, b.y + 36, Align::Left, TextStyleId::Title, p.text1, req_.title);
+    const float margin = tk::space[5];
+    const float bodyInset = p.hdslave ? margin : 72;
+    const auto fits = [&](TextStyleId style, std::string_view text, float inset)
+    { return p.hdslave && ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
+    const auto titleStyle = fits(TextStyleId::Value, req_.title, 72) ? TextStyleId::Value : TextStyleId::Title;
+    dl.text(b.x + 72, b.y + 36, Align::Left, titleStyle, p.text1, req_.title);
+    // Use a single size throughout the paragraph, including messages with long filenames.
+    const bool largeBody = std::all_of(req_.lines.begin(), req_.lines.end(),
+                                       [&](const auto& line) { return fits(TextStyleId::ValueS, line, bodyInset); });
     for (std::size_t i = 0; i < req_.lines.size(); ++i)
-        dl.text(b.x + 72, b.y + 80 + 20 * static_cast<float>(i), Align::Left, TextStyleId::Body, p.text2,
-                req_.lines[i]);
+        dl.text(b.x + bodyInset, b.y + 80 + 20 * static_cast<float>(i), Align::Left,
+                largeBody ? TextStyleId::ValueS : TextStyleId::Body, p.text2, req_.lines[i]);
+    if (p.hdslave)
+    {
+        const float footerY = buttonRect(0, ctx.measure).y - tk::space[3];
+        dl.fill({b.x + 2, footerY, b.w - 4, b.bottom() - footerY - 2}, p.surface1);
+    }
     for (int i = 0; i < static_cast<int>(req_.buttons.size()); ++i)
     {
         const auto& btn = req_.buttons[static_cast<std::size_t>(i)];

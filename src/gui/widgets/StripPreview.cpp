@@ -1,5 +1,6 @@
 #include "gui/widgets/StripPreview.h"
 
+#include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 
 #include <algorithm>
@@ -21,9 +22,10 @@ void StripPreview::draw(DrawList& dl, const UiContext& ctx, const StripPreviewMo
 {
     const auto& p = ctx.palette;
     const float cx = kPanel.x + kPanel.w / 2;
-    dl.fill(kPanel, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.text(cx, 172, Align::Centre, TextStyleId::Caption, p.text2, "STRIP PREVIEW");
-    dl.text(cx, 204, Align::Centre, TextStyleId::Caption, p.text3, "TOP");
+    dl.text(cx, 204, Align::Centre, p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3,
+            "TOP");
     dl.text(cx, 226, Align::Centre, TextStyleId::ValueS, m.empty ? p.text3 : p.text1, m.topText);
     const int live = m.livePosition >= 0 ? std::clamp(m.livePosition * 8 / 128, 0, 7) : -1;
     for (int k = 0; k < 8; ++k)
@@ -43,7 +45,8 @@ void StripPreview::draw(DrawList& dl, const UiContext& ctx, const StripPreviewMo
     }
     if (live >= 0) // 2 lpx playhead line on the touched zone's top edge
         dl.fill({cx - 32, zone(live).y - 4, 64, 2}, p.playhead);
-    dl.text(cx, 564, Align::Centre, TextStyleId::Caption, p.text3, "BOTTOM");
+    dl.text(cx, 564, Align::Centre, p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3,
+            "BOTTOM");
     dl.text(cx, 586, Align::Centre, TextStyleId::ValueS, m.empty ? p.text3 : p.text1, m.bottomText);
 }
 } // namespace gui

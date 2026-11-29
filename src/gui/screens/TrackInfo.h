@@ -5,6 +5,7 @@
 
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
+#include "gui/theme/Theme.h"
 
 #include <cmath>
 #include <string_view>
@@ -44,6 +45,13 @@ inline int padColour(ScreenHost& host, int track) noexcept
         return track;
     const int v = static_cast<int>(std::lround(trackParam(host, "track.colour", track)));
     return (v & (base::kTracks - 1)) + 1;
+}
+
+// Track t's pad colour as the current skin draws it (theme::trackColour of the THEME's palette): the track's ink on
+// its screens (waveforms, envelopes, frames), so HDSLAVE shows its own inks.
+inline std::uint32_t padInk(ScreenHost& host, int track, bool dim = false) noexcept
+{
+    return theme::trackColour(theme::palette(host.state().skin), padColour(host, track), dim);
 }
 
 // Track mode in v1's order (Sample 0, Midi 1, Thru 2, Instrument 3) — the screens' branches were written against it —

@@ -2,11 +2,15 @@
 """Writes the app-info ELF note: the name, version, id and icon the boot menu shows without running the program.
 
     tools/gen/gen_app_info.py ICON.png OUT.cpp NAME VERSION ID [--size 128]
-    tools/gen/gen_app_info.py --check PROGRAM          print the note of a built program (exit 1 without one)
+    tools/gen/gen_app_info.py --check PROGRAM          print the note of a built program (exit 1 without one): its
+                                                       name, version, id and icon size, then the SHA-256 of the icon's
+                                                       pixels as the note carries them
 
-Called by src/app/CMakeLists.txt. The output defines one object in the section .note.appinfo, which the assembler marks
-SHT_NOTE and the linker maps into a PT_NOTE segment, so the boot menu (github.com/freesp16/bootmenu, docs/apps.md
-"Name, version and icon inside the program") finds it through the program headers alone; strip keeps it.
+Called by src/app/CMakeLists.txt with NAME = APP_DISPLAY_NAME, the name the menu shows (the menu's id is the
+program's file name, which the note does not change). The output defines one object in the section .note.appinfo,
+which the assembler marks SHT_NOTE and the linker maps into a PT_NOTE segment, so the boot menu
+(github.com/freesp16/bootmenu, docs/apps.md "Name, version and icon inside the program") finds it through the program
+headers alone; strip keeps it.
 
 Note layout (little-endian, 4-byte aligned; the standard ELF note header, then the descriptor):
 
@@ -25,10 +29,12 @@ Note layout (little-endian, 4-byte aligned; the standard ELF note header, then t
 
 The menu finds the pixels at the header length, so one that reads only the first 128 bytes still shows the icon.
 
-The PNG decoder is plain Python + zlib (8-bit RGB/RGBA, not interlaced), so the build needs no imaging library.
+The PNG decoder is plain Python + zlib (8-bit RGB, RGBA or palette, not interlaced), so the build needs no imaging
+library; tools/gen/gen_image.py uses it too.
 The icon is shrunk by an integer factor with an alpha-weighted box filter.
 """
 import argparse
+import hashlib
 import struct
 import sys
 import zlib
@@ -39,20 +45,27 @@ def read_png(path):
     data = Path(path).read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         sys.exit(f"{path}: not a PNG file")
-    pos, idat, w = 8, bytearray(), 0
+    pos, idat, w, palette = 8, bytearray(), 0, None
     while pos < len(data):
         n, kind = struct.unpack(">I4s", data[pos:pos + 8])
         body = data[pos + 8:pos + 8 + n]
         pos += 12 + n
         if kind == b"IHDR":
             w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            if depth != 8 or ctype not in (2, 6) or interlace:
-                sys.exit(f"{path}: need an 8-bit RGB or RGBA PNG, not interlaced")
-            bpp = 4 if ctype == 6 else 3
+            if depth != 8 or ctype not in (2, 3, 6) or interlace:
+                sys.exit(f"{path}: need an 8-bit RGB, RGBA or palette PNG, not interlaced")
+            bpp = {2: 3, 3: 1, 6: 4}[ctype]
+        elif kind == b"PLTE":
+            palette = [bytes(body[i:i + 3]) + b"\xff" for i in range(0, len(body) - 2, 3)]
+        elif kind == b"tRNS" and palette is not None:
+            for i, a in enumerate(body[:len(palette)]):
+                palette[i] = palette[i][:3] + bytes([a])
         elif kind == b"IDAT":
             idat += body
         elif kind == b"IEND":
             break
+    if bpp == 1 and palette is None:
+        sys.exit(f"{path}: a palette PNG without PLTE")
     raw = zlib.decompress(bytes(idat))
     stride = w * bpp
     out = bytearray(w * h * 4)
@@ -82,7 +95,13 @@ def read_png(path):
             sys.exit(f"{path}: bad PNG filter {f}")
         for x in range(w):
             s = x * bpp
-            out[(y * w + x) * 4:(y * w + x) * 4 + 4] = line[s:s + 3] + (bytes([line[s + 3]]) if bpp == 4 else b"\xff")
+            if bpp == 1:
+                if line[s] >= len(palette):
+                    sys.exit(f"{path}: a pixel outside the palette")
+                rgba = palette[line[s]]
+            else:
+                rgba = line[s:s + 3] + (bytes([line[s + 3]]) if bpp == 4 else b"\xff")
+            out[(y * w + x) * 4:(y * w + x) * 4 + 4] = rgba
         prev = line
     return w, h, out
 
@@ -148,6 +167,7 @@ def check(path):
                 first_frame = header >= 132 and d[128:132] == b"FRM1"
                 print(f"app-info: {text(8, 56)} {text(56, 80)} ({text(80, 120)}), icon {w} x {h}"
                       + (", first-frame receipt" if first_frame else ""))
+                print(f"app-info icon: sha256 {hashlib.sha256(d[header:header + w * h * 4]).hexdigest()}")
                 return
             pos = desc + ((descsz + 3) & ~3)
     sys.exit(f"{path}: no app-info note in its PT_NOTE segments")

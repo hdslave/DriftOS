@@ -61,12 +61,17 @@ endif()
 
 # The boot menu's app-info note in the program (tools/gen/gen_app_info.py): read back as the menu reads it, with the
 # FRM1 flag (the first-frame receipt, tools/launch-transition/README.md). A file check, so cross builds run it on the
-# host too.
+# host too. The menu shows this fork as hdslaveOS-16 with hdslave's logo (the icon's pixels at 128 x 128, from
+# resources/icons/app-icon.png); the program's id stays the project's.
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:freesp16>)
 set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info: freesp16 ${PROJECT_VERSION} \\(org.freesp16.app\\), icon 128 x 128, first-frame")
+                     "app-info: hdslaveOS-16 ${PROJECT_VERSION} \\(org.freesp16.app\\), icon 128 x 128, first-frame")
+add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
+                                           $<TARGET_FILE:freesp16>)
+set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
+                     "app-info icon: sha256 73672db0cceaba3b54d528a5acc6e9ec270e748638bb1489f37f67d340aa3cfe")
 
 # CLAP host (src/plugin): the test plug-ins are built as .clap modules next to each other; the tests load them.
 set(APP_CLAP_FIXTURE_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-fixtures)

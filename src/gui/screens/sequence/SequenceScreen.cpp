@@ -239,7 +239,7 @@ private:
         if (bar_ > barCount())
             bar_ = barCount();
         m.bar = bar_;
-        m.colour = theme::trackColour(padColour(h, t));
+        m.colour = padInk(h, t);
         m.muted = st.tracks[static_cast<std::size_t>((t - 1) & (base::kTracks - 1))].muted;
         for (int n = 0; n < kStepsPerBar; ++n)
             m.cells[static_cast<std::size_t>(n)] = v.cells[static_cast<std::size_t>(firstStep() + n)];

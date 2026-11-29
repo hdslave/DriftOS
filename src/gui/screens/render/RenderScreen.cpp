@@ -109,7 +109,7 @@ public:
         if (! arrangementAvailable())
             mem.mode = 0;
         const int focus = mem.focus;
-        dl.fill({16, 152, 776, 456}, p.surface1, tk::radiusM);
+        draw::plotPanel(dl, p, {16, 152, 776, 456}, tk::radiusM);
         dl.stroke({16.5f, 152.5f, 775, 455}, p.border, 1, tk::radiusM);
         caption(dl, ctx, 32, 172, 744, "RENDERED TARGET", p.surface1);
         caption(dl, ctx, 32, 200, 744, "MIX", p.surface1);
@@ -421,8 +421,7 @@ private:
     {
         const auto& p = ctx.palette;
         dl.fill(r, disabled ? p.surface1 : p.surface2, tk::radiusS);
-        dl.fill({r.x + 12, r.y + 7, r.w - 24, 4}, on && ! disabled ? p.accent : (disabled ? p.border : p.borderStrong),
-                2);
+        draw::toggleLamp(dl, p, {r.x + 12, r.y + 7, r.w - 24, 4}, on && ! disabled, p.accent, disabled);
         const auto ink = disabled ? p.text3 : p.text1;
         const float cy = r.y + r.h / 2 + 4;
         if (l2.empty())

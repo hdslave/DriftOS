@@ -39,6 +39,10 @@ private:
     ButtonModel model_;
 };
 
+// A key's legend style: Label, or on the HDSLAVE panel the largest of Value S and Body whose measured ink fits the key
+// with a 12 lpx inset on either side (Label when neither does).
+TextStyleId controlLabelStyle(const UiContext&, std::string_view legend, float keyWidth);
+
 // A hit rectangle grown to the 44 × 44 minimum around a smaller visual (UID-340).
 RectF hitArea(RectF visual) noexcept;
 inline bool contains(const RectF& r, float x, float y) noexcept

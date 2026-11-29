@@ -63,8 +63,9 @@ void CcCard::draw(DrawList& dl, const UiContext& ctx, const CcCardModel& m)
     dl.fill(r, p.surface2, tk::radiusM);
     char text[24];
     std::snprintf(text, sizeof text, "PARAMETER%d", (m.index & 7) + 1);
-    dl.text(r.x + 100, r.y + 20, Align::Centre, TextStyleId::Caption, p.text2, text);
-    dl.fill({r.x + 12, r.y + 40, 176, 268}, p.surface1, tk::radiusS);
+    dl.text(r.x + 100, r.y + 20, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption, p.text2,
+            text);
+    draw::plotPanel(dl, p, {r.x + 12, r.y + 40, 176, 268}, tk::radiusS);
     if (m.cc >= 0)
     {
         std::snprintf(text, sizeof text, "CC #%d", m.cc & 127);
@@ -78,12 +79,13 @@ void CcCard::draw(DrawList& dl, const UiContext& ctx, const CcCardModel& m)
     if (m.focused)
     {
         draw::focusRing(dl, p, r, tk::radiusM);
-        ModuleCard::cornerTriangle(dl, r, p.accent);
+        if (! p.hdslave)
+            ModuleCard::cornerTriangle(dl, r, p.accent);
     }
     // ACTIVE toggle (controls.md Toggle): surface-2, LED 168 × 4 at y + 8, label centred.
     const auto t = toggle(m.index);
     dl.fill(t, p.surface2, tk::radiusS);
-    dl.fill({t.x + 16, t.y + 8, t.w - 32, 4}, m.active ? p.accent : p.borderStrong, 2);
+    draw::toggleLamp(dl, p, {t.x + 16, t.y + 8, t.w - 32, 4}, m.active, p.accent);
     dl.text(t.x + t.w / 2, t.y + t.h / 2 + 4, Align::Centre, TextStyleId::Label, p.text1, "ACTIVE");
 }
 } // namespace gui

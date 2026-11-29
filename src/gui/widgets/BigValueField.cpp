@@ -22,9 +22,14 @@ bool stepperShown(const BigValueModel& m) noexcept
 void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigValueModel& m)
 {
     const auto& p = ctx.palette;
-    dl.fill(r, p.surface2, tk::radiusM);
+    if (p.hdslave)
+        draw::plotPanel(dl, p, r, tk::radiusM);
+    else
+        dl.fill(r, p.surface2, tk::radiusM);
     const float cy = r.y + 84;
-    const float right = r.x + m.split;
+    // Keep the leading digit aligned with the panel inset as the field gains and loses its stepper.
+    const float right =
+        p.hdslave && ctx.measure ? r.x + 32 + ctx.measure(TextStyleId::Display, m.whole) : r.x + m.split;
     dl.text(right, cy, Align::Right, TextStyleId::Display, m.disabled ? p.text2 : p.text1, m.whole);
     if (! m.fraction.empty())
         dl.text(right + m.fractionGap, cy + m.fractionDy, Align::Left, TextStyleId::ValueL, p.text2, m.fraction);
@@ -34,7 +39,16 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
         dl.fill({r.x + 12, r.y + 12, w, 22}, p.surface3, tk::radiusXs);
         dl.text(r.x + 12 + w / 2, r.y + 23, Align::Centre, TextStyleId::Caption, p.text1, m.badge);
     }
-    if (stepperShown(m))
+    if (stepperShown(m) && p.hdslave)
+    {
+        const float x = r.right() - 64;
+        dl.fill({x, r.y + 4, 60, r.h - 8}, p.surface2);
+        draw::vline(dl, x, r.y + 4, r.bottom() - 4, p.border);
+        draw::hline(dl, x + 10, r.right() - 14, r.y + r.h / 2, p.borderStrong);
+        dl.text(x + 30, r.y + r.h / 4, Align::Centre, TextStyleId::Value, p.text2, "+");
+        dl.text(x + 30, r.y + r.h * 0.75f, Align::Centre, TextStyleId::Value, p.text2, "\xE2\x88\x92");
+    }
+    else if (stepperShown(m))
     {
         // A 2 lpx arc of radius 64 from (x + 280, y + 24) to (x + 280, y + 136), bulging right (mockup path).
         const float ax = r.x + 249, ay = r.y + 80, rad = 64;
@@ -57,6 +71,8 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
     }
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusM);
+    else if (p.hdslave)
+        dl.stroke(r, p.border, 1.6f, tk::radiusM);
 }
 
 int BigValueField::stepAt(RectF r, const BigValueModel& m, float x, float y) noexcept

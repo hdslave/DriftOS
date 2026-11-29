@@ -127,7 +127,7 @@ void RingView::update() noexcept
 void RingView::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    dl.fill(kRect, p.surface1, tk::radiusM);
+    draw::plotPanel(dl, p, kRect, tk::radiusM);
     if (feed_.ring == nullptr || fpc_ <= 0)
         return;
     const double bar = fpc_ * kColumns / 8.0;
@@ -229,7 +229,7 @@ void TakeStrip::draw(DrawList& dl, const UiContext& ctx, const TakeStripModel& m
 {
     const auto& p = ctx.palette;
     const auto r = kRect;
-    dl.fill(r, p.surface1, tk::radiusS);
+    draw::plotPanel(dl, p, r, tk::radiusS);
     dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text3, "LAST TAKE");
     if (! m.hasTake)
         return;

@@ -4,6 +4,7 @@
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
 #include "gui/theme/Draw.h"
+#include "gui/theme/ThemeArt.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/Dialog.h"
 #include "gui/widgets/GridPopup.h"
@@ -86,6 +87,9 @@ Shell::Shell(ShellConfig cfg)
     stack_.reserve(4);
     closing_.reserve(4);
     state_.tracks[0].hasContent = false;
+    // THEME (UID-051): the saved choice (or the setting's default) from the start, as the UTILITY row shows it.
+    if (values_ != nullptr && values_->spec("ui.theme") != nullptr)
+        state_.skin = theme::skinFromPreference(values_->get("ui.theme", 0));
     enterScreen(0);
 }
 
@@ -457,9 +461,12 @@ void Shell::frame(DrawList& dl, double nowMs)
     feeds_.poll(nowMs, &state_);
     updateFrameModels(nowMs);
 
-    const auto& base = theme::palette(state_.dark);
+    const auto& base = theme::palette(state_.skin);
     auto ctx = context(base, nowMs);
+    dl.setSquareCorners(base.hdslave);
     dl.fill(L::canvas, base.bg);
+    if (base.hdslave) // the panel-sized backdrop under everything, never faded
+        theme::drawFlare(dl, L::canvas);
 
     // Body, with the screen push/pop transition: cross-fade + 16 lpx slide in the direction of travel (motion.slow).
     const double slowMs = state_.reduceMotion ? 0 : tk::motionSlowMs;
@@ -472,7 +479,10 @@ void Shell::frame(DrawList& dl, double nowMs)
         t < 1 && screenDirection_ != 0 ? L::screenSlide * (1 - t) * static_cast<float>(screenDirection_) : 0;
     auto& target = slide != 0 ? slideList_ : dl;
     if (slide != 0)
+    {
         slideList_.clear();
+        slideList_.setSquareCorners(base.hdslave);
+    }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
         const auto& item = rail_[i];
@@ -779,7 +789,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (y >= L::contextY && y < L::bodyY)
     {
-        contextAction(contextBar_.hit(x, y));
+        contextAction(contextBar_.hit(x, y, ctx.palette.classic)); // the Classic header's keys sit elsewhere
         return;
     }
     for (int i = 0; i < static_cast<int>(rail_.size()); ++i)
@@ -852,7 +862,7 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
     changedSinceFrame_ = true;
     interruptAnimations();
     eraseClosedPopups();
-    auto ctx = context(theme::palette(state_.dark), nowMs_);
+    auto ctx = context(theme::palette(state_.skin), nowMs_);
 
     if (e.control == Control::Shift && (e.kind == Kind::Press || e.kind == Kind::Release))
     {

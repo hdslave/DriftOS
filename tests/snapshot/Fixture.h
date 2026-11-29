@@ -1,6 +1,8 @@
 // The v2 side of the snapshot comparison: a Shell with every screen, a table ParamSource over the parameter catalogue
-// (catalogue defaults and the default project's pad colours, as v1's fixture read its ParamRegistry defaults) and v1's demo tracks (v1
-// tests/snapshot/frame/Fixture.h homeTracks), settled with two frames one second apart as v1's capture did.
+// (catalogue defaults and the default project's pad colours, as v1's fixture read its ParamRegistry defaults) and v1's
+// demo tracks (v1 tests/snapshot/frame/Fixture.h homeTracks), settled with two frames one second apart as v1's capture
+// did. The reference frames are the DARK theme's: the fixture starts with THEME set to DARK (HDSLAVE is the default),
+// unless a test asks for the default.
 #pragma once
 
 #include "gui/core/Columns.h"
@@ -109,8 +111,10 @@ struct ShellFixture
     std::vector<std::string> log;
     std::map<std::string, const void*, std::less<>> views; // demo view structs by name (the screens' fixtures)
 
-    ShellFixture()
+    explicit ShellFixture(bool darkReference = true)
     {
+        if (darkReference)
+            values.set("ui.theme", 0, 0); // a saved DARK: the reference frames' palette
         gui::screens::registerAll(screens, bodies);
         gui::screens::registerPopups(popups);
         gui::ShellConfig cfg;
