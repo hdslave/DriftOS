@@ -90,6 +90,39 @@ TEST_CASE("bundle: a project saves into 18 files and opens as saved", "[services
     CHECK(readText(bundle / "scene-03.cbor") == before);
 }
 
+TEST_CASE("bundle: the delays' MODE (the slot's type1) saves and opens in every slot and in a slot's memory",
+          "[services][bundle]")
+{
+    const auto dir = scratch("delay-mode");
+    const auto bundle = dir / "Delay.sixteen";
+    auto p = model::newProject();
+    auto& sc = p->scenes[2];
+    auto& ins = sc.tracks[4].insertFx;
+    ins[0].type = ins[1].type = model::EffectType::InsertDelay;
+    ins[1].type1 = 1; // TAPE on FX2, DIGITAL on FX1
+    sc.sendFx.type = sc.masterFx.type = model::EffectType::SendDelay;
+    sc.sendFx.type1 = sc.masterFx.type1 = 1;
+    // a delay set to TAPE, then replaced by REVERB in the same slot: its settings wait in the slot's memory (FX-007)
+    auto& other = sc.tracks[5].insertFx[0];
+    other.type = model::EffectType::Reverb;
+    model::EffectSettings kept;
+    kept.type = model::EffectType::InsertDelay;
+    kept.type1 = 1;
+    other.memory.push_back(kept);
+    REQUIRE(saveBundle(*p, bundle).ok());
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    const auto& back = opened.value().project->scenes[2];
+    CHECK(back.tracks[4].insertFx[0].type1 == 0);
+    CHECK(back.tracks[4].insertFx[1].type1 == 1);
+    CHECK(back.sendFx.type1 == 1);
+    CHECK(back.masterFx.type1 == 1);
+    REQUIRE(back.tracks[5].insertFx[0].memory.size() == 1);
+    CHECK(back.tracks[5].insertFx[0].memory[0].type == model::EffectType::InsertDelay);
+    CHECK(back.tracks[5].insertFx[0].memory[0].type1 == 1);
+    CHECK(*opened.value().project == *p);
+}
+
 TEST_CASE("bundle: a save rewrites only the dirty chunks", "[services][bundle]")
 {
     const auto dir = scratch("dirty");
