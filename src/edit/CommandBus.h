@@ -7,6 +7,9 @@
 //
 // A group (beginGroup/endGroup) is one undo step: a recording pass (SHIFT+REC undoes the last pass), a multi-cell
 // edit. Inside it, consecutive inverses of the same target merge with no time window; undo() ends an open group first.
+//
+// The guard (setGuard) may refuse a command before it runs — a new one, or the history entry undo() / redo() would run
+// next (that entry stays where it is) — e.g. a swap that would move a live take off its track.
 #pragma once
 
 #include "edit/ChangeSet.h"
@@ -35,6 +38,7 @@ public:
     using ApplyHook = std::function<void(const ChangeSet&, const model::Project&)>;
     using Observer = std::function<void(const ChangeSet&)>;
     using Clock = std::function<double()>; // milliseconds, monotonic
+    using Guard = std::function<bool(const Command&)>; // true: refused, it does not run
 
     explicit CommandBus(std::unique_ptr<model::Project> project = nullptr); // null: a new project
     ~CommandBus();
@@ -49,8 +53,8 @@ public:
     // is another one before observers hear it at the next flush().
     std::uint64_t generation() const noexcept { return generation_; }
 
-    void execute(std::unique_ptr<Command> cmd);
-    bool undo();
+    bool execute(std::unique_ptr<Command> cmd); // false: null, or refused by the guard
+    bool undo();                                // false: nothing to undo, or refused by the guard
     bool redo();
     bool canUndo() const noexcept { return history_.canUndo() || openGroupHasEdits(); }
     bool canRedo() const noexcept { return history_.canRedo(); }
@@ -76,6 +80,7 @@ public:
     const DirtyChunks& dirtyChunks() const noexcept { return chunks_; }
 
     void setApplyHook(ApplyHook hook) { hook_ = std::move(hook); }
+    void setGuard(Guard guard) { guard_ = std::move(guard); } // null: everything runs
     void setClock(Clock clock);
     // Observers hear the normalised batch of everything applied since the last flush(); ones added during a delivery
     // hear the next batch, ones removed during it are skipped at once.
@@ -105,6 +110,7 @@ private:
     UndoStack history_;
     Clock clock_;
     ApplyHook hook_;
+    Guard guard_;
     ChangeSet scratch_, batch_, delivering_;
     DirtyChunks chunks_ {};
     std::unique_ptr<CommandGroup> group_;

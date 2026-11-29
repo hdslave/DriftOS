@@ -191,13 +191,7 @@ struct FrameState
     AfsValues afs;
 
     const model::Project& project() const { return ctx.bus->project(); }
-    bool run(std::unique_ptr<edit::Command> c)
-    {
-        if (! c)
-            return false;
-        ctx.bus->execute(std::move(c));
-        return true;
-    }
+    bool run(std::unique_ptr<edit::Command> c) { return ctx.bus->execute(std::move(c)); } // false: none, or refused
     // The current scene / pattern (0-based): the UI's (which follows the engine), else the model's.
     std::pair<int, int> current() const
     {

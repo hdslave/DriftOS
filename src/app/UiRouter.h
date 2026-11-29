@@ -72,6 +72,9 @@ struct AppContext
     PluginHost* plugins = nullptr;         // PLUGIN tracks' CLAP host (null: plugins=0, tests)
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
     gui::ScreenHost* host = nullptr;
+    // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
+    // being recorded (the sampling session sets it). "" or null: it may.
+    std::function<std::string()> projectChangeBlocked;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };

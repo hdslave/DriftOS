@@ -303,3 +303,72 @@ TEST_CASE("edit: random edits all undo to the start and redo to the end, exactly
         CHECK(edits == 400);
     }
 }
+
+TEST_CASE("edit: the guard refuses a command before it runs, and holds back the undo or redo it refuses", "[edit]")
+{
+    Fixture f;
+    const edit::Command* seen = nullptr;
+    bool refuse = false;
+    f.bus.setGuard([&](const edit::Command& c) {
+        seen = &c;
+        return refuse;
+    });
+    const auto before = f.track(2, 3).name;
+    const auto slot = edit::trackSlot(base::SceneIndex {2}, base::TrackIndex {3});
+    auto renamed = std::make_unique<model::Track>(f.track(2, 3));
+    renamed->name = "KICK";
+    REQUIRE(f.bus.execute(edit::makeExchange("PASTE TRACK", slot, std::move(renamed))));
+    CHECK(f.track(2, 3).name == "KICK");
+
+    refuse = true;
+    auto other = std::make_unique<model::Track>(f.track(2, 3));
+    other->name = "SNARE";
+    CHECK_FALSE(f.bus.execute(edit::makeExchange("PASTE TRACK", slot, std::move(other))));
+    CHECK(f.track(2, 3).name == "KICK"); // nothing ran, nothing recorded
+    CHECK(f.bus.history().undoDepth() == 1);
+    seen = nullptr;
+    CHECK_FALSE(f.bus.undo()); // the guard is asked about the entry undo would run, which stays
+    CHECK(seen == f.bus.history().nextUndo());
+    CHECK(f.track(2, 3).name == "KICK");
+    CHECK(f.bus.history().undoDepth() == 1);
+    refuse = false;
+    REQUIRE(f.bus.undo());
+    CHECK(f.track(2, 3).name == before);
+    refuse = true;
+    CHECK_FALSE(f.bus.redo());
+    CHECK(f.bus.history().redoDepth() == 1);
+    refuse = false;
+    REQUIRE(f.bus.redo());
+    CHECK(f.track(2, 3).name == "KICK");
+    f.bus.setGuard(nullptr);
+    CHECK(f.bus.undo());
+}
+
+TEST_CASE("edit: collectExchanged names the scenes and tracks a command replaces whole, also inside groups", "[edit]")
+{
+    Fixture f;
+    auto g = std::make_unique<edit::CommandGroup>("SWAP SCENE");
+    g->add(edit::makeExchange("SWAP SCENE", edit::sceneSlot(base::SceneIndex {1}),
+                              std::make_unique<model::Scene>(f.bus.project().scenes[4])));
+    g->add(edit::makeExchange("SWAP SCENE", edit::trackSlot(base::SceneIndex {4}, base::TrackIndex {7}),
+                              std::make_unique<model::Track>(f.track(1, 7))));
+    g->add(std::make_unique<SetParam>(ParamId::TrackVolume, at(5, 5), 90)); // a value edit: not an exchange
+    edit::ChangeSet out;
+    edit::collectExchanged(*g, out);
+    REQUIRE(out.structural().size() == 2);
+    CHECK(out.structural()[0].kind == edit::Structure::Scene);
+    CHECK(out.structural()[0].scope.scene.value() == 1);
+    CHECK(out.structural()[1].kind == edit::Structure::Track);
+    CHECK(out.structural()[1].scope.scene.value() == 4);
+    CHECK(out.structural()[1].scope.track.value() == 7);
+    CHECK(out.params().empty());
+    out.clear();
+    edit::collectExchanged(SetParam(ParamId::TrackVolume, at(1, 1), 50), out);
+    CHECK(out.empty());
+    // An exchange's inverse is an exchange of the same slot: the history entry names it too.
+    f.bus.execute(std::move(g));
+    out.clear();
+    REQUIRE(f.bus.history().nextUndo() != nullptr);
+    edit::collectExchanged(*f.bus.history().nextUndo(), out);
+    CHECK(out.structural().size() == 2);
+}
