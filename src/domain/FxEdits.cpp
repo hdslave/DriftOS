@@ -245,7 +245,8 @@ bool setFxKnob(edit::CommandBus& bus, int slot, int scene, int track, int k, dou
             next.shiftParams.emplace();
             for (const auto& d : set->params)
                 if (d.k >= base::kKnobs && d.k < base::kEffectKnobs)
-                    (*next.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] = fx::defaultFor(d, bit);
+                    (*next.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] =
+                        static_cast<double>(fx::defaultFor(d, bit));
         }
         (*next.shiftParams)[static_cast<std::size_t>(k - base::kKnobs)] = value;
     }
