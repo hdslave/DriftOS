@@ -17,7 +17,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 3
+    "importer": 4
   },
   "scenes": {
     "0": {
@@ -3386,6 +3386,22 @@
         "type": 7
       }
     }
+  },
+  "arrangement": {
+    "sections": [
+      {
+        "scene": 1,
+        "pattern": 2,
+        "repeats": 2,
+        "bpm": 128
+      },
+      {
+        "scene": 3,
+        "pattern": 4,
+        "repeats": 4
+      },
+      {}
+    ]
   },
   "ribbon": {
     "user": {
