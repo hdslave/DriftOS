@@ -21,6 +21,7 @@ constexpr double kQuartersPerStep = 0.25; // one step = 1/16 note (SEQ-002)
 constexpr int kStepsPerBeat = 4, kBeatsPerBar = 4, kStepsPerBar = kStepsPerBeat * kBeatsPerBar;
 constexpr double kQuartersPerBar = 4.0;
 constexpr double kMinBpm = 40.0, kMaxBpm = 300.0; // the project.tempo range (params catalogue), 0.1 BPM resolution
+constexpr double kMinArrangementBpm = 20.0;
 
 struct Position // 1-based, BAR:BEAT:STEP (SYN-006)
 {
@@ -55,12 +56,12 @@ constexpr Position toPosition(double ppqInPattern) noexcept
 
 constexpr double ppqPerFrame(double bpm, double sampleRate) noexcept { return bpm / (60.0 * sampleRate); }
 
-// A BPM on the 0.1 grid inside 40.0–300.0; NaN gives the default 120.
-constexpr double clampBpm(double bpm) noexcept
+// A BPM on the 0.1 grid within [minimum, kMaxBpm]; NaN gives the default 120.
+constexpr double clampBpm(double bpm, double minimum = kMinBpm) noexcept
 {
     if (! (bpm == bpm))
         return 120.0;
-    const double b = bpm < kMinBpm ? kMinBpm : (bpm > kMaxBpm ? kMaxBpm : bpm);
+    const double b = bpm < minimum ? minimum : (bpm > kMaxBpm ? kMaxBpm : bpm);
     return static_cast<double>(detail::floorToInt(b * 10.0 + 0.5)) / 10.0;
 }
 

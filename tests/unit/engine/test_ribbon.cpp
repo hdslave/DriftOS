@@ -529,7 +529,7 @@ TEST_CASE("ribbon.input: the strip stream and pad pressure, routed like a press"
     CHECK(r.position() == 100); // a release keeps the last position
     r.onStrip(300, true);
     CHECK(r.position() == 127); // clamped
-    // Pressure: PLAY = the pad's track; SCALE = the selected track; TRACK = nothing.
+    // Pressure: PLAY and TRACK use the pad's track; SCALE uses the selected track.
     r.setMode(Mode::Repeat);
     press(r, 3, true, 100);
     press(r, 9, true, 100);
@@ -538,13 +538,15 @@ TEST_CASE("ribbon.input: the strip stream and pad pressure, routed like a press"
     pads.selected = 9;
     r.onPadPressure(0, 20, pads);
     pads.mode = engine::notes::PadMode::Track;
-    r.onPadPressure(9, 99, pads);
+    r.onPadPressure(3, 61, pads);
+    pads.mode = engine::notes::PadMode::Mute;
+    r.onPadPressure(9, 70, pads);
     Hits h;
     for (long n = 1; n < 200; ++n)
         r.collect(block(n, 120.0, true), h);
     REQUIRE_FALSE(h.events.empty());
     for (const auto& e : h.events)
-        CHECK(e.velocity == (e.track == 3 ? 50 : 20));
+        CHECK(e.velocity == (e.track == 3 ? 61 : 20));
 }
 
 TEST_CASE("ribbon.repeat: STOP silences held repeats and a fresh pad can still repeat", "[ribbon][stop-audio]")

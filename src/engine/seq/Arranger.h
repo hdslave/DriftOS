@@ -89,7 +89,7 @@ public:
     {
         double tempo = 0.0;
         if (settle(ctx, timing, tempoBefore, transport.bpm(), tempo))
-            transport.command(TransportCmd {TransportCmd::SetTempo, tempo});
+            transport.setArrangementTempo(tempo);
     }
 
     // ---- reads (audio thread; tests after the device stopped) ----

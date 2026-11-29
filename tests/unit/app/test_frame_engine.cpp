@@ -139,6 +139,49 @@ TEST_CASE("Frame area + engine: the saved selection and the arrangement")
     CHECK(r.settings().currentPattern == 3);
 }
 
+TEST_CASE("Frame area + engine: the song owns tempo and pattern changes while it plays", "[arranger]")
+{
+    const float bpm = GENERATE(96.0f, 30.0f);
+    auto p = model::newProject();
+    p->scenes[0].patterns[0].length = 1;
+    p->scenes[1].patterns[3].length = 1;
+    p->scenes[1].bpm = 177.0;
+    p->arrangement.sections = {{0, 0, 2, static_cast<double>(bpm)}, {1, 3, 2, {}}};
+    p->settings.playArrangement = true;
+    Rig r(std::move(p));
+    r.run(16);
+    CHECK(r.host.feed().bpm == bpm);
+
+    auto chain = std::make_unique<engine::seq::ChainPlan>();
+    chain->length = 2;
+    chain->patterns[0] = 0;
+    chain->patterns[1] = 5;
+    REQUIRE(r.host.bridge().install(engine::bridge::InstallKind::Chain, 0, 0, std::move(chain)));
+    r.host.bridge().transport(engine::TransportCmd::Play);
+    r.run(8);
+    REQUIRE(r.host.feed().arrangerRow == 0);
+    CHECK_FALSE(r.cmd("scene.queue", 2, 2));
+
+    engine::bridge::SwitchMsg manual;
+    manual.scene = 5;
+    manual.pattern = 5;
+    REQUIRE(r.host.bridge().post(manual));
+    r.run(8);
+    CHECK(r.host.feed().pendingPattern == -1);
+    for (int i = 0; i < 64 && r.host.feed().arrangerRemaining == 2; ++i)
+        r.run(8);
+    REQUIRE(r.host.feed().arrangerRow == 0);
+    CHECK(r.host.feed().arrangerRemaining == 1);
+    CHECK(r.host.feed().pattern == 0);
+    for (int i = 0; i < 64 && r.host.feed().arrangerRow == 0; ++i)
+        r.run(8);
+    const auto feed = r.host.feed();
+    CHECK(feed.arrangerRow == 1);
+    CHECK(feed.scene == 1);
+    CHECK(feed.pattern == 3);
+    CHECK(feed.bpm == bpm);
+}
+
 TEST_CASE("EngineHost: the unit's codec group maps PHONES, FILTER SEND and the filter's return", "[app][engine]")
 {
     const app::EngineHost desktop {12, 4, 44100.0};

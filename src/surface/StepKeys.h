@@ -51,7 +51,7 @@ public:
     bool ownsStepKeys() const noexcept { return mode_ != KeyMode::Off; }
     bool patternHeld() const noexcept { return patternDown_; }
     int heldStep() const noexcept { return heldStep_; }
-    int shownBar() const noexcept { return shownBar_; } // 1–4
+    int shownBar() const noexcept; // 1–4, within the current pattern
     int shownScene() const noexcept;
 
     // The step, SCENE / PATTERN and BAR key lamps (playStep: 0-based step of the current pattern, −1 = not playing).
@@ -68,6 +68,7 @@ private:
     int chosenScene_ = 0;
     bool patternDown_ = false, patternUsed_ = false;
     int heldStep_ = 0; // step entry: the key held (1–16), 0 = none
+    int heldPatternStep_ = 0;
     bool lockWritten_ = false;
     int shownBar_ = 1;
 };

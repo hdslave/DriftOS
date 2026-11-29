@@ -10,6 +10,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <cmath>
 
 using engine::midi_rt::Enable;
@@ -785,6 +786,68 @@ TEST_CASE("A.4 NOTE: C0-B9 (0-119), default C5 (60), a step's NOTE lock")
     CHECK(r.midi().track(0, 0).notes[0] == 119);
 }
 
+TEST_CASE("MIDI SCALE reports the selected track's sequenced pitches", "[scale-lamps]")
+{
+    Rig r;
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    const int output = GENERATE(0, 1, 2);
+    auto tx = engine::midi_rt::TxTrack {};
+    tx.notes = {60, 3, 18, 0};
+    midiTrack(r, 0, tx, type);
+    midiTrack(r, 1);
+    if (output == 1)
+        r.midi().setUnitOutPorts(0);
+    else if (output == 2)
+        r.midi().setEnable(true, Enable::NoteCc, false);
+    auto& router = r.e->router();
+    router.setPadMode(engine::notes::PadMode::Scale);
+
+    using model::LockSlot;
+    std::array<float, static_cast<std::size_t>(LockSlot::Count_)> values {};
+    values[static_cast<std::size_t>(LockSlot::MidiNote)] = 64.0f;
+    const engine::notes::LockSet locks {std::uint64_t {1} << static_cast<int>(LockSlot::MidiNote), values.data()};
+    engine::notes::NoteEvent step;
+    step.kind = NoteKind::Half;
+    step.source = NoteSource::Sequencer;
+    step.velocity = 100;
+    step.locks = &locks;
+    REQUIRE(router.push(step));
+    r.press(1, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    const auto& hits = r.midi().scalePadHits();
+    CHECK(hits.scene == 0);
+    CHECK(hits.track == 0);
+    CHECK(hits.blocks[0] == 0); // the other track's note
+    CHECK(hits.blocks[4] == 1); // the step lock, note 64
+    CHECK(hits.blocks[7] == (type == TrackType::Midi ? 1 : 0)); // a chord tone, absent on AS-1
+    const auto sent = r.sent(0x90);
+    if (output == 0)
+    {
+        REQUIRE(sent.size() == (type == TrackType::Midi ? 4 : 2));
+        CHECK(sent[0].bytes[1] == 64);
+    }
+    else
+        CHECK(sent.empty());
+
+    engine::AudioIO io;
+    io.frames = kBlock;
+    r.e->process(io);
+    const auto feed = r.e->uiFeed();
+    CHECK(feed.scalePads.track == 0);
+    CHECK(feed.scalePads.blocks[4] == 1); // short hits survive subsequent blocks until the UI reads them
+    router.setTrackParam(0, 0, engine::notes::TrackField::MidiScaleArea, -1.0f);
+    r.blocks(1);
+    CHECK(hits.blocks[4] == 0);
+    router.setSelected(1);
+    r.press(1, 0, 100, NoteSource::Retrigger);
+    r.blocks(1);
+    CHECK(hits.track == 1);
+    CHECK(hits.blocks[0] == r.e->blocks());
+    router.setPadMode(engine::notes::PadMode::Play);
+    r.blocks(1);
+    CHECK(hits.track == -1);
+}
+
 TEST_CASE("A.4 VELOCITY: OFF, 1-127, default 100; OFF = the pad / step velocity")
 {
     Rig r;
@@ -917,6 +980,13 @@ TEST_CASE("Drum Map pads send one assigned absolute note regardless of the MIDI 
     REQUIRE(r.e->router().pushLive(pad));
     r.blocks(1);
     CHECK(r.sent(0x90).empty());
+
+    r.e->router().setDrumNote(0, 0, 2, 72);
+    r.press(0, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    const auto& lights = r.midi().scalePadHits().blocks;
+    CHECK(lights[2] == r.e->blocks());
+    CHECK(lights[3] == 0);
 }
 
 TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift", "[pad-aftertouch]")

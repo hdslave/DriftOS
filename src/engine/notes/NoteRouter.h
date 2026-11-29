@@ -6,13 +6,13 @@
 //   note ids      every On carries a noteId (push assigns one when the producer did not); a pad's lift and a MIDI
 //                 note off send the Off of the note their press started (pads: per pad; MIDI: a polyphonic map
 //                 (port, channel, key) → note), so a late Off never cuts a newer note
-//   pad routing   PAD-001: PLAY = track n, TRACK / MUTE = no sound (the surface selects / mutes), SLICE = the
-//                 selected track playing the pad's slice (a slice-number lock, voice/SlicePadLocks.h; silent on note
+//   pad routing   PLAY / TRACK = the pad's track, MUTE = the surface's mute buttons, SLICE = the selected track
+//                 playing the pad's slice (a slice-number lock, voice/SlicePadLocks.h; silent on note
 //                 tracks), SCALE = the selected track at the pad's degree (SET SCALE, or SET SCALE (MIDI) on note
 //                 tracks, PAD-020). SHIFT + pad (not MUTE mode) pauses that track: its sounding note stops (Choke;
 //                 note tracks turn it into note offs) — A p.89. A pad's release goes to the track its press played.
 //   trigger mode  GATE: live notes are gated (released by their Off); TOGGLE: the first press starts a gated note,
-//                 the next press on that track releases it, lifts do nothing; a step's TRIGGER MODE lock overrides
+//                 the next press on that track releases it, lifts leave it latched; a step's TRIGGER MODE lock overrides
 //                 for its note. Sequencer notes are ONE SHOT unless the producer gated them (SEQ-015).
 //   choke         an On stops every other track of its choke group in the current scene with the voice's 2 ms fade
 //                 (TRK-020) — except that a muted track never chokes (MUTE MODE STOP SOUND and STOP STEPS, A p.23)
@@ -113,7 +113,7 @@ public:
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
     void setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept;
-    void setPadMode(PadMode) noexcept;
+    void setPadMode(PadMode, bool suppressPresses = false) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }
     void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
@@ -186,6 +186,7 @@ private:
     TrackSettings settings_[kScenes][kTracks];
     std::array<std::array<std::uint16_t, kChokeGroups>, kScenes> groups_ {}; // bit t = track t is in group g+1
     PadState pads_ {};
+    bool suppressPadPresses_ = false;
     struct HeldPad
     {
         std::int8_t track = -1; // −1: the pad has not started a note

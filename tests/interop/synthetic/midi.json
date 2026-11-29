@@ -29,7 +29,7 @@
             "13": {"raw": 10, "idx": 141}, "16": {"raw": 33, "idx": 144}, "17": {"raw": 44, "idx": 145},
             "18": {"raw": 55, "idx": 146}, "22": {"raw": 127, "idx": 150}}},
           {"step": 5, "track": 2, "type": 11},
-          {"step": 9, "track": 3, "type": 15, "locks": {"0": {"raw": 60, "idx": 128}, "4": {"raw": 127, "idx": 132}}},
+          {"step": 9, "track": 3, "type": 15, "locks": {"0": {"raw": 60, "idx": 128}, "4": {"raw": 0, "idx": 132}}},
           {"step": 13, "track": 3, "type": 8, "empty": true, "locks": {"17": {"raw": 100, "idx": 145}}},
           {"step": 2, "track": 2, "type": 15, "locks": {"9": {"raw": 3, "idx": 137}}}
         ]}

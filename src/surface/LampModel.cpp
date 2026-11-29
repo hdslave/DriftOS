@@ -6,6 +6,8 @@
 #include "surface/InputRouter.h"
 #include "surface/ShellPort.h"
 
+#include <algorithm>
+
 namespace surface
 {
 namespace
@@ -52,6 +54,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     const bool anySolo = perf_.anySolo(scene);
     const bool onSelected = pads_.padsShowSelected();
     const auto mode = lampMode(pads_.mode(), pads_.muteHeld());
+    const bool scalePlayback = mode == LampPadMode::Scale && feed.scaleScene == scene && feed.scaleTrack == selected;
     for (int pad = 0; pad < base::kPads; ++pad)
     {
         const int track = onSelected ? selected : pad;
@@ -60,6 +63,9 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.hasContent = look.hasContent;
         p.rgb = ledColour(look.colour);
         p.lastHitMs = onSelected ? pads_.lastPadHitMs(pad) : pads_.lastTrackHitMs(track);
+        if (scalePlayback)
+            if (const auto& hit = feed.scaleHitMs[static_cast<std::size_t>(pad)])
+                p.lastHitMs = std::max(p.lastHitMs, *hit);
         p.selected = track == selected;
         p.muted = look.muted;
         p.mutedLevel = options_.mutedPadLevel;

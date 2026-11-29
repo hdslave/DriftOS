@@ -4,7 +4,7 @@
 // handed to the engine per scene × track through an ObjectSwap; engine/voice/SliceMap.h is the engine's name for it.
 // It lives in model/ because both halves use it: services builds it, the engine reads it.
 //
-// Pad → region is O(1): slice = 16·window + pad (pad 0 = bottom-left), region = [points[s], points[s + 1]).
+// Pad → region is O(1): slice = firstPadSlice + pad (pad 0 = bottom-left), region = [points[s], points[s + 1]).
 #pragma once
 
 #include "base/Limits.h"
@@ -16,6 +16,7 @@
 namespace model::slice
 {
 inline constexpr int kTableSlices = 64;
+inline constexpr int kAddedTag = kTableSlices;
 
 struct SliceRegion // end = the next slice's start (SLC-004)
 {
@@ -26,24 +27,23 @@ struct SliceRegion // end = the next slice's start (SLC-004)
 struct SliceTable
 {
     std::int32_t slices = 0;  // 0 (no sample) … 64
-    std::int32_t window = 0;  // AREA: the pads play slices 16·window … 16·window + 15 (windowOffset)
+    std::int32_t firstPadSlice = 0;
     std::int64_t frames = 0;  // the sample's frame count the table was built for (points[slices] = frames)
     std::array<std::int64_t, kTableSlices + 1> points {};
 
     constexpr int count() const noexcept { return slices; }
-    constexpr int windowOffset() const noexcept { return window; }
     // Region of slice `s` (0-based); an empty region for a slice that does not exist.
     constexpr SliceRegion region(int s) const noexcept
     {
         return s >= 0 && s < slices && s < kTableSlices ? SliceRegion {points[static_cast<std::size_t>(s)], points[static_cast<std::size_t>(s + 1)]}
                                     : SliceRegion {};
     }
-    // Pad 0–15 → slice 16·windowOffset + pad, −1 when the grid has no such slice.
-    constexpr int sliceForPad(int pad, int windowOffset) const noexcept
+    // Pad 0–15 → slice firstPadSlice + pad, −1 when the grid has no such slice.
+    constexpr int sliceForPad(int pad) const noexcept
     {
-        if (pad < 0 || pad >= base::kPads || windowOffset < 0)
+        if (pad < 0 || pad >= base::kPads || firstPadSlice < 0 || firstPadSlice >= slices)
             return -1;
-        const int s = windowOffset * base::kPads + pad;
+        const int s = firstPadSlice + pad;
         return s < slices ? s : -1;
     }
     // GRID SNAP (SLC-011, PLY-004): the slice point nearest to `frame` (ties: the earlier one); `frame` itself

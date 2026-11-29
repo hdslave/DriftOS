@@ -175,14 +175,14 @@ TEST_CASE("PLAY mode: a pad plays and selects its track; releases always reach t
     CHECK(r.engine->router().padState().selected == 4);
 }
 
-TEST_CASE("TRACK mode selects without sound; MUTE mode toggles mutes; the lit key turns its mode off (UI-104)")
+TEST_CASE("TRACK mode plays and selects; MUTE toggles mutes; the lit key turns its mode off (UI-104)")
 {
     Rig r;
     r.tap(Control::PadModeTrack);
     CHECK(r.router.pads().mode() == PadMode::Track);
     r.press(Control::Pad3);
     CHECK(r.shell.selected == 2);
-    CHECK(r.playedTracks().empty());
+    CHECK(r.playedTracks() == std::vector<int> {2});
     r.release(Control::Pad3);
     r.tap(Control::PadModeMute);
     CHECK(r.router.pads().mode() == PadMode::Mute);
@@ -470,6 +470,7 @@ TEST_CASE("direct pads: the fast path sounds the pad, the surface only selects; 
     Rig r;
     domain::PadTriggers triggers(r.bridge);
     r.router.setDirectPads(true);
+    r.tap(Control::PadModeTrack);
     // A panel pad: the reader thread's hit first, then the event through the UI loop.
     const auto pad = [&](int n, bool down) {
         if (down)
@@ -488,7 +489,7 @@ TEST_CASE("direct pads: the fast path sounds the pad, the surface only selects; 
     r.press(Control::Pattern);
     runBlocks(*r.engine, 1); // the silence reaches the engine before the next pad
     CHECK(r.perf.padsSilent());
-    CHECK(r.perf.padMode() == PadMode::Play);
+    CHECK(r.perf.padMode() == PadMode::Track);
     pad(2, true);
     CHECK(r.playedTracks().empty());
     pad(2, false);

@@ -5,7 +5,8 @@
 //   1. modifiers    SHIFT (the engine needs it for SHIFT + pad; the shell for FINE) is tracked and passed on
 //   2. key chords   a press is looked up in KeyChords (the manual's Appendix 2 and the freesp16 combinations)
 //   3. capture      what the current screen takes for itself (ShellPort::captures: pads, step keys, BAR keys, REC)
-//                   goes to the shell only
+//                   goes to the shell. SCENE / PATTERN / length modes take priority for step keys; length mode also
+//                   takes the BAR keys.
 //   4. surface      pads and pad-mode keys → PadModes; SCENE / PATTERN / step / BAR keys → StepKeys; PLAY / STOP /
 //                   REC, TAP, NUDGE, ERASE, UNDO / REDO, the touch strip (MODE, HOLD, the strip), MAIN VOLUME →
 //                   domain::Performer; the ANALOG FILTER section (ACTIVE and its pots) → analogFilter;
@@ -31,8 +32,10 @@
 #include "surface/PadModes.h"
 #include "surface/StepKeys.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace surface
@@ -60,6 +63,8 @@ struct LampFeed
     double beatPhase = 0.0; // 0…1 within the beat
     bool afsActive = false; // the analog filter's ACTIVE (red)
     bool afsOver = false;   // its OVER (amber): the drive output above +5.1 dBFS
+    int scaleScene = -1, scaleTrack = -1;
+    std::array<std::optional<double>, base::kPads> scaleHitMs {};
 };
 
 class InputRouter
@@ -101,6 +106,7 @@ private:
     StepKeys steps_;
     EncoderAccel accel_;
     SurfaceOptions options_ {};
+    std::uint32_t shellStepKeys_ = 0; // deliver releases to the shell for the step presses it received
     bool shift_ = false;
     bool direct_ = false;
     double usbStopDownMs_ = -1; // USB STOP held since, −1 = up

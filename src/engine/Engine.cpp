@@ -452,6 +452,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
     fx_.publish(feedAcc_.fx);
+    feedAcc_.scalePads = midi_.scalePadHits();
     feedAcc_.syncSource = static_cast<std::uint8_t>(midi_.syncSource());
     feedAcc_.syncBpm = midi_.syncTempo();
     feedAcc_.syncLost = midi_.syncLost();
@@ -533,9 +534,12 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    chain_.setSuspended(arranger_.suspendsChain());
     chain_.process(ctx_, b.timing, switcher_, chainPlan_);
     arranger_.process(ctx_, b.timing, switcher_, transport_, arrangementPlan_);
+    const double tempoBefore = transport_.bpm();
     const auto r = switcher_.process(ctx_, b.timing, transport_, mixer_, events_);
+    arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
         activateScene(b.timing.scene);
 }

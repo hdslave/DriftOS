@@ -4,6 +4,8 @@
 #include "services/interop/sp16/Importer.h"
 
 #include "InteropFixtures.h"
+#include "model/SliceTable.h"
+#include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/StepMatrix.h"
 
 #include <catch_amalgamated.hpp>
@@ -91,6 +93,7 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     // AS-1: a note lock and a velocity; a PARAM step (locks only).
     CHECK(lockValue(pat, 8, 2, LockSlot::MidiNote) == 60.0);
     CHECK(pat.cells[2][8].velocity == 127);
+    CHECK(lockValue(pat, 8, 2, LockSlot::MidiVelocity) == 0.0);
     CHECK(pat.cells[2][12].trig == model::Trig::Param);
     CHECK(lockValue(pat, 12, 2, LockSlot::Cc2P1) == 100.0);
     // Sample track: the sample table (cents → semitones, frames with the high part, envelope indices).
@@ -137,6 +140,58 @@ TEST_CASE("import: samples resolve once per URL; unknown properties are reported
     CHECK(im.project->sample(tr.playback.sample) != nullptr);
     CHECK(im.project->scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
     CHECK(lockValue(im.project->scenes[0].patterns[0], 8, 0, LockSlot::Volume) == 40.0);
+}
+
+TEST_CASE("import: invalid arranger tempos keep the preceding tempo", "[services][interop][arranger-interop]")
+{
+    const std::array sections {SectionRecord::row(1, 0, 1, 5.0f), SectionRecord::row(2, 0, 1, 500.0f),
+                               SectionRecord::row(3, 0, 1, 96.0f)};
+    const Node arrangement {"ArrangementData0",
+                            {{"length", Var::ofInt(static_cast<std::int32_t>(sections.size()))},
+                             {"Sections", Var::ofBinary(encodeSections(sections))}},
+                            {}};
+    const Node project {"ProjectData", {}, {arrangement}};
+    const auto im = importTree(project);
+    REQUIRE(im);
+    const auto& rows = im.value().project->arrangement.sections;
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].scene == 1);
+    CHECK_FALSE(rows[0].bpm);
+    CHECK_FALSE(rows[1].bpm);
+    CHECK(rows[2].bpm == 96.0);
+    CHECK(reported(im.value().report, "Arrangement.Sections.bpm", "outside the playback range"));
+}
+
+TEST_CASE("import: stock slice boundaries, pad offset and frame locks", "[services][interop][slice]")
+{
+    INTEROP_FIXTURE(g, "slices");
+    const auto im = importFixture(g);
+    const auto& scene = im.project->scenes[0];
+    CHECK(scene.tracks[0].slices.gridCount == 4);
+    CHECK(scene.tracks[0].slices.grids == std::vector<std::int64_t> {2, 2300000, 3, 4799872});
+    CHECK(scene.tracks[1].slices.gridCount == 16);
+    CHECK(scene.tracks[1].slices.grids == std::vector<std::int64_t> {model::slice::kAddedTag, 200});
+    CHECK(scene.tracks[1].slices.padOffset == 1);
+    CHECK(scene.tracks[2].slices.grids.empty());
+    CHECK(scene.tracks[3].slices.gridCount == 32);
+    CHECK(scene.tracks[3].slices.grids.empty());
+    CHECK(scene.tracks[3].slices.padOffset == 3);
+    CHECK_FALSE(reported(im.report, "Track 1 › SliceData.grids"));
+    CHECK(reported(im.report, "SliceData.grids", "invalid slice boundary table"));
+
+    CHECK(lockValue(scene.patterns[0], 0, 0, LockSlot::Start) == 4799872.0);
+    CHECK(lockValue(scene.patterns[0], 0, 0, LockSlot::LoopStart) == 4799872.0);
+    CHECK(lockValue(scene.patterns[0], 0, 0, LockSlot::Length) == 128.0);
+
+    const auto original = readContainer(interop_test::bytesOf(g.prj));
+    REQUIRE(original);
+    const auto exported = exportTree(*im.project, &original.value());
+    REQUIRE(exported);
+    CHECK_FALSE(reported(exported.value().report, "SliceData.grids"));
+    const auto again = importTree(exported.value().tree);
+    REQUIRE(again);
+    CHECK(again.value().project->scenes[0].tracks[0].slices == scene.tracks[0].slices);
+    CHECK(again.value().project->scenes[0].tracks[1].slices == scene.tracks[1].slices);
 }
 
 TEST_CASE("import: a version 1 project's steps (112-byte records) import like version 3", "[services][interop]")

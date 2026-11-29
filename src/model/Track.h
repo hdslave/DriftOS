@@ -56,7 +56,8 @@ struct SliceSettings // SliceData
 {
     std::vector<std::int64_t> grids {}; // user-moved slice points (frames)
     int gridCount = 16;
-    int windowOffset = 0;
+    int windowOffset = 0;              // native AREA, in pages of 16 pads
+    std::optional<int> padOffset {};   // stock AREA, in slices
     Unknown unknown {};
     friend bool operator== (const SliceSettings&, const SliceSettings&) = default;
 };

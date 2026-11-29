@@ -200,10 +200,13 @@ struct FrameState
         return {project().settings.currentScene, project().settings.currentPattern};
     }
     bool playing() const { return ctx.engine != nullptr && ctx.engine->feed().playing; }
+    bool songMode() const { return project().settings.playArrangement && arr::rowCount(project()) > 0; }
 
     // ---- scene / pattern switch
     bool queue(int scene, int pattern)
     {
+        if (songMode())
+            return false;
         scene &= base::kScenes - 1;
         pattern &= base::kPatterns - 1;
         if (ctx.engine != nullptr)
@@ -233,7 +236,7 @@ struct FrameState
         seenBlocks = feed.blocks;
         if (requestedScene >= 0)
         {
-            if (feed.scene != requestedScene || feed.pattern != requestedPattern)
+            if (! songMode() && (feed.scene != requestedScene || feed.pattern != requestedPattern))
             {
                 if (feed.playing || feed.pendingScene >= 0)
                     return; // still on its way
@@ -250,7 +253,7 @@ struct FrameState
     }
     void selectSaved()
     {
-        if (ctx.engine == nullptr || playing())
+        if (ctx.engine == nullptr || playing() || songMode())
             return;
         const auto& s = project().settings;
         SwitchMsg m;

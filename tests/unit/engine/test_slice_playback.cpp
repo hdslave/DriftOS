@@ -45,7 +45,7 @@ model::slice::SliceTable buildTable(const Grid& g, std::int64_t frames)
 {
     model::slice::SliceTable t {};
     t.slices = g.count;
-    t.window = g.window;
+    t.firstPadSlice = g.window * base::kPads;
     t.frames = frames;
     for (int i = 0; i < g.count; ++i)
         t.points[static_cast<std::size_t>(i)] = model::playback::gridFrame(i + 1, g.count, frames);

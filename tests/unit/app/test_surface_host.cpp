@@ -5,11 +5,19 @@
 #include "app/EngineHost.h"
 #include "app/SurfaceHost.h"
 
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
+#include "gui/render/DrawList.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
 
 using hal::Control;
 using Kind = hal::ControlEvent::Kind;
@@ -41,6 +49,18 @@ struct Rig
         ev(Kind::Press, Control::Shift);
         tap(c);
         ev(Kind::Release, Control::Shift, 0);
+    }
+    void touch(float x, float y)
+    {
+        hal::ControlEvent e;
+        e.kind = Kind::Touch;
+        e.control = Control::Screen;
+        e.x = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+        e.y = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+        e.value = gui::touch::kDown;
+        gui.control(e, now);
+        e.value = gui::touch::kUp;
+        gui.control(e, now += 10);
     }
     std::string_view screen() { return gui.shell().current().id; }
     bool frame() { return gui.surface().frame(now, nullptr); }
@@ -136,4 +156,255 @@ TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys en
     CHECK(r.screen() == "track.sequence");
     r.tap(Control::Step3); // the screen's step editor, not the surface's
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
+}
+
+TEST_CASE("surface in the app: PATTERN and SCENE keys work from a MIDI sequence in SCALE")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Midi;
+    r.bus.replaceProject(std::move(p));
+    REQUIRE(r.gui.shell().open("track.sequence"));
+    r.tap(Control::PadModeScale);
+    r.tap(Control::Play);
+    auto& perf = r.gui.surface().router().performer();
+
+    r.ev(Kind::Press, Control::Step3);
+    CHECK(r.gui.shell().state().stepHeld == 3);
+    r.tap(Control::Pattern);
+    r.ev(Kind::Release, Control::Step3, 0);
+    CHECK(r.gui.shell().state().stepHeld == 0);
+    r.tap(Control::Step4);
+    CHECK(perf.pendingScene() == 0);
+    CHECK(perf.pendingPattern() == 3);
+    CHECK(r.gui.shell().state().stepHeld == 0);
+
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Scene);
+    r.tap(Control::Step2);
+    r.tap(Control::Step5);
+    CHECK(perf.pendingScene() == 1);
+    CHECK(perf.pendingPattern() == 4);
+    CHECK(r.screen() == "track.sequence");
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][3].trig == model::Trig::Off);
+
+    r.tap(Control::Scene);
+    r.shiftTap(Control::Pattern);
+    r.tap(Control::Bar3);
+    CHECK(perf.patternLength(0, 0) == 48);
+}
+
+TEST_CASE("surface in the app: HOME shows note controls for MIDI and AS-1")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[1].type = model::TrackType::Midi;
+    p->scenes[0].tracks[2].type = model::TrackType::As1;
+    r.bus.replaceProject(std::move(p));
+    gui::DrawList dl;
+    auto& shell = r.gui.shell();
+    const auto label = [&shell](int i) {
+        const auto* spec = shell.strip().model().columns[static_cast<std::size_t>(i)].spec;
+        return spec != nullptr ? spec->label : std::string_view {};
+    };
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad2);
+    shell.frame(dl, r.now);
+    CHECK(label(0) == "NOTE 1");
+    CHECK(label(1) == "VELOCITY");
+    CHECK(label(2) == "LENGTH");
+    CHECK(label(5) == "NOTE 4");
+
+    r.tap(Control::Pad3);
+    shell.frame(dl, r.now);
+    CHECK(label(1) == "VELOCITY");
+    CHECK(label(2) == "LENGTH");
+    CHECK(label(3).empty());
+    CHECK(label(5).empty());
+
+    r.tap(Control::Pad1);
+    shell.frame(dl, r.now);
+    CHECK(label(0) == "VOLUME");
+}
+
+TEST_CASE("surface in the app: a held step edits the bar shown on the panel")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.length = 32;
+    pat.cells[0][16] = {model::Trig::Full, 80, -2, 3};
+    r.bus.replaceProject(std::move(p));
+    r.tap(Control::Bar2);
+    r.ev(Kind::Press, Control::Step1);
+    r.ev(Kind::Turn, Control::Knob1, -1);
+    r.ev(Kind::Release, Control::Step1, 0);
+    const auto& result = r.bus.project().scenes[0].patterns[0];
+    CHECK(result.lock(0, 0, model::LockSlot::Volume) == nullptr);
+    REQUIRE(result.lock(16, 0, model::LockSlot::Volume) != nullptr);
+    CHECK(result.cells[0][16] == model::StepCell {model::Trig::Full, 80, -2, 3});
+    r.tap(Control::Step1);
+    surface::LampFrame lamps;
+    r.gui.surface().router().lamps(lamps, {}, r.now);
+    CHECK(lamps[Control::Step1].mode == surface::LampMode::Dim);
+    r.tap(Control::Step1);
+    CHECK(result.cells[0][16] == model::StepCell {model::Trig::Full, 80, -2, 3});
+}
+
+TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Midi;
+    p->scenes[0].patterns[0].cells[0][8].trig = model::Trig::Full;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    shell.state().skin = GENERATE(gui::theme::Skin::Dark, gui::theme::Skin::Classic);
+    REQUIRE(shell.open("trackSetting"));
+    if (shell.state().skin == gui::theme::Skin::Classic)
+    {
+        r.touch(150, 550);
+        r.touch(440, 550);
+    }
+    else
+    {
+        for (const int t : {1, 2})
+        {
+            const auto b = gui::layout::trackTile(t);
+            r.touch(b.x + b.w / 2, b.y + b.h / 2);
+        }
+    }
+    const auto& sc = r.bus.project().scenes[0];
+    CHECK(sc.tracks[0].type == model::TrackType::Sample);
+    CHECK(sc.tracks[1].type == model::TrackType::Midi);
+    CHECK(sc.patterns[0].cells[0][8].trig == model::Trig::Off);
+    CHECK(sc.patterns[0].cells[1][8].trig == model::Trig::Full);
+}
+
+TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song row", "[arranger]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("arranger"));
+    gui::DrawList dl;
+    r.gui.shell().frame(dl, r.now);
+
+    r.ev(Kind::Turn, Control::Knob3, 1);
+    const auto& rows = r.bus.project().arrangement.sections;
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].repeats == 2);
+
+    r.touch(500, 267); // END OF ARRANGEMENT after the first row
+    r.tap(Control::SelectorPush);
+    REQUIRE(rows.size() == 2);
+    r.touch(500, 267); // second row
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    r.ev(Kind::Turn, Control::Knob2, 3);
+    r.ev(Kind::Turn, Control::Knob4, 1);
+    CHECK(rows[1].scene == 2);
+    CHECK(rows[1].pattern == 3);
+    CHECK(rows[1].bpm == 120.0);
+
+    const auto rail = gui::layout::railItem(0);
+    r.touch(rail.x + rail.w / 2, rail.y + rail.h / 2);
+    CHECK(r.bus.project().settings.playArrangement);
+}
+
+TEST_CASE("surface in the app: TRACK pads sound and repeat independently while the strip is held", "[track-repeat]")
+{
+    const bool playing = GENERATE(false, true);
+    const bool direct = GENERATE(false, true);
+    const auto firstMode = GENERATE(model::TriggerMode::OneShot, model::TriggerMode::Toggle);
+    CAPTURE(playing, direct, static_cast<int>(firstMode));
+    constexpr int clipFrames = 256;
+    std::array<std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter>, 2> samples;
+    for (std::size_t i = 0; i < samples.size(); ++i)
+    {
+        samples[i].reset(dsp::allocateSampleBuffer(clipFrames, 1, 44100.0));
+        REQUIRE(samples[i]);
+        std::fill_n(dsp::writableChannel(samples[i].get(), 0), clipFrames, i == 0 ? 0.5f : -0.4f);
+    }
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].triggerMode = firstMode;
+    project->scenes[0].tracks[1].output = model::OutputAssign::Out34;
+    edit::CommandBus bus(std::move(project));
+    app::EngineHost host(4, 0, 44100.0);
+    app::GuiHost gui(bus, &host, {});
+    host.sync().installProject(bus.project());
+    REQUIRE(host.bridge().installSample(0, 0, samples[0].get()));
+    REQUIRE(host.bridge().installSample(0, 1, samples[1].get()));
+    gui.surface().router().setDirectPads(direct);
+
+    double now = 1000.0;
+    const auto event = [&](Control c, Kind kind, std::int16_t value) {
+        if (direct && hal::isPad(c))
+        {
+            const auto pad = base::PadIndex::fromNumber(hal::indexOf(c));
+            if (kind == Kind::Press)
+                host.triggers().padHit(pad, value, 0);
+            else if (kind == Kind::Release)
+                host.triggers().padRelease(pad, 0);
+        }
+        gui.control({.kind = kind, .control = c, .value = value, .source = hal::kSourcePanel}, now += 10.0);
+    };
+    const auto tap = [&](Control c) {
+        event(c, Kind::Press, 100);
+        event(c, Kind::Release, 0);
+    };
+    constexpr int channels = 4;
+    std::array<std::array<float, engine::kBlockFrames>, channels> audio {};
+    std::array<float*, channels> out {audio[0].data(), audio[1].data(), audio[2].data(), audio[3].data()};
+    struct Heard
+    {
+        unsigned audio = 0;
+        unsigned repeats = 0;
+    };
+    const auto run = [&](int blocks) {
+        Heard heard;
+        for (int i = 0; i < blocks; ++i)
+        {
+            host.process({.inputs = {}, .outputs = out, .frames = engine::kBlockFrames});
+            host.collect();
+            for (int side : {0, 2})
+                if (std::any_of(audio[static_cast<std::size_t>(side)].begin(), audio[static_cast<std::size_t>(side)].end(),
+                                [](float v) { return std::abs(v) > 0.001f; }))
+                    heard.audio |= 1u << (side / 2);
+            for (const auto& e : host.engine().router().blockEvents())
+                if (e.source == engine::notes::NoteSource::Repeat)
+                    heard.repeats |= 1u << e.track;
+        }
+        return heard;
+    };
+
+    run(16);
+    tap(Control::PadModeTrack);
+    event(Control::Pad1, Kind::Press, 110);
+    REQUIRE(run(16).audio == 1u);
+    REQUIRE(host.engine().router().padState().mode == engine::notes::PadMode::Track);
+    if (playing)
+        tap(Control::Play);
+    tap(Control::StripMode);
+    event(Control::Strip, Kind::Touch, 127);
+    CHECK(run(100).repeats == 1u);
+
+    event(Control::Pad2, Kind::Press, 115);
+    CHECK(gui.shell().state().selectedTrack == 2);
+    const auto both = run(100);
+    CHECK(both.repeats == 3u);
+    CHECK(both.audio == 3u);
+    event(Control::Pad1, Kind::Release, 0);
+    run(16);
+    const auto second = run(100);
+    CHECK(second.repeats == 2u);
+    CHECK((second.audio & 2u) != 0u);
+
+    event(Control::Pad2, Kind::Release, 0);
+    run(16);
+    CHECK(run(100).repeats == 0u);
+    event(Control::Pad2, Kind::Press, 115);
+    CHECK(run(100).repeats == 2u);
+    event(Control::Strip, Kind::Release, 0);
+    run(16);
+    CHECK(run(100).repeats == 0u);
+    event(Control::Pad2, Kind::Release, 0);
+    CHECK(gui.shell().current().id == "home");
 }

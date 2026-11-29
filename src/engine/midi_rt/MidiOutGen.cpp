@@ -34,6 +34,26 @@ float lockOr(const notes::NoteEvent& e, LockSlot slot, float fallback) noexcept
     return fallback;
 }
 bool isNoteOut(model::TrackType t) noexcept { return t == model::TrackType::Midi || t == model::TrackType::As1; }
+
+std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, const TxTrack& track, bool mono) noexcept
+{
+    if (e.drumNote >= 0)
+        return {e.drumNote, -1, -1, -1};
+    const int root = lockOr(e, LockSlot::MidiNote, static_cast<int>(track.notes[0])) + e.semitones;
+    const int count = mono ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
+    std::array<int, base::kMidiNotesPerStep> pitches {-1, -1, -1, -1};
+    for (int i = 0; i < count; ++i)
+    {
+        const auto index = static_cast<std::size_t>(i);
+        const int offset = i == 0 ? 0 : lockOr(e, kNoteLocks[index], static_cast<int>(track.notes[index]));
+        if (i > 0 && offset == 0)
+            continue; // NOTE2–4 OFF
+        const int note = root + offset;
+        if (note >= 0 && note <= 127 && std::find(pitches.begin(), pitches.end(), note) == pitches.end())
+            pitches[index] = note;
+    }
+    return pitches;
+}
 } // namespace
 
 void MidiStage::send(std::uint32_t ports, std::uint8_t b0, std::uint8_t b1, std::uint8_t b2, int size,
@@ -216,31 +236,58 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         vel = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
         const float steps = lockOr(e, LockSlot::MidiLength, s.length);
         const auto length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
-        const int root = e.drumNote >= 0 ? e.drumNote
-                                           : lockOr(e, LockSlot::MidiNote, static_cast<int>(s.notes[0])) + e.semitones;
-        const int chord = e.drumNote >= 0 || (mono >> t & 1u) ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
-        std::array<int, base::kMidiNotesPerStep> played {-1, -1, -1, -1};
-        for (int i = 0; i < chord; ++i)
-        {
-            const auto ii = static_cast<std::size_t>(i);
-            const int offset = i == 0 ? 0 : lockOr(e, kNoteLocks[ii], static_cast<int>(s.notes[ii]));
-            if (i > 0 && offset == 0)
-                continue; // NOTE2–4 OFF
-            const int n = root + offset;
-            if (n < 0 || n > 127)
-                continue;
-            bool twice = false; // two of NOTE…NOTE4 on one key send it once (a second On would end the first)
-            for (int p : played)
-                twice = twice || p == n;
-            if (twice)
-                continue;
-            played[ii] = n;
-            for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
-                if (m & 1u)
-                    outSched_.note(static_cast<int>(p), ch, n, vel, at, length, t);
-        }
+        const auto played = pitchesOf(e, s, (mono >> t & 1u) != 0);
+        for (const int note : played)
+            if (note >= 0)
+                for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+                    if (m & 1u)
+                        outSched_.note(static_cast<int>(p), ch, note, vel, at, length, t);
         if (pad != nullptr)
             *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
+    }
+}
+
+void MidiStage::recordScalePadHits(const BlockContext& ctx) noexcept
+{
+    const auto& router = engine_->router();
+    const auto& pads = router.padState();
+    const int scene = router.scene(), track = pads.selected;
+    const auto& settings = router.settings(scene, track);
+    if (pads.mode != notes::PadMode::Scale || ! isNoteOut(settings.type))
+    {
+        if (scalePadHits_.track >= 0)
+            scalePadHits_ = {};
+        return;
+    }
+
+    if (scalePadHits_.track != track || scalePadHits_.scene != scene ||
+        scalePadHits_.scaleType != settings.midiScaleType || scalePadHits_.root != settings.midiRoot ||
+        scalePadHits_.window != settings.midiWindow)
+    {
+        scalePadHits_ = {{}, scene, track, settings.midiScaleType, settings.midiRoot, settings.midiWindow};
+    }
+
+    constexpr int kKeysPerWord = 64;
+    std::array<std::uint64_t, 2> keys {};
+    const auto& tx = this->track(scene, track);
+    for (const auto& e : router.blockEvents())
+    {
+        if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
+            (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
+            continue;
+        for (const int note : pitchesOf(e, tx, settings.type == model::TrackType::As1))
+            if (note >= 0)
+                keys[static_cast<std::size_t>(note / kKeysPerWord)] |= std::uint64_t {1} << (note % kKeysPerWord);
+    }
+    if (keys[0] == 0 && keys[1] == 0)
+        return;
+    for (int pad = 0; pad < base::kPads; ++pad)
+    {
+        const int note = notes::midiScalePadNote(settings, pad);
+        if (note >= model::scales::kDrumOff)
+            continue;
+        if ((keys[static_cast<std::size_t>(note / kKeysPerWord)] >> (note % kKeysPerWord) & 1u) != 0)
+            scalePadHits_.blocks[static_cast<std::size_t>(pad)] = ctx.blockIndex + 1;
     }
 }
 
@@ -300,6 +347,7 @@ void MidiStage::processOut(const BlockContext& ctx) noexcept
     }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);
+    recordScalePadHits(ctx); // show sequenced notes even when external MIDI output is disabled
     publishPadChannelPressure(ports);
     const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
                               out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};

@@ -10,7 +10,7 @@ model::slice::SliceTable table(int slices, std::int64_t frames, int window = 0)
 {
     model::slice::SliceTable t;
     t.slices = slices;
-    t.window = window;
+    t.firstPadSlice = window * base::kPads;
     t.frames = frames;
     for (int s = 0; slices > 0 && s <= slices; ++s)
         t.points[static_cast<std::size_t>(s)] = static_cast<std::int64_t>(s) * frames / slices;
@@ -21,11 +21,10 @@ model::slice::SliceTable table(int slices, std::int64_t frames, int window = 0)
 TEST_CASE("slice table: pads map through the AREA window, regions end at the next point", "[voice][slice]")
 {
     const auto t = table(40, 4000, 2);
-    CHECK(t.sliceForPad(0, t.windowOffset()) == 32);
-    CHECK(t.sliceForPad(7, t.windowOffset()) == 39);
-    CHECK(t.sliceForPad(8, t.windowOffset()) == -1); // 40 slices: the window's last pads are empty
-    CHECK(t.sliceForPad(-1, 0) == -1);
-    CHECK(t.sliceForPad(0, -1) == -1);
+    CHECK(t.sliceForPad(0) == 32);
+    CHECK(t.sliceForPad(7) == 39);
+    CHECK(t.sliceForPad(8) == -1); // 40 slices: the window's last pads are empty
+    CHECK(t.sliceForPad(-1) == -1);
     CHECK(t.region(3) == model::slice::SliceRegion {300, 400});
     CHECK(t.region(39) == model::slice::SliceRegion {3900, 4000});
     CHECK(t.region(40) == model::slice::SliceRegion {});

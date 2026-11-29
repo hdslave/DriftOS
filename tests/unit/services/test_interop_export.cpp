@@ -177,6 +177,8 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
     pat.trackMutes[2] = true;
     pat.cells[1][0].trig = model::Trig::Full;
     pat.cells[1][0].velocity = 64;
+    pat.cells[1][2].trig = model::Trig::Full;
+    pat.setLock({2, 1, LockSlot::MidiVelocity, 0.0, model::LockChange::Revert});
     pat.setLock({0, 1, LockSlot::Cc2P4, 101.0, model::LockChange::Revert});
     pat.setLock({0, 1, LockSlot::MidiLength, 1.5, model::LockChange::Revert});
     pat.cells[0][4].trig = model::Trig::Param;
@@ -326,7 +328,8 @@ TEST_CASE("export: arranger rows round trip with scene, pattern, repeats and fix
     CHECK(*a == *b);
 }
 
-TEST_CASE("export: an empty arrangement uses the stock default row", "[services][interop][arranger-interop]")
+TEST_CASE("export: stock length distinguishes empty arrangements from an authored first row",
+          "[services][interop][arranger-interop]")
 {
     const auto p = model::newProject();
     REQUIRE(p->arrangement.sections.empty());
@@ -334,7 +337,7 @@ TEST_CASE("export: an empty arrangement uses the stock default row", "[services]
     const auto* arrangement = child(exported.tree, "ArrangementData0");
     REQUIRE(arrangement != nullptr);
     REQUIRE(arrangement->prop("length") != nullptr);
-    CHECK(arrangement->prop("length")->i == 1);
+    CHECK(arrangement->prop("length")->i == 0);
     REQUIRE(arrangement->prop("Sections") != nullptr);
     const auto rows = decodeSections(arrangement->prop("Sections")->bin);
     REQUIRE(rows);
@@ -345,8 +348,18 @@ TEST_CASE("export: an empty arrangement uses the stock default row", "[services]
     p->settings.playArrangement = true;
     const auto playing = exportOf(*p, nullptr);
     const auto reopened = importOf(playing.tree);
-    REQUIRE(reopened->arrangement.sections.size() == 1);
-    CHECK(reopened->arrangement.sections.front() == model::Section {});
+    CHECK(reopened->arrangement.sections.empty());
+
+    p->settings.playArrangement = false;
+    p->arrangement.sections.push_back({});
+    const auto deck = exportOf(*p, nullptr);
+    const auto* oneRow = child(deck.tree, "ArrangementData0");
+    REQUIRE(oneRow != nullptr);
+    REQUIRE(oneRow->prop("length") != nullptr);
+    CHECK(oneRow->prop("length")->i == 1);
+    const auto imported = importOf(deck.tree);
+    CHECK_FALSE(imported->settings.playArrangement);
+    CHECK(imported->arrangement == p->arrangement);
 }
 
 TEST_CASE("stock project sidecar restores extra settings without changing stock fields", "[services][interop][sp16x]")

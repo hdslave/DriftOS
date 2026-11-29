@@ -72,7 +72,7 @@ struct FxMsg
 
 enum class ControlId : std::uint8_t
 {
-    PadMode,          // value = notes::PadMode
+    PadMode,          // value = notes::PadMode, flag = suppress pad presses on the fast path
     SelectedTrack,    // a = track
     Shift,            // flag
     Erase,            // a = track, flag = held (SEQ-046)

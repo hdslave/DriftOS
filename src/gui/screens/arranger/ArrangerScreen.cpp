@@ -296,6 +296,8 @@ public:
     }
 
     // --- StripOwner --------------------------------------------------------------------------------------------------
+    const ColumnSpec* stripSpec(std::string_view key) const override { return arrangerColumn(key); }
+
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
         if (column0 > Bpm || c.spec == nullptr)

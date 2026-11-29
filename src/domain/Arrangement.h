@@ -12,6 +12,7 @@
 
 #include "base/Limits.h"
 #include "edit/Command.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <cstdint>
@@ -22,7 +23,7 @@ namespace domain::arrangement
 {
 inline constexpr int kMaxRows = base::kArrangerRows; // ARR-001
 inline constexpr int kMaxRepeats = 99;               // ARR-002
-inline constexpr double kMinBpm = 20.0, kMaxBpm = 300.0; // a row BPM below kMinBpm = "--" (the tempo in force)
+inline constexpr double kMinBpm = model::musictime::kMinArrangementBpm, kMaxBpm = model::musictime::kMaxBpm;
 
 // The knob columns of the ARRANGER (ARR-011).
 enum class RowField : std::uint8_t

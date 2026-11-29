@@ -317,6 +317,57 @@ TEST_CASE("lamp frame: PATTERN mode shows the current, pending and recorded patt
     CHECK(f[Control::Step7].mode == LampMode::Off);
 }
 
+TEST_CASE("lamp frame: bar length and playback stay visible in PATTERN and SCENE modes")
+{
+    Rig r;
+    REQUIRE(r.perf.setPatternLength(0, 0, 36));
+    r.tap(Control::PadModeScale);
+    r.tap(Control::Pattern);
+    LampFrame f;
+    r.router.lamps(f, {.playing = true, .playStep = 16}, 0.0);
+    CHECK(f[Control::Bar1].mode == LampMode::On);
+    CHECK(f[Control::Bar2].mode == LampMode::Dim);
+    CHECK(f[Control::Bar3].mode == LampMode::Dim);
+    CHECK(f[Control::Bar4].mode == LampMode::Off);
+    CHECK(f[Control::BarPosition2].mode == LampMode::On);
+
+    r.tap(Control::Scene);
+    f = {};
+    r.router.lamps(f, {.playing = true, .playStep = 33}, 0.0);
+    CHECK(f[Control::Bar3].mode == LampMode::Dim);
+    CHECK(f[Control::BarPosition3].mode == LampMode::On);
+}
+
+TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layout", "[scale-lamps]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[0];
+    track.type = model::TrackType::Midi;
+    track.midiScale.position = 1;
+    r.bus.replaceProject(std::move(project));
+    r.tap(Control::PadModeScale);
+
+    LampFeed feed;
+    feed.scaleScene = 0;
+    feed.scaleTrack = 0;
+    feed.scaleHitMs[4] = 100.0;
+    LampFrame f;
+    r.router.lamps(f, feed, 100.0);
+    CHECK(f[Control::Pad5].mode == LampMode::Flash);
+    CHECK(resolve(f[Control::Pad5], 100.0).rgb == lampcolour::white);
+    CHECK(f[Control::Pad9].mode == LampMode::On); // chromatic root in area +1
+    CHECK(f[Control::Pad1].mode == LampMode::Dim);
+
+    feed.scaleTrack = 1;
+    r.router.lamps(f, feed, 100.0);
+    CHECK(f[Control::Pad5].mode == LampMode::Dim);
+    feed.scaleTrack = 0;
+    feed.scaleScene = 1;
+    r.router.lamps(f, feed, 100.0);
+    CHECK(f[Control::Pad5].mode == LampMode::Dim);
+}
+
 TEST_CASE("apply stages every lamp control on the panel and commits once")
 {
     Rig r;

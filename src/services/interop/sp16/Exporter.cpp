@@ -208,7 +208,8 @@ double envNorm(double fraction, double steps, Ctx& c, const std::string& path, c
     return static_cast<double>(std::clamp<long>(k, 0, 127)) / 127.0;
 }
 
-void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& samples, const std::string& path)
+void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir::Track& out, const Samples& samples,
+               const std::string& path)
 {
     const ir::Track orig = out;
     auto& tp = out.props;
@@ -305,13 +306,14 @@ void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& sa
     sq.transpose = in.seq.transpose;
 
     auto& sl = out.slice ? *out.slice : out.slice.emplace();
-    if (! in.slices.grids.empty())
-        c.lost(path + kArrow + "SliceData.grids", std::to_string(in.slices.grids.size()) + " slice points", "",
-               "slice grid layout unknown", Doc);
+    const bool editedGrid = baseline ? in.slices.grids != baseline->slices.grids : ! in.slices.grids.empty();
+    if (editedGrid)
+        c.lost(path + kArrow + "SliceData.grids", std::to_string(in.slices.grids.size() / 2) + " slice edits", "",
+               "custom slice edits are not written", Ob);
     if (! sl.grids)
         sl.grids = Var::ofArray({});
     sl.gridCount = in.slices.gridCount;
-    sl.windowOffset = in.slices.windowOffset;
+    sl.windowOffset = in.slices.padOffset.value_or(in.slices.windowOffset);
 
     auto& sc = out.scale ? *out.scale : out.scale.emplace();
     sc.type = scaleVar(in.padScale.type, orig.scale ? orig.scale->type : ir::V {});
@@ -511,7 +513,13 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                 auto& w = rec.slots[static_cast<std::size_t>(rule.slot)];
                 if (rule.codec == LockCodec::CellVelocity)
                 {
-                    if (cell.velocity != 127 || ! w.empty)
+                    if (const auto* lk = in.lock(step, t, rule.target))
+                    {
+                        if (lk->change != model::LockChange::Revert)
+                            ++tally.changes;
+                        setWord(w, std::llround(lk->value), tally);
+                    }
+                    else if (cell.velocity != 127 || ! w.empty)
                         setWord(w, cell.velocity, tally);
                     continue;
                 }
@@ -627,8 +635,8 @@ void afsToIr(const model::AfsSettings& a, ir::B& enabled, ir::S& route, ir::S& s
     track = a.sendTrack;
 }
 
-ir::Project toIr(Ctx& c, const model::Project& p, const ir::Project& orig, int origVersion, const ExportOptions& o,
-                 Tally& tally)
+ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline, const ir::Project& orig,
+                 int origVersion, const ExportOptions& o, Tally& tally)
 {
     ir::Project out = orig;
     const Samples samples {p, o};
@@ -672,7 +680,9 @@ ir::Project toIr(Ctx& c, const model::Project& p, const ir::Project& orig, int o
             auto& it = isc->tracks[static_cast<std::size_t>(t)];
             if (! it)
                 it.emplace();
-            trackToIr(c, sc.tracks[static_cast<std::size_t>(t)], *it, samples, trackPath(si, t));
+            const auto* prior = baseline == nullptr ? nullptr
+                : &baseline->scenes[static_cast<std::size_t>(si)].tracks[static_cast<std::size_t>(t)];
+            trackToIr(c, sc.tracks[static_cast<std::size_t>(t)], prior, *it, samples, trackPath(si, t));
         }
         for (int q = 0; q < base::kPatterns; ++q)
         {
@@ -716,8 +726,7 @@ ir::Project toIr(Ctx& c, const model::Project& p, const ir::Project& orig, int o
         c.lost("Project.MasterKey", "set", "", "stock has no project-wide key setting", As);
     auto& arrangement = out.arrangement ? *out.arrangement : out.arrangement.emplace();
     const auto count = std::min<std::size_t>(p.arrangement.sections.size(), kSectionCount);
-    // A fresh stock arrangement uses one default row. Keep a source with an explicit empty arrangement as written.
-    const auto length = count == 0 && arrangement.length != 0 ? std::size_t{1} : count;
+    // Stock keeps default records in unused slots. Only length determines which rows belong to the song.
     std::vector<SectionRecord> rows(static_cast<std::size_t>(kSectionCount));
     for (std::size_t i = 0; i < count; ++i)
     {
@@ -744,13 +753,13 @@ ir::Project toIr(Ctx& c, const model::Project& p, const ir::Project& orig, int o
                "stock row limit", Doc);
     // Keep the original compressed blob (including its unused rows and flags) when the playable rows match.
     bool unchanged = false;
-    if (arrangement.sections && arrangement.length == static_cast<std::int64_t>(length))
-        if (const auto decoded = decodeSections(arrangement.sections->bin); decoded && decoded.value().size() >= length)
-            unchanged = std::equal(rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>(length), decoded.value().begin(),
+    if (arrangement.sections && arrangement.length == static_cast<std::int64_t>(count))
+        if (const auto decoded = decodeSections(arrangement.sections->bin); decoded && decoded.value().size() >= count)
+            unchanged = std::equal(rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>(count), decoded.value().begin(),
                                    [](const auto& a, const auto& b) {
                 return (a.a & 0x00ffffff) == (b.a & 0x00ffffff) && a.b == b.b;
             });
-    arrangement.length = static_cast<std::int64_t>(length);
+    arrangement.length = static_cast<std::int64_t>(count);
     if (! unchanged)
         arrangement.sections = Var::ofBinary(encodeSections(rows));
 
@@ -882,6 +891,7 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
     Exported out;
     Ctx c {out.report};
     ir::Project orig, ref;
+    std::unique_ptr<model::Project> baseline;
     int origVersion = 3;
     if (original != nullptr)
     {
@@ -896,17 +906,18 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         auto again = importTree(*original, options.reimport);
         if (! again)
             return again.error();
+        baseline = std::move(again.value().project);
         MigrationReport refReport;
         Ctx rc {refReport};
         Tally refTally;
-        ref = toIr(rc, *again.value().project, orig, origVersion, options, refTally);
+        ref = toIr(rc, *baseline, baseline.get(), orig, origVersion, options, refTally);
         out.tree = *original;
     }
     else
         out.tree.type = "ProjectData";
 
     Tally tally;
-    auto ir = toIr(c, project, orig, origVersion, options, tally);
+    auto ir = toIr(c, project, baseline.get(), orig, origVersion, options, tally);
     if (original != nullptr)
     {
         ir::restoreUnchanged(ir, ref, orig);

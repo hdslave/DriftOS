@@ -56,6 +56,14 @@ struct TrackSettings // per [scene][track]
     std::int8_t transpose = 0;
 };
 
+inline int midiScalePadNote(const TrackSettings& s, int pad) noexcept
+{
+    const auto p = static_cast<std::size_t>(pad & (model::scales::kPads - 1));
+    if (s.midiScaleType == model::scales::kDrumMap)
+        return static_cast<int>(s.drumNotes[p]);
+    return model::scales::clampInt(s.midiRoot + s.midiPadSemitones[p], 0, 127);
+}
+
 // The semitones SCALE pad `pad` adds to the track's pitch (sample tracks: SET SCALE) or to its notes (note tracks:
 // NOTE 1 becomes the pad's note of SET SCALE (MIDI)).
 inline int scalePadSemitones(const TrackSettings& s, int pad) noexcept
@@ -63,9 +71,7 @@ inline int scalePadSemitones(const TrackSettings& s, int pad) noexcept
     const auto p = static_cast<std::size_t>(pad & (model::scales::kPads - 1));
     if (! isNoteTrack(s.type))
         return s.padSemitones[p];
-    if (s.midiScaleType == model::scales::kDrumMap)
-        return static_cast<int>(s.drumNotes[p]) - s.midiNote1;
-    return model::scales::clampInt(s.midiRoot + s.midiPadSemitones[p], 0, 127) - s.midiNote1;
+    return midiScalePadNote(s, pad) - s.midiNote1;
 }
 
 struct PadState // the surface (one for all scenes)

@@ -1,14 +1,19 @@
 #include "services/interop/sp16/Importer.h"
 
+#include "model/MusicTime.h"
+#include "model/PlaybackGrid.h"
+#include "model/SliceTable.h"
 #include "params/Params.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockNames.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
+#include <limits>
 #include <map>
 
 namespace services::interop::sp16
@@ -136,6 +141,58 @@ struct Ctx
             lost(path, "string \"" + *p + "\"", "unknown name", e);
     }
 };
+
+// Edited stock files store the slice starts followed by the sample's exclusive end.
+bool mapSliceBoundaries(const Var& grids, model::SliceSettings& out)
+{
+    if (grids.a.size() < 2 || grids.a.size() > model::slice::kTableSlices + 1)
+        return false;
+
+    std::array<std::int64_t, model::slice::kTableSlices + 1> boundaries {};
+    std::int64_t previous = -1;
+    for (std::size_t i = 0; i < grids.a.size(); ++i)
+    {
+        const auto frame = asInt(grids.a[i]);
+        if (! frame || *frame <= previous || *frame > std::numeric_limits<std::int32_t>::max())
+            return false;
+        boundaries[i] = *frame;
+        previous = *frame;
+    }
+    const auto frames = previous;
+    const int count = static_cast<int>(grids.a.size()) - 1;
+    const int nominal = out.gridCount;
+    if (boundaries.front() != 0 && nominal <= 0)
+        return false;
+
+    // ADD SLICE leaves the original grid count in nGrids. If its equal grid is still present, keep the
+    // extra boundaries independently editable. Otherwise the saved boundaries define the grid.
+    std::array<int, model::slice::kTableSlices> tags {};
+    int matched = 0;
+    if (nominal > 0 && nominal < count)
+    {
+        tags.fill(model::slice::kAddedTag);
+        for (int i = 0; i < count && matched < nominal; ++i)
+        {
+            const auto original = (matched * frames + nominal / 2) / nominal;
+            if (boundaries[static_cast<std::size_t>(i)] == original)
+                tags[static_cast<std::size_t>(i)] = matched++;
+        }
+    }
+    if (matched == 0 || matched != nominal)
+    {
+        out.gridCount = count;
+        for (int i = 0; i < count; ++i)
+            tags[static_cast<std::size_t>(i)] = i;
+    }
+    for (int i = 0; i < count; ++i)
+    {
+        const auto frame = boundaries[static_cast<std::size_t>(i)];
+        const auto tag = tags[static_cast<std::size_t>(i)];
+        if (tag == model::slice::kAddedTag || frame != model::playback::gridFrame(tag + 1, out.gridCount, frames))
+            out.grids.insert(out.grids.end(), {tag, frame});
+    }
+    return true;
+}
 
 // A packed (hi << 16 | lo) int with both halves > 0.
 std::optional<std::pair<int, int>> packedRatio(std::int64_t v)
@@ -494,10 +551,20 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
     if (const auto& s = t.slice)
     {
         const auto p = path + kArrow + "SliceData.";
+        c.integer(s->gridCount, out.slices.gridCount, 0, model::slice::kTableSlices, p + "nGrids", Doc);
+        int slices = out.slices.gridCount;
         if (s->grids && ! s->grids->a.empty())
-            c.lost(p + "grids", describe(*s->grids), "slice grid layout unknown (kept in the source)", Doc);
-        c.integer(s->gridCount, out.slices.gridCount, 0, 64, p + "nGrids", Doc);
-        c.integer(s->windowOffset, out.slices.windowOffset, -100000, 100000, p + "windowOffset", Doc);
+        {
+            if ((s->gridCount || asInt(s->grids->a.front()) == 0) && mapSliceBoundaries(*s->grids, out.slices))
+                slices = static_cast<int>(s->grids->a.size()) - 1;
+            else
+                c.lost(p + "grids", describe(*s->grids), "invalid slice boundary table (kept in the source)", Ob);
+        }
+        if (s->windowOffset && (*s->windowOffset != 0 || slices > base::kPads))
+        {
+            const int last = std::max(0, slices - base::kPads);
+            c.integer(s->windowOffset, out.slices.padOffset.emplace(), 0, last, p + "windowOffset", Ob);
+        }
     }
     auto scaleType = [&](const ir::V& v, int& dest, const std::string& p)
     {
@@ -608,7 +675,6 @@ struct LockTally
 {
     std::map<std::pair<bool, int>, int> assumed, dropped; // (midi kind, slot)
     int clamped = 0;
-    int velocityZero = 0;
 };
 
 bool isMidi(model::TrackType t) { return t == model::TrackType::Midi || t == model::TrackType::As1; }
@@ -744,9 +810,11 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                         case LockCodec::Fx: value = std::clamp(v / kValueFull, 0.0, 1.0); break;
                         case LockCodec::QuarterSteps: value = v / 4.0; break;
                         case LockCodec::CellVelocity:
-                            if (w.value22 <= 0)
-                                ++tally.velocityZero;
+                            if (w.value22 == 0)
+                                break; // OFF is a MIDI parameter lock; the trigger keeps a playable velocity
                             cell.velocity = static_cast<std::uint8_t>(std::clamp(w.value22, 1, 127));
+                            if (cell.velocity != w.value22)
+                                ++tally.clamped;
                             ++c.r.counts.locks;
                             continue;
                     }
@@ -920,8 +988,7 @@ void mapSettingsTail(Ctx& c, const ir::Project& in, model::Project& p)
         const std::size_t available = std::min(count, rows.value().size());
         if (available != count)
             c.lost("Arrangement.Sections", std::to_string(count), "the arrangement is shorter than its row count", Doc);
-        if (! p.settings.playArrangement && count == 1 && available == 1 && rows.value().front().isDefault())
-            return; // the stock default placeholder represents an empty native arrangement
+        int invalidTempos = 0;
         for (std::size_t i = 0; i < available; ++i)
         {
             const auto& row = rows.value()[i];
@@ -929,10 +996,16 @@ void mapSettingsTail(Ctx& c, const ir::Project& in, model::Project& p)
             section.scene = std::clamp(row.scene(), 0, base::kScenes - 1);
             section.pattern = std::clamp(row.pattern(), 0, base::kPatterns - 1);
             section.repeats = std::clamp(row.repeats(), 1, 32);
-            if (const float bpm = row.bpm(); std::isfinite(bpm) && bpm > 0)
-                section.bpm = static_cast<double>(bpm);
+            const double bpm = row.bpm();
+            if (bpm >= model::musictime::kMinBpm && bpm <= model::musictime::kMaxBpm)
+                section.bpm = bpm;
+            else if (bpm != 0.0)
+                ++invalidTempos;
             p.arrangement.sections.push_back(section);
         }
+        if (invalidTempos > 0)
+            c.lost("Arrangement.Sections.bpm", std::to_string(invalidTempos) + " invalid tempo overrides",
+                   "outside the playback range (keeps the current tempo)", Doc);
     }
 }
 } // namespace
@@ -1048,9 +1121,6 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
     if (tally.clamped > 0)
         c.approx("Step locks", std::to_string(tally.clamped) + " locks", "clamped", "outside the parameter's range",
                  Evidence::Documented);
-    if (tally.velocityZero > 0)
-        c.approx("Step locks", std::to_string(tally.velocityZero) + " MIDI velocity 0", "1", "a step plays at 1–127",
-                 Evidence::Firmware);
     return out;
 }
 

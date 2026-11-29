@@ -66,13 +66,19 @@ void Transport::updateRate() noexcept
     ppf_ = mt::ppqPerFrame(effectiveBpm(), sampleRate_);
 }
 
-void Transport::setTempo(double bpm) noexcept
+void Transport::setTempo(double bpm) noexcept { applyTempo(mt::clampBpm(bpm)); }
+
+void Transport::setArrangementTempo(double bpm) noexcept
 {
-    const double b = mt::clampBpm(bpm);
-    if (b == bpm_)
+    applyTempo(mt::clampBpm(bpm, mt::kMinArrangementBpm));
+}
+
+void Transport::applyTempo(double bpm) noexcept
+{
+    if (bpm == bpm_)
         return;
     rebase();
-    bpm_ = b;
+    bpm_ = bpm;
     updateRate();
 }
 

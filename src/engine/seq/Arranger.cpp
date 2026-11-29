@@ -275,7 +275,8 @@ bool Arranger::settle(const BlockContext& ctx, const BlockBuffers::Timing& timin
     const float bpm = plan_->rows[static_cast<std::size_t>(active_ ? row_ : cueRow_)].bpm;
     // ARR-002 / ARR-006: a fixed BPM steps; "--" keeps the tempo in force before the row (also against a scene BPM
     // the switcher applied at this switch, SCN-004).
-    const double target = bpm > 0.0f ? model::musictime::clampBpm(static_cast<double>(bpm)) : tempoBefore;
+    const double target = bpm > 0.0f
+        ? model::musictime::clampBpm(static_cast<double>(bpm), model::musictime::kMinArrangementBpm) : tempoBefore;
     if (! (target > 0.0) || target == tempoNow)
         return false;
     tempo = target;

@@ -1,4 +1,4 @@
-Imported 16 scenes, 256 tracks (1 MIDI, 0 AS-1), 1 note, 11 locks, 5 samples (5 missing); 8 values approximated, 9 values lost.
+Imported 16 scenes, 256 tracks (1 MIDI, 0 AS-1), 1 note, 11 locks, 5 samples (5 missing); 8 values approximated, 8 values lost.
 info  Scene * › Track * › MidiTrackData › MidiCc1Data.bPitchBend: false (not used by freesp16 (kept in the source); documented) ×256
 info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccNo1: int 71 (not used by freesp16 (kept in the source); documented) ×256
 info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccValue1: int 0 (not used by freesp16 (kept in the source); documented) ×256
@@ -9,13 +9,12 @@ approx  Project.swingRate: 16 → 58 % (read as the shown 0–50; assumed)
 info  Scene * › Track *.midimode: int 0 (ignored on a Sample track; firmware) ×254
 lost  Scene 1 › Track 2.trackMode: string "Granular" → default (unknown track mode; firmware)
 lost  Scene 1 › Track 1 › PlaybackData.audioSourceUrl: string "$Int0/%Tmp/kick.wav" → default (sample not found (kept as missing); observed)
-lost  Scene 1 › Track 1 › SliceData.grids: array of 3 → default (slice grid layout unknown (kept in the source); documented)
 lost  Scene 1 › Track 1 › FX2.effectType: string "SuperFx" → default (unknown name; observed)
 info  Scene * › Track * › MidiOtherData.bankselmsb: int -1 → 0 (no OFF (not sent on this track type); firmware) ×255
 info  Scene * › Track * › MidiOtherData.banksellsb: int -1 → 0 (no OFF (not sent on this track type); firmware) ×255
 info  Scene * › Track * › MidiOtherData.programchange: int -1 → 0 (no OFF (not sent on this track type); firmware) ×255
 lost  Scene 1 › Track 2 › PlaybackData.audioSourceUrl: string "$Int0/%Tmp/missing.wav" → default (sample not found (kept as missing); observed)
-lost  Scene 1 › Track 2 › SliceData.grids: array of 4 → default (slice grid layout unknown (kept in the source); documented)
+lost  Scene 1 › Track 2 › SliceData.grids: array of 4 → default (invalid slice boundary table (kept in the source); observed)
 approx  Scene 1 › Track 4 › MidiOtherData.bankselmsb: int -1 → 0 (no OFF: the firmware always sends bank and program; firmware)
 approx  Scene 1 › Track 4 › MidiOtherData.banksellsb: int -1 → 0 (no OFF: the firmware always sends bank and program; firmware)
 approx  Scene 1 › Track 4 › MidiOtherData.programchange: int -1 → 0 (no OFF: the firmware always sends bank and program; firmware)

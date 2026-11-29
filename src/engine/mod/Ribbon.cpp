@@ -130,7 +130,8 @@ void Ribbon::onPadPressure(int pad, int pressure, const notes::PadState& pads) n
 {
     switch (pads.mode)
     {
-        case notes::PadMode::Play: onPressure(pad & (kTracks - 1), pressure); break;
+        case notes::PadMode::Play:
+        case notes::PadMode::Track: onPressure(pad & (kTracks - 1), pressure); break;
         case notes::PadMode::Slice:
         case notes::PadMode::Scale: onPressure(pads.selected & (kTracks - 1), pressure); break;
         default: break;
@@ -403,7 +404,7 @@ void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadS
             pressure_[t] = -1;
             sincePress_[t] = static_cast<double>(kBlockFrames - e.frame); // at the end of this block
         }
-        else if (e.kind == notes::NoteKind::Off && heldCount_[t] > 0)
+        else if ((e.kind == notes::NoteKind::Off || e.padReleased) && heldCount_[t] > 0)
             --heldCount_[t];
     }
     std::uint16_t held = 0;

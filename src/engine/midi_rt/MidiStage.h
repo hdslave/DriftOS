@@ -59,6 +59,14 @@ struct MidiStats
     std::uint64_t received = 0, late = 0, notesIn = 0, ccsIn = 0, ticksIn = 0, sent = 0, dropped = 0, ignored = 0;
 };
 
+// Last trigger block (1-based) for each pad in the selected MIDI scale layout. A zero entry has never played.
+struct ScalePadHits
+{
+    std::array<std::uint64_t, base::kPads> blocks {};
+    int scene = -1, track = -1;
+    int scaleType = 0, root = 60, window = 0;
+};
+
 class MidiStage
 {
 public:
@@ -95,6 +103,7 @@ public:
     void setTrack(int scene, int track, const TxTrack& t) noexcept;
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
+    const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
     // ---- audio thread ----
     // Once per device period (Engine::process): the engine frame of the period's first frame, its monotonic time
@@ -147,6 +156,7 @@ private:
     void event(int kind, int track, int scene, int value, float amount) noexcept;
     // MidiOutGen.cpp
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
+    void recordScalePadHits(const BlockContext& ctx) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
@@ -188,6 +198,7 @@ private:
     BeatGrid grid_ {}, audioGrid_ {}, linkGrid_ {};
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;
     std::int64_t blockStart_ = 0;
+    ScalePadHits scalePadHits_ {};
     std::uint16_t noteMask_ = 0; // tracks that were MIDI / AS-1 last block
     struct PadOutput
     {

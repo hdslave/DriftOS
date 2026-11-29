@@ -37,7 +37,7 @@ public:
         const SliceMap* m = map(track);
         if (m == nullptr)
             return pad >= 0 && pad < base::kPads ? pad : -1;
-        return m->sliceForPad(pad, m->windowOffset());
+        return m->sliceForPad(pad);
     }
     // A LockSet with only the slice-number slot set (change Revert); null when this block's bank is full.
     const notes::LockSet* lock(int slice) noexcept

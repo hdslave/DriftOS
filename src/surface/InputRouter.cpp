@@ -205,13 +205,36 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (hal::isStep(c) && (press || release))
     {
-        if ((cap & kCaptureSteps) != 0 || ! steps_.stepKey(hal::indexOf(c), press))
-            shell_.forward(e, nowMs);
+        const int step = hal::indexOf(c);
+        const auto key = std::uint32_t {1} << (step - 1);
+        if (press)
+        {
+            if (steps_.ownsStepKeys())
+            {
+                steps_.stepKey(step, true);
+                return;
+            }
+            if ((cap & kCaptureSteps) == 0)
+            {
+                steps_.stepKey(step, true);
+                shell_.setStepBar(steps_.shownBar() - 1);
+            }
+            shellStepKeys_ |= key;
+        }
+        else
+        {
+            if ((shellStepKeys_ & key) == 0)
+                return;
+            shellStepKeys_ &= ~key;
+            if (steps_.heldStep() == step)
+                steps_.stepKey(step, false);
+        }
+        shell_.forward(e, nowMs);
         return;
     }
     if (isBar(c) && (press || release))
     {
-        if ((cap & kCaptureBars) != 0)
+        if (steps_.mode() != KeyMode::Length && (cap & kCaptureBars) != 0)
             shell_.forward(e, nowMs);
         else if (press)
             steps_.barKey(barOf(c));

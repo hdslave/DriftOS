@@ -100,6 +100,27 @@ BENCH(engine_empty, 15000)
     });
 }
 
+BENCH(engine_midi_scale_lamps, 18000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    e->router().setPadMode(engine::notes::PadMode::Scale);
+    e->midi().setUnitOutPorts(0);
+    engine::midi_rt::TxTrack chord;
+    chord.notes = {60, 4, 7, 11};
+    e->midi().setTrack(0, 0, chord);
+    engine::notes::NoteEvent step;
+    step.velocity = 100;
+    step.source = engine::notes::NoteSource::Sequencer;
+    Io io;
+    state.run([&] {
+        e->router().push(step);
+        e->process(io.io);
+        bench::doNotOptimize(e->midi().scalePadHits().blocks[0]);
+    });
+}
+
 BENCH(engine_16_voices, 111000)
 {
     auto e = std::make_unique<Engine>();

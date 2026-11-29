@@ -98,6 +98,20 @@ TEST_CASE("scene.image: built from the model", "[engine][scene]")
     CHECK(engine::scene::buildSceneImage(p, 0, e->fx())->bpm == 0.0f);
 }
 
+TEST_CASE("scene.image: scale pads retain negative pitch windows after install", "[engine][scene]")
+{
+    auto e = makeEngine();
+    auto p = model::newProject();
+    auto& tracks = p->scenes[0].tracks;
+    tracks[0].padScale.windowOffset = -1;
+    tracks[1].type = model::TrackType::Midi;
+    tracks[1].midiScale.position = -2;
+    const auto image = engine::scene::buildSceneImage(*p, 0, e->fx());
+    e->installScene(*image);
+    CHECK(engine::notes::scalePadSemitones(e->router().settings(0, 0), 0) == -16);
+    CHECK(engine::notes::scalePadSemitones(e->router().settings(0, 1), 0) == -32);
+}
+
 TEST_CASE("scene.image: install fills the per-scene tables", "[engine][scene]")
 {
     auto e = makeEngine();

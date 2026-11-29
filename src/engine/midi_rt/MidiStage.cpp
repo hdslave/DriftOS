@@ -41,6 +41,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     bankPending_ = true;
     startedOnce_ = false;
     blockStart_ = 0;
+    scalePadHits_ = {};
     noteMask_ = 0;
     padOutput_ = {};
     padChannelPressure_ = {};

@@ -93,6 +93,27 @@ TEST_CASE("domain: SET SLICE edits are undoable and keep slices non-empty", "[do
     CHECK(slices(bus, 1, 3) == before);
 }
 
+TEST_CASE("domain: an imported slice area positions the pads one slice at a time", "[domain][slice]")
+{
+    edit::CommandBus bus;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 17;
+    s.grids = {sl::kAddedTag, 500};
+    s.padOffset = 2;
+    constexpr std::int64_t frames = 17000;
+
+    const auto t = sl::buildTable(s, frames);
+    CHECK(t.sliceForPad(0) == 2);
+    CHECK(t.sliceForPad(15) == 17);
+    CHECK(t.region(t.sliceForPad(0)) == model::slice::SliceRegion {1000, 2000});
+    CHECK(sl::setArea(bus, 0, 0, 1, frames));
+    CHECK(sl::buildTable(slices(bus, 0, 0), frames).sliceForPad(0) == 1);
+    CHECK(bus.undo());
+    CHECK(sl::buildTable(slices(bus, 0, 0), frames).sliceForPad(0) == 2);
+    CHECK(sl::deletePoint(bus, 0, 0, 1, frames));
+    CHECK(slices(bus, 0, 0).padOffset == 1);
+}
+
 TEST_CASE("domain: a coarse slice move lands on the nearest zero crossing within the window", "[domain][slice]")
 {
     constexpr std::int64_t kFrames = 2000;

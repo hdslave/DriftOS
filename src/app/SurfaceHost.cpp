@@ -47,6 +47,7 @@ public:
     void forward(const hal::ControlEvent& e, double nowMs) override { shell_.dispatch(e, nowMs); }
     int selectedTrack() const override { return (shell_.state().selectedTrack - 1) & (base::kTracks - 1); }
     void selectTrack(int track0) override { shell_.selectTrack((track0 & (base::kTracks - 1)) + 1); }
+    void setStepBar(int bar0) override { shell_.state().shownBar = bar0; }
     void trackHit(int track0, double nowMs) override
     {
         shell_.state().tracks[static_cast<std::size_t>(track0 & (base::kTracks - 1))].lastHitMs = nowMs;
@@ -252,7 +253,29 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
         lf.beatPhase = feed->heardPpq - std::floor(feed->heardPpq);
     }
     if (feed != nullptr)
+    {
         lf.afsOver = feed->afsOver >= engine::afs::kOverThreshold;
+        if (feed->blocks != lampFeedBlock_)
+        {
+            lampFeedBlock_ = feed->blocks;
+            lampFeedAtMs_ = nowMs;
+        }
+        if (engine_ != nullptr && feed->scalePads.track >= 0)
+        {
+            lf.scaleScene = feed->scalePads.scene;
+            lf.scaleTrack = feed->scalePads.track;
+            const double blockMs = 1000.0 * engine::kBlockFrames / engine_->engine().sampleRate();
+            for (std::size_t p = 0; p < lf.scaleHitMs.size(); ++p)
+            {
+                const auto block = feed->scalePads.blocks[p];
+                if (block == 0 || block > feed->blocks)
+                    continue;
+                const double hit = lampFeedAtMs_ - static_cast<double>(feed->blocks - block) * blockMs;
+                if (nowMs - hit < surface::kFlashMs)
+                    lf.scaleHitMs[p] = hit;
+            }
+        }
+    }
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;
     router_.lamps(f, lf, nowMs);

@@ -103,7 +103,8 @@ void SampleHost::installSlices(int scene, int track)
     const auto at = static_cast<std::size_t>(scene * base::kTracks + track);
     const auto* buffer = tracks_->current(base::SceneIndex(scene), base::TrackIndex(track));
     const auto table = domain::slice::buildTable(sliceSettings_[at], buffer != nullptr ? buffer->frames : 0);
-    if (slicesValid_[at] && slicesSent_[at].slices == table.slices && slicesSent_[at].window == table.window &&
+    if (slicesValid_[at] && slicesSent_[at].slices == table.slices &&
+        slicesSent_[at].firstPadSlice == table.firstPadSlice &&
         slicesSent_[at].frames == table.frames && slicesSent_[at].points == table.points)
         return;
     if (! engine_->bridge().install(engine::bridge::InstallKind::SliceMap, scene, track,

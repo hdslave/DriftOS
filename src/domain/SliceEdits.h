@@ -39,7 +39,7 @@ namespace domain::slice
 {
 inline constexpr int kMaxSlices = model::slice::kTableSlices;
 inline constexpr int kDefaultCount = base::kPads;
-inline constexpr std::int64_t kAddedTag = 64;
+inline constexpr std::int64_t kAddedTag = model::slice::kAddedTag;
 inline constexpr std::array<int, 6> kGridCounts {2, 4, 8, 16, 32, 64}; // lint-ok: GRID SLICE's rows (SLC-001)
 inline constexpr double kZeroCrossingWindowMs = 5.0;                   // SLC-006: ±5 ms
 
@@ -75,7 +75,12 @@ SlicePoints slicePoints(const model::SliceSettings&, std::int64_t frames) noexce
 // AREA (SLC-003): the pads show slices 16·area … 16·area + 15; areas = ⌈count / 16⌉ (at least 1).
 int areaCount(int slices) noexcept;
 int clampArea(int area, int slices) noexcept;
-// The engine's table (model/SliceTable.h) over `frames` frames, window = the clamped AREA.
+struct PadArea
+{
+    int position = 0, last = 0, stride = base::kPads;
+};
+PadArea padArea(const model::SliceSettings&, int slices) noexcept;
+// The engine's table (model/SliceTable.h) over `frames` frames.
 model::slice::SliceTable buildTable(const model::SliceSettings&, std::int64_t frames) noexcept;
 // Stored edits (moved grid points + added points): the "Reset N moved slice points?" question.
 int editedPoints(const model::SliceSettings&) noexcept;

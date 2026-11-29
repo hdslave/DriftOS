@@ -11,7 +11,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 4
+    "importer": 7
   },
   "scenes": {
     "0": {
@@ -321,6 +321,11 @@
               "track": 2,
               "slot": 35,
               "value": 60
+            },
+            {
+              "step": 8,
+              "track": 2,
+              "slot": 39
             },
             {
               "step": 12,
@@ -3177,6 +3182,11 @@
         "sendTrack": 0
       }
     }
+  },
+  "arrangement": {
+    "sections": [
+      {}
+    ]
   },
   "ribbon": {
     "pitchTopCents": 1200,

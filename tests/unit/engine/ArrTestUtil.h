@@ -27,6 +27,7 @@ struct SongClock
     double ppf() const noexcept { return tempo / (60.0 * rate); }
     double pos() const noexcept { return anchor + static_cast<double>(frames) * ppf(); }
     double bpm() const noexcept { return tempo; }
+    void setArrangementTempo(double bpm) { command({engine::TransportCmd::SetTempo, bpm}); }
     void command(const engine::TransportCmd& c)
     {
         commands.push_back(c);

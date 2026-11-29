@@ -62,6 +62,7 @@ public:
     void prepare(double sampleRate) noexcept;              // Stopped at 0; tempo, nudge and the hook are kept
     void command(const TransportCmd&) noexcept;            // from the bridge drain
     void setTempo(double bpm) noexcept;                    // = SetTempo (ParamChange transport.tempo)
+    void setArrangementTempo(double bpm) noexcept;
     void setNudge(int direction, float amount) noexcept;   // SYN-005: tempo × (1 + direction · amount) while ≠ 0
     void setCorrection(CorrectionFn fn, void* user) noexcept
     {
@@ -96,6 +97,7 @@ public:
     bool restartedThisBlock() const noexcept { return restartedEdge_; } // started again while it was playing
 
 private:
+    void applyTempo(double bpm) noexcept;
     double position(std::int64_t extraFrames) const noexcept; // anchor + frames · ppqPerFrame (Transport.cpp)
     void rebase() noexcept;                   // fold the frames into the anchor (before a rate change)
     void locate(double ppq) noexcept;         // anchor = ppq exactly

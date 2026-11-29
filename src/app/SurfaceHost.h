@@ -15,6 +15,7 @@
 #include "surface/InputRouter.h"
 #include "surface/ShellPort.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -76,6 +77,8 @@ private:
     std::unique_ptr<Port> port_;
     surface::InputRouter router_;
     double settingsReadMs_ = -1e12, lampsMs_ = -1e12;
+    double lampFeedAtMs_ = 0.0;
+    std::uint64_t lampFeedBlock_ = 0;
     bool changed_ = true;
 };
 } // namespace app

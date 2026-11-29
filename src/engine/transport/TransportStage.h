@@ -38,6 +38,7 @@ public:
     }
     void command(const TransportCmd& c) noexcept { transport_.command(c); }
     void setTempo(double bpm) noexcept { transport_.setTempo(bpm); }
+    void setArrangementTempo(double bpm) noexcept { transport_.setArrangementTempo(bpm); }
     void setMetronome(bool on) noexcept { metronomeOn_ = on; }
     void setMetronomeVolume(int volume) noexcept
     {

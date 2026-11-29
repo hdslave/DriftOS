@@ -465,7 +465,6 @@ void Shell::updateFrameModels(double nowMs)
         if (railOwner_ != nullptr)
             railOwner_->railState(static_cast<int>(i), *item.spec(), st);
     }
-    updateStripModel(nowMs);
 }
 
 void Shell::frame(DrawList& dl, double nowMs)
@@ -515,6 +514,7 @@ void Shell::frame(DrawList& dl, double nowMs)
         meter_->build(target, bodyCtx);
     if (body_)
         body_->build(target, bodyCtx);
+    updateStripModel(nowMs); // a body can bind the strip it needs while building
     if (slide != 0)
         for (const auto& c : slideList_.commands())
         {

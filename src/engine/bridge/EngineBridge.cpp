@@ -496,10 +496,19 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
     auto& sw = e.switcher();
     switch (m.op)
     {
-        case SwitchOp::Request: sw.request(m.scene, m.pattern, m.flag); break;
-        case SwitchOp::RequestAtPassEnd: sw.requestAtPassEnd(m.scene, m.pattern); break;
+        case SwitchOp::Request:
+            if (! e.arranger().engaged())
+                sw.request(m.scene, m.pattern, m.flag);
+            break;
+        case SwitchOp::RequestAtPassEnd:
+            if (! e.arranger().engaged())
+                sw.requestAtPassEnd(m.scene, m.pattern);
+            break;
         case SwitchOp::Cancel: sw.cancel(); break;
-        case SwitchOp::Queue: sw.applyQueue(m.value); break;
+        case SwitchOp::Queue:
+            if (! e.arranger().refusesSwitch(m.value))
+                sw.applyQueue(m.value);
+            break;
         case SwitchOp::Switchable: sw.setSwitchable(m.flag); break;
         case SwitchOp::Unit: sw.setUnit(static_cast<seq::SwitchUnit>(m.value)); break;
         case SwitchOp::Continue: sw.setContinue(m.flag); break;
@@ -526,7 +535,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
     auto& smp = e.sampling();
     switch (m.id)
     {
-        case ControlId::PadMode: e.router().setPadMode(static_cast<notes::PadMode>(v)); break;
+        case ControlId::PadMode: e.router().setPadMode(static_cast<notes::PadMode>(v), m.flag); break;
         case ControlId::SelectedTrack: e.router().setSelected(m.a); break;
         case ControlId::Shift: e.router().setShift(m.flag); break;
         case ControlId::Erase: e.sequencer().setErase(m.a, m.flag); break;

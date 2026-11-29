@@ -60,7 +60,10 @@ struct SlicesPart
         }
         view.starts = {starts.data(), static_cast<std::size_t>(pts.count)};
         view.canAdd = domain::slice::canAdd(s, n);
-        view.area = domain::slice::clampArea(s.windowOffset, pts.count > 0 ? pts.count : view.gridCount);
+        const auto area = domain::slice::padArea(s, pts.count > 0 ? pts.count : view.gridCount);
+        view.area = area.position;
+        view.lastArea = area.last;
+        view.areaStride = area.stride;
         return &view;
     }
 

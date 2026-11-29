@@ -3,6 +3,7 @@
 #include "engine/fx/FxModel.h"
 #include "engine/notes/TrackSettings.h"
 #include "model/Project.h"
+#include "model/Scales.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -33,9 +34,9 @@ TrackImage trackImageOf(const model::Track& t) noexcept
     im.input = clampTo<std::uint8_t>(t.inputSource, 0, model::input::kCodeMax);
     im.scaleType = clampTo<std::uint8_t>(t.padScale.type, 0, UINT8_MAX);
     im.keyShift = clampTo<std::int8_t>(t.padScale.keyShift, INT8_MIN, INT8_MAX);
-    im.scaleArea = clampTo<std::uint8_t>(t.padScale.windowOffset, 0, UINT8_MAX);
+    im.scaleArea = clampTo<std::int8_t>(t.padScale.windowOffset, model::scales::kMinWindow, model::scales::kMaxWindow);
     im.midiScaleType = clampTo<std::uint8_t>(t.midiScale.type, 0, UINT8_MAX);
-    im.midiScaleArea = clampTo<std::uint8_t>(t.midiScale.position, 0, UINT8_MAX);
+    im.midiScaleArea = clampTo<std::int8_t>(t.midiScale.position, model::scales::kMinWindow, model::scales::kMaxWindow);
     im.midiScaleRoot = clampTo<std::uint8_t>(t.midiScale.rootNote, 0, kKnobMax);
     for (std::size_t i = 0; i < im.drumNotes.size(); ++i)
         im.drumNotes[i] = std::min(t.midiScale.drumNotes[i], model::scales::kDrumOff);

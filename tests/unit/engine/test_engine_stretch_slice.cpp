@@ -90,7 +90,7 @@ std::unique_ptr<model::slice::SliceTable> grid(int count, int window, std::int64
 {
     auto t = std::make_unique<model::slice::SliceTable>();
     t->slices = count;
-    t->window = window;
+    t->firstPadSlice = window * base::kPads;
     t->frames = frames;
     for (int i = 0; i <= count; ++i)
         t->points[static_cast<std::size_t>(i)] = frames * i / count;

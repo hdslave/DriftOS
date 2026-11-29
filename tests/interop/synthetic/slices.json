@@ -1,0 +1,22 @@
+{
+  "name": "SliceEdits",
+  "schema": "observed",
+  "scenes": {
+    "1": {
+      "tracks": {
+        "1": {"SliceData": {"grids": [0, 1200000, 2300000, 4799872, 4800000], "nGrids": 4, "windowOffset": 0}},
+        "2": {"SliceData": {"grids": [0, 200, 1000, 2000, 3000, 4000, 5000, 6000, 7000,
+                                     8000, 9000, 10000, 11000, 12000, 13000, 14000, 15000, 16000],
+                            "nGrids": 16, "windowOffset": 1}},
+        "3": {"SliceData": {"grids": [0, 400, 399, 1000], "nGrids": 4}},
+        "4": {"SliceData": {"grids": [], "nGrids": 32, "windowOffset": 3}}
+      },
+      "patterns": {
+        "1": {"Length": 16, "steps": [
+          {"step": 1, "track": 1, "type": 15,
+           "locks": {"1": {"frames": 4799872}, "2": {"frames": 4799872}, "3": {"frames": 128}}}
+        ]}
+      }
+    }
+  }
+}

@@ -219,7 +219,16 @@ TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow
     r->router.setPadMode(PadMode::Track);
     r->router.pushLive(live(2, 100, 60, 2));
     r->block();
-    CHECK(r->router.blockEvents().empty()); // TRACK: select only
+    REQUIRE(r->router.blockEvents().size() == 1);
+    CHECK(r->router.blockEvents()[0].track == 2);
+    CHECK(r->router.blockEvents()[0].kind == NoteKind::On);
+    r->router.setPadMode(PadMode::Track, true);
+    r->router.pushLive(live(2, 0, 60, 2));
+    r->router.pushLive(live(3, 100, 60, 3));
+    r->block();
+    REQUIRE(r->router.blockEvents().size() == 1);
+    CHECK(r->router.blockEvents()[0].track == 2);
+    CHECK(r->router.blockEvents()[0].kind == NoteKind::Off); // capture suppresses new presses, not lifts
     r->router.setPadMode(PadMode::Mute);
     r->router.pushLive(live(2, 100, 60, 2));
     r->block();
@@ -232,7 +241,7 @@ TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].track == 6);
     CHECK(r->router.blockEvents()[0].semitones == 12);
-    CHECK(sink.hits == 1);
+    CHECK(sink.hits == 2);
     CHECK(sink.last.track == 6);
     CHECK(sink.pitched); // a SCALE pad: the recorder keeps its semitones
 
@@ -243,7 +252,7 @@ TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].kind == NoteKind::Off);
     CHECK(r->router.blockEvents()[0].track == 6);
-    CHECK(sink.hits == 1); // releases are not live hits
+    CHECK(sink.hits == 2); // releases are not live hits
     r->router.pushLive(live(7, 0, 60, 7)); // a second release (no press held): nothing
     r->block();
     CHECK(r->router.blockEvents().empty());

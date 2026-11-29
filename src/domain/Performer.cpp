@@ -164,7 +164,7 @@ void Performer::setPadMode(PadMode m) noexcept
 {
     mode_ = m;
     if (bridge_ != nullptr)
-        bridge_->control(ControlId::PadMode, static_cast<float>(silent_ ? PadMode::Track : m)); // TRACK: no sound
+        bridge_->control(ControlId::PadMode, static_cast<float>(m), silent_);
 }
 
 void Performer::setPadsSilent(bool silent) noexcept
@@ -416,13 +416,8 @@ bool Performer::toggleStep(int scene, int pattern, int track, int step)
     model::StepCell cell = src.cells[static_cast<std::size_t>(wrap(track, base::kTracks))][static_cast<std::size_t>(step)];
     if (cell.trig == model::Trig::Full || cell.trig == model::Trig::Half)
         cell.trig = model::Trig::Off; // SEQ-040: a set trigger is removed (a PARAM step stays a PARAM step)
-    else if (cell.trig == model::Trig::Param)
-        cell.trig = stepTrig_ == 2 ? model::Trig::Half : model::Trig::Full;
     else
-    {
         cell.trig = stepTrig_ == 2 ? model::Trig::Half : model::Trig::Full;
-        cell.velocity = 127; // lint-ok: the full MIDI velocity
-    }
     edit::StepAt at {sceneOf(scene), patternOf(pattern), trackOf(track), step};
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell, edit::Coalesce::No));
     return true;
@@ -509,9 +504,12 @@ int Performer::stepTrig(int scene, int pattern, int track, int step) const noexc
 
 bool Performer::hasLocks(int scene, int pattern, int track, int step) const noexcept
 {
+    if (step < 0 || step >= base::kStepsPerPattern)
+        return false;
     const auto& locks = patternAt(bus_.project(), scene, pattern).locks;
-    return std::any_of(locks.begin(), locks.end(),
-                       [&](const model::StepLock& l) { return l.step == step && l.track == wrap(track, base::kTracks); });
+    const model::StepLock first {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(wrap(track, base::kTracks))};
+    const auto it = std::lower_bound(locks.begin(), locks.end(), first, model::StepLock::before);
+    return it != locks.end() && it->step == first.step && it->track == first.track;
 }
 
 int Performer::sceneColour(int scene) const noexcept
@@ -522,6 +520,10 @@ int Performer::sceneColour(int scene) const noexcept
 bool Performer::scaleRoot(int scene, int track, int pad) const noexcept
 {
     const auto& t = trackAt(bus_.project(), scene, track);
-    return model::scales::isRootPad(wrap(pad, base::kPads), model::scales::scaleMask(t.padScale.type), t.padScale.windowOffset);
+    const bool noteTrack =
+        t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
+    const auto mask = model::scales::scaleMask(noteTrack ? t.midiScale.type : t.padScale.type);
+    const int window = noteTrack ? t.midiScale.position : t.padScale.windowOffset;
+    return model::scales::isRootPad(wrap(pad, base::kPads), mask, window);
 }
 } // namespace domain

@@ -146,15 +146,19 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
         {
             if (held.track < 0)
                 return true;
-            const bool emit = ! held.toggle || held.pressure != 0;
             e.track = static_cast<std::uint8_t>(held.track);
             e.semitones = held.semitones;
             e.noteId = held.noteId;
             if (held.toggle)
-                e.kind = NoteKind::Pressure; // lift clears pressure while the latched note plays
+            {
+                e.kind = NoteKind::Pressure;
+                e.padReleased = true; // the ribbon needs the physical lift even with zero pressure
+            }
             held = HeldPad {};
-            return ! emit || push(e);
+            return push(e);
         }
+        if (suppressPadPresses_)
+            return true;
         if (pads_.shift && pads_.mode != PadMode::Mute) // SHIFT + pad: pause that track (A p.89)
         {
             const bool padTrack = pads_.mode == PadMode::Play || pads_.mode == PadMode::Track;
@@ -165,13 +169,13 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             e.velocity = 0;
             return push(e);
         }
-        if (pads_.mode == PadMode::Track || pads_.mode == PadMode::Mute)
-            return true; // select / mute (SHIFT + pad in MUTE mode: mute others), no sound (PAD-004, PAD-006)
         int semis = static_cast<int>(t.key) - 60;
         switch (pads_.mode)
         {
-            case PadMode::Play: e.track = static_cast<std::uint8_t>(pad); break;
+            case PadMode::Play:
             case PadMode::Track:
+                e.track = static_cast<std::uint8_t>(pad);
+                break;
             case PadMode::Mute: return true;
             case PadMode::Slice: // the pad's slice as a slice-number lock (SlicePadLocks)
                 e.track = pads_.selected;
@@ -310,7 +314,11 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         sinks_->setInput(t, ts.input);
 }
 
-void NoteRouter::setPadMode(PadMode m) noexcept { pads_.mode = m; }
+void NoteRouter::setPadMode(PadMode m, bool suppressPresses) noexcept
+{
+    pads_.mode = m;
+    suppressPadPresses_ = suppressPresses;
+}
 
 void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept
 {

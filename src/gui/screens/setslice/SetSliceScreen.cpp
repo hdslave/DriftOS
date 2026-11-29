@@ -39,7 +39,6 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kPlot {232, 152, 944, 360};
 constexpr int kMaxSlices = base::kStepsPerPattern; // up to 64 slices (SLC-001)
-constexpr int kPadsPerArea = base::kPads;          // an AREA is the 16 slices the pads play
 constexpr std::int64_t kCoarseDetents = 128;       // PLY-002: a POSITION detent = frames / 128
 constexpr float kMaxExactFrames = 16777215.0f;     // 2^24 − 1 (v1's slice.start / slice.end span)
 
@@ -238,12 +237,11 @@ public:
         }
         case 4:
         {
-            const int areas = std::max(1, (count + kPadsPerArea - 1) / kPadsPerArea);
-            const int area = std::clamp(v.area + detents, 0, areas - 1);
+            const int area = std::clamp(v.area + detents, 0, v.lastArea);
             if (area != v.area)
             {
                 host_->command({"slice.area", v.track, area, 0});
-                selected_ = area * kPadsPerArea; // the AREA's first slice
+                selected_ = area * v.areaStride; // the AREA's first slice
             }
             return true;
         }
@@ -275,7 +273,7 @@ public:
             m.slicePoints = {points_.data(), static_cast<std::size_t>(count + 1)};
         }
         m.slicesEdited = v.edited;
-        m.firstBox = v.area * kPadsPerArea;
+        m.firstBox = v.area * v.areaStride;
         m.play = playFrame(v);
         m.zoomX = zoomX_;
         m.zoomY = zoomY_;
@@ -293,7 +291,7 @@ private:
         std::span<const std::int64_t> starts {};
         std::uint64_t edited = 0, deletable = 0;
         bool canAdd = false;
-        int area = 0, selected = 0;
+        int area = 0, lastArea = 0, areaStride = base::kPads, selected = 0;
     };
 
     static std::int64_t coarseStep(std::int64_t frames) noexcept
@@ -319,6 +317,8 @@ private:
             v.deletable = sl->deletable;
             v.canAdd = sl->canAdd;
             v.area = sl->area;
+            v.lastArea = sl->lastArea;
+            v.areaStride = sl->areaStride;
             // A pad hit in SLICE mode selects its slice (SLICE No. "also set by hitting a pad").
             if (sl->lastHitMs != seenHit_)
             {

@@ -47,6 +47,12 @@ void erasePair(model::SliceSettings& s, int pair)
     s.grids.erase(at, at + 2);
 }
 
+void updateArea(model::SliceSettings& s, int area, int slices) noexcept
+{
+    auto& position = s.padOffset ? *s.padOffset : s.windowOffset;
+    position = std::clamp(area, 0, padArea(s, slices).last);
+}
+
 float valueAt(const dsp::SampleBuffer& b, std::int64_t i) noexcept
 {
     return b.channels > 1 ? b.ch[0][i] + b.ch[1][i] : b.ch[0][i];
@@ -118,12 +124,23 @@ int clampArea(int area, int slices) noexcept
     return std::clamp(area, 0, areaCount(slices) - 1);
 }
 
+PadArea padArea(const model::SliceSettings& s, int slices) noexcept
+{
+    if (s.padOffset)
+    {
+        const int last = std::max(0, slices - base::kPads);
+        return {std::clamp(*s.padOffset, 0, last), last, 1};
+    }
+    return {clampArea(s.windowOffset, slices), areaCount(slices) - 1, base::kPads};
+}
+
 model::slice::SliceTable buildTable(const model::SliceSettings& s, std::int64_t frames) noexcept
 {
     const SlicePoints pts = slicePoints(s, frames);
     model::slice::SliceTable t;
     t.slices = pts.count;
-    t.window = clampArea(s.windowOffset, pts.count);
+    const auto area = padArea(s, pts.count);
+    t.firstPadSlice = area.position * area.stride;
     t.frames = pts.frames;
     for (int i = 0; i < pts.count; ++i)
         t.points[static_cast<std::size_t>(i)] = pts.start(i);
@@ -187,7 +204,7 @@ bool setCount(edit::CommandBus& bus, int scene, int track, int count)
     model::SliceSettings s = now;
     s.gridCount = validCount(count);
     s.grids.clear();
-    s.windowOffset = clampArea(s.windowOffset, s.gridCount);
+    updateArea(s, s.padOffset.value_or(s.windowOffset), s.gridCount);
     if (s == now)
         return false;
     commit(bus, scene, track, std::move(s), "GRID SLICE", edit::Coalesce::No);
@@ -252,7 +269,7 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
     if (pair < 0)
         return false;
     erasePair(s, pair);
-    s.windowOffset = clampArea(s.windowOffset, pts.count - 1);
+    updateArea(s, s.padOffset.value_or(s.windowOffset), pts.count - 1);
     commit(bus, scene, track, std::move(s), "DELETE SLICE", edit::Coalesce::No);
     return true;
 }
@@ -262,7 +279,7 @@ bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t
     const auto& cur = settingsOf(bus.project(), scene, track);
     model::SliceSettings s = cur;
     const int count = frames > 0 ? slicePoints(s, frames).count : gridCountOf(s);
-    s.windowOffset = clampArea(area, count);
+    updateArea(s, area, count);
     if (s == cur)
         return false;
     commit(bus, scene, track, std::move(s), "AREA", edit::Coalesce::Yes);
