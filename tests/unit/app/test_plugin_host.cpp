@@ -14,6 +14,7 @@
 #include "base/os/DynLib.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
+#include "base/rt/RealtimeContract.h"
 #include "domain/FxEdits.h"
 #include "domain/Render.h"
 #include "domain/SceneOps.h"
@@ -145,6 +146,66 @@ TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot
     CHECK_FALSE(host.checkSelection(1, false));
     host.frame(1, 0, -1);
     CHECK(host.tracks().live(0, kTrack)); // recall still works while the DSP budget is reached
+}
+
+TEST_CASE("PluginHost: SELECT PLUGIN counts an outgoing instrument until it detaches")
+{
+    constexpr auto kSynth = "lv2:urn:hdslave:test:synth";
+    Rig rig;
+    auto p = withPlugin(rig.bus.project(), 0, kTrack, kSynth);
+    rig.bus.replaceProject(withPlugin(*p, 1, kTrack, ""));
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    options.maxActive = 1;
+    app::PluginHost host(
+        rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; }, std::move(options));
+    host.frame(1, 0, -1);
+    auto* outgoing = host.tracks().node(0, kTrack);
+    REQUIRE(outgoing != nullptr);
+
+    const engine::BlockContext block{};
+    std::array<float, engine::kBlockFrames> left{}, right{};
+    bool started;
+    {
+        base::rt::ScopedRealtimeThread audio;
+        engine::notes::NoteEvent note{};
+        note.kind = engine::notes::NoteKind::On;
+        note.key = 60;
+        note.velocity = 100;
+        outgoing->instance().pushNote(note);
+        started = outgoing->instance().process(block, nullptr, nullptr, left.data(), right.data());
+    }
+    REQUIRE(started);
+    host.frame(2, 1, -1);
+    REQUIRE_FALSE(host.tracks().live(0, kTrack));
+    REQUIRE(host.tracks().node(0, kTrack) == outgoing);
+    REQUIRE(outgoing->instance().processingNow());
+
+    app::AppContext context;
+    context.bus = &rig.bus;
+    context.plugins = &host;
+    app::UiRouter router;
+    app::track::Shared shared(context);
+    app::track::registerPlugins(router, shared);
+    const auto* picker = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
+    REQUIRE(picker != nullptr);
+    const auto choice = std::find_if(picker->plugins.begin(), picker->plugins.end(),
+                                     [&](const auto& plugin) { return plugin.id == kSynth; });
+    REQUIRE(choice != picker->plugins.end());
+    const auto index = static_cast<int>(choice - picker->plugins.begin());
+    CHECK_FALSE(router.command({"plugin.select", 1, kTrack, index}));
+    CHECK(rig.slot(1, kTrack).id.empty());
+
+    host.frame(2100, 1, -1); // tail window expired, the audio thread can finish detaching
+    {
+        base::rt::ScopedRealtimeThread audio;
+        outgoing->instance().process(block, nullptr, nullptr, left.data(), right.data());
+    }
+    host.frame(2101, 1, -1);
+    REQUIRE(host.tracks().node(0, kTrack) == nullptr);
+    REQUIRE(router.command({"plugin.select", 1, kTrack, index}));
+    host.frame(2102, 1, -1);
+    CHECK(host.tracks().live(1, kTrack));
 }
 
 TEST_CASE("PluginHost: PLUGIN tracks are mounted from the project; states autosave into the bundle")

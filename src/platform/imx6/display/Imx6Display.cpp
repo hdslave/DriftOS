@@ -3,6 +3,7 @@
 
 #include "base/Log.h"
 #include "base/os/DynLib.h"
+#include "platform/imx6/display/BacklightPath.h"
 #include "platform/imx6/io/ScreenMath.h"
 #include "platform/shared/Settings.h"
 #include "platform/shared/linux/display/EglSurface.h"
@@ -18,7 +19,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <string_view>
 #include <vector>
 
 namespace platform::imx6
@@ -36,13 +36,6 @@ int readInt(const std::string& path, int fallback)
     if (in >> v)
         return v;
     return fallback;
-}
-
-bool isUnsafeBacklightPath(std::string_view dir) noexcept
-{
-    while (! dir.empty() && dir.back() == '/')
-        dir.remove_suffix(1);
-    return dir == "backlight" || dir.ends_with("/backlight");
 }
 
 // The -fb flavour's window system: a display per frame buffer, a window on it.
@@ -132,10 +125,15 @@ Imx6Display::Imx6Display(const hal::PlatformSettings& settings)
         size_ = {static_cast<int>(var.xres), static_cast<int>(var.yres)};
     if (backlightDir_ != "none")
     {
-        if (isUnsafeBacklightPath(backlightDir_))
-            APP_LOG_WARN("display", "backlight: refusing unsafe sysfs node %s (INV-MS-BL)", backlightDir_.c_str());
-        else
+        std::error_code error;
+        const auto dir = resolveBacklightDir(backlightDir_, "/sys/class/backlight/backlight", error);
+        if (! dir.empty())
+        {
+            backlightDir_ = dir.string();
             backlightMax_ = readInt(backlightDir_ + "/max_brightness", 0);
+        }
+        else if (! error)
+            APP_LOG_WARN("display", "backlight: refusing unsafe sysfs node %s (INV-MS-BL)", backlightDir_.c_str());
     }
 }
 

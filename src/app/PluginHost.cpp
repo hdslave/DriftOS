@@ -75,13 +75,13 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
         return {};
     // Include both the live window (including ring-out) and the target scene's saved slots. Loading a
     // plug-in into a scene that is not playing should still respect the count when it switches in.
-    int live = 0, assigned = 0;
+    int active = 0, assigned = 0;
     const auto& project = bus_.project();
     for (int s = 0; s < base::kScenes; ++s)
     {
         for (int t = 0; t < base::kTracks; ++t)
         {
-            live += tracks_.live(s, t) ? 1 : 0;
+            active += tracks_.hasInstance(s, t) ? 1 : 0;
             if (s == scene)
             {
                 const auto& track = project.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
@@ -89,7 +89,7 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
             }
         }
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
-            live += fx_.live(s, e) ? 1 : 0;
+            active += fx_.live(s, e) ? 1 : 0;
     }
     for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
     {
@@ -98,7 +98,7 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
         const auto& effect = domain::fxSlotOf(project, slot, scene, track);
         assigned += effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
     }
-    return live >= opt_.maxActive || assigned >= opt_.maxActive ? R::failure("Active plug-in limit reached") : R {};
+    return active >= opt_.maxActive || assigned >= opt_.maxActive ? R::failure("Active plug-in limit reached") : R{};
 }
 
 void PluginHost::startScan()

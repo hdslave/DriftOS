@@ -167,6 +167,17 @@ static LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function r
     const void* data = retrieve(state, f->key, &size, NULL, NULL);
     if (! data)
         return LV2_STATE_SUCCESS;
+    if (size == sizeof(int))
+    {
+        int boost;
+        memcpy(&boost, data, sizeof(boost));
+        if (boost == 3)
+        {
+            // Simulate a plug-in that changes internal state before rejecting an incompatible snapshot.
+            atomic_store(&f->boost, boost);
+            return LV2_STATE_ERR_BAD_TYPE;
+        }
+    }
     if (f->synth)
         return response(handle, (uint32_t) size, data) == LV2_WORKER_SUCCESS ? LV2_STATE_SUCCESS : LV2_STATE_ERR_BAD_TYPE;
     for (const LV2_Feature* const* it = features; *it; ++it)

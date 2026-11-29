@@ -89,6 +89,7 @@ public:
 
     bool mounted(int scene, int track) const noexcept;
     bool live(int scene, int track) const noexcept;
+    bool hasInstance(int scene, int track) const noexcept; // includes instruments being taken down
     bool busy() const noexcept; // slots still being taken down
     adapters::PluginInstrument* node(int scene, int track) noexcept;
     // The slot's state: the live instance's (saved now, with the edits still queued) or the stored bytes.

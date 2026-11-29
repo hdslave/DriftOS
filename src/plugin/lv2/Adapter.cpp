@@ -1,6 +1,7 @@
 #include "plugin/lv2/Adapter.h"
 
 #include "base/Limits.h"
+#include "base/Log.h"
 #include "base/os/DynLib.h"
 #include "base/os/Event.h"
 #include "base/os/Poller.h"
@@ -191,14 +192,9 @@ public:
 private:
     static Adapter& self(const clap_plugin_t* p) noexcept { return *static_cast<Adapter*>(p->plugin_data); }
 
-    bool activate(double rate, std::uint32_t min, std::uint32_t max)
+    bool openInstance()
     {
-        if (max > base::kBlockFrames || min == 0 || min > max)
-            return false;
-        sampleRate_ = rate;
-        min_ = static_cast<int>(min);
-        max_ = static_cast<int>(max);
-        instance_ = lv2_.instantiate(&lv2_, rate, bundlePath_.c_str(), lv2Features_.data());
+        instance_ = lv2_.instantiate(&lv2_, sampleRate_, bundlePath_.c_str(), lv2Features_.data());
         if (instance_ == nullptr)
             return false;
         if (desc_.worker && lv2_.extension_data != nullptr)
@@ -224,6 +220,7 @@ private:
                 buffer = rt.audio.data();
                 break;
             case PortType::Control:
+                rt.control = rt.value.load(std::memory_order_relaxed);
                 buffer = &rt.control;
                 break;
             case PortType::Sequence:
@@ -234,10 +231,28 @@ private:
             }
             lv2_.connect_port(instance_, desc_.ports[i].index, buffer);
         }
+        return true;
+    }
+
+    bool activate(double rate, std::uint32_t min, std::uint32_t max)
+    {
+        if (max > base::kBlockFrames || min == 0 || min > max)
+            return false;
+        sampleRate_ = rate;
+        min_ = static_cast<int>(min);
+        max_ = static_cast<int>(max);
+        if (! openInstance())
+            return false;
         if (state_ != nullptr && havePendingState_ && ! restoreProperties())
         {
+            APP_LOG_WARN("lv2", "%s rejected saved native state; retrying with its defaults and saved controls",
+                         desc_.uri.c_str());
+            // A failed restore can leave the plug-in partially modified. Start with a fresh LV2 instance.
             deactivate();
-            return false;
+            pending_.clear();
+            havePendingState_ = false;
+            if (! openInstance())
+                return false;
         }
         try
         {

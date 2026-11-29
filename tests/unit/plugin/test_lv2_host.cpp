@@ -138,6 +138,29 @@ TEST_CASE("LV2 restores a parameter-only synth state")
     CHECK(restored->value(2) == Catch::Approx(0.75));
 }
 
+TEST_CASE("LV2 starts clean with saved controls when the plug-in rejects its native state")
+{
+    plugin::clap::DsoRegistry registry;
+    auto inst = make(registry, kGain, Role::Effect);
+    REQUIRE(inst->setValue(4, 0.05));
+    REQUIRE(inst->activate(44100.0));
+    Block block;
+    REQUIRE(block.run(*inst));
+    REQUIRE(block.outL[20] == Catch::Approx(0.075));
+    REQUIRE(inst->setValue(4, 0.375));
+    REQUIRE(block.run(*inst));
+    REQUIRE(block.outL[20] == Catch::Approx(0.5625)); // saved state with the fixture's incompatible boost of 3
+    auto state = inst->saveState();
+    REQUIRE(state);
+
+    auto restored = make(registry, kGain, Role::Effect);
+    REQUIRE(restored->loadState(state.value()));
+    REQUIRE(restored->activate(44100.0));
+    CHECK(restored->value(4) == Catch::Approx(0.375));
+    REQUIRE(block.run(*restored));
+    CHECK(block.outL[20] == Catch::Approx(0.1875)); // saved gain × the fresh instance's boost of 1 × input
+}
+
 TEST_CASE("LV2 forwards Worker responses and StateChanged events to the host's dirty flag")
 {
     plugin::clap::DsoRegistry registry;

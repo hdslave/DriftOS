@@ -48,6 +48,11 @@ bool PluginTracks::live(int scene, int track) const noexcept
     return valid(scene, track) && at(scene, track).phase == Phase::Live;
 }
 
+bool PluginTracks::hasInstance(int scene, int track) const noexcept
+{
+    return valid(scene, track) && at(scene, track).node != nullptr;
+}
+
 bool PluginTracks::busy() const noexcept
 {
     for (const auto& scene : slots_)
