@@ -1,0 +1,433 @@
+diff --git a/image/launcher.sh b/image/launcher.sh
+index 11c3c0a..cab05cf 100644
+--- a/image/launcher.sh
++++ b/image/launcher.sh
+@@ -443,6 +443,8 @@ launch_app() {
+     cd "$BM_DIR" 2>/dev/null || cd /tmp
+     [ -n "$BM_CONF" ] && read_conf "$USB_RUN/$BM_CONF" "$BM_PREFIX" && echo "runner: $BM_CONF -> ${BM_PREFIX}*"
+     export HOME="${DATA:-$STAGE}" BOOTMENU_STICK="$USB_RUN" BOOTMENU_APP_DIR="$BM_DIR" BOOTMENU_APP_ID="$BM_ID"
++    unset BOOTMENU_FRAME_READY
++    [ -n "$TAPE_PID" ] && export BOOTMENU_FRAME_READY="$TAPE_DIR/ready"
+     if [ "$MOUNT_MODE" = ns ]; then
+       # the bind mounts as SRC DST pairs, then --, then the command: made in the app's own mount namespace
+       set --
+@@ -463,11 +465,23 @@ launch_app() {
+
+ # Runs the menu; on success choice.sh holds the choice. fb first; if that fails or crashes, x11, which falls back to
+ # the default entry (or the official software) by itself when it cannot draw either.
++finish_tape() {
++  [ -n "$TAPE_DIR" ] || return 0
++  if [ -n "$TAPE_PID" ]; then
++    touch "$TAPE_DIR/cancel"
++    wait "$TAPE_PID" || :
++    TAPE_PID=""
++  fi
++  if [ ! -f "$TAPE_DIR/plane.saved" ]; then rm -rf "$TAPE_DIR"; fi
++  TAPE_DIR=""
++}
++
+ run_menu() {
++  TAPE_DIR=$(mktemp -d "$STAGE/tracking.XXXXXX") || TAPE_DIR=""
+   rm -f "$STAGE/choice.sh"
+   echo "runner: menu${MSG:+ (message: $MSG)}"
+   FALLBACK=""
+-  "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" \
++  BOOTMENU_TAPE_DIR="$TAPE_DIR" "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" \
+     ${MSG:+--message "$MSG"} </dev/null &
+   echo $! > "$STAGE/child.pid"; wait $!; rc=$?
+   rm -f "$STAGE/child.pid"
+@@ -477,7 +491,7 @@ run_menu() {
+   if [ ! -f "$STAGE/choice.sh" ] && [ ! -f "$STAGE/request" ] && [ ! -f "$STAGE/gone" ] \
+      && { [ $rc -eq 2 ] || [ $rc -ge 128 ]; }; then
+     echo "runner: menu: gl-fb failed (rc=$rc); trying gl-x11"
+-    "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" --render x11 \
++    BOOTMENU_TAPE_DIR="$TAPE_DIR" "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" --render x11 \
+       --fallback ${MSG:+--message "$MSG"} </dev/null &
+     echo $! > "$STAGE/child.pid"; wait $!; rc=$?
+     rm -f "$STAGE/child.pid"
+@@ -546,6 +560,7 @@ WATCHER_PID=$!
+ # --- Supervisor --------------------------------------------------------------------------------------------------------
+ # NEXT: menu (show it), run (resolve RUN_SPEC without the menu), app (run choice.sh), official, idle (wait for ctl).
+ # ctl writes $STAGE/request ("menu", "run SPEC", "official", "stop") and stops the current child.
++TAPE_DIR=""; TAPE_PID=""
+ NEXT=menu; MSG=""; RUN_SPEC=""; FALLBACK=""
+ while :; do
+   [ -f "$STAGE/gone" ] && break
+@@ -557,6 +572,7 @@ while :; do
+       run) NEXT=run; RUN_SPEC="$arg";;
+     esac
+   fi
++  [ "$NEXT" = app ] || finish_tape
+   echo "$NEXT" > "$STAGE/state"
+   case "$NEXT" in
+     menu)
+@@ -583,11 +599,25 @@ while :; do
+     app)
+       echo "app $BM_ID" > "$STAGE/state"
+       t0=$(cut -d. -f1 /proc/uptime)
++      if [ -n "$TAPE_DIR" ] && [ -s "$TAPE_DIR/tape" ] && mkfifo "$TAPE_DIR/armed"; then
++        # Wait for the foreground plane to cover the display before starting the sampler underneath it.
++        exec 6<>"$TAPE_DIR/armed"
++        ( cd "$TAPE_DIR" || exit 1
++          export BOOTMENU_RUNNER_PID=$$
++          "$STAGE/bin/bootmenu" --vhs-track >&6
++          echo stopped >&6
++          if [ -f plane.saved ]; then "$STAGE/bin/bootmenu" --vhs-restore; fi
++        ) </dev/null &
++        TAPE_PID=$!
++        if ! "$STAGE/bin/bootmenu" --vhs-await-plane <&6; then touch "$TAPE_DIR/cancel"; fi
++        exec 6>&-
++      fi
+       if ! launch_app; then MSG="$BM_NAME could not start (see bootmenu.log)"; NEXT=menu; continue; fi
+       echo "$APP_PID" > "$STAGE/child.pid"
+       echo "runner: $BM_ID pid $APP_PID"
+       ( sleep 5; log_holders "5 s after launching $BM_ID" ) &
+       wait "$APP_PID"; rc=$?
++      finish_tape
+       rm -f "$STAGE/child.pid"
+       after_app
+       t1=$(cut -d. -f1 /proc/uptime)
+@@ -610,6 +640,7 @@ while :; do
+   esac
+ done
+
++finish_tape
+ touch "$STAGE/runner.done"
+ [ -f "$STAGE/gone" ] && exec >>"$STAGE/end.log" 2>&1 && echo "runner: $(now_s) s: the stick is gone"
+ after_app
+diff --git a/src/apps.c b/src/apps.c
+index c80b201..8b06491 100644
+--- a/src/apps.c
++++ b/src/apps.c
+@@ -192,6 +192,14 @@ int elf_appinfo(App *a) {
+                     if (src_read(&src, d, sizeof d, (off_t)desc) == (ssize_t)sizeof d && !memcmp(d, "AINF", 4) &&
+                         le16(d + 4) == 1) {
+                         uint16_t hdr = le16(d + 6), w = le16(d + 120), ht = le16(d + 122);
++                        char cap[4];
++                        const int known_app =
++                            (!memcmp(d+8, "hdslaveOS-16", sizeof "hdslaveOS-16") &&
++                             !memcmp(d+80, "org.freesp16.app", sizeof "org.freesp16.app")) ||
++                            (!memcmp(d+8, "hdslaveOS-SP16", sizeof "hdslaveOS-SP16") &&
++                             !memcmp(d+80, "io.github.hdslave.hdslaveos-sp16", sizeof "io.github.hdslave.hdslaveos-sp16"));
++                        a->tape_launch = known_app && hdr >= 132 && hdr <= descsz &&
++                            src_read(&src, cap, sizeof cap, (off_t)desc+128) == sizeof cap && !memcmp(cap, "FRM1", 4);
+                         found = 1;
+                         if (!strcmp(a->name, a->id)) fixed_string(a->name, sizeof a->name, d + 8, 48);
+                         fixed_string(a->version, sizeof a->version, d + 56, 24);
+diff --git a/src/bm.h b/src/bm.h
+index ce528a5..14fef7c 100644
+--- a/src/bm.h
++++ b/src/bm.h
+@@ -60,6 +60,7 @@ typedef struct {
+     int ready;             /* embedded apps: 1 once autoexec.sh finished copying them out of the image */
+     char detail[128];      /* subtitle text: what and where it is, version, size, date */
+     char version[24];      /* from the executable's app-info note, "" if it has none */
++    int tape_launch;       /* hdslave sampler with first-frame acknowledgement */
+     int icon_w, icon_h;    /* app-info icon (RGBA8), 0 = none: draw the letter tile */
+     long icon_off;         /* file offset of the icon pixels */
+     int encrypted;         /* 1 = the file is encrypted with the unit's key (crypt.c): the launcher decrypts it to RAM */
+@@ -182,6 +183,9 @@ MenuAction menu_input(Menu *m, const InputEvent *e);
+ MenuAction menu_tick(Menu *m, double t);
+ int menu_animating(const Menu *m);  /* 1 while something moves (the loop then draws every vsync) */
+ void menu_draw(Menu *m);
++int gfx_start_tape(Menu *m, const char *directory, const char *shot);
++int tape_overlay(void);
++int tape_recover(void);
+ void menu_draw_launch(Menu *m, const char *what); /* the splash left on screen while the app loads */
+ int menu_selected(const Menu *m);
+
+diff --git a/src/gfx.c b/src/gfx.c
+index 1a1cc91..5d4805a 100644
+--- a/src/gfx.c
++++ b/src/gfx.c
+@@ -10,6 +10,7 @@
+  * signed distance per pixel: anti-aliased edges, rings and soft shadows at no CPU cost; glyph quads sample the
+  * atlas instead (radius < 0 marks them). The A9 only fills a few hundred 40-byte vertices a frame. */
+ #include "bm.h"
++#include "vhs.h"
+ #include "gen/font_atlas.h"
+
+ #include <dlfcn.h>
+@@ -575,3 +576,52 @@ void gfx_close(void) {
+     }
+     close(fd);
+ }
++
++/* Record the selected menu once. Start tracking on its existing surface while the launcher
++ * takes the same signal and monotonic clock into the independent foreground plane. */
++int gfx_start_tape(Menu *m, const char *directory, const char *shot) {
++    if (!directory || !*directory || G.w != TAPE_W || G.h != TAPE_H) return 0;
++    char path[512];
++    if (snprintf(path, sizeof path, "%s/tape", directory) >= (int)sizeof path) return 0;
++    Tape *t = malloc(sizeof *t);
++    uint8_t *rgba = malloc(TAPE_W*TAPE_H*4);
++    int ok = 0;
++    if (!t || !rgba) goto done;
++    menu_draw(m);
++    flush();
++    glReadPixels(0, 0, TAPE_W, TAPE_H, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
++    tape_record(t, rgba);
++    t->start = bm_now();
++    FILE *fp = fopen(path, "wb");
++    if (!fp) goto done;
++    int wrote = fwrite(t, sizeof *t, 1, fp) == 1;
++    if (fclose(fp) || !wrote) goto done;
++
++    GLuint tex;
++    glGenTextures(1, &tex);
++    glBindTexture(GL_TEXTURE_2D, tex);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    G.bound = tex;
++    for (int k = 0; k < 2; ++k) {
++#ifdef TAPE_HAS_READY_FRAME
++        tape_frame_with_ready(t, bm_now()-t->start, -1, (uint16_t *)rgba, TAPE_W);
++#else
++        tape_frame(t, bm_now()-t->start, (uint16_t *)rgba, TAPE_W);
++#endif
++        glTexImage2D(GL_TEXTURE_2D, 0, 0x1907 /* RGB */, TAPE_W, TAPE_H, 0, 0x1907, 0x8363 /* 565 */, rgba);
++        gfx_begin(0);
++        gfx_image((int)tex, 0, 0, TAPE_W, TAPE_H, 1);
++        if (k == 1 && shot) gfx_screenshot(shot);
++        if (gfx_end()) goto done;
++    }
++    bm_log("VHS: recorded selected menu");
++    ok = 1;
++done:
++    if (!ok) unlink(path);
++    free(rgba);
++    free(t);
++    return ok;
++}
+diff --git a/src/main.c b/src/main.c
+index 2bf35fa..08c47c5 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -23,6 +23,7 @@
+  * (default BM_KEY). --settings: the official app's settings file, for its LCD BRIGHTNESS (default BM_SETTINGS). */
+ #define _GNU_SOURCE
+ #include "bm.h"
++#include "vhs.h"
+
+ #include <errno.h>
+ #include <poll.h>
+@@ -198,6 +199,12 @@ static int scripted(const char *keys, double age, int *next, InputEvent *e) {
+ int main(int argc, char **argv) {
+     t_start = bm_now();
+     setvbuf(stderr, NULL, _IOLBF, 0);
++    if (argc == 2 && strcmp(argv[1], "--vhs-await-plane") == 0) {
++        struct pollfd armed = {STDIN_FILENO, POLLIN, 0};
++        return poll(&armed, 1, 1000) == 1 && (armed.revents & POLLIN) ? 0 : 1;
++    }
++    if (argc == 2 && strcmp(argv[1], "--vhs-track") == 0) return tape_overlay();
++    if (argc == 2 && strcmp(argv[1], "--vhs-restore") == 0) return tape_recover();
+     static Args a;
+     if (parse(&a, argc, argv) != 0) {
+         usage();
+@@ -359,10 +366,11 @@ int main(int argc, char **argv) {
+         rc = apps_write_choice(app, a.out) == 0 ? 0 : 4;
+         if (rc == 0) {
+             apps_remember(&a.cfg, app);
++            int tape = app->tape_launch && gfx_start_tape(m, getenv("BOOTMENU_TAPE_DIR"), shot_taken ? NULL : a.shot);
+             char what[96];
+             snprintf(what, sizeof what, "Starting\xE2\x80\xA6");
+             /* twice: with two framebuffers both then hold the splash, which stays up while the app loads */
+-            for (int k = 0; k < 2; k++) {
++            for (int k = 0; !tape && k < 2; k++) {
+                 menu_tick(m, bm_now());
+                 menu_draw_launch(m, what);
+                 if (a.shot && k == 1 && !shot_taken) gfx_screenshot(a.shot);
+diff --git a/src/vhs_overlay.c b/src/vhs_overlay.c
+new file mode 100644
+index 0000000..4c009cd
+--- /dev/null
++++ b/src/vhs_overlay.c
+@@ -0,0 +1,186 @@
++/* SPDX-License-Identifier: AGPL-3.0-only */
++/* A temporary foreground plane covers renderer probes and the loading sampler. Its first live frame
++ * is already on the background plane when the launcher lifts the foreground. All session files live in RAM. */
++#include "bm.h"
++#include "vhs.h"
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/fb.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/file.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++struct plane_alpha { int enable, alpha; };
++struct plane_pos { uint16_t x, y; };
++#define IMX_ALPHA _IOW('F', 0x21, struct plane_alpha)
++#define IMX_POS _IOWR('F', 0x24, struct plane_pos)
++#define IMX_BLANK _IOR('F', 0x2b, uint32_t)
++#define IMX_VSYNC _IOW('F', 0x20, uint32_t)
++
++static volatile sig_atomic_t stopping;
++static void stop_overlay(int sig) { (void)sig; stopping = 1; }
++
++static int wanted(pid_t runner) {
++    return !stopping && runner > 1 && kill(runner, 0) == 0 && getppid() > 1 && access("cancel", F_OK) && access("../gone", F_OK)
++        && access("../request", F_OK);
++}
++
++static int in_use(dev_t plane) {
++    DIR *proc = opendir("/proc");
++    if (!proc) return 1;
++    struct dirent *p;
++    int used = 0;
++    while (!used && (p = readdir(proc))) {
++        if (p->d_name[0] < '0' || p->d_name[0] > '9') continue;
++        char path[320];
++        snprintf(path, sizeof path, "/proc/%s/fd", p->d_name);
++        DIR *fds = opendir(path);
++        if (!fds) continue;
++        struct dirent *f;
++        while ((f = readdir(fds))) {
++            struct stat st;
++            if (f->d_name[0] != '.' && !fstatat(dirfd(fds), f->d_name, &st, 0) && S_ISCHR(st.st_mode)
++                && st.st_rdev == plane) { used = 1; break; }
++        }
++        closedir(fds);
++    }
++    closedir(proc);
++    return used;
++}
++
++static int restore(int fg, int bg, struct fb_var_screeninfo *saved) {
++    struct plane_alpha normal = {1, 128};
++    int ok = ioctl(fg, FBIOBLANK, FB_BLANK_POWERDOWN) == 0;
++    saved->activate = FB_ACTIVATE_NOW;
++    if (ioctl(fg, FBIOPUT_VSCREENINFO, saved) < 0) ok = 0;
++    if (ioctl(bg, IMX_ALPHA, &normal) < 0) ok = 0;
++    if (ok) unlink("plane.saved");
++    else bm_log("VHS: could not fully restore display planes");
++    return ok ? 0 : 1;
++}
++
++int tape_recover(void) {
++    struct fb_var_screeninfo saved;
++    FILE *file = fopen("plane.saved", "rb");
++    if (!file) return 0;
++    int valid = fread(&saved, sizeof saved, 1, file) == 1;
++    fclose(file);
++    if (!valid) return 1;
++    int bg = open("/dev/fb0", O_RDWR | O_CLOEXEC), fg = open("/dev/fb1", O_RDWR | O_CLOEXEC);
++    int rc = bg < 0 || fg < 0 || flock(fg, LOCK_EX | LOCK_NB) || restore(fg, bg, &saved);
++    if (bg >= 0) close(bg);
++    if (fg >= 0) close(fg);
++    return rc;
++}
++
++/* Older sampler revisions supply the age-only renderer. */
++static void draw_field(const Tape *t, double age, double ready_age, uint16_t *pixels, int stride) {
++#ifdef TAPE_HAS_READY_FRAME
++    tape_frame_with_ready(t, age, ready_age, pixels, stride);
++#else
++    (void)ready_age;
++    tape_frame(t, age, pixels, stride);
++#endif
++}
++
++int tape_overlay(void) {
++    const char *owner = getenv("BOOTMENU_RUNNER_PID");
++    pid_t runner = owner ? (pid_t)atoi(owner) : getppid();
++    signal(SIGTERM, stop_overlay); signal(SIGINT, stop_overlay); signal(SIGHUP, stop_overlay);
++    int bg = -1, fg = -1, frame = -1, rc = 1, changed = 0, blank = 0;
++    struct fb_var_screeninfo saved, mode, primary;
++    struct fb_fix_screeninfo fix;
++    struct stat st;
++    Tape *t = MAP_FAILED;
++    uint16_t *plane = MAP_FAILED;
++    uint16_t *picture = NULL;
++    size_t bytes = 0;
++    frame = open("tape", O_RDONLY | O_CLOEXEC);
++    if (frame < 0 || fstat(frame, &st) || st.st_size != sizeof *t) goto done;
++    t = mmap(NULL, sizeof *t, PROT_READ, MAP_PRIVATE, frame, 0);
++    unlink("tape");
++    if (t == MAP_FAILED) goto done;
++    if (!wanted(runner) || access("ready", F_OK) == 0) { rc = 0; goto done; }
++    if (stat("/dev/fb1", &st) || !S_ISCHR(st.st_mode) || in_use(st.st_rdev)) goto done;
++    bg = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    fg = open("/dev/fb1", O_RDWR | O_CLOEXEC);
++    if (bg < 0 || fg < 0 || flock(fg, LOCK_EX | LOCK_NB)) goto done;
++    if (ioctl(bg, FBIOGET_VSCREENINFO, &primary) || primary.xres != TAPE_W || primary.yres != TAPE_H ||
++        ioctl(fg, FBIOGET_FSCREENINFO, &fix) || strncmp(fix.id, "DISP3 FG", sizeof fix.id) ||
++        ioctl(fg, IMX_BLANK, &blank) || blank != FB_BLANK_POWERDOWN || ioctl(fg, FBIOGET_VSCREENINFO, &saved))
++        goto done;
++
++    FILE *journal = fopen("plane.tmp", "wb");
++    if (!journal) goto done;
++    int wrote = fwrite(&saved, sizeof saved, 1, journal) == 1;
++    if (fclose(journal) || !wrote || rename("plane.tmp", "plane.saved")) goto done;
++    changed = 1;
++    mode = saved;
++    mode.xres = mode.xres_virtual = TAPE_W;
++    mode.yres = TAPE_H; mode.yres_virtual = 2*TAPE_H;
++    mode.xoffset = mode.yoffset = 0;
++    mode.bits_per_pixel = 16; mode.activate = FB_ACTIVATE_NOW;
++    if (ioctl(fg, FBIOPUT_VSCREENINFO, &mode) || ioctl(fg, FBIOGET_VSCREENINFO, &mode) ||
++        ioctl(fg, FBIOGET_FSCREENINFO, &fix) || mode.xres != TAPE_W || mode.yres != TAPE_H ||
++        mode.yres_virtual < 2*TAPE_H || mode.bits_per_pixel != 16 || mode.red.offset != 11 ||
++        mode.blue.offset != 0 || mode.green.offset != 5 || fix.line_length < 2*TAPE_W ||
++        fix.line_length > 8192 || fix.line_length%2) goto done;
++    bytes = (size_t)fix.line_length * 2*TAPE_H;
++    if (bytes > fix.smem_len) goto done;
++    plane = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fg, 0);
++    if (plane == MAP_FAILED) goto done;
++    int stride = (int)fix.line_length/2;
++    picture = calloc(1, bytes/2);
++    if (!picture) goto done;
++    draw_field(t, bm_now()-t->start, -1, picture, stride);
++    memcpy(plane, picture, bytes/2);
++    memcpy(plane + stride*TAPE_H, picture, bytes/2);
++    struct plane_pos pos = {0,0};
++    struct plane_alpha opaque = {1,255};
++    if (!wanted(runner)) { rc = 0; goto done; }
++    if (ioctl(fg, IMX_POS, &pos) || ioctl(fg, IMX_ALPHA, &opaque) || ioctl(fg, FBIOBLANK, FB_BLANK_UNBLANK)) goto done;
++    struct fb_fix_screeninfo visible;
++    if (ioctl(fg, FBIOGET_FSCREENINFO, &visible) || visible.smem_start != fix.smem_start) goto done;
++    /* The supervisor can start the sampler as soon as its background plane is covered. */
++    puts("visible");
++    fflush(stdout);
++    bm_log("VHS: tracking on foreground plane");
++    rc = 0;
++    int front = 0, last_alpha = 255;
++    double ready_age = -1;
++    while (wanted(runner)) {
++        int back = 1-front;
++        double age = bm_now() - t->start;
++        if (ready_age < 0 && access("ready", F_OK) == 0) ready_age = age;
++        int alpha = tape_opacity(age, ready_age);
++        if (alpha != last_alpha) {
++            struct plane_alpha fade = {1, alpha};
++            if (ioctl(fg, IMX_ALPHA, &fade)) { rc = 1; break; }
++            last_alpha = alpha;
++        }
++        if (alpha == 0) break;
++        draw_field(t, age, ready_age, picture, stride);
++        memcpy(plane + back*stride*TAPE_H, picture, bytes/2);
++        mode.yoffset = back*TAPE_H;
++        if (ioctl(fg, FBIOPAN_DISPLAY, &mode) || ioctl(fg, IMX_VSYNC, 0)) { rc = 1; break; }
++        front = back;
++    }
++done:
++    free(picture);
++    if (plane != MAP_FAILED) munmap(plane, bytes);
++    if (changed && restore(fg, bg, &saved)) rc = 1;
++    if (fg >= 0) close(fg);
++    if (bg >= 0) close(bg);
++    if (t != MAP_FAILED) munmap(t, sizeof *t);
++    if (frame >= 0) close(frame);
++    if (rc) bm_log("VHS: foreground overlay unavailable or interrupted");
++    return rc;
++}

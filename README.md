@@ -72,8 +72,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **Standby through the boot menu**: POWER and AUTO STANDBY write everything, check each write, then let the boot
   menu release the stick before the power goes ([below](#run-on-the-sp-16)).
-- **Launch transition**: the app tells a launcher when its first frame is on the screen, so a transition played over
-  the start-up can end then ([the handoff](tools/launch-transition/README.md)).
+- **VHS launch transition**: the optional boot-menu patch adds rolling VHS tracking, static, and a fade into HOME
+  when the sampler's first frame is ready. [Build the VHS boot menu](tools/launch-transition/README.md#build-the-vhs-boot-menu).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -117,6 +117,9 @@ The boot menu uses the executable's filename as the app ID, so `freesp16` and `h
 side on one stick and open separate projects and settings. It reads `hdslaveos-sp16.conf` as `key=value` lines
 and passes those settings as `HDSLAVEOS_SP16_<KEY>` environment variables. The ELF note supplies the displayed
 name, version, and icon. See the [boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md).
+
+For the VHS launch transition, [build the patched v1.1.0 boot menu](tools/launch-transition/README.md#build-the-vhs-boot-menu)
+and use its `autoexec.bin`.
 
 To update, replace `hdslaveos-sp16` on the stick with the new executable. The rear **POWER** button and **AUTO
 STANDBY** use the boot menu's checked standby handoff. With an older boot menu that lacks the handoff, the app

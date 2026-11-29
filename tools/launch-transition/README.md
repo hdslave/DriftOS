@@ -8,6 +8,22 @@ the menu lettering, drags lines out of place and sheds white dropout streaks. Af
 0.90 seconds of tracking, the picture breaks into full static over 0.30 seconds. The static holds for 0.10 seconds and
 fades over the live interface in 0.54 seconds.
 
+## Build the VHS boot menu
+
+From the root of this hdslaveOS-SP16 checkout, apply the [VHS patch](bootmenu-v1.1.0.patch) to a fresh checkout of
+boot menu v1.1.0 (`cd3e830a61cba9a0656718015da5611a7b51a5b6`). The patch enables the animation for hdslaveOS-SP16
+and for hdslaveOS-16 builds with the first-frame flag.
+
+```sh
+git clone --depth 1 --branch v1.1.0 https://github.com/freesp16/bootmenu.git ../bootmenu-vhs
+git -C ../bootmenu-vhs apply "$PWD/tools/launch-transition/bootmenu-v1.1.0.patch"
+cp tools/launch-transition/vhs.c tools/launch-transition/vhs.h ../bootmenu-vhs/src/
+(cd ../bootmenu-vhs && BM_VERSION=1.1.0-hdslaveos-vhs tools/build.sh)
+```
+
+Follow the [boot-menu build instructions](https://github.com/freesp16/bootmenu/tree/v1.1.0#building) to create
+`out/autoexec.bin` from the compiled menu. Back up the stick's existing `autoexec.bin` before replacing it.
+
 ## Using the renderer
 
 Compile `vhs.c` with the C math library. Allocate one `Tape` on the heap and call `tape_record` with the captured RGBA8
