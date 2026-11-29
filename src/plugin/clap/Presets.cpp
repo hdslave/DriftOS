@@ -93,8 +93,8 @@ clap_preset_discovery_indexer_t indexer(Crawl& c)
 {
     clap_preset_discovery_indexer_t ix {};
     ix.clap_version = CLAP_VERSION;
-    ix.name = "freesp16";
-    ix.vendor = "freesp16";
+    ix.name = "hdslaveOS-SP16";
+    ix.vendor = "hdslave";
     ix.url = "";
     ix.version = "2";
     ix.indexer_data = &c;

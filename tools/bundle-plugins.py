@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lay out the app and its bundled plug-ins as a USB stick, and zip it (the stick package of scripts/stick-package.sh).
 
-  tools/bundle-plugins.py --app deliverables/unit-armel/freesp16 --out deliverables/package/freesp16-<version>-stick.zip
+  tools/bundle-plugins.py --app deliverables/unit-armel/hdslaveos-sp16 --out deliverables/package/hdslaveos-sp16-<version>-stick.zip
                           [--pins tools/bundled-plugins.tsv] [--cache build/plugins] [--from DIR] [--offline]
   tools/bundle-plugins.py --list                    print the pinned plug-ins (no network, no files written)
   tools/bundle-plugins.py --identity                print the app's name and version (project() in CMakeLists.txt)
@@ -58,12 +58,16 @@ class Refused(Exception):
 def identity() -> dict:
     """The app's name and version: project(<name> VERSION <version>) in the top CMakeLists.txt, which the build passes
     to the app-info note and UTILITY > INFORMATION."""
-    m = PROJECT.search((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
-    if not m:
-        print("bundle-plugins: no project(<name> VERSION <version>) in CMakeLists.txt", file=sys.stderr)
+    cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    project = PROJECT.search(cmake)
+    display = re.search(r'^set\(APP_DISPLAY_NAME "([^"]+)"\)$', cmake, re.M)
+    app_id = re.search(r'^set\(APP_INFO_ID "([^"]+)"\)$', cmake, re.M)
+    if not (project and display and app_id):
+        print("bundle-plugins: incomplete application identity in CMakeLists.txt", file=sys.stderr)
         raise SystemExit(2)
-    name = m.group(1)
-    return {"NAME": name, "DISPLAY_NAME": name, "VERSION": m.group(2), "ENV_PREFIX": name.upper().replace("-", "_")}
+    name, version = project.groups()
+    return {"NAME": name, "DISPLAY_NAME": display[1], "VERSION": version, "APP_ID": app_id[1],
+            "ENV_PREFIX": name.upper().replace("-", "_")}
 
 
 # ---- the pin list -------------------------------------------------------------------------------------------------
@@ -166,7 +170,7 @@ def check_arm(data: bytes, what: str, kinds: tuple[int, ...]) -> None:
         raise Refused(f"{what}: ELF flags {e_flags:#x}, want EABI5 soft-float (the instrument's ABI)")
 
 
-def check_app_info(app: pathlib.Path, version: str) -> None:
+def check_app_info(app: pathlib.Path, ident: dict) -> None:
     """The app-info note, read as the boot menu reads it (tools/gen/gen_app_info.py --check), must carry `version`."""
     run = subprocess.run([sys.executable, str(ROOT / "tools" / "gen" / "gen_app_info.py"), "--check", str(app)],
                          capture_output=True, text=True)
@@ -176,9 +180,10 @@ def check_app_info(app: pathlib.Path, version: str) -> None:
                      lines[0] if lines else "")
     if run.returncode != 0 or not m:
         raise Refused(f"{app}: no readable app-info note ({(run.stderr or run.stdout).strip()})")
-    if m.group(2) != version:
-        raise Refused(f"{app}: its app-info note says version {m.group(2)}, CMakeLists.txt says {version}: "
-                      "rebuild it (scripts/unit-build.sh)")
+    expected = (ident["DISPLAY_NAME"], ident["VERSION"], ident["APP_ID"])
+    if m.groups() != expected:
+        raise Refused(f"{app}: app-info says {m[1]} {m[2]} ({m[3]}), expected "
+                      f"{expected[0]} {expected[1]} ({expected[2]}): rebuild it (scripts/unit-build.sh)")
 
 
 def place(member: str, name: str) -> tuple[str, bool]:
@@ -250,8 +255,7 @@ Unzip this archive at the root of a FAT32 USB stick, next to the boot menu's aut
 Keep the file name {name} exactly, without an extension. The plug-ins go to Plugins/ at the stick's root, shared
 with any other app on the stick that hosts CLAP plug-ins the same way; a plug-in of the same file name is replaced.
 User presets are kept in Presets/Plugins/, and projects, samples and settings in {name}-data/; they stay as they
-are. Plug-ins and user presets of earlier versions were in {name}-data/{name}/Plugins/ and
-{name}-data/{name}/Presets/Plugins/: move them to Plugins/ and Presets/Plugins/.
+are. For migration from hdslaveOS-16's freesp16 executable, see the project README.
 Plug the stick into the instrument once its own software is running and choose {display} in the boot menu. Nothing
 is written to the instrument's firmware; the app's data goes to {name}-data/ on the stick.
 
@@ -288,7 +292,7 @@ def build(args: argparse.Namespace) -> int:
         raise Refused(f"{args.app}: no such file (scripts/unit-build.sh makes deliverables/unit-armel/{name})")
     app = args.app.read_bytes()
     check_arm(app, str(args.app), (2, 3))
-    check_app_info(args.app, ident["VERSION"])
+    check_app_info(args.app, ident)
     stick: dict[str, tuple[bytes, int]] = {name: (app, 0o755)}
     owner: dict[str, str] = {name: "the app"}
     placed = []

@@ -1,9 +1,7 @@
 # Third-party components
 
-The repository's own code is dual-licensed, AGPL-3.0-only (`LICENSE`) or commercial (`LICENSING.md`); the plug-in SDK
-(`sdk/sp16-clap`) is MIT. So that the code can also be sold under the commercial licence, only dependencies under
-permissive licences (MIT, BSD, zlib, BSL-1.0, Apache-2.0, OFL, …) may be linked or bundled; a copyleft one (GPL, AGPL,
-statically linked LGPL) needs a commercial licence from its owner first. Add a row here in the same change.
+The application is AGPL-3.0-only ([LICENSE](LICENSE)). The plug-in SDK (`sdk/sp16-clap`) is MIT. Add any
+new dependency and its license to this list when it is added to the project.
 
 | Component | Version / pin | Licence | Where | Used for |
 |---|---|---|---|---|
@@ -21,10 +19,8 @@ statically linked LGPL) needs a commercial licence from its owner first. Add a r
 | QEMU user mode (`qemu-arm`) | Debian bookworm `qemu-user` (toolchain image only) | GPLv2 | toolchain image | runs the armel unit tests and a boot in the armel check (`scripts/armel-check.sh`); a build tool, never linked or shipped |
 | FreeType | 2.13.3 (build tool only: `tools/gen/gen_atlas.py`) | FreeType License (BSD-style) or GPLv2 | developer system / toolchain image | rasterising the glyph atlas at build time; not linked into the app |
 | fdlibm `logf` / `log10f` / `powf` (float versions, as in glibc ≤ 2.27) | the public algorithm (Sun Microsystems 1993, float conversion by Ian Lance Taylor, Cygnus Support), ported in C++ from the research's MIT transliteration `tools/fx/fdlibm_powf.py` at `8901c97` | fdlibm notice (permissive: use, copy, modify, distribute with the notice kept), kept in the file | `src/dsp/kernels/filter_fdlibm.h` → linked | exact glide step counts of the Filter and 2-band EQ, and the EQ's parity-maths frequency law (FX-054) |
-| Design tokens and mockups | Sixteen spec, `07-ui-design/tokens.json`, `mockups/*.svg` (pinned copies listed with their SHA-256 in `resources/design/SPEC_VERSION`) | AGPL-3.0-only or commercial, like this repository (the spec is the project's own design document) | `resources/design/` | theme generation, snapshot test |
+| Design tokens and mockups | Sixteen spec, `07-ui-design/tokens.json`, `mockups/*.svg` (pinned copies listed with their SHA-256 in `resources/design/SPEC_VERSION`) | AGPL-3.0-only for the copy used by this project | `resources/design/` | theme generation, snapshot test |
 | hdslave's CLAP plug-ins: Anvil, Cortex Filter, Reverie, Slink | the SP-16 release assets pinned by SHA-256 in `tools/bundled-plugins.tsv` | hdslave Plug-in License 1.0 (`LICENSE-hdslave-plugins.txt`) | the stick package only (`tools/bundle-plugins.py`), as separate programs in `Plugins/`; not in this repository's source, not linked | instruments and effects for PLUGIN tracks and plug-in FX slots, loaded at run time |
-
-Planned: Ableton Link (GPLv2+, or Ableton's proprietary licence; commercially licensed builds need the latter).
 
 Time-stretch: no third-party library. The MASTER TEMPO backends are the project's own code
 (`src/engine/voice/stretch/`: `pvoc` phase vocoder with its own FFT, `wsola` time-domain, `none` resample only).
@@ -42,14 +38,14 @@ generated signals run through those models; nothing firmware-derived is loaded (
 
 The HDSLAVE theme's backdrop is hdslave's artwork in `resources/theme/hdslave-flare.png` (converted at build time by
 `tools/gen/gen_image.py` and carried in the program). Copyright (C) 2026 hdslave. All rights reserved
-(LicenseRef-Hdslave-Flare). This fork may include the artwork in its source and builds. Other projects must supply
+(LicenseRef-Hdslave-Flare). hdslaveOS-SP16 may include the artwork in its source and builds. Other projects must supply
 their own backdrop. The code that converts, embeds and draws it follows the project licence.
 
 ## The hdslave logo
 
 The app icon, `resources/icons/app-icon.png` (also embedded in the app-info note the boot menu shows), is hdslave's
-logo artwork, supplied by hdslave for this fork. It is all rights reserved (LicenseRef-Hdslave-Logo) and is not
-covered by the project licence. This fork may include it in its source and builds. A project built from this code
+logo artwork, supplied by hdslave for the application. It is all rights reserved (LicenseRef-Hdslave-Logo) and is not
+covered by the project licence. hdslaveOS-SP16 may include it in its source and builds. A project built from this code
 must use an icon of its own. The code that embeds and shows the icon (`tools/gen/gen_app_info.py`) follows the project
 licence.
 

@@ -61,15 +61,14 @@ endif()
 
 # The boot menu's app-info note in the program (tools/gen/gen_app_info.py): read back as the menu reads it, with the
 # FRM1 flag (the first-frame receipt, tools/launch-transition/README.md). A file check, so cross builds run it on the
-# host too. The menu shows this fork as hdslaveOS-16 with hdslave's logo (the icon's pixels at 128 x 128, from
-# resources/icons/app-icon.png); the program's id stays the project's.
+# host too. The menu displays the name and the 128 x 128 version of the icon in resources/icons/app-icon.png.
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
-                                           $<TARGET_FILE:freesp16>)
+                                           $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info: hdslaveOS-16 ${PROJECT_VERSION} \\(org.freesp16.app\\), icon 128 x 128, first-frame")
+                     "app-info: hdslaveOS-SP16 ${PROJECT_VERSION} \\(io[.]github[.]hdslave[.]hdslaveos-sp16\\), icon 128 x 128, first-frame")
 add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
-                                           $<TARGET_FILE:freesp16>)
+                                           $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
                      "app-info icon: sha256 73672db0cceaba3b54d528a5acc6e9ec270e748638bb1489f37f67d340aa3cfe")
 
@@ -90,7 +89,7 @@ app_clap_fixture(clap_screen1_fixture fixtures/clap/Screen1Fixture.cpp)
 app_clap_fixture(clap_crash_fixture fixtures/clap/BadFixture.cpp)
 target_compile_definitions(clap_crash_fixture PRIVATE FIXTURE_CRASH=1)
 app_clap_fixture(clap_hang_fixture fixtures/clap/BadFixture.cpp)
-# The scanner's probe process (as `freesp16 --clap-probe`), for tests/unit/plugin/test_clap_scanner.
+# The scanner's probe process (as `hdslaveos-sp16 --clap-probe`), for tests/unit/plugin/test_clap_scanner.
 add_executable(clap_probe_tool fixtures/clap/ProbeTool.cpp)
 target_link_libraries(clap_probe_tool PRIVATE app::plugin)
 app_target_defaults(clap_probe_tool)

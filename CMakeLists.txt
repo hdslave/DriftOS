@@ -1,4 +1,4 @@
-# freesp16 v2 (docs/v2/integration-plan.md).
+# hdslaveOS-SP16 build.
 #
 # One target platform per build tree, chosen at configure time (plan §13, §15):
 #   APP_PLATFORM = imx6      the TORAIZ SP-16 (armel, glibc 2.13; toolchain/cross.cmake)
@@ -8,10 +8,10 @@
 # The platform implies the operating system (APP_OS) whose base/os implementation is compiled.
 cmake_minimum_required(VERSION 3.25)
 
-project(freesp16 VERSION 0.2.0 LANGUAGES C CXX)
-# The name the boot menu shows (the app-info note's). The program, its id, its data folders and settings keep the
-# project's name: a stick's freesp16 file stays freesp16.
-set(APP_DISPLAY_NAME "hdslaveOS-16")
+project(hdslaveos-sp16 VERSION 0.2.0 LANGUAGES C CXX)
+# The boot menu displays the name and icon from the app-info note.
+set(APP_DISPLAY_NAME "hdslaveOS-SP16")
+set(APP_INFO_ID "io.github.hdslave.hdslaveos-sp16")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

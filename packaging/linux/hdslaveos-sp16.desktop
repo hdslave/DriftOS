@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=freesp16
+Name=hdslaveOS-SP16
 GenericName=Sampler and sequencer
 Comment=Open firmware of the TORAIZ SP-16, running on the desktop
-Exec=freesp16
-Icon=freesp16
+Exec=hdslaveos-sp16
+Icon=hdslaveos-sp16
 Terminal=false
 Categories=AudioVideo;Audio;Music;
 Keywords=sampler;sequencer;drum machine;MIDI;JACK;
-StartupWMClass=freesp16
+StartupWMClass=hdslaveos-sp16

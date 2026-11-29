@@ -1,11 +1,9 @@
 # Contributing
 
-Bug reports, ideas and pull requests are welcome. For bigger changes, or to ask how something works, open an issue
-or join the [Discord server](https://discord.gg/DedpwtE6EK) first.
+Bug reports, ideas and pull requests are welcome. Open an issue in this repository to discuss larger changes.
 
-- **Bugs:** [open an issue](https://github.com/freesp16/freesp16/issues/new) with the freesp16 version, whether it
-  runs on the instrument or on Linux, and how to reproduce it. On the instrument, attach `bootmenu.log` from the stick: it
-  holds the app's output too.
+- **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
+  For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
 - **Pull requests:** small, focused changes with tests are easiest to review. Every change passes CI
   (`.github/workflows/ci.yml`: the checks in `tools/lint/`, the desktop and headless builds and their tests); changes
   that affect the hardware build also build with `scripts/unit-build.sh` (which checks the glibc 2.13 limit).
@@ -17,15 +15,8 @@ or join the [Discord server](https://discord.gg/DedpwtE6EK) first.
 - **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
   derived from disassembly. Test data is generated.
 
-## Licence of contributions
+## License of contributions
 
-freesp16 is dual-licensed: AGPL-3.0-only, and a commercial licence sold by the copyright holder
-([LICENSING.md](LICENSING.md)). So that both stay possible, by submitting a contribution you:
-
-1. license it under AGPL-3.0-only, like the rest of the code (contributions to `sdk/sp16-clap` under MIT);
-2. grant technopop, the project's copyright holder, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable
-   licence to use, copy, modify, distribute, sublicense and relicense it, including under commercial licence terms;
-3. confirm that you wrote it, or otherwise have the right to grant these licences, and that it contains no code under
-   a licence that would prevent them.
-
-You keep the copyright of your contribution and may use it as you like.
+By submitting a contribution, you license it under AGPL-3.0-only. Contributions under `sdk/sp16-clap`
+are under [MIT](sdk/sp16-clap/LICENSE). You retain copyright in your work. Include the source and license
+notices for any third-party material you are allowed to contribute.

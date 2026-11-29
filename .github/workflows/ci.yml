@@ -1,7 +1,5 @@
-# v2 CI (plan §15): the layer and lint rules, then the Linux desktop build with GCC and Clang and the headless build,
-# each with the unit tests and the boot smoke check. The device (armel) build joins when its toolchain image is
-# published. In hdslaveOS-16 only (job `stick`, skipped in every other repository): the unit build and its stick
-# package with the bundled plug-ins, attached to a draft release for a version tag.
+# Build and test the desktop, headless, SDK, and device packages.
+# Version tags produce draft releases with binaries and their matching source.
 name: ci
 
 on:
@@ -51,7 +49,8 @@ jobs:
       - name: Unit tests
         run: ctest --preset ${{ matrix.preset }}
       - name: Boot smoke (2 s, tone into a WAV file)
-        run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/freesp16 --display=none
+        # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
+        run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/hdslaveos-sp16 --display=none --dbus_library=off
 
   sdk:
     name: CLAP SDK example
@@ -68,13 +67,9 @@ jobs:
         run: sdk/sp16-clap/check-plugin.sh build/sdk/sp16_example_synth.clap
 
   stick:
-    name: unit build + stick package (hdslaveOS-16 only)
-    # The fork's release workflow: never runs on freesp16's own CI.
-    if: github.repository == 'hdslave/hdslaveOS-16'
-    needs: [lint, build]
+    name: unit build + stick package
+    needs: [lint, build, sdk]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -92,12 +87,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}   # tools/bundle-plugins.py fetches the pinned plug-in releases
         run: scripts/stick-package.sh
+      - name: Archive the matching source for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          read -r name version < <(python3 tools/bundle-plugins.py --identity)
+          test "$GITHUB_REF_NAME" = "v$version"
+          stem="$name-$version"
+          git archive --format=tar.gz --prefix="$stem/" --output="deliverables/package/$stem-source.tar.gz" HEAD
+          cd deliverables/package
+          sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: stick-package
           path: deliverables/package/*
-      - name: Draft a release for a version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: stick
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stick-package
+          path: release-assets
+      - name: Create draft with matching source
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" deliverables/package/* --draft --title "${GITHUB_REF_NAME}" --notes "The hardware build for the boot menu (freesp16, to copy next to the boot menu's autoexec.bin) and the stick ZIP, the app with its bundled plug-ins laid out to unzip at the root of the USB stick (its PLUGINS.txt lists the plug-ins and their sources), with the SHA-256 of both. No firmware included."
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "$GITHUB_REF_NAME"
+          --notes "Includes the SP-16 boot-menu executable, USB stick package, corresponding source, and SHA-256 checksums. See INSTALL.txt in the stick package for setup."

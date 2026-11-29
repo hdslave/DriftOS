@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/bundle-plugins.py lays out pinned plug-in release ZIPs as the USB stick and refuses anything else: a ZIP or a
 .clap whose SHA-256 differs from its pin, an object that is not a 32-bit soft-float EABI5 ARM one, an app without an
-app-info note or whose note names another version than project() in CMakeLists.txt, a path outside the stick, a file
+app-info note or whose note names an unexpected app ID or version, a path outside the stick, a file
 at the stick root, in apps/, in Presets/ or in the app's own data outside Plugins/, a link, two plug-ins in one ZIP and
 two plug-ins writing one file. Plug-ins land in the shared Plugins/ folder, whether the ZIP uses that layout or the
 earlier <app>-data/<app>/Plugins/ one. A refused run writes nothing. A good run is reproducible. No network: every run
@@ -23,7 +23,10 @@ import zipfile
 root = pathlib.Path(os.environ.get("APP_SOURCE_DIR", pathlib.Path(__file__).resolve().parents[3]))
 tool = root / "tools" / "bundle-plugins.py"
 # The app's name and version, as the build has them: project(<name> VERSION <version>) in the top CMakeLists.txt.
-name, version = re.search(r"^project\((\S+) VERSION (\S+)", (root / "CMakeLists.txt").read_text(), re.M).groups()
+cmake = (root / "CMakeLists.txt").read_text()
+name, version = re.search(r"^project\((\S+) VERSION (\S+)", cmake, re.M).groups()
+display_name = re.search(r'^set\(APP_DISPLAY_NAME "([^"]+)"\)$', cmake, re.M)[1]
+app_id = re.search(r'^set\(APP_INFO_ID "([^"]+)"\)$', cmake, re.M)[1]
 failures = []
 
 
@@ -49,11 +52,11 @@ def sha(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
 
-def app_elf(note_version=version, note=True, tag=b"app") -> bytes:
+def app_elf(note_version=version, note=True, tag=b"app", note_id=app_id) -> bytes:
     """A stand-in for the unit build: an ARM EABI5 soft-float executable with one PT_NOTE segment holding the app-info
     note (tools/gen/gen_app_info.py's layout) with a 16 x 16 icon."""
-    desc = (b"AINF" + struct.pack("<HH", 1, 128) + name.encode().ljust(48, b"\0")
-            + note_version.encode().ljust(24, b"\0") + b"org.freesp16.app".ljust(40, b"\0")
+    desc = (b"AINF" + struct.pack("<HH", 1, 128) + display_name.encode().ljust(48, b"\0")
+            + note_version.encode().ljust(24, b"\0") + note_id.encode().ljust(40, b"\0")
             + struct.pack("<HHI", 16, 16, 1) + bytes(16 * 16 * 4))
     body = struct.pack("<III", 8, len(desc), 1) + b"APPINFO\0" + desc
     head = b"\x7fELF" + bytes([1, 1, 1, 0]) + bytes(8)
@@ -134,8 +137,8 @@ else:
             install = z.read(f"{name}-data/{name}-docs/INSTALL.txt").decode()
             if "Plugins/ at the stick's root" not in install or "Presets/Plugins/" not in install:
                 failures.append("good run: INSTALL.txt does not name the shared Plugins/ and Presets/Plugins/ folders")
-            if not install.startswith(f"{name} {version} for the SP-16"):
-                failures.append(f"good run: INSTALL.txt does not name {name} {version}")
+            if not install.startswith(f"{display_name} {version} for the SP-16"):
+                failures.append(f"good run: INSTALL.txt does not name {display_name} {version}")
             if (z.getinfo(name).external_attr >> 16) & 0o777 != 0o755:
                 failures.append("good run: the app is not executable in the ZIP")
             # Reproducible: sorted entries, each stamped with SOURCE_DATE_EPOCH (1767225600 = 2026-01-01 00:00:00 UTC).
@@ -163,6 +166,8 @@ code, out, text, left = run(good, app=elf(flags=0x05000400, e_type=2))
 expect_refused("app hard-float", code, out, text, left)
 code, out, text, left = run(good, app=app_elf(note=False))
 expect_refused("app without an app-info note", code, out, text, left)
+code, out, text, left = run(good, app=app_elf(note_id="org.freesp16.app"))
+expect_refused("same version from the previous app", code, out, text, left)
 code, out, text, left = run(good, app=app_elf(note_version=version + ".1"))
 expect_refused("app whose note names another version", code, out, text, left)
 

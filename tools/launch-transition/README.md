@@ -1,6 +1,6 @@
 # VHS launch transition
 
-A renderer for launchers that start freesp16, and the handoff that tells them when to lift it. The app itself does not
+A renderer for launchers that start hdslaveOS-SP16, and the handoff that tells them when to lift it. The app itself does not
 use the renderer; `tests/unit/app/test_launch_transition.cpp` checks it.
 
 A compatible launcher captures its selected menu at 800 × 480. While the sampler starts, a rolling tracking band bends

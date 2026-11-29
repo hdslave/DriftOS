@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Packages the unit build for a release (after scripts/unit-build.sh), in deliverables/package/:
-#   freesp16                        the program as the boot menu runs it (copy it next to the boot menu's autoexec.bin)
-#   freesp16-<version>-stick.zip    the USB stick: the program and the CLAP plug-ins pinned in tools/bundled-plugins.tsv
+#   hdslaveos-sp16                        the program as the boot menu runs it (copy it next to the boot menu's autoexec.bin)
+#   hdslaveos-sp16-<version>-stick.zip    the USB stick: the program and the CLAP plug-ins pinned in tools/bundled-plugins.tsv
 #                                   in Plugins/, with their documentation and licences, to unzip at the stick's root
 #                                   (tools/bundle-plugins.py; reproducible: SOURCE_DATE_EPOCH, else HEAD's commit time)
-#   freesp16-<version>.sha256       the SHA-256 of both
+#   hdslaveos-sp16-<version>.sha256       the SHA-256 of both
 # <version> is project() in CMakeLists.txt; the program's app-info note must carry the same one.
 #
-#   scripts/stick-package.sh [program]        default: deliverables/unit-armel/freesp16
+#   scripts/stick-package.sh [program]        default: deliverables/unit-armel/hdslaveos-sp16
 #
 # Environment: PLUGINS_FROM=<dir> takes the plug-ins' release ZIPs from a folder (any *.zip there with a pinned
 # SHA-256), OFFLINE=1 never downloads (the ZIPs come from PLUGINS_FROM or the cache, build/plugins), PINS=<file> takes

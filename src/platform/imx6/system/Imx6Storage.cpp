@@ -21,12 +21,12 @@ namespace sys = shared::linux_sys;
 
 namespace
 {
-// The boot menu's id for this program, when it is a plain folder name, else freesp16.
+// The boot menu's id for this program, when it is a plain folder name, else hdslaveos-sp16.
 std::string appId()
 {
     const auto id = base::os::environment("BOOTMENU_APP_ID");
     if (! id || id->empty() || *id == "." || *id == ".." || id->find('/') != std::string::npos)
-        return "freesp16";
+        return "hdslaveos-sp16";
     return *id;
 }
 
@@ -37,7 +37,7 @@ hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
     p.config = p.data + "/config";
     p.cache = p.data + "/cache";
     p.logs = p.data + "/logs";
-    p.temp = "/tmp/freesp16"; // tmpfs
+    p.temp = "/tmp/hdslaveos-sp16"; // tmpfs
     p.shared =
         shared::setting(settings, "shared_dir", shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK")));
     return p;

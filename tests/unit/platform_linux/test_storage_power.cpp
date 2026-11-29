@@ -49,7 +49,7 @@ void write(const fs::path& p, const std::string& text)
 
 fs::path tempTree(const char* name)
 {
-    const auto root = fs::temp_directory_path() / (std::string("freesp16-test-") + name + "-" + std::to_string(::getpid()));
+    const auto root = fs::temp_directory_path() / (std::string("hdslaveos-sp16-test-") + name + "-" + std::to_string(::getpid()));
     fs::remove_all(root);
     return root;
 }
@@ -96,8 +96,8 @@ TEST_CASE("the desktop storage: XDG paths, the data volume first, a quiet change
     ::setenv("XDG_CACHE_HOME", (root / "cache").c_str(), 1);
     {
         sys::LinuxStorage storage(platform::shared::xdgPaths());
-        CHECK(storage.paths().data == (root / "data/freesp16").string());
-        CHECK(storage.paths().config == (root / "config/freesp16").string());
+        CHECK(storage.paths().data == (root / "data/hdslaveos-sp16").string());
+        CHECK(storage.paths().config == (root / "config/hdslaveos-sp16").string());
         CHECK(storage.paths().shared == storage.paths().data); // Plugins/ in the data folder on the desktop
         CHECK(fs::is_directory(storage.paths().cache));
         const auto v = storage.volumes();
@@ -126,7 +126,7 @@ TEST_CASE("a mount makes the storage's change handle readable (private mount nam
             ::_exit(77);
         ::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr);
         sys::LinuxStorage storage({});
-        const auto dir = fs::temp_directory_path() / ("freesp16-mnt-" + std::to_string(::getpid()));
+        const auto dir = fs::temp_directory_path() / ("hdslaveos-sp16-mnt-" + std::to_string(::getpid()));
         fs::create_directories(dir);
         if (::mount("none", dir.c_str(), "tmpfs", 0, nullptr) != 0)
             ::_exit(77);
@@ -391,8 +391,8 @@ TEST_CASE("the idle inhibitor asks the screensaver service and gives its cookie 
         CHECK(inhibitor.set(true)); // already held: no second call
         CHECK_FALSE(inhibitor.set(false));
         const std::vector<std::string> expected {
-            "/org/freedesktop/ScreenSaver Inhibit s:freesp16 s:Playing",
-            "/ScreenSaver Inhibit s:freesp16 s:Playing",
+            "/org/freedesktop/ScreenSaver Inhibit s:hdslaveos-sp16 s:Playing",
+            "/ScreenSaver Inhibit s:hdslaveos-sp16 s:Playing",
             "/ScreenSaver UnInhibit u:42",
         };
         CHECK(fake.calls == expected);
@@ -428,7 +428,7 @@ TEST_CASE("the logind delay inhibitor turns PrepareForShutdown into a terminatio
         REQUIRE(fake.matches.size() == 1);
         CHECK(fake.matches[0].find("member='PrepareForShutdown'") != std::string::npos);
         CHECK(fake.calls == std::vector<std::string> {
-                                "/org/freedesktop/login1 Inhibit s:shutdown s:freesp16 s:Saving the project s:delay"});
+                                "/org/freedesktop/login1 Inhibit s:shutdown s:hdslaveos-sp16 s:Saving the project s:delay"});
         inhibitor.poll();
         CHECK(shutdowns == 0);
         // Another signal, a cancelled shutdown (false), then the real one.
