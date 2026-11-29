@@ -1,12 +1,24 @@
-# freesp16
+# hdslaveOS-16
 
-A free, open-source sampler and groovebox app for the Pioneer DJ TORAIZ SP-16. It runs on the instrument from a USB
-stick, without flashing or changing anything on the instrument, and on the Linux desktop.
+hdslave's own build of [freesp16](https://github.com/freesp16/freesp16), the free, open-source sampler and groovebox
+app for the Pioneer DJ TORAIZ SP-16. It is freesp16's v2 rewrite with hdslave's features on top: plug-in tracks and
+plug-in effects, the bundled hdslave plug-ins, two more themes, eight more insert effects and the fixes listed below.
+Like freesp16, it runs on the instrument from a USB stick, without flashing or changing anything on the instrument,
+and on the Linux desktop.
+
+**This fork: [github.com/hdslave/hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16)**
+([releases](https://github.com/hdslave/hdslaveOS-16/releases), [issues](https://github.com/hdslave/hdslaveOS-16/issues))
+· **freesp16: [github.com/freesp16/freesp16](https://github.com/freesp16/freesp16)**, its website and user guide
+[freesp16.github.io](https://freesp16.github.io) ([source](https://github.com/freesp16/freesp16.github.io)) ·
+**Chat:** [Discord](https://discord.gg/DedpwtE6EK)
+
+hdslaveOS-16 keeps freesp16's program name and files: on the stick the program is still `freesp16`, with its
+`freesp16-data/` folder and `freesp16.conf`, so a stick set up for freesp16 takes it as it is. The boot menu lists it
+as hdslaveOS-16 with hdslave's logo. The rest of this page is freesp16's, with this fork's parts added.
 
 ![The home screen](.github/screenshot.png)
 
-**Website, downloads and user guide: [freesp16.github.io](https://freesp16.github.io)**
-([source](https://github.com/freesp16/freesp16.github.io)) · **Chat:** [Discord](https://discord.gg/DedpwtE6EK)
+What freesp16 does:
 
 - Sixteen tracks: Sample, Thru (the audio input through the track's effects), MIDI and TORAIZ AS-1 tracks.
 - A step sequencer with parameter locks, retriggers, micro-offsets, swing and real-time recording.
@@ -15,6 +27,55 @@ stick, without flashing or changing anything on the instrument, and on the Linux
 - Two insert effects per track plus send and master effects (chorus, flanger, phaser, EQ, filter, delay, reverb,
   lo-fi, compressor, distortion, ducker), an LFO per track, sampling and time-stretch.
 - Opens the projects and samples made with the instrument's own software.
+
+## What hdslaveOS-16 adds
+
+They come from this fork's branches, each merged into its `main` on top of freesp16's v2. Some are also offered to
+freesp16 as pull requests; until freesp16 takes them they are this fork's alone.
+
+- **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on
+  tracks and CLAP effects in FX1, FX2, SEND and MASTER, their parameters on the encoders, PRESETS with user presets,
+  and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
+  ([below](#plug-in-presets)).
+- **The bundled plug-ins**: the stick package carries hdslave's CLAP plug-ins ([below](#bundled-plug-ins)).
+- **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
+- **Eight more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
+  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN and AUTO WAH, on FX1 and FX2 of every track (not on SEND
+  or MASTER, as in the SP-16 APP).
+- **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
+  MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
+  gets darker.
+- **Track swap**: TRACK SETTING swaps two tracks of a scene, with their patterns' columns, as one undo step and
+  without a break in what plays; PLUGIN instruments and inserts move with their tracks.
+- **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
+  UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped;
+  TRACKS goes back to HOME from any other screen.
+- **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
+- **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
+- **Live takes**: an edit, undo, swap or OPEN that would replace the track of an unsaved take or one still recording
+  is refused, with a message, and UNLOAD puts back the track's sample from before the take.
+- **MIDI**: the clock follower (technopop47's, from freesp16 PR 13) keeps the clock's tempo through late, lost and
+  catch-up ticks and pauses in the clock; a MIDI port that stops taking data no longer plays its queued notes all at
+  once when it comes back, and its Stop and Note-Offs still go out.
+- **Standby through the boot menu**: POWER and AUTO STANDBY write everything, check each write, then let the boot
+  menu release the stick before the power goes ([below](#install-on-the-instrument)).
+- **Launch transition**: the app tells a launcher when its first frame is on the screen, so a transition played over
+  the start-up can end then ([the handoff](tools/launch-transition/README.md)).
+- **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
+  unit build and its stick package.
+
+## Themes
+
+UTILITY › DISPLAY › THEME offers four looks:
+
+- **HDSLAVE** (the default on a fresh start): hdslave's skin for the SP-16 display, on the stock display's layout
+  (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
+  as the backdrop.
+- **SP-16 CLASSIC**: the stock display's look in the same layout, with a grey-blue palette and none of HDSLAVE's
+  artwork; HOME is drawn as the stock display draws it.
+- **DARK** and **LIGHT**: freesp16's own themes. A theme saved before stays as it was.
+
+The flare and the logo are hdslave's artwork, all rights reserved; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## How it runs on the instrument: the boot menu
 
@@ -29,6 +90,7 @@ USB stick (FAT32)
 ├── freesp16           this app: the hardware build, a plain ARM executable
 ├── freesp16-data/     created for the app: its projects, samples and settings (in freesp16-data/freesp16/)
 ├── Plugins/           CLAP plug-ins (.clap), shared with every app on the stick that hosts them
+├── Presets/Plugins/   the plug-ins' user presets, created with the first one saved, shared the same way
 ├── freesp16.conf      optional settings
 ├── freesp16.ini       optional: how the menu lists and starts it
 └── bootmenu.log       written by the boot menu
@@ -66,12 +128,15 @@ The app still reads the projects and samples made with the stock software, on th
 
 1. Format a USB stick as **FAT32**.
 2. Download `autoexec.bin` from the [boot menu's latest release](https://github.com/freesp16/bootmenu/releases/latest)
-   and `freesp16` from [this project's latest release](https://github.com/freesp16/freesp16/releases/latest) (or
-   build it, see below: `deliverables/unit-armel/freesp16`).
+   and hdslaveOS-16's `freesp16`, or its stick package with the bundled plug-ins, from
+   [this fork's releases](https://github.com/hdslave/hdslaveOS-16/releases) (CI attaches both to a draft release for
+   each version tag), or build it, see below: `deliverables/unit-armel/freesp16`. freesp16's own build is in
+   [freesp16's releases](https://github.com/freesp16/freesp16/releases/latest).
 3. Copy both files to the **root** of the stick. Keep the name `autoexec.bin` exactly; `freesp16` may be renamed (the
    name, without `.bin`, `.elf`, `.app` or `.enc`, names its data folder and settings file).
 4. Switch the instrument on without the stick and wait for the home screen of the stock software.
-5. Plug the stick in. The boot menu appears after a few seconds: turn **SELECT** to choose freesp16, push it to start.
+5. Plug the stick in. The boot menu appears after a few seconds: turn **SELECT** to choose hdslaveOS-16 (the file
+   `freesp16`), push it to start.
 
 To switch the instrument off, press the **POWER** button on the back, as with the stock software: freesp16 saves its
 state, unsaved changes and preferences, checks each write and quits, and the boot menu then releases the stick and
@@ -109,6 +174,16 @@ the version of `project()` in `CMakeLists.txt`, and writes the stick ZIP reprodu
 the program and their SHA-256s. Offline, give it the ZIPs with `PLUGINS_FROM=<folder>` (and `OFFLINE=1`). To move a
 plug-in to a new release, replace its row.
 
+## Plug-in presets
+
+Open **PRESETS** on a PLUGIN track or a PLUGIN FX slot. **SAVE PRESET…** saves the plug-in's sound under a name; it
+is listed under **USER** for the same plug-in in every project on the stick, and insert, send and master slots share
+one library. User presets are kept in `Presets/Plugins/` at the root of the stick, beside `Plugins/`. Neither folder
+is named after an app, so any app on the stick that hosts CLAP plug-ins the same way finds the same plug-ins and
+presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins, to take the library along. A project
+keeps its own copy of its plug-ins' settings when it is saved, so changing a preset later leaves saved projects as
+they were.
+
 ## Run on the Linux desktop
 
 The same app runs natively on Linux x86-64 in an 800 × 480 window, with ALSA audio (PipeWire and PulseAudio work
@@ -122,8 +197,8 @@ desktop build on Debian / Ubuntu: `libasound2-dev libx11-dev libxext-dev libxi-d
 also `libwayland-dev libxkbcommon-dev wayland-protocols`).
 
 ```bash
-git clone https://github.com/freesp16/freesp16.git
-cd freesp16
+git clone https://github.com/hdslave/hdslaveOS-16.git
+cd hdslaveOS-16
 cmake --preset linux-gcc && cmake --build --preset linux-gcc -j8 && ctest --preset linux-gcc -j8
 tools/quick-tests.py --preset linux-gcc                     # only the tests a change touches (--list shows which)
 deliverables/linux-gcc/freesp16                             # the desktop app
@@ -181,8 +256,16 @@ real-time rules of the audio thread.
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), open an
-[issue](https://github.com/freesp16/freesp16/issues) or talk to us on [Discord](https://discord.gg/DedpwtE6EK).
+Bug reports and ideas about this fork's own features go to its [issues](https://github.com/hdslave/hdslaveOS-16/issues).
+Everything else is freesp16's: see [CONTRIBUTING.md](CONTRIBUTING.md), open an
+[issue](https://github.com/freesp16/freesp16/issues) there or talk to us on [Discord](https://discord.gg/DedpwtE6EK).
+
+## Credits
+
+hdslaveOS-16 is built on [freesp16](https://github.com/freesp16/freesp16) and its contributors' work; freesp16's v2
+rewrite, which this fork now follows, is technopop47's, as is the MIDI clock follower it builds on. The eight SP-16
+APP effects are tristantinus's designs, ported from the SP-16 APP with the author's permission. The themes, the
+bundled plug-ins and the other additions above are hdslave's.
 
 ## License
 
