@@ -11,6 +11,8 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <future>
+#include <utility>
 #include <vector>
 
 using engine::midi_rt::MidiHub;
@@ -27,6 +29,31 @@ std::unique_ptr<hal::MidiPort> loop(platform::shared::LoopbackMidiSystem& sys, i
     REQUIRE(r.ok());
     return std::move(r.value());
 }
+
+class StartupGatedPort final : public hal::MidiPort
+{
+public:
+    StartupGatedPort(std::unique_ptr<hal::MidiPort> port, std::shared_future<void> start)
+        : port_(std::move(port)), start_(std::move(start))
+    {
+    }
+
+    const hal::MidiPortInfo& info() const noexcept override { return port_->info(); }
+    int inputHandle() const noexcept override { return port_->inputHandle(); }
+    int read(std::span<std::uint8_t> bytes, std::int64_t& timeNs) noexcept override { return port_->read(bytes, timeNs); }
+    int write(std::span<const std::uint8_t> bytes) noexcept override { return port_->write(bytes); }
+    bool lost() const noexcept override { return port_->lost(); }
+
+    int outputHandle() const noexcept override
+    {
+        start_.wait(); // Pause the writer before it touches its merge queues.
+        return port_->outputHandle();
+    }
+
+private:
+    std::unique_ptr<hal::MidiPort> port_;
+    std::shared_future<void> start_;
+};
 
 // Collects what comes back on hub input `port` until `count` messages arrived or `timeoutNs` passed.
 std::vector<MidiInEvent> collect(MidiHub& hub, int port, std::size_t count, std::int64_t timeoutNs = 2000 * kMs)
@@ -164,6 +191,37 @@ TEST_CASE("ports: OUT + IN merges input into the unit's output (own clock filter
     CHECK(s0.sysexAborted == 0);
     CHECK(s1.sysexAborted == 0);
     CHECK(s1.parseDropped == 0);
+}
+
+TEST_CASE("ports: MIDI queued during output startup reaches the new port")
+{
+    MidiHub hub;
+    const auto map = base::threads::desktopThreadMap();
+    platform::shared::LoopbackMidiSystem sys(2);
+    midi::PortManager pm(hub, map);
+    // Destroying the promise also wakes the writer if a requirement aborts the test early.
+    std::promise<void> startWriter;
+    REQUIRE(pm.attach(0, std::make_unique<StartupGatedPort>(loop(sys, 1), startWriter.get_future().share())).ok());
+    midi::PortOptions inputOnly;
+    inputOnly.output = false;
+    REQUIRE(pm.attach(1, loop(sys, 2), inputOnly).ok());
+
+    midi::Routing routing;
+    routing.unitOut = 1u;
+    routing.from[0] = 1u << 1;
+    pm.setRouting(routing, {});
+    writeAll(*pm.port(1), {0x90, 60, 100, 0x80, 60, 0});
+
+    const auto deadline = base::os::monotonicNs() + 2000 * kMs;
+    while (pm.stats(1).merged < 2 && base::os::monotonicNs() < deadline)
+        base::os::sleepForNs(200'000);
+    REQUIRE(pm.stats(1).merged == 2);
+    startWriter.set_value();
+
+    const auto received = collect(hub, 0, 2);
+    const std::array<std::array<std::uint8_t, 3>, 2> expected {{{0x90, 60, 100}, {0x80, 60, 0}}};
+    CAPTURE(received.size());
+    CHECK(std::ranges::equal(received, expected, {}, &MidiInEvent::bytes));
 }
 
 TEST_CASE("ports: two inputs' SysEx merged into one output never interleave")
