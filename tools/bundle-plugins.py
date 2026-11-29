@@ -170,7 +170,10 @@ def check_app_info(app: pathlib.Path, version: str) -> None:
     """The app-info note, read as the boot menu reads it (tools/gen/gen_app_info.py --check), must carry `version`."""
     run = subprocess.run([sys.executable, str(ROOT / "tools" / "gen" / "gen_app_info.py"), "--check", str(app)],
                          capture_output=True, text=True)
-    m = re.fullmatch(r"app-info: (.*) (\S+) \((\S+)\), icon \d+ x \d+", run.stdout.strip())
+    # The first line names the app (with ", first-frame receipt" for an app that sends it); the icon's hash follows.
+    lines = run.stdout.strip().splitlines()
+    m = re.fullmatch(r"app-info: (.*) (\S+) \((\S+)\), icon \d+ x \d+(?:, first-frame receipt)?",
+                     lines[0] if lines else "")
     if run.returncode != 0 or not m:
         raise Refused(f"{app}: no readable app-info note ({(run.stderr or run.stdout).strip()})")
     if m.group(2) != version:

@@ -50,7 +50,8 @@ cases = [
 for name, desc, code, suffix in cases:
     r = check(desc)
     expected = f"app-info: Test 1.0 (org.example.test), icon {SIZE} x {SIZE}{suffix}" if suffix is not None else None
-    if r.returncode != code or (expected is not None and r.stdout.strip() != expected):
+    first = (r.stdout.splitlines() or [""])[0].strip()  # the name line; the icon's hash follows it
+    if r.returncode != code or (expected is not None and first != expected):
         failures.append(f"{name}: exit {r.returncode}, {r.stdout.strip() or r.stderr.strip()}")
 
 for f in failures:
