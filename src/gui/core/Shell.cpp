@@ -33,6 +33,16 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 using hal::Control;
 
+constexpr auto kClassicHomeHeader = [] {
+    auto p = tk::classic;
+    p.surface2 = p.surface1;
+    p.surface1 = p.bg;
+    p.border = p.surface3;
+    p.text1 = p.text2;
+    p.text2 = p.text3;
+    return p;
+}();
+
 // Fixed-area targets (UID-305, UI-206/207): the screen ids the screens register.
 constexpr std::string_view kMenuTargets[] = {"trackSetting", "mixer", "arranger", "utility"};
 constexpr std::string_view kProject = "project", kSceneManager = "sceneManager", kBpmQuantize = "bpmQuantize",
@@ -338,6 +348,7 @@ void Shell::updateStripModel(double nowMs)
     else
         m.tab = t;
     const auto scope = state_.trackScope();
+    const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
     {
         auto& c = m.columns[n];
@@ -347,6 +358,7 @@ void Shell::updateStripModel(double nowMs)
             continue;
         const auto key = boundKey_[n];
         c.spec = spec;
+        c.compactReadout = homeReadout;
         c.value = values_->get(key, scope);
         if (state_.stepHeld > 0)
         {
@@ -514,12 +526,15 @@ void Shell::frame(DrawList& dl, double nowMs)
             else if (c.op == DrawCmd::Op::Image)
                 dl.image(r, *c.image, c.argb);
             else
-                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c));
+                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking);
         }
 
     // The frame regions never animate (UID-015: static chrome).
-    statusRow_.build(dl, ctx);
-    contextBar_.build(dl, ctx);
+    const auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
+                               ? context(kClassicHomeHeader, nowMs)
+                               : ctx;
+    statusRow_.build(dl, headerCtx);
+    contextBar_.build(dl, headerCtx);
     const bool covered = std::any_of(stack_.begin(), stack_.end(), [](const auto& p) { return p->coversStrip(); });
     if (! covered)
         strip_.build(dl, ctx);

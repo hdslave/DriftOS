@@ -386,9 +386,10 @@ private:
                 const auto text = list.textOf(c);
                 const auto& m = atlas_.metrics(c.style);
                 float pen = ox + c.rect.x * s;
+                const float tracking = c.tracking * s;
                 if (c.align != Align::Left)
                 {
-                    const float w = atlas_.measure(c.style, text);
+                    const float w = atlas_.measure(c.style, text, tracking);
                     pen -= c.align == Align::Centre ? w * 0.5f : w;
                 }
                 const float baseline = oy + c.rect.y * s + m.baselineBelowCentre();
@@ -404,7 +405,7 @@ private:
                         const float u0 = static_cast<float>(g->x) * aw, v0 = static_cast<float>(g->y) * ah;
                         quad(gx, gy, gx + gw, gy + gh, u0, v0, u0 + gw * aw, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
                     }
-                    pen += g->advance;
+                    pen += g->advance + tracking;
                 }
                 continue;
             }

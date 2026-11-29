@@ -196,9 +196,10 @@ private:
     {
         const auto& m = atlas_.metrics(c.style);
         float pen = t_.offsetX + c.rect.x * t_.scale;
+        const float tracking = c.tracking * t_.scale;
         if (c.align != Align::Left)
         {
-            const float w = atlas_.measure(c.style, s);
+            const float w = atlas_.measure(c.style, s, tracking);
             pen -= c.align == Align::Centre ? w * 0.5f : w;
         }
         const float baseline = t_.offsetY + c.rect.y * t_.scale + m.baselineBelowCentre();
@@ -221,7 +222,7 @@ private:
                     base::simd::maskBlit(px_ + static_cast<std::ptrdiff_t>(y) * stride_ + x0, src, x1 - x0, rgb, alpha);
                 }
             }
-            pen += g->advance;
+            pen += g->advance + tracking;
         }
     }
 

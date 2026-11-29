@@ -16,6 +16,14 @@ namespace gui::draw
 {
 namespace tk = ::gui::tokens;
 
+// Track IDs on Classic use nine-pixel figures at panel scale. HOME leaves pairs at their natural spacing.
+inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std::string_view number,
+                               bool compactPair = true)
+{
+    dl.text(chip.x + chip.w / 2, chip.y + chip.h / 2 + 1.6f, Align::Centre, TextStyleId::ValueS, ink, number,
+            compactPair ? -2.4f : 0.0f);
+}
+
 // A key's face: `fill` at the token radius; square with an edge in the Classic geometry. HDSLAVE adds a light top edge
 // and a dark foot (a key stands apart from the flat panels behind it) and prints a selected key with its selection ink.
 inline void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius,

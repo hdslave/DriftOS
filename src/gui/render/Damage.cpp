@@ -164,7 +164,7 @@ std::uint64_t FrameDiff::hash(const DrawList& list, const DrawCmd& c) noexcept
     h = mix(h, (static_cast<std::uint64_t>(bits(c.rect.x)) << 32) | bits(c.rect.y));
     h = mix(h, (static_cast<std::uint64_t>(bits(c.rect.w)) << 32) | bits(c.rect.h));
     h = mix(h, (static_cast<std::uint64_t>(bits(c.radius)) << 32) | bits(c.strokeWidth));
-    h = mix(h, c.argb);
+    h = mix(h, (static_cast<std::uint64_t>(bits(c.tracking)) << 32) | c.argb);
     if (c.op == DrawCmd::Op::Image && c.image != nullptr) // its pixels are followed by serial (diffImages)
     {
         h = mix(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(c.image)));
@@ -208,7 +208,7 @@ RectF FrameDiff::bounds(const DrawList& list, const DrawCmd& c) const noexcept
     const float size = theme::textStyle(c.style).size;
     if (atlas_ == nullptr || atlas_->scale() <= 0)
         return {0, c.rect.y - size, DamageTracker::kCanvasW, 2 * size};
-    const float w = atlas_->measure(c.style, list.textOf(c)) / atlas_->scale();
+    const float w = atlas_->measure(c.style, list.textOf(c), c.tracking * atlas_->scale()) / atlas_->scale();
     const float x = c.align == Align::Left ? c.rect.x : c.align == Align::Centre ? c.rect.x - w * 0.5f : c.rect.x - w;
     const float pad = size * 0.25f + 2.0f; // side bearings, tracking, synthetic bold
     return {x - pad, c.rect.y - size, w + 2 * pad, 2 * size};

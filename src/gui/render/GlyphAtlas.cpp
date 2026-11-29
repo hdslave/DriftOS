@@ -153,11 +153,15 @@ const GlyphAtlas::Glyph* GlyphAtlas::find(TextStyleId style, char32_t cp) const 
     return &st.direct['?' - kDirectFirst];
 }
 
-float GlyphAtlas::measure(TextStyleId style, std::string_view utf8) const noexcept
+float GlyphAtlas::measure(TextStyleId style, std::string_view utf8, float trackingPx) const noexcept
 {
     float w = 0;
     for (std::size_t i = 0; i < utf8.size();)
+    {
+        if (i != 0)
+            w += trackingPx;
         w += find(style, nextCodepoint(utf8, i))->advance;
+    }
     return w;
 }
 

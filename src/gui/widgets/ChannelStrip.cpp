@@ -96,7 +96,10 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
+    if (p.hdslave)
+        dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
+    else
+        draw::classicTrackNumber(dl, chip, numberInk, number);
 }
 void ChannelStrip::arc(DrawList& dl, float cx, float cy, float r, float a0, float a1, float width, std::uint32_t c)
 {

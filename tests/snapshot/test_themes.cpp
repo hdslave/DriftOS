@@ -5,6 +5,7 @@
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/utility/SettingsList.h"
 
 #include <catch_amalgamated.hpp>
@@ -302,7 +303,7 @@ TEST_CASE("snapshot.theme: Classic stretch labels keep side padding on HOME", "[
     fx.shell->state().skin = Skin::Classic;
     fx.shell->state().tracks[0].stretchBadge = "RSMPL";
     const auto& dl = fx.settle();
-    for (const auto label : {"OFF", "M.TMP", "RSMPL"})
+    for (const std::string_view label : {"OFF", "M.TMP", "RSMPL"})
     {
         CAPTURE(label);
         const auto* text = textCmd(dl, label);
@@ -311,9 +312,172 @@ TEST_CASE("snapshot.theme: Classic stretch labels keep side padding on HOME", "[
         REQUIRE(text != dl.commands().data());
         const auto& face = *(text - 1);
         REQUIRE(face.op == DrawCmd::Op::Fill);
+        CHECK(text->tracking >= 0);
         CHECK(text->rect.x == face.rect.x + face.rect.w / 2);
-        CHECK(snapshot::measure(text->style, label) <= face.rect.w - 12);
+        const auto width = snapshot::measure(text->style, label) + text->tracking * static_cast<float>(label.size() - 1);
+        CHECK(width <= face.rect.w - 6 * 1.6f);
+        REQUIRE(text - dl.commands().data() >= 3);
+        const auto& typeFace = *(text - 3);
+        REQUIRE(dl.textOf(*(text - 2)) == "SMPL");
+        CHECK(face.argb == (label == "OFF" ? gui::tokens::classic.borderStrong : typeFace.argb));
     }
+}
+
+TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every pad", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    auto& tracks = fx.shell->state().tracks;
+    tracks[1].stretchBadge = "RSMPL";
+    tracks[14].typeBadge = "AS-1";
+    tracks[15].typeBadge = "PLUG";
+    const auto image = snapshot::render(fx.settle(), 800, 480);
+    const auto pixel = [&](int x, int y) { return image.px[static_cast<std::size_t>(y * image.w + x)]; };
+    // At panel resolution, each letter, digit and period must have a clear column between its ink and the next.
+    const auto checkLetters = [&](int x, int y, int width, std::string_view label)
+    {
+        CAPTURE(label, x, y);
+        const auto brightness = [](std::uint32_t rgb) { return ((rgb >> 16) & 255) + ((rgb >> 8) & 255) + (rgb & 255); };
+        const auto background = brightness(pixel(x + 2, y + 2));
+        bool previousInk = false;
+        std::size_t groups = 0;
+        for (int col = 1; col < width - 1; ++col)
+        {
+            bool ink = false;
+            for (int row = 2; row < 15; ++row)
+                ink |= 2 * brightness(pixel(x + col, y + row)) < background;
+            if (ink && !previousInk)
+                ++groups;
+            previousInk = ink;
+        }
+        CHECK(groups == label.size());
+    };
+    const auto tap = [&](int x, int y)
+    {
+        hal::ControlEvent e;
+        e.kind = Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.x = static_cast<std::int16_t>(x);
+        e.y = static_cast<std::int16_t>(y);
+        e.value = gui::touch::kDown;
+        fx.shell->dispatch(e, fx.now);
+    };
+    const auto face = gui::tokens::classic.surface2 & 0xffffffu;
+    const auto background = gui::tokens::classic.bg & 0xffffffu;
+    for (int t = 1; t <= 16; ++t)
+    {
+        CAPTURE(t);
+        const int x = 18 + 176 * ((t - 1) % 4), y = 108 + 70 * (3 - (t - 1) / 4);
+        const auto& track = tracks[t - 1];
+        const bool sample = track.typeBadge == "SMPL";
+        checkLetters(x + 8, y + 9, 18, std::to_string(t));
+        checkLetters(x + 30, y + 9, 44, track.typeBadge);
+        if (sample)
+            checkLetters(x + 75, y + 9, 44, track.stretchBadge);
+        // Scan below the rounded corners and above the letters. A shifted edge changes the run by one pixel.
+        for (int dx = 4; dx < 166; ++dx)
+        {
+            const bool badge = (dx >= 8 && dx < 26) || (dx >= 30 && dx < 74) ||
+                               (sample && ((dx >= 75 && dx < 119) || (dx >= 120 && dx < 162)));
+            REQUIRE((pixel(x + dx, y + 10) != face) == badge);
+        }
+        CHECK(pixel(x + 10, y + 8) == face);
+        CHECK(pixel(x + 10, y + 9) != face);
+        CHECK(pixel(x + 10, y + 25) != face);
+        CHECK(pixel(x + 10, y + 26) == face);
+        if (t == 1) // The active meter keeps two clear rows above the selected pad's bottom outline.
+        {
+            CHECK(pixel(x + 10, y + 57) == pixel(x + 10, y + 10));
+            CHECK(pixel(x + 10, y + 58) == pixel(x + 10, y + 10));
+            CHECK(pixel(x + 10, y + 59) == face);
+            CHECK(pixel(x + 10, y + 60) == face);
+        }
+        for (int gap = 0; gap < 6; ++gap)
+        {
+            if ((t - 1) % 4 != 3)
+                CHECK(pixel(x + 170 + gap, y + 30) == background);
+            if (t > 4)
+                CHECK(pixel(x + 80, y + 64 + gap) == background);
+        }
+        const int other = t == 1 ? 2 : 1;
+        fx.shell->selectTrack(other);
+        tap(x + 170, y + 32);
+        tap(x + 85, y + 64);
+        CHECK(fx.shell->state().selectedTrack == other);
+        tap(x + 169, y + 63);
+        CHECK(fx.shell->state().selectedTrack == t);
+    }
+}
+
+TEST_CASE("snapshot.theme: Classic HOME fits a sample title beside its take badge", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    auto& sample = fx.shell->state().tracks[0];
+    sample.name = "Kick éééééééééééééééééééééé tail";
+    sample.muted = sample.unsavedTake = true;
+    const auto& dl = fx.settle();
+    const auto image = snapshot::render(dl, 800, 480);
+    CHECK(image.px[(318 + 30) * image.w + 18 + 8] == (gui::tokens::classic.surface2 & 0xffffffu));
+    const auto* take = textCmd(dl, "UNSAVED TAKE");
+    REQUIRE(take != nullptr);
+    REQUIRE(take != dl.commands().data());
+    const auto& badge = *(take - 1);
+    REQUIRE(badge.op == DrawCmd::Op::Fill);
+    for (const auto& c : dl.commands())
+        if (c.op == DrawCmd::Op::Text && dl.textOf(c).starts_with("Kick"))
+        {
+            const auto shown = dl.textOf(c);
+            REQUIRE(shown.ends_with("…"));
+            const auto prefix = shown.substr(0, shown.size() - std::string_view("…").size());
+            CHECK(sample.name.starts_with(prefix));
+            for (std::size_t i = 0; i < prefix.size();)
+                CHECK(gui::nextCodepoint(prefix, i) != 0xfffd);
+            CHECK(c.style == gui::TextStyleId::Value);
+            CHECK(c.tracking == 0);
+            CHECK(c.rect.x + snapshot::measure(c.style, shown) <= badge.rect.x - 8);
+            return;
+        }
+    FAIL("missing sample title");
+}
+
+TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MIDI names room", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    fx.shell->state().tracks[14].typeBadge = "AS-1";
+    fx.shell->state().tracks[15].typeBadge = "PLUG";
+    const auto& dl = fx.settle();
+    for (const auto label : {"SMPL", "MIDI", "THRU", "AS-1", "PLUG"})
+    {
+        CAPTURE(label);
+        const auto* badge = textCmd(dl, label);
+        REQUIRE(badge != nullptr);
+        REQUIRE(badge != dl.commands().data());
+        const auto& face = *(badge - 1);
+        REQUIRE(face.op == DrawCmd::Op::Fill);
+        CHECK(badge->style == gui::TextStyleId::ValueS);
+        CHECK(badge->rect.x == face.rect.x + face.rect.w / 2);
+        CHECK(badge->tracking >= 0);
+        CHECK(snapshot::measure(badge->style, label) + badge->tracking * 3 <= face.rect.w - 6 * 1.6f);
+    }
+    const auto* name = textCmd(dl, "MIDI CH.10");
+    REQUIRE(name != nullptr);
+    CHECK(name->tracking > 0);
+
+    const std::string longName(120, 'W');
+    fx.shell->state().tracks[9].name = longName;
+    const auto& renamed = fx.settle();
+    for (const auto& c : renamed.commands())
+        if (c.op == DrawCmd::Op::Text && renamed.textOf(c).starts_with("W"))
+        {
+            const auto shown = renamed.textOf(c);
+            REQUIRE(shown.find("…") != std::string_view::npos);
+            CHECK(snapshot::measure(c.style, shown) + c.tracking * static_cast<float>(shown.size() - 1)
+                  <= classicPad(10).w - 24);
+            return;
+        }
+    FAIL("missing MIDI track name");
 }
 
 TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")

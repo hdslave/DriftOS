@@ -58,7 +58,7 @@ public:
 
     const Glyph* find(TextStyleId style, char32_t cp) const noexcept;
     const StyleMetrics& metrics(TextStyleId s) const noexcept { return metrics_[static_cast<std::size_t>(s)]; }
-    float measure(TextStyleId style, std::string_view utf8) const noexcept; // surface pixels
+    float measure(TextStyleId style, std::string_view utf8, float trackingPx = 0) const noexcept; // surface pixels
     float scale() const noexcept { return scale_; }
 
     int width() const noexcept { return width_; }

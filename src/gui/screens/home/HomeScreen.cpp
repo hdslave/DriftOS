@@ -23,11 +23,20 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 // A pad's tile: the token grid, or the SP-16 Classic grid (the stock display's tiles, a little wider and lower).
-RectF padRect(int track, bool classic)
+RectF padRect(int track, const tk::Palette& palette, TrackTileModel::Variant variant)
 {
-    if (! classic)
+    if (! palette.classic)
         return L::trackTile(track);
     const int col = (track - 1) % 4, row = 3 - (track - 1) / 4;
+    if (! palette.hdslave && variant == TrackTileModel::Variant::Home)
+    {
+        // Panel pixels: 170 × 64 pads on a 176 × 70 pitch. Hit testing uses these same edges.
+        constexpr float px = touch::kToCanvas;
+        const int x = 18 + 176 * col, y = 108 + 70 * row;
+        const float left = x * px, top = y * px;
+        // Convert the far edges like an incoming touch, so the first gutter pixel is always outside.
+        return {left, top, (x + 170) * px - left, (y + 64) * px - top};
+    }
     return {29.0f + 282 * static_cast<float>(col), 173.0f + 112 * static_cast<float>(row), 272, 102};
 }
 constexpr int kTracks = base::kTracks;
@@ -101,7 +110,7 @@ void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
     bindStripForMode();
     for (int t = 1; t <= kTracks; ++t)
-        TrackTile::draw(dl, ctx, padRect(t, ctx.palette.classic), model(t, ctx));
+        TrackTile::draw(dl, ctx, padRect(t, ctx.palette, variant_), model(t, ctx));
 }
 
 bool TrackGrid::dirty(double nowMs) const
@@ -170,7 +179,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= kTracks; ++t)
-            if (contains(padRect(t, ctx.palette.classic), touch::x(e), touch::y(e)))
+            if (contains(padRect(t, ctx.palette, variant_), touch::x(e), touch::y(e)))
             {
                 if (! home)
                     swapSelection(t);

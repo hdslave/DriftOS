@@ -88,6 +88,7 @@ struct DrawCmd
     std::uint32_t argb = 0;
     std::uint32_t textOffset = 0, textLength = 0;
     const gui::Image* image = nullptr; // Op::Image
+    float tracking = 0;                // Op::Text: extra lpx between adjacent glyphs
 };
 
 class DrawList
@@ -140,7 +141,8 @@ public:
             (argb >> 24) != 0)
             cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, r, 0, 0, argb, 0, 0, &img});
     }
-    void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8)
+    void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
+              float tracking = 0)
     {
         const auto offset = static_cast<std::uint32_t>(text_.size());
         text_.insert(text_.end(), utf8.begin(), utf8.end());
@@ -153,7 +155,8 @@ public:
                          argb,
                          offset,
                          static_cast<std::uint32_t>(utf8.size()),
-                         nullptr});
+                         nullptr,
+                         tracking});
     }
 
     std::span<const DrawCmd> commands() const noexcept { return cmds_; }

@@ -25,6 +25,7 @@ struct ParamColumnModel
     std::string_view subReadout{}; // second line in caption style at y 754
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
     bool stepped = false;          // draw the enum ‹ › track (a list walked by its owner)
+    bool compactReadout = false;   // Classic Home's smaller value between its caption and encoder scale
 };
 
 class ParamColumn final : public Widget

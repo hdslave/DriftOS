@@ -98,8 +98,10 @@ bool loadGolden(std::string_view name, gui::DrawList& out, std::string& error)
             text.clear();
             for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
                 text.push_back(static_cast<char>(hexNibble(hex[i]) * 16 + hexNibble(hex[i + 1])));
+            float tracking = 0;
+            s >> tracking; // optional for the original draw lists
             out.text(x, y, static_cast<gui::Align>(align), static_cast<gui::TextStyleId>(style),
-                     static_cast<std::uint32_t>(std::strtoul(argb.c_str(), nullptr, 16)), text);
+                     static_cast<std::uint32_t>(std::strtoul(argb.c_str(), nullptr, 16)), text, tracking);
         }
         else
         {
@@ -200,6 +202,8 @@ void writeDl(const gui::DrawList& dl, const std::string& path)
                          static_cast<int>(c.align), static_cast<int>(c.style), c.argb);
             for (const char ch : dl.textOf(c))
                 std::fprintf(f, "%02x", static_cast<unsigned>(static_cast<unsigned char>(ch)));
+            if (c.tracking != 0)
+                std::fprintf(f, " %.9g", static_cast<double>(c.tracking));
             std::fprintf(f, "\n");
             break;
         case gui::DrawCmd::Op::Image: // pixels have no line in the text format: a comment marks where they were

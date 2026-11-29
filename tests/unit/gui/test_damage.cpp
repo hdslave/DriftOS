@@ -102,6 +102,28 @@ TEST_CASE("render damage: the frame diff damages only changed, inserted and remo
     CHECK(t.empty());
 }
 
+TEST_CASE("render damage: changing letter spacing invalidates the whole centred label", "[render][damage]")
+{
+    const auto& atlas = rendertest::atlas(0.625f);
+    constexpr auto style = gui::TextStyleId::Title;
+    constexpr std::string_view label = "MIDI · 16";
+    CHECK(atlas.measure(style, label, 1) == atlas.measure(style, label) + 8);
+
+    gui::DrawList compact, spaced;
+    compact.text(120, 60, gui::Align::Centre, style, 0xFFFFFFFFu, label);
+    spaced.text(120, 60, gui::Align::Centre, style, 0xFFFFFFFFu, label, 2);
+    gui::FrameDiff diff(&atlas);
+    const auto old = diff.bounds(compact, compact.commands()[0]);
+    const auto next = diff.bounds(spaced, spaced.commands()[0]);
+    CHECK(next.w == old.w + 16);
+    CHECK(next.x == old.x - 8);
+    gui::DamageTracker damage;
+    diff.diff(compact, damage);
+    damage.take();
+    diff.diff(spaced, damage);
+    CHECK(contains(damage.rects(), next));
+}
+
 TEST_CASE("render damage: partial redraws are pixel-identical to full redraws", "[render][damage]")
 {
     const auto& atlas = rendertest::atlas(0.625f);

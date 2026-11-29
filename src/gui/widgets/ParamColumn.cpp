@@ -45,12 +45,12 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         p.hdslave   ? controlLabelStyle(ctx, s.label, L::columnW - (c.locked ? 40.0f : 0.0f))
         : p.classic ? fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
                     : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
-    const float captionY = p.hdslave ? 668.0f : (p.classic ? 666.0f : L::columnCaptionY);
+    const float captionY = c.compactReadout ? 674.0f : p.hdslave ? 668.0f : (p.classic ? 666.0f : L::columnCaptionY);
     const float captionW = ctx.measure ? ctx.measure(captionStyle, s.label) : 0;
     if (s.lockable && ! p.classic) // 6 lpx mod dot before the caption (UID-014, UID-165)
         dl.fill({cx - captionW / 2 - 13, L::columnCaptionY - 3, 6, 6}, p.mod, 3);
-    dl.text(cx, captionY, Align::Centre, captionStyle, grey ? p.text3 : (p.classic && s.lockable ? p.mod : p.text1),
-            s.label);
+    const auto captionInk = p.classic && s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
+    dl.text(cx, captionY, Align::Centre, captionStyle, grey ? p.text3 : captionInk, s.label);
     if (c.locked) // 12 lpx lock glyph after the caption
         glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, captionY - 5.5f,
                     12, p.mod);
@@ -62,9 +62,11 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
                         ? std::clamp(s.formatValue(c.value, buf, sizeof buf), 0, static_cast<int>(sizeof buf) - 1)
                         : 0;
     const auto value = c.valueText.empty() ? std::string_view(buf, static_cast<std::size_t>(len)) : c.valueText;
-    dl.text(cx, L::columnValueY, Align::Centre,
-            fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, value,
-                     L::columnW - (p.hdslave ? 2 * tk::space[3] : 16.0f)),
+    const float room = L::columnW - (p.hdslave ? 2 * tk::space[3] : 16.0f);
+    const auto valueStyle =
+        c.compactReadout ? fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, value, room)
+                         : fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, value, room);
+    dl.text(cx, c.compactReadout ? 711.0f : L::columnValueY, Align::Centre, valueStyle,
             c.locked ? p.mod : (grey ? p.text3 : p.text1), value);
     if (c.touched)
         dl.fill({x + 64, L::columnUnderlineY, 80, 2}, p.accent, 1);
@@ -74,7 +76,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         return;
 
     // Value track 128 × 2 at x + 40 … x + 168.
-    const float tx = x + 40, tw = 128, ty = L::columnTrackY;
+    const float tx = x + 40, tw = 128, ty = c.compactReadout ? 729.0f : L::columnTrackY;
     if (s.kind == ColumnSpec::Kind::Bool || (p.classic && (s.kind == ColumnSpec::Kind::Enum || c.stepped)))
         return; // the Classic geometry shows a choice by its value alone
     dl.fill({tx, ty, tw, 2}, p.borderStrong, 1);
