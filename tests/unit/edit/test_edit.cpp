@@ -163,16 +163,21 @@ TEST_CASE("edit: exchanging a sub-tree undoes bit-exactly and charges its size",
     auto track = std::make_unique<model::Track>();
     track->name = std::string(5000, 'x');
     track->motion.push_back({"track.pan", 0, std::vector<model::MotionPoint>(100), {}});
-    const auto before = f.bus.project().scenes[4].tracks[9];
+    const auto& oldTrack = f.track(4, 9);
+    const auto before = oldTrack;
+    const auto overhead = f.bus.history().bytes() + sizeof(edit::Exchange<model::Track>);
+    const auto undoBytes = overhead + edit::deepSize(oldTrack);
+    const auto redoBytes = overhead + edit::deepSize(*track);
     f.bus.execute(edit::makeExchange("LOAD TRACK", edit::trackSlot(base::SceneIndex {4}, base::TrackIndex {9}),
                                      std::move(track)));
     CHECK(f.track(4, 9).name.size() == 5000);
-    CHECK(f.bus.history().bytes() < 2000); // holds the small old track
+    CHECK(f.bus.history().bytes() == undoBytes);
     f.bus.undo();
     CHECK(f.track(4, 9) == before);
-    CHECK(f.bus.history().bytes() > 5000 + 100 * sizeof(model::MotionPoint)); // the redo holds the big one
+    CHECK(f.bus.history().bytes() == redoBytes);
     f.bus.redo();
     CHECK(f.track(4, 9).motion.size() == 1);
+    CHECK(f.bus.history().bytes() == undoBytes);
     CHECK(edit::deepSize(f.track(4, 9)) >= sizeof(model::Track) + 5000 + 100 * sizeof(model::MotionPoint));
 }
 

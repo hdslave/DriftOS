@@ -76,15 +76,17 @@ TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[sna
     }
 }
 
-TEST_CASE("fx visuals: CHANNEL EQ draws the bands that act, up to five, on its own adapter", "[snapshot][fx]")
+TEST_CASE("fx visuals: CHANNEL EQ draws the active bands, including the shifted high cut", "[snapshot][fx]")
 {
-    // All knobs at 0: LO CUT OFF, LOW, MID and HIGH at −15 dB: three bands, handles ① ② ③.
+    // With no columns bound, all positions are zero. LO CUT is off, all three gains are −15 dB,
+    // and the shifted HI CUT is at its lowest frequency.
     Panel p("channeleq", "eqCurve");
     const auto& dl = p.open();
     CHECK(hasText(dl, "1"));
     CHECK(hasText(dl, "2"));
     CHECK(hasText(dl, "3"));
-    CHECK_FALSE(hasText(dl, "4"));
+    CHECK(hasText(dl, "4"));
+    CHECK_FALSE(hasText(dl, "5"));
     // the 2 BAND EQ on the same kind keeps its two handles
     Panel q("eq2", "eqCurve");
     const auto& dq = q.open();
