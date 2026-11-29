@@ -10,3 +10,5 @@ run everything from the repository root.
 | `launch-transition/` | the VHS transition a launcher can play while freesp16 starts, and the first-frame handoff (`README.md`; C, built for its test only) |
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
+| `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
+| `bundle-plugins.py`, `bundled-plugins.tsv` | the stick package: the unit build and the pinned plug-ins laid out as the USB stick (run by `scripts/stick-package.sh`) |

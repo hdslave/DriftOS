@@ -1,6 +1,7 @@
 # v2 CI (plan §15): the layer and lint rules, then the Linux desktop build with GCC and Clang and the headless build,
 # each with the unit tests and the boot smoke check. The device (armel) build joins when its toolchain image is
-# published.
+# published. In hdslaveOS-16 only (job `stick`, skipped in every other repository): the unit build and its stick
+# package with the bundled plug-ins, attached to a draft release for a version tag.
 name: ci
 
 on:
@@ -65,3 +66,38 @@ jobs:
           cmake --build build/sdk
       - name: Scanner checks (exports, ELF)
         run: sdk/sp16-clap/check-plugin.sh build/sdk/sp16_example_synth.clap
+
+  stick:
+    name: unit build + stick package (hdslaveOS-16 only)
+    # The fork's release workflow: never runs on freesp16's own CI.
+    if: github.repository == 'hdslave/hdslaveOS-16'
+    needs: [lint, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Toolchain image (toolchain/Dockerfile; cached, GCC is built from source when cold)
+        uses: docker/build-push-action@v6
+        with:
+          context: toolchain
+          tags: sp16-toolchain:v2-gcc13
+          load: true
+          cache-from: type=gha,scope=toolchain-v2
+          cache-to: type=gha,mode=max,scope=toolchain-v2
+      - name: Unit build (scripts/unit-build.sh)
+        run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
+      - name: Stick package (scripts/stick-package.sh)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # tools/bundle-plugins.py fetches the pinned plug-in releases
+        run: scripts/stick-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stick-package
+          path: deliverables/package/*
+      - name: Draft a release for a version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" deliverables/package/* --draft --title "${GITHUB_REF_NAME}" --notes "The hardware build for the boot menu (freesp16, to copy next to the boot menu's autoexec.bin) and the stick ZIP, the app with its bundled plug-ins laid out to unzip at the root of the USB stick (its PLUGINS.txt lists the plug-ins and their sources), with the SHA-256 of both. No firmware included."

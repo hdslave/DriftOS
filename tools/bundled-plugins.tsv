@@ -1,0 +1,13 @@
+# The plug-ins packaged with the app: scripts/stick-package.sh runs tools/bundle-plugins.py, which writes the stick
+# package deliverables/package/<name>-<version>-stick.zip (the unit build and these plug-ins, laid out as the USB stick).
+#
+# One row a plug-in, tab-separated: the SP-16 release asset of the plug-in's own repository, by its GitHub asset id,
+# with the SHA-256 of that ZIP and of the .clap inside it. To move a plug-in to a new release, take the asset's id
+# and digest from `gh api repos/<repository>/releases/tags/<tag>`, the .clap's SHA-256 from the ZIP, replace the row,
+# and run scripts/stick-package.sh. All four are hdslave's own plug-ins (THIRD_PARTY.md, "The bundled plug-ins").
+#
+# plugin	version	repository	tag	asset	zip_sha256	clap_sha256
+Anvil	0.10.0	hdslave/hdslave-Anvil-Synth	v0.10.0	806599311	1bc138175947272bfababc2b37afba07d37f00acafbf8e3fea8f0fe7f6181086	0d43acbe3ca390975ffb3977e172fbd174f3584327208e3f0bbe4b3d3ba32884
+Cortex Filter	0.3.5	hdslave/hdslave-Cortex-Filter	v0.3.5	805812546	51fb891a90150195e76769913e216dda71bb4da8e2dbc3390b9a83040cceba70	8cc63de7be9cae3a4fc37405ca83f879c20e5718509f8a0c9e1630279011c238
+Reverie	0.4.4-sp16.18	hdslave/hdslave-Reverie-Synth	v0.6.6	805812713	c20609631a2a3fe2a5c08da4cefbed36c139ce58b9ffba2515d5f642b6821ca3	cb4cf291476f6ae9d6074baa8b68582b2ae8c1c9957bf7922b8db6db5b450892
+Slink	0.9.11	hdslave/hdslave-Slink-Synth	v0.9.11	805812883	883c066cfa7aa193fc103bb99116d7f884b4faa8f3eb769f45f25f5d5a746f47	ce12a714d1c0d56ea809006be9c3590c7667508d04ddae046d0390f6b555a6ed

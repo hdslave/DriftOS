@@ -85,6 +85,30 @@ To update freesp16, copy a new `freesp16` over the old one; `freesp16-data/` sta
 choose it in the boot menu, or remove the stick and switch the instrument off and on. The
 [installation guide](https://freesp16.github.io/install/hardware/) on the website has screenshots and troubleshooting.
 
+## Bundled plug-ins
+
+hdslaveOS-16's packages carry hdslave's own CLAP plug-ins in their SP-16 builds. The stick package,
+`freesp16-<version>-stick.zip`, holds the app and the plug-ins laid out for the USB stick: unzip it at the root of the
+stick, next to `autoexec.bin`. The plug-ins land in `Plugins/` at the root of the stick, each plug-in's documentation
+and licences beside them, and `freesp16-data/freesp16-docs/PLUGINS.txt` lists every plug-in with its release and
+hashes. Projects, samples, presets and settings already on the stick stay. Plug-ins and user presets of earlier
+versions were in `freesp16-data/freesp16/Plugins/` and `freesp16-data/freesp16/Presets/Plugins/`: move them to
+`Plugins/` and `Presets/Plugins/`.
+
+| Plug-in | Kind | SP-16 build | Source |
+|---|---|---|---|
+| Anvil | percussion synth with an 8-step sequencer | 0.10.0 | [hdslave-Anvil-Synth](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.10.0) |
+| Cortex Filter | stereo morphing filter effect with a filter sequencer | 0.3.5 | [hdslave-Cortex-Filter](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.5) |
+| Reverie | pad and chord synth | 0.4.4-sp16.18 | [hdslave-Reverie-Synth](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/v0.6.6) |
+| Slink | bass synth with a generative step sequencer | 0.9.11 | [hdslave-Slink-Synth](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.11) |
+
+Each is pinned in `tools/bundled-plugins.tsv` by its release asset and the SHA-256 of the ZIP and the `.clap`.
+`scripts/stick-package.sh` (after `scripts/unit-build.sh`) runs `tools/bundle-plugins.py`, which fetches the ZIPs,
+checks both hashes, that each `.clap` is a 32-bit soft-float ARM object and that the program's app-info note carries
+the version of `project()` in `CMakeLists.txt`, and writes the stick ZIP reproducibly to `deliverables/package/`, with
+the program and their SHA-256s. Offline, give it the ZIPs with `PLUGINS_FROM=<folder>` (and `OFFLINE=1`). To move a
+plug-in to a new release, replace its row.
+
 ## Run on the Linux desktop
 
 The same app runs natively on Linux x86-64 in an 800 × 480 window, with ALSA audio (PipeWire and PulseAudio work
@@ -101,8 +125,10 @@ also `libwayland-dev libxkbcommon-dev wayland-protocols`).
 git clone https://github.com/freesp16/freesp16.git
 cd freesp16
 cmake --preset linux-gcc && cmake --build --preset linux-gcc -j8 && ctest --preset linux-gcc -j8
+tools/quick-tests.py --preset linux-gcc                     # only the tests a change touches (--list shows which)
 deliverables/linux-gcc/freesp16                             # the desktop app
 scripts/unit-build.sh                                       # the hardware build -> deliverables/unit-armel/freesp16
+scripts/stick-package.sh                                    # its stick ZIP with the bundled plug-ins -> deliverables/package/
 scripts/smoke-boot.sh build/linux-gcc/src/app/freesp16 --display=none   # boots, plays a test tone into a WAV file
 ```
 
@@ -112,7 +138,8 @@ debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 11, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI (`.github/workflows/ci.yml`) runs the layer and lint
-checks (`tools/lint/`), the desktop and headless builds with their tests and the boot smoke check.
+checks (`tools/lint/`), the desktop and headless builds with their tests and the boot smoke check; in hdslaveOS-16 it
+also makes the unit build and its stick package, and attaches them to a draft release for a version tag.
 
 ### Desktop settings
 
@@ -168,3 +195,11 @@ products that cannot follow the AGPL. Making and selling music with it needs no 
 This is an independent community project. It is not affiliated with or endorsed by Pioneer DJ or AlphaTheta.
 TORAIZ and SP-16 are their trademarks, used here only to say which hardware this runs on. No firmware, firmware data
 or factory content is included, and nothing is written to the instrument's firmware.
+
+## hdslave plug-in license
+
+The bundled plug-ins are under the hdslave Plug-in License, not this repository's licences. You may use these plug-ins
+to make, perform, record and sell music, including paid client work, without royalties or credit to hdslave. You may
+share complete, unchanged official releases for free with their notices intact. Selling the software, including it in
+a paid product or subscription, or distributing a modified version requires prior written permission from hdslave.
+Third-party components keep their own licenses. [Full plug-in license](LICENSE-hdslave-plugins.txt).
