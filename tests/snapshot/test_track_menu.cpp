@@ -1,8 +1,17 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
-// default data — the SAMPLE chain with FX1 / FX2 NONE, no sample overview, no motion, BROWSE focused.
+// default data — the SAMPLE chain with FX1 / FX2 NONE, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
+// card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC.
 #include "snapshot/Fixture.h"
 
+#include "gui/core/Touch.h"
+#include "gui/widgets/ModuleCard.h"
+#include "params/Display.h"
+
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 
 TEST_CASE("snapshot.track_menu: TRACK MENU is v1's frame pixel for pixel", "[snapshot]")
 {
@@ -11,4 +20,167 @@ TEST_CASE("snapshot.track_menu: TRACK MENU is v1's frame pixel for pixel", "[sna
     const auto d = fx.against("track_menu");
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.same());
+}
+
+namespace
+{
+// The AMP ENVELOPE card's thumbnail as drawn: its opaque stroke inside the thumbnail box (ModuleCard: 152 × 88 at
+// card + (16, 44); the 12 % fill under it is translucent). `xa` / `xPeak` are the left and right ends of the stroke on
+// the peak row (the attack corner; the end of HOLD, or the right end when RELEASE is INFINITY), `xr` its right end.
+struct EnvThumb
+{
+    float xa = 1e9f, xPeak = -1e9f, xr = -1e9f, x0 = 0, w = 0;
+};
+EnvThumb envThumb(const gui::DrawList& dl)
+{
+    const auto r = gui::ModuleCard::rect(1);
+    const gui::RectF t {r.x + 16, r.y + 44, 152, 88};
+    EnvThumb e;
+    e.x0 = t.x + 14;
+    e.w = t.w - 28;
+    const float peakRow = t.y + 12 - 1; // the 2 lpx stroke's top at the peak
+    for (const auto& c : dl.commands())
+    {
+        const auto& q = c.rect;
+        if (c.op != gui::DrawCmd::Op::Fill || (c.argb >> 24) != 0xFF || q.w >= t.w || q.x < t.x || q.y < t.y ||
+            q.x + q.w > t.right() || q.y + q.h > t.bottom())
+            continue;
+        e.xr = std::max(e.xr, q.x + q.w - 1);
+        if (std::abs(q.y - peakRow) < 0.01f)
+        {
+            e.xa = std::min(e.xa, q.x + 1);
+            e.xPeak = std::max(e.xPeak, q.x + q.w - 1);
+        }
+    }
+    return e;
+}
+
+// TRACK MENU on track 1 with the AMP ENVELOPE card focused by a tap (strip: VELOCITY, ATTACK, HOLD, RELEASE, TRIGGER
+// MODE).
+struct AmpCard
+{
+    snapshot::ShellFixture fx;
+    AmpCard()
+    {
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle();
+        const auto r = gui::ModuleCard::rect(1);
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.x = static_cast<std::int16_t>((r.x + r.w / 2) / gui::touch::kToCanvas);
+        e.y = static_cast<std::int16_t>((r.y + r.h / 2) / gui::touch::kToCanvas);
+        e.value = gui::touch::kDown;
+        fx.shell->dispatch(e, fx.now);
+        e.value = gui::touch::kUp;
+        fx.shell->dispatch(e, fx.now);
+        fx.settle();
+        REQUIRE(fx.shell->current().id == "track.menu"); // the first tap focuses, it does not open
+        REQUIRE(fx.shell->strip().model().tab == "AMP ENVELOPE");
+    }
+    void set(std::string_view key, float v) { fx.values.set(key, fx.shell->state().trackScope(1), v); }
+    EnvThumb frame() { return envThumb(fx.settle()); }
+    EnvThumb knob(int n, int detents) // knob n (1–6) turned `detents`
+    {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Turn;
+        e.control = static_cast<hal::Control>(static_cast<int>(hal::Control::Knob1) + n - 1);
+        e.value = static_cast<std::int16_t>(detents);
+        fx.shell->dispatch(e, fx.now);
+        return frame();
+    }
+};
+} // namespace
+
+TEST_CASE("snapshot.track_menu: the AMP ENVELOPE thumbnail follows ATTACK one detent at a time", "[snapshot]")
+{
+    for (const int hold : {128, 64}) // HOLD INFINITY (the default), and a finite HOLD with a RELEASE
+    {
+        CAPTURE(hold);
+        AmpCard f;
+        f.set("env.attack", 0);
+        f.set("env.hold", static_cast<float>(hold));
+        f.set("env.release", hold == 128 ? 0.0f : 64.0f);
+        auto prev = f.frame();
+        REQUIRE(prev.xa == Catch::Approx(prev.x0).margin(0.01));
+        const auto first = prev;
+        for (int i = 1; i <= 127; ++i)
+        {
+            CAPTURE(i);
+            const auto e = f.knob(2, 1);
+            CHECK(e.xa > prev.xa + 0.2f);         // every detent moves the attack corner, in the turn's direction
+            CHECK(e.xPeak >= prev.xPeak - 1e-3f); // and never pulls the end of HOLD back
+            CHECK(e.xr >= prev.xr - 1e-3f);
+            prev = e;
+        }
+        CHECK(prev.xa - first.xa == Catch::Approx(0.5f * prev.w).margin(0.5)); // 0 … 32 s across half the thumbnail
+        for (int i = 0; i < 127; ++i)                                          // and back: the same places
+            prev = f.knob(2, -1);
+        CHECK(prev.xa == Catch::Approx(first.xa).margin(0.01));
+        CHECK(prev.xPeak == Catch::Approx(first.xPeak).margin(0.01));
+    }
+}
+
+TEST_CASE("snapshot.track_menu: the AMP ENVELOPE thumbnail follows HOLD and RELEASE, each moving only its corner",
+          "[snapshot]")
+{
+    AmpCard f;
+    f.set("env.attack", 0);
+    f.set("env.hold", 0);
+    f.set("env.release", 64);
+    auto prev = f.frame();
+    for (int i = 1; i <= 128; ++i) // HOLD 1 ms … 10 s, then INFINITY
+    {
+        CAPTURE(i);
+        const auto e = f.knob(3, 1);
+        CHECK(e.xPeak > prev.xPeak + 0.2f);
+        CHECK(e.xa == Catch::Approx(prev.xa).margin(1e-3));                        // ATTACK's corner stays
+        CHECK(e.xr - e.xPeak == Catch::Approx(prev.xr - prev.xPeak).margin(1e-3)); // the release keeps its length
+        prev = e;
+    }
+    CHECK(prev.xPeak == Catch::Approx(prev.x0 + 0.55f * prev.w).margin(0.5)); // HOLD INFINITY at 55 %
+    f.set("env.hold", 64);
+    f.set("env.release", 0);
+    prev = f.frame();
+    const auto first = prev;
+    for (int i = 1; i <= 127; ++i) // RELEASE 1 ms … 20 s
+    {
+        CAPTURE(i);
+        const auto e = f.knob(4, 1);
+        CHECK(e.xr > prev.xr + 0.2f);
+        CHECK(e.xPeak == Catch::Approx(prev.xPeak).margin(1e-3)); // the end of HOLD stays
+        prev = e;
+    }
+    CHECK(prev.xr - first.xr == Catch::Approx(0.45f * prev.w).margin(0.5));
+}
+
+TEST_CASE("snapshot.track_menu: the AMP ENVELOPE thumbnail keeps the peak at RELEASE INFINITY and follows SYNC",
+          "[snapshot]")
+{
+    AmpCard f;
+    for (const int hold : {128, 64})
+    {
+        CAPTURE(hold);
+        f.set("env.hold", static_cast<float>(hold));
+        f.set("env.release", 128); // INFINITY: the level stays where the release starts (no fall drawn)
+        const auto e = f.frame();
+        CHECK(e.xPeak == Catch::Approx(e.x0 + e.w).margin(0.01));
+        CHECK(e.xr == Catch::Approx(e.x0 + e.w).margin(0.01));
+    }
+    // SYNC: the times are the AMP ENVELOPE page's note values at the tempo (ENV-003).
+    namespace env = params::display::ampenv;
+    f.set("env.hold", 128);
+    f.set("env.release", 0);
+    f.set("env.attack", 64);
+    const float plain = f.frame().xa;
+    f.set("env.sync", 1);
+    const auto e = f.frame();
+    const double bpm = std::max(20.0, std::strtod(f.fx.shell->state().bpm.text, nullptr));
+    const double s = env::envSecondsExact(env::EnvStage::Attack, 64, true, bpm);
+    const auto range = env::stageRange(env::EnvStage::Attack);
+    CHECK(e.xa ==
+          Catch::Approx(static_cast<double>(e.x0) + 0.5 * static_cast<double>(e.w) * std::log(s / range.minSeconds) /
+                                                        std::log(range.maxSeconds / range.minSeconds))
+              .margin(0.05));
+    CHECK(std::abs(e.xa - plain) > 2.0f);
 }
