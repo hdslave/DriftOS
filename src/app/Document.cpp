@@ -27,6 +27,11 @@ void dropFresh(bool wasFresh, const fs::path& bundle)
     if (wasFresh)
         fs::remove_all(bundle, ec);
 }
+// A standby's failed write: `what` for the screen, the cause for the log.
+base::Result<void> standbyFailure(const char* what, const base::Error& e)
+{
+    return base::Result<void>::failure(what, e.detail.empty() ? e.message : e.message + ": " + e.detail);
+}
 } // namespace
 
 Document::Document(Config config)
@@ -214,8 +219,21 @@ void Document::shutdown()
         else
             APP_LOG_INFO("doc", "unsaved changes kept in %s", autosave_.file().string().c_str());
     }
-    resume_.updateSelection(selection_);
+    if (auto r = resume_.updateSelection(selection_); ! r)
+        APP_LOG_WARN("doc", "resume state at shutdown: %s", r.error().message.c_str());
     resume_.settle(); // a clean exit is not an early one
+}
+
+base::Result<void> Document::prepareStandby()
+{
+    bus_.flush();
+    if (bus_.dirty())
+        if (auto r = autosave_.writeBlocking(); ! r)
+            return standbyFailure("Could not write the unsaved changes", r.error());
+    if (auto r = resume_.updateSelection(selection_); ! r)
+        return standbyFailure("Could not write the resume state", r.error());
+    resume_.settle();
+    return {};
 }
 
 std::string Document::describe() const

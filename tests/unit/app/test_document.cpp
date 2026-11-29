@@ -1,6 +1,6 @@
 // The open document across sessions: a new project at first start, save into Projects/, resume at the next start,
 // unsaved changes autosaved at shutdown and restored at the next start, resume=0 starting fresh, a failed save that
-// leaves no new bundle behind.
+// leaves no new bundle behind, and a standby's checked write that keeps the project unsaved when it fails.
 #include "app/Document.h"
 
 #include "edit/Commands.h"
@@ -160,4 +160,34 @@ TEST_CASE("document: a save that fails leaves no new bundle behind, whatever the
         CHECK(fs::is_regular_file(d.projectsDir() / "Kept.sixteen" / "manifest.cbor"));
     }
     d.setBeforeSave({});
+}
+
+TEST_CASE("document: a standby writes the unsaved changes and checks it; a failed write keeps them for the next try",
+          "[app][document]")
+{
+    const auto dir = scratch("standby");
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.save().ok());
+        setTempo(d, 157); // unsaved, younger than the autosave interval
+        const auto folder = dir / "System" / "autosave";
+        fs::remove_all(folder);
+        std::ofstream(folder) << "a file where the autosave folder goes";
+        const auto failed = d.prepareStandby();
+        REQUIRE_FALSE(failed.ok());
+        CHECK(failed.error().message == "Could not write the unsaved changes"); // the screen's text
+        CHECK(d.bus().dirty());
+        CHECK(tempo(d) == 157);
+
+        REQUIRE(fs::remove(folder));
+        REQUIRE(d.prepareStandby().ok());
+        CHECK(fs::exists(folder / "Untitled.sixteen"));
+        d.shutdown(); // nothing left to write
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    CHECK(tempo(d) == 157);
+    CHECK(d.bus().dirty()); // restored, still unsaved
 }

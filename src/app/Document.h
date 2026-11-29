@@ -1,5 +1,5 @@
 // The open document (plan §4.3, §11.1): the command bus with its project, autosave and resume — what the UI loop ticks
-// every frame and what a shutdown saves (quit, a termination signal; the unit's POWER key from P7 on).
+// every frame and what a shutdown saves (quit, a termination signal), and what a standby writes and checks first.
 //
 //   <data>/Projects/<name>.sixteen   the user's bundles
 //   <data>/System/                   resume state, autosave copies (System/autosave/), crashed/
@@ -63,6 +63,9 @@ public:
     // failure fails the save before the project is written (it would name what is not there), with the hook's reason.
     using BeforeSave = std::function<base::Result<void>(const std::filesystem::path& bundle)>;
     void setBeforeSave(BeforeSave hook) { beforeSave_ = std::move(hook); }
+    // Before a standby (the POWER key, AUTO STANDBY; app/StandbyHandoff.h): the same writes, made here and each one
+    // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy).
+    base::Result<void> prepareStandby();
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }

@@ -3,8 +3,8 @@
 # djs1000-emulator's hardware shim (its SP-16 profile) preloaded: the codec PCMs, the panel's SPI link and its deck
 # link stand in for the board. It turns an encoder, taps USB STOP, hits pad 4 and touches MIXER on the screen through
 # the deck link, slides on the touch strip, then presses POWER; it checks the log: the panel link answers, the
-# controls and the strip arrive, the audio loop ran without xruns, POWER saved and answered with the standby flag and
-# the app quit cleanly.
+# controls and the strip arrive, the audio loop ran without xruns, POWER saved and handed the standby to the boot menu
+# (the receipt in BOOTMENU_STANDBY_READY, exit status 76; app/StandbyHandoff.h) and the app quit cleanly.
 # The shim emulates an X display, not the frame buffer: the app draws into an override-redirect window on an Xvfb
 # (installed in the container when missing) whose screen is saved as build/emu-smoke/screen.xwd before the quit.
 #
@@ -28,7 +28,7 @@ docker run --rm -v "$root":/w:ro -v "$emu":/emu:ro -v "$out":/out -e SECS="$secs
   SYS=/opt/sp16/sysroot; L=$SYS/lib/arm-linux-gnueabi
   arm-linux-gnueabi-gcc -O2 -fPIC -shared -nostdlib -DDJSDEV_SP16=1 -mfloat-abi=softfp -marm -o /out/libdjsdev.so \
     /emu/shim/djsdev.c "$L/libdl.so.2" "$L/libc.so.6" "$L/libpthread.so.0"
-  mkdir -p /root/data /mnt/emmc /media/usb1
+  mkdir -p /root/data /mnt/emmc /media/usb1 /tmp/bootmenu-power
   command -v Xvfb >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends xvfb >/dev/null; }
   Xvfb :77 -screen 0 800x480x24 -nolisten tcp -fbdir /out >/out/xvfb.log 2>&1 &
   for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X77 ] && break; sleep 0.1; done
@@ -40,11 +40,13 @@ docker run --rm -v "$root":/w:ro -v "$emu":/emu:ro -v "$out":/out -e SECS="$secs
     for c in "enc 0 3" "tap 5 6" "pad 3 900 400" "pad 3 0 0" "touch 1 617 52" "touch 0 617 52" "strip 40" "strip 90" \
       "strip -1"; do printf "%s\n" "$c" >&3; sleep 1; done
     sleep 1; cp /out/Xvfb_screen0 /out/screen.xwd
-    printf "tap 5 4\n" >&3; sleep 2 # POWER (byte 5 bit 4, held 150 ms): the app saves, sets the standby flag, quits
+    printf "tap 5 4\n" >&3; sleep 2 # POWER (byte 5 bit 4, held 150 ms): the app saves, writes the receipt, quits
   ) &
   cd /tmp
-  qemu-arm -L $SYS -E LD_PRELOAD=/out/libdjsdev.so /w/build/unit-armel/src/app/freesp16 --run_seconds="$SECS" \
-    --log_level=debug $APP_ARGS >/out/run.log 2>&1 || echo "exit status $?" >>/out/run.log
+  qemu-arm -L $SYS -E LD_PRELOAD=/out/libdjsdev.so -E BOOTMENU_STANDBY_READY=/tmp/bootmenu-power/ready \
+    /w/build/unit-armel/src/app/freesp16 --run_seconds="$SECS" --log_level=debug $APP_ARGS >/out/run.log 2>&1 \
+    || echo "exit status $?" >>/out/run.log
+  test -f /tmp/bootmenu-power/ready && echo "the standby receipt exists" >>/out/run.log
   rm -f /out/Xvfb_screen0'
 log="$out/run.log"
 status=0
@@ -59,9 +61,11 @@ check "pad 4 is released"               'input: release pad.4'
 check "the touch strip is touched"      'input: touch strip [0-9]+ \(source 3\)'
 check "the touch strip is released"     'input: release strip [0-9]+ \(source 3\)'
 check "POWER is pressed"                'POWER key: saving, then standby'
-check "the standby flag is sent"        'power: standby: outputs muted, files synced'
+check "the standby is handed over"      'standby: everything written and checked'
+check "the receipt is written"          'the standby receipt exists'
 check "the audio loop ran, no xruns"    'audio: stopped after [1-9][0-9]* periods, 0 xruns'
-check "the app quits cleanly"           'app: quit \(done\)'
+check "the app quits for the standby"   'app: quit \(standby\)'
+check "exit status 76 for the launcher" '^exit status 76$'
 if [ -s "$out/screen.xwd" ]; then echo "ok    the screen was saved ($out/screen.xwd)"; else echo "FAIL  no screen"; status=1; fi
-grep -q '^exit status' "$log" && { echo "FAIL  $(grep '^exit status' "$log")"; status=1; }
+grep '^exit status' "$log" | grep -qv '^exit status 76$' && { echo "FAIL  $(grep '^exit status' "$log")"; status=1; }
 exit $status

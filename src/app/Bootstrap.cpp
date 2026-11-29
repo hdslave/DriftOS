@@ -13,6 +13,7 @@
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
+#include "app/StandbyHandoff.h"
 #include "app/StripLive.h"
 #include "app/Loop.h"
 #include "app/Settings.h"
@@ -367,8 +368,11 @@ int run(hal::PlatformSettings settings)
 
     // The GUI (gui=0: none, the loop's plain frame).
     StripLive strip; // the strip's live contact, for TOUCH STRIP SETTING
+    // The standby (the POWER key, AUTO STANDBY): saved and checked, then the boot menu switches the unit off.
+    StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""));
     // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (declared before the GUI, which calls it).
     PowerHost power(&platform, &utility, static_cast<double>(base::os::monotonicNs()) / 1e6);
+    power.setStandbyHook([&standby] { standby.request(); });
     power.setSources({
         [&midi] { return midi && midi->wanted().pdjl; },
         [&platform, &extAudio]
@@ -409,18 +413,16 @@ int run(hal::PlatformSettings settings)
     }
 
     // Every control event from the loop (panel, keyboard map, the board's strip). The unit's POWER key (a platform with
-    // a standby) ends the program: the shut-down below saves everything, then answers the panel with the standby
-    // handshake. Elsewhere Control::Power goes to the GUI like any key (nothing binds it).
-    bool powerOff = false;
+    // a standby) asks for the standby, which the frame hook runs. Elsewhere Control::Power goes to the GUI like any key
+    // (nothing binds it).
     const bool powerKey = platform.caps().standby;
     loop.setControlHook(
-        [&gui, &strip, &loop, &powerOff, powerKey](const hal::ControlEvent& e)
+        [&gui, &strip, &standby, powerKey](const hal::ControlEvent& e)
         {
             if (powerKey && e.control == hal::Control::Power && e.kind == hal::ControlEvent::Kind::Press)
             {
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
-                powerOff = true;
-                loop.quit();
+                standby.request();
                 return;
             }
             strip.observe(e);
@@ -492,6 +494,19 @@ int run(hal::PlatformSettings settings)
     if (consoleOn)
         if (auto r = console.start(map); ! r)
             APP_LOG_WARN("console", "%s", r.error().message.c_str());
+    // Everything a standby writes, each write checked: the plug-in states into the project, the unsaved changes and
+    // the resume state (Document::prepareStandby), the preferences.
+    const auto saveForStandby = [&]() -> base::Result<void>
+    {
+        if (plugins)
+            plugins->save();
+        if (document)
+            if (auto r = document->prepareStandby(); ! r)
+                return r;
+        if (! utility.save())
+            return base::Result<void>::failure("Could not write the preferences", settingsFile.string());
+        return {};
+    };
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
     loop.setFrameHook(
         [&]
@@ -506,6 +521,20 @@ int run(hal::PlatformSettings settings)
             if (document)
                 document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, false);
             const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
+            // A standby: saved and checked, then quit for the boot menu; refused, the unit stays on and says why.
+            if (standby.takeRequest())
+            {
+                if (const auto r = standby.prepare(saveForStandby); r)
+                    loop.quit();
+                else
+                {
+                    APP_LOG_WARN("app", "standby cancelled: %s (%s)", r.error().message.c_str(),
+                                 r.error().detail.c_str());
+                    if (gui)
+                        gui->shell().showToast(r.error().message);
+                    power.woke(nowMs); // AUTO STANDBY's four hours start again
+                }
+            }
             // Controller ports first: their taps follow into this frame's MIDI settings.
             controllers.frame([&gui, &strip, nowMs](const hal::ControlEvent& e) {
                 strip.observe(e);
@@ -538,6 +567,10 @@ int run(hal::PlatformSettings settings)
         });
 
     const auto result = loop.run();
+    // The boot menu switches the unit off only on the receipt and exit status 76 (a signal since then: a plain quit).
+    const bool powerOff = standby.ready() && result.signal == 0;
+    if (powerOff)
+        platform.power().muteOutputs(true); // silent before anything stops: no click when the power goes
     if (const auto shot = get(settings, "screenshot"); gui && ! shot.empty())
     {
         if (gui->writeScreenshot(shot))
@@ -551,15 +584,8 @@ int run(hal::PlatformSettings settings)
         plugins->save(true); // the changed plug-in states (knob turns still queued too), recorded before the autosave
     if (document)
     {
-        document->shutdown(); // quit, window closed or a termination signal: unsaved changes are autosaved
+        document->shutdown(); // unsaved changes are autosaved (after a standby's checked writes: nothing is left)
         document->setBeforeSave({}); // the plug-in host goes before the document
-    }
-    if (powerOff)
-    {
-        // Everything is saved: the outputs mute, the file systems sync and the panel's microcontroller is told it may
-        // cut the power (plan §13.1). The panel link still runs here (before panel->stop()).
-        if (auto r = platform.power().enterStandby(); ! r)
-            APP_LOG_WARN("app", "standby: %s", r.error().message.c_str());
     }
 
     if (auto* s = platform.strip())
@@ -587,12 +613,14 @@ int run(hal::PlatformSettings settings)
     else
         scratchBus->setApplyHook({});
     engine.reset();
-    APP_LOG_INFO("app", "quit (%s) after %llu frames",
-                 result.signal != 0 ? "signal" : (result.windowClosed ? "window closed" : "done"),
-                 static_cast<unsigned long long>(result.frames));
+    const char* why = result.signal != 0    ? "signal"
+                      : result.windowClosed ? "window closed"
+                      : powerOff            ? "standby"
+                                            : "done";
+    APP_LOG_INFO("app", "quit (%s) after %llu frames", why, static_cast<unsigned long long>(result.frames));
     platform.tuning().restore();
     log.drainRealtime();
     log.sync();
-    return 0;
+    return powerOff ? StandbyHandoff::kExitCode : 0;
 }
 } // namespace app
