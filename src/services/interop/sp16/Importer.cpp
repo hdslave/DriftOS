@@ -996,7 +996,7 @@ void mapSettingsTail(Ctx& c, const ir::Project& in, model::Project& p)
             section.scene = std::clamp(row.scene(), 0, base::kScenes - 1);
             section.pattern = std::clamp(row.pattern(), 0, base::kPatterns - 1);
             section.repeats = std::clamp(row.repeats(), 1, 32);
-            const double bpm = row.bpm();
+            const double bpm = static_cast<double>(row.bpm());
             if (bpm >= model::musictime::kMinBpm && bpm <= model::musictime::kMaxBpm)
                 section.bpm = bpm;
             else if (bpm != 0.0)
