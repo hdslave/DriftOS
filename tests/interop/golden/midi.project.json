@@ -11,13 +11,14 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 7
+    "importer": 8
   },
   "scenes": {
     "0": {
       "name": "RIG",
       "tracks": {
         "0": {
+          "chokeGroup": 1,
           "playback": {
             "length": 5292,
             "sample": "sp16:$Int0/%Smp/kick.wav"
@@ -33,10 +34,15 @@
         },
         "1": {
           "type": 2,
+          "chokeGroup": 4,
           "colour": 1,
           "ampEnv": {
             "velocitySensitive": false,
             "retrigger": true
+          },
+          "midiScale": {
+            "rootNote": 63,
+            "degreeOffset": 4
           },
           "lfo": {
             "depth": 64,
@@ -44,7 +50,7 @@
           },
           "midi": {
             "notes": [48, 7, -5, 0],
-            "velocity": 0,
+            "velocity": 94,
             "length": 2,
             "pitchBend": -2000,
             "cc1": {
@@ -63,11 +69,17 @@
             "velocitySensitive": false,
             "retrigger": true
           },
+          "midiScale": {
+            "type": 1,
+            "rootNote": 63,
+            "degreeOffset": -8
+          },
           "lfo": {
             "depth": 64,
             "triggerOn": 1
           },
           "midi": {
+            "velocity": 0,
             "bankLsb": 3,
             "program": 5
           }
@@ -227,8 +239,7 @@
             },
             "1": {
               "0": {
-                "trig": 1,
-                "velocity": 90
+                "trig": 1
               },
               "1": {
                 "trig": 1
@@ -275,6 +286,11 @@
               "track": 1,
               "slot": 36,
               "value": 4
+            },
+            {
+              "track": 1,
+              "slot": 39,
+              "value": 14
             },
             {
               "track": 1,

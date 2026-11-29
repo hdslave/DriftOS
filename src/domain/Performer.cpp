@@ -524,6 +524,7 @@ bool Performer::scaleRoot(int scene, int track, int pad) const noexcept
         t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
     const auto mask = model::scales::scaleMask(noteTrack ? t.midiScale.type : t.padScale.type);
     const int window = noteTrack ? t.midiScale.position : t.padScale.windowOffset;
-    return model::scales::isRootPad(wrap(pad, base::kPads), mask, window);
+    const int degreeOffset = noteTrack ? t.midiScale.degreeOffset : 0;
+    return model::scales::isRootPad(wrap(pad, base::kPads), mask, window, degreeOffset);
 }
 } // namespace domain

@@ -227,6 +227,36 @@ TEST_CASE("surface in the app: HOME shows note controls for MIDI and AS-1")
     CHECK(label(0) == "VOLUME");
 }
 
+TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps the old page")
+{
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[0];
+    track.type = model::TrackType::Midi;
+    track.midiScale.position = -1;
+    track.midiScale.rootNote = 63;
+    r.bus.replaceProject(std::move(p));
+
+    auto& shell = r.gui.shell();
+    gui::DrawList dl;
+    REQUIRE(shell.open("track.setScaleMidi"));
+    shell.frame(dl, r.now);
+    const auto& area = shell.strip().model().columns[0];
+    CHECK(area.value == -16.0f);
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    shell.frame(dl, r.now);
+
+    CHECK(area.value == -8.0f);
+    const auto& scale = r.bus.project().scenes[0].tracks[0].midiScale;
+    CHECK(scale.position == -1);
+    CHECK(scale.degreeOffset == 8);
+    auto& performer = r.gui.surface().router().performer();
+    CHECK_FALSE(performer.scaleRoot(0, 0, 0));
+    CHECK(performer.scaleRoot(0, 0, 8));
+    REQUIRE(r.bus.undo());
+    CHECK(scale.degreeOffset == 0);
+}
+
 TEST_CASE("surface in the app: a held step edits the bar shown on the panel")
 {
     Rig r;

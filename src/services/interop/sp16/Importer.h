@@ -21,7 +21,7 @@ namespace services::interop::sp16
 {
 // The importer's version, kept in ProjectOrigin.importer: a project imported by an older version and not edited since
 // is re-imported from source/original.prj (v1's importers were 1 and 2).
-inline constexpr int kImporterVersion = 7;
+inline constexpr int kImporterVersion = 8;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -55,7 +55,7 @@ enum class LockCodec : std::uint8_t
     Flag,           // a k/127 norm or an index: ≠ 0 → on
     Fx,             // value22 / 2^21−1, 0–1
     QuarterSteps,   // value22 / 4 steps (MIDI LENGTH, as MidiNoteData.length)
-    CellVelocity,   // MIDI VELOCITY: trigger velocity for positive values, a parameter lock for OFF (0)
+    MidiVelocity,   // MIDI VELOCITY lock, 0 (OFF) to 127
 };
 
 struct LockRule

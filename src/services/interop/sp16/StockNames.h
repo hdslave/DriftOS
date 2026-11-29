@@ -13,6 +13,8 @@
 
 namespace services::interop::sp16::names
 {
+inline constexpr int kStockChokeGroups = 8; // -1 off, 0–7 groups 1–8
+inline constexpr int kStockMidiAreaOrigin = 60; // first pad at degree zero
 inline constexpr int kFxFirstSlot = 23; // FX1 P1…P6, FX2 P1…P6 (word position; both track kinds)
 
 // Stock LFO destination rows (id % 100): the effect and its knob (0-based) — research FxParamIndex table, v1 kModTargets.

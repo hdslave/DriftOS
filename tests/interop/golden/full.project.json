@@ -17,7 +17,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 7
+    "importer": 8
   },
   "scenes": {
     "0": {
@@ -25,7 +25,7 @@
       "colour": 4,
       "tracks": {
         "0": {
-          "chokeGroup": 2,
+          "chokeGroup": 3,
           "volume": 110,
           "pan": -20,
           "mute": true,

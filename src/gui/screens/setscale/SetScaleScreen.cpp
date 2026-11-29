@@ -28,6 +28,10 @@ namespace
 namespace L = layout;
 namespace sc = ::params::display::scales;
 
+constexpr std::string_view kMidiDegreeOffset = "midi.scale.degreeOffset";
+constexpr ColumnSpec kMidiAreaColumn {.label = "AREA", .kind = ColumnSpec::Kind::Integer,
+                                      .minValue = sc::kMinMidiAreaDegree, .maxValue = sc::kMaxMidiAreaDegree,
+                                      .bipolar = true, .coarseStep = sc::kMidiAreaStep, .fineStep = sc::kMidiAreaStep};
 constexpr ColumnSpec kPadColumn {.label = "PAD", .kind = ColumnSpec::Kind::Integer,
                                  .minValue = 1, .maxValue = base::kPads};
 constexpr ColumnSpec kDrumNoteColumn {.label = "MIDI NOTE", .kind = ColumnSpec::Kind::Integer,
@@ -88,7 +92,10 @@ public:
         pm.colour = col;
         pm.midi = midi_;
         if (midi_)
+        {
             pm.rootNote = static_cast<int>(std::lround(trackParam(h, "midi.scale.root", t, 60)));
+            pm.degreeOffset = static_cast<int>(std::lround(trackParam(h, kMidiDegreeOffset, t)));
+        }
         else
             pm.keyShift = static_cast<int>(std::lround(trackParam(h, "scale.key", t)));
         // The selected key (the manual's 1.6): the pitch the last SCALE pad played, wherever AREA / SCALE / ROOT
@@ -102,6 +109,7 @@ public:
         ScaleMapModel sm;
         sm.mask = mask;
         sm.area = area;
+        sm.degreeOffset = pm.degreeOffset;
         sm.colour = col;
         sm.selectedDegree = pm.selectedDegree;
         ScaleMap::draw(dl, ctx, sm);
@@ -122,6 +130,8 @@ public:
 
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (key == kMidiDegreeOffset)
+            return &kMidiAreaColumn;
         if (key == "midi.drum.pad")
             return &kPadColumn;
         return key == "midi.drum.note" ? &kDrumNoteColumn : nullptr;
@@ -130,7 +140,11 @@ public:
     void stripColumn(int column, ParamColumnModel& model) const override
     {
         if (! drumStrip_)
+        {
+            if (midi_ && column == 0)
+                model.value = static_cast<float>(midiArea());
             return;
+        }
         if (column == 0)
             model.value = static_cast<float>(pad_ + 1);
         else if (column == 2)
@@ -144,7 +158,13 @@ public:
     bool stripTurn(int column, const ColumnSpec& spec, int detents, bool fine) override
     {
         if (! drumStrip_)
-            return false;
+        {
+            if (! midi_ || column != 0)
+                return false;
+            const int area = static_cast<int>(spec.step(static_cast<float>(midiArea()), detents, fine));
+            setTrackParam(*host_, kMidiDegreeOffset, host_->state().selectedTrack, area - midiPage() * sc::kPads);
+            return true;
+        }
         if (column == 0)
             pad_ = std::clamp(pad_ + detents, 0, base::kPads - 1);
         else if (column == 2)
@@ -167,6 +187,16 @@ public:
     }
 
 private:
+    int midiPage() const
+    {
+        return std::clamp(static_cast<int>(std::lround(trackParam(*host_, areaKey(), host_->state().selectedTrack))),
+                          sc::kMinWindow, sc::kMaxWindow);
+    }
+    int midiArea() const
+    {
+        const auto offset = std::lround(trackParam(*host_, kMidiDegreeOffset, host_->state().selectedTrack));
+        return sc::midiFirstPadDegree(midiPage(), static_cast<int>(offset));
+    }
     int drumNote(int pad) const
     {
         return std::clamp(static_cast<int>(std::lround(trackParam(*host_, drumKey(pad), host_->state().selectedTrack,
@@ -210,6 +240,6 @@ void registerSetScale(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = kScaleMidiRail,
                             .bodyComponent = "ScaleMap",
-                            .strip = {"SET SCALE", {"midi.scale.area", "", "midi.scale.root", "track.masterKeyFollow", "", ""}}});
+                            .strip = {"SET SCALE", {kMidiDegreeOffset, "", "midi.scale.root", "track.masterKeyFollow", "", ""}}});
 }
 } // namespace gui::screens

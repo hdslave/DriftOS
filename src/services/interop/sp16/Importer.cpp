@@ -54,7 +54,7 @@ constexpr LockRule kMidi[] = {
     {1, LockSlot::Note2, LockCodec::Raw, -1, Fw, "NOTE2"},
     {2, LockSlot::Note3, LockCodec::Raw, -1, Fw, "NOTE3"},
     {3, LockSlot::Note4, LockCodec::Raw, -1, Fw, "NOTE4"},
-    {4, LockSlot::MidiVelocity, LockCodec::CellVelocity, -1, Fw, "VELOCITY"},
+    {4, LockSlot::MidiVelocity, LockCodec::MidiVelocity, -1, Fw, "VELOCITY"},
     {5, LockSlot::PitchBend, LockCodec::Raw, -1, As, "PITCH BEND"},
     {6, LockSlot::MidiLength, LockCodec::QuarterSteps, -1, As, "LENGTH"},
     {7, LockSlot::Aftertouch, LockCodec::Raw, -1, Fw, "AFTER TOUCH"},
@@ -443,10 +443,9 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
 {
     const auto& tp = t.props;
     c.named(tp.triggerMode, out.triggerMode, kTriggerModes, {"TriggerMode_"}, path + ".triggerMode", Ob);
-    if (tp.chokeGroup && *tp.chokeGroup == -1)
-        out.chokeGroup = 0;
-    else
-        c.integer(tp.chokeGroup, out.chokeGroup, 0, 8, path + ".chokeGroup", Ob);
+    int chokeIndex = -1;
+    c.integer(tp.chokeGroup, chokeIndex, -1, kStockChokeGroups - 1, path + ".chokeGroup", Ob);
+    out.chokeGroup = chokeIndex + 1;
     c.integer(tp.volume, out.volume, 0, 127, path + ".volume", Doc);
     c.integer(tp.pan, out.pan, -64, 64, path + ".pan", Doc);
     c.flag(tp.solo, out.solo);
@@ -603,14 +602,18 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
     {
         const auto p = path + kArrow + "ScaleSettingMidi.";
         scaleType(s->type, out.midiScale.type, p + "scaleTypeMidi");
-        // scalePosition: real files hold 60 by default, outside the model's −48…48: its meaning is open (plan §17),
-        // so a value outside the range is reported, not clamped into a wrong meaning.
         if (s->position)
         {
-            if (*s->position >= -48 && *s->position <= 48)
-                out.midiScale.position = static_cast<int>(*s->position);
-            else if (*s->position != 60)
-                c.lost(p + "scalePosition", "int " + std::to_string(*s->position), "meaning unknown", Ob);
+            const auto raw = *s->position;
+            if (raw != 0 && raw >= model::scales::kMinWindow && raw <= model::scales::kMaxWindow)
+                out.midiScale.position = static_cast<int>(raw); // page encoding from older standalone exports
+            else
+            {
+                int stockPosition = kStockMidiAreaOrigin;
+                c.integer(s->position, stockPosition, kStockMidiAreaOrigin + model::scales::kMinMidiAreaDegree,
+                          kStockMidiAreaOrigin + model::scales::kMaxMidiAreaDegree, p + "scalePosition", Ob);
+                out.midiScale.degreeOffset = stockPosition - kStockMidiAreaOrigin;
+            }
         }
         c.integer(s->rootNote, out.midiScale.rootNote, 0, 119, p + "rootNote", Ob);
     }
@@ -796,7 +799,8 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                     const double v = w.value22;
                     switch (rule->codec)
                     {
-                        case LockCodec::Raw: value = v; break;
+                        case LockCodec::Raw:
+                        case LockCodec::MidiVelocity: value = v; break;
                         case LockCodec::Cents: value = v / 100.0; break;
                         case LockCodec::Frames:
                         {
@@ -809,14 +813,6 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                         case LockCodec::Flag: value = w.value22 != 0 ? 1.0 : 0.0; break;
                         case LockCodec::Fx: value = std::clamp(v / kValueFull, 0.0, 1.0); break;
                         case LockCodec::QuarterSteps: value = v / 4.0; break;
-                        case LockCodec::CellVelocity:
-                            if (w.value22 == 0)
-                                break; // OFF is a MIDI parameter lock; the trigger keeps a playable velocity
-                            cell.velocity = static_cast<std::uint8_t>(std::clamp(w.value22, 1, 127));
-                            if (cell.velocity != w.value22)
-                                ++tally.clamped;
-                            ++c.r.counts.locks;
-                            continue;
                     }
                     if (rule->evidence == Evidence::Assumed)
                         ++tally.assumed[{midi, slot}];
