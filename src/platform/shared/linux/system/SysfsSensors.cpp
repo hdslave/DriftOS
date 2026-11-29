@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string_view>
 #include <system_error>
 
 namespace platform::shared::linux_sys
@@ -10,6 +11,9 @@ namespace platform::shared::linux_sys
 namespace
 {
 namespace fs = std::filesystem;
+
+// The legacy i.MX6 ANATOP thermal zone: its temp is in whole degrees (every other zone and hwmon: millidegrees).
+constexpr std::string_view kAnatopZone = "anatoptz";
 
 std::string firstLine(const fs::path& p)
 {
@@ -63,7 +67,7 @@ SysfsSensors::SysfsSensors(std::string root) : root_(std::move(root))
     const auto isCpuZone = [](const std::string& n)
     {
         return n == "x86_pkg_temp" || n == "cpu-thermal" || n == "cpu_thermal" || n == "soc_thermal" ||
-               n == "cpu0-thermal" || n == "imx_thermal_zone";
+               n == "cpu0-thermal" || n == "imx_thermal_zone" || n == kAnatopZone;
     };
     temperatureFile_ = findIn(fs::path(root_) / "class/hwmon", "name", "temp1_input", isCpuHwmon);
     if (temperatureFile_.empty())
@@ -75,14 +79,17 @@ SysfsSensors::SysfsSensors(std::string root) : root_(std::move(root))
         if (fs::exists(zone0, ec))
             temperatureFile_ = zone0.string();
     }
+    // A thermal zone's type sits beside its temp (a hwmon file has none).
+    wholeDegrees_ =
+        ! temperatureFile_.empty() && firstLine(fs::path(temperatureFile_).parent_path() / "type") == kAnatopZone;
 }
 
 std::optional<float> SysfsSensors::socTemperatureC()
 {
-    const auto milli = readNumber(temperatureFile_);
-    if (! milli)
+    const auto raw = readNumber(temperatureFile_);
+    if (! raw)
         return std::nullopt;
-    return static_cast<float>(*milli) / 1000.0f;
+    return wholeDegrees_ ? static_cast<float>(*raw) : static_cast<float>(*raw) / 1000.0f;
 }
 
 std::optional<float> SysfsSensors::cpuFrequencyMHz(int core)

@@ -3,7 +3,8 @@
 //
 //   views     "utility"             version, disk space, the master device, AUDIO INTERFACE's options and the chosen
 //                                   interface's rows (app/ExtAudioHost), the MIDI ports (app/MidiHost), the library
-//                                   locations (the data root, the removable volumes, the preference library.locations)
+//                                   locations (the data root, the removable volumes, the preference library.locations),
+//                                   whether CPU TEMP is offered (the platform's sensor answered)
 //             "audio.inputs"        what THRU SOURCE can take: the master's LINE IN channels, the chosen USB
 //                                   interface's name, state and inputs (app/ExtAudioHost; null without it)
 //             "utility.touchStrip"  the project's USER sets, SELECT PARAMETER's targets (the strip targets of the
@@ -11,11 +12,14 @@
 //   commands  audio.selectInterface, library.selectLocation / removeLocation, midi.resetChannels,
 //             ribbon.selectPlace / assignItem / deleteItem / pitchRange
 //
+//   frame     UTILITY › CPU TEMP: the status row's temperature readout (app/TemperatureReadout)
+//
 // The values of the pages are the settings layer's (app/SettingsValues, domain/SystemSettings), not served here.
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
+#include "app/TemperatureReadout.h"
 #include "app/TouchCalibrate.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -84,7 +88,7 @@ std::string stateText(const audio::DeviceStatus& st)
 class SystemArea
 {
 public:
-    explicit SystemArea(AppContext& c) : ctx_(c)
+    explicit SystemArea(AppContext& c) : ctx_(c), temperature_(c.platform != nullptr ? &c.platform->sensors() : nullptr)
     {
         for (const auto& p : params::catalogue())
             if (p.has(params::kStripTarget))
@@ -114,11 +118,22 @@ public:
         v.backlight = ctx_.platform != nullptr && ctx_.platform->caps().backlight;
         v.standby = ctx_.platform != nullptr && ctx_.platform->caps().standby;
         v.touchCalibration = ctx_.platform != nullptr && ctx_.platform->caps().touchCalibration;
+        v.temperature = temperature_.available();
         fillLibrary(v, now);
         v.selectedLocation = selectedLocation_;
         if (! v.addLocation && ctx_.settings != nullptr)
             v.addLocation = [this](std::string_view folder) { addLocation(folder); };
         return &v;
+    }
+
+    // UTILITY › CPU TEMP (a preference: the settings layer's ui.showCpuTemp) into the status row, once per UI frame.
+    void frame(double nowMs)
+    {
+        if (ctx_.host == nullptr)
+            return;
+        const bool shown = ctx_.settings != nullptr && ctx_.settings->spec("ui.showCpuTemp") != nullptr &&
+                           ctx_.settings->get("ui.showCpuTemp", 0) >= 0.5f;
+        temperature_.frame(nowMs, shown, ctx_.host->state());
     }
 
     const gui::popups::InputSourcesView* inputsView()
@@ -347,6 +362,7 @@ private:
     }
 
     AppContext& ctx_;
+    TemperatureReadout temperature_;
     utility::UtilityView utility_;
     gui::popups::InputSourcesView inputs_;
     std::int64_t inputsAt_ = 0;
@@ -366,6 +382,7 @@ void registerSystemArea(UiRouter& router, AppContext& context)
     router.addView(utility::kUtilityView, [area] { return static_cast<const void*>(area->utilityView()); });
     router.addView(touchstrip::kTouchStripView, [area] { return static_cast<const void*>(area->stripView()); });
     router.addView(gui::popups::kInputSourcesView, [area] { return static_cast<const void*>(area->inputsView()); });
+    router.addFrame([area](double nowMs) { area->frame(nowMs); });
     const auto cmd = [area](const gui::UiCommand& c) { return area->command(c); };
     for (const char* id : {"audio.selectInterface", "library.selectLocation", "library.removeLocation",
                            "midi.resetChannels"})

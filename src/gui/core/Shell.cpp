@@ -379,8 +379,9 @@ void Shell::updateFrameModels(double nowMs)
     const auto& s = nav_.current();
     statusRow_.set({nav_.breadcrumb(), state_.playing, state_.recArmed || state_.samplerRec, state_.midiInAtMs,
                     state_.midiOutAtMs, state_.syncBadge, state_.syncLost, {}, false,
-                    state_.padMuteView, muteModeSummary()});
+                    state_.padMuteView, muteModeSummary(), state_.cpuTemp.view()});
     drawnPadMuteView_ = state_.padMuteView;
+    drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
     bool projectPage = false;
@@ -566,7 +567,8 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
 bool Shell::dirty(double nowMs) const
 {
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
-        statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_)
+        statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
+        state_.cpuTemp.view() != drawnCpuTemp_.view())
         return true;
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;

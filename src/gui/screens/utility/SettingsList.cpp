@@ -181,6 +181,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "UI SCALE", "ui.scale"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "CPU USAGE", "ui.showCpu"},
+    {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
@@ -434,6 +435,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // AUTO STANDBY: only where the platform has a standby (the unit)
             if (spec.info == "needs:touchCalibration" && (view == nullptr || ! view->touchCalibration))
                 continue; // TOUCH PANEL CALIBRATION: the unit's touch panel (a desktop pointer needs none)
+            if (spec.info == "needs:temperature" && (view == nullptr || ! view->temperature))
+                continue; // CPU TEMP: only where the platform's sensor answered
             if (startsWith(spec.info, "audio.usb.") && (view == nullptr || view->interfaceState.empty()))
                 continue; // the interface rows: only while an interface is chosen
             if (spec.info == "needs:sync.pdjl" && syncSourceValue(values) != 2)

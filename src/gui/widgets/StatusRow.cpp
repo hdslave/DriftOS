@@ -105,16 +105,25 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         dl.text(ix, cy, Align::Right, TextStyleId::Caption, model_.syncLost ? p.warn : p.text2, model_.syncBadge);
         ix -= layout::indicatorPitch;
     }
-    // CPU: the value left-aligned in a fixed "100%" field ending at the slot, so the label does not move as the digits
-    // change.
+    // CPU: the usage and the temperature under one label, each value left-aligned in a fixed field ("100%", "100°C")
+    // ending at the slot, so neither the label nor a value moves as the digits change.
     const auto width = [&ctx](std::string_view s)
     { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 8.0f * static_cast<float>(s.size()); };
-    if (! model_.cpu.empty())
+    const bool load = ! model_.cpu.empty(), heat = ! model_.cpuTemp.empty();
+    if (load || heat)
     {
-        const float field = width("100%");
-        dl.text(ix - field, cy, Align::Left, TextStyleId::Caption, model_.cpuHigh ? p.warn : p.text2, model_.cpu);
-        dl.text(ix - field - kCpuGap, cy, Align::Right, TextStyleId::Caption, p.text3, "CPU");
-        ix -= field + kCpuGap + width("CPU") + tk::space[5];
+        const float loadField = load ? width("100%") : 0.0f, heatField = heat ? width("100\xC2\xB0" "C") : 0.0f;
+        float vx = ix - loadField - heatField - (load && heat ? kGap : 0.0f); // the first value's left edge
+        dl.text(vx - kCpuGap, cy, Align::Right, TextStyleId::Caption, p.text3, "CPU");
+        const float labelLeft = vx - kCpuGap - width("CPU");
+        if (load)
+        {
+            dl.text(vx, cy, Align::Left, TextStyleId::Caption, model_.cpuHigh ? p.warn : p.text2, model_.cpu);
+            vx += loadField + kGap;
+        }
+        if (heat)
+            dl.text(vx, cy, Align::Left, TextStyleId::Caption, p.text2, model_.cpuTemp);
+        ix = labelLeft - tk::space[5];
     }
     // MUTE / SOLO: a filled badge, right-aligned before the indicators, the MUTE MODE detail after it.
     if (model_.padMute != UiState::PadMuteView::None)

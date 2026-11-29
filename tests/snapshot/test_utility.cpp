@@ -9,7 +9,10 @@
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/core/Touch.h"
+#include "gui/theme/Theme.h"
+#include "gui/widgets/StatusRow.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -180,7 +183,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     namespace u = gui::screens::utility;
     snapshot::TableSource values;
     u::UtilityView view; // a unit with a keyboard: every platform row offered
-    view.backlight = view.standby = view.touchCalibration = true;
+    view.backlight = view.standby = view.touchCalibration = view.temperature = true;
     using List = std::vector<std::string>;
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
@@ -200,7 +203,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
           "HEADPHONES", "AFS SEND", "AFS RETURN"}},
         {"utility.display",
-         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE",
+         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE", "CPU TEMP",
           "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
@@ -217,9 +220,111 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     values.set("midi.syncSource", 0, 3); // AUDIO IN
     CHECK(u::rowLabels("utility.sync", values, &view) ==
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
-    const u::UtilityView desktop {}; // no backlight, standby or touch panel
+    const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
           List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE"});
+}
+
+namespace
+{
+// The status row's texts (y 0–40) as drawn, with their anchor x.
+std::vector<std::pair<std::string, float>> statusTexts(const gui::DrawList& dl)
+{
+    std::vector<std::pair<std::string, float>> out;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && c.rect.y < 40)
+            out.emplace_back(std::string(dl.textOf(c)), c.rect.x);
+    return out;
+}
+int count(const std::vector<std::pair<std::string, float>>& texts, std::string_view text)
+{
+    return static_cast<int>(std::count_if(texts.begin(), texts.end(), [&](const auto& t) { return t.first == text; }));
+}
+float xOf(const std::vector<std::pair<std::string, float>>& texts, std::string_view text)
+{
+    for (const auto& t : texts)
+        if (t.first == text)
+            return t.second;
+    return -1;
+}
+} // namespace
+
+TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the status row's temperature", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view; // a computer with a sensor: THEME, UI SCALE, AMP ENV AUTO ZOOM, CPU USAGE, CPU TEMP
+    view.temperature = true;
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.display"));
+    fx.settle();
+    CHECK(fx.values.get("ui.showCpuTemp", 0) == 0); // OFF by default
+    turn(fx, 4);
+    push(fx);
+    turn(fx, 1);
+    push(fx);
+    CHECK(fx.values.get("ui.showCpuTemp", 0) == 1);
+
+    // The app's readout (app/TemperatureReadout) fills UiState::cpuTemp; the status row shows it on every screen and
+    // redraws when it changes.
+    const std::string_view deg = "47\xC2\xB0" "C";
+    CHECK(count(statusTexts(fx.settle()), "CPU") == 0);
+    fx.shell->state().cpuTemp.set(deg);
+    CHECK(fx.shell->dirty(fx.now));
+    auto texts = statusTexts(fx.settle());
+    CHECK(count(texts, "CPU") == 1);
+    CHECK(count(texts, deg) == 1);
+    CHECK(xOf(texts, "CPU") < xOf(texts, deg));
+    REQUIRE(fx.shell->open("home"));
+    texts = statusTexts(fx.settle());
+    CHECK(count(texts, deg) == 1);
+    fx.shell->state().cpuTemp.set("N/A");
+    CHECK(count(statusTexts(fx.settle()), "N/A") == 1);
+    fx.shell->state().cpuTemp.set({});
+    texts = statusTexts(fx.settle());
+    CHECK(count(texts, "CPU") == 0);
+    CHECK(count(texts, "N/A") == 0);
+
+    view.temperature = false; // no sensor: the row is not offered
+    snapshot::TableSource values;
+    CHECK(u::rowLabels("utility.display", values, &view) ==
+          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE"});
+}
+
+// CPU USAGE and CPU TEMP share one CPU label; each value sits in a fixed field, so the temperature keeps its place
+// whether the usage is shown or how many digits it has, and the label is drawn once.
+TEST_CASE("snapshot.utility: the status row's CPU usage and temperature share one label in fixed fields", "[snapshot]")
+{
+    gui::FocusState focus;
+    const gui::TextMeasure measure = &snapshot::measure;
+    const gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    const std::string_view deg = "47\xC2\xB0" "C";
+    const auto draw = [&](std::string_view load, std::string_view heat) {
+        gui::StatusRowModel m;
+        m.cpu = load;
+        m.cpuTemp = heat;
+        gui::StatusRow row;
+        row.set(m);
+        gui::DrawList dl;
+        row.build(dl, ctx);
+        return statusTexts(dl);
+    };
+    const auto none = draw({}, {}), heat = draw({}, deg), load = draw("7%", {}), both = draw("7%", deg),
+               wide = draw("100%", deg);
+    CHECK(count(none, "CPU") == 0);
+    for (const auto* t : {&heat, &load, &both, &wide})
+        CHECK(count(*t, "CPU") == 1);
+    CHECK(count(heat, deg) == 1);
+    CHECK(xOf(both, deg) == Catch::Approx(xOf(heat, deg))); // the usage does not push the temperature
+    CHECK(xOf(wide, deg) == Catch::Approx(xOf(both, deg))); // nor do its digits
+    const auto width = [&](std::string_view t) { return measure(gui::TextStyleId::Caption, t); };
+    // Both fields end at the same slot: "100%" or "100°C" wide, the usage left of the temperature by the 8 lpx gap.
+    CHECK(xOf(load, "7%") + width("100%") == Catch::Approx(xOf(heat, deg) + width("100\xC2\xB0" "C")));
+    CHECK(xOf(both, "7%") == Catch::Approx(xOf(both, deg) - 8 - width("100%")));
+    CHECK(xOf(both, "CPU") == Catch::Approx(xOf(both, "7%") - 4)); // right-aligned 4 lpx before the first value
+    CHECK(xOf(heat, "CPU") == Catch::Approx(xOf(heat, deg) - 4));
+    CHECK(xOf(load, "CPU") == Catch::Approx(xOf(load, "7%") - 4));
 }
 
 TEST_CASE("snapshot.utility: a preference edits live, BACK restores it and stays on the page", "[snapshot]")

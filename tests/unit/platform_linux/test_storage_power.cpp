@@ -179,6 +179,31 @@ TEST_CASE("sysfs sensors: the CPU's hwmon first, then a CPU thermal zone, cpufre
     }
 }
 
+TEST_CASE("sysfs sensors: the legacy i.MX6 ANATOP zone reads whole degrees", "[platform_linux][sensors]")
+{
+    const auto root = tempTree("anatop");
+    write(root / "class/thermal/thermal_zone0/type", "anatoptz");
+    write(root / "class/thermal/thermal_zone0/temp", "47");
+    {
+        sys::SysfsSensors s(root.string());
+        CHECK(s.temperatureSource() == (root / "class/thermal/thermal_zone0/temp").string());
+        REQUIRE(s.socTemperatureC().has_value());
+        CHECK(*s.socTemperatureC() == Catch::Approx(47.0f)); // not 0.047
+    }
+    write(root / "class/thermal/thermal_zone0/temp", "0"); // near zero it is still degrees
+    CHECK(*sys::SysfsSensors(root.string()).socTemperatureC() == Catch::Approx(0.0f));
+    write(root / "class/thermal/thermal_zone0/type", "imx_thermal_zone"); // the newer i.MX driver: millidegrees
+    write(root / "class/thermal/thermal_zone0/temp", "47000");
+    CHECK(*sys::SysfsSensors(root.string()).socTemperatureC() == Catch::Approx(47.0f));
+    write(root / "class/thermal/thermal_zone0/type", "acpitz"); // an unknown zone0 (the last resort): millidegrees
+    write(root / "class/thermal/thermal_zone3/type", "anatoptz"); // a recognised zone wins over zone0
+    write(root / "class/thermal/thermal_zone3/temp", "52");
+    CHECK(*sys::SysfsSensors(root.string()).socTemperatureC() == Catch::Approx(52.0f));
+    fs::remove_all(root / "class/thermal/thermal_zone3");
+    CHECK(*sys::SysfsSensors(root.string()).socTemperatureC() == Catch::Approx(47.0f));
+    fs::remove_all(root);
+}
+
 namespace
 {
 namespace db = pl::dbus;

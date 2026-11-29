@@ -73,6 +73,9 @@ struct UiState
     FixedText<12> bpm{"120.0"}, quantize{"1/16"}, position{"001:01:01"};
     std::string_view syncBadge{}; // empty = INTERNAL (hidden); "MIDI" / "LINK"
     bool syncLost = false;
+    // UTILITY › CPU TEMP ON: the CPU / SoC temperature for the status row ("47°C", "N/A" while the sensor fails);
+    // empty = hidden. Set by the composition root (app/TemperatureReadout).
+    FixedText<12> cpuTemp{};
     double midiInAtMs = -1e9, midiOutAtMs = -1e9;
     float masterDb[2] = {-120.0f, -120.0f}, masterPeakDb[2] = {-120.0f, -120.0f};
     double masterPeakAtMs[2] = {0, 0};
