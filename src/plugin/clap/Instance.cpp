@@ -763,9 +763,13 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
     if (paramsExt_ == nullptr || paramsExt_->flush == nullptr)
         return R::failure("The plug-in cannot load a state", info_.id);
     std::vector<ParamValue> apply; // the writable parameters it still has, clamped (PR #16; unknown ids are skipped)
+    std::vector<void*> cookies;    // their cookies, from the same lookup
     for (const auto& v : saved)
         if (const ParamInfo* p = param(v.id); p != nullptr && ! p->readOnly())
+        {
             apply.push_back({v.id, std::clamp(v.value, p->minValue, p->maxValue)});
+            cookies.push_back(p->cookie);
+        }
     if (apply.empty())
         return R::failure("The plug-in rejected the saved state", info_.id);
     if (! activated_)
@@ -778,7 +782,7 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
             OutputEvents out;
             const std::size_t to = std::min(apply.size(), from + InputEvents::kCapacity);
             for (std::size_t k = from; k < to; ++k)
-                in.paramValue(0, apply[k].id, apply[k].value, param(apply[k].id)->cookie);
+                in.paramValue(0, apply[k].id, apply[k].value, cookies[k]);
             paramsExt_->flush(plugin_, in.list(), out.list());
         }
         refreshParams();
