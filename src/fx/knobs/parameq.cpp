@@ -18,7 +18,7 @@ int fmtFrequency(float value, char* text, int size) noexcept
 
 int fmtGain(float value, char* text, int size) noexcept
 {
-    const double db = ParamEq::gainDb(value);
+    const double db = static_cast<double>(ParamEq::gainDb(value));
     const int n = db == 0 ? std::snprintf(text, static_cast<std::size_t>(size), "0.0 dB")
                           : std::snprintf(text, static_cast<std::size_t>(size), "%+.1f dB", db);
     return std::clamp(n, 0, size - 1);
