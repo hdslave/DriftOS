@@ -78,6 +78,10 @@ public:
     {
         plugin::scan::ScanOptions scan;                                      // probe executable, cache file
         std::vector<std::string> searchPaths = plugin::scan::Scanner::defaultSearchPaths();
+        std::vector<std::string> lv2Paths;
+        float dspCeiling = 0.0f; // 0 disables the load check; otherwise fraction of one audio period.
+        int maxActive = 0;      // 0 disables the count check.
+        std::function<float()> audioLoad;
         bool background = true;                                              // scan on a worker thread
         std::uint32_t autosaveMs = 2000;                                     // how often changed states are written
         std::string installFolder;                                           // shown where to put .clap files
@@ -123,6 +127,8 @@ public:
     // each where the project now has it.
     void exchange(int scene, int a, int b);
 
+    // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
+    base::Result<void> checkSelection(int scene, bool replacing) const;
     void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; } // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan

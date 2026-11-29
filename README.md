@@ -28,6 +28,9 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
   tracks and CLAP effects in FX1, FX2, SEND and MASTER, their parameters on the encoders, PRESETS with user presets,
   and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
+- **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's [LiveSP16](https://github.com/labestiaroot/livesp16).
+  LV2 instruments and effects appear in the existing PLUGIN selectors. On the SP-16, new assignments are checked
+  against the audio load and active plug-in limit.
 - **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in
@@ -138,6 +141,20 @@ install the CLAP build for your desktop architecture.
 
 Choose **PLUGIN** as the track type for an instrument, then use **SELECT PLUGIN** and **OPEN UI** in TRACK
 MENU. For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
+
+### Install LV2 plug-ins
+
+Place an entire `.lv2` bundle, including its `manifest.ttl`, in `Plugins/`. On Linux, the scanner also looks
+in `LV2_PATH`, `~/.lv2`, `/usr/local/lib/lv2`, and `/usr/lib/lv2`. Choose a bundle's instrument or effect from the
+same selectors as CLAP. LV2 uses the encoders for control ports and the project's existing plug-in save, user
+preset, and RENDER AUDIO paths. This host accepts mono and stereo audio, Atom MIDI input, tempo and transport
+events, and LV2 Worker. Project saves keep control values and portable in-memory LV2 state. Use binaries for the
+host's architecture and, on the SP-16, armel soft-float with glibc 2.13 compatibility. The encoders provide the LV2
+interface. Bundles that require external-file state or unsupported ports or extensions are excluded from the selectors.
+
+On the SP-16, `plugin_dsp_ceiling=80` (percent of one audio period) and `plugin_max_active=8` are the defaults
+for new assignments. Set either to `0` to disable that check. Both default to disabled on Linux. Existing projects,
+scene transitions, undo, presets, and offline renders use their saved plug-in assignments.
 
 ## Plug-in presets
 

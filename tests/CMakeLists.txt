@@ -99,8 +99,21 @@ set_target_properties(sp16_example_synth PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${A
 if(APP_WERROR)
     target_compile_options(sp16_example_synth PRIVATE -Werror)
 endif()
+set(APP_LV2_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/lv2-fixtures/fixture.lv2")
+add_library(lv2_fixture MODULE fixtures/lv2/Fixture.c)
+target_include_directories(lv2_fixture SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/lv2/include")
+target_compile_options(lv2_fixture PRIVATE -Wall -Wextra ${APP_ARCH_FLAGS})
+set_target_properties(lv2_fixture PROPERTIES PREFIX "" OUTPUT_NAME fixture C_VISIBILITY_PRESET hidden
+                      LIBRARY_OUTPUT_DIRECTORY "${APP_LV2_FIXTURE_DIR}")
+configure_file(fixtures/lv2/manifest.ttl "${APP_LV2_FIXTURE_DIR}/manifest.ttl" COPYONLY)
+configure_file(fixtures/lv2/ports.ttl "${APP_LV2_FIXTURE_DIR}/ports.ttl" COPYONLY)
+function(app_use_lv2_fixture target)
+    add_dependencies(${target} lv2_fixture)
+    target_compile_definitions(${target} PRIVATE LV2_FIXTURE_DIR="${APP_LV2_FIXTURE_DIR}")
+endfunction()
 app_unit_tests(plugin DEPS app::plugin)
 if(TARGET tests_plugin)
+    app_use_lv2_fixture(tests_plugin)
     add_dependencies(tests_plugin clap_effect_fixture clap_behaviour_fixture sp16_example_synth clap_crash_fixture
                      clap_delay_fixture clap_hang_fixture clap_probe_tool clap_screen1_fixture)
     target_compile_definitions(tests_plugin PRIVATE CLAP_PROBE_TOOL="$<TARGET_FILE:clap_probe_tool>")
@@ -127,6 +140,7 @@ target_compile_options(launch_transition PRIVATE -Wall -Wextra -Wpedantic -Wshad
 target_link_libraries(launch_transition PUBLIC m)
 app_unit_tests(app DEPS app::app launch_transition)
 if(TARGET tests_app AND TARGET clap_probe_tool)
+    app_use_lv2_fixture(tests_app)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).
     add_dependencies(tests_app clap_behaviour_fixture clap_effect_fixture sp16_example_synth clap_screen1_fixture
@@ -193,3 +207,5 @@ app_harness_bench(bench_decode DEPS app::services)
 app_harness_bench(bench_plugin DEPS app::plugin)
 add_dependencies(bench_plugin clap_behaviour_fixture sp16_example_synth)
 target_compile_definitions(bench_plugin PRIVATE CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
+
+app_use_lv2_fixture(bench_plugin)

@@ -92,3 +92,19 @@ BENCH(plugin_example_8_voices, 90000)
         state.run([&] { h.block(); });
     });
 }
+
+BENCH(plugin_lv2_gain, 8000)
+{
+    plugin::clap::DsoRegistry registry;
+    auto inst = Instance::create(registry, LV2_FIXTURE_DIR, "lv2:urn:hdslave:test:gain", plugin::clap::Role::Effect);
+    if (! inst || ! inst.value()->activate(44100.0))
+        return;
+    engine::BlockContext ctx {};
+    std::array<float, engine::kBlockFrames> in, left {}, right {};
+    in.fill(0.25f);
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        inst.value()->process(ctx, in.data(), in.data(), left.data(), right.data());
+        bench::doNotOptimize(left[7]);
+    });
+}

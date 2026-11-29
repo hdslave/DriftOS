@@ -100,7 +100,15 @@ struct Part
         const std::string id = c.c < 0 ? std::string {} : owned[static_cast<std::size_t>(c.c)].id;
         const auto& now = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
         if (auto* host = sh.ctx.plugins; host != nullptr && now.plugin.id != id)
+        {
+            if (! id.empty())
+                if (auto allowed = host->checkSelection(scene, ! now.plugin.id.empty()); ! allowed)
+                {
+                    sh.toast(allowed.error().message);
+                    return false;
+                }
             host->keepTrackState(scene, track); // the one leaving: its turns go into the step undo brings back
+        }
         if (c.c < 0)
             return domain::plugins::setTrackPlugin(sh.bus(), scene, track, {}, {});
         const auto& o = owned[static_cast<std::size_t>(c.c)];

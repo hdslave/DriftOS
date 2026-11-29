@@ -31,6 +31,7 @@ include(cmake/Flags.cmake)    # app_target_defaults(), app_module()
 include(cmake/Deliverables.cmake) # app_deliverable(): the programs copied to deliverables/<build>/
 
 add_subdirectory(third_party/zlib) # stock project import/export
+add_subdirectory(third_party/serd) # LV2 Turtle metadata
 add_subdirectory(third_party/clap) # PLUGIN tracks (header-only)
 add_subdirectory(src)
 add_subdirectory(tools)

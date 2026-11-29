@@ -28,6 +28,7 @@
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
+#include "plugin/lv2/Metadata.h"
 
 #include <charconv>
 #include <cmath>
@@ -354,6 +355,14 @@ int run(hal::PlatformSettings settings)
     if (get(settings, "plugins", "1") != "0")
     {
         PluginHost::Options o;
+        o.lv2Paths = plugin::lv2::defaultSearchPaths();
+        const double ceiling = getNumber(settings, "plugin_dsp_ceiling", unit ? 80.0 : 0.0);
+        const double maxActive = getNumber(settings, "plugin_max_active", unit ? 8.0 : 0.0);
+        if (ceiling > 0.0 && ceiling <= 100.0)
+            o.dspCeiling = static_cast<float>(ceiling / 100.0);
+        if (maxActive > 0.0 && maxActive <= 1024.0)
+            o.maxActive = static_cast<int>(maxActive);
+        o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
         // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
@@ -365,6 +374,7 @@ int run(hal::PlatformSettings settings)
             std::filesystem::create_directories(folder, ec);
             o.installFolder = folder.string();
             o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
+            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
             o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
         }
         if (! settingsFile.empty())

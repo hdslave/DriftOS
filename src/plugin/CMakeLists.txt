@@ -14,6 +14,9 @@ app_module(plugin
         clap/ScreenExt.cpp
         clap/StateFiles.cpp
         clap/UserPresets.cpp
+        lv2/Metadata.cpp
+        lv2/Adapter.cpp
+        lv2/State.cpp
         scan/ElfCheck.cpp
         scan/Probe.cpp
         scan/ScanTool.cpp
@@ -26,3 +29,5 @@ app_module(plugin
         host/PluginTracks.cpp
     DEPS app::engine app::base app::clap)
 target_include_directories(app_plugin SYSTEM PUBLIC ${PROJECT_SOURCE_DIR}/sdk/sp16-clap/include)
+target_include_directories(app_plugin SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/lv2/include)
+target_link_libraries(app_plugin PRIVATE sp16_serd)

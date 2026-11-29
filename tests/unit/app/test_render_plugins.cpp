@@ -130,6 +130,7 @@ struct Rig
             plugintest::setProbe(o.scan, CLAP_PROBE_TOOL);
             o.scan.workDir = dir.string();
             o.searchPaths = {clapDir.string()};
+            o.lv2Paths = {LV2_FIXTURE_DIR};
             o.background = false;
             o.autosaveMs = 1u << 30; // save() by hand
             host = std::make_unique<app::PluginHost>(
@@ -314,6 +315,32 @@ TEST_CASE("Render with plug-ins: the MIX and a stem equal the live engine's outp
     INFO("first difference at frame " << first);
     CHECK(heard.left == offline.left);
     CHECK(heard.right == offline.right);
+}
+
+TEST_CASE("Render with plug-ins: CLAP and LV2 instruments and effects render through the same host")
+{
+    Rig rig;
+    const bool lv2Instrument = GENERATE(false, true);
+    auto project = song(lv2Instrument ? "lv2:urn:hdslave:test:synth" : "test.synth.clap",
+                        lv2Instrument ? "test.stereo" : "lv2:urn:hdslave:test:gain", {});
+    auto copy = std::make_unique<model::Project>(*project);
+    rig.open(std::move(project));
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    REQUIRE(rig.host->fx().live(0, kFx1));
+
+    auto& lv2 = lv2Instrument ? rig.host->tracks().node(0, kSynth)->instance()
+                              : rig.host->fx().node(0, kFx1)->instance();
+    REQUIRE(lv2.setValue(lv2Instrument ? 2u : 4u, 0.35));
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+
+    const auto offline = render(*copy, rd::Job {}, rig.host->forRender(*copy));
+    REQUIRE(offline.left.size() == 88200);
+    CHECK(offline.missing.empty());
+    CHECK(peak(offline.left) > 0.01f);
+    const auto live = rig.take(offline.left.size());
+    CHECK(live.left == offline.left);
+    CHECK(live.right == offline.right);
 }
 
 TEST_CASE("Render with plug-ins: the plug-ins as they are live now, not as last saved; the autosave keeps its work")

@@ -1,0 +1,15 @@
+// Presents an LV2 instance through the host lifecycle already used by CLAP.
+// The adapter owns the LV2 library, port buffers and worker until the engine retires the instance.
+#pragma once
+
+#include "base/Result.h"
+
+#include <clap/host.h>
+#include <clap/plugin.h>
+
+#include <string>
+
+namespace plugin::lv2
+{
+base::Result<const clap_plugin_t*> create(const std::string& bundle, const std::string& id, const clap_host_t& host);
+} // namespace plugin::lv2

@@ -47,6 +47,7 @@ public:
 
     const ScannedFile& scan(const std::string& path);
     void scanAll(const std::vector<std::string>& dirs);
+    void scanLv2(const std::vector<std::string>& dirs);
     void unblock(const std::string& path); // probe it again next time
     const std::vector<ScannedFile>& files() const noexcept { return files_; }
     const ScannedFile* find(const std::string& path) const;

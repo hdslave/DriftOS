@@ -25,6 +25,7 @@ struct ElfInfo
 
     bool exportsSymbol(const std::string& name) const;
     bool armHardFloat() const noexcept;
+    bool armSoftFloat() const noexcept;
     std::string describe() const; // "64-bit x86-64", "32-bit ARM (soft-float)", ...
 };
 
@@ -38,5 +39,7 @@ base::Result<ElfInfo> readElf(const std::string& path);
 // The host's own executable, read once (the architecture plug-ins must match).
 const ElfInfo* hostElf();
 // Ok, or the reason the binary cannot be used by this host (user-facing).
-base::Result<void> checkCompatible(const ElfInfo& plugin, const ElfInfo& host, const AbiPolicy& policy);
+enum class BinaryFormat { Clap, Lv2 };
+base::Result<void> checkCompatible(const ElfInfo& plugin, const ElfInfo& host, const AbiPolicy& policy,
+                                   BinaryFormat format = BinaryFormat::Clap);
 } // namespace plugin::scan

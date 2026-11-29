@@ -190,6 +190,7 @@ bool ElfInfo::exportsSymbol(const std::string& name) const
 }
 
 bool ElfInfo::armHardFloat() const noexcept { return machine == kEmArm && (flags & kEfArmHardFloat) != 0; }
+bool ElfInfo::armSoftFloat() const noexcept { return machine == kEmArm && ! armHardFloat(); }
 
 std::string ElfInfo::describe() const
 {
@@ -224,7 +225,7 @@ const ElfInfo* hostElf()
     return host;
 }
 
-base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const AbiPolicy& policy)
+base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const AbiPolicy& policy, BinaryFormat format)
 {
     using R = base::Result<void>;
     if (! p.sharedObject)
@@ -233,7 +234,7 @@ base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const 
         return R::failure("Built for another processor", p.describe() + ", this unit runs " + host.describe());
     if (p.machine == kEmArm && p.armHardFloat() != host.armHardFloat())
         return R::failure("Built for another float ABI", p.describe() + ", this unit runs " + host.describe());
-    if (! p.exportsSymbol("clap_entry"))
+    if (format == BinaryFormat::Clap && ! p.exportsSymbol("clap_entry"))
         return R::failure("Not a CLAP plug-in", "clap_entry is not exported");
     if (! policy.unit)
         return {};
@@ -246,7 +247,7 @@ base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const 
     for (const auto& n : p.needed)
         if (n.rfind("libstdc++", 0) == 0 || n.rfind("libgcc_s", 0) == 0)
             return R::failure("Links the C++ runtime dynamically", n + " (link it statically)");
-    if (p.exports.size() != 1)
+    if (format == BinaryFormat::Clap && p.exports.size() != 1)
         return R::failure("Exports more than clap_entry", std::to_string(p.exports.size()) + " symbols");
     return {};
 }

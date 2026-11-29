@@ -95,6 +95,50 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("PluginHost: LV2 and CLAP select, mount and save through the same host")
+{
+    Rig rig;
+    auto p = withPlugin(rig.bus.project(), 0, kTrack, "lv2:urn:hdslave:test:synth");
+    p = withPlugin(*p, 0, kTrack + 1, "test.synth.clap");
+    rig.bus.replaceProject(std::move(p));
+
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.frame(1, 0, -1);
+    REQUIRE(host.scanner() != nullptr);
+    REQUIRE(host.tracks().live(0, kTrack));
+    REQUIRE(host.tracks().live(0, kTrack + 1));
+    auto& lv2 = host.tracks().node(0, kTrack)->instance();
+    CHECK(lv2.info().name == "LV2 MIDI Tone");
+    REQUIRE(lv2.setValue(2, 0.7));
+    REQUIRE(host.saveFor(rig.bundle));
+    CHECK_FALSE(rig.slot(0, kTrack).state.empty());
+}
+
+TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot can be reused at the limit")
+{
+    Rig rig;
+    auto p = withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap");
+    rig.bus.replaceProject(std::move(p));
+    float load = 0.79f;
+    auto options = rig.options();
+    options.maxActive = 1;
+    options.dspCeiling = 0.8f;
+    options.audioLoad = [&] { return load; };
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    CHECK_FALSE(host.checkSelection(0, false));
+    CHECK(host.checkSelection(0, true));
+    CHECK(host.checkSelection(1, false));
+    load = 0.8f;
+    CHECK_FALSE(host.checkSelection(0, true));
+    CHECK_FALSE(host.checkSelection(1, false));
+    host.frame(1, 0, -1);
+    CHECK(host.tracks().live(0, kTrack)); // recall still works while the DSP budget is reached
+}
+
 TEST_CASE("PluginHost: PLUGIN tracks are mounted from the project; states autosave into the bundle")
 {
     Rig rig;

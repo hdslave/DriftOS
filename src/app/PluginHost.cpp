@@ -9,6 +9,7 @@
 #include "plugin/clap/StateFiles.h"
 #include "plugin/host/PluginRef.h"
 
+#include <cmath>
 #include <map>
 #include <optional>
 
@@ -17,7 +18,7 @@ namespace app
 namespace
 {
 std::unique_ptr<plugin::scan::Scanner> runScan(const plugin::scan::ScanOptions& options,
-                                               const std::vector<std::string>& dirs)
+                                               const std::vector<std::string>& dirs, const std::vector<std::string>& lv2Paths)
 {
     auto s = std::make_unique<plugin::scan::Scanner>(options);
     if (! options.cacheFile.empty())
@@ -26,6 +27,7 @@ std::unique_ptr<plugin::scan::Scanner> runScan(const plugin::scan::ScanOptions& 
     if (! options.cacheFile.empty())
         if (auto saved = s->saveCache(); ! saved)
             APP_LOG_WARN("plugin", "scan cache: %s", saved.error().message.c_str());
+    s->scanLv2(lv2Paths); // re-read manifests; keep the CLAP binary cache as it was
     return s;
 }
 } // namespace
@@ -58,20 +60,58 @@ std::filesystem::path PluginHost::storeDir() const
     return b.empty() ? b : b / "plugins";
 }
 
+base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
+{
+    using R = base::Result<void>;
+    if (opt_.dspCeiling > 0.0f && opt_.audioLoad)
+    {
+        const float load = opt_.audioLoad();
+        if (std::isfinite(load) && load >= opt_.dspCeiling)
+            return R::failure("Audio DSP budget reached");
+    }
+    if (replacing || opt_.maxActive <= 0 || scene < 0 || scene >= base::kScenes)
+        return {};
+    // Include both the live window (including ring-out) and the target scene's saved slots. Loading a
+    // plug-in into a scene that is not playing should still respect the count when it switches in.
+    int live = 0, assigned = 0;
+    const auto& project = bus_.project();
+    for (int s = 0; s < base::kScenes; ++s)
+    {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            live += tracks_.live(s, t) ? 1 : 0;
+            if (s == scene)
+            {
+                const auto& track = project.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
+                assigned += track.type == model::TrackType::Plugin && ! track.plugin.id.empty() ? 1 : 0;
+            }
+        }
+        for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
+            live += fx_.live(s, e) ? 1 : 0;
+    }
+    for (int slot = 0; slot < 4; ++slot)
+        for (int t = 0; t < (slot < 2 ? base::kTracks : 1); ++t)
+        {
+            const auto& effect = domain::fxSlotOf(project, slot, scene, t);
+            assigned += effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
+        }
+    return live >= opt_.maxActive || assigned >= opt_.maxActive ? R::failure("Active plug-in limit reached") : R {};
+}
+
 void PluginHost::startScan()
 {
     if (scanner_ != nullptr || worker_.joinable())
         return;
-    APP_LOG_INFO("plugin", "scanning %zu CLAP folder(s)", opt_.searchPaths.size());
+    APP_LOG_INFO("plugin", "scanning %zu CLAP and %zu LV2 folder(s)", opt_.searchPaths.size(), opt_.lv2Paths.size());
     if (! opt_.background)
     {
-        scanner_ = runScan(opt_.scan, opt_.searchPaths);
+        scanner_ = runScan(opt_.scan, opt_.searchPaths, opt_.lv2Paths);
         ++scanGeneration_;
         return;
     }
     scanDone_ = false;
-    worker_ = std::thread([this, options = opt_.scan, dirs = opt_.searchPaths] {
-        auto s = runScan(options, dirs);
+    worker_ = std::thread([this, options = opt_.scan, dirs = opt_.searchPaths, lv2Paths = opt_.lv2Paths] {
+        auto s = runScan(options, dirs, lv2Paths);
         const std::lock_guard lock(scanMutex_);
         scanned_ = std::move(s);
         scanDone_ = true;

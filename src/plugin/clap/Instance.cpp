@@ -8,6 +8,8 @@
 #include "plugin/clap/DsoRegistry.h"
 #include "plugin/clap/HostImpl.h"
 #include "plugin/clap/ParamsState.h"
+#include "plugin/lv2/Adapter.h"
+#include "plugin/lv2/Metadata.h"
 
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/latency.h>
@@ -51,31 +53,42 @@ bool ParamInfo::hidden() const noexcept { return (flags & CLAP_PARAM_IS_HIDDEN) 
 base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, const std::string& path,
                                                          const std::string& pluginId, Role role, const HostInfo& host)
 {
-    auto dso = registry.acquire(path);
-    if (! dso)
-        return dso.error();
     std::unique_ptr<Instance> inst(new Instance());
     inst->registry_ = &registry;
-    inst->dso_ = dso.value();
     inst->role_ = role;
     inst->hostInfo_ = host;
     inst->mainToken_ = base::rt::threadToken();
     inst->undelivered_.reserve(2 * inst->toAudio_.capacity()); // the queue plus one block's worth being processed
     initHost(inst->host_, *inst, inst->hostInfo_);
 
-    const auto* factory = inst->dso_->pluginFactory();
     const clap_plugin_descriptor_t* desc = nullptr;
-    registry.withFactoryLock([&] {
-        const std::uint32_t n = factory->get_plugin_count(factory);
-        for (std::uint32_t k = 0; k < n && desc == nullptr; ++k)
-        {
-            const auto* d = factory->get_plugin_descriptor(factory, k);
-            if (d != nullptr && d->id != nullptr && (pluginId.empty() || pluginId == d->id))
-                desc = d;
-        }
-        if (desc != nullptr && clap_version_is_compatible(desc->clap_version))
-            inst->plugin_ = factory->create_plugin(factory, &inst->host_, desc->id);
-    });
+    if (pluginId.starts_with(lv2::kIdPrefix))
+    {
+        auto made = lv2::create(path, pluginId, inst->host_);
+        if (! made)
+            return made.error();
+        inst->plugin_ = made.value();
+        desc = inst->plugin_->desc;
+    }
+    else
+    {
+        auto dso = registry.acquire(path);
+        if (! dso)
+            return dso.error();
+        inst->dso_ = dso.value();
+        const auto* factory = inst->dso_->pluginFactory();
+        registry.withFactoryLock([&] {
+            const std::uint32_t n = factory->get_plugin_count(factory);
+            for (std::uint32_t k = 0; k < n && desc == nullptr; ++k)
+            {
+                const auto* d = factory->get_plugin_descriptor(factory, k);
+                if (d != nullptr && d->id != nullptr && (pluginId.empty() || pluginId == d->id))
+                    desc = d;
+            }
+            if (desc != nullptr && clap_version_is_compatible(desc->clap_version))
+                inst->plugin_ = factory->create_plugin(factory, &inst->host_, desc->id);
+        });
+    }
     if (desc == nullptr)
         return base::Result<std::unique_ptr<Instance>>::failure("The plug-in is not in this file", pluginId + " in " + path);
     auto& info = inst->info_;
@@ -123,7 +136,12 @@ Instance::~Instance()
     if (activated_ && plugin_->deactivate != nullptr)
         plugin_->deactivate(plugin_);
     if (plugin_->destroy != nullptr)
-        registry_->withFactoryLock([&] { plugin_->destroy(plugin_); });
+    {
+        if (dso_ != nullptr)
+            registry_->withFactoryLock([&] { plugin_->destroy(plugin_); });
+        else
+            plugin_->destroy(plugin_);
+    }
     plugin_ = nullptr;
 }
 

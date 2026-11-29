@@ -6,7 +6,7 @@
   os-header    a non-standard system header (<unistd.h>, <sys/*>, <alsa/*>, <X11/*>, <windows.h> …) outside
                base/os/<os>/ and platform/ (platform/shared itself is OS-neutral: only platform/shared/<os>/ may).
                SIMD intrinsics headers are allowed in base/simd/ only. Vendored third_party/ headers (VENDORED) are the
-               same code on every OS and allowed anywhere; <clap/*> and <sixteen/*> only in plugin/.
+               same code on every OS and allowed anywhere; <clap/*> and <sixteen/*> only in plugin/. LV2 and Serd are vendored for plugin/lv2/.
   os-macro     __linux__, _WIN32, __APPLE__, __ANDROID__, __unix__ … outside base/os/<os>/ and platform/<target>/.
   arch-macro   __x86_64__, __arm__, __aarch64__, __ARM_NEON, __SSE2__ … outside base/ (Compiler.h, simd, rt).
   count        a literal track/pad/knob count (16, 6) as a bound or array size outside base/Limits.h and hal/Controls.h:
@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 # third_party/ libraries built from source for every target, and the plug-in ABI headers (third_party/clap, the SDK's
 # sixteen/ extension headers): plain C on every OS, allowed only in the CLAP host (src/plugin/).
 VENDORED = {"zlib.h"}
-VENDORED_PREFIXES = {"clap/": "plugin/", "sixteen/": "plugin/"}
+VENDORED_PREFIXES = {"clap/": "plugin/", "sixteen/": "plugin/", "lv2/": "plugin/lv2/", "serd/": "plugin/lv2/"}
 
 STD_HEADERS = set("""
 algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat charconv chrono cinttypes climits

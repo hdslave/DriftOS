@@ -224,7 +224,7 @@ ListRequest selectPluginList(ScreenHost& h)
         req.items.push_back({"SCANNING FOR PLUG-INS\xE2\x80\xA6", {}, {}, -2, false});
     else if (n == 0)
     {
-        labels->push_back("NO .CLAP PLUG-INS IN " + std::string(view->folder.empty() ? "Plugins/" : view->folder));
+        labels->push_back("NO PLUG-INS IN " + std::string(view->folder.empty() ? "Plugins/" : view->folder));
         req.items.push_back({labels->back(), {}, {}, -2, false});
     }
     req.current = view != nullptr && view->current >= 0 ? view->current + 1 : 0;

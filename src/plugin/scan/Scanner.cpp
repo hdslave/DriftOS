@@ -1,5 +1,7 @@
 #include "plugin/scan/Scanner.h"
 
+#include "plugin/lv2/Metadata.h"
+
 #include "plugin/clap/StateFiles.h"
 
 #include "base/Log.h"
@@ -165,6 +167,46 @@ void Scanner::scanAll(const std::vector<std::string>& dirs)
 {
     for (const auto& p : findBinaries(dirs))
         scan(p);
+}
+
+void Scanner::scanLv2(const std::vector<std::string>& dirs)
+{
+    for (const auto& path : lv2::findBundles(dirs))
+    {
+        ScannedFile file;
+        file.path = path;
+        auto parsed = lv2::readBundle(path);
+        if (! parsed)
+        {
+            file.blocked = parsed.error().message;
+            file.detail = parsed.error().detail;
+            APP_LOG_WARN(kTag, "%s: %s (%s)", path.c_str(), file.blocked.c_str(), file.detail.c_str());
+        }
+        else
+            for (const auto& desc : parsed.value())
+            {
+                ScannedPlugin p;
+                p.info.id = desc.id();
+                p.info.name = desc.name;
+                p.info.vendor = "LV2";
+                p.info.path = path;
+                p.info.instrument = desc.instrument;
+                p.info.effect = desc.effect;
+                if (desc.effect)
+                    p.info.features.emplace_back("audio-effect"); // the existing effect selector's capability
+                p.inChannels = static_cast<std::uint32_t>(desc.inputs);
+                p.outChannels = static_cast<std::uint32_t>(desc.outputs);
+                p.notes = desc.notes;
+                if (auto accepted = lv2::check(desc, opt_.abi); ! accepted)
+                {
+                    p.problem = accepted.error().message;
+                    APP_LOG_WARN(kTag, "%s: %s (%s)", desc.uri.c_str(), p.problem.c_str(),
+                                 accepted.error().detail.c_str());
+                }
+                file.plugins.push_back(std::move(p));
+            }
+        slot(path) = std::move(file);
+    }
 }
 
 void Scanner::unblock(const std::string& path)
