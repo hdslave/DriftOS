@@ -5,6 +5,7 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
+#include "app/FirstFrameReceipt.h"
 #include "app/PowerHost.h"
 #include "audio/bridge/MasterRateConverter.h"
 #include "app/GuiHost.h"
@@ -301,6 +302,10 @@ int run(hal::PlatformSettings settings)
     loopOptions.runSeconds = getNumber(settings, "run_seconds", 0.0);
     loopOptions.backend = get(settings, "render") == "gles2" ? hal::RenderBackend::Gles2 : hal::RenderBackend::Soft;
     Loop loop(platform, loopOptions, &termination);
+    // A launcher that plays its transition over the start-up (BOOTMENU_FRAME_READY) lifts it once our first frame is on
+    // the screen.
+    FirstFrameReceipt firstFrame(base::os::environment(FirstFrameReceipt::kVariable).value_or(""));
+    loop.setFirstFrameHook([&firstFrame] { firstFrame.send(); });
 
     utility.attachProject(&bus);
     UtilitySync utilitySync(engine->bridge(), utility, &bus); // the strip's USER sets, metronome volume, …

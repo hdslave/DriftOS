@@ -13,13 +13,17 @@ Note layout (little-endian, 4-byte aligned; the standard ELF note header, then t
   namesz u32 = 8, descsz u32, type u32 = 1, name "APPINFO\\0"
   desc +0    "AINF"          magic
        +4    u16 = 1         format version
-       +6    u16 = 128       header bytes (the pixels follow)
+       +6    u16 = 132       header bytes (the pixels follow)
        +8    char[48]        the name the menu shows, UTF-8, NUL-padded
        +56   char[24]        version
        +80   char[40]        reverse-DNS id
        +120  u16 w, u16 h    icon size: a square power of two, 16 to 256
        +124  u32 = 1         pixel format: RGBA8, straight alpha, rows top to bottom
-       +128  w*h*4 bytes     pixels
+       +128  "FRM1"          the app creates the BOOTMENU_FRAME_READY receipt after its first frame
+                             (tools/launch-transition/README.md)
+       +132  w*h*4 bytes     pixels
+
+The menu finds the pixels at the header length, so one that reads only the first 128 bytes still shows the icon.
 
 The PNG decoder is plain Python + zlib (8-bit RGB/RGBA, not interlaced), so the build needs no imaging library.
 The icon is shrunk by an integer factor with an alpha-weighted box filter.
@@ -138,10 +142,12 @@ def check(path):
                 magic, fmt, header = struct.unpack_from("<4sHH", d, 0)
                 w, h, pf = struct.unpack_from("<HHI", d, 120)
                 text = lambda a, b: d[a:b].split(b"\0")[0].decode("utf-8")
-                if magic != b"AINF" or fmt != 1 or header != 128 or pf != 1 or w != h or w & (w - 1) \
+                if magic != b"AINF" or fmt != 1 or header < 128 or pf != 1 or w != h or w & (w - 1) \
                         or not 16 <= w <= 256 or descsz < header + w * h * 4:
                     sys.exit(f"{path}: a malformed app-info note")
-                print(f"app-info: {text(8, 56)} {text(56, 80)} ({text(80, 120)}), icon {w} x {h}")
+                first_frame = header >= 132 and d[128:132] == b"FRM1"
+                print(f"app-info: {text(8, 56)} {text(56, 80)} ({text(80, 120)}), icon {w} x {h}"
+                      + (", first-frame receipt" if first_frame else ""))
                 return
             pos = desc + ((descsz + 3) & ~3)
     sys.exit(f"{path}: no app-info note in its PT_NOTE segments")
@@ -176,18 +182,19 @@ struct AppInfoNote
     char name[48], version[24], id[40];
     std::uint16_t iconW, iconH;
     std::uint32_t pixelFormat;
+    char firstFrame[4];
     std::uint8_t pixels[{a.size} * {a.size} * 4];
 }};
-static_assert(sizeof(AppInfoNote) == 20 + 128 + {a.size} * {a.size} * 4, "the note layout has no padding");
+static_assert(sizeof(AppInfoNote) == 20 + 132 + {a.size} * {a.size} * 4, "the note layout has no padding");
 
 extern const AppInfoNote appInfoNote;
 __attribute__((section(".note.appinfo"), aligned(4), used)) const AppInfoNote appInfoNote = {{
     8, sizeof(AppInfoNote) - 20, 1, {{'A', 'P', 'P', 'I', 'N', 'F', 'O', 0}},
-    {{'A', 'I', 'N', 'F'}}, 1, 128,
+    {{'A', 'I', 'N', 'F'}}, 1, 132,
     {c_string(a.name, 48, "name")},
     {c_string(a.version, 24, "version")},
     {c_string(a.id, 40, "id")},
-    {a.size}, {a.size}, 1,
+    {a.size}, {a.size}, 1, {{'F', 'R', 'M', '1'}},
     {{
 {rows}
     }}}};

@@ -33,11 +33,11 @@ Loop::Loop(hal::Platform& platform, LoopOptions options, base::os::TerminationRe
 Loop::~Loop() = default;
 
 // The same frame through GLES2: two scissored clears.
-void Loop::drawGles(std::uint64_t frame)
+bool Loop::drawGles(std::uint64_t frame)
 {
     const auto* gl = surface_->gles();
     if (gl == nullptr)
-        return;
+        return false;
     const auto size = surface_->size();
     const int barX = static_cast<int>((frame * 4) % static_cast<std::uint64_t>(size.width > 0 ? size.width : 1));
     gl->viewport(0, 0, size.width, size.height);
@@ -49,25 +49,20 @@ void Loop::drawGles(std::uint64_t frame)
     gl->clearColor(0xE0 / 255.0f, 0x5A / 255.0f, 0x1E / 255.0f, 1.0f);
     gl->clear(hal::gl::kColorBufferBit);
     surface_->present({});
+    return true;
 }
 
-void Loop::drawFrame(std::uint64_t frame)
+bool Loop::drawFrame(std::uint64_t frame)
 {
     if (! surface_)
-        return;
+        return false;
     if (drawHook_)
-    {
-        drawHook_(*surface_);
-        return;
-    }
+        return drawHook_(*surface_);
     if (surface_->backend() == hal::RenderBackend::Gles2)
-    {
-        drawGles(frame);
-        return;
-    }
+        return drawGles(frame);
     auto* fb = surface_->backBuffer();
     if (fb == nullptr || fb->pixels == nullptr)
-        return;
+        return false;
     // A dark background with a slowly moving bar along the bottom: the loop is alive.
     const int w = fb->size.width, h = fb->size.height;
     const int barX = static_cast<int>((frame * 4) % static_cast<std::uint64_t>(w > 0 ? w : 1));
@@ -81,6 +76,7 @@ void Loop::drawFrame(std::uint64_t frame)
                 row[x] = (y >= h - 6 && x >= barX && x < barX + 80) ? 0x00E05A1Eu : 0x00141418u;
     }
     surface_->present({});
+    return true;
 }
 
 LoopResult Loop::run()
@@ -134,7 +130,12 @@ LoopResult Loop::run()
         }
         if (frameHook_)
             frameHook_();
-        drawFrame(r.frames++);
+        if (drawFrame(r.frames++) && ! presented_)
+        {
+            presented_ = true;
+            if (firstFrameHook_)
+                firstFrameHook_();
+        }
         base::Log::instance().drainRealtime();
         if (termination_ != nullptr)
             if (const int sig = termination_->consume(); sig != 0)

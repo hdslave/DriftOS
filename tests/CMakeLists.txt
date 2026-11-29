@@ -59,13 +59,14 @@ if(TARGET app_platform_imx6_io)
     app_unit_tests(platform_imx6 DEPS app::platform_imx6_io)
 endif()
 
-# The boot menu's app-info note in the program (tools/gen/gen_app_info.py): read back as the menu reads it. A file check, so
-# cross builds run it on the host too.
+# The boot menu's app-info note in the program (tools/gen/gen_app_info.py): read back as the menu reads it, with the
+# FRM1 flag (the first-frame receipt, tools/launch-transition/README.md). A file check, so cross builds run it on the
+# host too.
 find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:freesp16>)
 set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info: freesp16 ${PROJECT_VERSION} \\(org.freesp16.app\\), icon 128 x 128")
+                     "app-info: freesp16 ${PROJECT_VERSION} \\(org.freesp16.app\\), icon 128 x 128, first-frame")
 
 # CLAP host (src/plugin): the test plug-ins are built as .clap modules next to each other; the tests load them.
 set(APP_CLAP_FIXTURE_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-fixtures)
@@ -113,7 +114,14 @@ target_compile_definitions(tests_snapshot PRIVATE APP_SOURCE_DIR="${PROJECT_SOUR
 app_target_defaults(tests_snapshot)
 catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
                      PROPERTIES LABELS "snapshot")
-app_unit_tests(app DEPS app::app)
+# The launch transition's renderer (tools/launch-transition): plain C for launchers, so the C++ warning set is not
+# its; tests_app checks it.
+add_library(launch_transition STATIC ${PROJECT_SOURCE_DIR}/tools/launch-transition/vhs.c)
+target_include_directories(launch_transition PUBLIC ${PROJECT_SOURCE_DIR}/tools)
+target_compile_options(launch_transition PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wdouble-promotion
+                                                 $<$<BOOL:${APP_WERROR}>:-Werror> ${APP_FP_FLAGS} ${APP_ARCH_FLAGS})
+target_link_libraries(launch_transition PUBLIC m)
+app_unit_tests(app DEPS app::app launch_transition)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).

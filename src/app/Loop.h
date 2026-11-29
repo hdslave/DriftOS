@@ -42,12 +42,15 @@ public:
     void setControlHook(std::function<void(const hal::ControlEvent&)> hook) { controlHook_ = std::move(hook); }
     void setTouchHook(std::function<void(const hal::TouchEvent&)> hook) { touchHook_ = std::move(hook); }
     void setDrawHook(std::function<bool(hal::RenderSurface&)> hook) { drawHook_ = std::move(hook); }
+    // Called once, right after the first frame the loop put on the screen (the draw hook drew, or the loop's own
+    // frame): the program's screen is up (the boot menu's first-frame receipt, app/FirstFrameReceipt.h).
+    void setFirstFrameHook(std::function<void()> hook) { firstFrameHook_ = std::move(hook); }
     // Asks run() to return after the current frame. [any]
     void quit() noexcept { quit_.store(true, std::memory_order_relaxed); }
 
 private:
-    void drawFrame(std::uint64_t frame);
-    void drawGles(std::uint64_t frame);
+    bool drawFrame(std::uint64_t frame); // true when a frame was presented
+    bool drawGles(std::uint64_t frame);
 
     hal::Platform& platform_;
     LoopOptions options_;
@@ -57,6 +60,8 @@ private:
     std::function<void(const hal::ControlEvent&)> controlHook_;
     std::function<void(const hal::TouchEvent&)> touchHook_;
     std::function<bool(hal::RenderSurface&)> drawHook_;
+    std::function<void()> firstFrameHook_;
+    bool presented_ = false;
     StripInput stripInput_; // the board's touch strip (Platform::strip) as Control::Strip events
     std::atomic<bool> quit_ {false};
 };
