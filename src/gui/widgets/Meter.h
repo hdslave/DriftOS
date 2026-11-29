@@ -29,6 +29,7 @@ struct MeterModel
     float db[2] = {-120.0f, -120.0f}, peakDb[2] = {-120.0f, -120.0f};
     bool clip[2] = {false, false};
     float faderDb = 0.0f; // fader marker position; < −119 = no marker
+    float volume01 = 0; // Classic Mixer position on the volume control scale
     bool scale = true;    // dB labels right of the bars
     bool dim = false;     // 40 % (muted strip, non-soloed strip while a solo is on)
     bool markerOver = false; // fader marker as a cap across the bars instead of a triangle right of them
@@ -45,6 +46,10 @@ public:
     RectF bounds() const noexcept override { return column_; }
     void build(DrawList&, const UiContext&) const override;
     bool dirty(double nowMs) const override;
+
+    static constexpr float kClassicPadding = 3.2f, kClassicFaderInset = kClassicPadding + 5.6f;
+    static void drawClassicMixerBars(DrawList&, const UiContext&, RectF, const MeterModel&, std::uint32_t washedColour = 0);
+    static void drawClassicBusPair(DrawList&, const UiContext&, const MeterModel& send, const MeterModel& master);
 
     // A full 88-wide meter column at x, y 152–608: caption and bars centred at x + centre (two 8 lpx bars on a
     // 10 lpx pitch, the fader marker a cap across them), the dB scale right-aligned at x + kColScaleR — the same

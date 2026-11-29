@@ -54,6 +54,8 @@ void splitItem(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const R
         selectedBar(dl, p, r);
     draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.hdslave ? p.border : p.borderStrong);
     const auto cap = dim ? p.text3 : p.text2, val = dim ? p.text3 : p.text1;
+    const bool stock = p.classic && ! p.hdslave;
+    const auto captionStyle = p.hdslave ? TextStyleId::ValueS : (stock ? TextStyleId::BodyStrong : TextStyleId::Label);
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
@@ -62,11 +64,11 @@ void splitItem(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const R
             dl.fill({cx - r.w / 4 + 8, r.y + 34, r.w / 2 - 16, 35}, p.surface1);
         else if (p.classic) // the stock display's black well
             dl.fill({cx - r.w / 4 + 6, r.y + 32, r.w / 2 - 12, 35}, p.bg, 2);
-        // Classic: caption and value one step larger, placed in the taller key.
-        dl.text(cx, p.classic ? r.y + 20 : L::captionY, Align::Centre,
-                p.classic ? TextStyleId::ValueS : TextStyleId::Label, cap, i == 0 ? capA : capB);
-        dl.text(cx, p.classic ? r.y + 52 : L::valueY, Align::Centre,
-                fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, v, r.w / 2 - 12), val, v);
+        // Keep the four Classic readouts on one type scale, centred inside their wells.
+        dl.text(cx, r.y + 20, Align::Centre, captionStyle, cap, i == 0 ? capA : capB);
+        const auto style = stock ? fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, v, r.w / 2 - 24)
+                                 : fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, v, r.w / 2 - 12);
+        dl.text(cx, r.y + (stock ? 50 : 52), Align::Centre, style, val, v);
     }
 }
 
@@ -97,9 +99,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     if (! p.classic)
         draw::hline(dl, 0, L::canvasW, L::contextY + L::contextH, p.border);
 
-    // Slot A: PROJECT (document icon) or BACK (↩ arrow); centred in the HDSLAVE key.
+    // Slot A: PROJECT or BACK, centred in the Classic geometry.
     draw::controlFace(dl, p, slots.project, m.pressed == SlotA ? p.surface3 : p.surface2, tk::radiusM);
-    if (p.hdslave)
+    if (p.classic)
         glyph::draw(dl, m.back ? glyph::Kind::Back : glyph::Kind::Project,
                     slots.project.x + (slots.project.w - tk::sizeIcon) / 2,
                     slots.project.y + (slots.project.h - tk::sizeIcon) / 2, tk::sizeIcon, p.text1);
@@ -185,12 +187,13 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     case ContextBarKind::TrackTypeBypass:
     {
         const auto& t = L::trackTypeBox;
+        const bool stock = p.classic && ! p.hdslave;
         draw::controlFace(dl, p, t, m.pressed == TrackType ? p.surface3 : p.surface2, tk::radiusM);
-        dl.text(t.x + t.w / 2, p.classic ? 77 : L::captionY, Align::Centre,
+        dl.text(t.x + t.w / 2, p.hdslave ? 77 : t.y + (stock ? 17 : 20), Align::Centre,
                 p.hdslave ? TextStyleId::Body : TextStyleId::Label, p.text2, "TRACK TYPE");
         if (p.classic)
             dl.fill({t.x + 6, t.y + 32, t.w - 12, 35}, p.hdslave ? p.surface1 : p.bg, 2);
-        dl.text(t.x + t.w / 2, p.classic ? 111 : L::valueY, Align::Centre,
+        dl.text(t.x + t.w / 2, p.hdslave ? 111 : t.y + (stock ? 50 : 52), Align::Centre,
                 fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType, t.w - 16), p.text1,
                 m.trackType);
         // BYPASS: a Toggle-styled item, warn LED bar when active (a bypassed track is a caution state).

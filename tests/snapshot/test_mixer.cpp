@@ -4,6 +4,8 @@
 
 #include "gui/core/Touch.h"
 #include "gui/screens/mixer/GainDb.h"
+#include "gui/screens/mixer/MixerView.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Meter.h"
 
@@ -98,4 +100,123 @@ TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
     const auto d = fx.against("mixer_busFx");
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.same());
+}
+
+TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snapshot][wide-mixer]")
+{
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    {
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open("mixer"));
+        fx.settle();
+        const auto layout = gui::ChannelStrip::mixerLayout(16, true);
+        const auto scope = fx.shell->state().trackScope(16);
+        const float cx = layout.strip.x + layout.strip.w / 2;
+        const float chipY = layout.mute.y + layout.mute.h / 2;
+        const auto touch = [&](float x, float y, int value, double elapsed = 10)
+        {
+            hal::ControlEvent e;
+            e.kind = hal::ControlEvent::Kind::Touch;
+            e.control = hal::Control::Screen;
+            e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+            e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+            e.value = static_cast<std::int16_t>(value);
+            fx.now += elapsed;
+            fx.shell->dispatch(e, fx.now);
+        };
+        touch(cx, chipY, gui::touch::kDown);
+        touch(cx, chipY, gui::touch::kUp);
+        CHECK(fx.shell->state().selectedTrack == 16);
+        CHECK(fx.values.get("track.mute", scope) == 1);
+        touch(cx, chipY, gui::touch::kDown);
+        touch(cx, chipY, gui::touch::kUp, 550);
+        CHECK(fx.values.get("track.solo", scope) == 1);
+        fx.shell->state().shift = true;
+        touch(cx, chipY, gui::touch::kDown);
+        touch(cx, chipY, gui::touch::kUp);
+        CHECK(fx.values.get("track.solo", scope) == 0);
+        fx.shell->state().shift = false;
+        touch(cx, chipY, gui::touch::kDown);
+        touch(cx, chipY - 80, gui::touch::kDrag);
+        touch(cx, chipY, gui::touch::kUp);
+        CHECK(fx.values.get("track.mute", scope) == 1);
+        touch(cx, layout.meter.y + 1, gui::touch::kDown);
+        CHECK(fx.values.get("track.volume", scope) == 127);
+        touch(cx, layout.meter.bottom() - 1, gui::touch::kDrag);
+        touch(cx, layout.meter.bottom() - 1, gui::touch::kUp);
+        CHECK(fx.values.get("track.volume", scope) == 0);
+        touch(180, 475, gui::touch::kDown);
+        CHECK(fx.shell->current().id == "mixer.busFx");
+    }
+}
+
+TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot][wide-mixer]")
+{
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    {
+        snapshot::ShellFixture fx;
+        auto& state = fx.shell->state();
+        state.skin = skin;
+        state.playing = true;
+        state.position.set("002:03:05");
+        gui::screens::MixerView view {"DELAY", "COMPRESSOR"};
+        fx.views["mixer"] = &view;
+        REQUIRE(fx.shell->open("mixer"));
+        fx.shell->selectTrack(2);
+        gui::MeterSnapshot meters;
+        meters.trackPeak[0] = {0.32f, 0.26f};
+        meters.trackPeak[1] = {0.75f, 0.58f};
+        meters.trackPeak[2] = {0.1f, 0.09f};
+        meters.trackPeak[4] = {0.45f, 0.4f};
+        meters.trackPeak[10] = {0.23f, 0.19f};
+        meters.sendPeak = {0.12f, 0.10f};
+        meters.masterPeak = {0.84f, 0.73f};
+        fx.shell->feeds().supply(meters, {});
+        fx.values.set("track.mute", state.trackScope(6), 1);
+        fx.values.set("track.volume", state.trackScope(2), 88);
+        fx.values.set("send.amount", state.trackScope(2), 44);
+        fx.values.set("track.pan", state.trackScope(5), -18);
+        for (const bool solo : {false, true})
+        {
+            for (int t : {2, 11})
+                fx.values.set("track.solo", state.trackScope(t), solo ? 1 : 0);
+            for (int t = 1; t <= base::kTracks; ++t)
+                state.tracks[t - 1].muted = t == 6 || (solo && t != 2 && t != 11); // UiSync's effective mute
+            const auto& dl = fx.settle();
+            int scales = 0, outlines = 0;
+            bool soloTab = false;
+            for (const auto& cmd : dl.commands())
+            {
+                if (cmd.op == gui::DrawCmd::Op::Text)
+                {
+                    if (dl.textOf(cmd) == "TRACK 2  ·  SOLO ×2")
+                        soloTab = true;
+                    if (dl.textOf(cmd) == "-20")
+                    {
+                        CHECK(cmd.rect.x > 1190); // only Master carries a scale
+                        ++scales;
+                    }
+                }
+                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.y > 579 && cmd.rect.w < 32 &&
+                    cmd.argb == gui::theme::palette(skin).playhead)
+                {
+                    const float cx = cmd.rect.x + cmd.rect.w / 2;
+                    for (int t : {2, 6, 11})
+                    {
+                        const auto r = gui::ChannelStrip::mixerLayout(t, true).strip;
+                        CHECK((cx < r.x || cx > r.right()));
+                    }
+                    ++outlines;
+                }
+            }
+            CHECK(scales == 1);
+            CHECK(outlines == (solo ? 13 : 0));
+            CHECK(soloTab == solo);
+            const auto frame = snapshot::render(dl, 800, 480);
+            const char* theme = skin == gui::theme::Skin::Classic ? "classic" : "hdslave";
+            snapshot::writePpm(frame, std::string(APP_ARTIFACT_DIR) + "/" + theme +
+                                      (solo ? "-wide-mixer-solo.ppm" : "-wide-mixer.ppm"));
+        }
+    }
 }

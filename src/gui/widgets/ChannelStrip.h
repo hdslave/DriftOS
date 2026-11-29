@@ -25,6 +25,7 @@ struct ChannelStripModel
     int track = 1;
     float levelDb[2] = {-120.0f, -120.0f}, peakDb[2] = {-120.0f, -120.0f};
     float faderDb = 0; // track volume in dB (fader marker)
+    float volume01 = 0; // Classic fader position on its linear control scale
     float pan = 0;     // −1 … +1
     float send01 = 0;  // 0 … 1
     bool mute = false, solo = false, selected = false;
@@ -51,6 +52,19 @@ public:
     static constexpr RectF soloRect(int t) noexcept { return {rect(t).x, 300, kW, 44}; }
     static constexpr RectF meterRect(int t) noexcept { return {rect(t).x, kMeterTop, kW, kMeterBottom - kMeterTop}; }
 
+    struct MixerLayout
+    {
+        RectF strip, mute, solo, meter;
+    };
+    static constexpr MixerLayout mixerLayout(int t, bool classic) noexcept
+    {
+        if (! classic)
+            return {rect(t), muteRect(t), soloRect(t), meterRect(t)};
+        constexpr float pitch = 57.6f, w = pitch - 1.6f;
+        const float x = 219.2f + pitch * (t - 1);
+        return {{x, 168, w, 452.8f}, {x, 574.4f, w, 46.4f}, {}, {x, 262.4f, w, 308.8f}};
+    }
+    static void drawClassic(DrawList&, const UiContext&, const ChannelStripModel&);
     static void draw(DrawList&, const UiContext&, const ChannelStripModel&);
     // Read-only position ring (MiniRing): 24 lpx surface-3 disc, 3 lpx arc from 135° over 270° (bipolar: from 12
     // o'clock), a caption letter in the centre.

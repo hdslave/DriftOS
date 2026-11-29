@@ -24,6 +24,7 @@
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Meter.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,13 +63,40 @@ enum Zone : int
 constexpr int kRailAnalog = 0, kRailMode = 1, kRailType = 2, kRailOutput = 3;
 constexpr int kBusSend = 0, kBusMaster = 1; // the "mixer.busPage" command's slot
 
-class MixerBody final : public Widget, public RailOwner
+constexpr RectF stockFilter{28.8f, 172.8f, 179.2f, 102.4f}, stockFx{28.8f, 286.4f, 179.2f, 214.4f},
+    stockOutput{28.8f, 508.8f, 179.2f, 102.4f};
+constexpr float stockTypeY = 388.8f;
+constexpr RectF stockFxMode{stockFx.x, stockFx.y, stockFx.w, stockTypeY - stockFx.y};
+constexpr RectF stockFxType{stockFx.x, stockTypeY, stockFx.w, stockFx.y + stockFx.h - stockTypeY};
+constexpr double chipHoldMs = 500;
+
+void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view text, bool pressed,
+                bool compact = false)
+{
+    const auto& p = ctx.palette;
+    dl.fill(box, pressed ? p.surface3 : (p.hdslave ? p.surface1 : p.bg), 3);
+    const float room = box.w - 8;
+    auto style = TextStyleId::Value;
+    for (const auto candidate : {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption})
+    {
+        if (compact && candidate == TextStyleId::Value)
+            continue;
+        style = candidate;
+        if (! ctx.measure || ctx.measure(style, text) <= room)
+            break;
+    }
+    char shortened[256];
+    const auto fitted = TrackTile::middleTruncate(text, room, style, ctx.measure, shortened, sizeof shortened);
+    dl.text(box.x + box.w / 2, box.y + box.h / 2 + 1, Align::Centre, style, p.text1, fitted);
+}
+
+class MixerBody final : public Widget, public RailOwner, public StripOwner
 {
 public:
     explicit MixerBody(const BodyArgs& a) noexcept : host_(a.host) {}
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 
-    ChannelStripModel strip(int t) const noexcept
+    ChannelStripModel strip(int t, bool anySolo) const noexcept
     {
         ChannelStripModel m;
         m.track = t;
@@ -83,12 +111,15 @@ public:
         m.colourDim = theme::trackColour(palette, colour, true);
         m.hasContent = s.hasContent;
         m.selected = t == h.state().selectedTrack;
-        m.faderDb = volumeDb(trackParam(h, "track.volume", t, 100));
+        const float volume = trackParam(h, "track.volume", t, 100);
+        m.faderDb = volumeDb(volume);
+        m.volume01 = volume / 127;
         m.pan = trackParam(h, "track.pan", t) / 64.0f;
         m.send01 = trackParam(h, "send.amount", t) / 127.0f;
-        m.mute = trackFlag(h, "track.mute", t) || s.muted;
+        // UiSync also marks solo-excluded tracks muted. The wide mixer gives those their own chip state.
+        m.mute = trackFlag(h, "track.mute", t) || (! wideMixer() && s.muted);
         m.solo = trackFlag(h, "track.solo", t) || s.soloed;
-        m.otherSolo = anySolo_ && ! m.solo;
+        m.otherSolo = anySolo && ! m.solo;
         const int mode = trackMode(h, t);
         m.midi = mode == 1 || mode == 3;
         char buf[24];
@@ -109,15 +140,31 @@ public:
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
-        anySolo_ = false;
-        if (host_ != nullptr)
-            for (int t = 1; t <= kTracks; ++t)
-                anySolo_ |= trackFlag(*host_, "track.solo", t) ||
-                            host_->state().tracks[static_cast<std::size_t>(t - 1)].soloed;
+        const bool anySolo = soloCount() != 0;
+        const bool classic = wideMixer();
         for (int t = 1; t <= kTracks; ++t)
-            ChannelStrip::draw(dl, ctx, strip(t));
-        Meter::drawBusPair(dl, ctx, "SEND", bus(ctx, "send", "project.sendVolume"), "MASTER",
-                           bus(ctx, "master", "project.masterVolume"));
+        {
+            const auto model = strip(t, anySolo);
+            if (classic)
+                ChannelStrip::drawClassic(dl, ctx, model);
+            else
+                ChannelStrip::draw(dl, ctx, model);
+        }
+        const auto send = bus(ctx, "send", "project.sendVolume");
+        const auto master = bus(ctx, "master", "project.masterVolume");
+        if (classic)
+            Meter::drawClassicBusPair(dl, ctx, send, master);
+        else
+            Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
+    }
+
+    std::string_view stripTab() const override
+    {
+        const int count = wideMixer() ? soloCount() : 0;
+        if (count == 0)
+            return {};
+        soloTab_.format("TRACK %d  ·  SOLO ×%d", host_->state().selectedTrack, count);
+        return soloTab_.view();
     }
 
     bool dirty(double) const override
@@ -133,7 +180,7 @@ public:
         return false;
     }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
@@ -150,7 +197,7 @@ public:
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
             return true;
         if (touch::isTouch(e))
-            return touchAt(e);
+            return touchAt(e, e.timeNs > 0 ? static_cast<double>(e.timeNs) / 1e6 : ctx.nowMs);
         return false;
     }
 
@@ -178,7 +225,12 @@ public:
     }
     bool railRect(int index, const RailItemSpec&, RectF& r) const override
     {
-        if (index == kRailMode)
+        if (wideMixer())
+        {
+            constexpr RectF controls[] = {stockFilter, stockFxMode, stockFxType, stockOutput};
+            r = controls[index];
+        }
+        else if (index == kRailMode)
             r = kFxMode;
         else if (index == kRailType)
             r = kFxType;
@@ -189,6 +241,11 @@ public:
     bool railDraw(int index, const RailItemSpec&, const RailItemState& st, DrawList& dl,
                   const UiContext& ctx) const override
     {
+        if (wideMixer())
+        {
+            drawStockRail(index, st, dl, ctx);
+            return true;
+        }
         if (index == kRailAnalog)
         {
             drawAnalog(dl, ctx, st);
@@ -211,6 +268,20 @@ public:
     }
 
 private:
+    bool wideMixer() const noexcept
+    {
+        return host_ && theme::palette(host_->state().skin).classic;
+    }
+
+    int soloCount() const noexcept
+    {
+        int count = 0;
+        if (host_)
+            for (int t = 1; t <= kTracks; ++t)
+                count += trackFlag(*host_, "track.solo", t) || host_->state().tracks[t - 1].soloed;
+        return count;
+    }
+
     int insertTrack() const noexcept
     {
         return std::clamp(static_cast<int>(std::lround(afsValue(host_, "afs.insertTrack"))), 0, kTracks);
@@ -253,13 +324,73 @@ private:
             return kBusSend;
         if (mode == 2)
             return kBusMaster;
-        return y < kFxCard.y + 130 + 42 ? kBusSend : kBusMaster;
+        const float split = wideMixer() ? stockTypeY + stockFxType.h / 2 : kFxCard.y + 172;
+        return y < split ? kBusSend : kBusMaster;
     }
     void openBusPage(int bus)
     {
         const int mode = fxMode(); // a parity mode shows its running bus (the page's segment switches both)
         host_->command({"mixer.busPage", mode == 1 ? kBusSend : mode == 2 ? kBusMaster : bus});
         host_->open("mixer.busFx");
+    }
+
+    void drawStockRail(int index, const RailItemState& st, DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        constexpr float cx = stockFx.x + stockFx.w / 2;
+        const auto caption = [&](float y, std::string_view text)
+        { dl.text(cx, y, Align::Centre, TextStyleId::ValueS, p.text2, text); };
+        const auto well = [&](float y, float h, std::string_view value, bool compact = false)
+        { stockValue(dl, ctx, {stockFx.x + 12.8f, y, stockFx.w - 25.6f, h}, value, st.pressed, compact); };
+        const auto cardFill = p.hdslave ? p.surface2 : p.surface1;
+        RectF focus;
+        if (index == kRailAnalog)
+        {
+            focus = stockFilter;
+            draw::controlFace(dl, p, focus, cardFill, 2);
+            caption(189, "ANALOG FILTER");
+            caption(208, "SETTING");
+            const auto k = insertTrack();
+            well(220.8f, 41.6f, kAnalogValues[k]);
+        }
+        else if (index == kRailOutput)
+        {
+            focus = stockOutput;
+            draw::controlFace(dl, p, focus, st.pressed ? p.surface3 : cardFill, 2);
+            dl.text(cx, 550, Align::Centre, TextStyleId::ValueS, p.text1, "OUTPUT");
+            dl.text(cx, 572, Align::Centre, TextStyleId::ValueS, p.text1, "SETTING");
+        }
+        else if (index == kRailMode)
+        {
+            focus = stockFxMode;
+            draw::controlFace(dl, p, stockFx, cardFill, 2);
+            caption(307.2f, "FX SETTING");
+            caption(333.6f, "MODE");
+            well(345.6f, 35.2f, kFxModes[fxMode()]);
+        }
+        else
+        {
+            focus = stockFxType;
+            const int mode = fxMode();
+            if (mode == 0)
+            {
+                // Keep both routable effects visible in the same TYPE area when the project enables both buses.
+                for (const auto slot : {kBusSend, kBusMaster})
+                {
+                    const float y = stockTypeY + (slot == kBusSend ? 0 : stockFxType.h / 2);
+                    dl.text(cx, y + 9.6f, Align::Centre, TextStyleId::Caption, p.text2,
+                            slot == kBusSend ? "SEND" : "MASTER");
+                    well(y + 18.4f, 33.6f, busEffectName(slot), true);
+                }
+            }
+            else
+            {
+                caption(416, "TYPE");
+                well(432, 41.6f, busEffectName(mode == 1 ? kBusSend : kBusMaster));
+            }
+        }
+        if (st.focused)
+            draw::focusRing(dl, p, focus, 2);
     }
 
     // ANALOG FILTER SETTING on the narrow rail: the OptionSelector look with a short caption, the insert track as the
@@ -327,7 +458,9 @@ private:
     {
         auto m = Meter::bus(binds, host_ != nullptr ? &host_->feeds() : nullptr,
                             host_ != nullptr ? &host_->state() : nullptr, ctx.nowMs);
-        m.faderDb = host_ != nullptr ? volumeDb(trackParam(*host_, level, 1, 100)) : 0.0f;
+        const auto volume = host_ != nullptr ? trackParam(*host_, level, 1, 100) : 100.0f;
+        m.faderDb = volumeDb(volume);
+        m.volume01 = volume / 127;
         return m;
     }
 
@@ -407,9 +540,22 @@ private:
         host_->showSetting(std::move(req));
     }
 
-    bool touchAt(const hal::ControlEvent& e)
+    bool touchAt(const hal::ControlEvent& e, double nowMs)
     {
         const float x = touch::x(e), y = touch::y(e);
+        if (pressedChip_ && (e.value == touch::kUp || e.value == touch::kDrag))
+        {
+            const int track = pressedChip_;
+            const bool inside = contains(ChannelStrip::mixerLayout(track, true).mute, x, y);
+            if (! inside || e.value == touch::kUp)
+                pressedChip_ = 0;
+            if (inside && e.value == touch::kUp)
+            {
+                const auto id = chipShift_ || nowMs - chipDownMs_ >= chipHoldMs ? "track.solo" : "track.mute";
+                setTrackParam(*host_, id, track, trackFlag(*host_, id, track) ? 0.0f : 1.0f);
+            }
+            return true;
+        }
         if (e.value == touch::kUp)
         {
             dragTrack_ = 0;
@@ -422,17 +568,28 @@ private:
         }
         if (e.value != touch::kDown)
             return false;
+        pressedChip_ = 0;
+        dragTrack_ = 0;
+        const bool wide = wideMixer();
         for (int t = 1; t <= kTracks; ++t)
         {
-            const auto r = ChannelStrip::rect(t);
-            if (! contains({r.x - 2, r.y, ChannelStrip::kPitch, r.h}, x, y))
+            const auto layout = ChannelStrip::mixerLayout(t, wide);
+            const auto r = layout.strip;
+            const float gutter = wide ? 0.8f : 2;
+            if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
                 continue;
             host_->selectTrack(t);
-            if (contains(ChannelStrip::muteRect(t), x, y))
+            if (wide && contains(layout.mute, x, y))
+            {
+                pressedChip_ = t;
+                chipShift_ = host_->state().shift;
+                chipDownMs_ = nowMs;
+            }
+            else if (contains(layout.mute, x, y))
                 setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
-            else if (contains(ChannelStrip::soloRect(t), x, y))
+            else if (contains(layout.solo, x, y))
                 setTrackParam(*host_, "track.solo", t, trackFlag(*host_, "track.solo", t) ? 0.0f : 1.0f);
-            else if (contains(ChannelStrip::meterRect(t), x, y))
+            else if (contains(layout.meter, x, y))
             {
                 dragTrack_ = t; // the fader follows the finger (UID-561)
                 setFaderFromY(t, y);
@@ -444,12 +601,24 @@ private:
 
     void setFaderFromY(int t, float y)
     {
+        if (wideMixer())
+        {
+            const auto meter = ChannelStrip::mixerLayout(t, true).meter;
+            const float inset = Meter::kClassicFaderInset;
+            const auto volume =
+                std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
+            setTrackParam(*host_, "track.volume", t, volume);
+            return;
+        }
         setTrackParam(*host_, "track.volume", t, static_cast<float>(volumeIndexAtY(y)));
     }
 
     ScreenHost* host_;
     int dragTrack_ = 0;
-    mutable bool anySolo_ = false;
+    int pressedChip_ = 0;
+    bool chipShift_ = false;
+    double chipDownMs_ = 0;
+    mutable FixedText<32> soloTab_;
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
 };
 

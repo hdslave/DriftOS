@@ -16,6 +16,88 @@ namespace tk = ::gui::tokens;
 constexpr float kPi = 3.14159265f;
 } // namespace
 
+void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
+{
+    const auto& p = ctx.palette;
+    const auto layout = ChannelStrip::mixerLayout(m.track, true);
+    const auto& r = layout.strip;
+    const float cx = r.x + r.w / 2;
+    const auto colour = (p.bg & 0xff000000u) | (m.colour & 0x00ffffffu);
+    const auto mixInk = [](std::uint32_t base, std::uint32_t tint, float amount)
+    { return (base & 0xff000000u) | (theme::mix(base, tint, amount) & 0x00ffffffu); };
+    const auto mutedFace = p.hdslave ? mixInk(p.bg, p.surface1, 0.55f) : p.surface1;
+    auto face = m.mute ? mutedFace : p.bg;
+    auto pad = m.mute ? (p.hdslave ? p.surface1 : p.border) : (m.hasContent ? colour : p.text3);
+    std::uint32_t washedColour = 0;
+    auto numberInk = m.mute ? (p.hdslave ? p.text3 : p.text2) : p.onAccent;
+    auto ringWell = m.mute ? theme::withOpacity(p.surface3, p.hdslave ? 0.45f : 0.6f) : p.surface3;
+    auto dialInk = m.mute ? p.text3 : p.text1;
+    auto label = m.mute && p.hdslave ? p.text3 : p.text2;
+    if (m.solo)
+    {
+        const auto bright = mixInk(colour, p.playhead, 0.24f);
+        if (m.mute)
+            numberInk = bright;
+        else
+        {
+            pad = dialInk = bright;
+            face = mixInk(p.bg, colour, 0.14f);
+            ringWell = mixInk(p.surface3, colour, 0.40f);
+            label = mixInk(p.text2, bright, 0.65f);
+        }
+    }
+    else if (m.otherSolo)
+    {
+        if (! (p.hdslave && m.mute))
+            washedColour = mixInk(colour, mixInk(p.text3, p.text1, 0.20f), 0.82f);
+        if (! m.mute && m.hasContent)
+            pad = washedColour;
+        dialInk = p.text3;
+    }
+    if (m.mute || m.solo)
+        dl.fill(r, face);
+    const auto ring = [&](float cy, float amount, bool bipolar, std::string_view letter)
+    {
+        constexpr float radius = 13.4f;
+        if (p.hdslave)
+            arc(dl, cx, cy, radius, 0.75f * kPi, 2.25f * kPi, 3.2f, ringWell);
+        else
+        {
+            dl.stroke({cx - radius, cy - radius, 2 * radius, 2 * radius}, ringWell, 3.2f, radius);
+            dl.fill({cx - 11, cy + 8, 22, 8}, face);
+        }
+        const float start = bipolar ? 1.5f * kPi : 0.75f * kPi;
+        const float pos = (0.75f + 1.5f * std::clamp(amount, 0.0f, 1.0f)) * kPi;
+        if (std::abs(pos - start) > 0.02f)
+            ChannelStrip::arc(dl, cx, cy, radius, start, pos, 3.2f, dialInk);
+        if (bipolar)
+            dl.fill({cx - 0.8f, cy - radius - 1, 1.6f, 4}, dialInk);
+        dl.text(cx, cy, Align::Centre, TextStyleId::Label, label, letter);
+    };
+    if (! m.midi)
+        ring(193.6f, m.send01, false, "S");
+    ring(235.2f, 0.5f + 0.5f * m.pan, true, "P");
+    if (! m.outAssign.empty() && m.outAssign != "--")
+        dl.text(cx, 253, Align::Centre, TextStyleId::Caption, label, m.outAssign);
+
+    MeterModel level;
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        level.db[ch] = m.mute ? -120.0f : m.levelDb[ch];
+        level.peakDb[ch] = m.mute ? -120.0f : m.peakDb[ch];
+    }
+    level.dim = m.mute || m.otherSolo;
+    level.volume01 = m.volume01;
+    Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
+
+    const RectF chip{cx - 16, 579.2f, 32, 32};
+    dl.fill(chip, pad, 3);
+    if (m.otherSolo && ! m.mute)
+        dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
+    char number[4];
+    std::snprintf(number, sizeof number, "%d", m.track);
+    dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
+}
 void ChannelStrip::arc(DrawList& dl, float cx, float cy, float r, float a0, float a1, float width, std::uint32_t c)
 {
     if (a1 < a0)

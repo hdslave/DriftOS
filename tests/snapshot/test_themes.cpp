@@ -289,11 +289,31 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, pad) && d.radius == 2; }));
     // Track 1's number strip in the saturated red; track 2's colour strip in its orange.
-    CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 30, 28}, 0xFFF04A3Au));
+    CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 36, 28}, 0xFFF04A3Au));
     CHECK(hasFillColour(dl, 0xFFF2672Bu));
     // The stock cursor on the selected pad: a text-1 frame inside it (top edge 3 lpx).
     CHECK(hasFill(dl, {pad.x + 1, pad.y + 1, pad.w - 2, 3}, p.text1));
     CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
+}
+
+TEST_CASE("snapshot.theme: Classic stretch labels keep side padding on HOME", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    fx.shell->state().tracks[0].stretchBadge = "RSMPL";
+    const auto& dl = fx.settle();
+    for (const auto label : {"OFF", "M.TMP", "RSMPL"})
+    {
+        CAPTURE(label);
+        const auto* text = textCmd(dl, label);
+        REQUIRE(text != nullptr);
+        // Each joined strip draws its face immediately before its centred text.
+        REQUIRE(text != dl.commands().data());
+        const auto& face = *(text - 1);
+        REQUIRE(face.op == DrawCmd::Op::Fill);
+        CHECK(text->rect.x == face.rect.x + face.rect.w / 2);
+        CHECK(snapshot::measure(text->style, label) <= face.rect.w - 12);
+    }
 }
 
 TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")

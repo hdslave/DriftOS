@@ -1,6 +1,7 @@
 #include "gui/widgets/Meter.h"
 
 #include "gui/core/UiState.h"
+#include "gui/theme/ClassicMixer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,31 @@ namespace
 {
 namespace tk = ::gui::tokens;
 constexpr double kClipLatchMs = EngineFeeds::kClipLatchMs;
+
+// Immutable cropped views keep a given dB level the same colour as the meter rises or falls.
+struct MeterRamp
+{
+    std::array<std::uint32_t, 256> colours {};
+    std::array<Image, 256> tails {};
+    explicit MeterRamp(const tk::Palette& p)
+    {
+        constexpr float yellow = 0.34f;
+        for (std::size_t row = 0; row < colours.size(); ++row)
+        {
+            const float t = static_cast<float>(row) / 255;
+            colours[row] = t < yellow ? theme::mix(p.meterHigh, p.meterMid, t / yellow)
+                                      : theme::mix(p.meterMid, p.meterLow, (t - yellow) / (1 - yellow));
+            tails[row] = {colours.data() + row, 1, static_cast<std::uint16_t>(colours.size() - row), 1, 0, {}};
+        }
+    }
+};
+
+float mixerLevelY(float db, float top, float bottom) noexcept
+{
+    const float zero = top + 0.09f * (bottom - top);
+    return db > 0 ? zero - (zero - top) * std::min(db / 3, 1.0f)
+                  : zero + (bottom - zero) * std::clamp(-db / 55, 0.0f, 1.0f);
+}
 } // namespace
 
 float meterY(float db, float top, float bottom, float topDb) noexcept
@@ -91,6 +117,77 @@ void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterM
     auto mm = m;
     mm.markerOver = true;
     drawBars(dl, ctx, cx - 9, kBusTop, kBusBottom, 10, mm);
+}
+
+void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, const MeterModel& m,
+                                 std::uint32_t washedColour)
+{
+    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave);
+    const auto& p = ctx.palette;
+    const auto& ramp = p.hdslave ? hdslaveRamp : classicRamp;
+    constexpr float pixel = 1.6f; // one pixel on the 800-wide display
+    constexpr float gap = 2 * pixel, pointerW = 4 * pixel;
+    const float top = well.y + kClassicPadding, bottom = well.bottom() - kClassicPadding;
+    const float barW = (well.w - 2 * kClassicPadding - 2 * gap - pointerW) / 2;
+    const auto rampRow = [&](float y)
+    { return std::clamp(static_cast<int>((y - top) / (bottom - top) * 255), 0, 255); };
+    const auto tint = theme::withOpacity(p.playhead, m.dim ? 0.4f : 1.0f);
+    const bool mutedPanel = p.hdslave && m.dim && washedColour == 0;
+    const auto mutedFace = (p.bg & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.55f) & 0xffffffu);
+    dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const float x = well.x + kClassicPadding + ch * (barW + gap);
+        const RectF lane{x, top, barW, bottom - top};
+        dl.fill(lane, mutedPanel ? p.surface1 : p.surface3);
+        if (washedColour)
+            dl.fill(lane, theme::withOpacity(washedColour, 0.16f));
+        if (m.db[ch] > -55)
+        {
+            const float y = mixerLevelY(m.db[ch], top, bottom);
+            const RectF lit{x, y, barW, bottom - y};
+            if (washedColour)
+                dl.fill(lit, washedColour);
+            else
+                dl.image(lit, ramp.tails[rampRow(y)], tint);
+        }
+        if (m.peakDb[ch] > -55)
+        {
+            const float y = std::min(mixerLevelY(m.peakDb[ch], top, bottom), bottom - pixel);
+            const auto ink = washedColour ? washedColour : (tint & 0xff000000u) | (ramp.colours[rampRow(y)] & 0xffffffu);
+            dl.fill({x, y, barW, pixel}, ink);
+        }
+        if (m.clip[ch])
+            dl.fill({x, top, barW, pixel}, p.meterHigh);
+    }
+    const float travel = well.h - 2 * kClassicFaderInset;
+    const float y = well.bottom() - kClassicFaderInset - std::clamp(m.volume01, 0.0f, 1.0f) * travel;
+    const float pointerX = well.right() - kClassicPadding - pointerW;
+    for (int i = 0; i < 4; ++i)
+    {
+        const float halfH = (i + 0.5f) * pixel;
+        dl.fill({pointerX + i * pixel, y - halfH, pixel, 2 * halfH}, mutedPanel ? p.border : (m.dim ? p.text3 : p.text1));
+    }
+}
+
+void Meter::drawClassicBusPair(DrawList& dl, const UiContext& ctx, const MeterModel& send, const MeterModel& master)
+{
+    constexpr RectF sendWell{1148.8f, 217.6f, 32, 393.6f}, masterWell{1219.2f, 217.6f, 32, 393.6f};
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto& well = i == 0 ? sendWell : masterWell;
+        dl.text(well.x + well.w / 2, 182, Align::Centre, TextStyleId::Body, ctx.palette.text2, i == 0 ? "SEND" : "MASTER");
+        drawClassicMixerBars(dl, ctx, well, i == 0 ? send : master);
+    }
+    for (const int db : {3, 0, -10, -20, -30, -40, -50})
+    {
+        char text[8];
+        std::snprintf(text, sizeof text, "%d", db);
+        const auto y = mixerLevelY(static_cast<float>(db), masterWell.y + kClassicPadding,
+                                masterWell.bottom() - kClassicPadding);
+        dl.text(masterWell.x - 8, y, Align::Right, TextStyleId::ValueS, ctx.palette.text2, text);
+        dl.fill({masterWell.x - 6.4f, y, 3.2f, 1.6f}, ctx.palette.borderStrong);
+    }
 }
 
 void Meter::drawBusPair(DrawList& dl, const UiContext& ctx, std::string_view leftCaption, const MeterModel& left,

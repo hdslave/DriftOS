@@ -3,6 +3,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/ThemeArt.h"
 #include "gui/widgets/Button.h"
@@ -326,7 +327,8 @@ void Shell::updateStripModel(double nowMs)
     m.stepHeld = state_.stepHeld;
     m.groupMask = groupMask_;
     // "{track}" in a tab is the selected track's number (HOME: "TRACK {track}" → "TRACK 1").
-    const auto t = tab_.view();
+    const auto overrideTab = stripOwner_ && ! popupStrip_ ? stripOwner_->stripTab() : std::string_view {};
+    const auto t = overrideTab.empty() ? tab_.view() : overrideTab;
     if (const auto at = t.find("{track}"); at != std::string_view::npos)
     {
         tabShown_.format("%.*s%d%.*s", static_cast<int>(at), t.data(), state_.selectedTrack,
@@ -465,7 +467,8 @@ void Shell::frame(DrawList& dl, double nowMs)
     feeds_.poll(nowMs, &state_);
     updateFrameModels(nowMs);
 
-    const auto& base = theme::palette(state_.skin);
+    const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
+                                                                                       : theme::palette(state_.skin);
     auto ctx = context(base, nowMs);
     dl.setSquareCorners(base.hdslave);
     dl.fill(L::canvas, base.bg);

@@ -43,16 +43,16 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float captionRoom = L::columnW - (c.fine && ! c.disabled ? 2 * 48.0f : 2 * 24.0f);
     const auto captionStyle =
         p.hdslave   ? controlLabelStyle(ctx, s.label, L::columnW - (c.locked ? 40.0f : 0.0f))
-        : p.classic ? TextStyleId::Body
+        : p.classic ? fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
                     : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
-    const float captionY = p.hdslave ? 668.0f : (p.classic ? 672.0f : L::columnCaptionY);
+    const float captionY = p.hdslave ? 668.0f : (p.classic ? 666.0f : L::columnCaptionY);
     const float captionW = ctx.measure ? ctx.measure(captionStyle, s.label) : 0;
     if (s.lockable && ! p.classic) // 6 lpx mod dot before the caption (UID-014, UID-165)
         dl.fill({cx - captionW / 2 - 13, L::columnCaptionY - 3, 6, 6}, p.mod, 3);
     dl.text(cx, captionY, Align::Centre, captionStyle, grey ? p.text3 : (p.classic && s.lockable ? p.mod : p.text1),
             s.label);
     if (c.locked) // 12 lpx lock glyph after the caption
-        glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, (p.hdslave ? captionY : L::columnCaptionY) - 5.5f,
+        glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, captionY - 5.5f,
                     12, p.mod);
     if (c.fine && ! c.disabled)
         dl.text(x + L::columnW - 8, L::columnCaptionY, Align::Right, TextStyleId::Caption, p.accent, "FINE");

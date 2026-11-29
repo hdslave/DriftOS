@@ -9,6 +9,11 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 [Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md)
 
+| HDSLAVE | SP-16 CLASSIC |
+| --- | --- |
+| ![Home pad grid with the violet HDSLAVE backdrop](.github/screenshots/hdslave-home.png) | ![Classic Home pad grid with coloured track badges](.github/screenshots/classic-home.png) |
+| ![HDSLAVE Mixer with 16 channel meters during playback](.github/screenshots/hdslave-mixer.png) | ![SP-16 Classic Mixer showing the same mix and master level](.github/screenshots/classic-mixer.png) |
+
 - Sixteen tracks: Sample, Thru (the audio input through the track's effects), MIDI and TORAIZ AS-1 tracks.
 - A step sequencer with parameter locks, retriggers, micro-offsets, swing and real-time recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
@@ -62,6 +67,14 @@ UTILITY › DISPLAY › THEME offers four looks:
   as the backdrop.
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
 - **DARK** and **LIGHT**: freesp16's own themes. A theme saved before stays as it was.
+
+In the HDSLAVE and SP-16 CLASSIC Mixers, tap a track number to mute it. Hold the number or tap it with
+**SHIFT** to solo it. Below, tracks **2** and **11** are soloed and track **6** is muted. A pale outline
+marks the other unmuted tracks.
+
+| HDSLAVE Mixer with solo | SP-16 CLASSIC Mixer with solo |
+| --- | --- |
+| ![Violet Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/hdslave-mixer-solo.png) | ![Classic Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/classic-mixer-solo.png) |
 
 The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 

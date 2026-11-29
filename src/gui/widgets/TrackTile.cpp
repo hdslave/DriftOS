@@ -49,10 +49,12 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     auto segment = [&](std::string_view label, float width, std::uint32_t fill)
     {
         dl.fill({x, r.y + 14, width, 28}, fill, 1);
-        dl.text(x + width / 2, r.y + 28, Align::Centre, TextStyleId::ValueS, p.onAccent, label);
+        const auto style = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption},
+                                    label, width - 12);
+        dl.text(x + width / 2, r.y + 28, Align::Centre, style, p.onAccent, label);
         x += width + 2;
     };
-    segment(number, 30, strip);
+    segment(number, 36, strip);
     if (m.variant == TrackTileModel::Variant::Setting)
     {
         segment(m.velBadge, 67, p.text2);
@@ -60,11 +62,11 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
         segment(m.colourBadge, 50, strip);
         return;
     }
-    segment(s.typeBadge, 69, strip);
+    segment(s.typeBadge, 66, strip);
     if (s.typeBadge == "SMPL")
     {
-        segment(s.stretchBadge, 69, p.text2);
-        segment(s.loopGlyph, 65, strip);
+        segment(s.stretchBadge, 82, p.text2);
+        segment(s.loopGlyph, 49, strip);
     }
     if (s.missing)
         glyph::draw(dl, glyph::Kind::Caution, r.right() - 31, r.bottom() - 30, 18, p.warn);
@@ -176,18 +178,19 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     else if (s.hasContent && ! s.name.empty())
     {
         // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved.
-        float nameW = stock ? b.w - 32 - (s.missing ? 28.0f : 0.0f) : (setting ? b.w - 16 : meterX - b.x - 8) - 16;
+        const float nameX = b.x + (stock ? 12 : 16);
+        float nameW = stock ? b.w - 24 - (s.missing ? 28.0f : 0.0f) : (setting ? b.w - 16 : meterX - b.x - 8) - 16;
         if (s.unsavedTake)
         {
             constexpr std::string_view kUnsaved = "UNSAVED TAKE";
             const float w = textW(ctx, TextStyleId::Caption, kUnsaved) + 16;
-            badge(dl, ctx, b.x + 16 + nameW - w, b.y + 45, kUnsaved, p.surface1, p.warn, w);
+            badge(dl, ctx, nameX + nameW - w, b.y + 45, kUnsaved, p.surface1, p.warn, w);
             nameW -= w + 8;
         }
         const auto style = p.hdslave ? TextStyleId::Value : TextStyleId::Title;
         char buf[96];
         const auto name = middleTruncate(s.name, nameW, style, ctx.measure, buf, sizeof buf);
-        dl.text(b.x + 16, b.y + (p.hdslave ? 73 : 72), Align::Left, style, s.missing ? p.text3 : p.text1, name);
+        dl.text(nameX, b.y + (p.hdslave ? 73 : 72), Align::Left, style, s.missing ? p.text3 : p.text1, name);
     }
 
     // One thin outline inside the tile (1 device px at x0.625, as on MIXER): the track colour when
