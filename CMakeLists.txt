@@ -8,7 +8,7 @@
 # The platform implies the operating system (APP_OS) whose base/os implementation is compiled.
 cmake_minimum_required(VERSION 3.25)
 
-project(hdslaveos-sp16 VERSION 0.2.0 LANGUAGES C CXX)
+project(hdslaveos-sp16 VERSION 0.0.1 LANGUAGES C CXX)
 # The boot menu displays the name and icon from the app-info note.
 set(APP_DISPLAY_NAME "hdslaveOS-SP16")
 set(APP_INFO_ID "io.github.hdslave.hdslaveos-sp16")
