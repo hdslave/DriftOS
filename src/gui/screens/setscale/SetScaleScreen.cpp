@@ -29,8 +29,9 @@ namespace L = layout;
 namespace sc = ::params::display::scales;
 
 constexpr std::string_view kMidiDegreeOffset = "midi.scale.degreeOffset";
+// Use equal distances from zero on the display and clamp edits to the playable range below.
 constexpr ColumnSpec kMidiAreaColumn {.label = "AREA", .kind = ColumnSpec::Kind::Integer,
-                                      .minValue = sc::kMinMidiAreaDegree, .maxValue = sc::kMaxMidiAreaDegree,
+                                      .minValue = -sc::kMaxMidiAreaDegree, .maxValue = sc::kMaxMidiAreaDegree,
                                       .bipolar = true, .coarseStep = sc::kMidiAreaStep, .fineStep = sc::kMidiAreaStep};
 constexpr ColumnSpec kPadColumn {.label = "PAD", .kind = ColumnSpec::Kind::Integer,
                                  .minValue = 1, .maxValue = base::kPads};
@@ -161,7 +162,8 @@ public:
         {
             if (! midi_ || column != 0)
                 return false;
-            const int area = static_cast<int>(spec.step(static_cast<float>(midiArea()), detents, fine));
+            const int area = std::clamp(static_cast<int>(spec.step(static_cast<float>(midiArea()), detents, fine)),
+                                        sc::kMinMidiAreaDegree, sc::kMaxMidiAreaDegree);
             setTrackParam(*host_, kMidiDegreeOffset, host_->state().selectedTrack, area - midiPage() * sc::kPads);
             return true;
         }
