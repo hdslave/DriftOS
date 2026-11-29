@@ -519,6 +519,25 @@ TEST_CASE("track area: the second LFO only offers playable destinations", "[app]
     CHECK(track.lfo.destination2.empty());
 }
 
+TEST_CASE("track area: envelope and aftertouch route to the track's own audio controls", "[mod-routes]")
+{
+    Area a;
+    auto& track = a.edit().scenes[0].tracks[0];
+    track.type = model::TrackType::Plugin;
+    track.insertFx[2].type = model::EffectType::Chorus;
+    const int pitch = static_cast<int>(params::ParamId::PlaybackPitch);
+    const int pan = static_cast<int>(params::ParamId::TrackPan);
+    const int effect = static_cast<int>(params::ParamId::Fx3P1);
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, pitch, 2));
+    REQUIRE(a.cmd("lfo.setDestination", 0, effect, 2));
+    REQUIRE(a.cmd("lfo.setDestination", 0, pan, 3));
+    CHECK(track.lfo.envelopeDestination == "fx3.p1");
+    CHECK(track.lfo.aftertouchDestination == "track.pan");
+    REQUIRE(a.bus.undo());
+    CHECK(track.lfo.aftertouchDestination.empty());
+    CHECK(track.lfo.envelopeDestination == "fx3.p1");
+}
+
 TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; DISCARD puts the old one back",
           "[app][track]")
 {

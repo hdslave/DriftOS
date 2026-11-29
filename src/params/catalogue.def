@@ -384,3 +384,16 @@ APP_PARAM(TrackMasterKeyFollow, APP_ON(Track, Track, masterKeyFollow, masterKeyF
 APP_PARAM(LfoDepth2, APP_ON(Track, Lfo, depth2, lfo.depth2),
     .key = "lfo.depth2", .label = "DEPTH 2", .shortLabel = "DEPTH 2", .group = "LFO", .type = ParamType::Integer,
     .minValue = -64, .maxValue = 63, .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(EnvelopeModDepth, APP_ON(Track, Lfo, envelopeDepth, lfo.envelopeDepth),
+    .key = "lfo.envelopeDepth", .label = "ENV DEPTH", .shortLabel = "DEPTH", .group = "MODULATION",
+    .type = ParamType::Integer, .minValue = -64, .maxValue = 63, .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(EnvelopeModDecay, APP_ON(Track, Lfo, envelopeDecay, lfo.envelopeDecay),
+    .key = "lfo.envelopeDecay", .label = "ENV DECAY", .shortLabel = "DECAY", .group = "MODULATION",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 64, .specialValue = 0,
+    .specialLabel = "AMP", .scope = ParamScope::Track)
+APP_PARAM(PadAftertouchDepth, APP_ON(Track, Lfo, aftertouchDepth, lfo.aftertouchDepth),
+    .key = "lfo.aftertouchDepth", .label = "AT DEPTH", .shortLabel = "DEPTH", .group = "MODULATION",
+    .type = ParamType::Integer, .minValue = -64, .maxValue = 63, .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(MidiPadAftertouchMode, APP_ON(Track, MidiTrack, padAftertouchMode, midi.padAftertouchMode),
+    .key = "midi.padAftertouchMode", .label = "AT MODE", .shortLabel = "AT MODE", .group = "MODULATION",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 2, .enumLabels = kPadAftertouchModes, .scope = ParamScope::Track)

@@ -63,6 +63,9 @@ bool lfo(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::LfoSpeed: p.speed = v < 0.0f ? 0.0f : (v > model::lfo::kKnobMax ? model::lfo::kKnobMax : v); break;
         case ParamId::LfoDepth: p.depth = clampTo<std::uint8_t>(v, 0, 127); break;      // lint-ok: the knob range
         case ParamId::LfoDepth2: p.depth2 = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: the signed second depth
+        case ParamId::EnvelopeModDepth: p.envelopeDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
+        case ParamId::EnvelopeModDecay: p.envelopeDecay = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
+        case ParamId::PadAftertouchDepth: p.aftertouchDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
         case ParamId::LfoPhase: p.phase = clampTo<std::uint8_t>(v, 0, 127); break;      // lint-ok: the knob range
         case ParamId::LfoRandomSeeds: p.randomStart = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob
         case ParamId::LfoShape: p.shape = static_cast<mod::LfoShape>(clampTo<int>(v, 0, mod::kLfoShapes - 1)); break;
@@ -129,6 +132,9 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::LfoSpeed:
         case ParamId::LfoDepth:
         case ParamId::LfoDepth2:
+        case ParamId::EnvelopeModDepth:
+        case ParamId::EnvelopeModDecay:
+        case ParamId::PadAftertouchDepth:
         case ParamId::LfoPhase:
         case ParamId::LfoRandomSeeds:
         case ParamId::LfoShape:

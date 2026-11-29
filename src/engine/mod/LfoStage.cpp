@@ -5,6 +5,7 @@
 #include "engine/sources/SourceBank.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace engine::mod
@@ -15,6 +16,18 @@ using params::ParamId;
 
 float clampF(float v, float lo, float hi) noexcept { return ! (v >= lo) ? lo : (v > hi ? hi : v); }
 std::uint8_t knobByte(int v) noexcept { return static_cast<std::uint8_t>(v < 0 ? 0 : (v > 127 ? 127 : v)); } // lint-ok: knob 0–127
+std::int8_t signedDepth(int v) noexcept { return static_cast<std::int8_t>(std::clamp(v, -64, 63)); } // lint-ok: signed depth
+float depthAmount(std::int8_t v) noexcept
+{
+    return static_cast<float>(v) * (v < 0 ? 1.0f / 64.0f : 1.0f / 63.0f); // lint-ok: signed depth scaling
+}
+
+void publishRoute(ModMatrix& matrix, int track, ModSource source, ParamId dest, ParamId& previous, float amount) noexcept
+{
+    if (previous < kNoDest && previous != dest)
+        matrix.clear(track, previous, source);
+    previous = dest < kNoDest && matrix.set(track, dest, source, ModKind::Offset, amount) ? dest : kNoDest;
+}
 
 constexpr int kLockSlots[3] = {static_cast<int>(model::LockSlot::LfoSpeed), static_cast<int>(model::LockSlot::LfoDepth),
                                static_cast<int>(model::LockSlot::LfoPhase)};
@@ -31,7 +44,8 @@ bool stepTrigger(const notes::NoteEvent& e) noexcept
 }
 } // namespace
 
-LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2) noexcept
+LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2,
+                              params::ParamId envelope, params::ParamId aftertouch) noexcept
 {
     LfoParams p;
     p.speed = clampF(static_cast<float>(l.speed), 0.0f, model::lfo::kKnobMax);
@@ -45,7 +59,12 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
     p.bypass = l.bypass;
     p.destination = dest;
     p.destination2 = dest2;
-    p.depth2 = static_cast<std::int8_t>(std::clamp(l.depth2, -64, 63)); // lint-ok: the signed second depth
+    p.depth2 = signedDepth(l.depth2);
+    p.envelopeDestination = envelope;
+    p.envelopeDepth = signedDepth(l.envelopeDepth);
+    p.envelopeDecay = knobByte(l.envelopeDecay);
+    p.aftertouchDestination = aftertouch;
+    p.aftertouchDepth = signedDepth(l.aftertouchDepth);
     return p;
 }
 
@@ -58,6 +77,16 @@ void LfoStage::prepare(double sampleRate) noexcept
     speedSet_.fill(-1.0f);
     applied_.fill(kNoDest); // the engine prepares the matrix (all slots cleared) together with the stage
     applied2_.fill(kNoDest);
+    appliedEnvelope_.fill(kNoDest);
+    appliedAftertouch_.fill(kNoDest);
+    envelope_.fill(0.0f);
+    const double blockSeconds = static_cast<double>(kBlockFrames) / (sampleRate > 0 ? sampleRate : base::kEngineRate);
+    for (std::size_t i = 1; i < decayFactor_.size(); ++i)
+    {
+        // Logarithmic decay from 10 ms to 10 s, measured to −60 dB. Compute once, before audio starts.
+        const double seconds = 0.01 * std::pow(1000.0, static_cast<double>(i - 1) / 126.0); // rt-ok: prepare only
+        decayFactor_[i] = static_cast<float>(std::pow(0.001, blockSeconds / seconds)); // rt-ok: prepare only
+    }
     dirty_ = 0xFFFF;
 }
 
@@ -136,13 +165,14 @@ void LfoStage::applyLocks(int track, const notes::LockSet* locks) noexcept
 }
 
 void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
-                       ModMatrix& matrix) noexcept
+                       ModMatrix& matrix, sources::SourceBank* sources, std::span<const std::uint8_t> pressure) noexcept
 {
     scene &= kScenes - 1;
     if (scene != scene_)
     {
         scene_ = scene;
         dirty_ = 0xFFFF; // the scene's own LFO settings; the phases keep running
+        envelope_.fill(0.0f);
     }
     const auto& sp = params_[static_cast<std::size_t>(scene)];
     const bool start = ctx.startedThisBlock;
@@ -159,6 +189,10 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         if (e.source == notes::NoteSource::Sequencer &&
             (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::LockOnly))
             applyLocks(e.track, e.locks);
+        if (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half)
+            envelope_[t] = 1.0f;
+        else if (e.kind == notes::NoteKind::Choke || e.kind == notes::NoteKind::AllOff)
+            envelope_[t] = 0.0f;
         const auto& p = sp[t];
         if (p.mode == model::LfoTriggerMode::Free)
             continue;
@@ -196,12 +230,30 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             amount_[i] = v * l.depth();
         }
         const auto dest2 = p.bypass || p.depth2 == 0 ? kNoDest : p.destination2;
-        auto& prev = applied2_[i];
-        if (prev < kNoDest && prev != dest2)
-            matrix.clear(t, prev, ModSource::LfoSecond);
-        const float depth2 = static_cast<float>(p.depth2) * (p.depth2 < 0 ? 1.0f / 64.0f : 1.0f / 63.0f); // lint-ok: signed depth scaling
-        prev = dest2 < kNoDest && matrix.set(t, dest2, ModSource::LfoSecond, ModKind::Offset, v * depth2)
-                 ? dest2 : kNoDest;
+        publishRoute(matrix, t, ModSource::LfoSecond, dest2, applied2_[i], v * depthAmount(p.depth2));
+
+        auto& level = envelope_[i];
+        const auto envDest = p.envelopeDepth == 0 ? kNoDest : p.envelopeDestination;
+        float env = 0.0f;
+        if (envDest < kNoDest)
+        {
+            if (p.envelopeDecay > 0)
+            {
+                env = level;
+                level = level > 0.0001f ? level * decayFactor_[p.envelopeDecay] : 0.0f;
+            }
+            else if (sources != nullptr)
+                env = clampF(sources->envelopes().currentGain(t), 0.0f, 1.0f);
+        }
+        else
+            level = 0.0f;
+        publishRoute(matrix, t, ModSource::Envelope, env > 0.0f ? envDest : kNoDest,
+                     appliedEnvelope_[i], env * depthAmount(p.envelopeDepth));
+
+        const auto at = i < pressure.size() ? pressure[i] : 0;
+        const auto atDest = at == 0 || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
+        publishRoute(matrix, t, ModSource::Aftertouch, atDest, appliedAftertouch_[i],
+                     model::lfo::depth01(static_cast<float>(at)) * depthAmount(p.aftertouchDepth));
     }
     dirty_ = 0;
 }
@@ -274,6 +326,9 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(locks_[i], locks_[j]);
     std::swap(applied_[i], applied_[j]);
     std::swap(applied2_[i], applied2_[j]);
+    std::swap(appliedEnvelope_[i], appliedEnvelope_[j]);
+    std::swap(appliedAftertouch_[i], appliedAftertouch_[j]);
+    std::swap(envelope_[i], envelope_[j]);
     std::swap(amount_[i], amount_[j]);
     std::swap(speedSet_[i], speedSet_[j]);
     dirty_ = exchangeBits(dirty_, static_cast<int>(i), static_cast<int>(j));

@@ -187,6 +187,17 @@ private:
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0;
     std::int64_t blockStart_ = 0;
     std::uint16_t noteMask_ = 0; // tracks that were MIDI / AS-1 last block
+    struct PadOutput
+    {
+        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
+        std::uint32_t ports = 0;
+        std::int32_t noteId = 0;
+        int track = -1;
+        std::uint8_t channel = 0, mode = 0, pressure = 0;
+    };
+    std::array<PadOutput, base::kPads> padOutput_ {};
+    std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
+    void publishPadChannelPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};
     int remoteScene_ = -1;
     std::int64_t remoteSceneAt_ = 0;

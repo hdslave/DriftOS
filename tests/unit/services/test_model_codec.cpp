@@ -312,3 +312,19 @@ TEST_CASE("model codec: an LFO's second destination and signed depth round trip"
     CHECK(report.warnings.empty());
     CHECK(restored->scenes[0].tracks[0].lfo == lfo);
 }
+
+TEST_CASE("model codec: envelope routing and aftertouch settings round trip", "[services][codec][mod-routes]")
+{
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[0];
+    track.lfo.envelopeDestination = "fx3.p5";
+    track.lfo.envelopeDepth = 38;
+    track.lfo.envelopeDecay = 0;
+    track.lfo.aftertouchDestination = "track.pan";
+    track.lfo.aftertouchDepth = -33;
+    project->scenes[0].tracks[1].midi.padAftertouchMode = 2;
+    DecodeReport report;
+    const auto restored = roundTrip(*project, report);
+    CHECK(report.warnings.empty());
+    CHECK(*restored == *project);
+}

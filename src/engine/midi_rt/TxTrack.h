@@ -26,6 +26,7 @@ struct TxTrack
     float length = 1.0f;         // steps, 0.25–64
     std::int16_t pitchBend = 0;  // −8192…8191
     std::uint8_t aftertouch = 0;
+    std::uint8_t padAftertouchMode = 0;
     bool pitchBendActive = false, aftertouchActive = false;
     bool cc1Bypass = false, cc2Bypass = false;
     std::array<std::uint8_t, kCcSlots> ccNumber {7, 1, 2, 10, 71, 72, 73, 74, 75, 76};

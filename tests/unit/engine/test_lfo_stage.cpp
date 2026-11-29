@@ -115,6 +115,63 @@ TEST_CASE("lfo.stage: second routing shares the waveform and clears independentl
     CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
 }
 
+TEST_CASE("modulation routes: envelope retriggers and pad pressure springs back", "[mod-routes]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    LfoParams p;
+    p.bypass = true; // the LFO bypass leaves the other sources active
+    p.envelopeDestination = ParamId::Fx3P1;
+    p.envelopeDepth = -64;
+    p.envelopeDecay = 1;
+    p.aftertouchDestination = ParamId::TrackPan;
+    p.aftertouchDepth = 63;
+    stage->setParams(0, 0, p);
+    std::array<std::uint8_t, engine::kTracks> pressure {};
+    pressure[0] = 127;
+    const auto hit = event(NoteKind::On, NoteSource::Pad);
+    const auto ctx = stopped();
+    stage->process(ctx, 0, {&hit, 1}, matrix, nullptr, pressure);
+    CHECK(matrix.contribution(0, ParamId::Fx3P1, ModSource::Envelope) == -1.0f);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::Aftertouch) == 1.0f);
+    stage->process(ctx, 0, {}, matrix, nullptr, pressure);
+    const auto decayed = matrix.contribution(0, ParamId::Fx3P1, ModSource::Envelope);
+    CHECK(decayed > -1.0f);
+    CHECK(decayed < 0.0f);
+    pressure[0] = 0;
+    stage->process(ctx, 0, {&hit, 1}, matrix, nullptr, pressure);
+    CHECK(matrix.contribution(0, ParamId::Fx3P1, ModSource::Envelope) == -1.0f);
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+    stage->process(ctx, 1, {}, matrix, nullptr, pressure);
+    CHECK_FALSE(matrix.modulated(0, ParamId::Fx3P1));
+}
+
+TEST_CASE("modulation routes: AMP follows the sounding amp envelope level", "[mod-routes]")
+{
+    auto rig = notetest::makeRig();
+    auto buffer = notetest::dc(2048);
+    notetest::TestBuffer source(std::move(buffer));
+    rig->src(0).setSample(source.get());
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100);
+    ModMatrix matrix;
+    LfoParams p;
+    p.envelopeDestination = ParamId::Fx3P1;
+    p.envelopeDepth = 63;
+    p.envelopeDecay = 0;
+    stage->setParams(0, 0, p);
+    const auto ctx = stopped();
+    stage->process(ctx, 0, {}, matrix, &rig->sources);
+    CHECK_FALSE(matrix.modulated(0, ParamId::Fx3P1));
+    REQUIRE(rig->router.push(event(NoteKind::On, NoteSource::Pad, 0)));
+    rig->block();
+    const auto gain = rig->bank().currentGain(0);
+    REQUIRE(gain > 0);
+    stage->process(ctx, 0, {}, matrix, &rig->sources);
+    CHECK(matrix.contribution(0, ParamId::Fx3P1, ModSource::Envelope) == Catch::Approx(std::min(gain, 1.0f)));
+}
+
 TEST_CASE("lfo.stage: restarts per MODE / TRIGGER ON, bypass, destination changes, scenes, step locks", "[lfo]")
 {
     auto stage = std::make_unique<engine::mod::LfoStage>();

@@ -132,6 +132,9 @@ struct Lfo // LfoData
     std::string destination {}; // a parameter key ("" = none); the importer maps stock destination ids
     std::string destination2 {};
     int depth2 = 0; // signed amount for the second destination
+    std::string envelopeDestination {}, aftertouchDestination {};
+    int envelopeDepth = 0, envelopeDecay = 64; // zero decay follows the amp envelope
+    int aftertouchDepth = 0;
     LfoShape shape = LfoShape::Sine;
     LfoTriggerMode triggerMode = LfoTriggerMode::Retrigger; // the stock default (TRIGGER)
     LfoTriggerOn triggerOn = LfoTriggerOn::Pad;
@@ -141,6 +144,9 @@ struct Lfo // LfoData
     Unknown unknown {};
     friend bool operator== (const Lfo&, const Lfo&) = default;
 };
+
+inline constexpr std::array kTrackModDestinations {&Lfo::destination, &Lfo::destination2,
+                                                   &Lfo::envelopeDestination, &Lfo::aftertouchDestination};
 
 struct MidiCc
 {
@@ -161,6 +167,7 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     bool pitchBendActive = false;
     int aftertouch = 0;
     bool aftertouchActive = false;
+    int padAftertouchMode = 0; // off, channel pressure, polyphonic pressure
     std::array<MidiCc, 4> cc1 {{{7, 0, false, {}}, {1, 0, false, {}}, {2, 0, false, {}}, {10, 0, false, {}}}}; // P3–6
     bool cc1Bypass = false;
     std::array<MidiCc, base::kKnobs> cc2 {

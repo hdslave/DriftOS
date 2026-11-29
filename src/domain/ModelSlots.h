@@ -4,6 +4,7 @@
 #pragma once
 
 #include "base/FxSlot.h"
+#include "base/TrackModRoute.h"
 
 #include "edit/Commands.h"
 #include "model/Project.h"
@@ -64,16 +65,19 @@ inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, in
     }
 }
 
-inline edit::ExchangeSlot<std::string> lfoDestination(int scene, int track, bool second) noexcept
+template <auto Member>
+inline std::string& trackModDestination(model::Project& p, const edit::StructuralChange& where) noexcept
 {
-    const auto where = slots::trackChange(edit::Structure::LfoTarget, scene, track);
-    if (second)
-        return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> std::string& {
-                    return slots::trackOf(p, w).lfo.destination2;
-                }, where};
-    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> std::string& {
-                return slots::trackOf(p, w).lfo.destination;
-            }, where};
+    return slots::trackOf(p, where).lfo.*Member;
+}
+
+inline edit::ExchangeSlot<std::string> lfoDestination(int scene, int track, base::TrackModRoute route) noexcept
+{
+    constexpr auto access = std::array{&trackModDestination<&model::Lfo::destination>,
+                                       &trackModDestination<&model::Lfo::destination2>,
+                                       &trackModDestination<&model::Lfo::envelopeDestination>,
+                                       &trackModDestination<&model::Lfo::aftertouchDestination>};
+    return {access[static_cast<std::size_t>(route)], slots::trackChange(edit::Structure::LfoTarget, scene, track)};
 }
 
 inline edit::ExchangeSlot<model::SliceSettings> sliceValue(int scene, int track) noexcept

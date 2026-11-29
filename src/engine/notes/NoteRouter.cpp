@@ -4,6 +4,8 @@
 #include "engine/mix/Mixer.h"
 #include "engine/voice/SlicePadLocks.h"
 
+#include <algorithm>
+
 namespace engine::notes
 {
 namespace
@@ -91,6 +93,8 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
         }
         e.noteId = newNoteId();
         latch = e.noteId;
+        if (pad >= 0)
+            heldPads_[static_cast<std::size_t>(pad)] = HeldPad {static_cast<std::int8_t>(t), e.semitones, e.noteId, 0, true};
         return push(e);
     }
     e.noteId = newNoteId();
@@ -122,16 +126,34 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
     {
         e.source = NoteSource::Pad;
         const int pad = t.pad;
+        e.pad = t.pad;
         auto& held = heldPads_[static_cast<std::size_t>(pad)];
+        if (t.pressure)
+        {
+            const auto pressure = std::min<std::uint8_t>(t.velocity, 127); // lint-ok: MIDI pressure range
+            if (held.track < 0 || held.pressure == pressure)
+                return true;
+            held.pressure = pressure;
+            e.velocity = pressure;
+            e.track = static_cast<std::uint8_t>(held.track);
+            e.semitones = held.semitones;
+            e.noteId = held.noteId;
+            e.kind = NoteKind::Pressure;
+            e.value = static_cast<float>(pressure) / 127.0f; // lint-ok: normalized MIDI pressure
+            return push(e);
+        }
         if (t.velocity == 0) // the press's note hears the release, whatever the pad mode is now
         {
             if (held.track < 0)
                 return true;
+            const bool emit = ! held.toggle || held.pressure != 0;
             e.track = static_cast<std::uint8_t>(held.track);
             e.semitones = held.semitones;
             e.noteId = held.noteId;
+            if (held.toggle)
+                e.kind = NoteKind::Pressure; // lift clears pressure while the latched note plays
             held = HeldPad {};
-            return push(e);
+            return ! emit || push(e);
         }
         if (pads_.shift && pads_.mode != PadMode::Mute) // SHIFT + pad: pause that track (A p.89)
         {
@@ -187,6 +209,19 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             return push(e);
         }
     return true;
+}
+
+std::array<std::uint8_t, kTracks> NoteRouter::padPressure() const noexcept
+{
+    std::array<std::uint8_t, kTracks> result {};
+    for (const auto& held : heldPads_)
+        if (held.track >= 0)
+        {
+            auto& value = result[static_cast<std::size_t>(held.track)];
+            if (value < held.pressure)
+                value = held.pressure;
+        }
+    return result;
 }
 
 bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port,
@@ -410,7 +445,7 @@ void NoteRouter::process() noexcept
             duckMask_ = static_cast<std::uint16_t>(duckMask_ | 1u << t);
             duckFrame_[static_cast<std::size_t>(t)] = static_cast<std::int8_t>(e.frame);
         }
-        if (sinks_ != nullptr)
+        if (sinks_ != nullptr && (e.kind != NoteKind::Pressure || e.pad < 0))
             sinks_->push(e);
         if (liveHits_ != nullptr && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))

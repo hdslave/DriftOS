@@ -33,6 +33,7 @@ TxTrack txTrackOf(const model::MidiTrack& m) noexcept
     t.pitchBend = clampTo<std::int16_t>(m.pitchBend, kBendMin, kBendMax);
     t.pitchBendActive = m.pitchBendActive;
     t.aftertouch = clampTo<std::uint8_t>(m.aftertouch, 0, kValueMax);
+    t.padAftertouchMode = clampTo<std::uint8_t>(m.padAftertouchMode, 0, 2);
     t.aftertouchActive = m.aftertouchActive;
     t.cc1Bypass = m.cc1Bypass;
     t.cc2Bypass = m.cc2Bypass;
@@ -83,6 +84,7 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept
         case ParamId::MidiPitchBend: t.pitchBend = clampTo<std::int16_t>(v, kBendMin, kBendMax); return true;
         case ParamId::MidiPitchBendActive: t.pitchBendActive = on; return true;
         case ParamId::MidiAftertouch: t.aftertouch = clampTo<std::uint8_t>(v, 0, kValueMax); return true;
+        case ParamId::MidiPadAftertouchMode: t.padAftertouchMode = clampTo<std::uint8_t>(v, 0, 2); return true;
         case ParamId::MidiAftertouchActive: t.aftertouchActive = on; return true;
         case ParamId::MidiCc1Bypass: t.cc1Bypass = on; return true;
         case ParamId::MidiCc2Bypass: t.cc2Bypass = on; return true;

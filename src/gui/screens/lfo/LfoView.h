@@ -22,5 +22,6 @@ struct LfoTargetsView
     std::string_view name = "NONE"; // the shown name (a stale target keeps its stored name)
     bool none = true;              // no destination
     bool stale = false;            // an FX target whose effect left its slot (LFO-013): text-3 + ⚠
+    bool midi = false;             // use the MIDI pressure mode instead of audio modulation controls
 };
 } // namespace gui::screens

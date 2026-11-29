@@ -52,6 +52,33 @@ TEST_CASE("notes.router: pad 5 in PLAY mode starts track 5 at the block's frame 
     CHECK(r->src(4).voice().mainActive());
 }
 
+TEST_CASE("notes.router: pressure belongs to the press and follows the strongest held pad", "[notes][mod-routes]")
+{
+    auto r = makeRig();
+    r->router.setPadMode(engine::notes::PadMode::Scale);
+    r->router.setSelected(3);
+    REQUIRE(r->router.pushLive(live(0, 100, 60, 0)));
+    REQUIRE(r->router.pushLive(live(1, 100, 60, 1)));
+    r->block();
+    r->router.setSelected(5);
+    auto first = live(0, 95, 60, 0);
+    auto second = live(1, 62, 60, 1);
+    first.pressure = second.pressure = true;
+    REQUIRE(r->router.pushLive(first));
+    REQUIRE(r->router.pushLive(second));
+    r->block();
+    CHECK(r->router.padPressure()[3] == 95);
+    CHECK(r->router.padPressure()[5] == 0);
+    REQUIRE(r->router.blockEvents().size() == 2);
+    CHECK(r->router.blockEvents()[0].kind == NoteKind::Pressure);
+    REQUIRE(r->router.pushLive(live(0, 0, 60, 0)));
+    CHECK(r->router.padPressure()[3] == 62);
+    REQUIRE(r->router.pushLive(live(1, 0, 60, 1)));
+    CHECK(r->router.padPressure()[3] == 0);
+    REQUIRE(r->router.pushLive(second));
+    CHECK(r->router.padPressure()[3] == 0);
+}
+
 TEST_CASE("notes.router: events are applied in frame order (stable), whatever order they arrive in", "[notes]")
 {
     auto r = makeRig();

@@ -892,6 +892,51 @@ TEST_CASE("A.4 CC1 P1 / P2: Pitch Bend / After Touch (fixed), value 0, ACTIVE of
     CHECK(iPb < iOn);
 }
 
+TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift", "[pad-aftertouch]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 71;
+    tx.notes[1] = 4;
+    const bool poly = GENERATE(false, true);
+    tx.padAftertouchMode = poly ? 2 : 1;
+    midiTrack(r, 0, tx);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 2);
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiNote, 84));
+    r.clear();
+    pad.pressure = true;
+    pad.velocity = 76;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    if (poly)
+    {
+        const auto out = r.sent(0xA0);
+        REQUIRE(out.size() == 2);
+        CHECK(out[0].bytes == std::vector<std::uint8_t>{0xA0, 71, 76});
+        CHECK(out[1].bytes == std::vector<std::uint8_t>{0xA0, 75, 76});
+    }
+    else
+    {
+        const auto out = r.sent(0xD0);
+        REQUIRE(out.size() == 1);
+        CHECK(out[0].bytes == std::vector<std::uint8_t>{0xD0, 76});
+    }
+    r.clear();
+    pad.pressure = false;
+    pad.velocity = 0;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    const auto released = r.sent(poly ? 0xA0 : 0xD0);
+    REQUIRE(released.size() == (poly ? 2 : 1));
+    for (const auto& message : released)
+        CHECK(message.bytes.back() == 0);
+}
+
 TEST_CASE("A.4 CC1 P3-6: CC 7 / 1 / 2 / 10 (MIDI); 70 / 71 / 78 / 79 (AS-1)")
 {
     Rig r;

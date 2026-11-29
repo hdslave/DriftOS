@@ -57,6 +57,7 @@ struct LiveNote
     std::uint8_t track = 0, velocity = 0, key = 60, channel = 0, port = 0;
     std::int32_t recordFrames = 0;
     std::int64_t timeNs = 0;
+    bool pressure = false; // velocity holds the pad pressure, including zero
 };
 
 // The tracks' sinks as the router drives them (engine/sources/SourceBank, test rigs).
@@ -98,6 +99,7 @@ public:
     // ---- audio thread ----
     bool push(const NoteEvent&) noexcept;    // producers; false = this block is full
     bool pushLive(const LiveNote&) noexcept; // false = this block's live share is full (the caller keeps it)
+    std::array<std::uint8_t, kTracks> padPressure() const noexcept;
     // MIDI in (engine/midi_rt, plan §9.4): a note On of the MIDI stage at its frame with the semitones it plays
     // (A.3: notes 0–15 → 0, notes 24–72 → note − 48), paired by (port, channel, key) like pushLive's MIDI notes;
     // midiOff releases every track the note plays (several tracks can share a channel, 1.60). False = the block's
@@ -185,9 +187,11 @@ private:
     PadState pads_ {};
     struct HeldPad
     {
-        std::int8_t track = -1; // −1: nothing to release (idle, or a TOGGLE press)
+        std::int8_t track = -1; // −1: the pad has not started a note
         std::int8_t semitones = 0;
         std::int32_t noteId = kNoNote;
+        std::uint8_t pressure = 0;
+        bool toggle = false;
     };
     std::array<HeldPad, base::kPads> heldPads_ {};
     std::array<HeldMidi, kMaxHeldMidi> heldMidi_ {};

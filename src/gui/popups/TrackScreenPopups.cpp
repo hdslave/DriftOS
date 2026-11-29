@@ -21,6 +21,7 @@
 #include "gui/widgets/Message.h"
 #include "gui/widgets/SettingPopup.h"
 #include "base/FxSlot.h"
+#include "base/TrackModRoute.h"
 #include "params/Params.h"
 
 #include <array>
@@ -64,6 +65,7 @@ constexpr ListSpec kLfoShapeList {.id = "lfo.shape", .title = "SHAPE", .source =
 struct SettingKey
 {
     std::string_view label, key;
+    std::string_view opens {};
 };
 
 std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, std::span<const SettingKey> keys)
@@ -75,6 +77,12 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
     {
         SettingRow row;
         row.label = k.label;
+        if (! k.opens.empty())
+        {
+            row.action = true;
+            req.rows.push_back(std::move(row));
+            continue;
+        }
         const auto* p = params::find(k.key);
         const float v = trackParam(h, k.key, t, 0);
         if (p != nullptr && ! p->enumLabels.empty())
@@ -95,7 +103,13 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
     {
         if (row < 0 || row >= static_cast<int>(keys.size()))
             return;
-        const auto key = keys[static_cast<std::size_t>(row)].key;
+        const auto& setting = keys[static_cast<std::size_t>(row)];
+        if (! setting.opens.empty())
+        {
+            h.open(setting.opens);
+            return;
+        }
+        const auto key = setting.key;
         const auto* p = params::find(key);
         if (p != nullptr && ! p->enumLabels.empty())
             setTrackParam(h, key, t, static_cast<float>(option) + static_cast<float>(p->minValue));
@@ -107,8 +121,14 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
 
 constexpr SettingKey kEnvSetting[] = {
     {"ATTACK CURVE", "env.attackCurve"}, {"RELEASE CURVE", "env.releaseCurve"}, {"RETRIGGER", "env.retrigger"}};
-constexpr SettingKey kLfoSetting[] = {
-    {"MODE", "lfo.triggerMode"}, {"TRIGGER ON", "lfo.triggerOn"}, {"RANDOM START", "lfo.randomSeeds"}};
+constexpr SettingKey kLfoMode {"MODE", "lfo.triggerMode"};
+constexpr SettingKey kLfoTrigger {"TRIGGER ON", "lfo.triggerOn"};
+constexpr SettingKey kLfoRandom {"RANDOM START", "lfo.randomSeeds"};
+constexpr SettingKey kAudioLfoSetting[] = {
+    kLfoMode, kLfoTrigger, kLfoRandom,
+    {"ENV DEST", {}, "lfo.envelopeDestination"}, {"ENV DEPTH", "lfo.envelopeDepth"}, {"ENV DECAY", "lfo.envelopeDecay"},
+    {"AT DEST", {}, "lfo.aftertouchDestination"}, {"AT DEPTH", "lfo.aftertouchDepth"}};
+constexpr SettingKey kMidiLfoSetting[] = {kLfoMode, kLfoTrigger, kLfoRandom, {"AT MODE", "midi.padAftertouchMode"}};
 
 std::unique_ptr<PopupWidget> makeEnvSetting(const PopupSpec& s, ScreenHost& h)
 {
@@ -116,7 +136,9 @@ std::unique_ptr<PopupWidget> makeEnvSetting(const PopupSpec& s, ScreenHost& h)
 }
 std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
 {
-    return settingOf(h, s.title, kLfoSetting);
+    const auto* view = h.viewAs<screens::LfoTargetsView>("lfo.targets");
+    return view != nullptr && view->midi ? settingOf(h, s.title, kMidiLfoSetting)
+                                        : settingOf(h, s.title, kAudioLfoSetting);
 }
 
 // ---- GRID SLICE: 2 … 64; a count change that discards edited points asks first (UI-296).
@@ -177,8 +199,25 @@ std::string_view targetGroup(int id) noexcept
 
 std::unique_ptr<PopupWidget> makeLfoDestination(const PopupSpec& s, ScreenHost& h)
 {
-    const bool second = s.id == "lfo.destination2";
-    const auto* v = h.viewAs<screens::LfoTargetsView>(second ? "lfo.targets2" : "lfo.targets");
+    using Route = base::TrackModRoute;
+    auto route = Route::Lfo;
+    std::string_view key = "lfo.targets";
+    if (s.id == "lfo.destination2")
+    {
+        route = Route::LfoSecond;
+        key = "lfo.targets2";
+    }
+    else if (s.id == "lfo.envelopeDestination")
+    {
+        route = Route::Envelope;
+        key = "lfo.envelopeTargets";
+    }
+    else if (s.id == "lfo.aftertouchDestination")
+    {
+        route = Route::Aftertouch;
+        key = "lfo.aftertouchTargets";
+    }
+    const auto* v = h.viewAs<screens::LfoTargetsView>(key);
     if (v == nullptr)
         return nullptr;
     ListRequest req;
@@ -188,7 +227,9 @@ std::unique_ptr<PopupWidget> makeLfoDestination(const PopupSpec& s, ScreenHost& 
         req.items.push_back({target.name, targetGroup(target.id), {}, target.id});
     req.current = v->none ? 0 : v->current;
     const int t = track0(h);
-    req.onChoose = [&h, t, second](int, const ListItem& it) { h.command({"lfo.setDestination", t, it.value, second}); };
+    req.onChoose = [&h, t, route](int, const ListItem& it) {
+        h.command({"lfo.setDestination", t, it.value, static_cast<int>(route)});
+    };
     return std::make_unique<ListPopup>(std::move(req));
 }
 
@@ -378,6 +419,8 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::List, .id = "slice.grid", .title = "GRID SLICE", .create = &makeSliceGrid});
     r.add({.kind = K::List, .id = "lfo.destination", .title = "DESTINATION", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.destination2", .title = "DESTINATION 2", .create = &makeLfoDestination});
+    r.add({.kind = K::List, .id = "lfo.envelopeDestination", .title = "ENV DEST", .create = &makeLfoDestination});
+    r.add({.kind = K::List, .id = "lfo.aftertouchDestination", .title = "AT DEST", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "motion.addParameter", .title = "ADD PARAMETER", .create = &makeAddParameter});
     r.add({.kind = K::List, .id = "browse.filterType", .title = "FILTER TYPE", .create = &makeFilterType});
     r.add({.kind = K::Setting, .id = "browse.setting", .title = "SETTING", .create = &makeBrowseSetting});

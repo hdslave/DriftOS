@@ -42,6 +42,8 @@ void MidiStage::prepare(double sampleRate) noexcept
     startedOnce_ = false;
     blockStart_ = 0;
     noteMask_ = 0;
+    padOutput_ = {};
+    padChannelPressure_ = {};
     remoteScene_ = -1;
     activityAt_.fill(-(1LL << 40));
     for (int p = 0; p < kMaxPorts; ++p)
@@ -258,6 +260,8 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     if (! live)
         return;
     noteMask_ = exchangeBits(noteMask_, a, b);
+    for (auto& pad : padOutput_)
+        pad.track = exchangedTrack(pad.track, a, b);
     outSched_.exchangeOwners(a, b);
 }
 

@@ -556,7 +556,8 @@ void Engine::stepProducers() noexcept
 void Engine::stepModulation() noexcept
 {
     auto& b = *b_;
-    lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_);
+    const auto pressure = router_.padPressure();
+    lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure);
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
     seq::applyFxLocks(router_, fx_);

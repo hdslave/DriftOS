@@ -26,12 +26,20 @@ namespace app::track
 {
 namespace
 {
+using Route = base::TrackModRoute;
 constexpr int kFxUnits = base::kInsertsPerTrack;
 constexpr std::array<std::string_view, 3> kFirstGroups {"PLAYBACK", "AMP ENV", "AMP ENVELOPE"};
+constexpr std::string_view kRouteNames[] = {"LFO DESTINATION", "LFO DESTINATION 2", "ENV DEST", "AT DEST"};
+static_assert(model::kTrackModDestinations.size() == static_cast<std::size_t>(Route::Count));
 
 bool midiType(model::TrackType t) noexcept
 {
     return t == model::TrackType::Midi || t == model::TrackType::As1;
+}
+
+bool mixerOrFx(const params::ParamSpec& spec) noexcept
+{
+    return spec.group == "MIXER" || spec.group == "FX";
 }
 
 int fxParamOf(int unit, int k) noexcept
@@ -56,9 +64,10 @@ struct LfoPart
     explicit LfoPart(Shared& s) : sh(s) {}
     Shared& sh;
     std::vector<gui::screens::LfoTarget> targets;
+    std::vector<gui::screens::LfoTarget> mixerFxTargets;
     std::vector<std::string> names; // the FX rows' names (stable until the next rebuild)
-    std::array<gui::screens::LfoTargetsView, 2> views;
-    std::array<std::string, 2> shown;
+    std::array<gui::screens::LfoTargetsView, model::kTrackModDestinations.size()> views;
+    std::array<std::string, model::kTrackModDestinations.size()> shown;
     std::uint64_t builtFor = ~0ull;
 
     std::uint64_t keyOf(const model::Track& t) const noexcept
@@ -119,9 +128,14 @@ struct LfoPart
                 }
         addGroup([](const params::ParamSpec& p) { return p.group == "MIXER"; });
         addGroup([&](const params::ParamSpec& p) { return ! first(p) && p.group != "MIXER"; });
+        mixerFxTargets.clear();
+        if (! midi && t.type != model::TrackType::Sample)
+            for (const auto& target : targets)
+                if (target.id < 0 || mixerOrFx(params::spec(static_cast<params::ParamId>(target.id))))
+                    mixerFxTargets.push_back(target);
     }
 
-    const gui::screens::LfoTargetsView* fill(bool second)
+    const gui::screens::LfoTargetsView* fill(Route route)
     {
         const auto& t = sh.project().scenes[static_cast<std::size_t>(sh.scene())].tracks[static_cast<std::size_t>(sh.track())];
         if (const auto k = keyOf(t); k != builtFor)
@@ -129,13 +143,16 @@ struct LfoPart
             build(t);
             builtFor = k;
         }
-        const auto slot = static_cast<std::size_t>(second);
+        const auto slot = static_cast<std::size_t>(route);
         auto& view = views[slot];
         view = {};
         view.targets = targets;
-        if (second && midiType(t.type))
-            view.targets = view.targets.first(1); // the MIDI stage does not consume LFO modulation
-        const auto& dest = second ? t.lfo.destination2 : t.lfo.destination;
+        view.midi = midiType(t.type);
+        if (route != Route::Lfo && view.midi)
+            view.targets = view.targets.first(1); // these routes feed the audio modulation matrix
+        else if ((route == Route::Envelope || route == Route::Aftertouch) && t.type != model::TrackType::Sample)
+            view.targets = mixerFxTargets;
+        const auto& dest = t.lfo.*model::kTrackModDestinations[slot];
         if (dest.empty())
             return &view;
         view.none = false;
@@ -164,24 +181,30 @@ struct LfoPart
 void registerLfo(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<LfoPart>(sh);
-    r.addView("lfo.targets", [part] { return static_cast<const void*>(part->fill(false)); });
-    r.addView("lfo.targets2", [part] { return static_cast<const void*>(part->fill(true)); });
+    r.addView("lfo.targets", [part] { return static_cast<const void*>(part->fill(Route::Lfo)); });
+    r.addView("lfo.targets2", [part] { return static_cast<const void*>(part->fill(Route::LfoSecond)); });
+    r.addView("lfo.envelopeTargets", [part] { return static_cast<const void*>(part->fill(Route::Envelope)); });
+    r.addView("lfo.aftertouchTargets", [part] { return static_cast<const void*>(part->fill(Route::Aftertouch)); });
     r.addCommand("lfo.setDestination", [part](const gui::UiCommand& c) {
         const int scene = part->sh.scene(), track = c.a & (base::kTracks - 1);
-        if (c.b >= params::kParamCount || c.c < 0 || c.c > 1)
+        if (c.b >= params::kParamCount || c.c < 0 || c.c >= static_cast<int>(Route::Count))
             return false;
-        const bool second = c.c == 1;
+        const auto route = static_cast<Route>(c.c);
+        const auto slot = static_cast<std::size_t>(route);
         const auto& current = part->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-        const auto& dest = second ? current.lfo.destination2 : current.lfo.destination;
+        const auto& dest = current.lfo.*model::kTrackModDestinations[slot];
         const auto* spec = c.b < 0 ? nullptr : &params::spec(static_cast<params::ParamId>(c.b));
         if (spec != nullptr && (! spec->has(params::kLfoTarget) ||
-                                (second && (midiType(current.type) || spec->key.starts_with("midi.")))))
+                                (route != Route::Lfo && (midiType(current.type) || spec->key.starts_with("midi.")))))
+            return false;
+        if (spec != nullptr && (route == Route::Envelope || route == Route::Aftertouch) &&
+            current.type != model::TrackType::Sample && ! mixerOrFx(*spec))
             return false;
         const auto key = spec == nullptr ? std::string_view {} : spec->key;
         if (key == dest)
             return false;
-        part->sh.bus().execute(edit::makeSetValue(second ? "LFO DESTINATION 2" : "LFO DESTINATION",
-                                                 domain::lfoDestination(scene, track, second), std::string(key),
+        part->sh.bus().execute(edit::makeSetValue(kRouteNames[slot],
+                                                 domain::lfoDestination(scene, track, route), std::string(key),
                                                  edit::Coalesce::Yes));
         return true;
     });

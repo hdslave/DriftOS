@@ -138,6 +138,17 @@ int Performer::padPress(int pad, int rawVelocity) noexcept
     return bridge_->postNote(n) ? v : 0;
 }
 
+void Performer::padPressure(int pad, int pressure) noexcept
+{
+    if (pad < 0 || pad >= base::kPads || bridge_ == nullptr)
+        return;
+    engine::notes::LiveNote n;
+    n.pad = static_cast<std::int8_t>(pad);
+    n.velocity = static_cast<std::uint8_t>(std::clamp(pressure, 0, 127)); // lint-ok: MIDI pressure range
+    n.pressure = true;
+    bridge_->postNote(n);
+}
+
 void Performer::padRelease(int pad) noexcept
 {
     if (pad < 0 || pad >= base::kPads || bridge_ == nullptr || direct_)

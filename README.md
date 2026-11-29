@@ -44,6 +44,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   insert delay adapted to the bus.
 - **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
   DESTINATION 2 and DEPTH 2.
+- **Envelope and aftertouch routing** lives under LFO → SETTING. Audio tracks have ENV DEST and AT DEST
+  with independent bipolar depths. ENV DECAY sets a retriggered decay time or follows the sample amp envelope at AMP.
+  MIDI and AS-1 tracks offer live pad pressure under AT MODE (OFF, CHANNEL, or POLY).
 - **TRACK MENU MIXER** shows the track meter and puts VOLUME, PAN and SEND on the encoders. Tap the focused
   card to open MIXER.
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates

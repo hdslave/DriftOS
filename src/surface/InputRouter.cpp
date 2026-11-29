@@ -197,9 +197,11 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         }
         if (press || release)
             pads_.pad(hal::indexOf(c) - 1, e.value, press, nowMs);
+        else if (e.kind == Kind::Pressure)
+            perf_.padPressure(hal::indexOf(c) - 1, e.value);
         if ((cap & kSharePads) != 0)
             shell_.forward(e, nowMs);
-        return; // pressure: no consumer yet
+        return;
     }
     if (hal::isStep(c) && (press || release))
     {

@@ -47,6 +47,8 @@ enum class ModSource : std::uint8_t // ascending Override priority: the live str
     Motion,
     Ribbon,
     LfoSecond,
+    Envelope,
+    Aftertouch,
     Count
 };
 enum class ModKind : std::uint8_t
@@ -55,7 +57,7 @@ enum class ModKind : std::uint8_t
     Override // replaces the base (absolute normalised value 0–1)
 };
 
-constexpr int kModDestsPerTrack = 9;
+constexpr int kModDestsPerTrack = 11;
 constexpr int kModSources = static_cast<int>(ModSource::Count);
 constexpr params::ParamId kNoDest = params::ParamId::Count_;
 

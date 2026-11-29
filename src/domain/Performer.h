@@ -83,6 +83,7 @@ public:
     // The velocity posted (0 = nothing: no hit, or the queue was full). With direct pads the velocity the fast path
     // posted, nothing is posted here.
     int padPress(int pad, int rawVelocity) noexcept;
+    void padPressure(int pad, int pressure) noexcept;
     void padRelease(int pad) noexcept;
     void setPadMode(PadMode m) noexcept;
     void setSelected(int track) noexcept;

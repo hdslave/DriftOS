@@ -2,6 +2,7 @@
 #include "engine/Engine.h"
 #include "engine/midi_rt/MidiStage.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::midi_rt
@@ -11,6 +12,7 @@ namespace
 using model::LockSlot;
 constexpr int kCcPb = 128, kCcAt = 129; // the ON CHANGE cache's slots of pitch bend and aftertouch
 constexpr int kBendCentre = 8192;
+constexpr std::uint8_t kChannelPressure = 1, kPolyPressure = 2;
 constexpr std::array<LockSlot, kCcSlots> kCcLocks {LockSlot::Cc1P3, LockSlot::Cc1P4, LockSlot::Cc1P5, LockSlot::Cc1P6,
                                                    LockSlot::Cc2P1, LockSlot::Cc2P2, LockSlot::Cc2P3, LockSlot::Cc2P4,
                                                    LockSlot::Cc2P5, LockSlot::Cc2P6};
@@ -131,18 +133,38 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {
             outSched_.trackNotesOff(t);
+            for (auto& pad : padOutput_)
+                if (pad.track == t)
+                    pad = {};
+            continue;
+        }
+        auto* pad = e.source == notes::NoteSource::Pad && e.pad >= 0 && e.pad < base::kPads
+                        ? &padOutput_[static_cast<std::size_t>(e.pad)] : nullptr;
+        const std::int64_t at = blockStart_ + e.frame;
+        if (pad != nullptr && pad->noteId == e.noteId &&
+            (e.kind == notes::NoteKind::Pressure || e.kind == notes::NoteKind::Off))
+        {
+            const auto pressure = e.kind == notes::NoteKind::Pressure ? e.velocity : std::uint8_t{0};
+            if (pad->mode == kPolyPressure && pressure != pad->pressure)
+                for (int key : pad->keys)
+                    for (int port = 0; key >= 0 && port < kMaxPorts; ++port)
+                        if (((ports & pad->ports) >> port & 1u) != 0 && outSched_.sounding(port, pad->channel, key))
+                            outSched_.message(port, static_cast<std::uint8_t>(0xA0 | pad->channel),
+                                              static_cast<std::uint8_t>(key), pressure, 3, at);
+            pad->pressure = pressure;
+            if (e.kind == notes::NoteKind::Off)
+                *pad = {};
             continue;
         }
         if (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half)
             continue; // Off: the LENGTH gate ends the note (the sequencer's gate has the same length)
         const auto& s = tracks_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(t)];
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
-        const std::int64_t at = blockStart_ + e.frame;
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
         if (! s.cc1Bypass && s.pitchBendActive)
             sendCc(ports, ch, kCcPb, lockOr(e, LockSlot::PitchBend, static_cast<int>(s.pitchBend)) + kBendCentre, at);
-        if (! s.cc1Bypass && s.aftertouchActive)
+        if (! s.cc1Bypass && s.aftertouchActive && (pad == nullptr || s.padAftertouchMode != kChannelPressure))
             sendCc(ports, ch, kCcAt, lockOr(e, LockSlot::Aftertouch, static_cast<int>(s.aftertouch)), at);
         for (int i = 0; i < kCcSlots; ++i)
         {
@@ -176,7 +198,36 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                 if (m & 1u)
                     outSched_.note(static_cast<int>(p), ch, n, vel, at, length, t);
         }
+        if (pad != nullptr)
+            *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
     }
+}
+
+void MidiStage::publishPadChannelPressure(std::uint32_t ports) noexcept
+{
+    decltype(padChannelPressure_) next {};
+    if (out_[static_cast<std::size_t>(Enable::NoteCc)])
+        for (const auto& pad : padOutput_)
+        {
+            if (pad.mode != kChannelPressure || pad.pressure == 0)
+                continue;
+            for (int p = 0; p < kMaxPorts; ++p)
+            {
+                if (((ports & pad.ports) >> p & 1u) == 0)
+                    continue;
+                for (int key : pad.keys)
+                    if (key >= 0 && outSched_.sounding(p, pad.channel, key))
+                        next[static_cast<std::size_t>(p)][pad.channel] =
+                            std::max(next[static_cast<std::size_t>(p)][pad.channel], pad.pressure);
+            }
+        }
+    if (next == padChannelPressure_)
+        return;
+    for (std::size_t p = 0; p < next.size(); ++p)
+        for (std::size_t ch = 0; ch < next[p].size(); ++ch)
+            if (next[p][ch] != padChannelPressure_[p][ch] && (ports >> p & 1u) != 0)
+                sendCc(1u << p, static_cast<int>(ch), kCcAt, next[p][ch], blockStart_);
+    padChannelPressure_ = next;
 }
 
 void MidiStage::processOut(const BlockContext& ctx) noexcept
@@ -191,6 +242,9 @@ void MidiStage::processOut(const BlockContext& ctx) noexcept
         {
             generation_[static_cast<std::size_t>(p)] = g;
             outSched_.allNotesOff(p);
+            padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
+            for (auto& pad : padOutput_)
+                pad.ports &= ~(1u << p);
             for (auto& ch : ccCache_[static_cast<std::size_t>(p)])
                 ch.fill(-1);
         }
@@ -198,9 +252,13 @@ void MidiStage::processOut(const BlockContext& ctx) noexcept
     auto& ts = engine_->transport();
     const auto& tr = ts.transport();
     if (ctx.stoppedThisBlock || ts.hardStopThisBlock() || tr.restartedThisBlock())
+    {
         outSched_.allNotesOff(); // the hanging-note guard: stop (a restart stopped too)
+        padOutput_ = {};
+    }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);
+    publishPadChannelPressure(ports);
     const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
                               out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
     const double at = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;

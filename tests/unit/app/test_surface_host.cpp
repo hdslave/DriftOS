@@ -2,6 +2,7 @@
 // shell and its screens. The chords open the real screens (with their breadcrumb parent), the capture masks hand the
 // screens their keys, and the status row follows REC and the MUTE key.
 #include "app/GuiHost.h"
+#include "app/EngineHost.h"
 #include "app/SurfaceHost.h"
 
 #include "edit/CommandBus.h"
@@ -81,6 +82,22 @@ TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach 
     r.tap(Control::Rec);
     r.frame();
     CHECK(r.gui.shell().state().recArmed);
+}
+
+TEST_CASE("surface in the app: panel pad pressure reaches the audio engine and clears on release", "[mod-routes]")
+{
+    edit::CommandBus bus;
+    app::EngineHost engine(2, 0, 44100.0);
+    app::GuiHost gui(bus, &engine, {});
+    const auto pad = [&](Kind kind, std::int16_t value) {
+        gui.control({.kind = kind, .control = Control::Pad1, .value = value, .source = hal::kSourcePanel}, 1000.0);
+        engine.engine().processBlock();
+    };
+    pad(Kind::Press, 110);
+    pad(Kind::Pressure, 83);
+    CHECK(engine.engine().router().padPressure()[0] == 83);
+    pad(Kind::Release, 0);
+    CHECK(engine.engine().router().padPressure()[0] == 0);
 }
 
 TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad at its level")

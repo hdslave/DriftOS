@@ -199,6 +199,50 @@ TEST_CASE("LFO SHIFT binds the second destination and depth while retaining fine
     CHECK(fx.values.get("lfo.speed", scope) == Catch::Approx(21.1f));
 }
 
+TEST_CASE("track popups: LFO settings opens ENV DEST and pad aftertouch controls", "[popups][mod-routes]")
+{
+    PopupFixture fx;
+    using Kind = hal::ControlEvent::Kind;
+    const std::vector<gui::screens::LfoTarget> targets {{"NONE", -1}, {"PAN", 2}};
+    gui::screens::LfoTargetsView view;
+    view.targets = targets;
+    fx.views["lfo.envelopeTargets"] = &view;
+    fx.views["lfo.aftertouchTargets"] = &view;
+    REQUIRE(fx.shell->open("lfo.setting"));
+    fx.settle();
+    fx.selector(Kind::Turn, 3);
+    fx.selector(Kind::Press); // ENV DEST
+    REQUIRE(fx.shell->popupDepth() == 2);
+    REQUIRE(fx.list() != nullptr);
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press);
+    REQUIRE(fx.sent.size() == 1);
+    CHECK(fx.sent[0] == "lfo.setDestination 0 2 2");
+    fx.selector(Kind::Turn, 3);
+    fx.selector(Kind::Press); // AT DEST
+    REQUIRE(fx.list() != nullptr);
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press);
+    REQUIRE(fx.sent.size() == 2);
+    CHECK(fx.sent[1] == "lfo.setDestination 0 2 3");
+}
+
+TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[popups][mod-routes]")
+{
+    PopupFixture fx;
+    using Kind = hal::ControlEvent::Kind;
+    gui::screens::LfoTargetsView view;
+    view.midi = true;
+    fx.views["lfo.targets"] = &view;
+    REQUIRE(fx.shell->open("lfo.setting"));
+    fx.settle();
+    fx.selector(Kind::Turn, 3); // AT MODE
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Turn, 2);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("midi.padAftertouchMode", fx.shell->state().trackScope()) == 2.0f);
+}
+
 TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the command id", "[popups]")
 {
     PopupFixture fx;

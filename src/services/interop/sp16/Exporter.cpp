@@ -354,6 +354,10 @@ void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& sa
     l.shape = std::string(*spelling(in.lfo.shape, kShapes));
     if (! in.lfo.destination2.empty())
         c.lost(lp + "destination2", in.lfo.destination2, "", "second LFO routing uses the native project format", As);
+    if (! in.lfo.envelopeDestination.empty())
+        c.lost(lp + "envelopeDestination", in.lfo.envelopeDestination, "", "envelope routing uses the native project format", As);
+    if (! in.lfo.aftertouchDestination.empty())
+        c.lost(lp + "aftertouchDestination", in.lfo.aftertouchDestination, "", "pad pressure routing uses the native project format", As);
     l.triggerMode = std::string(*spelling(in.lfo.triggerMode, kLfoTriggerModes));
     {
         // Observed: "Pad", "Full" (STEP); FULL & HALF assumed "FullAndHalf"; the spec's "Step"/"Both" when the
@@ -371,6 +375,8 @@ void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& sa
 
     // MIDI (every track holds it, as the stock).
     const auto& m = in.midi;
+    if (m.padAftertouchMode != 0)
+        c.lost(path + kArrow + "AT MODE", "pad pressure enabled", "", "live pad pressure uses the native project format", As);
     auto& n = out.midiNote ? *out.midiNote : out.midiNote.emplace();
     n.note1 = m.notes[0];
     n.note2 = m.notes[1];

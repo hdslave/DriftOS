@@ -56,6 +56,7 @@ struct NoteEvent
     std::int32_t recordFrames = 0;   // live pads: where a recording places the hit, frames from the block's start
     float value = 0.0f;              // Bend / Pressure / Cc / Expr
     const LockSet* locks = nullptr;  // null = no locks (pads)
+    std::int8_t pad = -1;            // physical pad for live notes and their pressure
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.
