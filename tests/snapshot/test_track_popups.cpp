@@ -215,7 +215,7 @@ TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, t
     fx.settle();
     bool hint = false;
     for (const auto& c : fx.dl.commands())
-        if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "NO .CLAP PLUG-INS IN /data/Plugins")
+        if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "NO PLUG-INS IN /data/Plugins")
             hint = true;
     CHECK(hint);
     CHECK(fx.list()->focusedItem() == 0); // NONE: the hint row is not a choice
