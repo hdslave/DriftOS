@@ -191,8 +191,11 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                 const auto& settings = settings_[scene_][pads_.selected];
                 if (settings.midiScaleType == model::scales::kDrumMap && isNoteTrack(settings.type))
                 {
+                    const auto drum = settings.drumNotes[static_cast<std::size_t>(pad)];
+                    if (drum == model::scales::kDrumOff)
+                        return true;
                     semis = scalePadSemitones(settings, pad);
-                    e.drumNote = static_cast<std::int8_t>(settings.drumNotes[static_cast<std::size_t>(pad)]);
+                    e.drumNote = static_cast<std::int8_t>(drum);
                 }
                 else
                     semis += scalePadSemitones(settings, pad);

@@ -63,8 +63,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   find the addresses by name.
 - **Drum Maps** are available in MIDI SET SCALE. Choose a pad with encoder 1 or touch, then set its MIDI note
   with encoder 3. In SCALE pad mode it plays the assigned note.
-- **Files** in UTILITY → SYSTEM opens the library and removable storage, with copy and folder creation.
-  IMPORT TO TRACK on a MIDI file replaces only the selected track from the current pattern and can be undone.
+- **Files** in UTILITY → SYSTEM browses the library and removable storage. Mark files to copy or move them
+  together. Rename and move show the affected native projects before relinking samples. Trash entries can
+  be put back at their original paths. FIND UNUSED SAMPLES checks the open project, saved projects, and
+  stock projects on mounted storage. IMPORT TO TRACK inserts a MIDI file into the selected track.
+- **Tristan's version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
+  modulation, key and MIDI extensions are restored from matching units after a stock edit.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
   MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
   gets darker.

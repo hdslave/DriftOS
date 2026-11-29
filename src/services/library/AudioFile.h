@@ -95,6 +95,8 @@ struct AudioFileInfo
     bool truncated = false;                         // the header promises more frames than the file holds
     std::optional<std::int64_t> loopStart, loopEnd; // first sustain/sample loop, source frames (WAV smpl, AIFF INST)
 
+    std::optional<int> rootNote; // embedded MIDI note (WAV smpl or AIFF INST)
+
     double seconds() const noexcept { return sampleRate > 0 ? static_cast<double>(frames) / sampleRate : 0.0; }
 };
 

@@ -444,6 +444,13 @@ Result<Node> decodeTree(std::span<const std::byte> bytes, const Limits& limits, 
     return root;
 }
 
+std::vector<std::byte> encodeVar(const Var& v)
+{
+    Writer writer;
+    writer.var(v);
+    return std::move(writer.out);
+}
+
 std::vector<std::byte> encodeTree(const Node& n)
 {
     Writer w;

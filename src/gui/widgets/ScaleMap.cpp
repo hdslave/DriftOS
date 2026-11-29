@@ -88,7 +88,10 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
         {
             const int note = drums ? m.drumNotes[static_cast<std::size_t>(pd)]
                                    : params::display::scales::midiPadNote(pd, m.mask, m.rootNote, m.area);
-            std::snprintf(lab, sizeof lab, "%s%d", names[note % 12], note / 12);
+            if (note < 0 || note > 127)
+                std::snprintf(lab, sizeof lab, "%s", "OFF");
+            else
+                std::snprintf(lab, sizeof lab, "%s%d", names[note % 12], note / 12);
         }
         else
         {

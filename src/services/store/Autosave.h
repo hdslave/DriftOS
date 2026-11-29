@@ -60,6 +60,8 @@ public:
     void tick(double nowMs, bool playing); // message thread
     bool writeNow();                       // starts a write; false when nothing is unsaved or one runs
     base::Result<void> writeBlocking();    // waits for a write in flight, then writes on the caller if needed
+    void waitForWrite();                    // finish the current write, keeping pending edits
+    void refreshBase();                     // a maintenance edit changed the saved bundle
     void onSaved();                        // the user saved the bundle: the copy is stale
 
     bool busy() const noexcept { return job_ != nullptr; }

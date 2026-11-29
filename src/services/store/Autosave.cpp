@@ -189,11 +189,7 @@ bool Autosave::writeNow()
 
 Result<void> Autosave::writeBlocking()
 {
-    if (job_)
-    {
-        job_->thread.join();
-        finish();
-    }
+    waitForWrite();
     if (! unsaved())
         return {};
     std::error_code ec;
@@ -224,15 +220,22 @@ void Autosave::finish()
         onWritten(job->result);
 }
 
-void Autosave::onSaved()
+void Autosave::waitForWrite()
 {
     if (job_)
     {
         job_->thread.join();
         finish();
     }
+}
+
+void Autosave::refreshBase() { base_ = stampOf(bundle_); }
+
+void Autosave::onSaved()
+{
+    waitForWrite();
     discardCopy();
-    base_ = stampOf(bundle_);
+    refreshBase();
     pending_ = {};
     pendingSinceMs_.reset();
 }

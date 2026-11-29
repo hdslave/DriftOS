@@ -1,0 +1,434 @@
+#include "services/interop/sp16/TristanSidecar.h"
+
+#include "base/Limits.h"
+#include "model/Scales.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+
+namespace services::interop::sp16
+{
+namespace
+{
+using ExtrasMask = std::set<std::pair<std::string, std::string>>;
+using Hashes = std::map<std::string, std::uint64_t>;
+
+const Node* child(const Node* n, std::string_view name)
+{
+    if (n == nullptr)
+        return nullptr;
+    const auto it = std::find_if(n->children.begin(), n->children.end(), [&](const Node& c) { return c.type == name; });
+    return it == n->children.end() ? nullptr : &*it;
+}
+
+const Var* property(const Node* node, std::string_view key) { return node == nullptr ? nullptr : node->prop(key); }
+
+std::string_view string(const Node* node, std::string_view key)
+{
+    const auto* v = property(node, key);
+    return v != nullptr && v->t == Var::T::String ? std::string_view(v->s) : std::string_view {};
+}
+
+int integer(const Node* node, std::string_view key, int fallback = 0)
+{
+    const auto* v = property(node, key);
+    if (v == nullptr)
+        return fallback;
+    if (v->isBool())
+        return v->t == Var::T::True ? 1 : 0;
+    if (! v->isNumber() || ! std::isfinite(v->number()) || v->number() < -32768 || v->number() > 32767)
+        return fallback;
+    return static_cast<int>(v->number());
+}
+
+bool indexed(const Node& node, std::string_view type, int limit)
+{
+    const auto [name, index] = splitSuffix(node.type);
+    return name == type && index && *index >= 0 && *index < limit;
+}
+
+std::string pathOf(std::string_view parent, std::string_view name)
+{
+    return parent.empty() ? std::string(name) : std::string(parent) + "/" + std::string(name);
+}
+
+struct Fingerprint
+{
+    // The initial value and multiplier are fixed by the version 1 wire format.
+    std::uint64_t value = 1469598103934665603ull;
+    void byte(unsigned char b) { value = (value ^ b) * 1099511628211ull; }
+    void text(std::string_view s)
+    {
+        for (char b : s)
+            byte(static_cast<unsigned char>(b));
+        byte(0);
+    }
+    void encoded(const Var& v)
+    {
+        for (auto b : encodeVar(v))
+            byte(std::to_integer<unsigned char>(b));
+    }
+};
+
+bool positionProperty(std::string_view key)
+{
+    return key == "projectFilePath" || key == "sceneIndex" || key == "patternIndex";
+}
+
+void hashUnit(const Node& n, std::string_view path, const ExtrasMask& mask, Fingerprint& h, Hashes& units)
+{
+    h.text(n.type);
+    for (const auto& [name, value] : n.props)
+    {
+        if ((path.empty() && positionProperty(name)) || mask.contains({std::string(path), name}))
+            continue;
+        h.text(name);
+        h.encoded(value);
+    }
+    for (const auto& c : n.children)
+    {
+        const auto next = pathOf(path, c.type);
+        if (mask.contains({next, {}}))
+            continue;
+        const bool separate = (path.empty() && (indexed(c, "SceneData", base::kScenes) ||
+                                                splitSuffix(c.type).first == "ArrangementData")) ||
+                              (path.find('/') == std::string_view::npos && path.starts_with("SceneData") &&
+                               (indexed(c, "TrackData", base::kTracks) || indexed(c, "PatternData", base::kPatterns)));
+        if (separate)
+        {
+            Fingerprint unit;
+            hashUnit(c, next, mask, unit, units);
+            units.emplace(next, unit.value);
+        }
+        else
+            hashUnit(c, next, mask, h, units);
+    }
+}
+
+std::string unitOf(std::string_view path)
+{
+    if (path.starts_with("ArrangementData"))
+        return std::string(path.substr(0, path.find('/')));
+    if (! path.starts_with("SceneData"))
+        return {};
+    const auto sceneEnd = path.find('/');
+    if (sceneEnd == std::string_view::npos)
+        return std::string(path);
+    const auto leaf = path.substr(sceneEnd + 1);
+    return std::string(path.substr(0, leaf.starts_with("TrackData") || leaf.starts_with("PatternData")
+                                         ? path.find('/', sceneEnd + 1) : sceneEnd));
+}
+
+Node* target(Node& tree, std::string_view path)
+{
+    Node* n = &tree;
+    while (! path.empty())
+    {
+        const auto sep = path.find('/');
+        const auto key = path.substr(0, sep);
+        const auto at = std::find_if(n->children.begin(), n->children.end(), [&](const Node& c) { return c.type == key; });
+        if (at == n->children.end())
+            return nullptr;
+        n = &*at;
+        if (sep == std::string_view::npos)
+            break;
+        path.remove_prefix(sep + 1);
+    }
+    return n;
+}
+
+bool significant(const Node* n, std::string_view path, const model::Project& project)
+{
+    if (n == nullptr)
+        return false;
+    if (! string(child(n, "PlaybackData"), "audioSourceUrl").empty())
+        return true;
+    const auto slash = path.find('/');
+    if (slash == std::string_view::npos || ! indexed(*n, "PatternData", base::kPatterns))
+        return false;
+    const auto [prefix, scene] = splitSuffix(path.substr(0, slash));
+    if (prefix != "SceneData" || ! scene || *scene < 0 || *scene >= base::kScenes)
+        return false;
+    const auto pattern = *splitSuffix(n->type).second;
+    const auto& p = project.scenes[static_cast<std::size_t>(*scene)].patterns[static_cast<std::size_t>(pattern)];
+    return ! p.locks.empty() || std::any_of(p.cells.begin(), p.cells.end(), [](const auto& track) {
+        return std::any_of(track.begin(), track.end(), [](const auto& step) { return ! step.empty(); });
+    });
+}
+
+int camelot(std::string_view text)
+{
+    if (text.size() < 2 || text.size() > 3 || (text.back() != 'A' && text.back() != 'B'))
+        return 0;
+    int n = 0;
+    const auto end = text.data() + text.size() - 1;
+    const auto r = std::from_chars(text.data(), end, n);
+    return r.ec == std::errc{} && r.ptr == end && n >= 1 && n <= 12 ? 2 * n - (text.back() == 'A' ? 1 : 0) : 0;
+}
+
+template <typename Array> void fxValues(const Var* value, Array& slots)
+{
+    if (value == nullptr || value->t != Var::T::Array)
+        return;
+    for (std::size_t k = 0; k < std::min(value->a.size(), slots.size()); ++k)
+    {
+        const auto& v = value->a[k];
+        const auto* n = v.t == Var::T::Array && v.a.size() == 2 ? &v.a[1] : &v;
+        if (n->isNumber() && std::isfinite(n->number()))
+            slots[k] = std::clamp(n->number(), 0.0, 1.0);
+    }
+}
+
+bool effect(const Node* n, model::EffectSlot& slot, bool extensionSlot)
+{
+    using T = model::EffectType;
+    auto name = string(n, "effectType");
+    if (name.starts_with("FxType_"))
+        name.remove_prefix(7);
+    constexpr std::pair<std::string_view, T> names[] {
+        {"Chorus", T::Chorus}, {"Flanger", T::Flanger}, {"Phaser", T::Phaser},
+        {"ParametricEq", T::ParametricEq2}, {"MultiModeFilter", T::MultiModeFilter}, {"Delay", T::InsertDelay},
+        {"Reverb", T::Reverb}, {"LoFi", T::LoFi}, {"Distortion", T::Distortion}, {"Compressor", T::Compressor},
+        {"Ducker", T::Ducker}, {"RingMod", T::RingMod}, {"Tremolo", T::Tremolo}, {"AutoPan", T::AutoPan},
+        {"AutoWah", T::AutoWah}, {"TapeEcho", T::TapeEcho}, {"Sp16Limiter", T::Limiter},
+        {"Sp16ChannelEq", T::ChannelEq}, {"Sp16ParamEq", T::ParametricEqFour}, {"Sp16Transient", T::Transient}
+    };
+    const auto found = std::find_if(std::begin(names), std::end(names), [&](const auto& row) { return row.first == name; });
+    bool changed = false;
+    if (found != std::end(names) && (extensionSlot || (slot.type == T::Off && found->second >= T::RingMod)))
+    {
+        slot.type = found->second;
+        slot.bypass = integer(n, "bBypass") != 0;
+        slot.sync = integer(n, "bSync") != 0;
+        slot.type1 = integer(n, "bType1");
+        slot.type2 = integer(n, "bType2");
+        fxValues(property(n, "params"), slot.params);
+        changed = true;
+    }
+    if (const auto* extra = property(n, "sp16Params"); extra != nullptr && extra->t == Var::T::Array && slot.type != T::Off)
+    {
+        if (! slot.shiftParams)
+            slot.shiftParams.emplace();
+        fxValues(extra, *slot.shiftParams);
+        changed = true;
+    }
+    return changed;
+}
+
+std::string modulationTarget(int id)
+{
+    const auto slot = id / 100;
+    if (const auto t = lfoTarget(slot == 3 ? id - 100 : id))
+    {
+        std::string name = t->key;
+        if (slot == 3 && name.starts_with("fx2."))
+            name[2] = '3';
+        return name;
+    }
+    return {};
+}
+
+bool commaInts(std::string_view value, std::span<int> numbers, char delimiter)
+{
+    for (int& n : numbers)
+    {
+        while (value.starts_with(' '))
+            value.remove_prefix(1);
+        if (value.empty())
+            return false;
+        const auto r = std::from_chars(value.data(), value.data() + value.size(), n);
+        if (r.ec != std::errc{})
+            return false;
+        value.remove_prefix(static_cast<std::size_t>(r.ptr - value.data()));
+        if (value.starts_with(delimiter))
+            value.remove_prefix(1);
+        else if (&n != &numbers.back())
+            return false;
+    }
+    return value.empty();
+}
+
+int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
+{
+    if (page == nullptr)
+        return 0;
+    bypass = integer(page, "MidiBypassFlg") != 0;
+    for (std::size_t i = 0; i < bank.size(); ++i)
+    {
+        auto& c = bank[i];
+        const auto suffix = std::to_string(i + 1);
+        const auto plain = "param" + suffix;
+        c.active = integer(page, plain + "Active") != 0;
+        c.number = std::clamp(integer(page, plain + "CcNo"), 0, 127);
+        c.value = std::clamp(integer(page, plain + "Value"), 0, 127);
+        const auto ext = "sp16Param" + suffix;
+        const auto binding = string(page, ext + "Bind");
+        if (binding.empty())
+            continue;
+        std::array<int, 7> b {};
+        if (! commaInts(binding, b, ',') || b[0] < 1 || b[0] > 3 ||
+            b[1] < 0 || b[1] > 127 || b[2] < 0 || b[2] > 127 ||
+            (b[0] == 2 && (b[1] > 31 || b[2] != b[1] + 32)) ||
+            (b[0] == 3 && b[4] <= 127))
+        {
+            c.active = false; // a saved binding takes precedence over its stock CC fallback
+            continue;
+        }
+        c.mode = static_cast<model::MidiControlMode>(b[0] - 1);
+        c.number = b[0] == 3 ? b[1] * 128 + b[2] : b[1];
+        c.value = std::clamp(integer(page, ext + "Value", c.value), 0, b[0] == 1 ? 127 : 16383);
+    }
+    return 1;
+}
+} // namespace
+
+int restoreTristanInline(const Node& stock, model::Project& p)
+{
+    int applied = 0;
+    if (const int key = camelot(string(&stock, "masterKey")); key != 0)
+    {
+        p.settings.masterKey = key;
+        ++applied;
+    }
+    for (const auto& source : stock.children)
+    {
+        if (! indexed(source, "SceneData", base::kScenes))
+            continue;
+        auto& scene = p.scenes[static_cast<std::size_t>(*splitSuffix(source.type).second)];
+        applied += effect(child(&source, "MasterFx"), scene.masterFx, false);
+        applied += effect(child(&source, "SendFx"), scene.sendFx, false);
+        for (const auto& t : source.children)
+        {
+            if (! indexed(t, "TrackData", base::kTracks))
+                continue;
+            auto& track = scene.tracks[static_cast<std::size_t>(*splitSuffix(t.type).second)];
+            applied += effect(child(&t, "InsertFx0"), track.insertFx[0], false);
+            applied += effect(child(&t, "InsertFx1"), track.insertFx[1], false);
+            applied += effect(child(&t, "InsertFx2"), track.insertFx[2], true);
+            const auto* lfo = child(&t, "LfoData");
+            if (property(lfo, "destination2") != nullptr)
+            {
+                track.lfo.destination2 = modulationTarget(integer(lfo, "destination2"));
+                track.lfo.depth2 = std::clamp(integer(lfo, "depth2"), -64, 63);
+                ++applied;
+            }
+            if (property(lfo, "envDestination") != nullptr)
+            {
+                track.lfo.envelopeDestination = modulationTarget(integer(lfo, "envDestination"));
+                track.lfo.envelopeDepth = std::clamp(integer(lfo, "envDepth"), -64, 63);
+                track.lfo.envelopeDecay = std::clamp(integer(lfo, "envDecay", 64), 0, 127);
+                ++applied;
+            }
+            if (integer(lfo, "atDestination") != 0 && (track.type == model::TrackType::Midi || track.type == model::TrackType::As1))
+            {
+                track.midi.padAftertouchMode = integer(lfo, "atDepth") == 1 ? 2 : 1;
+                ++applied;
+            }
+            const auto* scale = child(&t, "ScaleSetting");
+            const auto* midiScale = child(&t, "ScaleSettingMidi");
+            if (property(scale, "keyFollow") != nullptr)
+            {
+                track.masterKeyFollow = integer(scale, "keyFollow") != 0 ? 1 : 2;
+                ++applied;
+            }
+            if (integer(midiScale, "sp16DrumOn") != 0 || integer(scale, "sp16DrumOn") != 0)
+            {
+                const auto* map = property(midiScale, "sp16DrumMap") != nullptr ? midiScale : scale;
+                std::array<int, base::kPads> parsed {};
+                track.midiScale.drumNotes = model::scales::kDefaultDrumNotes;
+                if (commaInts(string(map, "sp16DrumMap"), parsed, ' '))
+                    for (std::size_t i = 0; i < parsed.size(); ++i)
+                        track.midiScale.drumNotes[i] = parsed[i] < 0 ? model::scales::kDrumOff
+                                                                    : static_cast<std::uint8_t>(std::min(parsed[i], 127));
+                track.midiScale.type = model::scales::kDrumMap;
+                ++applied;
+            }
+            const auto* midi = child(&t, "MidiTrackData");
+            applied += controls(child(midi, "Sp16MidiCc3Data"), track.midi.cc3, track.midi.cc3Bypass);
+            applied += controls(child(midi, "Sp16MidiCc4Data"), track.midi.cc4, track.midi.cc4Bypass);
+        }
+    }
+    return applied;
+}
+
+Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
+{
+    using R = Result<int>;
+    Limits limits;
+    limits.maxChildren = kTristanSidecarMaxChildren;
+    const auto decoded = readContainer(bytes, limits);
+    if (! decoded)
+        return decoded.error();
+    const auto& sc = decoded.value();
+    const auto* extras = child(&sc, "Ex");
+    const auto* fingerprints = child(&sc, "Fp");
+    if (sc.type != "Sp16xSidecar" || integer(&sc, "v") != 1 || extras == nullptr ||
+        fingerprints == nullptr || fingerprints->children.empty())
+        return R::failure("The Tristan sidecar is not version 1");
+
+    // The extension records identify fields and children omitted from the saved fingerprint.
+    ExtrasMask mask;
+    for (const auto& e : extras->children)
+    {
+        const auto path = string(&e, "p");
+        if (e.type == "P" && ! string(&e, "k").empty())
+            mask.emplace(std::string(path), string(&e, "k"));
+        else if (e.type == "N" && e.children.size() == 1)
+            mask.emplace(pathOf(path, e.children[0].type), std::string{});
+    }
+    Hashes actual;
+    Fingerprint root;
+    hashUnit(stock, {}, mask, root, actual);
+    actual.emplace("", root.value);
+    Node scratch = stock;
+    std::set<std::string> matches;
+    int distinctive = 0, matchingDistinctive = 0;
+    for (const auto& u : fingerprints->children)
+    {
+        const std::string name(string(&u, "n"));
+        const auto code = string(&u, "h");
+        if (u.type != "U" || code.empty())
+            return R::failure("A Tristan sidecar fingerprint is invalid");
+        std::uint64_t expected = 0;
+        const auto h = std::from_chars(code.data(), code.data() + code.size(), expected, 16);
+        if (h.ec != std::errc{} || h.ptr != code.data() + code.size())
+            return R::failure("A Tristan sidecar fingerprint is invalid");
+        const auto found = actual.find(name);
+        const bool match = found != actual.end() && found->second == expected;
+        if (match)
+            matches.insert(name);
+        if (! name.empty() && significant(target(scratch, name), name, project))
+        {
+            ++distinctive;
+            matchingDistinctive += match;
+        }
+    }
+    if (matches.size() != fingerprints->children.size() &&
+        (matchingDistinctive == 0 || matchingDistinctive * 2 < distinctive))
+        return R::failure("The Tristan sidecar does not match this stock project");
+    for (const auto& e : extras->children)
+    {
+        const auto path = string(&e, "p");
+        if (const auto unit = unitOf(path); ! unit.empty() && ! matches.contains(unit))
+            continue;
+        auto* n = target(scratch, path);
+        if (n == nullptr)
+            continue;
+        if (e.type == "P")
+        {
+            const auto key = string(&e, "k");
+            if (const auto* v = property(&e, "v"); ! key.empty() && v != nullptr && n->prop(key) == nullptr)
+                n->props.emplace_back(key, *v);
+        }
+        else if (e.type == "N" && e.children.size() == 1 && child(n, e.children[0].type) == nullptr)
+            n->children.push_back(e.children[0]);
+    }
+    return restoreTristanInline(scratch, project);
+}
+} // namespace services::interop::sp16

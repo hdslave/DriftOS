@@ -149,13 +149,19 @@ Result<AudioFileInfo> probeWav(ByteSource& s, std::int64_t fileSize)
                 haveData = true;
             }
         }
-        else if (tagIs(h, "smpl") && avail >= 36 + 24)
+        else if (tagIs(h, "smpl") && avail >= 36)
         {
             unsigned char m[36 + 24];
-            if (readAt(s, body, m, sizeof m) && le32(m + 28) > 0)
+            const auto count = std::min<std::size_t>(static_cast<std::size_t>(avail), sizeof m);
+            if (readAt(s, body, m, count))
             {
-                info.loopStart = le32(m + 36 + 8);
-                info.loopEnd = static_cast<std::int64_t>(le32(m + 36 + 12)) + 1; // smpl end is inclusive
+                if (const auto note = le32(m + 12); note <= 127)
+                    info.rootNote = static_cast<int>(note);
+                if (count == sizeof m && le32(m + 28) > 0)
+                {
+                    info.loopStart = le32(m + 36 + 8);
+                    info.loopEnd = static_cast<std::int64_t>(le32(m + 36 + 12)) + 1; // smpl end is inclusive
+                }
             }
         }
         if (size == 0xFFFFFFFFLL || (tagIs(h, "data") && size == 0))
@@ -283,10 +289,15 @@ Result<AudioFileInfo> probeAiff(ByteSource& s, std::int64_t fileSize, bool aifc)
         else if (tagIs(h, "INST") && avail >= 20)
         {
             unsigned char in[20];
-            if (readAt(s, body, in, 20) && be16(in + 8) != 0) // sustainLoop.playMode != NoLooping
+            if (readAt(s, body, in, sizeof in))
             {
-                sustainBegin = be16(in + 10);
-                sustainEnd = be16(in + 12);
+                if (in[0] <= 127)
+                    info.rootNote = in[0];
+                if (be16(in + 8) != 0) // sustainLoop.playMode != NoLooping
+                {
+                    sustainBegin = be16(in + 10);
+                    sustainEnd = be16(in + 12);
+                }
             }
         }
         pos = body + size + (size & 1);

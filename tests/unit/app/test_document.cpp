@@ -6,6 +6,7 @@
 #include "edit/Commands.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "services/store/Bundle.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -190,4 +191,36 @@ TEST_CASE("document: a standby writes the unsaved changes and checks it; a faile
     d.start(0);
     CHECK(tempo(d) == 157);
     CHECK(d.bus().dirty()); // restored, still unsaved
+}
+
+
+TEST_CASE("document: file operations pause recovery writes and refresh the saved base before resuming",
+          "[app][document]")
+{
+    const auto dir = scratch("file-edit");
+    app::Document d(config(dir));
+    d.start(0);
+    setTempo(d, 101);
+    REQUIRE(d.save());
+    const auto bundle = d.bundle();
+    const auto recovery = dir / "System" / "autosave";
+    d.setFileEditInProgress(true);
+    setTempo(d, 141);
+    d.frame(100000, false);
+    d.frame(200000, false);
+    CHECK_FALSE(services::store::Autosave::newerThan(recovery, d.name(), bundle));
+    CHECK_FALSE(d.prepareStandby());
+
+    // Simulate the file manager committing the new saved project references.
+    auto saved = services::store::openBundle(bundle);
+    REQUIRE(saved);
+    saved.value().project->settings.tempo = 108;
+    REQUIRE(services::store::saveBundle(*saved.value().project, bundle));
+    d.setFileEditInProgress(false);
+    REQUIRE(d.prepareStandby());
+    const auto candidate = services::store::Autosave::newerThan(recovery, d.name(), bundle);
+    REQUIRE(candidate);
+    auto restored = services::store::openBundle(*candidate);
+    REQUIRE(restored);
+    CHECK(restored.value().project->settings.tempo == 141);
 }

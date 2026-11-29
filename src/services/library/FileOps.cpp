@@ -60,7 +60,7 @@ fs::path FileOps::uniqueChild(const fs::path& folder, const std::string& fileNam
     }
 }
 
-Result FileOps::copyTo(const fs::path& source, const fs::path& target) const
+Result FileOps::copyTo(const fs::path& source, const fs::path& target, bool exclusive) const
 {
     std::error_code ec;
     if (isDir(source))
@@ -113,7 +113,29 @@ Result FileOps::copyTo(const fs::path& source, const fs::path& target) const
     }
     if (ok)
     {
-        fs::rename(tmp, target, ec);
+        if (! exclusive)
+            fs::rename(tmp, target, ec);
+        else
+        {
+            // An atomic no-replace install on filesystems with links. FAT uses an exclusive copy.
+            fs::create_hard_link(tmp, target, ec);
+            if (ec == std::errc::operation_not_permitted || ec == std::errc::not_supported)
+            {
+                if (fs::copy_file(tmp, target, fs::copy_options::none, ec))
+                    if (const auto synced = base::os::syncFile(target.string()); ! synced)
+                    {
+                        why = synced.error().detail;
+                        std::error_code ignored;
+                        fs::remove(target, ignored);
+                        ec = std::make_error_code(std::errc::io_error);
+                    }
+            }
+            if (! ec)
+            {
+                std::error_code ignored;
+                fs::remove(tmp, ignored);
+            }
+        }
         ok = ! ec;
     }
     if (! ok)
@@ -123,8 +145,15 @@ Result FileOps::copyTo(const fs::path& source, const fs::path& target) const
         return ec ? fail("copy", source, ec) : Result(base::Error {"Cannot copy " + source.filename().string(), why});
     }
     step("rename", target);
-    if (base::os::syncDirectory(target.parent_path().string()))
+    const auto synced = base::os::syncDirectory(target.parent_path().string());
+    if (synced)
         step("fsync-dir", target.parent_path());
+    else if (exclusive)
+    {
+        std::error_code ignored;
+        fs::remove(target, ignored);
+        return synced.error();
+    }
     return target;
 }
 
@@ -165,6 +194,16 @@ Result FileOps::copy(const fs::path& source, const fs::path& destFolder) const
     if (isDir(source) && within(destFolder, source))
         return fail("copy into itself", source, std::errc::invalid_argument);
     return copyTo(source, uniqueChild(destFolder, source.filename().string()));
+}
+
+Result FileOps::copyAs(const fs::path& source, const fs::path& target) const
+{
+    std::error_code ec;
+    if (! fs::is_regular_file(fs::symlink_status(source, ec)))
+        return fail("read", source, std::errc::no_such_file_or_directory);
+    if (present(target))
+        return fail("copy over", target, std::errc::file_exists);
+    return copyTo(source, target, true);
 }
 
 Result FileOps::move(const fs::path& source, const fs::path& destFolder) const

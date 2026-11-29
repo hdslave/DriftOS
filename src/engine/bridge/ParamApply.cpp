@@ -91,7 +91,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
     if (id >= ParamId::DrumNote1 && id <= ParamId::DrumNote16 && t.ok)
     {
         e.router().setDrumNote(t.scene, t.track, static_cast<int>(id) - static_cast<int>(ParamId::DrumNote1),
-                               clampTo<std::uint8_t>(v, 0, 127)); // lint-ok: MIDI note range
+                               clampTo<std::uint8_t>(v, 0, model::scales::kDrumOff));
         return true;
     }
 

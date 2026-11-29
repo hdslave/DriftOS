@@ -92,6 +92,7 @@ constexpr int kOuterLevel = 1, kInnerLevel = 6; // zlib levels (research "Toolin
 
 // One tree from `bytes`, which must be consumed exactly (trailing bytes are an error).
 Result<Node> decodeTree(std::span<const std::byte> bytes, const Limits& = {}, DecodeInfo* = nullptr);
+std::vector<std::byte> encodeVar(const Var&);
 std::vector<std::byte> encodeTree(const Node&); // minimal compressed ints, strings NUL-terminated
 
 bool hasContainerMagic(std::span<const std::byte> bytes) noexcept;

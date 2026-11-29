@@ -3,6 +3,7 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/ProjectSidecar.h"
+#include "services/interop/sp16/TristanSidecar.h"
 #include "services/store/ModelCodec.h"
 
 #include <map>
@@ -84,22 +85,23 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
         return im.error();
     auto& p = *im.value().project;
     setOrigin(p, file, bytes);
-    std::vector<std::byte> extra;
+    const auto& extensionTree = sidecarTree != nullptr ? *sidecarTree : tree.value();
+    bool extensions = restoreTristanInline(extensionTree, p) > 0;
     if (! sidecar.empty())
     {
-        auto applied = restoreProjectSidecar(sidecar, sidecarTree != nullptr ? *sidecarTree : tree.value(), p);
+        const auto applied = restoreProjectSidecar(sidecar, extensionTree, p);
         if (applied)
-        {
-            auto rebased = makeProjectSidecar(p, tree.value());
-            if (! rebased)
-                return rebased.error();
-            extra = std::move(rebased.value());
-            im.value().report.add(Severity::Info, "Project sidecar", "native settings", "restored",
-                                  "matches the stock project", Evidence::Observed);
-        }
-        else
-            im.value().report.add(Severity::Info, "Project sidecar", "native settings", "ignored",
-                                  applied.error().message, Evidence::Observed);
+            extensions = true;
+        im.value().report.add(Severity::Info, "Project sidecar", "extra settings", applied ? "restored" : "ignored",
+                              applied ? "verified against the stock project" : applied.error().message, Evidence::Observed);
+    }
+    std::vector<std::byte> extra;
+    if (extensions)
+    {
+        auto rebased = makeProjectSidecar(p, tree.value());
+        if (! rebased)
+            return rebased.error();
+        extra = std::move(rebased.value());
     }
     const std::vector<std::byte> original(bytes.begin(), bytes.end());
     if (auto r = save(p, im.value().report, bundle, options, &original, std::move(extra)); ! r)

@@ -911,6 +911,12 @@ TEST_CASE("Drum Map pads send one assigned absolute note regardless of the MIDI 
     const auto on = r.sent(0x90);
     REQUIRE(on.size() == 1);
     CHECK(on[0].bytes[1] == 49);
+    r.clear();
+    pad.pad = 3;
+    r.e->router().setDrumNote(0, 0, pad.pad, model::scales::kDrumOff);
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
 }
 
 TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift", "[pad-aftertouch]")

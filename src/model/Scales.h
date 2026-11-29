@@ -24,6 +24,7 @@ namespace model::scales
 {
 inline constexpr int kScales = 22;
 inline constexpr int kPads = base::kPads;
+inline constexpr std::uint8_t kDrumOff = 128; // outside the MIDI note range
 inline constexpr int kDrumMap = kScales; // MIDI only, appended after the existing scales
 inline constexpr std::array<std::uint8_t, kPads> kDefaultDrumNotes {
     36, 38, 42, 46, 41, 43, 45, 49, 37, 39, 54, 56, 60, 62, 64, 51};

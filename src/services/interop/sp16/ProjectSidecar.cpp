@@ -2,6 +2,7 @@
 
 #include "base/Sha256.h"
 #include "services/interop/sp16/StockIR.h"
+#include "services/interop/sp16/TristanSidecar.h"
 #include "services/store/ModelCodec.h"
 
 #include <algorithm>
@@ -121,6 +122,15 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
 {
     if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes)
         return Result<void>::failure("The stock project sidecar has an invalid size");
+    if (hasContainerMagic(bytes))
+    {
+        const auto restored = restoreTristanSidecar(bytes, stock, project);
+        if (! restored)
+            return restored.error();
+        if (restored.value() == 0)
+            return Result<void>::failure("The Tristan sidecar contains no supported extensions for the matching tracks");
+        return {};
+    }
     auto decoded = cbor::decode(bytes);
     if (! decoded)
         return decoded.error();

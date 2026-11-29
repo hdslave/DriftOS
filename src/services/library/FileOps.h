@@ -29,6 +29,9 @@ public:
 
     base::Result<std::filesystem::path> copy(const std::filesystem::path& source,
                                              const std::filesystem::path& destFolder) const;
+    // Copy a regular file to an exact name. Existing files are preserved.
+    base::Result<std::filesystem::path> copyAs(const std::filesystem::path& source,
+                                               const std::filesystem::path& target) const;
     base::Result<std::filesystem::path> move(const std::filesystem::path& source,
                                              const std::filesystem::path& destFolder) const;
     base::Result<std::filesystem::path> rename(const std::filesystem::path& source, std::string_view newName) const;
@@ -43,7 +46,7 @@ public:
 
 private:
     base::Result<std::filesystem::path> copyTo(const std::filesystem::path& source,
-                                               const std::filesystem::path& target) const;
+                                               const std::filesystem::path& target, bool exclusive = false) const;
     base::Result<std::filesystem::path> moveTo(const std::filesystem::path& source,
                                                const std::filesystem::path& target) const;
     void step(std::string_view s, const std::filesystem::path& f) const

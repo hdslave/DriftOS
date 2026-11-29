@@ -31,7 +31,7 @@ namespace sc = ::params::display::scales;
 constexpr ColumnSpec kPadColumn {.label = "PAD", .kind = ColumnSpec::Kind::Integer,
                                  .minValue = 1, .maxValue = base::kPads};
 constexpr ColumnSpec kDrumNoteColumn {.label = "MIDI NOTE", .kind = ColumnSpec::Kind::Integer,
-                                      .minValue = 0, .maxValue = 127};
+                                      .minValue = 0, .maxValue = sc::kDrumOff};
 constexpr StripSpec kDrumStrip {"DRUM MAP", {"midi.drum.pad", "", "midi.drum.note", "", "", ""}};
 
 std::string_view drumKey(int pad) noexcept
@@ -134,7 +134,11 @@ public:
         if (column == 0)
             model.value = static_cast<float>(pad_ + 1);
         else if (column == 2)
+        {
             model.value = static_cast<float>(drumNote(pad_));
+            if (model.value == sc::kDrumOff)
+                model.valueText = "OFF";
+        }
     }
 
     bool stripTurn(int column, const ColumnSpec& spec, int detents, bool fine) override
@@ -166,7 +170,7 @@ private:
     int drumNote(int pad) const
     {
         return std::clamp(static_cast<int>(std::lround(trackParam(*host_, drumKey(pad), host_->state().selectedTrack,
-                           sc::kDefaultDrumNotes[static_cast<std::size_t>(pad)]))), 0, 127);
+                           sc::kDefaultDrumNotes[static_cast<std::size_t>(pad)]))), 0, static_cast<int>(sc::kDrumOff));
     }
     std::string_view typeKey() const noexcept { return midi_ ? "midi.scale.type" : "scale.type"; }
     std::string_view areaKey() const noexcept { return midi_ ? "midi.scale.area" : "scale.window"; }

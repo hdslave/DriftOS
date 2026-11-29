@@ -489,3 +489,51 @@ TEST_CASE("export: a deleted step whose record named another position is written
     CHECK(rec.value2 == StepRecord::emptyRecord().value2);
     CHECK(importOf(e.tree)->scenes[0].patterns[0].cells[3][7].trig == model::Trig::Off);
 }
+
+
+TEST_CASE("Tristan sidecar restores matching units after a stock edit", "[tristan-sidecar]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}, {"sceneIndex", Var::ofInt(5)}},
+        {Node {"SceneData0", {}, {} }}};
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto id = std::to_string(i);
+        Node playback {"PlaybackData", {{"audioSourceUrl", Var::ofString("$Int0/%Smp/voice" + id + ".wav")}}, {}};
+        stock.children[0].children.push_back({"TrackData" + id, {{"pan", Var::ofInt(10 + i)}}, {std::move(playback)}});
+    }
+    const auto unit = [](std::string_view name, std::string_view hash) {
+        return Node {"U", {{"n", Var::ofString(std::string(name))}, {"h", Var::ofString(std::string(hash))}}, {}};
+    };
+    const auto fx = [](std::string track) {
+        return Node {"N", {{"p", Var::ofString("SceneData0/" + track)}, {"at", Var::ofInt(1)}},
+                      {Node {"InsertFx2", {{"effectType", Var::ofString("TapeEcho")}}, {}}}};
+    };
+    // Canonical version 1 wire fingerprints for the four unmodified units.
+    Node sc {"Sp16xSidecar", {{"v", Var::ofInt(1)}},
+             {{"Fp", {}, {unit("", "2628cbc2939935d1"), unit("SceneData0", "adbf74e0d69623c9"),
+                           unit("SceneData0/TrackData0", "2c8a5bc3b19acbd6"), unit("SceneData0/TrackData1", "2241e6b6e10466d9")}},
+              {"Ex", {}, {fx("TrackData0"), fx("TrackData1"),
+                            {"P", {{"p", Var::ofString("")}, {"k", Var::ofString("masterKey")},
+                                   {"v", Var::ofString("8B")}}, {}}}}}};
+    const auto bytes = writeContainer(sc);
+    auto project = importOf(stock);
+    REQUIRE(restoreProjectSidecar(bytes, stock, *project));
+    CHECK(project->scenes[0].tracks[0].insertFx[2].type == model::EffectType::TapeEcho);
+    CHECK(project->scenes[0].tracks[1].insertFx[2].type == model::EffectType::TapeEcho);
+
+    CHECK(project->settings.masterKey == 16);
+    stock.children[0].children[0].props[0].second = Var::ofInt(43);
+    stock.props.emplace_back("projectBpm", Var::ofInt(135));
+    auto edited = importOf(stock);
+    REQUIRE(restoreProjectSidecar(bytes, stock, *edited));
+    CHECK(edited->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
+    CHECK(edited->scenes[0].tracks[1].insertFx[2].type == model::EffectType::TapeEcho);
+    CHECK(edited->scenes[0].tracks[0].pan == 43);
+    CHECK(edited->settings.tempo == 135);
+    CHECK(edited->settings.masterKey == 16);
+
+    stock.children[0].children[1].props[0].second = Var::ofInt(42);
+    auto unrelated = importOf(stock);
+    CHECK_FALSE(restoreProjectSidecar(bytes, stock, *unrelated));
+    CHECK(unrelated->scenes[0].tracks[1].insertFx[2].type == model::EffectType::Off);
+}

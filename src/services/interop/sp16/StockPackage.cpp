@@ -1,5 +1,6 @@
 #include "services/interop/sp16/StockPackage.h"
 #include "services/interop/sp16/ProjectSidecar.h"
+#include "services/interop/sp16/TristanSidecar.h"
 
 #include "base/Limits.h"
 #include "base/os/File.h"
@@ -399,6 +400,7 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     auto im = importTree(u.value().tree, io);
     if (! im)
         return im.error();
+    restoreTristanInline(package.project, *im.value().project);
     if (! package.projectSidecar.empty())
         if (auto restored = restoreProjectSidecar(package.projectSidecar, package.project, *im.value().project); ! restored)
             im.value().report.add(Severity::Info, "Project sidecar", "native settings", "ignored",

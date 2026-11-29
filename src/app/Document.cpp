@@ -106,7 +106,8 @@ std::vector<std::string> Document::start(double nowMs)
 void Document::frame(double nowMs, bool playing)
 {
     bus_.flush();
-    autosave_.tick(nowMs, playing);
+    if (! fileEditInProgress_)
+        autosave_.tick(nowMs, playing);
     if (! settled_ && nowMs - startedMs_ >= store::Resume::kSettleMs)
     {
         resume_.settle();
@@ -224,8 +225,19 @@ void Document::shutdown()
     resume_.settle(); // a clean exit is not an early one
 }
 
+void Document::setFileEditInProgress(bool active)
+{
+    if (active)
+        autosave_.waitForWrite();
+    else
+        autosave_.refreshBase();
+    fileEditInProgress_ = active;
+}
+
 base::Result<void> Document::prepareStandby()
 {
+    if (fileEditInProgress_)
+        return base::Result<void>::failure("A file operation is still in progress");
     bus_.flush();
     if (bus_.dirty())
         if (auto r = autosave_.writeBlocking(); ! r)

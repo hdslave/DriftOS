@@ -66,6 +66,8 @@ public:
     // Before a standby (the POWER key, AUTO STANDBY; app/StandbyHandoff.h): the same writes, made here and each one
     // checked. A failure keeps the project open and unsaved, and the next call writes again (the whole copy).
     base::Result<void> prepareStandby();
+    // File moves and Trash check recovery copies before changing paths or saved references.
+    void setFileEditInProgress(bool active);
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
@@ -87,6 +89,7 @@ private:
     std::string name_ = "Untitled";
     services::store::Selection selection_ {};
     bool readOnly_ = false;
+    bool fileEditInProgress_ = false;
     BeforeSave beforeSave_;
     double startedMs_ = 0;
     bool settled_ = false;
