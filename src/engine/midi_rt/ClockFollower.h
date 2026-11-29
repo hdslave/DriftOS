@@ -12,12 +12,57 @@
 // of *when* a tick was, never *which* tick it was — the position cannot drift.
 //
 // Estimator (ours, OQ-18; the spec's "second-order PLL, ~1 s time constant"): a least-squares line through the ticks of
-// the last 2 s (≤ 256 ticks) — tick index → sample time. Its slope is the period P (tempo = 60·rate/(24·P)), its value
-// at the newest tick the filtered tick time: the loop filter a type-2 PLL approximates, without the PLL's settling
-// transient. ±1 ms random jitter: tempo within ±0.02 BPM (σ) after 2 s, phase within ≈ 0.1 ms; burst jitter of 0…16 ms
-// is averaged the same way (its mean is a constant latency). A tempo change is a *sustained* deviation from the line:
-// the residual averaged over ~8 ticks beyond max(2 ms, 3 σ of the measured jitter) — a single late tick, however late,
-// is jitter. The line is then refitted on the newest ticks only (the index and the position run on).
+// the last 2 s (≤ 256 ticks, a quarter at least) — tick index → sample time. Its slope is the period P (tempo =
+// 60·rate/(24·P)), its value at the newest tick the filtered tick time: the loop filter a type-2 PLL approximates,
+// without the PLL's settling transient. ±1 ms random jitter: tempo within ±0.02 BPM (σ) after 2 s, phase within ≈ 0.1
+// ms; burst jitter of 0…16 ms is averaged the same way (its mean is a constant latency). The jitter σ is learnt from
+// the ticks the line takes in, each tick's share capped at ¾ of a period (a DAW block can be longer than a tick, a wild
+// tick counts no more); the deviation limit is L = max(2 ms, 3 σ).
+//
+// Holds: a tick that the clock's jitter does not explain is held out of the line — still counted, assumed on the line
+// meanwhile, so the position and the transport keep their course — until the clock shows where it went on:
+// - a gap longer than one period plus max(0.9 period, 6 σ, 2 ms); before the jitter is measured, plus kEarlyGapSeconds
+//   at least (past a DAW block and a USB poll);
+// - a loss (no tick for 0.5 s, SYN-013) of a locked line shorter than kHoldAcrossSeconds: a master that stalled and
+//   catches up puts its ticks back on the line; meanwhile the line is not locked (the transport keeps its rate), and if
+//   they do not come back as a burst the clock went on elsewhere: a fresh line, as after any loss;
+// - once the jitter is measured (2 s since the first tick, a quarter of ticks in the line): a tick off the line by more
+//   than L.
+// A late tick, a stall and its burst of catch-up ticks, a step in the clock's phase, ticks gone astray, extra ticks
+// (the master jumping ahead), a pause, a new tempo. Bunched held ticks (under 0.45 period after the previous one) that
+// are late or on the line are a burst: they only wait (up to kMaxBurstSeconds); early ones are extra ticks or a clock
+// over twice as fast: they wait and count toward kMaxHeldTicks. Ticks on their way back to the line wait too; after a
+// stall or a pause (the hold began kFarPeriods and kFarSeconds off the line) only those that come back at a burst's
+// pace, kBurstPace a tick on average from the third step on (a clock that went on at another tempo nears the line
+// slowly too). A tick back on the line (within L; max(L, ¼ period) before the jitter is measured) ends the hold and the
+// line goes on as if nothing happened; a short hold was jitter, and its ticks teach the jitter estimate. Held ticks on
+// both sides of the line end the hold too: no course keeps to both sides, it is jitter that grew past the estimate,
+// learnt fast.
+//
+// The newest held ticks that lie on one line, scattered less than they are off the old one, start a fresh line on them:
+// three at a period within 1.5× of the old one (a phase step, ticks gone astray, a tempo change; five within 2 quarters
+// of a hold that was jitter), with the old tempo as their prior (below); five at a slower one up to kMaxStep periods,
+// ten at a faster one down to 1 / kMaxFaster (a burst of extra ticks looks like a faster clock for a few ticks), on
+// their own period at once. Held ticks whose line heads back clearly to the old one and reaches it within kReturnTicks
+// wait: a return, not a new course. A hold that settles neither way within kMaxHeldTicks spaced ticks starts afresh on
+// the newest tick with the tempo it had. A lost tick (or a phase step of about a period) is thus a tick less on the
+// count, as with any receiver that counts the clock: the transport moves onto it with the new line.
+//
+// Fresh lines keep the tempo: a line started afresh after a hold, after a sustained deviation (below) or on a tick that
+// a Start / Continue / SPP places after a gap under kHoldAcrossSeconds (the master stopped and went on, a DAW loop) has
+// the period the line had as its prior, weighted like the old line's own slope but no more than kPriorSeconds of its
+// own ticks, and is locked on it at once if the old line was (the transport starts and jumps on it). From kLockTicks
+// ticks on, its own slope takes over when it is off the prior by more than kDropSe standard errors (of the measured
+// jitter, floored at 0.1 ms, or of its own scatter if larger: the estimate lags a clock whose jitter just grew):
+// another tempo. A line started on held ticks near the old line remembers it: while its own slope carries it back there
+// (late ticks that come back gradually) it keeps the prior and does not teach the jitter estimate, and once it is back
+// on the old line the old line goes on, its tempo from that tick.
+//
+// Before the jitter is measured, ticks off the line go into it (a DAW clock's spread is learnt from them), and a tempo
+// change is a *sustained* deviation: the residual averaged over ~8 ticks beyond L, each tick's share capped at 4 L, so
+// a single late tick moves the average by at most half the limit. The line is then refitted on its newest ticks (a
+// fresh line on the next spaced tick if they bunch up: the index and the position run on), the old tempo as their
+// prior.
 //
 // Lock: the tempo (and with it the engine's phase steering) is used from the 6th tick of a run on (kLockTicks; a run
 // starts at the first tick and after a gap). The slope of a least-squares line through N evenly spaced ticks has
@@ -30,9 +75,9 @@
 // (24 ticks) of clock.
 //
 // Position (SYN-012 "phase locks to ticks"): setNextTickPosition(q) after Start (q = 0), Continue or SPP; without one
-// (sync switched on mid-song while the unit plays, the clock back after a loss) the transport's position is adopted onto the
-// tick grid (adoptPosition). ppqAt(frame) extrapolates from the fitted newest tick, so the transport is steered onto
-// the clock without drift. lost(now): no tick for more than 500 ms (SYN-013).
+// (sync switched on mid-song while the unit plays, the clock back after a loss) the transport's position is adopted
+// onto the tick grid (adoptPosition). ppqAt(frame) extrapolates from the fitted newest tick, so the transport is
+// steered onto the clock without drift. lost(now): no tick for more than 500 ms (SYN-013).
 #pragma once
 
 #include "base/Limits.h"
@@ -50,8 +95,14 @@ public:
     static constexpr double kHysteresisSeconds = 0.5;
     static constexpr double kWindowSeconds = 2.0;
     static constexpr int kMaxTicks = 256;           // power of two
-    static constexpr int kRefitTicks = 4;           // the newest ticks kept when the tempo changed
+    static constexpr int kRefitTicks = 3;           // the newest ticks kept when the tempo changed (all deviating)
     static constexpr int kLockTicks = 6;            // ticks of a run before its tempo is used (above)
+    static constexpr double kResidualCap = 4.0;     // × the deviation limit: one tick's share of the average (above)
+    static constexpr int kBreakTicks = 24;          // ticks of a line before its deviations are held (and kept)
+    static constexpr int kMaxHeldTicks = 10;        // spaced ticks held after a break before a fresh line
+    static constexpr double kHoldAcrossSeconds = 2.0; // a loss shorter than this is held too (the line may go on)
+    static constexpr double kEarlyGapSeconds = 0.055; // a break before the jitter is measured: past a DAW block
+    static constexpr int kMaxHeldTotal = 1024;        // all ticks held, catch-up bursts included (a bound only)
     static constexpr double kMinBpm = 10.0, kMaxBpm = 999.0; // a fitted period outside is noise (two ticks in a burst)
 
     void prepare(double sampleRate) noexcept;
@@ -83,11 +134,12 @@ public:
     double tempo() const noexcept;        // BPM of the estimate, 0 = none yet
     double displayTempo() const noexcept { return display_; } // 0.1 BPM grid, 0 = nothing to show yet
     bool lost(std::int64_t now) const noexcept;               // > 500 ms without a tick (or never a tick)
-    bool locked() const noexcept { return run_ >= kLockTicks && period_ > 0.0; }
+    bool locked() const noexcept { return run_ >= kLockTicks && period_ > 0.0 && ! lossHold_; }
     double framesPerTick() const noexcept { return period_; }
     double lastTickTime() const noexcept { return last_; }    // fitted
     std::int64_t ticks() const noexcept { return ticks_; }
     std::uint64_t reacquisitions() const noexcept { return reacquire_; }
+    double pendingPosition() const noexcept { return pendingPpq_; } // the next tick's, while positionPending()
     double jitterFrames() const noexcept;                     // RMS deviation of the ticks from the line
     bool hasPosition() const noexcept { return hasPosition_ && locked(); } // and ppqAt() can extrapolate
     // The clock's position is known (counted since a Start / Continue / SPP, or adopted), locked or not: lastTickPpq()
@@ -100,7 +152,33 @@ public:
     double ppqAt(double frame) const noexcept { return lastTickPpq() + (frame - last_) / (24.0 * period_); }
 
 private:
+    static constexpr int kDecideTicks = 3;   // held ticks on one line at a period near the old one: a new course
+    static constexpr int kSlowTicks = 5;     // ... at a slower one further off
+    static constexpr int kRecordTicks = 10;  // ... at a faster one (the held ticks recorded)
+    static constexpr double kNearStep = 1.5; // × the period either way: near the old one
+    static constexpr double kMaxStep = 6.0, kMaxFaster = 4.0; // the furthest courses: 6 periods, a quarter of one
+    static constexpr double kMinStep = 0.45; // × the period: a held tick this soon after the previous one is bunched
+    static constexpr int kReturnTicks = 192; // held ticks heading back to the line wait if they reach it this soon
+    static constexpr double kMaxBurstSeconds = 1.0; // a burst of owed ticks lasts no longer (a bound only)
+    static constexpr double kFarPeriods = 4.0, kFarSeconds = 0.25; // a hold that begins this far off: a stall, a pause
+    static constexpr double kBurstPace = 0.4;    // × the period a tick: held ticks of one coming back as a burst does
+    static constexpr int kFoldTicks = 8;         // held residuals learnt as jitter when the hold ends on the line
+    static constexpr double kPriorSeconds = 0.5; // a fresh line's prior weighs at most this much of its own ticks
+    static constexpr double kDropSe = 4.0;       // standard errors: its own slope off the prior is another tempo
+    static constexpr double kJitterCap = 0.75;   // × the period: one tick's share of the jitter estimate
+
     void restart(double t) noexcept;
+    // A fresh line at `t` on the current period (above); `remember`: the old line too (a return keeps the tempo).
+    void restartKeepingTempo(double t, bool remember = false) noexcept;
+    void restartOnHeld(int n, bool withPrior, bool remember) noexcept; // through the newest n recorded held ticks
+    // The newest n held ticks agree on a new course of lo…hi periods (above): 1; they head back to the old line: −1.
+    int settles(int n, double lo, double hi) const noexcept;
+    void keepPrior(double weight, bool lock) noexcept; // the period so far is the fresh line's prior (above)
+    double breakGap() const noexcept;                  // frames: a gap longer than this is a break (above)
+    double limit() const noexcept;                     // frames: the deviation limit (above)
+    bool mature(double t) const noexcept;              // the jitter is measured and the line predicts (above)
+    bool hold(double t, double spacing, bool first, bool settled, bool loss) noexcept; // false: back on the line
+    void learn(double r, double rate = 1.0 / 32.0) noexcept;                           // the jitter estimate
     void fit() noexcept;
     std::size_t slot(int i) const noexcept { return static_cast<std::size_t>((head_ + i) & (kMaxTicks - 1)); }
 
@@ -112,6 +190,8 @@ private:
     std::int64_t index_ = 0, origin_ = 0; // newest tick's index (= ticks counted); index of the fit's x = 0
     double lastRaw_ = 0.0, last_ = 0.0, period_ = 0.0;
     double residualAvg_ = 0.0, residualVar_ = 0.0;
+    double sxx_ = 0.0;        // the fit's Σ(x − x̄)²: the information of its slope
+    double sigmaFrom_ = -1.0; // the first tick's time since reset(): the jitter is learnt from then on
     std::int64_t ticks_ = 0;
     double display_ = 0.0;
     std::int64_t outsideSince_ = -1;
@@ -119,5 +199,30 @@ private:
     std::int64_t posIndex_ = 0;
     bool hasPosition_ = false, pending_ = false;
     std::uint64_t reacquire_ = 0;
+    // A break (above): the ticks since it are held out of the line until the clock settles.
+    bool holding_ = false;
+    int held_ = 0, spaced_ = 0; // ticks held since the break; of them, the ones not bunched up
+    double heldOff_ = 0.0;      // the previous held tick's distance from the line
+    int recorded_ = 0;          // the newest spaced held ticks (≤ kRecordTicks)
+    std::array<double, kRecordTicks> recT_ {}, recR_ {};
+    std::array<std::int64_t, kRecordTicks> recX_ {};
+    int folded_ = 0;                   // held residuals to learn as jitter if the hold ends on the line
+    int heldSides_ = 0;                // the held ticks were late (1), early (2), both (3)
+    std::int64_t lastJitterHold_ = -1; // the tick a hold last ended back on the line (−1: none since reset)
+    bool lossHold_ = false;            // the hold began after a loss: only a burst of owed ticks goes back on the line
+    double holdFrom_ = 0.0;            // the time of the hold's first tick
+    bool holdFar_ = false;             // it began far off the line (kFarPeriods)
+    double holdOff0_ = 0.0;            // its first tick's distance from the line
+    int farSteps_ = 0;                 // its held ticks not bunched up
+    std::array<double, kFoldTicks> fold_ {};
+    double provisional_ = 0.0; // > 0: the line began on a bunched tick; the next spaced one begins it (its period)
+    int provisionalTicks_ = 0; // bunched ticks skipped so (bounded: a clock that is simply faster now)
+    double prior_ = 0.0;       // a fresh line's prior period (the tempo it had), weighted priorWeight_ in the fit
+    double priorWeight_ = 0.0; // 0: none (dropped once the line's own ticks show another tempo)
+    bool hasOld_ = false;      // the line restarted on held ticks: the old line, for a return (fit())
+    double oldAt_ = 0.0;       // the old line's time of tick oldIndex_
+    double oldLimit_ = 0.0;    // the deviation limit then
+    double oldWeight_ = 0.0;   // the old line's slope weight then
+    std::int64_t oldIndex_ = 0;
 };
 } // namespace engine::midi_rt

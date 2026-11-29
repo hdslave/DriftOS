@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <utility>
 
 using engine::midi_rt::Enable;
 using engine::midi_rt::SyncSource;
@@ -371,4 +372,257 @@ TEST_CASE("midi.clockout: a MIDI Start while following and playing restarts: Sto
     // The transport restarted from 0 on the tick after the second Start.
     CHECK(r.e->transport().ppq() > 3.5);
     CHECK(r.e->transport().ppq() < 4.1);
+}
+
+namespace
+{
+// A master's clock at `bpm` (tick n due at t0 + n·P) and its transport messages, fed at their due frames; the unit's
+// position is recorded after every block.
+struct Slave
+{
+    explicit Slave(double bpm) : P(60.0 * kRate / (base::kPpqn * bpm))
+    {
+        r.midi().setSyncSource(SyncSource::DinMidi);
+        t0 = static_cast<double>(r.frame()) + base::kPpqn * P + 1000.0;
+    }
+    void add(double at, std::uint8_t b0, std::uint8_t b1 = 0, std::uint8_t b2 = 0, int port = 0)
+    {
+        f.q.push_back({at, b0, b1, b2, b0 == 0xF2 ? 3 : 1, port});
+    }
+    void ticks(int from, int to)
+    {
+        for (int n = from; n < to; ++n)
+            add(t0 + n * P, 0xF8);
+    }
+    // Runs blocks until frame `until` (the messages added since the last run are due after it).
+    void run(double until)
+    {
+        f.sort();
+        while (static_cast<double>(r.frame()) < until)
+        {
+            f.pump(r);
+            r.blocks(1);
+            r.out.clear();
+            ppq.push_back({static_cast<double>(r.frame()), r.e->transport().ppq()});
+        }
+    }
+    // The worst error (frames) of the unit's position against `from` quarters at stream tick `tick` and on at the
+    // clock's tempo, over the blocks from one tick after it; `n` = the blocks checked.
+    double worstFrom(double tick, double from, int& n) const
+    {
+        double worst = 0.0;
+        n = 0;
+        for (const auto& [frame, p] : ppq)
+        {
+            const double k = (frame - t0) / P - tick;
+            if (k < 1.0)
+                continue;
+            worst = std::max(worst, std::fabs(p - (from + k / base::kPpqn)) * base::kPpqn * P);
+            ++n;
+        }
+        return worst;
+    }
+
+    miditest::Rig r;
+    Feed f;
+    double P, t0 = 0;
+    std::vector<std::pair<double, double>> ppq; // (frame after the block, the transport's ppq)
+};
+} // namespace
+
+TEST_CASE("midi.sync: through a late tick, a lost tick or a short pause the unit never runs at a wrong tempo")
+{
+    // A late tick: the unit stays on the master's grid. A lost tick or a pause of the clock (the master's song
+    // position runs on): every F8 counts once, so the unit ends exactly the missing ticks behind, on the grid, the way
+    // a counting receiver does; meanwhile it is on one grid or the other at every block, never off at a wrong tempo.
+    struct Case
+    {
+        const char* what;
+        int from, missing, lateTick;
+        double lateMs;
+    };
+    for (const Case& c : {Case {"one tick 20 ms late", 150, 0, 150, 20.0}, Case {"one tick lost", 150, 1, -1, 0.0},
+                          Case {"a 300 ms pause", 150, 14, -1, 0.0}})
+    {
+        Slave s(120.0);
+        s.add(s.t0 - s.P / 2, 0xFA);
+        double prevAt = -1.0e9;
+        for (int n = 0; n < 480; ++n)
+        {
+            if (n >= c.from && n < c.from + c.missing)
+                continue;
+            const double at =
+                std::max(s.t0 + n * s.P + (n == c.lateTick ? c.lateMs * kMsFrames : 0.0), prevAt + 0.32 * kMsFrames);
+            prevAt = at;
+            s.add(at, 0xF8);
+        }
+        s.run(s.t0 + 470 * s.P);
+        double prev = -1.0, worst = 0.0;
+        int backSteps = 0;
+        for (const auto& [frame, p] : s.ppq)
+        {
+            if (prev >= 0.0 && p < prev)
+                ++backSteps;
+            prev = p;
+            const double ticksIn = (frame - s.t0) / s.P;
+            if (ticksIn < 96.0)
+                continue; // the lock at the start
+            const double onMaster = std::fabs(p * base::kPpqn - ticksIn);
+            const double onCount = std::fabs(p * base::kPpqn - (ticksIn - c.missing));
+            worst = std::max(worst, std::min(onMaster, onCount) * s.P);
+        }
+        const auto [frame, p] = s.ppq.back();
+        const double endTicks = p * base::kPpqn - (frame - s.t0) / s.P;
+        std::printf("midi.sync: %s at 120 BPM: off both grids by %.2f frames at worst, ends %+.4f ticks from the "
+                    "master, %d step(s) back\n",
+                    c.what, worst, endTicks, backSteps);
+        INFO(c.what);
+        CHECK(worst <= 4.0 * kMsFrames); // inside a clean master's jitter allowance (the drift test's)
+        CHECK(std::fabs(endTicks + c.missing) * s.P < 1.0); // on the counted grid at the end
+        CHECK(backSteps <= (c.missing > 0 ? 1 : 0));        // one move onto the counted grid, no wandering
+    }
+}
+
+TEST_CASE("midi.sync: Stop, then Continue after a short pause of the clock, resumes at the clock's tempo")
+{
+    // A master that sends no clock while stopped: Stop, 300 ms of silence (under the 0.5 s loss limit), Continue. The
+    // first tick after the pause starts the transport, at the tempo of the clock before it.
+    Slave s(120.0);
+    s.add(s.t0 - s.P / 2, 0xFA);
+    s.ticks(0, 192);
+    s.add(s.t0 + 191.5 * s.P, 0xFC);
+    const double pause = 0.3 * kRate;
+    s.add(s.t0 + 191.6 * s.P + pause, 0xFB);
+    for (int n = 192; n < 480; ++n)
+        s.add(s.t0 + n * s.P + pause, 0xF8);
+    s.run(s.t0 + 470 * s.P + pause);
+    double worst = 0.0;
+    int n = 0;
+    for (const auto& [frame, p] : s.ppq)
+    {
+        const double k = (frame - (s.t0 + pause)) / s.P - 192.0;
+        if (k < 0.0)
+            continue;
+        worst = std::max(worst, std::fabs(p - (192.0 + k) / base::kPpqn) * base::kPpqn * s.P);
+        ++n;
+    }
+    INFO("after the Continue: max error " << worst << " frames over " << n << " blocks");
+    CHECK(n > 100);
+    CHECK(worst < 1.0);
+}
+
+TEST_CASE("midi.sync: an SPP while the master is stopped is where its Continue resumes, ticks or Stop meanwhile")
+{
+    // The master has stopped (its Stop came) with its clock running: it sends SPP 16 (bar 2), a Stop again, then
+    // Continue. Its stopped clock's ticks are not song progress.
+    Slave s(120.0);
+    s.ticks(0, 96);
+    s.add(s.t0 + 5.5 * s.P, 0xFC);
+    s.add(s.t0 + 20.5 * s.P, 0xF2, 16, 0);
+    s.add(s.t0 + 70.5 * s.P, 0xFC);
+    s.add(s.t0 + 95.5 * s.P, 0xFB);
+    s.ticks(96, 300);
+    s.run(s.t0 + 290 * s.P);
+    int n = 0;
+    const double worst = s.worstFrom(96.0, 4.0, n);
+    INFO("after the Continue: max error " << worst << " frames over " << n << " blocks");
+    CHECK(n > 100);
+    CHECK(worst < 1.0);
+}
+
+TEST_CASE("midi.sync: a loop SPP while the unit is stopped and the master plays: Stop / Continue resume where the "
+          "master is")
+{
+    // The master plays (Start), the unit is stopped by its own STOP, the master loops back to bar 1 (SPP 0, as a DAW
+    // does while playing), plays on, stops and continues: the unit resumes at the master's song position then.
+    Slave s(120.0);
+    s.add(s.t0 - s.P / 2, 0xFA);
+    s.ticks(0, 96);
+    s.run(s.t0 + 40 * s.P);
+    s.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0}); // the unit's own STOP
+    s.add(s.t0 + 47.5 * s.P, 0xF2, 0, 0); // the master loops to bar 1
+    s.add(s.t0 + 95.5 * s.P, 0xFC);       // 48 ticks later it stops
+    s.add(s.t0 + 119.5 * s.P, 0xFB);      // and continues
+    s.ticks(96, 320);
+    s.run(s.t0 + 310 * s.P);
+    // The song position at the Continue's first tick (stream tick 120): the loop's 48 ticks (from tick 48 to 95).
+    int n = 0;
+    const double worst = s.worstFrom(120.0, 48.0 / base::kPpqn, n);
+    INFO("after the Continue: max error " << worst << " frames over " << n << " blocks");
+    CHECK(n > 100);
+    CHECK(worst < 1.0);
+}
+
+TEST_CASE("midi.sync: an SPP and a Continue with no tick between resume at the SPP")
+{
+    // The master plays, the unit is stopped by its own STOP; the master sends SPP 16 and, before any tick, a Stop and
+    // a Continue: the unit resumes at bar 2.
+    Slave s(120.0);
+    s.add(s.t0 - s.P / 2, 0xFA);
+    s.ticks(0, 48);
+    s.run(s.t0 + 30 * s.P);
+    s.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+    s.add(s.t0 + 47.3 * s.P, 0xF2, 16, 0);
+    s.add(s.t0 + 47.5 * s.P, 0xFC);
+    s.add(s.t0 + 47.7 * s.P, 0xFB);
+    s.ticks(48, 300);
+    s.run(s.t0 + 290 * s.P);
+    int n = 0;
+    const double worst = s.worstFrom(48.0, 4.0, n);
+    INFO("after the Continue: max error " << worst << " frames over " << n << " blocks");
+    CHECK(n > 100);
+    CHECK(worst < 1.0);
+}
+
+TEST_CASE("midi.sync: the master's state is forgotten when IN START/STOP/CONTINUE is switched, the clock is lost or "
+          "another port is followed")
+{
+    // Switched: the master stopped at bar 1.5 (its resume position), IN START/STOP/CONTINUE goes off and on while the
+    // unit is located to bar 3 on its own. The master's Continue resumes where the unit is, not at the old position.
+    {
+        Slave s(120.0);
+        s.add(s.t0 - s.P / 2, 0xFA);
+        s.add(s.t0 + 47.5 * s.P, 0xFC);
+        s.ticks(0, 72);
+        s.run(s.t0 + 60 * s.P);
+        s.r.midi().setEnable(false, Enable::StartStop, false);
+        s.r.midi().setEnable(false, Enable::StartStop, true);
+        s.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Locate, 8.0});
+        s.add(s.t0 + 71.5 * s.P, 0xFB);
+        s.ticks(72, 300);
+        s.run(s.t0 + 290 * s.P);
+        int n = 0;
+        const double worst = s.worstFrom(72.0, 8.0, n);
+        INFO("switched: after the Continue: max error " << worst << " frames over " << n << " blocks");
+        CHECK(n > 100);
+        CHECK(worst < 1.0);
+    }
+    // Lost, or another port followed: the master played (Start), the unit stopped on its own, then the clock went
+    // silent for 1 s, or SYNC SOURCE moved to USB. An SPP that comes with the clock (back, or from the other port) is a
+    // cue (located to), not the playing master's loop.
+    for (const bool lost : {true, false})
+    {
+        Slave s(120.0);
+        s.add(s.t0 - s.P / 2, 0xFA);
+        s.ticks(0, 96);
+        s.run(s.t0 + 40 * s.P);
+        s.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+        double back = s.t0 + 95 * s.P + kRate;
+        int port = 0;
+        if (! lost)
+        {
+            s.run(s.t0 + 60 * s.P);
+            s.r.midi().setSyncSource(SyncSource::UsbMidi);
+            back = s.t0 + 70 * s.P;
+            port = s.r.midi().syncPort();
+            REQUIRE(port != 0);
+        }
+        s.add(back, 0xF2, 16, 0, port);
+        for (int n = 0; n < 48; ++n)
+            s.add(back + (n + 0.5) * s.P, 0xF8, 0, 0, port);
+        s.run(back + 48 * s.P);
+        INFO((lost ? "clock lost" : "another port"));
+        CHECK_FALSE(s.r.e->transport().playing());
+        CHECK(s.r.e->transport().ppq() == 4.0);
+    }
 }

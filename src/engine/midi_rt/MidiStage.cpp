@@ -34,6 +34,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     clockOut_.prepare(sampleRate_);
     pendingStart_ = Pending::None;
     resumePpq_ = -1.0;
+    master_ = Master::Unknown;
     lostHandled_ = false;
     bankPending_ = true;
     startedOnce_ = false;
@@ -51,7 +52,13 @@ void MidiStage::prepare(double sampleRate) noexcept
 
 void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
 {
-    (output ? out_ : in_)[static_cast<std::size_t>(which)] = on;
+    auto& enables = output ? out_ : in_;
+    if (! output && which == Enable::StartStop && enables[static_cast<std::size_t>(which)] != on)
+    {
+        resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
+        master_ = Master::Unknown;
+    }
+    enables[static_cast<std::size_t>(which)] = on;
 }
 
 void MidiStage::setInChannel(int track, int channel) noexcept
@@ -123,6 +130,7 @@ void MidiStage::updateFollowing() noexcept
         follower_.reset();
         pendingStart_ = Pending::None;
         resumePpq_ = -1.0;
+        master_ = Master::Unknown;
         lostHandled_ = false;
     }
     if (want == correctionInstalled_ || engine_ == nullptr)

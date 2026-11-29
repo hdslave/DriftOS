@@ -72,7 +72,8 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         }
         if (follower_.ticks() > 0 && follower_.lost(blockStart_) && ! lostHandled_)
         {
-            lostHandled_ = true; // SYN-013: keep the last tempo (default) or stop
+            lostHandled_ = true;       // SYN-013: keep the last tempo (default) or stop
+            master_ = Master::Unknown; // whatever comes back is told by its own Start / Continue / Stop
             if (clockLoss_ == ClockLoss::Stop && tr != nullptr && tr->playing())
                 tr->command(TransportCmd {TransportCmd::Stop, 1.0});
         }
@@ -146,6 +147,7 @@ void MidiStage::realtime(const DueEvent& d) noexcept
             if (tr.playing() || tr.preCount())
                 tr.command(TransportCmd {TransportCmd::Stop, 1.0});
             resumePpq_ = -1.0;
+            master_ = Master::Playing;
             if (following_)
             {
                 follower_.setNextTickPosition(0.0); // the next tick is beat 0
@@ -160,25 +162,34 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 return;
             if (following_)
             {
-                // The next tick is where the clock stopped (or the SPP received since), else where the running clock is,
-                // else where the transport is.
-                startPpq_ = resumePpq_ >= 0.0           ? resumePpq_
-                            : follower_.positionKnown() ? follower_.lastTickPpq() + 1.0 / base::kPpqn
-                                                        : tr.ppq();
+                // The next tick is where the clock stopped (or the SPP received since), else an SPP with no tick since,
+                // else where the running clock is, else where the transport is.
+                startPpq_ = resumePpq_ >= 0.0             ? resumePpq_
+                            : follower_.positionPending() ? follower_.pendingPosition()
+                            : follower_.positionKnown()   ? follower_.lastTickPpq() + 1.0 / base::kPpqn
+                                                          : tr.ppq();
                 resumePpq_ = -1.0;
                 follower_.setNextTickPosition(startPpq_);
                 pendingStart_ = Pending::Continue;
             }
             else
                 tr.command(TransportCmd {TransportCmd::Continue, 0.0});
+            master_ = Master::Playing;
             return;
         case 0xFC: // Stop: pause (a Continue resumes here, a Start restarts from 0)
             if (! startStop || ! fromSync)
                 return;
+            // The clock's song position: a Start / Continue not begun yet; else an SPP with no tick since; else, when
+            // the master had already said Stop, the cue it sent since (its stopped clock's ticks are not song
+            // progress); else the ticks it sent (counted on while the unit was stopped by its own STOP: the master's
+            // clock ran on).
             if (following_ && pendingStart_ != Pending::None)
                 resumePpq_ = startPpq_;
-            else if (following_ && follower_.positionKnown())
+            else if (following_ && follower_.positionPending())
+                resumePpq_ = follower_.pendingPosition();
+            else if (following_ && follower_.positionKnown() && ! (master_ == Master::Stopped && resumePpq_ >= 0.0))
                 resumePpq_ = follower_.lastTickPpq() + 1.0 / base::kPpqn;
+            master_ = Master::Stopped;
             pendingStart_ = Pending::None;
             follower_.clearPosition();
             tr.command(TransportCmd {TransportCmd::Stop, 0.0});
@@ -194,6 +205,13 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 // Honoured while playing (plan §9.3; v1 ignored it): the next tick is there, the correction jumps.
                 if (following_)
                     follower_.setNextTickPosition(q);
+                return;
+            }
+            if (following_ && master_ == Master::Playing)
+            {
+                // The unit stopped on its own while the master plays (a DAW loop): its count goes on from there, and a
+                // later Stop / Continue resumes where the master is then.
+                follower_.setNextTickPosition(q);
                 return;
             }
             tr.command(TransportCmd {TransportCmd::Locate, q});

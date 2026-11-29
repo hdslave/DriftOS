@@ -172,6 +172,11 @@ private:
     int followPort_ = -1;
     enum class Pending : std::uint8_t { None, Start, Continue } pendingStart_ = Pending::None;
     double startPpq_ = 0.0, resumePpq_ = -1.0;
+    // The master's transport as its Start / Continue / Stop said (Unknown until one came, and again after a clock loss,
+    // another sync port or IN START/STOP switched): an SPP received while the unit is stopped is a loop when the master
+    // plays (the count goes on from it), else a cue the transport is located to; a Stop keeps the cue only when the
+    // master had said Stop.
+    enum class Master : std::uint8_t { Unknown, Playing, Stopped } master_ = Master::Unknown;
     bool lostHandled_ = false, bankPending_ = true, startedOnce_ = false;
     double nudgeOffset_ = 0.0;
     BeatGrid grid_ {}, audioGrid_ {};
