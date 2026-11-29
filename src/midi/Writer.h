@@ -8,7 +8,17 @@
 //   pre-roll     a byte-rate port (DIN, 3,125 B/s) writes a message bytes × 320 µs before its deadline (DinBudget) and
 //                holds back while the driver already has more than maxBacklog queued
 //   partial      the port took fewer bytes: the rest goes first on the next call (POLLOUT wait in the thread)
-//   stale clock  a clock tick more than 50 ms late is dropped (a late tick is worse than none); notes are still sent
+//   stuck        the port refused a write (a USB host that does not read) and has taken nothing in time since (no more
+//                than staleClockNs past its deadline). Only then is what is too late to be useful dropped instead of
+//                written: a clock tick staleClockNs late (a burst of stale ticks is worse than none), a Note-On
+//                staleNoteNs late (a note sounding that late is worse than none), also the one the port refused. So a
+//                port that takes data again gets no burst of stale ticks or notes, and a port that takes data drops
+//                nothing (a receiver counting ticks never falls behind). Start / Continue / Stop / SPP, Note-Offs and
+//                the rest still go out, however late
+//   full         a full heap makes room for what must not be lost: a Start / Continue / Stop / SPP (any system message
+//                but a tick) takes the oldest tick's place; a release (Note-Off, sustain or sostenuto up, All Sound /
+//                Notes Off) the oldest Note-On's, else the oldest message that is neither a release nor Start /
+//                Continue / Stop / SPP. The rest is dropped and counted (dropped())
 //   SysEx        merged SysEx chunks are written in order and atomically: while one is open on the wire only
 //                realtime bytes may cut in (MIDI allows that); an aborted SysEx is closed with F7
 //   running      optional running status for channel messages (system common and SysEx cancel it)
@@ -42,6 +52,7 @@ public:
         bool runningStatus = false;
         bool realtimeQueue = false;       // the port can send realtime bytes ahead of its queue
         std::int64_t staleClockNs = 50'000'000;
+        std::int64_t staleNoteNs = 500'000'000;
         std::int64_t maxBacklogNs = 20'000'000;
         std::int64_t lateNs = 1'000'000;  // later than this past the deadline counts as late()
     };
@@ -69,7 +80,9 @@ public:
     std::uint64_t bytesWritten() const noexcept { return bytes_; }
     std::uint64_t late() const noexcept { return late_; }
     std::uint64_t staleClocks() const noexcept { return stale_; }
-    std::uint64_t dropped() const noexcept { return dropped_; } // heap / SysEx buffer full
+    std::uint64_t staleNotes() const noexcept { return staleNotes_; } // Note-Ons dropped on a stuck port
+    std::uint64_t dropped() const noexcept { return dropped_; }       // heap / SysEx buffer full
+    bool stuck() const noexcept { return stuck_; }
     std::int64_t worstLatenessNs() const noexcept { return worstLate_; }
 
 private:
@@ -90,7 +103,10 @@ private:
         return a.seq < b.seq;
     }
     bool insert(const Entry& e) noexcept;
-    void popTop() noexcept;
+    int roomFor(const Entry& e) const noexcept; // the entry a full heap drops for `e`, −1 = none (see "full")
+    void removeAt(int i) noexcept;
+    void popTop() noexcept { removeAt(0); }
+    bool tooLate(const Entry& e, std::int64_t now) const noexcept; // dropped instead of written (see "stuck")
     bool writeBytes(std::span<const std::uint8_t> b, std::int64_t now, hal::MidiPort& port) noexcept; // false = full
     bool writeSysex(std::int64_t now, hal::MidiPort& port) noexcept;
 
@@ -104,8 +120,12 @@ private:
     bool sysexOpen_ = false;   // a SysEx is half written on the wire
     std::array<std::uint8_t, 4> partial_ {};
     std::size_t partialLen_ = 0;
+    // The refused message when the port took none of it (it may still be dropped as too late), else none.
+    Entry refused_ {};
+    bool hasRefused_ = false;
+    bool stuck_ = false;
     std::uint8_t running_ = 0;
-    std::uint64_t written_ = 0, bytes_ = 0, late_ = 0, stale_ = 0, dropped_ = 0;
+    std::uint64_t written_ = 0, bytes_ = 0, late_ = 0, stale_ = 0, staleNotes_ = 0, dropped_ = 0;
     std::int64_t worstLate_ = 0;
 };
 } // namespace midi

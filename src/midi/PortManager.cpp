@@ -23,7 +23,7 @@ struct PortManager::Slot
     Writer writer;
     base::os::Thread reader, writerThread;
     std::atomic<std::uint64_t> bytesIn {0}, messagesIn {0}, parseDropped {0}, sysexAborted {0}, inDropped {0}, merged {0},
-        mergeDropped {0}, written {0}, bytesOut {0}, late {0}, stale {0}, writerDropped {0};
+        mergeDropped {0}, written {0}, bytesOut {0}, late {0}, stale {0}, staleNotes {0}, writerDropped {0};
     std::atomic<std::int64_t> worstLate {0};
     std::atomic<bool> lost {false}, hardwareThru {false};
     base::rt::SpscQueue<TapMessage, kTapQueue> tap; // reader → takeTapped() (PortOptions::tap)
@@ -159,6 +159,7 @@ PortStats PortManager::stats(int slot) const noexcept
     st.bytesOut = s.bytesOut.load();
     st.late = s.late.load();
     st.staleClocks = s.stale.load();
+    st.staleNotes = s.staleNotes.load();
     st.writerDropped = s.writerDropped.load();
     st.worstLatenessNs = s.worstLate.load();
     st.lost = s.lost.load();
@@ -361,6 +362,7 @@ void PortManager::writerLoop(Slot& s) noexcept
         s.bytesOut.store(s.writer.bytesWritten(), std::memory_order_relaxed);
         s.late.store(s.writer.late(), std::memory_order_relaxed);
         s.stale.store(s.writer.staleClocks(), std::memory_order_relaxed);
+        s.staleNotes.store(s.writer.staleNotes(), std::memory_order_relaxed);
         s.worstLate.store(s.writer.worstLatenessNs(), std::memory_order_relaxed);
         if (s.port->lost())
             s.lost.store(true, std::memory_order_relaxed);

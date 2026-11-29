@@ -58,7 +58,7 @@ struct PortStats
 {
     std::uint64_t bytesIn = 0, messagesIn = 0, parseDropped = 0, sysexAborted = 0, inDropped = 0, merged = 0,
                   mergeDropped = 0;
-    std::uint64_t written = 0, bytesOut = 0, late = 0, staleClocks = 0, writerDropped = 0;
+    std::uint64_t written = 0, bytesOut = 0, late = 0, staleClocks = 0, staleNotes = 0, writerDropped = 0;
     std::int64_t worstLatenessNs = 0;
     bool lost = false, hardwareThru = false;
 };
