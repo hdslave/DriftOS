@@ -3,9 +3,9 @@
 // middle segments collapse to `…` beyond 560 lpx. Indicators right-aligned to x 1264, 40 apart: PLAY ▶, REC ●, OUT,
 // IN (+ the SYNC badge when not internal, then "CPU 37%" while UTILITY › CPU USAGE is ON and "CPU 47°C" while CPU TEMP
 // is, one CPU label for both: "CPU 37% 47°C"). The notification slot (x 320–880) belongs to Toast / caution chips. Left
-// of the indicators, while the pads are in MUTE mode, a MUTE badge (accent, the MIXER's MUTE colour) followed by the
-// tracks' MUTE MODE ("STOP SOUND", "STOP STEPS" or the split "SOUND 12 · STEPS 4"); while the MUTE key is held, a SOLO
-// badge (warn, the MIXER's SOLO colour).
+// of the indicators, while the pads are in MUTE mode, a MUTE badge (accent, the MIXER's MUTE colour). Scenes with
+// STOP STEPS tracks add "STOP STEPS" or the split "SOUND 12 · STEPS 4". While the MUTE key is held, a SOLO badge
+// (warn, the MIXER's SOLO colour) takes its place.
 #pragma once
 
 #include "gui/core/UiState.h"

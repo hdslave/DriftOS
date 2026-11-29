@@ -379,7 +379,7 @@ void Shell::updateStripModel(double nowMs)
     }
 }
 
-// The status row's MUTE badge detail: the current scene's tracks' MUTE MODE — one name when they agree, else the split.
+// Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
 std::string_view Shell::muteModeSummary()
 {
     if (state_.padMuteView != UiState::PadMuteView::Mute || values_ == nullptr ||
@@ -389,7 +389,7 @@ std::string_view Shell::muteModeSummary()
     for (int t = 1; t <= base::kTracks; ++t)
         steps += values_->get("track.muteMode", state_.trackScope(t)) >= 0.5f ? 1 : 0;
     if (steps == 0)
-        return "STOP SOUND";
+        return {};
     if (steps == base::kTracks)
         return "STOP STEPS";
     muteModeText_.format("SOUND %d \xC2\xB7 STEPS %d", base::kTracks - steps, steps); // ·
