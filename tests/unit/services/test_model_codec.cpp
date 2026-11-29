@@ -76,7 +76,8 @@ std::unique_ptr<model::Project> roundTrip(const model::Project& p, DecodeReport&
     const auto bytes = cbor::encode(toCbor(p));
     auto decoded = cbor::decode(bytes);
     REQUIRE(decoded.ok());
-    auto out = model::newProject();
+    // Match the bundle loader's defaults for fields omitted by the sparse encoding.
+    auto out = std::make_unique<model::Project>();
     fromCbor(decoded.value(), *out, report);
     return out;
 }

@@ -6,6 +6,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <iterator>
 #include <vector>
 
@@ -74,14 +75,17 @@ TEST_CASE("scales: the 22 masks are the manual's SET SCALE list, Chromatic first
 TEST_CASE("scales: the catalogue rows cover the scales, key shift and AREA ranges", "[scales][params]")
 {
     using params::ParamId;
-    for (const auto id : {ParamId::ScaleType, ParamId::MidiScaleType})
-    {
-        const auto& s = params::spec(id);
-        CHECK(s.minValue == 0.0);
-        CHECK(s.maxValue == static_cast<double>(sc::kScales - 1));
-        CHECK(s.enumLabels.size() == static_cast<std::size_t>(sc::kScales));
-        CHECK(s.enumLabels[0] == "CHROMATIC");
-    }
+    const auto& sample = params::spec(ParamId::ScaleType);
+    const auto& midi = params::spec(ParamId::MidiScaleType);
+    CHECK(sample.minValue == 0.0);
+    CHECK(midi.minValue == 0.0);
+    CHECK(sample.maxValue == static_cast<double>(sc::kScales - 1));
+    CHECK(midi.maxValue == static_cast<double>(sc::kDrumMap));
+    REQUIRE(sample.enumLabels.size() == static_cast<std::size_t>(sc::kScales));
+    REQUIRE(midi.enumLabels.size() == sample.enumLabels.size() + 1);
+    CHECK(sample.enumLabels.front() == "CHROMATIC");
+    CHECK(std::equal(sample.enumLabels.begin(), sample.enumLabels.end(), midi.enumLabels.begin()));
+    CHECK(midi.enumLabels[static_cast<std::size_t>(sc::kDrumMap)] == "DRUM MAP");
     CHECK(params::spec(ParamId::ScaleKey).minValue == static_cast<double>(sc::kMinKeyShift));
     CHECK(params::spec(ParamId::ScaleKey).maxValue == static_cast<double>(sc::kMaxKeyShift));
     for (const auto id : {ParamId::ScaleWindow, ParamId::MidiScaleArea})
