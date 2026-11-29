@@ -177,25 +177,46 @@ void limiter(const VisualInputs& in, VisualModel& m) noexcept
     m.ratio = 100;
     m.softKnee = false;
 }
-// CHANNEL EQ: LO CUT · LOW · MID FREQ · MID · HIGH · OUTPUT. The bands that act (the cut when on, each band whose
-// gain is not 0 dB), at fx::ChannelEq's fixed shelf frequencies and mid Q; OUTPUT GAIN is not drawn.
+float eqGainDb(float v) noexcept { return -15.0f + 30.0f * std::clamp(v, 0.0f, 1.0f); }
+
+// CHANNEL EQ shows both cuts and the three tone bands, using both knob pages.
 void channeleq(const VisualInputs& in, VisualModel& m) noexcept
 {
     common(in, m);
-    auto db = [](float v) { return -15.0f + 30.0f * std::clamp(v, 0.0f, 1.0f); };
+    const auto& k = in.knob01;
     int n = 0;
     auto add = [&](std::uint8_t type, float hz, float gainDb, float q)
     { m.band[static_cast<std::size_t>(n++)] = VisualModel::EqBand{type, hz, gainDb, q}; };
-    const int cut = static_cast<int>(std::lround(std::clamp(in.knob01[0], 0.0f, 1.0f) * 100));
-    if (cut > 0)
-        add(4, 20.0f * std::pow(30.0f, static_cast<float>(cut - 1) / 99.0f), 0, 0.7071f);
-    if (db(in.knob01[1]) != 0)
-        add(0, 100, db(in.knob01[1]), 0.7071f);
-    if (db(in.knob01[3]) != 0)
-        add(2, 100.0f * std::pow(100.0f, std::clamp(in.knob01[2], 0.0f, 1.0f)), db(in.knob01[3]), 1.0f);
-    if (db(in.knob01[4]) != 0)
-        add(1, 8000, db(in.knob01[4]), 0.7071f);
+    const int lowCut = static_cast<int>(std::lround(k[0] * 100));
+    const int highCut = static_cast<int>(std::lround(k[base::kKnobs] * 100));
+    if (lowCut > 0)
+        add(4, expMap((100.0f * k[0] - 1.0f) / 99.0f, 20, 600), 0, 0.7071f);
+    if (eqGainDb(k[1]) != 0.0f)
+        add(0, expMap(k[7], 25, 400), eqGainDb(k[1]), 0.7071f);
+    if (eqGainDb(k[3]) != 0.0f)
+        add(2, expMap(k[2], 100, 10000), eqGainDb(k[3]), expMap(k[8], 0.1f, 10));
+    if (eqGainDb(k[4]) != 0.0f)
+        add(1, expMap(k[9], 1000, 16000), eqGainDb(k[4]), 0.7071f);
+    if (highCut < 100)
+        add(3, expMap(100.0f * k[base::kKnobs] / 99.0f, 1000, 20000), 0, 0.7071f);
     m.bandCount = n;
+}
+
+void parameq(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    constexpr std::uint8_t shapes[] = {0, 2, 2, 1};
+    m.bandCount = 0;
+    for (std::size_t band = 0; band < std::size(shapes); ++band)
+    {
+        const std::size_t k = band * 3;
+        const float gain = eqGainDb(in.knob01[k + 1]);
+        if (gain == 0.0f)
+            continue;
+        const float q = 0.1f + 9.9f * in.knob01[k + 2];
+        m.band[static_cast<std::size_t>(m.bandCount++)] = {shapes[band], expMap(in.knob01[k], 20, 20000), gain,
+                                                        shapes[band] == 2 ? q : std::min(q, 2.0f)};
+    }
 }
 // TAPE ECHO: TIME · FEEDBACK · TONE · DRIVE · FLUTTER · MIX. delayTaps' window is 2 s free and 1 bar synced; FREE TIME
 // is 10·295^k ms, SYNC one of the 14 note values (fx/knobs/tapeecho.cpp); FEEDBACK reaches 110 %.
@@ -244,7 +265,7 @@ VisualAdapter visualAdapter(std::string_view kind, std::string_view effect) noex
     static constexpr Own kOwn[] = {{"tremolo", "lfoCurve", &tremolo},   {"autopan", "lfoCurve", &autopan},
                                    {"ringmod", "lfoCurve", &ringmod},   {"autowah", "filterCurve", &autowah},
                                    {"limiter", "meters", &limiter},     {"channeleq", "eqCurve", &channeleq},
-                                   {"tapeecho", "delayTaps", &tapeecho}};
+                                   {"parameq", "eqCurve", &parameq},     {"tapeecho", "delayTaps", &tapeecho}};
     for (const auto& o : kOwn)
         if (o.effect == effect && o.kind == kind)
             return o.adapter;

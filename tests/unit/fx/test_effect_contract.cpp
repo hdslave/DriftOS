@@ -62,10 +62,11 @@ bool finite(const std::vector<float>& v)
     return true;
 }
 
-void setAll(EffectBase& e, float v)
+void setAll(EffectBase& e, const EffectDescriptor& d, float v)
 {
-    for (int k = 0; k < 6; ++k)
-        e.setParam(k, v);
+    for (int k = 0; k < base::kEffectKnobs; ++k)
+        if (k < base::kKnobs || ! d.params[static_cast<std::size_t>(k)].empty())
+            e.setParam(k, v);
 }
 } // namespace
 
@@ -83,13 +84,13 @@ TEST_CASE("fx.contract: every registered effect in every slot kind and sample ra
         {
             if (! allows(d.slots, kind))
                 continue;
-            for (auto prefix : slotPrefixes(kind)) // ParamSpecs resolve; inserts lockable, buses not (FX-078/094)
-                for (auto p : d.params)
-                    if (! p.empty())
+            for (auto prefix : slotPrefixes(kind))
+                for (std::size_t k = 0; k < d.params.size(); ++k)
+                    if (const auto p = d.params[k]; ! p.empty())
                     {
                         const auto* s = fxtest::rows().find(slotParamId(prefix, p));
                         REQUIRE(s != nullptr);
-                        CHECK(s->lockable == (kind == SlotKind::Insert));
+                        CHECK(s->lockable == (kind == SlotKind::Insert && k < base::kKnobs));
                     }
             for (double fs : {44100.0, 48000.0, 96000.0})
             {
@@ -108,7 +109,7 @@ TEST_CASE("fx.contract: every registered effect in every slot kind and sample ra
                 // no NaN/Inf at 0, 1 and random parameters (each run under the RT check)
                 for (float v : {0.0f, 1.0f})
                 {
-                    setAll(*e, v);
+                    setAll(*e, d, v);
                     CHECK(finite(run(*e, inL, inR, fs)));
                 }
                 std::mt19937 rng(7);
@@ -117,10 +118,10 @@ TEST_CASE("fx.contract: every registered effect in every slot kind and sample ra
                     e->setParam(k, u(rng));
                 CHECK(finite(run(*e, inL, inR, fs)));
                 // kClearState + reset = a fresh instance (same parameters)
-                setAll(*e, 0.5f);
-                setAll(*fresh, 0.5f);
+                setAll(*e, d, 0.5f);
+                setAll(*fresh, d, 0.5f);
                 e->setOption(kClearState, 1);
-                setAll(*e, 0.5f);
+                setAll(*e, d, 0.5f);
                 e->reset();
                 fresh->reset();
                 const auto a = run(*e, inL, inR, fs), b = run(*fresh, inL, inR, fs);
@@ -128,7 +129,7 @@ TEST_CASE("fx.contract: every registered effect in every slot kind and sample ra
                 // declared latency = measured: first output sample of an impulse at its declared position
                 auto lat = d.create();
                 lat->prepare(fs, N);
-                setAll(*lat, 0.5f);
+                setAll(*lat, d, 0.5f);
                 lat->reset();
                 std::vector<float> imp(static_cast<std::size_t>(8 * N), 0.0f);
                 imp[0] = 1.0f;

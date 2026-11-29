@@ -10,7 +10,7 @@ namespace engine::fxbank
 {
 namespace
 {
-constexpr int kK = base::kKnobs;
+constexpr int kK = base::kEffectKnobs;
 
 float clamp01(float v) noexcept
 {
@@ -177,7 +177,7 @@ void FxSlotBank::push(int s, int type, int k) noexcept
 {
     const auto& st = state_[static_cast<std::size_t>(s)];
     float v = st.effective[k];
-    if (((st.modMask >> k) & 1u) != 0 && st.modType == type)
+    if (k < base::kKnobs && ((st.modMask >> k) & 1u) != 0 && st.modType == type)
         v = clamp01(v + st.amount[k]); // FX-084
     slot(s).setParam(type, k, v);
 }
@@ -222,7 +222,7 @@ void FxSlotBank::setKnob(int s, int type, int k, float v01) noexcept
     st.stored[static_cast<std::size_t>(type * kK + k)] = v;
     if (type != proc.pending())
         proc.setParam(type, k, v);           // the type's own instance keeps its last value (FX-006)
-    else if (((st.lockMask >> k) & 1u) == 0) // FX-081: an edit during a lock changes only the stored value
+    else if (k >= base::kKnobs || ((st.lockMask >> k) & 1u) == 0) // FX-081: an edit during a lock changes only the stored value
     {
         st.effective[k] = v;
         push(s, type, k);
@@ -276,7 +276,7 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
             continue;
         }
         const std::uint8_t mask = locks.type[u] == t ? locks.mask[u] : 0; // FX-080
-        for (int k = 0; k < kK; ++k)
+        for (int k = 0; k < base::kKnobs; ++k)
         {
             const bool locked = ((mask >> k) & 1u) != 0;
             const float v = locked ? clamp01(locks.value[u][k]) : st.stored[static_cast<std::size_t>(t * kK + k)];
@@ -292,7 +292,7 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
 
 void FxSlotBank::setModulation(int track, int unit, int type, int k, float amount) noexcept
 {
-    if (track < 0 || track >= base::kTracks || unit < 0 || unit >= kInsertUnits || k < 0 || k >= kK)
+    if (track < 0 || track >= base::kTracks || unit < 0 || unit >= kInsertUnits || k < 0 || k >= base::kKnobs)
         return;
     const int s = insertSlot(track, unit);
     auto& st = state_[static_cast<std::size_t>(s)];
@@ -303,7 +303,7 @@ void FxSlotBank::setModulation(int track, int unit, int type, int k, float amoun
         st.modMask = 0;
         st.modType = static_cast<std::int8_t>(type);
         if (oldType >= 0 && oldType == slot(s).pending())
-            for (int j = 0; j < kK; ++j)
+            for (int j = 0; j < base::kKnobs; ++j)
                 if (((old >> j) & 1u) != 0)
                     push(s, oldType, j);
     }

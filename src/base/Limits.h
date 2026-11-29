@@ -12,6 +12,7 @@ inline constexpr int kPatterns = 16;          // A: 16 patterns per scene (stock
 inline constexpr int kStepsPerPattern = 64;   // BM: up to 64 steps
 inline constexpr int kMinPatternSteps = 4;    // A p.83: minimum pattern length 4 steps
 inline constexpr int kKnobs = 6;              // the six parameter encoders under the screen
+inline constexpr int kEffectKnobs = 2 * kKnobs; // normal and SHIFT pages
 inline constexpr int kInsertsPerTrack = 2;    // FX1, FX2
 inline constexpr int kPads = 16;
 inline constexpr int kMidiChannels = 16;

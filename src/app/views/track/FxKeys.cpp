@@ -82,7 +82,7 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.spec.kind = gui::ColumnSpec::Kind::Continuous;
                     e.spec.minValue = 0;
                     e.spec.maxValue = 1;
-                    e.spec.lockable = bit == fx::kSlotInsert; // FX-078 / FX-094
+                    e.spec.lockable = bit == fx::kSlotInsert && d.k >= 0 && d.k < base::kKnobs; // FX-078 / FX-094
                     e.spec.bipolar = d.bipolar && ! e.div;
                     e.spec.coarseStep =
                         static_cast<float>(fx::coarseMultiplier(g, d.family, e.defaultValue, e.div, false)) / span;
@@ -135,7 +135,7 @@ float FxKeys::defaultOf(std::string_view key) const
 int FxKeys::knobOf(std::string_view key) const
 {
     const auto* e = find(key);
-    return e != nullptr && e->def != nullptr ? e->def->k : -1;
+    return e != nullptr && e->def != nullptr && e->def->k < base::kKnobs ? e->def->k : -1;
 }
 
 std::string_view FxKeys::effectOf(std::string_view key) const
@@ -163,7 +163,11 @@ float FxKeys::get(std::string_view key, std::uint16_t scope) const
     {
         // k is 0–5: kKnobs is not a power of two, so it cannot be a mask (k & 5 read knob 4 as knob 2, 3 as 1).
         const int k = e->def->k;
-        return k >= 0 && k < base::kKnobs ? static_cast<float>(s.params[static_cast<std::size_t>(k)]) : e->defaultValue;
+        if (k >= 0 && k < base::kKnobs)
+            return static_cast<float>(s.params[static_cast<std::size_t>(k)]);
+        if (k >= base::kKnobs && k < base::kEffectKnobs && s.shiftParams)
+            return static_cast<float>((*s.shiftParams)[static_cast<std::size_t>(k - base::kKnobs)]);
+        return e->defaultValue;
     }
     return static_cast<float>(domain::fxOptionValue(s, e->opt->key));
 }
@@ -187,7 +191,7 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
 bool FxKeys::lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
 {
     const auto* e = find(key);
-    if (e == nullptr || e->def == nullptr || e->bit != fx::kSlotInsert || step < 1 || step > base::kStepsPerPattern)
+    if (e == nullptr || ! e->spec.lockable || step < 1 || step > base::kStepsPerPattern)
         return false;
     const auto& pat = shared_.project().scenes[static_cast<std::size_t>(scope >> 4 & (base::kScenes - 1))]
                           .patterns[static_cast<std::size_t>(shared_.pattern())];
@@ -201,7 +205,7 @@ bool FxKeys::lockOf(std::string_view key, std::uint16_t scope, int step, float& 
 void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float value)
 {
     const auto* e = find(key);
-    if (e == nullptr || e->def == nullptr || e->bit != fx::kSlotInsert || step < 1 || step > base::kStepsPerPattern)
+    if (e == nullptr || ! e->spec.lockable || step < 1 || step > base::kStepsPerPattern)
         return;
     const edit::StepAt at {base::SceneIndex {scope >> 4 & (base::kScenes - 1)}, base::PatternIndex {shared_.pattern()},
                            base::TrackIndex {scope & (base::kTracks - 1)}, step - 1};

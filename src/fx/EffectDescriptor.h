@@ -3,6 +3,8 @@
 // panel (UID-216/217) from the registry.
 #pragma once
 
+#include "base/Limits.h"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -24,7 +26,7 @@ constexpr bool allows(std::uint8_t slots, SlotKind kind) noexcept { return (slot
 struct ShellPolicy { std::uint8_t gateMode, mixLaw; bool wetHighPass, skipWhenSilent, clampOutput; };
 struct EffectDescriptor {                              // engine half of the spec's EffectSpec (UID-215)
     std::string_view id, name; std::uint8_t slots;     // SlotKind mask
-    std::array<std::string_view, 6> params;            // ParamSpec ids in page order, "" = empty knob
+    std::array<std::string_view, base::kEffectKnobs> params;            // ParamSpec ids in page order, "" = empty knob
     std::span<const std::string_view> options;         // enum/bool ParamSpec ids for the option row
     std::string_view visual;                           // meters | duckEnvelope | eqCurve | ...
     ShellPolicy shell {};                              // how FxShell wraps this effect (FX-027…031)

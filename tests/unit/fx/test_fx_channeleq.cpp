@@ -4,6 +4,7 @@
 #include "unit/fx/FxTestUtil.h"
 
 #include "fx/effects/ChannelEq.h"
+#include "fx/effects/ParamEq.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -25,7 +26,7 @@ float gainV(double dB) // ±15 dB in 0.1 dB steps as the catalogue's step fracti
 }
 
 // Gain in dB of a sine at `hz` through the EQ (RMS of the last 0.2 s of 0.6 s, L channel).
-float gainAt(ChannelEq& eq, double hz)
+float gainAt(fx::EffectBase& eq, double hz)
 {
     eq.reset();
     const auto ctx = fxtest::context(kFs);
@@ -117,7 +118,7 @@ TEST_CASE("fx.channeleq: a random knob every block stays bounded; zero in gives 
     float peak = 0.0f;
     for (int b = 0; b < 4000; ++b)
     {
-        eq.setParam(static_cast<int>(rnd() * 6.0f) % 6, rnd());
+        eq.setParam(static_cast<int>(rnd() * 10.0f), rnd());
         float l[N], r[N];
         for (int i = 0; i < N; ++i)
             l[i] = r[i] = 0.5f * (2.0f * rnd() - 1.0f);
@@ -144,4 +145,57 @@ TEST_CASE("fx.channeleq: a random knob every block stays bounded; zero in gives 
     float l[N]{}, r[N]{};
     fresh.process(l, r, ctx);
     CHECK(std::all_of(l, l + N, [](float x) { return x == 0.0f; }));
+}
+
+
+TEST_CASE("fx.channeleq: SHIFT controls high cut, both shelves and mid Q", "[fx][channeleq]")
+{
+    auto eq = make();
+    CHECK(gainAt(eq, 5000) == 0.0f);
+    eq.setParam(6, 0.0f); // 1 kHz low-pass
+    CHECK(gainAt(eq, 5000) < -26.0f);
+    CHECK(std::abs(gainAt(eq, 100)) < 0.05f);
+    eq.setParam(6, 1.0f);
+    CHECK(gainAt(eq, 5000) == 0.0f);
+
+    eq.setParam(1, gainV(10));
+    eq.setParam(7, 0.0f);
+    const float lowShelf25 = gainAt(eq, 100);
+    eq.setParam(7, 1.0f);
+    CHECK(gainAt(eq, 100) > lowShelf25 + 8);
+    eq.setParam(1, gainV(0));
+
+    eq.setParam(4, gainV(10));
+    eq.setParam(9, 1.0f);
+    const float highShelf16k = gainAt(eq, 4000);
+    eq.setParam(9, 0.0f);
+    CHECK(gainAt(eq, 4000) > highShelf16k + 8);
+    eq.setParam(4, gainV(0));
+
+    eq.setParam(3, gainV(10));
+    eq.setParam(8, 0.0f);
+    const float wide = gainAt(eq, 3000);
+    eq.setParam(8, 1.0f);
+    CHECK(gainAt(eq, 3000) < wide - 8);
+    CHECK(gainAt(eq, 1000) == Catch::Approx(10.0f).margin(0.1f));
+}
+
+TEST_CASE("fx.parameq: flat is exact and all four bands process in the intended ranges", "[fx][parameq]")
+{
+    fx::ParamEq eq;
+    eq.prepare(kFs, N);
+    CHECK(gainAt(eq, 2000) == 0.0f);
+
+    constexpr double probe[fx::ParamEq::kBands] = {25, 500, 2000, 16000};
+    constexpr double outside[fx::ParamEq::kBands] = {2000, 4000, 250, 1000};
+    for (int band = 0; band < fx::ParamEq::kBands; ++band)
+    {
+        INFO(band + 1);
+        const int gainKnob = band * fx::ParamEq::kParamsPerBand + 1;
+        eq.setParam(gainKnob, gainV(12));
+        CHECK(gainAt(eq, probe[band]) > 11.0f);
+        CHECK(std::abs(gainAt(eq, outside[band])) < 0.6f);
+        eq.setParam(gainKnob, gainV(0));
+    }
+    CHECK(gainAt(eq, 2000) == 0.0f);
 }

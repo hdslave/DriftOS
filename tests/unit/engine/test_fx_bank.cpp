@@ -112,7 +112,7 @@ TEST_CASE("fx.bank: the translator resolves slot, type, internal index and optio
 
 TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as bank data", "[fx][bank]")
 {
-    for (int i = 1; i <= static_cast<int>(model::EffectType::TapeEcho); ++i) // PLUGIN and the SP-16 APP effects too
+    for (int i = 1; i <= static_cast<int>(model::EffectType::ParametricEqFour); ++i) // PLUGIN and the SP-16 APP effects too
     {
         const auto t = static_cast<model::EffectType>(i);
         INFO("type " << i);
@@ -176,7 +176,7 @@ TEST_CASE("fx.model: the SP-16 APP effects run on the inserts only; CLIP and SYN
     const auto ins = bank.types(SlotKind::Insert), snd = bank.types(SlotKind::Send);
     for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
                    model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
-                   model::EffectType::Transient, model::EffectType::TapeEcho})
+                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour})
     {
         INFO("type " << static_cast<int>(t));
         model::EffectSlot s;
@@ -199,6 +199,47 @@ TEST_CASE("fx.model: the SP-16 APP effects run on the inserts only; CLIP and SYN
     const auto b = settingsOf(te, SlotKind::Insert, ins);
     CHECK(b.optionMask == 1u);
     CHECK(b.options[0] == 1);
+}
+
+TEST_CASE("fx.model: old CHANNEL EQ defaults and SHIFT values reach the processor", "[fx][bank][fx-shift]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const auto types = bank.types(SlotKind::Insert);
+    model::EffectSlot modelSlot;
+    modelSlot.type = model::EffectType::ChannelEq;
+    modelSlot.params = {0.0, 0.5, 0.5, 0.5, 0.5, 0.5};
+    const auto legacy = settingsOf(modelSlot, SlotKind::Insert, types);
+    CHECK(legacy.params[base::kKnobs] == 1.0f);
+    CHECK(legacy.params[base::kKnobs + 1] == 0.5f);
+    CHECK(legacy.params[base::kKnobs + 2] == 0.5f);
+    CHECK(legacy.params[base::kKnobs + 3] == 0.75f);
+
+    const int slot = insertSlot(0, 0);
+    FxSlotState scene;
+    scene.slot[static_cast<std::size_t>(slot)] = legacy;
+    Block in, out;
+    in.fill(0.5f, -0.4f);
+    bank.applyScene(scene);
+    for (int i = 0; i < 12; ++i)
+    {
+        out = in;
+        bank.processInsert(0, out.l, out.r);
+    }
+    CHECK(equal(in, out));
+
+    modelSlot.shiftParams = std::array<double, base::kKnobs>{0.0, 0.5, 0.5, 0.75};
+    scene.slot[static_cast<std::size_t>(slot)] = settingsOf(modelSlot, SlotKind::Insert, types);
+    bank.applyScene(scene);
+    bank.setModulation(0, 0, legacy.type, base::kKnobs, 1.0f);
+    bank.applyStepLocks(0, {});
+    for (int i = 0; i < 12; ++i)
+    {
+        out = in;
+        bank.processInsert(0, out.l, out.r);
+    }
+    CHECK(bank.stored(slot, legacy.type, base::kKnobs) == 0.0f);
+    CHECK_FALSE(equal(in, out));
 }
 
 TEST_CASE("fx.model: the delays' MODE is the model's type1, their option 1, in every slot kind", "[fx][bank]")

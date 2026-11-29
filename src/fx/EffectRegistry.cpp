@@ -31,6 +31,7 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kAutoWahEffect);
         r.add(effects::kLimiterEffect);
         r.add(effects::kChannelEqEffect);
+        r.add(effects::kParamEqEffect);
         r.add(effects::kTransientEffect);
         r.add(effects::kTapeEchoEffect);
         return r;

@@ -174,7 +174,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (hal::isKnob(c) && e.kind == Kind::Turn)
     {
-        knob(e, nowMs); // SHIFT + knob: fine adjust (the shell's; never accelerated)
+        knob(e, nowMs); // The shell resolves SHIFT pages and fine adjust; SHIFT is never accelerated.
         return;
     }
     const std::uint32_t cap = shell_.captures();

@@ -3,6 +3,7 @@
 // sets name them; this rebuilds the rows the v1 tests checked, from fx::effectParams.
 #pragma once
 
+#include "base/Limits.h"
 #include "fx/Knobs.h"
 
 #include <catch_amalgamated.hpp>
@@ -62,7 +63,7 @@ inline std::optional<Row> row(std::string_view id)
         if (div && ! fx::hasSync(d.family))
             return std::nullopt;
         Row r;
-        r.lockable = slot == fx::kSlotInsert;
+        r.lockable = slot == fx::kSlotInsert && d.k >= 0 && d.k < base::kKnobs;
         r.defaultValue = fx::defaultFor(d, slot);
         if (div)
         {

@@ -101,7 +101,10 @@ bool FxProcessor::prepare(double sampleRate, int maxBlock)
             return false;
         if (effects_[i])
             effects_[i]->prepare(sampleRate, maxBlock);
-        shells_[i].prepare(effects_[i].get(), types_[i]->shell, sampleRate, kind_, copyL_, copyR_);
+        int count = base::kEffectKnobs;
+        while (count > base::kKnobs && types_[i]->params[static_cast<std::size_t>(count - 1)].empty())
+            --count;
+        shells_[i].prepare(effects_[i].get(), types_[i]->shell, sampleRate, kind_, copyL_, copyR_, count);
     }
     const int nMute = dsp::muteFadeSamples(sampleRate);
     // Send: Sixteen starts muted when Off (FX-048's start-up ramp is a reference quirk); the reference processor starts

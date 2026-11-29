@@ -7,8 +7,9 @@
 //   k3 MID GAIN     ±15.0 dB, bell, Q 1.0
 //   k4 HI GAIN      ±15.0 dB, shelf at 8 kHz
 //   k5 OUTPUT GAIN  ±15.0 dB
-// Gains in 0.1 dB steps. No MIX (WetOnly), no options.
+// SHIFT adds HI CUT, LO FREQ, MID Q and HI FREQ. Gains in 0.1 dB steps. No MIX (WetOnly), no options.
 #include "fx/Knobs.h"
+#include "fx/effects/ChannelEq.h"
 
 #include <cmath>
 #include <cstdio>
@@ -39,6 +40,17 @@ int fmtLoCut(float v, char* b, int n) noexcept // step 0 = OFF; 1 … 100 → 20
 int fmtMid(float v, char* b, int n) noexcept
 {
     return fmtHz(100.0 * std::pow(100.0, stepIndex(v, kStep) / 100.0), b, n);
+}
+int fmtHiCut(float v, char* b, int n) noexcept
+{
+    const double hz = ChannelEq::hiCutHz(v);
+    return hz > 0 ? fmtHz(hz, b, n) : put(n, std::snprintf(b, static_cast<std::size_t>(n), "OFF"));
+}
+int fmtLoFreq(float v, char* b, int n) noexcept { return fmtHz(ChannelEq::lowShelfHz(v), b, n); }
+int fmtHiFreq(float v, char* b, int n) noexcept { return fmtHz(ChannelEq::highShelfHz(v), b, n); }
+int fmtMidQ(float v, char* b, int n) noexcept
+{
+    return put(n, std::snprintf(b, static_cast<std::size_t>(n), "%.2f", ChannelEq::midQ(v)));
 }
 int fmtGain(float v, char* b, int n) noexcept // tenths of a dB
 {
@@ -78,6 +90,14 @@ constexpr EffectParamDef kParams[] = {
     gain("mid", "MID GAIN", "MID", 3),
     gain("high", "HI GAIN", "HIGH", 4),
     gain("output", "OUTPUT GAIN", "OUTPUT", 5),
+    {.key = "hicut", .label = "HI CUT", .shortLabel = "HI CUT", .k = 6, .free = kStep,
+     .defInsert = 1.0f, .format = &fmtHiCut},
+    {.key = "lofreq", .label = "LO FREQ", .shortLabel = "LO FREQ", .k = 7, .free = kStep,
+     .defInsert = 0.5f, .format = &fmtLoFreq},
+    {.key = "midq", .label = "MID Q", .shortLabel = "MID Q", .k = 8, .free = kStep,
+     .defInsert = 0.5f, .format = &fmtMidQ},
+    {.key = "hifreq", .label = "HI FREQ", .shortLabel = "HI FREQ", .k = 9, .free = kStep,
+     .defInsert = 0.75f, .format = &fmtHiFreq},
 };
 } // namespace
 

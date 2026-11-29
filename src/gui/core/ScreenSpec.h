@@ -6,6 +6,8 @@
 // Descriptors hold string_views and spans: register only data with static storage (literals, namespace-scope arrays).
 #pragma once
 
+#include "base/Limits.h"
+
 #include <array>
 #include <cstdint>
 #include <span>
@@ -48,6 +50,8 @@ struct StripSpec
     std::string_view tab;
     std::array<std::string_view, 6> columns; // lint-ok: the six knob columns (base::kKnobs)
     std::uint8_t groupMask = 0;
+    std::array<std::string_view, base::kKnobs> shiftColumns {};
+    std::string_view shiftTab {};
 };
 struct ScreenSpec
 {

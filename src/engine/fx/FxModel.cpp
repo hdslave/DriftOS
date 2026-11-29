@@ -66,6 +66,7 @@ std::string_view effectIdOf(EffectType t) noexcept
         case EffectType::ChannelEq: return "channeleq";
         case EffectType::Transient: return "transient";
         case EffectType::TapeEcho: return "tapeecho";
+        case EffectType::ParametricEqFour: return "parameq";
         case EffectType::Off: break;
     }
     return {};
@@ -73,7 +74,7 @@ std::string_view effectIdOf(EffectType t) noexcept
 
 EffectType effectTypeOf(std::string_view id) noexcept
 {
-    for (int i = 1; i <= static_cast<int>(EffectType::TapeEcho); ++i)
+    for (int i = 1; i <= static_cast<int>(EffectType::ParametricEqFour); ++i)
         if (effectIdOf(static_cast<EffectType>(i)) == id)
             return static_cast<EffectType>(i);
     return EffectType::Off;
@@ -107,6 +108,13 @@ FxSlotSettings settingsOf(const model::EffectSlot& slot, ::fx::SlotKind kind,
     const auto* set = ::fx::effectParams(id, slotBitOf(kind));
     if (set == nullptr)
         return out;
+    for (const auto& param : set->params)
+        if (param.k >= base::kKnobs && param.k < base::kEffectKnobs)
+        {
+            const auto i = static_cast<std::size_t>(param.k - base::kKnobs);
+            out.params[param.k] = slot.shiftParams ? clamp01((*slot.shiftParams)[i])
+                                                   : ::fx::defaultFor(param, slotBitOf(kind));
+        }
     for (const auto& o : set->options)
     {
         int v = 0;

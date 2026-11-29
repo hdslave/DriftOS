@@ -168,8 +168,8 @@ public:
 private:
     struct SlotParams
     {
-        std::vector<float> stored;         // [type][kKnobs]
-        float effective[base::kKnobs]{};   // of the pending type
+        std::vector<float> stored;         // [type][kEffectKnobs]
+        float effective[base::kEffectKnobs]{};   // of the pending type
         float amount[base::kKnobs]{};      // LFO
         std::uint8_t lockMask = 0, modMask = 0;
         std::int8_t modType = -1;

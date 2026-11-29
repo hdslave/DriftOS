@@ -98,7 +98,7 @@ public:
     // The same without an instance (D7, an on-demand slot): the shell keeps its per-type state (FX-006) and stays
     // silent (never running) until attach() gives it one.
     void prepare(EffectBase* effect, const ShellPolicy& policy, double sampleRate, SlotKind kind, float* scratchL,
-                 float* scratchR) noexcept;
+                 float* scratchR, int paramCount = base::kKnobs) noexcept;
     // Audio thread, the shell not running: a prepared instance (or null to detach). The stored parameters, options
     // and quirk profile reach it at the next activate() (FX-056), as with any re-activation.
     void attach(EffectBase* effect) noexcept;
@@ -167,7 +167,8 @@ private:
     float* cl_ = nullptr;
     float* cr_ = nullptr;
 
-    float params_[base::kKnobs]{};
+    int paramCount_ = base::kKnobs;
+    float params_[base::kEffectKnobs]{};
     int options_[kMaxOptions]{};
     std::uint32_t optionSet_ = 0;
     std::uint32_t pendingQuirks_ = kQuirkProfileSixteen;

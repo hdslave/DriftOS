@@ -81,6 +81,9 @@ constexpr IconPart kChanneleq[] = {
     {K::Path, "M 2 20 C 4 14 5 12 7.5 12 C 10 12 10.5 7 12.5 7 C 14.5 7 15 12 17 12 C 19 12 19.5 9.5 22 9.5"},
     {K::Path, "M 2 15.5 H 22", {}, 0, 0, 0, 0, 0.4f}};
 // transient: a drum hit: a sharp onset and its decaying body
+constexpr IconPart kParamEq[] = {
+    {K::Path, "M 2 15 C 5 15 6 12 8 12 C 10 12 10.5 7 12 7 C 13.5 7 14 16 16 16 C 18 16 19 10 22 10"},
+    {K::Path, "M 2 13 H 22", {}, 0, 0, 0, 0, 0.4f}};
 constexpr IconPart kTransient[] = {{K::Path, "M 2 19 H 7 L 9 4 L 10 19"},
                                    {K::Path, "M 10 19 C 11 11 14 10 22 17", {}, 0, 0, 0, 0, 0.6f},
                                    {K::Path, "M 2 21 H 22", {}, 0, 0, 0, 0, 0.4f}};
@@ -113,6 +116,7 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"autopan", kAutopan},
                               {"autowah", kAutowah},
                               {"channeleq", kChanneleq},
+                              {"parameq", kParamEq},
                               {"transient", kTransient},
                               {"tapeecho", kTapeecho},
                               {"ext", kExt}};

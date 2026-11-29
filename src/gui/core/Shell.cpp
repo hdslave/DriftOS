@@ -242,9 +242,12 @@ void Shell::resolveStrip()
     const void* source = top != nullptr              ? static_cast<const void*>(top)
                          : stripOverride_ != nullptr ? static_cast<const void*>(stripOverride_)
                                                      : static_cast<const void*>(&nav_.current());
-    if (source == boundSource_)
+    const auto& strip = stripOverride_ != nullptr ? *stripOverride_ : nav_.current().strip;
+    const bool shiftPage = top == nullptr && state_.shift && ! strip.shiftTab.empty();
+    if (source == boundSource_ && shiftPage == boundShiftPage_)
         return;
     boundSource_ = source;
+    boundShiftPage_ = shiftPage;
     bound_.fill(nullptr);
     boundKey_.fill({});
     touchedMs_.fill(-1e9);
@@ -260,18 +263,18 @@ void Shell::resolveStrip()
         tab_.set({});
         return;
     }
-    const auto& strip = stripOverride_ != nullptr ? *stripOverride_ : nav_.current().strip;
+    const auto& columns = shiftPage ? strip.shiftColumns : strip.columns;
     for (std::size_t n = 0; n < bound_.size(); ++n)
     {
-        boundKey_[n] = strip.columns[n];
-        const auto* own = stripOwner_ != nullptr && ! strip.columns[n].empty() ? stripOwner_->stripSpec(strip.columns[n])
+        boundKey_[n] = columns[n];
+        const auto* own = stripOwner_ != nullptr && ! columns[n].empty() ? stripOwner_->stripSpec(columns[n])
                                                                                 : nullptr;
         bound_[n] = own != nullptr                                       ? own
-                    : strip.columns[n].empty() || values_ == nullptr ? nullptr
-                                                                     : values_->spec(strip.columns[n]);
+                    : columns[n].empty() || values_ == nullptr ? nullptr
+                                                                     : values_->spec(columns[n]);
     }
     groupMask_ = strip.groupMask;
-    tab_.set(strip.tab);
+    tab_.set(shiftPage ? strip.shiftTab : strip.tab);
 }
 
 void Shell::turnEncoder(int n0, int detents, double nowMs)
@@ -285,7 +288,8 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
     if (spec == nullptr || col.disabled || col.readOnly || detents == 0)
         return; // an empty or disabled column ignores its encoder (UI-002/003)
     const auto scope = state_.trackScope();
-    if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, state_.shift))
+    const bool fine = state_.shift && ! boundShiftPage_;
+    if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, fine))
     {
         touchedMs_[n] = nowMs;
         strip_.lastTouchMs = nowMs;
@@ -299,10 +303,10 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         if (! spec->lockable)
             return; // greyed while a step is held (UI-204)
         values_->lockOf(key, scope, state_.heldPatternStep(), v);
-        values_->setLock(key, scope, state_.heldPatternStep(), spec->step(v, detents, state_.shift));
+        values_->setLock(key, scope, state_.heldPatternStep(), spec->step(v, detents, fine));
     }
     else
-        values_->set(key, scope, spec->step(v, detents, state_.shift));
+        values_->set(key, scope, spec->step(v, detents, fine));
     touchedMs_[n] = nowMs;
     strip_.lastTouchMs = nowMs;
     changedSinceFrame_ = true;
@@ -355,7 +359,7 @@ void Shell::updateStripModel(double nowMs)
         if (values_->columnDisabled(key, scope))
             c.disabled = true;
         c.touched = nowMs - touchedMs_[n] < timing::recentlyTouchedMs;
-        c.fine = state_.shift;
+        c.fine = state_.shift && ! boundShiftPage_;
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
     }

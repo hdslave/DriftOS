@@ -24,9 +24,10 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
   and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
 - **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
-- **Eight more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
-  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN and AUTO WAH, on FX1 and FX2 of every track (not on SEND
-  or MASTER, as in the SP-16 APP).
+- **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
+  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in
+  FX1 or FX2. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3 and 4.
+  Both pages are saved in native projects.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
   MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
   gets darker.
@@ -220,7 +221,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 ## Credits
 
 The v2 base is from [freesp16](https://github.com/freesp16/freesp16). Thanks to technopop47 for the v2 rewrite and
-the MIDI clock follower. The eight SP-16 APP effects are tristantinus's designs, ported with the author's
+the MIDI clock follower. The nine SP-16 APP effects are tristantinus's designs, ported with the author's
 permission. The HDSLAVE theme and app artwork are hdslave's. See the Git history for contributors.
 
 ## License

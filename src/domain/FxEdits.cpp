@@ -24,6 +24,7 @@ std::string_view idOf(model::EffectType t) noexcept
 void applyDefaults(model::EffectSlot& s, model::EffectType type, std::uint8_t bit)
 {
     s.params.fill(0.0);
+    s.shiftParams.reset();
     s.sync = s.lookAhead = false;
     s.type1 = s.type2 = 0;
     const auto* set = fx::effectParams(idOf(type), bit);
@@ -60,6 +61,7 @@ model::EffectSettings settingsOf(const model::EffectSlot& s)
     e.type1 = s.type1;
     e.type2 = s.type2;
     e.params = s.params;
+    e.shiftParams = s.shiftParams;
     e.sync = s.sync;
     e.lookAhead = s.lookAhead;
     return e;
@@ -179,6 +181,7 @@ model::EffectSlot withFxType(const model::EffectSlot& now, model::EffectType typ
     if (type == model::EffectType::Off)
     {
         s.params.fill(0.0); // FX-091
+        s.shiftParams.reset();
         s.sync = s.lookAhead = false;
         s.type1 = s.type2 = 0;
     }
@@ -187,6 +190,7 @@ model::EffectSlot withFxType(const model::EffectSlot& now, model::EffectType typ
         s.type1 = it->type1;
         s.type2 = it->type2;
         s.params = it->params;
+        s.shiftParams = it->shiftParams;
         s.sync = it->sync;
         s.lookAhead = it->lookAhead;
         mem.erase(it);
@@ -218,10 +222,30 @@ bool setFxBypass(edit::CommandBus& bus, int slot, int scene, int track, bool on)
 
 bool setFxKnob(edit::CommandBus& bus, int slot, int scene, int track, int k, double value01)
 {
-    if (k < 0 || k >= base::kKnobs)
+    if (k < 0 || k >= base::kEffectKnobs)
         return false;
     auto next = fxSlotOf(bus.project(), slot, scene, track);
-    next.params[static_cast<std::size_t>(k)] = std::clamp(value01, 0.0, 1.0);
+    const double value = std::clamp(value01, 0.0, 1.0);
+    if (k < base::kKnobs)
+        next.params[static_cast<std::size_t>(k)] = value;
+    else
+    {
+        const auto bit = fxSlotBit(slot);
+        const auto* set = fx::effectParams(idOf(next.type), bit);
+        const auto* param = set != nullptr ? fx::paramByK(*set, k) : nullptr;
+        if (param == nullptr)
+            return false;
+        if (! next.shiftParams)
+        {
+            if (value == static_cast<double>(fx::defaultFor(*param, bit)))
+                return false;
+            next.shiftParams.emplace();
+            for (const auto& d : set->params)
+                if (d.k >= base::kKnobs && d.k < base::kEffectKnobs)
+                    (*next.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] = fx::defaultFor(d, bit);
+        }
+        (*next.shiftParams)[static_cast<std::size_t>(k - base::kKnobs)] = value;
+    }
     return commit(bus, slot, scene, track, std::move(next), "FX", edit::Coalesce::Yes);
 }
 

@@ -29,6 +29,7 @@ extern const EffectDescriptor kAutoPanEffect;
 extern const EffectDescriptor kAutoWahEffect;
 extern const EffectDescriptor kLimiterEffect;
 extern const EffectDescriptor kChannelEqEffect;
+extern const EffectDescriptor kParamEqEffect;
 extern const EffectDescriptor kTransientEffect;
 extern const EffectDescriptor kTapeEchoEffect;
 } // namespace fx::effects

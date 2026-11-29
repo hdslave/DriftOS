@@ -259,3 +259,26 @@ TEST_CASE("model codec: a PLUGIN track's preset reference is plugin field 5; non
     t.plugin.preset.clear();
     CHECK(toCbor(t).find(26)->find(5) == nullptr); // a file of a build before presets reads the same
 }
+
+
+TEST_CASE("model codec: FX SHIFT settings are sparse and survive native project round trips", "[services][codec][fx-shift]")
+{
+    auto p = model::newProject();
+    auto& slot = p->scenes[0].tracks[0].insertFx[0];
+    slot.type = model::EffectType::ChannelEq;
+    slot.params = {0.0, 0.5, 0.5, 0.5, 0.5, 0.5};
+    DecodeReport report;
+    auto old = roundTrip(*p, report);
+    CHECK_FALSE(old->scenes[0].tracks[0].insertFx[0].shiftParams);
+    CHECK(*old == *p);
+
+    slot.type = model::EffectType::ParametricEqFour;
+    slot.shiftParams.emplace(); // an explicit all-zero page must not become the effect defaults
+    model::EffectSettings savedChannelEq;
+    savedChannelEq.type = model::EffectType::ChannelEq;
+    savedChannelEq.shiftParams = std::array<double, base::kKnobs>{0.25, 0.50, 0.75, 0.60, 0, 0};
+    slot.memory.push_back(savedChannelEq);
+    auto saved = roundTrip(*p, report);
+    CHECK(report.warnings.empty());
+    CHECK(*saved == *p);
+}

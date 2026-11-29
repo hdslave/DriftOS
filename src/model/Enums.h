@@ -29,7 +29,7 @@ enum class EffectType : std::uint8_t
     Ducker,
     VintagePitch, // ours (no stock counterpart)
     Plugin,       // a hosted CLAP effect (EffectSlot::plugin; freesp16 PR #16)
-    RingMod,      // RingMod … TapeEcho: tristantinus's SP-16 APP effects (no stock counterpart: the export writes Off)
+    RingMod,      // RingMod … ParametricEqFour: tristantinus's SP-16 APP effects (no stock counterpart: the export writes Off)
     Tremolo,
     AutoPan,
     AutoWah,
@@ -37,6 +37,7 @@ enum class EffectType : std::uint8_t
     ChannelEq,
     Transient,
     TapeEcho,
+    ParametricEqFour,
 };
 enum class LfoShape : std::uint8_t { Sine, Triangle, SawUp, SawDown, Square, Random, Pulse25, Pulse12 };
 enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };

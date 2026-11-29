@@ -23,7 +23,7 @@ TEST_CASE("gui.icons: resources/icons/fx/<id>.svg are exactly the drawn icons", 
 
 TEST_CASE("gui.icons: the SP-16 APP effects have their own drawings; others get EXT", "[gui][icons]")
 {
-    for (const auto id : {"ringmod", "tremolo", "autopan", "autowah", "limiter", "channeleq", "transient", "tapeecho"})
+    for (const auto id : {"ringmod", "tremolo", "autopan", "autowah", "limiter", "channeleq", "transient", "tapeecho", "parameq"})
     {
         INFO(id);
         REQUIRE(gui::findEffectIcon(id) != nullptr);

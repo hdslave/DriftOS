@@ -233,9 +233,10 @@ void FxShell::Gate::mix(float* l, float* r, float* cl, float* cr, int n) noexcep
 // -------------------------------------------------------------------------------------------- FxShell
 
 void FxShell::prepare(EffectBase* effect, const ShellPolicy& policy, double sampleRate, SlotKind kind, float* scratchL,
-                      float* scratchR) noexcept
+                      float* scratchR, int paramCount) noexcept
 {
     effect_ = effect;
+    paramCount_ = paramCount;
     policy_ = policy;
     law_ = mixLawFor(policy.mixLaw);
     kind_ = kind;
@@ -314,7 +315,7 @@ void FxShell::updateMix() noexcept // slot 26
 
 void FxShell::sendState() noexcept // FX-056: the full current parameter set on every activation
 {
-    for (int k = 0; k < base::kKnobs; ++k)
+    for (int k = 0; k < paramCount_; ++k)
         effect_->setParam(k, params_[k]);
     for (int i = 0; i < kMaxOptions; ++i)
         if ((optionSet_ >> i) & 1u)
@@ -389,7 +390,7 @@ bool FxShell::running() const noexcept
 
 void FxShell::setParam(int k, float v) noexcept
 {
-    if (k < 0 || k >= base::kKnobs)
+    if (k < 0 || k >= paramCount_)
         return;
     v = v >= 0.0f ? (v <= 1.0f ? v : 1.0f) : 0.0f; // FX-057; NaN → 0
     params_[k] = v;

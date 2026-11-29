@@ -9,7 +9,9 @@
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Shell.h"
 #include "gui/popups/FxSelectView.h"
+#include "gui/screens/Screens.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/lfo/LfoView.h"
@@ -190,9 +192,9 @@ TEST_CASE("track area: SELECT FX lists the SP-16 APP effects on the inserts only
     };
     // hdslaveOS's order, each with its own icon and no EXT badge; never on SEND or MASTER (as in the SP-16 APP)
     constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",
-                                        "ringmod",   "tremolo",   "autopan",  "autowah"};
+                                        "ringmod",   "tremolo",   "autopan",  "autowah", "parameq"};
     constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",
-                                          "RING MOD",   "TREMOLO",   "AUTO PAN",  "AUTO WAH"};
+                                          "RING MOD",   "TREMOLO",   "AUTO PAN",  "AUTO WAH", "PARAM EQ"};
     const int reverb = at(sel->insert, "reverb");
     REQUIRE(reverb > 0);
     for (std::size_t k = 0; k < std::size(ids); ++k)
@@ -666,4 +668,63 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(a.bus.project().scenes[0].tracks[1].playback.start == 0);
     CHECK_FALSE(a.cmd("sampling.saveSelection.", 1, 0, 0)); // no name
     CHECK_FALSE(a.cmd("sampling.normalize", 5, 0));         // no sample there
+}
+
+
+TEST_CASE("track area: SHIFT pages turn immediately and preserve ordinary fine adjust", "[app][track][fx-shift]")
+{
+    Area a;
+    REQUIRE(domain::selectFxType(a.bus, 0, 0, 0, model::EffectType::ParametricEqFour));
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    auto& values = a.router.values();
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values,
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.fx1"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    constexpr std::string_view main = "fx1.parameq.b1freq", shifted = "fx1.parameq.b3freq";
+    REQUIRE(values.spec(main) != nullptr);
+    REQUIRE(values.spec(shifted) != nullptr);
+    REQUIRE_FALSE(values.spec(shifted)->lockable);
+    const float startMain = values.get(main, 0);
+    const float startShifted = values.get(shifted, 0);
+    CHECK(startShifted == Catch::Approx(0.667f));
+    shell.dispatch({Press, Shift}, 1001);
+    shell.dispatch({Turn, Knob1, 1}, 1002); // no frame between SHIFT and the encoder
+    CHECK(values.get(shifted, 0) == Catch::Approx(startShifted + values.spec(shifted)->coarseStep));
+    CHECK(values.get(main, 0) == startMain);
+    CHECK(shell.strip().model().tab == "FX1 · SHIFT");
+    shell.dispatch({Release, Shift}, 1003);
+    shell.dispatch({Turn, Knob1, 1}, 1004);
+    CHECK(values.get(main, 0) == Catch::Approx(startMain + values.spec(main)->coarseStep));
+    CHECK(shell.strip().model().tab == "FX1");
+
+    const float edited = values.get(shifted, 0);
+    float lock = 0;
+    values.setLock(shifted, 0, 1, 1.0f);
+    CHECK_FALSE(values.lockOf(shifted, 0, 1, lock));
+    CHECK(a.bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::Fx2P1) == nullptr);
+    REQUIRE(domain::selectFxType(a.bus, 0, 0, 0, model::EffectType::Off));
+    CHECK_FALSE(domain::fxSlotOf(a.bus.project(), 0, 0, 0).shiftParams);
+    REQUIRE(domain::selectFxType(a.bus, 0, 0, 0, model::EffectType::ParametricEqFour));
+    CHECK(values.get(shifted, 0) == edited);
+
+    REQUIRE(domain::selectFxType(a.bus, 0, 0, 0, model::EffectType::Distortion));
+    draw.clear();
+    shell.frame(draw, 2000);
+    const auto* view = a.view<gui::screens::FxSlotsView>("fx.slots");
+    const auto key = view->slots[0].columns[1];
+    const auto* spec = values.spec(key);
+    REQUIRE(spec != nullptr);
+    REQUIRE(spec->fineStep < spec->coarseStep);
+    const float before = values.get(key, 0);
+    shell.dispatch({Press, Shift}, 2001);
+    shell.dispatch({Turn, Knob2, 1}, 2002);
+    CHECK(values.get(key, 0) == Catch::Approx(spec->step(before, 1, true)));
+    CHECK(shell.strip().model().tab == "FX1");
 }

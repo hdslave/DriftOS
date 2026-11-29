@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,7 @@ struct EffectSettings
     bool sync = false;
     bool lookAhead = false; // Send/Master compressor only
     Unknown unknown {};
+    std::optional<std::array<double, base::kKnobs>> shiftParams {}; // absent uses the effect's defaults
     friend bool operator== (const EffectSettings&, const EffectSettings&) = default;
 };
 
@@ -111,6 +113,7 @@ struct EffectSlot // InsertFx0/1, SendFx, MasterFx
     std::vector<EffectSettings> memory {}; // the other types this slot has held
     PluginFx plugin{};                     // EffectType::Plugin's plug-in
     Unknown unknown {};
+    std::optional<std::array<double, base::kKnobs>> shiftParams {}; // absent uses the effect's defaults
     friend bool operator== (const EffectSlot&, const EffectSlot&) = default;
 };
 

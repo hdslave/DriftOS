@@ -196,7 +196,7 @@ void Engine::setFxType(int s, int slot, int type) noexcept
         for (auto& v : st.params)
             v = 0.0f;
         if (type >= 0)
-            for (int k = 0; k < base::kKnobs; ++k)
+            for (int k = 0; k < base::kEffectKnobs; ++k)
                 st.params[k] = fx_.stored(slot, type, k); // the bank's stored values of that type (FX-006)
     }
     if (s == currentScene())
@@ -215,7 +215,7 @@ void Engine::setFxBypass(int s, int slot, bool on) noexcept
 
 void Engine::setFxKnob(int s, int slot, int type, int k, float v01) noexcept
 {
-    if (! validFxSlot(slot) || k < 0 || k >= base::kKnobs)
+    if (! validFxSlot(slot) || k < 0 || k >= base::kEffectKnobs)
         return;
     s &= kScenes - 1;
     auto& st = fxScenes_[static_cast<std::size_t>(s)].slot[static_cast<std::size_t>(slot)];

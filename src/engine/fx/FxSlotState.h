@@ -32,7 +32,7 @@ struct FxSlotSettings
     std::int8_t type = -1;                // −1 = Off
     std::uint8_t bypass = 0;              // FX-044/045 inserts, FX-046 Send/Master
     std::uint8_t optionMask = 0;          // which of options[] are set
-    float params[base::kKnobs]{};         // stored step fractions, internal index k (FX-060)
+    float params[base::kEffectKnobs]{};         // stored step fractions, internal index k (FX-060)
     std::int16_t options[kSlotOptions]{}; // EffectBase::setOption(i, options[i]) for each set bit i
 };
 

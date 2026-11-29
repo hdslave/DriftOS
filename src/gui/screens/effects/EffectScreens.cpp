@@ -261,7 +261,7 @@ public:
         }
         // A drag on a knob glyph turns its strip column (UID-163, effects.md "Interactions"): the shell turns it.
         for (int n = 0; n < kKnobs; ++n)
-            if (columns_[static_cast<std::size_t>(n)] != nullptr && std::fabs(x - knobX(n)) <= kKnobR + 8 &&
+            if ((shiftPage() ? shiftColumns_ : columns_)[static_cast<std::size_t>(n)] != nullptr && std::fabs(x - knobX(n)) <= kKnobR + 8 &&
                 std::fabs(y - kKnobY) <= kKnobR + 8)
             {
                 host_->dragColumn(n);
@@ -302,6 +302,7 @@ private:
         return n;
     }
     const FxSlotView& slot() const noexcept { return fxSlotOf(view(), slot_); }
+    bool shiftPage() const noexcept { return host_->state().shift && ! strips_[stripIndex_].shiftTab.empty(); }
     FxMode mode() const noexcept
     {
         const auto* v = view();
@@ -338,7 +339,10 @@ private:
         const auto& s = slot();
         bound_ = true;
         for (std::size_t n = 0; n < columns_.size(); ++n)
+        {
             columns_[n] = s.columns[n].empty() ? nullptr : host_->values().spec(s.columns[n]);
+            shiftColumns_[n] = s.shiftColumns[n].empty() ? nullptr : host_->values().spec(s.shiftColumns[n]);
+        }
         cellOption_.fill(-1);
         for (std::size_t i = 0; i < s.options.size(); ++i)
         {
@@ -354,8 +358,10 @@ private:
         auto& strip = strips_[stripIndex_];
         strip.tab = fxTab(slot_);
         strip.groupMask = 0;
-        for (std::size_t n = 0; n < strip.columns.size(); ++n)
-            strip.columns[n] = columns_[n] != nullptr ? s.columns[n] : std::string_view {};
+        strip.columns = s.columns;
+        strip.shiftColumns = s.shiftColumns;
+        const bool hasShift = std::any_of(shiftColumns_.begin(), shiftColumns_.end(), [](auto* spec) { return spec != nullptr; });
+        strip.shiftTab = hasShift ? (slot_ == FxSlot::Fx1 ? "FX1 · SHIFT" : "FX2 · SHIFT") : "";
         host_->bindStrip(&strip);
         // Visual: keep the renderer while the kind is unchanged (CHORUS → PHASER keeps the lfoCurve).
         const std::string_view kind = fxIsNone(s.effect) ? std::string_view {} : s.visual;
@@ -604,12 +610,16 @@ private:
         const auto& st = host_->state();
         fxvis::VisualInputs in;
         for (std::size_t n = 0; n < columns_.size(); ++n)
+        {
             if (const auto* s = columns_[n])
             {
                 float v = value(sv.columns[n]);
                 lockedValue(*s, sv.columns[n], v);
                 in.knob01[n] = s->normalised(v);
             }
+            if (const auto* spec = shiftColumns_[n])
+                in.knob01[n + base::kKnobs] = spec->normalised(value(sv.shiftColumns[n]));
+        }
         for (std::size_t i = 0; i < in.options.size(); ++i)
             if (const auto* s = optionSpecs_[i])
                 in.options[i] = static_cast<int>(std::lround(value(sv.options[i].key) - s->minValue));
@@ -675,13 +685,17 @@ private:
             return;
         }
         const auto baseInk = theme::withOpacity(ink(p), bypassed ? 0.4f : 1.0f);
-        for (std::size_t n = 0; n < columns_.size(); ++n)
+        const bool shifted = shiftPage();
+        const auto& keys = shifted ? sv.shiftColumns : sv.columns;
+        const auto& specs = shifted ? shiftColumns_ : columns_;
+        for (std::size_t n = 0; n < keys.size(); ++n)
         {
-            const auto* s = columns_[n];
+            const auto key = keys[n];
+            const auto* s = specs[n];
             if (s == nullptr)
                 continue; // an empty position is an empty glyph (UID-826)
-            float v = value(sv.columns[n]);
-            const bool locked = lockedValue(*s, sv.columns[n], v);
+            float v = value(key);
+            const bool locked = lockedValue(*s, key, v);
             const auto arc = locked ? theme::withOpacity(p.mod, bypassed ? 0.4f : 1.0f) : baseInk; // UID-836
             knobGlyph(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->bipolar, arc);
         }
@@ -818,7 +832,7 @@ private:
     int focus_ = -1;
     mutable Key key_ {};
     mutable bool bound_ = false;
-    mutable std::array<const ColumnSpec*, kKnobs> columns_ {};
+    mutable std::array<const ColumnSpec*, kKnobs> columns_ {}, shiftColumns_ {};
     mutable std::array<const ColumnSpec*, kKnobs> optionSpecs_ {};
     mutable std::array<std::int8_t, kKnobs> cellOption_ {}; // option index per cell, -1 = empty
     mutable std::array<StripSpec, 2> strips_ {};

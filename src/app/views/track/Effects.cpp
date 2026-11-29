@@ -106,8 +106,11 @@ struct EffectsPart
         v.name = d->name;
         v.icon = gui::iconIdFor(d->id);
         v.visual = d->visual;
-        for (int n = 0; n < base::kKnobs; ++n)
-            v.columns[static_cast<std::size_t>(n)] = keys.knobKey(slot, *d, d->params[static_cast<std::size_t>(n)], s.sync);
+        for (std::size_t n = 0; n < v.columns.size(); ++n)
+        {
+            v.columns[n] = keys.knobKey(slot, *d, d->params[n], s.sync);
+            v.shiftColumns[n] = keys.knobKey(slot, *d, d->params[n + base::kKnobs], s.sync);
+        }
         if (fx::isPluginEffect(*d)) // the plug-in's page on the knobs (MIX on knob 6 unless its EDITOR is open)
             plugins.columns(slot, v.columns[base::kKnobs - 1], v.columns);
         const int count = std::min<int>(static_cast<int>(d->options.size()), base::kKnobs);
