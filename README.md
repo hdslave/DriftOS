@@ -52,6 +52,19 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
   following tracks' scale roots together as one undoable edit.
 - **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
+- **Stock project sidecars** retain FX3, extra effects, modulation, Master Key, Drum Maps, and CC3/CC4 in packages. An
+  adjacent sidecar matching the stock settings also restores these when opening a stock project file.
+- **FLAC and MP3** can be browsed, previewed, and loaded alongside WAV and AIFF. Stock package export converts
+  these compressed samples to WAV.
+- **Ableton Link** is in UTILITY → SYNC. Select it for network tempo and phase, then enable start/stop sync if wanted.
+- **MIDI CC3 and CC4** each have six assignable controls for 7-bit CC, 14-bit CC, or NRPN. Press the selector with
+  SHIFT or tap a focused card to configure it. Put [midi.guide](https://midi.guide) CSVs in `MIDI/Guides/<Maker>/`
+  in the app library or under `PIONEER DJ SAMPLER` on a stick. Pick INSTRUMENT GUIDE in the card's settings to
+  find the addresses by name.
+- **Drum Maps** are available in MIDI SET SCALE. Choose a pad with encoder 1 or touch, then set its MIDI note
+  with encoder 3. In SCALE pad mode it plays the assigned note.
+- **Files** in UTILITY → SYSTEM opens the library and removable storage, with copy and folder creation.
+  IMPORT TO TRACK on a MIDI file replaces only the selected track from the current pattern and can be undone.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
   MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
   gets darker.

@@ -7,6 +7,8 @@
 #include "model/Project.h"
 #include "services/interop/sp16/StockPackage.h"
 
+#include "../services/CompressedFixtures.h"
+
 #include <catch_amalgamated.hpp>
 
 #include <filesystem>
@@ -123,4 +125,36 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     bus.undo();
     CHECK(bus.project().scenes[7].name != "Groove A");
     CHECK(bus.project().samples.empty());
+}
+
+TEST_CASE("stock packages store compressed audio as WAV", "[compressed-package]")
+{
+    const auto source = scratch("compressed-source");
+    const auto dest = scratch("compressed-package");
+    auto project = model::newProject();
+    project->samples.push_back({"sha256:flac", "$Lib/tone.flac", "tone.flac", {}});
+    project->samples.push_back({"sha256:mp3", "$Lib/bass.mp3", "bass.mp3", {}});
+    project->scenes[0].tracks[0].playback.sample = "sha256:flac";
+    project->scenes[0].tracks[1].playback.sample = "sha256:mp3";
+    REQUIRE(base::os::writeFileSynced((source / "tone.flac").string(), std::as_bytes(std::span{compressed_test::flac})));
+    REQUIRE(base::os::writeFileSynced((source / "bass.mp3").string(), std::as_bytes(std::span{compressed_test::mp3})));
+    auto saved = domain::packages::savePackage(
+        *project, "Compressed", dest, [&](const model::SampleRef& ref) -> std::optional<fs::path> {
+            return source / ref.name;
+        });
+    REQUIRE(saved);
+    auto bytes = base::os::readFile(saved.value().file.string());
+    REQUIRE(bytes);
+    auto package = sp::readPackage(bytes.value());
+    REQUIRE(package);
+    REQUIRE(package.value().files.size() == 2);
+    CHECK(package.value().files[0].name == "tone.wav");
+    CHECK(package.value().files[1].name == "bass.wav");
+    for (const auto& file : package.value().files)
+    {
+        REQUIRE(file.data.size() >= 44);
+        const auto* header = reinterpret_cast<const char*>(file.data.data());
+        CHECK(std::string_view(header, 4) == "RIFF");
+        CHECK(std::string_view(header + 8, 4) == "WAVE");
+    }
 }

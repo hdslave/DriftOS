@@ -65,7 +65,9 @@ private:
 enum class AudioContainer : std::uint8_t
 {
     Wav,
-    Aiff
+    Aiff,
+    Flac,
+    Mp3
 };
 
 enum class PcmEncoding : std::uint8_t
@@ -98,11 +100,11 @@ struct AudioFileInfo
 
 inline constexpr int kMaxFileChannels = 64; // more is refused as damaged
 
-// Header only (no sample data is read).
+// Reads stream metadata. An MP3 without a frame count is scanned for its duration.
 base::Result<AudioFileInfo> probeAudio(ByteSource& source);
 base::Result<AudioFileInfo> probeAudioFile(const std::filesystem::path& file);
 
-// The library's audio file names (LIB-010): .wav .wave .aif .aiff .aifc, any case; never a hidden ".name".
+// The library's audio file names, in any case. Hidden files are ignored.
 bool isAudioFileName(std::string_view name) noexcept;
 
 int bytesPerSample(PcmEncoding) noexcept;

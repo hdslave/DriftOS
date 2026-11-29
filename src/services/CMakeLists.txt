@@ -12,6 +12,7 @@ app_module(services
         store/JsonDump.cpp
         store/Resume.cpp
         library/AudioFile.cpp
+        library/CompressedAudio.cpp
         library/Decoder.cpp
         library/FileOps.cpp
         library/Hash.cpp
@@ -26,6 +27,7 @@ app_module(services
         interop/sp16/Importer.cpp
         interop/sp16/MigrationReport.cpp
         interop/sp16/PrjBundle.cpp
+        interop/sp16/ProjectSidecar.cpp
         interop/sp16/PropDesc.cpp
         interop/sp16/StepMatrix.cpp
         interop/sp16/StockDisk.cpp
@@ -34,4 +36,4 @@ app_module(services
         interop/sp16/StockIR.cpp
         interop/sp16/ValueTreeCodec.cpp
     DEPS app::base app::dsp app::model app::params app::edit
-    LIBS app::zlib)
+    LIBS app::zlib app::dr_codecs)

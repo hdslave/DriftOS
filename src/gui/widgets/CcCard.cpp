@@ -68,7 +68,7 @@ void CcCard::draw(DrawList& dl, const UiContext& ctx, const CcCardModel& m)
     draw::plotPanel(dl, p, {r.x + 12, r.y + 40, 176, 268}, tk::radiusS);
     if (m.cc >= 0)
     {
-        std::snprintf(text, sizeof text, "CC #%d", m.cc & 127);
+        std::snprintf(text, sizeof text, "%.*s #%d", static_cast<int>(m.numberLabel.size()), m.numberLabel.data(), m.cc);
         dl.text(r.x + 100, r.y + 96, Align::Centre, TextStyleId::ValueS, p.text1, text);
     }
     dl.text(r.x + 100, r.y + 164, Align::Centre, TextStyleId::Title, p.text1, m.name1);

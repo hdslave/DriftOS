@@ -1,6 +1,7 @@
 #include "app/MidiHost.h"
 
 #include "app/EngineHost.h"
+#include "app/LinkSync.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
 #include "edit/CommandBus.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 
 namespace app
 {
@@ -46,7 +48,8 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
            a.clockLoss == b.clockLoss && a.clockWhileStopped == b.clockWhileStopped &&
            sameRouting(a.routing, b.routing, a.own, b.own) && a.portIn == b.portIn && a.offsetNs == b.offsetNs &&
            a.tap == b.tap && a.pdjl == b.pdjl && a.pdjlMaster == b.pdjlMaster && a.pdjlMode == b.pdjlMode &&
-           a.audioSync == b.audioSync && a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource;
+           a.audioSync == b.audioSync && a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource &&
+           a.linkStartStop == b.linkStartStop;
 }
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
@@ -88,6 +91,8 @@ void MidiHost::frame(double nowMs)
     const auto c = wanted();
     if (! applied_ || ! (*applied_ == c))
         apply(c);
+    if (link_)
+        link_->frame(bus_ != nullptr ? bus_->project().settings.tempo : 120.0, c.linkStartStop);
 }
 
 void MidiHost::rescan()
@@ -216,11 +221,13 @@ MidiHost::Config MidiHost::wanted() const
     const int port = std::clamp(intOf(settings_, "midi.syncPort"), 1, kSlots);
     c.pdjl = source == 2;
     c.audioSync = source == 3;
+    c.linkStartStop = intOf(settings_, "settings.linkStartStop") != 0;
     if (source == 1)
         c.syncSource = static_cast<int>(port == 2 ? mrt::SyncSource::UsbMidi : mrt::SyncSource::DinMidi);
     else
         c.syncSource = static_cast<int>(c.pdjl        ? mrt::SyncSource::ProDjLink
                                         : c.audioSync ? mrt::SyncSource::AudioIn
+                                        : source == 4  ? mrt::SyncSource::Link
                                                       : mrt::SyncSource::Internal);
     c.audioOffsetMs = intOf(settings_, "sync.audioOffset");
     c.audioSource = intOf(settings_, "sync.audioSource");
@@ -341,6 +348,20 @@ void MidiHost::apply(const Config& c)
     }
     else if (! c.audioSync && audio_->running())
         audio_->stop();
+    const bool wantsLink = c.syncSource == static_cast<int>(mrt::SyncSource::Link);
+    if (wantsLink && ! link_ && (all || c.syncSource != old.syncSource))
+    {
+        try
+        {
+            link_ = std::make_unique<LinkSync>(engine_, bus_ != nullptr ? bus_->project().settings.tempo : 120.0);
+        }
+        catch (const std::exception& e)
+        {
+            APP_LOG_WARN("sync", "ABLETON LINK: %s", e.what());
+        }
+    }
+    else if (! wantsLink)
+        link_.reset();
     // A message the bridge could not take: everything again next frame (the messages are idempotent).
     if (ok)
         applied_ = c;

@@ -892,6 +892,27 @@ TEST_CASE("A.4 CC1 P1 / P2: Pitch Bend / After Touch (fixed), value 0, ACTIVE of
     CHECK(iPb < iOn);
 }
 
+TEST_CASE("Drum Map pads send one assigned absolute note regardless of the MIDI root or chord", "[drum-map]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 72;
+    tx.notes[1] = 4;
+    midiTrack(r, 0, tx);
+    r.e->router().setPadMode(engine::notes::PadMode::Scale);
+    r.e->router().setTrackParam(0, 0, engine::notes::TrackField::MidiScaleType,
+                               static_cast<float>(model::scales::kDrumMap));
+    r.e->router().setDrumNote(0, 0, 2, 49);
+    engine::notes::LiveNote pad;
+    pad.pad = 2;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    const auto on = r.sent(0x90);
+    REQUIRE(on.size() == 1);
+    CHECK(on[0].bytes[1] == 49);
+}
+
 TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift", "[pad-aftertouch]")
 {
     Rig r;
@@ -984,6 +1005,41 @@ TEST_CASE("A.4 CC2 P1-6: CC 71-76 (MIDI); 47 / 54 / 50 / 51 / 52 / 53 (AS-1)")
     CHECK(as1.ccNumber[5] == 54);
 }
 
+TEST_CASE("CC3 and CC4 send 7-bit controls, complete 14-bit pairs and addressed NRPN", "[cc3-cc4]")
+{
+    using Mode = model::MidiControlMode;
+    using params::ParamId;
+    Rig r;
+    model::MidiTrack track;
+    track.cc3[0] = {Mode::Cc7, 17, 73, true};
+    track.cc3[1] = {Mode::Cc14, 21, 8191, true};
+    track.cc4[5] = {Mode::Nrpn, 1030, 291, true};
+    midiTrack(r, 0, engine::midi_rt::txTrackOf(track));
+    REQUIRE(r.midi().setTrackParam(0, 0, ParamId::Cc3P2Value, 8193));
+    r.midi().setCcResend(engine::midi_rt::CcResend::OnChange);
+    r.press(0);
+    r.blocks(1);
+
+    const std::array<std::array<int, 2>, 7> expected {{{17, 73}, {21, 64}, {53, 1}, {99, 8}, {98, 6}, {6, 2}, {38, 35}}};
+    const auto controllers = ccsSent(r);
+    REQUIRE(controllers.size() == expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i)
+    {
+        CHECK(controllers[i].bytes[1] == expected[i][0]);
+        CHECK(controllers[i].bytes[2] == expected[i][1]);
+    }
+
+    r.clear();
+    r.press(0);
+    r.blocks(1);
+    REQUIRE(ccsSent(r).size() == 4); // NRPN still sends its address and data
+    REQUIRE(r.midi().setTrackParam(0, 0, ParamId::MidiCc4Bypass, 1));
+    r.clear();
+    r.press(0);
+    r.blocks(1);
+    CHECK(ccsSent(r).empty());
+}
+
 TEST_CASE("A.4 BANK MSB / LSB / PROG: CC0, CC32, PC on confirm, type change, scene change, first Start; AS-1 NRPN")
 {
     {
@@ -1064,4 +1120,43 @@ TEST_CASE("A.4 AS-1 CC names (picker): \"MIDI CC #3 (Arpeggiator / Sequencer BPM
     CHECK(midi::ccName(p, 102) == "LPF Cutoff");
     CHECK(midi::ccName(p, 109) == "HPF Velocity");
     CHECK(midi::ccName(p, 65) == "Glide On");
+}
+
+TEST_CASE("MIDI controller groups are dropped whole when the destination queue fills", "[cc3-cc4]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(1);
+    MidiOutEvent event;
+    event.size = 3;
+    event.bytes = {0xB0, 7, 100};
+    for (std::size_t i = 0; i + 1 < MidiHub::kOutQueue; ++i)
+    {
+        if (! hub->pushOut(event))
+            FAIL("Could not fill the output queue");
+    }
+
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    constexpr std::array<OutScheduler::Controller, 2> pair {{{21, 64}, {53, 1}}};
+    REQUIRE(scheduler.controllerGroup(0, 0, pair, 0));
+    scheduler.endBlock();
+    CHECK(scheduler.dropped() == 2);
+    CHECK(scheduler.sent() == 0);
+    std::size_t remaining = 0;
+    while (hub->popOut(0, event))
+    {
+        if (event.bytes[1] != 7)
+            FAIL("A partial controller group reached the writer");
+        ++remaining;
+    }
+    CHECK(remaining == MidiHub::kOutQueue - 1);
+
+    REQUIRE(scheduler.controllerGroup(0, 0, pair, 0));
+    scheduler.endBlock();
+    REQUIRE(hub->popOut(0, event));
+    CHECK(event.bytes[1] == 21);
+    REQUIRE(hub->popOut(0, event));
+    CHECK(event.bytes[1] == 53);
+    CHECK_FALSE(hub->popOut(0, event));
 }

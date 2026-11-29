@@ -58,6 +58,11 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         audioGridSeq_ = seq; // a new beat / tempo of the audio input (app/AudioBeatSync)
         audioGrid_ = hub_.audioGrid();
     }
+    if (const auto seq = hub_.linkGridSeq(); seq != linkGridSeq_)
+    {
+        linkGridSeq_ = seq;
+        linkGrid_ = hub_.linkGrid();
+    }
     queue_.collect(hub_, clock_, blockStart_, inputLatency());
     for (const DueEvent* d = queue_.begin(); d != queue_.end(); ++d)
         handle(*d);
@@ -82,7 +87,7 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
     {
         // The grid's tempo to 0.1, with a little hysteresis (the audio input's measured tempo wobbles in the
         // hundredths); a lost grid keeps showing the tempo the transport keeps.
-        const BeatGrid& g = sync_ == SyncSource::AudioIn ? audioGrid_ : grid_;
+        const BeatGrid& g = activeGrid();
         if (g.valid && g.bpm > 0.0 && std::fabs(g.bpm - static_cast<double>(shownTempo_)) > 0.07)
         {
             shownTempo_ = static_cast<float>(std::round(g.bpm * 10.0) / 10.0);

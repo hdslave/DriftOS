@@ -49,7 +49,7 @@ class Engine;
 namespace engine::midi_rt
 {
 // A p.13, machine setting; AudioIn (v2): the beat of the monitored input (app/AudioBeatSync).
-enum class SyncSource : std::uint8_t { Internal, ProDjLink, DinMidi, UsbMidi, AudioIn };
+enum class SyncSource : std::uint8_t { Internal, ProDjLink, DinMidi, UsbMidi, AudioIn, Link };
 enum class Enable : std::uint8_t { Clock, StartStop, NoteCc, SongPosition };     // A.1 IN / OUT enables
 enum class CcResend : std::uint8_t { EveryTrigger, OnChange };                   // §9.2 (EVERY TRIGGER = manual)
 enum class ClockLoss : std::uint8_t { KeepTempo, Stop };                         // SYN-013
@@ -107,7 +107,7 @@ public:
 
     // ---- reads ----
     bool following() const noexcept { return following_; }
-    bool followingGrid() const noexcept { return sync_ == SyncSource::ProDjLink || sync_ == SyncSource::AudioIn; }
+    bool followingGrid() const noexcept { return sync_ == SyncSource::ProDjLink || sync_ == SyncSource::AudioIn || sync_ == SyncSource::Link; }
     SyncSource syncSource() const noexcept { return sync_; }
     // The followed tempo for the display (0 = INTERNAL, or nothing followed yet) and whether the source is lost now
     // (the clock silent, no PRO DJ LINK master, the audio input's beats not heard).
@@ -148,6 +148,7 @@ private:
     // MidiOutGen.cpp
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
+    void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
     void send(std::uint32_t ports, std::uint8_t b0, std::uint8_t b1, std::uint8_t b2, int size, std::int64_t at) noexcept;
 
@@ -183,8 +184,9 @@ private:
     enum class Master : std::uint8_t { Unknown, Playing, Stopped } master_ = Master::Unknown;
     bool lostHandled_ = false, bankPending_ = true, startedOnce_ = false;
     double nudgeOffset_ = 0.0;
-    BeatGrid grid_ {}, audioGrid_ {};
-    std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0;
+    const BeatGrid& activeGrid() const noexcept;
+    BeatGrid grid_ {}, audioGrid_ {}, linkGrid_ {};
+    std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;
     std::int64_t blockStart_ = 0;
     std::uint16_t noteMask_ = 0; // tracks that were MIDI / AS-1 last block
     struct PadOutput

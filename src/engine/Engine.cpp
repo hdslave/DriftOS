@@ -105,6 +105,8 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         router_.setTrackParam(s, t, F::MidiScaleRoot, tr.midiScaleRoot);
         router_.setTrackParam(s, t, F::MidiScaleArea, tr.midiScaleArea);
         router_.setTrackParam(s, t, F::MidiNote1, tr.midiNote);
+        for (int pad = 0; pad < base::kPads; ++pad)
+            router_.setDrumNote(s, t, pad, tr.drumNotes[static_cast<std::size_t>(pad)]);
         router_.setTrackParam(s, t, F::Transpose, tr.transpose);
         mixer_.setStrip(s, t, tr.strip, 0);
         lfos_.setParams(s, t, tr.lfo);

@@ -179,6 +179,7 @@ private:
     std::array<std::uint8_t, kTracks> heldCount_ {};
     std::array<std::uint8_t, kTracks> velocity_ {};
     std::array<std::int8_t, kTracks> semitones_ {}; // the held pad's note (SCALE pad mode): the repeats play it too
+    std::array<std::int8_t, kTracks> drumNotes_ {};
     std::array<std::int16_t, kTracks> pressure_ {};
     std::array<double, kTracks> sincePress_ {}; // frames since the pad's own hit (REPEAT no-flam rule)
     std::uint16_t held_ = 0, sticky_ = 0, targets_ = 0;

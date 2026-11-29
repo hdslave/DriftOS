@@ -3,6 +3,8 @@
 // values) stays; a project made in freesp16 exports a complete observed-schema tree that imports back the same.
 // The property test of plan §11.4: import(export(import(x))) == import(x).
 #include "services/interop/sp16/Exporter.h"
+#include "services/interop/sp16/ProjectSidecar.h"
+#include "services/interop/sp16/StockPackage.h"
 
 #include "InteropCompare.h"
 #include "InteropFixtures.h"
@@ -345,6 +347,46 @@ TEST_CASE("export: an empty arrangement uses the stock default row", "[services]
     const auto reopened = importOf(playing.tree);
     REQUIRE(reopened->arrangement.sections.size() == 1);
     CHECK(reopened->arrangement.sections.front() == model::Section {});
+}
+
+TEST_CASE("stock project sidecar restores extra settings without changing stock fields", "[services][interop][sp16x]")
+{
+    auto source = model::newProject();
+    auto& track = source->scenes[0].tracks[0];
+    track.pan = 12;
+    track.insertFx[2].type = model::EffectType::TapeEcho;
+    track.lfo.envelopeDestination = "fx3.p1";
+    track.lfo.envelopeDepth = 31;
+    source->settings.masterKey = 9;
+    source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
+    auto stock = exportOf(*source, nullptr);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    REQUIRE_FALSE(extra.value().empty());
+    auto package = packTree(stock.tree, "EXTRAS", {});
+    REQUIRE(package);
+    package.value().projectSidecar = std::move(extra.value());
+    auto zip = writePackage(package.value());
+    REQUIRE(zip);
+    auto reread = readPackage(zip.value());
+    REQUIRE(reread);
+    CHECK(reread.value().files.empty());
+    auto& archived = reread.value();
+    auto project = importOf(archived.project);
+    CHECK(project->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
+    REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[0].pan == 12);
+    CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
+    CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
+    CHECK(project->settings.masterKey == 9);
+    REQUIRE(project->scenes[0].patterns[0].lock(0, 0, model::LockSlot::Fx3P1) != nullptr);
+
+    track.pan = 42;
+    auto changed = exportOf(*source, nullptr);
+    auto other = importOf(changed.tree);
+    CHECK_FALSE(restoreProjectSidecar(archived.projectSidecar, changed.tree, *other));
+    CHECK(other->scenes[0].tracks[0].pan == 42);
+    CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
 }
 
 TEST_CASE("export: third inserts and incompatible bus effects are reported", "[services][interop][fx3]")

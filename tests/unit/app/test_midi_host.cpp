@@ -200,6 +200,25 @@ TEST_CASE("MidiHost: SYNC SOURCE and port, clock loss, PRO DJ LINK")
     CHECK_FALSE(r.host->proDjLink().running());
 }
 
+TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on exit", "[ableton-link]")
+{
+    Rig r;
+    r.start();
+    r.settings.set("midi.syncSource", 0, 4);
+    r.step();
+    using engine::midi_rt::SyncSource;
+    CHECK(r.midi().syncSource() == SyncSource::Link);
+    CHECK(r.midi().followingGrid());
+    CHECK(r.midi().hub().linkGrid().valid);
+    CHECK(r.midi().hub().linkGrid().bpm == r.bus.project().settings.tempo);
+    CHECK_FALSE(r.midi().syncLost());
+
+    r.settings.set("midi.syncSource", 0, 0);
+    r.step();
+    CHECK(r.midi().syncSource() == SyncSource::Internal);
+    CHECK_FALSE(r.midi().hub().linkGrid().valid);
+}
+
 TEST_CASE("MidiHost: MIDI OUT MODE of the further ports and the IN switch")
 {
     Rig r;

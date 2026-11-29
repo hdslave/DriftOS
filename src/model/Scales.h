@@ -24,6 +24,9 @@ namespace model::scales
 {
 inline constexpr int kScales = 22;
 inline constexpr int kPads = base::kPads;
+inline constexpr int kDrumMap = kScales; // MIDI only, appended after the existing scales
+inline constexpr std::array<std::uint8_t, kPads> kDefaultDrumNotes {
+    36, 38, 42, 46, 41, 43, 45, 49, 37, 39, 54, 56, 60, 62, 64, 51};
 constexpr int kMinKeyShift = -12, kMaxKeyShift = 12;
 constexpr int kMinWindow = -2, kMaxWindow = 2; // ±2 pages of 16 degrees (ours) (the SET SCALE map shows 64 degrees)
 

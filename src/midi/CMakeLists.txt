@@ -4,6 +4,7 @@
 app_module(midi
     SOURCES
         Merge.cpp
+        Guides.cpp
         PortManager.cpp
         Profiles.cpp
         Writer.cpp

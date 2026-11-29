@@ -319,7 +319,10 @@ void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& sa
     sc.windowOffset = in.padScale.windowOffset;
 
     auto& ms = out.midiScale ? *out.midiScale : out.midiScale.emplace();
-    ms.type = scaleVar(in.midiScale.type, orig.midiScale ? orig.midiScale->type : ir::V {});
+    const bool drumMap = in.midiScale.type == model::scales::kDrumMap;
+    ms.type = scaleVar(drumMap ? 0 : in.midiScale.type, orig.midiScale ? orig.midiScale->type : ir::V {});
+    if (drumMap)
+        c.lost(path + kArrow + "DRUM MAP", "assigned drum notes", "Chromatic", "DRUM MAP uses the native sidecar", As);
     // scalePosition: real files hold 60 by default, a meaning still open (plan §17); 0 keeps the file's.
     ms.position = in.midiScale.position != 0 ? in.midiScale.position
                   : orig.midiScale && orig.midiScale->position ? *orig.midiScale->position

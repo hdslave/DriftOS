@@ -112,6 +112,7 @@ public:
     void setChoke(int scene, int track, int group) noexcept; // 0 = none, 1–8 (TRK-020)
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
+    void setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept;
     void setPadMode(PadMode) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }

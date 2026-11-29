@@ -83,6 +83,8 @@ void followKey(edit::CommandGroup& edits, const model::Track& t, base::Scope whe
         return;
     const bool midi = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
     const int scale = midi ? t.midiScale.type : t.padScale.type;
+    if (midi && scale == model::scales::kDrumMap)
+        return; // a drum pad plays its assigned MIDI note regardless of the project key
     if (mode == 0 && scale == 0) // Auto leaves chromatic tracks free
         return;
     const int root = params::masterKey::pitchClass(key);

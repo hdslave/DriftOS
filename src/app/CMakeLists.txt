@@ -1,18 +1,24 @@
 # app: start-up wiring, the UI loop and the executable.
 app_module(app SOURCES Settings.cpp Bootstrap.cpp Document.cpp Loop.cpp DevConsole.cpp EngineHost.cpp GuiHost.cpp
                       ModelParamSource.cpp SampleHost.cpp SettingsValues.cpp SurfaceHost.cpp UiRouter.cpp UiSync.cpp
-                      MidiHost.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp
+                      MidiHost.cpp LinkSync.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp
                       ControllerHost.cpp ControllerProfiles.cpp
                       PowerHost.cpp TemperatureReadout.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
                       StandbyHandoff.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp
+                      views/system/Files.cpp
                       views/frame/ProjectViews.cpp views/frame/RenderViews.cpp
                       views/track/Shared.cpp views/track/Sequence.cpp views/track/Effects.cpp views/track/FxKeys.cpp
                       views/track/Browse.cpp views/track/Motion.cpp views/track/Slices.cpp views/track/Lfo.cpp
-                      views/track/TrackMisc.cpp views/track/Sampling.cpp views/track/Plugins.cpp
+                      views/track/TrackMisc.cpp views/track/MidiGuides.cpp views/track/Sampling.cpp views/track/Plugins.cpp
                       views/track/PluginPage.cpp views/track/PluginFx.cpp
            DEPS app::platform app::services app::edit app::params app::domain app::surface app::gui app::engine
                 app::midi app::sync app::audio app::plugin)
+target_link_libraries(app_app PRIVATE Ableton::Link)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # GCC 13 diagnoses the inlined comparison of Asio's erased executors as a possible null dereference.
+    set_source_files_properties(LinkSync.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error=null-dereference")
+endif()
 # The release version (project() in the top CMakeLists.txt): UTILITY › INFORMATION › Version No. and the start-up log.
 target_compile_definitions(app_app PRIVATE APP_VERSION="${PROJECT_VERSION}")
 add_executable(${PROJECT_NAME} Main.cpp)

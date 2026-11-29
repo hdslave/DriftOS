@@ -221,3 +221,26 @@ BENCH(engine_afs_crossfade, 23000)
         bench::doNotOptimize(io.bufs[0][3]);
     });
 }
+
+// Six NRPN assignments on every track at one step, sent to DIN and USB.
+BENCH(midi_controller_burst, 250000)
+{
+    using namespace engine::midi_rt;
+    constexpr std::array<OutScheduler::Controller, 4> nrpn {{{99, 8}, {98, 6}, {6, 64}, {38, 2}}};
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    state.run([&] {
+        scheduler.beginBlock(0);
+        for (int ch = 0; ch < base::kTracks; ++ch)
+            for (int port = 0; port < 2; ++port)
+                for (int controller = 0; controller < base::kKnobs; ++controller)
+                    scheduler.controllerGroup(port, ch, nrpn, 0);
+        scheduler.endBlock();
+        MidiOutEvent event;
+        for (int port = 0; port < 2; ++port)
+            while (hub->popOut(port, event))
+                bench::doNotOptimize(event.bytes);
+    });
+}

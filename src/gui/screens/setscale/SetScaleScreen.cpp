@@ -10,11 +10,13 @@
 // stack: popup ids "scale.type" / "midi.scale.type" (setscale/Commands.md).
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/widgets/ScaleMap.h"
 
 #include "params/Display.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,7 +28,18 @@ namespace
 namespace L = layout;
 namespace sc = ::params::display::scales;
 
-class SetScaleBody final : public Widget, public RailOwner
+constexpr ColumnSpec kPadColumn {.label = "PAD", .kind = ColumnSpec::Kind::Integer,
+                                 .minValue = 1, .maxValue = base::kPads};
+constexpr ColumnSpec kDrumNoteColumn {.label = "MIDI NOTE", .kind = ColumnSpec::Kind::Integer,
+                                      .minValue = 0, .maxValue = 127};
+constexpr StripSpec kDrumStrip {"DRUM MAP", {"midi.drum.pad", "", "midi.drum.note", "", "", ""}};
+
+std::string_view drumKey(int pad) noexcept
+{
+    return params::spec(static_cast<params::ParamId>(static_cast<int>(params::ParamId::DrumNote1) + pad)).key;
+}
+
+class SetScaleBody final : public Widget, public RailOwner, public StripOwner
 {
 public:
     SetScaleBody(const BodyArgs& a, bool midi) noexcept : host_(a.host), midi_(midi) {}
@@ -45,8 +58,27 @@ public:
         auto& h = *host_;
         const int t = h.state().selectedTrack;
         const auto col = padInk(h, t);
-        const int type =
-            std::clamp(static_cast<int>(std::lround(trackParam(h, typeKey(), t))), 0, sc::kScales - 1);
+        const auto selected = static_cast<int>(std::lround(trackParam(h, typeKey(), t)));
+        const bool drums = midi_ && selected == sc::kDrumMap;
+        if (drums != drumStrip_)
+        {
+            h.bindStrip(drums ? &kDrumStrip : nullptr);
+            drumStrip_ = drums;
+        }
+        if (drums)
+        {
+            std::array<int, base::kPads> notes {};
+            for (int i = 0; i < base::kPads; ++i)
+                notes[static_cast<std::size_t>(i)] = drumNote(i);
+            PadMapModel pads;
+            pads.midi = true;
+            pads.colour = col;
+            pads.selectedDegree = pad_;
+            pads.drumNotes = notes;
+            PadMap::draw(dl, ctx, pads);
+            return;
+        }
+        const int type = std::clamp(selected, 0, sc::kScales - 1);
         const std::uint16_t mask = sc::scaleMask(type);
         const int area = std::clamp(static_cast<int>(std::lround(trackParam(h, areaKey(), t))), sc::kMinWindow,
                                     sc::kMaxWindow);
@@ -88,13 +120,62 @@ public:
         return true;
     }
 
+    const ColumnSpec* stripSpec(std::string_view key) const override
+    {
+        if (key == "midi.drum.pad")
+            return &kPadColumn;
+        return key == "midi.drum.note" ? &kDrumNoteColumn : nullptr;
+    }
+
+    void stripColumn(int column, ParamColumnModel& model) const override
+    {
+        if (! drumStrip_)
+            return;
+        if (column == 0)
+            model.value = static_cast<float>(pad_ + 1);
+        else if (column == 2)
+            model.value = static_cast<float>(drumNote(pad_));
+    }
+
+    bool stripTurn(int column, const ColumnSpec& spec, int detents, bool fine) override
+    {
+        if (! drumStrip_)
+            return false;
+        if (column == 0)
+            pad_ = std::clamp(pad_ + detents, 0, base::kPads - 1);
+        else if (column == 2)
+            setTrackParam(*host_, drumKey(pad_), host_->state().selectedTrack,
+                          spec.step(static_cast<float>(drumNote(pad_)), detents, fine));
+        else
+            return false;
+        return true;
+    }
+
+    bool handle(const hal::ControlEvent& event, UiContext&) override
+    {
+        if (! drumStrip_ || ! touch::isTouch(event) || event.value != touch::kDown)
+            return false;
+        const int pad = PadMap::padAt(touch::x(event), touch::y(event));
+        if (pad < 0)
+            return false;
+        pad_ = pad;
+        return true;
+    }
+
 private:
+    int drumNote(int pad) const
+    {
+        return std::clamp(static_cast<int>(std::lround(trackParam(*host_, drumKey(pad), host_->state().selectedTrack,
+                           sc::kDefaultDrumNotes[static_cast<std::size_t>(pad)]))), 0, 127);
+    }
     std::string_view typeKey() const noexcept { return midi_ ? "midi.scale.type" : "scale.type"; }
     std::string_view areaKey() const noexcept { return midi_ ? "midi.scale.area" : "scale.window"; }
 
     ScreenHost* host_;
     bool midi_;
     mutable bool focusSet_ = false;
+    mutable bool drumStrip_ = false;
+    int pad_ = 0;
     mutable int drawnKey_ = TrackSummary::kNoKey;
 };
 

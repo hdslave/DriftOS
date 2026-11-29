@@ -52,6 +52,7 @@ struct TrackSettings // per [scene][track]
     std::uint8_t midiScaleType = 0, midiRoot = 60;
     std::int8_t midiWindow = 0, midiNote1 = 60;
     std::array<std::int8_t, model::scales::kPads> midiPadSemitones = kChromaticPads; // degrees from the root
+    std::array<std::uint8_t, base::kPads> drumNotes = model::scales::kDefaultDrumNotes;
     std::int8_t transpose = 0;
 };
 
@@ -62,6 +63,8 @@ inline int scalePadSemitones(const TrackSettings& s, int pad) noexcept
     const auto p = static_cast<std::size_t>(pad & (model::scales::kPads - 1));
     if (! isNoteTrack(s.type))
         return s.padSemitones[p];
+    if (s.midiScaleType == model::scales::kDrumMap)
+        return static_cast<int>(s.drumNotes[p]) - s.midiNote1;
     return model::scales::clampInt(s.midiRoot + s.midiPadSemitones[p], 0, 127) - s.midiNote1;
 }
 

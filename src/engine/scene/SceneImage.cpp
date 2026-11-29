@@ -37,6 +37,8 @@ TrackImage trackImageOf(const model::Track& t) noexcept
     im.midiScaleType = clampTo<std::uint8_t>(t.midiScale.type, 0, UINT8_MAX);
     im.midiScaleArea = clampTo<std::uint8_t>(t.midiScale.position, 0, UINT8_MAX);
     im.midiScaleRoot = clampTo<std::uint8_t>(t.midiScale.rootNote, 0, kKnobMax);
+    for (std::size_t i = 0; i < im.drumNotes.size(); ++i)
+        im.drumNotes[i] = std::min<std::uint8_t>(t.midiScale.drumNotes[i], kKnobMax);
     im.transpose = clampTo<std::int8_t>(t.seq.transpose, -24, 24); // lint-ok: ±2 octaves (A p.50)
     im.midiNote = clampTo<std::uint8_t>(t.midi.notes[0], 0, kKnobMax);
     im.outAssign = static_cast<std::uint8_t>(t.output);

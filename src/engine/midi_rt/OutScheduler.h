@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace engine::midi_rt
 {
@@ -26,7 +27,7 @@ constexpr int channelOf(std::uint8_t status) noexcept { return status & (kChanne
 class OutScheduler
 {
 public:
-    static constexpr int kMaxBlockEvents = 1024; // per block: 16 tracks × (12 CC + PB + AT + 4 notes) × 2 ports, offs
+    static constexpr int kMaxBlockEvents = 2048; // two ports carrying 16 tracks of extended MIDI controls and notes
     static constexpr int kMaxPendingOffs = 1024;
 
     void attach(MidiHub* hub) noexcept { hub_ = hub; }
@@ -38,6 +39,8 @@ public:
     void note(int port, int ch, int note, int vel, std::int64_t frame, std::int64_t lengthFrames, int owner = -1) noexcept;
     void noteOff(int port, int ch, int note, std::int64_t frame) noexcept;
     void cc(int port, int ch, int cc, int value, std::int64_t frame) noexcept;
+    using Controller = std::array<int, 2>; // controller number, then value
+    bool controllerGroup(int port, int ch, std::span<const Controller>, std::int64_t frame) noexcept;
     // `frac` = exact time − frame in 1/65536 frame (clock ticks keep their exact time).
     void message(int port, std::uint8_t b0, std::uint8_t b1, std::uint8_t b2, int size, std::int64_t frame,
                  std::int16_t frac = 0) noexcept;

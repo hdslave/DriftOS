@@ -31,6 +31,15 @@ include(cmake/Flags.cmake)    # app_target_defaults(), app_module()
 include(cmake/Deliverables.cmake) # app_deliverable(): the programs copied to deliverables/<build>/
 
 add_subdirectory(third_party/zlib) # stock project import/export
+add_subdirectory(third_party/dr_libs) # FLAC and MP3 samples
+include(third_party/ableton-link/cmake_include/ConfigureAbletonLink.cmake)
+ConfigureAbletonLink(${CMAKE_CURRENT_SOURCE_DIR}/third_party/ableton-link)
+if(APP_PLATFORM STREQUAL "imx6")
+    # The Cortex-A9 toolchain emits Link's atomics inline and ships no separate libatomic.
+    get_target_property(link_libraries Ableton::Link INTERFACE_LINK_LIBRARIES)
+    list(REMOVE_ITEM link_libraries atomic)
+    set_property(TARGET Ableton::Link PROPERTY INTERFACE_LINK_LIBRARIES "${link_libraries}")
+endif()
 add_subdirectory(third_party/serd) # LV2 Turtle metadata
 add_subdirectory(third_party/clap) # PLUGIN tracks (header-only)
 add_subdirectory(src)

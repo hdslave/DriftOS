@@ -4,10 +4,13 @@
 #include "base/Limits.h"
 #include "domain/ModelSlots.h"
 #include "domain/Projects.h"
+#include "domain/Render.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "services/interop/sp16/Exporter.h"
+#include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockPackage.h"
+#include "services/library/Decoder.h"
 
 #include <algorithm>
 #include <map>
@@ -22,6 +25,12 @@ namespace sp = services::interop::sp16;
 
 constexpr std::size_t kMaxSampleBytes = std::size_t {1} << 30;   // lint-ok: 1 GiB (a WAV's practical limit here)
 constexpr std::size_t kMaxSidecarBytes = sp::kMaxWavDatBytes;
+constexpr std::int64_t kStockDecodeBytes = std::int64_t{64} << 20; // limit one package conversion's working buffer
+
+bool compressed(const fs::path& path)
+{
+    return projects::extensionIs(path, ".flac") || projects::extensionIs(path, ".mp3");
+}
 } // namespace
 
 namespace
@@ -43,6 +52,8 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
             return it->second;
         const auto file = fileOf ? fileOf(ref) : std::nullopt;
         std::string leaf = file ? file->filename().string() : (ref.name.empty() ? std::string("sample.wav") : ref.name);
+        if (compressed(leaf))
+            leaf = fs::path(leaf).replace_extension(".wav").string();
         const std::string url = "$Int0/%Smp/" + std::to_string(index++) + "/" + leaf;
         if (file)
             files.emplace(url, *file);
@@ -65,6 +76,24 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
                 ++out.missing;
                 return std::nullopt;
             }
+            if (compressed(it->second))
+            {
+                using namespace services::library;
+                DecodeReport report;
+                auto decoded = Decoder::decode(it->second, base::kEngineRate, report, {.limitBytes = kStockDecodeBytes});
+                if (! decoded)
+                {
+                    readError = base::Error {"Could not convert " + it->second.filename().string(), decoded.error().message};
+                    return std::nullopt;
+                }
+                const auto& b = *decoded.value().buffer;
+                const auto frames = static_cast<std::size_t>(b.frames);
+                const std::span<const float> left(b.ch[0], frames);
+                const auto right = b.channels == 2 ? std::span<const float>(b.ch[1], frames) : std::span<const float>{};
+                double peakDb = 0;
+                ++out.samples;
+                return sp::PackSample {render::encodeWav(left, right, b.sampleRate, 16, false, peakDb), std::nullopt};
+            }
             auto data = base::os::readFile(it->second.string(), kMaxSampleBytes);
             if (! data)
             {
@@ -84,6 +113,10 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
         return *readError;
     if (! packed)
         return packed.error();
+    auto sidecar = sp::makeProjectSidecar(project, packed.value().project, scene);
+    if (! sidecar)
+        return sidecar.error();
+    packed.value().projectSidecar = std::move(sidecar.value());
     auto bytes = sp::writePackage(packed.value());
     if (! bytes)
         return bytes.error();

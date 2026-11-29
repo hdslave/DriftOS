@@ -67,6 +67,41 @@ void MidiStage::sendCc(std::uint32_t ports, int ch, int cc, int value, std::int6
     }
 }
 
+void MidiStage::sendControl(std::uint32_t ports, int ch, const TxControl& control, std::int64_t at) noexcept
+{
+    using Mode = model::MidiControlMode;
+    constexpr int kDataMask = 127, kCcLsbOffset = 32, kNrpnMsb = 99, kNrpnLsb = 98, kEntryMsb = 6, kEntryLsb = 38;
+    if (control.mode == Mode::Cc7)
+    {
+        sendCc(ports, ch, std::min<int>(control.number, kDataMask), std::min<int>(control.value, kDataMask), at);
+        return;
+    }
+
+    using Cc = OutScheduler::Controller;
+    const int hi = control.value >> 7;
+    const int lo = control.value & kDataMask;
+    const int msb = std::min<int>(control.number, kCcLsbOffset - 1);
+    const int lsb = msb + kCcLsbOffset;
+    const std::array<Cc, 2> pair {{Cc {msb, hi}, Cc {lsb, lo}}};
+    const std::array<Cc, 4> nrpn {{Cc {kNrpnMsb, control.number >> 7}, Cc {kNrpnLsb, control.number & kDataMask},
+                                   Cc {kEntryMsb, hi}, Cc {kEntryLsb, lo}}};
+    const auto messages = control.mode == Mode::Cc14 ? std::span<const Cc>(pair) : std::span<const Cc>(nrpn);
+    for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+    {
+        if ((m & 1u) == 0)
+            continue;
+        auto& cache = ccCache_[p][static_cast<std::size_t>(ch)];
+        const auto index = [](int n) { return static_cast<std::size_t>(n); };
+        if (control.mode == Mode::Cc14 && ccResend_ == CcResend::OnChange && cache[index(msb)] == hi &&
+            cache[index(lsb)] == lo)
+            continue;
+        // Each NRPN sets its address before data entry, even in ON CHANGE mode, because the select register is shared.
+        if (outSched_.controllerGroup(static_cast<int>(p), ch, messages, at))
+            for (const auto& message : messages)
+                cache[index(message[0])] = static_cast<std::int16_t>(message[1]);
+    }
+}
+
 void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept
 {
     for (int t = 0; t < base::kTracks; ++t)
@@ -172,12 +207,18 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             if (s.ccActive[si] && ! (i < 4 ? s.cc1Bypass : s.cc2Bypass))
                 sendCc(ports, ch, s.ccNumber[si], lockOr(e, kCcLocks[si], static_cast<int>(s.ccValue[si])), at);
         }
+        for (std::size_t page = 0; page < s.extraCc.size(); ++page)
+            if (! s.extraCcBypass[page])
+                for (const auto& control : s.extraCc[page])
+                    if (control.active)
+                        sendControl(ports, ch, control, at);
         int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
         vel = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
         const float steps = lockOr(e, LockSlot::MidiLength, s.length);
         const auto length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
-        const int root = lockOr(e, LockSlot::MidiNote, static_cast<int>(s.notes[0])) + e.semitones;
-        const int chord = (mono >> t & 1u) ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
+        const int root = e.drumNote >= 0 ? e.drumNote
+                                           : lockOr(e, LockSlot::MidiNote, static_cast<int>(s.notes[0])) + e.semitones;
+        const int chord = e.drumNote >= 0 || (mono >> t & 1u) ? kAs1Tx.maxNotes : kGenericTx.maxNotes;
         std::array<int, base::kMidiNotesPerStep> played {-1, -1, -1, -1};
         for (int i = 0; i < chord; ++i)
         {
@@ -234,6 +275,7 @@ void MidiStage::processOut(const BlockContext& ctx) noexcept
 {
     if (engine_ == nullptr)
         return;
+    const auto dropped = outSched_.dropped();
     outSched_.beginBlock(blockStart_);
     for (int p = 0; p < kMaxPorts; ++p) // a port change ends that port's sounding notes
     {
@@ -266,5 +308,7 @@ void MidiStage::processOut(const BlockContext& ctx) noexcept
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
     clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     outSched_.endBlock();
+    if (outSched_.dropped() != dropped && ccResend_ == CcResend::OnChange)
+        setCcResend(ccResend_); // a later trigger must retry values whose messages could not be queued
 }
 } // namespace engine::midi_rt

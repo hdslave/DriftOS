@@ -120,6 +120,7 @@ public:
         v.touchCalibration = ctx_.platform != nullptr && ctx_.platform->caps().touchCalibration;
         v.temperature = temperature_.available();
         v.bootmenu = static_cast<bool>(ctx_.exitToBootmenu);
+        v.files = ctx_.document != nullptr;
         fillLibrary(v, now);
         v.selectedLocation = selectedLocation_;
         if (! v.addLocation && ctx_.settings != nullptr)
@@ -397,5 +398,6 @@ void registerSystemArea(UiRouter& router, AppContext& context)
         router.addCommand(id, cmd);
     router.addCommand("ribbon.", cmd);
     registerControllerPages(router, context);
+    registerFilesApp(router, context);
 }
 } // namespace app

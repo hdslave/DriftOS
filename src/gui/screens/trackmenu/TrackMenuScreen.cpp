@@ -76,7 +76,8 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
 constexpr StripSpec kAmpStrip {"AMP ENVELOPE",
                                {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""}};
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
-    kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+    kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}},
+    kCc3Strip {"CC3", {}}, kCc4Strip {"CC4", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
     // The MIDI track's BANK SELECT / PROG CHANGE values (midi.*)
@@ -135,6 +136,8 @@ constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
 constexpr Card kNote {"note", "NOTE", Thumb::Keys, "track.note", &kNoteStrip};
 constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &kCc1Strip, false, 1};
 constexpr Card kCc2 {"cc2", "CC2", Thumb::Port, "track.cc2", &kCc2Strip, false, 2};
+constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &kCc3Strip, false, 3};
+constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &kCc4Strip, false, 4};
 constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Keys, "track.plugin", &kPluginStrip};
 
 // By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4).
@@ -150,8 +153,8 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
     // Midi
-    {{kNote, kCc1, kCc2, kNoCard, kMixer, kLfo},
-     0b0011,
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+     0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
       Action {AK::Value, "BANK SELECT", "midi.bankSelect", "M000 L000", &kBankStrip},
@@ -167,8 +170,8 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      3},
     // Instrument (AS-1 profile, MID-060)
-    {{kNote, kCc1, kCc2, kNoCard, kMixer, kLfo},
-     0b0011,
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+     0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
       Action {AK::Value, "BANK SELECT", "as1.bankSelect", "U1", &kAs1BankStrip},
@@ -467,6 +470,10 @@ private:
             return "midi.cc1Bypass";
         if (id == "cc2")
             return "midi.cc2Bypass";
+        if (id == "cc3")
+            return "midi.cc3Bypass";
+        if (id == "cc4")
+            return "midi.cc4Bypass";
         return {};
     }
     bool bypassedCard(int i) const

@@ -77,6 +77,7 @@ int PadMap::padAt(float x, float y) noexcept
 void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
 {
     const auto& p = ctx.palette;
+    const bool drums = m.drumNotes.size() == base::kPads;
     static constexpr const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     const float f = flash(ctx.nowMs, m.flashSinceMs);
     for (int pd = 0; pd < base::kPads; ++pd)
@@ -85,7 +86,8 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
         char lab[12];
         if (m.midi)
         {
-            const int note = params::display::scales::midiPadNote(pd, m.mask, m.rootNote, m.area);
+            const int note = drums ? m.drumNotes[static_cast<std::size_t>(pd)]
+                                   : params::display::scales::midiPadNote(pd, m.mask, m.rootNote, m.area);
             std::snprintf(lab, sizeof lab, "%s%d", names[note % 12], note / 12);
         }
         else
@@ -100,7 +102,7 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
             dl.fill(c, p.text1, tk::radiusM);
             dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
         }
-        else if (params::display::scales::isRootPad(pd, m.mask, m.area))
+        else if (! drums && params::display::scales::isRootPad(pd, m.mask, m.area))
         {
             dl.fill(c, m.colour, tk::radiusM);
             dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
@@ -111,7 +113,7 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
             dl.fill(c, theme::withOpacity(m.colour, p.hdslave ? 0.18f : 0.35f), tk::radiusM);
             dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.text1, lab);
         }
-        if (degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption
+        if (! drums && degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption
         {
             for (int k = 0; k < 16; ++k) // lint-ok: notch steps
                 dl.fill({c.x + (k < 8 ? 8.0f - static_cast<float>(k) : 0.0f), c.y + static_cast<float>(k),

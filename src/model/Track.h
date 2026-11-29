@@ -4,6 +4,7 @@
 
 #include "base/Limits.h"
 #include "model/Enums.h"
+#include "model/Scales.h"
 #include "model/Unknown.h"
 
 #include <array>
@@ -70,6 +71,7 @@ struct PadScale // ScaleSetting (sample tracks)
 struct MidiScale // ScaleSettingMidi (MIDI / AS-1 tracks)
 {
     int type = 0, position = 0, rootNote = 60;
+    std::array<std::uint8_t, base::kPads> drumNotes = scales::kDefaultDrumNotes;
     Unknown unknown {};
     friend bool operator== (const MidiScale&, const MidiScale&) = default;
 };
@@ -156,6 +158,17 @@ struct MidiCc
     friend bool operator== (const MidiCc&, const MidiCc&) = default;
 };
 
+enum class MidiControlMode : std::uint8_t { Cc7, Cc14, Nrpn };
+
+struct MidiControl
+{
+    MidiControlMode mode = MidiControlMode::Cc7;
+    int number = 0, value = 0;
+    bool active = false;
+    Unknown unknown {};
+    friend bool operator== (const MidiControl&, const MidiControl&) = default;
+};
+
 struct MidiTrack // MidiTrackData (plan §9.5)
 {
     // NOTE 0–119 (C0–B9), then NOTE2–4 as semitones from it (−127…+127, 0 = OFF).
@@ -174,6 +187,8 @@ struct MidiTrack // MidiTrackData (plan §9.5)
         {{71, 0, false, {}}, {72, 0, false, {}}, {73, 0, false, {}}, {74, 0, false, {}}, {75, 0, false, {}},
          {76, 0, false, {}}}};
     bool cc2Bypass = false;
+    std::array<MidiControl, base::kKnobs> cc3 {}, cc4 {};
+    bool cc3Bypass = false, cc4Bypass = false;
     int bankMsb = 0, bankLsb = 0, program = 0; // 0–127, always sent (no OFF, as the firmware)
     Unknown unknown {};
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;

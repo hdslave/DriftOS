@@ -410,19 +410,25 @@ Rendered OfflineRender::take()
     return std::move(out_);
 }
 
-std::vector<std::byte> encodeWav(const Rendered& r, int bitDepth, bool normalize, double& peakDb)
+std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const float> right, double sampleRate,
+                                 int bitDepth, bool normalize, double& peakDb)
 {
-    const std::size_t n = std::min(r.left.size(), r.right.size());
+    const std::size_t n = right.empty() ? left.size() : std::min(left.size(), right.size());
+    const unsigned channels = right.empty() ? 1u : 2u;
     float peak = 0;
     for (std::size_t i = 0; i < n; ++i)
-        peak = std::max({peak, std::fabs(r.left[i]), std::fabs(r.right[i])});
+    {
+        peak = std::max(peak, std::fabs(left[i]));
+        if (! right.empty())
+            peak = std::max(peak, std::fabs(right[i]));
+    }
     const double gain = normalize && peak > 0 ? kNormalizeTarget / static_cast<double>(peak) : 1.0;
     const double written = static_cast<double>(peak) * gain;
     peakDb = written > 0 ? 20.0 * std::log10(written) : -120.0;
 
     const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
     const int bytes = isFloat ? 4 : bitDepth == 16 ? 2 : 3; // lint-ok: bytes per sample of the bit depths
-    const auto dataBytes = static_cast<std::uint32_t>(n * 2 * static_cast<std::size_t>(bytes));
+    const auto dataBytes = static_cast<std::uint32_t>(n * channels * static_cast<std::size_t>(bytes));
     std::vector<std::byte> b;
     b.reserve(44 + dataBytes); // lint-ok: the canonical WAV header size
     tag(b, "RIFF");
@@ -431,11 +437,11 @@ std::vector<std::byte> encodeWav(const Rendered& r, int bitDepth, bool normalize
     tag(b, "fmt ");
     put32(b, 16);                  // lint-ok: the fmt chunk's size
     put16(b, isFloat ? 3u : 1u);   // IEEE float / PCM
-    put16(b, 2);                   // stereo
-    const auto rate = static_cast<std::uint32_t>(std::lround(r.sampleRate));
+    put16(b, channels);
+    const auto rate = static_cast<std::uint32_t>(std::lround(sampleRate));
     put32(b, rate);
-    put32(b, rate * 2 * static_cast<std::uint32_t>(bytes));
-    put16(b, static_cast<std::uint32_t>(2 * bytes));
+    put32(b, rate * channels * static_cast<std::uint32_t>(bytes));
+    put16(b, channels * static_cast<std::uint32_t>(bytes));
     put16(b, static_cast<std::uint32_t>(isFloat ? 32 : bitDepth)); // lint-ok: bits per sample
     tag(b, "data");
     put32(b, dataBytes);
@@ -459,10 +465,16 @@ std::vector<std::byte> encodeWav(const Rendered& r, int bitDepth, bool normalize
     };
     for (std::size_t i = 0; i < n; ++i)
     {
-        sample(r.left[i]);
-        sample(r.right[i]);
+        sample(left[i]);
+        if (! right.empty())
+            sample(right[i]);
     }
     return b;
+}
+
+std::vector<std::byte> encodeWav(const Rendered& r, int bitDepth, bool normalize, double& peakDb)
+{
+    return encodeWav(r.left, r.right, r.sampleRate, bitDepth, normalize, peakDb);
 }
 
 base::Result<void> writeWav(const std::filesystem::path& file, const Rendered& r, int bitDepth, bool normalize, double& peakDb)

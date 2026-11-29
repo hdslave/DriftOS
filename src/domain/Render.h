@@ -26,6 +26,7 @@
 #include "edit/Command.h"
 #include "model/Project.h"
 
+#include <span>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -132,6 +133,8 @@ private:
 
 // Encodes the render as RIFF WAVE (16 / 24-bit PCM or 32-bit float; stereo) after normalising it when asked; `peakDb`
 // is the written file's peak. Pure.
+std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const float> right, double sampleRate,
+                                 int bitDepth, bool normalize, double& peakDb); // right empty: mono
 std::vector<std::byte> encodeWav(const Rendered&, int bitDepth, bool normalize, double& peakDb);
 // Writes the file through the store's atomic single-file writer.
 base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, int bitDepth, bool normalize, double& peakDb);

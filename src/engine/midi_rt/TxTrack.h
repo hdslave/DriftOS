@@ -13,11 +13,19 @@
 namespace model
 {
 struct MidiTrack;
+enum class MidiControlMode : std::uint8_t;
 }
 
 namespace engine::midi_rt
 {
 inline constexpr int kCcSlots = 4 + base::kKnobs; // CC1 P3–6, then CC2 P1–6
+
+struct TxControl
+{
+    model::MidiControlMode mode {};
+    std::uint16_t number = 0, value = 0;
+    bool active = false;
+};
 
 struct TxTrack
 {
@@ -32,6 +40,8 @@ struct TxTrack
     std::array<std::uint8_t, kCcSlots> ccNumber {7, 1, 2, 10, 71, 72, 73, 74, 75, 76};
     std::array<std::uint8_t, kCcSlots> ccValue {};
     std::array<bool, kCcSlots> ccActive {};
+    std::array<std::array<TxControl, base::kKnobs>, 2> extraCc {};
+    std::array<bool, 2> extraCcBypass {};
     std::uint8_t bankMsb = 0, bankLsb = 0, program = 0; // always sent (no OFF, A.4)
 };
 

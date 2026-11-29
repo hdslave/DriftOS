@@ -16,6 +16,7 @@
 #include "gui/core/Widget.h"
 
 #include <cstdint>
+#include <span>
 
 namespace gui
 {
@@ -39,6 +40,7 @@ struct PadMapModel
     int flashPad = -1;            // 0–15
     double flashSinceMs = -1e9;
     int selectedDegree = 0;       // the selected key's degree (params::display::scales::degreeOf; kNoDegree = none shown)
+    std::span<const int> drumNotes {};
 };
 
 class ScaleMap

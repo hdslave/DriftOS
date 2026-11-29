@@ -1,0 +1,149 @@
+#include "services/interop/sp16/ProjectSidecar.h"
+
+#include "base/Sha256.h"
+#include "services/interop/sp16/StockIR.h"
+#include "services/store/ModelCodec.h"
+
+#include <algorithm>
+
+namespace services::interop::sp16
+{
+namespace
+{
+namespace cbor = store::cbor;
+using model::EffectSlot;
+using model::EffectType;
+using Bytes = std::vector<std::byte>;
+
+constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1";
+
+Result<std::string> stockFingerprint(const Node& tree)
+{
+    auto read = importTree(tree);
+    if (! read)
+        return read.error();
+    auto& project = *read.value().project;
+    project.origin = {}; // importer version and the file name are not stock project fields
+    const auto bytes = cbor::encode(store::toCbor(project));
+    return base::Sha256::contentId(bytes);
+}
+
+bool needsNativeSlot(EffectType type, bool bus) noexcept
+{
+    return type >= EffectType::VintagePitch || (bus && (type == EffectType::InsertDelay || type == EffectType::Ducker));
+}
+
+void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
+{
+    if (needsNativeSlot(from.type, bus) && to.type == EffectType::Off)
+    {
+        to = from;
+        if (to.type == EffectType::Plugin)
+            to.plugin.state.clear(); // the stock package does not contain native plug-in state blobs
+    }
+    else if (from.shiftParams)
+        to.shiftParams = from.shiftParams;
+}
+
+void copyTrackExtras(const model::Track& from, model::Track& to)
+{
+    for (std::size_t i = 0; i < ir::kStockInserts; ++i)
+        copyEffectExtras(from.insertFx[i], to.insertFx[i], false);
+    if (from.insertFx.back().type != EffectType::Off)
+    {
+        to.insertFx.back() = from.insertFx.back();
+        if (to.insertFx.back().type == EffectType::Plugin)
+            to.insertFx.back().plugin.state.clear();
+    }
+    to.masterKeyFollow = from.masterKeyFollow;
+    to.lfo.destination2 = from.lfo.destination2;
+    to.lfo.depth2 = from.lfo.depth2;
+    to.lfo.envelopeDestination = from.lfo.envelopeDestination;
+    to.lfo.envelopeDepth = from.lfo.envelopeDepth;
+    to.lfo.envelopeDecay = from.lfo.envelopeDecay;
+    to.lfo.aftertouchDestination = from.lfo.aftertouchDestination;
+    to.lfo.aftertouchDepth = from.lfo.aftertouchDepth;
+    to.midi.padAftertouchMode = from.midi.padAftertouchMode;
+    to.midi.cc3 = from.midi.cc3;
+    to.midi.cc4 = from.midi.cc4;
+    to.midi.cc3Bypass = from.midi.cc3Bypass;
+    to.midi.cc4Bypass = from.midi.cc4Bypass;
+    to.midiScale.drumNotes = from.midiScale.drumNotes;
+    if (from.midiScale.type == model::scales::kDrumMap)
+        to.midiScale.type = from.midiScale.type;
+}
+
+void copySceneExtras(const model::Scene& from, model::Scene& to)
+{
+    copyEffectExtras(from.sendFx, to.sendFx, true);
+    copyEffectExtras(from.masterFx, to.masterFx, true);
+    for (std::size_t i = 0; i < from.tracks.size(); ++i)
+        copyTrackExtras(from.tracks[i], to.tracks[i]);
+    for (std::size_t i = 0; i < from.patterns.size(); ++i)
+    {
+        auto& pattern = to.patterns[i];
+        for (const auto& lock : from.patterns[i].locks)
+            if (lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6)
+                pattern.setLock(lock);
+    }
+}
+} // namespace
+
+Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene)
+{
+    auto extras = std::make_unique<model::Project>();
+    if (sourceScene >= 0 && sourceScene < base::kScenes)
+        copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
+    else
+    {
+        extras->settings.masterKey = project.settings.masterKey;
+        for (std::size_t i = 0; i < project.scenes.size(); ++i)
+            copySceneExtras(project.scenes[i], extras->scenes[i]);
+    }
+
+    auto data = store::toCbor(*extras);
+    if (data.asMap().empty())
+        return Bytes {};
+    auto fingerprint = stockFingerprint(stock);
+    if (! fingerprint)
+        return fingerprint.error();
+    cbor::Value value(cbor::Map {});
+    value.set("format", kFormat);
+    value.set("stock", std::move(fingerprint.value()));
+    value.set("extras", std::move(data));
+    auto bytes = cbor::encode(value);
+    if (bytes.size() > kMaxProjectSidecarBytes)
+        return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
+    return bytes;
+}
+
+Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
+{
+    if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes)
+        return Result<void>::failure("The stock project sidecar has an invalid size");
+    auto decoded = cbor::decode(bytes);
+    if (! decoded)
+        return decoded.error();
+    const auto* format = decoded.value().find("format");
+    const auto* expected = decoded.value().find("stock");
+    const auto* data = decoded.value().find("extras");
+    if (format == nullptr || format->asText() != kFormat || expected == nullptr || ! expected->isText() ||
+        data == nullptr || ! data->isMap())
+        return Result<void>::failure("The stock project sidecar has an unknown format");
+    auto fingerprint = stockFingerprint(stock);
+    if (! fingerprint)
+        return fingerprint.error();
+    if (fingerprint.value() != expected->asText())
+        return Result<void>::failure("The sidecar belongs to a different stock project state");
+
+    auto extras = std::make_unique<model::Project>();
+    store::DecodeReport report;
+    store::fromCbor(*data, *extras, report);
+    if (! report.warnings.empty())
+        return Result<void>::failure("The stock project sidecar has invalid settings");
+    project.settings.masterKey = extras->settings.masterKey;
+    for (std::size_t i = 0; i < project.scenes.size(); ++i)
+        copySceneExtras(extras->scenes[i], project.scenes[i]);
+    return {};
+}
+} // namespace services::interop::sp16

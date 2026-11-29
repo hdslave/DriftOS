@@ -163,7 +163,7 @@ void MidiStage::correct(double ppq, double& bpm, double& phase) noexcept
     const bool audio = sync_ == SyncSource::AudioIn;
     if (followingGrid())
     {
-        const BeatGrid& grid = audio ? audioGrid_ : grid_;
+        const BeatGrid& grid = activeGrid();
         if (! grid.valid || ! (grid.bpm > 0.0))
             return;
         tempo = grid.bpm;
@@ -225,6 +225,13 @@ void MidiStage::correct(double ppq, double& bpm, double& phase) noexcept
     bpm = b;
 }
 
+const BeatGrid& MidiStage::activeGrid() const noexcept
+{
+    if (sync_ == SyncSource::Link)
+        return linkGrid_;
+    return sync_ == SyncSource::AudioIn ? audioGrid_ : grid_;
+}
+
 bool MidiStage::syncLost() const noexcept
 {
     switch (sync_)
@@ -232,6 +239,7 @@ bool MidiStage::syncLost() const noexcept
     case SyncSource::Internal: return false;
     case SyncSource::ProDjLink: return ! grid_.valid;
     case SyncSource::AudioIn: return ! audioGrid_.valid || audioGrid_.holding;
+    case SyncSource::Link: return ! linkGrid_.valid;
     default: return following_ && (follower_.ticks() == 0 || follower_.lost(blockStart_));
     }
 }

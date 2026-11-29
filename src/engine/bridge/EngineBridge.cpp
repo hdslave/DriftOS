@@ -578,7 +578,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::MidiInChannel: e.midi().setInChannel(m.a, v); break;
         case ControlId::MidiOutChannel: e.midi().setOutChannel(m.a, v); break;
         case ControlId::MidiSyncSource:
-            e.midi().setSyncSource(static_cast<midi_rt::SyncSource>(v < 0 ? 0 : (v > 4 ? 4 : v)));
+            e.midi().setSyncSource(static_cast<midi_rt::SyncSource>(v < 0 ? 0 : (v > 5 ? 5 : v)));
             break;
         case ControlId::MidiSyncPorts: e.midi().setSyncPorts(m.a, m.b); break;
         case ControlId::MidiUnitOutPorts: e.midi().setUnitOutPorts(static_cast<std::uint32_t>(v)); break;

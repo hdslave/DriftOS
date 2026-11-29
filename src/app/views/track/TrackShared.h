@@ -67,5 +67,6 @@ void registerMotion(UiRouter&, Shared&);
 void registerSlices(UiRouter&, Shared&);
 void registerLfo(UiRouter&, Shared&);
 void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
+void registerMidiGuides(UiRouter&, Shared&);
 void registerSampling(UiRouter&, Shared&);
 } // namespace app::track

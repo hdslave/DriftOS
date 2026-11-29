@@ -63,7 +63,7 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
     }
     double bpm = feed != nullptr && feed->bpm > 0 ? static_cast<double>(feed->bpm) : p.settings.tempo;
     // The followed source (midi_rt::SyncSource order): its badge, lost state and tempo (UID-630).
-    static constexpr std::string_view kSyncBadges[] = {{}, "LINK", "MIDI", "MIDI", "AUDIO"};
+    static constexpr std::string_view kSyncBadges[] = {{}, "LINK", "MIDI", "MIDI", "AUDIO", "ABLETON LINK"};
     const auto source = feed != nullptr ? static_cast<std::size_t>(feed->syncSource) : 0;
     st.syncBadge = source < std::size(kSyncBadges) ? kSyncBadges[source] : std::string_view {};
     st.syncLost = ! st.syncBadge.empty() && feed->syncLost;

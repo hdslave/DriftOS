@@ -1,0 +1,134 @@
+#include "midi/Guides.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <optional>
+
+namespace midi
+{
+namespace
+{
+class Csv
+{
+public:
+    explicit Csv(std::string_view s) : csv_(s) {}
+
+    bool row(std::vector<std::string>& out)
+    {
+        out.clear();
+        if (csv_.empty())
+            return false;
+        while (true)
+        {
+            std::string field;
+            if (csv_.starts_with('"'))
+            {
+                csv_.remove_prefix(1);
+                while (true)
+                {
+                    const auto end = csv_.find('"');
+                    if (end == std::string_view::npos)
+                    {
+                        malformed_ = true;
+                        return false;
+                    }
+                    field.append(csv_.substr(0, end));
+                    csv_.remove_prefix(end + 1);
+                    if (! csv_.starts_with('"'))
+                        break;
+                    field += '"';
+                    csv_.remove_prefix(1);
+                }
+                if (! csv_.empty() && csv_.front() != ',' && csv_.front() != '\r' && csv_.front() != '\n')
+                    return false;
+            }
+            else
+            {
+                const auto end = csv_.find_first_of(",\r\n");
+                field = csv_.substr(0, end);
+                csv_.remove_prefix(field.size());
+            }
+            out.push_back(std::move(field));
+            if (! csv_.starts_with(','))
+                break;
+            csv_.remove_prefix(1);
+        }
+        if (csv_.starts_with('\r'))
+            csv_.remove_prefix(1);
+        if (csv_.starts_with('\n'))
+            csv_.remove_prefix(1);
+        return true;
+    }
+
+    bool done() const noexcept { return csv_.empty() && ! malformed_; }
+
+private:
+    std::string_view csv_;
+    bool malformed_ = false;
+};
+
+std::optional<int> dataByte(std::string_view s)
+{
+    if (s.empty())
+        return std::nullopt;
+    int n = 0;
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), n);
+    if (ec != std::errc {} || end != s.data() + s.size() || n < 0 || n > 127)
+        return std::nullopt;
+    return n;
+}
+} // namespace
+
+base::Result<std::vector<GuideControl>> readGuide(std::string_view data)
+{
+    using Result = base::Result<std::vector<GuideControl>>;
+    if (data.starts_with("\xef\xbb\xbf"))
+        data.remove_prefix(3);
+    Csv csv(data);
+    std::vector<std::string> row;
+    if (! csv.row(row))
+        return Result::failure("The MIDI guide has no CSV header");
+    const auto column = [&](std::string_view name) {
+        return static_cast<std::size_t>(std::find(row.begin(), row.end(), name) - row.begin());
+    };
+    const auto name = column("parameter_name"), section = column("section");
+    const auto ccMsb = column("cc_msb"), ccLsb = column("cc_lsb");
+    const auto nrpnMsb = column("nrpn_msb"), nrpnLsb = column("nrpn_lsb");
+    if (name == row.size() || (ccMsb == row.size() && nrpnMsb == row.size()))
+        return Result::failure("This is not a midi.guide CSV");
+    constexpr std::size_t kMaxControls = 4096;
+    constexpr int kLsbOffset = 32;
+    const auto fieldCount = row.size();
+    std::vector<GuideControl> controls;
+    while (csv.row(row))
+    {
+        const auto field = [&](std::size_t i) -> std::string_view {
+            return i < fieldCount && i < row.size() ? row[i] : std::string_view {};
+        };
+        if (field(name).empty())
+            continue;
+        const auto add = [&](GuideControl::Type type, int number) {
+            controls.push_back({type, number, std::string(field(section)), std::string(field(name))});
+        };
+        if (const auto cc = dataByte(field(ccMsb)))
+        {
+            const auto lsb = dataByte(field(ccLsb));
+            if (field(ccLsb).empty())
+                add(GuideControl::Type::Cc7, *cc);
+            else if (lsb && *cc < kLsbOffset && *lsb == *cc + kLsbOffset)
+                add(GuideControl::Type::Cc14, *cc);
+        }
+        const auto hi = dataByte(field(nrpnMsb)), lo = dataByte(field(nrpnLsb));
+        if (hi && lo)
+            add(GuideControl::Type::Nrpn, (*hi << 7) | *lo);
+        if (controls.size() > kMaxControls)
+            return Result::failure("The MIDI guide has too many controls");
+    }
+    if (! csv.done())
+        return Result::failure("The MIDI guide contains a malformed CSV row");
+    if (controls.empty())
+        return Result::failure("The MIDI guide has no supported MIDI controls");
+    return controls;
+}
+} // namespace midi

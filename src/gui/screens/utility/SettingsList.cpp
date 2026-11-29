@@ -63,6 +63,7 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr int kSyncProDjLink = -1; // syncPorts_ of the PRO DJ LINK option (midi.syncSource 2)
+constexpr int kSyncLink = -3;      // syncPorts_ of the ABLETON LINK option (midi.syncSource 4)
 constexpr int kSyncAudioIn = -2;   // syncPorts_ of the AUDIO IN option (midi.syncSource 3, v2)
 constexpr float kX = 16, kW = 1240, kTitleW = 1248, kListY = 200, kListBottom = 608, kRowH = 44, kHeaderH = 36;
 constexpr float kValueX = 664, kDividerX = 640, kCellX = 648, kCellW = 600;
@@ -191,6 +192,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "RESUME", "project.resume"},
     {kValue, "AUTOSAVE", "settings.autosave"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
+    {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
     {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
@@ -410,7 +412,7 @@ SettingsRow header(std::string label)
     return r;
 }
 
-// midi.syncSource: 0 INTERNAL, 1 MIDI CLOCK, 2 PRO DJ LINK, 3 AUDIO IN (−1: no such setting).
+// midi.syncSource: 0 INTERNAL, 1 MIDI CLOCK, 2 PRO DJ LINK, 3 AUDIO IN, 4 ABLETON LINK (−1: no such setting).
 int syncSourceValue(ParamSource& values)
 {
     if (values.spec("midi.syncSource") == nullptr)
@@ -445,6 +447,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
             if (spec.info == "needs:sync.pdjl" && syncSourceValue(values) != 2)
                 continue;
             if (spec.info == "needs:sync.audio" && syncSourceValue(values) != 3)
+                continue;
+            if (spec.info == "needs:files" && (view == nullptr || ! view->files))
                 continue;
             SettingsRow r;
             r.label = std::string(spec.label);
@@ -800,7 +804,7 @@ private:
     // SYNC SOURCE SELECT (manual 1.60 p.13): INTERNAL / PRO DJ LINK / AUDIO IN / DIN MIDI / USB MIDI whatever is
     // connected (SYNC PORT 1 = DIN, 2 = USB), then any further port by name (ours), and a SYNC PORT saved for a port
     // that is not there now. PRO DJ LINK (midi.syncSource 2) and AUDIO IN (3, v2: the beat of the monitored input)
-    // are offered where the setting has those values (LINK, SYN-014, is P2).
+    // are offered where the setting has those values, as is ABLETON LINK (4).
     void makeSyncOptions()
     {
         syncOptions_ = {"INTERNAL"};
@@ -814,6 +818,11 @@ private:
         {
             syncOptions_.push_back("AUDIO IN");
             syncPorts_.push_back(kSyncAudioIn);
+        }
+        if (const auto* spec = values().spec("midi.syncSource"); spec != nullptr && spec->maxValue >= 4)
+        {
+            syncOptions_.push_back("ABLETON LINK");
+            syncPorts_.push_back(kSyncLink);
         }
         for (int p = 1; p <= 2; ++p)
         {
@@ -883,7 +892,7 @@ private:
             if (row.bind.store == Binding::Store::None || row.bind.spec == nullptr)
                 return false;
             if (row.needs == "sync.link")
-                return false; // SYNC SOURCE has no LINK option yet (SYN-014, P2)
+                return syncSourceValue(values()) == 4;
             return true;
         }
         return false;
@@ -936,7 +945,8 @@ private:
             const float source = values().get(b.key, 0);
             if (source < 0.5f)
                 return 0;
-            const int pi = source > 2.5f   ? kSyncAudioIn
+            const int pi = source > 3.5f   ? kSyncLink
+                           : source > 2.5f ? kSyncAudioIn
                            : source > 1.5f ? kSyncProDjLink
                                            : static_cast<int>(std::lround(values().get("midi.syncPort", 0)));
             const auto it = std::find(syncPorts_.begin(), syncPorts_.end(), pi);
@@ -1141,7 +1151,8 @@ private:
                                  ? syncPorts_[static_cast<std::size_t>(option)]
                                  : 0;
             const float was = values().get(b.key, 0);
-            const float source = port == kSyncAudioIn     ? 3.0f
+            const float source = port == kSyncLink        ? 4.0f
+                                 : port == kSyncAudioIn ? 3.0f
                                  : port == kSyncProDjLink ? 2.0f
                                  : port > 0               ? 1.0f
                                                           : 0.0f;
@@ -1344,9 +1355,9 @@ private:
                                               }});
             return;
         }
-        if (row.action == "system.exitBootmenu")
+        if (row.action == "system.exitBootmenu" || row.action == "system.files")
         {
-            host_->command({"system.exitBootmenu"});
+            host_->command({row.action});
             return;
         }
         if (row.action == "library.add")

@@ -47,6 +47,7 @@ struct StockPackage
     Node project;                 // ProjectData
     std::optional<Node> scenePack; // ScenePackId (.scn)
     std::vector<ZipEntry> files;  // the samples and sidecars, in package order
+    std::vector<std::byte> projectSidecar; // native settings tied to the archived project
 };
 
 Result<StockPackage> readPackage(std::span<const std::byte> bytes);

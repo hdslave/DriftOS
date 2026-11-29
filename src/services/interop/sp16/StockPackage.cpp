@@ -1,4 +1,5 @@
 #include "services/interop/sp16/StockPackage.h"
+#include "services/interop/sp16/ProjectSidecar.h"
 
 #include "base/Limits.h"
 #include "base/os/File.h"
@@ -178,16 +179,27 @@ Result<StockPackage> readPackage(std::span<const std::byte> bytes)
     }
     if (! haveProject)
         return Result<StockPackage>::failure("The package holds no project"); // the unit's error 1
+    const auto sidecar = out.projectEntry + std::string(kProjectSidecarSuffix);
+    if (const auto it = std::find_if(out.files.begin(), out.files.end(),
+                                    [&](const ZipEntry& entry) { return entry.name == sidecar; });
+        it != out.files.end())
+    {
+        out.projectSidecar = std::move(it->data);
+        out.files.erase(it);
+    }
     return out;
 }
 
 Result<Bytes> writePackage(const StockPackage& package)
 {
     std::vector<ZipEntry> entries;
-    entries.reserve(package.files.size() + 2);
+    entries.reserve(package.files.size() + 3);
     entries.push_back({package.projectEntry, writeContainer(package.project), 0});
     if (package.scenePack)
         entries.push_back({std::string(kScenePackIdEntry), writeContainer(*package.scenePack), 0});
+    if (! package.projectSidecar.empty())
+        entries.push_back({package.projectEntry + std::string(kProjectSidecarSuffix), package.projectSidecar,
+                           kSidecarLevel});
     entries.insert(entries.end(), package.files.begin(), package.files.end());
     return writeZip(entries);
 }
@@ -368,7 +380,8 @@ Result<PrjBundleImport> openPackageFile(const fs::path& tpkg, const fs::path& di
     auto o = options;
     o.disk.diskRoot = diskRoot;
     o.disk.searchByName = false; // the package's samples are where the URLs say
-    return importPrjBytes(writeContainer(u.value().tree), tpkg.filename().string(), bundle, o);
+    return importPrjBytes(writeContainer(u.value().tree), tpkg.filename().string(), bundle, o,
+                          package.projectSidecar, &package.project);
 }
 
 Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path& diskRoot)
@@ -386,6 +399,10 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     auto im = importTree(u.value().tree, io);
     if (! im)
         return im.error();
+    if (! package.projectSidecar.empty())
+        if (auto restored = restoreProjectSidecar(package.projectSidecar, package.project, *im.value().project); ! restored)
+            im.value().report.add(Severity::Info, "Project sidecar", "native settings", "ignored",
+                                  restored.error().message, Evidence::Observed);
     ImportedScene out;
     out.folder = u.value().folder.filename().string();
     out.project = std::move(im.value().project);

@@ -111,7 +111,7 @@ enum class ControlId : std::uint8_t
     MidiOutEnable,        // a = midi_rt::Enable, flag
     MidiInChannel,        // a = track, value = 0 OFF / 1–16
     MidiOutChannel,       // a = track, value = 1–16
-    MidiSyncSource,       // value = midi_rt::SyncSource (INTERNAL, PRO DJ LINK, DIN MIDI, USB MIDI, AUDIO IN)
+    MidiSyncSource,       // value = midi_rt::SyncSource (INTERNAL, PRO DJ LINK, DIN MIDI, USB MIDI, AUDIO IN, ABLETON LINK)
     MidiSyncPorts,        // a = the hub slot of "DIN", b = of "USB" (the desktop's port assignment)
     MidiUnitOutPorts,     // value = mask of the ports whose OUT MODE carries the unit's output (A.2)
     MidiClockLoss,        // value = midi_rt::ClockLoss

@@ -618,6 +618,8 @@ TEST_CASE("lib.audiofile: the header probe reads a file; audio file names", "[li
     CHECK_FALSE(probeAudioFile(tmp.dir()).ok()); // a folder
     CHECK(isAudioFileName("x.AIFC"));
     CHECK(isAudioFileName("x.wave"));
+    CHECK(isAudioFileName("x.FLAC"));
+    CHECK(isAudioFileName("x.mp3"));
     CHECK_FALSE(isAudioFileName("wav"));
     CHECK_FALSE(isAudioFileName(""));
 }

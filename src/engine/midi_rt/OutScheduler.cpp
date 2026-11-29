@@ -102,6 +102,22 @@ void OutScheduler::cc(int port, int ch, int cc, int value, std::int64_t t) noexc
     message(port, u8(0xB0 | (ch & (kChannels - 1))), u8(cc & 127), u8(value < 0 ? 0 : (value > 127 ? 127 : value)), 3, t);
 }
 
+bool OutScheduler::controllerGroup(int port, int ch, std::span<const Controller> controls, std::int64_t frame) noexcept
+{
+    if (port < 0 || port >= kMaxPorts || controls.empty())
+        return false;
+    if (controls.size() > 4 || controls.size() > static_cast<std::size_t>(kMaxBlockEvents - numEvents_))
+    {
+        dropped_ += controls.size();
+        return false;
+    }
+    const auto first = static_cast<std::size_t>(numEvents_);
+    for (const auto& control : controls)
+        cc(port, ch, control[0], control[1], frame);
+    events_[first].groupSize = static_cast<std::uint8_t>(controls.size());
+    return true;
+}
+
 void OutScheduler::allNotesOff(int port) noexcept
 {
     if (port < 0 || port >= kMaxPorts)
@@ -190,14 +206,17 @@ void OutScheduler::endBlock() noexcept
         events_[static_cast<std::size_t>(j)] = e;
     }
     std::uint32_t touched = 0;
-    for (int i = 0; i < numEvents_; ++i)
+    // A group was appended contiguously with the same sort keys, so stable sorting keeps it together.
+    for (int i = 0; i < numEvents_;)
     {
-        const auto& e = events_[static_cast<std::size_t>(i)];
-        touched |= 1u << e.port;
-        if (hub_ != nullptr && hub_->pushOut(e))
-            ++sent_;
+        const auto* first = events_.data() + i;
+        const auto count = first->groupSize;
+        touched |= 1u << first->port;
+        if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
+            sent_ += count;
         else
-            ++dropped_;
+            dropped_ += count;
+        i += count;
     }
     numEvents_ = 0;
     if (hub_ != nullptr)

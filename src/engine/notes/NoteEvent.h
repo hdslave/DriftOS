@@ -57,6 +57,7 @@ struct NoteEvent
     float value = 0.0f;              // Bend / Pressure / Cc / Expr
     const LockSet* locks = nullptr;  // null = no locks (pads)
     std::int8_t pad = -1;            // physical pad for live notes and their pressure
+    std::int8_t drumNote = -1;       // absolute MIDI note for a DRUM MAP pad
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.

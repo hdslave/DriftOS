@@ -1,6 +1,7 @@
 // File → SampleBuffer at the engine rate (Decoder.h).
 #include "services/library/Decoder.h"
 
+#include "services/library/CompressedAudio.h"
 #include "services/library/Hash.h"
 #include "services/library/Resampler.h"
 
@@ -118,6 +119,15 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
     std::vector<float> native[2];
     float* dst[2] = {nullptr, nullptr};
     std::vector<unsigned char> chunk;
+    std::vector<float> compressedPcm;
+    std::unique_ptr<CompressedAudio> compressed;
+    if (info.container == AudioContainer::Flac || info.container == AudioContainer::Mp3)
+    {
+        auto reader = CompressedAudio::open(stream, info.container, false);
+        if (! reader)
+            return reader.error();
+        compressed = std::move(reader.value());
+    }
     const int frameBytes = info.bytesPerFrame;
     const std::int64_t chunkFrames = std::max<std::int64_t>(1, static_cast<std::int64_t>(kChunkBytes) / frameBytes);
     try
@@ -132,7 +142,10 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
             else
                 dst[c] = dsp::writableChannel(buffer.get(), c);
         }
-        chunk.resize(static_cast<std::size_t>(chunkFrames * frameBytes));
+        if (compressed)
+            compressedPcm.resize(static_cast<std::size_t>(chunkFrames * srcChannels));
+        else
+            chunk.resize(static_cast<std::size_t>(chunkFrames * frameBytes));
     }
     catch (const std::bad_alloc&)
     {
@@ -142,7 +155,7 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
     const HashSeed seedFields {static_cast<std::uint32_t>(info.encoding),
                                info.bigEndian ? 1u : 0u,
                                static_cast<std::uint32_t>(srcChannels),
-                               0,
+                               compressed ? static_cast<std::uint32_t>(info.container) : 0u,
                                static_cast<std::uint64_t>(std::llround(info.sampleRate * 1000)),
                                static_cast<std::uint64_t>(std::llround(engineRate * 1000)),
                                static_cast<std::uint64_t>(frames)};
@@ -154,17 +167,21 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
         if (cancelled(options))
             return Result<DecodedAudio>::failure(kCancelled);
         const std::int64_t want = std::min(chunkFrames, frames - done);
-        const std::size_t got = stream.read(at, chunk.data(), static_cast<std::size_t>(want * frameBytes));
-        const auto gotFrames = static_cast<std::int64_t>(got) / frameBytes;
+        const auto gotFrames = compressed
+                                   ? compressed->read(want, compressedPcm.data())
+                                   : static_cast<std::int64_t>(
+                                         stream.read(at, chunk.data(), static_cast<std::size_t>(want * frameBytes))) /
+                                         frameBytes;
         if (gotFrames <= 0)
         {
             report.truncated = true; // the rest stays silent (the buffer is zero-filled)
             break;
         }
         at += gotFrames * frameBytes;
-        hash.update(chunk.data(), static_cast<std::size_t>(gotFrames * frameBytes));
+        const auto* pcm = compressed ? reinterpret_cast<const unsigned char*>(compressedPcm.data()) : chunk.data();
+        hash.update(pcm, static_cast<std::size_t>(gotFrames * frameBytes));
         float* out[2] = {dst[0] + done, channels > 1 ? dst[1] + done : nullptr};
-        convertPcm(chunk.data(), info.encoding, info.bigEndian, srcChannels, gotFrames, out, channels);
+        convertPcm(pcm, info.encoding, info.bigEndian, srcChannels, gotFrames, out, channels);
         done += gotFrames;
         if (options.progress != nullptr)
             options.progress->store(static_cast<float>(static_cast<double>(done) / static_cast<double>(frames) *

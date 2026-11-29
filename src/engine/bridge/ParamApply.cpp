@@ -88,6 +88,12 @@ bool output(Engine& e, mix::RoutingParam p, base::Scope scope, float v) noexcept
 bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
 {
     const Where t = trackOf(scope);
+    if (id >= ParamId::DrumNote1 && id <= ParamId::DrumNote16 && t.ok)
+    {
+        e.router().setDrumNote(t.scene, t.track, static_cast<int>(id) - static_cast<int>(ParamId::DrumNote1),
+                               clampTo<std::uint8_t>(v, 0, 127)); // lint-ok: MIDI note range
+        return true;
+    }
 
     // ---- the router's track settings (type, trigger, choke, input, scales, NOTE 1, transpose)
     if (const auto f = notes::trackFieldOf(id); f != notes::TrackField::Count)

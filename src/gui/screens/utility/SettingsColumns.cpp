@@ -78,7 +78,7 @@ int formatNormalised(const void*, float v, char* buf, int n) noexcept // ribbon.
 // ---- labels (v1 catalogue wording) ----
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
 constexpr std::string_view kEnable[] = {"DISABLE", "ENABLE"};                                   // ProjectSettings.cpp
-constexpr std::string_view kSyncSource[] = {"INTERNAL", "MIDI CLOCK", "PRO DJ LINK", "AUDIO IN"}; // SYN-010, A p.13; v2
+constexpr std::string_view kSyncSource[] = {"INTERNAL", "MIDI CLOCK", "PRO DJ LINK", "AUDIO IN", "ABLETON LINK"}; // SYN-010, A p.13; v2
 constexpr std::string_view kPdjlMaster[] = {"AUTO", "PLAYER 1", "PLAYER 2", "PLAYER 3", "PLAYER 4"}; // A p.72
 constexpr std::string_view kPdjlSync[] = {"BPM", "BEAT", "BAR"};                                 // A p.73
 constexpr std::string_view kClockLoss[] = {"KEEP TEMPO", "STOP"};                               // SYN-013

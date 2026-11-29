@@ -83,6 +83,7 @@ void Ribbon::deferPress(const BlockContext& ctx, const notes::NoteEvent& e) noex
     held_ = static_cast<std::uint16_t>(held_ | bit);
     velocity_[t] = e.velocity;
     semitones_[t] = e.semitones;
+    drumNotes_[t] = e.drumNote;
     pressure_[t] = -1;
     float slice = 0.0f;
     if (e.locks != nullptr && e.locks->values != nullptr && e.locks->get(kSliceSlot, slice))
@@ -119,6 +120,7 @@ void Ribbon::prepare(double sampleRate) noexcept
     phase_ = 0.0;
     // The router forgets its held pads in prepare (their releases never come): so does the ribbon.
     heldCount_.fill(0);
+    drumNotes_.fill(-1);
     sincePress_.fill(1e9);
     held_ = sticky_ = targets_ = stoppedRepeats_ = deferred_ = catchUp_ = sliceMask_ = 0;
     changed();
@@ -355,6 +357,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
         {
             e.velocity = static_cast<std::uint8_t>(pr >= 0 ? (pr > 0 ? pr : 1) : (velocity_[ti] > 0 ? velocity_[ti] : 1));
             e.semitones = semitones_[ti]; // the held pad's scale note (0 in PLAY / SLICE)
+            e.drumNote = drumNotes_[ti];
             e.locks = (sliceMask_ & bit) != 0 ? &sliceLock_[ti] : nullptr;
         }
         else
@@ -396,6 +399,7 @@ void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadS
                 ++heldCount_[t];
             velocity_[t] = e.velocity;
             semitones_[t] = e.semitones;
+            drumNotes_[t] = e.drumNote;
             pressure_[t] = -1;
             sincePress_[t] = static_cast<double>(kBlockFrames - e.frame); // at the end of this block
         }
@@ -462,7 +466,7 @@ void Ribbon::exchangeTracks(int a, int b) noexcept
         return;
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
-    x(heldCount_), x(velocity_), x(semitones_), x(pressure_), x(sincePress_), x(catchUpPpq_), x(sliceValues_);
+    x(heldCount_), x(velocity_), x(semitones_), x(drumNotes_), x(pressure_), x(sincePress_), x(catchUpPpq_), x(sliceValues_);
     x(sliceLock_), x(pub_), x(pubCount_), x(bend_), x(bendPub_);
     for (auto k : {i, j}) // each slice lock points into its own values
         sliceLock_[k].values = sliceValues_[k].data();

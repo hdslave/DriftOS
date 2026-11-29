@@ -2,6 +2,7 @@
 // format/bit depth decodes within 1 LSB of the source, > 2 channels mix down with a note, a 48 kHz file resamples with
 // ≤ −90 dB aliasing in 0–18 kHz, buffers are padded and 16-byte aligned, damaged files are refused with a message.
 #include "LibraryTestAudio.h"
+#include "CompressedFixtures.h"
 
 #include "services/library/Decoder.h"
 #include "services/library/Hash.h"
@@ -341,6 +342,36 @@ TEST_CASE("lib.decoder: damaged and unsupported files are refused with a message
     CHECK(decodeBytes(adpcm, 44100, report).error().message.find("Unsupported") != std::string::npos);
     CHECK(Decoder::decode(std::filesystem::path("/nonexistent/x.wav"), 44100, report).error().message ==
           "File not found");
+}
+
+TEST_CASE("lib.decoder: FLAC and MP3 probe and decode through the sample loader", "[library][decoder][compressed]")
+{
+    const auto kind = GENERATE(AudioContainer::Flac, AudioContainer::Mp3);
+    const bool lossless = kind == AudioContainer::Flac;
+    const auto bytes = lossless ? std::span(compressed_test::flac, sizeof compressed_test::flac)
+                                : std::span(compressed_test::mp3, sizeof compressed_test::mp3);
+    MemorySource source(bytes.data(), bytes.size());
+    auto probed = probeAudio(source);
+    REQUIRE(probed);
+    CHECK(probed.value().container == kind);
+    CHECK(probed.value().sampleRate == 44100);
+    CHECK(probed.value().channels == 2);
+    CHECK(probed.value().frames >= 4096);
+    DecodeReport report;
+    auto decoded = Decoder::decode(source, 44100, report);
+    REQUIRE(decoded);
+    const auto& buffer = *decoded.value().buffer;
+    CHECK(buffer.frames == probed.value().frames);
+    const auto* left = buffer.ch[0];
+    const auto* right = buffer.ch[1];
+    CHECK(std::any_of(left, left + buffer.frames, [](float x) { return x > 0.15f; }));
+    CHECK_FALSE(std::equal(left, left + buffer.frames, right));
+    if (lossless)
+    {
+        CHECK(left[0] == 0);
+        CHECK(left[25] == Catch::Approx(0.25f));
+        CHECK(right[20] == Catch::Approx(0.25f));
+    }
 }
 
 TEST_CASE("lib.decoder: over the memory limit is refused; above 10 minutes loads with a warning", "[library][decoder]")

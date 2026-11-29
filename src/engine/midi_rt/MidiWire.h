@@ -20,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <span>
 #include <type_traits>
 
 namespace engine::midi_rt
@@ -68,6 +69,7 @@ struct MidiOutEvent
     std::uint8_t port = 0;
     std::uint8_t size = 0;    // 1–3
     std::array<std::uint8_t, 3> bytes {};
+    std::uint8_t groupSize = 1; // first event of a timed controller transaction
     OutClass cls() const noexcept { return classOf(bytes[0]); }
     std::uint8_t order() const noexcept { return orderOf(bytes[0]); }
     bool clock() const noexcept { return bytes[0] == 0xF8; }
@@ -132,6 +134,22 @@ public:
         outDropped_.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
+    bool pushOutGroup(std::span<const MidiOutEvent> events) noexcept
+    {
+        const auto port = slot(events.front().port);
+        if ((outMask_.load(std::memory_order_relaxed) >> port & 1u) == 0)
+            return true;
+        auto& queue = out_[port];
+        if (events.size() > queue.capacity() - queue.sizeApprox())
+        {
+            outDropped_.fetch_add(events.size(), std::memory_order_relaxed);
+            return false;
+        }
+        // The audio thread is the only producer. The writer can only make more space.
+        for (const auto& event : events)
+            queue.push(event);
+        return true;
+    }
     void publishAnchor(const TimeAnchor& a) noexcept { anchor_.store(a); }
     // The PRO DJ LINK master's grid (audio thread: read when gridSeq() moved).
     BeatGrid grid() const noexcept { return grid_.load(); }
@@ -139,6 +157,8 @@ public:
     // The audio input's grid (AUDIO IN sync), the same way.
     BeatGrid audioGrid() const noexcept { return audioGrid_.load(); }
     std::uint32_t audioGridSeq() const noexcept { return audioGridSeq_.load(std::memory_order_acquire); }
+    BeatGrid linkGrid() const noexcept { return linkGrid_.load(); }
+    std::uint32_t linkGridSeq() const noexcept { return linkGridSeq_.load(std::memory_order_acquire); }
     // Wakes the port's writer after a block queued messages for it (one eventfd write, real-time safe).
     void signalOut(int port) noexcept
     {
@@ -162,6 +182,13 @@ public:
     {
         audioGrid_.store(g);
         audioGridSeq_.fetch_add(1, std::memory_order_release);
+    }
+
+    // Ableton Link (app/LinkSync, message thread).
+    void publishLinkGrid(const BeatGrid& g) noexcept
+    {
+        linkGrid_.store(g);
+        linkGridSeq_.fetch_add(1, std::memory_order_release);
     }
 
     // ---- the port manager (message thread) ----
@@ -188,8 +215,8 @@ private:
     std::array<base::rt::SpscQueue<MidiOutEvent, kOutQueue>, kMaxPorts> out_;
     std::array<base::os::Event, kMaxPorts> outReady_;
     base::rt::SeqLock<TimeAnchor> anchor_;
-    base::rt::SeqLock<BeatGrid> grid_, audioGrid_;
-    std::atomic<std::uint32_t> gridSeq_ {0}, audioGridSeq_ {0};
+    base::rt::SeqLock<BeatGrid> grid_, audioGrid_, linkGrid_;
+    std::atomic<std::uint32_t> gridSeq_ {0}, audioGridSeq_ {0}, linkGridSeq_ {0};
     std::atomic<std::uint32_t> outMask_ {0};
     std::array<std::atomic<std::uint32_t>, kMaxPorts> generation_ {};
     std::atomic<std::uint64_t> inDropped_ {0}, outDropped_ {0};

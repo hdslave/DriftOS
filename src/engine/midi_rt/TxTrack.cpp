@@ -19,6 +19,7 @@ float clampLength(double v) noexcept
 {
     return ! std::isfinite(v) ? 1.0f : static_cast<float>(v < 0.25 ? 0.25 : (v > 64.0 ? 64.0 : v));
 }
+constexpr int kHighResolutionMax = (1 << 14) - 1;
 constexpr int kNoteMax = 119, kValueMax = 127, kBendMin = -8192, kBendMax = 8191;
 } // namespace
 
@@ -50,6 +51,14 @@ TxTrack txTrackOf(const model::MidiTrack& m) noexcept
         t.ccValue[s] = clampTo<std::uint8_t>(m.cc2[i].value, 0, kValueMax);
         t.ccActive[s] = m.cc2[i].active;
     }
+    t.extraCcBypass = {m.cc3Bypass, m.cc4Bypass};
+    const auto extra = [](const auto& source, auto& destination) {
+        for (std::size_t i = 0; i < source.size(); ++i)
+            destination[i] = {source[i].mode, clampTo<std::uint16_t>(source[i].number, 0, kHighResolutionMax),
+                             clampTo<std::uint16_t>(source[i].value, 0, kHighResolutionMax), source[i].active};
+    };
+    extra(m.cc3, t.extraCc[0]);
+    extra(m.cc4, t.extraCc[1]);
     t.bankMsb = clampTo<std::uint8_t>(m.bankMsb, 0, kValueMax);
     t.bankLsb = clampTo<std::uint8_t>(m.bankLsb, 0, kValueMax);
     t.program = clampTo<std::uint8_t>(m.program, 0, kValueMax);
@@ -73,6 +82,23 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept
             t.ccActive[s] = on;
         return true;
     };
+    constexpr auto first = static_cast<int>(ParamId::Cc3P1Value);
+    constexpr auto last = static_cast<int>(ParamId::Cc4P6Mode);
+    const int index = static_cast<int>(id) - first;
+    if (index >= 0 && static_cast<int>(id) <= last)
+    {
+        constexpr int kFields = 4;
+        const auto slot = static_cast<std::size_t>(index / kFields);
+        auto& c = t.extraCc[slot / base::kKnobs][slot % base::kKnobs];
+        switch (index % kFields)
+        {
+            case 0: c.value = clampTo<std::uint16_t>(v, 0, kHighResolutionMax); break;
+            case 1: c.number = clampTo<std::uint16_t>(v, 0, kHighResolutionMax); break;
+            case 2: c.active = on; break;
+            case 3: c.mode = static_cast<model::MidiControlMode>(clampTo<int>(v, 0, 2)); break;
+        }
+        return true;
+    }
     switch (id)
     {
         case ParamId::MidiNote: t.notes[0] = clampTo<std::int16_t>(v, 0, kNoteMax); return true;
@@ -88,6 +114,8 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept
         case ParamId::MidiAftertouchActive: t.aftertouchActive = on; return true;
         case ParamId::MidiCc1Bypass: t.cc1Bypass = on; return true;
         case ParamId::MidiCc2Bypass: t.cc2Bypass = on; return true;
+        case ParamId::MidiCc3Bypass: t.extraCcBypass[0] = on; return true;
+        case ParamId::MidiCc4Bypass: t.extraCcBypass[1] = on; return true;
         case ParamId::MidiBankMsb: t.bankMsb = clampTo<std::uint8_t>(v, 0, kValueMax); return true;
         case ParamId::MidiBankLsb: t.bankLsb = clampTo<std::uint8_t>(v, 0, kValueMax); return true;
         case ParamId::MidiProgram: t.program = clampTo<std::uint8_t>(v, 0, kValueMax); return true;

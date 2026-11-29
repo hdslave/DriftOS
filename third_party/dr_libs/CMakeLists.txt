@@ -1,0 +1,5 @@
+add_library(sp16_dr_codecs STATIC decoders.c)
+target_include_directories(sp16_dr_codecs SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(sp16_dr_codecs PUBLIC DR_FLAC_NO_STDIO DR_MP3_NO_STDIO)
+target_compile_definitions(sp16_dr_codecs PRIVATE DR_FLAC_NO_SIMD DR_MP3_NO_SIMD)
+add_library(app::dr_codecs ALIAS sp16_dr_codecs)

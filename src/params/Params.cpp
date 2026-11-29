@@ -34,10 +34,18 @@ constexpr std::string_view kScaleLabels[] = {
     "CHROMATIC",  "IONIAN",    "DORIAN",      "PHRYGIAN",   "LYDIAN",    "MIXOLYDIAN",  "AEOLIAN",  "LOCRIAN",
     "MAJ PENTA",  "MIN PENTA", "WHOLE TONE",  "DIMINISH",   "COMB DIM",  "ALTERED",     "MAJ BLUES", "MIN BLUES",
     "BHAIRAV",    "GAMANASRAMA", "TODI",      "HAWAIIAN",   "RYUKYU",    "MIYAKOBUSHI"};
+constexpr auto kMidiScaleLabels = [] {
+    std::array<std::string_view, std::size(kScaleLabels) + 1> labels {};
+    for (std::size_t i = 0; i < std::size(kScaleLabels); ++i)
+        labels[i] = kScaleLabels[i];
+    labels.back() = "DRUM MAP";
+    return labels;
+}();
 constexpr std::string_view kLfoShapeLabels[] = {"SINE",   "TRIANGLE", "SAW UP",  "SAW",
                                                 "SQUARE", "RANDOM",   "PULSE25", "PULSE12"};
 constexpr std::string_view kLfoModeLabels[] = {"FREE", "TRIGGER", "ONE SHOT"};
 constexpr std::string_view kLfoTriggerOnLabels[] = {"PAD", "STEP", "PAD & STEP"};
+constexpr std::string_view kMidiControlModes[] = {"CC", "14-BIT CC", "NRPN"};
 constexpr std::string_view kPadAftertouchModes[] = {"OFF", "CHANNEL", "POLY"};
 constexpr std::string_view kAssignModeLabels[] = {"M + 6CH", "8CH"};
 constexpr std::string_view kFxModeLabels[] = {"BOTH", "SEND", "MASTER"};

@@ -59,7 +59,7 @@ bool applyTrackParam(TrackSettings& s, TrackField field, float value) noexcept
         case TrackField::KeyShift: scale = store(s.keyShift, roundIndex(value, sc::kMinKeyShift, sc::kMaxKeyShift)); break;
         case TrackField::ScaleArea: scale = store(s.window, roundIndex(value, sc::kMinWindow, sc::kMaxWindow)); break;
         case TrackField::MidiScaleType:
-            if (! store(s.midiScaleType, roundIndex(value, 0, sc::kScales - 1)))
+            if (! store(s.midiScaleType, roundIndex(value, 0, sc::kDrumMap)))
                 return false;
             s.midiPadSemitones = sc::padTable(sc::scaleMask(s.midiScaleType), 0, s.midiWindow);
             return true;

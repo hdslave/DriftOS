@@ -3,6 +3,7 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/PrjBundle.h"
+#include "services/interop/sp16/ProjectSidecar.h"
 
 #include "InteropFixtures.h"
 
@@ -141,4 +142,39 @@ TEST_CASE("prj bundle: edited, read-only, made here or without its original: not
         REQUIRE(opened);
         CHECK(refreshImport(opened.value(), made).value().what == Refresh::NotImported);
     }
+}
+
+
+TEST_CASE("prj bundle replaces archived sidecars when reusing the bundle path", "[sp16x]")
+{
+    INTEROP_FIXTURE(g, "midi");
+    const auto bundle = interop_test::runDir() / "sidecar-reuse.sixteen";
+    const auto bytes = interop_test::bytesOf(g.prj);
+    auto tree = readContainer(bytes);
+    REQUIRE(tree);
+    auto source = model::newProject();
+    auto& midi = source->scenes[0].tracks[0].midi;
+    midi.cc4[0] = {model::MidiControlMode::Nrpn, 1030, 613, true};
+    const auto sidecar = makeProjectSidecar(*source, tree.value());
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    auto imported = importPrjBytes(bytes, "midi.prj", bundle, optionsFor(g), sidecar.value());
+    REQUIRE(imported);
+    CHECK(imported.value().project->scenes[0].tracks[0].midi.cc4 == midi.cc4);
+    ageImport(bundle);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    auto refreshed = refreshImport(opened.value(), bundle, optionsFor(g));
+    REQUIRE(refreshed);
+    CHECK(refreshed.value().what == Refresh::Reimported);
+    CHECK(opened.value().project->scenes[0].tracks[0].midi.cc4 == midi.cc4);
+
+    REQUIRE(importPrjBytes(bytes, "midi.prj", bundle, optionsFor(g)));
+    ageImport(bundle);
+    opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    refreshed = refreshImport(opened.value(), bundle, optionsFor(g));
+    REQUIRE(refreshed);
+    CHECK(refreshed.value().what == Refresh::Reimported);
+    CHECK_FALSE(opened.value().project->scenes[0].tracks[0].midi.cc4[0].active);
 }

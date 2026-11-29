@@ -50,6 +50,7 @@ class MidiSystem;
 
 namespace app
 {
+class LinkSync;
 class EngineHost;
 class SettingsValues;
 
@@ -93,6 +94,7 @@ public:
     {
         std::array<bool, 4> in {}, out {};      // midi_rt::Enable order
         std::array<int, base::kTracks> inChannel {}, outChannel {};
+        bool linkStartStop = false;
         int syncSource = 0;                     // midi_rt::SyncSource
         int dinPort = 0, usbPort = 1;           // MidiSyncPorts
         int clockLoss = 0;
@@ -124,6 +126,7 @@ private:
     std::unique_ptr<midi::PortManager> ports_;
     std::unique_ptr<pdjl::ProDjLinkListener> pdjl_;
     std::unique_ptr<AudioBeatSync> audio_;
+    std::unique_ptr<LinkSync> link_;
     std::array<std::optional<Slot>, kSlots> slots_ {};
     std::optional<Config> applied_;
     std::uint64_t lastChange_ = ~std::uint64_t {0};

@@ -186,9 +186,18 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
                 }
                 break;
             case PadMode::Scale:
+            {
                 e.track = pads_.selected;
-                semis += scalePadSemitones(settings_[scene_][pads_.selected], pad);
+                const auto& settings = settings_[scene_][pads_.selected];
+                if (settings.midiScaleType == model::scales::kDrumMap && isNoteTrack(settings.type))
+                {
+                    semis = scalePadSemitones(settings, pad);
+                    e.drumNote = static_cast<std::int8_t>(settings.drumNotes[static_cast<std::size_t>(pad)]);
+                }
+                else
+                    semis += scalePadSemitones(settings, pad);
                 break;
+            }
         }
         e.semitones = clampSemis(semis);
         return pushLiveNote(e, pad);
@@ -299,6 +308,12 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
 }
 
 void NoteRouter::setPadMode(PadMode m) noexcept { pads_.mode = m; }
+
+void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) noexcept
+{
+    auto& map = settings_[scene & (kScenes - 1)][track & (kTracks - 1)].drumNotes;
+    map[static_cast<std::size_t>(pad & (base::kPads - 1))] = note;
+}
 
 void NoteRouter::setScene(int scene) noexcept
 {
