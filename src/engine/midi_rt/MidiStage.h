@@ -64,7 +64,7 @@ struct ScalePadHits
 {
     std::array<std::uint64_t, base::kPads> blocks {};
     int scene = -1, track = -1;
-    int scaleType = 0, root = 60, window = 0;
+    int scaleType = 0, root = 60, window = 0, degreeOffset = 0;
 };
 
 class MidiStage

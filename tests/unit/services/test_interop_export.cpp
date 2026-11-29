@@ -98,6 +98,7 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
     p->settings.swing = 60;
     sc.name = "EDIT";
     sc.tracks[0].volume = 77;
+    sc.tracks[0].chokeGroup = 0;
     sc.tracks[0].playback.loop = false;
     sc.tracks[0].insertFx[0].type = model::EffectType::MultiModeFilter;
     sc.tracks[0].insertFx[0].type1 = 2;
@@ -111,7 +112,7 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
     pat.setLock({9, 0, LockSlot::Start, 3'000'000.0, model::LockChange::Revert}); // a high part
     pat.setLock({9, 0, LockSlot::Fx1P2, 1048576.0 / kValueFull, model::LockChange::Revert}); // a 22-bit step
     pat.cells[4][0].trig = model::Trig::Full;
-    pat.cells[4][0].velocity = 90;
+    pat.setLock({0, 4, LockSlot::MidiVelocity, 90.0, model::LockChange::Revert});
     pat.setLock({0, 4, LockSlot::MidiNote, 40.0, model::LockChange::Revert});
     pat.clearLock(4, 0, LockSlot::Volume); // the fixture's step 5 lock
 
@@ -119,7 +120,10 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
     const auto q = importOf(e.tree);
     sameProject(*p, *q);
     CHECK(q->scenes[0].tracks[4].type == model::TrackType::As1);
-    CHECK(q->scenes[0].patterns[0].cells[4][0].velocity == 90);
+    const auto* velocity = q->scenes[0].patterns[0].lock(0, 4, LockSlot::MidiVelocity);
+    REQUIRE(velocity != nullptr);
+    CHECK(velocity->value == 90.0);
+    CHECK(q->scenes[0].tracks[0].chokeGroup == 0);
 
     // Kept from the original: the unknown property and node, the clamped monitor volume, the unknown track mode.
     const auto* scene0 = child(e.tree, "SceneData0");
@@ -138,6 +142,7 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
     const auto* t1 = child(*scene0, "TrackData0");
     REQUIRE(t1 != nullptr);
     CHECK(t1->prop("volume")->i == 77);
+    CHECK(t1->prop("chokeGroup")->i == -1);
     // Locks in slots freesp16 does not know survive an edited pattern: the fixture's step 7 slot 16 word (a
     // high part without a low one on a sample track).
     const auto* pd = child(*scene0, "PatternData0");
@@ -163,6 +168,8 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
     sc.tracks[1].type = model::TrackType::Midi;
     sc.tracks[1].midi.program = 0; // a real program, not OFF (I5)
     sc.tracks[1].midi.cc2[3] = {12, 99, true, {}};
+    sc.tracks[1].midiScale.degreeOffset = 4;
+    sc.tracks[1].chokeGroup = 8;
     sc.tracks[2].type = model::TrackType::Thru;
     sc.tracks[3].lfo.destination = "fx1.p2";
     sc.tracks[3].insertFx[0].type = model::EffectType::Phaser;
@@ -176,7 +183,7 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
     pat.length = 32;
     pat.trackMutes[2] = true;
     pat.cells[1][0].trig = model::Trig::Full;
-    pat.cells[1][0].velocity = 64;
+    pat.cells[1][0].velocity = 64; // native trigger velocity becomes a stock velocity lock
     pat.cells[1][2].trig = model::Trig::Full;
     pat.setLock({2, 1, LockSlot::MidiVelocity, 0.0, model::LockChange::Revert});
     pat.setLock({0, 1, LockSlot::Cc2P4, 101.0, model::LockChange::Revert});
@@ -192,8 +199,14 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
     INFO(e.report.toText());
     CHECK(e.report.items().empty());
     const auto q = importOf(e.tree);
+    pat.cells[1][0].velocity = 127;
+    pat.setLock({0, 1, LockSlot::MidiVelocity, 64.0, model::LockChange::Revert});
     sameProject(*p, *q);
     CHECK(q->scenes[2].tracks[1].midi.program == 0);
+
+    pat.clearLock(0, 1, LockSlot::MidiVelocity);
+    const auto cleared = importOf(exportOf(*p, &e.tree).tree);
+    CHECK(cleared->scenes[2].patterns[3].lock(0, 1, LockSlot::MidiVelocity) == nullptr);
 
     // Every node and property a real file has (the generator's observed schema), on every track of every scene.
     INTEROP_FIXTURE(g, "observed");

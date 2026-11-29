@@ -7,15 +7,18 @@
     "1": {
       "props": {"name": "RIG"},
       "tracks": {
-        "1": {"PlaybackData": {"audioSourceUrl": "$Int0/%Smp/kick.wav", "lengthSample": 5292}},
-        "2": {"TrackData": {"trackMode": "Midi"},
+        "1": {"TrackData": {"chokeGroup": 0}, "PlaybackData": {"audioSourceUrl": "$Int0/%Smp/kick.wav", "lengthSample": 5292}},
+        "2": {"TrackData": {"trackMode": "Midi", "chokeGroup": 3},
+              "ScaleSettingMidi": {"scaleTypeMidi": "Chromatic", "scalePosition": 64, "rootNote": 63},
               "MidiTrackData/MidiModeData": {"midimode": 0},
-              "MidiTrackData/MidiNoteData": {"note1": 48, "note2": 7, "note3": -5, "velocity": 0, "length": 8},
+              "MidiTrackData/MidiNoteData": {"note1": 48, "note2": 7, "note3": -5, "velocity": 94, "length": 8},
               "MidiTrackData/MidiCc1Data": {"pitchBendValue": -2000, "param6CcNo": 99, "param6Value": 12,
                                              "param6Active": 1},
               "MidiTrackData/MidiOtherData": {"bankselmsb": 0, "banksellsb": 0, "programchange": 0}},
-        "3": {"TrackData": {"trackMode": "Midi"},
+        "3": {"TrackData": {"trackMode": "Midi", "chokeGroup": -1},
+              "ScaleSettingMidi": {"scaleTypeMidi": "Ionian", "scalePosition": 52, "rootNote": 63},
               "MidiTrackData/MidiModeData": {"midimode": 1},
+              "MidiTrackData/MidiNoteData": {"velocity": 0},
               "MidiTrackData/MidiOtherData": {"bankselmsb": 0, "banksellsb": 3, "programchange": 5}},
         "4": {"TrackData": {"trackMode": "Thru"}}
       },
@@ -24,7 +27,7 @@
           {"step": 1, "track": 1, "type": 15, "locks": {
             "0": {"raw": 1200}, "1": {"frames": 1500000}, "15": {"raw": 40}, "5": {"k127": 64}, "6": {"k127": 127}}},
           {"step": 1, "track": 2, "type": 15, "locks": {
-            "0": {"raw": 64, "idx": 128}, "1": {"raw": 4, "idx": 129}, "4": {"raw": 90, "idx": 132},
+            "0": {"raw": 64, "idx": 128}, "1": {"raw": 4, "idx": 129}, "4": {"raw": 14, "idx": 132},
             "5": {"raw": -1000, "idx": 133}, "6": {"raw": 8, "idx": 134}, "7": {"raw": 70, "idx": 135},
             "13": {"raw": 10, "idx": 141}, "16": {"raw": 33, "idx": 144}, "17": {"raw": 44, "idx": 145},
             "18": {"raw": 55, "idx": 146}, "22": {"raw": 127, "idx": 150}}},

@@ -6,7 +6,8 @@
 //               manual's SET SCALE list (No. 1–22, Chromatic first) = the scale.type enum labels (params)
 //   pad         0–15, pad 1 (index 0) bottom-left = the root, rising to the top-right (PAD-013)
 //   window      `windowOffset` / `scalePosition`: the pads cover the scale degrees [16·w, 16·w + 16) (PAD-012,
-//               paging by 16 degrees) — negative windows reach below the root
+//               paging by 16 degrees) — negative windows reach below the root. MIDI AREA can offset the page
+//               by individual degrees.
 //   keyShift    −12…+12 semitones, transposes the root (PAD-011)
 //
 // padSemitones(pad, …) = 12·⌊d / n⌋ + interval[d mod n] + keyShift with d = pad + 16·window and n = degrees of the
@@ -30,6 +31,11 @@ inline constexpr std::array<std::uint8_t, kPads> kDefaultDrumNotes {
     36, 38, 42, 46, 41, 43, 45, 49, 37, 39, 54, 56, 60, 62, 64, 51};
 constexpr int kMinKeyShift = -12, kMaxKeyShift = 12;
 constexpr int kMinWindow = -2, kMaxWindow = 2; // ±2 pages of 16 degrees (ours) (the SET SCALE map shows 64 degrees)
+
+constexpr int kMinMidiAreaDegree = -60, kMaxMidiAreaDegree = 67;
+constexpr int kMinMidiDegreeOffset = kMinMidiAreaDegree - kMaxWindow * kPads;
+constexpr int kMaxMidiDegreeOffset = kMaxMidiAreaDegree - kMinWindow * kPads;
+constexpr int kMidiAreaStep = 4;
 
 // The manual's SET SCALE list ("Selection of scale"); test_scales pins the order, names and notes.
 constexpr std::uint16_t maskOf(std::initializer_list<int> semitones) noexcept
@@ -99,6 +105,13 @@ constexpr int degreeSemitones(int degree, std::uint16_t mask) noexcept
 
 constexpr int clampInt(int v, int lo, int hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
 
+constexpr int midiFirstPadDegree(int window, int degreeOffset) noexcept
+{
+    return clampInt(kPads * clampInt(window, kMinWindow, kMaxWindow) +
+                    clampInt(degreeOffset, kMinMidiDegreeOffset, kMaxMidiDegreeOffset),
+                    kMinMidiAreaDegree, kMaxMidiAreaDegree);
+}
+
 // PAD-011…013: the semitone offset pad `pad` (0–15) plays in SCALE pad mode.
 constexpr int padSemitones(int pad, std::uint16_t scaleMask, int keyShift, int windowOffset) noexcept
 {
@@ -107,10 +120,10 @@ constexpr int padSemitones(int pad, std::uint16_t scaleMask, int keyShift, int w
 }
 
 // True when the pad plays an octave of the root (PAD-013 / UI-152: root pads in the brighter shade).
-constexpr bool isRootPad(int pad, std::uint16_t scaleMask, int windowOffset) noexcept
+constexpr bool isRootPad(int pad, std::uint16_t scaleMask, int window, int degreeOffset = 0) noexcept
 {
     const int n = degreeCount(scaleMask);
-    const int d = clampInt(pad, 0, kPads - 1) + kPads * clampInt(windowOffset, kMinWindow, kMaxWindow);
+    const int d = clampInt(pad, 0, kPads - 1) + midiFirstPadDegree(window, degreeOffset);
     return ((d % n) + n) % n == 0;
 }
 
@@ -129,10 +142,10 @@ constexpr int degreeOf(int semitones, std::uint16_t mask) noexcept
     return octave * degreeCount(mask) + index;
 }
 
-// PAD-020: the MIDI note pad `pad` plays on a MIDI track (root note 0–127, scale position = window), 0–127.
-constexpr int midiPadNote(int pad, std::uint16_t scaleMask, int rootNote, int scalePosition) noexcept
+// PAD-020: the MIDI note pad `pad` plays on a MIDI track (root note and result both 0–127).
+constexpr int midiPadNote(int pad, std::uint16_t scaleMask, int rootNote, int window, int degreeOffset = 0) noexcept
 {
-    const int d = clampInt(pad, 0, kPads - 1) + kPads * clampInt(scalePosition, kMinWindow, kMaxWindow);
+    const int d = clampInt(pad, 0, kPads - 1) + midiFirstPadDegree(window, degreeOffset);
     return clampInt(clampInt(rootNote, 0, 127) + degreeSemitones(d, scaleMask), 0, 127);
 }
 
@@ -143,6 +156,16 @@ constexpr std::array<std::int8_t, kPads> padTable(std::uint16_t scaleMask, int k
     for (int p = 0; p < kPads; ++p)
         t[static_cast<std::size_t>(p)] = static_cast<std::int8_t>(clampInt(padSemitones(p, scaleMask, keyShift, windowOffset), -127, 127));
     return t;
+}
+
+constexpr std::array<std::int8_t, kPads> midiPadTable(std::uint16_t mask, int window, int degreeOffset) noexcept
+{
+    std::array<std::int8_t, kPads> table {};
+    const int first = midiFirstPadDegree(window, degreeOffset);
+    for (int pad = 0; pad < kPads; ++pad)
+        table[static_cast<std::size_t>(pad)] =
+            static_cast<std::int8_t>(clampInt(degreeSemitones(first + pad, mask), -127, 127));
+    return table;
 }
 
 static_assert(degreeCount(kScaleMasks[0]) == 12 && degreeCount(kScaleMasks[1]) == 7 &&

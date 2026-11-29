@@ -835,9 +835,12 @@ TEST_CASE("MIDI SCALE reports the selected track's sequenced pitches", "[scale-l
     const auto feed = r.e->uiFeed();
     CHECK(feed.scalePads.track == 0);
     CHECK(feed.scalePads.blocks[4] == 1); // short hits survive subsequent blocks until the UI reads them
-    router.setTrackParam(0, 0, engine::notes::TrackField::MidiScaleArea, -1.0f);
+    router.setTrackParam(0, 0, engine::notes::TrackField::MidiScaleDegreeOffset, 4.0f);
     r.blocks(1);
     CHECK(hits.blocks[4] == 0);
+    REQUIRE(router.push(step));
+    r.blocks(1);
+    CHECK(hits.blocks[0] == r.e->blocks()); // note 64 moved from pad 5 to pad 1
     router.setSelected(1);
     r.press(1, 0, 100, NoteSource::Retrigger);
     r.blocks(1);
@@ -863,6 +866,23 @@ TEST_CASE("A.4 VELOCITY: OFF, 1-127, default 100; OFF = the pad / step velocity"
     REQUIRE(on.size() == 2);
     CHECK(on[0].bytes[2] == 100);
     CHECK(on[1].bytes[2] == 40);
+
+    off.velocity = 94;
+    r.midi().setTrack(0, 0, off);
+    using model::LockSlot;
+    std::array<float, static_cast<std::size_t>(LockSlot::Count_)> values {};
+    values[static_cast<std::size_t>(LockSlot::MidiVelocity)] = 14.0f;
+    const engine::notes::LockSet locks {std::uint64_t {1} << static_cast<int>(LockSlot::MidiVelocity), values.data()};
+    engine::notes::NoteEvent step;
+    step.kind = NoteKind::Half;
+    step.source = NoteSource::Sequencer;
+    step.velocity = 127;
+    step.locks = &locks;
+    REQUIRE(r.e->router().push(step));
+    r.blocks(1);
+    const auto locked = r.sent(0x90);
+    REQUIRE(locked.size() == 3);
+    CHECK(locked.back().bytes[2] == 14);
 }
 
 TEST_CASE("A.4 LENGTH: 0.25-64 STEP, default 1, the gate -> its paired Note Off")

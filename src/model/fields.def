@@ -62,6 +62,7 @@ APP_FIELD(MidiScale, type,     1, "midi.scale.type")
 APP_FIELD(MidiScale, position, 2, "midi.scale.area")
 APP_FIELD(MidiScale, rootNote, 3, "midi.scale.root")
 APP_FIELD(MidiScale, drumNotes, 4, "midi.drum")
+APP_FIELD(MidiScale, degreeOffset, 5, "midi.scale.degreeOffset")
 APP_MODEL_END(MidiScale)
 
 APP_MODEL_STRUCT(EffectSettings)

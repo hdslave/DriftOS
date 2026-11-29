@@ -223,12 +223,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
                                                                                    : in.triggerMode,
                                       kTriggerModes),
                             "TriggerMode_", orig.props.triggerMode, false);
-    if (in.chokeGroup == 0)
-        tp.chokeGroup = orig.props.chokeGroup && (*orig.props.chokeGroup == 0 || *orig.props.chokeGroup == -1)
-                            ? *orig.props.chokeGroup
-                            : -1;
-    else
-        tp.chokeGroup = in.chokeGroup;
+    tp.chokeGroup = std::clamp(in.chokeGroup, 0, kStockChokeGroups) - 1;
     tp.volume = in.volume;
     tp.pan = in.pan;
     tp.solo = in.solo;
@@ -325,10 +320,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     ms.type = scaleVar(drumMap ? 0 : in.midiScale.type, orig.midiScale ? orig.midiScale->type : ir::V {});
     if (drumMap)
         c.lost(path + kArrow + "DRUM MAP", "assigned drum notes", "Chromatic", "DRUM MAP uses the native sidecar", As);
-    // scalePosition: real files hold 60 by default, a meaning still open (plan §17); 0 keeps the file's.
-    ms.position = in.midiScale.position != 0 ? in.midiScale.position
-                  : orig.midiScale && orig.midiScale->position ? *orig.midiScale->position
-                                                               : 60;
+    ms.position = kStockMidiAreaOrigin +
+                  model::scales::midiFirstPadDegree(in.midiScale.position, in.midiScale.degreeOffset);
     ms.rootNote = in.midiScale.rootNote;
 
     for (std::size_t k = 0; k < out.insertFx.size(); ++k)
@@ -511,7 +504,7 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
             for (const auto& rule : rules)
             {
                 auto& w = rec.slots[static_cast<std::size_t>(rule.slot)];
-                if (rule.codec == LockCodec::CellVelocity)
+                if (rule.codec == LockCodec::MidiVelocity)
                 {
                     if (const auto* lk = in.lock(step, t, rule.target))
                     {
@@ -519,8 +512,10 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                             ++tally.changes;
                         setWord(w, std::llround(lk->value), tally);
                     }
-                    else if (cell.velocity != 127 || ! w.empty)
+                    else if (cell.velocity != 127)
                         setWord(w, cell.velocity, tally);
+                    else
+                        clearWord(w);
                     continue;
                 }
                 const auto* lk = in.lock(step, t, rule.target);
@@ -566,7 +561,7 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                     case LockCodec::Flag: setWord(w, v >= 0.5 ? kValueFull : 0, tally); break;
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
                     case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
-                    case LockCodec::CellVelocity: break;
+                    case LockCodec::MidiVelocity: break;
                 }
             }
             for (int k = 0; k < kLockWords - kFxFirstSlot; ++k)

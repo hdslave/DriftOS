@@ -50,7 +50,7 @@ struct TrackSettings // per [scene][track]
     std::int8_t keyShift = 0, window = 0;
     std::array<std::int8_t, model::scales::kPads> padSemitones = kChromaticPads; // derived from the three above
     std::uint8_t midiScaleType = 0, midiRoot = 60;
-    std::int8_t midiWindow = 0, midiNote1 = 60;
+    std::int8_t midiWindow = 0, midiDegreeOffset = 0, midiNote1 = 60;
     std::array<std::int8_t, model::scales::kPads> midiPadSemitones = kChromaticPads; // degrees from the root
     std::array<std::uint8_t, base::kPads> drumNotes = model::scales::kDefaultDrumNotes;
     std::int8_t transpose = 0;
@@ -84,7 +84,7 @@ struct PadState // the surface (one for all scenes)
 enum class TrackField : std::uint8_t
 {
     Type, TriggerMode, ChokeGroup, Input, ScaleType, KeyShift, ScaleArea, MidiScaleType, MidiScaleRoot,
-    MidiScaleArea, MidiNote1, Transpose, Count
+    MidiScaleArea, MidiScaleDegreeOffset, MidiNote1, Transpose, Count
 };
 
 // The field a catalogue parameter writes; Count = not a router parameter.

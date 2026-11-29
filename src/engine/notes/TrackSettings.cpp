@@ -39,6 +39,7 @@ TrackField trackFieldOf(params::ParamId id) noexcept
         case ParamId::MidiScaleType: return TrackField::MidiScaleType;
         case ParamId::MidiScaleRoot: return TrackField::MidiScaleRoot;
         case ParamId::MidiScaleArea: return TrackField::MidiScaleArea;
+        case ParamId::MidiScaleDegreeOffset: return TrackField::MidiScaleDegreeOffset;
         case ParamId::MidiNote: return TrackField::MidiNote1;
         case ParamId::SeqTranspose: return TrackField::Transpose;
         default: return TrackField::Count;
@@ -47,7 +48,7 @@ TrackField trackFieldOf(params::ParamId id) noexcept
 
 bool applyTrackParam(TrackSettings& s, TrackField field, float value) noexcept
 {
-    bool scale = false;
+    bool scale = false, midiScale = false;
     switch (field)
     {
         case TrackField::Type: return store(s.type, roundIndex(value, 0, static_cast<int>(TrackType::Plugin)));
@@ -58,23 +59,22 @@ bool applyTrackParam(TrackSettings& s, TrackField field, float value) noexcept
         case TrackField::ScaleType: scale = store(s.scaleType, roundIndex(value, 0, sc::kScales - 1)); break;
         case TrackField::KeyShift: scale = store(s.keyShift, roundIndex(value, sc::kMinKeyShift, sc::kMaxKeyShift)); break;
         case TrackField::ScaleArea: scale = store(s.window, roundIndex(value, sc::kMinWindow, sc::kMaxWindow)); break;
-        case TrackField::MidiScaleType:
-            if (! store(s.midiScaleType, roundIndex(value, 0, sc::kDrumMap)))
-                return false;
-            s.midiPadSemitones = sc::padTable(sc::scaleMask(s.midiScaleType), 0, s.midiWindow);
-            return true;
+        case TrackField::MidiScaleType: midiScale = store(s.midiScaleType, roundIndex(value, 0, sc::kDrumMap)); break;
         case TrackField::MidiScaleRoot: return store(s.midiRoot, roundIndex(value, 0, 119)); // C0…B9
         case TrackField::MidiScaleArea:
-            if (! store(s.midiWindow, roundIndex(value, sc::kMinWindow, sc::kMaxWindow)))
-                return false;
-            s.midiPadSemitones = sc::padTable(sc::scaleMask(s.midiScaleType), 0, s.midiWindow);
-            return true;
+            midiScale = store(s.midiWindow, roundIndex(value, sc::kMinWindow, sc::kMaxWindow));
+            break;
+        case TrackField::MidiScaleDegreeOffset:
+            midiScale = store(s.midiDegreeOffset, roundIndex(value, sc::kMinMidiDegreeOffset, sc::kMaxMidiDegreeOffset));
+            break;
         case TrackField::MidiNote1: return store(s.midiNote1, roundIndex(value, 0, 127));
         case TrackField::Transpose: return store(s.transpose, roundIndex(value, -24, 24));
         case TrackField::Count: return false;
     }
     if (scale)
         s.padSemitones = sc::padTable(sc::scaleMask(s.scaleType), s.keyShift, s.window);
-    return scale;
+    if (midiScale)
+        s.midiPadSemitones = sc::midiPadTable(sc::scaleMask(s.midiScaleType), s.midiWindow, s.midiDegreeOffset);
+    return scale || midiScale;
 }
 } // namespace engine::notes

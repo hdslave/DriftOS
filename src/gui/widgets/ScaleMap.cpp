@@ -12,6 +12,7 @@ namespace gui
 namespace
 {
 namespace tk = ::gui::tokens;
+namespace sc = ::params::display::scales;
 int floorMod(int a, int n) noexcept
 {
     return ((a % n) + n) % n;
@@ -33,12 +34,13 @@ void ScaleMap::draw(DrawList& dl, const UiContext& ctx, const ScaleMapModel& m)
 {
     const auto& p = ctx.palette;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
-    const int n = params::display::scales::degreeCount(m.mask);
+    const int n = sc::degreeCount(m.mask);
+    const int first = sc::midiFirstPadDegree(m.area, m.degreeOffset);
     const float f = flash(ctx.nowMs, m.flashSinceMs);
     for (int r = 0; r < 16; ++r) // lint-ok: the 16 rows of the degree map
         for (int c = 0; c < 4; ++c)
         {
-            const int d = (kBaseRow - r) * 4 + c + params::display::scales::kPads * m.area;
+            const int d = (kBaseRow - r) * 4 + c + first;
             const RectF cell{kX + static_cast<float>(c) * (kCellW + kGap), kY + static_cast<float>(r) * kPitch, kCellW,
                              kCellH};
             if (d == m.selectedDegree)
@@ -80,6 +82,8 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
     const bool drums = m.drumNotes.size() == base::kPads;
     static constexpr const char* names[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
     const float f = flash(ctx.nowMs, m.flashSinceMs);
+    const int first = sc::midiFirstPadDegree(m.area, m.degreeOffset);
+    const int degrees = sc::degreeCount(m.mask);
     for (int pd = 0; pd < base::kPads; ++pd)
     {
         const auto c = cell(pd);
@@ -87,7 +91,7 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
         if (m.midi)
         {
             const int note = drums ? m.drumNotes[static_cast<std::size_t>(pd)]
-                                   : params::display::scales::midiPadNote(pd, m.mask, m.rootNote, m.area);
+                                   : sc::midiPadNote(pd, m.mask, m.rootNote, m.area, m.degreeOffset);
             if (note < 0 || note > 127)
                 std::snprintf(lab, sizeof lab, "%s", "OFF");
             else
@@ -99,13 +103,13 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
             std::snprintf(lab, sizeof lab, semi > 0 ? "+%d" : "%d", semi);
         }
         const float cx = c.x + kCellW / 2, cy = c.y + kCellH / 2;
-        const int degree = pd + params::display::scales::kPads * m.area;
+        const int degree = first + pd;
         if (degree == m.selectedDegree) // the selected key (the manual's 1.6), white
         {
             dl.fill(c, p.text1, tk::radiusM);
             dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
         }
-        else if (! drums && params::display::scales::isRootPad(pd, m.mask, m.area))
+        else if (! drums && floorMod(degree, degrees) == 0)
         {
             dl.fill(c, m.colour, tk::radiusM);
             dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
@@ -122,7 +126,9 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
                 dl.fill({c.x + (k < 8 ? 8.0f - static_cast<float>(k) : 0.0f), c.y + static_cast<float>(k),
                          24.0f - static_cast<float>(k) - (k < 8 ? 8.0f - static_cast<float>(k) : 0.0f), 1},
                         p.accent);
-            dl.text(cx, c.y + kCellH - 16, Align::Centre, TextStyleId::Caption, p.onAccent, "ROOT \xC2\xB7 PAD 1");
+            char rootLabel[24];
+            std::snprintf(rootLabel, sizeof rootLabel, "ROOT \xC2\xB7 PAD %d", pd + 1);
+            dl.text(cx, c.y + kCellH - 16, Align::Centre, TextStyleId::Caption, p.onAccent, rootLabel);
         }
         if (pd == m.flashPad && f > 0) // pad-flash like a TrackTile hit (root-octave pads stay solid underneath)
             dl.fill(c, theme::withOpacity(p.text1, 0.3f * f), tk::radiusM);

@@ -262,9 +262,10 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx) noexcept
 
     if (scalePadHits_.track != track || scalePadHits_.scene != scene ||
         scalePadHits_.scaleType != settings.midiScaleType || scalePadHits_.root != settings.midiRoot ||
-        scalePadHits_.window != settings.midiWindow)
+        scalePadHits_.window != settings.midiWindow || scalePadHits_.degreeOffset != settings.midiDegreeOffset)
     {
-        scalePadHits_ = {{}, scene, track, settings.midiScaleType, settings.midiRoot, settings.midiWindow};
+        scalePadHits_ = {{}, scene, track, settings.midiScaleType, settings.midiRoot, settings.midiWindow,
+                         settings.midiDegreeOffset};
     }
 
     constexpr int kKeysPerWord = 64;

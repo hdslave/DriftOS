@@ -73,6 +73,7 @@ struct MidiScale // ScaleSettingMidi (MIDI / AS-1 tracks)
 {
     int type = 0, position = 0, rootNote = 60;
     std::array<std::uint8_t, base::kPads> drumNotes = scales::kDefaultDrumNotes;
+    int degreeOffset = 0; // MIDI AREA adjustment in scale degrees, added to the saved 16-pad page
     Unknown unknown {};
     friend bool operator== (const MidiScale&, const MidiScale&) = default;
 };

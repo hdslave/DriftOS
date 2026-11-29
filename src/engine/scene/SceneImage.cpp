@@ -37,6 +37,8 @@ TrackImage trackImageOf(const model::Track& t) noexcept
     im.scaleArea = clampTo<std::int8_t>(t.padScale.windowOffset, model::scales::kMinWindow, model::scales::kMaxWindow);
     im.midiScaleType = clampTo<std::uint8_t>(t.midiScale.type, 0, UINT8_MAX);
     im.midiScaleArea = clampTo<std::int8_t>(t.midiScale.position, model::scales::kMinWindow, model::scales::kMaxWindow);
+    im.midiScaleDegreeOffset = clampTo<std::int8_t>(t.midiScale.degreeOffset, model::scales::kMinMidiDegreeOffset,
+                                                   model::scales::kMaxMidiDegreeOffset);
     im.midiScaleRoot = clampTo<std::uint8_t>(t.midiScale.rootNote, 0, kKnobMax);
     for (std::size_t i = 0; i < im.drumNotes.size(); ++i)
         im.drumNotes[i] = std::min(t.midiScale.drumNotes[i], model::scales::kDrumOff);

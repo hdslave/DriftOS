@@ -23,7 +23,8 @@ namespace gui
 struct ScaleMapModel
 {
     std::uint16_t mask = 0xFFF;   // params::display::scales::scaleMask(scale.type)
-    int area = 0;                 // window (scale.area / scaleMidi.area), −2…+2 pages of 16 degrees
+    int area = 0;                 // window, −2…+2 pages of 16 degrees
+    int degreeOffset = 0;         // MIDI adjustment within or beyond the saved page
     std::uint32_t colour = 0;     // track colour
     int flashDegree = -1000;      // degree hit, flashing since flashSinceMs
     double flashSinceMs = -1e9;
@@ -41,6 +42,7 @@ struct PadMapModel
     double flashSinceMs = -1e9;
     int selectedDegree = 0;       // the selected key's degree (params::display::scales::degreeOf; kNoDegree = none shown)
     std::span<const int> drumNotes {};
+    int degreeOffset = 0;
 };
 
 class ScaleMap

@@ -166,6 +166,10 @@ APP_PARAM(MidiScaleType, APP_ON(Track, MidiScale, type, midiScale.type),
 APP_PARAM(MidiScaleArea, APP_ON(Track, MidiScale, position, midiScale.position),
     .key = "midi.scale.area", .label = "AREA", .shortLabel = "AREA", .group = "SCALE", .type = ParamType::Integer,
     .minValue = -2, .maxValue = 2, .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(MidiScaleDegreeOffset, APP_ON(Track, MidiScale, degreeOffset, midiScale.degreeOffset),
+    .key = "midi.scale.degreeOffset", .label = "AREA OFFSET", .shortLabel = "AREA", .group = "SCALE",
+    .type = ParamType::Integer, .minValue = model::scales::kMinMidiDegreeOffset,
+    .maxValue = model::scales::kMaxMidiDegreeOffset, .flags = kBipolar, .scope = ParamScope::Track)
 APP_PARAM(MidiScaleRoot, APP_ON(Track, MidiScale, rootNote, midiScale.rootNote),
     .key = "midi.scale.root", .label = "ROOT NOTE", .shortLabel = "ROOT", .group = "SCALE", .type = ParamType::Note,
     .minValue = 0, .maxValue = 119, .defaultValue = 60, .scope = ParamScope::Track)
