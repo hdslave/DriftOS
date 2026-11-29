@@ -45,7 +45,10 @@ with tempfile.TemporaryDirectory() as d:
     else:
         for rel in ["AppRun", "hdslaveos-sp16.desktop", "hdslaveos-sp16.png", "usr/bin/hdslaveos-sp16",
                     "usr/share/applications/hdslaveos-sp16.desktop", "usr/share/icons/hicolor/512x512/apps/hdslaveos-sp16.png",
-                    "usr/share/hdslaveos-sp16/resources/atlas", "usr/share/hdslaveos-sp16/resources/controllers"]:
+                    "usr/share/hdslaveos-sp16/resources/atlas", "usr/share/hdslaveos-sp16/resources/controllers",
+                    "usr/share/doc/hdslaveos-sp16/LICENSE", "usr/share/doc/hdslaveos-sp16/LICENSING.md",
+                    "usr/share/doc/hdslaveos-sp16/THIRD_PARTY.md", "usr/share/doc/hdslaveos-sp16/CLAP-LICENSE.txt",
+                    "usr/share/doc/hdslaveos-sp16/ZLIB-LICENSE.txt", "usr/share/doc/hdslaveos-sp16/FDLIBM-LICENSE.txt"]:
             if not (appdir / rel).exists():
                 failures.append(f"AppDir lacks {rel}")
         if not os.access(appdir / "AppRun", os.X_OK):

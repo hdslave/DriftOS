@@ -1,6 +1,7 @@
 # hdslaveOS-SP16
 
-hdslaveOS-SP16 is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16 and Linux. It runs
+hdslaveOS-SP16 is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16 and Linux. The
+application and its artwork are AGPL-3.0-only. On the SP-16 it runs
 from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code from
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
 
@@ -21,7 +22,6 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
   tracks and CLAP effects in FX1, FX2, SEND and MASTER, their parameters on the encoders, PRESETS with user presets,
   and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
-- **The bundled plug-ins**: the stick package carries hdslave's CLAP plug-ins ([below](#bundled-plug-ins)).
 - **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
 - **Eight more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN and AUTO WAH, on FX1 and FX2 of every track (not on SEND
@@ -58,7 +58,7 @@ UTILITY › DISPLAY › THEME offers four looks:
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
 - **DARK** and **LIGHT**: freesp16's own themes. A theme saved before stays as it was.
 
-The flare and the logo are hdslave's artwork, all rights reserved; see [THIRD_PARTY.md](THIRD_PARTY.md).
+The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 
 ## Run on the SP-16
 
@@ -101,27 +101,14 @@ Plug-ins and their presets can stay in the shared `Plugins/` and `Presets/Plugin
 older stick layout, copy `freesp16-data/freesp16/Plugins/` and `freesp16-data/freesp16/Presets/Plugins/` to
 those shared locations.
 
-## Bundled plug-ins
+## Install CLAP plug-ins
 
-hdslaveOS-SP16's packages carry hdslave's own CLAP plug-ins in their SP-16 builds. The stick package,
-`hdslaveos-sp16-<version>-stick.zip`, holds the app and the plug-ins laid out for the USB stick: unzip it at the root of the
-stick, next to `autoexec.bin`. The plug-ins land in `Plugins/` at the root of the stick, each plug-in's documentation
-and licences beside them, and `hdslaveos-sp16-data/hdslaveos-sp16-docs/PLUGINS.txt` lists every plug-in with its release and
-hashes.
+The stick ZIP contains the application, install directions, and license notices. To add a compatible SP-16
+CLAP instrument or effect, install its ARM build in `Plugins/` at the root of the stick. Packages and licenses
+come from each plug-in's own project. On Linux, install the CLAP build for your desktop architecture.
 
-| Plug-in | Kind | SP-16 build | Source |
-|---|---|---|---|
-| Anvil | percussion synth with an 8-step sequencer | 0.10.0 | [hdslave-Anvil-Synth](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.10.0) |
-| Cortex Filter | stereo morphing filter effect with a filter sequencer | 0.3.5 | [hdslave-Cortex-Filter](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.5) |
-| Reverie | pad and chord synth | 0.4.4-sp16.18 | [hdslave-Reverie-Synth](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/v0.6.6) |
-| Slink | bass synth with a generative step sequencer | 0.9.11 | [hdslave-Slink-Synth](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.11) |
-
-Each is pinned in `tools/bundled-plugins.tsv` by its release asset and the SHA-256 of the ZIP and the `.clap`.
-`scripts/stick-package.sh` (after `scripts/unit-build.sh`) runs `tools/bundle-plugins.py`, which fetches the ZIPs,
-checks both hashes, that each `.clap` is a 32-bit soft-float ARM object and that the program's app-info note carries
-the version of `project()` in `CMakeLists.txt`, and writes the stick ZIP reproducibly to `deliverables/package/`, with
-the program and their SHA-256s. Offline, give it the ZIPs with `PLUGINS_FROM=<folder>` (and `OFFLINE=1`). To move a
-plug-in to a new release, replace its row.
+Choose **PLUGIN** as the track type for an instrument, then use **SELECT PLUGIN** and **OPEN UI** in TRACK
+MENU. For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.
 
 ## Plug-in presets
 
@@ -217,7 +204,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 The v2 base is from [freesp16](https://github.com/freesp16/freesp16). Thanks to technopop47 for the v2 rewrite and
 the MIDI clock follower. The eight SP-16 APP effects are tristantinus's designs, ported with the author's
-permission. The themes, bundled plug-ins, and other additions are hdslave's. See the Git history for contributors.
+permission. The HDSLAVE theme and app artwork are hdslave's. See the Git history for contributors.
 
 ## License
 
@@ -226,11 +213,3 @@ The application is [AGPL-3.0-only](LICENSE) and the [plug-in SDK](sdk/sp16-clap)
 
 TORAIZ and SP-16 are Pioneer DJ / AlphaTheta trademarks and identify the compatible hardware. This project is
 independently maintained.
-
-## hdslave plug-in license
-
-The bundled plug-ins are under the hdslave Plug-in License, not this repository's licences. You may use these plug-ins
-to make, perform, record and sell music, including paid client work, without royalties or credit to hdslave. You may
-share complete, unchanged official releases for free with their notices intact. Selling the software, including it in
-a paid product or subscription, or distributing a modified version requires prior written permission from hdslave.
-Third-party components keep their own licenses. [Full plug-in license](LICENSE-hdslave-plugins.txt).

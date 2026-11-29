@@ -35,6 +35,12 @@ cp "$here/hdslaveos-sp16.desktop" "$appdir/usr/share/applications/hdslaveos-sp16
 cp "$here/hdslaveos-sp16.desktop" "$appdir/hdslaveos-sp16.desktop"
 cp "$source/resources/icons/app-icon.png" "$appdir/usr/share/icons/hicolor/512x512/apps/hdslaveos-sp16.png"
 cp "$source/resources/icons/app-icon.png" "$appdir/hdslaveos-sp16.png"
+docs=$appdir/usr/share/doc/hdslaveos-sp16
+mkdir -p "$docs"
+cp "$source/LICENSE" "$source/LICENSING.md" "$source/THIRD_PARTY.md" "$docs/"
+cp "$source/third_party/clap/LICENSE" "$docs/CLAP-LICENSE.txt"
+cp "$source/third_party/zlib/LICENSE" "$docs/ZLIB-LICENSE.txt"
+cp "$source/licenses/FDLIBM-LICENSE.txt" "$docs/"
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")

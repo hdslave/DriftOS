@@ -11,4 +11,4 @@ run everything from the repository root.
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
-| `bundle-plugins.py`, `bundled-plugins.tsv` | the stick package: the unit build and the pinned plug-ins laid out as the USB stick (run by `scripts/stick-package.sh`) |
+| `stick-package.py` | builds the app executable, stick ZIP and checksums through `scripts/stick-package.sh` |

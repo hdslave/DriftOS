@@ -18,9 +18,8 @@ new dependency and its license to this list when it is added to the project.
 | GCC 11.4 + binutils 2.40 | built in `toolchain/Dockerfile` | GPLv3 + GCC Runtime Library Exception | toolchain image | cross compiler; libstdc++/libgcc statically linked under the runtime exception |
 | QEMU user mode (`qemu-arm`) | Debian bookworm `qemu-user` (toolchain image only) | GPLv2 | toolchain image | runs the armel unit tests and a boot in the armel check (`scripts/armel-check.sh`); a build tool, never linked or shipped |
 | FreeType | 2.13.3 (build tool only: `tools/gen/gen_atlas.py`) | FreeType License (BSD-style) or GPLv2 | developer system / toolchain image | rasterising the glyph atlas at build time; not linked into the app |
-| fdlibm `logf` / `log10f` / `powf` (float versions, as in glibc ≤ 2.27) | the public algorithm (Sun Microsystems 1993, float conversion by Ian Lance Taylor, Cygnus Support), ported in C++ from the research's MIT transliteration `tools/fx/fdlibm_powf.py` at `8901c97` | fdlibm notice (permissive: use, copy, modify, distribute with the notice kept), kept in the file | `src/dsp/kernels/filter_fdlibm.h` → linked | exact glide step counts of the Filter and 2-band EQ, and the EQ's parity-maths frequency law (FX-054) |
+| fdlibm `logf` / `log10f` / `powf` / `tanf` (float versions, as in glibc ≤ 2.27) | the public algorithm (Sun Microsystems 1993, float conversion by Ian Lance Taylor, Cygnus Support), ported in C++ from the research's MIT transliteration `tools/fx/fdlibm_powf.py` at `8901c97` | fdlibm notice (permissive) ([notice](licenses/FDLIBM-LICENSE.txt)) | `src/dsp/kernels/filter_fdlibm.h`, `src/dsp/kernels/phaser_tanf.h` → linked | filter and EQ glide timing, EQ and phaser frequency calculations |
 | Design tokens and mockups | Sixteen spec, `07-ui-design/tokens.json`, `mockups/*.svg` (pinned copies listed with their SHA-256 in `resources/design/SPEC_VERSION`) | AGPL-3.0-only for the copy used by this project | `resources/design/` | theme generation, snapshot test |
-| hdslave's CLAP plug-ins: Anvil, Cortex Filter, Reverie, Slink | the SP-16 release assets pinned by SHA-256 in `tools/bundled-plugins.tsv` | hdslave Plug-in License 1.0 (`LICENSE-hdslave-plugins.txt`) | the stick package only (`tools/bundle-plugins.py`), as separate programs in `Plugins/`; not in this repository's source, not linked | instruments and effects for PLUGIN tracks and plug-in FX slots, loaded at run time |
 
 Time-stretch: no third-party library. The MASTER TEMPO backends are the project's own code
 (`src/engine/voice/stretch/`: `pvoc` phase vocoder with its own FFT, `wsola` time-domain, `none` resample only).
@@ -33,29 +32,3 @@ The cases under `tests/golden/` were generated from them (by v1's `tools/golden-
 spec's pinned commit `8901c97`; not vendored, not linked). Each case lists the model files it ran with their licence and
 SHA-256. Committed goldens are
 generated signals run through those models; nothing firmware-derived is loaded (the table loaders are stubbed out).
-
-## The HDSLAVE flare
-
-The HDSLAVE theme's backdrop is hdslave's artwork in `resources/theme/hdslave-flare.png` (converted at build time by
-`tools/gen/gen_image.py` and carried in the program). Copyright (C) 2026 hdslave. All rights reserved
-(LicenseRef-Hdslave-Flare). hdslaveOS-SP16 may include the artwork in its source and builds. Other projects must supply
-their own backdrop. The code that converts, embeds and draws it follows the project licence.
-
-## The hdslave logo
-
-The app icon, `resources/icons/app-icon.png` (also embedded in the app-info note the boot menu shows), is hdslave's
-logo artwork, supplied by hdslave for the application. It is all rights reserved (LicenseRef-Hdslave-Logo) and is not
-covered by the project licence. hdslaveOS-SP16 may include it in its source and builds. A project built from this code
-must use an icon of its own. The code that embeds and shows the icon (`tools/gen/gen_app_info.py`) follows the project
-licence.
-
-## The bundled plug-ins
-
-The stick package (`scripts/stick-package.sh`, which runs `tools/bundle-plugins.py`; pinned in
-`tools/bundled-plugins.tsv`) carries four CLAP plug-ins by hdslave in their SP-16 builds: Anvil, Cortex Filter,
-Reverie and Slink. They are separate programs, built and released from their own repositories (linked in
-`tools/bundled-plugins.tsv` and in the package's `PLUGINS.txt`), and are not in this repository's source or linked
-into the app. The [hdslave Plug-in License](LICENSE-hdslave-plugins.txt) ships with each instrument or effect and in
-the stick package's documentation. The stick package also keeps the dependency licences beside each plug-in. They
-cover its fonts under the SIL Open Font License, CLAP and screen-extension headers under MIT, and libstdc++ and libgcc
-under the GCC Runtime Library Exception.
