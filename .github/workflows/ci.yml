@@ -110,14 +110,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: stick-package
           path: release-assets
+      - name: Add the prebuilt VHS boot menu
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download release-input-vhs-bootmenu \
+            --pattern hdslaveos-sp16-vhs-bootmenu.zip \
+            --pattern hdslaveos-sp16-vhs-bootmenu-source.tar.gz
+          pins="$GITHUB_WORKSPACE/tools/launch-transition/release-assets.sha256"
+          sha256sum --check --strict "$pins"
+          read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
+          checksums="$name-$version.sha256"
+          test -s "$checksums"
+          cat "$pins" >> "$checksums"
       - name: Create draft with matching source
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "$GITHUB_REF_NAME"
-          --notes "Includes the SP-16 executable, USB stick package with four CLAP plug-ins, corresponding app source, and SHA-256 checksums. See INSTALL.txt in the stick package for setup."
+          --notes "Includes the SP-16 executable, USB stick package with four CLAP plug-ins, the optional prebuilt VHS boot menu, matching source archives, and SHA-256 checksums. For VHS startup, copy autoexec.bin from hdslaveos-sp16-vhs-bootmenu.zip to the stick root. See INSTALL.txt in the stick package for setup."

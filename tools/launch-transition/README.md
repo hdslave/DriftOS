@@ -8,6 +8,17 @@ the menu lettering, drags lines out of place and sheds white dropout streaks. Af
 0.90 seconds of tracking, the picture breaks into full static over 0.30 seconds. The static holds for 0.10 seconds and
 fades over the live interface in 0.54 seconds.
 
+## Install the prebuilt boot menu
+
+Open the [hdslaveOS-SP16 release](https://github.com/hdslave/hdslaveOS-SP16/releases) and download
+`hdslaveos-sp16-vhs-bootmenu.zip` when it appears in the assets. Back up the stick's existing `autoexec.bin`,
+then copy the ZIP's `autoexec.bin` to the root of the stick. The release also carries the corresponding
+`hdslaveos-sp16-vhs-bootmenu-source.tar.gz`.
+
+The versioned release workflow copies these two files from the `release-input-vhs-bootmenu` draft and checks
+them against [the pinned digests](release-assets.sha256). To update the menu, replace both staging assets and
+refresh their digests together.
+
 ## Build the VHS boot menu
 
 From the root of this hdslaveOS-SP16 checkout, apply the [VHS patch](bootmenu-v1.1.0.patch) to a fresh checkout of

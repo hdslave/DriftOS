@@ -85,8 +85,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **Standby through the boot menu**: POWER and AUTO STANDBY write everything, check each write, then let the boot
   menu release the stick before the power goes ([below](#run-on-the-sp-16)).
-- **VHS launch transition**: the optional boot-menu patch adds rolling VHS tracking, static, and a fade into HOME
-  when the sampler's first frame is ready. [Build the VHS boot menu](tools/launch-transition/README.md#build-the-vhs-boot-menu).
+- **VHS launch transition**: the optional VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
+  when the sampler's first frame is ready. [Install the VHS boot menu](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -107,10 +107,11 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Download `autoexec.bin` from the [boot menu releases](https://github.com/freesp16/bootmenu/releases) and the
-stick ZIP from [hdslaveOS-SP16 releases](https://github.com/hdslave/hdslaveOS-SP16/releases). Put the boot menu
-at the root of a FAT32 USB stick, then unzip the stick package there. For an app-only install, use the release's
-`hdslaveos-sp16` executable in place of the ZIP.
+Download the stick ZIP from [hdslaveOS-SP16 releases](https://github.com/hdslave/hdslaveOS-SP16/releases).
+For the VHS transition, take `autoexec.bin` from the optional `hdslaveos-sp16-vhs-bootmenu.zip` when listed among
+the release assets. The regular menu is available from the [boot menu releases](https://github.com/freesp16/bootmenu/releases).
+Put the chosen `autoexec.bin` at the root of a FAT32 USB stick, then unzip the stick package there. For an app-only
+install, use the release's `hdslaveos-sp16` executable in place of the stick ZIP.
 
 ```text
 USB stick/
@@ -130,9 +131,6 @@ The boot menu uses the executable's filename as the app ID, so `freesp16` and `h
 side on one stick and open separate projects and settings. It reads `hdslaveos-sp16.conf` as `key=value` lines
 and passes those settings as `HDSLAVEOS_SP16_<KEY>` environment variables. The ELF note supplies the displayed
 name, version, and icon. See the [boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md).
-
-For the VHS launch transition, [build the patched v1.1.0 boot menu](tools/launch-transition/README.md#build-the-vhs-boot-menu)
-and use its `autoexec.bin`.
 
 To update, replace `hdslaveos-sp16` on the stick with the new executable. The rear **POWER** button and **AUTO
 STANDBY** use the boot menu's checked standby handoff. With an older boot menu that lacks the handoff, the app
