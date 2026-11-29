@@ -133,7 +133,7 @@ void AutoWah::process(float* left, float* right, const ProcessContext&) noexcept
 const fx::EffectDescriptor fx::effects::kAutoWahEffect{
     .id = "autowah",
     .name = "AUTO WAH",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.autowah.sens", "fx.autowah.freq", "fx.autowah.range", "fx.autowah.resonance", "", "fx.autowah.mix"},
     .options = {},
     .visual = "filterCurve",

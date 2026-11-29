@@ -12,7 +12,7 @@
 //                            1908 of 1909 fall inside their pattern's Length. The research page reads the matrix
 //                            step-major with a "trigger" and a "value2" field; that reading scrambles every pattern.
 //   ArrangementData.Sections zlib (level 6) → 7,992 bytes = 999 × 8-byte records (two int32; default 65536, 0; field
-//                            meanings unknown, OQ-02).
+//                            meanings below).
 //
 // Three StepData layouts exist (firmware 1.60/1.63 PatternData::loadNonAutoVariables 0x35606c and
 // readStepDataForVer<1..3> 0x355324 / 0x35518c / 0x354f7c; it writes only version 3). The layout is not in the blob:
@@ -31,6 +31,7 @@
 #include "services/interop/sp16/ValueTreeCodec.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -133,7 +134,15 @@ bool checkValidity(StepRecord&, StepReadInfo* info = nullptr) noexcept;
 
 struct SectionRecord
 {
-    std::int32_t a = 65536, b = 0; // unknown fields (OQ-02); the default record
+    std::int32_t a = 65536, b = 0; // scene, pattern, repeats, flags | float BPM
+    int scene() const noexcept { return static_cast<int>(static_cast<std::uint32_t>(a) & 0xffu); }
+    int pattern() const noexcept { return static_cast<int>((static_cast<std::uint32_t>(a) >> 8) & 0xffu); }
+    int repeats() const noexcept { return static_cast<int>((static_cast<std::uint32_t>(a) >> 16) & 0xffu); }
+    float bpm() const noexcept { return std::bit_cast<float>(b); }
+    static SectionRecord row(int scene, int pattern, int repeats, float bpm) noexcept
+    {
+        return {scene | (pattern << 8) | (repeats << 16), std::bit_cast<std::int32_t>(bpm)};
+    }
     bool isDefault() const noexcept { return a == 65536 && b == 0; }
     friend bool operator== (const SectionRecord&, const SectionRecord&) = default;
 };

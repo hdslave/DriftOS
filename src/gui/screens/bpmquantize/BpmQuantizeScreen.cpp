@@ -30,6 +30,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/BigValueField.h"
+#include "params/MasterKey.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/Segmented.h"
 
@@ -47,10 +48,10 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kTap {120, 164, 336, 160}, kBpm {472, 164, 336, 160}, kSwing {824, 164, 336, 160},
     kAudio {120, 372, 336, 96}, kSet {328, 388, 112, 64}, kSlower {472, 372, 184, 96}, kReset {664, 372, 184, 96},
-    kFaster {856, 372, 184, 96}, kMetronome {1056, 372, 104, 96}, kQuantize {120, 516, 1040, 88};
+    kFaster {856, 372, 184, 96}, kMetronome {1056, 372, 104, 96}, kQuantize {120, 516, 1040, 88}, kMasterKey {948, 638, 212, 52};
 constexpr std::string_view kQuantizeLabels[] = {"OFF", "1/32", "1/16T", "1/16", "1/8T", "1/8"};
 constexpr int kQuantizeCount = 6;
-constexpr std::string_view kTempo = "project.tempo", kSwingKey = "project.swing";
+constexpr std::string_view kTempo = "project.tempo", kSwingKey = "project.swing", kMasterKeyParam = "project.masterKey";
 constexpr double kAudioRefreshMs = 250.0;
 
 class BpmQuantizePanel final : public Widget
@@ -164,8 +165,11 @@ public:
                 dl.stroke(kQuantize, p.border, 1.6f);
             draw::hline(dl, kQuantize.x, kQuantize.right(), 632, p.border);
         }
-        dl.text(640, 664, Align::Centre, TextStyleId::Body, p.hdslave ? p.text2 : p.text3,
-                "Turn the selector to change the focused value \xC2\xB7 SHIFT + turn for 0.1 BPM \xC2\xB7 BACK closes");
+        const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];
+        masterKeyText_.format("KEY  %.*s", static_cast<int>(key.size()), key.data());
+        Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 3});
+        dl.text(120, 664, Align::Left, TextStyleId::Body, p.hdslave ? p.text2 : p.text3,
+                "SHIFT + turn for 0.1 BPM \xC2\xB7 BACK closes");
     }
     // The AUDIO INPUT BPM reading refreshes four times per second (domain/InputBpm polls as the view is read).
     bool dirty(double nowMs) const override
@@ -189,7 +193,7 @@ public:
             if (state.shift) // SHIFT + push toggles the metronome (its LED toggle is touch-only)
                 toggleMetronome();
             else
-                focus_ = (focus_ + 1) % 3; // BPM → SWING → QUANTIZE → BPM
+                focus_ = (focus_ + 1) % 4; // BPM → SWING → QUANTIZE → MASTER KEY
             return true;
         }
         if (e.control == hal::Control::ExtTap && e.kind == Kind::Press && tapEnabled(view(), external))
@@ -254,6 +258,20 @@ public:
                     set(kTempo, std::round(s->clamp(v.audioBpm) * 10.0f) / 10.0f);
             return true;
         }
+        if (contains(kMasterKey, x, y))
+        {
+            focus_ = 3;
+            ListRequest request;
+            request.title = "MASTER KEY";
+            request.current = masterKey();
+            for (int i = 0; i <= params::masterKey::kLast; ++i)
+                request.items.push_back({params::masterKey::kLabels[static_cast<std::size_t>(i)], {}, {}, i});
+            request.onChoose = [host = host_](int, const ListItem& item) {
+                host->values().set(kMasterKeyParam, 0, static_cast<float>(item.value));
+            };
+            host_->showList(std::move(request));
+            return true;
+        }
         if (contains(kQuantize, x, y))
         {
             const int seg = std::clamp(static_cast<int>((x - kQuantize.x) / (kQuantize.w / kQuantizeCount)), 0,
@@ -281,6 +299,10 @@ private:
     {
         const auto* v = host_ != nullptr ? host_->viewAs<BpmQuantizeView>("bpmQuantize") : nullptr;
         return v != nullptr ? *v : BpmQuantizeView {};
+    }
+    int masterKey() const
+    {
+        return std::clamp(static_cast<int>(value(kMasterKeyParam, 0)), 0, params::masterKey::kLast);
     }
     int quantize() const { return std::clamp(view().recordQuantize, 0, kQuantizeCount - 1); }
     float value(std::string_view key, float fallback) const
@@ -333,8 +355,11 @@ private:
             if (const auto* s = host_->values().spec(kSwingKey))
                 set(kSwingKey, s->step(value(kSwingKey, 50), detents, false));
             break;
-        default:
+        case 2:
             host_->command({"seq.recordQuantize", std::clamp(quantize() + detents, 0, kQuantizeCount - 1)});
+            break;
+        default:
+            set(kMasterKeyParam, static_cast<float>(std::clamp(masterKey() + detents, 0, params::masterKey::kLast)));
             break;
         }
         publish();
@@ -373,6 +398,7 @@ private:
     float dragY_ = 0;
     double tapAtMs_ = -1e9;
     TapTempo tapTempo_;
+    mutable FixedText<32> masterKeyText_;
     mutable FixedText<8> whole_, fraction_, swingText_, audioText_;
     mutable double builtAt_ = -1e9; // the last build (the AUDIO INPUT BPM refresh)
 };

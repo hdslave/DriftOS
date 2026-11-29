@@ -1,4 +1,5 @@
 #include "params/Params.h"
+#include "params/MasterKey.h"
 
 #include "model/Project.h"
 #include "model/Reflect.h"
@@ -17,6 +18,7 @@ namespace
 {
 // ---- Labels (manual wording; v1 EnumStrings for the ones the manual does not list)
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
+constexpr std::string_view kMasterKeyFollowLabels[] = {"AUTO", "FOLLOW", "OFF"};
 constexpr std::string_view kTrackTypeLabels[] = {"SAMPLE", "THRU", "MIDI", "AS-1", "PLUGIN"};
 constexpr std::string_view kTriggerModeLabels[] = {"ONE SHOT", "GATE", "TOGGLE"};
 constexpr std::string_view kMuteModeLabels[] = {"SOUND", "STEPS"};

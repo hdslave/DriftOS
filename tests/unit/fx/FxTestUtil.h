@@ -26,7 +26,7 @@ inline std::vector<std::string_view> builtinIds()
     static const std::vector<std::string> kIds = [] {
         std::vector<std::string> ids;
         constexpr std::pair<std::string_view, std::uint8_t> kSlots[] = {
-            {"fx1", fx::kSlotInsert}, {"fx2", fx::kSlotInsert}, {"send", fx::kSlotSend}, {"master", fx::kSlotMaster}};
+            {"fx1", fx::kSlotInsert}, {"fx2", fx::kSlotInsert}, {"fx3", fx::kSlotInsert}, {"send", fx::kSlotSend}, {"master", fx::kSlotMaster}};
         for (const auto& [prefix, slot] : kSlots)
             for (const auto* set : fx::effectParamSets())
             {

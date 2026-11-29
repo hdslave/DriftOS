@@ -1,6 +1,8 @@
 // Enumerations of the model (plan §4.1). Stored by number in the native format: append values, never renumber.
 #pragma once
 
+#include "base/Limits.h"
+
 #include <cstdint>
 
 namespace model
@@ -123,9 +125,29 @@ enum class LockSlot : std::uint8_t
     Cc2P4,
     Cc2P5,
     Cc2P6,
+    Fx3P1,
+    Fx3P2,
+    Fx3P3,
+    Fx3P4,
+    Fx3P5,
+    Fx3P6,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
+
+constexpr LockSlot fxLockSlot(int unit, int knob) noexcept
+{
+    constexpr LockSlot first[] = {LockSlot::Fx1P1, LockSlot::Fx2P1, LockSlot::Fx3P1};
+    return static_cast<LockSlot>(static_cast<int>(first[unit]) + knob);
+}
+
+constexpr int fxLockUnit(LockSlot slot) noexcept
+{
+    for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
+        if (slot >= fxLockSlot(unit, 0) && slot <= fxLockSlot(unit, base::kKnobs - 1))
+            return unit;
+    return -1;
+}
 
 // Pad, track and scene colours index a palette of this many (RED … ROSE; the UI shows #01 … #16).
 inline constexpr int kPaletteColours = 16; // lint-ok: the palette's size, not the track count

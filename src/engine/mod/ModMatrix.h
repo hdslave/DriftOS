@@ -46,6 +46,7 @@ enum class ModSource : std::uint8_t // ascending Override priority: the live str
     PitchBend,
     Motion,
     Ribbon,
+    LfoSecond,
     Count
 };
 enum class ModKind : std::uint8_t
@@ -54,7 +55,7 @@ enum class ModKind : std::uint8_t
     Override // replaces the base (absolute normalised value 0–1)
 };
 
-constexpr int kModDestsPerTrack = 8;
+constexpr int kModDestsPerTrack = 9;
 constexpr int kModSources = static_cast<int>(ModSource::Count);
 constexpr params::ParamId kNoDest = params::ParamId::Count_;
 
@@ -80,16 +81,14 @@ protected:
 };
 
 // The insert-FX knob a destination names: unit 0/1 and knob k, or unit −1.
-static_assert(static_cast<int>(params::ParamId::Fx2P6) == static_cast<int>(params::ParamId::Fx1P1) + 2 * base::kKnobs - 1,
-              "the insert FX knobs are contiguous ids, FX1 then FX2");
 struct FxKnob
 {
     int unit = -1, k = 0;
 };
 constexpr FxKnob fxKnobOf(params::ParamId id) noexcept
 {
-    const int i = static_cast<int>(id) - static_cast<int>(params::ParamId::Fx1P1);
-    return i >= 0 && i < 2 * base::kKnobs ? FxKnob {i / base::kKnobs, i % base::kKnobs} : FxKnob {};
+    const int unit = params::fxParamUnit(id);
+    return unit < 0 ? FxKnob{} : FxKnob{unit, static_cast<int>(id) - static_cast<int>(params::fxParamId(unit, 0))};
 }
 
 class ModMatrix
@@ -137,7 +136,7 @@ private:
     struct Track
     {
         std::array<Slot, kModDestsPerTrack> slot {};
-        std::uint8_t used = 0; // bit i = slot i has a destination (active or waiting for its release)
+        std::uint16_t used = 0; // bit i = slot i has a destination (active or waiting for its release)
     };
     static bool validTrack(int t) noexcept { return t >= 0 && t < kTracks; }
     Slot* find(int track, params::ParamId dest) noexcept;

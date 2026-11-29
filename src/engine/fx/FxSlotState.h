@@ -2,7 +2,7 @@
 // sequencer's lock applier passes, and the meter feed the effect panels read. Trivially copyable, fixed size, no
 // engine state: prepared off the audio thread and installed (copy) at a block start.
 //
-// Slot index: 0…31 = track t's FX1 at 2t and FX2 at 2t + 1; 32 = Send; 33 = Master (kSendSlot, kMasterSlot).
+// Slot index: each track's three inserts in track order, followed by Send and Master.
 // Type index: the position in the slot kind's list (fx/EffectRegistryOrder.h engineTypes), −1 = Off.
 // Knob k: the effect's internal index (FX-060, fx::EffectParamDef::k), not the page position.
 #pragma once
@@ -15,7 +15,7 @@
 
 namespace engine::fxbank
 {
-constexpr int kInsertUnits = 2; // FX1, FX2
+constexpr int kInsertUnits = base::kInsertsPerTrack;
 constexpr int kInsertSlots = kInsertUnits * base::kTracks;
 constexpr int kSendSlot = kInsertSlots;
 constexpr int kMasterSlot = kInsertSlots + 1;
@@ -45,13 +45,13 @@ struct FxSlotState
     std::array<FxSlotSettings, kFxSlots> slot{};
 };
 
-// The FX p-locks of one step of one track (FX-078…080): FX1 = unit 0, FX2 = unit 1; bit k of mask = k locked; the
+// The FX p-locks of one step of one track (FX-078…080): bit k of mask = k locked; the
 // lock applies only while the slot holds `type` (FX-080).
 struct FxStepLocks
 {
     std::uint8_t mask[kInsertUnits]{};
     float value[kInsertUnits][base::kKnobs]{};
-    std::int8_t type[kInsertUnits]{-1, -1};
+    std::int8_t type[kInsertUnits]{-1, -1, -1};
 };
 
 // Effect panel feed (UID-834), published once per period with the engine's other feeds.

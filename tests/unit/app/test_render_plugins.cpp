@@ -323,13 +323,16 @@ TEST_CASE("Render with plug-ins: CLAP and LV2 instruments and effects render thr
     const bool lv2Instrument = GENERATE(false, true);
     auto project = song(lv2Instrument ? "lv2:urn:hdslave:test:synth" : "test.synth.clap",
                         lv2Instrument ? "test.stereo" : "lv2:urn:hdslave:test:gain", {});
+    auto& inserts = project->scenes[0].tracks[kSynth].insertFx;
+    std::swap(inserts[0], inserts[2]);
+    const int fx3 = engine::fxbank::insertSlot(kSynth, 2);
     auto copy = std::make_unique<model::Project>(*project);
     rig.open(std::move(project));
     REQUIRE(rig.host->tracks().live(0, kSynth));
-    REQUIRE(rig.host->fx().live(0, kFx1));
+    REQUIRE(rig.host->fx().live(0, fx3));
 
     auto& lv2 = lv2Instrument ? rig.host->tracks().node(0, kSynth)->instance()
-                              : rig.host->fx().node(0, kFx1)->instance();
+                              : rig.host->fx().node(0, fx3)->instance();
     REQUIRE(lv2.setValue(lv2Instrument ? 2u : 4u, 0.35));
     for (int k = 0; k < 4; ++k)
         rig.block();

@@ -1,5 +1,7 @@
 #include "app/views/track/FxKeys.h"
 
+#include "base/FxSlot.h"
+
 #include "app/views/track/TrackShared.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
@@ -18,8 +20,6 @@ namespace app::track
 namespace
 {
 using Entry = FxKeys::Entry;
-constexpr std::string_view kPrefixes[] = {"fx1", "fx2", "send", "master"};
-constexpr std::uint8_t kBits[] = {fx::kSlotInsert, fx::kSlotInsert, fx::kSlotSend, fx::kSlotMaster};
 
 int formatKnob(const void* ctx, float v, char* buf, int size) noexcept
 {
@@ -46,8 +46,7 @@ int formatOption(const void* ctx, float v, char* buf, int size) noexcept
 
 model::LockSlot lockSlotOf(int slot, int k) noexcept
 {
-    const int first = static_cast<int>(slot == 0 ? model::LockSlot::Fx1P1 : model::LockSlot::Fx2P1);
-    return static_cast<model::LockSlot>(first + k);
+    return model::fxLockSlot(base::insertFxUnit(static_cast<base::FxSlot>(slot)), k);
 }
 } // namespace
 
@@ -57,12 +56,12 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
     {
         if (set == nullptr || set->featureFlag == "fx.test")
             continue;
-        for (int s = 0; s < 4; ++s)
+        for (int s = 0; s < base::kFxSlotCount; ++s)
         {
-            const auto bit = kBits[s];
+            const auto bit = domain::fxSlotBit(s);
             if ((set->slotMask & bit) == 0)
                 continue;
-            const std::string head = std::string(kPrefixes[s]) + "." + std::string(set->effect) + ".";
+            const std::string head = std::string(base::effectSlotPrefix(static_cast<base::FxSlot>(s))) + "." + std::string(set->effect) + ".";
             for (const auto& d : set->params)
             {
                 for (int div = 0; div < (fx::hasSync(d.family) ? 2 : 1); ++div)
@@ -218,7 +217,7 @@ std::string_view FxKeys::knobKey(int slot, const fx::EffectDescriptor& d, std::s
 {
     if (param.substr(0, 3) != "fx.")
         return {};
-    std::string k = std::string(kPrefixes[slot & 3]) + "." + std::string(param.substr(3));
+    std::string k = std::string(base::effectSlotPrefix(static_cast<base::FxSlot>(slot))) + "." + std::string(param.substr(3));
     if (sync)
         if (const auto it = entries_.find(k + ".div"); it != entries_.end())
             return it->first;
@@ -231,7 +230,7 @@ std::string_view FxKeys::keyOfKnob(int slot, std::string_view effect, int k, boo
 {
     std::string_view plain;
     for (const auto& [key, e] : entries_)
-        if (e.slot == (slot & 3) && e.def != nullptr && e.def->k == k && e.effect == effect)
+        if (e.slot == slot && e.def != nullptr && e.def->k == k && e.effect == effect)
         {
             if (e.div == sync)
                 return key;
@@ -245,7 +244,7 @@ std::string_view FxKeys::optionKey(int slot, std::string_view option) const
 {
     if (option.substr(0, 3) != "fx.")
         return {};
-    const auto it = entries_.find(std::string(kPrefixes[slot & 3]) + "." + std::string(option.substr(3)));
+    const auto it = entries_.find(std::string(base::effectSlotPrefix(static_cast<base::FxSlot>(slot))) + "." + std::string(option.substr(3)));
     return it == entries_.end() ? std::string_view {} : std::string_view(it->first);
 }
 } // namespace app::track

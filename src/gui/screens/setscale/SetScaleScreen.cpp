@@ -117,7 +117,7 @@ void registerSetScale(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = kScaleRail,
                             .bodyComponent = "ScaleMap",
-                            .strip = {"SET SCALE", {"scale.window", "playback.stretch", "scale.key", "", "", ""}}});
+                            .strip = {"SET SCALE", {"scale.window", "playback.stretch", "scale.key", "track.masterKeyFollow", "", ""}}});
     screens.add(ScreenSpec {.id = "track.setScaleMidi",
                             .title = "SET SCALE",
                             .parent = "track.menu",
@@ -125,6 +125,6 @@ void registerSetScale(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = kScaleMidiRail,
                             .bodyComponent = "ScaleMap",
-                            .strip = {"SET SCALE", {"midi.scale.area", "", "midi.scale.root", "", "", ""}}});
+                            .strip = {"SET SCALE", {"midi.scale.area", "", "midi.scale.root", "track.masterKeyFollow", "", ""}}});
 }
 } // namespace gui::screens

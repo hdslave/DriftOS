@@ -37,7 +37,7 @@ bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind
                 slot = &t.slot[static_cast<std::size_t>(i)];
                 *slot = Slot {};
                 slot->dest = dest;
-                t.used = static_cast<std::uint8_t>(t.used | (1u << i));
+                t.used = static_cast<std::uint16_t>(t.used | (1u << i));
             }
         if (slot == nullptr)
             return false;
@@ -185,7 +185,7 @@ void ModMatrix::applyBlock(fxbank::FxSlotBank& fx, ParamStateSink& sink) noexcep
             else
                 slot.applied = sink.modulate(track, slot.dest, sum(slot)) || slot.applied;
             if (empty)
-                t.used = static_cast<std::uint8_t>(t.used & ~(1u << i));
+                t.used = static_cast<std::uint16_t>(t.used & ~(1u << i));
         }
     }
 }

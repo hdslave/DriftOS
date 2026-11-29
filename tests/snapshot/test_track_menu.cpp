@@ -1,5 +1,5 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
-// default data — the SAMPLE chain with FX1 / FX2 NONE, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
+// default data — the SAMPLE chain with FX1 / FX2 / FX3 NONE, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
 // card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC.
 #include "snapshot/Fixture.h"
 
@@ -13,7 +13,7 @@
 #include <cmath>
 #include <cstdlib>
 
-TEST_CASE("snapshot.track_menu: TRACK MENU is v1's frame pixel for pixel", "[snapshot]")
+TEST_CASE("snapshot.track_menu: TRACK MENU matches its reference frame", "[snapshot]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("track.menu"));
@@ -33,8 +33,8 @@ struct EnvThumb
 };
 EnvThumb envThumb(const gui::DrawList& dl)
 {
-    const auto r = gui::ModuleCard::rect(1);
-    const gui::RectF t {r.x + 16, r.y + 44, 152, 88};
+    const auto r = gui::ModuleCard::rect(1, true);
+    const gui::RectF t {r.x + 16, r.y + 44, r.w - 32, 88};
     EnvThumb e;
     e.x0 = t.x + 14;
     e.w = t.w - 28;
@@ -64,7 +64,7 @@ struct AmpCard
     {
         REQUIRE(fx.shell->open("track.menu"));
         fx.settle();
-        const auto r = gui::ModuleCard::rect(1);
+        const auto r = gui::ModuleCard::rect(1, true);
         hal::ControlEvent e;
         e.kind = hal::ControlEvent::Kind::Touch;
         e.control = hal::Control::Screen;

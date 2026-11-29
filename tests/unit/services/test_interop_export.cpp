@@ -256,7 +256,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
          {"no stock counterpart", "the stock has no track names", "freesp16's own effect", "a hosted CLAP effect",
           "the stock has 127 steps", "no stock destination id", "sample not on the stock disk",
           "no stock slot for this parameter", "value-change field", "per-step velocity", "freesp16's own step settings",
-          "the arranger is not exported", "MIDI learn"})
+          "MIDI learn"})
     {
         INFO(rule);
         CHECK(text.find(rule) != std::string::npos);
@@ -305,6 +305,66 @@ TEST_CASE("export: the SP-16 APP effects are written as Off and reported by name
     const auto again = importTree(e.tree).value();
     for (std::size_t i = 0; i < std::size(ours); ++i)
         CHECK(again.project->scenes[0].tracks[i].insertFx[i % 2].type == model::EffectType::Off);
+}
+
+TEST_CASE("export: arranger rows round trip with scene, pattern, repeats and fixed BPM", "[services][interop][arranger-interop]")
+{
+    auto p = model::newProject();
+    p->settings.playArrangement = true;
+    p->arrangement.sections = {{7, 5, 4, 133.5}, {2, 4, 1, {}}, {15, 15, 32, 220}};
+    const auto first = exportOf(*p, nullptr);
+    const auto decoded = importTree(first.tree).value();
+    CHECK(decoded.project->settings.playArrangement);
+    CHECK(decoded.project->arrangement == p->arrangement);
+    const auto again = exportOf(*decoded.project, &first.tree);
+    const auto* a = child(first.tree, "ArrangementData0");
+    const auto* b = child(again.tree, "ArrangementData0");
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(*a == *b);
+}
+
+TEST_CASE("export: an empty arrangement uses the stock default row", "[services][interop][arranger-interop]")
+{
+    const auto p = model::newProject();
+    REQUIRE(p->arrangement.sections.empty());
+    const auto exported = exportOf(*p, nullptr);
+    const auto* arrangement = child(exported.tree, "ArrangementData0");
+    REQUIRE(arrangement != nullptr);
+    REQUIRE(arrangement->prop("length") != nullptr);
+    CHECK(arrangement->prop("length")->i == 1);
+    REQUIRE(arrangement->prop("Sections") != nullptr);
+    const auto rows = decodeSections(arrangement->prop("Sections")->bin);
+    REQUIRE(rows);
+    REQUIRE_FALSE(rows.value().empty());
+    CHECK(rows.value().front().isDefault());
+    CHECK(importOf(exported.tree)->arrangement.sections.empty());
+
+    p->settings.playArrangement = true;
+    const auto playing = exportOf(*p, nullptr);
+    const auto reopened = importOf(playing.tree);
+    REQUIRE(reopened->arrangement.sections.size() == 1);
+    CHECK(reopened->arrangement.sections.front() == model::Section {});
+}
+
+TEST_CASE("export: third inserts and incompatible bus effects are reported", "[services][interop][fx3]")
+{
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    scene.tracks[0].insertFx[0].type = model::EffectType::Chorus;
+    scene.tracks[0].insertFx[2].type = model::EffectType::TapeEcho;
+    scene.sendFx.type = model::EffectType::InsertDelay;
+    scene.masterFx.type = model::EffectType::Ducker;
+    const auto e = exportOf(*p, nullptr);
+    const auto report = e.report.toText();
+    CHECK(report.find("FX3") != std::string::npos);
+    CHECK(report.find("TRACK DELAY") != std::string::npos);
+    CHECK(report.find("DUCKER") != std::string::npos);
+    const auto decoded = importTree(e.tree).value();
+    CHECK(decoded.project->scenes[0].tracks[0].insertFx[0].type == model::EffectType::Chorus);
+    CHECK(decoded.project->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
+    CHECK(decoded.project->scenes[0].sendFx.type == model::EffectType::Off);
+    CHECK(decoded.project->scenes[0].masterFx.type == model::EffectType::Off);
 }
 
 TEST_CASE("export: a version 1 original is written as version 3 (reported), its content the same", "[services][interop]")

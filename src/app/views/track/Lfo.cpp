@@ -7,6 +7,7 @@
 // consecutive turns of column 4 coalesce.
 #include "app/views/track/FxKeys.h"
 #include "app/views/track/TrackShared.h"
+#include "base/FxSlot.h"
 
 #include "domain/ModelSlots.h"
 #include "edit/CommandBus.h"
@@ -25,7 +26,7 @@ namespace app::track
 {
 namespace
 {
-constexpr int kFxUnits = 2;
+constexpr int kFxUnits = base::kInsertsPerTrack;
 constexpr std::array<std::string_view, 3> kFirstGroups {"PLAYBACK", "AMP ENV", "AMP ENVELOPE"};
 
 bool midiType(model::TrackType t) noexcept
@@ -35,7 +36,7 @@ bool midiType(model::TrackType t) noexcept
 
 int fxParamOf(int unit, int k) noexcept
 {
-    return static_cast<int>(unit == 0 ? params::ParamId::Fx1P1 : params::ParamId::Fx2P1) + k;
+    return static_cast<int>(params::fxParamId(unit, k));
 }
 
 // The insert unit (0 FX1, 1 FX2) and knob k of an FX ParamId; false for another parameter.
@@ -56,8 +57,8 @@ struct LfoPart
     Shared& sh;
     std::vector<gui::screens::LfoTarget> targets;
     std::vector<std::string> names; // the FX rows' names (stable until the next rebuild)
-    gui::screens::LfoTargetsView view;
-    std::string shown;
+    std::array<gui::screens::LfoTargetsView, 2> views;
+    std::array<std::string, 2> shown;
     std::uint64_t builtFor = ~0ull;
 
     std::uint64_t keyOf(const model::Track& t) const noexcept
@@ -65,8 +66,8 @@ struct LfoPart
         std::uint64_t k = static_cast<std::uint64_t>(sh.scene()) << 4 | static_cast<std::uint64_t>(sh.track());
         k = k << 8 | static_cast<std::uint64_t>(t.type);
         for (const auto& fx : t.insertFx)
-            k = k << 8 | static_cast<std::uint64_t>(fx.type);
-        return k << 2 | (t.insertFx[0].sync ? 1u : 0u) | (t.insertFx[1].sync ? 2u : 0u);
+            k = k << 9 | (static_cast<std::uint64_t>(fx.type) << 1) | (fx.sync ? 1u : 0u);
+        return k;
     }
 
     std::string_view fxKey(const model::Track& t, int unit, int k) const
@@ -75,7 +76,7 @@ struct LfoPart
             return {};
         const auto& fx = t.insertFx[static_cast<std::size_t>(unit)];
         const auto effect = engine::fxbank::effectIdOf(fx.type);
-        return effect.empty() ? std::string_view {} : sh.fx->keyOfKnob(unit, effect, k, fx.sync);
+        return effect.empty() ? std::string_view {} : sh.fx->keyOfKnob(static_cast<int>(base::insertFxSlot(unit)), effect, k, fx.sync);
     }
 
     void build(const model::Track& t)
@@ -113,14 +114,14 @@ struct LfoPart
                     const auto* spec = key.empty() ? nullptr : sh.fx->spec(key);
                     if (spec == nullptr)
                         continue;
-                    names.push_back((unit == 0 ? "FX1 " : "FX2 ") + std::string(spec->label));
+                    names.push_back(std::string(base::effectSlotTab(base::insertFxSlot(unit))) + " " + std::string(spec->label));
                     targets.push_back({names.back(), fxParamOf(unit, k)});
                 }
         addGroup([](const params::ParamSpec& p) { return p.group == "MIXER"; });
         addGroup([&](const params::ParamSpec& p) { return ! first(p) && p.group != "MIXER"; });
     }
 
-    const gui::screens::LfoTargetsView* fill()
+    const gui::screens::LfoTargetsView* fill(bool second)
     {
         const auto& t = sh.project().scenes[static_cast<std::size_t>(sh.scene())].tracks[static_cast<std::size_t>(sh.track())];
         if (const auto k = keyOf(t); k != builtFor)
@@ -128,29 +129,33 @@ struct LfoPart
             build(t);
             builtFor = k;
         }
+        const auto slot = static_cast<std::size_t>(second);
+        auto& view = views[slot];
         view = {};
         view.targets = targets;
-        const auto& dest = t.lfo.destination;
+        if (second && midiType(t.type))
+            view.targets = view.targets.first(1); // the MIDI stage does not consume LFO modulation
+        const auto& dest = second ? t.lfo.destination2 : t.lfo.destination;
         if (dest.empty())
             return &view;
         view.none = false;
         const auto* spec = params::find(dest);
         const int id = spec != nullptr ? static_cast<int>(spec->id) : -1;
-        for (std::size_t i = 0; i < targets.size(); ++i)
-            if (id >= 0 && targets[i].id == id)
+        for (std::size_t i = 0; i < view.targets.size(); ++i)
+            if (id >= 0 && view.targets[i].id == id)
             {
                 view.current = static_cast<int>(i);
-                view.name = targets[i].name;
+                view.name = view.targets[i].name;
                 return &view;
             }
         // Not in the list: an FX knob whose effect left its slot (LFO-013), or a target of another track type.
         view.stale = true;
         int unit = 0, k = 0;
         if (spec != nullptr && fxKnobOf(id, unit, k))
-            shown = (unit == 0 ? "FX1 P" : "FX2 P") + std::to_string(k + 1);
+            shown[slot] = std::string(base::effectSlotTab(base::insertFxSlot(unit))) + " P" + std::to_string(k + 1);
         else
-            shown = spec != nullptr ? std::string(spec->shortLabel) : dest;
-        view.name = shown;
+            shown[slot] = spec != nullptr ? std::string(spec->shortLabel) : dest;
+        view.name = shown[slot];
         return &view;
     }
 };
@@ -159,18 +164,25 @@ struct LfoPart
 void registerLfo(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<LfoPart>(sh);
-    r.addView("lfo.targets", [part] { return static_cast<const void*>(part->fill()); });
+    r.addView("lfo.targets", [part] { return static_cast<const void*>(part->fill(false)); });
+    r.addView("lfo.targets2", [part] { return static_cast<const void*>(part->fill(true)); });
     r.addCommand("lfo.setDestination", [part](const gui::UiCommand& c) {
         const int scene = part->sh.scene(), track = c.a & (base::kTracks - 1);
-        if (c.b >= params::kParamCount)
+        if (c.b >= params::kParamCount || c.c < 0 || c.c > 1)
             return false;
-        const auto& now = part->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].lfo;
-        auto next = now;
-        next.destination = c.b < 0 ? std::string {} : std::string(params::spec(static_cast<params::ParamId>(c.b)).key);
-        if (next == now)
+        const bool second = c.c == 1;
+        const auto& current = part->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        const auto& dest = second ? current.lfo.destination2 : current.lfo.destination;
+        const auto* spec = c.b < 0 ? nullptr : &params::spec(static_cast<params::ParamId>(c.b));
+        if (spec != nullptr && (! spec->has(params::kLfoTarget) ||
+                                (second && (midiType(current.type) || spec->key.starts_with("midi.")))))
             return false;
-        part->sh.bus().execute(edit::makeSetValue("LFO DESTINATION", domain::lfoValue(scene, track), std::move(next),
-                                                  edit::Coalesce::Yes));
+        const auto key = spec == nullptr ? std::string_view {} : spec->key;
+        if (key == dest)
+            return false;
+        part->sh.bus().execute(edit::makeSetValue(second ? "LFO DESTINATION 2" : "LFO DESTINATION",
+                                                 domain::lfoDestination(scene, track, second), std::string(key),
+                                                 edit::Coalesce::Yes));
         return true;
     });
 }

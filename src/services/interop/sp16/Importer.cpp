@@ -547,7 +547,7 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
         }
         c.integer(s->rootNote, out.midiScale.rootNote, 0, 119, p + "rootNote", Ob);
     }
-    for (std::size_t k = 0; k < out.insertFx.size(); ++k)
+    for (std::size_t k = 0; k < t.insertFx.size(); ++k)
         if (const auto& fx = t.insertFx[k])
             mapEffect(c, *fx, out.insertFx[k], path + kArrow + "FX" + std::to_string(k + 1), true);
     if (const auto& s = t.send)
@@ -907,18 +907,32 @@ void mapSettingsTail(Ctx& c, const ir::Project& in, model::Project& p)
     };
     port(in.midiIn, p.midi.input, "MIDI › Input");
     port(in.midiOut, p.midi.output, "MIDI › Output");
-    if (const auto& a = in.arrangement)
+    if (const auto& a = in.arrangement; a && a->sections)
     {
-        bool allDefault = true;
-        if (a->sections)
+        const auto rows = decodeSections(a->sections->bin);
+        if (! rows)
         {
-            const auto rec = decodeSections(a->sections->bin);
-            allDefault = rec.ok() && std::all_of(rec.value().begin(), rec.value().end(),
-                                                 [](const SectionRecord& s) { return s.isDefault(); });
+            c.lost("Arrangement.Sections", describe(*a->sections), rows.error().message, Doc);
+            return;
         }
-        if (! allDefault)
-            c.lost("Arrangement.Sections", describe(*a->sections),
-                   "arrangement not imported: its record layout is not confirmed (kept in the source)", Doc);
+        const auto count = static_cast<std::size_t>(std::clamp(a->length.value_or(0), std::int64_t{0},
+                                                              static_cast<std::int64_t>(kSectionCount)));
+        const std::size_t available = std::min(count, rows.value().size());
+        if (available != count)
+            c.lost("Arrangement.Sections", std::to_string(count), "the arrangement is shorter than its row count", Doc);
+        if (! p.settings.playArrangement && count == 1 && available == 1 && rows.value().front().isDefault())
+            return; // the stock default placeholder represents an empty native arrangement
+        for (std::size_t i = 0; i < available; ++i)
+        {
+            const auto& row = rows.value()[i];
+            model::Section section;
+            section.scene = std::clamp(row.scene(), 0, base::kScenes - 1);
+            section.pattern = std::clamp(row.pattern(), 0, base::kPatterns - 1);
+            section.repeats = std::clamp(row.repeats(), 1, 32);
+            if (const float bpm = row.bpm(); std::isfinite(bpm) && bpm > 0)
+                section.bpm = static_cast<double>(bpm);
+            p.arrangement.sections.push_back(section);
+        }
     }
 }
 } // namespace

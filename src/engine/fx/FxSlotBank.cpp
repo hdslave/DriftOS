@@ -380,7 +380,7 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
     triggerFlash_ = ctx.triggerMask;
     if (startedThisBlock)
         onTransportStart();
-    if (ctx.midiTrackMask != midiMask_) // FX-002: both inserts of a MIDI track are disabled
+    if (ctx.midiTrackMask != midiMask_) // FX-002: the inserts of a MIDI track are disabled
     {
         const auto changed = static_cast<std::uint16_t>(ctx.midiTrackMask ^ midiMask_);
         for (int t = 0; t < base::kTracks; ++t)

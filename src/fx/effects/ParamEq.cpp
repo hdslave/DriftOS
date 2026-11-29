@@ -1,6 +1,7 @@
 #include "fx/effects/ParamEq.h"
 
 #include "base/Limits.h"
+#include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
@@ -117,7 +118,7 @@ void ParamEq::process(float* left, float* right, const ProcessContext&) noexcept
 const fx::EffectDescriptor fx::effects::kParamEqEffect{
     .id = "parameq",
     .name = "PARAM EQ",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.parameq.b1freq", "fx.parameq.b1gain", "fx.parameq.b1q",
                "fx.parameq.b2freq", "fx.parameq.b2gain", "fx.parameq.b2q",
                "fx.parameq.b3freq", "fx.parameq.b3gain", "fx.parameq.b3q",

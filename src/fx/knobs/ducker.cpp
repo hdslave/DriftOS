@@ -93,6 +93,6 @@ constexpr EffectOptionDef kOptions[] = {
 
 } // namespace
 
-const EffectParamSet kDuckerParamSet {"ducker", kParams, kOptions, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kDuckerParamSet {"ducker", kParams, kOptions, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx
 

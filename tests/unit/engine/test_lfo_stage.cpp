@@ -73,6 +73,48 @@ TEST_CASE("lfo.stage: fromModel takes the model's values; the destination is res
     CHECK(d == LfoParams {}); // the model's defaults are the stage's
 }
 
+TEST_CASE("lfo.stage: second routing shares the waveform and clears independently", "[lfo][lfo2]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    LfoParams p;
+    p.destination = ParamId::TrackPan;
+    p.destination2 = ParamId::Fx3P1;
+    p.depth = 127;
+    p.depth2 = -64;
+    p.shape = LfoShape::SawDown;
+    stage->setParams(0, 0, p);
+    auto ctx = stopped();
+    ctx.startedThisBlock = true;
+    stage->process(ctx, 0, {}, matrix);
+    const float wave = stage->lfo(0).value();
+    REQUIRE(wave > 0);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::Lfo) == wave);
+    CHECK(matrix.contribution(0, ParamId::Fx3P1, ModSource::LfoSecond) == -wave);
+
+    p.destination2 = p.destination;
+    stage->setParams(0, 0, p);
+    stage->process(ctx, 0, {}, matrix);
+    CHECK_FALSE(matrix.modulated(0, ParamId::Fx3P1));
+    CHECK(matrix.value(0, ParamId::TrackPan).offset01 == 0.0f);
+
+    p.depth2 = 0;
+    stage->setParams(0, 0, p);
+    stage->process(ctx, 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::LfoSecond) == 0.0f);
+    CHECK(matrix.modulated(0, ParamId::TrackPan));
+
+    p.depth = 0;
+    p.depth2 = 63;
+    stage->setParams(0, 0, p);
+    stage->process(ctx, 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::Lfo) == 0.0f);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::LfoSecond) == stage->lfo(0).value());
+    stage->process(ctx, 1, {}, matrix);
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+}
+
 TEST_CASE("lfo.stage: restarts per MODE / TRIGGER ON, bypass, destination changes, scenes, step locks", "[lfo]")
 {
     auto stage = std::make_unique<engine::mod::LfoStage>();

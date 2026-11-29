@@ -72,6 +72,6 @@ constexpr EffectOptionDef kOptions[] = {
 
 } // namespace
 
-const EffectParamSet kDelayParamSet {"delay", kParams, kOptions, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kDelayParamSet {"delay", kParams, kOptions, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx
 

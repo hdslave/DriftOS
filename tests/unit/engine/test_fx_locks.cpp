@@ -70,6 +70,9 @@ TEST_CASE("fx.locks: locked steps set the knob, unlocked steps snap it back, PAR
     REQUIRE(banktest::post(bank, "fx2.type", static_cast<float>(gt + 1), track));
     REQUIRE(banktest::post(bank, "fx2.gainTest.gain", 0.25f, track));
     REQUIRE(bank.effective(s, 0) == 0.25f);
+    const int third = insertSlot(track, 2);
+    bank.setType(third, gt);
+    bank.setKnob(third, gt, 0, 0.1f);
 
     seqtest::Rig rig;
     seq::PerfStage perf;
@@ -78,6 +81,7 @@ TEST_CASE("fx.locks: locked steps set the knob, unlocked steps snap it back, PAR
     rig.seq.setGateSteps(0, track, 1.0f); // a gated track: every note's Off is a Sequencer event
     auto p = seqtest::pattern(16, track, {0, 4});
     lock(p, 0, track, model::LockSlot::Fx2P1, 0.75);
+    lock(p, 0, track, model::LockSlot::Fx3P1, 0.5);
     lock(p, 0, track, model::LockSlot::RetriggerCount, 3.0); // repeats at 1/4 step after step 0
     p.cells[track][8].trig = model::Trig::Param;
     lock(p, 8, track, model::LockSlot::Fx2P1, 0.6);
@@ -86,6 +90,7 @@ TEST_CASE("fx.locks: locked steps set the knob, unlocked steps snap it back, PAR
 
     CHECK(runTo(rig, bank, 0.2) == 1); // step 0 (its repeats and Offs do not count)
     CHECK(bank.effective(s, 0) == 0.75f);
+    CHECK(bank.effective(third, 0) == 0.5f);
     CHECK(bank.lockMask(s) == 1u);
     CHECK(runTo(rig, bank, 0.9) == 0); // the repeats and every Off: the lock holds
     CHECK(rig.of(engine::notes::NoteKind::Off, track).size() >= 3u);
@@ -93,6 +98,7 @@ TEST_CASE("fx.locks: locked steps set the knob, unlocked steps snap it back, PAR
     CHECK(runTo(rig, bank, 1.1) == 1); // step 4 without a lock: back to the stored value
     CHECK(bank.effective(s, 0) == 0.25f);
     CHECK(bank.lockMask(s) == 0u);
+    CHECK(bank.effective(third, 0) == 0.1f);
     CHECK(runTo(rig, bank, 2.1) == 1); // step 8: a PARAM step's lock
     CHECK(bank.effective(s, 0) == 0.6f);
     // The other insert (FX1, Off) and other tracks stay untouched.

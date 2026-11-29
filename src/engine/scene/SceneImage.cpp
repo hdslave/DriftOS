@@ -73,8 +73,14 @@ TrackImage trackImageOf(const model::Track& t) noexcept
     s.sendChannel = clampTo<std::uint8_t>(t.send.channel, 0, 1);
     s.stopSteps = t.muteMode == model::MuteMode::Steps;
 
-    const params::ParamSpec* dest = t.lfo.destination.empty() ? nullptr : params::find(t.lfo.destination);
-    im.lfo = mod::LfoParams::fromModel(t.lfo, dest != nullptr ? dest->id : mod::kNoDest);
+    const auto lfoDestination = [](std::string_view key) {
+        const auto* spec = params::find(key);
+        return spec != nullptr && spec->has(params::kLfoTarget) ? spec->id : mod::kNoDest;
+    };
+    const bool midiOut = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
+    const auto dest2 = midiOut || t.lfo.destination2.starts_with("midi.")
+                           ? mod::kNoDest : lfoDestination(t.lfo.destination2);
+    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), dest2);
 
     im.retrig.count = clampTo<std::uint8_t>(t.seq.retriggerCount, 1, seq::kMaxRetrigCount);
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);

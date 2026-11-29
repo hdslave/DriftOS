@@ -105,7 +105,7 @@ constexpr std::string_view kRingModOptions[] = {"fx.ringmod.sync"};
 const fx::EffectDescriptor fx::effects::kRingModEffect{
     .id = "ringmod",
     .name = "RING MOD",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.ringmod.freq", "fx.ringmod.depth", "fx.ringmod.rate", "", "", "fx.ringmod.mix"},
     .options = kRingModOptions,
     .visual = "lfoCurve",

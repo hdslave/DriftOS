@@ -60,6 +60,11 @@ const ColumnSpec kDestinationColumn = [] {
     c.format = &formatDestination;
     return c;
 }();
+const ColumnSpec kDestination2Column = [] {
+    auto c = kDestinationColumn;
+    c.label = "DESTINATION 2";
+    return c;
+}();
 
 class LfoBody final : public Widget, public RailOwner, public StripOwner
 {
@@ -92,10 +97,17 @@ public:
     bool railDraw(int index, const RailItemSpec& item, const RailItemState& st, DrawList& dl,
                   const UiContext& ctx) const override
     {
-        if (index != kRailDestination || ! stale())
+        if (host_ == nullptr || index != kRailDestination)
+            return false;
+        const bool isStale = stale();
+        const bool shifted = host_->state().shift;
+        if (! shifted && ! isStale)
             return false;
         const auto r = L::railItem(index);
-        OptionSelector::draw(dl, ctx, r, {item.label, {}, st.disabled, st.pressed, st.focused});
+        OptionSelector::draw(dl, ctx, r, {shifted ? "DESTINATION 2" : item.label,
+                                         isStale ? std::string_view {} : st.value, st.disabled, st.pressed, st.focused});
+        if (! isStale)
+            return true;
         const auto& p = ctx.palette;
         dl.text(r.x + tk::space[5], r.y + r.h - 30, Align::Left, TextStyleId::BodyStrong, p.text3, st.value);
         glyph::draw(dl, glyph::Kind::Caution, r.x + r.w - 64, r.y + r.h - 40, 20, p.warn);
@@ -108,7 +120,7 @@ public:
         switch (index)
         {
         case kRailDestination:
-            host_->open("lfo.destination"); // the grouped target list (current ✓, SHIFT + turn jumps by group)
+            host_->open(host_->state().shift ? "lfo.destination2" : "lfo.destination");
             return true;
         case kRailShape:
             host_->open("lfo.shape"); // the shape list with a 24 lpx glyph per row
@@ -124,15 +136,22 @@ public:
     // --- strip ---
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (key == "lfo.destination2")
+            return &kDestination2Column;
         return key == "lfo.destination" ? &kDestinationColumn : nullptr;
     }
     void stripColumn(int column, ParamColumnModel& c) const override
     {
         if (host_ == nullptr || c.spec == nullptr)
             return;
-        if (column == kColSpeed && sync())
-            c.valueText = lfo::divisions(kSyncTable)[static_cast<std::size_t>(lfo::syncDivisionIndex(c.value, kSyncTable))]
-                              .label;
+        if (column == kColSpeed)
+        {
+            if (sync())
+                c.valueText = lfo::divisions(kSyncTable)[static_cast<std::size_t>(lfo::syncDivisionIndex(c.value, kSyncTable))]
+                                  .label;
+            else
+                c.fine = host_->state().shift;
+        }
         else if (column == kColDestination)
         {
             const auto* v = targets();
@@ -144,11 +163,29 @@ public:
             c.inactive = stale();
         }
     }
-    bool stripTurn(int column, const ColumnSpec&, int detents, bool) override
+    bool stripTurn(int column, const ColumnSpec& spec, int detents, bool) override
     {
-        if (host_ == nullptr || host_->state().stepHeld > 0)
+        if (host_ == nullptr)
+            return false;
+        const auto& state = host_->state();
+        const int t = state.selectedTrack;
+        if (column == kColSpeed && state.shift && ! sync())
+        {
+            const auto scope = state.trackScope();
+            auto& source = host_->values();
+            const float value = source.get("lfo.speed", scope);
+            if (state.stepHeld > 0)
+            {
+                float locked = value;
+                source.lockOf("lfo.speed", scope, state.heldPatternStep(), locked);
+                source.setLock("lfo.speed", scope, state.heldPatternStep(), spec.step(locked, detents, true));
+            }
+            else
+                source.set("lfo.speed", scope, spec.step(value, detents, true));
+            return true;
+        }
+        if (state.stepHeld > 0)
             return false; // a held step: the shell's lock write
-        const int t = host_->state().selectedTrack;
         if (column == kColSpeed && sync())
         {
             const auto n = static_cast<int>(lfo::divisions(kSyncTable).size());
@@ -162,14 +199,17 @@ public:
             if (v == nullptr || v->targets.empty())
                 return true;
             const int next = std::clamp(v->current + detents, 0, static_cast<int>(v->targets.size()) - 1);
-            host_->command({"lfo.setDestination", t - 1, v->targets[static_cast<std::size_t>(next)].id, 0});
+            host_->command({"lfo.setDestination", t - 1, v->targets[static_cast<std::size_t>(next)].id, state.shift});
             return true;
         }
         return false;
     }
 
 private:
-    const LfoTargetsView* targets() const { return host_->viewAs<LfoTargetsView>("lfo.targets"); }
+    const LfoTargetsView* targets() const
+    {
+        return host_->viewAs<LfoTargetsView>(host_->state().shift ? "lfo.targets2" : "lfo.targets");
+    }
     float param(std::string_view key, float fallback) const
     {
         return trackParam(*host_, key, host_->state().selectedTrack, fallback);
@@ -177,8 +217,9 @@ private:
     bool sync() const { return param("lfo.sync", 0) >= 0.5f; }
     bool hasDestination() const
     {
-        const auto* v = targets();
-        return v != nullptr && ! v->none;
+        const auto* primary = host_->viewAs<LfoTargetsView>("lfo.targets");
+        const auto* secondary = host_->viewAs<LfoTargetsView>("lfo.targets2");
+        return (primary != nullptr && ! primary->none) || (secondary != nullptr && ! secondary->none);
     }
     std::string_view destinationName() const
     {
@@ -295,6 +336,10 @@ void registerLfo(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = kLfoRail,
                             .bodyComponent = "LfoGraph",
-                            .strip = {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "lfo.destination", "lfo.shape", ""}}});
+                            .strip = {.tab = "LFO",
+                                      .columns = {"lfo.speed", "lfo.depth", "lfo.phase", "lfo.destination", "lfo.shape", ""},
+                                      .shiftColumns = {"lfo.speed", "lfo.depth", "lfo.phase", "lfo.destination2",
+                                                       "lfo.depth2", "lfo.shape"},
+                                      .shiftTab = "LFO SHIFT"}});
 }
 } // namespace gui::screens

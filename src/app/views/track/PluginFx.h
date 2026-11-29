@@ -108,8 +108,8 @@ private:
     gui::popups::FxPluginSelectView select_;
     // fx.plugin
     gui::screens::FxPluginView view_;
-    std::array<std::string, 4> names_, pages_;
-    std::array<std::unique_ptr<PresetSource>, 4> presets_; // per FxSlot, made with the host
+    std::array<std::string, base::kFxSlotCount> names_, pages_;
+    std::array<std::unique_ptr<PresetSource>, base::kFxSlotCount> presets_; // per FxSlot, made with the host
     // The open EDITOR's image: a serial of its own, and the rectangles its last render changed.
     std::uint64_t imageSerial_ = 0;
     std::vector<gui::ImageRect> imageDirty_;

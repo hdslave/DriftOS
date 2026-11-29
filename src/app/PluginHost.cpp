@@ -1,5 +1,7 @@
 #include "app/PluginHost.h"
 
+#include "base/FxSlot.h"
+
 #include "base/Log.h"
 #include "base/Sha256.h"
 #include "domain/FxEdits.h"
@@ -89,12 +91,13 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
             live += fx_.live(s, e) ? 1 : 0;
     }
-    for (int slot = 0; slot < 4; ++slot)
-        for (int t = 0; t < (slot < 2 ? base::kTracks : 1); ++t)
-        {
-            const auto& effect = domain::fxSlotOf(project, slot, scene, t);
-            assigned += effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
-        }
+    for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
+    {
+        int slot = 0, track = 0;
+        domain::fxSlotOfEngine(e, slot, track);
+        const auto& effect = domain::fxSlotOf(project, slot, scene, track);
+        assigned += effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
+    }
     return live >= opt_.maxActive || assigned >= opt_.maxActive ? R::failure("Active plug-in limit reached") : R {};
 }
 
@@ -295,7 +298,7 @@ void PluginHost::keepFxState(int scene, int engineSlot, int slot, int track)
 
 void PluginHost::keepFxState(int scene, int slot, int track)
 {
-    if (scene < 0 || scene >= base::kScenes || slot < 0 || slot > 3)
+    if (scene < 0 || scene >= base::kScenes || ! base::validFxSlot(slot))
         return;
     const int e = domain::fxEngineSlot(slot, track);
     const auto& m = mountedFx_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(e)];

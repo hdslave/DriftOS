@@ -39,7 +39,12 @@ namespace
 using gui::screens::FxOptionView;
 using gui::screens::FxSlotView;
 
-constexpr int kSlots = 4;
+constexpr int kSlots = base::kFxSlotCount;
+
+std::string_view effectName(const fx::EffectDescriptor& d, int kind) noexcept
+{
+    return kind != 0 && d.id == "delay" ? "TRACK DELAY" : d.name;
+}
 
 struct EffectsPart
 {
@@ -56,7 +61,11 @@ struct EffectsPart
     gui::screens::FxLiveView live;
     int metered = -1; // the engine slot fx.meter asked for (engine::fxbank slot index), −1 = none
 
-    static int kindOf(int slot) noexcept { return slot < 2 ? 0 : slot - 1; }
+    static int kindOf(int slot) noexcept
+    {
+        const auto kind = static_cast<base::FxSlot>(slot);
+        return base::insertFxUnit(kind) >= 0 ? 0 : (kind == base::FxSlot::Send ? 1 : 2);
+    }
     static fx::SlotKind slotKind(int kind) noexcept
     {
         return kind == 0 ? fx::SlotKind::Insert : (kind == 1 ? fx::SlotKind::Send : fx::SlotKind::Master);
@@ -80,7 +89,7 @@ struct EffectsPart
                     continue; // the model cannot keep an effect without a model type (yet)
                 l.push_back(d);
                 const bool reference = std::find(order.begin(), order.end(), d->id) != order.end();
-                c.push_back({d->name, gui::iconIdFor(d->id), ! reference, fx::isPluginEffect(*d)});
+                c.push_back({effectName(*d, k), gui::iconIdFor(d->id), ! reference, fx::isPluginEffect(*d)});
             }
         }
         select.insert = choices[0];
@@ -104,7 +113,7 @@ struct EffectsPart
         if (d == nullptr)
             return;
         v.effect = d->id;
-        v.name = d->name;
+        v.name = effectName(*d, kindOf(slot));
         v.icon = gui::iconIdFor(d->id);
         v.visual = d->visual;
         for (std::size_t n = 0; n < v.columns.size(); ++n)
@@ -157,9 +166,9 @@ struct EffectsPart
     // fx.meter: a = FxSlot, b = scene, c = track (0-based). The engine meters one slot; the panel asks on every rebind.
     bool meter(const gui::UiCommand& c)
     {
-        const int slot = c.a & 3, track = c.c & (base::kTracks - 1);
-        const int index = slot < 2 ? engine::fxbank::insertSlot(track, slot)
-                                   : (slot == 2 ? engine::fxbank::kSendSlot : engine::fxbank::kMasterSlot);
+        if (! base::validFxSlot(c.a))
+            return false;
+        const int index = domain::fxEngineSlot(c.a, c.c);
         if (sh.ctx.engine == nullptr)
             return false;
         if (index != metered &&
@@ -204,7 +213,9 @@ struct EffectsPart
     {
         if (choices[0].empty())
             buildLists();
-        const int slot = c.a & 3, scene = (c.b >> 4) & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
+        if (! base::validFxSlot(c.a))
+            return false;
+        const int slot = c.a, scene = (c.b >> 4) & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
         const auto& l = lists[static_cast<std::size_t>(kindOf(slot))];
         if (c.c < 0 || c.c >= static_cast<int>(l.size()))
             return false;
@@ -237,7 +248,9 @@ void registerEffects(UiRouter& r, Shared& sh)
     r.addCommand("fx.meter", [part](const gui::UiCommand& c) { return part->meter(c); });
     r.addCommand("fx.select", [part](const gui::UiCommand& c) { return part->choose(c); });
     r.addCommand("fx.toggleBypass", [part](const gui::UiCommand& c) {
-        const int slot = c.a & 3, scene = c.b & (base::kScenes - 1), track = c.c & (base::kTracks - 1);
+        if (! base::validFxSlot(c.a))
+            return false;
+        const int slot = c.a, scene = c.b & (base::kScenes - 1), track = c.c & (base::kTracks - 1);
         const bool on = domain::fxSlotOf(part->sh.project(), slot, scene, track).bypass;
         return domain::setFxBypass(part->sh.bus(), slot, scene, track, ! on);
     });

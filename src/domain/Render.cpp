@@ -1,5 +1,7 @@
 #include "domain/Render.h"
 
+#include "base/FxSlot.h"
+
 #include "base/Log.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/Arrangement.h"
@@ -109,12 +111,12 @@ std::uint32_t scenesOf(const model::Project& p, const Job& job) noexcept
 // Where a plug-in sits, as the render's report names it (1-based).
 std::string placeOf(int scene, int track, int fxSlot)
 {
-    static constexpr const char* kSlots[] = {"FX1", "FX2", "SEND FX", "MASTER FX"};
     std::string w = "scene " + std::to_string(scene + 1);
-    if (fxSlot < 2)
+    const auto slot = static_cast<base::FxSlot>(fxSlot);
+    if (fxSlot < 0 || base::insertFxUnit(slot) >= 0)
         w += " track " + std::to_string(track + 1);
     if (fxSlot >= 0)
-        w += std::string(" ") + kSlots[std::clamp(fxSlot, 0, 3)];
+        w += std::string(" ") + std::string(base::effectSlotTab(slot));
     return w;
 }
 } // namespace
@@ -266,7 +268,7 @@ void OfflineRender::hostPlugins(const Plugins& with)
             fxSlotOfEngine(e, slot, track);
             const auto& fx = fxSlotOf(p, slot, s, track);
             if (fx.type != model::EffectType::Plugin || fx.plugin.id.empty() ||
-                (keep >= 0 && (slot > 1 || track != keep))) // a stem: its inserts (its SEND and MASTER are off)
+                (keep >= 0 && (base::insertFxUnit(static_cast<base::FxSlot>(slot)) < 0 || track != keep))) // a stem: its inserts (its SEND and MASTER are off)
                 continue;
             plugin::host::PluginRef ref;
             ref.pluginId = fx.plugin.id;

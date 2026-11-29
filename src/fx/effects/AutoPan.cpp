@@ -14,7 +14,7 @@ constexpr std::string_view kAutoPanOptions[] = {"fx.autopan.sync"};
 const fx::EffectDescriptor fx::effects::kAutoPanEffect{
     .id = "autopan",
     .name = "AUTO PAN",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.autopan.rate", "fx.autopan.depth", "fx.autopan.shape", "", "", ""},
     .options = kAutoPanOptions,
     .visual = "lfoCurve",

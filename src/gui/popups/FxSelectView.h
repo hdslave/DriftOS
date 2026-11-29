@@ -9,6 +9,8 @@
 // into `plugins`, −1 = NONE: the slot goes Off).
 #pragma once
 
+#include "base/FxSlot.h"
+
 #include <array>
 #include <cstdint>
 #include <span>
@@ -16,13 +18,7 @@
 
 namespace gui::popups
 {
-enum class FxSlot : std::uint8_t
-{
-    Fx1,
-    Fx2,
-    Send,
-    Master
-};
+using FxSlot = base::FxSlot;
 
 struct FxChoice
 {
@@ -35,7 +31,7 @@ struct FxChoice
 struct FxSelectView
 {
     std::span<const FxChoice> insert, send, master; // per slot kind; NONE first
-    std::array<int, 4> current {};                  // per FxSlot: the index of its effect, −1 = none listed
+    std::array<int, base::kFxSlotCount> current {};                  // per FxSlot: the index of its effect, −1 = none listed
     FxSlot busPage = FxSlot::Send;                  // the bus slot MASTER/SEND FX shows (the page last shown)
 };
 
@@ -48,7 +44,7 @@ struct FxPluginChoice
 struct FxPluginSelectView
 {
     std::span<const FxPluginChoice> plugins;
-    std::array<int, 4> current{-1, -1, -1, -1}; // per FxSlot: the index of its plug-in in `plugins`, −1 = none listed
+    std::array<int, base::kFxSlotCount> current{-1, -1, -1, -1, -1}; // per FxSlot: the index of its plug-in in `plugins`, −1 = none listed
     bool scanning = false;                      // the scan is still running: the list may grow
     std::string_view folder;                    // where to put .clap files
 };
@@ -56,11 +52,10 @@ struct FxPluginSelectView
 // The knob-strip tab and SELECT FX title note of a slot (screens/effects.md "Knob strip").
 constexpr std::string_view slotTab(FxSlot s) noexcept
 {
-    constexpr std::string_view t[] = {"FX1", "FX2", "SEND FX", "MASTER FX"};
-    return t[static_cast<int>(s)];
+    return base::effectSlotTab(s);
 }
 constexpr bool isInsert(FxSlot s) noexcept
 {
-    return s == FxSlot::Fx1 || s == FxSlot::Fx2;
+    return base::insertFxUnit(s) >= 0;
 }
 } // namespace gui::popups

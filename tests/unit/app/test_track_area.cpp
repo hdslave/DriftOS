@@ -2,6 +2,7 @@
 // CommandBus (undoable) and the views follow the model — SEQUENCE, the FX slots / SELECT FX / effect knob keys,
 // BROWSE (library tree, load to track, unload), MOTION, SET SLICE, LFO destinations, SELECT CH and the samples view.
 // No shell (AppContext::host null): questions are answered with their affirmative button.
+#include "app/GuiHost.h"
 #include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -10,6 +11,7 @@
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/browse/BrowseView.h"
@@ -26,6 +28,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -178,7 +181,7 @@ TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[a
     CHECK(slot.params[0] == Catch::Approx(0.25));
 }
 
-TEST_CASE("track area: SELECT FX lists the SP-16 APP effects on the inserts only, after REVERB", "[app][track]")
+TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effects", "[app][track]")
 {
     Area a;
     const auto* sel = a.view<gui::popups::FxSelectView>("fx.select");
@@ -190,7 +193,7 @@ TEST_CASE("track area: SELECT FX lists the SP-16 APP effects on the inserts only
                 return static_cast<int>(i);
         return -1;
     };
-    // hdslaveOS's order, each with its own icon and no EXT badge; never on SEND or MASTER (as in the SP-16 APP)
+    // hdslaveOS's order, each with its own icon and no EXT badge; also listed on the expanded SEND and MASTER pickers
     constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",
                                         "ringmod",   "tremolo",   "autopan",  "autowah", "parameq"};
     constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",
@@ -204,8 +207,8 @@ TEST_CASE("track area: SELECT FX lists the SP-16 APP effects on the inserts only
         REQUIRE(i == reverb + 1 + static_cast<int>(k));
         CHECK(sel->insert[static_cast<std::size_t>(i)].label == names[k]);
         CHECK_FALSE(sel->insert[static_cast<std::size_t>(i)].extension);
-        CHECK(at(sel->send, ids[k]) < 0);
-        CHECK(at(sel->master, ids[k]) < 0);
+        CHECK(at(sel->send, ids[k]) > at(sel->send, "phaser"));
+        CHECK(at(sel->master, ids[k]) > at(sel->master, "phaser"));
     }
     // TAPE ECHO in FX2 of track 1: SYNC on, its TIME knob on the DIV form at the original's 1/8D
     const int te = at(sel->insert, "tapeecho");
@@ -484,6 +487,38 @@ TEST_CASE("track area: LFO destinations follow the catalogue and the inserts' ef
     CHECK(a.bus.history().undoDepth() == 1); // the column-4 walk coalesces into one step
 }
 
+TEST_CASE("track area: each LFO destination keeps a separate selection and undo step", "[app][track][lfo2]")
+{
+    Area a;
+    const int pitch = static_cast<int>(params::ParamId::PlaybackPitch);
+    const int pan = static_cast<int>(params::ParamId::TrackPan);
+    REQUIRE(a.cmd("lfo.setDestination", 0, pitch));
+    REQUIRE(a.cmd("lfo.setDestination", 0, pan, 1));
+    const auto& lfo = a.bus.project().scenes[0].tracks[0].lfo;
+    CHECK(lfo.destination == "playback.pitch");
+    REQUIRE_FALSE(lfo.destination2.empty());
+    const auto* second = a.view<gui::screens::LfoTargetsView>("lfo.targets2");
+    REQUIRE(second != nullptr);
+    REQUIRE_FALSE(second->stale);
+    CHECK(second->targets[static_cast<std::size_t>(second->current)].id == pan);
+    REQUIRE(a.bus.undo());
+    CHECK(lfo.destination == "playback.pitch");
+    CHECK(lfo.destination2.empty());
+}
+
+TEST_CASE("track area: the second LFO only offers playable destinations", "[app][track][lfo2]")
+{
+    Area a;
+    auto& track = a.edit().scenes[0].tracks[0];
+    track.type = model::TrackType::Midi;
+    const auto* second = a.view<gui::screens::LfoTargetsView>("lfo.targets2");
+    REQUIRE(second != nullptr);
+    REQUIRE(second->targets.size() == 1);
+    CHECK(second->targets.front().id == -1);
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, static_cast<int>(params::ParamId::MidiVelocity), 1));
+    CHECK(track.lfo.destination2.empty());
+}
+
 TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; DISCARD puts the old one back",
           "[app][track]")
 {
@@ -727,4 +762,81 @@ TEST_CASE("track area: SHIFT pages turn immediately and preserve ordinary fine a
     shell.dispatch({Turn, Knob2, 1}, 2002);
     CHECK(values.get(key, 0) == Catch::Approx(spec->step(before, 1, true)));
     CHECK(shell.strip().model().tab == "FX1");
+}
+
+
+TEST_CASE("track area: FX3 has its own panel, locks and LFO targets; bus effects expose SHIFT", "[app][track][fx3]")
+{
+    Area a;
+    constexpr int fx3 = static_cast<int>(base::FxSlot::Fx3);
+    constexpr int send = static_cast<int>(base::FxSlot::Send);
+    constexpr int master = static_cast<int>(base::FxSlot::Master);
+    REQUIRE(domain::selectFxType(a.bus, fx3, 0, 0, model::EffectType::ParametricEqFour));
+    REQUIRE(domain::selectFxType(a.bus, send, 0, 0, model::EffectType::ChannelEq));
+    REQUIRE(domain::selectFxType(a.bus, master, 0, 0, model::EffectType::InsertDelay));
+    CHECK(a.bus.project().scenes[0].tracks[0].insertFx[2].type == model::EffectType::ParametricEqFour);
+    CHECK(a.bus.project().scenes[0].tracks[0].insertFx[0].type == model::EffectType::Off);
+
+    auto& values = a.router.values();
+    constexpr std::string_view frequency = "fx3.parameq.b1freq";
+    REQUIRE(values.spec(frequency) != nullptr);
+    REQUIRE(values.spec(frequency)->lockable);
+    values.setLock(frequency, 0, 1, 0.25f);
+    const auto& pattern = a.bus.project().scenes[0].patterns[0];
+    const auto* lock = pattern.lock(0, 0, model::LockSlot::Fx3P1);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == 0.25);
+    CHECK(pattern.lock(0, 0, model::LockSlot::Fx1P1) == nullptr);
+
+    const auto* lfo = a.view<gui::screens::LfoTargetsView>("lfo.targets");
+    REQUIRE(lfo != nullptr);
+    const auto dest = static_cast<int>(params::ParamId::Fx3P1);
+    CHECK(std::any_of(lfo->targets.begin(), lfo->targets.end(), [dest](const auto& t) { return t.id == dest; }));
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values,
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.fx3"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    CHECK(shell.strip().model().tab == "FX3");
+    const auto* view = a.view<gui::screens::FxSlotsView>("fx.slots");
+    REQUIRE(view != nullptr);
+    CHECK(view->slots[send].columns[0] == "send.channeleq.locut");
+    CHECK(view->slots[send].shiftColumns[0] == "send.channeleq.hicut");
+    CHECK(values.get("send.channeleq.hicut", 0) == 1.0f);
+    CHECK(view->slots[master].name == "TRACK DELAY");
+    CHECK(view->slots[master].effect == "delay");
+    CHECK_FALSE(a.cmd("fx.select", base::kFxSlotCount, 0, 0));
+}
+
+
+TEST_CASE("track area: the MIXER card binds the track controls before opening MIXER", "[app][track][fx3]")
+{
+    edit::CommandBus bus;
+    app::GuiHost guiHost {bus, nullptr, ""};
+    auto& shell = guiHost.shell();
+    REQUIRE(shell.open("track.menu"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+
+    const auto tap = [&](double now) {
+        const auto x = static_cast<std::int16_t>(980.0f / gui::touch::kToCanvas);
+        const auto y = static_cast<std::int16_t>(336.0f / gui::touch::kToCanvas);
+        shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, x, y}, now);
+        shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kUp, 0, 0, x, y}, now + 1);
+    };
+    tap(1001);
+    draw.clear();
+    shell.frame(draw, 1004);
+    CHECK(shell.strip().model().tab == "MIXER");
+    REQUIRE(shell.strip().model().columns[0].spec != nullptr);
+    CHECK(shell.strip().model().columns[0].spec->label == "VOLUME");
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, 1005);
+    CHECK(bus.project().scenes[0].tracks[0].volume == 99);
+
+    tap(1006);
+    CHECK(shell.current().id == "mixer");
 }

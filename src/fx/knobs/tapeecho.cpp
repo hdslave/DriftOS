@@ -104,5 +104,5 @@ constexpr EffectOptionDef kOptions[] = {
 };
 } // namespace
 
-const EffectParamSet kTapeEchoParamSet{"tapeecho", kParams, kOptions, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kTapeEchoParamSet{"tapeecho", kParams, kOptions, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

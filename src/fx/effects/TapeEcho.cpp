@@ -308,7 +308,7 @@ constexpr std::string_view kTapeEchoOptions[] = {"fx.tapeecho.sync"};
 const fx::EffectDescriptor fx::effects::kTapeEchoEffect{
     .id = "tapeecho",
     .name = "TAPE ECHO",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.tapeecho.time", "fx.tapeecho.feedback", "fx.tapeecho.tone", "fx.tapeecho.drive",
                "fx.tapeecho.flutter", "fx.tapeecho.mix"},
     .options = kTapeEchoOptions,

@@ -27,6 +27,8 @@ EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, Chann
     inputs_ = std::clamp(inputChannels, 0, unit ? model::input::kInReturnR + 1 : model::input::kInLineR + 1);
     engine::EngineConfig config;
     config.sampleRate = base::kEngineRate;
+    if (unit)
+        config.fxInstances = fx::Instances::OnDemand; // retain only the types a project is using or preparing
     if (std::abs(rate - base::kEngineRate) > 0.5)
         APP_LOG_WARN("engine", "the device runs at %.0f Hz, the engine at %.0f Hz: pitch and tempo are off until the "
                                "device rate converter exists",

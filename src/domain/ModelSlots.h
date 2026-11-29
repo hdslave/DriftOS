@@ -3,6 +3,8 @@
 // right image. Scenes, tracks and patterns 0-based. Header-only.
 #pragma once
 
+#include "base/FxSlot.h"
+
 #include "edit/Commands.h"
 #include "model/Project.h"
 
@@ -37,20 +39,23 @@ inline edit::ExchangeSlot<model::Pattern> patternValue(int scene, int pattern) n
                              base::PatternIndex {pattern & (base::kPatterns - 1)});
 }
 
-// One effect slot: FX1 / FX2 of a track, or the scene's SEND / MASTER (FxSlot order 0–3).
+// One effect slot: one of a track's inserts, or the scene's SEND / MASTER.
 inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, int track) noexcept
 {
     using W = edit::StructuralChange;
     using P = model::Project;
-    switch (slot & 3)
+    switch (static_cast<base::FxSlot>(slot))
     {
-    case 0:
+    case base::FxSlot::Fx1:
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[0]; },
                 slots::trackChange(edit::Structure::Effect, scene, track)};
-    case 1:
+    case base::FxSlot::Fx2:
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[1]; },
                 slots::trackChange(edit::Structure::Effect, scene, track)};
-    case 2:
+    case base::FxSlot::Fx3:
+        return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[2]; },
+                slots::trackChange(edit::Structure::Effect, scene, track)};
+    case base::FxSlot::Send:
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::sceneOf(p, w).sendFx; },
                 slots::sceneChange(edit::Structure::Effect, scene)};
     default:
@@ -59,12 +64,16 @@ inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, in
     }
 }
 
-inline edit::ExchangeSlot<model::Lfo> lfoValue(int scene, int track) noexcept
+inline edit::ExchangeSlot<std::string> lfoDestination(int scene, int track, bool second) noexcept
 {
-    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::Lfo& {
-                return slots::trackOf(p, w).lfo;
-            },
-            slots::trackChange(edit::Structure::LfoTarget, scene, track)};
+    const auto where = slots::trackChange(edit::Structure::LfoTarget, scene, track);
+    if (second)
+        return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> std::string& {
+                    return slots::trackOf(p, w).lfo.destination2;
+                }, where};
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> std::string& {
+                return slots::trackOf(p, w).lfo.destination;
+            }, where};
 }
 
 inline edit::ExchangeSlot<model::SliceSettings> sliceValue(int scene, int track) noexcept

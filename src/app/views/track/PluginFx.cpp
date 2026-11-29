@@ -20,19 +20,18 @@ namespace app::track
 {
 namespace
 {
-constexpr std::string_view kPrefixes[] = {"fx1", "fx2", "send", "master"};
 constexpr int kControls = 6;
 constexpr int kFineDetents = plugin::clap::RemoteControls::kDetentsPerRange * plugin::clap::RemoteControls::kFineFactor;
 
 // The keys, built once ("fx1.plugin.c1" …): the views columns() hands out.
-const std::array<std::array<std::string, kControls>, 4>& keyNames()
+const std::array<std::array<std::string, kControls>, base::kFxSlotCount>& keyNames()
 {
     static const auto names = []
     {
-        std::array<std::array<std::string, kControls>, 4> n;
-        for (std::size_t s = 0; s < 4; ++s)
+        std::array<std::array<std::string, kControls>, base::kFxSlotCount> n;
+        for (std::size_t s = 0; s < base::kFxSlotCount; ++s)
             for (std::size_t c = 0; c < kControls; ++c)
-                n[s][c] = std::string(kPrefixes[s]) + ".plugin.c" + std::to_string(c + 1);
+                n[s][c] = std::string(base::effectSlotPrefix(static_cast<base::FxSlot>(s))) + ".plugin.c" + std::to_string(c + 1);
         return n;
     }(); // rt-ok: message-thread constant table, built at first use
     return names;
@@ -70,9 +69,9 @@ PluginFx::PluginFx(Shared& shared) : sh_(shared) {}
 
 bool PluginFx::parse(std::string_view key, int& slot, int& control) noexcept
 {
-    for (int s = 0; s < 4; ++s)
+    for (int s = 0; s < base::kFxSlotCount; ++s)
     {
-        const auto p = kPrefixes[static_cast<std::size_t>(s)];
+        const auto p = base::effectSlotPrefix(static_cast<base::FxSlot>(s));
         constexpr std::string_view kMid = ".plugin.c";
         if (key.size() == p.size() + kMid.size() + 1 && key.substr(0, p.size()) == p &&
             key.substr(p.size(), kMid.size()) == kMid)
@@ -108,13 +107,13 @@ PluginFx::Live PluginFx::live(int slot, int scene, int track) const
 bool PluginFx::editorOf(int slot, int scene, int track) const
 {
     // SEND and MASTER belong to no track: their EDITOR is the same whichever track is selected.
-    return editorOpen() && editor_.slot == slot && editor_.scene == scene && (slot >= 2 || editor_.track == track);
+    return editorOpen() && editor_.slot == slot && editor_.scene == scene && (base::insertFxUnit(static_cast<base::FxSlot>(slot)) < 0 || editor_.track == track);
 }
 
 void PluginFx::columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out) const
 {
     const bool open = editorOf(slot, sh_.scene(), sh_.track());
-    const auto& names = keyNames()[static_cast<std::size_t>(slot & 3)];
+    const auto& names = keyNames()[static_cast<std::size_t>(slot)];
     for (int c = 0; c < kControls; ++c)
         out[static_cast<std::size_t>(c)] = names[static_cast<std::size_t>(c)];
     if (! open)
@@ -259,7 +258,7 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect()
     select_.plugins = choices_;
     select_.scanning = host->scanning();
     select_.folder = host->installFolder();
-    for (int s = 0; s < 4; ++s)
+    for (int s = 0; s < base::kFxSlotCount; ++s)
     {
         const auto& fx = domain::fxSlotOf(sh_.project(), s, sh_.scene(), sh_.track());
         auto& cur = select_.current[static_cast<std::size_t>(s)];
@@ -274,7 +273,9 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect()
 
 bool PluginFx::choose(const gui::UiCommand& c)
 {
-    const int slot = c.a & 3;
+    if (! base::validFxSlot(c.a))
+        return false;
+    const int slot = c.a;
     int scene = 0, track = 0;
     sceneTrackOf(c.b, scene, track);
     if (c.c >= static_cast<int>(owned_.size()))
@@ -322,7 +323,7 @@ const gui::screens::FxPluginView* PluginFx::fillView()
         return nullptr;
     const int scene = sh_.scene(), track = sh_.track();
     auto* host = sh_.ctx.plugins;
-    for (int s = 0; s < 4; ++s) // PRESETS: each slot's source names the slot of the selection when it lists
+    for (int s = 0; s < base::kFxSlotCount; ++s) // PRESETS: each slot's source names the slot of the selection when it lists
         if (presets_[static_cast<std::size_t>(s)] == nullptr)
             presets_[static_cast<std::size_t>(s)] = std::make_unique<PresetSource>(
                 host->presets(), [this, host, s] { return host->presetFxSlot(sh_.scene(), s, sh_.track()); });
@@ -331,7 +332,7 @@ const gui::screens::FxPluginView* PluginFx::fillView()
     view_.width = view_.height = view_.stride = 0;
     view_.serial = 0;
     view_.image = {};
-    for (int s = 0; s < 4; ++s)
+    for (int s = 0; s < base::kFxSlotCount; ++s)
     {
         auto& v = view_.slots[static_cast<std::size_t>(s)];
         v = {};
@@ -381,7 +382,9 @@ const gui::screens::FxPluginView* PluginFx::fillView()
 
 bool PluginFx::editor(const gui::UiCommand& c)
 {
-    const int slot = c.a & 3;
+    if (! base::validFxSlot(c.a))
+        return false;
+    const int slot = c.a;
     int scene = 0, track = 0;
     sceneTrackOf(c.b, scene, track);
     if (c.c == 0)
@@ -404,7 +407,9 @@ bool PluginFx::page(const gui::UiCommand& c)
 {
     int scene = 0, track = 0;
     sceneTrackOf(c.b, scene, track);
-    const auto l = live(c.a & 3, scene, track);
+    if (! base::validFxSlot(c.a))
+        return false;
+    const auto l = live(c.a, scene, track);
     if (l.controls == nullptr || l.controls->pageCount() == 0)
         return false;
     const int n = l.controls->pageCount();
@@ -453,9 +458,9 @@ void PluginFx::frame(double now)
     // to no track, editorOf()).
     const auto* host = sh_.ctx.host;
     const auto page = host != nullptr ? host->current().id : std::string_view{};
-    const bool fxPage = page == "track.fx1" || page == "track.fx2" || page == "mixer.busFx";
+    const bool fxPage = page == "track.fx1" || page == "track.fx2" || page == "track.fx3" || page == "mixer.busFx";
     if ((host != nullptr && ! fxPage) || editor_.scene != sh_.scene() ||
-        (editor_.slot < 2 && editor_.track != sh_.track()))
+        (base::insertFxUnit(static_cast<base::FxSlot>(editor_.slot)) >= 0 && editor_.track != sh_.track()))
     {
         closeEditor();
         return;

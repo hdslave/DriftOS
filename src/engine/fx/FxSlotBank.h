@@ -1,4 +1,4 @@
-// FxSlotBank — the 34 FX slots of one engine (spec 02-features/effects/README.md FX-002…012, effect-shell.md,
+// FxSlotBank — the insert and bus FX slots of one engine (spec 02-features/effects/README.md FX-002…012, effect-shell.md,
 // parameters.md FX-056/076…094): 16 tracks × {FX1, FX2} inserts in series, the Send FX on the send bus (output =
 // return, no dry path, FX-003) and the Master FX on the main bus. Every slot holds one instance of every type its kind
 // lists (fx/EffectRegistryOrder.h engineTypes), built and prepared on the message thread (FX-005).
@@ -106,23 +106,26 @@ public:
     void clearPlugins() noexcept;
 
     // ---- the stage API (audio thread) ----
-    // The block's context (tempo, triggers, MIDI tracks: ctx.midiTrackMask disables both inserts of a MIDI track,
+    // The block's context (tempo, triggers, MIDI tracks: ctx.midiTrackMask disables the inserts of a MIDI track,
     // FX-002); startedThisBlock retriggers the LFO effects (FX-089).
     const ::fx::ProcessContext& beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept;
     bool insertIdle(int track) const noexcept
     {
-        return slot(insertSlot(track, 0)).idle() && slot(insertSlot(track, 1)).idle();
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            if (! slot(insertSlot(track, unit)).idle())
+                return false;
+        return true;
     }
     bool sendIdle() const noexcept { return slot(kSendSlot).idle(); }
     bool masterIdle() const noexcept { return slot(kMasterSlot).idle(); }
     void processInsert(int track, float* l, float* r) noexcept
     {
-        auto& a = slot(insertSlot(track, 0));
-        auto& b = slot(insertSlot(track, 1));
-        if (! a.idle())
-            a.process(l, r, ctx_);
-        if (! b.idle())
-            b.process(l, r, ctx_);
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+        {
+            auto& processor = slot(insertSlot(track, unit));
+            if (! processor.idle())
+                processor.process(l, r, ctx_);
+        }
     }
     bool processSend(float* l, float* r) noexcept
     {

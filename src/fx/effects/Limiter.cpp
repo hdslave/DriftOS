@@ -142,7 +142,7 @@ void Limiter::process(float* left, float* right, const ProcessContext&) noexcept
 const fx::EffectDescriptor fx::effects::kLimiterEffect{
     .id = "limiter",
     .name = "LIMITER",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.limiter.gain", "fx.limiter.ceiling", "fx.limiter.release", "", "", ""},
     .options = {},
     .visual = "meters",

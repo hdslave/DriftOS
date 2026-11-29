@@ -99,5 +99,5 @@ constexpr EffectOptionDef kOptions[] = {
 };
 } // namespace
 
-const EffectParamSet kTransientParamSet{"transient", kParams, kOptions, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kTransientParamSet{"transient", kParams, kOptions, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

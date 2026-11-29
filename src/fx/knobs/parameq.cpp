@@ -34,19 +34,21 @@ constexpr EffectParamDef frequency(std::string_view key, std::string_view label,
 {
     return {.key = key, .label = label, .shortLabel = label, .k = static_cast<std::int8_t>(k),
             .free = {0, 1001}, .defInsert = ParamEq::kFrequencyDefaults[static_cast<std::size_t>(k / 3)],
+            .defSend = ParamEq::kFrequencyDefaults[static_cast<std::size_t>(k / 3)],
+            .defMaster = ParamEq::kFrequencyDefaults[static_cast<std::size_t>(k / 3)],
             .format = &fmtFrequency};
 }
 
 constexpr EffectParamDef gain(std::string_view key, std::string_view label, int k)
 {
     return {.key = key, .label = label, .shortLabel = label, .k = static_cast<std::int8_t>(k),
-            .free = {-150, 151}, .defInsert = 0.5f, .bipolar = true, .format = &fmtGain};
+            .free = {-150, 151}, .defInsert = 0.5f, .defSend = 0.5f, .defMaster = 0.5f, .bipolar = true, .format = &fmtGain};
 }
 
 constexpr EffectParamDef q(std::string_view key, std::string_view label, int k)
 {
     return {.key = key, .label = label, .shortLabel = label, .k = static_cast<std::int8_t>(k),
-            .free = {1, 101}, .defInsert = ParamEq::kQDefaults[static_cast<std::size_t>(k / 3)], .format = &fmtQ};
+            .free = {1, 101}, .defInsert = ParamEq::kQDefaults[static_cast<std::size_t>(k / 3)], .defSend = ParamEq::kQDefaults[static_cast<std::size_t>(k / 3)], .defMaster = ParamEq::kQDefaults[static_cast<std::size_t>(k / 3)], .format = &fmtQ};
 }
 
 constexpr EffectParamDef kParams[] = {
@@ -57,5 +59,5 @@ constexpr EffectParamDef kParams[] = {
 };
 } // namespace
 
-const EffectParamSet kParamEqParamSet{"parameq", kParams, {}, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kParamEqParamSet{"parameq", kParams, {}, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

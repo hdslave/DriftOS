@@ -29,7 +29,7 @@ struct Row
 
 inline std::uint8_t slotOfPrefix(std::string_view prefix) noexcept
 {
-    if (prefix == "fx1" || prefix == "fx2")
+    if (prefix == "fx1" || prefix == "fx2" || prefix == "fx3")
         return fx::kSlotInsert;
     if (prefix == "send")
         return fx::kSlotSend;

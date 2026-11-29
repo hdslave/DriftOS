@@ -173,7 +173,7 @@ constexpr std::string_view kTransientOptions[] = {"fx.transient.type1"};
 const fx::EffectDescriptor fx::effects::kTransientEffect{
     .id = "transient",
     .name = "TRANSIENT",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.transient.attack", "fx.transient.sustain", "fx.transient.speed", "fx.transient.output", "",
                "fx.transient.mix"},
     .options = kTransientOptions,

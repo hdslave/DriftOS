@@ -137,7 +137,7 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     ins.bypass = true;
     sc.sendFx.type = model::EffectType::Compressor;
     sc.sendFx.lookAhead = true;
-    sc.masterFx.type = model::EffectType::InsertDelay; // an insert-only type: Off on the Master
+    sc.masterFx.type = model::EffectType::InsertDelay; // a track delay can also run on a bus
     sc.masterFx.bypass = true;
     const auto st = sceneState(*p, 3, bank, kQuirkProfileReference);
     CHECK(st.scene == 3);
@@ -155,7 +155,7 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     CHECK(snd.type == typeIndexOf(bank.types(SlotKind::Send), "compressor"));
     CHECK((snd.optionMask & 1u) == 1u);
     CHECK(snd.options[0] == 1);
-    CHECK(st.slot[kMasterSlot].type == -1);
+    CHECK(st.slot[kMasterSlot].type == typeIndexOf(bank.types(SlotKind::Master), "delay"));
     CHECK(st.slot[kMasterSlot].bypass == 1);
     CHECK(st.slot[static_cast<std::size_t>(insertSlot(0, 0))].type == -1);
     // installed: the bank runs what the model says
@@ -169,7 +169,7 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     CHECK(bank.fxMode() == FxMode::Master);
 }
 
-TEST_CASE("fx.model: the SP-16 APP effects run on the inserts only; CLIP and SYNC reach their option", "[fx][bank]")
+TEST_CASE("fx.model: the SP-16 APP effects run in inserts and buses; CLIP and SYNC reach their option", "[fx][bank]")
 {
     FxSlotBank bank;
     banktest::build(bank);
@@ -183,7 +183,8 @@ TEST_CASE("fx.model: the SP-16 APP effects run on the inserts only; CLIP and SYN
         s.type = t;
         CHECK(settingsOf(s, SlotKind::Insert, ins).type == typeIndexOf(ins, effectIdOf(t)));
         CHECK(settingsOf(s, SlotKind::Insert, ins).type >= 0);
-        CHECK(settingsOf(s, SlotKind::Send, snd).type == -1); // not a bus effect: Off there
+        CHECK(settingsOf(s, SlotKind::Send, snd).type == typeIndexOf(snd, effectIdOf(t)));
+        CHECK(settingsOf(s, SlotKind::Send, snd).type >= 0);
     }
     // TRANSIENT's CLIP is the model's type1, the descriptor's option 0 (fx::Transient::kOptClip)
     model::EffectSlot tr;
@@ -671,4 +672,35 @@ TEST_CASE("fx.bank: second STOP fades out, clears the effects and fades back in 
     CHECK(((feed.runningMask >> kMasterSlot) & 1u) == 1u);
     CHECK(feed.current[kMasterSlot] == 0);
     CHECK(feed.current[kSendSlot] == -1);
+}
+
+TEST_CASE("fx.bank: FX3, SEND and MASTER run the new effects on their own signals", "[fx][bank]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    model::EffectSlot effect;
+    effect.type = model::EffectType::ChannelEq;
+    effect.params = {0.0, 0.5, 0.5, 0.5, 0.5, 0.75}; // Output alone adds 7.5 dB.
+    FxSlotState scene;
+    scene.slot[static_cast<std::size_t>(insertSlot(1, 2))] =
+        settingsOf(effect, SlotKind::Insert, bank.types(SlotKind::Insert));
+    scene.slot[kSendSlot] = settingsOf(effect, SlotKind::Send, bank.types(SlotKind::Send));
+    scene.slot[kMasterSlot] = settingsOf(effect, SlotKind::Master, bank.types(SlotKind::Master));
+    bank.applyScene(scene);
+
+    Block input, insert, send, master, other;
+    input.fill(0.1f, -0.05f);
+    for (int block = 0; block < 16; ++block)
+    {
+        insert = send = master = other = input;
+        bank.processInsert(1, insert.l, insert.r);
+        bank.processInsert(0, other.l, other.r);
+        bank.processSend(send.l, send.r);
+        bank.processMaster(master.l, master.r);
+    }
+    const float expected = input.l[17] * std::pow(10.0f, 7.5f / 20.0f);
+    CHECK(insert.l[17] == Catch::Approx(expected));
+    CHECK(send.l[17] == Catch::Approx(expected));
+    CHECK(master.l[17] == Catch::Approx(expected));
+    CHECK(equal(input, other));
 }

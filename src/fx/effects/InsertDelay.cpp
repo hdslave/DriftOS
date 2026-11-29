@@ -202,7 +202,7 @@ constexpr std::string_view kInsertDelayOptions[] = {"fx.delay.sync", "fx.delay.t
 const fx::EffectDescriptor fx::effects::kInsertDelayEffect{
     .id = "delay",
     .name = "DELAY",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.delay.time", "fx.delay.feedback", "fx.delay.hiCut", "", "", "fx.delay.mix"},
     .options = kInsertDelayOptions,
     .visual = "delayTaps",

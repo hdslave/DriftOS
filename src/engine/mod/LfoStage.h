@@ -3,15 +3,14 @@
 //
 // Block order (after the router and the FX step locks, before the sources render):
 //   lfo.process(ctx, scene, router.blockEvents(), matrix)   restarts (transport start, triggers per MODE / TRIGGER
-//                     ON), step locks of LfoSpeed / LfoDepth / LfoPhase, one advanceBlock per LFO, then
-//                     ModMatrix::set(track, destination, Lfo, Offset, lfoOut · depth) — or clear() when the LFO is
-//                     bypassed, has no destination or depth 0
+//                     ON), step locks of LfoSpeed / LfoDepth / LfoPhase, and one advanceBlock per LFO. Each active
+//                     destination receives the waveform at its own depth. Bypass clears both routes.
 //   sink.beginBlock(); matrix.applyBlock(fxBank, sink)
 //
 // Values (per scene and track, model::Lfo through fromModel; typed setters, no string ids on the audio thread):
-// speed 0–127 (fine 0.1), depth 0–127, phase 0–127, shape (model::LfoShape), destination (a ParamId resolved from the
-// model's key on the message thread; kNoDest = none), sync, mode FREE / TRIGGER / ONE SHOT, trigger on PAD / STEP /
-// PAD & STEP, random start 0–127, bypass. A scene switch reconfigures the LFOs and keeps their phases running.
+// Speed 0–127 (fine 0.1), depth 0–127, second depth −64…63, phase 0–127, shape, two destination ParamIds resolved
+// from the model keys on the message thread, sync, mode, trigger on, random start, and bypass. A scene switch
+// reconfigures the LFOs and keeps their phases running.
 //
 // Trigger (LFO-007): FREE runs from transport start and never restarts on triggers; TRIGGER restarts at the phase
 // offset on the chosen triggers — PAD: On hits of pads, MIDI and the strip's REPEAT; STEP: sequencer On / Half steps
@@ -53,10 +52,10 @@ struct LfoParams // [scene][track]; the catalogue's defaults
     model::LfoTriggerMode mode = model::LfoTriggerMode::Retrigger;
     model::LfoTriggerOn triggerOn = model::LfoTriggerOn::Pad;
     bool sync = false, bypass = false;
-    params::ParamId destination = kNoDest;
+    params::ParamId destination = kNoDest, destination2 = kNoDest;
+    std::int8_t depth2 = 0;
 
-    // The model's values; `dest` = its destination key resolved by the caller (message thread).
-    static LfoParams fromModel(const model::Lfo& l, params::ParamId dest) noexcept;
+    static LfoParams fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2 = kNoDest) noexcept;
     friend bool operator== (const LfoParams&, const LfoParams&) = default;
 };
 
@@ -98,6 +97,7 @@ private:
     std::array<Lfo, kTracks> lfo_ {};
     std::array<Locks, kTracks> locks_ {};
     std::array<params::ParamId, kTracks> applied_ {}; // the destination the matrix holds for each LFO
+    std::array<params::ParamId, kTracks> applied2_ {};
     std::array<float, kTracks> amount_ {};
     std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (exp2 only on change)
     std::uint16_t dirty_ = 0xFFFF;                     // bit t = reconfigure LFO t at the next process()

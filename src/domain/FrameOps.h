@@ -19,6 +19,10 @@ const model::AfsSettings& afsOf(const model::Project&, int scene) noexcept;
 // Sets them where afsOf reads them (one undo step; null when nothing changes).
 std::unique_ptr<edit::Command> setAfs(const model::Project&, int scene, const model::AfsSettings&);
 
+// One undo step for the key and the roots/scales of the tracks that follow it.
+std::unique_ptr<edit::Command> setMasterKey(const model::Project&, int index);
+std::unique_ptr<edit::Command> setMasterKeyFollow(const model::Project&, base::Scope, int mode);
+
 // SEQ-042 record quantise as BPM/QUANTIZE lists it: OFF, 1/32, 1/16T, 1/16, 1/8T, 1/8. The model's PAD QUANTIZE
 // (model::QuantizeUnit, what the engine's recorder follows) holds OFF and 1/16 (STEP) exactly; the sub-step grids
 // have no model value yet (a known model gap): they record on the 1/16 grid and the index is remembered by the app.

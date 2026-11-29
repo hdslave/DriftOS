@@ -2,6 +2,7 @@
 // a float32 rounding here (float + − × ÷ of two floats equal the model's double operation rounded once; its double
 // steps — the curve pow and the target sum — are written out in double).
 #include "base/Limits.h"
+#include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
 #include "fx/effects/Ducker.h"
 
@@ -523,7 +524,7 @@ void Ducker::process(float* left, float* right, const ProcessContext& ctx) noexc
 const fx::EffectDescriptor fx::effects::kDuckerEffect{
     .id = "ducker",
     .name = "DUCKER",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.ducker.attack", "fx.ducker.attackCurve", "fx.ducker.release", "fx.ducker.releaseCurve", "",
                "fx.ducker.depth"},
     .options = fx::effects::kDuckerOptions,

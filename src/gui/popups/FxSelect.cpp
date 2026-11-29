@@ -108,7 +108,8 @@ FxSlot shownSlot(ScreenHost& h)
 {
     const auto id = h.current().id;
     const auto* view = h.viewAs<FxSelectView>("fx.select");
-    return id == "track.fx2"     ? FxSlot::Fx2
+    return id == "track.fx3"     ? FxSlot::Fx3
+           : id == "track.fx2"     ? FxSlot::Fx2
            : id == "mixer.busFx" ? (view != nullptr ? view->busPage : FxSlot::Send)
                                  : FxSlot::Fx1;
 }

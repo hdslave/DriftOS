@@ -4,6 +4,7 @@
 #include "engine/mix/Mixer.h"
 #include "engine/sources/SourceBank.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace engine::mod
@@ -30,7 +31,7 @@ bool stepTrigger(const notes::NoteEvent& e) noexcept
 }
 } // namespace
 
-LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest) noexcept
+LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2) noexcept
 {
     LfoParams p;
     p.speed = clampF(static_cast<float>(l.speed), 0.0f, model::lfo::kKnobMax);
@@ -43,6 +44,8 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest) noexce
     p.sync = l.sync;
     p.bypass = l.bypass;
     p.destination = dest;
+    p.destination2 = dest2;
+    p.depth2 = static_cast<std::int8_t>(std::clamp(l.depth2, -64, 63)); // lint-ok: the signed second depth
     return p;
 }
 
@@ -54,6 +57,7 @@ void LfoStage::prepare(double sampleRate) noexcept
     amount_ = {};
     speedSet_.fill(-1.0f);
     applied_.fill(kNoDest); // the engine prepares the matrix (all slots cleared) together with the stage
+    applied2_.fill(kNoDest);
     dirty_ = 0xFFFF;
 }
 
@@ -191,6 +195,13 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             applied_[i] = dest;
             amount_[i] = v * l.depth();
         }
+        const auto dest2 = p.bypass || p.depth2 == 0 ? kNoDest : p.destination2;
+        auto& prev = applied2_[i];
+        if (prev < kNoDest && prev != dest2)
+            matrix.clear(t, prev, ModSource::LfoSecond);
+        const float depth2 = static_cast<float>(p.depth2) * (p.depth2 < 0 ? 1.0f / 64.0f : 1.0f / 63.0f); // lint-ok: signed depth scaling
+        prev = dest2 < kNoDest && matrix.set(t, dest2, ModSource::LfoSecond, ModKind::Offset, v * depth2)
+                 ? dest2 : kNoDest;
     }
     dirty_ = 0;
 }
@@ -262,6 +273,7 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(lfo_[i], lfo_[j]);
     std::swap(locks_[i], locks_[j]);
     std::swap(applied_[i], applied_[j]);
+    std::swap(applied2_[i], applied2_[j]);
     std::swap(amount_[i], amount_[j]);
     std::swap(speedSet_[i], speedSet_[j]);
     dirty_ = exchangeBits(dirty_, static_cast<int>(i), static_cast<int>(j));

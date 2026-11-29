@@ -92,6 +92,12 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
         c.lost(path + ".effectType", std::string(name), "Off", "an SP-16 APP effect (no stock counterpart)", As);
         out.type = "Off";
     }
+    else if (! insert && (in.type == model::EffectType::InsertDelay || in.type == model::EffectType::Ducker))
+    {
+        const auto busName = in.type == model::EffectType::InsertDelay ? "TRACK DELAY" : "DUCKER";
+        c.lost(path + ".effectType", busName, "Off", "the stock bus cannot run this insert", As);
+        out.type = "Off";
+    }
     else if (in.type == model::EffectType::Plugin)
     {
         c.lost(path + ".effectType", "PLUGIN", "Off", "a hosted CLAP effect (no stock counterpart)", As);
@@ -171,7 +177,7 @@ std::optional<std::int64_t> lfoId(const std::string& key, const model::Track& t)
     if (key.size() != kKeyLength || ! key.starts_with("fx") || key[3] != '.' || key[4] != 'p')
         return std::nullopt;
     const int unit = key[2] - '0', knob = key[5] - '1';
-    if (unit < 1 || unit > base::kInsertsPerTrack || knob < 0 || knob >= base::kKnobs)
+    if (unit < 1 || unit > ir::kStockInserts || knob < 0 || knob >= base::kKnobs)
         return std::nullopt;
     const auto effect = t.insertFx[static_cast<std::size_t>(unit - 1)].type;
     for (std::size_t row = 0; row < std::size(kModRows); ++row)
@@ -320,11 +326,13 @@ void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& sa
                                                                : 60;
     ms.rootNote = in.midiScale.rootNote;
 
-    for (std::size_t k = 0; k < in.insertFx.size(); ++k)
+    for (std::size_t k = 0; k < out.insertFx.size(); ++k)
     {
         auto& fx = out.insertFx[k] ? *out.insertFx[k] : out.insertFx[k].emplace();
         effectToIr(c, in.insertFx[k], fx, path + kArrow + "FX" + std::to_string(k + 1), true);
     }
+    if (in.insertFx.back().type != model::EffectType::Off)
+        c.lost(path + kArrow + "FX3", "active insert", "", "stock projects have two insert slots", As);
     auto& sd = out.send ? *out.send : out.send.emplace();
     sd.channel = in.send.channel;
     sd.amount = in.send.amount;
@@ -344,6 +352,8 @@ void trackToIr(Ctx& c, const model::Track& in, ir::Track& out, const Samples& sa
         l.destination = 0;
     }
     l.shape = std::string(*spelling(in.lfo.shape, kShapes));
+    if (! in.lfo.destination2.empty())
+        c.lost(lp + "destination2", in.lfo.destination2, "", "second LFO routing uses the native project format", As);
     l.triggerMode = std::string(*spelling(in.lfo.triggerMode, kLfoTriggerModes));
     {
         // Observed: "Pad", "Full" (STEP); FULL & HALF assumed "FullAndHalf"; the spec's "Step"/"Both" when the
@@ -693,17 +703,47 @@ ir::Project toIr(Ctx& c, const model::Project& p, const ir::Project& orig, int o
             rt.output[t] = std::string(*spelling(sc.tracks[t].output, kOutputs));
     }
 
-    // Arrangement: not exported (the record layout is not confirmed); a fresh file gets the default one.
-    if (! p.arrangement.sections.empty())
-        c.lost("Arrangement", std::to_string(p.arrangement.sections.size()) + " rows", "",
-               "the arranger is not exported: its stock record layout is not confirmed", Doc);
-    if (! out.arrangement)
+    if (p.settings.masterKey != 0)
+        c.lost("Project.MasterKey", "set", "", "stock has no project-wide key setting", As);
+    auto& arrangement = out.arrangement ? *out.arrangement : out.arrangement.emplace();
+    const auto count = std::min<std::size_t>(p.arrangement.sections.size(), kSectionCount);
+    // A fresh stock arrangement uses one default row. Keep a source with an explicit empty arrangement as written.
+    const auto length = count == 0 && arrangement.length != 0 ? std::size_t{1} : count;
+    std::vector<SectionRecord> rows(static_cast<std::size_t>(kSectionCount));
+    for (std::size_t i = 0; i < count; ++i)
     {
-        auto& a = out.arrangement.emplace();
-        a.length = 1;
-        const std::vector<SectionRecord> rec(static_cast<std::size_t>(kSectionCount));
-        a.sections = Var::ofBinary(encodeSections(rec));
+        const auto& section = p.arrangement.sections[i];
+        const auto bpm = section.bpm.value_or(0);
+        const double stockBpm = std::isfinite(bpm) && bpm > 0 ? std::clamp(bpm, 60.0, 220.0) : 0.0;
+        const int repeats = std::clamp(section.repeats, 1, 32);
+        if (repeats != section.repeats || stockBpm != bpm)
+        {
+            const auto path = "Arrangement[" + std::to_string(i + 1) + "]";
+            if (repeats != section.repeats)
+                c.approx(path + ".repeats", std::to_string(section.repeats), std::to_string(repeats),
+                         "stock supports 1 to 32 repeats", As);
+            if (stockBpm != bpm)
+                c.approx(path + ".bpm", std::to_string(bpm), std::to_string(stockBpm),
+                         "stock supports fixed tempos from 60 to 220 BPM", As);
+        }
+        rows[i] = SectionRecord::row(std::clamp(section.scene, 0, base::kScenes - 1),
+                                     std::clamp(section.pattern, 0, base::kPatterns - 1), repeats,
+                                     static_cast<float>(stockBpm));
     }
+    if (count < p.arrangement.sections.size())
+        c.lost("Arrangement", std::to_string(p.arrangement.sections.size()), std::to_string(count),
+               "stock row limit", Doc);
+    // Keep the original compressed blob (including its unused rows and flags) when the playable rows match.
+    bool unchanged = false;
+    if (arrangement.sections && arrangement.length == static_cast<std::int64_t>(length))
+        if (const auto decoded = decodeSections(arrangement.sections->bin); decoded && decoded.value().size() >= length)
+            unchanged = std::equal(rows.begin(), rows.begin() + static_cast<std::ptrdiff_t>(length), decoded.value().begin(),
+                                   [](const auto& a, const auto& b) {
+                return (a.a & 0x00ffffff) == (b.a & 0x00ffffff) && a.b == b.b;
+            });
+    arrangement.length = static_cast<std::int64_t>(length);
+    if (! unchanged)
+        arrangement.sections = Var::ofBinary(encodeSections(rows));
 
     auto& rb = out.ribbon ? *out.ribbon : out.ribbon.emplace();
     for (std::size_t u = 0; u < rb.user.size(); ++u)

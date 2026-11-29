@@ -20,6 +20,7 @@
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Message.h"
 #include "gui/widgets/SettingPopup.h"
+#include "base/FxSlot.h"
 #include "params/Params.h"
 
 #include <array>
@@ -169,17 +170,15 @@ std::string_view targetGroup(int id) noexcept
 {
     if (id < 0)
         return {};
-    const int fx1 = static_cast<int>(params::ParamId::Fx1P1), fx2 = static_cast<int>(params::ParamId::Fx2P1);
-    if (id >= fx1 && id < fx1 + base::kKnobs)
-        return "FX1";
-    if (id >= fx2 && id < fx2 + base::kKnobs)
-        return "FX2";
+    if (const int unit = params::fxParamUnit(static_cast<params::ParamId>(id)); unit >= 0)
+        return base::effectSlotTab(base::insertFxSlot(unit));
     return params::spec(static_cast<params::ParamId>(id)).group;
 }
 
 std::unique_ptr<PopupWidget> makeLfoDestination(const PopupSpec& s, ScreenHost& h)
 {
-    const auto* v = h.viewAs<screens::LfoTargetsView>("lfo.targets");
+    const bool second = s.id == "lfo.destination2";
+    const auto* v = h.viewAs<screens::LfoTargetsView>(second ? "lfo.targets2" : "lfo.targets");
     if (v == nullptr)
         return nullptr;
     ListRequest req;
@@ -189,7 +188,7 @@ std::unique_ptr<PopupWidget> makeLfoDestination(const PopupSpec& s, ScreenHost& 
         req.items.push_back({target.name, targetGroup(target.id), {}, target.id});
     req.current = v->none ? 0 : v->current;
     const int t = track0(h);
-    req.onChoose = [&h, t](int, const ListItem& it) { h.command({"lfo.setDestination", t, it.value}); };
+    req.onChoose = [&h, t, second](int, const ListItem& it) { h.command({"lfo.setDestination", t, it.value, second}); };
     return std::make_unique<ListPopup>(std::move(req));
 }
 
@@ -378,6 +377,7 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::Setting, .id = "lfo.setting", .title = "SETTING", .create = &makeLfoSetting});
     r.add({.kind = K::List, .id = "slice.grid", .title = "GRID SLICE", .create = &makeSliceGrid});
     r.add({.kind = K::List, .id = "lfo.destination", .title = "DESTINATION", .create = &makeLfoDestination});
+    r.add({.kind = K::List, .id = "lfo.destination2", .title = "DESTINATION 2", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "motion.addParameter", .title = "ADD PARAMETER", .create = &makeAddParameter});
     r.add({.kind = K::List, .id = "browse.filterType", .title = "FILTER TYPE", .create = &makeFilterType});
     r.add({.kind = K::Setting, .id = "browse.setting", .title = "SETTING", .create = &makeBrowseSetting});

@@ -1,9 +1,9 @@
-// domain/FxEdits for the effects from tristantinus's SP-16 APP: SELECT FX offers them on FX1 / FX2 only (SEND and
-// MASTER refuse them), a new slot takes the knob set's defaults, TAPE ECHO starts with SYNC on and TIME on the SYNC
+// domain/FxEdits for the effects from tristantinus's SP-16 APP: SELECT FX offers them on the three inserts and both buses, a new slot takes the knob set's defaults, TAPE ECHO starts with SYNC on and TIME on the SYNC
 // grid (1/8D, the original's default; an effect whose SYNC starts off keeps its free default), and TRANSIENT's CLIP
 // is the model's type1, kept with the slot and undoable.
 #include "domain/FxEdits.h"
 
+#include "base/FxSlot.h"
 #include "edit/CommandBus.h"
 #include "fx/Knobs.h"
 #include "model/Project.h"
@@ -12,22 +12,20 @@
 
 #include <string>
 
-TEST_CASE("domain: the SP-16 APP effects on FX1 and FX2, never on SEND or MASTER", "[domain][fx]")
+TEST_CASE("domain: the SP-16 APP effects in all FX slots", "[domain][fx]")
 {
     for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
                    model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
-                   model::EffectType::Transient, model::EffectType::TapeEcho})
+                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour})
     {
         INFO("type " << static_cast<int>(t));
-        CHECK(domain::fxTypeAllowed(0, t));
-        CHECK(domain::fxTypeAllowed(1, t));
-        CHECK_FALSE(domain::fxTypeAllowed(2, t));
-        CHECK_FALSE(domain::fxTypeAllowed(3, t));
         edit::CommandBus bus;
-        CHECK(domain::selectFxType(bus, 1, 0, 3, t));
-        CHECK(domain::fxSlotOf(bus.project(), 1, 0, 3).type == t);
-        CHECK_FALSE(domain::selectFxType(bus, 2, 0, 3, t));
-        CHECK(domain::fxSlotOf(bus.project(), 2, 0, 3).type == model::EffectType::Off);
+        for (int slot = 0; slot < base::kFxSlotCount; ++slot)
+        {
+            CHECK(domain::fxTypeAllowed(slot, t));
+            CHECK(domain::selectFxType(bus, slot, 0, 3, t));
+            CHECK(domain::fxSlotOf(bus.project(), slot, 0, 3).type == t);
+        }
     }
 }
 

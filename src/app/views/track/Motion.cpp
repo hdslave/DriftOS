@@ -5,6 +5,7 @@
 // ParamSource (the catalogue's and the FX key layer's setLock).
 #include "app/views/track/FxKeys.h"
 #include "app/views/track/TrackShared.h"
+#include "base/FxSlot.h"
 
 #include "domain/FxEdits.h"
 #include "domain/StepEdits.h"
@@ -24,9 +25,6 @@ namespace app::track
 {
 namespace
 {
-constexpr int kFx1First = static_cast<int>(model::LockSlot::Fx1P1);
-constexpr int kFx2First = static_cast<int>(model::LockSlot::Fx2P1);
-
 bool midiType(model::TrackType t) noexcept
 {
     return t == model::TrackType::Midi || t == model::TrackType::As1;
@@ -64,18 +62,19 @@ struct MotionPart
         const bool midi = midiType(track.type);
         for (int s = 0; s < model::kLockSlotCount; ++s)
         {
-            if (s >= kFx1First && s < kFx2First + base::kKnobs)
+            if (const int unit = model::fxLockUnit(static_cast<model::LockSlot>(s)); unit >= 0)
             {
                 if (midi || sh.fx == nullptr)
                     continue;
-                const int unit = s < kFx2First ? 0 : 1;
                 const auto& fx = track.insertFx[static_cast<std::size_t>(unit)];
                 const auto effect = engine::fxbank::effectIdOf(fx.type);
                 if (effect.empty())
                     continue;
-                const auto key = sh.fx->keyOfKnob(unit, effect, s - (unit == 0 ? kFx1First : kFx2First), fx.sync);
+                const auto slot = base::insertFxSlot(unit);
+                const int knob = s - static_cast<int>(model::fxLockSlot(unit, 0));
+                const auto key = sh.fx->keyOfKnob(static_cast<int>(slot), effect, knob, fx.sync);
                 if (! key.empty())
-                    slots.push_back({s, key, unit == 0 ? std::string_view("FX1") : std::string_view("FX2")});
+                    slots.push_back({s, key, base::effectSlotTab(slot)});
                 continue;
             }
             const auto* spec = bySlot[static_cast<std::size_t>(s)];

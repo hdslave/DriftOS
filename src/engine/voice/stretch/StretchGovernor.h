@@ -26,7 +26,7 @@ namespace engine::voice::stretch
 struct GovernorInput
 {
     int reverb = 0;            // Send FX slot running the Reverb (0/1)
-    int activeInserts = 0;     // non-idle insert slots (32 track inserts, plus a non-Reverb Send FX and the Master FX)
+    int activeInserts = 0;     // non-idle insert slots (the track inserts, plus a non-Reverb Send FX and the Master FX)
     int masterTempoVoices = 0; // voices sounding with a stretcher this block
 };
 

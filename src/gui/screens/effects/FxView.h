@@ -5,6 +5,8 @@
 // descriptors; null = every slot NONE (v1's fresh slots). Edits go through UiCommands (Commands.md).
 #pragma once
 
+#include "base/FxSlot.h"
+
 #include "base/Limits.h"
 
 #include <array>
@@ -13,19 +15,17 @@
 
 namespace gui::screens
 {
-enum class FxSlot : std::uint8_t
-{
-    Fx1,
-    Fx2,
-    Send,
-    Master
-};
+using FxSlot = base::FxSlot;
 
 // Knob-strip tab and SELECT FX title note of a slot (screens/effects.md "Knob strip").
 constexpr std::string_view fxTab(FxSlot s) noexcept
 {
-    constexpr std::string_view t[] = {"FX1", "FX2", "SEND FX", "MASTER FX"};
-    return t[static_cast<int>(s)];
+    return base::effectSlotTab(s);
+}
+constexpr std::string_view fxShiftTab(FxSlot s) noexcept
+{
+    constexpr std::string_view tabs[] = {"FX1 · SHIFT", "FX2 · SHIFT", "SEND FX · SHIFT", "MASTER FX · SHIFT", "FX3 · SHIFT"};
+    return tabs[static_cast<std::size_t>(s)];
 }
 // v1's NONE id; an empty id means the same (FX-091: a fresh slot is Off).
 constexpr bool fxIsNone(std::string_view id) noexcept
@@ -42,7 +42,7 @@ enum class FxMode : std::uint8_t
 };
 constexpr bool fxIsInsert(FxSlot s) noexcept
 {
-    return s == FxSlot::Fx1 || s == FxSlot::Fx2;
+    return base::insertFxUnit(s) >= 0;
 }
 constexpr bool fxActive(FxSlot s, FxMode m) noexcept // the slot runs in FX mode m
 {
@@ -87,7 +87,7 @@ struct FxSlotView
 
 struct FxSlotsView
 {
-    std::array<FxSlotView, 4> slots {}; // by FxSlot
+    std::array<FxSlotView, base::kFxSlotCount> slots {}; // by FxSlot
     FxMode mode = FxMode::Both;         // the current scene's FX mode (the bus page)
     std::uint32_t changes = 0;          // bumps on every change (strips rebind)
 };

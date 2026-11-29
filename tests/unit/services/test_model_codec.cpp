@@ -282,3 +282,33 @@ TEST_CASE("model codec: FX SHIFT settings are sparse and survive native project 
     CHECK(report.warnings.empty());
     CHECK(*saved == *p);
 }
+
+
+TEST_CASE("model codec: FX3 settings and locks and expanded bus types round trip", "[services][codec][fx3]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[0].insertFx[2].type = model::EffectType::TapeEcho;
+    scene.tracks[0].insertFx[2].params[5] = 0.25;
+    scene.patterns[0].setLock({0, 0, model::LockSlot::Fx3P6, 0.9, model::LockChange::Revert});
+    scene.sendFx.type = model::EffectType::ChannelEq;
+    scene.sendFx.shiftParams.emplace();
+    scene.masterFx.type = model::EffectType::InsertDelay;
+    DecodeReport report;
+    auto restored = roundTrip(*project, report);
+    CHECK(report.warnings.empty());
+    CHECK(*restored == *project);
+}
+
+TEST_CASE("model codec: an LFO's second destination and signed depth round trip", "[services][codec][lfo2]")
+{
+    auto project = model::newProject();
+    auto& lfo = project->scenes[0].tracks[0].lfo;
+    lfo.destination = "playback.pitch";
+    lfo.destination2 = "fx3.p1";
+    lfo.depth2 = -64;
+    DecodeReport report;
+    auto restored = roundTrip(*project, report);
+    CHECK(report.warnings.empty());
+    CHECK(restored->scenes[0].tracks[0].lfo == lfo);
+}

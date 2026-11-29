@@ -361,7 +361,7 @@ private:
         strip.columns = s.columns;
         strip.shiftColumns = s.shiftColumns;
         const bool hasShift = std::any_of(shiftColumns_.begin(), shiftColumns_.end(), [](auto* spec) { return spec != nullptr; });
-        strip.shiftTab = hasShift ? (slot_ == FxSlot::Fx1 ? "FX1 · SHIFT" : "FX2 · SHIFT") : "";
+        strip.shiftTab = hasShift ? fxShiftTab(slot_) : std::string_view {};
         host_->bindStrip(&strip);
         // Visual: keep the renderer while the kind is unchanged (CHORUS → PHASER keeps the lfoCurve).
         const std::string_view kind = fxIsNone(s.effect) ? std::string_view {} : s.visual;
@@ -624,7 +624,7 @@ private:
             if (const auto* s = optionSpecs_[i])
                 in.options[i] = static_cast<int>(std::lround(value(sv.options[i].key) - s->minValue));
         in.sync = sv.sync;
-        in.bus = ! fxIsInsert(slot_);
+        in.bus = sv.effect != "delay" && ! fxIsInsert(slot_);
         in.bpm = std::strtod(st.bpm.text, nullptr);
         if (in.bpm <= 0)
             in.bpm = 120;
@@ -856,7 +856,9 @@ std::unique_ptr<Widget> makeEffectPanel(const ScreenSpec& s, const BodyArgs& a)
     if (s.id == "mixer.busFx" && a.host != nullptr) // the page MIXER asked for ("mixer.busPage"), else the last shown
         if (const auto* v = a.host->viewAs<MixerView>("mixer"))
             busPage() = v->busPage != 0 ? FxSlot::Master : FxSlot::Send;
-    const auto slot = s.id == "track.fx2" ? FxSlot::Fx2 : s.id == "mixer.busFx" ? busPage() : FxSlot::Fx1;
+    const auto slot = s.id == "track.fx3" ? FxSlot::Fx3
+                    : s.id == "track.fx2" ? FxSlot::Fx2
+                    : s.id == "mixer.busFx" ? busPage() : FxSlot::Fx1;
     return std::make_unique<EffectPanel>(a, slot);
 }
 } // namespace
@@ -880,6 +882,14 @@ void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = {},
                             .bodyComponent = "EffectPanel",
                             .strip = {"FX2", {}}});
+    screens.add(ScreenSpec {.id = "track.fx3",
+                            .title = "FX3",
+                            .parent = "track.menu",
+                            .body = BodyTemplate::Full,
+                            .contextBar = ContextBarKind::TrackContext,
+                            .rail = {},
+                            .bodyComponent = "EffectPanel",
+                            .strip = {"FX3", {}}});
     screens.add(ScreenSpec {.id = "mixer.busFx",
                             .title = "MASTER/SEND FX",
                             .parent = "mixer",

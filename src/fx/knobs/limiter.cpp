@@ -60,5 +60,5 @@ constexpr EffectParamDef kParams[] = {
 };
 } // namespace
 
-const EffectParamSet kLimiterParamSet{"limiter", kParams, {}, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kLimiterParamSet{"limiter", kParams, {}, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

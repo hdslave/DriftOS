@@ -125,6 +125,9 @@ TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot
 {
     Rig rig;
     auto p = withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap");
+    auto& fx3 = p->scenes[2].tracks[kTrack].insertFx[2];
+    fx3.type = model::EffectType::Plugin;
+    fx3.plugin.id = "test.stereo";
     rig.bus.replaceProject(std::move(p));
     float load = 0.79f;
     auto options = rig.options();
@@ -136,6 +139,7 @@ TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot
     CHECK_FALSE(host.checkSelection(0, false));
     CHECK(host.checkSelection(0, true));
     CHECK(host.checkSelection(1, false));
+    CHECK_FALSE(host.checkSelection(2, false)); // a saved FX3 assignment counts before it is live
     load = 0.8f;
     CHECK_FALSE(host.checkSelection(0, true));
     CHECK_FALSE(host.checkSelection(1, false));

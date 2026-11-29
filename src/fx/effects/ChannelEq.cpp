@@ -219,7 +219,7 @@ void ChannelEq::process(float* left, float* right, const ProcessContext&) noexce
 const fx::EffectDescriptor fx::effects::kChannelEqEffect{
     .id = "channeleq",
     .name = "CHANNEL EQ",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.channeleq.locut", "fx.channeleq.low", "fx.channeleq.midfreq", "fx.channeleq.mid",
                "fx.channeleq.high", "fx.channeleq.output", "fx.channeleq.hicut", "fx.channeleq.lofreq",
                "fx.channeleq.midq", "fx.channeleq.hifreq"},

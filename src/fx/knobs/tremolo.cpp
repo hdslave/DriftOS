@@ -58,5 +58,5 @@ constexpr EffectOptionDef kOptions[] = {
 };
 } // namespace
 
-const EffectParamSet kTremoloParamSet{"tremolo", kParams, kOptions, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kTremoloParamSet{"tremolo", kParams, kOptions, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

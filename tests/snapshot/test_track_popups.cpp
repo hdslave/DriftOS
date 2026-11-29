@@ -142,6 +142,13 @@ TEST_CASE("track popups: DESTINATION and ADD PARAMETER choose through the app's 
     REQUIRE(fx.sent.size() == 1);
     CHECK(fx.sent[0] == "lfo.setDestination 0 3 0");
 
+    fx.views["lfo.targets2"] = &lfo;
+    REQUIRE(fx.shell->open("lfo.destination2"));
+    fx.settle();
+    fx.selector(hal::ControlEvent::Kind::Press);
+    REQUIRE(fx.sent.size() == 2);
+    CHECK(fx.sent[1] == "lfo.setDestination 0 7 1");
+
     const std::vector<gui::screens::MotionSlot> slots {{0, "track.volume", "MIXER"}, {4, "playback.pitch", "PLAYBACK"}};
     gui::screens::MotionView motion;
     motion.slots = slots;
@@ -150,8 +157,8 @@ TEST_CASE("track popups: DESTINATION and ADD PARAMETER choose through the app's 
     REQUIRE(fx.shell->open("motion.addParameter"));
     fx.settle();
     fx.selector(hal::ControlEvent::Kind::Press);
-    REQUIRE(fx.sent.size() == 2);
-    CHECK(fx.sent[1] == "motion.addLane 0 4 0");
+    REQUIRE(fx.sent.size() == 3);
+    CHECK(fx.sent[2] == "motion.addLane 0 4 0");
 }
 
 TEST_CASE("track popups: SCALE writes its parameter, the leave question sends DISCARD", "[popups]")
@@ -169,6 +176,27 @@ TEST_CASE("track popups: SCALE writes its parameter, the leave question sends DI
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 1);
     CHECK(fx.sent[0] == "sampling.discard 0 0 0");
+}
+
+TEST_CASE("LFO SHIFT binds the second destination and depth while retaining fine speed", "[popups][lfo2]")
+{
+    PopupFixture fx;
+    const std::vector<gui::screens::LfoTarget> targets {{"NONE", -1}, {"PITCH", 7}};
+    gui::screens::LfoTargetsView lfo;
+    lfo.targets = targets;
+    fx.views["lfo.targets2"] = &lfo;
+    REQUIRE(fx.shell->open("track.lfo"));
+    fx.settle();
+    const auto scope = fx.shell->state().trackScope();
+    fx.values.set("lfo.speed", scope, 21.0f);
+    fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, fx.now);
+    fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob4, .value = 1}, fx.now);
+    fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob5, .value = -5}, fx.now);
+    fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob1, .value = 1}, fx.now);
+    REQUIRE(fx.sent.size() == 1);
+    CHECK(fx.sent[0] == "lfo.setDestination 0 7 1");
+    CHECK(fx.values.get("lfo.depth2", scope) == -5.0f);
+    CHECK(fx.values.get("lfo.speed", scope) == Catch::Approx(21.1f));
 }
 
 TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the command id", "[popups]")

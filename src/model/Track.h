@@ -130,6 +130,8 @@ struct Lfo // LfoData
     double speed = 21.0; // the stock default
     int depth = 63, phaseOffset = 0; // depth: the stock default
     std::string destination {}; // a parameter key ("" = none); the importer maps stock destination ids
+    std::string destination2 {};
+    int depth2 = 0; // signed amount for the second destination
     LfoShape shape = LfoShape::Sine;
     LfoTriggerMode triggerMode = LfoTriggerMode::Retrigger; // the stock default (TRIGGER)
     LfoTriggerOn triggerOn = LfoTriggerOn::Pad;
@@ -230,6 +232,7 @@ struct Track
     PluginInstrument plugin {};
     std::vector<MotionLane> motion {};
     Unknown unknown {};
+    int masterKeyFollow = 0; // Auto, Follow, Off
     friend bool operator== (const Track&, const Track&) = default;
 };
 } // namespace model

@@ -1,8 +1,11 @@
 #include "domain/FrameOps.h"
 
 #include "edit/ChangeSet.h"
+#include "edit/Commands.h"
 #include "engine/fx/FxModel.h"
 #include "fx/EffectRegistry.h"
+#include "model/Scales.h"
+#include "params/MasterKey.h"
 
 #include <algorithm>
 #include <optional>
@@ -47,10 +50,58 @@ private:
     int scene_;
     model::AfsSettings value_;
 };
+int rootInOctave(int value, int pitchClass, int lo, int hi) noexcept
+{
+    const int shifted = std::clamp(value, lo, hi) + 6;
+    const int octave = (shifted < 0 ? shifted - 11 : shifted) / 12;
+    int next = 12 * octave + (pitchClass > 5 ? pitchClass - 12 : pitchClass);
+    if (next < lo)
+        next += 12;
+    if (next > hi)
+        next -= 12;
+    return next;
+}
+
+int pairedScale(int scale, bool minor) noexcept
+{
+    constexpr int pairs[][2] = {{1, 6}, {8, 9}, {14, 15}}; // Ionian/Aeolian, pentatonic, blues
+    for (const auto& pair : pairs)
+        if (scale == pair[0] || scale == pair[1])
+            return pair[minor ? 1 : 0];
+    return scale;
+}
+
+void setParam(edit::CommandGroup& edits, params::ParamId id, base::Scope where, int now, int next)
+{
+    if (next != now)
+        edits.add(std::make_unique<edit::SetParam>(id, where, next, edit::Coalesce::No));
+}
+
+void followKey(edit::CommandGroup& edits, const model::Track& t, base::Scope where, int key, int mode)
+{
+    if (key <= 0 || key > params::masterKey::kLast || mode == 2)
+        return;
+    const bool midi = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
+    const int scale = midi ? t.midiScale.type : t.padScale.type;
+    if (mode == 0 && scale == 0) // Auto leaves chromatic tracks free
+        return;
+    const int root = params::masterKey::pitchClass(key);
+    if (midi)
+        setParam(edits, params::ParamId::MidiScaleRoot, where, t.midiScale.rootNote,
+                 rootInOctave(t.midiScale.rootNote, root, 0, 119));
+    else if (t.playback.stretch != model::StretchMode::Resample)
+        setParam(edits, params::ParamId::ScaleKey, where, t.padScale.keyShift,
+                 rootInOctave(t.padScale.keyShift, root, model::scales::kMinKeyShift, model::scales::kMaxKeyShift));
+    const auto id = midi ? params::ParamId::MidiScaleType : params::ParamId::ScaleType;
+    setParam(edits, id, where, scale, pairedScale(scale, params::masterKey::minor(key)));
+}
+
 } // namespace
 
 std::string_view effectName(model::EffectType t) noexcept
 {
+    if (t == model::EffectType::InsertDelay)
+        return "TRACK DELAY";
     const auto id = engine::fxbank::effectIdOf(t);
     if (id.empty())
         return "NONE";
@@ -71,6 +122,37 @@ std::unique_ptr<edit::Command> setAfs(const model::Project& p, int scene, const 
     if (afsOf(p, s) == value)
         return nullptr;
     return std::make_unique<SetAfs>(s, value);
+}
+
+std::unique_ptr<edit::Command> setMasterKey(const model::Project& p, int index)
+{
+    if (index < 0 || index > params::masterKey::kLast)
+        return nullptr;
+    auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY");
+    setParam(*edits, params::ParamId::ProjectMasterKey, base::Scope::project(), p.settings.masterKey, index);
+    if (index != 0)
+        for (const auto scene : base::all<base::SceneIndex>())
+            for (const auto track : base::all<base::TrackIndex>())
+            {
+                const auto& t = p.scenes[at(scene.value())].tracks[at(track.value())];
+                followKey(*edits, t, base::Scope::ofTrack(scene, track), index, t.masterKeyFollow);
+            }
+    if (edits->empty())
+        return nullptr;
+    return edits;
+}
+
+std::unique_ptr<edit::Command> setMasterKeyFollow(const model::Project& p, base::Scope where, int mode)
+{
+    if (! where.isTrack() || mode < 0 || mode > 2)
+        return nullptr;
+    const auto& t = p.scenes[at(where.scene.value())].tracks[at(where.track.value())];
+    auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY FOLLOW");
+    setParam(*edits, params::ParamId::TrackMasterKeyFollow, where, t.masterKeyFollow, mode);
+    followKey(*edits, t, where, p.settings.masterKey, mode);
+    if (edits->empty())
+        return nullptr;
+    return edits;
 }
 
 model::QuantizeUnit recordQuantizeUnit(int index) noexcept

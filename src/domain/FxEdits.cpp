@@ -147,7 +147,10 @@ double tempoOf(const model::Project& p, int scene) noexcept
 
 std::uint8_t fxSlotBit(int slot) noexcept
 {
-    return (slot & 3) < 2 ? fx::kSlotInsert : ((slot & 3) == 2 ? fx::kSlotSend : fx::kSlotMaster);
+    const auto kind = static_cast<base::FxSlot>(slot);
+    if (base::insertFxUnit(kind) >= 0)
+        return fx::kSlotInsert;
+    return kind == base::FxSlot::Send ? fx::kSlotSend : fx::kSlotMaster;
 }
 
 const model::EffectSlot& fxSlotOf(const model::Project& p, int slot, int scene, int track) noexcept
@@ -334,23 +337,18 @@ bool setFxPluginState(edit::CommandBus& bus, int slot, int scene, int track, con
 
 int fxEngineSlot(int slot, int track) noexcept
 {
-    switch (slot & 3)
-    {
-    case 0:
-    case 1:
-        return engine::fxbank::insertSlot(track & (base::kTracks - 1), slot & 1);
-    case 2:
-        return engine::fxbank::kSendSlot;
-    default:
-        return engine::fxbank::kMasterSlot;
-    }
+    const auto kind = static_cast<base::FxSlot>(slot);
+    const int unit = base::insertFxUnit(kind);
+    if (unit >= 0)
+        return engine::fxbank::insertSlot(track & (base::kTracks - 1), unit);
+    return kind == base::FxSlot::Send ? engine::fxbank::kSendSlot : engine::fxbank::kMasterSlot;
 }
 
 void fxSlotOfEngine(int engineSlot, int& slot, int& track) noexcept
 {
     if (engineSlot >= 0 && engineSlot < engine::fxbank::kInsertSlots)
     {
-        slot = engineSlot % engine::fxbank::kInsertUnits;
+        slot = static_cast<int>(base::insertFxSlot(engineSlot % engine::fxbank::kInsertUnits));
         track = engineSlot / engine::fxbank::kInsertUnits;
         return;
     }

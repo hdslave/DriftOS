@@ -1,6 +1,7 @@
 // The Frame area through app::UiRouter (no GUI, no engine): ARRANGER, SCENE MANAGER, MIXER / AFS and BPM/QUANTIZE
 // commands reach the model as undoable domain edits, and their views read it back.
 #include "app/EngineHost.h"
+#include "app/ModelParamSource.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
@@ -248,4 +249,43 @@ TEST_CASE("EngineHost: on a computer, AFS SEND / AFS RETURN put the analog filte
     host.setLoopPairs(5, 2);         // a pair the device does not have: no loop
     periods(8);
     CHECK_FALSE(host.feed().afsLoop);
+}
+
+
+TEST_CASE("master key retunes following tracks and undoes the project-wide change together", "[app][master-key]")
+{
+    edit::CommandBus bus;
+    auto& p = const_cast<model::Project&>(bus.project());
+    auto& sample = p.scenes[0].tracks[0];
+    auto& midi = p.scenes[1].tracks[1];
+    auto& free = p.scenes[0].tracks[2];
+    sample.padScale.type = 1; // Ionian
+    midi.type = model::TrackType::Midi;
+    midi.midiScale.type = 8; // major pentatonic
+    midi.midiScale.rootNote = 72;
+    free.padScale.keyShift = 5;
+
+    app::ModelParamSource source(bus, nullptr);
+    source.set("project.masterKey", 0, 15.0f); // 8A, A minor
+    CHECK(p.settings.masterKey == 15);
+    CHECK(sample.padScale.type == 6);
+    CHECK(sample.padScale.keyShift == -3);
+    CHECK(midi.midiScale.type == 9);
+    CHECK(midi.midiScale.rootNote == 69);
+    CHECK(free.padScale.keyShift == 5);
+    REQUIRE(bus.undo());
+    CHECK(p.settings.masterKey == 0);
+    CHECK(sample.padScale.type == 1);
+    CHECK(sample.padScale.keyShift == 0);
+    CHECK(midi.midiScale.rootNote == 72);
+    REQUIRE(bus.redo());
+
+    source.set("track.masterKeyFollow", 2, 1.0f); // opt a chromatic track in while the key is active
+    CHECK(free.padScale.keyShift == -3);
+    CHECK(free.padScale.type == 0);
+    source.set("track.masterKeyFollow", 2, 2.0f); // opt out
+    source.set("project.masterKey", 0, 18.0f); // 9B, G major
+    CHECK(sample.padScale.keyShift == -5);
+    CHECK(sample.padScale.type == 1);
+    CHECK(free.padScale.keyShift == -3);
 }

@@ -51,5 +51,5 @@ constexpr EffectOptionDef kOptions[] = {
 };
 } // namespace
 
-const EffectParamSet kAutoPanParamSet{"autopan", kParams, kOptions, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kAutoPanParamSet{"autopan", kParams, kOptions, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

@@ -58,7 +58,7 @@ namespace L = layout;
 namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
-constexpr int kCards = base::kKnobs; // the six module slots (one per knob column)
+constexpr int kCards = base::kKnobs + 1; // the longest module chain
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
@@ -76,7 +76,7 @@ constexpr StripSpec kPlaybackStrip {"PLAYBACK",
 constexpr StripSpec kAmpStrip {"AMP ENVELOPE",
                                {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""}};
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
-    kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}}, kMixerStrip {"MIXER", {}};
+    kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
     // The MIDI track's BANK SELECT / PROG CHANGE values (midi.*)
@@ -129,7 +129,8 @@ constexpr Card kPlayback {"playback", "PLAYBACK", Thumb::Wave, "track.playback",
 constexpr Card kAmp {"ampEnvelope", "AMP ENVELOPE", Thumb::Envelope, "track.ampEnvelope", &kAmpStrip};
 constexpr Card kFx1 {"fx1", "FX1 : NONE", Thumb::Effect, "track.fx1", nullptr};
 constexpr Card kFx2 {"fx2", "FX2 : NONE", Thumb::Effect, "track.fx2", nullptr};
-constexpr Card kMixer {"mixer", "MIXER", Thumb::None, {}, &kMixerStrip, true};
+constexpr Card kFx3 {"fx3", "FX3 : NONE", Thumb::Effect, "track.fx3", nullptr};
+constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
 constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
 constexpr Card kNote {"note", "NOTE", Thumb::Keys, "track.note", &kNoteStrip};
 constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &kCc1Strip, false, 1};
@@ -140,8 +141,8 @@ constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Keys, "track.plugin", 
 constexpr int kModes = 5;
 constexpr Chain kChains[kModes] = {
     // Sample
-    {{kPlayback, kAmp, kFx1, kFx2, kMixer, kLfo},
-     0b0111,
+    {{kPlayback, kAmp, kFx1, kFx2, kFx3, kMixer, kLfo},
+     0b11111,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "LIVE SAMPLING", "sampling.live", {}, &kLiveStrip},
@@ -158,8 +159,8 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
     // Thru
-    {{kNoCard, kNoCard, kFx1, kFx2, kMixer, kLfo},
-     0b0100,
+    {{kNoCard, kNoCard, kFx1, kFx2, kFx3, kMixer, kLfo},
+     0b11100,
      false,
      {Action {AK::Value, "SOURCE", popups::kSourcePopup, "LINE IN", &kSourceStrip, "track.input"}, Action {},
       Action {AK::Toggle, "SOFT LIMITER", {}, {}, &kLimiterStrip, "project.softLimiter"},
@@ -176,8 +177,8 @@ constexpr Chain kChains[kModes] = {
      0},
     // Plugin (a CLAP instrument, PR #16): its sound runs through FX1 → FX2 → MIXER. PRESETS (PR #16's second slot)
     // opens the plug-in's presets, OPEN UI its page.
-    {{kPlugin, kFx1, kFx2, kNoCard, kMixer, kLfo},
-     0b0011,
+    {{kPlugin, kFx1, kFx2, kFx3, kMixer, kLfo},
+     0b1111,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "PRESETS", "plugin.presets", {}, &kPresetsStrip},
@@ -198,8 +199,8 @@ constexpr int kAs1Programs = 99;
 
 // Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, 12 the MUTE MODE button. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
-constexpr int kCard0 = 4, kSeqItem = 10, kMotionItem = 11, kMuteItem = 12, kLastItem = kMuteItem;
-constexpr int kFocusOrder[] = {kMuteItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, kSeqItem, kMotionItem};
+constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kLastItem = kMuteItem;
+constexpr int kFocusOrder[] = {kMuteItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
@@ -241,11 +242,12 @@ public:
         for (int s = 0; s < 4; ++s)
             action(dl, ctx, s, c.actions[static_cast<std::size_t>(s)], focus_ == s);
         const auto lockMask = lockedCards();
-        for (int s = 0; s < kCards; ++s)
+        drawnMixerLevel_ = mixerLevel();
+        for (int s = 0; s < cardCount(); ++s)
             ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
-        for (int s = 0; s < kCards - 1; ++s)
+        for (int s = 0; s < cardCount() - 1; ++s)
             if (c.links & (1u << s))
-                ModuleCard::connector(dl, ctx, s);
+                ModuleCard::connector(dl, ctx, s, compactCards());
         sequence(dl, ctx, c.sequence);
         motionBar(dl, ctx, c.sequence, colour);
     }
@@ -255,7 +257,8 @@ public:
         if (host_ == nullptr)
             return false;
         const auto& st = host_->state();
-        if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0)
+        if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
+            mixerLevel() != drawnMixerLevel_)
             return true;
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
         return v != nullptr && v->changes != pluginChanges_; // the plug-in's values on the strip
@@ -276,6 +279,7 @@ public:
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             moveFocus(e.value);
+            bindFocused();
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -293,7 +297,10 @@ public:
                 if (toggleBypass(i))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
+                {
                     focus_ = i;
+                    bindFocused();
+                }
                 else
                     activate(i); // buttons act on the first tap, cards on the second (UID-155)
                 return true;
@@ -314,13 +321,24 @@ private:
 
     const Chain& chain() const noexcept { return kChains[modeIndex(mode_)]; }
     UiState& state() const noexcept { return host_->state(); }
-    static RectF itemRect(int i) noexcept
+    bool compactCards() const noexcept { return ! chain().cards.back().id.empty(); }
+    int cardCount() const noexcept { return compactCards() ? kCards : kCards - 1; }
+
+    std::array<int, 2> mixerLevel() const noexcept
+    {
+        const auto& level = host_->feeds().track(state().selectedTrack);
+        const float width = ModuleCard::rect(0, compactCards()).w - 56;
+        return {static_cast<int>(width * std::clamp((level.db[0] + 60) / 60, 0.0f, 1.0f)),
+                static_cast<int>(width * std::clamp((level.db[1] + 60) / 60, 0.0f, 1.0f))};
+    }
+
+    RectF itemRect(int i) const noexcept
     {
         return i < kCard0          ? actionRect(i)
                : i == kSeqItem    ? kSequence
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
-                                  : ModuleCard::rect(i - kCard0);
+                                  : ModuleCard::rect(i - kCard0, compactCards());
     }
     bool focusable(int i) const noexcept
     {
@@ -357,8 +375,8 @@ private:
         focus_ = kFocusOrder[at];
     }
 
-    static bool isFx(std::string_view id) noexcept { return id == "fx1" || id == "fx2"; }
-    static FxSlot fxSlot(std::string_view id) noexcept { return id == "fx1" ? FxSlot::Fx1 : FxSlot::Fx2; }
+    static bool isFx(std::string_view id) noexcept { return id == "fx1" || id == "fx2" || id == "fx3"; }
+    static FxSlot fxSlot(std::string_view id) noexcept { return id == "fx1" ? FxSlot::Fx1 : (id == "fx2" ? FxSlot::Fx2 : FxSlot::Fx3); }
     const FxSlotView& fxView(FxSlot s) const noexcept { return fxSlotOf(host_->viewAs<FxSlotsView>("fx.slots"), s); }
 
     const StripSpec* stripOf(int i) const
@@ -391,7 +409,12 @@ private:
         auto& strip = fxStrips_[static_cast<std::size_t>(fxStripIndex_)];
         strip = {fxTab(slot), {}, 0};
         if (! fxIsNone(v.effect))
+        {
             strip.columns = v.columns;
+            strip.shiftColumns = v.shiftColumns;
+            if (std::any_of(v.shiftColumns.begin(), v.shiftColumns.end(), [](auto key) { return ! key.empty(); }))
+                strip.shiftTab = fxShiftTab(slot);
+        }
         return &strip;
     }
     // A FX card follows its slot: a new effect or a SYNC change rebinds the strip while the card stays focused.
@@ -524,10 +547,11 @@ private:
         for (int s = 0; s < kCards; ++s)
         {
             const auto& cd = c.cards[static_cast<std::size_t>(s)];
-            const auto* strip = isFx(cd.id) ? nullptr : cd.strip;
-            if (strip == nullptr)
+            const bool fx = isFx(cd.id);
+            if (! fx && cd.strip == nullptr)
                 continue;
-            for (const auto key : strip->columns)
+            const auto& columns = fx ? fxView(fxSlot(cd.id)).columns : cd.strip->columns;
+            for (const auto key : columns)
                 if (const auto* spec = key.empty() ? nullptr : host_->values().spec(key))
                 {
                     float v = 0;
@@ -543,7 +567,10 @@ private:
         const auto& cd = chain().cards[static_cast<std::size_t>(s)];
         ModuleCardModel m;
         m.slot = s;
+        m.compact = compactCards();
         m.colour = colour;
+        if (cd.thumb == Thumb::Mixer)
+            m.meter = drawnMixerLevel_;
         if (cd.id.empty())
         {
             m.state = ModuleCardModel::State::Empty;
@@ -556,7 +583,7 @@ private:
             const auto slot = fxSlot(cd.id);
             const auto& v = fxView(slot);
             const bool none = fxIsNone(v.effect);
-            auto& buf = fxTitle_[slot == FxSlot::Fx1 ? 0 : 1];
+            auto& buf = fxTitle_[static_cast<std::size_t>(base::insertFxUnit(slot))];
             const auto name = none ? std::string_view("NONE") : (v.name.empty() ? v.effect : v.name);
             std::snprintf(buf.data(), buf.size(), "%.*s : %.*s", static_cast<int>(fxTab(slot).size()),
                           fxTab(slot).data(), static_cast<int>(name.size()), name.data());
@@ -905,7 +932,8 @@ private:
     mutable std::array<StripSpec, 2> fxStrips_ {};
     mutable std::array<char, 48> pluginTitle_ {};
     mutable int fxStripIndex_ = 0;
-    mutable std::array<std::array<char, 40>, 2> fxTitle_ {};
+    mutable std::array<int, 2> drawnMixerLevel_ {};
+    mutable std::array<std::array<char, 40>, base::kInsertsPerTrack> fxTitle_ {};
     mutable SampleView view_ {};
     mutable std::array<FixedText<16>, 4> values_ {}; // lint-ok: text size. BANK SELECT / PROG CHANGE texts
     mutable FixedText<40> motionText_ {};

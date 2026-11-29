@@ -174,6 +174,8 @@ struct MidiMode
     friend bool operator== (const MidiMode&, const MidiMode&) = default;
 };
 
+inline constexpr int kStockInserts = 2;
+
 struct Track
 {
     TrackProps props;
@@ -183,7 +185,7 @@ struct Track
     std::optional<Slice> slice;
     std::optional<Scale> scale;
     std::optional<MidiScale> midiScale;
-    std::array<std::optional<Effect>, base::kInsertsPerTrack> insertFx;
+    std::array<std::optional<Effect>, kStockInserts> insertFx;
     std::optional<Send> send;
     std::optional<Lfo> lfo;
     std::optional<MidiNote> midiNote;

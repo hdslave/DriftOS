@@ -10,6 +10,7 @@
 #include "gui/widgets/WaveformEditor.h"
 #include "gui/core/Widget.h"
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -32,9 +33,11 @@ struct ModuleCardModel
         Effect,
         Lfo,
         Keys,
-        Port
+        Port,
+        Mixer
     };
-    int slot = 0; // 0–5
+    int slot = 0;
+    bool compact = false;
     std::string_view title{};
     Thumb thumb = Thumb::None;
     std::string_view effect{}; // Thumb::Effect: the slot's effect id ("" / "none" = the ⊘ NONE glyph)
@@ -45,6 +48,7 @@ struct ModuleCardModel
     double waveFrom = 0, waveTo = 0;
     float playhead = -1;      // Wave: 0–1 of the thumbnail, < 0 none
     EnvelopeModel envelope{}; // Envelope
+    std::array<int, 2> meter {}; // filled pixels for left and right
     int port = 0;             // Port: CC page number
 };
 
@@ -52,9 +56,13 @@ class ModuleCard
 {
 public:
     static constexpr float kY = 272, kW = 184, kH = 152;
-    static constexpr RectF rect(int slot) noexcept { return {48 + 200.0f * static_cast<float>(slot), kY, kW, kH}; }
+    static constexpr RectF rect(int slot, bool compact = false) noexcept
+    {
+        const float w = compact ? 155 : kW;
+        return {48 + (w + 16) * static_cast<float>(slot), kY, w, kH};
+    }
     static void draw(DrawList&, const UiContext&, const ModuleCardModel&);
-    static void connector(DrawList&, const UiContext&, int slotLeft);
+    static void connector(DrawList&, const UiContext&, int slotLeft, bool compact = false);
     // 1 lpx dashed outline of `r` (empty slots, BYPASS mode), dash 6 / gap 6.
     static void dashedRect(DrawList&, RectF r, std::uint32_t colour);
     // The accent corner triangle of a focused item that opens a screen.

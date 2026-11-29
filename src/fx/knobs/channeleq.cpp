@@ -91,15 +91,15 @@ constexpr EffectParamDef kParams[] = {
     gain("high", "HI GAIN", "HIGH", 4),
     gain("output", "OUTPUT GAIN", "OUTPUT", 5),
     {.key = "hicut", .label = "HI CUT", .shortLabel = "HI CUT", .k = 6, .free = kStep,
-     .defInsert = 1.0f, .format = &fmtHiCut},
+     .defInsert = 1.0f, .defSend = 1.0f, .defMaster = 1.0f, .format = &fmtHiCut},
     {.key = "lofreq", .label = "LO FREQ", .shortLabel = "LO FREQ", .k = 7, .free = kStep,
-     .defInsert = 0.5f, .format = &fmtLoFreq},
+     .defInsert = 0.5f, .defSend = 0.5f, .defMaster = 0.5f, .format = &fmtLoFreq},
     {.key = "midq", .label = "MID Q", .shortLabel = "MID Q", .k = 8, .free = kStep,
-     .defInsert = 0.5f, .format = &fmtMidQ},
+     .defInsert = 0.5f, .defSend = 0.5f, .defMaster = 0.5f, .format = &fmtMidQ},
     {.key = "hifreq", .label = "HI FREQ", .shortLabel = "HI FREQ", .k = 9, .free = kStep,
-     .defInsert = 0.75f, .format = &fmtHiFreq},
+     .defInsert = 0.75f, .defSend = 0.75f, .defMaster = 0.75f, .format = &fmtHiFreq},
 };
 } // namespace
 
-const EffectParamSet kChannelEqParamSet{"channeleq", kParams, {}, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kChannelEqParamSet{"channeleq", kParams, {}, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

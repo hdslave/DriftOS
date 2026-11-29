@@ -15,6 +15,8 @@
 // fx.plugin.selector (a = 0 turn by b / 1 push, c = scope); fx.pluginSelect (popups/Commands.md).
 #pragma once
 
+#include "base/FxSlot.h"
+
 #include "gui/render/DrawList.h"
 #include "gui/screens/plugin/PluginPresets.h"
 
@@ -38,7 +40,7 @@ struct FxPluginSlotView
 
 struct FxPluginView
 {
-    std::array<FxPluginSlotView, 4> slots{}; // by FxSlot
+    std::array<FxPluginSlotView, base::kFxSlotCount> slots{}; // by FxSlot
     std::uint32_t changes = 0;               // bumps when a name, page or the loaded state changes (the panel rebinds)
     // The open EDITOR's screen (null = none open, or not rendered yet): ARGB pixels, `stride` pixels per row.
     const std::uint32_t* pixels = nullptr;
@@ -51,6 +53,6 @@ struct FxPluginView
 inline const FxPluginSlotView& fxPluginOf(const FxPluginView* v, int slot) noexcept
 {
     static constexpr FxPluginSlotView kNone{};
-    return v == nullptr || slot < 0 || slot >= 4 ? kNone : v->slots[static_cast<std::size_t>(slot)];
+    return v == nullptr || ! base::validFxSlot(slot) ? kNone : v->slots[static_cast<std::size_t>(slot)];
 }
 } // namespace gui::screens

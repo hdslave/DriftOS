@@ -15,7 +15,7 @@
 // PluginTracks::replace does for an instrument. A slot without a state but with a preset reference (a plug-in that
 // cannot save its state) loads that preset when it comes up.
 //
-// Slot index: engine::fxbank order (FX1 of track t = 2t, FX2 = 2t + 1, SEND 32, MASTER 33). The slot's MIX and BYPASS
+// Slot index: engine::fxbank order (three inserts per track, then SEND and MASTER). The slot's MIX and BYPASS
 // are the model's, through the engine (fx/effects/Plugin.h); not kept here. Message thread.
 #pragma once
 

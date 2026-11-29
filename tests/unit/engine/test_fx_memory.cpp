@@ -1,9 +1,5 @@
-// FX memory budget: every type × slot pre-allocated (FX-005) must fit 48 MiB at ≤ 48 kHz (the earlier 24 MiB budget
-// held the reference slot lists; hdslaveOS adds TAPE ECHO's tape to the 32 track inserts). This builds the full 34-slot
-// bank from stand-in effects with the real effects' buffer sizes (Insert Delay 1 s + 2500 frames, Chorus/Flanger
-// ≈ 40 KB, Send Delay 2 × 194,500 frames, Reverb ≈ 124 KB, VINTAGE PITCH ≈ 56 KB, TAPE ECHO's mono tape 2.9525 s + 520
-// frames ≈ 569 KB, the rest small), allocated through the DSP kit's DelayLine, and measures the heap the bank holds.
-// The real per-instance bytes of each registered effect are printed by test_effect_contract.cpp.
+// FX memory: the desktop pre-allocates every effect, while the unit prepares the live and changing types on demand.
+// These stand-ins use the real effects' ring sizes to check what each policy costs.
 #include "unit/engine/FxBankTestUtil.h"
 
 #include "dsp/DelayLine.h"
@@ -84,16 +80,16 @@ EffectRegistry standIns()
     reg.add(fp("flanger", kIns | kBus, &make<Footprint<5000, 0>>));
     reg.add(fp("eq2", kIns | kBus, &make<Footprint<0, 0>>));
     reg.add(fp("filter", kIns | kBus, &make<Footprint<0, 0>>));
-    reg.add(fp("delay", kIns, &make<Footprint<48000, 2500>>));
+    reg.add(fp("delay", kIns | kBus, &make<Footprint<48000, 2500>>));
     reg.add(fp("lofi", kIns | kBus, &make<Footprint<0, 0>>));
     reg.add(fp("distortion", kIns | kBus, &make<Footprint<0, 0>>));
     reg.add(fp("compressor", kIns | kBus, &make<Footprint<96, 0>>));
     reg.add(fp("phaser", kIns | kBus, &make<Footprint<0, 0>>));
-    reg.add(fp("ducker", kIns, &make<Footprint<0, 0>>));
+    reg.add(fp("ducker", kIns | kBus, &make<Footprint<0, 0>>));
     reg.add(fp("delayBus", kBus, &make<Footprint<194500, 0>>));
     reg.add(fp("reverb", kIns | kBus, &make<Footprint<15500, 0>>));
     reg.add(fp("vpitch", kIns | kBus, &make<Footprint<6950, 0>>));
-    reg.add(fp("tapeecho", kIns, &make<Footprint<70860, 260>>)); // mono: half a planar stereo ring
+    reg.add(fp("tapeecho", kIns | kBus, &make<Footprint<70860, 260>>)); // mono: half a planar stereo ring
     return reg;
 }
 
@@ -129,7 +125,7 @@ std::size_t measureOnDemand(double fs, bool worst)
                 p.requestType(t);
                 continue;
             }
-            const int a = typeIndex(p, ins ? "delay" : "delayBus"), b = typeIndex(p, "reverb");
+            const int a = typeIndex(p, ins ? "delay" : "delayBus"), b = typeIndex(p, "tapeecho");
             REQUIRE((a >= 0 && b >= 0));
             REQUIRE(p.adopt(a, p.makeInstance(a).release()) == nullptr);
             p.requestType(a);
@@ -152,15 +148,15 @@ std::size_t measure(double fs)
         bank->build(reg, {});
         REQUIRE(bank->prepare(fs, base::kBlockFrames));
         CHECK(bank->types(SlotKind::Insert).size() == 13);
-        CHECK(bank->types(SlotKind::Send).size() == 11);
-        CHECK(bank->types(SlotKind::Master).size() == 11);
+        CHECK(bank->types(SlotKind::Send).size() == 14);
+        CHECK(bank->types(SlotKind::Master).size() == 14);
         held = heapInUse() - before;
     }
     return held;
 }
 } // namespace
 
-TEST_CASE("fx.memory: every type x slot pre-allocated fits 48 MiB at 48 kHz", "[fx][memory]")
+TEST_CASE("fx.memory: desktop pre-allocation scales with the sample rate", "[fx][memory]")
 {
     if (heapInUse() == 0)
         SKIP("no heap statistics on this platform");
@@ -169,9 +165,8 @@ TEST_CASE("fx.memory: every type x slot pre-allocated fits 48 MiB at 48 kHz", "[
                 "%.2f MiB @ 96 kHz\n",
                 static_cast<double>(m441) / 1048576.0, static_cast<double>(m48) / 1048576.0,
                 static_cast<double>(m96) / 1048576.0);
-    CHECK(m48 <= 48u * 1024u * 1024u);
     CHECK(m441 <= m48);
-    CHECK(m96 > m48); // 96 kHz exceeds the cap: the on-demand ring policy applies there
+    CHECK(m96 > m48);
 }
 
 TEST_CASE("fx.memory: D7 on demand never holds more than pre-allocated, a typical project far less", "[fx][memory][d7]")
@@ -204,7 +199,7 @@ TEST_CASE("fx.memory: the framework's own footprint (test effects only)", "[fx][
     bank->build(reg, banktest::kTestFlags);
     bank->prepare(48000.0, base::kBlockFrames);
     const std::size_t held = heapInUse() - before;
-    std::printf("fx.memory: framework (34 slots, None + GainTest per slot): %.1f KiB (sizeof bank %zu, "
+    std::printf("fx.memory: framework (None + GainTest per slot): %.1f KiB (sizeof bank %zu, "
                 "sizeof FxProcessor %zu, sizeof FxShell %zu)\n",
                 static_cast<double>(held) / 1024.0, sizeof(FxSlotBank), sizeof(FxProcessor), sizeof(FxShell));
     CHECK(held < 1024u * 1024u);

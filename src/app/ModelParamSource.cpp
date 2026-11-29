@@ -1,5 +1,6 @@
 #include "app/ModelParamSource.h"
 
+#include "domain/FrameOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Columns.h"
@@ -61,6 +62,15 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&
         ! trackTypeGuard_(s.scene.value(), s.track.value()))
         return;
+    if (p->id == params::ParamId::ProjectMasterKey || p->id == params::ParamId::TrackMasterKeyFollow)
+    {
+        auto edit = p->id == params::ParamId::ProjectMasterKey
+                        ? domain::frame::setMasterKey(bus_.project(), static_cast<int>(v))
+                        : domain::frame::setMasterKeyFollow(bus_.project(), s, static_cast<int>(v));
+        if (edit)
+            bus_.execute(std::move(edit));
+        return;
+    }
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 

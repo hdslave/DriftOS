@@ -21,14 +21,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - A step sequencer with parameter locks, retriggers, micro-offsets, swing and real-time recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.
-- Two insert effects per track plus send and master effects (chorus, flanger, phaser, EQ, filter, delay, reverb,
+- Three insert effects per track plus send and master effects (chorus, flanger, phaser, EQ, filter, delay, reverb,
   lo-fi, compressor, distortion, ducker), an LFO per track, sampling and time-stretch.
 - Opens the projects and samples made with the instrument's own software.
 
 ## Plug-in tracks, effects, and workflow
 
 - **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on
-  tracks and CLAP effects in FX1, FX2, SEND and MASTER, their parameters on the encoders, PRESETS with user presets,
+  tracks and CLAP effects in FX1, FX2, FX3, SEND and MASTER, their parameters on the encoders, PRESETS with user presets,
   and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's [LiveSP16](https://github.com/labestiaroot/livesp16).
@@ -37,8 +37,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in
-  FX1 or FX2. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3 and 4.
+  FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3 and 4.
   Both pages are saved in native projects.
+- **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
+  In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
+  insert delay adapted to the bus.
+- **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
+  DESTINATION 2 and DEPTH 2.
+- **TRACK MENU MIXER** shows the track meter and puts VOLUME, PAN and SEND on the encoders. Tap the focused
+  card to open MIXER.
+- **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
+  following tracks' scale roots together as one undoable edit.
+- **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
   MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
   gets darker.

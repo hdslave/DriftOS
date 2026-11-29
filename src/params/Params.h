@@ -24,6 +24,20 @@ enum class ParamId : std::uint16_t
 };
 inline constexpr int kParamCount = static_cast<int>(ParamId::Count_);
 
+constexpr ParamId fxParamId(int unit, int knob) noexcept
+{
+    constexpr ParamId first[] = {ParamId::Fx1P1, ParamId::Fx2P1, ParamId::Fx3P1};
+    return static_cast<ParamId>(static_cast<int>(first[unit]) + knob);
+}
+
+constexpr int fxParamUnit(ParamId id) noexcept
+{
+    for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
+        if (id >= fxParamId(unit, 0) && id <= fxParamId(unit, base::kKnobs - 1))
+            return unit;
+    return -1;
+}
+
 const ParamSpec& spec(ParamId id) noexcept;
 std::span<const ParamSpec> catalogue() noexcept; // in ParamId order
 const ParamSpec* find(std::string_view key) noexcept;

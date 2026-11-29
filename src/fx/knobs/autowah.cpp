@@ -98,5 +98,5 @@ constexpr EffectParamDef kParams[] = {
 };
 } // namespace
 
-const EffectParamSet kAutoWahParamSet{"autowah", kParams, {}, static_cast<std::uint8_t>(kSlotInsert), {}};
+const EffectParamSet kAutoWahParamSet{"autowah", kParams, {}, kSlotInsert | kSlotSend | kSlotMaster, {}};
 } // namespace fx

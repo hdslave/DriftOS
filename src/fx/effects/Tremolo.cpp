@@ -14,7 +14,7 @@ constexpr std::string_view kTremoloOptions[] = {"fx.tremolo.sync"};
 const fx::EffectDescriptor fx::effects::kTremoloEffect{
     .id = "tremolo",
     .name = "TREMOLO",
-    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .slots = fx::kAllSlotKinds,
     .params = {"fx.tremolo.rate", "fx.tremolo.depth", "fx.tremolo.shape", "fx.tremolo.phase", "", ""},
     .options = kTremoloOptions,
     .visual = "lfoCurve",

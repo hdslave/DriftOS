@@ -10,7 +10,7 @@ namespace
 {
 // FX-040 (effect-shell.md, research F016/F019): the processors' effect arrays, index = reference type index.
 // "reverb" (ours, not in the reference arrays) is appended after the reference types, so their indices stay put.
-// After it, in hdslaveOS's SELECT FX order, the effects from tristantinus's SP-16 APP (the track inserts only): CHANNEL
+// After it, in hdslaveOS's SELECT FX order, the effects from tristantinus's SP-16 APP: CHANNEL
 // EQ, TRANSIENT, TAPE ECHO, then LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH, PARAM EQ.
 constexpr std::string_view kInsertOrder[] = {"chorus",    "flanger",    "eq2",       "filter",   "delay",
                                              "lofi",      "distortion", "compressor", "phaser",   "ducker",
@@ -18,7 +18,7 @@ constexpr std::string_view kInsertOrder[] = {"chorus",    "flanger",    "eq2",  
                                              "ringmod",   "tremolo",    "autopan",    "autowah",  "parameq"};
 constexpr std::string_view kBusOrder[] = {"delayBus", "reverb", "chorus",     "flanger",    "eq2",
                                           "filter",   "lofi",   "compressor", "distortion", "phaser"};
-constexpr std::string_view kInsertPrefixes[] = {"fx1", "fx2"};
+constexpr std::string_view kInsertPrefixes[] = {"fx1", "fx2", "fx3"};
 constexpr std::string_view kSendPrefixes[] = {"send"};
 constexpr std::string_view kMasterPrefixes[] = {"master"};
 
@@ -72,9 +72,15 @@ std::vector<const EffectDescriptor*> listFor(const EffectRegistry& r, SlotKind k
     for (auto id : ref)
         if (const auto* d = r.find(id); d != nullptr && allows(d->slots, kind) && enabled(*d, flags))
             addAll(out, d);
+    // The bus-specific effects keep their order; the added track types follow in insert-picker order.
+    if (kind != SlotKind::Insert)
+        for (auto id : kInsertOrder)
+            if (const auto* d = r.find(id); d != nullptr && ! contains(ref, id) &&
+                allows(d->slots, kind) && enabled(*d, flags))
+                addAll(out, d);
     std::vector<const EffectDescriptor*> rest;
     for (const auto& d : r.all())
-        if (allows(d.slots, kind) && enabled(d, flags) && ! contains(ref, d.id))
+        if (allows(d.slots, kind) && enabled(d, flags) && ! contains(ref, d.id) && ! contains(kInsertOrder, d.id))
             addAll(rest, &d);
     std::sort(rest.begin(), rest.end(), [](const auto* a, const auto* b) { return a->id < b->id; });
     std::copy(rest.begin(), rest.end(), std::back_inserter(out));

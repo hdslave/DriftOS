@@ -147,6 +147,8 @@ TEST_CASE("mod.fx: FX knob destinations reach FxSlotBank::setModulation; the cla
     CHECK(engine::mod::fxKnobOf(dest).unit == 0);
     CHECK(engine::mod::fxKnobOf(ParamId::Fx2P6).unit == 1);
     CHECK(engine::mod::fxKnobOf(ParamId::Fx2P6).k == 5);
+    CHECK(engine::mod::fxKnobOf(ParamId::Fx3P6).unit == 2);
+    CHECK(engine::mod::fxKnobOf(ParamId::Fx3P6).k == 5);
     CHECK(engine::mod::fxKnobOf(ParamId::PlaybackPitch).unit == -1);
     m.set(track, dest, ModSource::Lfo, ModKind::Offset, 1.0f); // lfoOut +1 · depth 127/127
     {
