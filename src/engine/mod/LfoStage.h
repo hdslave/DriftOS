@@ -80,6 +80,9 @@ public:
     params::ParamId appliedDestination(int track) const noexcept { return applied_[ti(track)]; }
     float amount(int track) const noexcept { return amount_[ti(track)]; } // 0 = not applied
     model::lfo::SyncTable syncTable() const noexcept { return table_; }
+    // Track exchange (Engine::exchangeTracks): the scene's LFO parameters of tracks a and b, and, when `live`, the
+    // running LFOs (phase, locks, the destination and amount the matrix holds), so both run on unbroken.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
 
 private:
     static std::size_t ti(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }

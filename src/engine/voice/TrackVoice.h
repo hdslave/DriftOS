@@ -62,6 +62,9 @@ public:
 
     // ---- audio thread, block start ----
     void setSample(const SampleBuffer*) noexcept; // retains the new buffer, releases the old one
+    // Track exchange (SampleInstrument::exchange): the two voices swap everything they play and hold, references
+    // included (nothing is retained or released); each keeps its stretcher lane (StretcherBank::exchangeLanes).
+    void exchange(TrackVoice& o) noexcept;
     // FULL trigger at `frame` (0–63): the sounding voice moves to the tail with gain `tailGain` and fades out over
     // 2 ms; the main voice restarts at region.start (or the region end when reversed).
     void start(const PlaybackParams&, float modCents, int frame, float tailGain) noexcept;

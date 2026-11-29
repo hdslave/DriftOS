@@ -7,6 +7,7 @@
 #include "engine/bridge/EngineBridge.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace app
 {
@@ -76,6 +77,21 @@ void SampleHost::attach(EngineHost& engine)
                                      .slices;
             installSlices(scene, track);
         });
+    exchangeHook_ = engine.sync().addExchangeHook([this](int scene, int a, int b) { exchange(scene, a, b); });
+}
+
+void SampleHost::exchange(int scene, int a, int b)
+{
+    if (scene < 0 || scene >= base::kScenes || a < 0 || a >= base::kTracks || b < 0 || b >= base::kTracks || a == b)
+        return;
+    tracks_->exchange(base::SceneIndex(scene), base::TrackIndex(a), base::TrackIndex(b));
+    const auto ia = static_cast<std::size_t>(scene * base::kTracks + a);
+    const auto ib = static_cast<std::size_t>(scene * base::kTracks + b);
+    std::swap(sliceSettings_[ia], sliceSettings_[ib]);
+    std::swap(slicesSent_[ia], slicesSent_[ib]);
+    const bool valid = slicesValid_[ia]; // vector<bool>: no std::swap of its references
+    slicesValid_[ia] = slicesValid_[ib];
+    slicesValid_[ib] = valid;
 }
 
 void SampleHost::installSlices(int scene, int track)
@@ -104,7 +120,10 @@ void SampleHost::detach()
 {
     std::fill(slicesValid_.begin(), slicesValid_.end(), false); // another engine starts without tables
     if (engine_ != nullptr)
+    {
         engine_->sync().setSampleHook({});
+        engine_->sync().removeExchangeHook(std::exchange(exchangeHook_, 0));
+    }
     if (tracks_)
         tracks_->onInstalled = {};
     if (preview_)

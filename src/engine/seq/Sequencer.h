@@ -74,6 +74,9 @@ public:
 
     // ---- audio thread ----
     // The object installed for (scene, pattern) (the engine's swap protocol retires the old one).
+    // Track exchange (Engine::exchangeTracks): the scene's gate and offset of tracks a and b, and, when `live`, their
+    // pending Offs and "recorded this pass" steps (ERASE stays with the lane the surface holds it on).
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void install(int scene, int pattern, const PatternData* p) noexcept
     {
         patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = p;

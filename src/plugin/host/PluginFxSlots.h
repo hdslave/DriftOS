@@ -82,6 +82,10 @@ public:
     // The project's preset reference of the slot changed alone (its state did not): kept for ref().
     void setPresetRef(int scene, int slot, const std::string& presetRef);
     void unmount(int scene, int slot);
+    // Tracks `a` and `b` of `scene` exchange lanes (TRACK SETTING's swap): their FX1 and FX2 slots, with their
+    // instances, move with them, and both slots' generation() bumps (the live instance there changed). The engine moved
+    // the hosted effects itself in the same block (bridge TrackExchange): nothing is installed or taken down.
+    void exchange(int scene, int a, int b) noexcept;
     // What the project stores for the slot (stateFile: the state saveDirty() last wrote, empty = defaults).
     std::optional<PluginRef> ref(int scene, int slot) const;
     // Autosave: writes the states changed since they were last written (live plug-ins that marked themselves dirty,

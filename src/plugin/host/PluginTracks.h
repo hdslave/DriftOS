@@ -70,6 +70,10 @@ public:
     // BYPASS of the slot (PluginRef::bypass): the live plug-in is not heard and gets no notes (PluginInstrument).
     void setBypass(int scene, int track, bool on);
     bool bypassed(int scene, int track) const noexcept;
+    // Tracks `a` and `b` of `scene` exchange lanes (TRACK SETTING's swap): each slot, with its instance (live, stored or
+    // being taken down), now answers for the other track. The engine moved the instruments itself in the same block
+    // (bridge TrackExchange), so nothing is mounted, posted or taken down.
+    void exchange(int scene, int a, int b) noexcept;
     // What the project stores for the slot (stateFile: the state saveDirty() last wrote, empty = defaults).
     std::optional<PluginRef> ref(int scene, int track) const;
     // Autosave: writes the states changed since they were last written (live plug-ins that marked themselves dirty

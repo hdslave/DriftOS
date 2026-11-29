@@ -1,5 +1,7 @@
 #include "engine/sources/SourceBank.h"
 
+#include <utility>
+
 namespace engine::sources
 {
 SourceBank::SourceBank() noexcept = default;
@@ -74,6 +76,19 @@ void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noe
         f[0] = cur;
     }
     cur = inst;
+}
+
+void SourceBank::exchangeTracks(int a, int b) noexcept
+{
+    const auto i = idx(a), j = idx(b);
+    if (i == j)
+        return;
+    sample_[i].exchange(sample_[j]);
+    envelopes_.exchangeLanes(static_cast<int>(i), static_cast<int>(j));
+    std::swap(thru_[i], thru_[j]);
+    std::swap(types_[i], types_[j]);
+    std::swap(instruments_[i], instruments_[j]);
+    std::swap(fading_[i], fading_[j]);
 }
 
 void SourceBank::forget(const InstrumentSource* inst) noexcept

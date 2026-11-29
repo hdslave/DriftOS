@@ -48,6 +48,7 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 
 namespace engine::mod
 {
@@ -100,6 +101,20 @@ public:
     void renderGain(int lane, float* gain) noexcept;
     void process(int lane, float* l, float* r) noexcept;
     std::int32_t noteId(int lane) const noexcept { return noteId_[static_cast<std::size_t>(lane)]; }
+    // Track exchange (Engine::exchangeTracks): lanes a and b swap everything, segment state, parameters,
+    // modulation and queued events, so each envelope goes on where it was on the other lane.
+    void exchangeLanes(int a, int b) noexcept
+    {
+        if (a < 0 || a >= N || b < 0 || b >= N || a == b)
+            return;
+        const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+        auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
+        x(stage_), x(shape_), x(snap_), x(gated_), x(a_), x(d_), x(target_), x(level_), x(peak_), x(term_);
+        for (auto& r : rhoPow_)
+            x(r);
+        x(pos_), x(len_), x(holdAfter_), x(lockedRelease_), x(age_), x(holdEnd_), x(gateNote_), x(noteId_), x(base_);
+        x(mod_), x(modMask_), x(events_), x(queue_);
+    }
 
 private:
     enum Shape : std::uint8_t

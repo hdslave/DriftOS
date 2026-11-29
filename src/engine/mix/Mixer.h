@@ -110,6 +110,9 @@ public:
     void setGlobal(GlobalParam, float value, int frame) noexcept;
     void setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo) noexcept { setPatternMuteSolo(mute, solo, 0); }
     void setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo, int frame) noexcept; // SCN-012
+    // Track exchange (Engine::exchangeTracks): the scene's strip parameters of tracks a and b, and, when `live`, their
+    // ramps, locks, modulation and mute state and their bits in every mask, so both strips go on as they were.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void setScene(int scene, int frame) noexcept; // the strips follow the scene's parameters
     // Volume, pan, send and mute lock slots of a trigger (LockSet = engine::trigger::LockSet): a locked
     // slot overrides the strip's value from `frame`; an unlocked slot reverts to it unless the previous lock said Hold

@@ -3,6 +3,7 @@
 app_module(engine
     SOURCES
         Engine.cpp
+        EngineExchange.cpp
         afs/AnalogFilterSlot.cpp
         fx/FxModel.cpp
         scene/SceneImage.cpp

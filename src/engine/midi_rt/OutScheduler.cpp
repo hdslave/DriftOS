@@ -1,5 +1,7 @@
 #include "engine/midi_rt/OutScheduler.h"
 
+#include "engine/ExchangeBits.h"
+
 #include <bit>
 
 namespace engine::midi_rt
@@ -203,4 +205,14 @@ void OutScheduler::endBlock() noexcept
             if (m & 1u)
                 hub_->signalOut(static_cast<int>(p));
 }
+void OutScheduler::exchangeOwners(int a, int b) noexcept
+{
+    for (int i = 0; i < numOffs_; ++i)
+    {
+        auto& o = offs_[static_cast<std::size_t>(i)];
+        if (o.owner >= 0)
+            o.owner = static_cast<std::int8_t>(exchangedTrack(o.owner, a, b));
+    }
+}
+
 } // namespace engine::midi_rt

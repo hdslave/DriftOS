@@ -47,6 +47,8 @@ public:
 
     // Audio thread: room for one more retirement (check before taking a new object, so the old one is never lost).
     bool canRetire() const noexcept { return queue_.sizeApprox() < Capacity; }
+    // Room for `n` more (an install that retires several objects at once checks them all first).
+    bool canRetire(std::size_t n) const noexcept { return queue_.sizeApprox() + n <= Capacity; }
 
     // Collector thread (never the audio thread): destroys every object retired at least kGraceBlocks blocks before
     // `currentBlock`; younger ones stay pending. Returns the number destroyed.

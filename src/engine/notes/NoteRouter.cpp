@@ -1,5 +1,6 @@
 #include "engine/notes/NoteRouter.h"
 
+#include "engine/ExchangeBits.h"
 #include "engine/mix/Mixer.h"
 #include "engine/voice/SlicePadLocks.h"
 
@@ -266,8 +267,9 @@ void NoteRouter::setPadMode(PadMode m) noexcept { pads_.mode = m; }
 
 void NoteRouter::setScene(int scene) noexcept
 {
-    for (int t = 0; t < kTracks; ++t)
-        releaseLatch(t, 0); // a latch belongs to the scene it was played in
+    if ((scene & (kScenes - 1)) != scene_)
+        for (int t = 0; t < kTracks; ++t)
+            releaseLatch(t, 0); // a latch belongs to the scene it was played in
     scene_ = scene & (kScenes - 1);
     if (sinks_ == nullptr)
         return;
@@ -276,6 +278,39 @@ void NoteRouter::setScene(int scene) noexcept
         sinks_->setType(t, settings_[scene_][t].type);
         sinks_->setInput(t, settings_[scene_][t].input);
     }
+}
+
+void NoteRouter::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    const int s = scene & (kScenes - 1);
+    a &= kTracks - 1;
+    b &= kTracks - 1;
+    if (a == b)
+        return;
+    const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+    std::swap(settings_[s][a], settings_[s][b]);
+    for (auto& g : groups_[static_cast<std::size_t>(s)])
+        g = exchangeBits(g, a, b);
+    if (! live)
+        return;
+    auto track = [a, b](auto t) noexcept { return static_cast<decltype(t)>(exchangedTrack(t, a, b)); };
+    for (auto& h : heldPads_)
+        if (h.track >= 0)
+            h.track = track(h.track);
+    for (auto& h : heldMidi_)
+        if (h.noteId != kNoNote)
+            h.track = track(h.track);
+    for (int k = 0; k < numEvents_; ++k)
+        events_[static_cast<std::size_t>(k)].track = track(events_[static_cast<std::size_t>(k)].track);
+    for (int k = 0; k < numApplied_; ++k)
+        applied_[static_cast<std::size_t>(k)].track = track(applied_[static_cast<std::size_t>(k)].track);
+    std::swap(latch_[i], latch_[j]);
+    std::swap(hits_[i], hits_[j]);
+    std::swap(chokedAt_[i], chokedAt_[j]);
+    std::swap(startedAt_[i], startedAt_[j]);
+    std::swap(duckFrame_[i], duckFrame_[j]);
+    duckMask_ = exchangeBits(duckMask_, a, b);
+    mixerLocked_ = exchangeBits(mixerLocked_, a, b);
 }
 
 void NoteRouter::trackSilent(int track) noexcept { latch_[static_cast<std::size_t>(track & (kTracks - 1))] = kNoNote; }

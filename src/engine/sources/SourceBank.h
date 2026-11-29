@@ -37,6 +37,10 @@ public:
     // at once (it is being retired). The engine calls forget() for an object it no longer holds anywhere.
     void setInstrument(int track, InstrumentSource* inst, bool fade) noexcept;
     void forget(const InstrumentSource* inst) noexcept;
+    // Track exchange (Engine::exchangeTracks, current scene): tracks a and b swap what sounds on them, the sample
+    // instrument with its envelope lane, the thru source, the instrument and the ones still fading, and the type, so
+    // each goes on unbroken on the other lane. The note sinks stay with the lanes (the app binds them per lane).
+    void exchangeTracks(int a, int b) noexcept;
     InstrumentSource* instrument(int track) const noexcept { return instruments_[idx(track)]; }
     int fadingInstruments(int track) const noexcept;
     // One block of track t into l/r (overwritten); in[0 … numIn) the engine's input channels. false = silent.

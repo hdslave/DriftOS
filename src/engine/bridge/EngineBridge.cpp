@@ -4,6 +4,9 @@
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/ParamApply.h"
+#include "engine/bridge/TrackExchange.h"
+#include "engine/mod/MotionPlayer.h"
+#include "engine/seq/PatternData.h"
 #include "engine/scene/SceneImage.h"
 
 namespace engine::bridge
@@ -24,7 +27,26 @@ void destroyEffect(const void* p) noexcept
 {
     delete static_cast<const ::fx::EffectBase*>(p); // rt-ok: message thread (collect)
 }
+
+void destroyMotionSet(const void* p) noexcept
+{
+    mod::destroyMotion(static_cast<const mod::MotionSet*>(p));
+}
 } // namespace
+
+void destroyTrackExchange(const void* object) noexcept // rt-ok: message thread (collect, or a failed post)
+{
+    const auto* x = static_cast<const TrackExchange*>(object);
+    if (x == nullptr)
+        return;
+    if (! x->installed)
+        for (int p = 0; p < base::kPatterns; ++p)
+        {
+            seq::destroyPattern(x->patterns[static_cast<std::size_t>(p)]);
+            mod::destroyMotion(x->motion[static_cast<std::size_t>(p)]);
+        }
+    delete x; // rt-ok: message thread
+}
 
 EngineBridge::EngineBridge(Engine& engine) noexcept : engine_(engine)
 {
@@ -99,6 +121,14 @@ bool EngineBridge::installSample(int scene, int track, const dsp::SampleBuffer* 
     if (buffer != nullptr)
         dsp::retain(buffer);
     return installRaw(InstallKind::Sample, scene, track, buffer, nullptr);
+}
+
+bool EngineBridge::installTrackExchange(std::unique_ptr<TrackExchange> exchange) noexcept
+{
+    if (! exchange)
+        return false;
+    const int scene = exchange->scene;
+    return installRaw(InstallKind::TrackExchange, scene, 0, exchange.release(), &destroyTrackExchange);
 }
 
 bool EngineBridge::installPreview(const dsp::SampleBuffer* buffer) noexcept
@@ -406,6 +436,8 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
                 return false;
             e.setArrangementPlan(static_cast<const seq::ArrangementPlan*>(m.object));
             return true;
+        case InstallKind::TrackExchange:
+            return applyTrackExchange(e, m);
         case InstallKind::FxInstance:
         {
             if (! retired_.canRetire())
@@ -417,6 +449,45 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             return true;
         }
     }
+    return true;
+}
+
+bool EngineBridge::applyTrackExchange(Engine& e, const InstallMsg& m) noexcept
+{
+    const auto* x = static_cast<const TrackExchange*>(m.object);
+    const std::uint64_t block = block_.load(std::memory_order_relaxed);
+    if (x == nullptr || ! validScene(x->scene) || x->a >= kTracks || x->b >= kTracks || x->image.scene != x->scene)
+    {
+        retired_.retire(m.object, m.destroy, block);
+        return true;
+    }
+    // Room for every pattern and motion set it replaces and for the bundle itself, before anything changes: the whole
+    // exchange happens in one block or waits for the next.
+    if (! retired_.canRetire(2 * base::kPatterns + 1))
+        return false;
+    const auto s = static_cast<std::size_t>(x->scene);
+    const auto a = static_cast<std::size_t>(x->a), b = static_cast<std::size_t>(x->b);
+    // What the engine keeps per track (samples, slice maps, instruments; the current scene's live state) changes
+    // lanes first, so the image below finds every track where it now is.
+    e.exchangeTracks(x->scene, x->a, x->b);
+    std::swap(slices_[s][a], slices_[s][b]);
+    std::swap(instruments_[s][a], instruments_[s][b]);
+    for (int u = 0; u < fxbank::kInsertUnits; ++u) // the PLUGIN inserts' hosted effects, as the engine's table
+        std::swap(fxPlugins_[s][static_cast<std::size_t>(fxbank::insertSlot(x->a, u))],
+                  fxPlugins_[s][static_cast<std::size_t>(fxbank::insertSlot(x->b, u))]);
+    for (int p = 0; p < base::kPatterns; ++p)
+    {
+        const auto i = static_cast<std::size_t>(p);
+        swapHeld(patterns_[s][i], InstallMsg {InstallKind::Pattern, x->scene, static_cast<std::uint8_t>(p),
+                                              x->patterns[i], &seq::destroyPattern});
+        e.sequencer().install(x->scene, p, x->patterns[i]);
+        swapHeld(motion_[s][i], InstallMsg {InstallKind::Motion, x->scene, static_cast<std::uint8_t>(p), x->motion[i],
+                                            &destroyMotionSet});
+        e.motion().install(x->scene, p, x->motion[i]);
+    }
+    x->installed = true;
+    e.installScene(x->image);
+    retired_.retire(m.object, m.destroy, block); // the image was copied: the bundle is done
     return true;
 }
 

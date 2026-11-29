@@ -1,5 +1,6 @@
 #include "engine/seq/Sequencer.h"
 
+#include "engine/ExchangeBits.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 
 #include <algorithm>
@@ -475,5 +476,25 @@ void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, b
             suppressNext_[static_cast<std::size_t>(track)] |= bit;
     }
     push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset24, origin, pitch, w.scene, w.pattern);
+}
+void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    const auto s = static_cast<std::size_t>(scene & kSceneMask);
+    a &= kTrackMask;
+    b &= kTrackMask;
+    if (a == b)
+        return;
+    const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+    std::swap(trackOffset_[s][i], trackOffset_[s][j]);
+    std::swap(gate_[s][i], gate_[s][j]);
+    if (! live)
+        return;
+    std::swap(suppress_[i], suppress_[j]);
+    std::swap(suppressNext_[i], suppressNext_[j]);
+    for (int k = 0; k < numOffs_; ++k) // the heap orders by time only: renaming tracks keeps it valid
+    {
+        auto& o = offs_[static_cast<std::size_t>(k)];
+        o.track = static_cast<std::uint8_t>(exchangedTrack(o.track, a, b));
+    }
 }
 } // namespace engine::seq

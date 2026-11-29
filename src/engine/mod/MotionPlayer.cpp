@@ -1,5 +1,6 @@
 #include "engine/mod/MotionPlayer.h"
 
+#include "engine/ExchangeBits.h"
 #include "model/MusicTime.h"
 
 #include <algorithm>
@@ -128,4 +129,13 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
     std::copy_n(next_.begin(), n, pub_.begin());
     count_ = n;
 }
+void MotionPlayer::exchangeTracks(int a, int b) noexcept
+{
+    for (int i = 0; i < count_; ++i)
+    {
+        auto& p = pub_[static_cast<std::size_t>(i)];
+        p.track = static_cast<std::uint8_t>(exchangedTrack(p.track, a, b));
+    }
+}
+
 } // namespace engine::mod

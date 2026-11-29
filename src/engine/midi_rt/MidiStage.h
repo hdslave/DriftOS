@@ -125,6 +125,10 @@ public:
     int inputLatency() const noexcept { return InQueue::latencyFor(clock_.periodFrames()); }
     int syncPort() const noexcept { return sync_ == SyncSource::UsbMidi ? usbPort_ : dinPort_; }
     MidiStats stats() const noexcept;
+    // Track exchange (Engine::exchangeTracks): the scene's MIDI track settings of tracks a and b, and, when `live`,
+    // the notes they own and their note-track bits. The IN / OUT channels belong to the lanes (the project's MIDI
+    // settings) and stay.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
 
 private:
     static constexpr int kTracksMask = base::kTracks - 1;

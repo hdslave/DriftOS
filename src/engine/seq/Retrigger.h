@@ -105,6 +105,9 @@ public:
 
     void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
     void cancelAll() noexcept { active_ = 0; }
+    // Track exchange (Engine::exchangeTracks, current scene): the pending repeats of tracks a and b, with their copied
+    // locks, follow their tracks.
+    void exchangeTracks(int a, int b) noexcept;
 
     // Pushes the repeats of `track` due before `frameEnd` (0 … kBlockFrames) of the current block into `sink` (a
     // RepeatSink; a refused push drops that repeat). Returns the number emitted.

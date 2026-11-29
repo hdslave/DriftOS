@@ -1,6 +1,9 @@
 #include "engine/mod/Ribbon.h"
 
+#include "engine/ExchangeBits.h"
+
 #include <cmath>
+#include <utility>
 
 namespace engine::mod
 {
@@ -427,4 +430,22 @@ int Ribbon::wanted(std::array<Out, kMaxOut>& out) const noexcept
     }
     return n;
 }
+void Ribbon::exchangeTracks(int a, int b) noexcept
+{
+    a &= kTracks - 1;
+    b &= kTracks - 1;
+    if (a == b)
+        return;
+    const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+    auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
+    x(heldCount_), x(velocity_), x(semitones_), x(pressure_), x(sincePress_), x(catchUpPpq_), x(sliceValues_);
+    x(sliceLock_), x(pub_), x(pubCount_), x(bend_), x(bendPub_);
+    for (auto k : {i, j}) // each slice lock points into its own values
+        sliceLock_[k].values = sliceValues_[k].data();
+    for (auto* m : {&held_, &sticky_, &targets_, &stoppedRepeats_, &deferred_, &catchUp_, &sliceMask_, &pubMask_,
+                    &retry_, &bendMask_, &bendPubMask_})
+        *m = exchangeBits(*m, a, b);
+    changed();
+}
+
 } // namespace engine::mod

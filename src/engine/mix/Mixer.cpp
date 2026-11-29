@@ -1,5 +1,7 @@
 #include "engine/mix/Mixer.h"
 
+#include "engine/ExchangeBits.h"
+
 #include <algorithm>
 
 #include "dsp/BlockOps.h"
@@ -7,6 +9,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::mix
 {
@@ -311,6 +314,31 @@ void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
             trimRamp_.setTarget(outputTrimGain(globals_[i]), frame);
             break;
     }
+}
+
+void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    if (scene < 0 || scene >= kScenes || a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
+        return;
+    const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+    std::swap(params_[static_cast<std::size_t>(scene)][i], params_[static_cast<std::size_t>(scene)][j]);
+    if (! live)
+        return;
+    std::swap(locks_[i], locks_[j]);
+    std::swap(mod_[i], mod_[j]);
+    std::swap(override_[i], override_[j]);
+    std::swap(ramps_[i], ramps_[j]);
+    std::swap(mute_[i], mute_[j]);
+    std::swap(result_[i], result_[j]);
+    std::swap(sendTap_[i], sendTap_[j]);
+    std::swap(overridden_[i], overridden_[j]);
+    busyRamps_ = exchangeBits(busyRamps_, a, b);
+    audible_ = exchangeBits(audible_, a, b);
+    patternMute_ = exchangeBits(patternMute_, a, b); // the new image's masks (the switcher sends them as they are)
+    patternSolo_ = exchangeBits(patternSolo_, a, b);
+    hardCut_ = exchangeBits(hardCut_, a, b);
+    stepMuted_ = exchangeBits(stepMuted_, a, b);
+    stripOut_ = exchangeBits(stripOut_, a, b);
 }
 
 void Mixer::setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo, int frame) noexcept

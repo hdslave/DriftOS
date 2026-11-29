@@ -42,6 +42,9 @@ public:
     // ---- message thread ----
     void prepare(double sampleRate, int maxBlock);
     void attach(mod::AmpEnvelopeBank* bank, int lane) noexcept;
+    // Track exchange (SourceBank::exchangeTracks): the two instruments swap their voice, locks, slices and pending
+    // starts; each keeps its envelope lane (the bank exchanges the lanes, AmpEnvelopeBank::exchangeLanes).
+    void exchange(SampleInstrument& o) noexcept;
 
     // ---- audio thread ----
     void setSample(const voice::SampleBuffer* b) noexcept { voice_.setSample(b); }

@@ -4,6 +4,7 @@
 #include "edit/Commands.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace domain::scenes
@@ -64,6 +65,53 @@ public:
 private:
     int scene_;
     std::string name_;
+};
+
+// The record of a track exchange (edit::TrackExchange) for the engine and the hosts; changes nothing in the model and
+// is its own inverse (an exchange undone is the same exchange again).
+class ExchangeMark final : public edit::Command
+{
+public:
+    ExchangeMark(int scene, int a, int b) noexcept : Command(edit::CommandKind::Other), scene_(scene), a_(a), b_(b) {}
+    std::string_view label() const override { return "SWAP TRACK"; }
+    void apply(Project&) override {}
+    std::unique_ptr<edit::Command> inverse(const Project&) const override
+    {
+        return std::make_unique<ExchangeMark>(scene_, a_, b_);
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::TrackExchange {sceneIx(scene_), base::TrackIndex {a_}, base::TrackIndex {b_}});
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this); }
+
+private:
+    int scene_, a_, b_;
+};
+
+// A scene's own analog filter settings (none = the project's), one undo step; the scene's image carries them.
+class SetSceneAfs final : public edit::Command
+{
+public:
+    SetSceneAfs(int scene, std::optional<model::AfsSettings> value)
+        : Command(edit::CommandKind::Other), scene_(scene), value_(std::move(value))
+    {
+    }
+    std::string_view label() const override { return "SWAP TRACK"; }
+    void apply(Project& p) override { p.scenes[at(scene_)].afs = value_; }
+    std::unique_ptr<edit::Command> inverse(const Project& before) const override
+    {
+        return std::make_unique<SetSceneAfs>(scene_, before.scenes[at(scene_)].afs);
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Effect, base::Scope::ofScene(sceneIx(scene_)), {}});
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this); }
+
+private:
+    int scene_;
+    std::optional<model::AfsSettings> value_;
 };
 
 class SetCurrent final : public edit::Command
@@ -451,6 +499,54 @@ std::unique_ptr<edit::Command> swapPatterns(const Project& p, int sa, int pa, in
         putPatternMotion(*g, p, sb, pb, ma);
     }
     return finish(std::move(g));
+}
+
+std::unique_ptr<edit::Command> exchangeTracks(const Project& p, int scene, int a, int b)
+{
+    if (! sceneOk(scene) || ! trackOk(a) || ! trackOk(b) || a == b)
+        return nullptr;
+    const auto& sc = p.scenes[at(scene)];
+    auto g = std::make_unique<edit::CommandGroup>("SWAP TRACK");
+    // The tracks with their motion lanes (they belong to the track), then each pattern's two columns.
+    if (sc.tracks[at(a)] != sc.tracks[at(b)])
+    {
+        const auto ta = base::TrackIndex {a}, tb = base::TrackIndex {b};
+        g->add(edit::makeExchange("SWAP TRACK", edit::trackSlot(sceneIx(scene), ta), std::make_unique<Track>(sc.tracks[at(b)])));
+        g->add(edit::makeExchange("SWAP TRACK", edit::trackSlot(sceneIx(scene), tb), std::make_unique<Track>(sc.tracks[at(a)])));
+        if (! sameLanes(sc.tracks[at(a)].motion, sc.tracks[at(b)].motion))
+            for (const auto t : {ta, tb})
+                g->add(std::make_unique<Touch>(
+                    edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), t), {}}));
+    }
+    for (int pat = 0; pat < base::kPatterns; ++pat)
+    {
+        const Pattern& old = patternOf(p, scene, pat);
+        Pattern np = old;
+        putColumn(np, a, columnOf(old, b));
+        putColumn(np, b, columnOf(old, a));
+        if (np != old)
+            g->add(exchangePattern("SWAP TRACK", scene, pat, std::move(np)));
+    }
+    if (g->empty())
+        return nullptr; // two identical tracks: nothing moves
+    // The analog filter's INSERT TRACK follows its track. The project's settings are shared by every scene without
+    // its own: rather than re-point the other scenes' filter, the scene takes its own copy, re-pointed.
+    const auto swapped = [&](int t) { return t == a ? b : (t == b ? a : t); };
+    if (sc.afs && (sc.afs->sendTrack == a || sc.afs->sendTrack == b))
+    {
+        auto next = *sc.afs;
+        next.sendTrack = swapped(next.sendTrack);
+        g->add(std::make_unique<SetSceneAfs>(scene, next));
+    }
+    else if (! sc.afs && p.settings.afs.enabled && p.settings.afs.routeMode != model::AfsRouteMode::Master &&
+             (p.settings.afs.sendTrack == a || p.settings.afs.sendTrack == b))
+    {
+        auto next = p.settings.afs;
+        next.sendTrack = swapped(next.sendTrack);
+        g->add(std::make_unique<SetSceneAfs>(scene, next));
+    }
+    g->add(std::make_unique<ExchangeMark>(scene, a, b));
+    return g;
 }
 
 std::unique_ptr<edit::Command> resetScene(const Project& p, int scene)

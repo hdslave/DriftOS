@@ -7,6 +7,9 @@
 #include "base/Log.h"
 #include "engine/bridge/EngineBridge.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace plugin::host
 {
 namespace
@@ -235,6 +238,19 @@ base::Result<int> PluginFxSlots::saveDirty(const clap::StateStore& store, bool s
             ++written;
         }
     return written;
+}
+
+void PluginFxSlots::exchange(int scene, int a, int b) noexcept
+{
+    if (scene < 0 || scene >= base::kScenes || a < 0 || a >= base::kTracks || b < 0 || b >= base::kTracks || a == b)
+        return;
+    for (int u = 0; u < engine::fxbank::kInsertUnits; ++u)
+    {
+        Slot& x = at(scene, engine::fxbank::insertSlot(a, u));
+        Slot& y = at(scene, engine::fxbank::insertSlot(b, u));
+        std::swap(x, y);
+        x.generation = y.generation = std::max(x.generation, y.generation) + 1; // differs from both slots' before
+    }
 }
 
 void PluginFxSlots::unmount(int scene, int slot)

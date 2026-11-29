@@ -294,6 +294,26 @@ void Engine::setSliceMap(int s, int t, const voice::SliceMap* map) noexcept
     }
 }
 
+void Engine::exchangeTracks(int s, int a, int b) noexcept
+{
+    s &= kScenes - 1;
+    a &= kTracks - 1;
+    b &= kTracks - 1;
+    if (a == b)
+        return;
+    const auto sc = static_cast<std::size_t>(s);
+    const auto ia = static_cast<std::size_t>(a), ib = static_cast<std::size_t>(b);
+    // Pointers with their references: exchanged as they are (no retain / release, nothing retired). The image
+    // installed next carries the rest of the scene's per-track tables (playback, envelope, strips, routing, FX).
+    std::swap(samples_[sc][ia], samples_[sc][ib]);
+    std::swap(sliceMaps_[sc][ia], sliceMaps_[sc][ib]);
+    std::swap(instruments_[sc][ia], instruments_[sc][ib]);
+    for (int u = 0; u < fxbank::kInsertUnits; ++u) // the PLUGIN inserts' hosted effects
+        std::swap(fxPlugins_[sc][static_cast<std::size_t>(fxbank::insertSlot(a, u))],
+                  fxPlugins_[sc][static_cast<std::size_t>(fxbank::insertSlot(b, u))]);
+    exchangeStageTracks(s, a, b);
+}
+
 void Engine::setPlayback(int s, int t, const voice::PlaybackParams& p) noexcept
 {
     playback_.at(s, t) = p;

@@ -6,6 +6,8 @@
 //
 // The engine's slice maps follow too (SLC-003/004/010): a track's slice table is built from its slice settings
 // (cached at each sync) and the frame count of the buffer it plays, and installed when either changes.
+// A track exchange (TRACK SETTING's swap) moves the two tracks' slots, their loads in flight and their slice tables
+// with them: the engine moved its own references in the same block, so nothing is loaded or installed again.
 //
 // Lifetime: create before the EngineHost and destroy after it (the pool must outlive the engine's references);
 // detach() before the engine goes. Message thread only.
@@ -56,6 +58,7 @@ public:
 
 private:
     void installSlices(int scene, int track);
+    void exchange(int scene, int a, int b); // EngineSync's exchange hook: the two tracks' slots and slice tables move
 
     std::filesystem::path library_;
     std::function<std::filesystem::path()> bundle_;
@@ -65,6 +68,7 @@ private:
     std::unique_ptr<services::library::SampleLibrary> browser_;
     std::unique_ptr<services::library::PreviewService> preview_;
     EngineHost* engine_ = nullptr;
+    int exchangeHook_ = 0;
     // Per scene × track (scene · kTracks + track): the slice settings of the last sync and the table last installed.
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;

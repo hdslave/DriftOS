@@ -4,6 +4,7 @@
 #include "services/library/Decoder.h"
 
 #include <cmath>
+#include <utility>
 
 namespace services::library
 {
@@ -17,7 +18,21 @@ namespace
 bool sameRate(double a, double b) noexcept { return std::fabs(a - b) < 1e-6; }
 } // namespace
 
-TrackSamples::TrackSamples(SamplePool& pool, SampleRoots roots) : pool_(pool), roots_(std::move(roots)) {}
+TrackSamples::TrackSamples(SamplePool& pool, SampleRoots roots) : pool_(pool), roots_(std::move(roots))
+{
+    for (std::size_t i = 0; i < slotOf_.size(); ++i)
+        slotOf_[i] = laneOf_[i] = i;
+}
+
+void TrackSamples::exchange(SceneIndex s, TrackIndex a, TrackIndex b) noexcept
+{
+    if (! s.valid() || ! a.valid() || ! b.valid() || a == b)
+        return;
+    const auto la = static_cast<std::size_t>(index(s, a)), lb = static_cast<std::size_t>(index(s, b));
+    std::swap(slotOf_[la], slotOf_[lb]);
+    laneOf_[slotOf_[la]] = la;
+    laneOf_[slotOf_[lb]] = lb;
+}
 
 TrackSamples::~TrackSamples()
 {
@@ -100,15 +115,20 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, cons
     sl.pending = std::move(modelPath);
     sl.pendingRate = engineRate;
     std::weak_ptr<bool> alive = alive_;
+    const std::size_t at = slotOf_[static_cast<std::size_t>(index(s, t))];
     // An unresolvable path goes through the pool too (an empty path is never a file): the error then arrives on the
     // message thread like every other result.
     sl.request = pool_.request(
         {file, engineRate, needContentId},
-        [this, alive, s, t, generation, done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
+        [this, alive, at, generation, done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {
             if (alive.expired())
                 return;
-            Slot& x = slot(s, t);
+            // The slot's lane now (an exchange may have moved it since the load started).
+            const auto lane = static_cast<int>(laneOf_[at]);
+            const SceneIndex scene {lane / base::kTracks};
+            const TrackIndex track {lane % base::kTracks};
+            Slot& x = slots_[at];
             if (x.generation != generation)
                 return; // superseded, cancelled or cleared
             x.request = 0;
@@ -119,13 +139,13 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, cons
                 base::Error e = r.error();
                 if (info.file.empty())
                     e = {SamplePool::kNotFound, x.path};
-                fail(s, t, e, info, done);
+                fail(scene, track, e, info, done);
                 return;
             }
             x.error.clear();
-            install(s, t, r.value());
+            install(scene, track, r.value());
             if (done)
-                done(s, t, std::move(r), info);
+                done(scene, track, std::move(r), info);
         });
 }
 

@@ -92,6 +92,9 @@ public:
     const OutputBuffers& outputs() const noexcept { return outputs_; }
     const float* resampleTap(int ch) const noexcept { return router_.resampleTap(ch); }
     int scene() const noexcept { return scene_; }
+    // Track exchange (Engine::exchangeTracks): the scene's OUT ASSIGN and THRU BYPASS of tracks a and b, and, when
+    // `live`, the router's selectors.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
 
 private:
     void applyTrackAssign(int track) noexcept;

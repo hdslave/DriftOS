@@ -21,6 +21,7 @@
 #include "engine/voice/stretch/StretchMode.h"
 
 #include <cstdint>
+#include <utility>
 
 namespace dsp::stretch
 {
@@ -46,6 +47,18 @@ public:
         lane_ = lane;
     }
     void prepare() noexcept;
+    // Track exchange (TrackVoice::exchange): everything but the bank lane each voice uses (the bank exchanges the
+    // lanes' stretchers, StretcherBank::exchangeLanes).
+    void exchange(VoiceStretch& o) noexcept
+    {
+        auto* bank = bank_;
+        const int lane = lane_;
+        auto* otherBank = o.bank_;
+        const int otherLane = o.lane_;
+        std::swap(*this, o); // plain values only (no owned resource)
+        attach(bank, lane);
+        o.attach(otherBank, otherLane);
+    }
     void setTempo(double projectBpm, float sampleBpm) noexcept
     {
         projectBpm_ = projectBpm;

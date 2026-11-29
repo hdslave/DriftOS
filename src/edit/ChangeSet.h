@@ -51,6 +51,16 @@ struct StructuralChange
     friend auto operator<=> (const StructuralChange&, const StructuralChange&) = default;
 };
 
+// Two tracks of a scene that exchanged lanes (TRACK SETTING's swap, domain::scenes::exchangeTracks): besides the
+// Track / Pattern changes of the slots, the record says the tracks moved, so the engine and the hosts move what they
+// hold for them (samples, instruments, what is sounding) instead of rebuilding both lanes.
+struct TrackExchange
+{
+    base::SceneIndex scene {};
+    base::TrackIndex a {}, b {};
+    friend bool operator== (const TrackExchange&, const TrackExchange&) = default;
+};
+
 // The bundle chunks a change dirties: project.cbor (everything but the scenes) and scene-NN.cbor.
 struct DirtyChunks
 {
@@ -78,15 +88,18 @@ class ChangeSet
 public:
     void add(ParamChange c) { params_.push_back(c); }
     void add(StructuralChange c) { structural_.push_back(c); }
+    void add(TrackExchange x) { exchanges_.push_back(x); }
     void merge(const ChangeSet& other);
     void clear() noexcept;
-    bool empty() const noexcept { return params_.empty() && structural_.empty(); }
-    std::size_t size() const noexcept { return params_.size() + structural_.size(); }
-    // Sorted, each change once.
+    bool empty() const noexcept { return params_.empty() && structural_.empty() && exchanges_.empty(); }
+    std::size_t size() const noexcept { return params_.size() + structural_.size() + exchanges_.size(); }
+    // Sorted, each change once. The exchanges keep their order and their repeats (two exchanges compose in order; the
+    // same one twice is none).
     void normalise();
 
     std::span<const ParamChange> params() const noexcept { return params_; }
     std::span<const StructuralChange> structural() const noexcept { return structural_; }
+    std::span<const TrackExchange> exchanges() const noexcept { return exchanges_; }
 
     bool touches(params::ParamId id) const noexcept;
     bool touches(Structure kind) const noexcept;
@@ -95,5 +108,6 @@ public:
 private:
     std::vector<ParamChange> params_;
     std::vector<StructuralChange> structural_;
+    std::vector<TrackExchange> exchanges_;
 };
 } // namespace edit

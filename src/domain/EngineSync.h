@@ -8,6 +8,12 @@
 //   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
 //   Motion                           → the scene's motion sets
 //   Arrangement                      → the ArrangementPlan
+//   TrackExchange (two tracks swapped) → one bundle: the scene's image, its 16 patterns and motion sets, which the
+//                                      engine applies in one block with the move of what it holds for the two tracks
+//                                      (EngineBridge::installTrackExchange); the exchange hooks move the hosts'
+//                                      records (loaded samples, slice tables, plug-ins), so nothing is reloaded. When
+//                                      the bundle cannot be posted, the scene is installed as for a Track change and
+//                                      the two tracks' samples load again.
 //   Sample                           → the sample hook for every track of the scope (the app's library loads it)
 //   Name, Ribbon, MidiSettings, MidiLearn → nothing in the engine (the GUI, the surface and the MIDI layer read them)
 //
@@ -19,6 +25,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <utility>
+#include <vector>
 
 namespace model
 {
@@ -49,6 +57,11 @@ public:
     EngineSync(engine::bridge::EngineBridge& bridge, const engine::fxbank::FxSlotBank& fx) noexcept;
 
     void setSampleHook(SampleHook hook) { sampleHook_ = std::move(hook); }
+    // Tracks `a` and `b` of `scene` exchanged lanes in the engine (after its bundle was posted, before anything else
+    // of the change): a host moves what it holds for them. Returns an id for removeExchangeHook.
+    using ExchangeHook = std::function<void(int scene, int a, int b)>;
+    int addExchangeHook(ExchangeHook hook);
+    void removeExchangeHook(int id);
     void setQuirkMask(std::uint32_t mask) noexcept { quirkMask_ = mask; }
 
     // The CommandBus apply hook.
@@ -60,11 +73,13 @@ public:
     void installPattern(const model::Project& project, int scene, int pattern);
     void installMotion(const model::Project& project, int scene);
     void installArrangement(const model::Project& project);
+    // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
+    bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);
     void sendParam(const model::Project& project, const edit::ParamChange& change);
 
     struct Stats
     {
-        std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0;
+        std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0, exchanges = 0;
         std::uint64_t failed = 0; // a bridge queue was full: the state is repaired by the next installProject
     };
     const Stats& stats() const noexcept { return stats_; }
@@ -75,6 +90,8 @@ private:
     engine::bridge::EngineBridge& bridge_;
     const engine::fxbank::FxSlotBank& fx_;
     SampleHook sampleHook_;
+    std::vector<std::pair<int, ExchangeHook>> exchangeHooks_;
+    int nextHook_ = 0;
     std::uint32_t quirkMask_ = 0;
     Stats stats_ {};
 };

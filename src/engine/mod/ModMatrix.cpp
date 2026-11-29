@@ -2,6 +2,8 @@
 
 #include "engine/fx/FxSlotBank.h"
 
+#include <utility>
+
 namespace engine::mod
 {
 ModMatrix::Slot* ModMatrix::find(int track, params::ParamId dest) noexcept
@@ -232,4 +234,11 @@ bool ModMatrix::stale(int track, params::ParamId dest) const noexcept
     const Slot* slot = find(track, dest);
     return slot != nullptr && slot->stale;
 }
+void ModMatrix::exchangeTracks(int a, int b) noexcept
+{
+    if (! validTrack(a) || ! validTrack(b) || a == b)
+        return;
+    std::swap(tracks_[static_cast<std::size_t>(a)], tracks_[static_cast<std::size_t>(b)]);
+}
+
 } // namespace engine::mod

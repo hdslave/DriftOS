@@ -61,6 +61,17 @@ public:
     }
     RetrigSpec specOf(int scene, const notes::NoteEvent& step) const noexcept; // the track's values, then the locks
     int repeatsThisBlock() const noexcept { return emitted_; }
+    // Track exchange (Engine::exchangeTracks): the scene's RETRIG values of tracks a and b, and, when `live`, their
+    // pending repeats.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept
+    {
+        auto& sc = tracks_[static_cast<std::size_t>(scene & kSceneMask)];
+        std::swap(sc[static_cast<std::size_t>(a & kTrackMask)], sc[static_cast<std::size_t>(b & kTrackMask)]);
+        if (! live)
+            return;
+        std::swap(armedAt_[static_cast<std::size_t>(a & kTrackMask)], armedAt_[static_cast<std::size_t>(b & kTrackMask)]);
+        retrig.exchangeTracks(a, b);
+    }
     int scene() const noexcept { return scene_; }
 
 private:

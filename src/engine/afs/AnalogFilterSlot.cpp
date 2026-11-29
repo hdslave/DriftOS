@@ -2,11 +2,13 @@
 
 #include "dsp/BlockOps.h"
 #include "dsp/Vec.h"
+#include "engine/ExchangeBits.h"
 #include "engine/Topology.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::afs
 {
@@ -466,4 +468,14 @@ void AnalogFilterSlot::endBlock() noexcept
     overLevel_.store(overPeak_, std::memory_order_relaxed);
     visited_ = sent_ = driveRan_ = overRan_ = false;
 }
+void AnalogFilterSlot::exchangeTracks(int a, int b) noexcept
+{
+    if (a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
+        return;
+    for (auto* t : {&config_.track, &cur_.track, &target_.track})
+        if (*t >= 0)
+            *t = static_cast<std::int8_t>(exchangedTrack(*t, a, b));
+    dipPaths_ = exchangeBits(dipPaths_, a, b);
+}
+
 } // namespace engine::afs

@@ -137,6 +137,8 @@ public:
     bool stuck() const noexcept { return mode_ == pendingMode_ && modeFade_.idle() && modeFade_.current() == 0.0f; }
     // Where track t is sent this block (bit p = pair p left, bit 4 + p = pair p right; mono adds one side): tests.
     std::uint8_t destinations(int track) const noexcept;
+    // Track exchange (current scene): the assignments of tracks a and b, with their selector fades, follow them.
+    void exchangeTracks(int a, int b) noexcept;
 
 private:
     struct TrackAssign

@@ -1,5 +1,9 @@
 #include "engine/seq/Retrigger.h"
 
+#include "engine/ExchangeBits.h"
+
+#include <utility>
+
 namespace engine::seq
 {
 std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec spec, double stepSamples,
@@ -46,5 +50,18 @@ std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec
     }
     active_ = static_cast<std::uint16_t>(active_ | (1u << t));
     return p.nextAt;
+}
+void RetriggerScheduler::exchangeTracks(int a, int b) noexcept
+{
+    a &= kTrackMask;
+    b &= kTrackMask;
+    if (a == b)
+        return;
+    const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+    std::swap(pending_[i], pending_[j]);
+    std::swap(locks_[i], locks_[j]);
+    for (auto* l : {&locks_[i], &locks_[j]}) // each set points into its own copy
+        l->set = notes::LockSet {l->set.mask, l->values.data(), l->change.data()};
+    active_ = exchangeBits(active_, a, b);
 }
 } // namespace engine::seq

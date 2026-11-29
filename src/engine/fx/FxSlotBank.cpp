@@ -20,8 +20,12 @@ float clamp01(float v) noexcept
 
 FxSlotBank::FxSlotBank()
 {
-    for (auto& s : slots_)
-        s = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
+    for (int i = 0; i < kFxSlots; ++i)
+    {
+        auto& o = owned_[static_cast<std::size_t>(i)];
+        o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
+        slots_[static_cast<std::size_t>(i)].store(o.get(), std::memory_order_relaxed);
+    }
     for (int i = 0; i < base::kTracks + 2; ++i)
     {
         auto& h = hooks_[static_cast<std::size_t>(i)];
@@ -135,9 +139,9 @@ void FxSlotBank::clearPlugins() noexcept
 
 ::fx::EffectBase* FxSlotBank::takeReleased() noexcept
 {
-    for (auto& s : slots_)
-        if (s->hasReleased())
-            return s->takeReleased();
+    for (auto& o : owned_)
+        if (o->hasReleased())
+            return o->takeReleased();
     return nullptr;
 }
 
@@ -148,8 +152,8 @@ std::span<const ::fx::EffectDescriptor* const> FxSlotBank::types(::fx::SlotKind 
 
 bool FxSlotBank::prepare(double sampleRate, int maxBlock)
 {
-    for (auto& s : slots_)
-        if (! s->prepare(sampleRate, maxBlock))
+    for (auto& o : owned_)
+        if (! o->prepare(sampleRate, maxBlock))
             return false;
     const auto f = ::fx::flagsFor(mode_);
     slot(kSendSlot).setDisabled(f.sendDisabled);
@@ -324,8 +328,27 @@ void FxSlotBank::setFxMode(::fx::FxMode m) noexcept
 
 void FxSlotBank::setQuirkProfile(std::uint32_t mask) noexcept
 {
-    for (auto& s : slots_)
-        s->setQuirkProfile(mask);
+    for (auto& o : owned_)
+        o->setQuirkProfile(mask);
+}
+
+void FxSlotBank::exchangeInserts(int a, int b) noexcept
+{
+    if (a < 0 || a >= base::kTracks || b < 0 || b >= base::kTracks || a == b)
+        return;
+    if (metered_ >= 0)
+        slot(metered_).setMetered(false);
+    for (int u = 0; u < kInsertUnits; ++u)
+    {
+        const auto sa = static_cast<std::size_t>(insertSlot(a, u)), sb = static_cast<std::size_t>(insertSlot(b, u));
+        auto* pa = slots_[sa].load(std::memory_order_relaxed);
+        slots_[sa].store(slots_[sb].load(std::memory_order_relaxed), std::memory_order_relaxed);
+        slots_[sb].store(pa, std::memory_order_relaxed);
+        std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated
+        std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
+    }
+    if (metered_ >= 0)
+        slot(metered_).setMetered(true);
 }
 
 void FxSlotBank::setMeteredSlot(int s) noexcept
@@ -341,14 +364,14 @@ void FxSlotBank::onTransportStart() noexcept
 {
     if (! restartLfos_)
         return;
-    for (auto& s : slots_)
-        s->retrigger();
+    for (auto& o : owned_)
+        o->retrigger();
 }
 
 void FxSlotBank::silenceAndClear() noexcept
 {
-    for (auto& s : slots_)
-        s->silenceAndClear();
+    for (auto& o : owned_)
+        o->silenceAndClear();
 }
 
 const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept

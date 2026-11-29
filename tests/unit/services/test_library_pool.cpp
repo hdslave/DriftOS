@@ -384,6 +384,42 @@ TEST_CASE("lib.tracks: loads install, supersede and clear slots; missing files a
     CHECK_FALSE(f.tracks.loading(sc(2), tr(0)));
 }
 
+TEST_CASE("lib.tracks: an exchange moves two slots, and a load in flight lands on its track's new lane",
+          "[library][tracks][track-exchange]")
+{
+    Fixture f;
+    writeSample(f.samples() / "a.wav", 1000, 100);
+    writeSample(f.samples() / "b.wav", 1000, 300);
+    model::SampleRef a {"sha256:a", "$Lib/Samples/a.wav", "a", {}};
+    model::SampleRef b {"sha256:b", "$Lib/Samples/b.wav", "b", {}};
+    auto project = projectWith({{3, a}, {5, b}});
+    f.tracks.sync(*project, sc(0), tr(3), 44100);
+    f.workers.drain();
+    const auto* ba = f.tracks.current(sc(0), tr(3));
+    REQUIRE(ba != nullptr);
+    f.tracks.sync(*project, sc(0), tr(5), 44100); // b still loading when the tracks exchange
+    REQUIRE(f.tracks.loading(sc(0), tr(5)));
+    const int installs = f.engine.installs;
+
+    std::swap(project->scenes[0].tracks[3], project->scenes[0].tracks[5]);
+    f.tracks.exchange(sc(0), tr(3), tr(5));
+    CHECK(f.engine.installs == installs); // nothing installed: the engine moves its own references
+    CHECK(f.tracks.current(sc(0), tr(5)) == ba);
+    CHECK(f.tracks.path(sc(0), tr(5)) == a.path);
+    CHECK(f.tracks.loading(sc(0), tr(3)));
+    CHECK(f.tracks.path(sc(0), tr(3)) == b.path);
+    f.tracks.sync(*project, sc(0), tr(3), 44100); // the model's choice is what each slot holds or loads
+    f.tracks.sync(*project, sc(0), tr(5), 44100);
+    f.workers.drain();
+    CHECK_FALSE(f.tracks.loading(sc(0), tr(3)));
+    REQUIRE(f.tracks.current(sc(0), tr(3)) != nullptr);
+    CHECK(f.tracks.current(sc(0), tr(3)) != ba);
+    CHECK(f.engine.at(0, 3) == f.tracks.current(sc(0), tr(3))); // b was installed on track 3, where it went
+    CHECK(f.engine.at(0, 5) == nullptr);
+    CHECK(f.engine.installs == installs + 1);
+    CHECK(f.tracks.current(sc(0), tr(5)) == ba);
+}
+
 TEST_CASE("lib.tracks: a BROWSE load hashes the file and makes its pool entry; aliases and the bundle resolve",
           "[library][tracks]")
 {

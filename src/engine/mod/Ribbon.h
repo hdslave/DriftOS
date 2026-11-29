@@ -141,6 +141,10 @@ public:
     }
     std::uint64_t droppedHits() const noexcept { return dropped_; }
     std::uint64_t matrixRefusals() const noexcept { return refused_; } // set() refused (no free destination slot)
+    // Track exchange (Engine::exchangeTracks, current scene): what the strip holds per track (held pads, pressure,
+    // repeats, deferred presses, the slice a repeat carries, published contributions and bends) follows tracks a and
+    // b. The selected track stays (the surface sends it).
+    void exchangeTracks(int a, int b) noexcept;
 
 private:
     struct Out

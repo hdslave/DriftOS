@@ -44,6 +44,9 @@ public:
     void allNotesOff(int port) noexcept; // every sounding note of the port, at the block start
     void allNotesOff() noexcept;         // every port
     void trackNotesOff(int track) noexcept;
+    // Track exchange (current scene): the notes tracks a and b own are the other lane's now (their Offs still go
+    // on the port and channel they were sent on).
+    void exchangeOwners(int a, int b) noexcept;
     // The pending Note Offs due in this block, then the block's messages sorted by time → the hub.
     void endBlock() noexcept;
 

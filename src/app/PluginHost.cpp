@@ -174,6 +174,20 @@ void PluginHost::reconcile()
     reconcileFx(store);
 }
 
+void PluginHost::exchange(int scene, int a, int b)
+{
+    if (scene < 0 || scene >= base::kScenes || a < 0 || a >= base::kTracks || b < 0 || b >= base::kTracks || a == b)
+        return;
+    auto& row = mounted_[static_cast<std::size_t>(scene)];
+    std::swap(row[static_cast<std::size_t>(a)], row[static_cast<std::size_t>(b)]);
+    tracks_.exchange(scene, a, b);
+    auto& fxRow = mountedFx_[static_cast<std::size_t>(scene)];
+    for (int u = 0; u < engine::fxbank::kInsertUnits; ++u)
+        std::swap(fxRow[static_cast<std::size_t>(engine::fxbank::insertSlot(a, u))],
+                  fxRow[static_cast<std::size_t>(engine::fxbank::insertSlot(b, u))]);
+    fx_.exchange(scene, a, b);
+}
+
 void PluginHost::reconcileFx(const plugin::clap::StateStore& store)
 {
     const auto& project = bus_.project();

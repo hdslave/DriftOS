@@ -127,6 +127,9 @@ public:
     void setConfig(const AfsConfig& c) noexcept; // the current scene's settings (with the AFS-006 dip on a change)
     void setDrive(int index1023) noexcept;       // the DRIVE pot (F107 ramp)
     void ping() noexcept;                        // measure the loop's latency now (fails when the loop does not run)
+    // Track exchange (Engine::exchangeTracks, current scene): an INSERT TRACK of a or b, and a dip on it, is the other
+    // lane's now. The scene's new image names the moved track, so setConfig finds nothing to change (no dip).
+    void exchangeTracks(int a, int b) noexcept;
 
     // Block, in this order: beginBlock before the tracks (the ports of this block: the FilterSend output present, the
     // return inputs or null); keepAliveMask and wrapHooks after FxSlotBank::fillHooks; processMaster after step 11;

@@ -65,6 +65,11 @@ public:
     // ---- audio thread ----
     void beginBlock(const GovernorInput& fx) noexcept;
     TimeStretcher* lane(int track) noexcept; // null when the backend is "none" or nothing is prepared
+    // Track exchange (current scene): tracks a and b swap their stretchers, so each stretched note goes on with its own
+    // (the voices swap the rest, VoiceStretch::exchange). A new set keeps the mapping (its lanes are all fresh).
+    void exchangeLanes(int a, int b) noexcept;
+    // Track exchange (any scene): the sample tempos of (scene, a) and (scene, b) follow their samples.
+    void exchangeSampleTempo(int scene, int a, int b) noexcept;
     std::uint32_t generation() const noexcept { return generation_; } // changes with every installed set
     // The priming budget: tryPrime() takes one start (single-threaded use); the engine instead hands the budget out in
     // track order before the parallel render (grantPrimes, VoiceStretch::setGrants), so which starts are primed does
@@ -108,5 +113,12 @@ private:
     std::atomic<bool> holdFlag_ {false};
     std::atomic<int> tierFlag_ {0};
     std::array<std::atomic<float>, base::kScenes * kLanes> tempo_ {};
+    // Audio thread: the stretcher (and its input scratch) each track uses; the identity until a track exchange.
+    std::array<std::uint8_t, kLanes> laneOf_ = [] {
+        std::array<std::uint8_t, kLanes> m {};
+        for (int i = 0; i < kLanes; ++i)
+            m[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(i);
+        return m;
+    }();
 };
 } // namespace engine::voice::stretch

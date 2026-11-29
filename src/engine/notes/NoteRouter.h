@@ -113,7 +113,11 @@ public:
     void setPadMode(PadMode) noexcept;
     void setSelected(int track) noexcept { pads_.selected = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setShift(bool held) noexcept { pads_.shift = held; }
-    void setScene(int scene) noexcept;
+    void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
+    // Track exchange (Engine::exchangeTracks): the scene's settings and choke groups of tracks a and b, and, when
+    // `live`, what is held or pending on them: held pads and MIDI notes release the track they started, TOGGLE latches,
+    // this block's queued events and per-track marks follow their tracks.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void trackSilent(int track) noexcept; // the track's sound ended (sample end, choke): its TOGGLE latch clears
     void process() noexcept;              // sort by frame, apply the rules, drive the sinks
     // Before process: drops the pending events `take(e)` claims (the strip's REPEAT quantising pad presses); the

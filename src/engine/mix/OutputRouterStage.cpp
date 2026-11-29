@@ -1,8 +1,10 @@
 #include "engine/mix/OutputRouterStage.h"
 
+#include "engine/ExchangeBits.h"
 #include "engine/mix/RouterKernels.h"
 
 #include <cstring>
+#include <utility>
 
 namespace engine::mix
 {
@@ -222,4 +224,15 @@ void OutputRouterStage::output(BlockBuffers& b) noexcept
              port_[p][0], port_[p][1]);
     emit(kPhonesBit, phones_l_, phones_r_, port_[kRouterPairs][0], port_[kRouterPairs][1]);
 }
+void OutputRouterStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    if (scene < 0 || scene >= kScenes || a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
+        return;
+    const auto s = static_cast<std::size_t>(scene);
+    std::swap(assign_[s][static_cast<std::size_t>(a)], assign_[s][static_cast<std::size_t>(b)]);
+    thruBypass_[s] = exchangeBits(thruBypass_[s], a, b);
+    if (live)
+        router_.exchangeTracks(a, b);
+}
+
 } // namespace engine::mix

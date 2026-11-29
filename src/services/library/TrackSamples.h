@@ -62,6 +62,10 @@ public:
     // Syncs again every slot whose last load failed (new roots: a volume came back); the number tried.
     int retryFailed(const model::Project&, double engineRate, Done done = {});
 
+    // Tracks `a` and `b` of the scene exchange lanes (TRACK SETTING's swap): each slot, with its buffer and any load in
+    // flight, now answers for the other track; that load lands there. Nothing is installed (the engine moved its own
+    // references).
+    void exchange(base::SceneIndex, base::TrackIndex a, base::TrackIndex b) noexcept;
     void cancel(base::SceneIndex, base::TrackIndex);
     void clear(base::SceneIndex, base::TrackIndex);
     void clearAll();
@@ -104,10 +108,13 @@ private:
     {
         return (s.valid() ? s.value() : 0) * base::kTracks + (t.valid() ? t.value() : 0);
     }
-    Slot& slot(base::SceneIndex s, base::TrackIndex t) noexcept { return slots_[static_cast<std::size_t>(index(s, t))]; }
+    Slot& slot(base::SceneIndex s, base::TrackIndex t) noexcept
+    {
+        return slots_[slotOf_[static_cast<std::size_t>(index(s, t))]];
+    }
     const Slot& slot(base::SceneIndex s, base::TrackIndex t) const noexcept
     {
-        return slots_[static_cast<std::size_t>(index(s, t))];
+        return slots_[slotOf_[static_cast<std::size_t>(index(s, t))]];
     }
     void start(base::SceneIndex, base::TrackIndex, std::string modelPath, const std::filesystem::path& file,
                double engineRate, bool needContentId, Done done);
@@ -117,6 +124,8 @@ private:
     SamplePool& pool_;
     SampleRoots roots_;
     std::array<Slot, kSlots> slots_ {};
+    // (scene, track) → its slot and back: a load in flight names its slot, which exchange() may move to another lane.
+    std::array<std::size_t, kSlots> slotOf_ {}, laneOf_ {};
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 } // namespace services::library

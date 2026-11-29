@@ -1,8 +1,10 @@
 #include "engine/midi_rt/MidiStage.h"
 
 #include "engine/Engine.h"
+#include "engine/ExchangeBits.h"
 
 #include <cmath>
+#include <utility>
 
 namespace engine::midi_rt
 {
@@ -245,4 +247,18 @@ MidiStats MidiStage::stats() const noexcept
     s.ignored = ignored_;
     return s;
 }
+void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    a &= kTracksMask;
+    b &= kTracksMask;
+    if (a == b)
+        return;
+    auto& sc = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))];
+    std::swap(sc[static_cast<std::size_t>(a)], sc[static_cast<std::size_t>(b)]);
+    if (! live)
+        return;
+    noteMask_ = exchangeBits(noteMask_, a, b);
+    outSched_.exchangeOwners(a, b);
+}
+
 } // namespace engine::midi_rt

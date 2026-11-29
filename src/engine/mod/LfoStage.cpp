@@ -1,7 +1,10 @@
 #include "engine/mod/LfoStage.h"
 
+#include "engine/ExchangeBits.h"
 #include "engine/mix/Mixer.h"
 #include "engine/sources/SourceBank.h"
+
+#include <utility>
 
 namespace engine::mod
 {
@@ -247,4 +250,21 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
     mixer_->setModulation(track, which, offset, overridden, overridden ? v->override01 * range + lo : 0.0f);
     return true;
 }
+void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    const auto i = ti(a), j = ti(b);
+    if (i == j)
+        return;
+    auto& p = params_[static_cast<std::size_t>(scene & (kScenes - 1))];
+    std::swap(p[i], p[j]); // the image's setParams then finds them unchanged: no reconfigure
+    if (! live)
+        return;
+    std::swap(lfo_[i], lfo_[j]);
+    std::swap(locks_[i], locks_[j]);
+    std::swap(applied_[i], applied_[j]);
+    std::swap(amount_[i], amount_[j]);
+    std::swap(speedSet_[i], speedSet_[j]);
+    dirty_ = exchangeBits(dirty_, static_cast<int>(i), static_cast<int>(j));
+}
+
 } // namespace engine::mod

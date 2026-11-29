@@ -231,6 +231,11 @@ public:
     void clearFxPlugins() noexcept; // message thread, the engine stopped (the bridge's teardown): nothing is called
     // The slice table of (scene s, track t) (null = the default grid; owned by the bridge, which retires it).
     void setSliceMap(int s, int t, const voice::SliceMap* map) noexcept;
+    // Tracks `a` and `b` of scene `s` exchange lanes (TRACK SETTING's swap; the bridge calls it just before it installs
+    // the scene's new image, patterns and motion sets in the same block, bridge/TrackExchange.h): the samples, slice
+    // maps and instruments the engine holds for the scene, and, when `s` is the current scene, everything that is
+    // sounding or pending on the two lanes (exchangeStageTracks), so both tracks play on without a break.
+    void exchangeTracks(int s, int a, int b) noexcept;
     const voice::SliceMap* sliceMap(int s, int t) const noexcept
     {
         return sliceMaps_[static_cast<std::size_t>(s & (kScenes - 1))][static_cast<std::size_t>(t & (kTracks - 1))];
@@ -288,6 +293,9 @@ public:
     std::int64_t inputTapOrigin() const noexcept { return inputTapOrigin_.load(std::memory_order_acquire); }
 
 private:
+    // The stages' part of exchangeTracks (EngineExchange.cpp): what each stage keeps per track of scene `s` that the
+    // scene image does not carry, and the live state of the current scene's lanes.
+    void exchangeStageTracks(int s, int a, int b) noexcept;
     void accumulateFeed() noexcept; // end of every block
     void publishFeed() noexcept;    // end of every process()
     base::rt::SeqLock<UiFeed> feed_ {};

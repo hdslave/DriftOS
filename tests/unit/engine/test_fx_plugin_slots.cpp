@@ -7,8 +7,10 @@
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/bridge/TrackExchange.h"
 #include "engine/fx/FxModel.h"
 #include "engine/fx/FxPlugin.h"
+#include "engine/scene/SceneImage.h"
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Plugin.h"
@@ -312,4 +314,44 @@ TEST_CASE("fx plugin slots: installed per scene through the bridge; a scene swit
     bridge.reset(); // the teardown releases what is held, calling nothing
     CHECK(gReleased == 3);
     CHECK(s0.drops == 1);
+}
+
+TEST_CASE("fx plugin slots: a track exchange moves a PLUGIN insert's hosted effect with its processor; nothing is "
+          "dropped",
+          "[engine][fx][plugin][track-exchange]")
+{
+    auto e = std::make_unique<engine::Engine>();
+    e->prepare(engine::EngineConfig{});
+    auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto project = model::newProject();
+    constexpr int kOther = kTrack + 5;
+    project->scenes[0].tracks[kTrack].insertFx[0] = pluginSlot();
+    const int from = engine::fxbank::insertSlot(kTrack, 0), to = engine::fxbank::insertSlot(kOther, 0);
+    REQUIRE(bridge->install(engine::bridge::InstallKind::Scene, 0, 0,
+                            engine::scene::buildSceneImage(*project, 0, e->fx())));
+    Scaler hosted;
+    REQUIRE(bridge->installRaw(engine::bridge::InstallKind::FxPlugin, 0, from,
+                               static_cast<const engine::fxbank::FxPlugin*>(&hosted), &countRelease));
+    blocks(*e, 2);
+    REQUIRE(e->fx().plugin(from) == &hosted);
+    REQUIRE(hosted.drops == 0);
+
+    // The model's exchange, as domain::EngineSync posts it (no patterns or motion sets: none play here).
+    std::swap(project->scenes[0].tracks[kTrack], project->scenes[0].tracks[kOther]);
+    auto x = std::make_unique<engine::bridge::TrackExchange>();
+    x->scene = 0;
+    x->a = kTrack;
+    x->b = kOther;
+    x->image = *engine::scene::buildSceneImage(*project, 0, e->fx());
+    REQUIRE(bridge->installTrackExchange(std::move(x)));
+    const int before = hosted.processed;
+    blocks(*e, 2);
+    CHECK(e->fxPlugin(0, to) == &hosted);
+    CHECK(e->fxPlugin(0, from) == nullptr);
+    CHECK(e->fx().plugin(to) == &hosted);
+    CHECK(e->fx().plugin(from) == nullptr);
+    CHECK(hosted.drops == 0); // the scene's image found it where it now is
+    CHECK(hosted.processed > before);
+    e->clearFxPlugins();
+    bridge.reset();
 }

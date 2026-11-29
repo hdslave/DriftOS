@@ -74,6 +74,9 @@ public:
     int published() const noexcept { return count_; }
     double playheadSteps() const noexcept { return playhead_; }
     std::uint64_t refused() const noexcept { return refused_; }
+    // Track exchange (Engine::exchangeTracks, current scene): what was published for tracks a and b is theirs on the
+    // other lane (the matrix moves the contributions; the scene's new motion sets carry the lanes).
+    void exchangeTracks(int a, int b) noexcept;
 
 private:
     struct Published

@@ -118,6 +118,9 @@ public:
     int activeDestinations(int track) const noexcept;
     // An FX destination the last applyBlock() could not apply because its slot holds no effect.
     bool stale(int track, params::ParamId dest) const noexcept;
+    // Track exchange (Engine::exchangeTracks, current scene): the contributions of tracks a and b follow them (their
+    // destinations, which the voices, strips and inserts carry across with them, keep their values).
+    void exchangeTracks(int a, int b) noexcept;
 
 private:
     struct Slot

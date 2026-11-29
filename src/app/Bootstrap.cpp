@@ -365,6 +365,11 @@ int run(hal::PlatformSettings settings)
                 [&plugins](const std::filesystem::path& bundle) // a state not written fails the SAVE, saying why
                 { return plugins ? plugins->saveFor(bundle) : base::Result<void> {}; });
     }
+    // A track exchange moves the two tracks' plug-ins with them (the engine moves their instruments in the same block).
+    int pluginExchange = 0;
+    if (plugins)
+        pluginExchange = engine->sync().addExchangeHook(
+            [p = plugins.get()](int scene, int a, int b) { p->exchange(scene, a, b); });
 
     // The GUI (gui=0: none, the loop's plain frame).
     StripLive strip; // the strip's live contact, for TOUCH STRIP SETTING
@@ -603,6 +608,8 @@ int run(hal::PlatformSettings settings)
     }
     audio.reset(); // the device is closed before the engine it called goes
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
+    if (engine)
+        engine->sync().removeExchangeHook(pluginExchange);
     plugins.reset();  // nothing renders them now
     converter.reset();
     gui.reset();

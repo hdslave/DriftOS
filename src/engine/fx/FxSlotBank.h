@@ -30,6 +30,7 @@
 #include "fx/FxProcessor.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -74,6 +75,10 @@ public:
     void setMeteredSlot(int slot) noexcept;                                          // −1 = none
     void onTransportStart() noexcept;                                                // FX-089: retrigger the LFOs
     void silenceAndClear() noexcept;                                                 // FX-036: second STOP
+    // Track exchange (Engine::exchangeTracks, current scene): tracks a and b swap their FX1 / FX2 processors with their
+    // parameter, lock and modulation state and a PLUGIN insert's hosted effect, so both inserts play on (tails, type,
+    // no fade). The metered slot stays.
+    void exchangeInserts(int a, int b) noexcept;
 
     // ---- D7 instances (OnDemand; fx/FxProcessor.h) ----
     // Audio thread: a prepared instance for (slot, type); returns null when taken, else `e` to be freed off-thread.
@@ -141,8 +146,14 @@ public:
     std::uint32_t claimTailTracks(BlockBuffers& b) noexcept;
 
     // ---- inspection (tests, UI through the feed, the translator at set-up) ----
-    ::fx::FxProcessor& slot(int s) noexcept { return *slots_[static_cast<std::size_t>(s)]; }
-    const ::fx::FxProcessor& slot(int s) const noexcept { return *slots_[static_cast<std::size_t>(s)]; }
+    // Any thread: the processor slot `s` runs now. A track exchange (exchangeInserts) moves processors between slots
+    // on the audio thread while the message thread reads the instance bookkeeping (EngineBridge::prefetchFx): the
+    // table is atomic, and what the message thread reads of a processor is fixed after prepare or atomic itself.
+    ::fx::FxProcessor& slot(int s) noexcept { return *slots_[static_cast<std::size_t>(s)].load(std::memory_order_relaxed); }
+    const ::fx::FxProcessor& slot(int s) const noexcept
+    {
+        return *slots_[static_cast<std::size_t>(s)].load(std::memory_order_relaxed);
+    }
     std::span<const ::fx::EffectDescriptor* const> types(::fx::SlotKind) const noexcept;
     float stored(int s, int type, int k) const noexcept;
     float effective(int s, int k) const noexcept { return state_[static_cast<std::size_t>(s)].effective[k]; }
@@ -177,7 +188,8 @@ private:
         int which = 0; // track 0…15, kSendSlot, kMasterSlot
     };
 
-    std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> slots_{};
+    std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
+    std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
     std::array<Hook, base::kTracks + 2> hooks_{};
     ::fx::ProcessContext ctx_{44100.0, 120.0, false, 0u, {}, 0};
     std::array<SlotParams, kFxSlots> state_{};

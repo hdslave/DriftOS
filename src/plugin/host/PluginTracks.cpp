@@ -7,6 +7,8 @@
 #include "base/Log.h"
 #include "engine/bridge/EngineBridge.h"
 
+#include <utility>
+
 namespace plugin::host
 {
 namespace
@@ -232,6 +234,13 @@ void PluginTracks::setBypass(int scene, int track, bool on)
 bool PluginTracks::bypassed(int scene, int track) const noexcept
 {
     return mounted(scene, track) && at(scene, track).bypass;
+}
+
+void PluginTracks::exchange(int scene, int a, int b) noexcept
+{
+    if (! valid(scene, a) || ! valid(scene, b) || a == b)
+        return;
+    std::swap(at(scene, a), at(scene, b));
 }
 
 void PluginTracks::unmount(int scene, int track)

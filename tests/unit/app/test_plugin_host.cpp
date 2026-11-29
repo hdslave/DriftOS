@@ -14,6 +14,7 @@
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
 #include "domain/FxEdits.h"
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/bridge/EngineBridge.h"
@@ -162,6 +163,42 @@ TEST_CASE("PluginHost: PLUGIN tracks are mounted from the project; states autosa
     REQUIRE(host->tracks().mounted(0, kTrack));
     CHECK(host->tracks().ref(0, kTrack)->stateFile == saved);
     CHECK(host->tracks().lastError().empty());
+}
+
+TEST_CASE("PluginHost: a track exchange moves the mounted plug-in with its track; nothing mounts again",
+          "[track-exchange]")
+{
+    Rig rig;
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap"));
+    rig.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { rig.engine.sync().apply(c, p); });
+    auto host = rig.host();
+    const int hook = rig.engine.sync().addExchangeHook([&](int s, int a, int b) { host->exchange(s, a, b); });
+    std::uint32_t now = 0;
+    host->frame(now, 0, -1);
+    auto& tracks = host->tracks();
+    auto* node = tracks.node(0, kTrack);
+    REQUIRE(node != nullptr);
+    rig.engine.engine().processBlock();
+    REQUIRE(rig.engine.engine().instrument(0, kTrack) == node);
+
+    constexpr int kOther = kTrack + 3;
+    auto swap = domain::scenes::exchangeTracks(rig.bus.project(), 0, kTrack, kOther);
+    REQUIRE(swap != nullptr);
+    rig.bus.execute(std::move(swap));
+    rig.engine.engine().processBlock();
+    host->frame(now += 16, 0, -1);
+    CHECK(tracks.node(0, kOther) == node); // the same instance: not mounted again
+    CHECK(tracks.live(0, kOther));
+    CHECK_FALSE(tracks.mounted(0, kTrack));
+    CHECK(rig.engine.engine().instrument(0, kOther) == node);
+    CHECK(rig.engine.engine().instrument(0, kTrack) == nullptr);
+
+    REQUIRE(rig.bus.undo());
+    rig.engine.engine().processBlock();
+    host->frame(now += 16, 0, -1);
+    CHECK(tracks.node(0, kTrack) == node);
+    CHECK(rig.engine.engine().instrument(0, kTrack) == node);
+    rig.engine.sync().removeExchangeHook(hook);
 }
 
 TEST_CASE("PluginHost: the scan runs in the background; slots wait for it")
@@ -350,6 +387,50 @@ TEST_CASE("PluginHost: PLUGIN FX slots are mounted from the project; their state
     CHECK(host->fx().ref(0, fx1)->stateFile == saved);
     CHECK(host->fx().lastError().empty());
     CHECK(host->fx().node(0, fx1)->instance().value(42) == 60.0); // the state as the plug-in loaded it
+}
+
+TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; nothing mounts again",
+          "[track-exchange]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, kTrack, "test.stereo")); // FX1
+    rig.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { rig.engine.sync().apply(c, p); });
+    auto host = rig.host();
+    const int hook = rig.engine.sync().addExchangeHook([&](int s, int a, int b) { host->exchange(s, a, b); });
+    std::uint32_t now = 0;
+    host->frame(now, 0, -1);
+    auto& fx = host->fx();
+    const int from = engine::fxbank::insertSlot(kTrack, 0);
+    constexpr int kOther = kTrack + 3;
+    const int to = engine::fxbank::insertSlot(kOther, 0);
+    rig.block();
+    auto* node = fx.node(0, from);
+    REQUIRE(node != nullptr);
+    REQUIRE(rig.engine.engine().fx().plugin(from) == node);
+    const auto generation = fx.generation(0, from);
+
+    auto swap = domain::scenes::exchangeTracks(rig.bus.project(), 0, kTrack, kOther);
+    REQUIRE(swap != nullptr);
+    rig.bus.execute(std::move(swap));
+    for (int k = 0; k < 4; ++k)
+        rig.engine.engine().processBlock();
+    host->frame(now += 16, 0, -1);
+    CHECK(fx.node(0, to) == node); // the same instance: not mounted again
+    CHECK(fx.live(0, to));
+    CHECK_FALSE(fx.mounted(0, from));
+    CHECK(fx.generation(0, to) != generation);
+    CHECK(rig.engine.engine().fxPlugin(0, to) == node);
+    CHECK(rig.engine.engine().fxPlugin(0, from) == nullptr);
+    CHECK(rig.engine.engine().fx().plugin(to) == node);
+    CHECK(rig.engine.engine().fx().plugin(from) == nullptr);
+
+    REQUIRE(rig.bus.undo());
+    for (int k = 0; k < 4; ++k)
+        rig.engine.engine().processBlock();
+    host->frame(now += 16, 0, -1);
+    CHECK(fx.node(0, from) == node);
+    CHECK(rig.engine.engine().fx().plugin(from) == node);
+    rig.engine.sync().removeExchangeHook(hook);
 }
 
 TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes the slot PLUGIN; the panel's keys turn "

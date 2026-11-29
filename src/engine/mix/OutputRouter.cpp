@@ -1,8 +1,10 @@
 #include "engine/mix/OutputRouter.h"
 
+#include "engine/ExchangeBits.h"
 #include "engine/mix/RouterKernels.h"
 
 #include <cstring>
+#include <utility>
 
 namespace engine::mix
 {
@@ -294,4 +296,13 @@ std::uint8_t OutputRouter::destinations(int track) const noexcept
         return static_cast<std::uint8_t>((1u << pair) | (1u << (4 + pair)));
     return static_cast<std::uint8_t>(1u << ((mono >> 1) + ((mono & 1) != 0 ? 4 : 0)));
 }
+void OutputRouter::exchangeTracks(int a, int b) noexcept
+{
+    if (a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
+        return;
+    std::swap(assign_[static_cast<std::size_t>(a)], assign_[static_cast<std::size_t>(b)]);
+    trackFades_ = exchangeBits(trackFades_, a, b);
+    routed_ = exchangeBits(routed_, a, b);
+}
+
 } // namespace engine::mix

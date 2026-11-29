@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::voice
 {
@@ -62,6 +63,31 @@ void TrackVoice::setSample(const SampleBuffer* buffer) noexcept
     if (sample_ != nullptr)
         dsp::release(sample_);
     sample_ = buffer;
+}
+
+void TrackVoice::exchange(TrackVoice& o) noexcept
+{
+    using std::swap;
+    swap(engineRate_, o.engineRate_);
+    swap(fadeFrames_, o.fadeFrames_);
+    swap(quality_, o.quality_);
+    swap(sample_, o.sample_);
+    swap(main_, o.main_);
+    swap(tail_, o.tail_);
+    swap(cut_, o.cut_);
+    swap(note_, o.note_);
+    swap(mod_, o.mod_);
+    swap(appliedCents_, o.appliedCents_);
+    swap(bypass_, o.bypass_);
+    swap(ended_, o.ended_);
+    swap(events_, o.events_);
+    swap(numEvents_, o.numEvents_);
+    stretch_.exchange(o.stretch_);
+    swap(playMode_, o.playMode_);
+    swap(appliedRate_, o.appliedRate_);
+    swap(deferred_, o.deferred_);
+    swap(deferredEvent_, o.deferredEvent_);
+    // scratchA_ / scratchB_: per-render scratch, nothing carries over
 }
 
 void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain) noexcept

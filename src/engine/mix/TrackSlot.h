@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 
 namespace engine::sources
 {
@@ -54,6 +55,13 @@ public:
     // Tracks that render this block even when their source is silent (a cleared block: the analog filter's return
     // of a track still sounds). Set before process(), every block.
     void setKeepAlive(std::uint32_t mask) noexcept { keepAlive_ = mask & kAllTracks; }
+    // Track exchange (current scene): last block's activity of tracks a and b follows them.
+    void exchangeTracks(int a, int b) noexcept
+    {
+        if (a < 0 || a >= kTracks || b < 0 || b >= kTracks)
+            return;
+        std::swap(active_[static_cast<std::size_t>(a)], active_[static_cast<std::size_t>(b)]);
+    }
     std::uint32_t helperTracks() const noexcept { return helper_; }
     // One block of step 9 (b.inputs: the post-limiter input channels; the hooks: FxSlotBank::fillHooks).
     void process(BlockBuffers& b, const Hooks& hooks) noexcept;

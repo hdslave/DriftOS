@@ -77,6 +77,12 @@ private:
 
 std::unique_ptr<edit::Command> swapScenes(const model::Project&, int a, int b);
 std::unique_ptr<edit::Command> swapPatterns(const model::Project&, int sceneA, int patternA, int sceneB, int patternB);
+// TRACK SETTING's swap (v1 EDT-002 with sequences): tracks `a` and `b` of `scene` exchange their whole settings and
+// motion lanes and, in all 16 patterns, their columns (cells, locks, pattern mute / solo); the analog filter's INSERT
+// TRACK follows its track (a scene that shares the project's settings takes its own copy). One undo step whose changes
+// carry an edit::TrackExchange record, so the engine moves what is sounding and the hosts move what they hold instead
+// of reloading. Null when it changes nothing.
+std::unique_ptr<edit::Command> exchangeTracks(const model::Project&, int scene, int a, int b);
 std::unique_ptr<edit::Command> resetScene(const model::Project&, int scene);
 std::unique_ptr<edit::Command> resetPattern(const model::Project&, int scene, int pattern);
 std::unique_ptr<edit::Command> clearSteps(const model::Project&, int scene, int pattern, int track, int first, int count);

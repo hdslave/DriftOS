@@ -1,6 +1,7 @@
 #include "domain/EngineSync.h"
 
 #include "engine/bridge/EngineBridge.h"
+#include "engine/bridge/TrackExchange.h"
 #include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/ArrangementPlan.h"
@@ -8,6 +9,7 @@
 #include "model/Project.h"
 #include "params/Params.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 
@@ -110,6 +112,49 @@ void EngineSync::installArrangement(const model::Project& project)
         ++stats_.failed;
 }
 
+int EngineSync::addExchangeHook(ExchangeHook hook)
+{
+    exchangeHooks_.emplace_back(++nextHook_, std::move(hook));
+    return nextHook_;
+}
+
+void EngineSync::removeExchangeHook(int id)
+{
+    std::erase_if(exchangeHooks_, [id](const auto& h) { return h.first == id; });
+}
+
+bool EngineSync::installExchange(const model::Project& project, const edit::TrackExchange& x)
+{
+    if (! x.scene.valid() || ! x.a.valid() || ! x.b.valid() || x.a == x.b)
+        return false;
+    const int s = x.scene.value();
+    auto image = engine::scene::buildSceneImage(project, s, fx_, quirkMask_);
+    if (! image)
+        return false;
+    auto bundle = std::make_unique<engine::bridge::TrackExchange>();
+    bundle->scene = static_cast<std::uint8_t>(s);
+    bundle->a = static_cast<std::uint8_t>(x.a.value());
+    bundle->b = static_cast<std::uint8_t>(x.b.value());
+    bundle->image = *image;
+    const auto& sc = project.scenes[static_cast<std::size_t>(s)];
+    for (int p = 0; p < base::kPatterns; ++p)
+    {
+        bundle->patterns[static_cast<std::size_t>(p)] = engine::seq::buildPattern(sc.patterns[static_cast<std::size_t>(p)]);
+        bundle->motion[static_cast<std::size_t>(p)] = engine::mod::buildMotion(sc, p);
+    }
+    bridge_.prefetchFxScene(image->fx); // D7, as for a scene image (the current scene's inserts move with their tracks)
+    if (! bridge_.installTrackExchange(std::move(bundle)))
+    {
+        ++stats_.failed; // the bridge freed it
+        return false;
+    }
+    ++stats_.exchanges;
+    for (const auto& [id, hook] : exchangeHooks_)
+        if (hook)
+            hook(s, x.a.value(), x.b.value());
+    return true;
+}
+
 void EngineSync::installProject(const model::Project& project)
 {
     sendAllParams(project);
@@ -140,6 +185,21 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         }
     for (const auto& c : changes.params())
         sendParam(project, c);
+    // Exchanges first: each moves its two tracks in the engine and the hosts in one bundle that carries the scene's
+    // image, patterns and motion sets, so the scene's own installs below are covered. One that cannot be posted falls
+    // back to installing the scene and loading both tracks' samples again.
+    std::uint16_t exchanged = 0;
+    std::array<std::uint16_t, base::kScenes> reload {};
+    for (const auto& x : changes.exchanges())
+    {
+        if (! x.scene.valid() || ! x.a.valid() || ! x.b.valid())
+            continue;
+        const auto si = static_cast<std::size_t>(x.scene.value());
+        if (installExchange(project, x))
+            exchanged = static_cast<std::uint16_t>(exchanged | 1u << si);
+        else
+            reload[si] = static_cast<std::uint16_t>(reload[si] | 1u << x.a.value() | 1u << x.b.value());
+    }
     // Structural changes: each scene image / pattern once per set, however many changes name it.
     std::uint16_t scenes = 0, motions = 0, samplesAll = 0;
     std::array<std::uint64_t, base::kScenes> patterns {};
@@ -204,15 +264,20 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     }
     for (int s = 0; s < base::kScenes; ++s)
     {
-        if (scenes & (1u << s))
-            installScene(project, s);
-        for (int p = 0; p < base::kPatterns; ++p)
-            if (patterns[static_cast<std::size_t>(s)] & (1ull << p))
-                installPattern(project, s, p);
-        if (motions & (1u << s))
-            installMotion(project, s);
+        const bool covered = (exchanged & (1u << s)) != 0 && reload[static_cast<std::size_t>(s)] == 0;
+        if (! covered)
+        {
+            if ((scenes & (1u << s)) || reload[static_cast<std::size_t>(s)] != 0)
+                installScene(project, s);
+            for (int p = 0; p < base::kPatterns; ++p)
+                if (patterns[static_cast<std::size_t>(s)] & (1ull << p))
+                    installPattern(project, s, p);
+            if (motions & (1u << s))
+                installMotion(project, s);
+        }
         if (! sampleHook_)
             continue;
+        sampleTracks[static_cast<std::size_t>(s)] |= reload[static_cast<std::size_t>(s)];
         for (int t = 0; t < base::kTracks; ++t)
             if ((samplesAll & (1u << s)) || (sampleTracks[static_cast<std::size_t>(s)] & (1u << t)))
             {

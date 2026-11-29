@@ -3,6 +3,7 @@
 #include "dsp/BlockOps.h"
 
 #include <cstring>
+#include <utility>
 
 namespace engine::sources
 {
@@ -38,6 +39,22 @@ void SampleInstrument::stop() noexcept
 {
     voice_.stop(0, kFadeMs); // the sounding note fades out (the envelope keeps applying while it does)
     numStarts_ = 0;
+}
+
+void SampleInstrument::exchange(SampleInstrument& o) noexcept
+{
+    using std::swap;
+    voice_.exchange(o.voice_);
+    swap(locks_, o.locks_);
+    swap(base_, o.base_);
+    swap(basePitch_, o.basePitch_);
+    swap(starts_, o.starts_);
+    swap(numStarts_, o.numStarts_);
+    swap(sliceMap_, o.sliceMap_);
+    swap(heldSlice_, o.heldSlice_);
+    swap(liveSlice_, o.liveSlice_);
+    swap(noteSlice_, o.noteSlice_);
+    // gain_, tailL_, tailR_: per-render scratch
 }
 
 void SampleInstrument::setPlayback(const voice::PlaybackParams& p) noexcept

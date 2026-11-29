@@ -457,6 +457,9 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     r.addCommand("track.paste", [s](const UiCommand& c) {
         return s->run(s->clip.pasteTrack(s->project(), c.a, c.b, c.c != 0));
     });
+    r.addCommand("track.exchange", [s](const UiCommand& c) { // TRACK SETTING: a = scene, b / c = the tracks
+        return s->run(sc::exchangeTracks(s->project(), c.a, c.b, c.c));
+    });
     r.addCommand("track.delete", [s](const UiCommand& c) {
         return s->run(sc::resetTrack(s->project(), c.a, c.b, c.c != 0));
     });

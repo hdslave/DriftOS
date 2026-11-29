@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 namespace engine::voice::stretch
 {
@@ -149,13 +150,27 @@ TimeStretcher* StretcherBank::lane(int track) noexcept
 {
     if (current_ == nullptr || current_->none)
         return nullptr;
-    return current_->lanes[static_cast<std::size_t>(track & (kLanes - 1))].get();
+    return current_->lanes[laneOf_[static_cast<std::size_t>(track & (kLanes - 1))]].get();
 }
 
 float* StretcherBank::scratch(int lane, int c) noexcept
 {
-    return current_ != nullptr ? current_->scratch[static_cast<std::size_t>(2 * (lane & (kLanes - 1)) + (c & 1))].get()
-                               : nullptr;
+    const int physical = laneOf_[static_cast<std::size_t>(lane & (kLanes - 1))];
+    return current_ != nullptr ? current_->scratch[static_cast<std::size_t>(2 * physical + (c & 1))].get() : nullptr;
+}
+
+void StretcherBank::exchangeLanes(int a, int b) noexcept
+{
+    std::swap(laneOf_[static_cast<std::size_t>(a & (kLanes - 1))], laneOf_[static_cast<std::size_t>(b & (kLanes - 1))]);
+}
+
+void StretcherBank::exchangeSampleTempo(int scene, int a, int b) noexcept
+{
+    auto& x = tempo_[tempoIndex(scene, a)];
+    auto& y = tempo_[tempoIndex(scene, b)];
+    const float va = x.load(std::memory_order_relaxed);
+    x.store(y.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    y.store(va, std::memory_order_relaxed);
 }
 
 int StretcherBank::grantPrimes(int wanted) noexcept

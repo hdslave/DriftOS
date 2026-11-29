@@ -8,12 +8,14 @@ void ChangeSet::merge(const ChangeSet& other)
 {
     params_.insert(params_.end(), other.params_.begin(), other.params_.end());
     structural_.insert(structural_.end(), other.structural_.begin(), other.structural_.end());
+    exchanges_.insert(exchanges_.end(), other.exchanges_.begin(), other.exchanges_.end());
 }
 
 void ChangeSet::clear() noexcept
 {
     params_.clear();
     structural_.clear();
+    exchanges_.clear();
 }
 
 void ChangeSet::normalise()
