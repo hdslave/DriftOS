@@ -196,3 +196,28 @@ BENCH(engine_afs_master_loop, 18000)
         bench::doNotOptimize(io.bufs[0][3]);
     });
 }
+
+BENCH(engine_afs_crossfade, 23000)
+{
+    engine::EngineConfig config;
+    config.topology.analogLoopLatencyFrames = 804;
+    auto e = std::make_unique<Engine>();
+    e->prepare(config);
+    e->analogFilter().setDrive(600);
+    Io io;
+    const std::vector<float> ret(N, 0.1f);
+    const std::array<const float*, 4> in {io.inL.data(), io.inR.data(), ret.data(), ret.data()};
+    io.io.in = in.data();
+    io.io.numIn = 4;
+    int block = 0;
+    bool active = false;
+    state.run([&] {
+        if (block++ % 32 == 0)
+        {
+            active = ! active;
+            e->analogFilter().setConfig({.active = active, .track = -1});
+        }
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}

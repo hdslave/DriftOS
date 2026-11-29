@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace platform::imx6
 {
@@ -96,6 +97,12 @@ base::Result<void> Imx6Storage::eject(const std::string& volumeId)
     if (it == vols.end() || ! it->removable)
         return R::failure("Volume not found", volumeId);
     syncAll();
+    if (const auto bootStick = base::os::environment("BOOTMENU_STICK"); bootStick && ! bootStick->empty())
+    {
+        const auto end = bootStick->find_last_not_of('/');
+        if (end != std::string::npos && it->mountPoint == std::string_view(*bootStick).substr(0, end + 1))
+            return R::failure("Boot stick is in use. Exit to the boot menu to remove it.", it->mountPoint);
+    }
     if (::umount2(it->mountPoint.c_str(), 0) != 0)
     {
         const int e = errno;

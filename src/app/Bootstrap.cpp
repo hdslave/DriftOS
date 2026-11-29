@@ -27,12 +27,14 @@
 #include "base/os/Thread.h"
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
+#include "base/threads/Spawn.h"
 
 #include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace app
 {
@@ -170,6 +172,11 @@ int run(hal::PlatformSettings settings)
     auto& map = platform.threadMap();
     map = platform.tuning().threadMap();
     const auto tuning = platform.tuning().apply(map);
+    if (map[base::threads::Role::Ui].cores != 0)
+    {
+        const auto ui = base::threads::adopt(map, base::threads::Role::Ui);
+        APP_LOG_DEBUG("tuning", "UI thread (pinned=%d niced=%d)", ui.pinned ? 1 : 0, ui.niced ? 1 : 0);
+    }
     for (std::string_view text = tuning.text; ! text.empty();)
     {
         const auto nl = text.find('\n');
@@ -229,9 +236,11 @@ int run(hal::PlatformSettings settings)
     // The unit's own codecs (a device with the analog filter loop) carry PHONES, FILTER SEND and the return too.
     const auto channelMap = audio && audio->analogLoop() != nullptr ? EngineHost::ChannelMap::UnitCodecs
                                                                     : EngineHost::ChannelMap::Desktop;
+    const double loopLatency = getNumber(settings, "afs_loop_latency_frames", 0.0);
+    const int externalLoopLatency = loopLatency > 0 && loopLatency <= 65536 ? static_cast<int>(loopLatency) : 0;
     engine = std::make_unique<EngineHost>(audio ? format.outputChannels : 2, audio ? format.inputChannels : 0,
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
-                                          channelMap);
+                                          channelMap, externalLoopLatency);
     if (convert)
     {
         converter = std::make_unique<audio::MasterRateConverter>(*engine);
@@ -301,11 +310,14 @@ int run(hal::PlatformSettings settings)
     crashContext = "running";
     LoopOptions loopOptions;
     loopOptions.runSeconds = getNumber(settings, "run_seconds", 0.0);
-    loopOptions.backend = get(settings, "render") == "gles2" ? hal::RenderBackend::Gles2 : hal::RenderBackend::Soft;
-    Loop loop(platform, loopOptions, &termination);
-    // A launcher that plays its transition over the start-up (BOOTMENU_FRAME_READY) lifts it once our first frame is on
-    // the screen.
+    const bool unit = platform.id() == "imx6";
+    loopOptions.backend = get(settings, "render", unit ? "gles2" : "soft") == "gles2"
+                              ? hal::RenderBackend::Gles2
+                              : hal::RenderBackend::Soft;
+    // Let the launcher's transition own the screen until the first GUI frame when it requests a receipt.
     FirstFrameReceipt firstFrame(base::os::environment(FirstFrameReceipt::kVariable).value_or(""));
+    loopOptions.showStartupFrame = unit && ! firstFrame.wanted();
+    Loop loop(platform, loopOptions, &termination);
     loop.setFirstFrameHook([&firstFrame] { firstFrame.send(); });
 
     utility.attachProject(&bus);
@@ -393,6 +405,7 @@ int run(hal::PlatformSettings settings)
         },
         {}, // USB MASS STORAGE MODE: not on these platforms yet
     });
+    bool exitToBootmenu = false;
     std::unique_ptr<GuiHost> gui;
     if (get(settings, "gui", "1") != "0")
     {
@@ -409,6 +422,9 @@ int run(hal::PlatformSettings settings)
         context.power = &power;
         context.plugins = plugins.get();
         context.analogLoop = audio ? audio->analogLoop() : nullptr;
+        const auto stick = base::os::environment("BOOTMENU_STICK");
+        if (unit && stick && ! stick->empty())
+            context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlasDirectory(settings), settingsFile, context);
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
@@ -502,7 +518,7 @@ int run(hal::PlatformSettings settings)
     // Everything a standby writes, each write checked: the plug-in states into the project (as a SAVE writes them:
     // PluginHost::saveFor on the open bundle, with the knob turns still queued for the audio thread), the unsaved
     // changes and the resume state (Document::prepareStandby), the preferences.
-    const auto saveForStandby = [&]() -> base::Result<void>
+    const auto saveForHandoff = [&]() -> base::Result<void>
     {
         if (plugins)
             if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
@@ -532,19 +548,24 @@ int run(hal::PlatformSettings settings)
             if (document)
                 document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, false);
             const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
-            // A standby: saved and checked, then quit for the boot menu; refused, the unit stays on and says why.
-            if (standby.takeRequest())
+            const bool standbyRequested = standby.takeRequest();
+            const bool menuRequested = std::exchange(exitToBootmenu, false);
+            if (standbyRequested || menuRequested)
             {
-                if (const auto r = standby.prepare(saveForStandby); r)
-                    loop.quit();
-                else
+                const auto r = standbyRequested ? standby.prepare(saveForHandoff) : saveForHandoff();
+                if (r)
                 {
-                    APP_LOG_WARN("app", "standby cancelled: %s (%s)", r.error().message.c_str(),
-                                 r.error().detail.c_str());
-                    if (gui)
-                        gui->shell().showToast(r.error().message);
-                    power.woke(nowMs); // AUTO STANDBY's four hours start again
+                    if (! standbyRequested)
+                        platform.storage().syncAll();
+                    loop.quit();
+                    return;
                 }
+                APP_LOG_WARN("app", "%s cancelled: %s (%s)", standbyRequested ? "standby" : "exit to boot menu",
+                             r.error().message.c_str(), r.error().detail.c_str());
+                if (gui)
+                    gui->shell().showToast(r.error().message);
+                if (standbyRequested)
+                    power.woke(nowMs); // AUTO STANDBY's four hours start again
             }
             // Controller ports first: their taps follow into this frame's MIDI settings.
             controllers.frame([&gui, &strip, nowMs](const hal::ControlEvent& e) {

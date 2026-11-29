@@ -8,6 +8,7 @@
 #include "platform/shared/linux/audio/AlsaPcmDevice.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace platform::imx6
@@ -22,10 +23,20 @@ std::string pcmSetting(const hal::PlatformSettings& s, const char* key, const ch
     return v == "none" || v == "0" ? std::string() : v;
 }
 
-float gainSetting(const hal::PlatformSettings& s, const char* key)
+// A linear gain setting: `fallback` when absent, else clamped to [0, max].
+float gainSetting(const hal::PlatformSettings& s, const char* key, float fallback, float max)
 {
     const auto v = shared::setting(s, key);
-    return v.empty() ? 0.5f : std::clamp(static_cast<float>(std::strtod(v.c_str(), nullptr)), 0.0f, 1.0f);
+    char* end = nullptr;
+    const double gain = std::strtod(v.c_str(), &end);
+    if (end == v.c_str() || *end != '\0' || ! std::isfinite(gain))
+        return fallback;
+    return static_cast<float>(std::clamp(gain, 0.0, static_cast<double>(max)));
+}
+
+float gainSetting(const hal::PlatformSettings& s, const char* key)
+{
+    return gainSetting(s, key, 0.5f, 1.0f);
 }
 } // namespace
 
@@ -36,8 +47,12 @@ Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal:
     codec_.phonesPcm = pcmSetting(settings, "phones_pcm", boards::kPhonesPcm);
     codec_.lineInPcm = pcmSetting(settings, "line_in_pcm", boards::kPhonesPcm);
     codec_.loopPcm = pcmSetting(settings, "filter_loop", boards::kLoopPcm);
+    codec_.lockMemory = shared::settingBool(settings, "lock_memory", true);
     codec_.mainGain = gainSetting(settings, "main_gain");
     codec_.phonesGain = gainSetting(settings, "phones_gain");
+    // The analog loop's unity round-trip calibration (CodecOptions::sendGain / returnGain).
+    codec_.sendGain = gainSetting(settings, "filter_send_gain", CodecOptions {}.sendGain, 1.0f);
+    codec_.returnGain = gainSetting(settings, "filter_return_gain", CodecOptions {}.returnGain, 4.0f);
     if (const auto m = shared::setting(settings, "audio_map"); ! m.empty())
         mapNote_ = io::parseTdmMap(m, codec_.map) ? "audio_map " + m : "audio_map " + m + " IGNORED (bad syntax)";
     if (shared::settingBool(settings, "filter_board", true))

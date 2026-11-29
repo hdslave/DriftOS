@@ -18,7 +18,7 @@ constexpr engine::OutPort kPairs[] = {engine::OutPort::Main,  engine::OutPort::O
 constexpr int kDesktopPairs = 4;
 } // namespace
 
-EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, ChannelMap map)
+EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, ChannelMap map, int externalLoopLatency)
 {
     const bool unit = map == ChannelMap::UnitCodecs;
     unit_ = unit;
@@ -37,6 +37,9 @@ EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, Chann
     config.topology.inputs = static_cast<std::uint8_t>((1u << inputs_) - 1);
     config.topology.analogLoop = unit && pairs_ == static_cast<int>(std::size(kPairs)) &&
                                  inputs_ == model::input::kInReturnR + 1;
+    config.topology.invertAnalogReturn = config.topology.analogLoop;
+    // A primed blend needs the loop to stay connected. The unit's relay still follows ACTIVE.
+    config.topology.analogLoopLatencyFrames = unit ? 0 : externalLoopLatency;
     engine_ = std::make_unique<engine::Engine>();
     engine_->prepare(config);
     bridge_ = std::make_unique<engine::bridge::EngineBridge>(*engine_);

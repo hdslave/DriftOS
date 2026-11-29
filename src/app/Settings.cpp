@@ -116,7 +116,7 @@ const char* usage() noexcept
            "  midi=0                no MIDI ports and no PRO DJ LINK\n"
            "  plugins=0             no CLAP plug-ins (PLUGIN tracks stay silent)\n"
            "  console=1             developer console on standard input (type help)\n"
-           "  render=soft|gles2     the renderer (default soft)\n"
+           "  render=soft|gles2     the renderer (default gles2 on SP-16, soft elsewhere)\n"
            "  gui=0                 no GUI (a plain frame; the engine and the document still run)\n"
            "  screenshot=<file>     write the last GUI frame (PPM) at quit\n"
            "  resources=<dir>       where atlas/ is (default: next to or above the program)\n"

@@ -75,6 +75,7 @@ struct AppContext
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
+    std::function<void()> exitToBootmenu;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };

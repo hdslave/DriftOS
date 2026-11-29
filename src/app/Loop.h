@@ -18,6 +18,7 @@ struct LoopOptions
     double runSeconds = 0.0; // 0 = until asked to quit
     double frameHz = 60.0;
     hal::RenderBackend backend = hal::RenderBackend::Soft;
+    bool showStartupFrame = false;
 };
 
 struct LoopResult

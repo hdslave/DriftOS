@@ -193,6 +193,7 @@ constexpr RowSpec kSystemRows[] = {
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
     {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
+    {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
 };
 constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
 
@@ -437,6 +438,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // TOUCH PANEL CALIBRATION: the unit's touch panel (a desktop pointer needs none)
             if (spec.info == "needs:temperature" && (view == nullptr || ! view->temperature))
                 continue; // CPU TEMP: only where the platform's sensor answered
+            if (spec.info == "needs:bootmenu" && (view == nullptr || ! view->bootmenu))
+                continue; // EXIT TO BOOTMENU: only when launched from the bootmenu
             if (startsWith(spec.info, "audio.usb.") && (view == nullptr || view->interfaceState.empty()))
                 continue; // the interface rows: only while an interface is chosen
             if (spec.info == "needs:sync.pdjl" && syncSourceValue(values) != 2)
@@ -1339,6 +1342,11 @@ private:
                                               [host = host_](int code) {
                                                   host->values().set("sync.audioSource", 0, static_cast<float>(code));
                                               }});
+            return;
+        }
+        if (row.action == "system.exitBootmenu")
+        {
+            host_->command({"system.exitBootmenu"});
             return;
         }
         if (row.action == "library.add")

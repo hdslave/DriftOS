@@ -6,7 +6,8 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
 
 [Releases](https://github.com/hdslave/hdslaveOS-SP16/releases) ·
-[Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md)
+[Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md) ·
+[LiveSP16 core tracking](UPSTREAM.md)
 
 - Sixteen tracks: Sample, Thru (the audio input through the track's effects), MIDI and TORAIZ AS-1 tracks.
 - A step sequencer with parameter locks, retriggers, micro-offsets, swing and real-time recording.
@@ -41,6 +42,9 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 - **MIDI**: the clock follower (technopop47's, from freesp16 PR 13) keeps the clock's tempo through late, lost and
   catch-up ticks and pauses in the clock; a MIDI port that stops taking data no longer plays its queued notes all at
   once when it comes back, and its Stop and Note-Offs still go out.
+- **LiveSP16 v2 core**: labestiaroot's audio and display fixes, touch-strip REPEAT targeting, MIDI queue
+  handoff, and return to the boot menu, adapted for hdslaveOS-SP16.
+  [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **Standby through the boot menu**: POWER and AUTO STANDBY write everything, check each write, then let the boot
   menu release the stick before the power goes ([below](#run-on-the-sp-16)).
 - **Launch transition**: the app tells a launcher when its first frame is on the screen, so a transition played over
@@ -88,7 +92,9 @@ name, version, and icon. See the [boot menu app documentation](https://github.co
 
 To update, replace `hdslaveos-sp16` on the stick with the new executable. The rear **POWER** button and **AUTO
 STANDBY** use the boot menu's checked standby handoff. With an older boot menu that lacks the handoff, the app
-shows a message and stays on.
+shows a message and stays on. To save and return to the boot menu, choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**
+or hold **SHIFT + USB STOP** for 1.5 seconds. **USB STOP** still ejects other removable media and protects the
+stick the app is running from.
 
 ### Move projects from hdslaveOS-16
 
@@ -133,7 +139,9 @@ they were.
 
 The same app runs natively on Linux x86-64 in an 800 × 480 window, with ALSA audio (PipeWire and PulseAudio work
 through `default`), the computer keyboard laid out like the panel and the mouse as the touch screen. See the
-[Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings.
+[Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings. For an external analog
+filter whose send and return stay connected, set `afs_loop_latency_frames` to its measured round-trip lag in
+44.1 kHz engine frames to crossfade when toggling ACTIVE.
 
 ## Build
 

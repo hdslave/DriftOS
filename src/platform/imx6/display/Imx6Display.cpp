@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <string_view>
 #include <vector>
 
 namespace platform::imx6
@@ -35,6 +36,13 @@ int readInt(const std::string& path, int fallback)
     if (in >> v)
         return v;
     return fallback;
+}
+
+bool isUnsafeBacklightPath(std::string_view dir) noexcept
+{
+    while (! dir.empty() && dir.back() == '/')
+        dir.remove_suffix(1);
+    return dir == "backlight" || dir.ends_with("/backlight");
 }
 
 // The -fb flavour's window system: a display per frame buffer, a window on it.
@@ -123,7 +131,12 @@ Imx6Display::Imx6Display(const hal::PlatformSettings& settings)
     if (fb_ >= 0 && ::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0 && var.xres > 0 && var.yres > 0)
         size_ = {static_cast<int>(var.xres), static_cast<int>(var.yres)};
     if (backlightDir_ != "none")
-        backlightMax_ = readInt(backlightDir_ + "/max_brightness", 0);
+    {
+        if (isUnsafeBacklightPath(backlightDir_))
+            APP_LOG_WARN("display", "backlight: refusing unsafe sysfs node %s (INV-MS-BL)", backlightDir_.c_str());
+        else
+            backlightMax_ = readInt(backlightDir_ + "/max_brightness", 0);
+    }
 }
 
 Imx6Display::~Imx6Display()
@@ -147,9 +160,9 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSurface(hal
             return gl::makeEglSurface(*window_, gl::kVivanteX11);
         return shared::linux_x11::makeX11SoftSurface(*window_);
     }
-    if (backend == hal::RenderBackend::Gles2)
-        return createGles2();
-    return createSoft();
+    auto surface = backend == hal::RenderBackend::Gles2 ? createGles2() : createSoft();
+    framebufferUsed_ = framebufferUsed_ || surface.ok();
+    return surface;
 }
 
 base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createGles2()
@@ -206,7 +219,12 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSoft()
         return R::failure("Cannot read the frame buffer's mode", fbDevice_);
     if (var.bits_per_pixel != 16)
         return R::failure("The frame buffer is not RGB565", std::to_string(var.bits_per_pixel) + " bits per pixel");
-    restore(); // draw on page 0
+    if (var.xoffset != 0 || var.yoffset != 0)
+    {
+        var.xoffset = 0;
+        var.yoffset = 0;
+        (void) ::ioctl(fb_, FBIOPAN_DISPLAY, &var); // draw on page 0
+    }
     void* map = ::mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_, 0);
     if (map == MAP_FAILED)
         return R::failure("Cannot map the frame buffer", fbDevice_);
@@ -238,13 +256,26 @@ void Imx6Display::setDimmed(bool on)
 
 void Imx6Display::restore() noexcept
 {
-    if (fb_ < 0)
+    if (fb_ < 0 || ! framebufferUsed_)
         return;
+    fb_fix_screeninfo fix {};
+    if (::ioctl(fb_, FBIOGET_FSCREENINFO, &fix) == 0 && fix.smem_len > 0)
+    {
+        void* map = ::mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_, 0);
+        if (map != MAP_FAILED)
+        {
+            std::memset(map, 0, fix.smem_len);
+            ::munmap(map, fix.smem_len);
+        }
+    }
     fb_var_screeninfo var {};
-    if (::ioctl(fb_, FBIOGET_VSCREENINFO, &var) != 0 || (var.xoffset == 0 && var.yoffset == 0))
-        return;
-    var.xoffset = 0;
-    var.yoffset = 0;
-    (void) ::ioctl(fb_, FBIOPAN_DISPLAY, &var);
+    if (::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0)
+    {
+        var.xoffset = 0;
+        var.yoffset = 0;
+        (void) ::ioctl(fb_, FBIOPAN_DISPLAY, &var);
+    }
+    int vsyncArg = 0;
+    (void) ::ioctl(fb_, FBIO_WAITFORVSYNC, &vsyncArg);
 }
 } // namespace platform::imx6

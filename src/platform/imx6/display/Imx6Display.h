@@ -1,7 +1,7 @@
 // The unit's screen (plan §12, §13.1): the 800 × 480 LCD on /dev/fb0 (RGB565). GLES2 through the Vivante GC2000's
 // -fb driver flavour (fbGetDisplayByIndex / fbCreateWindow, FB_MULTI_BUFFER=2 when the frame buffer has room for two
 // pages), else the soft renderer: the GUI draws an XRGB8888 back buffer, present() converts the damaged areas into the
-// frame buffer. restore() pans the frame buffer back to 0,0 for the stock application. The backlight is the
+// frame buffer. restore() clears the frame buffer and pans it to 0,0 for the launcher. The backlight is the
 // pwm-backlight class device (LCD BRIGHTNESS, the dimmed screen of AUTO STANDBY).
 //
 // Under an X server (the stock image's, as v1 ran, or the emulator's display) the screen is an override-redirect window
@@ -50,6 +50,7 @@ private:
     std::string fbDevice_, backlightDir_, note_;
     std::unique_ptr<shared::linux_x11::X11Window> window_; // display=x11
     int fb_ = -1; // kept open for restore()
+    bool framebufferUsed_ = false;
     hal::Size size_ {800, 480};
     int backlightMax_ = 0;
     float level_ = 1.0f;

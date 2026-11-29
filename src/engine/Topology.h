@@ -25,6 +25,9 @@ struct AudioTopology
     std::uint8_t outputs = 1u << static_cast<int>(OutPort::Main); // bit per OutPort present
     std::uint8_t inputs = 0;                                      // bit per hal::InputPort present
     bool analogLoop = false;
+    bool invertAnalogReturn = false; // the unit's analog filter return arrives with inverted polarity
+    // A measured round-trip lag enables the primed ACTIVE crossfade on a continuously connected loop.
+    int analogLoopLatencyFrames = 0;
 
     constexpr bool has(OutPort p) const noexcept { return (outputs >> static_cast<int>(p) & 1u) != 0; }
 };
