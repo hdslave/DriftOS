@@ -499,12 +499,18 @@ int run(hal::PlatformSettings settings)
     if (consoleOn)
         if (auto r = console.start(map); ! r)
             APP_LOG_WARN("console", "%s", r.error().message.c_str());
-    // Everything a standby writes, each write checked: the plug-in states into the project, the unsaved changes and
-    // the resume state (Document::prepareStandby), the preferences.
+    // Everything a standby writes, each write checked: the plug-in states into the project (as a SAVE writes them:
+    // PluginHost::saveFor on the open bundle, with the knob turns still queued for the audio thread), the unsaved
+    // changes and the resume state (Document::prepareStandby), the preferences.
     const auto saveForStandby = [&]() -> base::Result<void>
     {
         if (plugins)
-            plugins->save();
+            if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
+            {
+                const auto& e = r.error();
+                return base::Result<void>::failure("Could not write the plug-in states",
+                                                   e.detail.empty() ? e.message : e.message + ": " + e.detail);
+            }
         if (document)
             if (auto r = document->prepareStandby(); ! r)
                 return r;
