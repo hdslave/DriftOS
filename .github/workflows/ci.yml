@@ -120,4 +120,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "$GITHUB_REF_NAME"
-          --notes "Includes the SP-16 boot-menu executable, USB stick package, corresponding source, and SHA-256 checksums. See INSTALL.txt in the stick package for setup."
+          --notes "Includes the SP-16 executable, USB stick package with four CLAP plug-ins, corresponding app source, and SHA-256 checksums. See INSTALL.txt in the stick package for setup."

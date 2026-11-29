@@ -1,0 +1,6 @@
+# Official SP-16 releases included by default. Update both hashes when changing a pin.
+# plugin	version	repository	tag	asset	zip_sha256	clap_sha256
+Anvil	0.11.1	hdslave/hdslave-Anvil-Synth	v0.11.1	hdslave-Anvil-freesp16-0.11.1.zip	83cb4f330093ae2ad3d0321441ff2a188e76710492203df2cf29184b11ef8b31	005bcdbfda30b571af3dcdbd2e452f0eaa2ffcdc5e25655cb6525a84e2d13965
+Cortex Filter	0.3.7	hdslave/hdslave-Cortex-Filter	v0.3.7	hdslave-Cortex-Filter-freesp16-0.3.7.zip	a718d33bfb6b67170ceac47dbd6070e68485783cd09b843dc63f7d3c43a4bf38	fa088619a998f50491264b2300cd067775318545863f4428d2aeb894bacbf7fe
+Reverie	0.4.4-sp16.20	hdslave/hdslave-Reverie-Synth	sp16-v0.4.4-sp16.20	Reverie-0.4.4-sp16.20-SP-16.zip	d86defe6421ea6f0a3799e29c4d98a3aeae0beee471a65d4752e7209ee1c8d13	18bf21a66f12e5f8d268a213ff180598735171fd0b467ec486bb4a2f41d40893
+Slink	0.9.16	hdslave/hdslave-Slink-Synth	sp16-v0.9.16	Slink-0.9.16-freesp16.zip	17b54489f454bb56ea984b61133aa26682ea3cf2ae565edcb9da63ebd59958ff	4ae6307478addba9989328108cf28fba6bfcbc6e028b8bc000fe676e7dae58ce

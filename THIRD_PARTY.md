@@ -32,3 +32,10 @@ The cases under `tests/golden/` were generated from them (by v1's `tools/golden-
 spec's pinned commit `8901c97`; not vendored, not linked). Each case lists the model files it ran with their licence and
 SHA-256. Committed goldens are
 generated signals run through those models; nothing firmware-derived is loaded (the table loaders are stubbed out).
+
+## Bundled SP-16 plug-ins
+
+Anvil, Cortex Filter, Reverie, and Slink run as separate CLAP plug-ins. Their SP-16 releases use the
+[hdslave Plug-in License](LICENSE-hdslave-plugins.txt). The stick ZIP includes each original binary,
+documentation, and third-party notices in `Plugins/`. The release assets and their SHA-256 pins are in
+[tools/bundled-plugins.tsv](tools/bundled-plugins.tsv).

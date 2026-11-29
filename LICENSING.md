@@ -13,7 +13,8 @@ source revision for an older release.
 
 - The plug-in SDK under [`sdk/sp16-clap`](sdk/sp16-clap) is [MIT](sdk/sp16-clap/LICENSE).
 - Third-party components keep the licenses listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+- The four bundled CLAP plug-ins are separate programs under the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
-Each release includes the source archive for its binaries, with the build scripts, editable resources, and
-license notices. See [LICENSE](LICENSE) for source obligations when distributing
+Each release includes the corresponding hdslaveOS-SP16 source archive, with the build scripts, editable
+resources, and license notices. See [LICENSE](LICENSE) for source obligations when distributing
 modified builds or offering network access to a modified version.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check the contents and input validation of the open-source stick package."""
+"""Check reproducibility, contents, and input validation of the stick package."""
 import hashlib
+import io
 import os
 import pathlib
 import re
@@ -20,14 +21,14 @@ SUM_NAME = f"{NAME}-{VERSION}.sha256"
 DOCS = f"{NAME}-data/{NAME}-docs"
 
 
-def app_elf(version=VERSION, app_id=APP_ID, machine=40, flags=0x05000200):
+def app_elf(version=VERSION, app_id=APP_ID, machine=40, flags=0x05000200, elf_type=2):
     """Create a minimal ARM ELF with the app-info note the package checks."""
     desc = (b"AINF" + struct.pack("<HH", 1, 128) + DISPLAY.encode().ljust(48, b"\0")
             + version.encode().ljust(24, b"\0") + app_id.encode().ljust(40, b"\0")
             + struct.pack("<HHI", 16, 16, 1) + bytes(16 * 16 * 4))
     note = struct.pack("<III", 8, len(desc), 1) + b"APPINFO\0" + desc
     elf = b"\x7fELF" + bytes([1, 1, 1, 0]) + bytes(8)
-    elf += struct.pack("<HHIIIIIHHHHHH", 2, machine, 1, 0, 52, 0, flags, 52, 32, 1, 0, 0, 0)
+    elf += struct.pack("<HHIIIIIHHHHHH", elf_type, machine, 1, 0, 52, 0, flags, 52, 32, 1, 0, 0, 0)
     header = struct.pack("<8I", 4, 84, 0, 0, len(note), len(note), 4, 4)
     return elf + header + note
 
@@ -39,7 +40,28 @@ class PackageTest(unittest.TestCase):
         self.root = pathlib.Path(temp.name)
         self.app = self.root / "app"
         self.output = self.root / "package"
-        self.env = {**os.environ, "PACKAGE_DIR": str(self.output), "SOURCE_DATE_EPOCH": "1767225600"}
+        self.pins = self.root / "pins.tsv"
+        self.asset = self.root / "test-release.zip"
+        self.clap = app_elf(elf_type=3)
+        self.license_path = "Plugins/Test-docs/licenses/LICENSE-hdslave-plugin.txt"
+        self.license_text = (ROOT / "LICENSE-hdslave-plugins.txt").read_bytes()
+        self.env = {**os.environ, "PACKAGE_DIR": str(self.output), "SOURCE_DATE_EPOCH": "1767225600",
+                    "PLUGINS_FROM": str(self.root), "PINS": str(self.pins), "OFFLINE": "1"}
+        self.set_release()
+
+    def set_release(self, extra=(), license=True):
+        contents = [("Plugins/Test.clap", self.clap), ("Plugins/Test-docs/README.md", b"Plug-in instructions")]
+        if license:
+            contents.append((self.license_path, self.license_text))
+        with io.BytesIO() as stream:
+            with zipfile.ZipFile(stream, "w") as archive:
+                for name, data in [*contents, *extra]:
+                    archive.writestr(name, data)
+            body = stream.getvalue()
+        self.asset.write_bytes(body)
+        fields = ["Test", "1.0", "owner/test", "v1.0", self.asset.name,
+                  hashlib.sha256(body).hexdigest(), hashlib.sha256(self.clap).hexdigest()]
+        self.pins.write_text("\t".join(fields) + "\n")
 
     def package(self, app):
         self.app.write_bytes(app)
@@ -47,12 +69,6 @@ class PackageTest(unittest.TestCase):
                               env=self.env, capture_output=True, text=True)
 
     def test_contents_and_reproducibility(self):
-        # Old local plug-in configuration must never add vendor binaries to the official ZIP.
-        plugin_dir = self.root / "plugins"
-        plugin_dir.mkdir()
-        with zipfile.ZipFile(plugin_dir / "vendor.zip", "w") as z:
-            z.writestr("Plugins/vendor.clap", b"vendor binary")
-        self.env["PLUGINS_FROM"] = str(plugin_dir)
         app = app_elf()
         result = self.package(app)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -61,6 +77,7 @@ class PackageTest(unittest.TestCase):
             "LICENSE": "LICENSE",
             "LICENSING.md": "LICENSING.md",
             "THIRD_PARTY.md": "THIRD_PARTY.md",
+            "LICENSE-hdslave-plugins.txt": "LICENSE-hdslave-plugins.txt",
             "licenses/CLAP-LICENSE.txt": "third_party/clap/LICENSE",
             "licenses/ZLIB-LICENSE.txt": "third_party/zlib/LICENSE",
             "licenses/FDLIBM-LICENSE.txt": "licenses/FDLIBM-LICENSE.txt",
@@ -69,7 +86,12 @@ class PackageTest(unittest.TestCase):
             "licenses/JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",
         }
         with zipfile.ZipFile(self.output / ZIP_NAME) as z:
-            self.assertCountEqual(z.namelist(), [NAME, f"{DOCS}/INSTALL.txt", *(f"{DOCS}/{p}" for p in expected)])
+            names = [NAME, f"{DOCS}/INSTALL.txt", f"{DOCS}/PLUGINS.txt", *(f"{DOCS}/{p}" for p in expected)]
+            self.assertCountEqual(z.namelist(),
+                                  [*names, "Plugins/Test.clap", "Plugins/Test-docs/README.md", self.license_path])
+            self.assertEqual(z.read("Plugins/Test.clap"), self.clap)
+            self.assertEqual(z.read(self.license_path), self.license_text)
+            self.assertIn("https://github.com/owner/test/releases/tag/v1.0", z.read(f"{DOCS}/PLUGINS.txt").decode())
             self.assertEqual(z.read(NAME), app)
             self.assertEqual((z.getinfo(NAME).external_attr >> 16) & 0o777, 0o755)
             install = z.read(f"{DOCS}/INSTALL.txt").decode()
@@ -100,6 +122,26 @@ class PackageTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(self.output.exists())
+
+
+    def test_refuses_invalid_plugin_release(self):
+        for label, files, has_license, message in [
+            ("path traversal", [("Plugins/../bad", b"x")], True, "invalid release path"),
+            ("FAT32 path collision", [("Plugins/test.CLAP", b"x")], True, "duplicate package path"),
+            ("missing license", [], False, "the hdslave Plug-in License"),
+        ]:
+            with self.subTest(label=label):
+                self.set_release(extra=files, license=has_license)
+                result = self.package(app_elf())
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.output.exists())
+        self.set_release()
+        self.asset.write_bytes(self.asset.read_bytes() + b"modified")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("release ZIP does not match its SHA-256 pin", result.stderr)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == "__main__":

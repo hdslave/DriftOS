@@ -11,4 +11,9 @@ run everything from the repository root.
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
-| `stick-package.py` | builds the app executable, stick ZIP and checksums through `scripts/stick-package.sh` |
+| `stick-package.py`, `bundled-plugins.tsv` | build the app executable, stick ZIP with four pinned CLAP releases, and checksums through `scripts/stick-package.sh` |
+
+
+The stick packager verifies the ZIP and CLAP SHA-256 pins and keeps each plug-in's release files under
+`Plugins/`. It uses a verified download cache in `build/plugins/`. Set `PLUGINS_FROM` to a folder containing
+the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and the cache.
