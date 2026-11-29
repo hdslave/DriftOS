@@ -1,8 +1,9 @@
-// FX memory budget: every type × slot pre-allocated (FX-005) must fit 24 MiB at ≤ 48 kHz. This builds the full 34-slot
+// FX memory budget: every type × slot pre-allocated (FX-005) must fit 48 MiB at ≤ 48 kHz (the earlier 24 MiB budget
+// held the reference slot lists; hdslaveOS adds TAPE ECHO's tape to the 32 track inserts). This builds the full 34-slot
 // bank from stand-in effects with the real effects' buffer sizes (Insert Delay 1 s + 2500 frames, Chorus/Flanger
-// ≈ 40 KB, Send Delay 2 × 194,500 frames, Reverb ≈ 124 KB in every slot, the rest small), allocated through the DSP
-// kit's DelayLine, and measures the heap the bank holds. The real per-instance bytes of each registered effect are
-// printed by test_effect_contract.cpp.
+// ≈ 40 KB, Send Delay 2 × 194,500 frames, Reverb ≈ 124 KB, VINTAGE PITCH ≈ 56 KB, TAPE ECHO's mono tape 2.9525 s + 520
+// frames ≈ 569 KB, the rest small), allocated through the DSP kit's DelayLine, and measures the heap the bank holds.
+// The real per-instance bytes of each registered effect are printed by test_effect_contract.cpp.
 #include "unit/engine/FxBankTestUtil.h"
 
 #include "dsp/DelayLine.h"
@@ -91,6 +92,8 @@ EffectRegistry standIns()
     reg.add(fp("ducker", kIns, &make<Footprint<0, 0>>));
     reg.add(fp("delayBus", kBus, &make<Footprint<194500, 0>>));
     reg.add(fp("reverb", kIns | kBus, &make<Footprint<15500, 0>>));
+    reg.add(fp("vpitch", kIns | kBus, &make<Footprint<6950, 0>>));
+    reg.add(fp("tapeecho", kIns, &make<Footprint<70860, 260>>)); // mono: half a planar stereo ring
     return reg;
 }
 
@@ -148,15 +151,16 @@ std::size_t measure(double fs)
         auto bank = std::make_unique<FxSlotBank>();
         bank->build(reg, {});
         REQUIRE(bank->prepare(fs, base::kBlockFrames));
-        CHECK(bank->types(SlotKind::Insert).size() == 11);
-        CHECK(bank->types(SlotKind::Send).size() == 10);
+        CHECK(bank->types(SlotKind::Insert).size() == 13);
+        CHECK(bank->types(SlotKind::Send).size() == 11);
+        CHECK(bank->types(SlotKind::Master).size() == 11);
         held = heapInUse() - before;
     }
     return held;
 }
 } // namespace
 
-TEST_CASE("fx.memory: every type x slot pre-allocated fits 24 MiB at 48 kHz", "[fx][memory]")
+TEST_CASE("fx.memory: every type x slot pre-allocated fits 48 MiB at 48 kHz", "[fx][memory]")
 {
     if (heapInUse() == 0)
         SKIP("no heap statistics on this platform");
@@ -165,7 +169,7 @@ TEST_CASE("fx.memory: every type x slot pre-allocated fits 24 MiB at 48 kHz", "[
                 "%.2f MiB @ 96 kHz\n",
                 static_cast<double>(m441) / 1048576.0, static_cast<double>(m48) / 1048576.0,
                 static_cast<double>(m96) / 1048576.0);
-    CHECK(m48 <= 24u * 1024u * 1024u);
+    CHECK(m48 <= 48u * 1024u * 1024u);
     CHECK(m441 <= m48);
     CHECK(m96 > m48); // 96 kHz exceeds the cap: the on-demand ring policy applies there
 }
@@ -185,7 +189,7 @@ TEST_CASE("fx.memory: D7 on demand never holds more than pre-allocated, a typica
     CHECK(worst48 <= all48 + all48 / 20);
     CHECK(worst96 <= all96 + all96 / 20);
     CHECK(typ96 * 4 <= all96);           // the saving D7 is for
-    CHECK(typ96 <= 12u * 1024u * 1024u); // half the 24 MiB cap at 96 kHz
+    CHECK(typ96 <= 12u * 1024u * 1024u); // half the earlier 24 MiB cap at 96 kHz
 }
 
 TEST_CASE("fx.memory: the framework's own footprint (test effects only)", "[fx][memory]")

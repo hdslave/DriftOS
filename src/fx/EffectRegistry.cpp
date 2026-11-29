@@ -25,6 +25,14 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kReverbEffect);
         r.add(effects::kSendDelayEffect);
         r.add(effects::kVintagePitchEffect);
+        r.add(effects::kRingModEffect);
+        r.add(effects::kTremoloEffect);
+        r.add(effects::kAutoPanEffect);
+        r.add(effects::kAutoWahEffect);
+        r.add(effects::kLimiterEffect);
+        r.add(effects::kChannelEqEffect);
+        r.add(effects::kTransientEffect);
+        r.add(effects::kTapeEchoEffect);
         return r;
     }();
     return registry;

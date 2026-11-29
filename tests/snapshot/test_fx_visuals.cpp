@@ -62,7 +62,10 @@ TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[sna
     const Case cases[] = {{"chorus", "lfoCurve", "L"},        {"eq2", "eqCurve", "1K"},
                           {"filter", "filterCurve", "1K"},    {"delay", "delayTaps", "DRY"},
                           {"reverb", "decayCurve", "PRE DELAY"}, {"compressor", "meters", "TRANSFER"},
-                          {"ducker", "duckEnvelope", "SOURCE TRIGGER"}, {"vpitch", "pitchSplice", "READ DELAY"}};
+                          {"ducker", "duckEnvelope", "SOURCE TRIGGER"}, {"vpitch", "pitchSplice", "READ DELAY"},
+                          // the SP-16 APP effects on their own adapters
+                          {"tremolo", "lfoCurve", "L"},       {"autowah", "filterCurve", "1K"},
+                          {"limiter", "meters", "TRANSFER"},  {"tapeecho", "delayTaps", "DRY"}};
     for (const auto& c : cases)
     {
         INFO(c.visual);
@@ -71,6 +74,22 @@ TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[sna
         CHECK(zoneCommands(dl) >= 4); // the box, a baseline or curve, a caption (no knob keys here: all knobs at 0)
         CHECK(hasText(dl, c.text));
     }
+}
+
+TEST_CASE("fx visuals: CHANNEL EQ draws the bands that act, up to five, on its own adapter", "[snapshot][fx]")
+{
+    // All knobs at 0: LO CUT OFF, LOW, MID and HIGH at −15 dB: three bands, handles ① ② ③.
+    Panel p("channeleq", "eqCurve");
+    const auto& dl = p.open();
+    CHECK(hasText(dl, "1"));
+    CHECK(hasText(dl, "2"));
+    CHECK(hasText(dl, "3"));
+    CHECK_FALSE(hasText(dl, "4"));
+    // the 2 BAND EQ on the same kind keeps its two handles
+    Panel q("eq2", "eqCurve");
+    const auto& dq = q.open();
+    CHECK(hasText(dq, "2"));
+    CHECK_FALSE(hasText(dq, "3"));
 }
 
 TEST_CASE("fx visuals: an effect without a visual leaves the zone empty", "[snapshot][fx]")

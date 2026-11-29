@@ -61,12 +61,34 @@ bool irMidi(const std::optional<ir::Track>& t)
 std::int64_t packed(int hi, int lo) { return (static_cast<std::int64_t>(hi) << 16) | lo; } // lint-ok: a 16-bit half
 
 // ── effects ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// The effects from tristantinus's SP-16 APP (hdslaveOS's track inserts): their names, "" for every other type.
+std::string_view sp16AppEffectName(model::EffectType t) noexcept
+{
+    switch (t)
+    {
+        case model::EffectType::RingMod: return "RING MOD";
+        case model::EffectType::Tremolo: return "TREMOLO";
+        case model::EffectType::AutoPan: return "AUTO PAN";
+        case model::EffectType::AutoWah: return "AUTO WAH";
+        case model::EffectType::Limiter: return "LIMITER";
+        case model::EffectType::ChannelEq: return "CHANNEL EQ";
+        case model::EffectType::Transient: return "TRANSIENT";
+        case model::EffectType::TapeEcho: return "TAPE ECHO";
+        default: return {};
+    }
+}
+
 void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std::string& path, bool insert)
 {
     const ir::Effect orig = out;
     if (in.type == model::EffectType::VintagePitch)
     {
         c.lost(path + ".effectType", "VINTAGE PITCH", "Off", "freesp16's own effect (no stock counterpart)", As);
+        out.type = "Off";
+    }
+    else if (const auto name = sp16AppEffectName(in.type); ! name.empty())
+    {
+        c.lost(path + ".effectType", std::string(name), "Off", "an SP-16 APP effect (no stock counterpart)", As);
         out.type = "Off";
     }
     else if (in.type == model::EffectType::Plugin)

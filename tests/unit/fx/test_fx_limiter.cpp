@@ -1,0 +1,146 @@
+// LIMITER (fx/effects/Limiter.*; ported from tristantinus's SP-16 APP): never above CEILING, bit-transparent
+// below it (just the look-ahead delay), the reported latency at each rate, the gain-reduction telemetry, and exact
+// zero out for zero in.
+#include "unit/fx/FxTestUtil.h"
+
+#include "fx/effects/Limiter.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+using Catch::Approx;
+using fx::Limiter;
+
+namespace
+{
+constexpr int N = base::kBlockFrames;
+
+struct Noise // xorshift32, uniform in (−a, a)
+{
+    std::uint32_t s = 0x1A2B3C4Du;
+    float next(float a)
+    {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return a * (static_cast<float>(s >> 8) * (2.0f / 16777216.0f) - 1.0f);
+    }
+};
+
+// GAIN dB, CEILING dB (0.1 steps), RELEASE ms as the catalogue's step fractions.
+void set(Limiter& lim, int gainDb, double ceilingDb, int releaseMs)
+{
+    lim.setParam(0, static_cast<float>(gainDb) / 24.0f);
+    lim.setParam(1, static_cast<float>((ceilingDb + 12.0) / 12.0));
+    lim.setParam(2, static_cast<float>(releaseMs - 5) / 995.0f);
+}
+} // namespace
+
+TEST_CASE("fx.limiter: the output never exceeds CEILING, whatever the drive", "[fx][limiter]")
+{
+    for (double fs : {44100.0, 48000.0, 96000.0})
+        for (int gain : {0, 12, 24})
+        {
+            INFO("fs " << fs << " gain " << gain);
+            Limiter lim;
+            lim.prepare(fs, N);
+            set(lim, gain, -6.0, 50);
+            lim.reset();
+            const float ceil = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+            const auto ctx = fxtest::context(fs);
+            Noise n;
+            float peak = 0.0f;
+            for (int b = 0; b < 400; ++b)
+            {
+                float l[N], r[N];
+                for (int i = 0; i < N; ++i)
+                {
+                    l[i] = n.next(1.0f);
+                    r[i] = b % 7 == 0 ? 4.0f * n.next(1.0f) : n.next(0.2f); // hot bursts on one side
+                }
+                lim.process(l, r, ctx);
+                for (int i = 0; i < N; ++i)
+                    peak = std::max(peak, std::max(std::fabs(l[i]), std::fabs(r[i])));
+            }
+            CHECK(peak <= ceil);
+            CHECK(lim.telemetry(Limiter::kTelGainReduction) > 0.0f);
+        }
+}
+
+TEST_CASE("fx.limiter: below CEILING the output is the input, delayed by the reported look-ahead", "[fx][limiter]")
+{
+    CHECK(
+        []
+        {
+            Limiter l;
+            l.prepare(44100.0, N);
+            return l.latencySamples();
+        }() == 66);
+    CHECK(
+        []
+        {
+            Limiter l;
+            l.prepare(48000.0, N);
+            return l.latencySamples();
+        }() == 72);
+    CHECK(
+        []
+        {
+            Limiter l;
+            l.prepare(96000.0, N);
+            return l.latencySamples();
+        }() == 144);
+    Limiter lim;
+    lim.prepare(44100.0, N);
+    set(lim, 0, 0.0, 100);
+    lim.reset();
+    const int la = lim.latencySamples();
+    const auto ctx = fxtest::context();
+    std::vector<float> in, out;
+    for (int b = 0; b < 40; ++b)
+    {
+        float l[N], r[N];
+        for (int i = 0; i < N; ++i)
+            l[i] = r[i] = 0.1f * static_cast<float>(std::sin(0.05 * (b * N + i)));
+        in.insert(in.end(), l, l + N);
+        lim.process(l, r, ctx);
+        out.insert(out.end(), l, l + N);
+    }
+    for (std::size_t i = static_cast<std::size_t>(la); i < out.size(); ++i)
+        REQUIRE(out[i] == in[i - static_cast<std::size_t>(la)]);
+    CHECK(lim.telemetry(Limiter::kTelGainReduction) == 0.0f);
+    CHECK(lim.gain() == 1.0f);
+}
+
+TEST_CASE("fx.limiter: the gain releases after a peak; zero in gives exactly zero out", "[fx][limiter]")
+{
+    Limiter lim;
+    lim.prepare(44100.0, N);
+    set(lim, 12, -1.0, 20);
+    lim.reset();
+    const auto ctx = fxtest::context();
+    auto block = [&](float level)
+    {
+        float l[N], r[N];
+        std::fill(l, l + N, level);
+        std::fill(r, r + N, level);
+        lim.process(l, r, ctx);
+        return std::all_of(l, l + N, [](float x) { return x == 0.0f; }) &&
+               std::all_of(r, r + N, [](float x) { return x == 0.0f; });
+    };
+    CHECK(block(0.0f)); // fresh
+    block(0.9f);
+    CHECK(lim.lastReductionDb() < -10.0f); // 0.9 · 12 dB ≈ +11 dBFS into a −1 dB ceiling
+    CHECK(lim.telemetry(Limiter::kTelGainReduction) > 0.4f);
+    CHECK_FALSE(block(0.0f)); // the look-ahead (66 samples, more than a block) still holds the burst
+    CHECK_FALSE(block(0.0f)); // its last 2 samples
+    CHECK(block(0.0f));       // then only zeros come out, while the gain still recovers
+    for (int b = 0; b < 200; ++b)
+        block(0.0f);
+    CHECK(lim.gain() == 1.0f); // landed on unity, not a float step below it
+    CHECK(block(0.0f));
+}

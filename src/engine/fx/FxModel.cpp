@@ -58,6 +58,14 @@ std::string_view effectIdOf(EffectType t) noexcept
         case EffectType::VintagePitch: return "vpitch";
         case EffectType::Plugin:
             return "plugin";
+        case EffectType::RingMod: return "ringmod";
+        case EffectType::Tremolo: return "tremolo";
+        case EffectType::AutoPan: return "autopan";
+        case EffectType::AutoWah: return "autowah";
+        case EffectType::Limiter: return "limiter";
+        case EffectType::ChannelEq: return "channeleq";
+        case EffectType::Transient: return "transient";
+        case EffectType::TapeEcho: return "tapeecho";
         case EffectType::Off: break;
     }
     return {};
@@ -65,7 +73,7 @@ std::string_view effectIdOf(EffectType t) noexcept
 
 EffectType effectTypeOf(std::string_view id) noexcept
 {
-    for (int i = 1; i <= static_cast<int>(EffectType::Plugin); ++i)
+    for (int i = 1; i <= static_cast<int>(EffectType::TapeEcho); ++i)
         if (effectIdOf(static_cast<EffectType>(i)) == id)
             return static_cast<EffectType>(i);
     return EffectType::Off;

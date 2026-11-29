@@ -1,6 +1,7 @@
 // The visual kinds' adapters and the renderer factory (v1 visuals/DefaultAdapters.cpp and the "fxvisual.<kind>"
 // widget registrations). Each adapter reads the knob fractions in the page order of the effect that introduced the
-// kind (screens/effects.md "The 12 effects") and maps them to plausible units for the drawing.
+// kind (screens/effects.md "The 12 effects") and maps them to plausible units for the drawing; the effects from
+// tristantinus's SP-16 APP read their own page orders (visualAdapter(kind, effect)).
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/theme/Theme.h"
 
@@ -119,6 +120,97 @@ void pitch(const VisualInputs& in, VisualModel& m) noexcept
     m.pitchAge = static_cast<float>(std::lround(in.knob01[4] * 100)) / 100.0f;
     m.limit = in.telemetry[0]; // VintagePitch::kTelLimit
 }
+
+// ---- the effects from tristantinus's SP-16 APP (their own page orders, in the grids of fx/knobs/<id>.cpp)
+
+// lfoCurve cycles over its window (free: 4 s; sync: 4 bars = 16 beats) for a Family::Tremolo RATE knob position.
+float tremoloCycles(float k, bool sync) noexcept
+{
+    static constexpr float kBeats[] = {32, 16, 8, 4, 2, 1, 0.5f, 0.25f};
+    const float c = sync ? 16.0f / kBeats[std::clamp(static_cast<int>(std::lround(k * 7)), 0, 7)]
+                         : 4.0f * 0.05f * std::pow(400.0f, std::clamp(k, 0.0f, 1.0f));
+    return std::clamp(c, 0.25f, 48.0f);
+}
+
+// TREMOLO: RATE · DEPTH · SHAPE · PHASE (R half a cycle behind at 100)
+void tremolo(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.cycles = tremoloCycles(in.knob01[0], in.sync);
+    m.depth = in.knob01[1];
+    m.phase = in.knob01[3] * 0.5f;
+}
+// AUTO PAN: RATE · DEPTH · SHAPE (L and R in opposition)
+void autopan(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.cycles = tremoloCycles(in.knob01[0], in.sync);
+    m.depth = in.knob01[1];
+    m.phase = 0.5f;
+}
+// RING MOD: FREQUENCY · DEPTH · RATE · — · — · MIX (the curve is the carrier's pitch wobble)
+void ringmod(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.cycles = tremoloCycles(in.knob01[2], in.sync);
+    m.depth = in.knob01[1];
+    m.phase = 0;
+}
+// AUTO WAH: SENS · FREQUENCY · RANGE · RESONANCE · — · MIX (the band-pass at rest, at the bottom of its sweep)
+void autowah(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.filterType = 2; // BPF
+    m.slopeDb = 12;
+    m.cutoffHz = 100.0f * std::pow(10.0f, std::clamp(in.knob01[1], 0.0f, 1.0f));
+    m.resonance = 0.7f + 9.3f * std::clamp(in.knob01[3], 0.0f, 1.0f);
+    m.filterGainDb = 0;
+}
+// LIMITER: GAIN · CEILING · RELEASE. The transfer graph spans −52 … 0 dB of input (the Compressor's THRESHOLD
+// range); limiting starts where the input plus GAIN reaches CEILING, and is flat above it.
+void limiter(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    const float gainDb = 24.0f * std::clamp(in.knob01[0], 0.0f, 1.0f);
+    const float ceilingDb = -12.0f + 12.0f * std::clamp(in.knob01[1], 0.0f, 1.0f);
+    m.threshold = std::clamp((ceilingDb - gainDb + 52.0f) / 52.0f, 0.0f, 1.0f);
+    m.ratio = 100;
+    m.softKnee = false;
+}
+// CHANNEL EQ: LO CUT · LOW · MID FREQ · MID · HIGH · OUTPUT. The bands that act (the cut when on, each band whose
+// gain is not 0 dB), at fx::ChannelEq's fixed shelf frequencies and mid Q; OUTPUT GAIN is not drawn.
+void channeleq(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    auto db = [](float v) { return -15.0f + 30.0f * std::clamp(v, 0.0f, 1.0f); };
+    int n = 0;
+    auto add = [&](std::uint8_t type, float hz, float gainDb, float q)
+    { m.band[static_cast<std::size_t>(n++)] = VisualModel::EqBand{type, hz, gainDb, q}; };
+    const int cut = static_cast<int>(std::lround(std::clamp(in.knob01[0], 0.0f, 1.0f) * 100));
+    if (cut > 0)
+        add(4, 20.0f * std::pow(30.0f, static_cast<float>(cut - 1) / 99.0f), 0, 0.7071f);
+    if (db(in.knob01[1]) != 0)
+        add(0, 100, db(in.knob01[1]), 0.7071f);
+    if (db(in.knob01[3]) != 0)
+        add(2, 100.0f * std::pow(100.0f, std::clamp(in.knob01[2], 0.0f, 1.0f)), db(in.knob01[3]), 1.0f);
+    if (db(in.knob01[4]) != 0)
+        add(1, 8000, db(in.knob01[4]), 0.7071f);
+    m.bandCount = n;
+}
+// TAPE ECHO: TIME · FEEDBACK · TONE · DRIVE · FLUTTER · MIX. delayTaps' window is 2 s free and 1 bar synced; FREE TIME
+// is 10·295^k ms, SYNC one of the 14 note values (fx/knobs/tapeecho.cpp); FEEDBACK reaches 110 %.
+void tapeecho(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    static constexpr float kBeats[] = {0.125f, 1.0f / 6, 0.25f,    1.0f / 3, 0.375f, 0.5f, 2.0f / 3,
+                                       0.75f,  1.0f,     4.0f / 3, 1.5f,     2.0f,   3.0f, 4.0f};
+    const float k = std::clamp(in.knob01[0], 0.0f, 1.0f);
+    m.beatLines = in.sync ? 16 : 0;
+    m.tapFraction = in.sync ? kBeats[std::clamp(static_cast<int>(std::lround(k * 13)), 0, 13)] / 4.0f
+                            : std::max(0.005f, 10.0f * std::pow(295.0f, k) / 2000.0f);
+    m.feedback = std::min(1.0f, 1.1f * in.knob01[1]);
+    m.spread = 0;
+}
 } // namespace
 
 VisualAdapter visualAdapter(std::string_view kind) noexcept
@@ -140,6 +232,23 @@ VisualAdapter visualAdapter(std::string_view kind) noexcept
     if (kind == "pitchSplice")
         return &pitch;
     return &common;
+}
+
+VisualAdapter visualAdapter(std::string_view kind, std::string_view effect) noexcept
+{
+    struct Own
+    {
+        std::string_view effect, kind;
+        VisualAdapter adapter;
+    };
+    static constexpr Own kOwn[] = {{"tremolo", "lfoCurve", &tremolo},   {"autopan", "lfoCurve", &autopan},
+                                   {"ringmod", "lfoCurve", &ringmod},   {"autowah", "filterCurve", &autowah},
+                                   {"limiter", "meters", &limiter},     {"channeleq", "eqCurve", &channeleq},
+                                   {"tapeecho", "delayTaps", &tapeecho}};
+    for (const auto& o : kOwn)
+        if (o.effect == effect && o.kind == kind)
+            return o.adapter;
+    return visualAdapter(kind);
 }
 
 std::unique_ptr<FxVisual> makeFxVisual(std::string_view kind, RectF zone)

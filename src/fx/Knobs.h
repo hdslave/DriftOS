@@ -42,7 +42,9 @@ enum class Family : std::uint8_t
     InsertDelay,
     SendDelay,
     DuckerAttack,
-    DuckerRelease
+    DuckerRelease,
+    Tremolo, // TREMOLO, AUTO PAN and RING MOD: 0.05·400^(i/100) Hz on 0…100, 8 divisions 32 … 1/4 beats (SP-16 APP)
+    TapeEcho // TAPE ECHO (SP-16 APP): 10·295^(i/100) ms on 0…100, 14 note values 1/32 … 1 BAR (its own labels)
 };
 Grid freeGrid(Family) noexcept; // Plain: {0, 2}
 Grid syncGrid(Family) noexcept; // Plain: {0, 2}
@@ -80,7 +82,8 @@ struct EffectParamSet // what registerEffect recorded for one effect
 extern const EffectParamSet kNoneParamSet, kGainTestParamSet, kChorusParamSet, kFlangerParamSet, kEq2ParamSet,
     kFilterParamSet, kDelayParamSet, kDelayBusParamSet, kReverbParamSet, kLofiParamSet, kDistortionParamSet,
     kCompressorBusParamSet, kCompressorInsertParamSet, kDuckerParamSet, kPhaserParamSet, kVpitchParamSet,
-    kPluginParamSet;
+    kPluginParamSet, kRingModParamSet, kTremoloParamSet, kAutoPanParamSet, kAutoWahParamSet, kLimiterParamSet,
+    kChannelEqParamSet, kTransientParamSet, kTapeEchoParamSet;
 
 // Every effect's knob sets, in the order above.
 std::span<const EffectParamSet* const> effectParamSets() noexcept;

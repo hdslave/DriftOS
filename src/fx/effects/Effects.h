@@ -22,4 +22,13 @@ extern const EffectDescriptor kPluginEffect;
 extern const EffectDescriptor kReverbEffect;
 extern const EffectDescriptor kSendDelayEffect;
 extern const EffectDescriptor kVintagePitchEffect;
+// tristantinus's SP-16 APP (its own designs, ported with the author's permission): the track inserts only
+extern const EffectDescriptor kRingModEffect;
+extern const EffectDescriptor kTremoloEffect;
+extern const EffectDescriptor kAutoPanEffect;
+extern const EffectDescriptor kAutoWahEffect;
+extern const EffectDescriptor kLimiterEffect;
+extern const EffectDescriptor kChannelEqEffect;
+extern const EffectDescriptor kTransientEffect;
+extern const EffectDescriptor kTapeEchoEffect;
 } // namespace fx::effects

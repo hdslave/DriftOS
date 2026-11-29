@@ -1,10 +1,11 @@
 // The FX knob model of Knobs.h (ported from v1 core/params/catalogue/fx.cpp): families, the step law, SYNC conversion,
 // value text, the knob sets of the framework's test effects (None, GainTest, behind the feature flag "fx.test") and
-// the list of every effect's set. The twelve effects define theirs in knobs/<name>.cpp.
+// the list of every effect's set. The effects define theirs in knobs/<name>.cpp.
 #include "fx/Knobs.h"
 
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 #if defined(__clang__)
 #pragma clang fp contract(off) // float32 step law and SYNC conversion: every operation rounded (sync_convert.py)
@@ -26,6 +27,14 @@ constexpr Frac kPhaserFracs[] = {{64, 1}, {32, 1}, {16, 1}, {8, 1}, {4, 1}, {2, 
                                  {1, 1},  {3, 4},  {1, 2},  {1, 4}, {1, 8}, {1, 16}};
 constexpr Frac kInsertDelayFracs[] = {{1, 8}, {1, 4}, {1, 2}, {3, 4}, {1, 1}, {2, 1}};
 constexpr Frac kSendDelayFracs[] = {{1, 8}, {1, 4}, {1, 2}, {3, 4}, {1, 1}, {2, 1}, {4, 1}, {8, 1}};
+// TREMOLO / AUTO PAN / RING MOD (tristantinus's SP-16 APP): 8 BAR … 1/16 note per cycle, descending like the others
+constexpr Frac kTremoloFracs[] = {{32, 1}, {16, 1}, {8, 1}, {4, 1}, {2, 1}, {1, 1}, {1, 2}, {1, 4}};
+// TAPE ECHO (tristantinus's SP-16 APP): 14 note values, ascending as in the original, in beats, with its own labels
+constexpr Frac kTapeEchoFracs[] = {{1, 8}, {1, 6}, {1, 4}, {1, 3}, {3, 8}, {1, 2}, {2, 3},
+                                   {3, 4}, {1, 1}, {4, 3}, {3, 2}, {2, 1}, {3, 1}, {4, 1}};
+constexpr const char* kTapeEchoNames[] = {"1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8",  "1/4T",
+                                          "1/8D", "1/4",   "1/2T", "1/4D", "1/2",   "1/2D", "1BAR"};
+static_assert(std::size(kTapeEchoFracs) == std::size(kTapeEchoNames));
 
 enum class Kind : std::uint8_t
 {
@@ -37,13 +46,15 @@ enum class Kind : std::uint8_t
 enum class FreeMap : std::uint8_t
 {
     Identity,
-    Scale
+    Scale,
+    Exp // value = scale·ratio^(index/back)
 }; // index → value
 enum class FreeBack : std::uint8_t
 {
     Round,
     RoundScale,
-    TruncScale
+    TruncScale,
+    Log // index = round(back·log(value/scale)/log(ratio)), the inverse of FreeMap::Exp
 }; // value → index
 
 struct FamilySpec
@@ -56,6 +67,7 @@ struct FamilySpec
     std::span<const Frac> fracs; // empty for the Ducker (table)
     bool descending;             // fraction order
     int defaultIndex;            // indexToFraction fallback for an out-of-range index
+    float ratio = 1.0f;          // FreeMap::Exp / FreeBack::Log only
 };
 
 const FamilySpec& spec(Family f) noexcept
@@ -75,6 +87,10 @@ const FamilySpec& spec(Family f) noexcept
                                    0.1f,         10.0f,      {},       false,          0};
     static const FamilySpec kDuckR{Kind::Ducker, {1, 80001}, {0, 128}, FreeMap::Scale, FreeBack::TruncScale,
                                    0.1f,         10.0f,      {},       false,          0};
+    static const FamilySpec kTremolo{Kind::Rate,    {0, 101}, {0, 8}, FreeMap::Exp, FreeBack::Log, 0.05f, 100.0f,
+                                     kTremoloFracs, true,     5,      400.0f};
+    static const FamilySpec kTapeEcho{Kind::Delay,    {0, 101}, {0, 14}, FreeMap::Exp, FreeBack::Log, 10.0f, 100.0f,
+                                      kTapeEchoFracs, false,    7,       295.0f};
     switch (f)
     {
     case Family::Chorus:
@@ -91,6 +107,10 @@ const FamilySpec& spec(Family f) noexcept
         return kDuckA;
     case Family::DuckerRelease:
         return kDuckR;
+    case Family::Tremolo:
+        return kTremolo;
+    case Family::TapeEcho:
+        return kTapeEcho;
     case Family::Plain:
         break;
     }
@@ -191,6 +211,10 @@ int fracIndex(Family f, float x) noexcept
 float freeValue(Family f, int i) noexcept
 {
     const auto& s = spec(f);
+    if (s.i2v == FreeMap::Exp)
+        return static_cast<float>(
+            static_cast<double>(s.scale) *
+            std::pow(static_cast<double>(s.ratio), static_cast<double>(i) / static_cast<double>(s.back)));
     return s.i2v == FreeMap::Scale ? static_cast<float>(i) * s.scale : static_cast<float>(i);
 }
 
@@ -203,6 +227,12 @@ int freeIndex(Family f, float x) noexcept
         return roundToInt(x * s.back);
     case FreeBack::TruncScale:
         return truncS32(x * s.back);
+    case FreeBack::Log:
+        if (! (x > 0.0f))
+            return s.free.lo;
+        return roundToInt(static_cast<float>(static_cast<double>(s.back) *
+                                             std::log(static_cast<double>(x) / static_cast<double>(s.scale)) /
+                                             std::log(static_cast<double>(s.ratio))));
     case FreeBack::Round:
         break;
     }
@@ -238,6 +268,10 @@ KnobFormatter freeFormatter(Family f) noexcept
         return &formatFree<Family::DuckerAttack>;
     case Family::DuckerRelease:
         return &formatFree<Family::DuckerRelease>;
+    case Family::Tremolo:
+        return &formatFree<Family::Tremolo>;
+    case Family::TapeEcho:
+        return &formatFree<Family::TapeEcho>;
     case Family::Plain:
         break;
     }
@@ -268,6 +302,10 @@ KnobFormatter syncFormatter(Family f) noexcept
         return &formatSync<Family::DuckerAttack>;
     case Family::DuckerRelease:
         return &formatSync<Family::DuckerRelease>;
+    case Family::Tremolo:
+        return &formatSync<Family::Tremolo>;
+    case Family::TapeEcho:
+        return &formatSync<Family::TapeEcho>;
     case Family::Plain:
         break;
     }
@@ -327,7 +365,8 @@ int coarseMultiplier(Grid g, Family f, float v, bool sync, bool shift) noexcept
     if (sync || shift)
         return 1;
     const auto kind = spec(f).kind;
-    if (kind == Kind::Delay || kind == Kind::Ducker) // time parameters: 10 / 50 / 100 ms by magnitude
+    // time parameters on a millisecond grid: 10 / 50 / 100 ms by magnitude (TAPE ECHO's exponential 0…100 grid: 1)
+    if ((kind == Kind::Delay && spec(f).i2v == FreeMap::Identity) || kind == Kind::Ducker)
     {
         const int i = stepIndex(v, g);
         const float ms = kind == Kind::Ducker ? static_cast<float>(i) * 0.1f : static_cast<float>(i);
@@ -418,7 +457,10 @@ int format(Family f, float v, bool sync, char* buf, int n) noexcept
         {
             const int k = i < 0 || i >= static_cast<int>(s.fracs.size()) ? s.defaultIndex : i;
             const auto fr = s.fracs[static_cast<std::size_t>(k)];
-            len = std::snprintf(buf, static_cast<std::size_t>(n), "%d/%d", fr.num, fr.den);
+            if (f == Family::TapeEcho)
+                len = std::snprintf(buf, static_cast<std::size_t>(n), "%s", kTapeEchoNames[k]);
+            else
+                len = std::snprintf(buf, static_cast<std::size_t>(n), "%d/%d", fr.num, fr.den);
         }
     }
     else
@@ -441,6 +483,16 @@ int format(Family f, float v, bool sync, char* buf, int n) noexcept
         case Family::DuckerRelease:
             len = std::snprintf(buf, static_cast<std::size_t>(n), "%.1f ms", static_cast<double>(freeValue(f, i)));
             break;
+        case Family::TapeEcho: // 10 … 2950 ms, whole milliseconds as the original's readout
+            len = std::snprintf(buf, static_cast<std::size_t>(n), "%d ms",
+                                static_cast<int>(static_cast<double>(freeValue(f, i)) + 0.5));
+            break;
+        case Family::Tremolo: // 0.05 … 20 Hz: two decimals below 10 Hz, one below 100
+        {
+            const double hz = static_cast<double>(freeValue(f, i));
+            len = std::snprintf(buf, static_cast<std::size_t>(n), hz < 10.0 ? "%.2f Hz" : "%.1f Hz", hz);
+            break;
+        }
         case Family::Plain:
             len = std::snprintf(buf, static_cast<std::size_t>(n), "%d", roundToInt(v * 100.0f));
             break;
@@ -497,7 +549,9 @@ std::span<const EffectParamSet* const> effectParamSets() noexcept
         &kNoneParamSet,     &kGainTestParamSet,  &kChorusParamSet,     &kFlangerParamSet,
         &kEq2ParamSet,      &kFilterParamSet,    &kDelayParamSet,      &kDelayBusParamSet,
         &kReverbParamSet,   &kLofiParamSet,      &kDistortionParamSet, &kCompressorBusParamSet,
-        &kCompressorInsertParamSet, &kDuckerParamSet, &kPhaserParamSet, &kVpitchParamSet, &kPluginParamSet};
+        &kCompressorInsertParamSet, &kDuckerParamSet, &kPhaserParamSet, &kVpitchParamSet, &kPluginParamSet,
+        &kRingModParamSet,  &kTremoloParamSet,   &kAutoPanParamSet,    &kAutoWahParamSet,
+        &kLimiterParamSet,  &kChannelEqParamSet, &kTransientParamSet,  &kTapeEchoParamSet};
     return kSets;
 }
 

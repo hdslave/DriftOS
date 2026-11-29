@@ -109,7 +109,7 @@ TEST_CASE("fx.bank: the translator resolves slot, type, internal index and optio
 
 TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as bank data", "[fx][bank]")
 {
-    for (int i = 1; i <= static_cast<int>(model::EffectType::VintagePitch); ++i)
+    for (int i = 1; i <= static_cast<int>(model::EffectType::TapeEcho); ++i) // PLUGIN and the SP-16 APP effects too
     {
         const auto t = static_cast<model::EffectType>(i);
         INFO("type " << i);
@@ -164,6 +164,38 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     CHECK(bank.slot(insertSlot(5, 1)).bypassed());
     CHECK(bank.stored(insertSlot(5, 1), a.type, 3) == 0.4f);
     CHECK(bank.fxMode() == FxMode::Master);
+}
+
+TEST_CASE("fx.model: the SP-16 APP effects run on the inserts only; CLIP and SYNC reach their option", "[fx][bank]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const auto ins = bank.types(SlotKind::Insert), snd = bank.types(SlotKind::Send);
+    for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
+                   model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
+                   model::EffectType::Transient, model::EffectType::TapeEcho})
+    {
+        INFO("type " << static_cast<int>(t));
+        model::EffectSlot s;
+        s.type = t;
+        CHECK(settingsOf(s, SlotKind::Insert, ins).type == typeIndexOf(ins, effectIdOf(t)));
+        CHECK(settingsOf(s, SlotKind::Insert, ins).type >= 0);
+        CHECK(settingsOf(s, SlotKind::Send, snd).type == -1); // not a bus effect: Off there
+    }
+    // TRANSIENT's CLIP is the model's type1, the descriptor's option 0 (fx::Transient::kOptClip)
+    model::EffectSlot tr;
+    tr.type = model::EffectType::Transient;
+    tr.type1 = 1;
+    const auto a = settingsOf(tr, SlotKind::Insert, ins);
+    CHECK(a.optionMask == 1u);
+    CHECK(a.options[0] == 1);
+    // TAPE ECHO's SYNC is the model's sync, option 0 (fx::TapeEcho::kOptSync)
+    model::EffectSlot te;
+    te.type = model::EffectType::TapeEcho;
+    te.sync = true;
+    const auto b = settingsOf(te, SlotKind::Insert, ins);
+    CHECK(b.optionMask == 1u);
+    CHECK(b.options[0] == 1);
 }
 
 TEST_CASE("fx.bank: activation fade-in, sequential type change 3 blocks later, bypass (FX-024/041/044)", "[fx][bank]")

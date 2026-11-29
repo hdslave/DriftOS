@@ -8,8 +8,10 @@
 #include "dsp/kernels/filter_blocks.h"
 #include "dsp/kernels/filter_fdlibm.h"
 #include "dsp/kernels/lofi_biquad.h"
+#include "dsp/kernels/modlfo_kernels.h"
 #include "dsp/kernels/phaser_tanf.h"
 #include "dsp/kernels/reverb_kernels.h"
+#include "dsp/kernels/strip_kernels.h"
 #include "dsp/kernels/vpitch_kernels.h"
 
 #include <catch_amalgamated.hpp>

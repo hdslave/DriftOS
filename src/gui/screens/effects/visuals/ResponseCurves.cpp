@@ -1,7 +1,7 @@
 // eqCurve and filterCurve (screens/effects.md "Visual kinds"): log-frequency grid (100, 1K, 10K) and the magnitude
 // response, 2 lpx with a 12 % fill. 256 points, evaluated only when the model changes (≤ 0.3 ms on the A9).
-//   eqCurve (2 BAND EQ): 0 dB line, the combined response of both bands, numbered handles ① ② (Ø 24) at each band's
-//     frequency / gain.
+//   eqCurve (2 BAND EQ; CHANNEL EQ draws up to 5 bands): 0 dB line, the combined response of the model's bands,
+//     numbered handles ① ② … (Ø 24) at each band's frequency / gain.
 //   filterCurve (FILTER): TYPE / SLOPE / RESONANCE / GAIN response, a 1 lpx text-2 cut-off line.
 // The responses are display approximations (analogue prototypes), not the effect's exact transfer function.
 #include "gui/screens/effects/visuals/VisualDraw.h"
@@ -76,11 +76,12 @@ public:
     std::string_view kind() const noexcept override { return "eqCurve"; }
     float zeroY() const noexcept { return zone_.y + zone_.h / 2; }
     static float clampDb(float db) noexcept { return std::clamp(db, -20.0f, 20.0f); }
+    static int bands(const VisualModel& m) noexcept { return std::clamp(m.bandCount, 0, VisualModel::kMaxBands); }
 
     bool setModel(const VisualModel& m) override
     {
-        bool changed = ! built_;
-        for (int b = 0; b < 2; ++b)
+        bool changed = ! built_ || bands(m) != bands(model_);
+        for (int b = 0; b < bands(m); ++b)
         {
             const auto &n = m.band[static_cast<std::size_t>(b)], &o = model_.band[static_cast<std::size_t>(b)];
             changed |= n.type != o.type || n.freqHz != o.freqHz || n.gainDb != o.gainDb || n.q != o.q;
@@ -92,7 +93,9 @@ public:
         for (int i = 0; i < kPoints; ++i)
         {
             const float f = frequencyAt(i);
-            const float db = eqBandDb(model_.band[0], f) + eqBandDb(model_.band[1], f);
+            float db = 0;
+            for (int b = 0; b < bands(model_); ++b)
+                db += eqBandDb(model_.band[static_cast<std::size_t>(b)], f);
             xs_[static_cast<std::size_t>(i)] = logX(f, x0(), x1());
             ys_[static_cast<std::size_t>(i)] = zeroY() - clampDb(db) * 3.2f;
         }
@@ -107,8 +110,8 @@ public:
         hline(dl, x0(), x1(), zeroY(), p.borderStrong);
         dl.text(x0() - 4, zeroY(), Align::Right, TextStyleId::Caption, p.text3, "0");
         curve_.emit(dl, ink(model_, p), ink(model_, p, 0.12f));
-        static constexpr std::string_view numbers[] = {"1", "2"};
-        for (int b = 0; b < 2; ++b)
+        static constexpr std::string_view numbers[VisualModel::kMaxBands] = {"1", "2", "3", "4", "5"};
+        for (int b = 0; b < bands(model_); ++b)
         {
             const auto& band = model_.band[static_cast<std::size_t>(b)];
             const float hx = logX(band.freqHz, x0(), x1()), hy = zeroY() - clampDb(band.gainDb * 0.5f) * 3.2f;

@@ -1,0 +1,235 @@
+// TAPE ECHO (fx/effects/TapeEcho.*; ported from tristantinus's SP-16 APP): the catalogue's TIME family and the
+// engine agree step for step, echoes land at the FREE and SYNC times (and follow the tempo), FEEDBACK sets the repeat
+// level, 110 % stays bounded, 2950 ms is reachable at every sample rate, FLUTTER decorrelates L and R, and zero in
+// gives exact zeros out (fresh, after kClearState, and once the tape has played out).
+#include "unit/fx/FxTestUtil.h"
+
+#include "fx/Knobs.h"
+#include "fx/effects/TapeEcho.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using Catch::Approx;
+using fx::TapeEcho;
+
+namespace
+{
+constexpr int N = base::kBlockFrames;
+
+std::string text(float v, bool sync)
+{
+    char b[32];
+    fx::format(fx::Family::TapeEcho, v, sync, b, sizeof b);
+    return b;
+}
+
+float freeStep(int i) // FREE TIME step i of 0 … 100 as the catalogue's step fraction
+{
+    return fx::valueOfStep(i, fx::freeGrid(fx::Family::TapeEcho));
+}
+float syncStep(int i) // SYNC TIME step i of 0 … 13
+{
+    return fx::valueOfStep(i, fx::syncGrid(fx::Family::TapeEcho));
+}
+
+// TIME (FREE or SYNC step fraction), FEEDBACK, TONE, DRIVE, FLUTTER as 0 … 1.
+TapeEcho make(float time, bool sync, float feedback, float tone, float drive, float flutter, double fs = 44100.0)
+{
+    TapeEcho t;
+    t.prepare(fs, N);
+    t.setOption(TapeEcho::kOptSync, sync ? 1 : 0);
+    t.setParam(0, time);
+    t.setParam(1, feedback);
+    t.setParam(2, tone);
+    t.setParam(3, drive);
+    t.setParam(4, flutter);
+    t.reset();
+    return t;
+}
+
+// Runs `in` (mono, both channels) through t; returns L and R.
+void run(TapeEcho& t, const std::vector<float>& in, std::vector<float>& l, std::vector<float>& r, double fs = 44100.0,
+         double bpm = 120.0)
+{
+    const auto ctx = fxtest::context(fs, bpm);
+    l.assign(in.size(), 0.0f);
+    r.assign(in.size(), 0.0f);
+    for (std::size_t b = 0; b + N <= in.size(); b += N)
+    {
+        float bl[N], br[N];
+        std::copy(in.begin() + static_cast<long>(b), in.begin() + static_cast<long>(b + N), bl);
+        std::copy(bl, bl + N, br);
+        t.process(bl, br, ctx);
+        std::copy(bl, bl + N, l.begin() + static_cast<long>(b));
+        std::copy(br, br + N, r.begin() + static_cast<long>(b));
+    }
+}
+
+std::vector<float> click(int blocks, float level = 0.5f)
+{
+    std::vector<float> x(static_cast<std::size_t>(blocks * N), 0.0f);
+    x[0] = level;
+    return x;
+}
+
+// Index of the largest |x| in [a, b).
+std::size_t peakAt(const std::vector<float>& x, std::size_t a, std::size_t b)
+{
+    std::size_t at = a;
+    for (std::size_t i = a; i < b && i < x.size(); ++i)
+        if (std::fabs(x[i]) > std::fabs(x[at]))
+            at = i;
+    return at;
+}
+} // namespace
+
+TEST_CASE("fx.tapeecho: Family::TapeEcho grids and text; the engine's TIME agrees with the catalogue", "[fx][tapeecho]")
+{
+    using fx::Family;
+    CHECK(fx::freeGrid(Family::TapeEcho) == fx::Grid{0, 101});
+    CHECK(fx::syncGrid(Family::TapeEcho) == fx::Grid{0, 14});
+    CHECK(text(0.0f, false) == "10 ms");
+    CHECK(text(1.0f, false) == "2950 ms");
+    const char* names[] = {"1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8",  "1/4T",
+                           "1/8D", "1/4",   "1/2T", "1/4D", "1/2",   "1/2D", "1BAR"};
+    for (int i = 0; i < TapeEcho::kDivisions; ++i)
+    {
+        INFO("sync step " << i);
+        CHECK(text(syncStep(i), true) == names[i]);
+        CHECK(TapeEcho::divisionOf(syncStep(i)) == i);
+        CHECK(TapeEcho::divisionBeats(i) == fx::syncBeats(Family::TapeEcho, i));
+    }
+    for (int i = 0; i <= 100; ++i)
+    {
+        INFO("free step " << i);
+        CHECK(std::to_string(static_cast<int>(TapeEcho::freeMs(freeStep(i)) + 0.5)) + " ms" ==
+              text(freeStep(i), false));
+    }
+    // The catalogue's default (FREE 381 ms) converts to the original's SYNC default, 1/8D, at 120 BPM.
+    const auto* set = fx::effectParams("tapeecho");
+    REQUIRE(set != nullptr);
+    const float def = fx::defaultFor(*fx::paramByK(*set, 0), fx::kSlotInsert);
+    CHECK(TapeEcho::divisionOf(fx::convertSync(def, Family::TapeEcho, true, 120.0)) == 7);
+    CHECK(fx::coarseMultiplier(fx::freeGrid(Family::TapeEcho), Family::TapeEcho, def, false, false) == 1);
+}
+
+TEST_CASE("fx.tapeecho: the echo lands at the FREE and SYNC times and follows the tempo", "[fx][tapeecho]")
+{
+    std::vector<float> l, r;
+    // FREE step 40: 10·295^0.4 = 97.2 ms; FEEDBACK 0, TONE 100 (12 kHz), DRIVE 0, FLUTTER 0 (no modulation)
+    auto t = make(freeStep(40), false, 0.0f, 1.0f, 0.0f, 0.0f);
+    CHECK(t.timeMs() == Approx(TapeEcho::freeMs(freeStep(40))).epsilon(1e-4));
+    run(t, click(200), l, r);
+    const double d = TapeEcho::freeMs(freeStep(40)) * 44.1;
+    const auto at = peakAt(l, 1, l.size());
+    CHECK(std::fabs(static_cast<double>(at) - d) <= 3.0);
+    CHECK(l == r); // no FLUTTER: both heads read the same place
+    // SYNC 1/4 at 120 BPM = 500 ms, then 1/4 at 90 BPM = 666.7 ms (the read head glides there)
+    auto s = make(syncStep(8), true, 0.0f, 1.0f, 0.0f, 0.0f);
+    run(s, click(500), l, r, 44100.0, 120.0);
+    CHECK(s.timeMs() == Approx(500.0f).margin(0.05f));
+    CHECK(std::fabs(static_cast<double>(peakAt(l, 1, l.size())) - 0.5 * 44100.0) <= 3.0);
+    run(s, std::vector<float>(static_cast<std::size_t>(N), 0.0f), l, r, 44100.0, 90.0);
+    CHECK(s.timeMs() == Approx(666.67f).margin(0.05f));
+}
+
+TEST_CASE("fx.tapeecho: FEEDBACK sets the repeat level; 110 % with DRIVE stays bounded", "[fx][tapeecho]")
+{
+    std::vector<float> l, r;
+    // FREE 97.2 ms, FEEDBACK 50 (× 1.1 = 0.55), TONE 100, no DRIVE, no FLUTTER, a 20 ms 1 kHz burst at −20 dB. Each
+    // pass goes through the loop's 12 kHz low-pass and 100 Hz high-pass once (and takes d + 1 samples: the record head
+    // writes after it reads), so the steady middle of each repeat is 0.55·|LP(1 kHz)|·|HP(1 kHz)| of the one before.
+    std::vector<float> burst(static_cast<std::size_t>(300 * N), 0.0f);
+    for (int i = 0; i < 882; ++i)
+        burst[static_cast<std::size_t>(i)] =
+            0.1f * static_cast<float>(std::sin(6.283185307179586 * 1000.0 * i / 44100.0));
+    auto t = make(freeStep(40), false, 0.5f, 1.0f, 0.0f, 0.0f);
+    run(t, burst, l, r);
+    const double dd = TapeEcho::freeMs(freeStep(40)) * 44.1;
+    auto rms = [&](int n) // RMS of 10 ms from 300 samples into repeat n
+    {
+        const auto a = static_cast<std::size_t>(n * (dd + 1.0)) + 300;
+        double e = 0;
+        for (std::size_t i = a; i < a + 441; ++i)
+            e += static_cast<double>(l[i]) * static_cast<double>(l[i]);
+        return std::sqrt(e / 441.0);
+    };
+    const double w = 6.283185307179586 * 1000.0 / 44100.0;
+    auto onePole = [](double fc) { return (6.2831853 * fc / 44100.0) / (1.0 + 6.2831853 * fc / 44100.0); };
+    auto mag = [&](double a, bool highPass)
+    {
+        const double re = 1.0 - (1.0 - a) * std::cos(w), im = (1.0 - a) * std::sin(w);
+        return (highPass ? (1.0 - a) * 2.0 * std::sin(w / 2.0) : a) / std::sqrt(re * re + im * im);
+    };
+    const double loop = 0.55 * mag(onePole(12000.0), false) * mag(onePole(100.0), true); // 0.538
+    CHECK(rms(1) == Approx(0.1 / std::sqrt(2.0) * mag(onePole(12000.0), false)).epsilon(0.005));
+    for (int n = 1; n <= 3; ++n)
+    {
+        INFO("repeat " << n + 1);
+        CHECK(rms(n + 1) / rms(n) == Approx(loop).epsilon(0.003));
+    }
+    std::uint32_t s = 99u;
+    // FEEDBACK 110 %, DRIVE 100, noise for 2 s then silence: finite and bounded throughout
+    auto hot = make(freeStep(20), false, 1.0f, 1.0f, 1.0f, 1.0f);
+    std::vector<float> noise(static_cast<std::size_t>(2000 * N), 0.0f);
+    for (int i = 0; i < 1400 * N; ++i)
+    {
+        s = s * 1664525u + 1013904223u;
+        noise[static_cast<std::size_t>(i)] = 0.9f * (static_cast<float>(s >> 8) / 8388608.0f - 1.0f);
+    }
+    run(hot, noise, l, r);
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < l.size(); ++i)
+    {
+        REQUIRE(std::isfinite(l[i]));
+        REQUIRE(std::isfinite(r[i]));
+        peak = std::max({peak, std::fabs(l[i]), std::fabs(r[i])});
+    }
+    CHECK(peak < 4.0f); // the saturator holds the tape at ±1/gain·… and the make-up is at most √8
+}
+
+TEST_CASE("fx.tapeecho: 2950 ms is reachable at every sample rate, FLUTTER included", "[fx][tapeecho]")
+{
+    for (double fs : {44100.0, 48000.0, 96000.0})
+    {
+        INFO("fs " << fs);
+        auto t = make(1.0f, false, 0.0f, 0.6f, 0.3f, 1.0f, fs);
+        CHECK(t.timeMs() == Approx(2950.0f).margin(0.05f));
+        CHECK(t.tapeLength() >= static_cast<int>(2.95 * fs) + 512);
+        std::vector<float> l, r;
+        const int blocks = static_cast<int>(3.2 * fs) / N;
+        run(t, click(blocks), l, r, fs);
+        const auto at = static_cast<double>(peakAt(l, static_cast<std::size_t>(2.8 * fs), l.size()));
+        CHECK(std::fabs(at / fs - 2.95) < 0.02); // wow, flutter and drift move the head by up to ≈ 6 ms
+    }
+}
+
+TEST_CASE("fx.tapeecho: FLUTTER decorrelates L and R; zero in gives exactly zero out", "[fx][tapeecho]")
+{
+    std::vector<float> l, r;
+    auto t = make(freeStep(50), false, 0.4f, 0.6f, 0.3f, 1.0f);
+    run(t, click(150), l, r);
+    CHECK(l != r);
+    // fresh
+    auto fresh = make(freeStep(50), false, 0.4f, 0.6f, 0.3f, 0.3f);
+    CHECK(fresh.asleep());
+    run(fresh, std::vector<float>(static_cast<std::size_t>(50 * N), 0.0f), l, r);
+    CHECK(std::all_of(l.begin(), l.end(), [](float x) { return x == 0.0f; }));
+    // after kClearState: no old echo comes back
+    run(t, click(10), l, r);
+    t.setOption(fx::kClearState, 1);
+    run(t, std::vector<float>(static_cast<std::size_t>(100 * N), 0.0f), l, r);
+    CHECK(std::all_of(l.begin(), l.end(), [](float x) { return x == 0.0f; }));
+    // once the tape has played out (FEEDBACK 40: repeats fall 8 dB each), it sleeps: exact zeros
+    auto tail = make(freeStep(50), false, 0.4f, 0.6f, 0.3f, 0.3f);
+    run(tail, click(2000), l, r);
+    CHECK(tail.asleep());
+    CHECK(std::all_of(l.end() - 10 * N, l.end(), [](float x) { return x == 0.0f; }));
+}

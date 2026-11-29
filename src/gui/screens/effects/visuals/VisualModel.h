@@ -25,14 +25,16 @@ struct VisualModel
     float cycles = 4, depth = 0.8f, phase = 0.25f;
     double lfoStartMs = 0; // animation origin while playing
 
-    // eqCurve: two bands; type = the FX-069 internal value
+    // eqCurve: bandCount bands (2 for the 2 BAND EQ, up to 5: CHANNEL EQ); type = the FX-069 internal value
     // (LowShelving 0, HighShelving 1, Peaking 2, LowPass 3, HighPass 4)
     struct EqBand
     {
         std::uint8_t type = 2;
         float freqHz = 1000, gainDb = 0, q = 0.7f;
     };
-    std::array<EqBand, 2> band {{{0, 120, -4.5f, 0.7f}, {1, 5000, 6, 0.7f}}};
+    static constexpr int kMaxBands = 5;
+    std::array<EqBand, kMaxBands> band {{{0, 120, -4.5f, 0.7f}, {1, 5000, 6, 0.7f}}};
+    int bandCount = 2;
 
     // filterCurve: type 0 LPF, 1 HPF, 2 BPF, 3 OFF (FX-069 UI values); slope 12 or 24 dB/Oct
     std::uint8_t filterType = 0, slopeDb = 12;
@@ -106,6 +108,9 @@ inline constexpr RectF kZone {32, 336, 1216, 152};
 std::unique_ptr<FxVisual> makeFxVisual(std::string_view kind, RectF zone = kZone);
 // The kind's adapter (the reference effects' page order); never null.
 VisualAdapter visualAdapter(std::string_view kind) noexcept;
+// The adapter of `effect` on visual kind `kind`: the effect's own (an effect whose page order differs from the kind's
+// reference effect: the SP-16 APP effects) or else the kind's; never null.
+VisualAdapter visualAdapter(std::string_view kind, std::string_view effect) noexcept;
 
 // Per-kind factories (one file each, as v1's visuals/).
 std::unique_ptr<FxVisual> makeLfoCurve(RectF);

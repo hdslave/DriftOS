@@ -282,6 +282,30 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     CHECK_FALSE(again.report.exported);
 }
 
+TEST_CASE("export: the SP-16 APP effects are written as Off and reported by name", "[services][interop]")
+{
+    auto p = model::newProject();
+    const model::EffectType ours[] = {model::EffectType::RingMod,   model::EffectType::Tremolo,
+                                      model::EffectType::AutoPan,   model::EffectType::AutoWah,
+                                      model::EffectType::Limiter,   model::EffectType::ChannelEq,
+                                      model::EffectType::Transient, model::EffectType::TapeEcho};
+    for (std::size_t i = 0; i < std::size(ours); ++i)
+        p->scenes[0].tracks[i].insertFx[i % 2].type = ours[i];
+    const auto e = exportOf(*p, nullptr);
+    const auto text = e.report.toText();
+    INFO(text);
+    for (const char* name :
+         {"RING MOD", "TREMOLO", "AUTO PAN", "AUTO WAH", "LIMITER", "CHANNEL EQ", "TRANSIENT", "TAPE ECHO"})
+    {
+        INFO(name);
+        CHECK(text.find(name) != std::string::npos);
+    }
+    CHECK(text.find("an SP-16 APP effect") != std::string::npos);
+    const auto again = importTree(e.tree).value();
+    for (std::size_t i = 0; i < std::size(ours); ++i)
+        CHECK(again.project->scenes[0].tracks[i].insertFx[i % 2].type == model::EffectType::Off);
+}
+
 TEST_CASE("export: a version 1 original is written as version 3 (reported), its content the same", "[services][interop]")
 {
     INTEROP_FIXTURE(g, "midi");

@@ -1,0 +1,118 @@
+// RING MOD — see RingMod.h. Ported from tristantinus's SP-16 APP.
+#include "fx/effects/RingMod.h"
+
+#include "dsp/kernels/modlfo_kernels.h"
+#include "fx/EffectRegistryOrder.h"
+#include "fx/FxShell.h"
+#include "fx/effects/Effects.h"
+
+#include <cmath>
+
+namespace fx
+{
+using dsp::modlfo::kCtl;
+
+void RingMod::prepare(double sampleRate, int)
+{
+    fs_ = sampleRate;
+    clearState();
+}
+
+void RingMod::clearState() noexcept
+{
+    ph_ = 0.25f;
+    lph_ = 0.0f;
+    bpm_ = 120.0f;
+    retrig_ = false;
+    dirty_ = true;
+}
+
+void RingMod::reset() noexcept
+{
+    clearState();
+}
+
+void RingMod::setParam(int index, float value01) noexcept
+{
+    if (index < 0 || index >= base::kKnobs)
+        return;
+    if (v_[index] != value01)
+        dirty_ = true;
+    v_[index] = value01;
+}
+
+void RingMod::setOption(int which, int value) noexcept
+{
+    if (which == kOptSync)
+    {
+        sync_ = value != 0;
+        dirty_ = true;
+    }
+    else if (which == kRetrigger && value != 0)
+        retrigger();
+    else if (which == kClearState && value != 0)
+        clearState();
+}
+
+void RingMod::process(float* left, float* right, const ProcessContext& ctx) noexcept
+{
+    const auto bpm = static_cast<float>(ctx.bpm);
+    if (bpm > 1.0f && bpm != bpm_)
+    {
+        bpm_ = bpm;
+        dirty_ = true;
+    }
+    if (dirty_)
+    {
+        const float f = v_[0] < 0.0f ? 0.0f : (v_[0] > 1.0f ? 1.0f : v_[0]);
+        f0_ = static_cast<float>(20.0 * std::pow(250.0, static_cast<double>(f)));
+        lfoHz_ = dsp::modlfo::rateHz(v_[2], sync_, bpm_);
+        dirty_ = false;
+    }
+    if (retrig_)
+    {
+        ph_ = 0.25f;
+        lph_ = 0.0f;
+        retrig_ = false;
+    }
+    const float fs = static_cast<float>(fs_);
+    const float lInc = lfoHz_ / fs, wob = v_[1] < 0.0f ? 0.0f : (v_[1] > 1.0f ? 1.0f : v_[1]);
+    for (int s = 0; s < base::kBlockFrames; s += kCtl)
+    {
+        lph_ += lInc * static_cast<float>(kCtl);
+        lph_ -= std::floor(lph_);
+        const float inc = f0_ * std::exp2(wob * 2.0f * dsp::modlfo::sinCycle(lph_)) / fs; // ±2 octaves at DEPTH 100
+        float ph = ph_;
+        for (int i = s; i < s + kCtl; ++i)
+        {
+            const float c = dsp::modlfo::sinCycle(ph);
+            ph += inc;
+            if (ph >= 1.0f)
+                ph -= 1.0f;
+            left[i] *= c;
+            right[i] *= c;
+        }
+        ph_ = ph;
+    }
+}
+} // namespace fx
+
+namespace
+{
+constexpr std::string_view kRingModOptions[] = {"fx.ringmod.sync"};
+} // namespace
+
+const fx::EffectDescriptor fx::effects::kRingModEffect{
+    .id = "ringmod",
+    .name = "RING MOD",
+    .slots = static_cast<std::uint8_t>(fx::SlotKind::Insert),
+    .params = {"fx.ringmod.freq", "fx.ringmod.depth", "fx.ringmod.rate", "", "", "fx.ringmod.mix"},
+    .options = kRingModOptions,
+    .visual = "lfoCurve",
+    .shell = {.gateMode = static_cast<std::uint8_t>(fx::GateMode::Open),
+              .mixLaw = static_cast<std::uint8_t>(fx::MixLaw::CrossfadeK5),
+              .wetHighPass = false,
+              .skipWhenSilent = false,
+              .clampOutput = false},
+    .create = &fx::make<fx::RingMod>,
+    .featureFlag = {}};

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>tapeecho</title>
+  <circle cx="7" cy="10" r="4"/>
+  <circle cx="17" cy="10" r="4"/>
+  <circle cx="7" cy="10" r="1.2" fill="currentColor" stroke="none"/>
+  <circle cx="17" cy="10" r="1.2" fill="currentColor" stroke="none"/>
+  <path d="M 3 10 V 19 H 21 V 10" opacity="0.5"/>
+</svg>

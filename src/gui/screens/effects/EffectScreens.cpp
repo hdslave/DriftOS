@@ -361,7 +361,7 @@ private:
         const std::string_view kind = fxIsNone(s.effect) ? std::string_view {} : s.visual;
         if (! visual_ || visual_->kind() != kind)
             visual_ = fxvis::makeFxVisual(kind);
-        adapter_ = fxvis::visualAdapter(kind);
+        adapter_ = fxvis::visualAdapter(kind, s.effect);
         if (visual_) // the engine meters this slot for the live parts (one slot at a time)
             host_->command({"fx.meter", static_cast<int>(slot_), k.scene - 1, k.track - 1});
         // Header texts.

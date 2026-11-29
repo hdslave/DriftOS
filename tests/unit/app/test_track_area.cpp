@@ -26,6 +26,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <span>
+#include <string>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -170,6 +173,51 @@ TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[a
     CHECK(slot.type == model::EffectType::Off);
     CHECK(a.cmd("fx.select", 0, 0, delay));
     CHECK(slot.params[0] == Catch::Approx(0.25));
+}
+
+TEST_CASE("track area: SELECT FX lists the SP-16 APP effects on the inserts only, after REVERB", "[app][track]")
+{
+    Area a;
+    const auto* sel = a.view<gui::popups::FxSelectView>("fx.select");
+    REQUIRE(sel != nullptr);
+    auto at = [](std::span<const gui::popups::FxChoice> list, std::string_view icon)
+    {
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (list[i].icon == icon)
+                return static_cast<int>(i);
+        return -1;
+    };
+    // hdslaveOS's order, each with its own icon and no EXT badge; never on SEND or MASTER (as in the SP-16 APP)
+    constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",
+                                        "ringmod",   "tremolo",   "autopan",  "autowah"};
+    constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",
+                                          "RING MOD",   "TREMOLO",   "AUTO PAN",  "AUTO WAH"};
+    const int reverb = at(sel->insert, "reverb");
+    REQUIRE(reverb > 0);
+    for (std::size_t k = 0; k < std::size(ids); ++k)
+    {
+        INFO(ids[k]);
+        const int i = at(sel->insert, ids[k]);
+        REQUIRE(i == reverb + 1 + static_cast<int>(k));
+        CHECK(sel->insert[static_cast<std::size_t>(i)].label == names[k]);
+        CHECK_FALSE(sel->insert[static_cast<std::size_t>(i)].extension);
+        CHECK(at(sel->send, ids[k]) < 0);
+        CHECK(at(sel->master, ids[k]) < 0);
+    }
+    // TAPE ECHO in FX2 of track 1: SYNC on, its TIME knob on the DIV form at the original's 1/8D
+    const int te = at(sel->insert, "tapeecho");
+    CHECK(a.cmd("fx.select", 1, 0, te));
+    const auto& slot = a.bus.project().scenes[0].tracks[0].insertFx[1];
+    CHECK(slot.type == model::EffectType::TapeEcho);
+    CHECK(slot.sync);
+    const auto& s1 = a.view<gui::screens::FxSlotsView>("fx.slots")->slots[1];
+    CHECK(s1.effect == "tapeecho");
+    REQUIRE(s1.columns[0] == "fx2.tapeecho.time.div");
+    auto& values = a.router.values();
+    REQUIRE(values.spec("fx2.tapeecho.time.div") != nullptr);
+    char text[32];
+    values.spec("fx2.tapeecho.time.div")->formatValue(values.get("fx2.tapeecho.time.div", 0), text, sizeof text);
+    CHECK(std::string(text) == "1/8D");
 }
 
 TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and unloads it", "[app][track]")

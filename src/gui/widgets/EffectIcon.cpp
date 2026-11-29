@@ -59,6 +59,37 @@ constexpr IconPart kDucker[] = {{K::Path, "M 7 3 V 21", {}, 0, 0, 0, 0, 0.4f},
 constexpr IconPart kVpitch[] = {
     {K::Path, "M 2 19 L 9.5 6 V 19 L 17 6 V 19 L 22 10.5"},
     {K::Path, "M 2 12.5 L 5.75 6 V 19 L 13.25 6 V 19 L 20.75 6 V 19", {}, 0, 0, 0, 0, 0.35f}};
+// The effects from tristantinus's SP-16 APP (hdslaveOS's own drawings):
+// limiter: a signal pushed up against a brick wall (the ceiling it never crosses)
+constexpr IconPart kLimiter[] = {{K::Path, "M 18 3 V 21"},
+                                 {K::Path, "M 21 3 V 21", {}, 0, 0, 0, 0, 0.4f},
+                                 {K::Path, "M 3 12 H 14.5 M 10.5 8 L 14.5 12 L 10.5 16"}};
+// ringmod: the ring modulator's multiplier symbol
+constexpr IconPart kRingmod[] = {{K::Circle, {}, 12, 12, 9}, {K::Path, "M 7.5 7.5 L 16.5 16.5 M 16.5 7.5 L 7.5 16.5"}};
+// tremolo: a level that swells and dips, bar by bar
+constexpr IconPart kTremolo[] = {
+    {K::Path, "M 3 9 V 15 M 6 5.5 V 18.5 M 9 9 V 15 M 12 11 V 13 M 15 9 V 15 M 18 5.5 V 18.5 M 21 9 V 15"}};
+// autopan: a source sweeping between the two sides
+constexpr IconPart kAutopan[] = {{K::Path, "M 2.5 12 H 21.5", {}, 0, 0, 0, 0, 0.4f},
+                                 {K::Path, "M 5.5 8 L 2.5 12 L 5.5 16 M 18.5 8 L 21.5 12 L 18.5 16"},
+                                 {K::Disc, {}, 14, 12, 2.5}};
+// autowah: a resonant band-pass and the place the envelope sweeps it to
+constexpr IconPart kAutowah[] = {{K::Path, "M 2 20 C 6 20 7.5 5 10 5 C 12.5 5 14 20 18 20 H 22"},
+                                 {K::Path, "M 9 20 C 12 20 13 11 15 11 C 17 11 18 20 21 20", {}, 0, 0, 0, 0, 0.4f}};
+// channeleq: a channel strip's curve: a low cut, a mid bump and a high shelf over the 0 dB line
+constexpr IconPart kChanneleq[] = {
+    {K::Path, "M 2 20 C 4 14 5 12 7.5 12 C 10 12 10.5 7 12.5 7 C 14.5 7 15 12 17 12 C 19 12 19.5 9.5 22 9.5"},
+    {K::Path, "M 2 15.5 H 22", {}, 0, 0, 0, 0, 0.4f}};
+// transient: a drum hit: a sharp onset and its decaying body
+constexpr IconPart kTransient[] = {{K::Path, "M 2 19 H 7 L 9 4 L 10 19"},
+                                   {K::Path, "M 10 19 C 11 11 14 10 22 17", {}, 0, 0, 0, 0, 0.6f},
+                                   {K::Path, "M 2 21 H 22", {}, 0, 0, 0, 0, 0.4f}};
+// tapeecho: a tape loop: two reels and the tape wrapped round them
+constexpr IconPart kTapeecho[] = {{K::Circle, {}, 7, 10, 4},
+                                  {K::Circle, {}, 17, 10, 4},
+                                  {K::Disc, {}, 7, 10, 1.2f},
+                                  {K::Disc, {}, 17, 10, 1.2f},
+                                  {K::Path, "M 3 10 V 19 H 21 V 10", {}, 0, 0, 0, 0, 0.5f}};
 // ext: any effect without its own drawing (P3 extensions, test effects)
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
@@ -76,6 +107,14 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"compressor", kCompressor},
                               {"ducker", kDucker},
                               {"vpitch", kVpitch},
+                              {"limiter", kLimiter},
+                              {"ringmod", kRingmod},
+                              {"tremolo", kTremolo},
+                              {"autopan", kAutopan},
+                              {"autowah", kAutowah},
+                              {"channeleq", kChanneleq},
+                              {"transient", kTransient},
+                              {"tapeecho", kTapeecho},
                               {"ext", kExt}};
 
 // --- flattening into primitives

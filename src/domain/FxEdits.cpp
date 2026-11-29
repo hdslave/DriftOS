@@ -44,6 +44,13 @@ void applyDefaults(model::EffectSlot& s, model::EffectType type, std::uint8_t bi
         else if (o.key == "lookAhead")
             s.lookAhead = v >= 0.5f;
     }
+    // An effect whose SYNC starts on (TAPE ECHO): its time and rate knobs start on the SYNC grid, at the free
+    // default's division at 120 BPM (FxKeys' default of the `.div` key).
+    if (s.sync)
+        for (const auto& d : set->params)
+            if (fx::hasSync(d.family) && d.k >= 0 && d.k < base::kKnobs)
+                s.params[static_cast<std::size_t>(d.k)] =
+                    static_cast<double>(fx::convertSync(fx::defaultFor(d, bit), d.family, true, 120.0));
 }
 
 model::EffectSettings settingsOf(const model::EffectSlot& s)
