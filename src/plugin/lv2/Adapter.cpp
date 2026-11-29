@@ -139,7 +139,7 @@ public:
                  [](const clap_plugin_t* p) { self(p).panic_ = true; },
                  [](const clap_plugin_t* p, const clap_process_t* block) { return self(p).process(*block); },
                  extension,
-                 nullptr};
+                 [](const clap_plugin_t* p) { self(p).onMainThread(); }};
 
         for (std::size_t i = 0; i < desc_.ports.size(); ++i)
         {
@@ -161,6 +161,7 @@ public:
         float_ = urids_.map(LV2_ATOM__Float);
         int_ = urids_.map(LV2_ATOM__Int);
         long_ = urids_.map(LV2_ATOM__Long);
+        stateChanged_ = urids_.map(LV2_STATE__StateChanged);
         position_ = urids_.map(LV2_TIME__Position);
         frame_ = urids_.map(LV2_TIME__frame);
         bpm_ = urids_.map(LV2_TIME__beatsPerMinute);
@@ -179,6 +180,8 @@ public:
             nullptr};
         if (lv2_.extension_data != nullptr)
             state_ = static_cast<const LV2_State_Interface*>(lv2_.extension_data(LV2_STATE__interface));
+        if (state_ != nullptr && (state_->save == nullptr || state_->restore == nullptr))
+            state_ = nullptr;
         bundlePath_ = desc_.bundle + '/'; // LV2 requires a trailing directory separator.
     }
 
@@ -192,6 +195,7 @@ private:
     {
         if (max > base::kBlockFrames || min == 0 || min > max)
             return false;
+        sampleRate_ = rate;
         min_ = static_cast<int>(min);
         max_ = static_cast<int>(max);
         instance_ = lv2_.instantiate(&lv2_, rate, bundlePath_.c_str(), lv2Features_.data());
@@ -230,7 +234,7 @@ private:
             }
             lv2_.connect_port(instance_, desc_.ports[i].index, buffer);
         }
-        if (state_ != nullptr && state_->restore != nullptr && havePendingState_ && ! restoreProperties())
+        if (state_ != nullptr && havePendingState_ && ! restoreProperties())
         {
             deactivate();
             return false;
@@ -297,7 +301,7 @@ private:
         if (worker_ == nullptr || instance_ == nullptr)
             return LV2_WORKER_ERR_UNKNOWN;
         if (offline_)
-            return worker_->work(instance_, respondOffline, this, size, data);
+            return worker_->work(instance_, respondImmediately, this, size, data);
         if (! work_)
             return LV2_WORKER_ERR_UNKNOWN;
         const auto result = enqueue(work_->jobs, size, data);
@@ -306,7 +310,7 @@ private:
         return result;
     }
 
-    static LV2_Worker_Status respondOffline(LV2_Worker_Respond_Handle handle, std::uint32_t size,
+    static LV2_Worker_Status respondImmediately(LV2_Worker_Respond_Handle handle, std::uint32_t size,
                                             const void* data) noexcept
     {
         auto& a = *static_cast<Adapter*>(handle);
@@ -340,6 +344,52 @@ private:
         }
     }
 
+    void notifyStateChanged() noexcept
+    {
+        if (! pendingDirty_.exchange(true, std::memory_order_release))
+            host_.request_callback(&host_);
+    }
+
+    void onMainThread() noexcept
+    {
+        if (pendingDirty_.exchange(false, std::memory_order_acquire))
+            if (const auto* state = static_cast<const clap_host_state_t*>(host_.get_extension(&host_, CLAP_EXT_STATE)))
+                state->mark_dirty(&host_);
+    }
+
+    bool hasStateChanged(const RuntimePort& port) const noexcept
+    {
+        const auto* bytes = reinterpret_cast<const std::byte*>(port.atom.get());
+        LV2_Atom atom{};
+        std::memcpy(&atom, bytes, sizeof(atom));
+        if (atom.type != sequence_ || atom.size < sizeof(LV2_Atom_Sequence_Body) ||
+            atom.size > kAtomBytes - sizeof(atom))
+            return false;
+
+        const auto* at = bytes + sizeof(LV2_Atom_Sequence);
+        const auto* end = bytes + sizeof(atom) + atom.size;
+        while (end - at >= static_cast<std::ptrdiff_t>(sizeof(LV2_Atom_Event)))
+        {
+            LV2_Atom_Event event{};
+            std::memcpy(&event, at, sizeof(event));
+            at += sizeof(event);
+            if (event.body.size > static_cast<std::size_t>(end - at))
+                break;
+            const auto padded = (event.body.size + 7u) & ~7u;
+            if (padded > static_cast<std::size_t>(end - at))
+                break;
+            if (event.body.type == object_ && event.body.size >= sizeof(LV2_Atom_Object_Body))
+            {
+                LV2_Atom_Object_Body object{};
+                std::memcpy(&object, at, sizeof(object));
+                if (object.otype == stateChanged_)
+                    return true;
+            }
+            at += padded;
+        }
+        return false;
+    }
+
     static void append(LV2_Atom_Sequence& seq, std::uint32_t frame, LV2_URID type, const void* data,
                        std::uint32_t bytes) noexcept
     {
@@ -365,22 +415,27 @@ private:
         const float barBeat = hasBeats ? static_cast<float>(static_cast<double>(t.song_pos_beats - t.bar_start) /
                                                             static_cast<double>(CLAP_BEATTIME_FACTOR))
                                        : 0.0f;
-        const auto songFrame = std::max<std::int64_t>(0, block.steady_time);
+        const bool hasSeconds = (t.flags & CLAP_TRANSPORT_HAS_SECONDS_TIMELINE) != 0;
+        const double songFrame = hasSeconds ? std::round(static_cast<double>(t.song_pos_seconds) * sampleRate_ /
+                                                         static_cast<double>(CLAP_SECTIME_FACTOR))
+                                            : 0.0;
+        const bool hasFrame = hasSeconds && songFrame >= -0x1p63 && songFrame < 0x1p63;
         const struct
         {
             LV2_Atom_Object_Body header;
-            Property<std::int64_t> frame, bar;
+            Property<std::int64_t> bar;
             Property<float> speed, bpm, barBeat, beatsPerBar;
             Property<std::int32_t> beatUnit;
+            Property<std::int64_t> frame;
         } position{{0, position_},
-                   {frame_, long_, songFrame},
                    {bar_, long_, hasBeats ? t.bar_number : 0},
                    {speed_, float_, speed},
                    {bpm_, float_, (t.flags & CLAP_TRANSPORT_HAS_TEMPO) != 0 ? static_cast<float>(t.tempo) : 120.0f},
                    {barBeat_, float_, barBeat},
                    {beatsPerBar_, float_, hasMeter ? static_cast<float>(t.tsig_num) : 4.0f},
-                   {beatUnit_, int_, hasMeter ? t.tsig_denom : 4}};
-        append(seq, 0, object_, &position, sizeof(position));
+                   {beatUnit_, int_, hasMeter ? t.tsig_denom : 4},
+                   {frame_, long_, hasFrame ? static_cast<std::int64_t>(songFrame) : 0}};
+        append(seq, 0, object_, &position, hasFrame ? sizeof(position) : offsetof(decltype(position), frame));
     }
 
     std::size_t findParam(clap_id id) const noexcept
@@ -439,16 +494,14 @@ private:
     bool save(const clap_ostream_t& stream) const
     {
         State copy;
-        std::vector<clap::ParamValue> values;
         for (const auto i : params_)
-            values.push_back(
-                {desc_.ports[i].index, static_cast<double>(ports_[i].value.load(std::memory_order_relaxed))});
-        copy.controls = clap::encodeParamsState(values);
-        if (instance_ != nullptr)
+            copy.controls.emplace(desc_.ports[i].symbol, ports_[i].value.load(std::memory_order_relaxed));
+        if (instance_ != nullptr && state_ != nullptr)
         {
+            auto features = lv2Features_;
+            features[kWorkerFeatureIndex] = nullptr; // save may overlap run, which owns the Worker queue's producer
             StateCapture capture{urids_, copy.properties};
-            if (state_->save(instance_, storeProperty, &capture, kStateFlags, lv2Features_.data()) !=
-                    LV2_STATE_SUCCESS ||
+            if (state_->save(instance_, storeProperty, &capture, kStateFlags, features.data()) != LV2_STATE_SUCCESS ||
                 ! capture.valid)
                 return false;
         }
@@ -460,11 +513,20 @@ private:
     bool load(const clap_istream_t& stream)
     {
         State copy;
-        std::vector<clap::ParamValue> values;
-        if (active_ || ! readState(stream, copy) || ! clap::decodeParamsState(copy.controls, values))
+        if (active_ || ! readState(stream, copy) || (state_ == nullptr && ! copy.properties.empty()))
             return false;
-        for (const auto& param : values)
-            setParam(param.id, param.value);
+        if (! copy.legacyControls.empty())
+        {
+            std::vector<clap::ParamValue> values;
+            if (! clap::decodeParamsState(copy.legacyControls, values))
+                return false;
+            for (const auto& param : values)
+                setParam(param.id, param.value);
+        }
+        else
+            for (const auto i : params_)
+                if (const auto found = copy.controls.find(desc_.ports[i].symbol); found != copy.controls.end())
+                    setParam(desc_.ports[i].index, static_cast<double>(found->second));
         pending_ = std::move(copy.properties);
         havePendingState_ = true;
         return true;
@@ -501,7 +563,10 @@ private:
                 *flags = kStateFlags;
             return found->second.prop->bytes.data();
         };
-        return state_->restore(instance_, retrieve, &entries, kStateFlags, lv2Features_.data()) == LV2_STATE_SUCCESS;
+        // Restore runs before activation with no audio or Worker thread running.
+        auto features = lv2Features_;
+        features[kWorkerFeatureIndex] = worker_ != nullptr ? &restoreWorkerFeature_ : nullptr;
+        return state_->restore(instance_, retrieve, &entries, kStateFlags, features.data()) == LV2_STATE_SUCCESS;
     }
 
     void setParam(clap_id id, double v) noexcept
@@ -569,7 +634,8 @@ private:
         {
             Packet packet;
             for (int i = 0; i < 64 && work_->responses.pop(packet); ++i)
-                worker_->work_response(instance_, packet.size, packet.data.data());
+                if (worker_->work_response(instance_, packet.size, packet.data.data()) == LV2_WORKER_SUCCESS)
+                    notifyStateChanged();
         }
         for (std::size_t i = 0; i < input_.size(); ++i)
         {
@@ -589,6 +655,13 @@ private:
         lv2_.run(instance_, block.frames_count);
         if (worker_ != nullptr && worker_->end_run != nullptr)
             worker_->end_run(instance_);
+        if (! offline_)
+            for (std::size_t i = 0; i < desc_.ports.size(); ++i)
+                if (desc_.ports[i].type == PortType::Sequence && ! desc_.ports[i].input && hasStateChanged(ports_[i]))
+                {
+                    notifyStateChanged();
+                    break;
+                }
         if (block.audio_outputs_count > 0)
             for (std::size_t i = 0; i < output_.size() && i < block.audio_outputs[0].channel_count; ++i)
                 std::copy_n(ports_[output_[i]].audio.data(), block.frames_count, block.audio_outputs[0].data32[i]);
@@ -692,10 +765,7 @@ private:
                                                    }
                                                }};
         if (std::strcmp(extensionId, CLAP_EXT_STATE) == 0)
-        {
-            const auto* data = self(plugin).state_;
-            return data != nullptr && data->save != nullptr && data->restore != nullptr ? &state : nullptr;
-        }
+            return &state;
         if (std::strcmp(extensionId, CLAP_EXT_AUDIO_PORTS) == 0)
             return &audio;
         if (std::strcmp(extensionId, CLAP_EXT_NOTE_PORTS) == 0)
@@ -722,6 +792,7 @@ private:
     const LV2_State_Interface* state_ = nullptr;
     Properties pending_;
     bool havePendingState_ = false;
+    std::atomic<bool> pendingDirty_{false};
     std::unique_ptr<Work> work_;
     Urids urids_;
     LV2_URID_Map map_{this, [](LV2_URID_Map_Handle h, const char* uri)
@@ -739,17 +810,25 @@ private:
                           { return static_cast<Adapter*>(h)->urids_.unmap(id); }};
     LV2_Worker_Schedule schedule_{this, [](LV2_Worker_Schedule_Handle h, std::uint32_t size, const void* data)
                                   { return static_cast<Adapter*>(h)->schedule(size, data); }};
+    LV2_Worker_Schedule restoreSchedule_{this, [](LV2_Worker_Schedule_Handle h, std::uint32_t size, const void* data)
+                                         {
+                                             auto& a = *static_cast<Adapter*>(h);
+                                             return a.worker_->work(a.instance_, respondImmediately, &a, size, data);
+                                         }};
     std::array<LV2_Options_Option, 5> opts_{};
     const LV2_Feature mapFeature_{LV2_URID__map, &map_};
     const LV2_Feature unmapFeature_{LV2_URID__unmap, &unmap_};
     const LV2_Feature blockFeature_{LV2_BUF_SIZE__boundedBlockLength, nullptr};
     const LV2_Feature optionsFeature_{LV2_OPTIONS__options, opts_.data()};
     const LV2_Feature workerFeature_{LV2_WORKER__schedule, &schedule_};
-    std::array<const LV2_Feature*, 6> lv2Features_{};
+    const LV2_Feature restoreWorkerFeature_{LV2_WORKER__schedule, &restoreSchedule_};
+    static constexpr std::size_t kWorkerFeatureIndex = 4;
+    std::array<const LV2_Feature*, kWorkerFeatureIndex + 2> lv2Features_{};
+    double sampleRate_ = 0;
     int min_ = 1, max_ = base::kBlockFrames;
     const int atomSize_ = kAtomBytes;
     LV2_URID sequence_, chunk_, midi_, object_, float_, int_, long_;
-    LV2_URID position_, frame_, bpm_, speed_, bar_, barBeat_, beatUnit_, beatsPerBar_;
+    LV2_URID stateChanged_, position_, frame_, bpm_, speed_, bar_, barBeat_, beatUnit_, beatsPerBar_;
     bool active_ = false, offline_ = false, panic_ = false;
 };
 } // namespace

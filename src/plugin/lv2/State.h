@@ -22,7 +22,8 @@ struct StateProperty
 using Properties = std::map<std::string, StateProperty>;
 struct State
 {
-    std::string controls;
+    std::map<std::string, float> controls;
+    std::string legacyControls;
     Properties properties;
 };
 bool writeState(const clap_ostream_t& stream, const State& state);

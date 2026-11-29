@@ -6,6 +6,7 @@
 // SELECT EFFECT PLUGIN and the effect panel's keys over the plug-in's page, and a slot's EDITOR (the fixture's /2
 // screen: opened, rendered by the frame hook, its input, closed once no effect page shows it).
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/UiRouter.h"
@@ -14,6 +15,7 @@
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
 #include "domain/FxEdits.h"
+#include "domain/Render.h"
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -35,6 +37,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -348,6 +352,166 @@ std::unique_ptr<model::Project> withFxPlugin(const model::Project& from, int slo
     return p;
 }
 } // namespace
+
+TEST_CASE("PluginHost: remembered track and FX plug-ins need DSP admission when reactivated")
+{
+    FxRig rig;
+    constexpr auto kGain = "lv2:urn:hdslave:test:gain";
+    auto p = withPlugin(rig.bus.project(), 0, kTrack + 1, "test.synth.clap");
+    p = withPlugin(*p, 0, kTrack, "lv2:urn:hdslave:test:synth");
+    p = withFxPlugin(*p, 0, 0, kTrack, kGain);
+    p->scenes[0].tracks[kTrack].type = model::TrackType::Sample;
+    const_cast<model::EffectSlot&>(domain::fxSlotOf(*p, 0, 0, kTrack)).type = model::EffectType::Off;
+    rig.bus.replaceProject(std::move(p));
+
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    options.maxActive = 1;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    app::AppContext context;
+    context.plugins = &host;
+    app::GuiHost gui(rig.bus, &rig.engine, {}, {}, context);
+    auto& router = gui.router();
+    auto& values = gui.shell().values();
+    host.frame(1, 0, -1);
+    REQUIRE(host.tracks().live(0, kTrack + 1));
+    const auto* grid = static_cast<const gui::popups::FxSelectView*>(router.view("fx.select"));
+    REQUIRE(grid != nullptr);
+    const auto pluginType = std::find_if(grid->insert.begin(), grid->insert.end(), [](auto c) { return c.picker; });
+    REQUIRE(pluginType != grid->insert.end());
+    const auto typeIndex = static_cast<int>(pluginType - grid->insert.begin());
+    const auto* picker = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
+    REQUIRE(picker != nullptr);
+    const auto gain = std::find_if(picker->plugins.begin(), picker->plugins.end(), [&](auto c) { return c.id == kGain; });
+    REQUIRE(gain != picker->plugins.end());
+    const auto gainIndex = static_cast<int>(gain - picker->plugins.begin());
+    const auto plug = static_cast<float>(model::TrackType::Plugin);
+    const auto sample = static_cast<float>(model::TrackType::Sample);
+
+    CHECK_FALSE(router.command({"fx.select", 0, kTrack, typeIndex}));
+    CHECK_FALSE(router.command({"fx.pluginSelect", 0, kTrack, gainIndex}));
+    values.set("track.type", kTrack, plug);
+    CHECK(values.get("track.type", kTrack) == sample);
+    CHECK(rig.fx(0, 0).type == model::EffectType::Off);
+    CHECK(rig.fx(0, 0).plugin.id == kGain);
+    CHECK_FALSE(rig.bus.canUndo());
+
+    values.set("track.type", kTrack + 1, sample);
+    for (std::uint32_t frame = 2; frame < 6; ++frame)
+    {
+        host.frame(frame, 0, -1);
+        rig.engine.engine().processBlock();
+    }
+    REQUIRE(host.checkSelection(0, false));
+
+    SECTION("TRACK TYPE restores the remembered instrument")
+    {
+        values.set("track.type", kTrack, plug);
+        CHECK(values.get("track.type", kTrack) == plug);
+        host.frame(16, 0, -1);
+        CHECK(host.tracks().live(0, kTrack));
+    }
+    SECTION("SELECT EFFECT PLUGIN restores the same remembered effect")
+    {
+        REQUIRE(router.command({"fx.pluginSelect", 0, kTrack, gainIndex}));
+        CHECK(rig.fx(0, 0).type == model::EffectType::Plugin);
+        host.frame(16, 0, -1);
+        CHECK(host.fx().live(0, engine::fxbank::insertSlot(kTrack, 0)));
+    }
+}
+
+TEST_CASE("PluginHost: SAVE and RENDER capture a Worker response before the next UI frame")
+{
+    FxRig rig;
+    constexpr auto kGain = "lv2:urn:hdslave:test:gain";
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, kTrack, kGain));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.frame(1, 0, -1);
+    auto* node = host.fx().node(0, engine::fxbank::insertSlot(kTrack, 0));
+    REQUIRE(node != nullptr);
+    auto& inst = node->instance();
+    REQUIRE(inst.setValue(4, 0.8));
+
+    engine::BlockContext context{};
+    std::array<float, engine::kBlockFrames> in, left{}, right{};
+    in.fill(0.5f);
+    const auto run = [&] {
+        base::rt::ScopedRealtimeThread audio;
+        return inst.process(context, in.data(), in.data(), left.data(), right.data());
+    };
+    REQUIRE(run());
+    REQUIRE(left[0] == Catch::Approx(0.4));
+    REQUIRE(host.saveFor(rig.bundle));
+    const auto before = rig.fx(0, 0).plugin.state;
+    REQUIRE_FALSE(before.empty());
+    REQUIRE_FALSE(inst.stateDirty());
+
+    const auto due = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    do
+    {
+        REQUIRE(run());
+        if (left[0] == Catch::Approx(0.8))
+            break;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    } while (std::chrono::steady_clock::now() < due);
+    REQUIRE(left[0] == Catch::Approx(0.8));
+    REQUIRE_FALSE(inst.stateDirty()); // the Worker response is still waiting for Instance::idle()
+
+    SECTION("SAVE stores the new state")
+    {
+        REQUIRE(host.saveFor(rig.bundle));
+        CHECK(rig.fx(0, 0).plugin.state != before);
+    }
+    SECTION("RENDER takes the fresh bytes without recording a project edit")
+    {
+        auto copy = std::make_unique<model::Project>(rig.bus.project());
+        const auto snapshot = host.forRender(*copy);
+        const auto& after = domain::fxSlotOf(*copy, 0, 0, kTrack).plugin.state;
+        REQUIRE(after != before);
+        REQUIRE(snapshot.state(after));
+        CHECK(rig.fx(0, 0).plugin.state == before);
+    }
+}
+
+TEST_CASE("PluginHost: SAVE reports a rejected LV2 snapshot and retains the previous reference")
+{
+    FxRig rig;
+    const bool effect = GENERATE(false, true);
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    const auto* id = effect ? "lv2:urn:hdslave:test:gain" : "lv2:urn:hdslave:test:synth-state";
+    auto p = effect ? withFxPlugin(rig.bus.project(), 0, 0, kTrack, id)
+                    : withPlugin(rig.bus.project(), 0, kTrack, id);
+    rig.bus.replaceProject(std::move(p));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.frame(1, 0, -1);
+    auto* fx = host.fx().node(0, engine::fxbank::insertSlot(kTrack, 0));
+    auto* track = host.tracks().node(0, kTrack);
+    REQUIRE((effect ? fx != nullptr : track != nullptr));
+    auto& inst = effect ? fx->instance() : track->instance();
+    const auto ref = [&] { return effect ? rig.fx(0, 0).plugin.state : rig.slot(0, kTrack).state; };
+    REQUIRE(host.saveFor(rig.bundle));
+    const auto previous = ref();
+    REQUIRE_FALSE(previous.empty());
+    REQUIRE(inst.setValue(effect ? 4 : 2, 1.0));
+    rig.block(); // the fixture rejects state saves after this value reaches its audio callback
+    REQUIRE_FALSE(inst.saveState());
+
+    const auto result = host.saveFor(rig.bundle);
+    REQUIRE_FALSE(result);
+    CHECK(result.error().detail == id);
+    CHECK(ref() == previous);
+
+    REQUIRE(inst.setValue(effect ? 4 : 2, 0.6));
+    rig.block();
+    REQUIRE(host.saveFor(rig.bundle));
+    CHECK(ref() != previous);
+}
 
 TEST_CASE("PluginHost: PLUGIN FX slots are mounted from the project; their states autosave without an undo step")
 {

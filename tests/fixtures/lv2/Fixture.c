@@ -2,6 +2,7 @@
 #include <lv2/core/lv2.h>
 #include <lv2/midi/midi.h>
 #include <lv2/state/state.h>
+#include <lv2/time/time.h>
 #include <lv2/urid/urid.h>
 #include <lv2/worker/worker.h>
 
@@ -10,13 +11,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef REINDEX_LV2_PORTS
+enum { FX_GAIN = 5, FX_NOTIFY = 4, SYNTH_GAIN = 1, SYNTH_OUT = 2 };
+#else
+enum { FX_GAIN = 4, FX_NOTIFY = 5, SYNTH_GAIN = 2, SYNTH_OUT = 1 };
+#endif
+
 typedef struct
 {
-    void* port[5];
+    void* port[6];
     const LV2_Worker_Schedule* schedule;
-    LV2_URID midi, key, integer;
-    bool synth, on, scheduled;
+    LV2_URID midi, key, integer, sequence, object, position, frame, longType, stateChanged;
+    bool synth, on, scheduled, notified;
     atomic_int boost;
+    atomic_bool rejectSave;
 } Fixture;
 
 static LV2_Handle instantiate(const LV2_Descriptor* d, double rate, const char* dir,
@@ -27,8 +35,9 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate, const char* 
     Fixture* f = calloc(1, sizeof(*f));
     if (! f)
         return NULL;
-    f->synth = strcmp(d->URI, "urn:hdslave:test:synth") == 0;
+    f->synth = strcmp(d->URI, "urn:hdslave:test:gain") != 0;
     atomic_init(&f->boost, 1);
+    atomic_init(&f->rejectSave, false);
     for (const LV2_Feature* const* it = features; *it; ++it)
     {
         if (strcmp((*it)->URI, LV2_URID__map) == 0)
@@ -37,6 +46,12 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate, const char* 
             f->midi = map->map(map->handle, LV2_MIDI__MidiEvent);
             f->key = map->map(map->handle, "urn:hdslave:test:boost");
             f->integer = map->map(map->handle, LV2_ATOM__Int);
+            f->sequence = map->map(map->handle, LV2_ATOM__Sequence);
+            f->object = map->map(map->handle, LV2_ATOM__Object);
+            f->position = map->map(map->handle, LV2_TIME__Position);
+            f->frame = map->map(map->handle, LV2_TIME__frame);
+            f->longType = map->map(map->handle, LV2_ATOM__Long);
+            f->stateChanged = map->map(map->handle, LV2_STATE__StateChanged);
         }
         if (strcmp((*it)->URI, LV2_WORKER__schedule) == 0)
             f->schedule = (*it)->data;
@@ -53,9 +68,26 @@ static void connect(LV2_Handle handle, uint32_t port, void* data)
 static void run(LV2_Handle handle, uint32_t frames)
 {
     Fixture* f = handle;
+    const float gain = *(const float*) f->port[f->synth ? SYNTH_GAIN : FX_GAIN];
+    atomic_store(&f->rejectSave, gain > 0.95f);
     if (! f->synth)
     {
-        const float gain = *(const float*) f->port[4];
+        LV2_Atom_Sequence* notify = f->port[FX_NOTIFY];
+        const uint32_t capacity = notify->atom.size;
+        notify->atom.type = f->sequence;
+        notify->body = (LV2_Atom_Sequence_Body) {0, 0};
+        lv2_atom_sequence_clear(notify);
+        if (gain < 0.1f && ! f->notified)
+        {
+            const struct
+            {
+                LV2_Atom_Event event;
+                LV2_Atom_Object_Body object;
+            } changed = {{{0}, {sizeof(changed.object), f->object}}, {0, f->stateChanged}};
+            atomic_store(&f->boost, 3);
+            lv2_atom_sequence_append_event(notify, capacity, &changed.event);
+            f->notified = true;
+        }
         if (gain > 0.75f && ! f->scheduled && f->schedule)
         {
             const int boost = 2;
@@ -71,6 +103,7 @@ static void run(LV2_Handle handle, uint32_t frames)
     }
     const LV2_Atom_Sequence* sequence = f->port[0];
     const LV2_Atom_Event* e = lv2_atom_sequence_begin(&sequence->body);
+    float transport = 0.0f;
     for (uint32_t i = 0; i < frames; ++i)
     {
         while (! lv2_atom_sequence_is_end(&sequence->body, sequence->atom.size, e) && e->time.frames <= i)
@@ -82,9 +115,18 @@ static void run(LV2_Handle handle, uint32_t frames)
                 if (code == 0x80u || code == 0x90u)
                     f->on = code == 0x90u && msg[2] != 0;
             }
+            if (e->body.type == f->object)
+            {
+                const LV2_Atom_Object* object = (const LV2_Atom_Object*) &e->body;
+                const LV2_Atom* frame = NULL;
+                if (object->body.otype == f->position)
+                    lv2_atom_object_get(object, f->frame, &frame, 0);
+                if (frame && frame->type == f->longType && frame->size == sizeof(int64_t))
+                    transport = (float) ((const LV2_Atom_Long*) frame)->body / 44100.0f;
+            }
             e = lv2_atom_sequence_next(e);
         }
-        ((float*) f->port[1])[i] = f->on ? *(const float*) f->port[2] : 0.0f;
+        ((float*) f->port[SYNTH_OUT])[i] = f->on ? gain : transport;
     }
 }
 
@@ -111,6 +153,8 @@ static LV2_State_Status save(LV2_Handle handle, LV2_State_Store_Function store, 
     (void) features;
     Fixture* f = handle;
     const int boost = atomic_load(&f->boost);
+    if (atomic_load(&f->rejectSave))
+        return LV2_STATE_ERR_BAD_FLAGS;
     return store(state, f->key, &boost, sizeof(boost), f->integer, flags);
 }
 
@@ -118,13 +162,21 @@ static LV2_State_Status restore(LV2_Handle handle, LV2_State_Retrieve_Function r
                                uint32_t flags, const LV2_Feature* const* features)
 {
     (void) flags;
-    (void) features;
     Fixture* f = handle;
     size_t size = 0;
     const void* data = retrieve(state, f->key, &size, NULL, NULL);
-    if (data)
+    if (! data)
+        return LV2_STATE_SUCCESS;
+    if (f->synth)
         return response(handle, (uint32_t) size, data) == LV2_WORKER_SUCCESS ? LV2_STATE_SUCCESS : LV2_STATE_ERR_BAD_TYPE;
-    return LV2_STATE_SUCCESS;
+    for (const LV2_Feature* const* it = features; *it; ++it)
+        if (strcmp((*it)->URI, LV2_WORKER__schedule) == 0)
+        {
+            const LV2_Worker_Schedule* schedule = (*it)->data;
+            return schedule->schedule_work(schedule->handle, (uint32_t) size, data) == LV2_WORKER_SUCCESS
+                       ? LV2_STATE_SUCCESS : LV2_STATE_ERR_UNKNOWN;
+        }
+    return LV2_STATE_ERR_NO_FEATURE;
 }
 
 static void cleanup(LV2_Handle instance) { free(instance); }
@@ -144,7 +196,8 @@ LV2_SYMBOL_EXPORT const LV2_Descriptor* lv2_descriptor(uint32_t index)
 {
     static const LV2_Descriptor desc[] = {
         {"urn:hdslave:test:gain", instantiate, connect, NULL, run, NULL, cleanup, extension},
-        {"urn:hdslave:test:synth", instantiate, connect, NULL, run, NULL, cleanup, NULL}
+        {"urn:hdslave:test:synth", instantiate, connect, NULL, run, NULL, cleanup, NULL},
+        {"urn:hdslave:test:synth-state", instantiate, connect, NULL, run, NULL, cleanup, extension}
     };
     return index < sizeof(desc) / sizeof(desc[0]) ? &desc[index] : NULL;
 }

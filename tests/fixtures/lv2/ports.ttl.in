@@ -4,6 +4,7 @@
 @prefix midi: <http://lv2plug.in/ns/ext/midi#> .
 @prefix urid: <http://lv2plug.in/ns/ext/urid#> .
 @prefix worker: <http://lv2plug.in/ns/ext/worker#> .
+@prefix time: <http://lv2plug.in/ns/ext/time#> .
 @prefix state: <http://lv2plug.in/ns/ext/state#> .
 
 <urn:hdslave:test:gain>
@@ -15,18 +16,26 @@
     [ a lv2:InputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "in_r" ],
     [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 2 ; lv2:symbol "out_l" ],
     [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 3 ; lv2:symbol "out_r" ],
-    [ a lv2:InputPort, lv2:ControlPort ; lv2:index 4 ; lv2:symbol "gain" ; lv2:name "Gain" ;
-      lv2:minimum 0.0 ; lv2:maximum 1.0 ; lv2:default 0.5 ] .
+    [ a lv2:InputPort, lv2:ControlPort ; lv2:index @FX_GAIN@ ; lv2:symbol "gain" ; lv2:name "Gain" ;
+      lv2:minimum 0.0 ; lv2:maximum 1.0 ; lv2:default 0.5 ],
+    [ a lv2:OutputPort, atom:AtomPort ; lv2:index @FX_NOTIFY@ ; lv2:symbol "notify" ;
+      atom:bufferType atom:Sequence ; atom:supports state:StateChanged ] .
 
 <urn:hdslave:test:synth>
     a lv2:InstrumentPlugin ; doap:name "LV2 MIDI Tone" ;
     lv2:requiredFeature urid:map ;
-    lv2:port
-    [ a lv2:InputPort, atom:AtomPort ; lv2:index 0 ; lv2:symbol "midi" ;
-      atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent ],
-    [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "out" ],
-    [ a lv2:InputPort, lv2:ControlPort ; lv2:index 2 ; lv2:symbol "gain" ;
-      lv2:minimum 0e0 ; lv2:maximum 1e0 ; lv2:default 2.5e-1 ] .
+    lv2:port _:midi, _:out, _:gain .
+
+<urn:hdslave:test:synth-state>
+    a lv2:InstrumentPlugin ; doap:name "LV2 Stateful Tone" ;
+    lv2:requiredFeature urid:map ; lv2:extensionData state:interface ;
+    lv2:port _:midi, _:out, _:gain .
+
+_:midi a lv2:InputPort, atom:AtomPort ; lv2:index 0 ; lv2:symbol "midi" ;
+    atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent, time:Position .
+_:out a lv2:OutputPort, lv2:AudioPort ; lv2:index @SYNTH_OUT@ ; lv2:symbol "out" .
+_:gain a lv2:InputPort, lv2:ControlPort ; lv2:index @SYNTH_GAIN@ ; lv2:symbol "gain" ;
+    lv2:minimum 0e0 ; lv2:maximum 1e0 ; lv2:default 2.5e-1 .
 
 <urn:hdslave:test:unsupported>
     doap:name "LV2 Unsupported Feature" ; lv2:requiredFeature <urn:unsupported> ;

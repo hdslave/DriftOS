@@ -1,14 +1,17 @@
 #include "plugin/lv2/State.h"
 
 #include <array>
-#include <cstring>
+#include <bit>
+#include <cmath>
 #include <string_view>
 
 namespace plugin::lv2
 {
 namespace
 {
-constexpr std::string_view kMagic = "SP16lv2-1";
+constexpr std::string_view kMagic = "SP16lv2-2";
+constexpr std::string_view kLegacyMagic = "SP16lv2-1";
+constexpr std::uint32_t kMaxControls = 256;
 constexpr std::uint32_t kMaxProperties = 512;
 constexpr std::uint32_t kMaxUri = 4096;
 
@@ -26,10 +29,8 @@ bool writeAll(const clap_ostream_t& stream, const void* bytes, std::size_t size)
     return true;
 }
 
-bool writeSize(const clap_ostream_t& stream, std::size_t n)
+bool writeNumber(const clap_ostream_t& stream, std::uint32_t n)
 {
-    if (n > kStateBytes)
-        return false;
     const std::array<std::uint8_t, 4> bytes{static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(n >> 8u),
                                             static_cast<std::uint8_t>(n >> 16u), static_cast<std::uint8_t>(n >> 24u)};
     return writeAll(stream, bytes.data(), bytes.size());
@@ -37,7 +38,8 @@ bool writeSize(const clap_ostream_t& stream, std::size_t n)
 
 template <typename Buffer> bool writeBuffer(const clap_ostream_t& stream, const Buffer& data)
 {
-    return writeSize(stream, data.size()) && writeAll(stream, data.data(), data.size());
+    return data.size() <= kStateBytes && writeNumber(stream, static_cast<std::uint32_t>(data.size())) &&
+           writeAll(stream, data.data(), data.size());
 }
 
 class Reader
@@ -86,8 +88,15 @@ private:
 
 bool writeState(const clap_ostream_t& stream, const State& state)
 {
-    if (state.properties.size() > kMaxProperties || ! writeAll(stream, kMagic.data(), kMagic.size()) ||
-        ! writeBuffer(stream, state.controls) || ! writeSize(stream, state.properties.size()))
+    if (state.controls.size() > kMaxControls || state.properties.size() > kMaxProperties ||
+        ! writeAll(stream, kMagic.data(), kMagic.size()) ||
+        ! writeNumber(stream, static_cast<std::uint32_t>(state.controls.size())))
+        return false;
+    for (const auto& [symbol, value] : state.controls)
+        if (symbol.empty() || symbol.size() > kMaxUri || ! std::isfinite(value) ||
+            ! writeBuffer(stream, symbol) || ! writeNumber(stream, std::bit_cast<std::uint32_t>(value)))
+            return false;
+    if (! writeNumber(stream, static_cast<std::uint32_t>(state.properties.size())))
         return false;
     for (const auto& [key, prop] : state.properties)
         if (! writeBuffer(stream, key) || ! writeBuffer(stream, prop.type) || ! writeBuffer(stream, prop.bytes))
@@ -100,8 +109,30 @@ bool readState(const clap_istream_t& stream, State& state)
     Reader reader(stream);
     std::array<char, kMagic.size()> magic{};
     std::uint32_t count = 0;
-    if (! reader.read(magic.data(), magic.size()) || std::memcmp(magic.data(), kMagic.data(), magic.size()) != 0 ||
-        ! reader.buffer(state.controls, kStateBytes) || ! reader.number(count) || count > kMaxProperties)
+    if (! reader.read(magic.data(), magic.size()))
+        return false;
+    const std::string_view version(magic.data(), magic.size());
+    if (version == kMagic)
+    {
+        if (! reader.number(count) || count > kMaxControls)
+            return false;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            std::string symbol;
+            std::uint32_t bits = 0;
+            if (! reader.buffer(symbol, kMaxUri) || symbol.empty() || symbol.find('\0') != std::string::npos ||
+                ! reader.number(bits))
+                return false;
+            const float value = std::bit_cast<float>(bits);
+            if (! std::isfinite(value) || ! state.controls.emplace(std::move(symbol), value).second)
+                return false;
+        }
+    }
+    else if (version != kLegacyMagic || ! reader.buffer(state.legacyControls, kStateBytes) ||
+             state.legacyControls.empty())
+        return false;
+
+    if (! reader.number(count) || count > kMaxProperties)
         return false;
     for (std::uint32_t i = 0; i < count; ++i)
     {

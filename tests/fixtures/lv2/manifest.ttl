@@ -4,3 +4,4 @@
 <urn:hdslave:test:gain> a lv2:Plugin ; lv2:binary <fixture.so> ; rdfs:seeAlso <ports.ttl> .
 <urn:hdslave:test:synth> a lv2:Plugin ; lv2:binary <fixture.so> ; rdfs:seeAlso <ports.ttl> .
 <urn:hdslave:test:unsupported> a lv2:Plugin ; lv2:binary <fixture.so> ; rdfs:seeAlso <ports.ttl> .
+<urn:hdslave:test:synth-state> a lv2:Plugin ; lv2:binary <fixture.so> ; rdfs:seeAlso <ports.ttl> .

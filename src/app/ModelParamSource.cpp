@@ -58,6 +58,9 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     const double v = p->clamp(static_cast<double>(value));
     if (now && *now == v)
         return; // no command for no change (an encoder at its end stop)
+    if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&
+        ! trackTypeGuard_(s.scene.value(), s.track.value()))
+        return;
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 

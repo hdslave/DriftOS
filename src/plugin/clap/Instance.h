@@ -189,6 +189,9 @@ public:
     // plug-in's own, location unused). Re-reads the parameters afterwards; marks the state dirty.
     base::Result<void> loadPreset(std::uint32_t kind, const std::string& location, const std::string& loadKey);
     bool canLoadPresets() const noexcept; // it has preset-load
+    bool canSaveState() const noexcept;
+    // LV2 state may change without a notification. Explicit snapshots also read clean instances.
+    bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
     bool stateDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
     void clearDirty() noexcept { dirty_.store(false, std::memory_order_release); }
 

@@ -281,16 +281,17 @@ bool PluginFx::choose(const gui::UiCommand& c)
         return false;
     const std::string id = c.c < 0 ? std::string{} : owned_[static_cast<std::size_t>(c.c)].id;
     const auto& current = domain::fxSlotOf(sh_.project(), slot, scene, track);
-    if (auto* host = sh_.ctx.plugins; host != nullptr && current.plugin.id != id)
+    const bool assigned = current.type == model::EffectType::Plugin && ! current.plugin.id.empty();
+    if (auto* host = sh_.ctx.plugins; host != nullptr)
     {
-        if (! id.empty())
-            if (auto allowed = host->checkSelection(scene, current.type == model::EffectType::Plugin &&
-                                                            ! current.plugin.id.empty()); ! allowed)
+        if (! id.empty() && (! assigned || current.plugin.id != id))
+            if (auto allowed = host->checkSelection(scene, assigned); ! allowed)
             {
                 sh_.toast(allowed.error().message);
                 return false;
             }
-        host->keepFxState(scene, slot, track); // the one leaving: its turns go into the step undo brings back
+        if (current.plugin.id != id)
+            host->keepFxState(scene, slot, track); // the one leaving: its turns go into the step undo brings back
     }
     if (c.c < 0)
         return domain::selectFxPlugin(sh_.bus(), slot, scene, track, {}, {}, {});

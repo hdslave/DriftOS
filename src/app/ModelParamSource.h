@@ -9,6 +9,9 @@
 
 #include "gui/core/ScreenHost.h"
 
+#include <functional>
+#include <utility>
+
 namespace edit
 {
 class CommandBus;
@@ -23,6 +26,7 @@ public:
     explicit ModelParamSource(edit::CommandBus& bus, const int* pattern = nullptr) noexcept : bus_(bus), pattern_(pattern)
     {
     }
+    void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
 
     const gui::ColumnSpec* spec(std::string_view key) const override;
@@ -34,6 +38,7 @@ public:
 private:
     edit::CommandBus& bus_;
     const int* pattern_;
+    std::function<bool(int, int)> trackTypeGuard_;
     gui::ParamSource* fallback_ = nullptr;
 };
 } // namespace app

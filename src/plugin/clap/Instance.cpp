@@ -641,6 +641,13 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
     return {};
 }
 
+bool Instance::canSaveState() const noexcept
+{
+    return stateExt_ != nullptr ||
+           (paramsExt_ != nullptr && paramsExt_->flush != nullptr &&
+            std::any_of(params_.begin(), params_.end(), [](const ParamInfo& p) { return ! p.readOnly(); }));
+}
+
 base::Result<std::vector<std::byte>> Instance::saveState()
 {
     checkMain("state.save");

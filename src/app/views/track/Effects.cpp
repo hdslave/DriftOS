@@ -7,6 +7,7 @@
 // engine meters (FxMeteredSlot), view "fx.live" reads its peaks / telemetry back from the engine's UiFeed. PLUGIN slots
 // (SELECT EFFECT PLUGIN, the plug-in's knobs, page and EDITOR): app/views/track/PluginFx.h.
 #include "app/EngineHost.h"
+#include "app/PluginHost.h"
 #include "app/views/track/FxKeys.h"
 #include "app/views/track/PluginFx.h"
 #include "app/views/track/TrackShared.h"
@@ -210,6 +211,14 @@ struct EffectsPart
         const auto type = l[static_cast<std::size_t>(c.c)] == nullptr
                               ? model::EffectType::Off
                               : engine::fxbank::effectTypeOf(l[static_cast<std::size_t>(c.c)]->id);
+        const auto& current = domain::fxSlotOf(sh.project(), slot, scene, track);
+        if (auto* host = sh.ctx.plugins; host != nullptr && type == model::EffectType::Plugin &&
+                                         current.type != type && ! current.plugin.id.empty())
+            if (auto allowed = host->checkSelection(scene, false); ! allowed)
+            {
+                sh.toast(allowed.error().message);
+                return false;
+            }
         domain::selectFxType(sh.bus(), slot, scene, track, type);
         return true;
     }

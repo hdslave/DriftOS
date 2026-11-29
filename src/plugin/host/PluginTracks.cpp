@@ -193,31 +193,47 @@ std::optional<PluginRef> PluginTracks::ref(int scene, int track) const
 base::Result<int> PluginTracks::saveDirty(const clap::StateStore& store, bool settle)
 {
     int written = 0;
+    std::optional<base::Error> failed;
     for (int sc = 0; sc < base::kScenes; ++sc)
         for (int t = 0; t < base::kTracks; ++t)
         {
             if (! mounted(sc, t))
                 continue;
             Slot& s = at(sc, t);
-            if (s.node != nullptr && s.phase == Phase::Live && s.node->instance().stateDirty())
+            if (s.node != nullptr && s.phase == Phase::Live)
             {
-                // (Both clear the dirty flag unless host edits stayed undelivered: written again next time.)
                 auto& inst = s.node->instance();
-                if (auto st = settle ? inst.saveSettledState() : inst.saveState(); st)
+                if ((inst.stateDirty() || (settle && inst.snapshotStateOnDemand())) && inst.canSaveState())
                 {
-                    s.state = std::move(st.value());
-                    s.stateUnsaved = true;
+                    auto st = settle ? inst.saveSettledState() : inst.saveState();
+                    if (! st)
+                    {
+                        if (! failed)
+                            failed = st.error();
+                        continue; // keep this slot's previous snapshot and try the remaining slots
+                    }
+                    if (! inst.snapshotStateOnDemand() || st.value() != s.state)
+                    {
+                        s.state = std::move(st.value());
+                        s.stateUnsaved = true;
+                    }
                 }
             }
             if (! s.stateUnsaved || s.state.empty())
                 continue;
             auto id = store.put(s.state);
             if (! id)
-                return id.error();
+            {
+                if (! failed)
+                    failed = id.error();
+                continue;
+            }
             s.stateFile = id.value();
             s.stateUnsaved = false;
             ++written;
         }
+    if (failed)
+        return *failed;
     return written;
 }
 
@@ -338,8 +354,9 @@ void PluginTracks::beginDown(int scene, int track, bool ringOut)
         return;
     // The state now, while the instance is whole (a plug-in may stop answering once detached), with the edits still
     // queued for it (a detach of a sleeping plug-in does not deliver them). An unmount drops the slot: no state kept.
-    if (! s.unmountWhenDown && (s.node->instance().stateDirty() || s.state.empty()))
-        if (auto st = s.node->instance().saveSettledState(); st)
+    auto& inst = s.node->instance();
+    if (! s.unmountWhenDown && (inst.stateDirty() || inst.snapshotStateOnDemand() || s.state.empty()))
+        if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
         {
             s.state = std::move(st.value());
             s.stateUnsaved = true;
@@ -405,12 +422,16 @@ base::Result<std::vector<std::byte>> PluginTracks::stateNow(int scene, int track
     if (! mounted(scene, track))
         return base::Result<std::vector<std::byte>>::failure("No plug-in on this track");
     Slot& s = at(scene, track);
-    if (s.node != nullptr && s.phase == Phase::Live && s.node->instance().stateDirty())
-        if (auto st = s.node->instance().saveSettledState(); st)
-        {
-            s.state = std::move(st.value());
-            s.stateUnsaved = true;
-        }
+    if (s.node != nullptr && s.phase == Phase::Live)
+    {
+        auto& inst = s.node->instance();
+        if (inst.stateDirty() || inst.snapshotStateOnDemand())
+            if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
+            {
+                s.state = std::move(st.value());
+                s.stateUnsaved = true;
+            }
+    }
     return s.state;
 }
 

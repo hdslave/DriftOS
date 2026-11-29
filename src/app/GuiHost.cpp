@@ -1,6 +1,7 @@
 #include "app/GuiHost.h"
 
 #include "app/EngineHost.h"
+#include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
@@ -104,6 +105,17 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     cfg.views = [this](std::string_view name) { return router_.view(name); };
     shell_ = std::make_unique<gui::Shell>(std::move(cfg));
     context_.host = shell_.get();
+    if (context_.plugins != nullptr)
+        values_.setTrackTypeGuard([this](int scene, int track) {
+            const auto& current =
+                bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+            if (current.plugin.id.empty())
+                return true;
+            const auto allowed = context_.plugins->checkSelection(scene, false);
+            if (! allowed)
+                shell_->showToast(allowed.error().message);
+            return static_cast<bool>(allowed);
+        });
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform);
     surface_->exitToBootmenu = context_.exitToBootmenu;
     registerAreas(router_, context_);

@@ -15,6 +15,7 @@
 #include <serd/serd.h>
 
 #include <algorithm>
+#include <set>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -348,11 +349,16 @@ base::Result<void> check(const Description& desc, scan::AbiPolicy abi)
     using R = base::Result<void>;
     if (desc.outputs < 1 || desc.outputs > 2 || desc.inputs > 2)
         return R::failure("LV2 needs mono or stereo audio ports", desc.uri);
+    std::set<std::string_view> controls;
     for (std::size_t i = 0; i < desc.ports.size(); ++i)
     {
         const Port& port = desc.ports[i];
         if (port.index >= kMaxPorts || (i > 0 && desc.ports[i - 1].index == port.index))
             return R::failure("Invalid LV2 port index", desc.uri);
+        if (port.input && port.type == PortType::Control &&
+            (port.symbol.empty() || port.symbol.size() > 4096 || port.symbol.find('\0') != std::string::npos ||
+             ! controls.insert(port.symbol).second))
+            return R::failure("Invalid LV2 control symbol", port.name);
         if (port.type == PortType::Unsupported && ! port.optional)
             return R::failure("Unsupported required LV2 port", port.name);
     }
