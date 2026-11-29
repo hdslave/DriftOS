@@ -145,12 +145,19 @@ void stripLamps(std::uint8_t mask, LampFrame& f) noexcept
 
 LampState padLamp(LampPadMode mode, const PadLamp& p) noexcept
 {
-    // Nothing to play: an empty track; SLICE: a pad without a slice; SCALE shows the selected track's layout whatever
-    // it holds.
-    if ((! p.hasContent && mode != LampPadMode::Slice && mode != LampPadMode::Scale) ||
-        (mode == LampPadMode::Slice && ! p.inSlices))
+    // SLICE: a pad without a slice is dark; SCALE shows the selected track's layout whatever it holds. An empty track
+    // lights like any other, so its mute shows on the pad too.
+    if (mode == LampPadMode::Slice && ! p.inSlices)
         return {};
-    if (p.muted || (p.anySolo && ! p.soloed)) // silent: the smallest light, no hit flash
+    // Silent, no hit flash. Muted: off, soloed or not, unless MUTE LED BRIGHTNESS gives it a steady level (selected,
+    // soloed or hit alike); silenced only by another track's solo: the smallest light.
+    if (p.muted && p.mutedLevel == 0)
+        return {};
+    if (p.muted && p.mutedLevel <= kFaintLevel) // FAINT: the light of a pad a solo silences
+        return faint(p.rgb);
+    if (p.muted)
+        return {LampMode::Level, p.rgb, 0, p.mutedLevel};
+    if (p.anySolo && ! p.soloed)
         return faint(p.rgb);
     LampState base;
     switch (mode)
@@ -165,7 +172,7 @@ LampState padLamp(LampPadMode mode, const PadLamp& p) noexcept
     const bool tracks = mode != LampPadMode::Slice && mode != LampPadMode::Scale;
     if (tracks && p.soloed)
         base = {LampMode::Pulse, p.rgb, 0, base.mode == LampMode::On ? kPulseSelectedLevel : kDimLevel};
-    if (p.lastHitMs > -1e11)
+    if (p.lastHitMs > -1e11 && (p.hasContent || ! tracks)) // an empty track's pad plays nothing: no flash
         return {LampMode::Flash, p.rgb, p.lastHitMs, base.mode == LampMode::Pulse ? base.level : std::uint8_t {255},
                 base.mode};
     return base;

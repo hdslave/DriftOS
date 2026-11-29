@@ -5,13 +5,17 @@
 // resolves every lamp at `nowMs` and stages it on the hal::Panel.
 //
 // The pads follow one brightness ladder in every pad mode (padLamp, own-design over UI-151/152):
-//   off      nothing to play (an empty track; SLICE: a pad without a slice)
-//   faint    the track is silent: muted (the corrections list, A p.83: a muted pad is not lit as audible), or another
-//            track is soloed — the smallest light that still shows
-//   dim      audible, not selected (SLICE: a slice; SCALE: a note that is not a root)
+//   off      the track is muted, soloed or not (the corrections list, A p.83: a muted pad is not lit as audible);
+//            SLICE: also a pad without a slice. MUTE LED BRIGHTNESS can light a muted pad instead, steadily at one of
+//            kMutedPadLevels
+//   faint    the track is silent because another track is soloed — the smallest light that still shows
+//   dim      audible, not selected, empty or not (SLICE: a slice; SCALE: a note that is not a root)
 //   on       the selected track (SCALE: a root note) in its full colour
 //   pulse    a soloed track breathes between its level and full
-//   flash    a hit jumps to full white and eases back to the state above within 1 s; a silent pad never flashes
+//   flash    a hit jumps to full white and eases back to the state above within 1 s; a silent pad, or an empty track's
+//            pad in PLAY / TRACK / MUTE / solo (it plays nothing), never flashes
+//
+// An empty track lights like any other, so muting it shows on its pad too.
 //
 // Device-independent and allocation-free; resolve() is a few multiplies per lamp. Message thread.
 #pragma once
@@ -72,6 +76,16 @@ inline constexpr double kPulseMs = 1500.0;                      // a soloed pad'
 inline constexpr std::uint8_t kDimLevel = 90;                   // "dim" ≈ 35 % (own)
 inline constexpr std::uint8_t kFaintLevel = 6;                  // the smallest light that still shows (v1 feedback)
 inline constexpr std::uint8_t kPulseSelectedLevel = 170;        // a selected soloed pad breathes near full (own)
+// MUTE LED BRIGHTNESS (`lamps.mutedBrightness`, own): a muted pad's level for OFF (the default), FAINT, LOW, MEDIUM and
+// HIGH. Each step doubles the one before, so the steps look even, and HIGH stays near half of kDimLevel, so a muted pad
+// never looks like an audible one. FAINT is the light a pad a solo elsewhere silences keeps.
+inline constexpr std::array<std::uint8_t, 5> kMutedPadLevels = {0, kFaintLevel, 12, 24, 48};
+constexpr std::uint8_t mutedPadLevel(int setting) noexcept // the setting's index → the level (out of range: OFF)
+{
+    return setting > 0 && setting < static_cast<int>(kMutedPadLevels.size())
+               ? kMutedPadLevels[static_cast<std::size_t>(setting)]
+               : std::uint8_t {0};
+}
 
 LampOutput resolve(const LampState&, double nowMs, LampBrightness = LampBrightness::Normal) noexcept;
 
@@ -120,6 +134,7 @@ struct PadLamp
     bool root = true;     // SCALE: a root note
     bool soloed = false;
     bool anySolo = false;
+    std::uint8_t mutedLevel = 0; // a muted pad's level (mutedPadLevel of MUTE LED BRIGHTNESS); 0 = off
 };
 LampState padLamp(LampPadMode, const PadLamp&) noexcept;
 

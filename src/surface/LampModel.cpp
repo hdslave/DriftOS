@@ -1,7 +1,8 @@
 // The lamp model (plan §12.3 LampModel + LampRules; v1 PadController::paintLamps, ScenePatternKeys::lamps and the
 // transport lamps): one lamp frame from the surface's state, the transport and the model, once per UI frame. The pads
-// follow the ladder of LampRules in the track's LED colour; the step keys show the step entry bar, or the patterns /
-// scenes / length of a SCENE / PATTERN mode; the mode keys, PLAY, STOP, REC, SCENE and PATTERN show their state.
+// follow the ladder of LampRules in the track's LED colour (a muted pad at MUTE LED BRIGHTNESS, SurfaceOptions); the
+// step keys show the step entry bar, or the patterns / scenes / length of a SCENE / PATTERN mode; the mode keys, PLAY,
+// STOP, REC, SCENE and PATTERN show their state.
 #include "surface/InputRouter.h"
 #include "surface/ShellPort.h"
 
@@ -61,6 +62,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.lastHitMs = onSelected ? pads_.lastPadHitMs(pad) : pads_.lastTrackHitMs(track);
         p.selected = track == selected;
         p.muted = look.muted;
+        p.mutedLevel = options_.mutedPadLevel;
         p.soloed = look.soloed;
         p.anySolo = anySolo;
         if (mode == LampPadMode::Scale)

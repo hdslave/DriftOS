@@ -173,6 +173,7 @@ void SurfaceHost::readSettings()
     o.preCountBars = get("transport.preCount");
     o.stripApplyTo = std::clamp(get("ribbon.applyTo"), 0, 2);
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
+    o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     router_.setOptions(o);
     if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
