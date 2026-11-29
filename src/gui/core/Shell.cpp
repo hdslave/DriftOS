@@ -704,7 +704,7 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Menu3:
     {
         const auto target = kMenuTargets[item - ContextBar::Menu0];
-        if (item == ContextBar::Menu0 && target == current)
+        if (item == ContextBar::Menu0 && current != Navigator::kRoot) // TRACKS: HOME from everywhere but HOME
             home();
         else if (target != current)
             open(target);
