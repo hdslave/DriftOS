@@ -11,7 +11,7 @@ image=${1:-sp16-toolchain:v2-gcc13}
 jobs=${2:--j4}
 root=$(cd "$(dirname "$0")/.." && pwd)
 docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e JOBS="$jobs" "$image" sh -ec '
-  trap "chown -R \$HOST_UID:\$HOST_GID build/unit-armel deliverables 2>/dev/null || true" EXIT
+  trap "chown -R \$HOST_UID:\$HOST_GID build/unit-armel deliverables 2>/dev/null || true; chown \$HOST_UID:\$HOST_GID build 2>/dev/null || true" EXIT
   cmake --preset unit-armel >/dev/null
   cmake --build --preset unit-armel -- $JOBS
   sh toolchain/check-glibc.sh build/unit-armel/src/app/hdslaveos-sp16'
