@@ -66,7 +66,8 @@ struct Rig
             return sc.masterFx;
         if (slot == engine::fxbank::kSendSlot)
             return sc.sendFx;
-        return sc.tracks[static_cast<std::size_t>(slot / 2)].insertFx[static_cast<std::size_t>(slot % 2)];
+        constexpr int inserts = engine::fxbank::kInsertUnits;
+        return sc.tracks[static_cast<std::size_t>(slot / inserts)].insertFx[static_cast<std::size_t>(slot % inserts)];
     }
     void setPlugin(int scene, int slot, double mix = 1.0, bool bypass = false)
     {

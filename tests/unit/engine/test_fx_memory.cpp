@@ -102,7 +102,8 @@ int typeIndex(const FxProcessor& p, std::string_view id)
 }
 
 // D7. Worst case: every slot holds two instances of its largest types (live + fading/pending): inserts Delay and
-// Reverb, the bus slots Send Delay and Reverb. Typical: Send Reverb, Master Delay, four tracks with an insert Delay.
+// Tape Echo, the bus slots Send Delay and Tape Echo. Typical: Send Reverb, Master Delay, and four tracks with Delay in
+// FX1 and FX2. Keep that workload fixed when new slots are added.
 std::size_t measureOnDemand(double fs, bool worst)
 {
     const EffectRegistry reg = standIns();
@@ -119,7 +120,7 @@ std::size_t measureOnDemand(double fs, bool worst)
             if (! worst)
             {
                 const int t = typeIndex(p, s == engine::fxbank::kSendSlot ? "reverb" : (ins ? "delay" : "delayBus"));
-                if (ins && s >= engine::fxbank::insertSlot(4, 0))
+                if (ins && (s >= engine::fxbank::insertSlot(4, 0) || s % engine::fxbank::kInsertUnits >= 2))
                     continue;
                 REQUIRE(p.adopt(t, p.makeInstance(t).release()) == nullptr);
                 p.requestType(t);

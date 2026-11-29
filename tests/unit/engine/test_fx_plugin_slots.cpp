@@ -1,7 +1,7 @@
 // PLUGIN FX slots in the engine (engine/fx/FxPlugin.h, FxSlotBank::setPlugin, Engine::setFxPlugin, the bridge's
 // InstallKind::FxPlugin): a model slot of type PLUGIN becomes the bank's "plugin" type with its BYPASS moved onto the
 // hosted effect (FxModel); the bank gives the current scene's hosted effect to the slot's PLUGIN instance (built, or
-// adopted on demand), runs it in FX1 / FX2 / SEND / MASTER, passes inserts and MASTER without one and silences the
+// adopted on demand), runs it in FX1 / FX2 / FX3 / SEND / MASTER, passes inserts and MASTER without one and silences the
 // SEND return; a scene switch or an uninstall drops the one the bank stops running, on the audio thread; the bridge
 // retires the replaced one.
 #include "base/rt/RealtimeContract.h"
@@ -125,7 +125,7 @@ Block run(FxSlotBank& bank, int s, int blocks = 8)
                 b = Block{};
         }
         else
-            bank.processInsert(s / 2, b.l.data(), b.r.data());
+            bank.processInsert(s / engine::fxbank::kInsertUnits, b.l.data(), b.r.data());
     }
     return b;
 }
@@ -157,7 +157,8 @@ TEST_CASE("fx plugin slots: the bank runs the hosted effect in every slot kind; 
     FxSlotBank bank;
     banktest::build(bank);
     const int fx1 = engine::fxbank::insertSlot(kTrack, 0), fx2 = engine::fxbank::insertSlot(kTrack, 1);
-    for (int s : {fx1, fx2, kSendSlot, kMasterSlot})
+    const int fx3 = engine::fxbank::insertSlot(kTrack, 2);
+    for (int s : {fx1, fx2, fx3, kSendSlot, kMasterSlot})
     {
         INFO("slot " << s);
         apply(bank, s, pluginSlot());

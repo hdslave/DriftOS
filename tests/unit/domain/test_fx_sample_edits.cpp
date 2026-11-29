@@ -4,6 +4,7 @@
 #include "domain/FxEdits.h"
 #include "domain/SampleEdits.h"
 
+#include "base/FxSlot.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
 
@@ -24,11 +25,13 @@ TEST_CASE("domain: FX type changes keep per-type memory, defaults and the slot k
     REQUIRE(domain::selectFxType(bus, 0, 2, 4, EffectType::InsertDelay));
     CHECK(fx1.params[1] == Catch::Approx(0.3)); // FX-006
     CHECK_FALSE(domain::selectFxType(bus, 0, 2, 4, EffectType::SendDelay)); // a bus effect on an insert
-    CHECK_FALSE(domain::selectFxType(bus, 2, 2, 0, EffectType::InsertDelay));
+    constexpr int send = static_cast<int>(base::FxSlot::Send), master = static_cast<int>(base::FxSlot::Master);
+    REQUIRE(domain::selectFxType(bus, send, 2, 0, EffectType::InsertDelay));
+    CHECK(bus.project().scenes[2].sendFx.type == EffectType::InsertDelay);
     REQUIRE(domain::selectFxType(bus, 0, 2, 4, EffectType::Ducker));
     CHECK(fx1.type1 == 4); // FX-1262: the new Ducker's SOURCE is its own track
 
-    REQUIRE(domain::setFxBypass(bus, 3, 2, 0, true));
+    REQUIRE(domain::setFxBypass(bus, master, 2, 0, true));
     CHECK(bus.project().scenes[2].masterFx.bypass);
     const auto before = bus.project().scenes[2].tracks[4].insertFx[0];
     REQUIRE(domain::selectFxType(bus, 0, 2, 4, EffectType::Off));
