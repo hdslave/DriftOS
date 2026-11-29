@@ -1,7 +1,7 @@
 // The lamp model (plan §12.3 LampModel + LampRules; v1 PadController::paintLamps, ScenePatternKeys::lamps and the
 // transport lamps): one lamp frame from the surface's state, the transport and the model, once per UI frame. The pads
 // follow the ladder of LampRules in the track's LED colour; the step keys show the step entry bar, or the patterns /
-// scenes / length of a SCENE / PATTERN mode; the mode keys, PLAY, REC, SCENE and PATTERN show their state.
+// scenes / length of a SCENE / PATTERN mode; the mode keys, PLAY, STOP, REC, SCENE and PATTERN show their state.
 #include "surface/InputRouter.h"
 #include "surface/ShellPort.h"
 

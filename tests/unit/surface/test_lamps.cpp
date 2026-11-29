@@ -146,6 +146,53 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     CHECK(f[Control::Bar2].mode == LampMode::Off);
 }
 
+TEST_CASE("lamp frame: STOP lights white while stopped; PLAY blinks while paused")
+{
+    Rig r;
+    Panel panel;
+    std::uint64_t blocks = 1000; // engine blocks, past the settle time of every command
+    const auto check = [&](bool stopLit, LampMode play)
+    {
+        const auto f = r.frame();
+        CHECK(f[Control::Play].mode == play);
+        CHECK(f[Control::Stop].mode == (stopLit ? LampMode::On : LampMode::Off));
+        apply(f, 0.0, LampBrightness::Normal, panel);
+        REQUIRE(panel.lamps.count(Control::Stop) == 1);
+        CHECK(panel.lamps[Control::Stop].second == (stopLit ? 255 : 0));
+    };
+    check(true, LampMode::Off); // stopped at start
+    r.tap(Control::Play);
+    check(false, LampMode::On);
+    r.tap(Control::Play); // pause
+    check(false, LampMode::BlinkSlow);
+    r.tap(Control::Play); // continue
+    check(false, LampMode::On);
+    r.tap(Control::Stop);
+    check(true, LampMode::Off);
+    r.tap(Control::Stop); // hard stop
+    check(true, LampMode::Off);
+
+    // REC armed with a PRE-COUNT: the count-in is not stopped (REC blinks); the engine's start then runs PLAY.
+    auto o = r.router.options();
+    o.preCountBars = 1;
+    r.router.setOptions(o);
+    r.tap(Control::Rec);
+    r.tap(Control::Play);
+    REQUIRE(r.perf.transport() == domain::TransportState::PreCount);
+    CHECK(r.frame()[Control::Rec].mode == LampMode::BlinkSlow);
+    check(false, LampMode::Off);
+    r.perf.observe(true, 0, 0, blocks += 100);
+    check(false, LampMode::On);
+    r.tap(Control::Stop);
+    check(true, LampMode::Off);
+
+    // Started and stopped by someone else (MIDI START / STOP): the lamp follows the adopted state.
+    r.perf.observe(true, 0, 0, blocks += 100);
+    check(false, LampMode::On);
+    r.perf.observe(false, 0, 0, blocks += 100);
+    check(true, LampMode::Off);
+}
+
 TEST_CASE("lamp frame: PATTERN mode shows the current, pending and recorded patterns")
 {
     Rig r;
