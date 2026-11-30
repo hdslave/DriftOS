@@ -652,7 +652,7 @@ TEST_CASE("ampenv: optional decay runs through hold and release and resets on a 
     std::vector<float> g;
     render(env, g, 8);
     const double sustain = std::pow(64.0 / 127.0, 2.0);
-    const double peak = dsp::GainLaw::gain(127);
+    const double peak = static_cast<double>(dsp::GainLaw::gain(127));
     CHECK(env.stage() == AmpEnvStage::Release);
     CHECK(g[440] == Catch::Approx(peak * (sustain + (1.0 - sustain) * 0.001)).margin(1e-5));
     const float before = g.back();
