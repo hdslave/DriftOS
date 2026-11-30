@@ -173,15 +173,10 @@ public:
         {
             const auto scope = state.trackScope();
             auto& source = host_->values();
-            const float value = source.get("lfo.speed", scope);
             if (state.stepHeld > 0)
-            {
-                float locked = value;
-                source.lockOf("lfo.speed", scope, state.heldPatternStep(), locked);
-                source.setLock("lfo.speed", scope, state.heldPatternStep(), spec.step(locked, detents, true));
-            }
+                source.turnStepLocks("lfo.speed", scope, state.heldPatternSteps(), spec, detents, true);
             else
-                source.set("lfo.speed", scope, spec.step(value, detents, true));
+                source.set("lfo.speed", scope, spec.step(source.get("lfo.speed", scope), detents, true));
             return true;
         }
         if (state.stepHeld > 0)

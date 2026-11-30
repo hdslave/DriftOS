@@ -50,8 +50,7 @@ void InputRouter::setOptions(const SurfaceOptions& o)
 
 void InputRouter::knob(const hal::ControlEvent& e, double nowMs)
 {
-    if (steps_.heldStep() > 0)
-        steps_.knobTurned(); // hold + turn writes a lock (the shell's): the step's release does not toggle
+    steps_.knobTurned(); // hold + turn writes locks in the shell; those releases do not toggle
     hal::ControlEvent out = e;
     if (options_.accelerate && e.source == hal::kSourcePanel && ! shift_)
     {
@@ -226,8 +225,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             if ((shellStepKeys_ & key) == 0)
                 return;
             shellStepKeys_ &= ~key;
-            if (steps_.heldStep() == step)
-                steps_.stepKey(step, false);
+            steps_.stepKey(step, false);
         }
         shell_.forward(e, nowMs);
         return;

@@ -3,7 +3,7 @@
 //   StepGrid: panel 16, 152, 1248 × 336 (surface-1, radius 8); cells x = 72 + 72·(n−1), y 200, 56 × 88 (radius 6):
 //     empty surface-3, FULL track-colour fill, HALF the bottom half (OQ-09), PARAM a 2 lpx outline + 8 lpx mod dot,
 //     `×n` (caption, on-accent) when RETRIGGER CNT > 1; numbers above at y 184 (1, 5, 9, 13 boxed 28 × 20); targets on
-//     an 8 lpx accent-weak halo; the playing step outlined 2 lpx playhead; the held step gets the focus ring; a muted
+//     an 8 lpx accent-weak halo; the playing step outlined 2 lpx playhead; held steps get a focus ring; a muted
 //     track draws its cells at 40 %.
 // Plain models only (UID-201); no allocation in build.
 #pragma once
@@ -46,7 +46,7 @@ struct StepGridModel
     std::uint16_t flashing = 0; // bit n−1: step n's ruler mark is boxed this frame (targets at 2 Hz)
     int playStep = 0;           // 1–16 in the shown bar while playing, 0 = none (UID-761)
     float playFraction = 0;     // position inside the playing step 0–1 (the ruler's playhead line)
-    int heldStep = 0;           // 1–16 while a step key is held (focus ring), 0 = none
+    std::uint16_t heldSteps = 0; // bit n−1: step n has a focus ring while held
     std::uint32_t colour = 0;   // track colour
     bool muted = false;
 };

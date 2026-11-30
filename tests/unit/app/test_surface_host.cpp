@@ -158,6 +158,97 @@ TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys en
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
 }
 
+TEST_CASE("surface in the app: overlapping step taps enter each trigger")
+{
+    Rig r;
+    const auto& steps = r.bus.project().scenes[0].patterns[0].cells[0];
+
+    r.ev(Kind::Press, Control::Step1);
+    r.ev(Kind::Press, Control::Step3);
+    r.ev(Kind::Press, Control::Step5);
+    CHECK(steps[0].trig == model::Trig::Off);
+    r.ev(Kind::Release, Control::Step3, 0);
+    r.ev(Kind::Release, Control::Step5, 0);
+    r.ev(Kind::Release, Control::Step1, 0);
+    CHECK(steps[0].trig == model::Trig::Full);
+    CHECK(steps[2].trig == model::Trig::Full);
+    CHECK(steps[4].trig == model::Trig::Full);
+    CHECK(r.gui.shell().state().stepHeld == 0);
+}
+
+TEST_CASE("surface in the app: an encoder locks every held step at its original bar")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.playback"));
+    REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 32));
+    auto& values = shell.values();
+    constexpr std::string_view pitch = "playback.pitch";
+    values.setLock(pitch, 0, 3, -4);
+    float value = 0;
+
+    r.ev(Kind::Press, Control::Step3);
+    r.tap(Control::Bar2);
+    r.ev(Kind::Press, Control::Step7);
+    CHECK(shell.state().heldPatternStep() == 23);
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    REQUIRE(values.lockOf(pitch, 0, 3, value));
+    CHECK(value == -2);
+    REQUIRE(values.lockOf(pitch, 0, 23, value));
+    CHECK(value == 2);
+    CHECK_FALSE(values.lockOf(pitch, 0, 19, value));
+
+    r.ev(Kind::Release, Control::Step7, 0);
+    CHECK(shell.state().heldPatternStep() == 3);
+    r.ev(Kind::Turn, Control::Knob1, 1);
+    REQUIRE(values.lockOf(pitch, 0, 3, value));
+    CHECK(value == -1);
+    REQUIRE(values.lockOf(pitch, 0, 23, value));
+    CHECK(value == 2);
+
+    r.tap(Control::Step8); // a new tap can still enter a trigger after a turn on the other held steps
+    r.ev(Kind::Release, Control::Step3, 0);
+    const auto& steps = r.bus.project().scenes[0].patterns[0].cells[0];
+    CHECK(steps[2].trig == model::Trig::Off);
+    CHECK(steps[22].trig == model::Trig::Off);
+    CHECK(steps[23].trig == model::Trig::Full);
+    CHECK(shell.state().stepHeld == 0);
+}
+
+TEST_CASE("surface in the app: SEQUENCE selects overlapping taps and holds steps for locks")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("track.sequence"));
+    auto& values = r.gui.shell().values();
+    constexpr std::string_view count = "seq.retriggerCount";
+    float value = 0;
+
+    r.ev(Kind::Press, Control::Step2);
+    r.ev(Kind::Press, Control::Step4);
+    r.ev(Kind::Release, Control::Step2, 0);
+    r.ev(Kind::Release, Control::Step4, 0);
+    r.ev(Kind::Turn, Control::Knob2, 2); // targets selected on release
+    REQUIRE(values.lockOf(count, 0, 2, value));
+    CHECK(value == 3);
+    REQUIRE(values.lockOf(count, 0, 4, value));
+    CHECK(value == 3);
+    CHECK(values.get(count, 0) == 1);
+    r.tap(Control::Step2); // deselect both targets
+    r.tap(Control::Step4);
+
+    r.ev(Kind::Press, Control::Step6);
+    r.ev(Kind::Press, Control::Step8);
+    r.ev(Kind::Turn, Control::Knob2, 3); // both steps are held
+    r.ev(Kind::Release, Control::Step8, 0);
+    r.ev(Kind::Release, Control::Step6, 0);
+    REQUIRE(values.lockOf(count, 0, 6, value));
+    CHECK(value == 4);
+    REQUIRE(values.lockOf(count, 0, 8, value));
+    CHECK(value == 4);
+    r.ev(Kind::Turn, Control::Knob2, 1);
+    CHECK(values.get(count, 0) == 2); // locking did not select either step as a target
+}
+
 TEST_CASE("surface in the app: PATTERN and SCENE keys work from a MIDI sequence in SCALE")
 {
     Rig r;

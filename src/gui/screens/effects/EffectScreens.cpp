@@ -327,7 +327,7 @@ private:
     bool lockedValue(const ColumnSpec& s, std::string_view key, float& v) const
     {
         const auto& st = host_->state();
-        return st.stepHeld > 0 && s.lockable && host_->values().lockOf(key, st.trackScope(), st.stepHeld, v);
+        return st.stepHeld > 0 && s.lockable && host_->values().lockOf(key, st.trackScope(), st.heldPatternStep(), v);
     }
     std::uint32_t ink(const tk::Palette& p) const noexcept
     {

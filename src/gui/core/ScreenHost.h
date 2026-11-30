@@ -32,7 +32,7 @@ public:
     virtual const ColumnSpec* spec(std::string_view key) const = 0; // null: unknown here
     virtual float get(std::string_view key, std::uint16_t scope) const = 0;
     virtual void set(std::string_view key, std::uint16_t scope, float value) = 0;
-    // The step lock of `step` (1–16) on the scope's track: false = not locked.
+    // The lock at pattern step `step` (1–64) on the scope's track: false = no lock.
     virtual bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
     {
         (void) key, (void) scope, (void) step, (void) value;
@@ -42,6 +42,9 @@ public:
     {
         (void) key, (void) scope, (void) step, (void) value;
     }
+    // Apply an encoder turn to each held step, starting from its own lock or the track value.
+    void turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps, const ColumnSpec&,
+                       int detents, bool fine);
     // A column greyed by a rule of the current values (v1 ColumnRules: e.g. LOOP while TRIGGER MODE is GATE).
     virtual bool columnDisabled(std::string_view key, std::uint16_t scope) const
     {

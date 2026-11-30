@@ -12,7 +12,7 @@
 //                    bar of the current length, 4–64 (SCN-011; manual A p.83); PATTERN leaves.
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
-//                    key and turning a knob writes a lock instead (the shell's UID-166); its release then does not
+//                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
 //                    toggle. The BAR keys choose the bar the step keys show.
 //
 // Message thread.
@@ -21,6 +21,7 @@
 #include "base/Limits.h"
 #include "domain/Performer.h"
 
+#include <array>
 #include <cstdint>
 
 namespace surface
@@ -45,12 +46,11 @@ public:
     bool stepKey(int key, bool pressed);
     // A BAR key (1–4) press; true = taken.
     bool barKey(int bar);
-    void knobTurned() noexcept { lockWritten_ = heldStep_ > 0; }
+    void knobTurned() noexcept;
 
     KeyMode mode() const noexcept { return mode_; }
     bool ownsStepKeys() const noexcept { return mode_ != KeyMode::Off; }
     bool patternHeld() const noexcept { return patternDown_; }
-    int heldStep() const noexcept { return heldStep_; }
     int shownBar() const noexcept; // 1–4, within the current pattern
     int shownScene() const noexcept;
 
@@ -58,6 +58,12 @@ public:
     void lamps(LampFrame&, int playStep, double beatPhase, bool playing) const noexcept;
 
 private:
+    struct StepPress
+    {
+        int patternStep = -1;
+        bool lockWritten = false;
+    };
+
     void select(int scene, int pattern);
     int bars() const noexcept;
 
@@ -67,9 +73,7 @@ private:
     KeyMode modeBeforePattern_ = KeyMode::Off;
     int chosenScene_ = 0;
     bool patternDown_ = false, patternUsed_ = false;
-    int heldStep_ = 0; // step entry: the key held (1–16), 0 = none
-    int heldPatternStep_ = 0;
-    bool lockWritten_ = false;
+    std::array<StepPress, kKeys> presses_ {};
     int shownBar_ = 1;
 };
 } // namespace surface

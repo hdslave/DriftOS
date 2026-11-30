@@ -71,7 +71,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             dl.fill({r.x - 3, r.y, 2, r.h}, p.text2);
         if (n == m.playStep)
             dl.stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, p.hdslave ? p.warn : p.playhead, 2, tk::radiusM);
-        if (n == m.heldStep)
+        if ((m.heldSteps >> (n - 1) & 1u) != 0)
             draw::focusRing(dl, p, r, tk::radiusS);
     }
 }

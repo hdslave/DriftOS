@@ -10,6 +10,7 @@
 #include "gui/theme/Skin.h"
 
 #include <array>
+#include <bit>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -62,11 +63,17 @@ template <std::size_t N> struct FixedText
 
 struct UiState
 {
+    struct StepKeyHold
+    {
+        int step = 0; // pattern step (1–64), or zero when released
+        bool edited = false;
+    };
+
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
     int scene = 1, pattern = 1;
     bool playing = false, recArmed = false, dirty = false;
     bool shift = false; // SHIFT held: fine steps or the strip's SHIFT page (UID-161)
-    int stepHeld = 0;   // 1–16 while a step key is held (UID-166), 0 = none
+    int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
     int shownBar = 0;   // 0–3: the bar the step keys address (SEQUENCE's BAR, command seq.showBar)
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
@@ -96,10 +103,47 @@ struct UiState
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
 
-    // The pattern step (1–64) the held step key locks: its step in the shown bar; 0 = none held.
-    int heldPatternStep() const noexcept
+    int heldPatternStep() const noexcept { return focusedStep_; }
+    std::uint64_t heldPatternSteps() const noexcept
     {
-        return stepHeld > 0 ? (shownBar & 3) * (base::kStepsPerPattern / 4) + stepHeld : 0;
+        const auto bit = [](int step) { return step > 0 ? std::uint64_t{1} << (step - 1) : 0; };
+        auto steps = bit(touchStep_);
+        for (const auto& hold : stepKeys_)
+            steps |= bit(hold.step);
+        return steps;
+    }
+    const StepKeyHold& stepKeyHold(int key) const noexcept { return stepKeys_[static_cast<std::size_t>(key - 1)]; }
+    void setStepKeyHeld(int key, bool held) noexcept
+    {
+        auto& hold = stepKeys_[static_cast<std::size_t>(key - 1)];
+        if (held)
+        {
+            if (hold.step == 0)
+            {
+                hold.step = (shownBar & 3) * base::kPads + key;
+                focusStep(hold.step);
+            }
+            return;
+        }
+        const int released = hold.step;
+        hold = {};
+        if (released == focusedStep_)
+            focusStep(static_cast<int>(std::bit_width(heldPatternSteps())));
+    }
+    void markStepKeysEdited() noexcept
+    {
+        for (auto& hold : stepKeys_)
+            if (hold.step > 0)
+                hold.edited = true;
+    }
+    void setTouchStepHeld(int step) noexcept
+    {
+        const int released = touchStep_;
+        touchStep_ = step;
+        if (step > 0)
+            focusStep(step);
+        else if (released == focusedStep_)
+            focusStep(static_cast<int>(std::bit_width(heldPatternSteps())));
     }
     const TrackSummary& selected() const noexcept { return tracks[static_cast<std::size_t>((selectedTrack - 1) & (base::kTracks - 1))]; }
     // engine::ParamChange scope of a track parameter of the selected track in the current scene.
@@ -108,5 +152,16 @@ struct UiState
         const int t = track1Based > 0 ? track1Based : selectedTrack;
         return static_cast<std::uint16_t>(((scene - 1) & (base::kScenes - 1)) << 4 | ((t - 1) & (base::kTracks - 1)));
     }
+
+private:
+    void focusStep(int step) noexcept
+    {
+        focusedStep_ = step;
+        stepHeld = step > 0 ? (step - 1) % base::kPads + 1 : 0;
+    }
+
+    std::array<StepKeyHold, base::kPads> stepKeys_{};
+    int focusedStep_ = 0;
+    int touchStep_ = 0;
 };
 } // namespace gui

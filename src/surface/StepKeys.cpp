@@ -35,7 +35,7 @@ void StepKeys::sceneKey(bool pressed)
 {
     if (pressed)
     {
-        heldStep_ = 0;
+        presses_.fill({});
         mode_ = mode_ == KeyMode::Scene || mode_ == KeyMode::ScenePatterns ? KeyMode::Off : KeyMode::Scene;
     }
 }
@@ -51,12 +51,19 @@ void StepKeys::patternKey(bool pressed, bool shift)
     }
     patternDown_ = true;
     patternUsed_ = false;
-    heldStep_ = 0;
+    presses_.fill({});
     modeBeforePattern_ = mode_;
     if (shift)
         mode_ = mode_ == KeyMode::Length ? KeyMode::Off : KeyMode::Length;
     else
         mode_ = mode_ == KeyMode::Pattern || mode_ == KeyMode::Length ? KeyMode::Off : KeyMode::Pattern;
+}
+
+void StepKeys::knobTurned() noexcept
+{
+    for (auto& press : presses_)
+        if (press.patternStep >= 0)
+            press.lockWritten = true;
 }
 
 bool StepKeys::stepKey(int key, bool pressed)
@@ -67,20 +74,23 @@ bool StepKeys::stepKey(int key, bool pressed)
     switch (mode_)
     {
     case KeyMode::Off:
+    {
+        auto& press = presses_[static_cast<std::size_t>(key - 1)];
         if (pressed)
         {
-            heldStep_ = key;
-            heldPatternStep_ = (shownBar() - 1) * kKeys + key - 1;
-            lockWritten_ = false;
+            if (press.patternStep < 0)
+                press.patternStep = (shownBar() - 1) * kKeys + key - 1;
         }
-        else if (heldStep_ == key)
+        else if (press.patternStep >= 0)
         {
-            const int step = heldPatternStep_;
-            if (! lockWritten_ && step < perf_.patternLength(scene, pattern))
+            const int step = press.patternStep;
+            const bool toggle = ! press.lockWritten;
+            press = {};
+            if (toggle && step < perf_.patternLength(scene, pattern))
                 perf_.toggleStep(scene, pattern, shell_.selectedTrack(), step);
-            heldStep_ = 0;
         }
         return false; // the shell sees the step keys too (hold + turn = a lock)
+    }
     case KeyMode::Pattern:
         if (pressed)
             select(scene, key - 1);

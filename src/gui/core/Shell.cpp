@@ -18,6 +18,7 @@
 #include "gui/widgets/Toast.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -86,6 +87,19 @@ std::string_view ParamSource::label(std::string_view key, std::uint16_t scope, c
         return {};
     const int n = s->formatValue(get(key, scope), buf, size);
     return n > 0 ? std::string_view(buf, static_cast<std::size_t>(std::min(n, size - 1))) : std::string_view {};
+}
+
+void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps,
+                                const ColumnSpec& spec, int detents, bool fine)
+{
+    const float trackValue = get(key, scope);
+    for (; heldSteps != 0; heldSteps &= heldSteps - 1)
+    {
+        const int step = std::countr_zero(heldSteps) + 1;
+        float value = trackValue;
+        lockOf(key, scope, step, value);
+        setLock(key, scope, step, spec.step(value, detents, fine));
+    }
 }
 
 Shell::Shell(ShellConfig cfg)
@@ -161,6 +175,7 @@ void Shell::enterScreen(double nowMs)
     if (! s.meter.empty())
         meter_ = std::make_unique<Meter>(rects.meter, s.meter, &state_, &feeds_);
     touchOwner_ = TouchOwner::None;
+    state_.setTouchStepHeld(0);
     dragColumn_ = -1;
     closing_.clear();           // a fading popup may draw state of the screen it belonged to
     state_.bypassMode = false;  // the BYPASS mode ends with its screen (UI-221)
@@ -300,6 +315,8 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         return; // an empty or disabled column ignores its encoder (UI-002/003)
     const auto scope = state_.trackScope();
     const bool fine = state_.shift && ! boundShiftPage_;
+    if (state_.stepHeld > 0 && spec->lockable)
+        state_.markStepKeysEdited();
     if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, fine))
     {
         touchedMs_[n] = nowMs;
@@ -308,16 +325,14 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         log("INPUT knob%d %+d (%.*s, screen)", n0 + 1, detents, static_cast<int>(key.size()), key.data());
         return;
     }
-    float v = values_->get(key, scope);
     if (state_.stepHeld > 0)
     {
         if (! spec->lockable)
             return; // greyed while a step is held (UI-204)
-        values_->lockOf(key, scope, state_.heldPatternStep(), v);
-        values_->setLock(key, scope, state_.heldPatternStep(), spec->step(v, detents, fine));
+        values_->turnStepLocks(key, scope, state_.heldPatternSteps(), *spec, detents, fine);
     }
     else
-        values_->set(key, scope, spec->step(v, detents, fine));
+        values_->set(key, scope, spec->step(values_->get(key, scope), detents, fine));
     touchedMs_[n] = nowMs;
     strip_.lastTouchMs = nowMs;
     changedSinceFrame_ = true;
@@ -895,11 +910,11 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
     {
         const int n = hal::indexOf(e.control);
         if (e.kind == Kind::Press)
-            state_.stepHeld = n;
-        else if (state_.stepHeld == n)
-            state_.stepHeld = 0; // releasing the step returns to normal at once (UID-166)
+            state_.setStepKeyHeld(n, true);
         if (body_)
             body_->handle(e, ctx);
+        if (e.kind == Kind::Release)
+            state_.setStepKeyHeld(n, false);
         return;
     }
     if (e.control == Control::Home && e.kind == Kind::Press)

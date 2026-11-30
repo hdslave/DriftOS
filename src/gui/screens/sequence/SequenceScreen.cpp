@@ -246,7 +246,7 @@ private:
         m.targets = static_cast<std::uint16_t>(targets_ >> firstStep() & kBarMask);
         const bool phase = std::fmod(nowMs, 500.0) < 250.0; // target marks flash at 2 Hz (UID-755)
         m.flashing = phase ? m.targets : 0;
-        m.heldStep = st.stepHeld;
+        m.heldSteps = static_cast<std::uint16_t>(st.heldPatternSteps() >> firstStep());
         m.playStep = 0;
         m.playFraction = 0;
         if (st.playing && v.playStep > 0 && (v.playStep - 1) / kStepsPerBar == bar_ - 1)
@@ -271,31 +271,20 @@ private:
     // --- step keys / cells ---
     void stepKey(int n, bool down)
     {
+        const auto key = std::uint32_t{1} << (n - 1);
         if (down)
         {
-            pressStep_ = n;
-            for (int k = 0; k < kTargetColumns; ++k)
-                pressLocked_[static_cast<std::size_t>(k)] = lockNow(k, n, pressLock_[static_cast<std::size_t>(k)]);
+            pressedStepKeys_ |= key;
             return;
         }
-        if (n != pressStep_)
+        if ((pressedStepKeys_ & key) == 0)
             return;
-        pressStep_ = 0;
-        for (int k = 0; k < kTargetColumns; ++k) // hold + turn made a lock: no target toggle (UID-759)
-        {
-            float v = 0;
-            const bool locked = lockNow(k, n, v);
-            if (locked != pressLocked_[static_cast<std::size_t>(k)] ||
-                (locked && v != pressLock_[static_cast<std::size_t>(k)]))
-                return;
-        }
-        toggleTarget(n);
+        pressedStepKeys_ &= ~key;
+        const auto& hold = host_->state().stepKeyHold(n);
+        if (hold.step > 0 && ! hold.edited)
+            toggleTarget(hold.step); // hold + turn writes locks, so the release leaves the target alone (UID-759)
     }
-    bool lockNow(int k, int n, float& v) const
-    {
-        return host_->values().lockOf(kColumnIds[static_cast<std::size_t>(k)], host_->state().trackScope(), firstStep() + n, v);
-    }
-    void toggleTarget(int n) { targets_ ^= std::uint64_t {1} << (firstStep() + n - 1); }
+    void toggleTarget(int step) { targets_ ^= std::uint64_t {1} << (step - 1); }
     void selectBar(int b)
     {
         if (b >= 1 && b <= barCount())
@@ -378,10 +367,7 @@ private:
             if (touchStep_ > 0)
             {
                 if (heldByTouch_)
-                {
-                    if (host_->state().stepHeld == touchStep_)
-                        host_->state().stepHeld = 0;
-                }
+                    host_->state().setTouchStepHeld(0);
                 else
                     toggleTarget(touchStep_);
             }
@@ -394,7 +380,7 @@ private:
             return false;
         if (const int n = StepGrid::stepAt(x, y); n > 0)
         {
-            touchStep_ = n;
+            touchStep_ = firstStep() + n;
             touchAtMs_ = ctx.nowMs;
             heldByTouch_ = false;
             return true;
@@ -426,7 +412,7 @@ private:
         if (touchStep_ > 0 && ! heldByTouch_ && nowMs - touchAtMs_ >= kLongPressMs)
         {
             heldByTouch_ = true;
-            host_->state().stepHeld = touchStep_; // a long-press holds the step (sequence.md "Interactions")
+            host_->state().setTouchStepHeld(touchStep_); // a long-press holds the step
         }
     }
 
@@ -437,9 +423,7 @@ private:
     int triggerType_ = 0;       // FULL (SEQ-011: the type step entry writes), without a seq.triggerType value
     int focus_ = 0;             // TRIGGER TYPE has the focus on entry (mockup)
     int pressed_ = -1;
-    int pressStep_ = 0;
-    std::array<bool, kTargetColumns> pressLocked_ {};
-    std::array<float, kTargetColumns> pressLock_ {};
+    std::uint32_t pressedStepKeys_ = 0;
     int touchStep_ = 0;
     double touchAtMs_ = 0;
     bool heldByTouch_ = false;
