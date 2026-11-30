@@ -79,8 +79,23 @@ base::Result<std::unique_ptr<CodecGroup::Pcm>> openPcm(const std::string& name, 
     }
     snd_pcm_sw_params_set_start_threshold(p->pcm, sw, p->prefillPeriods > 0 ? period * p->prefillPeriods : 1);
     snd_pcm_sw_params_set_avail_min(p->pcm, sw, period);
-    if (int s = snd_pcm_sw_params(p->pcm, sw); s < 0)
-        return R::failure("The internal audio device refuses the start settings", alsaError(name, "sw_params", s));
+    int swStatus = 0;
+    if (blocking && stream == SND_PCM_STREAM_PLAYBACK)
+    {
+        // Match the stock MAIN stream: keep playback running across underruns and request silence fill.
+        snd_pcm_uframes_t boundary = 0;
+        swStatus = snd_pcm_sw_params_get_boundary(sw, &boundary);
+        if (swStatus >= 0)
+            swStatus = snd_pcm_sw_params_set_stop_threshold(p->pcm, sw, boundary);
+        if (swStatus >= 0)
+            swStatus = snd_pcm_sw_params_set_silence_threshold(p->pcm, sw, 0);
+        if (swStatus >= 0)
+            swStatus = snd_pcm_sw_params_set_silence_size(p->pcm, sw, boundary);
+    }
+    if (swStatus >= 0)
+        swStatus = snd_pcm_sw_params(p->pcm, sw);
+    if (swStatus < 0)
+        return R::failure("The internal audio device refuses the start settings", alsaError(name, "sw_params", swStatus));
     return p;
 }
 
@@ -195,18 +210,6 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     quit_.store(false, std::memory_order_release);
     lost_.store(false, std::memory_order_release);
     lastCap_.fill(0.0f);
-    snd_pcm_prepare(main_->pcm);
-    if (phones_)
-        snd_pcm_prepare(phones_->pcm);
-    if (send_)
-        snd_pcm_prepare(send_->pcm);
-    prefill();
-    for (auto* c : {lineIn_.get(), return_.get()})
-        if (c != nullptr)
-        {
-            snd_pcm_prepare(c->pcm);
-            snd_pcm_start(c->pcm);
-        }
     if (options_.lockMemory)
         (void) base::os::lockCurrentMemory();
     auto t = base::threads::spawn(map_, base::threads::Role::Audio, [this] { run(); }, "audio");
@@ -336,6 +339,20 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
 
 void CodecGroup::run() noexcept
 {
+    // Priming can start playback DMA. Start the streams on the thread that will service them.
+    snd_pcm_prepare(main_->pcm);
+    if (phones_)
+        snd_pcm_prepare(phones_->pcm);
+    if (send_)
+        snd_pcm_prepare(send_->pcm);
+    prefill();
+    for (auto* c : {lineIn_.get(), return_.get()})
+        if (c != nullptr)
+        {
+            snd_pcm_prepare(c->pcm);
+            snd_pcm_start(c->pcm);
+        }
+
     const int frames = format_.periodFrames;
     std::array<const float*, 2 * io::kTdmPairs> logical {};
     std::uint64_t index = 0;
