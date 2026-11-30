@@ -2,8 +2,6 @@
 
 #include "base/Log.h"
 
-#include <cstring>
-
 namespace app
 {
 Loop::Loop(hal::Platform& platform, LoopOptions options, base::os::TerminationRequests* termination)
@@ -81,6 +79,62 @@ bool Loop::drawFrame(std::uint64_t frame)
     return true;
 }
 
+void Loop::drainInput(hal::Panel* panel, LoopResult& result)
+{
+    auto* strip = platform_.strip();
+    auto* touch = platform_.touch();
+    hal::ControlEvent control;
+    hal::StripEvent stripEvent;
+    hal::TouchEvent touchEvent;
+    bool havePanel = false;
+    bool haveStrip = false;
+    bool haveTouch = false;
+
+    // Recheck empty queues after each callback. A device can publish while a different device's report is handled.
+    // Ties keep panel, strip, touch order.
+    for (;;)
+    {
+        if (! havePanel && panel != nullptr)
+            havePanel = panel->pop(control);
+        if (! haveStrip && strip != nullptr)
+            haveStrip = strip->pop(stripEvent);
+        if (! haveTouch && touch != nullptr)
+            haveTouch = touch->pop(touchEvent);
+        if (! havePanel && ! haveStrip && ! haveTouch)
+            return;
+
+        if (havePanel && (! haveStrip || control.timeNs <= stripEvent.timeNs)
+            && (! haveTouch || control.timeNs <= touchEvent.timeNs))
+        {
+            ++result.panelEvents;
+            APP_LOG_DEBUG("input", "%s %.*s %d (source %u)", hal::kindName(control.kind).data(),
+                          static_cast<int>(hal::nameOf(control.control).size()), hal::nameOf(control.control).data(),
+                          control.value, control.source);
+            if (controlHook_)
+                controlHook_(control);
+            havePanel = false;
+        }
+        else if (haveStrip && (! haveTouch || stripEvent.timeNs <= touchEvent.timeNs))
+        {
+            hal::ControlEvent event;
+            if (stripInput_.translate(stripEvent, event))
+            {
+                APP_LOG_DEBUG("input", "%s strip %d (source %u)", hal::kindName(event.kind).data(), event.value,
+                              event.source);
+                if (controlHook_)
+                    controlHook_(event);
+            }
+            haveStrip = false;
+        }
+        else
+        {
+            if (touchHook_)
+                touchHook_(touchEvent);
+            haveTouch = false;
+        }
+    }
+}
+
 LoopResult Loop::run()
 {
     LoopResult r;
@@ -97,39 +151,7 @@ LoopResult Loop::run()
             r.windowClosed = true;
             break;
         }
-        if (panel != nullptr)
-        {
-            hal::ControlEvent e;
-            while (panel->pop(e))
-            {
-                ++r.panelEvents;
-                APP_LOG_DEBUG("input", "%s %.*s %d (source %u)", hal::kindName(e.kind).data(),
-                              static_cast<int>(hal::nameOf(e.control).size()), hal::nameOf(e.control).data(), e.value,
-                              e.source);
-                if (controlHook_)
-                    controlHook_(e);
-            }
-        }
-        if (auto* strip = platform_.strip(); strip != nullptr)
-        {
-            hal::StripEvent s;
-            hal::ControlEvent e;
-            while (strip->pop(s))
-            {
-                if (! stripInput_.translate(s, e))
-                    continue;
-                APP_LOG_DEBUG("input", "%s strip %d (source %u)", hal::kindName(e.kind).data(), e.value, e.source);
-                if (controlHook_)
-                    controlHook_(e);
-            }
-        }
-        if (auto* touch = platform_.touch(); touch != nullptr)
-        {
-            hal::TouchEvent t;
-            while (touch->pop(t))
-                if (touchHook_)
-                    touchHook_(t);
-        }
+        drainInput(panel, r);
         if (frameHook_)
             frameHook_();
         if (drawFrame(r.frames++) && ! presented_)
@@ -149,9 +171,10 @@ LoopResult Loop::run()
             break;
         next += frameNs;
         const auto now = clock.monotonicNs();
-        if (now - next > 4 * frameNs)
-            next = now; // fell behind (debugger, suspend): do not run a burst of frames
-        clock.sleepUntilNs(next);
+        if (next <= now)
+            next = now; // Resume immediately and give the following update a full frame period.
+        else
+            clock.sleepUntilNs(next);
     }
     return r;
 }
