@@ -368,7 +368,7 @@ int PluginHost::save(bool settle)
     return written ? written.value() : 0; // (logged; the next autosave tries again)
 }
 
-base::Result<int> PluginHost::saveInto(const std::filesystem::path& dir, bool settle)
+base::Result<int> PluginHost::saveInto(const std::filesystem::path& dir, bool settle, bool retainForRetry)
 {
     if (! sameProject())
         return 0; // OPEN / CREATE NEW since the last frame: the slots hold the project before's states, not this one's
@@ -376,15 +376,19 @@ base::Result<int> PluginHost::saveInto(const std::filesystem::path& dir, bool se
         return 0; // no bundle yet: the states stay in memory
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const plugin::clap::StateStore store(dir.string());
+    plugin::clap::StateStore store(dir.string());
     std::optional<base::Error> failed;              // the first state that could not be written
     for (auto h = held_.begin(); h != held_.end();) // the states preset loads named before there was a store
     {
         auto put = store.put(h->second);
         if (! put && ! failed)
             failed = put.error();
-        h = put ? held_.erase(h) : std::next(h);
+        h = put && ! retainForRetry ? held_.erase(h) : std::next(h);
     }
+    // The first save writes to a bundle the Document may still discard. Keep both preset history and new snapshots
+    // so a failed commit can be retried, including after a slot was unmounted.
+    if (retainForRetry)
+        store.retainSnapshots(held_);
     auto written = tracks_.saveDirty(store, settle);
     if (! written)
     {
@@ -425,7 +429,7 @@ base::Result<void> PluginHost::saveFor(const std::filesystem::path& bundle)
 {
     const auto current = storeDir();
     const auto target = bundle.empty() ? current : bundle / "plugins";
-    if (auto written = saveInto(current.empty() ? target : current, true); ! written)
+    if (auto written = saveInto(current.empty() ? target : current, true, current.empty()); ! written)
         return written.error();
     if (current.empty() || target.empty() || target == current)
         return {};

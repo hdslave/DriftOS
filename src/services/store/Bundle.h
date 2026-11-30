@@ -20,6 +20,7 @@
 #include <bitset>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,8 @@ struct SaveOptions
     std::string appVersion = "2";
     // Files written into the bundle beside the chunks (not in the manifest): the autosave copy's header.
     std::vector<std::pair<std::string, std::vector<std::byte>>> extraFiles {};
+    // SAVE AS replaces samples and import files. An empty source means the project has never been saved.
+    std::optional<std::filesystem::path> copyAssetsFrom {};
 };
 
 struct OpenedProject

@@ -1,12 +1,15 @@
 // End to end in the application's wiring: a WAV in the library, a project whose track 1 plays it, the project
 // installed through domain::EngineSync, the sample loaded by SampleHost (workers → pool → slot → EngineBridge), then a
 // pad hit on the engine host's device callback must sound; clearing the model's sample silences the next hit.
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SampleHost.h"
 
 #include "base/threads/ThreadMap.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
+#include "services/store/Bundle.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -46,8 +49,8 @@ void writeTone(const fs::path& file, int frames)
 
 struct Rig
 {
-    explicit Rig(const fs::path& lib)
-        : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(2, 0, 44100)
+    explicit Rig(const fs::path& lib, std::function<fs::path()> bundle = [] { return fs::path {}; })
+        : samples(base::threads::ThreadMap {}, lib, std::move(bundle)), engine(2, 0, 44100)
     {
         samples.attach(engine);
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
@@ -115,4 +118,72 @@ TEST_CASE("app: a project's sample loads, reaches the engine and sounds on a pad
     rig.engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127});
     CHECK(rig.run(16) > 0.01f);
     CHECK(rig.engine.sync().stats().failed == 0);
+}
+
+
+TEST_CASE("app: a saved copy plays its bundled sample after OPEN or resume", "[app][bundle-samples]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "save-as-audio";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto original = dir / "Original.sixteen", copy = dir / "Copy.sixteen";
+    auto project = model::newProject();
+    project->samples.push_back({"tone", "$Bundle/Tones/tone.wav", "tone", {}});
+    project->scenes[0].tracks[0].playback.sample = "tone";
+    REQUIRE(services::store::saveBundle(*project, original));
+    fs::create_directories(original / "samples/Tones");
+    writeTone(original / "samples/Tones/tone.wav", 44100);
+
+    app::Document::Config cfg;
+    cfg.dataDir = dir;
+    {
+        app::Document doc(cfg);
+        REQUIRE(doc.open(original));
+        REQUIRE(doc.saveAs(copy));
+        doc.shutdown();
+    }
+
+    app::Document doc(cfg);
+    Rig rig(dir, [&doc] { return doc.bundle(); });
+    doc.bus().setApplyHook([&rig](const edit::ChangeSet& change, const model::Project& p) {
+        rig.engine.sync().apply(change, p);
+    });
+    if (GENERATE(false, true))
+        doc.start(0);
+    else
+        REQUIRE(doc.open(copy));
+    REQUIRE(doc.bundle() == copy);
+    REQUIRE(rig.waitLoaded());
+    rig.run(8);
+    rig.engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127});
+    CHECK(rig.run(12) > 0.01f);
+}
+
+TEST_CASE("app: switching bundles reloads identical sample aliases at their new paths", "[app][bundle-samples]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "bundle-sample-alias";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "First.sixteen/samples");
+    fs::create_directories(dir / "Second.sixteen/samples");
+    writeTone(dir / "First.sixteen/samples/tone.wav", 44100);
+    writeTone(dir / "Second.sixteen/samples/tone.wav", 22050);
+
+    auto p = model::newProject();
+    p->samples.push_back({"first", "$Bundle/tone.wav", "tone", {}});
+    p->scenes[0].tracks[0].playback.sample = "first";
+    auto bundle = dir / "First.sixteen";
+    Rig rig(dir, [&bundle] { return bundle; });
+    rig.engine.sync().installProject(*p);
+    if (GENERATE(false, true)) // switch during a pending load, and after it completed
+    {
+        REQUIRE(rig.waitLoaded());
+        CHECK(rig.samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0))->frames == 44100);
+    }
+
+    bundle = dir / "Second.sixteen";
+    p->samples[0].id = "second";
+    p->scenes[0].tracks[0].playback.sample = "second";
+    rig.engine.sync().installProject(*p);
+    REQUIRE(rig.waitLoaded());
+    CHECK(rig.samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0))->frames == 22050);
 }

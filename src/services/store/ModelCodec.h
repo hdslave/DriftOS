@@ -76,13 +76,15 @@ const T& defaultOf()
 template <typename T>
 cbor::Value encodeValue(const T& v, const T& def);
 
-template <model::Reflected S>
+template <model::Reflected S, int OmitTag = 0>
 cbor::Value encodeStruct(const S& s, const S& def)
 {
     cbor::Value out(cbor::Map {});
     model::forEachField<S>(
         [&](const auto& field)
         {
+            if (OmitTag != 0 && field.tag == OmitTag)
+                return;
             const auto& value = s.*(field.member);
             const auto& d = def.*(field.member);
             if (! (value == d))
@@ -90,8 +92,12 @@ cbor::Value encodeStruct(const S& s, const S& def)
         });
     if constexpr (model::HasUnknown<S>)
         for (const auto& [tag, bytes] : s.unknown.fields)
+        {
+            if (OmitTag != 0 && tag == OmitTag)
+                continue;
             if (auto v = cbor::decode(bytes); v.ok())
                 out.map().emplace_back(tag, std::move(v.value()));
+        }
     return out;
 }
 
@@ -326,11 +332,11 @@ void decodeValue(const cbor::Value& in, T& out, Path& path, DecodeReport& report
 }
 } // namespace codec
 
-// Entry points (one struct at a time; the bundle splits a Project into chunks).
-template <model::Reflected S>
+// A nonzero OmitTag skips that top-level field when its data is stored in another chunk.
+template <model::Reflected S, int OmitTag = 0>
 cbor::Value toCbor(const S& s)
 {
-    return codec::encodeStruct(s, codec::defaultOf<S>());
+    return codec::encodeStruct<S, OmitTag>(s, codec::defaultOf<S>());
 }
 
 template <model::Reflected S>

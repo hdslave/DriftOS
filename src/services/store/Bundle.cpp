@@ -22,6 +22,7 @@ namespace
 constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
 constexpr int kScenesTag = 3; // Project::scenes in fields.def
+constexpr std::array kAssetFolders {"samples", "source"};
 
 struct ChunkEntry
 {
@@ -145,12 +146,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
 
     std::vector<Chunk> chunks;
     if (options.dirty.project || ! carried(kProjectChunk))
-    {
-        auto v = toCbor(project);
-        auto& map = v.map();
-        std::erase_if(map, [](const auto& e) { return e.first.isInt() && e.first.asInt() == kScenesTag; });
-        chunks.push_back({std::string(kProjectChunk), kProjectSchema, cbor::encode(v)});
-    }
+        chunks.push_back({std::string(kProjectChunk), kProjectSchema,
+                          cbor::encode(toCbor<model::Project, kScenesTag>(project))});
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
             chunks.push_back({sceneChunkName(s), kSceneSchema,
@@ -172,6 +169,10 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     }
 
     AtomicWriter writer(bundle);
+    if (options.copyAssetsFrom && ! options.copyAssetsFrom->empty())
+        for (const auto* folder : kAssetFolders)
+            if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
+                return r;
     std::vector<ChunkEntry> entries;
     for (const auto& c : chunks)
     {
@@ -190,12 +191,16 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             if (! rewritten && fs::exists(bundle / e.file))
                 entries.push_back(e); // unchanged, or a newer build's chunk: kept as it is
         }
-    // Everything else in the bundle (samples/, plugins/, source/, the unchanged chunks) is carried over.
+    // Ordinary saves keep the bundle's assets. SAVE AS takes samples and import files from the open project.
     if (auto r = writer.carryOver(bundle,
                                   [&](const fs::path& rel)
                                   {
                                       const auto name = rel.generic_string();
                                       if (name == kManifest)
+                                          return true;
+                                      if (options.copyAssetsFrom &&
+                                          std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
+                                                      [&](const char* folder) { return *rel.begin() == folder; }))
                                           return true;
                                       for (const auto& extra : options.extraFiles)
                                           if (extra.first == name)

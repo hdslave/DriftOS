@@ -68,13 +68,13 @@ void TrackSamples::sync(const model::Project& project, SceneIndex s, TrackIndex 
         return;
     }
     const model::SampleRef* ref = project.sample(id);
-    const std::string wanted = ref != nullptr ? ref->path : id;
+    const std::string& wanted = ref != nullptr ? ref->path : id;
+    auto file = ref != nullptr ? resolveSamplePath(ref->path, roots_).value_or(fs::path {}) : fs::path {};
     const Slot& sl = slot(s, t);
-    if (sl.request != 0 ? (sl.pending == wanted && sameRate(sl.pendingRate, engineRate))
-                        : (sl.path == wanted && sameRate(sl.rate, engineRate)))
+    if (sl.request != 0 ? (sl.pending == wanted && sl.pendingFile == file && sameRate(sl.pendingRate, engineRate))
+                        : (sl.path == wanted && sl.file == file && sameRate(sl.rate, engineRate)))
         return;
-    const auto file = ref != nullptr ? resolveSamplePath(ref->path, roots_) : std::nullopt;
-    start(s, t, wanted, file ? *file : fs::path(), engineRate, false, std::move(done));
+    start(s, t, wanted, std::move(file), engineRate, false, std::move(done));
 }
 
 int TrackSamples::retryFailed(const model::Project& project, double engineRate, Done done)
@@ -100,7 +100,7 @@ void TrackSamples::syncAll(const model::Project& project, double engineRate, Don
             sync(project, s, t, engineRate, done);
 }
 
-void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, const fs::path& file, double engineRate,
+void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::path file, double engineRate,
                          bool needContentId, Done done)
 {
     if (! s.valid() || ! t.valid())
@@ -113,13 +113,14 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, cons
     }
     const std::uint64_t generation = ++sl.generation;
     sl.pending = std::move(modelPath);
+    sl.pendingFile = file;
     sl.pendingRate = engineRate;
     std::weak_ptr<bool> alive = alive_;
     const std::size_t at = slotOf_[static_cast<std::size_t>(index(s, t))];
     // An unresolvable path goes through the pool too (an empty path is never a file): the error then arrives on the
     // message thread like every other result.
     sl.request = pool_.request(
-        {file, engineRate, needContentId},
+        {std::move(file), engineRate, needContentId},
         [this, alive, at, generation, done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {
             if (alive.expired())
@@ -133,6 +134,7 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, cons
                 return; // superseded, cancelled or cleared
             x.request = 0;
             x.path = std::move(x.pending);
+            x.file = std::move(x.pendingFile);
             x.rate = x.pendingRate;
             if (! r)
             {
@@ -176,6 +178,7 @@ void TrackSamples::cancel(SceneIndex s, TrackIndex t)
         return;
     ++sl.generation;
     sl.pending.clear();
+    sl.pendingFile.clear();
     pool_.cancel(std::exchange(sl.request, 0));
 }
 
@@ -187,6 +190,7 @@ void TrackSamples::clear(SceneIndex s, TrackIndex t)
     Slot& sl = slot(s, t);
     ++sl.generation;
     sl.path.clear();
+    sl.file.clear();
     sl.error.clear();
     sl.rate = 0;
     install(s, t, {});

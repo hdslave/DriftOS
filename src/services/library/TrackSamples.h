@@ -55,8 +55,8 @@ public:
     void load(base::SceneIndex, base::TrackIndex, std::string_view modelPath, double engineRate, Done done = {});
     void loadFile(base::SceneIndex, base::TrackIndex, const std::filesystem::path& file, double engineRate,
                   Done done = {});
-    // Loads (or clears) the slot to what the model names; a slot already holding or loading that path at that rate
-    // is left alone (no done). An id the pool does not list, or an unresolvable path, reports kNotFound.
+    // Loads (or clears) the slot to what the model names; a slot holding or loading the same alias, resolved
+    // file and rate is left alone. An unknown sample id or unresolvable path reports kNotFound.
     void sync(const model::Project&, base::SceneIndex, base::TrackIndex, double engineRate, Done done = {});
     void syncAll(const model::Project&, double engineRate, Done done = {});
     // Syncs again every slot whose last load failed (new roots: a volume came back); the number tried.
@@ -95,9 +95,11 @@ private:
     struct Slot
     {
         std::string path;    // model path of `buffer` (or of the failed load when `error` is set)
+        std::filesystem::path file; // resolved under the roots at the time of the load
         double rate = 0;     // engine rate of `buffer`
         SampleHandle buffer; // the document's reference
         std::string pending; // model path of the load in flight
+        std::filesystem::path pendingFile;
         double pendingRate = 0;
         SamplePool::RequestId request = 0;
         std::uint64_t generation = 0;
@@ -116,7 +118,7 @@ private:
     {
         return slots_[slotOf_[static_cast<std::size_t>(index(s, t))]];
     }
-    void start(base::SceneIndex, base::TrackIndex, std::string modelPath, const std::filesystem::path& file,
+    void start(base::SceneIndex, base::TrackIndex, std::string modelPath, std::filesystem::path file,
                double engineRate, bool needContentId, Done done);
     void fail(base::SceneIndex, base::TrackIndex, const base::Error&, const LoadInfo&, const Done&);
     void install(base::SceneIndex, base::TrackIndex, SampleHandle);

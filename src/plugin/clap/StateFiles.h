@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace plugin::clap
@@ -21,7 +22,11 @@ base::Result<void> writeFileAtomically(const std::string& path, std::span<const 
 class StateStore
 {
 public:
+    using Snapshots = std::unordered_map<std::string, std::vector<std::byte>>;
+
     explicit StateStore(std::string dir) : dir_(std::move(dir)) {}
+    // Keep states written here in memory while the destination bundle can still be rolled back.
+    void retainSnapshots(Snapshots& pending) noexcept { pending_ = &pending; }
     // Stores `state` (if not stored yet); its content id ("sha256:<hex>").
     base::Result<std::string> put(std::span<const std::byte> state) const;
     base::Result<std::vector<std::byte>> get(const std::string& contentId) const;
@@ -33,5 +38,6 @@ public:
 
 private:
     std::string dir_;
+    Snapshots* pending_ = nullptr;
 };
 } // namespace plugin::clap

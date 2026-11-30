@@ -87,8 +87,8 @@ std::vector<std::string> Document::start(double nowMs)
         return log;
     }
     readOnly_ = opened.value().readOnly;
+    target(d.identity); // the project change synchronously loads $Bundle samples
     bus_.replaceProject(std::move(opened.value().project));
-    target(d.identity);
     selection_ = d.selection;
     log.push_back("resumed " + d.identity.string());
     for (const auto& w : opened.value().report.warnings)
@@ -117,10 +117,10 @@ void Document::frame(double nowMs, bool playing)
 
 void Document::newProject()
 {
-    bus_.replaceProject(nullptr);
     readOnly_ = false;
     selection_ = {};
     target({});
+    bus_.replaceProject(nullptr);
 }
 
 base::Result<void> Document::open(const fs::path& bundle)
@@ -129,8 +129,8 @@ base::Result<void> Document::open(const fs::path& bundle)
     if (! opened)
         return base::Result<void>::failure(opened.error().message, opened.error().detail);
     readOnly_ = opened.value().readOnly;
-    bus_.replaceProject(std::move(opened.value().project));
     target(bundle);
+    bus_.replaceProject(std::move(opened.value().project));
     selection_ = {};
     (void) resume_.markLoaded(bundle_, selection_);
     return {};
@@ -140,30 +140,32 @@ base::Result<void> Document::save()
 {
     if (readOnly_)
         return base::Result<void>::failure("This project is read-only (saved by a newer freesp16)");
-    if (bundle_.empty())
+    auto path = bundle_;
+    if (path.empty())
     {
-        auto path = projectsDir() / (name_ + ".sixteen");
+        path = projectsDir() / (name_ + ".sixteen");
         for (int n = 2; fs::exists(path); ++n)
             path = projectsDir() / (name_ + " " + std::to_string(n) + ".sixteen");
-        target(path);
     }
-    const bool first = fresh(bundle_);
+    const bool first = fresh(path);
     if (beforeSave_)
-        if (auto r = beforeSave_(bundle_); ! r)
+        if (auto r = beforeSave_(path); ! r)
         {
-            dropFresh(first, bundle_);
+            dropFresh(first, path);
             return r; // the project would name what is not there: nothing written, still to save
         }
     bus_.flush();
     const auto chunks = bus_.takeDirtyChunks();
     store::SaveOptions options;
     options.dirty = {chunks.project, chunks.scenes};
-    if (auto r = store::saveBundle(bus_.project(), bundle_, options); ! r)
+    if (auto r = store::saveBundle(bus_.project(), path, options); ! r)
     {
         bus_.markModified(chunks); // still to write
-        dropFresh(first, bundle_);
+        dropFresh(first, path);
         return r;
     }
+    if (bundle_.empty())
+        target(path);
     bus_.checkpoint();
     autosave_.onSaved();
     (void) resume_.markLoaded(bundle_, selection_);
@@ -181,17 +183,18 @@ base::Result<void> Document::saveAs(const fs::path& bundle)
             dropFresh(first, bundle);
             return r;
         }
-    const auto previous = bundle_;
-    target(bundle);
     bus_.flush();
     const auto chunks = bus_.takeDirtyChunks();
-    if (auto r = store::saveBundle(bus_.project(), bundle_); ! r) // every chunk: a new file
+    store::SaveOptions options;
+    if (bundle_.lexically_normal() != bundle.lexically_normal())
+        options.copyAssetsFrom = bundle_;
+    if (auto r = store::saveBundle(bus_.project(), bundle, options); ! r) // every chunk: a new file
     {
         bus_.markModified(chunks);
-        target(previous);
         dropFresh(first, bundle);
         return r;
     }
+    target(bundle);
     bus_.checkpoint();
     autosave_.onSaved();
     (void) resume_.markLoaded(bundle_, selection_);

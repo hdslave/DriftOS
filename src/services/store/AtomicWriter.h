@@ -59,6 +59,8 @@ public:
     // Hard-links (copies where links are refused) every file of `from` into the staging folder unless
     // `skip(relativePath)` says so or the caller already wrote it. Keeps a bundle's samples/ and unknown files.
     base::Result<void> carryOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
+    // Stages independent copies of the files under a relative bundle folder.
+    base::Result<void> copyFolder(const Path& from, const Path& folder);
 
     base::Result<void> commit();
 
@@ -88,6 +90,8 @@ public:
     static constexpr const char* kBundleExtension = ".sixteen";
 
 private:
+    base::Result<void> stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
+                                  bool allowLinks);
     base::Result<void> syncTree(const Path& folder);
     base::Result<void> writeJournal(Step);
     Fault fault(Step step) const { return faultHook_ ? faultHook_(step) : Fault::None; }

@@ -4,7 +4,9 @@
 #include "base/os/Process.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <fstream>
 #include <random>
 #include <set>
 #include <system_error>
@@ -59,6 +61,29 @@ Result<void> failure(const std::string& what, const fs::path& p, const std::stri
 Result<void> failure(const std::string& what, const base::Error& e)
 {
     return Result<void>::failure("Could not save: cannot " + what + " " + e.detail, e.detail);
+}
+
+Result<void> copyFile(const fs::path& from, const fs::path& to)
+{
+    // Copy contents through ordinary reads and writes, including on mounts without hard links.
+    std::ifstream input(from, std::ios::binary);
+    if (! input)
+        return failure("read", from, "could not open the source file");
+    std::ofstream output(to, std::ios::binary);
+    if (! output)
+        return failure("write", to, "could not open the staged file");
+
+    std::array<char, 64 * 1024> buffer;
+    while (input)
+    {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        if (const auto size = input.gcount(); size > 0 && ! output.write(buffer.data(), size))
+            return failure("write", to, "I/O error");
+    }
+    if (input.bad())
+        return failure("read", from, "I/O error");
+    output.close();
+    return output ? Result<void> {} : failure("write", to, "I/O error");
 }
 
 std::string uniqueSuffix()
@@ -304,32 +329,57 @@ Result<void> AtomicWriter::writeFile(const Path& relativePath, std::string_view 
 
 Result<void> AtomicWriter::carryOver(const Path& from, const std::function<bool(const Path&)>& skip)
 {
+    return stageFiles(from, {}, skip, true);
+}
+
+Result<void> AtomicWriter::copyFolder(const Path& from, const Path& folder)
+{
+    if (folder.empty() || folder.is_absolute() || folder.lexically_normal().string().starts_with(".."))
+        return Result<void>::failure("Could not save: " + str(folder) + " is outside the bundle");
+    return stageFiles(from / folder, folder, {}, false);
+}
+
+Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, const std::function<bool(const Path&)>& skip,
+                                      bool allowLinks)
+{
     if (! initError_.empty())
         return Result<void>::failure("Could not save: " + initError_);
-    if (! isFolder(from))
-        return {};
     std::error_code ec;
+    const auto status = fs::symlink_status(from, ec);
+    if (ec == std::errc::no_such_file_or_directory)
+        return {};
+    if (ec)
+        return failure("read", from, ec.message());
+    if (! fs::is_directory(status))
+        return {};
     for (auto it = fs::recursive_directory_iterator(from, ec); ! ec && it != fs::recursive_directory_iterator();
          it.increment(ec))
     {
-        const auto status = it->symlink_status(ec);
-        if (! fs::is_regular_file(status))
+        const auto entryStatus = it->symlink_status(ec);
+        if (ec)
+            break;
+        if (! fs::is_regular_file(entryStatus))
             continue; // folders are made as needed; a link is never followed out of the bundle
         const auto rel = it->path().lexically_relative(from);
         if (skip && skip(rel))
             continue;
-        const auto dst = stagingFile(rel);
+        const auto dst = stagingFile(prefix / rel);
         if (present(dst))
             continue; // the caller wrote a newer version
-        std::error_code linkError;
-        fs::create_hard_link(it->path(), dst, linkError);
-        if (linkError)
+        if (allowLinks)
         {
-            std::error_code copyError;
-            fs::copy_file(it->path(), dst, copyError);
-            if (copyError)
-                return failure("copy " + str(it->path()) + " to", dst, copyError.message());
+            std::error_code linkError;
+            fs::create_hard_link(it->path(), dst, linkError);
+            if (linkError)
+            {
+                std::error_code copyError;
+                fs::copy_file(it->path(), dst, copyError);
+                if (copyError)
+                    return failure("copy " + str(it->path()) + " to", dst, copyError.message());
+            }
         }
+        else if (auto r = copyFile(it->path(), dst); ! r)
+            return r;
     }
     if (ec)
         return failure("read", from, ec.message());
