@@ -365,7 +365,6 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     queryLatency(); // valid during and after activate
     latencyChanged_.store(false, std::memory_order_release);
     tailChanged_.store(true, std::memory_order_release);
-    steadyTime_ = 0;
     transportPlaying_ = false;
     audio_.store(Idle, std::memory_order_release);
     return {};
@@ -479,13 +478,8 @@ void Instance::idle(std::uint32_t nowMs)
         else
             queryNotePorts();
     }
-    if (latencyChanged_.exchange(false, std::memory_order_acq_rel))
-    {
-        if (activated_)
-            restartRequested_.store(true, std::memory_order_release); // CLAP: an active plug-in is restarted
-        else
-            queryLatency();
-    }
+    if (latencyChanged_.exchange(false, std::memory_order_acq_rel) && activated_)
+        restartRequested_.store(true, std::memory_order_release); // query again after the next activation
     advanceRestart();
     pumpTimers(nowMs);
     if (startFailed_.load(std::memory_order_acquire) && ! startFailLogged_)

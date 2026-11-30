@@ -42,6 +42,16 @@ bool nextCodePoint(std::string_view s, std::size_t& i, char32_t& out) noexcept
 }
 } // namespace
 
+bool isValidUtf8(std::string_view text) noexcept
+{
+    std::size_t i = 0;
+    char32_t cp = 0;
+    while (i < text.size())
+        if (! nextCodePoint(text, i, cp))
+            return false;
+    return true;
+}
+
 std::optional<std::string_view> validateName(std::string_view name) noexcept
 {
     if (name.empty())

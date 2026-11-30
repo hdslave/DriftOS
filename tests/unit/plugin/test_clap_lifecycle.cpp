@@ -152,14 +152,18 @@ TEST_CASE("clap: latency at activation; a change restarts the active plug-in", "
 {
     Rig rig;
     rig.fx->latency = 32;
+    const auto* hostLatency =
+        static_cast<const clap_host_latency_t*>(rig.inst->host()->get_extension(rig.inst->host(), CLAP_EXT_LATENCY));
+    REQUIRE(hostLatency != nullptr);
+    hostLatency->changed(rig.inst->host()); // an early notification must not cause an inactive latency query
+    rig.inst->idle(0);
+    CHECK(rig.inst->latency() == 0);
     rig.activate();
     CHECK(rig.inst->latency() == 32);
     const auto on = plugintest::note(NK::On, 0, 60, 127, 1);
     REQUIRE(rig.block({on}));
 
     rig.fx->latency = 48;
-    const auto* hostLatency =
-        static_cast<const clap_host_latency_t*>(rig.inst->host()->get_extension(rig.inst->host(), CLAP_EXT_LATENCY));
     hostLatency->changed(rig.inst->host());
     rig.inst->idle(0); // asks the audio side to let go
     CHECK(rig.inst->restartPending());
@@ -167,12 +171,15 @@ TEST_CASE("clap: latency at activation; a change restarts the active plug-in", "
     CHECK(rig.out.l[0] > 0.45f);
     CHECK(rig.out.l[63] == 0.0f);
     CHECK(rig.fx->stops == 1);
+    const auto lastBlockTime = rig.fx->lastSteadyTime.load();
     rig.inst->idle(1); // deactivate, re-query, activate
     CHECK_FALSE(rig.inst->restartPending());
     CHECK(rig.inst->restarts() == 1);
     CHECK(rig.inst->latency() == 48);
     CHECK(rig.fx->deactivates == 1);
     CHECK(rig.fx->activates == 2);
+    REQUIRE(rig.block({on}));
+    CHECK(rig.fx->lastSteadyTime >= lastBlockTime + engine::kBlockFrames);
     CHECK(rig.fx->wrongThread == 0);
     CHECK(rig.inst->hostThreadViolations() == 0);
 }

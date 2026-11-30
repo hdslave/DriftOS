@@ -396,6 +396,16 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
             "The preset is of an unknown kind");
     refused("Version1.0", "{\"version\": 1.0, \"pluginId\": \"test.synth.clap\", \"state\": \"VFNZMQAAAAAAAOg/\"}",
             "The preset is of an unknown kind");
+    refused("VersionLeadingZero", R"({"version":01,"pluginId":"test.synth.clap","state":"VFNZMQAAAAAAAOg/"})",
+            "The preset is damaged");
+    refused("VersionExponent", R"({"version":1e0,"pluginId":"test.synth.clap","state":"VFNZMQAAAAAAAOg/"})",
+            "The preset is of an unknown kind");
+    refused("UnknownEscape", R"({"version":1,"pluginId":"test.synth.cla\p","state":"VFNZMQAAAAAAAOg/"})",
+            "The preset is damaged");
+    refused("RawControl", "{\"version\":1,\"pluginId\":\"test.synth.clap\",\"state\":\"VFNZMQAAAAAAAOg/\","
+                          "\"extra\":\"a\nb\"}", "The preset is damaged");
+    refused("InvalidUtf8", "{\"version\":1,\"pluginId\":\"test.synth.clap\",\"state\":\"VFNZMQAAAAAAAOg/\","
+                           "\"extra\":\"\xC0\xAF\"}", "The preset is damaged");
     refused("NoState", "{\"version\": 1, \"pluginId\": \"test.synth.clap\", \"state\": \"\"}", "The preset is damaged");
     refused("NumberState", "{\"version\": 1, \"pluginId\": \"test.synth.clap\", \"state\": 5}",
             "The preset is damaged");
@@ -410,7 +420,7 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
     auto foreign = presets.read(kSynthId, "Foreign");
     REQUIRE_FALSE(foreign);
     CHECK(foreign.error().message == "The preset is for another plug-in");
-    writeAll(dir + "/p-Loose.preset", "  {\"extra\": [1, {\"a\": null}, true],\n\"state\":\"VFNZMQAAAAAAAOg/\" ,"
+    writeAll(dir + "/p-Loose.preset", "  {\"extra\": [1e999, {\"a\": \"\\u0000\"}, true],\n\"state\":\"VFNZMQAAAAAAAOg/\" ,"
                                       "\"pluginId\" : \"test.synth.clap\", \"version\":1}\n");
     auto loose = presets.read(kSynthId, "Loose");
     REQUIRE(loose);

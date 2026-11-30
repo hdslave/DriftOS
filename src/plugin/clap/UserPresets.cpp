@@ -1,5 +1,6 @@
 #include "plugin/clap/UserPresets.h"
 
+#include "plugin/clap/JsonNumber.h"
 #include "plugin/clap/ParamsState.h"
 #include "plugin/clap/StateFiles.h"
 
@@ -138,8 +139,7 @@ void appendUtf8(std::string& out, std::uint32_t cp)
 }
 
 // A small JSON reader for a preset file: the top-level object's "version", "pluginId" and "state" (other members are
-// skipped; a member given twice: the last one, as juce's parser keeps it). Strings take JSON's escapes and juce's
-// \a and \' (PR #16's parser).
+// skipped; for a member given twice, the last one wins, as in PR #16).
 class Reader
 {
 public:
@@ -147,8 +147,8 @@ public:
 
     struct Member
     {
-        enum class Kind : std::uint8_t { None, String, Integer, Other } kind = Kind::None;
-        std::string text; // a string's value, an integer's digits
+        enum class Kind : std::uint8_t { None, String, Number, Other } kind = Kind::None;
+        std::string text; // a string's value or a number's spelling
     };
     Member version, pluginId, state;
 
@@ -207,7 +207,7 @@ private:
             const char c = t_[i_++];
             if (c == '"')
                 return true;
-            if (c == '\0')
+            if (static_cast<unsigned char>(c) < 0x20)
                 return false;
             if (c != '\\')
             {
@@ -219,7 +219,9 @@ private:
             const char e = t_[i_++];
             switch (e)
             {
-                case 'a': out += '\a'; break;
+                case '"':
+                case '\\':
+                case '/': out += e; break;
                 case 'b': out += '\b'; break;
                 case 'f': out += '\f'; break;
                 case 'n': out += '\n'; break;
@@ -239,31 +241,13 @@ private:
                             return false;
                         u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
                     }
-                    if (u == 0)
-                        return false;
                     appendUtf8(out, u);
                     break;
                 }
-                default: out += e; break; // " \ / ' (and juce keeps any other escaped character as is)
+                default: return false;
             }
         }
         return false;
-    }
-    bool number(std::string& digits, bool& integer)
-    {
-        const std::size_t from = i_;
-        if (take('-'))
-            integer = false; // a preset's version is never negative
-        else
-            integer = true;
-        while (i_ < t_.size() && std::string_view("0123456789.eE+-").find(t_[i_]) != std::string_view::npos)
-        {
-            if (t_[i_] < '0' || t_[i_] > '9')
-                integer = false;
-            ++i_;
-        }
-        digits.assign(t_.substr(from, i_ - from));
-        return i_ > from && digits != "-";
     }
     bool literal(std::string_view word) noexcept
     {
@@ -299,10 +283,11 @@ private:
         }
         else if (c == '-' || (c >= '0' && c <= '9'))
         {
-            bool integer = false;
-            ok = number(m.text, integer);
-            if (integer)
-                m.kind = Member::Kind::Integer;
+            const auto number = jsonNumber(t_, i_);
+            ok = ! number.empty();
+            m.kind = Member::Kind::Number;
+            if (into != nullptr)
+                m.text.assign(number);
         }
         else
             ok = literal("true") || literal("false") || literal("null");
@@ -482,7 +467,7 @@ base::Result<bool> UserPresets::save(const std::string& pluginId, const std::str
     using R = base::Result<bool>;
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
-    if (pluginId.empty() || pluginId.find('\0') != std::string::npos || state.empty())
+    if (pluginId.empty() || pluginId.find('\0') != std::string::npos || ! base::isValidUtf8(pluginId) || state.empty())
         return R::failure("The plug-in did not give a state to save", pluginId);
     if (root_.empty())
         return R::failure("There is no preset folder");
@@ -526,12 +511,9 @@ base::Result<UserPresets::State> UserPresets::decode(std::string_view text, cons
     using R = base::Result<State>;
     using Kind = Reader::Member::Kind;
     Reader r(text);
-    if (! r.read())
+    if (! base::isValidUtf8(text) || ! r.read())
         return R::failure("The preset is damaged");
-    // version: the integer 1 (PR #16: isInt() and == 1).
-    const auto& v = r.version.text;
-    if (r.version.kind != Kind::Integer || v.empty() || v.find_first_not_of('0') == std::string::npos ||
-        v.substr(v.find_first_not_of('0')) != "1")
+    if (r.version.kind != Kind::Number || r.version.text != "1")
         return R::failure("The preset is of an unknown kind");
     if (r.pluginId.kind != Kind::String || r.pluginId.text != pluginId)
         return R::failure("The preset is for another plug-in");

@@ -27,6 +27,7 @@ PLUGIN_DOC_FILES = {"INSTALL.txt", "README.md", "THIRD_PARTY.md"}
 MAX_RELEASE_BYTES = 200 * 1024 * 1024
 PROJECT = re.compile(r"^\s*project\(\s*([a-z][a-z0-9-]*)\s+VERSION\s+([0-9][0-9A-Za-z.+-]*)", re.M)
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+INVALID_PATH_CHARS = frozenset('/\\:*?"<>|')
 
 
 class Refused(Exception):
@@ -149,7 +150,9 @@ def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], 
     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system in (3, 19) else 0
     parents = parts if directory else parts[:-1]
     if (parts[0] not in ("Plugins", PLUGIN_DOCS) or (not directory and len(parts) < 2)
-            or any(part in ("", ".", "..") for part in parts) or "\\" in path or "\0" in path
+            or any(not part or part.endswith((" ", "."))
+                   or any(ch in INVALID_PATH_CHARS or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in part)
+                   for part in parts)
             or any(part.translate(ASCII_LOWER).endswith(".clap") for part in parents)
             or mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG)):
         raise Refused(f"{name}: invalid release path {path!r}")

@@ -2,7 +2,7 @@
 // `params-v1:` and a JSON array of [id, value], one pair per writable parameter in the plug-in's order:
 //   params-v1:[[10, 0.5], [13, 2.0], [16, 0.10000000000000001]]
 // Values are written with double's round-trip precision and non-finite values are omitted. A reader accepts
-// legacy JSON number spellings and skips IDs outside the unsigned integer range.
+// legacy JSON number spellings and skips IDs outside the valid CLAP ID range.
 #pragma once
 
 #include <clap/id.h>

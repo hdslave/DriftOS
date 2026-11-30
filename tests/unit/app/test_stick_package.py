@@ -193,6 +193,11 @@ class PackageTest(unittest.TestCase):
         for label, files, has_license, message in [
             ("path traversal", [("Plugins/../bad", b"x")], True, "invalid release path"),
             ("folder traversal", [("Plugins/../bad/", b"")], True, "invalid release path"),
+            ("reserved runtime filename", [("Plugins/Test-docs/wave:rev.bin", b"x")], True, "invalid release path"),
+            ("control character", [("Plugins/Test-docs/wave\n2.bin", b"x")], True, "invalid release path"),
+            ("trailing space in docs folder", [("PluginDocs/Test-docs/notes /README", b"x")],
+             True, "invalid release path"),
+            ("trailing period in a directory entry", [("Plugins/Test-docs/data./", b"")], True, "invalid release path"),
             ("presets folder", [("Presets/", b"")], True, "invalid release path"),
             ("symbolic link", [(symlink, b"README.md")], True, "invalid release path"),
             ("FAT32 path collision", [("Plugins/test.CLAP", b"x")], True, "duplicate package path"),

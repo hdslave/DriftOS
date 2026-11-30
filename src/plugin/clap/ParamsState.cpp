@@ -1,5 +1,7 @@
 #include "plugin/clap/ParamsState.h"
 
+#include "plugin/clap/JsonNumber.h"
+
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -31,37 +33,7 @@ struct Reader
     std::string_view number() noexcept
     {
         space();
-        const std::size_t from = at;
-        const auto digit = [&] { return at < s.size() && s[at] >= '0' && s[at] <= '9'; };
-        const auto digits = [&] {
-            const auto first = at;
-            while (digit())
-                ++at;
-            return first != at;
-        };
-        if (at < s.size() && s[at] == '-')
-            ++at;
-        if (! digit())
-            return {};
-        if (s[at] == '0')
-            ++at;
-        else
-            digits();
-        if (at < s.size() && s[at] == '.')
-        {
-            ++at;
-            if (! digits())
-                return {};
-        }
-        if (at < s.size() && (s[at] == 'e' || s[at] == 'E'))
-        {
-            ++at;
-            if (at < s.size() && (s[at] == '+' || s[at] == '-'))
-                ++at;
-            if (! digits())
-                return {};
-        }
-        return s.substr(from, at - from);
+        return jsonNumber(s, at);
     }
 };
 
@@ -111,7 +83,7 @@ std::string encodeParamsState(std::span<const ParamValue> values)
     bool first = true;
     for (const auto& p : values)
     {
-        if (! std::isfinite(p.value))
+        if (p.id == CLAP_INVALID_ID || ! std::isfinite(p.value))
             continue;
         if (! first)
             out += ", ";
@@ -176,7 +148,7 @@ bool decodeParamsState(std::string_view text, std::vector<ParamValue>& out)
                     value = -value;
             }
             if (std::from_chars(idText.data(), idText.data() + idText.size(), id).ec == std::errc() &&
-                id >= 0.0 && id <= static_cast<double>(UINT32_MAX) && ! Decimal(idText).hasFraction())
+                id >= 0.0 && id < static_cast<double>(CLAP_INVALID_ID) && ! Decimal(idText).hasFraction())
                 out.push_back({static_cast<clap_id>(id), value});
             if (r.take(']'))
                 break;

@@ -76,11 +76,11 @@ TEST_CASE("params state: numbers round-trip as JSON", "[plugin][state][params-v1
     const std::vector<ParamValue> v = {{42, 25.0}, {1, 0.5}, {2, 0.1}, {3, -0.0}, {4, -0.75},
                                        {5, 0.000012345678901234567}, {6, 1e20}, {7, -1e-300},
                                        {8, std::numeric_limits<double>::denorm_min()},
-                                       {9, std::numeric_limits<double>::max()}, {4294967295u, 1.0}};
+                                       {9, std::numeric_limits<double>::max()}, {CLAP_INVALID_ID - 1, 1.0}};
     CHECK(encodeParamsState(std::vector<ParamValue> {{1, 0.5}, {2, 3.0}}) ==
           "params-v1:[[1, 0.5], [2, 3]]");
     CHECK(encodeParamsState({}) == "params-v1:[]");
-    const std::vector<ParamValue> odd = {{1, std::numeric_limits<double>::quiet_NaN()}, {2, 1.5}};
+    const std::vector<ParamValue> odd = {{1, std::numeric_limits<double>::quiet_NaN()}, {2, 1.5}, {CLAP_INVALID_ID, 0}};
     CHECK(encodeParamsState(odd) == "params-v1:[[2, 1.5]]"); // PR #16 wrote null, which it then refused
 
     // Every value reads back to the same double.
@@ -106,7 +106,8 @@ TEST_CASE("params state: what is read, what is refused", "[plugin][state][params
     REQUIRE(decodeParamsState("params-v1:[]", out));
     CHECK(out.empty());
     REQUIRE(decodeParamsState(
-        "params-v1:[[1.5, 1], [1e2, 0.5], [-1, 2], [42.0, 3], [4294967296, 1], [1.000000000000000001, 9]]", out));
+        "params-v1:[[1.5, 1], [1e2, 0.5], [-1, 2], [42.0, 3], [4294967295, 1], [4294967296, 1],"
+        " [1.000000000000000001, 9], [-1e-9999, 99]]", out));
     REQUIRE(out.size() == 2);
     CHECK((out[0].id == 100 && out[0].value == 0.5));
     CHECK((out[1].id == 42 && out[1].value == 3.0));
@@ -151,6 +152,8 @@ TEST_CASE("params state: a plug-in without clap.state saves and loads its writab
         CHECK(pluginGain(*b) == 64.0);
         REQUIRE(b->loadState(bytes("params-v1:[[99, 1.0], [42, 1e999]]")));
         CHECK(pluginGain(*b) == 100.0);
+        REQUIRE(b->loadState(bytes("params-v1:[[42, -1e999], [42.0, 1e999]]")));
+        CHECK(pluginGain(*b) == 100.0); // clamp both values and apply them in file order
         REQUIRE(b->loadState(bytes("params-v1:[[99, 1.0]]"))); // valid no-op
         REQUIRE(b->loadState(bytes("params-v1:[]")));
         CHECK_FALSE(b->loadState(bytes("params-v1:[[42, null]]")));

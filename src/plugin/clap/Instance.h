@@ -25,7 +25,7 @@
 //
 // Restart    request_restart (any thread), and the rescans that need it (audio ports, note ports, latency while
 //            active): idle() detaches the audio side (a lock-free handshake: the next render fades the block out
-//            and calls stop_processing), deactivates, re-queries ports / note dialect / latency / parameters,
+//            and calls stop_processing), deactivates, re-queries ports / note dialect / parameters,
 //            re-activates and re-attaches (the first block fades in). An instance the audio thread is not using
 //            detaches at once.
 //
