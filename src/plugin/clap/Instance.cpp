@@ -787,9 +787,11 @@ base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& deli
 base::Result<void> Instance::loadState(std::span<const std::byte> bytes)
 {
     checkMain("state.load");
+    // Older projects also saved bare params-v1 for the built-in LV2 adapter, which owns no CLAP DSO.
+    if ((stateExt_ == nullptr || dso_ == nullptr) && isParamsState(bytes))
+        return loadParamsState(bytes);
     if (stateExt_ == nullptr)
-        return isParamsState(bytes) ? loadParamsState(bytes)
-                                   : base::Result<void>::failure("The plug-in cannot load a state", info_.id);
+        return base::Result<void>::failure("The plug-in cannot load a state", info_.id);
     struct Reader
     {
         std::span<const std::byte> data;
