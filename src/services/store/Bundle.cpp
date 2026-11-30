@@ -169,9 +169,9 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     }
 
     AtomicWriter writer(bundle);
-    if (! options.copyAssetsFrom.empty())
+    if (options.copyAssetsFrom && ! options.copyAssetsFrom->empty())
         for (const auto* folder : kAssetFolders)
-            if (auto r = writer.copyFolder(options.copyAssetsFrom, folder); ! r)
+            if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
                 return r;
     std::vector<ChunkEntry> entries;
     for (const auto& c : chunks)
@@ -198,7 +198,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                                       const auto name = rel.generic_string();
                                       if (name == kManifest)
                                           return true;
-                                      if (! options.copyAssetsFrom.empty() &&
+                                      if (options.copyAssetsFrom &&
                                           std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
                                                       [&](const char* folder) { return *rel.begin() == folder; }))
                                           return true;

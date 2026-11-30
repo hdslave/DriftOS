@@ -166,6 +166,30 @@ TEST_CASE("document: SAVE AS preserves bundled samples and stock import files", 
     CHECK_FALSE(fs::exists(target / "source/stale"));
 }
 
+TEST_CASE("document: first SAVE AS replacing another project drops its stale bundled assets", "[app][document]")
+{
+    const auto dir = scratch("save-as-replace");
+    const auto target = dir / "Projects/Copy.sixteen";
+    auto previous = model::newProject();
+    previous->origin.format = "sp16-prj";
+    REQUIRE(services::store::saveBundle(*previous, target));
+    fs::create_directories(target / "samples");
+    fs::create_directories(target / "source");
+    std::ofstream(target / "samples/old.wav") << "old sample";
+    std::ofstream(target / "source/original.prj") << "old stock project";
+
+    app::Document d(config(dir, false));
+    d.start(0);
+    REQUIRE(d.bundle().empty());
+    setTempo(d, 138);
+    REQUIRE(d.saveAs(target));
+    CHECK_FALSE(fs::exists(target / "samples/old.wav"));
+    CHECK_FALSE(fs::exists(target / "source/original.prj"));
+    REQUIRE(d.open(target));
+    CHECK(d.bus().project().origin.format.empty());
+    CHECK(tempo(d) == 138);
+}
+
 TEST_CASE("document: a save that fails leaves no new bundle behind, whatever the before-save hook wrote into it",
           "[app][document]")
 {
