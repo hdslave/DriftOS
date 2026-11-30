@@ -38,8 +38,8 @@ public:
     LoopResult run();
     // Called on the UI thread once per frame, after the platform's events (the console, later the GUI).
     void setFrameHook(std::function<void()> hook) { frameHook_ = std::move(hook); }
-    // The GUI: every control event (panel, keyboard map, the board's touch strip) and touch event in arrival order, then the frame — the draw
-    // hook replaces the loop's own "alive" frame (it returns whether it drew).
+    // Before each frame, the GUI receives controls and touch events, oldest available report first.
+    // The draw hook replaces the loop's own "alive" frame and reports whether it drew.
     void setControlHook(std::function<void(const hal::ControlEvent&)> hook) { controlHook_ = std::move(hook); }
     void setTouchHook(std::function<void(const hal::TouchEvent&)> hook) { touchHook_ = std::move(hook); }
     void setDrawHook(std::function<bool(hal::RenderSurface&)> hook) { drawHook_ = std::move(hook); }
@@ -50,6 +50,7 @@ public:
     void quit() noexcept { quit_.store(true, std::memory_order_relaxed); }
 
 private:
+    void drainInput(hal::Panel* panel, LoopResult& result);
     bool drawFrame(std::uint64_t frame); // true when a frame was presented
     bool drawGles(std::uint64_t frame);
 
