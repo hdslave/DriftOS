@@ -52,7 +52,38 @@ enum class TextStyleId : std::uint8_t
     Value,
     ValueL,
     Display,
+    ClassicCaption,
+    ClassicLabel,
+    ClassicBody,
+    ClassicBodyStrong,
+    ClassicTitle,
+    ClassicValueS,
+    ClassicValue,
+    ClassicValueL,
+    ClassicDisplay,
     Count
+};
+
+inline constexpr auto kBaseTextStyles = static_cast<std::uint8_t>(TextStyleId::ClassicCaption);
+static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 2 * kBaseTextStyles);
+
+constexpr TextStyleId classicTextStyle(TextStyleId s) noexcept
+{
+    const auto i = static_cast<std::uint8_t>(s);
+    return i < kBaseTextStyles ? static_cast<TextStyleId>(i + kBaseTextStyles) : s;
+}
+
+constexpr TextStyleId baseTextStyle(TextStyleId s) noexcept
+{
+    const auto i = static_cast<std::uint8_t>(s);
+    return i >= kBaseTextStyles ? static_cast<TextStyleId>(i - kBaseTextStyles) : s;
+}
+
+// A horizontal text viewport, in canvas coordinates.
+struct TextClip
+{
+    float left = 0, right = 0;
+    bool active() const noexcept { return right > left; }
 };
 
 // A rectangle of image pixels.
@@ -89,6 +120,8 @@ struct DrawCmd
     std::uint32_t textOffset = 0, textLength = 0;
     const gui::Image* image = nullptr; // Op::Image
     float tracking = 0;                // Op::Text: extra lpx between adjacent glyphs
+    TextClip textClip{};               // Op::Text: optional horizontal viewport
+    int scrollPixels = 0;              // Op::Text: shift left after snapping glyphs to surface pixels
 };
 
 class DrawList
@@ -106,6 +139,7 @@ public:
         text_.clear();
         damage_.clear();
         damageAll_ = false;
+        scrollingText_ = false;
     }
 
     // Explicit damage in canvas lpx, redrawn even when the commands there did not change.
@@ -121,6 +155,10 @@ public:
     // Kept across clear(): the shell sets it at the start of every frame.
     void setSquareCorners(bool square) noexcept { squareCorners_ = square; }
     bool squareCorners() const noexcept { return squareCorners_; }
+    void setClassicText(bool classic) noexcept { classicText_ = classic; }
+    // A visible overflowing label can benefit from a retained framebuffer during its animation.
+    void markScrollingText() noexcept { scrollingText_ = true; }
+    bool scrollingText() const noexcept { return scrollingText_; }
 
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
@@ -142,13 +180,13 @@ public:
             cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, r, 0, 0, argb, 0, 0, &img});
     }
     void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
-              float tracking = 0)
+              float tracking = 0, TextClip clip = {}, int scrollPixels = 0)
     {
         const auto offset = static_cast<std::uint32_t>(text_.size());
         text_.insert(text_.end(), utf8.begin(), utf8.end());
         cmds_.push_back({DrawCmd::Op::Text,
                          align,
-                         style,
+                         classicText_ ? classicTextStyle(style) : style,
                          {x, yCentre, 0, 0},
                          0,
                          0,
@@ -156,7 +194,9 @@ public:
                          offset,
                          static_cast<std::uint32_t>(utf8.size()),
                          nullptr,
-                         tracking});
+                         tracking,
+                         clip,
+                         scrollPixels});
     }
 
     std::span<const DrawCmd> commands() const noexcept { return cmds_; }
@@ -172,6 +212,8 @@ private:
     std::vector<RectF> damage_;
     bool damageAll_ = false;
     bool squareCorners_ = false;
+    bool classicText_ = false;
+    bool scrollingText_ = false;
 };
 
 // Decodes one UTF-8 code point and advances i; invalid bytes decode as U+FFFD.

@@ -70,6 +70,7 @@ public:
 
     hal::RenderBackend backend() const noexcept override { return hal::RenderBackend::Soft; }
     hal::Size size() const noexcept override { return size_; }
+    bool keepsBackBuffer() const noexcept override { return true; }
     hal::FrameBuffer* backBuffer() noexcept override { return &back_; }
     void present(std::span<const hal::Rect> damage) override
     {

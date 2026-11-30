@@ -2,7 +2,7 @@
 // 102 tile of the 4 × 4 track grid in pad order. Header: the track chip (36 × 28, pad colour, `dim` when empty) and
 // either the HOME status badges (type, stretch, loop × trigger glyph, ⚠ when the sample is missing; the 10-segment mini
 // level stands along the right edge) or the TRACK SETTING badges (`VEL`, `CHOKE`, `#NN` in the pad colour). Body: the
-// name in Title, middle-truncated to the tile, or a 4 lpx accent progress bar while a sample loads. States: selected (2
+// name in Title, fitted to the tile, or a 4 lpx accent progress bar while a sample loads. States: selected (2
 // lpx frame in the pad colour), focused (accent ring), muted (40 %), soloed (2 lpx warn top bar), trigger flash (pad
 // colour 30 % decaying over motion.pad-flash), missing (⚠ + name in text-3). A flash never changes layout (UID-503).
 #pragma once
@@ -39,6 +39,8 @@ class TrackTile
 {
 public:
     static void draw(DrawList&, const UiContext&, RectF bounds, const TrackTileModel&);
+    static void drawName(DrawList&, const UiContext&, float x, float y, float width, TextStyleId, std::uint32_t ink,
+                         std::string_view name, float tracking = 0);
     static constexpr int kLevelSegments = 10;
     // The number of lit mini-level segments (0–10, 5 dB each from −48 dB) for a level in dB.
     static int levelSegments(float db) noexcept;

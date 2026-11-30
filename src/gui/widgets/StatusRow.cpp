@@ -67,7 +67,7 @@ int StatusRow::layout(std::span<const std::string_view> crumbs, const TextMeasur
 void StatusRow::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    const float cy = layout::statusCentreY;
+    const float cy = layout::statusCentreY + (p.classic && ! p.hdslave ? 4.8f : 0.0f);
     std::array<int, kMaxSegments> idx{};
     const int n = layout(model_.breadcrumb, ctx.measure, idx);
     if (p.classic) // the Classic geometry: a surface band, the breadcrumb level with the header keys

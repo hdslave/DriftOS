@@ -24,6 +24,7 @@ namespace hal
     X(blendFunc, "glBlendFunc", void, (unsigned sfactor, unsigned dfactor)) \
     X(bufferData, "glBufferData", void, (unsigned target, std::ptrdiff_t size, const void* data, unsigned usage)) \
     X(bufferSubData, "glBufferSubData", void, (unsigned target, std::ptrdiff_t offset, std::ptrdiff_t size, const void* data)) \
+    X(checkFramebufferStatus, "glCheckFramebufferStatus", unsigned, (unsigned target)) \
     X(clear, "glClear", void, (unsigned mask)) \
     X(clearColor, "glClearColor", void, (float r, float g, float b, float a)) \
     X(compileShader, "glCompileShader", void, (unsigned shader)) \

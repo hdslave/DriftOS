@@ -197,6 +197,14 @@ private:
         const auto& m = atlas_.metrics(c.style);
         float pen = t_.offsetX + c.rect.x * t_.scale;
         const float tracking = c.tracking * t_.scale;
+        int left = clip_.x0, right = clip_.x1;
+        if (c.textClip.active())
+        {
+            left = std::max(left, static_cast<int>(std::lround(t_.offsetX + c.textClip.left * t_.scale)));
+            right = std::min(right, static_cast<int>(std::lround(t_.offsetX + c.textClip.right * t_.scale)));
+        }
+        if (left >= right)
+            return;
         if (c.align != Align::Left)
         {
             const float w = atlas_.measure(c.style, s, tracking);
@@ -211,9 +219,9 @@ private:
             const auto* g = atlas_.find(c.style, nextCodepoint(s, i));
             if (g->w != 0)
             {
-                const int gx = static_cast<int>(std::lround(pen + g->left));
+                const int gx = static_cast<int>(std::lround(pen + g->left)) - c.scrollPixels;
                 const int gy = static_cast<int>(std::lround(baseline + g->top));
-                const int x0 = std::max(clip_.x0, gx), x1 = std::min(clip_.x1, gx + g->w);
+                const int x0 = std::max(left, gx), x1 = std::min(right, gx + g->w);
                 const int y0 = std::max(clip_.y0, gy), y1 = std::min(clip_.y1, gy + g->h);
                 for (int y = y0; y < y1 && x1 > x0; ++y)
                 {

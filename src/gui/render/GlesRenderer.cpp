@@ -22,6 +22,9 @@ namespace gl
 {
 using namespace hal::gl;
 constexpr unsigned kAlpha = 0x1906, kDither = 0x0BD0;
+constexpr unsigned kFramebuffer = 0x8D40, kColorAttachment0 = 0x8CE0, kFramebufferComplete = 0x8CD5;
+constexpr unsigned kRedBits = 0x0D52, kGreenBits = 0x0D53, kBlueBits = 0x0D54;
+constexpr unsigned kRgb = 0x1907, kUnsignedShort565 = 0x8363;
 } // namespace gl
 
 // Vertex: position (surface px), atlas uv (u < 0: shape), local coords relative to the rect centre, rect half size,
@@ -64,6 +67,19 @@ void main() {
   gl_FragColor = vec4(v_col.rgb, v_col.a * a);
 })";
 
+constexpr const char* kCopyVertex = R"(
+attribute vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); })";
+constexpr const char* kCopyFragment = R"(
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform sampler2D u_backing;
+uniform vec2 u_inverseSize;
+void main() { gl_FragColor = vec4(texture2D(u_backing, gl_FragCoord.xy * u_inverseSize).rgb, 1.0); })";
+
 double nowMs() noexcept
 {
     return static_cast<double>(base::os::monotonicNs()) / 1e6;
@@ -83,6 +99,12 @@ public:
                 api_->deleteTextures(1, &imageTex_);
             if (program_ != 0)
                 api_->deleteProgram(program_);
+            if (copyProgram_ != 0)
+                api_->deleteProgram(copyProgram_);
+            if (backingFbo_ != 0)
+                api_->deleteFramebuffers(1, &backingFbo_);
+            if (backingTex_ != 0)
+                api_->deleteTextures(1, &backingTex_);
         }
     }
 
@@ -143,7 +165,8 @@ public:
     bool render(const DrawList& list, FrameTiming& t) override
     {
         const double a = nowMs();
-        if (damage_.compute(list, w_, h_) == FrameDamage::Kind::None)
+        const auto kind = damage_.compute(list, w_, h_);
+        if (kind == FrameDamage::Kind::None)
         {
             t.damagedPixels = 0;
             t.rasterMs = nowMs() - a;
@@ -152,15 +175,26 @@ public:
         }
         if (! surface_.makeCurrent())
         {
-            damage_.forceFull();
+            invalidate();
             return false;
         }
-        build(list);
-        bg_ = background(list);
-        draw();
+        const auto nextBg = background(list);
+        const bool partial = backingValid_ && nextBg == bg_ && kind == FrameDamage::Kind::Partial;
+        bg_ = nextBg;
+        if (list.scrollingText() && damage_.enabled() && ensureBacking())
+        {
+            paintBacking(list, partial ? damage_.rects() : std::span<const IRect>{});
+            t.damagedPixels = partial ? damage_.pixels() : static_cast<long>(w_) * h_;
+        }
+        else
+        {
+            backingValid_ = false;
+            build(list);
+            draw();
+            t.damagedPixels = static_cast<long>(w_) * h_;
+        }
         const double b = nowMs();
         surface_.present({}); // waits for vsync where the platform does
-        t.damagedPixels = static_cast<long>(w_) * h_;
         t.rasterMs = b - a;
         t.presentMs = nowMs() - b;
         return true;
@@ -170,8 +204,11 @@ public:
     {
         if (! surface_.makeCurrent())
             return false;
-        // After the swap the back buffer is undefined: draw the last frame again (its vertices are kept) and read that.
-        draw();
+        // The window's back buffer is undefined after a swap. Reconstruct the last frame before reading.
+        if (backingValid_)
+            copyBacking();
+        else
+            draw();
         std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_) * 4);
         api_->pixelStorei(gl::kPackAlignment, 1);
         api_->readPixels(0, 0, w_, h_, gl::kRgba, gl::kUnsignedByte, rgba.data());
@@ -189,6 +226,97 @@ public:
     }
 
 private:
+    // Only a visible marquee requests this texture. Its first full frame seeds the backing store before motion starts.
+    bool ensureBacking()
+    {
+        if (backingTried_)
+            return backingFbo_ != 0;
+        backingTried_ = true;
+        const auto scale = atlas_.scale();
+        if (w_ != static_cast<int>(DamageTracker::kCanvasW * scale) ||
+            h_ != static_cast<int>(DamageTracker::kCanvasH * scale))
+            return false; // damage and the atlas must have the same canvas transform
+
+        const auto& g = *api_;
+        int red = 0, green = 0, blue = 0;
+        g.getIntegerv(gl::kRedBits, &red);
+        g.getIntegerv(gl::kGreenBits, &green);
+        g.getIntegerv(gl::kBlueBits, &blue);
+        const bool rgb565 = red == 5 && green == 6 && blue == 5; // lint-ok: RGB565 channel bit depths
+        g.activeTexture(gl::kTexture0 + 2);
+        g.genTextures(1, &backingTex_);
+        g.bindTexture(gl::kTexture2D, backingTex_);
+        g.texParameteri(gl::kTexture2D, gl::kTextureMinFilter, static_cast<int>(gl::kNearest));
+        g.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, static_cast<int>(gl::kNearest));
+        g.texParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<int>(gl::kClampToEdge));
+        g.texParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<int>(gl::kClampToEdge));
+        const auto format = rgb565 ? gl::kRgb : gl::kRgba;
+        g.texImage2D(gl::kTexture2D, 0, static_cast<int>(format), w_, h_, 0, format,
+                     rgb565 ? gl::kUnsignedShort565 : gl::kUnsignedByte, nullptr);
+        g.activeTexture(gl::kTexture0);
+        g.genFramebuffers(1, &backingFbo_);
+        g.bindFramebuffer(gl::kFramebuffer, backingFbo_);
+        g.framebufferTexture2D(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, backingTex_, 0);
+        const bool complete = backingTex_ != 0 && backingFbo_ != 0 &&
+                              g.checkFramebufferStatus(gl::kFramebuffer) == gl::kFramebufferComplete;
+        g.bindFramebuffer(gl::kFramebuffer, 0);
+
+        std::string error;
+        constexpr const char* attribs[] = {"a_pos"};
+        if (complete)
+            copyProgram_ = linkProgram(kCopyVertex, kCopyFragment, attribs, error);
+        if (copyProgram_ == 0)
+        {
+            g.deleteFramebuffers(1, &backingFbo_);
+            g.deleteTextures(1, &backingTex_);
+            backingFbo_ = backingTex_ = 0;
+            return false;
+        }
+        g.useProgram(copyProgram_);
+        g.uniform1i(g.getUniformLocation(copyProgram_, "u_backing"), 2);
+        g.uniform2f(g.getUniformLocation(copyProgram_, "u_inverseSize"), 1.0f / static_cast<float>(w_),
+                    1.0f / static_cast<float>(h_));
+        g.useProgram(program_);
+        return true;
+    }
+
+    void paintBacking(const DrawList& list, std::span<const IRect> rects)
+    {
+        const auto& g = *api_;
+        g.bindFramebuffer(gl::kFramebuffer, backingFbo_);
+        if (rects.empty())
+        {
+            build(list);
+            draw();
+        }
+        else
+        {
+            g.enable(gl::kScissorTest);
+            for (const auto& r : rects)
+            {
+                g.scissor(r.x0, h_ - r.y1, r.x1 - r.x0, r.y1 - r.y0);
+                build(list, &r);
+                draw();
+            }
+            g.disable(gl::kScissorTest);
+        }
+        g.bindFramebuffer(gl::kFramebuffer, 0);
+        copyBacking();
+        backingValid_ = true;
+    }
+
+    void copyBacking()
+    {
+        const auto& g = *api_;
+        static constexpr float triangle[]{-1, -1, 3, -1, -1, 3};
+        g.useProgram(copyProgram_);
+        g.disable(gl::kBlend);
+        g.vertexAttribPointer(0, 2, gl::kFloat, 0, 0, triangle);
+        g.drawArrays(gl::kTriangles, 0, 3);
+        g.enable(gl::kBlend);
+        g.useProgram(program_);
+    }
+
     void draw()
     {
         const auto& g = *api_;
@@ -283,34 +411,47 @@ private:
         return s;
     }
 
-    bool buildProgram(std::string& error)
+    unsigned linkProgram(const char* vertex, const char* fragment, std::span<const char* const> attribs,
+                         std::string& error)
     {
         const auto& g = *api_;
-        const unsigned vs = shader(gl::kVertexShader, kVertexShader, error);
-        const unsigned fs = vs != 0 ? shader(gl::kFragmentShader, kFragmentShader, error) : 0;
+        const unsigned vs = shader(gl::kVertexShader, vertex, error);
+        if (vs == 0)
+            return 0;
+        const unsigned fs = shader(gl::kFragmentShader, fragment, error);
         if (fs == 0)
         {
-            if (vs != 0)
-                g.deleteShader(vs);
-            return false;
+            g.deleteShader(vs);
+            return 0;
         }
-        program_ = g.createProgram();
-        g.attachShader(program_, vs);
-        g.attachShader(program_, fs);
-        static const char* attribs[] = {"a_pos", "a_uv", "a_shape", "a_rs", "a_col"};
-        for (unsigned i = 0; i < 5; ++i)
-            g.bindAttribLocation(program_, i, attribs[i]);
-        g.linkProgram(program_);
-        g.deleteShader(vs); // flagged: freed with the program
+        const unsigned program = g.createProgram();
+        g.attachShader(program, vs);
+        g.attachShader(program, fs);
+        for (unsigned i = 0; i < attribs.size(); ++i)
+            g.bindAttribLocation(program, i, attribs[i]);
+        g.linkProgram(program);
+        g.deleteShader(vs);
         g.deleteShader(fs);
         int linked = 0;
-        g.getProgramiv(program_, gl::kLinkStatus, &linked);
+        g.getProgramiv(program, gl::kLinkStatus, &linked);
         if (linked == 0)
         {
             char log[512] = "";
-            g.getProgramInfoLog(program_, sizeof log, nullptr, log);
-            return fail(error, std::string("shader link: ") + log);
+            g.getProgramInfoLog(program, sizeof log, nullptr, log);
+            fail(error, std::string("shader link: ") + log);
+            g.deleteProgram(program);
+            return 0;
         }
+        return program;
+    }
+
+    bool buildProgram(std::string& error)
+    {
+        constexpr const char* attribs[] = {"a_pos", "a_uv", "a_shape", "a_rs", "a_col"};
+        program_ = linkProgram(kVertexShader, kFragmentShader, attribs, error);
+        if (program_ == 0)
+            return false;
+        const auto& g = *api_;
         g.useProgram(program_);
         g.uniform2f(g.getUniformLocation(program_, "u_scale"), 2.0f / static_cast<float>(w_),
                     -2.0f / static_cast<float>(h_));
@@ -359,7 +500,7 @@ private:
             batches_.back().image = next;
     }
 
-    void build(const DrawList& list)
+    void build(const DrawList& list, const IRect* region = nullptr)
     {
         verts_.clear();
         batches_.clear();
@@ -369,30 +510,47 @@ private:
         const float ox = std::round((static_cast<float>(w_) - 1280.0f * s) * 0.5f); // lint-ok: the canvas size
         const float oy = std::round((static_cast<float>(h_) - 768.0f * s) * 0.5f);  // lint-ok: the canvas size
         const float aw = 1.0f / static_cast<float>(atlas_.width()), ah = 1.0f / static_cast<float>(atlas_.height());
+        const auto visible = [region](float left, float top, float right, float bottom)
+        {
+            return region == nullptr ||
+                   (left < region->x1 && right > region->x0 && top < region->y1 && bottom > region->y0);
+        };
         for (const auto& c : list.commands())
         {
             if (c.op == DrawCmd::Op::Image)
             {
                 if (c.image == nullptr)
                     continue;
-                cut(c.image);
                 const float x0 = ox + c.rect.x * s, y0 = oy + c.rect.y * s;
-                quad(x0, y0, x0 + c.rect.w * s, y0 + c.rect.h * s, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                const float x1 = x0 + c.rect.w * s, y1 = y0 + c.rect.h * s;
+                if (! visible(x0, y0, x1, y1))
+                    continue;
+                cut(c.image);
+                quad(x0, y0, x1, y1, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
                 cut(nullptr);
                 continue;
             }
             if (c.op == DrawCmd::Op::Text)
             {
-                const auto text = list.textOf(c);
                 const auto& m = atlas_.metrics(c.style);
+                const float centreY = oy + c.rect.y * s;
+                if (region != nullptr && (centreY - 2 * m.sizePx >= region->y1 || centreY + 2 * m.sizePx <= region->y0))
+                    continue;
+                const auto text = list.textOf(c);
                 float pen = ox + c.rect.x * s;
                 const float tracking = c.tracking * s;
+                const float shift = static_cast<float>(c.scrollPixels);
+                const bool clipped = c.textClip.active();
+                const float clipLeft = clipped ? std::round(ox + c.textClip.left * s) : 0.0f;
+                const float clipRight = clipped ? std::round(ox + c.textClip.right * s) : 0.0f;
                 if (c.align != Align::Left)
                 {
                     const float w = atlas_.measure(c.style, text, tracking);
                     pen -= c.align == Align::Centre ? w * 0.5f : w;
                 }
-                const float baseline = oy + c.rect.y * s + m.baselineBelowCentre();
+                if (clipped && ! visible(clipLeft, centreY - 2 * m.sizePx, clipRight, centreY + 2 * m.sizePx))
+                    continue;
+                const float baseline = centreY + m.baselineBelowCentre();
                 for (std::size_t i = 0; i < text.size();)
                 {
                     const auto* g = atlas_.find(c.style, nextCodepoint(text, i));
@@ -400,10 +558,17 @@ private:
                         continue;
                     if (g->w != 0)
                     {
-                        const float gx = std::round(pen + g->left), gy = std::round(baseline + g->top);
+                        const float gx = std::round(pen + g->left) - shift, gy = std::round(baseline + g->top);
                         const float gw = static_cast<float>(g->w), gh = static_cast<float>(g->h);
-                        const float u0 = static_cast<float>(g->x) * aw, v0 = static_cast<float>(g->y) * ah;
-                        quad(gx, gy, gx + gw, gy + gh, u0, v0, u0 + gw * aw, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
+                        const float x0 = clipped ? std::max(gx, clipLeft) : gx;
+                        const float x1 = clipped ? std::min(gx + gw, clipRight) : gx + gw;
+                        if (x1 > x0 && visible(x0, gy, x1, gy + gh))
+                        {
+                            const float u0 = (static_cast<float>(g->x) + x0 - gx) * aw;
+                            const float u1 = (static_cast<float>(g->x) + x1 - gx) * aw;
+                            const float v0 = static_cast<float>(g->y) * ah;
+                            quad(x0, gy, x1, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
+                        }
                     }
                     pen += g->advance + tracking;
                 }
@@ -415,8 +580,9 @@ private:
             const float sw = c.op == DrawCmd::Op::Stroke ? c.strokeWidth * s : 0.0f;
             const float r = std::min(c.radius * s, std::min(hw, hh));
             const float grow = sw * 0.5f + 1.0f; // room for the outline and the anti-aliased edge
-            quad(x0 - grow, y0 - grow, x0 + 2 * hw + grow, y0 + 2 * hh + grow, -1, -1, -1, -1, cx, cy, hw, hh, r, sw,
-                 c.argb);
+            const float left = x0 - grow, top = y0 - grow, right = x0 + 2 * hw + grow, bottom = y0 + 2 * hh + grow;
+            if (visible(left, top, right, bottom))
+                quad(left, top, right, bottom, -1, -1, -1, -1, cx, cy, hw, hh, r, sw, c.argb);
         }
         for (std::size_t k = 0; k < batches_.size(); ++k)
             batches_[k].count =
@@ -436,6 +602,8 @@ private:
     std::vector<std::uint32_t> scratch_;
     std::uint32_t bg_ = 0;
     std::string info_;
+    unsigned backingFbo_ = 0, backingTex_ = 0, copyProgram_ = 0;
+    bool backingTried_ = false, backingValid_ = false;
     FrameDamage damage_;
 };
 } // namespace

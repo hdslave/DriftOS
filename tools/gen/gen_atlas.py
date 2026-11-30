@@ -5,7 +5,7 @@
 
 Inputs: the text styles of resources/design/tokens.json (font.style.*: size, weight, tracking, tnum), the Inter
 subsets and the DejaVu symbol subset of resources/fonts and the code points of src/gui/render/Charset.h. Output: v1's
-atlas cache format 3, the layout GlyphAtlas::loadBytes reads.
+atlas format 4, with the base and Classic styles in the order GlyphAtlas::loadBytes reads.
 
 Rasterisation follows v1's atlas builder: one face per weight (Light ≤ 350, Regular
 < 450, Medium < 550, SemiBold), the em at style.size × scale px, the symbol font for code points Inter lacks, unhinted
@@ -26,7 +26,19 @@ ROOT = Path(__file__).resolve().parents[2]
 STYLE_ORDER = ["caption", "label", "body", "body-strong", "title", "value-s", "value", "value-l", "display"]
 DIRECT_FIRST, DIRECT_LAST = 0x20, 0x17F
 SS = 8  # supersampling factor
-GENERATOR = b"gen_atlas.py 1"
+GENERATOR = b"gen_atlas.py 2"
+# Classic panel type: lighter interface labels, more open spacing and compact numeric readouts.
+CLASSIC_STYLES = {
+    "caption": {"weight": 400, "tracking": 0.065},
+    "label": {"weight": 400, "tracking": 0.045},
+    "body": {"weight": 400, "tracking": 0.015},
+    "body-strong": {"weight": 500, "tracking": 0.028},
+    "title": {"weight": 400, "tracking": 0.022},
+    "value-s": {"weight": 500, "tracking": 0.02},
+    "value": {"weight": 400, "tracking": 0.025, "width": 0.92},
+    "value-l": {"weight": 400, "tracking": 0.025, "width": 0.92},
+    "display": {"weight": 400, "tracking": 0.018, "width": 0.92},
+}
 FACES = {"light": "Inter-Light.subset.ttf", "regular": "Inter-Regular.subset.ttf",
          "medium": "Inter-Medium.subset.ttf", "semibold": "Inter-SemiBold.subset.ttf"}
 SYMBOLS = "DejaVuSans-Symbols.subset.ttf"
@@ -109,11 +121,11 @@ class Face:
         return -top / SS
 
 
-def rasterise(face: Face, ch: str, px: float, tracking: float):
+def rasterise(face: Face, ch: str, px: float, tracking: float, width: float):
     """(image or None, left, top, advance): the glyph's coverage with a 1 px margin, pen at x 0, baseline at y 0."""
     if ch == "\u00ad":  # soft hyphen: no ink, no width (as JUCE lays it out)
         return None, 0.0, 0.0, tracking
-    advance = face.advance(ch, px) + tracking
+    advance = face.advance(ch, px) * width + tracking
     big = face.font(px * SS)
     # Ink bounds from a generous supersampled render (getbbox spans the advance and the line, not the ink).
     em = int(math.ceil(px * SS))
@@ -123,9 +135,15 @@ def rasterise(face: Face, ch: str, px: float, tracking: float):
     if ink is None:
         return None, 0.0, 0.0, advance
     l, t, r, b = ink[0] - em, ink[1] - 2 * em, ink[2] - em, ink[3] - 2 * em
-    x0, y0 = math.floor(l / SS - 1), math.floor(t / SS - 1)
-    x1, y1 = math.ceil(r / SS + 1), math.ceil(b / SS + 1)
+    x0, y0 = math.floor(l * width / SS - 1), math.floor(t / SS - 1)
+    x1, y1 = math.ceil(r * width / SS + 1), math.ceil(b / SS + 1)
     w, h = max(1, x1 - x0), max(1, y1 - y0)
+    if width != 1.0:
+        # Transform at supersampled resolution around the pen origin, then box-filter.
+        canvas = probe.transform((w * SS, h * SS), Image.Transform.AFFINE,
+                                 (1 / width, 0, em + x0 * SS / width, 0, 1, 2 * em + y0 * SS),
+                                 Image.Resampling.BILINEAR)
+        return canvas.reduce(SS), float(x0), float(y0), advance
     canvas = Image.new("L", (w * SS, h * SS), 0)
     ImageDraw.Draw(canvas).text((-x0 * SS, -y0 * SS), ch, font=big, fill=255, anchor="ls")
     return canvas.reduce(SS), float(x0), float(y0), advance
@@ -151,14 +169,15 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
         face = faces[face_for_weight(st["weight"])]
         metrics.append((face.ascender * px / face.upm, -face.descender * px / face.upm, px, face.x_height(px)))
         tracking = st.get("tracking", 0.0) * px
-        extended = s not in (STYLE_ORDER.index("value-l"), STYLE_ORDER.index("display"))
+        width = st.get("width", 1.0)
+        extended = STYLE_ORDER[s % len(STYLE_ORDER)] not in ("value-l", "display")
         first = len(pending)
 
         def add(cp):
             if cp in face.cmap:
-                pending.append([s, cp, *rasterise(face, chr(cp), px, tracking), True])
+                pending.append([s, cp, *rasterise(face, chr(cp), px, tracking, width), True])
             elif cp in symbols.cmap:
-                pending.append([s, cp, *rasterise(symbols, chr(cp), px, tracking), True])
+                pending.append([s, cp, *rasterise(symbols, chr(cp), px, tracking, width), True])
             else:
                 pending.append([s, cp, None, 0.0, 0.0, 0.0, False])
 
@@ -218,7 +237,7 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
     key_src += json.dumps(styles, sort_keys=True).encode() + repr((ranges, syms)).encode()
 
     out = bytearray(b"SXATLAS\0")
-    out += struct.pack("<IIQfii", 3, 0x01020304, fnv(bytes(key_src)), scale, width, height)
+    out += struct.pack("<IIQfii", 4, 0x01020304, fnv(bytes(key_src)), scale, width, height)
     for m in metrics:
         out += struct.pack("<4f", *m)
     for s in range(len(styles)):
@@ -240,6 +259,7 @@ def main():
     a = ap.parse_args()
     tokens = json.loads(Path(a.tokens).read_text())
     styles = [tokens["font"]["style"][k] for k in STYLE_ORDER]
+    styles += [{**tokens["font"]["style"][k], **CLASSIC_STYLES[k]} for k in STYLE_ORDER]
     fonts = ROOT / "resources/fonts"
     faces = {k: Face(fonts / v) for k, v in FACES.items()}
     symbols = Face(fonts / SYMBOLS)

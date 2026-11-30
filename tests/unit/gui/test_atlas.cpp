@@ -58,6 +58,8 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
         }
         CHECK(a.measure(gui::TextStyleId::Body, "ab") ==
               a.find(gui::TextStyleId::Body, U'a')->advance + a.find(gui::TextStyleId::Body, U'b')->advance);
+        CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") < a.measure(gui::TextStyleId::Value, "100"));
+        CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") == a.measure(gui::TextStyleId::ClassicValue, "119"));
     }
 }
 
@@ -87,7 +89,7 @@ TEST_CASE("render atlas: corrupt, truncated, foreign and other-scale files are r
     CHECK_FALSE(a.loaded());
     REQUIRE(a.load(good, 0.625f, error));
     CHECK(a.loaded());
-    CHECK(a.describe().find("1024x1024 inter-4.1") == 0);
+    CHECK(a.describe().find("1024x" + std::to_string(a.height()) + " inter-4.1") == 0);
 }
 
 TEST_CASE("atlas: loadBytes reads an atlas from memory; a desktop build carries none built in", "[gui][atlas]")

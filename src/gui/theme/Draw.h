@@ -69,6 +69,9 @@ inline void labelPlate(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_
     }
 }
 
+// The white Classic cursor uses a diagonal at the lower-right corner.
+void classicFocusRing(DrawList&, RectF, std::uint32_t ink);
+
 // 2 lpx accent ring, 2 lpx outside the item, radius = item radius + 2 (UID-150; mock.py focus()).
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
@@ -78,16 +81,9 @@ inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRad
         dl.stroke({r.x + 4, r.y + 4, r.w - 8, r.h - 8}, p.borderStrong, 1);
         return;
     }
-    if (p.classic) // the stock cursor: a 3 lpx text-1 frame inside the item, its lower right corner cut away
+    if (p.classic)
     {
-        const float x = r.x + 1, y = r.y + 1, w = r.w - 2, h = r.h - 2;
-        const float cut = std::min(16.0f, h / 3);
-        dl.fill({x, y, w, 3}, p.text1);
-        dl.fill({x, y, 3, h}, p.text1);
-        dl.fill({x + w - 3, y, 3, h - cut + 1}, p.text1);
-        dl.fill({x, y + h - 3, w - cut + 1, 3}, p.text1);
-        for (int i = 0; i < static_cast<int>(cut); ++i)
-            dl.fill({x + w - cut - 1 + i, y + h - 3 - i, 3, 3}, p.text1);
+        classicFocusRing(dl, r, p.text1);
         return;
     }
     const float o = tk::sizeFocusRingOffset + tk::borderFocus * 0.5f + 1; // ring centre 4 lpx outside the edge

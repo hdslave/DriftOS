@@ -1,6 +1,7 @@
 #include "gui/widgets/Button.h"
 
 #include "gui/theme/Draw.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 
@@ -10,9 +11,11 @@ namespace tk = ::gui::tokens;
 
 TextStyleId controlLabelStyle(const UiContext& ctx, std::string_view legend, float keyWidth)
 {
+    const float room = keyWidth - 2 * tk::space[3];
+    if (ctx.palette.classic && ! ctx.palette.hdslave)
+        return fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, legend, room);
     if (! ctx.palette.hdslave || ! ctx.measure)
         return TextStyleId::Label;
-    const float room = keyWidth - 2 * tk::space[3];
     for (const auto style : {TextStyleId::ValueS, TextStyleId::Body})
         if (ctx.measure(style, legend) <= room)
             return style;
@@ -31,16 +34,20 @@ void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel
     const auto ink = m.disabled ? p.text3
                                 : (primary ? (p.hdslave ? p.text1 : p.onAccent)
                                            : (m.style == ButtonStyle::Destructive ? p.rec : p.text1));
-    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 + 1;
-    const auto label = controlLabelStyle(ctx, m.label, r.w);
-    if (m.line2.empty())
-        dl.text(cx, cy, Align::Centre, label, ink, m.label);
-    else
+    const bool classic = p.classic && ! p.hdslave;
+    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 + (classic ? 1.6f : 1.0f);
+    const auto line = [&](float y, std::string_view text)
     {
-        const float offset = p.hdslave ? 11.0f : 9.0f;
-        dl.text(cx, cy - offset, Align::Centre, label, ink, m.label);
-        dl.text(cx, cy + offset, Align::Centre, controlLabelStyle(ctx, m.line2, r.w), ink, m.line2);
-    }
+        const auto style = controlLabelStyle(ctx, text, r.w);
+        char clipped[96];
+        if (classic)
+            text = TrackTile::middleTruncate(text, r.w - 2 * tk::space[3], style, ctx.measure, clipped, sizeof clipped);
+        dl.text(cx, y, Align::Centre, style, ink, text);
+    };
+    const float offset = m.line2.empty() ? 0.0f : (p.hdslave ? 11.0f : 9.0f);
+    line(cy - offset, m.label);
+    if (! m.line2.empty())
+        line(cy + offset, m.line2);
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusS);
 }

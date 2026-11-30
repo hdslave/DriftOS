@@ -3,6 +3,7 @@
 #include "gui/theme/Glyphs.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace gui::draw
 {
@@ -38,6 +39,43 @@ void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
     }
 }
 
+void classicFocusRing(DrawList& dl, RectF r, std::uint32_t ink)
+{
+    constexpr float pixel = 1.6f; // 800 px across the 1280 lpx canvas
+    constexpr int edge = 2;
+    const int left = static_cast<int>(std::ceil(r.x / pixel));
+    const int top = static_cast<int>(std::ceil(r.y / pixel));
+    const int right = static_cast<int>(std::floor(r.right() / pixel));
+    const int bottom = static_cast<int>(std::floor(r.bottom() / pixel));
+    const int width = right - left, height = bottom - top;
+    if (width <= 2 * edge || height <= 2 * edge)
+        return;
+
+    const auto fill = [&](int x, int y, int w, int h)
+    {
+        dl.fill({static_cast<float>(x) * pixel, static_cast<float>(y) * pixel, static_cast<float>(w) * pixel,
+                 static_cast<float>(h) * pixel},
+                ink);
+    };
+    const int cut = std::min({11, width / 4, height / 4});
+    fill(left, top, width, edge);
+    fill(left, top + edge, edge, height - edge);
+    if (cut <= edge)
+    {
+        fill(right - edge, top + edge, edge, height - edge);
+        fill(left + edge, bottom - edge, width - 2 * edge, edge);
+        return;
+    }
+    fill(right - edge, top + edge, edge, height - cut - edge);
+    // Snap the diagonal and the rails to the same pixel grid. No overlapping translucent edges during fades.
+    for (int row = 0; row < cut; ++row)
+    {
+        const int outer = right - row;
+        const int inner = row >= cut - edge ? left + edge : outer - edge - 1;
+        fill(inner, bottom - cut + row, outer - inner, 1);
+    }
+}
+
 void panel(DrawList& dl, const tk::Palette& p, RectF r)
 {
     if (p.hdslave)
@@ -67,10 +105,11 @@ void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::st
     if (hairline)
         hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);
     const float cy = r.y + bandH / 2;
+    const float textY = p.classic && ! p.hdslave ? cy + 1.6f : cy;
     if (centred)
-        dl.text(r.x + r.w / 2, cy, Align::Centre, TextStyleId::Title, p.text1, title);
+        dl.text(r.x + r.w / 2, textY, Align::Centre, TextStyleId::Title, p.text1, title);
     else
-        dl.text(r.x + tk::space[5], cy, Align::Left, TextStyleId::Title, p.text1, title);
+        dl.text(r.x + tk::space[5], textY, Align::Left, TextStyleId::Title, p.text1, title);
     if (close) // ✕ centred at x + w − 28 (a 44 × 44 hit area around it)
         glyph::draw(dl, glyph::Kind::Close, r.x + r.w - 28 - 12, cy - 12, tk::sizeIcon, p.text2);
 }

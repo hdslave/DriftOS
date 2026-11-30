@@ -51,3 +51,84 @@ TEST_CASE("render text: the soft backend centres the x-height on the command's y
         }
     }
 }
+
+TEST_CASE("render text: a scrolling name stays inside its viewport during damage redraw", "[render][text]")
+{
+    for (const float scale : gui::GlyphAtlas::kScales)
+    {
+        const auto& atlas = rendertest::atlas(scale);
+        const int w = static_cast<int>(1280 * scale), h = static_cast<int>(768 * scale);
+        auto renderer = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+        for (const float x : {100.0f, 45.0f, -20.0f})
+        {
+            gui::DrawList dl;
+            dl.fill({0, 0, 1280, 768}, 0xff000000u);
+            dl.text(x, 120, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffffffffu,
+                    "A very long sample title with successive words", 0, {100, 220});
+            gui::FrameTiming timing;
+            REQUIRE(renderer->render(dl, timing));
+            std::vector<std::uint32_t> pixels;
+            REQUIRE(renderer->readPixels(pixels));
+            const int left = static_cast<int>(std::lround(100 * scale)),
+                      right = static_cast<int>(std::lround(220 * scale));
+            bool hasInk = false, outside = false;
+            for (int y = 0; y < h; ++y)
+                for (int px = 0; px < w; ++px)
+                    if ((pixels[static_cast<std::size_t>(y * w + px)] & 0x00ffffffu) != 0)
+                    {
+                        hasInk = true;
+                        outside |= px < left || px >= right;
+                    }
+            CHECK(hasInk);
+            CHECK_FALSE(outside);
+        }
+    }
+}
+
+TEST_CASE("render text: a scrolling glyph run translates without re-rasterising its letters", "[render][text]")
+{
+    constexpr float y = 120;
+    constexpr auto style = gui::TextStyleId::ClassicValue;
+    for (const float scale : gui::GlyphAtlas::kScales)
+    {
+        // Origins near the point where a glyph rounds to the next pixel.
+        const bool panel = scale == 0.625f;
+        const float x = panel ? 31.701f : 38.37f;
+        const gui::TextClip viewport{x, 260.8f};
+        const std::string_view name = panel ? "WAV_047_Funk_Take_RX09_1.wav" : "take_00… Nº09 WIDE jazz aÉﬀ —_RX09_1.wav";
+        const auto& atlas = rendertest::atlas(scale);
+        const int w = static_cast<int>(1280 * scale), h = static_cast<int>(768 * scale);
+        auto renderer = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+        gui::FrameTiming timing;
+        gui::DrawList dl;
+        const auto draw = [&](gui::TextClip clip, int shift)
+        {
+            dl.clear();
+            dl.fill({0, 0, 1280, 768}, 0xff000000u);
+            dl.text(x, y, gui::Align::Left, style, 0xffffffffu, name, 0, clip, shift);
+            REQUIRE(renderer->render(dl, timing));
+        };
+        draw({}, 0);
+        std::vector<std::uint32_t> reference, scrolled;
+        REQUIRE(renderer->readPixels(reference));
+        const int left = static_cast<int>(std::lround(viewport.left * scale));
+        const int right = static_cast<int>(std::lround(viewport.right * scale));
+        const int firstRow = static_cast<int>((y - 28) * scale);
+        const int lastRow = static_cast<int>((y + 28) * scale);
+        for (int shift = 0; shift <= 119; ++shift)
+        {
+            CAPTURE(scale, shift);
+            draw(viewport, shift);
+            REQUIRE(renderer->readPixels(scrolled));
+            bool identical = true;
+            for (int row = firstRow; row < lastRow; ++row)
+                for (int px = left; px < right; ++px)
+                {
+                    const auto idx = static_cast<std::size_t>(row * w + px);
+                    identical &= scrolled[idx] == reference[idx + static_cast<std::size_t>(shift)];
+                }
+            CHECK(identical);
+            CHECK(timing.damagedPixels < w * h);
+        }
+    }
+}

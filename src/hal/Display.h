@@ -54,6 +54,8 @@ public:
     virtual Size size() const noexcept = 0;
     // Soft: the buffer to draw the next frame into (valid until present()).
     virtual FrameBuffer* backBuffer() noexcept { return nullptr; }
+    // True when the CPU buffer keeps its pixels across presents and the surface accepts partial updates.
+    virtual bool keepsBackBuffer() const noexcept { return false; }
     // Gles2: make the context current on the calling (render) thread, and the entry points to draw with.
     virtual bool makeCurrent() noexcept { return false; }
     virtual const Gles2Api* gles() const noexcept { return nullptr; }

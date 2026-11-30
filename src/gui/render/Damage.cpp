@@ -172,6 +172,10 @@ std::uint64_t FrameDiff::hash(const DrawList& list, const DrawCmd& c) noexcept
     }
     if (c.op == DrawCmd::Op::Text)
     {
+        if (c.textClip.active())
+            h = mix(h, (static_cast<std::uint64_t>(bits(c.textClip.left)) << 32) | bits(c.textClip.right));
+        if (c.scrollPixels != 0)
+            h = mix(h, static_cast<std::uint32_t>(c.scrollPixels));
         const auto s = list.textOf(c);
         std::size_t i = 0;
         for (; i + 8 <= s.size(); i += 8)
@@ -206,10 +210,13 @@ RectF FrameDiff::bounds(const DrawList& list, const DrawCmd& c) const noexcept
         break;
     }
     const float size = theme::textStyle(c.style).size;
+    if (c.textClip.active())
+        return {c.textClip.left - aa, c.rect.y - size, c.textClip.right - c.textClip.left + 2 * aa, 2 * size};
     if (atlas_ == nullptr || atlas_->scale() <= 0)
         return {0, c.rect.y - size, DamageTracker::kCanvasW, 2 * size};
     const float w = atlas_->measure(c.style, list.textOf(c), c.tracking * atlas_->scale()) / atlas_->scale();
-    const float x = c.align == Align::Left ? c.rect.x : c.align == Align::Centre ? c.rect.x - w * 0.5f : c.rect.x - w;
+    const float x = c.rect.x - static_cast<float>(c.scrollPixels) / atlas_->scale() -
+                    (c.align == Align::Left ? 0.0f : c.align == Align::Centre ? w * 0.5f : w);
     const float pad = size * 0.25f + 2.0f; // side bearings, tracking, synthetic bold
     return {x - pad, c.rect.y - size, w + 2 * pad, 2 * size};
 }
@@ -247,7 +254,8 @@ void FrameDiff::diff(const DrawList& now, DamageTracker& out)
     for (std::size_t i = 0; i < cmds.size(); ++i)
     {
         nowHash_[i] = hash(now, cmds[i]);
-        nowBounds_[i] = bounds(now, cmds[i]);
+        nowBounds_[i] =
+            valid_ && i < prevHash_.size() && nowHash_[i] == prevHash_[i] ? prevBounds_[i] : bounds(now, cmds[i]);
         if (cmds[i].op == DrawCmd::Op::Image && cmds[i].image != nullptr)
             nowImages_.push_back({cmds[i].image, cmds[i].rect, cmds[i].image->serial});
     }

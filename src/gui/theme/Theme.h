@@ -43,7 +43,7 @@ inline const tk::TextStyle& textStyle(TextStyleId id) noexcept
     static constexpr const tk::TextStyle* styles[] = {&tk::caption,    &tk::label,  &tk::body,
                                                       &tk::bodyStrong, &tk::title,  &tk::valueS,
                                                       &tk::value,      &tk::valueL, &tk::display};
-    return *styles[static_cast<int>(id)];
+    return *styles[static_cast<int>(baseTextStyle(id))];
 }
 
 // Track palette (UID-056): base colour, or the dim variant for "has content but inactive" / empty chips.

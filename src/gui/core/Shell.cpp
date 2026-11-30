@@ -106,6 +106,9 @@ Shell::Shell(ShellConfig cfg)
     : screens_(required(cfg.screens)), bodies_(required(cfg.bodies)), popups_(cfg.popups), values_(cfg.values),
       measure_(std::move(cfg.measure)), log_(std::move(cfg.log)), commands_(std::move(cfg.commands)), views_(std::move(cfg.views)), nav_(screens_)
 {
+    if (measure_)
+        classicMeasure_ = [this](TextStyleId style, std::string_view text)
+        { return measure_(classicTextStyle(style), text); };
     nav_.setPresenter(this);
     rail_.reserve(L::railCompactMax);
     slideList_.reserve(2048, 16384);
@@ -140,7 +143,9 @@ void Shell::log(const char* fmt, ...) const
 
 UiContext Shell::context(const tokens::Palette& p, double nowMs)
 {
-    return UiContext {p, measure_, nowMs, focus_};
+    const bool classic = p.classic && ! p.hdslave;
+    return UiContext{p,          classic ? classicMeasure_ : measure_,           nowMs, focus_, trackTextSinceMs_,
+                     textScale_, animateTrackText_ ? &trackTextWakeMs_ : nullptr};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -150,7 +155,7 @@ void Shell::enterScreen(double nowMs)
     if (! nav_.hasCurrent())
         return;
     const auto& s = nav_.current();
-    screenSinceMs_ = nowMs;
+    screenSinceMs_ = trackTextSinceMs_ = nowMs;
     screenDirection_ = nav_.lastDirection();
     stripOverride_ = nullptr;
     focus_.screen = s.id;
@@ -238,6 +243,8 @@ void Shell::selectTrack(int t)
     if (t < 1 || t > base::kTracks || t == state_.selectedTrack)
         return;
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
+    if (focus_.screen != "home" && focus_.screen != "trackSetting")
+        trackTextSinceMs_ = nowMs_;
     changedSinceFrame_ = true;
 }
 
@@ -482,9 +489,10 @@ void Shell::updateFrameModels(double nowMs)
     }
 }
 
-void Shell::frame(DrawList& dl, double nowMs)
+void Shell::frame(DrawList& dl, double nowMs, float textScale)
 {
     nowMs_ = nowMs;
+    textScale_ = textScale;
     eraseClosedPopups();
     if (nav_.changes() != seenChanges_)
         enterScreen(nowMs);
@@ -495,8 +503,20 @@ void Shell::frame(DrawList& dl, double nowMs)
 
     const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
                                                                                        : theme::palette(state_.skin);
+    const bool classic = base.classic && ! base.hdslave;
+    // A modal owns the display while it is visible or fading. Background names sit still until it closes.
+    const bool modal = std::any_of(stack_.begin(), stack_.end(),
+                                   [nowMs](const auto& p) { return p->modal() && p->visibleAt(nowMs); }) ||
+                       std::any_of(closing_.begin(), closing_.end(),
+                                   [nowMs](const auto& p) { return p->modal() && nowMs - p->closedMs < tk::motionBaseMs; });
+    const bool animate = classic && ! state_.reduceMotion && ! modal;
+    if (animate && ! animateTrackText_)
+        trackTextSinceMs_ = nowMs;
+    animateTrackText_ = animate;
+    trackTextWakeMs_ = std::numeric_limits<double>::infinity();
     auto ctx = context(base, nowMs);
     dl.setSquareCorners(base.hdslave);
+    dl.setClassicText(classic);
     dl.fill(L::canvas, base.bg);
     if (base.hdslave) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
@@ -505,7 +525,7 @@ void Shell::frame(DrawList& dl, double nowMs)
     const double slowMs = state_.reduceMotion ? 0 : tk::motionSlowMs;
     const float t = theme::ease(theme::progress(nowMs, screenSinceMs_, slowMs));
     const auto bodyPalette = t < 1 ? theme::faded(base, t) : base;
-    UiContext bodyCtx {bodyPalette, measure_, nowMs, focus_};
+    auto bodyCtx = context(bodyPalette, nowMs);
     // During the transition the body is built into a scratch list and re-appended shifted by the slide offset (the
     // DrawList has no transform); otherwise it is built in place.
     const float slide =
@@ -515,6 +535,7 @@ void Shell::frame(DrawList& dl, double nowMs)
     {
         slideList_.clear();
         slideList_.setSquareCorners(base.hdslave);
+        slideList_.setClassicText(classic);
     }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
@@ -531,6 +552,9 @@ void Shell::frame(DrawList& dl, double nowMs)
         body_->build(target, bodyCtx);
     updateStripModel(nowMs); // a body can bind the strip it needs while building
     if (slide != 0)
+    {
+        if (slideList_.scrollingText())
+            dl.markScrollingText();
         for (const auto& c : slideList_.commands())
         {
             const RectF r {c.rect.x + slide, c.rect.y, c.rect.w, c.rect.h};
@@ -541,8 +565,13 @@ void Shell::frame(DrawList& dl, double nowMs)
             else if (c.op == DrawCmd::Op::Image)
                 dl.image(r, *c.image, c.argb);
             else
-                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking);
+            {
+                const auto clip =
+                    c.textClip.active() ? TextClip{c.textClip.left + slide, c.textClip.right + slide} : TextClip{};
+                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking, clip, c.scrollPixels);
+            }
         }
+    }
 
     // The frame regions never animate (UID-015: static chrome).
     const auto headerCtx = state_.skin == theme::Skin::Classic && focus_.screen == "home"
@@ -571,7 +600,7 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
         p->dx = level > 0 && p->kind() == PopupSpec::Kind::List ? L::nestedOffset : 0;
         p->dy = L::popupRise * (1 - e) + p->dx;
         const auto pal = e < 1 ? theme::faded(base, e) : base;
-        UiContext pctx {pal, measure_, nowMs, focus_};
+        auto pctx = context(pal, nowMs);
         p->build(dl, pctx);
         ++level;
     }
@@ -583,7 +612,8 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
             continue;
         draw::scrim(dl, theme::faded(base, e), L::canvas);
         p->dy = L::popupRise * (1 - e) + p->dx;
-        UiContext pctx {theme::faded(base, e), measure_, nowMs, focus_};
+        const auto pal = theme::faded(base, e);
+        auto pctx = context(pal, nowMs);
         p->build(dl, pctx);
     }
     closing_.erase(std::remove_if(closing_.begin(), closing_.end(),
@@ -605,7 +635,7 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
     }
     if (toast_)
     {
-        toast_->tick(nowMs, measure_);
+        toast_->tick(nowMs, ctx.measure);
         if (! toast_->closed)
             toast_->build(dl, ctx);
     }
@@ -613,8 +643,8 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
 
 bool Shell::dirty(double nowMs) const
 {
-    if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
-        statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
+    if (changedSinceFrame_ || nowMs >= trackTextWakeMs_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 ||
+        strip_.dirty(nowMs) || statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view())
         return true;
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))

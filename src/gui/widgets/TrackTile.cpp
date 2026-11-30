@@ -5,6 +5,7 @@
 #include "gui/theme/Glyphs.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -75,36 +76,6 @@ void playbackBadge(DrawList& dl, RectF r, std::uint32_t fill, std::uint32_t ink,
         dl.text(cx, cy, Align::Centre, TextStyleId::ValueS, ink, mode);
 }
 
-// In a sample pad the beginning of a filename identifies the sound. Keep whole UTF-8 characters before the ellipsis.
-std::string_view sampleTitle(std::string_view name, float room, const TextMeasure& measure, char (&out)[96])
-{
-    constexpr auto style = TextStyleId::Value;
-    constexpr std::string_view ellipsis = "…";
-    if (! measure || measure(style, name) <= room)
-        return name;
-    const float ellipsisWidth = measure(style, ellipsis);
-    if (ellipsisWidth > room)
-        return {};
-    float width = 0;
-    std::size_t keep = 0;
-    for (std::size_t end = 0; end < name.size();)
-    {
-        auto next = end;
-        nextCodepoint(name, next);
-        width += measure(style, name.substr(end, next - end));
-        if (width > room)
-            break;
-        end = next;
-        if (end == name.size())
-            return name;
-        if (width + ellipsisWidth <= room && end + ellipsis.size() <= sizeof out)
-            keep = end;
-    }
-    std::memcpy(out, name.data(), keep);
-    std::memcpy(out + keep, ellipsis.data(), ellipsis.size());
-    return {out, keep + ellipsis.size()};
-}
-
 // The SP-16 Classic pad header: joined strips of the stock display (number, type, stretch, loop) in the track's
 // saturated colour, a muted pad's at half strength; the level as short strips along the bottom edge.
 void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileModel& m, const TrackSummary& s,
@@ -138,7 +109,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     {
         constexpr float width = 44 * kPanelPixel;
         // Leave the period and neighbouring strokes distinct in the five-character stretch modes.
-        const float tracking = label.size() > 4 ? 0.3f * kPanelPixel : 0;
+        const float tracking = label.size() > 4 ? 0.25f * kPanelPixel : 0;
         const float gaps = label.empty() ? 0 : static_cast<float>(label.size() - 1);
         const auto style = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::BodyStrong, TextStyleId::Body},
                                     label, width - 6 * kPanelPixel - gaps * tracking);
@@ -195,6 +166,47 @@ std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, Te
     nextCodepoint(name, firstEnd);
     const auto first = name.substr(0, firstEnd);
     return measure(style, first) <= maxW ? first : std::string_view{};
+}
+
+void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, float width, TextStyleId style,
+                         std::uint32_t ink, std::string_view name, float tracking)
+{
+    if (ctx.palette.classic && ! ctx.palette.hdslave)
+    {
+        if (width <= 0)
+            return;
+        int scrollPixels = 0;
+        const float distance = textW(ctx, style, name) - width;
+        if (distance > 0 && ctx.trackTextWakeMs != nullptr)
+        {
+            dl.markScrollingText();
+            constexpr double pauseMs = 1200, pixelMs = 1000.0 / 30;
+            // Advance by a whole surface pixel so the glyph run moves as a unit. Absolute step times keep
+            // the cadence across late frames and never request frames for an unchanged position.
+            const auto pixels = static_cast<int>(std::ceil(distance * ctx.textScale));
+            const double end = pauseMs + pixelMs * pixels;
+            const double cycle = end + pauseMs;
+            constexpr double clockToleranceMs = 0.0001; // avoid missing a pixel boundary to round-off
+            const double elapsed = std::max(0.0, ctx.nowMs - ctx.trackTextSinceMs);
+            const double phase = std::fmod(elapsed + clockToleranceMs, cycle);
+            double next = cycle;
+            if (phase < pauseMs)
+                next = pauseMs + pixelMs;
+            else if (phase < end)
+            {
+                const double step = std::floor((phase - pauseMs) / pixelMs);
+                scrollPixels = static_cast<int>(step);
+                next = pauseMs + (step + 1) * pixelMs;
+            }
+            else
+                scrollPixels = pixels;
+            *ctx.trackTextWakeMs = std::min(*ctx.trackTextWakeMs, ctx.nowMs + (next - phase));
+        }
+        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels);
+        return;
+    }
+    char buf[96];
+    dl.text(x, y, Align::Left, style, ink, middleTruncate(name, width, style, ctx.measure, buf, sizeof buf), tracking);
 }
 
 void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTileModel& m)
@@ -284,20 +296,16 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             nameW -= w + 8;
         }
         const auto style = p.hdslave || sample ? TextStyleId::Value : TextStyleId::Title;
-        char buf[96];
         float tracking = 0;
-        const auto name = sample ? sampleTitle(s.name, nameW, ctx.measure, buf)
-                                 : middleTruncate(s.name, nameW, style, ctx.measure, buf, sizeof buf);
-        if (stock && ! setting && s.typeBadge == "MIDI" && ctx.measure && name.size() > 1)
+        if (stock && ! setting && s.typeBadge == "MIDI" && ctx.measure && s.name.size() > 1)
         {
             // Spend spare width on the name. The byte count also leaves enough room for multibyte characters.
-            const float spare = nameW - ctx.measure(style, name);
-            tracking = std::clamp(spare / static_cast<float>(name.size() - 1), 0.0f, 1.6f);
+            const float spare = nameW - ctx.measure(style, s.name);
+            tracking = std::clamp(spare / static_cast<float>(s.name.size() - 1), 0.0f, 1.6f);
         }
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = stockHome ? (sample ? 46 : 44) * kPanelPixel : (p.hdslave ? 73 : 72);
-        dl.text(nameX, b.y + nameY, Align::Left, style,
-                s.missing ? p.text3 : p.text1, name, tracking);
+        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing ? p.text3 : p.text1, s.name, tracking);
     }
 
     // One thin outline inside the tile (1 device px at x0.625, as on MIXER): the track colour when

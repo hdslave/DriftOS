@@ -9,7 +9,8 @@ namespace gui
 {
 namespace
 {
-constexpr std::uint32_t kFormat = 3; // v1's atlas cache format
+constexpr std::uint32_t kLegacyFormat = 3;
+constexpr std::uint32_t kFormat = 4;
 constexpr char kMagic[8] = {'S', 'X', 'A', 'T', 'L', 'A', 'S', '\0'};
 constexpr std::size_t kStyles = static_cast<std::size_t>(TextStyleId::Count);
 static_assert(std::is_trivially_copyable_v<GlyphAtlas::Glyph> && sizeof(GlyphAtlas::Glyph) == 20);
@@ -90,7 +91,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     float fileScale = 0;
     std::int32_t w = 0, h = 0;
     if (in.size() < 8 + 8 + 8 || ! get(magic, 8) || std::memcmp(magic, kMagic, 8) != 0 || ! get(&format, 4) ||
-        format != kFormat || ! get(&endian, 4) || endian != 0x01020304u)
+        (format != kLegacyFormat && format != kFormat) || ! get(&endian, 4) || endian != 0x01020304u)
         return error = "atlas " + path + ": not an atlas of this format", false;
     std::uint64_t stored = 0;
     std::memcpy(&stored, in.data() + in.size() - 8, 8);
@@ -100,10 +101,13 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         return error = "atlas " + path + ": written for another scale", false;
     std::array<StyleMetrics, kStyles> metrics{};
     std::array<StyleGlyphs, kStyles> styles{};
-    if (! get(&w, 4) || ! get(&h, 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192 || ! get(metrics.data(), sizeof metrics))
+    const std::size_t styleCount = format == kFormat ? kStyles : kBaseTextStyles;
+    if (! get(&w, 4) || ! get(&h, 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
+        ! get(metrics.data(), styleCount * sizeof(StyleMetrics)))
         return error = "atlas " + path + ": truncated", false;
-    for (auto& st : styles)
+    for (std::size_t i = 0; i < styleCount; ++i)
     {
+        auto& st = styles[i];
         std::uint32_t n = 0;
         if (! get(st.direct.data(), sizeof st.direct) || ! get(&n, 4) || n > 4096)
             return error = "atlas " + path + ": truncated", false;
@@ -135,6 +139,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     metrics_ = metrics;
     width_ = w;
     height_ = h;
+    hasClassicStyles_ = format == kFormat;
     scale_ = fileScale;
     key_ = key;
     path_ = path;
@@ -143,7 +148,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
 
 const GlyphAtlas::Glyph* GlyphAtlas::find(TextStyleId style, char32_t cp) const noexcept
 {
-    const auto& st = styles_[static_cast<std::size_t>(style)];
+    const auto& st = styles_[styleIndex(style)];
     if (cp >= kDirectFirst && cp <= kDirectLast)
         return &st.direct[cp - kDirectFirst];
     const auto it = std::lower_bound(st.symbols.begin(), st.symbols.end(), cp,
@@ -168,8 +173,9 @@ float GlyphAtlas::measure(TextStyleId style, std::string_view utf8, float tracki
 std::size_t GlyphAtlas::glyphCount() const noexcept
 {
     std::size_t n = 0;
-    for (const auto& st : styles_)
-        n += st.direct.size() + st.symbols.size();
+    const std::size_t styleCount = hasClassicStyles_ ? kStyles : kBaseTextStyles;
+    for (std::size_t i = 0; i < styleCount; ++i)
+        n += styles_[i].direct.size() + styles_[i].symbols.size();
     return n;
 }
 

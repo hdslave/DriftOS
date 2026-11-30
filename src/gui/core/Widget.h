@@ -43,6 +43,9 @@ struct UiContext
     const TextMeasure& measure;
     double nowMs;
     FocusState& focus;
+    double trackTextSinceMs = 0;
+    float textScale = 0.625f;
+    double* trackTextWakeMs = nullptr; // earliest redraw requested by a scrolling name, null when motion is reduced
 };
 
 class Widget

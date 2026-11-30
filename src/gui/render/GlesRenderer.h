@@ -12,8 +12,8 @@
 // Scale: the canvas (1280 × 768 lpx) is drawn at the atlas's scale, centred in the surface; the letterbox takes the
 // canvas background (the first full-canvas fill). Glyphs are rasterised offline at that scale, so text stays exact.
 //
-// Damage: a frame in which nothing changed is neither drawn nor presented (gui/render/Damage.h). A changed frame is
-// redrawn in full: the surface does not report the back buffer's age, so partial redraws are not safe.
+// Damage: idle frames are skipped. While text scrolls, a retained texture keeps the previous scene. Damage is
+// scissored into that texture, then one textured triangle presents it to the window's fresh back buffer.
 //
 // Render thread = the UI thread, with the surface's context current (makeCurrent at creation and before each frame).
 #pragma once

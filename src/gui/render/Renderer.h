@@ -4,8 +4,8 @@
 // platform picks the backend (hal::Display); the app falls back to soft when a GL backend cannot start.
 //
 // Damage (gui/render/Damage.h): every backend skips frames in which nothing changed (a vsynced backend then still paces
-// to 60 Hz); soft redraws only what changed (clipping and a partial present), GLES2 redraws a changed frame in full
-// (hal::RenderSurface reports no buffer age; gui/render/GlesRenderer.h). setDamageTracking(false) redraws every frame.
+// to 60 Hz). Software can redraw and present damaged regions. During text scrolling, GLES2 retains a backing frame
+// and renders damage into it before copying it to the window. setDamageTracking(false) redraws every frame.
 #pragma once
 
 #include "gui/render/Damage.h"
@@ -27,7 +27,7 @@ struct FrameTiming
 {
     double rasterMs = 0;     // CPU time to turn the DrawList into pixels or GL commands
     double presentMs = 0;    // swap / XPutImage until the frame is handed over
-    long damagedPixels = -1; // surface pixels redrawn this frame (0 = nothing changed, -1 = backend does not say)
+    long damagedPixels = -1; // scene redraw area before presentation (0 = unchanged, -1 = unknown)
 };
 
 // Canvas (1280 x 768 lpx) -> surface pixels: uniform scale, centred, letterbox filled by the caller's bg.

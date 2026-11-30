@@ -3,10 +3,8 @@
 // happens at run time: the atlases are built offline (resources/atlas/README.md) and layout is a table lookup per code
 // point.
 //
-// The file format is v1's atlas cache (format 3): magic, format, endianness tag, provenance key, scale, size, the style
-// metrics, per style the direct table (U+0020…U+017F) and the sorted symbol list (gui/render/Charset.h), the pixels and
-// an FNV-1a checksum over everything before it. The atlases in resources/atlas were written by v1's builder (Inter
-// and the DejaVu symbol subset of resources/fonts), so v2 draws v1's glyph bitmaps pixel for pixel.
+// Format 4 extends the v1 cache (format 3) with the Classic styles. Both store a header, style metrics, per-style
+// glyph tables (gui/render/Charset.h), coverage pixels and an FNV-1a checksum. Old atlases use the base type styles.
 // load() allocates (message thread); find/measure never do.
 #pragma once
 
@@ -57,7 +55,7 @@ public:
     static constexpr float kScales[] = {0.625f, 1.0f};
 
     const Glyph* find(TextStyleId style, char32_t cp) const noexcept;
-    const StyleMetrics& metrics(TextStyleId s) const noexcept { return metrics_[static_cast<std::size_t>(s)]; }
+    const StyleMetrics& metrics(TextStyleId s) const noexcept { return metrics_[styleIndex(s)]; }
     float measure(TextStyleId style, std::string_view utf8, float trackingPx = 0) const noexcept; // surface pixels
     float scale() const noexcept { return scale_; }
 
@@ -76,6 +74,11 @@ public:
     static constexpr std::string_view kFontSet = "inter-4.1";
 
 private:
+    std::size_t styleIndex(TextStyleId style) const noexcept
+    {
+        return static_cast<std::size_t>(hasClassicStyles_ ? style : baseTextStyle(style));
+    }
+
     struct StyleGlyphs
     {
         std::array<Glyph, kDirectLast - kDirectFirst + 1> direct{};
@@ -86,6 +89,7 @@ private:
     std::array<StyleMetrics, static_cast<std::size_t>(TextStyleId::Count)> metrics_{};
     std::vector<std::uint8_t> pixels_;
     int width_ = 0, height_ = 0;
+    bool hasClassicStyles_ = false;
     float scale_ = 1;
     std::uint64_t key_ = 0;
     std::string path_;

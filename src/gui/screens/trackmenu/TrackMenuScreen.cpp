@@ -693,11 +693,7 @@ private:
             return;
         }
         if (s.hasContent && ! s.name.empty())
-        {
-            char buf[96];
-            const auto name = TrackTile::middleTruncate(s.name, 536, TextStyleId::Title, ctx.measure, buf, sizeof buf);
-            dl.text(32, 224, Align::Left, TextStyleId::Title, s.missing ? p.text3 : p.text1, name);
-        }
+            TrackTile::drawName(dl, ctx, 32, 224, 536, TextStyleId::Title, s.missing ? p.text3 : p.text1, s.name);
         else
             dl.text(32, 224, Align::Left, TextStyleId::Title, p.text3, "----");
     }

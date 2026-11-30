@@ -65,10 +65,10 @@ void splitItem(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const R
         else if (p.classic) // the stock display's black well
             dl.fill({cx - r.w / 4 + 6, r.y + 32, r.w / 2 - 12, 35}, p.bg, 2);
         // Keep the four Classic readouts on one type scale, centred inside their wells.
-        dl.text(cx, r.y + 20, Align::Centre, captionStyle, cap, i == 0 ? capA : capB);
+        dl.text(cx, r.y + (stock ? 19.2f : 20.0f), Align::Centre, captionStyle, cap, i == 0 ? capA : capB);
         const auto style = stock ? fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, v, r.w / 2 - 24)
                                  : fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, v, r.w / 2 - 12);
-        dl.text(cx, r.y + (stock ? 50 : 52), Align::Centre, style, val, v);
+        dl.text(cx, r.y + (stock ? 52.8f : 52.0f), Align::Centre, style, val, v);
     }
 }
 
@@ -120,9 +120,13 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             p.classic ? TextStyleId::Body
                       : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP", readoutW),
             p.text2, "BAR:BEAT:STEP");
-    dl.text(readoutX, p.classic ? 111 : L::valueY, Align::Left,
-            fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, m.position, readoutW),
-            m.playing ? p.play : p.text1, m.position);
+    const bool classic = p.classic && ! p.hdslave;
+    const auto positionStyle =
+        classic ? fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.position, readoutW)
+                : fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, m.position,
+                           readoutW);
+    dl.text(readoutX, p.classic ? 111 : L::valueY, Align::Left, positionStyle, m.playing ? p.play : p.text1,
+            m.position);
 
     switch (m.kind)
     {
@@ -177,11 +181,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             right = badgeLeft(dl, p, ctx.measure, right, r.y + 23, m.stretchBadge, p.text2, false) - 6;
         if (! m.typeBadge.empty())
             right = badgeLeft(dl, p, ctx.measure, right, r.y + 23, m.typeBadge, p.text2, false) - 6;
-        char buf[96];
-        const auto name = TrackTile::middleTruncate(m.trackName.empty() ? std::string_view("No sample") : m.trackName,
-                                                    right - 8 - nameX, TextStyleId::Title, ctx.measure, buf,
-                                                    sizeof buf);
-        dl.text(nameX, r.y + 36, Align::Left, TextStyleId::Title, m.trackName.empty() ? p.text3 : p.text1, name);
+        const auto name = m.trackName.empty() ? std::string_view("No sample") : m.trackName;
+        TrackTile::drawName(dl, ctx, nameX, r.y + 36, right - 8 - nameX, TextStyleId::Title,
+                            m.trackName.empty() ? p.text3 : p.text1, name);
         break;
     }
     case ContextBarKind::TrackTypeBypass:

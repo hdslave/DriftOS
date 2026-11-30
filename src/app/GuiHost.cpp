@@ -14,6 +14,7 @@
 #include "gui/screens/Screens.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 
@@ -30,6 +31,29 @@ public:
     std::uint32_t* pixels() noexcept override { return px_.data(); }
     int stridePixels() const noexcept override { return w_; }
     bool present() override { return blit(); }
+    bool presentRects(std::span<const gui::IRect> rects) override
+    {
+        if (surface_ == nullptr || ! surface_->keepsBackBuffer())
+            return blit();
+        auto* fb = surface_->backBuffer();
+        if (fb == nullptr || fb->pixels == nullptr || fb->format != hal::PixelFormat::Xrgb8888 ||
+            fb->size != hal::Size{w_, h_})
+            return blit(); // a full copy fills the letterbox as well
+        std::array<hal::Rect, gui::DamageTracker::kMaxRects> damage{};
+        std::size_t count = 0;
+        for (const auto& r : rects)
+        {
+            for (int y = r.y0; y < r.y1; ++y)
+            {
+                auto* row = static_cast<std::uint8_t*>(fb->pixels) + static_cast<std::ptrdiff_t>(y) * fb->strideBytes;
+                std::memcpy(row + r.x0 * sizeof(std::uint32_t), px_.data() + static_cast<std::size_t>(y) * w_ + r.x0,
+                            static_cast<std::size_t>(r.x1 - r.x0) * sizeof(std::uint32_t));
+            }
+            damage[count++] = {r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0};
+        }
+        surface_->present({damage.data(), count});
+        return true;
+    }
     std::string describe() const override { return "offscreen canvas → surface"; }
     void setSurface(hal::RenderSurface* s) noexcept { surface_ = s; }
     const std::vector<std::uint32_t>& canvas() const noexcept { return px_; }
@@ -216,7 +240,7 @@ bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)
         error = "no software renderer";
         return false;
     }
-    renderer_->setDamageTracking(false); // the window copy is full anyway; skipping idle frames saves the CPU
+    renderer_->setDamageTracking(false); // enabled for small text updates in frame()
     APP_LOG_INFO("gui", "canvas %d x %d (atlas %.3f) in a %d x %d surface", canvasW_, canvasH_,
                  static_cast<double>(scale), surfaceSize_.width, surfaceSize_.height);
     return true;
@@ -260,12 +284,15 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     if (blank)
         dl_.fill({0, 0, 1280, 768}, 0xFF000000u); // lint-ok: the canvas
     else
-        shell_->frame(dl_, nowMs);
+        shell_->frame(dl_, nowMs, atlas_.scale());
     if (unblank)
         renderer_->invalidate();
     blanked_ = blank;
     if (presenter_ != nullptr)
+    {
         presenter_->setSurface(&surface);
+        renderer_->setDamageTracking(dl_.scrollingText());
+    }
     gui::FrameTiming timing;
     renderer_->render(dl_, timing);
     ++drawn_;

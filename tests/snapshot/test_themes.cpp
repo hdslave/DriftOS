@@ -11,6 +11,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace
@@ -265,7 +266,10 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
     CHECK(fx.values.get("ui.theme", 0) == 3);
     REQUIRE(fx.shell->state().skin == Skin::Classic);
     const auto& dl = fx.settle();
-    CHECK(textCmd(dl, "SP-16 CLASSIC") != nullptr);
+    const auto* themeName = textCmd(dl, "SP-16 CLASSIC");
+    REQUIRE(themeName != nullptr);
+    CHECK(themeName->align == gui::Align::Left);
+    CHECK(themeName->style == gui::classicTextStyle(themeName->style));
     REQUIRE_FALSE(dl.commands().empty());
     CHECK(dl.commands()[0].argb == gui::tokens::classic.bg);
     CHECK(images(dl) == 0); // no artwork: the stock display's flat surfaces
@@ -292,8 +296,14 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with
     // Track 1's number strip in the saturated red; track 2's colour strip in its orange.
     CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 36, 28}, 0xFFF04A3Au));
     CHECK(hasFillColour(dl, 0xFFF2672Bu));
-    // The stock cursor on the selected pad: a text-1 frame inside it (top edge 3 lpx).
-    CHECK(hasFill(dl, {pad.x + 1, pad.y + 1, pad.w - 2, 3}, p.text1));
+    // The selected pad carries a two-pixel frame, with the lower right cut at an angle.
+    const auto img = snapshot::render(dl, 800, 480);
+    const auto pixel = [&](int x, int y) { return img.px[static_cast<std::size_t>(y * img.w + x)]; };
+    const auto ring = p.text1 & 0xffffffu;
+    CHECK(pixel(22, 319) == ring);
+    CHECK(pixel(182, 375) == ring);
+    CHECK(pixel(186, 380) != ring);
+    CHECK(pixel(170, 380) == ring);
     CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
 }
 
@@ -409,14 +419,21 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     }
 }
 
-TEST_CASE("snapshot.theme: Classic HOME fits a sample title beside its take badge", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its take badge", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
     fx.shell->state().skin = Skin::Classic;
     auto& sample = fx.shell->state().tracks[0];
     sample.name = "Kick éééééééééééééééééééééé tail";
     sample.muted = sample.unsavedTake = true;
-    const auto& dl = fx.settle();
+    const double start = fx.now;
+    const auto frame = [&](double elapsed) -> const gui::DrawList&
+    {
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, start + elapsed);
+        return fx.dl;
+    };
+    const auto& dl = frame(0);
     const auto image = snapshot::render(dl, 800, 480);
     CHECK(image.px[(318 + 30) * image.w + 18 + 8] == (gui::tokens::classic.surface2 & 0xffffffu));
     const auto* take = textCmd(dl, "UNSAVED TAKE");
@@ -424,21 +441,65 @@ TEST_CASE("snapshot.theme: Classic HOME fits a sample title beside its take badg
     REQUIRE(take != dl.commands().data());
     const auto& badge = *(take - 1);
     REQUIRE(badge.op == DrawCmd::Op::Fill);
-    for (const auto& c : dl.commands())
-        if (c.op == DrawCmd::Op::Text && dl.textOf(c).starts_with("Kick"))
-        {
-            const auto shown = dl.textOf(c);
-            REQUIRE(shown.ends_with("…"));
-            const auto prefix = shown.substr(0, shown.size() - std::string_view("…").size());
-            CHECK(sample.name.starts_with(prefix));
-            for (std::size_t i = 0; i < prefix.size();)
-                CHECK(gui::nextCodepoint(prefix, i) != 0xfffd);
-            CHECK(c.style == gui::TextStyleId::Value);
-            CHECK(c.tracking == 0);
-            CHECK(c.rect.x + snapshot::measure(c.style, shown) <= badge.rect.x - 8);
-            return;
-        }
-    FAIL("missing sample title");
+    const auto* title = textCmd(dl, sample.name);
+    REQUIRE(title != nullptr);
+    REQUIRE(title->textClip.active());
+    CHECK(title->style == gui::TextStyleId::ClassicValue);
+    CHECK(title->textClip.right <= badge.rect.x - 8);
+    const float head = title->textClip.left, right = title->textClip.right;
+    CHECK(title->rect.x == head);
+    CHECK(title->scrollPixels == 0);
+    CHECK(dl.scrollingText());
+    CHECK_FALSE(fx.shell->dirty(start + 1200));
+    CHECK(fx.shell->dirty(start + 1234));
+
+    title = textCmd(frame(1801), sample.name);
+    REQUIRE(title != nullptr);
+    CHECK(title->rect.x == head);
+    CHECK(title->textClip.left == head);
+    CHECK(title->textClip.right == right);
+    CHECK(title->scrollPixels == 18);
+    title = textCmd(frame(1810), sample.name);
+    REQUIRE(title != nullptr);
+    CHECK(title->rect.x == head);
+    CHECK(title->scrollPixels == 18);
+
+    const float overflow = snapshot::measure(title->style, sample.name) - (right - head);
+    const float pixels = std::ceil(overflow * 0.625f);
+    const double end = 1200 + static_cast<double>(pixels) * (1000.0 / 30);
+    const auto* tail = textCmd(frame(end + 100), sample.name);
+    REQUIRE(tail != nullptr);
+    CHECK(tail->scrollPixels == static_cast<int>(pixels));
+    const double reset = end + 1200;
+    tail = textCmd(frame(reset - 1), sample.name);
+    REQUIRE(tail != nullptr);
+    CHECK(tail->scrollPixels == static_cast<int>(pixels));
+    const auto* restarted = textCmd(frame(reset + 1), sample.name);
+    REQUIRE(restarted != nullptr);
+    CHECK(restarted->scrollPixels == 0);
+    const auto* scrollingAgain = textCmd(frame(reset + 1800), sample.name);
+    REQUIRE(scrollingAgain != nullptr);
+    CHECK(scrollingAgain->scrollPixels > 0);
+
+    fx.shell->state().reduceMotion = true;
+    title = textCmd(frame(reset + 1850), sample.name);
+    REQUIRE(title != nullptr);
+    CHECK(title->rect.x == head);
+    CHECK(title->scrollPixels == 0);
+    CHECK(title->textClip.right == right);
+    CHECK_FALSE(fx.dl.scrollingText());
+
+    fx.shell->state().reduceMotion = false;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    CHECK_FALSE(frame(reset + 2200).scrollingText());
+    hal::ControlEvent back;
+    back.kind = Kind::Press;
+    back.control = hal::Control::Back;
+    fx.shell->dispatch(back, start + reset + 2200);
+    CHECK(frame(reset + 2500).scrollingText());
+    const auto* afterModal = textCmd(fx.dl, sample.name);
+    REQUIRE(afterModal != nullptr);
+    CHECK(afterModal->scrollPixels == 0);
 }
 
 TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MIDI names room", "[snapshot][theme]")
@@ -456,7 +517,7 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
         REQUIRE(badge != dl.commands().data());
         const auto& face = *(badge - 1);
         REQUIRE(face.op == DrawCmd::Op::Fill);
-        CHECK(badge->style == gui::TextStyleId::ValueS);
+        CHECK(badge->style == gui::TextStyleId::ClassicValueS);
         CHECK(badge->rect.x == face.rect.x + face.rect.w / 2);
         CHECK(badge->tracking >= 0);
         CHECK(snapshot::measure(badge->style, label) + badge->tracking * 3 <= face.rect.w - 6 * 1.6f);
@@ -467,17 +528,10 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
 
     const std::string longName(120, 'W');
     fx.shell->state().tracks[9].name = longName;
-    const auto& renamed = fx.settle();
-    for (const auto& c : renamed.commands())
-        if (c.op == DrawCmd::Op::Text && renamed.textOf(c).starts_with("W"))
-        {
-            const auto shown = renamed.textOf(c);
-            REQUIRE(shown.find("…") != std::string_view::npos);
-            CHECK(snapshot::measure(c.style, shown) + c.tracking * static_cast<float>(shown.size() - 1)
-                  <= classicPad(10).w - 24);
-            return;
-        }
-    FAIL("missing MIDI track name");
+    const auto* renamed = textCmd(fx.settle(), longName);
+    REQUIRE(renamed != nullptr);
+    REQUIRE(renamed->textClip.active());
+    CHECK(renamed->textClip.right - renamed->textClip.left <= classicPad(10).w - 24);
 }
 
 TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")

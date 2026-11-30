@@ -29,6 +29,7 @@
 
 #include <array>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -58,7 +59,7 @@ public:
     Shell(const Shell&) = delete;
     Shell& operator= (const Shell&) = delete;
 
-    void frame(DrawList&, double nowMs);
+    void frame(DrawList&, double nowMs, float textScale = 0.625f);
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs) const;
 
@@ -138,6 +139,7 @@ private:
     const PopupRegistry* popups_;
     ParamSource* values_;
     TextMeasure measure_;
+    TextMeasure classicMeasure_;
     std::function<void(const std::string&)> log_;
     std::function<bool(const UiCommand&)> commands_;
     std::function<const void*(std::string_view)> views_;
@@ -157,6 +159,9 @@ private:
 
     std::uint32_t seenChanges_ = 0;
     double nowMs_ = 0, screenSinceMs_ = -1e9, pressedAtMs_ = -1e9;
+    double trackTextSinceMs_ = 0, trackTextWakeMs_ = std::numeric_limits<double>::infinity();
+    float textScale_ = 0.625f;
+    bool animateTrackText_ = false;
     int screenDirection_ = 0;
     DrawList slideList_ {};
     bool changedSinceFrame_ = true;
