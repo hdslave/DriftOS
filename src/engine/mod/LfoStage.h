@@ -57,6 +57,7 @@ struct LfoParams // [scene][track]; the catalogue's defaults
     params::ParamId envelopeDestination = kNoDest, aftertouchDestination = kNoDest;
     std::int8_t envelopeDepth = 0, aftertouchDepth = 0;
     std::uint8_t envelopeDecay = 64;
+    bool useAftertouchMappings = false;
 
     static LfoParams fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2 = kNoDest,
                                params::ParamId envelope = kNoDest, params::ParamId aftertouch = kNoDest) noexcept;

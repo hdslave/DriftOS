@@ -150,25 +150,55 @@ base::Result<Saved> exportScene(const model::Project& project, int scene, std::s
     return pack(project, scene, name, folder, sp::kScenePackExtension, fileOf);
 }
 
-bool importScene(edit::CommandBus& bus, int scene, const model::Project& imported)
+bool importScene(edit::CommandBus& bus, int scene, const model::Project& imported, bool* pressureConflict)
 {
+    if (pressureConflict != nullptr)
+        *pressureConflict = false;
     if (scene < 0 || scene >= base::kScenes)
         return false;
     const auto& p = bus.project();
-    const auto& incoming = imported.scenes[0];
+    auto incoming = std::make_unique<model::Scene>(imported.scenes.front());
     auto group = std::make_unique<edit::CommandGroup>("IMPORT SCENE");
+    const auto usesPressureMappings = [](const model::Scene& candidate) {
+        return std::any_of(candidate.tracks.begin(), candidate.tracks.end(), [](const model::Track& track) {
+            return track.type == model::TrackType::Sample && track.lfo.useAftertouchMappings;
+        });
+    };
+    const auto& incomingRanges = imported.ribbon.aftertouch;
+    if (usesPressureMappings(*incoming) && p.ribbon.aftertouch != incomingRanges)
+    {
+        const bool existingRanges = std::any_of(p.ribbon.aftertouch.begin(), p.ribbon.aftertouch.end(),
+                                                [](const auto& range) { return ! range.target.empty(); });
+        bool otherScenesUseMappings = false;
+        for (int i = 0; i < base::kScenes && ! otherScenesUseMappings; ++i)
+            otherScenesUseMappings = i != scene && usesPressureMappings(p.scenes[static_cast<std::size_t>(i)]);
+        if (! existingRanges && ! otherScenesUseMappings)
+        {
+            auto settings = std::make_unique<model::RibbonSettings>(p.ribbon);
+            settings->aftertouch = incomingRanges;
+            group->add(edit::makeExchange("IMPORT AFTERTOUCH MAPPINGS", ribbonValue(), std::move(settings)));
+        }
+        else
+        {
+            for (auto& track : incoming->tracks)
+                if (track.type == model::TrackType::Sample)
+                    track.lfo.useAftertouchMappings = false;
+            if (pressureConflict != nullptr)
+                *pressureConflict = true;
+        }
+    }
     auto pool = p.samples;
-    for (const auto& t : incoming.tracks)
+    for (const auto& t : incoming->tracks)
         if (! t.playback.sample.empty() && p.sample(t.playback.sample) == nullptr)
             if (const auto* ref = imported.sample(t.playback.sample);
                 ref != nullptr && std::none_of(pool.begin(), pool.end(), [&](const auto& r) { return r.id == ref->id; }))
                 pool.push_back(*ref);
     if (pool.size() != p.samples.size())
         group->add(edit::makeSetValue("IMPORT SCENE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
-    if (incoming == p.scenes[static_cast<std::size_t>(scene)] && group->empty())
+    if (*incoming != p.scenes[static_cast<std::size_t>(scene)])
+        group->add(edit::makeExchange("IMPORT SCENE", edit::sceneSlot(base::SceneIndex {scene}), std::move(incoming)));
+    if (group->empty())
         return false;
-    group->add(edit::makeExchange("IMPORT SCENE", edit::sceneSlot(base::SceneIndex {scene}),
-                                  std::make_unique<model::Scene>(incoming)));
     bus.execute(std::move(group));
     return true;
 }

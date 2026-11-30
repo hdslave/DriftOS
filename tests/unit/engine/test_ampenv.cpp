@@ -640,3 +640,54 @@ TEST_CASE("ampenv.notes: an Off releases only the note it names; AllOff releases
     render(shot, g, 4);
     CHECK(shot.stage() == AmpEnvStage::Hold);
 }
+
+TEST_CASE("ampenv: optional decay runs through hold and release and resets on a new trigger", "[ampenv]")
+{
+    auto params = envParams(0, 128, 128);
+    params.decay = 1; // 10 ms to −60 dB around the sustain gain
+    params.sustain = 64;
+    auto env = make(params);
+    env.trigger(hit(0), true);
+    env.release(kBlock / 2);
+    std::vector<float> g;
+    render(env, g, 8);
+    const double sustain = std::pow(64.0 / 127.0, 2.0);
+    const double peak = dsp::GainLaw::gain(127);
+    CHECK(env.stage() == AmpEnvStage::Release);
+    CHECK(g[440] == Catch::Approx(peak * (sustain + (1.0 - sustain) * 0.001)).margin(1e-5));
+    const float before = g.back();
+    env.trigger(hit(0), true);
+    g.clear();
+    const int ramp = engine::mod::AmpEnvTables::kDeclickFrames;
+    render(env, g, (ramp + kBlock - 1) / kBlock);
+    CHECK(g.front() > before);
+    CHECK(g[static_cast<std::size_t>(ramp - 1)] == Catch::Approx(peak));
+}
+
+TEST_CASE("ampenv: decay and sustain edits affect a held note without retriggering", "[ampenv]")
+{
+    auto p = envParams(0, 128, 128);
+    AmpEnvelope env = make(p);
+    env.trigger(hit(0), false);
+    std::vector<float> gain;
+    render(env, gain, 1);
+    const float peak = gain.back();
+
+    p.decay = 1;
+    env.setParams(p, 120.0);
+    render(env, gain, 3);
+    const float beforeOff = gain.back();
+    CHECK(beforeOff < peak * 0.1f);
+
+    p.decay = 0;
+    env.setParams(p, 120.0);
+    render(env, gain, 2);
+    CHECK(gain.back() == beforeOff);
+
+    p.decay = 1;
+    p.sustain = 127;
+    env.setParams(p, 120.0);
+    render(env, gain, 8);
+    CHECK(gain.back() > peak * 0.999f);
+    CHECK(env.stage() == AmpEnvStage::Hold);
+}

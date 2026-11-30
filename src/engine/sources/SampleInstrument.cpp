@@ -59,10 +59,11 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
 
 void SampleInstrument::setPlayback(const voice::PlaybackParams& p) noexcept
 {
+    const bool changeDirection = base_.region.reverse != p.region.reverse;
     base_ = p;
     const auto resolved = locks_.resolve(base_, 0, nullptr, nullptr); // held locks stay on the sounding note
     basePitch_ = resolved.pitchCents;
-    voice_.update(withNoteSlice(resolved));
+    voice_.update(withNoteSlice(resolved), changeDirection);
 }
 
 // The slice an On plays (−1 = the track's region). A slice lock with change Hold / Glide stays for the following

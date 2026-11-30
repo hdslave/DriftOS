@@ -62,6 +62,8 @@ TrackImage trackImageOf(const model::Track& t) noexcept
     e.hold = clampTo<std::uint8_t>(t.ampEnv.hold * kEnvTimeMax, 0, kEnvTimeMax);
     e.release = clampTo<std::uint8_t>(t.ampEnv.release * kEnvTimeMax, 0, kEnvTimeMax);
     e.velocity = clampTo<std::uint8_t>(t.ampEnv.volume, 0, kKnobMax);
+    e.decay = clampTo<std::uint8_t>(t.ampEnv.decay, 0, kKnobMax);
+    e.sustain = clampTo<std::uint8_t>(t.ampEnv.sustain, 0, kKnobMax);
     e.velocitySensitive = t.ampEnv.velocitySensitive;
     e.retrigger = t.ampEnv.retrigger;
     e.sync = t.ampEnv.sync;

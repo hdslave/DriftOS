@@ -208,7 +208,12 @@ public:
         if (! im)
             return done(false, im.error().message);
         const int scene = currentScene();
-        if (! domain::packages::importScene(doc_.bus(), scene, *im.value().project))
+        bool pressureConflict = false;
+        const bool changed = domain::packages::importScene(doc_.bus(), scene, *im.value().project, &pressureConflict);
+        if (pressureConflict)
+            return done(true, changed ? "Scene imported. Its aftertouch mappings conflict with this project and are off."
+                                      : "Scene already imported with its conflicting aftertouch mappings off.");
+        if (! changed)
             return done(true, "SCENE " + std::to_string(scene + 1) + " already holds " + entry.name);
         done(true, "Imported " + im.value().folder + " into SCENE " + std::to_string(scene + 1));
     }

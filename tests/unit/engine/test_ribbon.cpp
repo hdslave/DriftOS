@@ -956,3 +956,39 @@ TEST_CASE("ribbon.repeat: ApplyTo::AllTracks with no pad held fires across all 1
     CHECK(bursts >= 4);
     CHECK(r.droppedHits() == 0);
 }
+
+TEST_CASE("ribbon: pad mappings combine offsets and glide back to the active base", "[ribbon]")
+{
+    Ribbon ribbon;
+    engine::mod::ModMatrix matrix;
+    constexpr auto bank = model::kAftertouchMappings;
+    constexpr auto source = ModSource::AftertouchMappings;
+    ribbon.setItem(bank, 0, {ParamId::TrackVolume, 0.8f, 0.2f});
+    ribbon.prepare(base::kEngineRate);
+    ribbon.setItem(bank, 6, {ParamId::EnvAttack, 0.0f, 0.25f});
+    ribbon.setItem(bank, 7, {ParamId::EnvAttack, 0.25f, 0.75f});
+    std::array<std::uint8_t, engine::kTracks> pressure {};
+    pressure[0] = 127;
+    pressure[1] = 127;
+    ribbon.publishPadMappings(matrix, pressure, 1);
+    CHECK(matrix.value(0, ParamId::TrackVolume).apply(1.0f) == Catch::Approx(0.65f));
+    CHECK(matrix.contribution(0, ParamId::EnvAttack, source) == Catch::Approx(0.75f));
+    for (int i = 0; i < 40; ++i)
+        ribbon.publishPadMappings(matrix, pressure, 1);
+    CHECK(matrix.value(0, ParamId::TrackVolume).apply(1.0f) == Catch::Approx(0.2f).margin(0.0001f));
+    CHECK_FALSE(matrix.modulated(1, ParamId::TrackVolume));
+    ribbon.setItem(bank, 0, {ParamId::TrackPan, 0.5f, 0.0f});
+    ribbon.publishPadMappings(matrix, pressure, 1);
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackVolume));
+    CHECK(matrix.value(0, ParamId::TrackPan).hasOverride);
+    REQUIRE(matrix.set(0, ParamId::TrackPan, ModSource::Ribbon, ModKind::Override, 0.75f));
+    pressure[0] = 0;
+    for (int i = 0; i < 20; ++i)
+        ribbon.publishPadMappings(matrix, pressure, 1);
+    const auto halfway = matrix.value(0, ParamId::TrackPan);
+    CHECK(halfway.apply(0.0f) == Catch::Approx(0.75 * 20 * engine::kBlockFrames / (0.06 * base::kEngineRate)).margin(0.001));
+    for (int i = 0; i < 23; ++i)
+        ribbon.publishPadMappings(matrix, pressure, 1);
+    CHECK(matrix.value(0, ParamId::TrackPan).apply(0.0f) == Catch::Approx(0.75f));
+    CHECK_FALSE(matrix.modulated(0, ParamId::EnvAttack));
+}

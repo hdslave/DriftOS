@@ -88,6 +88,11 @@ std::uint8_t indexFromStored(EnvStage s, double v) noexcept
     return static_cast<std::uint8_t>(r > kMaxFiniteIndex ? kMaxFiniteIndex : r);
 }
 
+double decaySeconds(int index) noexcept
+{
+    return index <= 0 ? 0.0 : 0.01 * std::pow(1000.0, (std::min(index, 127) - 1) / 126.0);
+}
+
 int formatEnvTime(EnvStage s, std::uint8_t index, bool sync, char* buf, int bufSize) noexcept
 {
     const auto n = static_cast<std::size_t>(bufSize > 0 ? bufSize : 0);

@@ -567,6 +567,12 @@ void Engine::stepModulation() noexcept
     lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure);
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
+    std::uint16_t aftertouchTracks = 0;
+    for (int t = 0; t < kTracks; ++t)
+        if (sources_.type(t) == notes::TrackType::Sample &&
+            lfos_.params(b.timing.scene, t).useAftertouchMappings)
+            aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks | (1u << t));
+    ribbon_.publishPadMappings(matrix_, pressure, aftertouchTracks);
     seq::applyFxLocks(router_, fx_);
     matrix_.applyBlock(fx_, modSink_);
 }

@@ -88,6 +88,7 @@ public:
     void setApplyTo(ApplyTo) noexcept;
     void setPitchRange(int bottomCents, int topCents) noexcept;
     void setItem(int set, int item, const UserItem&) noexcept;
+    void publishPadMappings(ModMatrix&, std::span<const std::uint8_t> pressure, std::uint16_t enabled) noexcept;
 
     // Step 5's timing (BlockBuffers::timing; the current pattern's pass length in quarters): the grid REPEAT follows
     // while running. Never called (tests): the plain PPQ grid from 0.
@@ -139,7 +140,7 @@ public:
     float pitchCents() const noexcept;                       // the PITCH law at the effective position
     const UserItem& item(int set, int item) const noexcept
     {
-        return items_[static_cast<std::size_t>(set & 1)][static_cast<std::size_t>(item & (model::ribbon::kUserItems - 1))];
+        return items_[static_cast<std::size_t>(set == model::kAftertouchMappings ? set : (set & 1))][static_cast<std::size_t>(item & (model::ribbon::kUserItems - 1))];
     }
     std::uint64_t droppedHits() const noexcept { return dropped_; }
     std::uint64_t matrixRefusals() const noexcept { return refused_; } // set() refused (no free destination slot)
@@ -173,7 +174,11 @@ private:
     bool hold_ = false, contact_ = false, latched_ = false;
     int position_ = model::ribbon::kCentre, latchedPosition_ = model::ribbon::kCentre;
     int bottomCents_ = -200, topCents_ = 200;
-    std::array<std::array<UserItem, model::ribbon::kUserItems>, model::ribbon::kUserSets> items_ {};
+    std::array<std::array<UserItem, model::ribbon::kUserItems>, model::ribbon::kUserSets + 1> items_ {};
+    std::uint16_t padMappingsPublished_ = 0;
+    std::array<float, kTracks> padMappingLevel_ {}, padMappingWeight_ {};
+    float padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (0.06 * base::kEngineRate));
+    bool padMappingsChanged_ = false;
 
     // Pads (observe): presses minus releases per track, the hit velocity, the last pressure (−1 = none yet).
     std::array<std::uint8_t, kTracks> heldCount_ {};

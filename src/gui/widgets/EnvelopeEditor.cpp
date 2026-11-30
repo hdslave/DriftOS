@@ -55,16 +55,35 @@ Poly shape(const EnvelopeModel& m, RectF plot)
         }
     else
         poly.add(xa, top);
+    const auto withDecay = [&](float x, float y)
+    {
+        if (m.decayS <= 0 || m.sustainGain >= 1.0f)
+            return y;
+        const float seconds = std::max(0.0f, (x - xa) * w / plot.w);
+        const float gain = m.sustainGain + (1.0f - m.sustainGain) * std::pow(0.001f, seconds / m.decayS);
+        return bottom - (bottom - y) * gain;
+    };
+    const auto addHold = [&](float from, float to)
+    {
+        if (m.decayS > 0 && m.sustainGain < 1.0f && to > from)
+            for (int i = 1; i < 16; ++i) // lint-ok: curve segments, spaced for short decays
+            {
+                const float t = static_cast<float>(i) / 16.0f; // lint-ok: curve segments
+                const float x = std::lerp(from, to, t * t);
+                poly.add(x, withDecay(x, top));
+            }
+        poly.add(to, withDecay(to, top));
+    };
     if (m.holdInf || holdEnd(m) >= w)
     {
-        poly.add(right, top);
+        addHold(xa, right);
         return poly;
     }
     const float xh = X(holdEnd(m));
-    poly.add(xh, top);
+    addHold(xa, xh);
     if (m.releaseInf)
     {
-        poly.add(right, top);
+        addHold(xh, right);
         return poly;
     }
     const float xr = X(holdEnd(m) + m.releaseS);
@@ -74,10 +93,18 @@ Poly shape(const EnvelopeModel& m, RectF plot)
         for (int i = 1; i <= 40; ++i)
         {
             const float t = static_cast<float>(i) / 40;
-            poly.add((1 - t) * (1 - t) * xh + 2 * t * (1 - t) * cx + t * t * xr,
-                     (1 - t) * (1 - t) * top + 2 * t * (1 - t) * cy + t * t * bottom);
+            const float x = (1 - t) * (1 - t) * xh + 2 * t * (1 - t) * cx + t * t * xr;
+            const float y = (1 - t) * (1 - t) * top + 2 * t * (1 - t) * cy + t * t * bottom;
+            poly.add(x, withDecay(x, y));
         }
     }
+    else if (m.decayS > 0 && xr > xh)
+        for (int i = 1; i <= 24; ++i)
+        {
+            const float t = static_cast<float>(i) / 24.0f;
+            const float x = std::lerp(xh, xr, t);
+            poly.add(x, withDecay(x, std::lerp(top, bottom, t)));
+        }
     else
         poly.add(xr, bottom);
     if (xr < right)

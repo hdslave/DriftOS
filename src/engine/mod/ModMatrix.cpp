@@ -20,7 +20,8 @@ const ModMatrix::Slot* ModMatrix::find(int track, params::ParamId dest) const no
     return const_cast<ModMatrix*>(this)->find(track, dest);
 }
 
-bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind, float value01) noexcept
+bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind, float value01,
+                    float pressureWeight) noexcept
 {
     const int s = static_cast<int>(src);
     if (! validTrack(track) || dest >= kNoDest || s < 0 || s >= kModSources)
@@ -37,7 +38,7 @@ bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind
                 slot = &t.slot[static_cast<std::size_t>(i)];
                 *slot = Slot {};
                 slot->dest = dest;
-                t.used = static_cast<std::uint16_t>(t.used | (1u << i));
+                t.used = t.used | (1u << i);
             }
         if (slot == nullptr)
             return false;
@@ -47,6 +48,11 @@ bool ModMatrix::set(int track, params::ParamId dest, ModSource src, ModKind kind
                                                      : static_cast<std::uint8_t>(slot->overrides & ~bit);
     if ((slot->sources & bit) == 0 || slot->value[s] != value01 || slot->overrides != overrides)
         slot->dirty = true;
+    if (src == ModSource::AftertouchMappings && slot->pressureWeight != pressureWeight)
+    {
+        slot->pressureWeight = pressureWeight;
+        slot->dirty = true;
+    }
     slot->sources = static_cast<std::uint8_t>(slot->sources | bit);
     slot->overrides = overrides;
     slot->value[s] = value01;
@@ -118,7 +124,15 @@ ModValue ModMatrix::sum(const Slot& slot) noexcept
             continue;
         if (((slot.overrides >> s) & 1u) != 0)
         {
-            v.override01 = slot.value[s]; // the highest source wins
+            const float weight = s == static_cast<int>(ModSource::AftertouchMappings)
+                                     ? slot.pressureWeight : 1.0f;
+            if (v.hasOverride && weight < 1.0f)
+                v.override01 += (slot.value[s] - v.override01) * weight;
+            else
+            {
+                v.override01 = slot.value[s];
+                v.overrideWeight = weight;
+            }
             v.hasOverride = true;
         }
         else
@@ -149,7 +163,7 @@ void ModMatrix::applyFx(int track, Slot& slot, FxKnob knob, fxbank::FxSlotBank& 
     slot.stale = false;
     const ModValue v = sum(slot);
     // Override: the amount moves the effective value to the override (the bank clamps the sum).
-    const float amount = v.hasOverride ? v.override01 - fx.effective(s, knob.k) + v.offset01 : v.offset01;
+    const float amount = (v.hasOverride ? v.overrideOffset(fx.effective(s, knob.k)) : 0.0f) + v.offset01;
     fx.setModulation(track, knob.unit, type, knob.k, amount);
     slot.fxType = static_cast<std::int8_t>(type);
     slot.applied = true;
@@ -185,7 +199,7 @@ void ModMatrix::applyBlock(fxbank::FxSlotBank& fx, ParamStateSink& sink) noexcep
             else
                 slot.applied = sink.modulate(track, slot.dest, sum(slot)) || slot.applied;
             if (empty)
-                t.used = static_cast<std::uint16_t>(t.used & ~(1u << i));
+                t.used = t.used & ~(1u << i);
         }
     }
 }

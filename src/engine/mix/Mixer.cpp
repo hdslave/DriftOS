@@ -208,7 +208,12 @@ StripParams Mixer::effective(int track) const noexcept
     const auto modded = [&](int w, int base, int lo, int hi) noexcept {
         const auto wi = static_cast<std::size_t>(w);
         if ((ov >> w) & 1u)
-            return clampi(roundIndex(o[wi] + m[wi]), lo, hi);
+        {
+            const float weight = overrideWeight_[ti][wi];
+            const float baseValue = static_cast<float>(base);
+            const float value = weight == 1.0f ? o[wi] : baseValue + (o[wi] - baseValue) * weight;
+            return clampi(roundIndex(value + m[wi]), lo, hi);
+        }
         return m[wi] != 0.0f ? clampi(base + roundIndex(m[wi]), lo, hi) : base;
     };
     p.volume = static_cast<std::uint8_t>(modded(0, p.volume, 0, 127));
@@ -217,7 +222,8 @@ StripParams Mixer::effective(int track) const noexcept
     return p;
 }
 
-void Mixer::setModulation(int track, StripMod which, float offset, bool hasOverride, float override) noexcept
+void Mixer::setModulation(int track, StripMod which, float offset, bool hasOverride, float override,
+                          float weight) noexcept
 {
     const auto w = static_cast<std::size_t>(which);
     if (track < 0 || track >= kTracks || w >= 3)
@@ -227,10 +233,12 @@ void Mixer::setModulation(int track, StripMod which, float offset, bool hasOverr
     const bool had = (overridden_[ti] & bit) != 0;
     float& m = mod_[ti][w];
     float& o = override_[ti][w];
-    if (m == offset && had == hasOverride && (! hasOverride || o == override))
+    auto& blend = overrideWeight_[ti][w];
+    if (m == offset && had == hasOverride && (! hasOverride || (o == override && blend == weight)))
         return;
     m = offset;
     o = hasOverride ? override : 0.0f;
+    blend = hasOverride ? weight : 0.0f;
     overridden_[ti] = static_cast<std::uint8_t>(hasOverride ? overridden_[ti] | bit : overridden_[ti] & ~bit);
     retarget(track, 0);
 }
@@ -327,6 +335,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(locks_[i], locks_[j]);
     std::swap(mod_[i], mod_[j]);
     std::swap(override_[i], override_[j]);
+    std::swap(overrideWeight_[i], overrideWeight_[j]);
     std::swap(ramps_[i], ramps_[j]);
     std::swap(mute_[i], mute_[j]);
     std::swap(result_[i], result_[j]);

@@ -127,7 +127,8 @@ constexpr SettingKey kLfoRandom {"RANDOM START", "lfo.randomSeeds"};
 constexpr SettingKey kAudioLfoSetting[] = {
     kLfoMode, kLfoTrigger, kLfoRandom,
     {"ENV DEST", {}, "lfo.envelopeDestination"}, {"ENV DEPTH", "lfo.envelopeDepth"}, {"ENV DECAY", "lfo.envelopeDecay"},
-    {"AT DEST", {}, "lfo.aftertouchDestination"}, {"AT DEPTH", "lfo.aftertouchDepth"}};
+    {"AT DEST", {}, "lfo.aftertouchDestination"}, {"AT DEPTH", "lfo.aftertouchDepth"},
+    {"AT MAPPINGS", "lfo.useAftertouchMappings"}};
 constexpr SettingKey kMidiLfoSetting[] = {kLfoMode, kLfoTrigger, kLfoRandom, {"AT MODE", "midi.padAftertouchMode"}};
 
 std::unique_ptr<PopupWidget> makeEnvSetting(const PopupSpec& s, ScreenHost& h)
@@ -137,8 +138,11 @@ std::unique_ptr<PopupWidget> makeEnvSetting(const PopupSpec& s, ScreenHost& h)
 std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
 {
     const auto* view = h.viewAs<screens::LfoTargetsView>("lfo.targets");
-    return view != nullptr && view->midi ? settingOf(h, s.title, kMidiLfoSetting)
-                                        : settingOf(h, s.title, kAudioLfoSetting);
+    if (view != nullptr && view->midi)
+        return settingOf(h, s.title, kMidiLfoSetting);
+    const std::span<const SettingKey> audioRows = kAudioLfoSetting;
+    const bool sample = screens::trackMode(h, h.state().selectedTrack) == 0;
+    return settingOf(h, s.title, sample ? audioRows : audioRows.first(audioRows.size() - 1));
 }
 
 // ---- GRID SLICE: 2 … 64; a count change that discards edited points asks first (UI-296).

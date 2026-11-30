@@ -282,6 +282,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     e.attackCurve = std::string(*spelling(in.ampEnv.attackCurve, kCurves));
     e.releaseCurve = std::string(*spelling(in.ampEnv.releaseCurve, kCurves));
     e.bypass = in.ampEnv.bypass;
+    if (in.ampEnv.decay != 0 || in.ampEnv.sustain != 0)
+        c.lost(ep + "DECAY/SUSTAIN", "amp decay settings", "", "amp decay uses the native project format", As);
 
     auto& sq = out.seq ? *out.seq : out.seq.emplace();
     sq.retriggerCount = in.seq.retriggerCount;
@@ -356,6 +358,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         c.lost(lp + "envelopeDestination", in.lfo.envelopeDestination, "", "envelope routing uses the native project format", As);
     if (! in.lfo.aftertouchDestination.empty())
         c.lost(lp + "aftertouchDestination", in.lfo.aftertouchDestination, "", "pad pressure routing uses the native project format", As);
+    if (in.lfo.useAftertouchMappings)
+        c.lost(lp + "AT MAPPINGS", "enabled", "", "pad pressure mappings use the native project format", As);
     l.triggerMode = std::string(*spelling(in.lfo.triggerMode, kLfoTriggerModes));
     {
         // Observed: "Pad", "Full" (STEP); FULL & HALF assumed "FullAndHalf"; the spec's "Step"/"Both" when the
@@ -778,6 +782,10 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
             item.top = in.top;
             item.bottom = in.bottom;
         }
+    if (std::any_of(p.ribbon.aftertouch.begin(), p.ribbon.aftertouch.end(), [](const auto& item) {
+            return ! item.target.empty();
+        }))
+        c.lost("RibbonData.AT MAPPINGS", "assigned", "", "pad pressure mappings use the native project format", As);
     rb.pitchTop = p.ribbon.pitchTopCents;
     rb.pitchBottom = p.ribbon.pitchBottomCents;
 

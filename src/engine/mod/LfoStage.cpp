@@ -65,6 +65,7 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
     p.envelopeDecay = knobByte(l.envelopeDecay);
     p.aftertouchDestination = aftertouch;
     p.aftertouchDepth = signedDepth(l.aftertouchDepth);
+    p.useAftertouchMappings = l.useAftertouchMappings;
     return p;
 }
 
@@ -271,23 +272,13 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
     switch (dest)
     {
         case ParamId::PlaybackPitch:
-        {
-            // −24…+24 st normalised; the sum in one voice slot, clamped against the pitch the notes play (the stored
-            // pitch or the step's lock), so an Override lands on its value and an Offset stays in range.
-            auto& s = sources_->sample(track);
-            float cents = 0.0f;
-            if (v != nullptr)
-            {
-                const float base = s.basePitchCents();
-                const float base01 = (base + kPitchSpanCents * 0.5f) / kPitchSpanCents;
-                cents = v->apply(clampF(base01, 0.0f, 1.0f)) * kPitchSpanCents - kPitchSpanCents * 0.5f - base;
-            }
-            s.voice().setModCents(static_cast<int>(voice::ModSource::Lfo), cents);
+            sources_->sample(track).voice().setPitchModulation(v != nullptr ? *v : ModValue {});
             return true;
-        }
         case ParamId::EnvVelocity: sources_->envelopes().setModulation(track, AmpEnvField::Velocity, v); return true;
         case ParamId::EnvAttack: sources_->envelopes().setModulation(track, AmpEnvField::Attack, v); return true;
         case ParamId::EnvHold: sources_->envelopes().setModulation(track, AmpEnvField::Hold, v); return true;
+        case ParamId::EnvDecay: sources_->envelopes().setModulation(track, AmpEnvField::Decay, v); return true;
+        case ParamId::EnvSustain: sources_->envelopes().setModulation(track, AmpEnvField::Sustain, v); return true;
         case ParamId::EnvRelease: sources_->envelopes().setModulation(track, AmpEnvField::Release, v); return true;
         default: break;
     }
@@ -310,7 +301,8 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
     // absolute, never relative to the stored value (a USER item on a locked step lands on its value).
     const float offset = v != nullptr ? v->offset01 * range : 0.0f;
     const bool overridden = v != nullptr && v->hasOverride;
-    mixer_->setModulation(track, which, offset, overridden, overridden ? v->override01 * range + lo : 0.0f);
+    mixer_->setModulation(track, which, offset, overridden, overridden ? v->override01 * range + lo : 0.0f,
+                          overridden ? v->overrideWeight : 1.0f);
     return true;
 }
 void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept

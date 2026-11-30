@@ -37,5 +37,6 @@ base::Result<Saved> exportScene(const model::Project& project, int scene, std::s
 
 // IMPORT SCENE: scene 0 of `imported` (services::interop::sp16::importScenePackageFile) replaces scene `scene`; the
 // pool entries its tracks use and the project lacks are added. One undo step. False: nothing to change.
-bool importScene(edit::CommandBus& bus, int scene, const model::Project& imported);
+// Conflicting project-wide pressure ranges leave the imported tracks' mappings disabled.
+bool importScene(edit::CommandBus& bus, int scene, const model::Project& imported, bool* pressureConflict = nullptr);
 } // namespace domain::packages

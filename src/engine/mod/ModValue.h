@@ -10,11 +10,20 @@ struct ModValue
     float offset01 = 0.0f;   // Σ Offset contributions (fraction of the normalised range)
     float override01 = 0.0f; // the winning Override value (0–1), when hasOverride
     bool hasOverride = false;
+    float overrideWeight = 1.0f; // a pressure mapping can fade towards the unmodulated value
 
-    // clamp((override or base) + offset, 0, 1) on the normalised range.
+    constexpr float overrideOffset(float base01) const noexcept
+    {
+        return hasOverride ? (override01 - base01) * overrideWeight : 0.0f;
+    }
+
+    // Clamp the weighted override plus offset on the normalised range.
     constexpr float apply(float base01) const noexcept
     {
-        const float v = (hasOverride ? override01 : base01) + offset01;
+        const float base = ! hasOverride ? base01
+                           : overrideWeight == 1.0f ? override01
+                           : base01 + overrideOffset(base01);
+        const float v = base + offset01;
         return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
     }
 };

@@ -212,6 +212,9 @@ private:
         m.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
         m.holdS = m.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm);
         m.releaseS = m.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm);
+        m.decayS = static_cast<float>(env::decaySeconds(static_cast<int>(std::lround(get("env.decay", 0)))));
+        const float sustain = std::clamp(get("env.sustain", 0) / 127.0f, 0.0f, 1.0f);
+        m.sustainGain = sustain * sustain;
         m.velocity = static_cast<int>(std::lround(get("env.velocity", 127)));
         m.a = get("env.attackCurve", 0) >= 0.5f ? EnvCurve::Curve : EnvCurve::Linear;
         m.r = get("env.releaseCurve", 0) >= 0.5f ? EnvCurve::Curve : EnvCurve::Linear;
@@ -291,6 +294,9 @@ void registerAmpEnvelope(ScreenRegistry& screens, BodyRegistry& bodies)
         .contextBar = ContextBarKind::TrackContext,
         .rail = kAmpRail,
         .bodyComponent = "EnvelopeEditor",
-        .strip = {"AMP ENVELOPE", {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""}}});
+        .strip = {.tab = "AMP ENVELOPE",
+                  .columns = {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""},
+                  .shiftColumns = {"", "", "env.decay", "env.sustain", "lfo.envelopeDecay", "lfo.envelopeDepth"},
+                  .shiftTab = "AMP ENVELOPE SHIFT"}});
 }
 } // namespace gui::screens

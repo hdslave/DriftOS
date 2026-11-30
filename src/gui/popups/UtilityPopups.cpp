@@ -112,7 +112,7 @@ std::unique_ptr<PopupWidget> makeStripSelect(const PopupSpec& spec, ScreenHost& 
     const auto* v = h.viewAs<TouchStripView>(kTouchStripView);
     if (v == nullptr)
         return unavailable(spec.title);
-    const int set = v->selectedSet & 1, place = v->selectedPlace & (screens::touchstrip::kPlaces - 1);
+    const int set = v->selectedSet, place = v->selectedPlace & (screens::touchstrip::kPlaces - 1);
     const auto& current = v->user[static_cast<std::size_t>(set)][static_cast<std::size_t>(place)].target;
     ListRequest r;
     r.title = spec.title;
@@ -145,12 +145,13 @@ std::unique_ptr<PopupWidget> makeStripDelete(const PopupSpec& spec, ScreenHost& 
     const auto* v = h.viewAs<TouchStripView>(kTouchStripView);
     if (v == nullptr)
         return unavailable(spec.title);
-    const int set = v->selectedSet & 1, place = v->selectedPlace & (screens::touchstrip::kPlaces - 1);
+    const int set = v->selectedSet, place = v->selectedPlace & (screens::touchstrip::kPlaces - 1);
     const auto& p = v->user[static_cast<std::size_t>(set)][static_cast<std::size_t>(place)];
     if (p.target.empty())
         return unavailable(spec.title);
+    const std::string source = set == screens::touchstrip::kAftertouchMappingBank ? "AFTERTOUCH" : "USER" + std::to_string(set + 1);
     return confirm("DELETE",
-                   {"Remove " + (p.path.empty() ? p.target : p.path) + " from USER" + std::to_string(set + 1) + "?"},
+                   {"Remove " + (p.path.empty() ? p.target : p.path) + " from " + source + "?"},
                    "DELETE", true, [&h, set, place] { h.command({"ribbon.deleteItem", set, place}); });
 }
 std::unique_ptr<PopupWidget> makeControllerProfile(const PopupSpec& spec, ScreenHost& h)

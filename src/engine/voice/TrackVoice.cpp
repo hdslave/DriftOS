@@ -1,5 +1,6 @@
 #include "engine/voice/TrackVoice.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -48,6 +49,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     numEvents_ = 0;
     ended_ = false;
     mod_.fill(0.0f);
+    pitchModulation_ = {};
     stretch_.prepare();
     playMode_ = StretchMode::Off;
     deferred_ = false;
@@ -77,6 +79,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(cut_, o.cut_);
     swap(note_, o.note_);
     swap(mod_, o.mod_);
+    swap(pitchModulation_, o.pitchModulation_);
     swap(appliedCents_, o.appliedCents_);
     swap(bypass_, o.bypass_);
     swap(ended_, o.ended_);
@@ -141,24 +144,45 @@ void TrackVoice::setModCents(int source, float cents) noexcept
         mod_[static_cast<std::size_t>(source)] = cents;
 }
 
-void TrackVoice::update(const PlaybackParams& params) noexcept
+void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noexcept
 {
     if (params.bypass && ! bypass_)
         fadeHead(main_, fadeFrames_);
     bypass_ = params.bypass;
     const bool reverse = note_.region.reverse;
     note_ = params;
-    note_.region.reverse = reverse;
+    if (! changeDirection || playMode_ == StretchMode::MasterTempo)
+        note_.region.reverse = reverse;
     setHeadRegion(main_, note_.region);
 }
 
 void TrackVoice::setQuality(InterpolatorKind kind) noexcept { quality_ = kind; }
+
+float TrackVoice::modCents(int source) const noexcept
+{
+    if (source < 0 || source >= static_cast<int>(ModSource::Count))
+        return 0.0f;
+    const float cents = mod_[static_cast<std::size_t>(source)];
+    return source == static_cast<int>(ModSource::Lfo) ? cents + matrixPitchOffset() : cents;
+}
+
+float TrackVoice::matrixPitchOffset() const noexcept
+{
+    if (! pitchModulation_.hasOverride && pitchModulation_.offset01 == 0.0f)
+        return 0.0f;
+    // The offset belongs to the note's own stored or locked pitch, before its scale or MIDI transposition.
+    constexpr float span = 2.0f * kMaxPitchCents;
+    const float base = note_.pitchCents;
+    const float position = std::clamp((base + kMaxPitchCents) / span, 0.0f, 1.0f);
+    return pitchModulation_.apply(position) * span - kMaxPitchCents - base;
+}
 
 float TrackVoice::totalCents() const noexcept
 {
     float c = note_.pitchCents;
     for (const float m : mod_)
         c += m;
+    c += matrixPitchOffset();
     return c < -kMaxTotalCents ? -kMaxTotalCents : (c > kMaxTotalCents ? kMaxTotalCents : c);
 }
 

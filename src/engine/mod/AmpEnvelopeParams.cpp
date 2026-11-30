@@ -22,6 +22,8 @@ AmpEnvField ampEnvFieldOf(params::ParamId id) noexcept
         case ParamId::EnvAttack: return AmpEnvField::Attack;
         case ParamId::EnvHold: return AmpEnvField::Hold;
         case ParamId::EnvRelease: return AmpEnvField::Release;
+        case ParamId::EnvDecay: return AmpEnvField::Decay;
+        case ParamId::EnvSustain: return AmpEnvField::Sustain;
         case ParamId::EnvSync: return AmpEnvField::Sync;
         case ParamId::EnvAttackCurve: return AmpEnvField::AttackCurve;
         case ParamId::EnvReleaseCurve: return AmpEnvField::ReleaseCurve;
@@ -44,6 +46,8 @@ bool applyParam(AmpEnvParams& p, AmpEnvField field, float v) noexcept
         case AmpEnvField::Attack: return store(p.attack, clampIndex(EnvStage::Attack, v));
         case AmpEnvField::Hold: return store(p.hold, clampIndex(EnvStage::Hold, v));
         case AmpEnvField::Release: return store(p.release, clampIndex(EnvStage::Release, v));
+        case AmpEnvField::Decay: return store(p.decay, clampIndex(EnvStage::Attack, v));
+        case AmpEnvField::Sustain: return store(p.sustain, clampIndex(EnvStage::Attack, v));
         case AmpEnvField::Sync: return store(p.sync, on);
         case AmpEnvField::AttackCurve: return store(p.attackCurve, curve);
         case AmpEnvField::ReleaseCurve: return store(p.releaseCurve, curve);

@@ -101,6 +101,9 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     auto p = model::newProject();
     p->samples.push_back({"sha256:l", "$Lib/loop.wav", "loop.wav", {}});
     p->scenes[3].tracks[2].playback.sample = "sha256:l";
+    p->scenes[3].tracks[2].lfo.useAftertouchMappings = true;
+    p->scenes[3].tracks[2].ampEnv.decay = 28;
+    p->ribbon.aftertouch[7] = {"track.pan", 0.2, 0.8};
     p->scenes[3].patterns[0].cells[2][4] = {model::Trig::Full, 100, 0, 0};
     const auto fileOf = [&](const model::SampleRef& ref) -> std::optional<fs::path> { return lib / ref.path.substr(5); };
 
@@ -117,6 +120,9 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     REQUIRE(domain::packages::importScene(bus, 7, *im.value().project));
     const auto& q = bus.project();
     CHECK(q.scenes[7].name == "Groove A");
+    CHECK(q.scenes[7].tracks[2].lfo.useAftertouchMappings);
+    CHECK(q.scenes[7].tracks[2].ampEnv.decay == 28);
+    CHECK(q.ribbon.aftertouch == p->ribbon.aftertouch);
     CHECK(q.scenes[7].patterns[0].cells[2][4].trig == model::Trig::Full);
     const auto* ref = q.sample(q.scenes[7].tracks[2].playback.sample);
     REQUIRE(ref != nullptr);
@@ -125,6 +131,35 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     bus.undo();
     CHECK(bus.project().scenes[7].name != "Groove A");
     CHECK(bus.project().samples.empty());
+    CHECK(bus.project().ribbon.aftertouch[7].target.empty());
+}
+
+TEST_CASE("packages: scene import preserves the project's aftertouch ranges on conflict")
+{
+    auto incoming = model::newProject();
+    incoming->scenes[0].tracks[2].lfo.useAftertouchMappings = true;
+    incoming->scenes[0].tracks[2].ampEnv.decay = 28;
+    incoming->ribbon.aftertouch[7] = {"track.pan", 0.2, 0.8};
+
+    edit::CommandBus empty(model::newProject());
+    bool conflict = false;
+    REQUIRE(domain::packages::importScene(empty, 7, *incoming, &conflict));
+    CHECK_FALSE(conflict);
+    CHECK(empty.project().scenes[7].tracks[2].lfo.useAftertouchMappings);
+    CHECK(empty.project().ribbon.aftertouch == incoming->ribbon.aftertouch);
+    empty.undo();
+    CHECK(empty.project().ribbon.aftertouch[7].target.empty());
+
+    auto other = model::newProject();
+    other->ribbon.aftertouch[0] = {"track.volume", 0.9, 0.2};
+    other->scenes[0].tracks[0].lfo.useAftertouchMappings = true;
+    edit::CommandBus existing(std::move(other));
+    REQUIRE(domain::packages::importScene(existing, 7, *incoming, &conflict));
+    CHECK(conflict);
+    CHECK_FALSE(existing.project().scenes[7].tracks[2].lfo.useAftertouchMappings);
+    CHECK(existing.project().scenes[0].tracks[0].lfo.useAftertouchMappings);
+    CHECK(existing.project().ribbon.aftertouch[0].target == "track.volume");
+    CHECK(existing.project().ribbon.aftertouch[7].target.empty());
 }
 
 TEST_CASE("stock packages store compressed audio as WAV", "[compressed-package]")

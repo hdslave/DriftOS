@@ -20,7 +20,7 @@
 // Pitch (PLY-020/022): cents = note pitch (params, with locks) + start()'s modCents (pad scale / MIDI note) + the
 // setModCents sources; rate = 2^(cents/1200) · bufferRate/engineRate, one exp2f per active note per block.
 //
-// TIME STRETCH (PLY-030…034; engine/voice/stretch/VoiceStretch.h), fixed per note like reverse: OFF as
+// TIME STRETCH (PLY-030…034; engine/voice/stretch/VoiceStretch.h), fixed per note: OFF as
 // above; RESAMPLE plays at projectBpm / sampleBpm (PITCH ignored, PLY-032); MASTER TEMPO reads the head at unity into
 // the voice's lane of the engine's StretcherBank (timeRatio = sampleBpm / projectBpm, pitch ±12 st). Without a lane
 // (no bank, backend "none") or while the governor holds new MASTER TEMPO notes, MASTER TEMPO plays as RESAMPLE; a
@@ -29,6 +29,7 @@
 #pragma once
 
 #include "engine/Block.h"
+#include "engine/mod/ModValue.h"
 #include "engine/voice/VoiceHead.h"
 #include "engine/voice/stretch/VoiceStretch.h"
 
@@ -71,13 +72,11 @@ public:
     void stop(int frame, float fadeMs = kFadeMs) noexcept; // choke, hard stop, mode change
     void stopPlayback(bool loopsOnly) noexcept;            // block start, before new triggers
     void setModCents(int source, float cents) noexcept;   // ModSource index
-    float modCents(int source) const noexcept
-    {
-        return source >= 0 && source < static_cast<int>(ModSource::Count) ? mod_[static_cast<std::size_t>(source)] : 0.0f;
-    }
+    void setPitchModulation(const mod::ModValue& modulation) noexcept { pitchModulation_ = modulation; }
+    float modCents(int source) const noexcept;
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
-    // reverse at the next start; bypass fades the note out.
-    void update(const PlaybackParams&) noexcept;
+    // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.
+    void update(const PlaybackParams&, bool changeDirection = false) noexcept;
     void setQuality(InterpolatorKind) noexcept; // hermite4 (default) or sinc16 (render mode); from the next note
     // The engine's stretcher bank and this voice's lane (message thread, before the device starts),
     // and every block the transport tempo and the sample's BPM (0 = unknown, PLY-031 estimate).
@@ -124,6 +123,7 @@ private:
     Fixed stepFor(float noteCents) const noexcept;
     Fixed stepForRate(double rate) const noexcept; // rate × bufferRate / engineRate
     void updateRate() noexcept;                    // block start: the main note's step / stretcher ratios
+    float matrixPitchOffset() const noexcept;
     float totalCents() const noexcept;
 
     double engineRate_ = 44100.0;
@@ -134,6 +134,7 @@ private:
     Head main_, tail_, cut_;
     PlaybackParams note_ {};  // the sounding note's parameters (with its locks)
     std::array<float, static_cast<int>(ModSource::Count)> mod_ {};
+    mod::ModValue pitchModulation_ {};
     float appliedCents_ = 0.0f;
     bool bypass_ = false, ended_ = false;
 

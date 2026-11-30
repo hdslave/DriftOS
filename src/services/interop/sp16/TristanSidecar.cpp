@@ -2,6 +2,7 @@
 
 #include "base/Limits.h"
 #include "model/Scales.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <array>
@@ -223,6 +224,20 @@ bool effect(const Node* n, model::EffectSlot& slot, bool extensionSlot)
 
 std::string modulationTarget(int id)
 {
+    switch (id)
+    {
+        case 10: return "playback.pitch";
+        case 20: return "env.velocity";
+        case 21: return "env.attack";
+        case 22: return "env.hold";
+        case 23: return "env.release";
+        case 30: return "track.volume";
+        case 31: return "track.pan";
+        case 32: return "send.amount";
+        case 35: return "env.decay";
+        case 36: return "env.sustain";
+        default: break;
+    }
     const auto slot = id / 100;
     if (const auto t = lfoTarget(slot == 3 ? id - 100 : id))
     {
@@ -296,6 +311,25 @@ int restoreTristanInline(const Node& stock, model::Project& p)
         p.settings.masterKey = key;
         ++applied;
     }
+    if (const auto* ribbon = child(&stock, "RibbonData"))
+        for (std::size_t i = 0; i < p.ribbon.aftertouch.size(); ++i)
+        {
+            const auto suffix = std::to_string(i);
+            const int dest = integer(ribbon, "modAtDest" + suffix);
+            const auto key = modulationTarget(dest);
+            const auto* spec = key.empty() ? nullptr : params::find(key);
+            if (spec == nullptr || ! params::isAftertouchTarget(*spec))
+                continue;
+            const int lo = dest == 10 ? -24 : (dest == 31 ? -64 : 0);
+            const int hi = dest == 10 ? 24 : (dest == 31 ? 63 : (dest >= 100 ? 99 : 127));
+            const auto normalized = [&](std::string_view keyName, int fallback)
+            {
+                const int value = std::clamp(integer(ribbon, std::string(keyName) + suffix, fallback), lo, hi);
+                return static_cast<double>(value - lo) / (hi - lo);
+            };
+            p.ribbon.aftertouch[i] = {key, normalized("modAtTop", hi), normalized("modAtBottom", lo)};
+            ++applied;
+        }
     for (const auto& source : stock.children)
     {
         if (! indexed(source, "SceneData", base::kScenes))
@@ -312,6 +346,17 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             applied += effect(child(&t, "InsertFx1"), track.insertFx[1], false);
             applied += effect(child(&t, "InsertFx2"), track.insertFx[2], true);
             const auto* lfo = child(&t, "LfoData");
+            if (property(lfo, "ampDecay") != nullptr || property(lfo, "ampSustain") != nullptr)
+            {
+                track.ampEnv.decay = std::clamp(integer(lfo, "ampDecay"), 0, 127);
+                track.ampEnv.sustain = std::clamp(integer(lfo, "ampSustain"), 0, 127);
+                ++applied;
+            }
+            if (track.type == model::TrackType::Sample && integer(lfo, "atDestination") != 0)
+            {
+                track.lfo.useAftertouchMappings = true;
+                ++applied;
+            }
             if (property(lfo, "destination2") != nullptr)
             {
                 track.lfo.destination2 = modulationTarget(integer(lfo, "destination2"));

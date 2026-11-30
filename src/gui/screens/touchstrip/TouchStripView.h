@@ -13,6 +13,7 @@
 namespace gui::screens::touchstrip
 {
 inline constexpr std::string_view kTouchStripView = "utility.touchStrip";
+inline constexpr int kAftertouchMappingBank = 2; // follows USER1 and USER2
 inline constexpr int kPlaces = 8; // the places of a USER set (RIB-004)
 
 struct TouchStripView
@@ -22,7 +23,7 @@ struct TouchStripView
         std::string target; // the target's catalogue key ("" = empty place)
         std::string path;   // what the list shows: "MODULE › NAME" ("PLAYBACK › PITCH", "FX1 › CUT OFF")
     };
-    std::array<std::array<Place, kPlaces>, 2> user {}; // USER1, USER2
+    std::array<std::array<Place, kPlaces>, kAftertouchMappingBank + 1> user {};
     bool contact = false; // a finger on the strip (any mode)
     int position = 0;     // 0 (bottom) … 127 (top) while touched
     // SELECT PARAMETER's choices (static storage: the popup keeps the views), grouped by module; ribbon.assignItem's

@@ -5,6 +5,7 @@
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockPackage.h"
+#include "services/interop/sp16/TristanSidecar.h"
 
 #include "InteropCompare.h"
 #include "InteropFixtures.h"
@@ -562,4 +563,33 @@ TEST_CASE("Tristan sidecar restores matching units after a stock edit", "[trista
     auto unrelated = importOf(stock);
     CHECK_FALSE(restoreProjectSidecar(bytes, stock, *unrelated));
     CHECK(unrelated->scenes[0].tracks[1].insertFx[2].type == model::EffectType::Off);
+}
+
+TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "[tristan-sidecar]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"RibbonData", {{"modAtDest7", Var::ofInt(31)}, {"modAtBottom7", Var::ofInt(63)},
+                         {"modAtTop7", Var::ofInt(-64)}}, {}},
+         {"SceneData0", {}, {{"TrackData0", {}, {{"LfoData", {{"ampDecay", Var::ofInt(50)},
+                    {"ampSustain", Var::ofInt(70)}, {"atDestination", Var::ofInt(1)}}, {}}}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    CHECK(project->scenes[0].tracks[0].ampEnv.decay == 50);
+    CHECK(project->scenes[0].tracks[0].ampEnv.sustain == 70);
+    CHECK(project->scenes[0].tracks[0].lfo.useAftertouchMappings);
+    CHECK(project->ribbon.aftertouch[7].target == "track.pan");
+    CHECK(project->ribbon.aftertouch[7].bottom == 1.0);
+    CHECK(project->ribbon.aftertouch[7].top == 0.0);
+
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.setLock({.step = 0, .track = 0, .slot = model::LockSlot::AmpDecay, .value = 88});
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    auto restored = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[0].tracks[0].ampEnv == project->scenes[0].tracks[0].ampEnv);
+    CHECK(restored->scenes[0].tracks[0].lfo.useAftertouchMappings);
+    CHECK(restored->ribbon.aftertouch == project->ribbon.aftertouch);
+    CHECK(restored->scenes[0].patterns[0].locks == pattern.locks);
 }

@@ -34,6 +34,12 @@ inline edit::StructuralChange sceneChange(edit::Structure kind, int scene) noexc
 }
 } // namespace slots
 
+inline edit::ExchangeSlot<model::RibbonSettings> ribbonValue() noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange&) noexcept -> model::RibbonSettings& { return p.ribbon; },
+            {edit::Structure::Ribbon, base::Scope::project(), {}}};
+}
+
 inline edit::ExchangeSlot<model::Pattern> patternValue(int scene, int pattern) noexcept
 {
     return edit::patternSlot(base::SceneIndex {scene & (base::kScenes - 1)},

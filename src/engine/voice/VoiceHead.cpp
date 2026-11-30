@@ -35,8 +35,9 @@ void setGeometry(Head& h, const Region& r) noexcept
     else
     {
         h.stopD = (1 - r.start) * kOne;
-        h.loopEndD = (1 - r.loopStart) * kOne;
-        preroll = frames - end;
+        const auto reverseStart = h.mirroredLoop ? r.start : r.loopStart;
+        h.loopEndD = (1 - reverseStart) * kOne;
+        preroll = frames - (reverseStart + length);
     }
     const std::int64_t x = length / 2 < kSeamFrames ? length / 2 : kSeamFrames;
     h.xfade = x * kOne;
@@ -125,8 +126,13 @@ void setHeadRegion(Head& h, const Region& region) noexcept
 {
     if (! h.active)
         return;
-    Region r = region.clamp(h.buf->frames);
-    r.reverse = h.dir < 0;
+    const Region r = region.clamp(h.buf->frames);
+    if (r.reverse != (h.dir < 0))
+    {
+        h.dir = -h.dir;
+        h.d = -h.d;
+        h.mirroredLoop = r.reverse;
+    }
     setGeometry(h, r);
 }
 

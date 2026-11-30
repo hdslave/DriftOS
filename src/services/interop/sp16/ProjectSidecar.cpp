@@ -46,7 +46,7 @@ void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
         to.shiftParams = from.shiftParams;
 }
 
-void copyTrackExtras(const model::Track& from, model::Track& to)
+void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAndPressure)
 {
     for (std::size_t i = 0; i < ir::kStockInserts; ++i)
         copyEffectExtras(from.insertFx[i], to.insertFx[i], false);
@@ -64,6 +64,12 @@ void copyTrackExtras(const model::Track& from, model::Track& to)
     to.lfo.envelopeDecay = from.lfo.envelopeDecay;
     to.lfo.aftertouchDestination = from.lfo.aftertouchDestination;
     to.lfo.aftertouchDepth = from.lfo.aftertouchDepth;
+    if (envelopeAndPressure)
+    {
+        to.ampEnv.decay = from.ampEnv.decay;
+        to.ampEnv.sustain = from.ampEnv.sustain;
+        to.lfo.useAftertouchMappings = from.lfo.useAftertouchMappings;
+    }
     to.midi.padAftertouchMode = from.midi.padAftertouchMode;
     to.midi.cc3 = from.midi.cc3;
     to.midi.cc4 = from.midi.cc4;
@@ -74,17 +80,18 @@ void copyTrackExtras(const model::Track& from, model::Track& to)
         to.midiScale.type = from.midiScale.type;
 }
 
-void copySceneExtras(const model::Scene& from, model::Scene& to)
+void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure)
 {
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
     for (std::size_t i = 0; i < from.tracks.size(); ++i)
-        copyTrackExtras(from.tracks[i], to.tracks[i]);
+        copyTrackExtras(from.tracks[i], to.tracks[i], envelopeAndPressure);
     for (std::size_t i = 0; i < from.patterns.size(); ++i)
     {
         auto& pattern = to.patterns[i];
         for (const auto& lock : from.patterns[i].locks)
-            if (lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6)
+            if ((lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6) ||
+                (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)))
                 pattern.setLock(lock);
     }
 }
@@ -93,13 +100,14 @@ void copySceneExtras(const model::Scene& from, model::Scene& to)
 Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene)
 {
     auto extras = std::make_unique<model::Project>();
+    extras->ribbon.aftertouch = project.ribbon.aftertouch;
     if (sourceScene >= 0 && sourceScene < base::kScenes)
-        copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
+        copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), true);
     else
     {
         extras->settings.masterKey = project.settings.masterKey;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
-            copySceneExtras(project.scenes[i], extras->scenes[i]);
+            copySceneExtras(project.scenes[i], extras->scenes[i], true);
     }
 
     auto data = store::toCbor(*extras);
@@ -112,6 +120,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("format", kFormat);
     value.set("stock", std::move(fingerprint.value()));
     value.set("extras", std::move(data));
+    value.set("envelopeAndPressure", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
@@ -152,8 +161,13 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     if (! report.warnings.empty())
         return Result<void>::failure("The stock project sidecar has invalid settings");
     project.settings.masterKey = extras->settings.masterKey;
+    // Sidecars written before the port do not override newly readable Tristan fields.
+    const auto* feature = decoded.value().find("envelopeAndPressure");
+    const bool envelopeAndPressure = feature != nullptr && feature->asBool();
+    if (envelopeAndPressure)
+        project.ribbon.aftertouch = extras->ribbon.aftertouch;
     for (std::size_t i = 0; i < project.scenes.size(); ++i)
-        copySceneExtras(extras->scenes[i], project.scenes[i]);
+        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure);
     return {};
 }
 } // namespace services::interop::sp16

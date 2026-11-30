@@ -37,7 +37,7 @@ struct Head
     Fixed loopEndD = 0;       // looping: wrap boundary
     Fixed loopLen = 0;        // loop length (Q32.32)
     Fixed xfade = 0;          // seam crossfade length in source frames (Q32.32), 0 = hard loop
-    bool loop = false, xfadeSilent = false;
+    bool loop = false, xfadeSilent = false, mirroredLoop = false;
     bool active = false;
     bool finished = false;    // a non-looping region reached its end
     InterpolatorKind interp = InterpolatorKind::Hermite4;
@@ -52,7 +52,7 @@ struct Head
 
 // Starts `h` on `buf` (retained) at the beginning of `region` (clamped here) with |rate| `step`.
 void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept;
-// Region / loop change of a playing head (position kept; reverse is fixed for the note).
+// Update a playing head’s region and direction without moving its source position.
 void setHeadRegion(Head& h, const Region& region) noexcept;
 // Ends `h` and drops its buffer reference.
 void endHead(Head& h) noexcept;

@@ -230,3 +230,66 @@ TEST_CASE("voice.region: a looping note keeps playing and does not end", "[voice
     CHECK(pos < 200);
     CHECK(out.mainL.back() != 0.0f);
 }
+
+TEST_CASE("voice.region: live reverse changes direction at the current source position", "[voice][region]")
+{
+    const auto signal = noise(500, 9);
+    TestBuffer sample(signal, signal);
+    TrackVoice voice;
+    voice.prepare(kRate, kBlockFrames);
+    voice.setSample(sample.get());
+    engine::voice::PlaybackParams playback {{100, 100, 300, false, false}, 0.0f, false};
+    const auto out = run(voice, 3, [&](int block) {
+        if (block == 0)
+            voice.start(playback, 0.0f, 0, 1.0f);
+        else
+        {
+            playback.region.reverse = block == 1;
+            voice.update(playback, true);
+        }
+    });
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        CHECK(out.mainL[static_cast<std::size_t>(i)] == signal[static_cast<std::size_t>(100 + i)]);
+        CHECK(out.mainL[static_cast<std::size_t>(kBlockFrames + i)] ==
+              signal[static_cast<std::size_t>(100 + kBlockFrames - i)]);
+        CHECK(out.mainL[static_cast<std::size_t>(2 * kBlockFrames + i)] == signal[static_cast<std::size_t>(100 + i)]);
+    }
+}
+
+TEST_CASE("voice.region: live reverse keeps the lead-in and wraps to the mirrored loop", "[voice][region]")
+{
+    const auto signal = noise(550, 10);
+    TestBuffer sample(signal, signal);
+    TrackVoice voice;
+    voice.prepare(kRate, kBlockFrames);
+    voice.setSample(sample.get());
+    engine::voice::PlaybackParams playback {{100, 250, 360, true, false}, 0.0f, false};
+    const auto out = run(voice, 3, [&](int block) {
+        if (block == 0)
+            voice.start(playback, 0.0f, 0, 1.0f);
+        if (block == 1)
+        {
+            CHECK(voice.position() == 164);
+            playback.region.reverse = true;
+            voice.update(playback, true);
+        }
+        if (block == 2)
+            CHECK(voice.position() == 100); // reached the start without wrapping at the forward loop point
+    });
+    CHECK(out.mainL[kBlockFrames] == signal[164]);
+    CHECK(voice.position() == 246); // read frame 100, wrap to 309, advance 63 frames backwards
+}
+
+TEST_CASE("voice.region: absolute pressure pitch uses the newly triggered note's locked pitch", "[voice][region]")
+{
+    const auto signal = noise(550, 11);
+    TestBuffer sample(signal, signal);
+    TrackVoice voice;
+    voice.prepare(kRate, kBlockFrames);
+    voice.setSample(sample.get());
+    voice.setPitchModulation({.override01 = 0.5f, .hasOverride = true, .overrideWeight = 0.5f});
+    const engine::voice::PlaybackParams p {{0, 0, 550, false, false}, 1200.0f, false};
+    run(voice, 1, [&](int) { voice.start(p, 0.0f, 0, 1.0f); });
+    CHECK(voice.position() == 90); // +12 st locked, half pressure towards 0 st gives +6 st
+}

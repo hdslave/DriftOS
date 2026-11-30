@@ -91,16 +91,23 @@ public:
     explicit SystemArea(AppContext& c) : ctx_(c), temperature_(c.platform != nullptr ? &c.platform->sensors() : nullptr)
     {
         for (const auto& p : params::catalogue())
+        {
             if (p.has(params::kStripTarget))
                 targets_.push_back({p.key, p.label, p.group});
-        // Grouped by module in the catalogue's order of the groups.
-        std::vector<std::string_view> order;
-        for (const auto& t : targets_)
-            if (std::find(order.begin(), order.end(), t.group) == order.end())
-                order.push_back(t.group);
-        std::stable_sort(targets_.begin(), targets_.end(), [&](const auto& a, const auto& b) {
-            return std::find(order.begin(), order.end(), a.group) < std::find(order.begin(), order.end(), b.group);
-        });
+            if (params::isAftertouchTarget(p))
+                pressureTargets_.push_back({p.key, p.label, p.group});
+        }
+        // Group by module in the catalogue's order of the groups.
+        for (auto* targets : {&targets_, &pressureTargets_})
+        {
+            std::vector<std::string_view> order;
+            for (const auto& t : *targets)
+                if (std::find(order.begin(), order.end(), t.group) == order.end())
+                    order.push_back(t.group);
+            std::stable_sort(targets->begin(), targets->end(), [&](const auto& a, const auto& b) {
+                return std::find(order.begin(), order.end(), a.group) < std::find(order.begin(), order.end(), b.group);
+            });
+        }
     }
 
     const utility::UtilityView* utilityView()
@@ -169,19 +176,20 @@ public:
 
     const touchstrip::TouchStripView* stripView()
     {
+        static_assert(touchstrip::kAftertouchMappingBank == model::kAftertouchMappings);
         auto& v = strip_;
-        for (int s = 0; s < model::kRibbonUserSets; ++s)
+        for (int s = 0; s <= model::kAftertouchMappings; ++s)
             for (int k = 0; k < model::kRibbonItems; ++k)
             {
                 auto& place = v.user[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)];
                 const auto& item =
-                    ctx_.bus->project().ribbon.user[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)];
+                    ctx_.bus->project().ribbon.mappings(s)[static_cast<std::size_t>(k)];
                 place.target = item.target;
                 place.path.clear();
                 if (const auto* p = item.target.empty() ? nullptr : params::find(item.target))
                     place.path = std::string(p->group) + " \xE2\x80\xBA " + std::string(p->label);
             }
-        v.targets = targets_;
+        v.targets = set_ == model::kAftertouchMappings ? pressureTargets_ : targets_;
         v.selectedSet = set_;
         v.selectedPlace = place_;
         v.contact = ctx_.strip != nullptr && ctx_.strip->contact;
@@ -205,13 +213,16 @@ public:
             return sys::resetMidiChannels(*ctx_.bus, c.a != 0);
         if (c.id == "ribbon.selectPlace")
         {
-            set_ = std::clamp(c.a, 0, model::kRibbonUserSets - 1);
+            set_ = std::clamp(c.a, 0, model::kAftertouchMappings);
             place_ = std::clamp(c.b, 0, model::kRibbonItems - 1);
             return true;
         }
         if (c.id == "ribbon.assignItem")
-            return c.c >= 0 && c.c < static_cast<int>(targets_.size()) &&
-                   sys::assignRibbonItem(*ctx_.bus, c.a, c.b, std::string(targets_[static_cast<std::size_t>(c.c)].key));
+        {
+            const auto& targets = c.a == model::kAftertouchMappings ? pressureTargets_ : targets_;
+            return c.c >= 0 && c.c < static_cast<int>(targets.size()) &&
+                   sys::assignRibbonItem(*ctx_.bus, c.a, c.b, std::string(targets[static_cast<std::size_t>(c.c)].key));
+        }
         if (c.id == "ribbon.deleteItem")
             return sys::deleteRibbonItem(*ctx_.bus, c.a, c.b);
         if (c.id == "ribbon.pitchRange")
@@ -379,7 +390,7 @@ private:
     std::vector<hal::Volume> volumes_;
     int selectedLocation_ = -1;
     touchstrip::TouchStripView strip_;
-    std::vector<touchstrip::TouchStripView::Target> targets_;
+    std::vector<touchstrip::TouchStripView::Target> targets_, pressureTargets_;
     int set_ = 0, place_ = 0;
     std::array<touchcal::Point, 3> touched_ {}; // TOUCH PANEL CALIBRATION's touch.calibrationPoint
 };

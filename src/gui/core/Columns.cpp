@@ -52,6 +52,14 @@ template <env::EnvStage S> int formatEnv(const void*, float v, char* buf, int n)
     return env::formatEnvTime(S, env::clampIndex(S, v), false, buf, n);
 }
 
+int formatAmpDecay(const void*, float v, char* buf, int n) noexcept
+{
+    const double seconds = env::decaySeconds(static_cast<int>(std::lround(v)));
+    if (seconds == 0.0)
+        return put(buf, n, "OFF");
+    return seconds < 1.0 ? put(buf, n, "%ld ms", std::lround(seconds * 1000.0)) : put(buf, n, "%.1f s", seconds);
+}
+
 // LFO SPEED (free: Hz from the model's law; the LFO screen shows the SYNC division itself) and PHASE OFFSET (°).
 namespace lfo = ::params::display::lfo;
 int formatLfoSpeed(const void*, float v, char* buf, int n) noexcept
@@ -129,6 +137,7 @@ constexpr Override kOverrides[] = {
     {"env.attack", &formatEnv<env::EnvStage::Attack>},
     {"env.hold", &formatEnv<env::EnvStage::Hold>},
     {"env.release", &formatEnv<env::EnvStage::Release>},
+    {"env.decay", &formatAmpDecay},
     {"env.velocitySensitive", nullptr, true},
     {"lfo.phase", &formatLfoPhase},
     {"lfo.speed", &formatLfoSpeed},

@@ -439,3 +439,17 @@ APP_PARAM(MidiCc3Bypass, APP_ON(Track, MidiTrack, cc3Bypass, midi.cc3Bypass),
 APP_PARAM(MidiCc4Bypass, APP_ON(Track, MidiTrack, cc4Bypass, midi.cc4Bypass),
     .key = "midi.cc4Bypass", .label = "CC4 BYPASS", .shortLabel = "BYPASS", .group = "MIDI CC4",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+
+APP_PARAM(EnvDecay, APP_ON(Track, AmpEnvelope, decay, ampEnv.decay),
+    .key = "env.decay", .label = "DECAY", .shortLabel = "DECAY", .group = "AMP ENV", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 127, .specialValue = 0, .specialLabel = "OFF", .flags = kLockable | kLfoTarget,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::AmpDecay)
+APP_PARAM(EnvSustain, APP_ON(Track, AmpEnvelope, sustain, ampEnv.sustain),
+    .key = "env.sustain", .label = "SUSTAIN", .shortLabel = "SUSTAIN", .group = "AMP ENV", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 127, .flags = kLockable | kLfoTarget, .scope = ParamScope::Track,
+    .lockSlot = model::LockSlot::AmpSustain)
+
+APP_PARAM(PadAftertouchMappings, APP_ON(Track, Lfo, useAftertouchMappings, lfo.useAftertouchMappings),
+    .key = "lfo.useAftertouchMappings", .label = "AT MAPPINGS", .shortLabel = "AT MAP",
+    .group = "LFO", .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn,
+    .scope = ParamScope::Track)

@@ -1,5 +1,7 @@
 #include "domain/SystemSettings.h"
 
+#include "domain/ModelSlots.h"
+
 #include "base/Limits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -111,7 +113,7 @@ public:
     std::string_view label() const override { return top_ ? kTopLabel : kBottomLabel; }
     void apply(model::Project& p) override
     {
-        auto& item = p.ribbon.user[static_cast<std::size_t>(set_)][static_cast<std::size_t>(place_)];
+        auto& item = p.ribbon.mappings(set_)[static_cast<std::size_t>(place_)];
         (top_ ? item.top : item.bottom) = value_;
     }
     std::unique_ptr<Command> inverse(const model::Project& before) const override
@@ -139,15 +141,9 @@ edit::ExchangeSlot<model::MidiSettings> midiSlot() noexcept
     return {[](model::Project& p, const edit::StructuralChange&) noexcept -> model::MidiSettings& { return p.midi; },
             midiChange()};
 }
-edit::ExchangeSlot<model::RibbonSettings> ribbonSlot() noexcept
-{
-    return {[](model::Project& p, const edit::StructuralChange&) noexcept -> model::RibbonSettings& { return p.ribbon; },
-            ribbonChange()};
-}
-
 bool validPlace(int set, int place) noexcept
 {
-    return set >= 0 && set < model::kRibbonUserSets && place >= 0 && place < model::kRibbonItems;
+    return set >= 0 && set <= model::kAftertouchMappings && place >= 0 && place < model::kRibbonItems;
 }
 
 struct KeyRow
@@ -209,9 +205,9 @@ bool resetMidiChannels(edit::CommandBus& bus, bool output)
 
 int ribbonItems(const model::Project& p, int set) noexcept
 {
-    if (set < 0 || set >= model::kRibbonUserSets)
+    if (set < 0 || set > model::kAftertouchMappings)
         return 0;
-    const auto& items = p.ribbon.user[static_cast<std::size_t>(set)];
+    const auto& items = p.ribbon.mappings(set);
     int n = 0;
     while (n < model::kRibbonItems && ! items[static_cast<std::size_t>(n)].target.empty())
         ++n;
@@ -222,13 +218,14 @@ double ribbonRange(const model::Project& p, int set, int place, bool top) noexce
 {
     if (! validPlace(set, place))
         return top ? 1.0 : 0.0;
-    const auto& item = p.ribbon.user[static_cast<std::size_t>(set)][static_cast<std::size_t>(place)];
+    const auto& item = p.ribbon.mappings(set)[static_cast<std::size_t>(place)];
     return top ? item.top : item.bottom;
 }
 
 bool setRibbonRange(edit::CommandBus& bus, int set, int place, bool top, double value)
 {
-    if (! validPlace(set, place) || place >= ribbonItems(bus.project(), set) || ! std::isfinite(value))
+    if (! validPlace(set, place) || ! std::isfinite(value) ||
+        bus.project().ribbon.mappings(set)[static_cast<std::size_t>(place)].target.empty())
         return false;
     const double v = std::clamp(value, 0.0, 1.0);
     if (ribbonRange(bus.project(), set, place, top) == v)
@@ -243,28 +240,39 @@ bool assignRibbonItem(edit::CommandBus& bus, int set, int place, const std::stri
         return deleteRibbonItem(bus, set, place);
     if (! validPlace(set, place))
         return false;
-    const int at = std::min(place, ribbonItems(bus.project(), set));
+    if (set == model::kAftertouchMappings)
+    {
+        const auto* spec = params::find(target);
+        if (spec == nullptr || ! params::isAftertouchTarget(*spec))
+            return false;
+    }
+    const int at = set == model::kAftertouchMappings ? place : std::min(place, ribbonItems(bus.project(), set));
     if (at >= model::kRibbonItems)
         return false;
     auto next = std::make_unique<model::RibbonSettings>(bus.project().ribbon);
-    auto& item = next->user[static_cast<std::size_t>(set)][static_cast<std::size_t>(at)];
+    auto& item = next->mappings(set)[static_cast<std::size_t>(at)];
     if (item.target == target)
         return false;
     item = model::RibbonItem {};
     item.target = target;
-    bus.execute(edit::makeExchange("ASSIGN", ribbonSlot(), std::move(next)));
+    bus.execute(edit::makeExchange("ASSIGN", ribbonValue(), std::move(next)));
     return true;
 }
 
 bool deleteRibbonItem(edit::CommandBus& bus, int set, int place)
 {
-    if (! validPlace(set, place) || place >= ribbonItems(bus.project(), set))
+    if (! validPlace(set, place) || bus.project().ribbon.mappings(set)[static_cast<std::size_t>(place)].target.empty())
         return false;
     auto next = std::make_unique<model::RibbonSettings>(bus.project().ribbon);
-    auto& items = next->user[static_cast<std::size_t>(set)];
-    std::rotate(items.begin() + place, items.begin() + place + 1, items.end()); // the later ones move up
-    items.back() = model::RibbonItem {};
-    bus.execute(edit::makeExchange("DELETE", ribbonSlot(), std::move(next)));
+    auto& items = next->mappings(set);
+    if (set == model::kAftertouchMappings)
+        items[static_cast<std::size_t>(place)] = {};
+    else
+    {
+        std::rotate(items.begin() + place, items.begin() + place + 1, items.end()); // the later ones move up
+        items.back() = {};
+    }
+    bus.execute(edit::makeExchange("DELETE", ribbonValue(), std::move(next)));
     return true;
 }
 

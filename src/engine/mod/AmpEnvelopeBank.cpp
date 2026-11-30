@@ -32,6 +32,11 @@ std::int16_t lockVelocity(const notes::LockSet* locks) noexcept
 template <int N> void AmpEnvelopeLanes<N>::prepare(double sampleRate) noexcept
 {
     tables_.prepare(sampleRate);
+    const double rate = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
+    decayFactors_[0] = 1.0f;
+    for (int i = 1; i <= model::ampenv::kMaxFiniteIndex; ++i)
+        decayFactors_[static_cast<std::size_t>(i)] = static_cast<float>(
+            std::pow(0.001, 1.0 / (rate * model::ampenv::decaySeconds(i))));
     for (int i = 0; i < 128; ++i)
         peakGain_[static_cast<std::size_t>(i)] = dsp::GainLaw::gain(i);
     for (int lane = 0; lane < N; ++lane)
@@ -50,7 +55,10 @@ template <int N> void AmpEnvelopeLanes<N>::setParams(int lane, const AmpEnvParam
 {
     auto& base = base_[static_cast<std::size_t>(lane)];
     const bool bypassFlip = base.bypass != p.bypass;
+    const bool decayChanged = base.decay != p.decay || base.sustain != p.sustain;
     base = p;
+    if (decayChanged)
+        updateDecay(lane);
     if (p.sync)
         tables_.setTempo(bpm);
     if (bypassFlip)
@@ -60,24 +68,26 @@ template <int N> void AmpEnvelopeLanes<N>::setParams(int lane, const AmpEnvParam
 template <int N> void AmpEnvelopeLanes<N>::setModulation(int lane, AmpEnvField field, const ModValue* v) noexcept
 {
     const int f = static_cast<int>(field);
-    if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Release))
+    if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Sustain))
         return;
     const auto i = static_cast<std::size_t>(lane);
     const auto bit = static_cast<std::uint8_t>(1u << f);
     if (v == nullptr)
-    {
         modMask_[i] = static_cast<std::uint8_t>(modMask_[i] & ~bit);
-        return;
+    else
+    {
+        mod_[i][static_cast<std::size_t>(f)] = *v;
+        modMask_[i] = static_cast<std::uint8_t>(modMask_[i] | bit);
     }
-    mod_[i][static_cast<std::size_t>(f)] = *v;
-    modMask_[i] = static_cast<std::uint8_t>(modMask_[i] | bit);
+    if (field == AmpEnvField::Decay || field == AmpEnvField::Sustain)
+        updateDecay(lane);
 }
 
 template <int N> int AmpEnvelopeLanes<N>::modulated(int lane, AmpEnvField field, int index) const noexcept
 {
     const int f = static_cast<int>(field);
     const auto i = static_cast<std::size_t>(lane);
-    if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Release) || ((modMask_[i] >> f) & 1u) == 0)
+    if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Sustain) || ((modMask_[i] >> f) & 1u) == 0)
         return index;
     // VELOCITY / ATTACK 0–127, HOLD / RELEASE 0–128 (128 = INFINITY): the ParamSpec ranges the matrix normalises to.
     const int range = field == AmpEnvField::Hold || field == AmpEnvField::Release ? 128 : 127;
@@ -110,12 +120,14 @@ template <int N> void AmpEnvelopeLanes<N>::reset(int lane) noexcept
     const auto i = static_cast<std::size_t>(lane);
     events_[i] = 0;
     gated_[i] = false;
-    lockedRelease_[i] = -1;
+    lockedRelease_[i] = lockedDecay_[i] = lockedSustain_[i] = -1;
     gateNote_[i] = false;
     noteId_[i] = notes::kNoNote;
     age_[i] = kAgeMax;
     holdEnd_[i] = AmpEnvTables::kInfinite;
     peak_[i] = 0.0f;
+    decayGain_[i] = decayFactor_[i] = 1.0f;
+    sustainGain_[i] = 0.0f;
     holdAfter_[i] = AmpEnvTables::kInfinite;
     level_[i] = 0.0f;
     setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
@@ -186,6 +198,8 @@ template <int N> void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bo
             e.lockAttack = lockIndex(t.locks, kLockSlotAttack, EnvStage::Attack);
             e.lockHold = lockIndex(t.locks, kLockSlotHold, EnvStage::Hold);
             e.lockRelease = lockIndex(t.locks, kLockSlotRelease, EnvStage::Release);
+            e.lockDecay = lockIndex(t.locks, static_cast<int>(model::LockSlot::AmpDecay), EnvStage::Attack);
+            e.lockSustain = lockIndex(t.locks, static_cast<int>(model::LockSlot::AmpSustain), EnvStage::Attack);
             break;
     }
     enqueue(lane, e);
@@ -219,8 +233,12 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
     switch (e.type)
     {
         case EvKill:
-            if (active && level_[i] > 0.0f)
-                setLinear(lane, AmpEnvStage::Kill, level_[i], 0.0f, AmpEnvTables::kKillFrames);
+            if (active && currentGain(lane) > 0.0f)
+            {
+                const float from = currentGain(lane);
+                decayGain_[i] = 1.0f;
+                setLinear(lane, AmpEnvStage::Kill, from, 0.0f, AmpEnvTables::kKillFrames);
+            }
             else if (active)
                 reset(lane);
             return;
@@ -260,11 +278,18 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
 
 template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noexcept
 {
+    if (lane < 0 || lane >= N)
+        return;
     const auto i = static_cast<std::size_t>(lane);
     const auto& p = base_[i];
     gated_[i] = gateNote_[i] = e.gate;
     noteId_[i] = e.noteId;
     lockedRelease_[i] = e.lockRelease; // locks apply at this trigger and revert at the next (ENV-010)
+    level_[i] = currentGain(lane);
+    decayGain_[i] = 1.0f;
+    lockedDecay_[i] = e.lockDecay;
+    lockedSustain_[i] = e.lockSustain;
+    updateDecay(lane);
     age_[i] = -static_cast<std::int32_t>(e.frame); // the block's end adds kFrames
     // The stored or locked values, with the matrix's modulation on top (FX-084).
     const int velIndex = modulated(lane, AmpEnvField::Velocity, e.lockVelocity >= 0 ? e.lockVelocity : p.velocity);
@@ -295,7 +320,11 @@ template <int N> void AmpEnvelopeLanes<N>::bypassChanged(int lane) noexcept
     {
         if (st == AmpEnvStage::Attack || st == AmpEnvStage::Hold ||
             (st == AmpEnvStage::Release && (gated_[i] || ! gateNote_[i])))
-            setLinear(lane, AmpEnvStage::BypassIn, level_[i], 1.0f, ramp);
+        {
+            const float from = currentGain(lane);
+            decayGain_[i] = 1.0f;
+            setLinear(lane, AmpEnvStage::BypassIn, from, 1.0f, ramp);
+        }
         return;
     }
     if (st != AmpEnvStage::BypassIn && st != AmpEnvStage::Bypass)
@@ -487,6 +516,20 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
             if (ends && snap_[i])
                 g[m - 1] = target_[i]; // land exactly on the target (0 is exact silence)
             level_[i] = g[m - 1];
+            if (decayMoving(lane))
+            {
+                const float sustain = sustainGain_[i], factor = decayFactor_[i];
+                float gain = decayGain_[i];
+                for (int frame = 0; frame < m; ++frame)
+                {
+                    gain = sustain + (gain - sustain) * factor;
+                    g[frame] *= gain;
+                }
+                decayGain_[i] = gain;
+            }
+            else if (decayGain_[i] != 1.0f)
+                for (int frame = 0; frame < m; ++frame)
+                    g[frame] *= decayGain_[i];
             g += m;
             n -= m;
         }
@@ -508,12 +551,34 @@ template <int N> void AmpEnvelopeLanes<N>::settle(int lane) noexcept
     }
 }
 
+template <int N> void AmpEnvelopeLanes<N>::updateDecay(int lane) noexcept
+{
+    if (lane < 0 || lane >= N)
+        return;
+    const auto i = static_cast<std::size_t>(lane);
+    const auto& p = base_[i];
+    const int decay = modulated(lane, AmpEnvField::Decay, lockedDecay_[i] >= 0 ? lockedDecay_[i] : p.decay);
+    const int sustain = modulated(lane, AmpEnvField::Sustain, lockedSustain_[i] >= 0 ? lockedSustain_[i] : p.sustain);
+    const float sustain01 = static_cast<float>(std::min(sustain, 127)) / 127.0f;
+    decayFactor_[i] = decayFactors_[static_cast<std::size_t>(std::min(decay, 127))];
+    sustainGain_[i] = sustain01 * sustain01;
+}
+
+template <int N> bool AmpEnvelopeLanes<N>::decayMoving(int lane) const noexcept
+{
+    const auto i = static_cast<std::size_t>(lane);
+    const auto st = stage(lane);
+    // Once the gain is within −100 dB of the target, the constant-block path can take over.
+    return decayFactor_[i] < 1.0f && std::fabs(decayGain_[i] - sustainGain_[i]) > 0.00001f &&
+           (st == AmpEnvStage::Hold || st == AmpEnvStage::Release);
+}
+
 template <int N> bool AmpEnvelopeLanes<N>::constantBlock(int lane, float& value) const noexcept
 {
     const auto i = static_cast<std::size_t>(lane);
-    if (events_[i] != 0 || shape_[i] != Const || (len_[i] >= 0 && len_[i] - pos_[i] < kFrames))
+    if (events_[i] != 0 || decayMoving(lane) || shape_[i] != Const || (len_[i] >= 0 && len_[i] - pos_[i] < kFrames))
         return false;
-    value = a_[i];
+    value = a_[i] * decayGain_[i];
     return true;
 }
 

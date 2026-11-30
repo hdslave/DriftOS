@@ -40,12 +40,14 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr float kListX = 224, kListW = 808, kRowsY = 236, kRowH = 44;
 
-#define APP_PLACE(SET, N) StripSpec{"USER" #SET " \xC2\xB7 " #N, {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}
-constexpr StripSpec kPlaceStrips[2][kPlaces] = {
-    {APP_PLACE(1, 1), APP_PLACE(1, 2), APP_PLACE(1, 3), APP_PLACE(1, 4), APP_PLACE(1, 5), APP_PLACE(1, 6),
-     APP_PLACE(1, 7), APP_PLACE(1, 8)},
-    {APP_PLACE(2, 1), APP_PLACE(2, 2), APP_PLACE(2, 3), APP_PLACE(2, 4), APP_PLACE(2, 5), APP_PLACE(2, 6),
-     APP_PLACE(2, 7), APP_PLACE(2, 8)}};
+#define APP_PLACE(SET, N) StripSpec{ #SET " \xC2\xB7 " #N, {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}
+constexpr StripSpec kPlaceStrips[kAftertouchMappingBank + 1][kPlaces] = {
+    {APP_PLACE(USER1, 1), APP_PLACE(USER1, 2), APP_PLACE(USER1, 3), APP_PLACE(USER1, 4), APP_PLACE(USER1, 5), APP_PLACE(USER1, 6),
+     APP_PLACE(USER1, 7), APP_PLACE(USER1, 8)},
+    {APP_PLACE(USER2, 1), APP_PLACE(USER2, 2), APP_PLACE(USER2, 3), APP_PLACE(USER2, 4), APP_PLACE(USER2, 5), APP_PLACE(USER2, 6),
+     APP_PLACE(USER2, 7), APP_PLACE(USER2, 8)},
+    {APP_PLACE(PRESSURE, 1), APP_PLACE(PRESSURE, 2), APP_PLACE(PRESSURE, 3), APP_PLACE(PRESSURE, 4),
+     APP_PLACE(PRESSURE, 5), APP_PLACE(PRESSURE, 6), APP_PLACE(PRESSURE, 7), APP_PLACE(PRESSURE, 8)}};
 #undef APP_PLACE
 
 class TouchStripBody final : public Widget, public RailOwner, public StripOwner
@@ -65,7 +67,7 @@ public:
         dl.fill({kListX, 192, kListW, 8}, p.surface1);
         draw::hline(dl, kListX, kListX + kListW, 200, p.border);
         dl.text(kListX + 24, 176, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
-                set_ == 0 ? "USER1" : "USER2");
+                set_ == kAftertouchMappingBank ? "AFTERTOUCH" : (set_ == 0 ? "USER1" : "USER2"));
         char buf[32];
         std::snprintf(buf, sizeof buf, "%d of %d assigned", count, kPlaces);
         dl.text(kListX + kListW - 24, 176, Align::Right, TextStyleId::Body, p.text2, buf);
@@ -117,7 +119,7 @@ public:
         }
         // The finger on the strip, whatever the strip's mode and whether the place has a target (hardware feedback:
         // the preview stayed dark while the strip was in PITCH mode or the place was empty).
-        if (const auto* v = view(); v != nullptr && v->contact)
+        if (const auto* v = view(); set_ != kAftertouchMappingBank && v != nullptr && v->contact)
             pm.livePosition = v->position;
         shownContact_ = pm.livePosition >= 0;
         pm.topText = top;
@@ -128,7 +130,7 @@ public:
     bool dirty(double) const override // the finger, and the frame after release
     {
         const auto* v = view();
-        return (v != nullptr && v->contact) || shownContact_;
+        return (set_ != kAftertouchMappingBank && v != nullptr && v->contact) || shownContact_;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -239,7 +241,7 @@ private:
         const auto* v = view();
         if (v == nullptr)
             return empty;
-        return v->user[static_cast<std::size_t>(set_ & 1)][static_cast<std::size_t>(std::clamp(i, 0, kPlaces - 1))];
+        return v->user[static_cast<std::size_t>(set_)][static_cast<std::size_t>(std::clamp(i, 0, kPlaces - 1))];
     }
     std::uint16_t scope(int i) const noexcept { return static_cast<std::uint16_t>(set_ * kPlaces + i); }
     float bottomOf(int i) const { return host_->values().get("ribbon.userBottom", scope(i)); }
@@ -267,7 +269,7 @@ private:
     void bind()
     {
         if (host_ != nullptr)
-            host_->bindStrip(&kPlaceStrips[set_ & 1][place_ & (kPlaces - 1)]);
+            host_->bindStrip(&kPlaceStrips[set_][place_ & (kPlaces - 1)]);
     }
     void openSelect()
     {
@@ -285,6 +287,8 @@ private:
 
 std::unique_ptr<Widget> makeTouchStrip(const ScreenSpec& s, const BodyArgs& a)
 {
+    if (s.id == "utility.aftertouch")
+        return std::make_unique<TouchStripBody>(a, kAftertouchMappingBank);
     return std::make_unique<TouchStripBody>(a, s.id == "utility.touchStrip.user2" ? 1 : 0);
 }
 
@@ -311,5 +315,13 @@ void registerTouchStrip(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = touchstrip::kStripRail,
                             .bodyComponent = "TouchStripSetting",
                             .strip = {"USER2", {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}});
+    screens.add(ScreenSpec {.id = "utility.aftertouch",
+                            .title = "AFTERTOUCH SETTING",
+                            .parent = "utility.pads",
+                            .body = BodyTemplate::RailContent,
+                            .contextBar = ContextBarKind::Menu,
+                            .rail = touchstrip::kStripRail,
+                            .bodyComponent = "TouchStripSetting",
+                            .strip = {"AFTERTOUCH", {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}});
 }
 } // namespace gui::screens

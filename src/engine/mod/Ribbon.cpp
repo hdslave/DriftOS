@@ -123,6 +123,10 @@ void Ribbon::prepare(double sampleRate) noexcept
     drumNotes_.fill(-1);
     sincePress_.fill(1e9);
     held_ = sticky_ = targets_ = stoppedRepeats_ = deferred_ = catchUp_ = sliceMask_ = 0;
+    padMappingsPublished_ = 0;
+    padMappingLevel_.fill(0.0f);
+    padMappingWeight_.fill(0.0f);
+    padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (0.06 * sampleRate_));
     changed();
 }
 
@@ -229,11 +233,74 @@ void Ribbon::setPitchRange(int bottomCents, int topCents) noexcept
 void Ribbon::setItem(int set, int item, const UserItem& it) noexcept
 {
     auto clamp01 = [](float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); };
-    UserItem& dst = items_[static_cast<std::size_t>(set & 1)][static_cast<std::size_t>(item & (model::ribbon::kUserItems - 1))];
+    const bool padMappings = set == model::kAftertouchMappings;
+    UserItem& dst = items_[static_cast<std::size_t>(padMappings ? set : (set & 1))]
+                         [static_cast<std::size_t>(item & (model::ribbon::kUserItems - 1))];
     dst.target = it.target;
     dst.bottom01 = clamp01(it.bottom01);
     dst.top01 = clamp01(it.top01);
-    changed();
+    if (padMappings)
+        padMappingsChanged_ = true;
+    else
+        changed();
+}
+
+void Ribbon::publishPadMappings(ModMatrix& matrix, std::span<const std::uint8_t> pressure,
+                               std::uint16_t enabled) noexcept
+{
+    constexpr auto source = ModSource::AftertouchMappings;
+    const auto& mappings = items_[model::kAftertouchMappings];
+    std::uint16_t active = 0;
+    for (std::size_t t = 0; t < kTracks; ++t)
+    {
+        const auto bit = static_cast<std::uint16_t>(1u << t);
+        const bool trackEnabled = (enabled & bit) != 0;
+        const float pressure01 = trackEnabled && t < pressure.size() ? static_cast<float>(pressure[t]) / kMaxLevel : 0.0f;
+        auto& level = padMappingLevel_[t];
+        auto& weight = padMappingWeight_[t];
+        if (pressure01 > 0.0f)
+        {
+            level += (pressure01 - level) * 0.25f;
+            weight = 1.0f;
+        }
+        else
+            weight = trackEnabled ? std::max(0.0f, weight - padMappingReleaseStep_) : 0.0f;
+
+        if ((padMappingsPublished_ & bit) != 0 && (weight == 0.0f || padMappingsChanged_))
+            matrix.clear(static_cast<int>(t), source);
+        if (weight == 0.0f)
+        {
+            level = 0.0f;
+            continue;
+        }
+        for (std::size_t i = 0; i < mappings.size(); ++i)
+        {
+            const auto& item = mappings[i];
+            if (item.target >= kNoDest)
+                continue;
+            if (params::spec(item.target).group == "AMP ENV")
+            {
+                // Combine relative routes to the same envelope parameter. An active strike uses its raw pressure.
+                bool seen = false;
+                for (std::size_t j = 0; j < i && ! seen; ++j)
+                    seen = mappings[j].target == item.target;
+                if (seen)
+                    continue;
+                float range = 0.0f;
+                for (std::size_t j = i; j < mappings.size(); ++j)
+                    if (mappings[j].target == item.target)
+                        range += mappings[j].top01 - mappings[j].bottom01;
+                const float amount = pressure01 > 0.0f ? pressure01 : level * weight;
+                matrix.set(static_cast<int>(t), item.target, source, ModKind::Offset, range * amount);
+            }
+            else
+                matrix.set(static_cast<int>(t), item.target, source, ModKind::Override,
+                           item.bottom01 + level * (item.top01 - item.bottom01), weight);
+        }
+        active = static_cast<std::uint16_t>(active | bit);
+    }
+    padMappingsPublished_ = active;
+    padMappingsChanged_ = false;
 }
 
 int Ribbon::effectivePosition() const noexcept
@@ -468,11 +535,11 @@ void Ribbon::exchangeTracks(int a, int b) noexcept
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
     x(heldCount_), x(velocity_), x(semitones_), x(drumNotes_), x(pressure_), x(sincePress_), x(catchUpPpq_), x(sliceValues_);
-    x(sliceLock_), x(pub_), x(pubCount_), x(bend_), x(bendPub_);
+    x(sliceLock_), x(pub_), x(pubCount_), x(bend_), x(bendPub_), x(padMappingLevel_), x(padMappingWeight_);
     for (auto k : {i, j}) // each slice lock points into its own values
         sliceLock_[k].values = sliceValues_[k].data();
     for (auto* m : {&held_, &sticky_, &targets_, &stoppedRepeats_, &deferred_, &catchUp_, &sliceMask_, &pubMask_,
-                    &retry_, &bendMask_, &bendPubMask_})
+                    &retry_, &bendMask_, &bendPubMask_, &padMappingsPublished_})
         *m = exchangeBits(*m, a, b);
     changed();
 }

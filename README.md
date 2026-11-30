@@ -51,6 +51,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   card to open MIXER.
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
   following tracks' scale roots together as one undoable edit.
+- **Amp decay and sustain** are on the AMP ENVELOPE SHIFT page. DECAY OFF keeps the original attack, hold,
+  and release. The Playback REVERSE control changes direction while a sample plays in OFF or RESAMPLE stretch mode.
+- **Aftertouch mappings** in UTILITY → PADS let you assign up to eight destinations with independent bottom
+  and top values. Enable AT MAPPINGS in the sample track's LFO settings to use the mappings during play.
+  Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's
+  mappings and leaves conflicting imported mappings off.
 - **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
 - **Stock project sidecars** retain FX3, extra effects, modulation, Master Key, Drum Maps, and CC3/CC4 in packages. An
   adjacent sidecar matching the stock settings also restores these when opening a stock project file.

@@ -73,6 +73,9 @@ const char* syncLabel(int step) noexcept;  // "1/64" … "4 BAR"
 double storedFromIndex(EnvStage, std::uint8_t index) noexcept;
 std::uint8_t indexFromStored(EnvStage, double) noexcept; // hold / release ≥ 1.0 → 128; attack ≥ 1.0 → 127
 
+// Optional amp decay reaches −60 dB in this many seconds. Index 0 disables it.
+double decaySeconds(int index) noexcept;
+
 // Caption text of a stage value: "0 ms", "0.5 ms", "132 ms", "1.25 s", "32.0 s", "INF", or the sync label. Returns the
 // number of characters written (snprintf semantics); no allocation.
 int formatEnvTime(EnvStage, std::uint8_t index, bool sync, char* buf, int bufSize) noexcept;

@@ -18,6 +18,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <filesystem>
 
 namespace
@@ -201,4 +202,24 @@ TEST_CASE("SystemArea: EXIT TO BOOTMENU visibility and system.exitBootmenu comma
     CHECK(f.utility().bootmenu);
     CHECK(f.router.command({"system.exitBootmenu"}));
     CHECK(exits == 1);
+}
+
+TEST_CASE("SystemArea: aftertouch mappings are independently editable and undoable")
+{
+    Fixture f;
+    constexpr auto bank = model::kAftertouchMappings;
+    CHECK(f.router.command({"ribbon.selectPlace", bank, 7}));
+    const auto& choices = f.strip().targets;
+    const auto pick = std::find_if(choices.begin(), choices.end(), [](const auto& t) { return t.key == "env.attack"; });
+    REQUIRE(pick != choices.end());
+    REQUIRE(f.router.command({"ribbon.assignItem", bank, 7, static_cast<int>(pick - choices.begin())}));
+    CHECK(f.strip().user[bank][7].target == "env.attack");
+    CHECK(f.strip().user[bank][0].target.empty());
+    CHECK(f.bus.project().ribbon.user[0][0].target.empty());
+    REQUIRE(domain::system::setRibbonRange(f.bus, bank, 7, false, 0.5));
+    CHECK(f.bus.project().ribbon.aftertouch[7].bottom == 0.5);
+    REQUIRE(f.router.command({"ribbon.deleteItem", bank, 7}));
+    CHECK(f.strip().user[bank][7].target.empty());
+    f.bus.undo();
+    CHECK(f.bus.project().ribbon.aftertouch[7].bottom == 0.5);
 }

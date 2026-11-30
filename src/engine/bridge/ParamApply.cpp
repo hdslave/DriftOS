@@ -65,6 +65,7 @@ bool lfo(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::LfoDepth2: p.depth2 = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: the signed second depth
         case ParamId::EnvelopeModDepth: p.envelopeDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
         case ParamId::EnvelopeModDecay: p.envelopeDecay = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
+        case ParamId::PadAftertouchMappings: p.useAftertouchMappings = on(v); break;
         case ParamId::PadAftertouchDepth: p.aftertouchDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
         case ParamId::LfoPhase: p.phase = clampTo<std::uint8_t>(v, 0, 127); break;      // lint-ok: the knob range
         case ParamId::LfoRandomSeeds: p.randomStart = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob
@@ -140,6 +141,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::LfoDepth2:
         case ParamId::EnvelopeModDepth:
         case ParamId::EnvelopeModDecay:
+        case ParamId::PadAftertouchMappings:
         case ParamId::PadAftertouchDepth:
         case ParamId::LfoPhase:
         case ParamId::LfoRandomSeeds:

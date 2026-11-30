@@ -19,7 +19,7 @@ using model::ampenv::EnvCurve;
 struct AmpEnvParams // [scene][track] block; parameter-change target
 {
     std::uint8_t attack = 0, hold = 128, release = 0; // display index; 128 = INFINITY (hold, release), ENV-011 defaults
-    std::uint8_t velocity = 127;
+    std::uint8_t velocity = 127, decay = 0, sustain = 0;
     bool velocitySensitive = true, retrigger = false, sync = false, bypass = false;
     EnvCurve attackCurve = EnvCurve::Linear, releaseCurve = EnvCurve::Linear;
     friend bool operator== (const AmpEnvParams&, const AmpEnvParams&) = default;
@@ -31,6 +31,8 @@ enum class AmpEnvField : std::uint8_t
     Attack,            // env.attack     0–127
     Hold,              // env.hold       0–128 (128 = INFINITY)
     Release,           // env.release    0–128 (128 = INFINITY)
+    Decay,
+    Sustain,
     Sync,              // env.sync       0/1
     AttackCurve,       // env.attackCurve  0 LINEAR, 1 CURVE
     ReleaseCurve,      // env.releaseCurve 0 LINEAR, 1 CURVE

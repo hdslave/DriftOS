@@ -77,7 +77,7 @@ public:
     void setTempo(double bpm) noexcept;       // sync lengths; recomputes only when bpm changed (≤ once per block)
     void setParams(int lane, const AmpEnvParams&, double bpm) noexcept;
     const AmpEnvParams& params(int lane) const noexcept { return base_[static_cast<std::size_t>(lane)]; }
-    // The matrix's modulation of VELOCITY / ATTACK / HOLD / RELEASE (other fields: ignored); null = unmodulated.
+    // The matrix modulates the four original envelope controls plus DECAY / SUSTAIN. Null restores the base.
     void setModulation(int lane, AmpEnvField field, const ModValue* v) noexcept;
     // The index `field` plays at for a stored or locked `index` (the modulation applied; tests).
     int modulated(int lane, AmpEnvField field, int index) const noexcept;
@@ -90,7 +90,7 @@ public:
     void kill(int lane, int frame) noexcept;
     void reset(int lane) noexcept; // immediately idle, pending events dropped (no ramp: the voice is already gone)
 
-    float currentGain(int lane) const noexcept { return level_[static_cast<std::size_t>(lane)]; }
+    float currentGain(int lane) const noexcept { return level_[static_cast<std::size_t>(lane)] * decayGain_[static_cast<std::size_t>(lane)]; }
     bool finished(int lane) const noexcept;
     AmpEnvStage stage(int lane) const noexcept
     {
@@ -114,6 +114,7 @@ public:
             x(r);
         x(pos_), x(len_), x(holdAfter_), x(lockedRelease_), x(age_), x(holdEnd_), x(gateNote_), x(noteId_), x(base_);
         x(mod_), x(modMask_), x(events_), x(queue_);
+        x(decayGain_), x(decayFactor_), x(sustainGain_), x(lockedDecay_), x(lockedSustain_);
     }
 
 private:
@@ -137,6 +138,7 @@ private:
         bool gate = false;
         std::int32_t noteId = notes::kNoNote; // EvTrigger: the note started; EvRelease: the note released (kNoNote = any)
         std::int16_t lockVelocity = -1, lockAttack = -1, lockHold = -1, lockRelease = -1; // −1 = not locked
+        std::int16_t lockDecay = -1, lockSustain = -1;
     };
     static constexpr std::int32_t kNoHold = -2; // attack cut short by hold: release follows directly
 
@@ -144,6 +146,8 @@ private:
     void applyEvent(int lane, const Event&) noexcept;
     void restart(int lane, const Event&) noexcept;
     void renderRun(int lane, float* g, int n) noexcept;
+    void updateDecay(int lane) noexcept;
+    bool decayMoving(int lane) const noexcept;
     bool constantBlock(int lane, float& value) const noexcept;
     void advanceConstant(int lane, int n) noexcept;
     void enterNext(int lane) noexcept;
@@ -167,7 +171,7 @@ private:
     std::array<double, N> term_ {};
     std::array<std::array<double, N>, 7> rhoPow_ {}; // ρ^(2^b), b = 0…6 (runs are ≤ 64 = 2^6 frames)
     std::array<std::int32_t, N> pos_ {}, len_ {}, holdAfter_ {};
-    std::array<std::int16_t, N> lockedRelease_ {};
+    std::array<std::int16_t, N> lockedRelease_ {}, lockedDecay_ {}, lockedSustain_ {};
     // Since the last restart, for a live BYPASS off: frames (block-exact, saturating), HOLD end (kInfinite = INF),
     // the note's gate mode (gated_ is cleared by the release).
     std::array<std::int32_t, N> age_ {}, holdEnd_ {};
@@ -175,7 +179,9 @@ private:
     std::array<std::int32_t, N> noteId_ {}; // the sounding note's id (an Off of another id is ignored)
     // Parameters and the queued events of this block.
     std::array<AmpEnvParams, N> base_ {};
-    std::array<std::array<ModValue, 4>, N> mod_ {}; // per lane: Velocity, Attack, Hold, Release
+    std::array<std::array<ModValue, 6>, N> mod_ {}; // Velocity, Attack, Hold, Release, Decay, Sustain
+    std::array<float, 128> decayFactors_ {};
+    std::array<float, N> decayGain_ {}, decayFactor_ {}, sustainGain_ {};
     std::array<std::uint8_t, N> modMask_ {};         // bit f = field f is modulated
     std::array<std::uint8_t, N> events_ {};
     std::array<std::array<Event, kMaxEvents>, N> queue_ {};

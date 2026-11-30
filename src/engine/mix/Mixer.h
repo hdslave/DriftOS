@@ -123,7 +123,8 @@ public:
     // frame 0 over MIX-002's lengths. 0 = unmodulated. With `hasOverride`, `override` (index units) replaces the stored
     // or locked value before the offset is added (a touch strip USER item), so it lands on its value on a locked step.
     enum class StripMod : std::uint8_t { Volume, Pan, Send };
-    void setModulation(int track, StripMod which, float offset, bool hasOverride = false, float override = 0.0f) noexcept;
+    void setModulation(int track, StripMod which, float offset, bool hasOverride = false, float override = 0.0f,
+                       float weight = 1.0f) noexcept;
     // Cuts the track at once (tails included, no ramp) for the current block; it fades back in over 128 samples from
     // the next block if it is still audible (audio-engine.md "Hard mute"). For choke / mode changes.
     void hardMute(int track) noexcept;
@@ -213,6 +214,7 @@ private:
     std::array<LockState, kTracks> locks_ {};
     std::array<std::array<float, 3>, kTracks> mod_ {}; // StripMod offsets (index units)
     std::array<std::array<float, 3>, kTracks> override_ {}; // StripMod overrides (index units), when overridden_
+    std::array<std::array<float, 3>, kTracks> overrideWeight_ {};
     std::array<std::uint8_t, kTracks> overridden_ {};        // bit w = StripMod w has an override
     int scene_ = 0;
 

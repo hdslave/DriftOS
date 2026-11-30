@@ -59,9 +59,20 @@ struct RibbonItem
 
 inline constexpr int kRibbonUserSets = 2, kRibbonItems = 8; // USER1/USER2 × 8 targets
 
+inline constexpr int kAftertouchMappings = kRibbonUserSets;
+
 struct RibbonSettings // RibbonData
 {
     std::array<std::array<RibbonItem, kRibbonItems>, kRibbonUserSets> user {};
+    std::array<RibbonItem, kRibbonItems> aftertouch {};
+    auto& mappings(int bank) noexcept
+    {
+        return bank == kAftertouchMappings ? aftertouch : user[static_cast<std::size_t>(bank)];
+    }
+    const auto& mappings(int bank) const noexcept
+    {
+        return bank == kAftertouchMappings ? aftertouch : user[static_cast<std::size_t>(bank)];
+    }
     int pitchTopCents = 200, pitchBottomCents = -200; // TOUCH STRIP PITCH RANGE ±200 ct (M p.15; also PB receive)
     Unknown unknown {};
     friend bool operator== (const RibbonSettings&, const RibbonSettings&) = default;

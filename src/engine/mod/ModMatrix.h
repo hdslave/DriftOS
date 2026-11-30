@@ -49,6 +49,7 @@ enum class ModSource : std::uint8_t // ascending Override priority: the live str
     LfoSecond,
     Envelope,
     Aftertouch,
+    AftertouchMappings,
     Count
 };
 enum class ModKind : std::uint8_t
@@ -57,7 +58,7 @@ enum class ModKind : std::uint8_t
     Override // replaces the base (absolute normalised value 0–1)
 };
 
-constexpr int kModDestsPerTrack = 11;
+constexpr int kModDestsPerTrack = 19; // existing routes plus eight pad-pressure mappings
 constexpr int kModSources = static_cast<int>(ModSource::Count);
 constexpr params::ParamId kNoDest = params::ParamId::Count_;
 
@@ -101,8 +102,9 @@ public:
 
     // ---- audio thread, before applyBlock() ----
     // Source `src`'s contribution to `dest` of `track` (replaces its previous one there). false = invalid track or
-    // id, or no free destination slot on the track (the contribution is dropped).
-    bool set(int track, params::ParamId dest, ModSource src, ModKind kind, float value01) noexcept;
+    // id, or no free destination slot on the track. Pressure overrides can fade with pressureWeight.
+    bool set(int track, params::ParamId dest, ModSource src, ModKind kind, float value01,
+             float pressureWeight = 1.0f) noexcept;
     void clear(int track, ModSource src) noexcept;                     // every destination of src on the track
     void clear(int track, params::ParamId dest, ModSource src) noexcept; // one destination
     void clearAll(ModSource src) noexcept;                             // every track (e.g. strip release)
@@ -128,6 +130,7 @@ private:
     {
         params::ParamId dest = kNoDest;
         float value[kModSources] {};
+        float pressureWeight = 1.0f;
         std::uint8_t sources = 0;   // bit s = source s contributes
         std::uint8_t overrides = 0; // bit s = source s is an Override
         bool dirty = false;         // apply in the next applyBlock()
@@ -138,7 +141,7 @@ private:
     struct Track
     {
         std::array<Slot, kModDestsPerTrack> slot {};
-        std::uint16_t used = 0; // bit i = slot i has a destination (active or waiting for its release)
+        std::uint32_t used = 0; // bit i = slot i has a destination (active or waiting for its release)
     };
     static bool validTrack(int t) noexcept { return t >= 0 && t < kTracks; }
     Slot* find(int track, params::ParamId dest) noexcept;

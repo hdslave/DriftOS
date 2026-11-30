@@ -73,8 +73,11 @@ constexpr RectF actionRect(int slot) noexcept
 constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
-constexpr StripSpec kAmpStrip {"AMP ENVELOPE",
-                               {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""}};
+constexpr StripSpec kAmpStrip {
+    .tab = "AMP ENVELOPE",
+    .columns = {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""},
+    .shiftColumns = {"", "", "env.decay", "env.sustain", "lfo.envelopeDecay", "lfo.envelopeDepth"},
+    .shiftTab = "AMP ENVELOPE SHIFT"};
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
     kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}},
     kCc3Strip {"CC3", {}}, kCc4Strip {"CC4", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};

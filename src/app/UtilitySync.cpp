@@ -17,13 +17,15 @@ UtilitySync::Config UtilitySync::wanted() const
     if (bus_ != nullptr)
     {
         const auto& r = bus_->project().ribbon;
-        for (int s = 0; s < model::kRibbonUserSets; ++s)
+        for (int s = 0; s <= model::kAftertouchMappings; ++s)
             for (int k = 0; k < model::kRibbonItems; ++k)
             {
-                const auto& item = r.user[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)];
+                const auto& item = r.mappings(s)[static_cast<std::size_t>(k)];
                 auto& p = c.user[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)];
                 const auto* spec = item.target.empty() ? nullptr : params::find(item.target);
-                p.target = spec != nullptr && spec->has(params::kStripTarget) ? static_cast<int>(spec->id) : -1;
+                p.target = spec != nullptr && (s == model::kAftertouchMappings ? params::isAftertouchTarget(*spec)
+                                                                              : spec->has(params::kStripTarget))
+                               ? static_cast<int>(spec->id) : -1;
                 p.bottom = static_cast<float>(item.bottom);
                 p.top = static_cast<float>(item.top);
             }
@@ -46,7 +48,7 @@ void UtilitySync::frame()
         ok = bridge_.control(id, value, flag, a, b) && ok;
         ++posts_;
     };
-    for (int s = 0; s < model::kRibbonUserSets; ++s)
+    for (int s = 0; s <= model::kAftertouchMappings; ++s)
         for (int k = 0; k < model::kRibbonItems; ++k)
         {
             const auto& p = c.user[static_cast<std::size_t>(s)][static_cast<std::size_t>(k)];

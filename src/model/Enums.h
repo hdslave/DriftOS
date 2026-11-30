@@ -131,6 +131,8 @@ enum class LockSlot : std::uint8_t
     Fx3P4,
     Fx3P5,
     Fx3P6,
+    AmpDecay,
+    AmpSustain,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
