@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <span>
 
 #if defined(CLAP_FIXTURE_DIR) && defined(CLAP_PROBE_TOOL)
 namespace
@@ -283,6 +284,51 @@ TEST_CASE("plugin presets: a bundled preset loads on a fresh instance as one und
     fs::remove_all(rig.dir);
 }
 
+TEST_CASE("plugin presets: legacy parameter text loads after a plug-in adds native state and survives redo",
+          "[app][plugin][presets][user]")
+{
+    Rig rig;
+    auto host = rig.host();
+    makePlugin(*rig.bus, rig.engine, 0, kTestSynth);
+    std::uint32_t now = 0;
+    host->frame(now, 0, -1);
+    REQUIRE(live(*host).hasNativeState());
+    const double initial = live(*host).value(1);
+    REQUIRE(initial != 0.75);
+
+    const std::string_view oldState = "params-v1:[[1,0.75]]";
+    const auto bytes = std::as_bytes(std::span(oldState.data(), oldState.size()));
+    const auto& presets = host->presets();
+    REQUIRE(presets.users().save(kTestSynth, "Legacy", bytes, false));
+    REQUIRE(presets.users().save(kTestSynth, "Opaque", bytes, false, true));
+
+    auto slot = host->presetSlot(0, 0);
+    REQUIRE(slot != nullptr);
+    const auto entries = presets.entries(*slot);
+    REQUIRE(entries.size() >= 2);
+    REQUIRE(entries[0].name == "Legacy");
+    REQUIRE(entries[1].name == "Opaque");
+    const auto undoDepth = rig.bus->history().undoDepth();
+    CHECK_FALSE(presets.load(*slot, entries[1])); // native state with these bytes is rejected by the fixture
+    CHECK(rig.bus->history().undoDepth() == undoDepth);
+    CHECK(live(*host).value(1) == initial);
+
+    REQUIRE(presets.load(*slot, entries[0]));
+    settle(rig, *host, now);
+    CHECK(live(*host).value(1) == 0.75);
+    const plugin::clap::StateStore store((rig.bundle / "plugins").string());
+    const auto state = store.get(rig.slot().state);
+    REQUIRE(state);
+    CHECK(valueIn(rig.libraries, (rig.clapDir / "synth.clap").string(), kTestSynth, state.value(), 1) == 0.75);
+    REQUIRE(rig.bus->undo());
+    settle(rig, *host, now);
+    CHECK(live(*host).value(1) == initial);
+    REQUIRE(rig.bus->redo());
+    settle(rig, *host, now);
+    CHECK(live(*host).value(1) == 0.75);
+    fs::remove_all(rig.dir);
+}
+
 TEST_CASE("plugin presets: a user preset keeps a queued turn; other tracks and projects find it; REPLACE; undo",
           "[app][plugin][presets][user]")
 {
@@ -302,7 +348,7 @@ TEST_CASE("plugin presets: a user preset keeps a queued turn; other tracks and p
         const auto& users = host->presets().users();
         auto st = users.read(kSynth, "Long Tail");
         REQUIRE(st);
-        CHECK(valueIn(rig.libraries, (rig.clapDir / "example.clap").string(), kSynth, st.value(),
+        CHECK(valueIn(rig.libraries, (rig.clapDir / "example.clap").string(), kSynth, st.value().bytes,
                       sp16example::Release) == 3210.0);
         CHECK(fs::is_regular_file(rig.presets / "af5c8c3c9f03d12fad0947f007b1f1a5c35b3e62209a2e08fb745b3aba419cb7" /
                                   "p-Long Tail.preset"));
@@ -311,7 +357,7 @@ TEST_CASE("plugin presets: a user preset keeps a queued turn; other tracks and p
         CHECK(page.source().save(token, "long tail", false, why) == Saved::Exists);
         REQUIRE(page.source().save(token, "long tail", true, why) == Saved::Done);
         CHECK(valueIn(rig.libraries, (rig.clapDir / "example.clap").string(), kSynth,
-                      users.read(kSynth, "Long Tail").value(), sp16example::Release) == 2500.0);
+                      users.read(kSynth, "Long Tail").value().bytes, sp16example::Release) == 2500.0);
         CHECK(users.names(kSynth) == std::vector<std::string> {"Long Tail"});
         CHECK_FALSE(page.source().validateName("../escape").empty());
         CHECK(page.source().save(token, "../escape", false, why) == Saved::Failed);

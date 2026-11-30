@@ -265,12 +265,13 @@ TEST_CASE("user presets: a file PR #16 wrote loads; a save writes the same bytes
     CHECK(presets.names(kSynthId) == std::vector<std::string> {"Warm Pad"});
     auto state = presets.read(kSynthId, "warm pad");
     REQUIRE(state);
-    CHECK(state.value() == synthState(0.75));
+    CHECK(state.value().format == UserPresets::State::Format::Native);
+    CHECK(state.value().bytes == synthState(0.75));
     {
         DsoRegistry reg;
         auto inst = Instance::create(reg, plugintest::behaviourFixture(), kSynthId, Role::Instrument);
         REQUIRE(inst);
-        REQUIRE(inst.value()->loadState(state.value()));
+        REQUIRE(inst.value()->loadNativeState(state.value().bytes));
         CHECK(inst.value()->value(1) == 0.75);
     }
     // The same state saved here: PR #16's bytes, in the file and from encode().
@@ -285,12 +286,13 @@ TEST_CASE("user presets: a file PR #16 wrote loads; a save writes the same bytes
     writeAll(presets.folderOf(kInstrumentId) + "/p-Loud.preset", v1Params);
     auto params = presets.read(kInstrumentId, "Loud");
     REQUIRE(params);
-    CHECK(text(params.value()) == "params-v1:[[42, 60.0]]");
+    CHECK(params.value().format == UserPresets::State::Format::Parameters);
+    CHECK(text(params.value().bytes) == "params-v1:[[42, 60.0]]");
     {
         DsoRegistry reg;
         auto inst = Instance::create(reg, plugintest::effectFixture(), kInstrumentId, Role::Instrument);
         REQUIRE(inst);
-        REQUIRE(inst.value()->loadState(params.value())); // inactive: a main-thread flush
+        REQUIRE(inst.value()->loadParamsState(params.value().bytes)); // inactive: a main-thread flush
         CHECK(inst.value()->value(42) == 60.0);
         auto again = inst.value()->saveState();
         REQUIRE(again);
@@ -308,11 +310,14 @@ TEST_CASE("user presets: a file PR #16 wrote loads; a save writes the same bytes
     CHECK(UserPresets::encode(oddId, all) == v1Escapes);
     auto back = UserPresets::decode(v1Escapes, oddId);
     REQUIRE(back);
-    CHECK(back.value() == all);
+    CHECK(back.value().bytes == all);
     const auto native = bytes("params-v1:[[42, 60]]");
     const auto encoded = UserPresets::encode(kSynthId, native, true);
     CHECK(encoded.find("params-v1:") == std::string::npos);
-    CHECK(UserPresets::decode(encoded, kSynthId).value() == native);
+    auto decodedNative = UserPresets::decode(encoded, kSynthId);
+    REQUIRE(decodedNative);
+    CHECK(decodedNative.value().format == UserPresets::State::Format::Native);
+    CHECK(decodedNative.value().bytes == native);
 }
 
 TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign files are refused", "[plugin][presets]")
@@ -349,10 +354,10 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
     auto ask = presets.save(kSynthId, "bass", synthState(1.5), false);
     REQUIRE(ask);
     CHECK_FALSE(ask.value()); // REPLACE PRESET first
-    CHECK(presets.read(kSynthId, "Bass").value() == synthState(0.5));
+    CHECK(presets.read(kSynthId, "Bass").value().bytes == synthState(0.5));
     REQUIRE(presets.save(kSynthId, "bass", synthState(1.5), true));
     CHECK(presets.names(kSynthId) == std::vector<std::string> {"Arp", "Bass"});
-    CHECK(presets.read(kSynthId, "BASS").value() == synthState(1.5));
+    CHECK(presets.read(kSynthId, "BASS").value().bytes == synthState(1.5));
     CHECK(presets.pathOf(kSynthId, "bAsS") == presets.folderOf(kSynthId) + "/p-Bass.preset");
     CHECK(presets.names("some.other.plugin").empty()); // per plug-in
 
@@ -364,7 +369,7 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
         REQUIRE_FALSE(r);
         CHECK(r.error().message == "Cannot lock the preset folder");
     }
-    CHECK(presets.read(kSynthId, "Arp").value() == synthState(0.25));
+    CHECK(presets.read(kSynthId, "Arp").value().bytes == synthState(0.25));
     REQUIRE(presets.save(kSynthId, "Arp", synthState(2.0), true)); // released
     // No temporary file is left, and none is listed.
     for (const auto& e : fs::directory_iterator(presets.folderOf(kSynthId)))
@@ -409,7 +414,7 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
                                       "\"pluginId\" : \"test.synth.clap\", \"version\":1}\n");
     auto loose = presets.read(kSynthId, "Loose");
     REQUIRE(loose);
-    CHECK(loose.value() == synthState(0.75));
+    CHECK(loose.value().bytes == synthState(0.75));
     CHECK_FALSE(presets.read(kSynthId, "Nothing"));
 
     // A library without a folder saves nothing.

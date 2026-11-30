@@ -185,6 +185,9 @@ public:
     // Host edits queued and not yet delivered by a process() or flush() that returned (State).
     bool editsUndelivered() const noexcept { return delivered_.load(std::memory_order_acquire) != queued_; }
     base::Result<void> loadState(std::span<const std::byte> bytes);
+    // Use the preset's declared format, which may differ from the current plug-in's save format.
+    base::Result<void> loadNativeState(std::span<const std::byte> bytes);
+    base::Result<void> loadParamsState(std::span<const std::byte> bytes);
     // preset-load: a preset the plug-in's preset-discovery declared (kind FILE: `location` is the file; PLUGIN: the
     // plug-in's own, location unused). Re-reads the parameters afterwards; marks the state dirty.
     base::Result<void> loadPreset(std::uint32_t kind, const std::string& location, const std::string& loadKey);
@@ -268,7 +271,6 @@ private:
     // be in it).
     base::Result<std::vector<std::byte>> saveClapState(std::uint64_t& delivered);
     base::Result<std::vector<std::byte>> saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered);
-    base::Result<void> loadParamsState(std::span<const std::byte> bytes);
     void checkMain(const char* what) const noexcept;
     void checkAudio(const char* what) const noexcept;
     bool detachForMainThread() noexcept; // true when the audio side is detached (may need further idle() calls)

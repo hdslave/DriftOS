@@ -88,7 +88,7 @@ base::Result<void> PluginPresets::load(PresetSlot& slot, const Entry& entry) con
     auto* live = slot.instance();
     if (live == nullptr)
         return R::failure("No plug-in is loaded");
-    std::vector<std::byte> userState;
+    plugin::clap::UserPresets::State userState;
     if (entry.kind == Kind::User)
     {
         auto st = users_.read(live->info().id, entry.name);
@@ -105,10 +105,23 @@ base::Result<void> PluginPresets::load(PresetSlot& slot, const Entry& entry) con
     switch (entry.kind)
     {
         case Kind::User:
-            if (auto r = f.loadState(userState); ! r)
-                return r;
-            after = std::move(userState); // as saved (PR #16 kept the preset's state as it was)
+        {
+            const bool parameters = userState.format == plugin::clap::UserPresets::State::Format::Parameters;
+            auto loaded = parameters ? f.loadParamsState(userState.bytes) : f.loadNativeState(userState.bytes);
+            if (! loaded)
+                return loaded;
+            if (parameters && f.hasNativeState())
+            {
+                // Project state and redo use the current plug-in's save format.
+                auto converted = f.saveState();
+                if (! converted)
+                    return converted.error();
+                after = std::move(converted.value());
+            }
+            else
+                after = std::move(userState.bytes);
             break;
+        }
         case Kind::Factory:
             if (auto r = plugin::clap::BundledPresets::load(f, entry.preset); ! r)
                 return r;

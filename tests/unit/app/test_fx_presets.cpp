@@ -156,8 +156,8 @@ TEST_CASE("fx presets: a user preset saved from FX1 loads into FX2 as one undo s
     CHECK(rig.host->presets().users().exists("test.stereo", "Loud"));         // the library the PLUGIN tracks use
     const auto preset = rig.host->presets().users().read("test.stereo", "Loud");
     REQUIRE(preset);
-    REQUIRE(preset.value().size() == 1);
-    CHECK(static_cast<int>(preset.value()[0]) == 60);
+    REQUIRE(preset.value().bytes.size() == 1);
+    CHECK(static_cast<int>(preset.value().bytes[0]) == 60);
 
     // FX2 lists it (the same plug-in) and loads it: a fresh instance, one undo step.
     rig.settle();

@@ -456,9 +456,9 @@ bool UserPresets::exists(const std::string& pluginId, const std::string& name) c
     return ! root_.empty() && nameError(name).empty() && ! existingFile(folderOf(pluginId), name).empty();
 }
 
-base::Result<std::vector<std::byte>> UserPresets::read(const std::string& pluginId, const std::string& name) const
+base::Result<UserPresets::State> UserPresets::read(const std::string& pluginId, const std::string& name) const
 {
-    using R = base::Result<std::vector<std::byte>>;
+    using R = base::Result<State>;
     if (auto why = nameError(name); ! why.empty())
         return R::failure(why, name);
     if (root_.empty())
@@ -521,9 +521,9 @@ std::string UserPresets::encode(const std::string& pluginId, std::span<const std
     return out;
 }
 
-base::Result<std::vector<std::byte>> UserPresets::decode(std::string_view text, const std::string& pluginId)
+base::Result<UserPresets::State> UserPresets::decode(std::string_view text, const std::string& pluginId)
 {
-    using R = base::Result<std::vector<std::byte>>;
+    using R = base::Result<State>;
     using Kind = Reader::Member::Kind;
     Reader r(text);
     if (! r.read())
@@ -541,11 +541,11 @@ base::Result<std::vector<std::byte>> UserPresets::decode(std::string_view text, 
     if (s.compare(0, kParamsStatePrefix.size(), kParamsStatePrefix) == 0) // PR #16 tried this before base64
     {
         const auto* b = reinterpret_cast<const std::byte*>(s.data());
-        return std::vector<std::byte>(b, b + s.size());
+        return State {State::Format::Parameters, {b, b + s.size()}};
     }
     auto bytes = fromBase64(s);
     if (! bytes)
         return R::failure("The preset is damaged");
-    return std::move(*bytes);
+    return State {State::Format::Native, std::move(*bytes)};
 }
 } // namespace plugin::clap

@@ -38,6 +38,13 @@ public:
     static constexpr std::size_t kMaxFileBytes = std::size_t {96} << 20; // a 64 MiB state in base64, and the rest
     static constexpr std::string_view kPrefix = "p-", kExtension = ".preset";
 
+    struct State
+    {
+        enum class Format { Native, Parameters };
+        Format format = Format::Native;
+        std::vector<std::byte> bytes;
+    };
+
     explicit UserPresets(std::string root) : root_(std::move(root)) {}
     const std::string& root() const noexcept { return root_; }
 
@@ -50,8 +57,8 @@ public:
     // The file of `name`: the existing one (same name first, else case ignored), else the one a save would create.
     std::string pathOf(const std::string& pluginId, const std::string& name) const;
     bool exists(const std::string& pluginId, const std::string& name) const;
-    // The preset's state bytes (as Instance::loadState takes them).
-    base::Result<std::vector<std::byte>> read(const std::string& pluginId, const std::string& name) const;
+    // The preset's bytes and their format as declared in the file.
+    base::Result<State> read(const std::string& pluginId, const std::string& name) const;
     // Saves `state` (Instance::saveState's bytes) as `name`. False: a preset of that name exists (case ignored) and
     // `replace` is false, nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& pluginId, const std::string& name, std::span<const std::byte> state,
@@ -59,7 +66,7 @@ public:
 
     // The file's text for `state` / the state in a file's text (refused: not a preset of `pluginId`).
     static std::string encode(const std::string& pluginId, std::span<const std::byte> state, bool nativeState = false);
-    static base::Result<std::vector<std::byte>> decode(std::string_view text, const std::string& pluginId);
+    static base::Result<State> decode(std::string_view text, const std::string& pluginId);
 
 private:
     std::string root_;
