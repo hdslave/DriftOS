@@ -264,20 +264,21 @@ TEST_CASE("track popups: SELECT PLUGIN lists NONE and the scanned instruments, t
     view.currentName = "Pad";
     fx.views["plugin.select"] = &view;
     REQUIRE(fx.shell->open("plugin.select"));
+    REQUIRE(fx.sent == std::vector<std::string>{"plugin.scan 0 0 0"});
     fx.settle();
     REQUIRE(fx.list() != nullptr);
     CHECK(fx.list()->focusedItem() == 2); // NONE, Bass · A, Pad
     fx.selector(hal::ControlEvent::Kind::Turn, -1);
     fx.selector(hal::ControlEvent::Kind::Press);
-    REQUIRE(fx.sent.size() == 1);
-    CHECK(fx.sent[0] == "plugin.select 0 0 0");
+    REQUIRE(fx.sent.size() == 2);
+    CHECK(fx.sent[1] == "plugin.select 0 0 0");
 
     REQUIRE(fx.shell->open("plugin.select"));
     fx.settle();
     fx.selector(hal::ControlEvent::Kind::Turn, -5);
     fx.selector(hal::ControlEvent::Kind::Press);
-    REQUIRE(fx.sent.size() == 2);
-    CHECK(fx.sent[1] == "plugin.select 0 0 -1"); // NONE
+    REQUIRE(fx.sent.size() == 4);
+    CHECK(fx.sent[3] == "plugin.select 0 0 -1"); // NONE
 
     // Nothing found (or still scanning): NONE and a row that cannot be chosen.
     view.plugins = {};
@@ -305,6 +306,7 @@ TEST_CASE("track menu: a PLUGIN track shows its instrument and SELECT PLUGIN", "
     fx.values.set("track.type", fx.shell->state().trackScope(), 4);
     REQUIRE(fx.shell->open("track.menu"));
     fx.settle();
+    CHECK(fx.sent.empty());
     std::vector<std::string> texts;
     for (const auto& c : fx.dl.commands())
         if (c.op == gui::DrawCmd::Op::Text)

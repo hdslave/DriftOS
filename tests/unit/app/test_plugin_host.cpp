@@ -363,18 +363,29 @@ TEST_CASE("PluginHost: the scan runs in the background; slots wait for it")
 TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mounts it on the track")
 {
     Rig rig;
-    auto host = rig.host(); // the scan runs on the first request, synchronously here
+    auto host = rig.host(); // scans synchronously here, so any scan request is immediately visible
     app::AppContext ctx;
-    ctx.bus = &rig.bus;
     ctx.plugins = host.get();
-    app::UiRouter router;
-    app::track::Shared shared(ctx);
-    app::track::registerPlugins(router, shared);
+    app::GuiHost gui(rig.bus, &rig.engine, {}, {}, ctx);
+    auto& shell = gui.shell();
+    auto& router = gui.router();
 
-    CHECK_FALSE(host->scanned());
+    REQUIRE(shell.open("track.menu"));
+    shell.values().set("track.type", shell.state().trackScope(), static_cast<float>(model::TrackType::Plugin));
+    REQUIRE(rig.bus.project().scenes[0].tracks[0].type == model::TrackType::Plugin);
+    gui::DrawList dl;
+    shell.frame(dl, 1000.0);
+    host->frame(1000, 0, -1);
+    CHECK(std::ranges::any_of(dl.commands(), [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == "PLUGIN : NONE";
+    }));
+    CHECK_FALSE(host->scanned()); // just showing the empty PLUGIN track never starts a scan
+    CHECK_FALSE(host->tracks().mounted(0, 0));
+
+    REQUIRE(shell.open("plugin.select"));
+    REQUIRE(host->scanned()); // opening the picker starts the scan
     const auto* view = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
     REQUIRE(view != nullptr);
-    REQUIRE(host->scanned()); // asking for the list started the scan
     REQUIRE(view->plugins.size() >= 2); // the fixture's instruments, A→Z
     for (std::size_t i = 1; i < view->plugins.size(); ++i)
     {
@@ -394,10 +405,7 @@ TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mou
             synth = static_cast<int>(i);
     REQUIRE(synth >= 0);
 
-    // TRACK TYPE = PLUGIN (track 1, scene 1), then SELECT PLUGIN: one undo step, and the host mounts it.
-    auto p = std::make_unique<model::Project>(rig.bus.project());
-    p->scenes[0].tracks[0].type = model::TrackType::Plugin;
-    rig.bus.replaceProject(std::move(p));
+    // SELECT PLUGIN on the empty track is one undo step, and the host mounts it.
     REQUIRE(router.command({"plugin.select", 0, 0, synth}));
     CHECK(rig.slot(0, 0).id == "test.synth.clap");
     CHECK(rig.slot(0, 0).name == "Synth (CLAP notes)");
@@ -1005,6 +1013,7 @@ TEST_CASE("PluginHost: a plug-in that leaves its track or FX slot keeps the turn
                 return static_cast<int>(i);
         return -1;
     };
+    REQUIRE(router.command({"plugin.scan"}));
     const auto* tracks = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
     const auto* effects = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
     REQUIRE(tracks != nullptr);

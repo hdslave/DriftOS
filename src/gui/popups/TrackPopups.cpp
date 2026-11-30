@@ -240,6 +240,7 @@ ListRequest selectPluginList(ScreenHost& h)
 
 std::unique_ptr<PopupWidget> makeSelectPlugin(const PopupSpec&, ScreenHost& h)
 {
+    h.command({"plugin.scan"});
     const auto scanning = [&h]
     {
         const auto* v = h.viewAs<PluginSelectView>("plugin.select");

@@ -1,7 +1,7 @@
 // What SELECT PLUGIN lists (freesp16 PR #16's plugin.select popup; plan §10.2): the usable CLAP instruments the scan
 // found, and what the selected track holds in the current scene. The scanner lives below the GUI (app/PluginHost), so
-// the app keeps this view ("plugin.select") current; asking for it starts the first scan. Null: no plug-in host
-// (plugins=0, tests).
+// the app keeps this view ("plugin.select") current. The "plugin.scan" command starts the first scan when the picker
+// opens. Null: no plug-in host (plugins=0, tests).
 //
 // A choice is the command "plugin.select": a = scene (0-based), b = track (0-based), c = the index into `plugins`
 // (−1 = NONE). One undo step.

@@ -1,5 +1,5 @@
 // PLUGIN tracks (freesp16 PR #16's SELECT PLUGIN; plan §10.2): view "plugin.select" (the usable CLAP instruments the
-// scan found and the selected track's plug-in; asking for it starts the first scan) and command "plugin.select" (a =
+// scan found and the selected track's plug-in), command "plugin.scan" when the picker opens, and "plugin.select" (a =
 // scene, b = track, c = index into the list, −1 = NONE) over domain/PluginState setTrackPlugin (one undo step; the
 // plug-in it replaces has its live state recorded first, so undo brings back its turns).
 #include "app/PluginHost.h"
@@ -71,7 +71,6 @@ struct Part
         auto* host = sh.ctx.plugins;
         if (host == nullptr)
             return nullptr;
-        host->requestScan();
         if (host->scanGeneration() != generation)
             rebuild(*host);
         view.plugins = choices;
@@ -121,6 +120,13 @@ void registerPlugins(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<Part>(sh);
     r.addView("plugin.select", [part] { return static_cast<const void*>(part->fill()); });
+    r.addCommand("plugin.scan", [part](const gui::UiCommand&) {
+        auto* host = part->sh.ctx.plugins;
+        if (host == nullptr)
+            return false;
+        host->requestScan();
+        return true;
+    });
     r.addCommand("plugin.select", [part](const gui::UiCommand& c) { return part->choose(c); });
 }
 } // namespace app::track
