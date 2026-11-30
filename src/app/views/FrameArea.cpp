@@ -48,8 +48,8 @@ std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
 // ORDER are the model's analog filter send of the current scene (domain::frame::afsOf; the engine reads them from the
 // scene images: engine::scene::afsConfigOf). DRIVE and HP CUTOFF follow the panel's pots (kept for the session, as on
 // the reference: the pots are the values): DRIVE goes to the engine, HP CUTOFF to the board's DAC. afs.ping asks the
-// engine to measure the loop; afs.latency is its last result. frame(): the board's filter select (the filter in while
-// the loop runs), its limiter (on, as the stock firmware sets it at start) and the HP CUTOFF CV; on a computer, the
+// engine to measure the loop; afs.latency is its last result. frame(): the board's routing, limiter and HP CUTOFF CV.
+// The SP-16 keeps its selector in the normal send/return position while the engine handles ACTIVE. On a computer, use the
 // interface pairs of AFS SEND / AFS RETURN (UTILITY › OUTPUT CHANNEL MAP).
 class AfsValues final : public gui::ParamSource
 {

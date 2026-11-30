@@ -103,8 +103,7 @@ TEST_CASE("imx6 analog loop: the HP CUTOFF DAC law stays in the calibrated span"
         CHECK(hpCutoffDacCode(v) >= last);
         last = hpCutoffDacCode(v);
     }
-    CHECK(filterSelectLevel(true) == 0);
-    CHECK(filterSelectLevel(false) == 1);
+    CHECK(kNormalFilterSelectLevel == 0);
     CHECK(dacWriteOk(0));
     CHECK(dacWriteOk(2));
     CHECK_FALSE(dacWriteOk(-1));

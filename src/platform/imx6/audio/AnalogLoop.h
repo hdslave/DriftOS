@@ -2,7 +2,8 @@
 // kernel GPL sources gpiodrv / dac_spi and the sp16-emulator's hardware_stub.c):
 //
 //   filter select  GPIO5_IO05 "SEL_xDSF/THRU" (line (5 − 1)·32 + 5 of /dev/gpiodrv: seek, write one byte; never
-//                  read(): the driver turns the line into an input). Active low: 0 = the filter in the loop.
+//                  read(): the driver turns the line into an input). Keep low for MAIN OUT and the separate filter
+//                  send/return. The engine controls whether the insert is active.
 //   limiter        GPIO5_IO06 "LMT_xOFF/ON" (line 134).
 //   HP CUTOFF      the 12-bit DAC (DAC7811 type) on /dev/dac_spi4.0: two bytes little-endian, code 4…3276.
 //
@@ -31,7 +32,7 @@ public:
     Imx6AnalogLoop(const Imx6AnalogLoop&) = delete;
     Imx6AnalogLoop& operator= (const Imx6AnalogLoop&) = delete;
 
-    void setRouting(bool viaFilter) override;
+    void setRouting(bool) override;
     void setLimiter(bool on) override;
     // `value12bit`: the afs.hpCutoff value 0…1023 scaled by the caller, or a raw code; values above 1023 are taken as
     // DAC codes, the others go through the board's law (CodecMap.h hpCutoffDacCode).
@@ -42,7 +43,7 @@ private:
 
     std::string gpioPath_, dacPath_;
     int gpioFd_ = -1, dacFd_ = -1;
-    bool gpioFailed_ = false, dacFailed_ = false;
-    int lastRouting_ = -1, lastLimiter_ = -1, lastCode_ = -1, dacErrors_ = 0;
+    bool routingInitialized_ = false, gpioFailed_ = false, dacFailed_ = false;
+    int lastLimiter_ = -1, lastCode_ = -1, dacErrors_ = 0;
 };
 } // namespace platform::imx6

@@ -37,8 +37,8 @@ void unpackS24(const std::int32_t* interleaved, int frames, float* left, float* 
 // the board's calibrated span 4…3276: 4 + 3272·(i/1023)³ (v1 AnalogBoard, an exponential-looking sweep in Hz).
 constexpr int kDacMin = 4, kDacMax = 3276;
 unsigned hpCutoffDacCode(int value1023) noexcept;
-// The filter select line's level: active low (0 = the filter in the loop, 1 = THRU).
-constexpr unsigned char filterSelectLevel(bool filterIn) noexcept { return filterIn ? 0 : 1; }
+// Keep the analog selector low to enable MAIN OUT and the separate filter send/return.
+constexpr unsigned char kNormalFilterSelectLevel = 0;
 // The vendor DAC driver's synchronous write returns 0 on success, a generic one 2: both are a sent word.
 constexpr bool dacWriteOk(long result) noexcept { return result == 0 || result == 2; }
 } // namespace platform::imx6::io
