@@ -401,13 +401,16 @@ int run(hal::PlatformSettings settings)
     StripLive strip; // the strip's live contact, for TOUCH STRIP SETTING
     // The standby (the POWER key, AUTO STANDBY): saved and checked, then the boot menu switches the unit off.
     StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""));
+    const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
     // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (declared before the GUI, which calls it).
     PowerHost power(&platform, &utility, static_cast<double>(base::os::monotonicNs()) / 1e6);
     power.setStandbyHook([&standby] { standby.request(); });
     power.setSources({
         [&midi] { return midi && midi->wanted().pdjl; },
-        [&platform, &extAudio]
+        [&platform, &extAudio, &bootStick]
         {
+            if (! bootStick.empty())
+                return true; // the launcher may mount the stick outside the browser's removable volumes
             for (const auto& v : platform.storage().volumes())
                 if (v.removable)
                     return true;
@@ -436,8 +439,7 @@ int run(hal::PlatformSettings settings)
         context.power = &power;
         context.plugins = plugins.get();
         context.analogLoop = audio ? audio->analogLoop() : nullptr;
-        const auto stick = base::os::environment("BOOTMENU_STICK");
-        if (unit && stick && ! stick->empty())
+        if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlasDirectory(settings), settingsFile, context);
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
@@ -548,6 +550,12 @@ int run(hal::PlatformSettings settings)
             return base::Result<void>::failure("Could not write the preferences", settingsFile.string());
         return {};
     };
+    const auto saveForStandby = [&]() -> base::Result<void>
+    {
+        if (auto r = platform.storage().checkStandby(); ! r)
+            return r;
+        return saveForHandoff();
+    };
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
     loop.setFrameHook(
         [&]
@@ -566,7 +574,7 @@ int run(hal::PlatformSettings settings)
             const bool menuRequested = std::exchange(exitToBootmenu, false);
             if (standbyRequested || menuRequested)
             {
-                const auto r = standbyRequested ? standby.prepare(saveForHandoff) : saveForHandoff();
+                const auto r = standbyRequested ? standby.prepare(saveForStandby) : saveForHandoff();
                 if (r)
                 {
                     if (! standbyRequested)
@@ -626,11 +634,12 @@ int run(hal::PlatformSettings settings)
     }
     console.stop();
     crashContext = "shut-down";
-    if (plugins)
+    if (plugins && ! powerOff)
         plugins->save(true); // the changed plug-in states (knob turns still queued too), recorded before the autosave
     if (document)
     {
-        document->shutdown(); // unsaved changes are autosaved (after a standby's checked writes: nothing is left)
+        if (! powerOff)
+            document->shutdown();
         document->setBeforeSave({}); // the plug-in host goes before the document
     }
 

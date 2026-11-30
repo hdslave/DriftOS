@@ -15,24 +15,25 @@ Open the [hdslaveOS-SP16 release](https://github.com/hdslave/hdslaveOS-SP16/rele
 then copy the ZIP's `autoexec.bin` to the root of the stick. The release also carries the corresponding
 `hdslaveos-sp16-vhs-bootmenu-source.tar.gz`.
 
-The versioned release workflow copies these two files from the `release-input-vhs-bootmenu` draft and checks
+The versioned release workflow copies these two files from the `release-input-vhs-bootmenu-v1.3.0` draft and checks
 them against [the pinned digests](release-assets.sha256). To update the menu, replace both staging assets and
 refresh their digests together.
 
 ## Build the VHS boot menu
 
-From the root of this hdslaveOS-SP16 checkout, apply the [VHS patch](bootmenu-v1.1.0.patch) to a fresh checkout of
-boot menu v1.1.0 (`cd3e830a61cba9a0656718015da5611a7b51a5b6`). The patch enables the animation for hdslaveOS-SP16
+From the root of this hdslaveOS-SP16 checkout, apply the [VHS patch](bootmenu-v1.3.0.patch) to a fresh checkout of
+boot menu v1.3.0 (`6c3b07151277bc3523e49edaa56e7eab9c28fe69`). The launcher checks for any remaining mounts of the
+boot filesystem by device number before and after unmount. The patch enables the animation for hdslaveOS-SP16
 and for hdslaveOS-16 builds with the first-frame flag.
 
 ```sh
-git clone --depth 1 --branch v1.1.0 https://github.com/freesp16/bootmenu.git ../bootmenu-vhs
-git -C ../bootmenu-vhs apply "$PWD/tools/launch-transition/bootmenu-v1.1.0.patch"
+git clone --depth 1 --branch v1.3.0 https://github.com/freesp16/bootmenu.git ../bootmenu-vhs
+git -C ../bootmenu-vhs apply "$PWD/tools/launch-transition/bootmenu-v1.3.0.patch"
 cp tools/launch-transition/vhs.c tools/launch-transition/vhs.h ../bootmenu-vhs/src/
-(cd ../bootmenu-vhs && BM_VERSION=1.1.0-hdslaveos-vhs tools/build.sh)
+(cd ../bootmenu-vhs && BM_VERSION=1.3.0-hdslaveos-vhs tools/build.sh)
 ```
 
-Follow the [boot-menu build instructions](https://github.com/freesp16/bootmenu/tree/v1.1.0#building) to create
+Follow the [boot-menu build instructions](https://github.com/freesp16/bootmenu/tree/v1.3.0#building) to create
 `out/autoexec.bin` from the compiled menu. Back up the stick's existing `autoexec.bin` before replacing it.
 
 ## Using the renderer

@@ -93,8 +93,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LiveSP16 v2 core**: labestiaroot's audio and display fixes, touch-strip REPEAT targeting, MIDI queue
   handoff, and return to the boot menu, adapted for hdslaveOS-SP16.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
-- **Standby through the boot menu**: POWER and AUTO STANDBY write everything, check each write, then let the boot
-  menu release the stick before the power goes ([below](#run-on-the-sp-16)).
+- **Shutdown through the boot menu**: rear POWER saves the open project for the next start, checks the writes, and
+  lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: the optional VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
   when the sampler's first frame is ready. [Install the VHS boot menu](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
@@ -119,7 +119,8 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 Download the stick ZIP from [hdslaveOS-SP16 releases](https://github.com/hdslave/hdslaveOS-SP16/releases).
 For the VHS transition, take `autoexec.bin` from the optional `hdslaveos-sp16-vhs-bootmenu.zip` when listed among
-the release assets. The regular menu is available from the [boot menu releases](https://github.com/freesp16/bootmenu/releases).
+the release assets. The regular menu with the power-off handoff is available from
+[Boot menu v1.3.0 and later](https://github.com/freesp16/bootmenu/releases).
 Put the chosen `autoexec.bin` at the root of a FAT32 USB stick, then unzip the stick package there. For an app-only
 install, use the release's `hdslaveos-sp16` executable in place of the stick ZIP.
 
@@ -144,9 +145,11 @@ side on one stick and open separate projects and settings. It reads `hdslaveos-s
 and passes those settings as `HDSLAVEOS_SP16_<KEY>` environment variables. The ELF note supplies the displayed
 name, version, and icon. See the [boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md).
 
-To update, replace `hdslaveos-sp16` on the stick with the new executable. The rear **POWER** button and **AUTO
-STANDBY** use the boot menu's checked standby handoff. With an older boot menu that lacks the handoff, the app
-shows a message and stays on. To save and return to the boot menu, choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**
+To update, replace `hdslaveos-sp16` on the stick with the new executable. Press the rear **POWER** button to save
+the current session and shut down. The boot menu unmounts the stick before asking the panel to cut power.
+If a save or the unmount fails, the unit stays on and reports the reason. The boot stick counts as a connected
+USB device, so **AUTO STANDBY** is inhibited while the stick is inserted. To save and return to the boot menu,
+choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**
 or hold **SHIFT + USB STOP** for 1.5 seconds. **USB STOP** still ejects other removable media and protects the
 stick the app is running from.
 

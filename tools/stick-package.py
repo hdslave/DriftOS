@@ -259,6 +259,7 @@ def install_text(ident: dict) -> str:
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
 Unzip this archive at the root of a FAT32 USB stick containing the separate boot menu's autoexec.bin.
+For rear POWER shutdown, use Boot menu v1.3.0 or the matching VHS boot menu.
 Keep the executable named {name}. Start the SP-16, wait for the stock application to reach its home
 screen, then insert the stick and select {display}.
 

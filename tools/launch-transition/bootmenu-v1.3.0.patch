@@ -1,20 +1,61 @@
 diff --git a/image/launcher.sh b/image/launcher.sh
-index 11c3c0a..cab05cf 100644
+index acc56e0..0078cd8 100644
 --- a/image/launcher.sh
 +++ b/image/launcher.sh
-@@ -443,6 +443,8 @@ launch_app() {
-     cd "$BM_DIR" 2>/dev/null || cd /tmp
+@@ -470,24 +470,38 @@ after_app() {
+
+ mounted_source() { awk -v m="$USB_RUN" '$2 == m { print $1; exit }' /proc/mounts 2>/dev/null; }
+
++# Device names can differ across mounts of the same filesystem. Match its major:minor instead.
++boot_volume() {
++  awk -v m="$USB_RUN" '$5 == m { id=$3; count++ } END { if (count != 1) exit 1; print id }' /proc/self/mountinfo
++}
++standby_mounts_match() {
++  awk -v d="$1" -v expected="$2" -v m="$USB_RUN" '
++    $3 == d || $5 == m { count++; if ($3 != d || $5 != m) other=1 }
++    END { exit (other || count+0 != expected) }
++  ' /proc/self/mountinfo
++}
++
+ # The standby handoff (docs/apps.md): the app saved, wrote its receipt and exited with status 76. Its storage is
+ # released, the log copied a last time and the stick synced and unmounted (never lazily); only then is the panel asked
+ # for standby. Anything that fails leaves the unit on, with the reason in MSG for the menu. The watcher ignores the
+ # stick going while standby-in-progress is there.
+ standby() {
++  local volume
+   err=""
+   : > "$STAGE/standby-in-progress" || return 1
+   if [ -z "$DEV" ] || [ ! -b "$DEV" ] || [ -f "$STAGE/gone" ] || [ "$(mounted_source)" != "$DEV" ]; then
+     err="The boot stick is not there"
+   elif ! after_app standby; then
+     err="Could not release the app's storage"
+-  elif awk -v d="$DEV" -v m="$USB_RUN" '$1 == d && $2 != m { o=1 } END { exit !o }' /proc/mounts; then
++  elif ! volume=$(boot_volume); then
++    err="Could not verify the boot stick mount"
++  elif ! standby_mounts_match "$volume" 1; then
+     err="The boot stick is still mounted elsewhere"
+   else
+     echo "runner: standby: the app saved and exited; releasing $USB_RUN"
+     stop_flush
+     flush_log
+-    if sync && umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1 && [ -z "$(mounted_source)" ]; then
++    if sync && umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1 && standby_mounts_match "$volume" 0; then
+       touch "$STAGE/runner.done"
+       echo standby > "$STAGE/state"
+       echo "runner: standby: the stick is unmounted; asking the panel for standby"
+@@ -665,6 +679,8 @@ launch_app() {
      [ -n "$BM_CONF" ] && read_conf "$USB_RUN/$BM_CONF" "$BM_PREFIX" && echo "runner: $BM_CONF -> ${BM_PREFIX}*"
-     export HOME="${DATA:-$STAGE}" BOOTMENU_STICK="$USB_RUN" BOOTMENU_APP_DIR="$BM_DIR" BOOTMENU_APP_ID="$BM_ID"
+     export BOOTMENU_STICK="$USB_RUN" BOOTMENU_APP_DIR="$BM_DIR" BOOTMENU_APP_ID="$BM_ID" BOOTMENU_UNIT="$UNIT_KEY"
+     export BOOTMENU_STANDBY_READY="${RECEIPT_DIR:+$RECEIPT_DIR/ready}"
 +    unset BOOTMENU_FRAME_READY
 +    [ -n "$TAPE_PID" ] && export BOOTMENU_FRAME_READY="$TAPE_DIR/ready"
-     if [ "$MOUNT_MODE" = ns ]; then
-       # the bind mounts as SRC DST pairs, then --, then the command: made in the app's own mount namespace
-       set --
-@@ -463,11 +465,23 @@ launch_app() {
+     # the official application keeps the home the unit gave it
+     [ "$BM_AS_OFFICIAL" = 1 ] || export HOME="${DATA:-$STAGE}"
+     # env=KEY=value lines of the entry, ${STICK} and ${APP_DIR} in their values replaced
+@@ -706,12 +722,23 @@ launch_app() {
+   return 0
+ }
 
- # Runs the menu; on success choice.sh holds the choice. fb first; if that fails or crashes, x11, which falls back to
- # the default entry (or the official software) by itself when it cannot draw either.
 +finish_tape() {
 +  [ -n "$TAPE_DIR" ] || return 0
 +  if [ -n "$TAPE_PID" ]; then
@@ -26,34 +67,33 @@ index 11c3c0a..cab05cf 100644
 +  TAPE_DIR=""
 +}
 +
+ # Runs the menu; on success choice.sh holds the choice. The renderers in turn, each tried when the one before failed
+ # or crashed: gl-fb (the GPU straight to the framebuffer), gl-x11 (the GPU into an X window; not on the DJS-1000, where
+ # its window stays black), cpu (drawn by the CPU into an X window: no GPU needed). The last one
+ # tried falls back to the default entry (or the official software) by itself when it cannot draw either.
+ menu_try() { # RENDER [--fallback]: sets rc
+-  "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" --render "$@" \
++  BOOTMENU_TAPE_DIR="$TAPE_DIR" "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" --render "$@" \
+     ${MSG:+--message "$MSG"} </dev/null &
+   echo $! > "$STAGE/child.pid"; wait $!; rc=$?
+   rm -f "$STAGE/child.pid"
+@@ -722,6 +749,7 @@ menu_failed() { # the renderer could not draw (2) or crashed, and nothing else h
+   [ ! -f "$STAGE/choice.sh" ] && [ ! -f "$STAGE/request" ] && [ ! -f "$STAGE/gone" ] && { [ $rc -eq 2 ] || [ $rc -ge 128 ]; }
+ }
  run_menu() {
 +  TAPE_DIR=$(mktemp -d "$STAGE/tracking.XXXXXX") || TAPE_DIR=""
    rm -f "$STAGE/choice.sh"
    echo "runner: menu${MSG:+ (message: $MSG)}"
    FALLBACK=""
--  "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" \
-+  BOOTMENU_TAPE_DIR="$TAPE_DIR" "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" \
-     ${MSG:+--message "$MSG"} </dev/null &
-   echo $! > "$STAGE/child.pid"; wait $!; rc=$?
-   rm -f "$STAGE/child.pid"
-@@ -477,7 +491,7 @@ run_menu() {
-   if [ ! -f "$STAGE/choice.sh" ] && [ ! -f "$STAGE/request" ] && [ ! -f "$STAGE/gone" ] \
-      && { [ $rc -eq 2 ] || [ $rc -ge 128 ]; }; then
-     echo "runner: menu: gl-fb failed (rc=$rc); trying gl-x11"
--    "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" --render x11 \
-+    BOOTMENU_TAPE_DIR="$TAPE_DIR" "$STAGE/bin/bootmenu" --stick "$USB_RUN" --embedded "$STAGE/apps" --out "$STAGE/choice.sh" --render x11 \
-       --fallback ${MSG:+--message "$MSG"} </dev/null &
-     echo $! > "$STAGE/child.pid"; wait $!; rc=$?
-     rm -f "$STAGE/child.pid"
-@@ -546,6 +560,7 @@ WATCHER_PID=$!
- # --- Supervisor --------------------------------------------------------------------------------------------------------
- # NEXT: menu (show it), run (resolve RUN_SPEC without the menu), app (run choice.sh), official, idle (wait for ctl).
+@@ -818,6 +846,7 @@ WATCHER_PID=$!
  # ctl writes $STAGE/request ("menu", "run SPEC", "official", "stop") and stops the current child.
+ wait_for_official
+ capture_official
 +TAPE_DIR=""; TAPE_PID=""
  NEXT=menu; MSG=""; RUN_SPEC=""; FALLBACK=""
  while :; do
    [ -f "$STAGE/gone" ] && break
-@@ -557,6 +572,7 @@ while :; do
+@@ -829,6 +858,7 @@ while :; do
        run) NEXT=run; RUN_SPEC="$arg";;
      esac
    fi
@@ -61,7 +101,7 @@ index 11c3c0a..cab05cf 100644
    echo "$NEXT" > "$STAGE/state"
    case "$NEXT" in
      menu)
-@@ -583,11 +599,25 @@ while :; do
+@@ -855,11 +885,25 @@ while :; do
      app)
        echo "app $BM_ID" > "$STAGE/state"
        t0=$(cut -d. -f1 /proc/uptime)
@@ -78,16 +118,16 @@ index 11c3c0a..cab05cf 100644
 +        if ! "$STAGE/bin/bootmenu" --vhs-await-plane <&6; then touch "$TAPE_DIR/cancel"; fi
 +        exec 6>&-
 +      fi
-       if ! launch_app; then MSG="$BM_NAME could not start (see bootmenu.log)"; NEXT=menu; continue; fi
+       if ! launch_app; then MSG=${LAUNCH_ERR:-"$BM_NAME could not start (see bootmenu.log)"}; NEXT=menu; continue; fi
        echo "$APP_PID" > "$STAGE/child.pid"
        echo "runner: $BM_ID pid $APP_PID"
        ( sleep 5; log_holders "5 s after launching $BM_ID" ) &
        wait "$APP_PID"; rc=$?
 +      finish_tape
        rm -f "$STAGE/child.pid"
-       after_app
-       t1=$(cut -d. -f1 /proc/uptime)
-@@ -610,6 +640,7 @@ while :; do
+       if [ -n "$RECEIPT_DIR" ]; then
+         saved=0; [ -f "$RECEIPT_DIR/ready" ] && saved=1
+@@ -891,6 +935,7 @@ while :; do
    esac
  done
 
@@ -96,10 +136,10 @@ index 11c3c0a..cab05cf 100644
  [ -f "$STAGE/gone" ] && exec >>"$STAGE/end.log" 2>&1 && echo "runner: $(now_s) s: the stick is gone"
  after_app
 diff --git a/src/apps.c b/src/apps.c
-index c80b201..8b06491 100644
+index 85a5991..9598421 100644
 --- a/src/apps.c
 +++ b/src/apps.c
-@@ -192,6 +192,14 @@ int elf_appinfo(App *a) {
+@@ -198,6 +198,14 @@ int elf_appinfo(App *a) {
                      if (src_read(&src, d, sizeof d, (off_t)desc) == (ssize_t)sizeof d && !memcmp(d, "AINF", 4) &&
                          le16(d + 4) == 1) {
                          uint16_t hdr = le16(d + 6), w = le16(d + 120), ht = le16(d + 122);
@@ -115,10 +155,10 @@ index c80b201..8b06491 100644
                          if (!strcmp(a->name, a->id)) fixed_string(a->name, sizeof a->name, d + 8, 48);
                          fixed_string(a->version, sizeof a->version, d + 56, 24);
 diff --git a/src/bm.h b/src/bm.h
-index ce528a5..14fef7c 100644
+index 192d542..95ee510 100644
 --- a/src/bm.h
 +++ b/src/bm.h
-@@ -60,6 +60,7 @@ typedef struct {
+@@ -87,6 +87,7 @@ typedef struct {
      int ready;             /* embedded apps: 1 once autoexec.sh finished copying them out of the image */
      char detail[128];      /* subtitle text: what and where it is, version, size, date */
      char version[24];      /* from the executable's app-info note, "" if it has none */
@@ -126,7 +166,7 @@ index ce528a5..14fef7c 100644
      int icon_w, icon_h;    /* app-info icon (RGBA8), 0 = none: draw the letter tile */
      long icon_off;         /* file offset of the icon pixels */
      int encrypted;         /* 1 = the file is encrypted with the unit's key (crypt.c): the launcher decrypts it to RAM */
-@@ -182,6 +183,9 @@ MenuAction menu_input(Menu *m, const InputEvent *e);
+@@ -227,6 +228,9 @@ MenuAction menu_input(Menu *m, const InputEvent *e);
  MenuAction menu_tick(Menu *m, double t);
  int menu_animating(const Menu *m);  /* 1 while something moves (the loop then draws every vsync) */
  void menu_draw(Menu *m);
@@ -137,7 +177,7 @@ index ce528a5..14fef7c 100644
  int menu_selected(const Menu *m);
 
 diff --git a/src/gfx.c b/src/gfx.c
-index 1a1cc91..5d4805a 100644
+index 15ccdec..8f108a0 100644
 --- a/src/gfx.c
 +++ b/src/gfx.c
 @@ -10,6 +10,7 @@
@@ -146,9 +186,9 @@ index 1a1cc91..5d4805a 100644
  #include "bm.h"
 +#include "vhs.h"
  #include "gen/font_atlas.h"
+ #include "soft.h"
 
- #include <dlfcn.h>
-@@ -575,3 +576,52 @@ void gfx_close(void) {
+@@ -607,3 +608,52 @@ void gfx_close(void) {
      }
      close(fd);
  }
@@ -202,10 +242,10 @@ index 1a1cc91..5d4805a 100644
 +    return ok;
 +}
 diff --git a/src/main.c b/src/main.c
-index 2bf35fa..08c47c5 100644
+index 76c0531..56517b9 100644
 --- a/src/main.c
 +++ b/src/main.c
-@@ -23,6 +23,7 @@
+@@ -28,6 +28,7 @@
   * (default BM_KEY). --settings: the official app's settings file, for its LCD BRIGHTNESS (default BM_SETTINGS). */
  #define _GNU_SOURCE
  #include "bm.h"
@@ -213,10 +253,10 @@ index 2bf35fa..08c47c5 100644
 
  #include <errno.h>
  #include <poll.h>
-@@ -198,6 +199,12 @@ static int scripted(const char *keys, double age, int *next, InputEvent *e) {
- int main(int argc, char **argv) {
-     t_start = bm_now();
-     setvbuf(stderr, NULL, _IOLBF, 0);
+@@ -303,6 +304,12 @@ int main(int argc, char **argv) {
+     if (argc > 1 && !strcmp(argv[1], "--exec")) return exec_mode(argc, argv);
+     if (argc > 1 && !strcmp(argv[1], "--hide-cursor")) return x11_hide_cursor(argc > 2 ? atof(argv[2]) : 90);
+     if (argc == 2 && !strcmp(argv[1], "--standby")) return panel_standby_now();
 +    if (argc == 2 && strcmp(argv[1], "--vhs-await-plane") == 0) {
 +        struct pollfd armed = {STDIN_FILENO, POLLIN, 0};
 +        return poll(&armed, 1, 1000) == 1 && (armed.revents & POLLIN) ? 0 : 1;
@@ -226,7 +266,7 @@ index 2bf35fa..08c47c5 100644
      static Args a;
      if (parse(&a, argc, argv) != 0) {
          usage();
-@@ -359,10 +366,11 @@ int main(int argc, char **argv) {
+@@ -478,10 +485,11 @@ int main(int argc, char **argv) {
          rc = apps_write_choice(app, a.out) == 0 ? 0 : 4;
          if (rc == 0) {
              apps_remember(&a.cfg, app);

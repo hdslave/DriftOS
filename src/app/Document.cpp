@@ -90,7 +90,9 @@ std::vector<std::string> Document::start(double nowMs)
     target(d.identity); // the project change synchronously loads $Bundle samples
     bus_.replaceProject(std::move(opened.value().project));
     selection_ = d.selection;
-    log.push_back("resumed " + d.identity.string());
+    log.push_back("resumed " + (d.identity.empty() ? name_ : d.identity.string()));
+    if (d.identity.empty())
+        bus_.markModified(edit::DirtyChunks::all());
     for (const auto& w : opened.value().report.warnings)
         log.push_back(w);
     if (d.newerAutosave)
@@ -245,9 +247,8 @@ base::Result<void> Document::prepareStandby()
     if (bus_.dirty())
         if (auto r = autosave_.writeBlocking(); ! r)
             return standbyFailure("Could not write the unsaved changes", r.error());
-    if (auto r = resume_.updateSelection(selection_); ! r)
+    if (auto r = resume_.saveForStandby(bundle_, selection_, bus_.dirty()); ! r)
         return standbyFailure("Could not write the resume state", r.error());
-    resume_.settle();
     return {};
 }
 

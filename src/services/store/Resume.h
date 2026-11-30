@@ -1,7 +1,7 @@
 // Resume, "last memory" (plan §11.1; v1 PRJ-020…023 ported to bundles):
 //
 //   <system>/resume.cbor      {1 format, 2 project bundle, 3 selection {1 scene, 2 pattern, 3 track, 4 screen},
-//                              4 early exits}
+//                              4 early exits, 5 untitled autosave present (only for an untitled project)}
 //   <system>/resume.sixteen   the project as last saved or loaded (hard links: no copy of the data)
 //   <system>/resuming/        crash guard: created before the boot load, removed after it
 //   <system>/resumed          early-exit watch: created after a good boot load, removed once the session has run
@@ -14,7 +14,7 @@
 //   - the early-exit marker exists → the program stopped within kSettleMs of reopening the project (a crash, a kill,
 //     a power cut): early exits + 1; at kMaxEarlyExits the project is not reopened automatically;
 //   - otherwise, with resume on, the last project reopens with its selection; when the bundle is gone, from the copy.
-//     A newer autosave of it is offered ("Restore unsaved changes?").
+//     The standby record can also reopen a project that has never been saved.
 // Any thread but audio; calls are serialised.
 #pragma once
 
@@ -65,8 +65,9 @@ public:
     void settle();                  // ends the watch
     // After a save or a load: the resume file and the copy. Another project starts its early-exit count at 0.
     base::Result<void> markLoaded(const std::filesystem::path& bundle, const Selection& selection);
-    // A clean exit or a standby keeps the selection (ok when there is no record to update).
+    // A clean exit keeps the selection (ok when there is no record to update).
     base::Result<void> updateSelection(const Selection& selection);
+    base::Result<void> saveForStandby(const std::filesystem::path& bundle, const Selection& selection, bool dirty);
     void forget();   // the resume target was deleted
     void setAside(); // the resume target failed to load: into crashed/
 
@@ -75,6 +76,7 @@ public:
         std::filesystem::path project;
         Selection selection {};
         int earlyExits = 0;
+        bool untitledAutosave = false;
     };
     std::optional<Record> read() const;
 

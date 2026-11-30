@@ -54,10 +54,19 @@ std::optional<Resume::Record> Resume::read() const
     const auto* format = m.find(1);
     const auto* project = m.find(2);
     if (format == nullptr || ! format->isText() || format->asText() != kResumeFormat || project == nullptr ||
-        ! project->isText() || project->asText().empty() || ! fs::path(project->asText()).is_absolute())
+        ! project->isText())
         return std::nullopt;
     Record r;
     r.project = fs::path(project->asText());
+    if (r.project.empty())
+    {
+        const auto* untitled = m.find(5);
+        if (untitled == nullptr || ! untitled->isBool())
+            return std::nullopt;
+        r.untitledAutosave = untitled->asBool();
+    }
+    else if (! r.project.is_absolute())
+        return std::nullopt;
     if (const auto* s = m.find(3); s != nullptr && s->isMap())
     {
         r.selection.scene = bounded(s->find(1), 0, 15);
@@ -82,6 +91,8 @@ Result<void> Resume::write(const Record& r) const
     root.set(2, r.project.string());
     root.set(3, std::move(sel));
     root.set(4, r.earlyExits);
+    if (r.project.empty())
+        root.set(5, r.untitledAutosave);
     std::error_code ec;
     fs::create_directories(config_.systemDir, ec);
     if (ec)
@@ -136,6 +147,16 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
         return d;
     d.selection = rec->selection;
     d.identity = rec->project;
+    if (rec->project.empty())
+    {
+        if (rec->untitledAutosave)
+            if (auto copy = Autosave::newerThan(config_.autosaveDir, "Untitled", {}))
+            {
+                d.source = *copy;
+                d.kind = StartupDecision::Kind::Resume;
+            }
+        return d;
+    }
     if (hasProject(rec->project))
         d.source = rec->project;
     else if (hasProject(copyBundle()))
@@ -231,6 +252,19 @@ Result<void> Resume::updateSelection(const Selection& selection)
         return {};
     rec->selection = selection;
     return write(*rec);
+}
+
+Result<void> Resume::saveForStandby(const fs::path& bundle, const Selection& selection, bool dirty)
+{
+    std::lock_guard lock(mutex_);
+    const Record rec {.project = bundle, .selection = selection, .untitledAutosave = bundle.empty() && dirty};
+    if (auto result = write(rec); ! result)
+        return result;
+    std::error_code ec;
+    fs::remove(watchMarker(), ec);
+    if (ec)
+        return Result<void>::failure("Could not clear the resume watch", ec.message());
+    return {};
 }
 
 void Resume::setAside()

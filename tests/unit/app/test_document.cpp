@@ -302,6 +302,48 @@ TEST_CASE("document: a standby writes the unsaved changes and checks it; a faile
     CHECK(d.bus().dirty()); // restored, still unsaved
 }
 
+TEST_CASE("document: standby resumes the current untitled project", "[app][document]")
+{
+    const auto dir = scratch("standby-untitled");
+    auto options = config(dir);
+    options.autosave = false;
+    const auto previous = dir / "Projects" / "Untitled.sixteen";
+    const bool edited = GENERATE(true, false);
+    {
+        app::Document d(options);
+        d.start(0);
+        setTempo(d, 101);
+        REQUIRE(d.saveAs(previous));
+        setTempo(d, 105);
+        REQUIRE(d.prepareStandby());
+
+        // Leave a recovery copy from an earlier untitled project.
+        d.newProject();
+        setTempo(d, 138);
+        REQUIRE(d.prepareStandby());
+
+        REQUIRE(d.open(previous));
+        d.newProject();
+        if (edited)
+            setTempo(d, 157);
+        REQUIRE(d.prepareStandby());
+    }
+    app::Document resumed(options);
+    resumed.start(0);
+    CHECK(resumed.bundle().empty());
+    CHECK(resumed.bus().dirty() == edited);
+    CHECK(tempo(resumed) == (edited ? 157 : model::newProject()->settings.tempo));
+    const auto saved = services::store::openBundle(previous);
+    REQUIRE(saved);
+    CHECK(saved.value().project->settings.tempo == 101);
+    const auto previousRecovery =
+        services::store::Autosave::newerThan(dir / "System" / "autosave", previous.stem().string(), previous);
+    REQUIRE(previousRecovery);
+    const auto recovered = services::store::openBundle(*previousRecovery);
+    REQUIRE(recovered);
+    CHECK(recovered.value().project->settings.tempo == 105);
+}
+
 
 TEST_CASE("document: file operations pause recovery writes and refresh the saved base before resuming",
           "[app][document]")

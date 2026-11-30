@@ -46,6 +46,8 @@ public:
     }
     // Flushes everything written so far to the media (before power-off).
     virtual void syncAll() noexcept {}
+    // Check whether the launcher can take control of the boot volume for power-off.
+    virtual base::Result<void> checkStandby() { return {}; }
 };
 
 // The standby itself is no platform call: on the unit the boot menu that started the program switches it off once the

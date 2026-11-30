@@ -1,6 +1,7 @@
 // Autosave (plan §11.1; v1 PRJ-030/031 ported to bundles): a copy of the edited project in
 // <system>/autosave/<name>.sixteen — never the user's bundle — written on a worker from a snapshot, rewriting only the
 // chunks changed since the last copy (the rest is hard-linked by the bundle writer).
+// A project without a saved bundle uses <system>/autosave/untitled/<name>.sixteen.
 //
 // When: tick() (once per UI-loop iteration, after the bus's flush) writes when the project has unsaved changes not in
 // the copy yet and the first of them is 60 s old while the transport is stopped, 5 min old while it plays.
@@ -66,10 +67,9 @@ public:
 
     bool busy() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
-    std::filesystem::path file() const { return fileFor(config_.folder, name_); }
+    std::filesystem::path file() const { return fileFor(config_.folder, name_, bundle_.empty()); }
     std::function<void(const base::Result<void>&)> onWritten; // message thread, after each write
 
-    static std::filesystem::path fileFor(const std::filesystem::path& folder, const std::string& name);
     static std::optional<Header> readHeader(const std::filesystem::path& copy);
     // The CRC-32C of the bundle's manifest (0 when there is none): changes with every save that changes anything.
     static std::uint32_t stampOf(const std::filesystem::path& bundle);
@@ -79,6 +79,7 @@ public:
 
 private:
     struct Job;
+    static std::filesystem::path fileFor(const std::filesystem::path& folder, const std::string& name, bool untitled);
     bool unsaved() const noexcept;
     std::shared_ptr<Job> prepare();
     void finish();

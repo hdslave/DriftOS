@@ -51,14 +51,14 @@ Autosave::~Autosave()
         job_->thread.join();
 }
 
-fs::path Autosave::fileFor(const fs::path& folder, const std::string& name)
+fs::path Autosave::fileFor(const fs::path& folder, const std::string& name, bool untitled)
 {
     std::string safe;
     for (const char c : name)
         safe += c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < 0x20 ? '_' : c;
     if (safe.empty() || safe == "." || safe == "..")
         safe = "untitled";
-    return folder / (safe + ".sixteen");
+    return (untitled ? folder / "untitled" : folder) / (safe + ".sixteen");
 }
 
 std::uint32_t Autosave::stampOf(const fs::path& bundle)
@@ -93,7 +93,7 @@ std::optional<Autosave::Header> Autosave::readHeader(const fs::path& copy)
 
 std::optional<fs::path> Autosave::newerThan(const fs::path& folder, const std::string& name, const fs::path& bundle)
 {
-    const auto copy = fileFor(folder, name);
+    const auto copy = fileFor(folder, name, bundle.empty());
     const auto header = readHeader(copy);
     if (! header || header->project != bundle || header->base != stampOf(bundle))
         return std::nullopt;

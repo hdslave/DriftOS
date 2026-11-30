@@ -135,7 +135,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release download release-input-vhs-bootmenu \
+          gh release download release-input-vhs-bootmenu-v1.3.0 \
             --pattern hdslaveos-sp16-vhs-bootmenu.zip \
             --pattern hdslaveos-sp16-vhs-bootmenu-source.tar.gz
           pins="$GITHUB_WORKSPACE/tools/launch-transition/release-assets.sha256"

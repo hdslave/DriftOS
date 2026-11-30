@@ -111,4 +111,22 @@ base::Result<void> Imx6Storage::eject(const std::string& volumeId)
     APP_LOG_INFO("storage", "USB STOP: %s unmounted", it->mountPoint.c_str());
     return {};
 }
+
+base::Result<void> Imx6Storage::checkStandby()
+{
+    const auto bootStick = base::os::environment("BOOTMENU_STICK");
+    if (! bootStick || bootStick->empty())
+        return {};
+    const auto mountPoint = std::string_view(*bootStick).substr(0, bootStick->find_last_not_of('/') + 1);
+    const auto isBootMount = [mountPoint](const auto& m) { return m.mountPoint == mountPoint; };
+    const auto current = mounts();
+    const auto boot = std::find_if(current.begin(), current.end(), isBootMount);
+    if (boot == current.end() || std::count_if(current.begin(), current.end(), isBootMount) != 1 || boot->major == 0)
+        return base::Result<void>::failure("Could not verify the boot stick mount", *bootStick);
+    for (const auto& m : current)
+        if (m.major == boot->major && m.minor == boot->minor && m.mountPoint != mountPoint &&
+            m.mountPoint != "/root/data" && m.mountPoint != "/root/gui") // the launcher owns these binds
+            return base::Result<void>::failure("The boot stick is still mounted elsewhere", m.mountPoint);
+    return {};
+}
 } // namespace platform::imx6

@@ -30,6 +30,7 @@ public:
     int changeHandle() const noexcept override { return inner_.changeHandle(); }
     base::Result<void> eject(const std::string& volumeId) override;
     void syncAll() noexcept override { inner_.syncAll(); }
+    base::Result<void> checkStandby() override;
 
 private:
     shared::linux_sys::LinuxStorage inner_;
