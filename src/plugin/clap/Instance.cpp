@@ -67,7 +67,8 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
         auto made = lv2::create(path, pluginId, inst->host_);
         if (! made)
             return made.error();
-        inst->plugin_ = made.value();
+        inst->plugin_ = made.value().plugin;
+        inst->receivesTransport_ = made.value().receivesTransport;
         desc = inst->plugin_->desc;
     }
     else
@@ -334,6 +335,8 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     checkMain("activate");
     if (activated_)
         return {};
+    if (auto ports = queryPorts(); ! ports)
+        return ports.error();
     discardClearedParamEdits();
     sampleRate_ = sampleRate;
     maxFrames_ = std::max<std::uint32_t>(maxFrames, 1);
@@ -360,6 +363,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     if (plugin_->activate == nullptr || ! plugin_->activate(plugin_, sampleRate_, 1, maxFrames_))
         return base::Result<void>::failure("The plug-in could not start its audio", info_.id);
     activated_ = true;
+    restartActivationPending_ = false;
     startFailed_.store(false, std::memory_order_release); // a new activation may start
     startFailLogged_ = false;
     queryLatency(); // valid during and after activate
@@ -373,6 +377,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
 void Instance::deactivate()
 {
     checkMain("deactivate");
+    restartActivationPending_ = false;
     if (! activated_)
         return;
     // The audio side must have let go (detach) or never run; if not, this thread takes its last audio call.
@@ -419,15 +424,12 @@ void Instance::advanceRestart()
     }
     if (activated_ && ! detachForMainThread())
         return; // the next block lets go; idle() continues then
-    const bool wasActive = activated_;
-    const double sr = sampleRate_;
+    const bool activateAgain = activated_ || restartActivationPending_;
     deactivate();
     queryExtensions();
-    if (auto r = queryPorts(); ! r)
-        APP_LOG_ERROR(kTag, "%s: restart: %s", info_.id.c_str(), r.error().message.c_str());
     queryNotePorts();
     refreshParams();
-    if (wasActive)
+    if (activateAgain)
     {
         // The audio side is detached: whichever thread renders next takes the queues, and its first block fades in.
         // activate() re-attaches it (publishing these); one that fails leaves it detached, so nothing calls an
@@ -435,8 +437,11 @@ void Instance::advanceRestart()
         toAudio_.releaseOwnership();
         fromAudio_.releaseOwnership();
         fadeIn_ = true;
-        if (auto r = activate(sr, maxFrames_); ! r)
-            APP_LOG_ERROR(kTag, "%s: restart: %s", info_.id.c_str(), r.error().message.c_str());
+    }
+    if (auto r = activateAgain ? activate(sampleRate_, maxFrames_) : queryPorts(); ! r)
+    {
+        restartActivationPending_ = activateAgain;
+        APP_LOG_ERROR(kTag, "%s: restart: %s", info_.id.c_str(), r.error().message.c_str());
     }
     restarting_ = false;
     ++restarts_;

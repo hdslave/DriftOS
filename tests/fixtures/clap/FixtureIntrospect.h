@@ -37,6 +37,8 @@ struct FixtureIntrospect
     std::atomic<int> statusMode {0};             // 0 CONTINUE, 1 CONTINUE_IF_NOT_QUIET, 2 TAIL, 3 SLEEP
     std::atomic<bool> sendNoteEnd {true};        // NOTE_END after the release
     std::atomic<int> releaseFrames {128};        // the sound after a note off
+    std::atomic<std::uint32_t> outputChannels {2};
+    std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
 
     void reset() noexcept
     {
@@ -65,5 +67,7 @@ struct FixtureIntrospect
         tail = 0;
         sendNoteEnd = true;
         releaseFrames = 128;
+        outputChannels = 2;
+        sequenceRestBlocks = 0;
     }
 };

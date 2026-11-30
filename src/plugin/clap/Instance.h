@@ -8,8 +8,8 @@
 //            (hostThreadViolations, tests require 0); so is a host callback the plug-in makes on the wrong thread
 //            (pluginThreadViolations).
 //
-// Sleep      process() status: CONTINUE runs while notes sound or output is not quiet, sleeping after kIdleBlocks
-//            quiet blocks with no note held;
+// Sleep      process() status: CONTINUE keeps a transport-aware plug-in running during PLAY, even in silence.
+//            Otherwise, it sleeps after kIdleBlocks quiet blocks with no note held.
 //            CONTINUE_IF_NOT_QUIET sleeps after one quiet block with no note held; TAIL after the tail extension's
 //            frames of quiet; SLEEP at once. Notes, edits, state loads, transport starts, request_process and
 //            non-silent effect input wake it on the audio thread. A plug-in whose start_processing fails is not asked again
@@ -26,8 +26,8 @@
 // Restart    request_restart (any thread), and the rescans that need it (audio ports, note ports, latency while
 //            active): idle() detaches the audio side (a lock-free handshake: the next render fades the block out
 //            and calls stop_processing), deactivates, re-queries ports / note dialect / parameters,
-//            re-activates and re-attaches (the first block fades in). An instance the audio thread is not using
-//            detaches at once.
+//            re-activates with a valid layout and re-attaches (the first block fades in). An invalid layout leaves
+//            it detached until a later restart succeeds. An instance the audio thread is not using detaches at once.
 //
 // Parameters The info list and a value cache (main thread). Host edits are queued to the audio thread as gesture
 //            begin / value / end events (frame 0 of the next block); the plug-in's own output events update the
@@ -310,6 +310,7 @@ private:
 
     bool inited_ = false, activated_ = false;
     bool offline_ = false; // clap.render set to offline before activation
+    bool receivesTransport_ = true; // native CLAP receives transport, LV2 needs a time:Position input
     double sampleRate_ = 0.0;
     std::uint32_t maxFrames_ = engine::kBlockFrames;
     PortLayout ports_;
@@ -345,6 +346,7 @@ private:
     mutable std::atomic<std::uint64_t> hostViolations_ {0}, pluginViolations_ {0};
     std::atomic<std::uint64_t> processErrors_ {0};
     bool restarting_ = false;
+    bool restartActivationPending_ = false; // attempted restart failed, retry on the next request
     std::uint32_t restarts_ = 0;
 
     // Main ↔ audio.

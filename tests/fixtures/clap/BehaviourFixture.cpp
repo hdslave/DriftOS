@@ -59,6 +59,8 @@ struct Synth
     bool endPending = false;
     bool offline = false; // clap.render's mode
     clap_id timer = CLAP_INVALID_ID;
+    std::uint32_t outputChannels = 2;
+    unsigned playingBlocks = 0;
 };
 std::atomic<float*> gScratch{nullptr}; // allocateInProcess's block (kept where the compiler cannot elide it)
 
@@ -266,8 +268,8 @@ bool audioGet(const clap_plugin_t*, std::uint32_t i, bool input, clap_audio_port
     info->id = 0;
     std::strcpy(info->name, "out");
     info->flags = CLAP_AUDIO_PORT_IS_MAIN;
-    info->channel_count = 2;
-    info->port_type = CLAP_PORT_STEREO;
+    info->channel_count = gInfo.outputChannels.load();
+    info->port_type = info->channel_count == 1 ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     return true;
 }
@@ -352,12 +354,14 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     ++gInfo.processes;
     gInfo.lastFrames = pr->frames_count;
     gInfo.lastSteadyTime = pr->steady_time;
+    const bool playing = pr->transport != nullptr && (pr->transport->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
     if (pr->transport != nullptr)
     {
         gInfo.lastTempo = pr->transport->tempo;
-        gInfo.lastPlaying = (pr->transport->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+        gInfo.lastPlaying = playing;
     }
-    if (pr->audio_outputs_count != 1 || pr->audio_outputs[0].channel_count != 2)
+    if (pr->audio_outputs_count != 1 || pr->audio_outputs[0].channel_count != s.outputChannels ||
+        s.outputChannels == 0 || s.outputChannels > 2)
         return CLAP_PROCESS_ERROR;
     if (gInfo.allocateInProcess) // as CLAP lets a plug-in in offline mode do (and no other)
     {
@@ -366,7 +370,10 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
         ++(s.offline ? gInfo.offlineAllocations : gInfo.liveAllocations);
     }
     float* l = pr->audio_outputs[0].data32[0];
-    float* r = pr->audio_outputs[0].data32[1];
+    float* r = s.outputChannels == 2 ? pr->audio_outputs[0].data32[1] : nullptr;
+    const int rest = gInfo.sequenceRestBlocks.load();
+    s.playingBlocks = playing ? s.playingBlocks + 1 : 0;
+    const bool pulse = rest > 0 && s.playingBlocks == static_cast<unsigned>(rest) + 1;
     const std::uint32_t n = pr->in_events->size(pr->in_events);
     std::uint32_t next = 0;
     for (std::uint32_t i = 0; i < pr->frames_count; ++i)
@@ -379,7 +386,7 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
             applyEvent(p, e, pr->out_events);
             ++next;
         }
-        float v = 0.0f;
+        float v = pulse ? 1.0f : 0.0f;
         if (s.held)
             v = s.level;
         else if (s.release > 0)
@@ -399,7 +406,8 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
         }
         const float g = static_cast<float>(s.gain);
         l[i] = 0.5f * v * g;
-        r[i] = 0.25f * v * g;
+        if (r != nullptr)
+            r[i] = 0.25f * v * g;
     }
     for (; next < n; ++next)
         applyEvent(p, pr->in_events->get(pr->in_events, next), pr->out_events);
@@ -444,6 +452,7 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
             };
             p->activate = [](const clap_plugin_t* pl, double, std::uint32_t, std::uint32_t) {
                 expectMain(self(pl));
+                self(pl).outputChannels = gInfo.outputChannels.load();
                 ++gInfo.activates;
                 self(pl).host->request_callback(self(pl).host);
                 return true;

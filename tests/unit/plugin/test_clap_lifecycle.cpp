@@ -184,6 +184,25 @@ TEST_CASE("clap: latency at activation; a change restarts the active plug-in", "
     CHECK(rig.inst->hostThreadViolations() == 0);
 }
 
+TEST_CASE("clap: a sequencer plays after a silent rest longer than the idle timeout", "[plugin][clap][tail]")
+{
+    Rig rig;
+    rig.activate();
+    const int rest = Instance::kIdleBlocks + 8;
+    rig.fx->sequenceRestBlocks = rest;
+    rig.ctx.playing = true;
+    for (int i = 0; i < rest; ++i)
+        rig.block();
+    CHECK(rig.fx->processes == rest);
+    CHECK(rig.out.l[0] == 0.0f);
+    REQUIRE(rig.block());
+    CHECK(rig.out.l[0] == 0.5f); // the pulse is generated without a note event or wake request
+    CHECK(rig.fx->starts == 1);
+
+    rig.ctx.playing = false;
+    CHECK(rig.blocksUntilAsleep(Instance::kIdleBlocks + 1) == Instance::kIdleBlocks);
+}
+
 TEST_CASE("clap: request_restart detaches, re-activates and fades back in", "[plugin][clap][restart]")
 {
     Rig rig;
@@ -217,6 +236,42 @@ TEST_CASE("clap: request_restart detaches, re-activates and fades back in", "[pl
         CHECK(idle.inst->restarts() == 1);
         CHECK(idle.fx->starts == 0);
     }
+}
+
+TEST_CASE("clap: reject invalid ports on restart and resume with a valid layout", "[plugin][clap][restart]")
+{
+    Rig rig;
+    rig.activate();
+    const auto on = plugintest::note(NK::On, 0, 60, 127, 1);
+    REQUIRE(rig.block({on}));
+
+    rig.fx->outputChannels = 0;
+    rig.inst->requestRestart();
+    rig.inst->idle(0);
+    REQUIRE(rig.inst->restartPending());
+    rig.block(); // finish with the old, still active layout
+    rig.inst->idle(1);
+    CHECK_FALSE(rig.inst->restartPending());
+    CHECK_FALSE(rig.inst->active());
+    CHECK(rig.fx->deactivates == 1);
+    CHECK(rig.fx->activates == 1);
+    CHECK_FALSE(rig.inst->activate(44100.0));
+    const int processes = rig.fx->processes.load();
+    CHECK_FALSE(rig.block({on}));
+    CHECK(rig.fx->processes == processes);
+
+    rig.fx->outputChannels = 1;
+    rig.inst->requestRestart();
+    rig.inst->idle(2);
+    CHECK_FALSE(rig.inst->restartPending());
+    REQUIRE(rig.inst->active());
+    CHECK(rig.inst->ports().outChannels == 1);
+    CHECK(rig.fx->activates == 2);
+    REQUIRE(rig.block({on}));
+    CHECK(rig.out.l.back() == 0.5f);
+    CHECK(rig.out.r == rig.out.l);
+    CHECK(rig.inst->processErrors() == 0);
+    CHECK(rig.fx->wrongThread == 0);
 }
 
 TEST_CASE("clap: detach lets the audio thread stop processing before an unmount", "[plugin][clap][threads]")

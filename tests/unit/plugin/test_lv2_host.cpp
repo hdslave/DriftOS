@@ -90,6 +90,22 @@ TEST_CASE("LV2 loads MIDI with sample offsets and duplicates a mono instrument t
     CHECK(block.outL[7] == 0.0f);
 }
 
+TEST_CASE("LV2 keeps transport-aware plug-ins running across quiet passages")
+{
+    const bool timed = GENERATE(false, true);
+    plugin::clap::DsoRegistry registry;
+    auto inst = timed ? make(registry, kSynth, Role::Instrument) : make(registry, kGain, Role::Effect);
+    REQUIRE(inst->activate(44100.0));
+    Block block;
+    block.ctx.playing = true;
+    block.inL.fill(0.0f);
+    block.inR.fill(0.0f);
+    REQUIRE(block.run(*inst));
+    for (int i = 0; i < Instance::kIdleBlocks; ++i)
+        block.run(*inst);
+    CHECK(inst->processingNow() == timed);
+}
+
 TEST_CASE("LV2 runs the Worker and restores its portable state with the encoder values")
 {
     plugin::clap::DsoRegistry registry;

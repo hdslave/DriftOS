@@ -3,6 +3,7 @@
 // enforces), a host run ranks and guards regressions only.
 //
 //   plugin_asleep            an active instance with nothing to do (the common case of an idle PLUGIN track)
+//   plugin_transport_rest    a silent CONTINUE instrument that still follows transport during playback
 //   plugin_host_one_voice    the host's own cost: the behaviour fixture (a trivial voice) with one held note
 //   plugin_example_8_voices  the SDK example synth with all 8 voices sounding
 #include "bench/harness/Bench.h"
@@ -68,6 +69,15 @@ BENCH(plugin_asleep, 300)
     Hosted h("sp16_example_synth.clap", "org.freesp16.example-synth");
     if (! h.inst)
         return;
+    h.timed([&] { state.run([&] { h.block(); }); });
+}
+
+BENCH(plugin_transport_rest, 6000)
+{
+    Hosted h("clap_behaviour_fixture.clap", "test.synth.clap");
+    if (! h.inst)
+        return;
+    h.ctx.playing = true;
     h.timed([&] { state.run([&] { h.block(); }); });
 }
 

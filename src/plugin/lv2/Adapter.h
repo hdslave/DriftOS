@@ -11,5 +11,11 @@
 
 namespace plugin::lv2
 {
-base::Result<const clap_plugin_t*> create(const std::string& bundle, const std::string& id, const clap_host_t& host);
+struct AdaptedPlugin
+{
+    const clap_plugin_t* plugin;
+    bool receivesTransport;
+};
+
+base::Result<AdaptedPlugin> create(const std::string& bundle, const std::string& id, const clap_host_t& host);
 } // namespace plugin::lv2

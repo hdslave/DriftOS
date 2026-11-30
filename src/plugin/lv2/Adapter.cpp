@@ -848,9 +848,9 @@ private:
 };
 } // namespace
 
-base::Result<const clap_plugin_t*> create(const std::string& bundle, const std::string& id, const clap_host_t& host)
+base::Result<AdaptedPlugin> create(const std::string& bundle, const std::string& id, const clap_host_t& host)
 {
-    using R = base::Result<const clap_plugin_t*>;
+    using R = base::Result<AdaptedPlugin>;
     auto parsed = readBundle(bundle);
     if (! parsed)
         return parsed.error();
@@ -873,8 +873,11 @@ base::Result<const clap_plugin_t*> create(const std::string& bundle, const std::
             if (descriptor->URI != nullptr && it->uri == descriptor->URI && descriptor->instantiate != nullptr &&
                 descriptor->connect_port != nullptr && descriptor->run != nullptr && descriptor->cleanup != nullptr)
             {
+                const bool receivesTransport = std::any_of(it->ports.begin(), it->ports.end(), [](const Port& p) {
+                    return p.input && p.type == PortType::Sequence && p.time;
+                });
                 auto* adapter = new Adapter(std::move(*it), std::move(lib.value()), *descriptor, host);
-                return adapter->plugin();
+                return AdaptedPlugin{adapter->plugin(), receivesTransport};
             }
         }
     return R::failure("Could not load the LV2 descriptor", id);
