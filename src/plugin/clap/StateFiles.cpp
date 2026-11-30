@@ -74,12 +74,15 @@ base::Result<std::string> StateStore::put(std::span<const std::byte> state) cons
     const std::string id = base::Sha256::contentId(state);
     const std::string path = pathOf(id);
     std::error_code ec;
-    if (fs::exists(path, ec))
-        return id; // stored before: same bytes by construction (get() verifies)
-    if (auto r = ensureDir(dir_); ! r)
-        return r.error();
-    if (auto r = writeFileAtomically(path, state); ! r)
-        return r.error();
+    if (! fs::exists(path, ec)) // the same id already names the same bytes
+    {
+        if (auto r = ensureDir(dir_); ! r)
+            return r.error();
+        if (auto r = writeFileAtomically(path, state); ! r)
+            return r.error();
+    }
+    if (pending_ != nullptr)
+        pending_->try_emplace(id, state.begin(), state.end());
     return id;
 }
 

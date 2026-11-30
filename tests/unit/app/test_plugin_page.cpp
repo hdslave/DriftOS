@@ -418,6 +418,40 @@ TEST_CASE("plugin page: a user SAVE writes the live plug-in states first; SAVE A
     doc.setBeforeSave({});
 }
 
+TEST_CASE("plugin page: a failed first SAVE AS keeps the plug-in snapshot for retry", "[app][plugin][save]")
+{
+    Rig rig;
+    app::Document::Config cfg;
+    cfg.dataDir = rig.dir / "data";
+    cfg.resume = false;
+    app::Document doc(cfg);
+    doc.start(0);
+    rig.bus = &doc.bus();
+    rig.where = [&doc] { return doc.bundle(); };
+    auto host = rig.host();
+    doc.setBeforeSave([&host](const fs::path& b) { return host->saveFor(b); });
+    makePlugin(*rig.bus, rig.engine, kTestSynth, "Synth (CLAP notes)");
+    host->frame(0, 0, -1);
+    auto& inst = host->tracks().node(0, 0)->instance();
+    REQUIRE(inst.setValue(1, 0.25));
+    rig.blocks();
+    const auto bad = doc.projectsDir() / (std::string(240, 'a') + ".sixteen");
+    const auto failed = doc.saveAs(bad);
+    REQUIRE_FALSE(failed);
+    INFO(failed.error().message);
+    CHECK_FALSE(fs::exists(bad));
+    CHECK(doc.bundle().empty());
+    const auto snapshot = rig.slot().state;
+    REQUIRE(snapshot.starts_with("sha256:"));
+    REQUIRE(doc.save());
+    const plugin::clap::StateStore store((doc.bundle() / "plugins").string());
+    const auto saved = services::store::openBundle(doc.bundle());
+    REQUIRE(saved);
+    CHECK(saved.value().project->scenes[0].tracks[0].plugin.state == snapshot);
+    CHECK(store.get(snapshot));
+    doc.setBeforeSave({});
+}
+
 TEST_CASE("plugin page: a user SAVE right after a knob turn, with no audio block in between, keeps it",
           "[app][plugin][save][queued]")
 {

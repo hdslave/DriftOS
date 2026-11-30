@@ -165,7 +165,7 @@ private:
     bool sameProject();
     void reconcile();
     // The changed states into store `dir`, their ids into the project (`settle`: Instance::saveSettledState).
-    base::Result<int> saveInto(const std::filesystem::path& dir, bool settle); // the first failure, the rest tried
+    base::Result<int> saveInto(const std::filesystem::path& dir, bool settle, bool retainForRetry = false);
     void reconcileFx(const plugin::clap::StateStore& store);
     void keepFxState(int scene, int engineSlot, int slot, int track);
     // The bytes of `stateId` while held (put into `store` first when there is one now: then null).
@@ -187,7 +187,7 @@ private:
     Options opt_;
     plugin::host::PluginTracks tracks_;
     PluginPresets presets_;
-    std::unordered_map<std::string, std::vector<std::byte>> held_; // content id → state not in a store yet
+    std::unordered_map<std::string, std::vector<std::byte>> held_; // content id → state without a committed store
     std::array<std::array<Mounted, base::kTracks>, base::kScenes> mounted_ {};
     plugin::host::PluginFxSlots fx_;
     std::array<std::array<Mounted, engine::fxbank::kFxSlots>, base::kScenes> mountedFx_{};

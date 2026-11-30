@@ -3,9 +3,11 @@
 // leaves no new bundle behind, and a standby's checked write that keeps the project unsaved when it fails.
 #include "app/Document.h"
 
+#include "base/os/File.h"
 #include "edit/Commands.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "services/library/Locations.h"
 #include "services/store/Bundle.h"
 
 #include <catch_amalgamated.hpp>
@@ -116,6 +118,54 @@ TEST_CASE("document: resume=0 starts a new project, frame() settles the resume w
     CHECK(tempo(d) == model::Project {}.settings.tempo);
 }
 
+TEST_CASE("document: SAVE AS preserves bundled samples and stock import files", "[app][document]")
+{
+    const auto dir = scratch("save-as-assets");
+    const auto original = dir / "Projects" / "Original.sixteen";
+    const auto target = dir / "Projects" / "Copy.sixteen";
+    auto project = model::newProject();
+    project->samples.push_back({"drum", "$Bundle/Kits/kick.wav", "Kick", {}});
+    project->scenes[0].tracks[0].playback.sample = "drum";
+    REQUIRE(services::store::saveBundle(*project, original));
+    const auto relativeSample = fs::path("samples/Kits/kick.wav");
+    const auto relativeStock = fs::path("source/original.prj");
+    fs::create_directories((original / relativeSample).parent_path());
+    fs::create_directories((original / relativeStock).parent_path());
+    std::ofstream(original / relativeSample) << "original sample";
+    std::ofstream(original / relativeStock) << "original stock project";
+    std::ofstream(original / "source/original.prj.sp16x").close();
+    if (GENERATE(false, true))
+    {
+        REQUIRE(services::store::saveBundle(*model::newProject(), target));
+        fs::create_directories((target / relativeSample).parent_path());
+        fs::create_directories((target / relativeStock).parent_path());
+        std::ofstream(target / relativeSample) << "destination sample";
+        std::ofstream(target / "source/stale") << "destination import data";
+    }
+
+    app::Document d(config(dir, false));
+    REQUIRE(d.open(original));
+    const auto saved = d.saveAs(target);
+    INFO((saved ? std::string() : saved.error().message + " " + saved.error().detail));
+    REQUIRE(saved);
+    REQUIRE(d.open(target));
+    const auto* sample = d.bus().project().sample(d.bus().project().scenes[0].tracks[0].playback.sample);
+    REQUIRE(sample != nullptr);
+    services::library::SampleRoots roots;
+    roots.bundle = d.bundle();
+    const auto file = services::library::resolveSamplePath(sample->path, roots);
+    REQUIRE(file == target / relativeSample);
+    const auto audio = base::os::readFile(file->string());
+    REQUIRE(audio);
+    CHECK(audio.value() == base::os::readFile((original / relativeSample).string()).value());
+    CHECK_FALSE(fs::equivalent(*file, original / relativeSample));
+    REQUIRE(fs::is_regular_file(target / relativeStock));
+    CHECK(base::os::readFile((target / relativeStock).string()).value() ==
+          base::os::readFile((original / relativeStock).string()).value());
+    CHECK(fs::file_size(target / "source/original.prj.sp16x") == 0);
+    CHECK_FALSE(fs::exists(target / "source/stale"));
+}
+
 TEST_CASE("document: a save that fails leaves no new bundle behind, whatever the before-save hook wrote into it",
           "[app][document]")
 {
@@ -161,6 +211,41 @@ TEST_CASE("document: a save that fails leaves no new bundle behind, whatever the
         CHECK(fs::is_regular_file(d.projectsDir() / "Kept.sixteen" / "manifest.cbor"));
     }
     d.setBeforeSave({});
+}
+
+TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[app][document]")
+{
+    const auto dir = scratch("failed-save-recovery");
+    app::Document d(config(dir));
+    d.start(0);
+    const bool saveAs = GENERATE(false, true);
+    if (saveAs)
+    {
+        setTempo(d, 101);
+        REQUIRE(d.save());
+    }
+    const auto original = d.bundle();
+    const auto name = d.name();
+    setTempo(d, 149);
+    d.bus().flush(); // an edit already sent to autosave before the user requests a save
+
+    if (saveAs)
+    {
+        // The name fits, but the atomic writer's staging suffix makes it too long.
+        CHECK_FALSE(d.saveAs(d.projectsDir() / (std::string(240, 'a') + ".sixteen")));
+    }
+    else
+    {
+        d.setBeforeSave([](const fs::path&) { return base::Result<void>::failure("Could not write plug-in state"); });
+        CHECK_FALSE(d.save());
+    }
+    CHECK(d.bundle() == original);
+    REQUIRE(d.prepareStandby());
+    const auto recovery = services::store::Autosave::newerThan(dir / "System/autosave", name, original);
+    REQUIRE(recovery);
+    const auto restored = services::store::openBundle(*recovery);
+    REQUIRE(restored);
+    CHECK(restored.value().project->settings.tempo == 149);
 }
 
 TEST_CASE("document: a standby writes the unsaved changes and checks it; a failed write keeps them for the next try",

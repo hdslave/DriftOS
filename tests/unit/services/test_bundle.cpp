@@ -144,6 +144,23 @@ TEST_CASE("bundle: a save rewrites only the dirty chunks", "[services][bundle]")
     REQUIRE(opened.ok());
     CHECK(opened.value().report.warnings.empty());
     CHECK(*opened.value().project == *p);
+
+    // A project-only save keeps the same CBOR layout, including unrecognised future fields.
+    const auto scene4 = fs::last_write_time(bundle / "scene-04.cbor");
+    p->settings.tempo = 115;
+    p->unknown.fields.emplace_back(100, cbor::encode(cbor::Value("kept")));
+    auto expected = toCbor(*p);
+    std::erase_if(expected.map(), [](const auto& field) { return field.first.asInt() == 3; }); // scenes have their own chunks
+    dirty = Dirty::none();
+    dirty.project = true;
+    REQUIRE(saveBundle(*p, bundle, {.dirty = dirty}));
+    const auto bytes = base::os::readFile((bundle / "project.cbor").string());
+    REQUIRE(bytes);
+    CHECK(bytes.value() == cbor::encode(expected));
+    CHECK(fs::last_write_time(bundle / "scene-04.cbor") == scene4);
+    opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(*opened.value().project == *p);
 }
 
 TEST_CASE("bundle: a damaged scene costs that scene, not the project", "[services][bundle]")

@@ -445,7 +445,11 @@ TEST_CASE("plugin presets: a project without a bundle holds the states; undo wor
     settle(rig, *host, now);
     CHECK(live(*host).value(sp16example::Cutoff) == 9000.0);
 
-    // The first SAVE: both states into the new bundle's store, so undo works after it too.
+    // The bundle cannot commit when the staging suffix makes the name too long. Retry with a valid name.
+    const auto failed = doc.projectsDir() / (std::string(240, 'a') + ".sixteen");
+    REQUIRE_FALSE(doc.saveAs(failed));
+    CHECK_FALSE(fs::exists(failed));
+    CHECK(doc.bundle().empty());
     REQUIRE(doc.save().ok());
     const plugin::clap::StateStore store((doc.bundle() / "plugins").string());
     CHECK(store.get(lead));

@@ -44,6 +44,8 @@ struct SaveOptions
     std::string appVersion = "2";
     // Files written into the bundle beside the chunks (not in the manifest): the autosave copy's header.
     std::vector<std::pair<std::string, std::vector<std::byte>>> extraFiles {};
+    // SAVE AS from another bundle: copy its samples and imported project files into the new bundle.
+    std::filesystem::path copyAssetsFrom {};
 };
 
 struct OpenedProject

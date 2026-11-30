@@ -131,6 +131,11 @@ int main(int argc, char** argv)
     const auto sceneSave = measure(iterations, [&] {
         ok = saveBundle(*project, bundle, {.dirty = one}).ok() && ok;
     });
+    Dirty metadata = Dirty::none();
+    metadata.project = true;
+    const auto projectSave = measure(iterations, [&] {
+        ok = saveBundle(*project, bundle, {.dirty = metadata}).ok() && ok;
+    });
     std::unique_ptr<model::Project> opened;
     const auto openOne = measure(iterations, [&] { ok = openBundle(bundle, {.threads = 1}).ok() && ok; });
     const auto open = measure(iterations, [&] {
@@ -192,6 +197,7 @@ int main(int argc, char** argv)
     report("open, scenes in parallel", open);
     report("save, every chunk", fullSave);
     report("save, one scene dirty", sceneSave);
+    report("save, project settings only", projectSave);
     report("encode one scene", encode);
     report("decode one scene", decode);
     report("snapshot (autosave copy)", copy);
