@@ -195,11 +195,14 @@ int run(hal::PlatformSettings settings)
     SettingsValues utility(settingsFile);
 
     // Audio.
+    const bool unit = platform.id() == "imx6";
     hal::AudioRequest request;
     request.id = get(settings, "audio_device", defaultAudioDevice(platform));
+    // Match the SP-16's stock codec buffers. The larger defaults left MAIN OUT silent on hardware.
+    const bool internalCodecs = unit && (request.id == "default" || request.id == "int");
     request.rate = getNumber(settings, "audio_rate", 44100.0);
-    request.periodFrames = static_cast<int>(getNumber(settings, "audio_period", 256));
-    request.periods = static_cast<int>(getNumber(settings, "audio_periods", 3));
+    request.periodFrames = static_cast<int>(getNumber(settings, "audio_period", internalCodecs ? 64 : 256));
+    request.periods = static_cast<int>(getNumber(settings, "audio_periods", internalCodecs ? 2 : 3));
     // Inputs: on the unit (a board with LINE IN) all of them (LINE IN, the filter's return); on a desktop (a
     // microphone) only when asked for.
     const bool boardInputs = platform.board().has(hal::InputPort::LineIn) && platform.board().analogLoop;
@@ -311,7 +314,6 @@ int run(hal::PlatformSettings settings)
     crashContext = "running";
     LoopOptions loopOptions;
     loopOptions.runSeconds = getNumber(settings, "run_seconds", 0.0);
-    const bool unit = platform.id() == "imx6";
     loopOptions.backend = get(settings, "render", unit ? "gles2" : "soft") == "gles2"
                               ? hal::RenderBackend::Gles2
                               : hal::RenderBackend::Soft;
