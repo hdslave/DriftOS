@@ -364,6 +364,7 @@ int run(hal::PlatformSettings settings)
             o.maxActive = static_cast<int>(maxActive);
         o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
+        o.scan.abi.unit = unit;
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
         // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
         // same standard, created when the first one is saved).
@@ -375,6 +376,7 @@ int run(hal::PlatformSettings settings)
             o.installFolder = folder.string();
             o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
             o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
+            o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
             o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
         }
         if (! settingsFile.empty())

@@ -5,6 +5,7 @@ import io
 import os
 import pathlib
 import re
+import stat
 import struct
 import subprocess
 import tempfile
@@ -49,10 +50,10 @@ class PackageTest(unittest.TestCase):
                     "PLUGINS_FROM": str(self.root), "PINS": str(self.pins), "OFFLINE": "1"}
         self.set_release()
 
-    def set_release(self, extra=(), license=True):
-        contents = [("Plugins/Test.clap", self.clap), ("Plugins/Test-docs/README.md", b"Plug-in instructions")]
+    def set_release(self, extra=(), license=True, clap_path="Plugins/Test.clap", docs_folder="", docs_root="Plugins"):
+        contents = [(clap_path, self.clap), (f"{docs_root}/Test-docs/README.md", b"Plug-in instructions")]
         if license:
-            contents.append((self.license_path, self.license_text))
+            contents.append((docs_root + self.license_path[len("Plugins"):], self.license_text))
         with io.BytesIO() as stream:
             with zipfile.ZipFile(stream, "w") as archive:
                 for name, data in [*contents, *extra]:
@@ -61,6 +62,8 @@ class PackageTest(unittest.TestCase):
         self.asset.write_bytes(body)
         fields = ["Test", "1.0", "owner/test", "v1.0", self.asset.name,
                   hashlib.sha256(body).hexdigest(), hashlib.sha256(self.clap).hexdigest()]
+        if docs_folder:
+            fields.append(docs_folder)
         self.pins.write_text("\t".join(fields) + "\n")
 
     def package(self, app):
@@ -128,10 +131,80 @@ class PackageTest(unittest.TestCase):
                 self.assertFalse(self.output.exists())
 
 
+    def test_accepts_plugin_with_its_files_in_its_own_folder(self):
+        self.set_release(extra=[("Plugins/", b""), ("Plugins/Test-docs/", b"")],
+                         clap_path="Plugins/Test-docs/Test.clap")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            self.assertEqual(archive.read("Plugins/Test-docs/Test.clap"), self.clap)
+            self.assertIn(self.license_path, archive.namelist())
+            self.assertFalse(any(name.startswith("Presets/") for name in archive.namelist()))
+
+    def test_moves_documentation_out_of_the_search_root(self):
+        self.set_release(extra=[("PluginDocs/Test-docs/", b"")], docs_folder="Test-docs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            paths = [path for path in archive.namelist() if path.startswith("Plugins/")]
+            self.assertEqual(paths, ["Plugins/Test.clap"])
+            self.assertEqual(archive.read(paths[0]), self.clap)
+            self.assertEqual(archive.read("PluginDocs/Test-docs/README.md"), b"Plug-in instructions")
+            self.assertFalse(any(path.startswith(f"{DOCS}/Test-docs/") for path in archive.namelist()))
+            license_path = f"PluginDocs/{self.license_path.split('/', 1)[1]}"
+            self.assertEqual(archive.read(license_path), self.license_text)
+            self.assertIn(license_path, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+
+    def test_only_moves_separate_documentation(self):
+        data = "Plugins/Test-docs/factory.preset"
+        self.set_release(extra=[(data, b"factory data")])
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            self.assertEqual(archive.read(data), b"factory data")
+
+        self.set_release(extra=[(data, b"factory data")], docs_folder="Test-docs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("unexpected file in the declared docs folder", result.stderr)
+
+        self.set_release(clap_path="Plugins/Test-docs/Test.clap", docs_folder="Test-docs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("expected a separate Plugins/Test-docs/", result.stderr)
+
+    def test_accepts_shared_documentation_and_keeps_runtime_files(self):
+        data = "Plugins/Test-docs/factory.preset"
+        self.set_release(extra=[(data, b"factory data"), ("PluginDocs/", b"")],
+                         docs_folder="Test-docs", docs_root="PluginDocs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            self.assertEqual(archive.read(data), b"factory data")
+            self.assertEqual(archive.read("PluginDocs/Test-docs/README.md"), b"Plug-in instructions")
+            shared_license = "PluginDocs" + self.license_path[len("Plugins"):]
+            self.assertEqual(archive.read(shared_license), self.license_text)
+            self.assertIn(shared_license, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+
     def test_refuses_invalid_plugin_release(self):
+        symlink = zipfile.ZipInfo("Plugins/Test-docs/link")
+        symlink.create_system = 3
+        symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
         for label, files, has_license, message in [
             ("path traversal", [("Plugins/../bad", b"x")], True, "invalid release path"),
+            ("folder traversal", [("Plugins/../bad/", b"")], True, "invalid release path"),
+            ("presets folder", [("Presets/", b"")], True, "invalid release path"),
+            ("symbolic link", [(symlink, b"README.md")], True, "invalid release path"),
             ("FAT32 path collision", [("Plugins/test.CLAP", b"x")], True, "duplicate package path"),
+            ("FAT32 folder collision", [("Plugins/test-DOCS/info", b"x")], True, "duplicate package path"),
+            ("file as folder", [("Plugins/Test-docs/README.md/child", b"x")], True, "duplicate package path"),
+            ("loose data", [("Plugins/readme.txt", b"x")], True, "must be under one Plugins/"),
+            ("second data folder", [("Plugins/other/data", b"x")], True, "must be under one Plugins/"),
+            ("loose documentation", [("PluginDocs/README.md", b"x")], True, "one PluginDocs/<Name>-docs/"),
+            ("extra docs folder", [("PluginDocs/Other-docs/", b""), ("PluginDocs/Test-docs/README", b"x")],
+             True, "one PluginDocs/<Name>-docs/"),
+            ("binary in shared docs", [("PluginDocs/Test-docs/Second.CLAP", self.clap)],
+             True, "one PluginDocs/<Name>-docs/"),
             ("missing license", [], False, "the hdslave Plug-in License"),
         ]:
             with self.subTest(label=label):
@@ -140,6 +213,10 @@ class PackageTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(self.output.exists())
+        self.set_release(clap_path="Plugins/a/b/Test.clap")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("expected one .clap", result.stderr)
         self.set_release()
         self.asset.write_bytes(self.asset.read_bytes() + b"modified")
         result = self.package(app_elf())

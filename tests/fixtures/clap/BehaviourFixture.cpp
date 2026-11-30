@@ -286,7 +286,7 @@ bool noteGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_note_port
         case MidiNotes: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI; break;
         default:
             info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
-            info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP;
+            info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
             break;
     }
     return true;

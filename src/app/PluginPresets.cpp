@@ -79,7 +79,7 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
     auto state = live->saveSettledState();
     if (! state)
         return state.error();
-    return users_.save(live->info().id, name, state.value(), replace);
+    return users_.save(live->info().id, name, state.value(), replace, live->hasNativeState());
 }
 
 base::Result<void> PluginPresets::load(PresetSlot& slot, const Entry& entry) const

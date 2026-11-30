@@ -55,10 +55,10 @@ public:
     // Saves `state` (Instance::saveState's bytes) as `name`. False: a preset of that name exists (case ignored) and
     // `replace` is false, nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& pluginId, const std::string& name, std::span<const std::byte> state,
-                            bool replace) const;
+                            bool replace, bool nativeState = false) const;
 
     // The file's text for `state` / the state in a file's text (refused: not a preset of `pluginId`).
-    static std::string encode(const std::string& pluginId, std::span<const std::byte> state);
+    static std::string encode(const std::string& pluginId, std::span<const std::byte> state, bool nativeState = false);
     static base::Result<std::vector<std::byte>> decode(std::string_view text, const std::string& pluginId);
 
 private:

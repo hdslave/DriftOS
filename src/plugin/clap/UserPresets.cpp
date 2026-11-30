@@ -73,6 +73,8 @@ std::optional<std::vector<std::byte>> fromBase64(std::string_view s)
                 return std::nullopt;
             v = (v << 6) | static_cast<std::uint32_t>(d);
         }
+        if ((pad == 2 && (v & 0xffffu) != 0) || (pad == 1 && (v & 0xffu) != 0))
+            return std::nullopt;
         out.push_back(static_cast<std::byte>((v >> 16) & 0xffu));
         if (pad < 2)
             out.push_back(static_cast<std::byte>((v >> 8) & 0xffu));
@@ -475,7 +477,7 @@ base::Result<std::vector<std::byte>> UserPresets::read(const std::string& plugin
 }
 
 base::Result<bool> UserPresets::save(const std::string& pluginId, const std::string& name,
-                                     std::span<const std::byte> state, bool replace) const
+                                     std::span<const std::byte> state, bool replace, bool nativeState) const
 {
     using R = base::Result<bool>;
     if (auto why = nameError(name); ! why.empty())
@@ -498,20 +500,20 @@ base::Result<bool> UserPresets::save(const std::string& pluginId, const std::str
         return false;
     if (path.empty())
         path = dir + "/" + fileOf(name);
-    const std::string text = encode(pluginId, state);
+    const std::string text = encode(pluginId, state, nativeState);
     const auto* b = reinterpret_cast<const std::byte*>(text.data());
     if (auto r = writeFileAtomically(path, {b, text.size()}); ! r)
         return r.error();
     return true;
 }
 
-std::string UserPresets::encode(const std::string& pluginId, std::span<const std::byte> state)
+std::string UserPresets::encode(const std::string& pluginId, std::span<const std::byte> state, bool nativeState)
 {
     // PR #16: a DynamicObject {version, pluginId, state} through juce::JSON::toString (multi-line).
     std::string out = "{\r\n  \"version\": 1,\r\n  \"pluginId\": \"";
     appendEscaped(out, pluginId);
     out += "\",\r\n  \"state\": \"";
-    if (isParamsState(state))
+    if (! nativeState && isParamsState(state))
         appendEscaped(out, {reinterpret_cast<const char*>(state.data()), state.size()});
     else
         out += toBase64(state);

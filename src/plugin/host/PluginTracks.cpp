@@ -370,14 +370,14 @@ void PluginTracks::beginDown(int scene, int track, bool ringOut)
     s.ringOut = ringOut;
     s.downTimed = false;
     s.detachAsked = false;
-    if (! ringOut || ! s.node->instance().processingNow())
+    if (! ringOut || s.node->instance().ringOutFinished())
         stepDown(scene, track, 0);
 }
 
 bool PluginTracks::stepDown(int scene, int track, std::uint32_t nowMs)
 {
     Slot& s = at(scene, track);
-    if (s.ringOut && s.node->instance().processingNow())
+    if (s.ringOut && ! s.node->instance().ringOutFinished())
     {
         if (! s.downTimed)
         {

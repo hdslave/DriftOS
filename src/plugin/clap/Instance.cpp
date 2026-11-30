@@ -268,21 +268,26 @@ void Instance::queryNotePorts()
         return;
     }
     const std::uint32_t n = notePortsExt_->count(plugin_, true);
-    for (std::uint32_t k = 0; k < n; ++k)
+    for (std::uint32_t k = 0; k < n && k <= INT16_MAX; ++k)
     {
         clap_note_port_info_t info {};
         if (! notePortsExt_->get(plugin_, k, true, &info))
             continue;
         const std::uint32_t d = info.supported_dialects;
-        if ((d & (CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI)) == 0)
-            continue;
-        notePort_ = static_cast<std::int16_t>(k);
-        const bool clapOk = (d & CLAP_NOTE_DIALECT_CLAP) != 0;
         const bool midiOk = (d & CLAP_NOTE_DIALECT_MIDI) != 0;
-        dialect_ = clapOk && (info.preferred_dialect != CLAP_NOTE_DIALECT_MIDI || ! midiOk) ? NoteDialect::Clap
-                                                                                            : NoteDialect::Midi;
-        midiToo_ = midiOk;
-        return;
+        if ((d & CLAP_NOTE_DIALECT_CLAP) != 0)
+        {
+            notePort_ = static_cast<std::int16_t>(k);
+            dialect_ = NoteDialect::Clap;
+            midiToo_ = midiOk;
+            return;
+        }
+        if (midiOk && dialect_ == NoteDialect::None)
+        {
+            notePort_ = static_cast<std::int16_t>(k);
+            dialect_ = NoteDialect::Midi;
+            midiToo_ = true;
+        }
     }
 }
 
@@ -329,6 +334,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     checkMain("activate");
     if (activated_)
         return {};
+    discardClearedParamEdits();
     sampleRate_ = sampleRate;
     maxFrames_ = std::max<std::uint32_t>(maxFrames, 1);
     // Buffers for every port: the main ones are pointed at the track's audio in process().
@@ -360,6 +366,7 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     latencyChanged_.store(false, std::memory_order_release);
     tailChanged_.store(true, std::memory_order_release);
     steadyTime_ = 0;
+    transportPlaying_ = false;
     audio_.store(Idle, std::memory_order_release);
     return {};
 }
@@ -376,9 +383,9 @@ void Instance::deactivate()
         plugin_->stop_processing(plugin_);
     }
     processing_.store(false, std::memory_order_release);
+    activated_ = false;
     if (plugin_->deactivate != nullptr)
         plugin_->deactivate(plugin_);
-    activated_ = false;
     audio_.store(Detached, std::memory_order_release);
 }
 
@@ -442,6 +449,23 @@ void Instance::idle(std::uint32_t nowMs)
     if (callbackRequested_.exchange(false, std::memory_order_acq_rel) && plugin_->on_main_thread != nullptr)
         plugin_->on_main_thread(plugin_);
     drainFromAudio();
+    if (! activated_ && flushRequested_.exchange(false, std::memory_order_acq_rel) &&
+        paramsExt_ != nullptr && paramsExt_->flush != nullptr)
+    {
+        InputEvents input;
+        OutputEvents output;
+        paramsExt_->flush(plugin_, input.list(), output.list());
+        const auto serial = paramsSerial_;
+        for (std::uint32_t k = 0; k < output.paramCount(); ++k)
+            if (const auto& p = output.param(k); p.kind == OutputEvents::Param::Value)
+                if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
+                {
+                    values_[it->second] = p.value;
+                    ++paramsSerial_;
+                }
+        if (paramsSerial_ != serial)
+            dirty_.store(true, std::memory_order_release);
+    }
     if (rescanParams_.exchange(false, std::memory_order_acq_rel))
     {
         refreshParams();
@@ -506,6 +530,37 @@ void Instance::drainFromAudio()
     // state is out of date.
     if (edited && stateExt_ == nullptr)
         dirty_.store(true, std::memory_order_release);
+}
+
+void Instance::discardClearedParamEdits()
+{
+    if (clearedParamIds_.empty())
+        return;
+    // Inactive after detach. Retire the old queue's sequence numbers and requeue IDs that still apply.
+    std::array<OutputEvents::Param, decltype(toAudio_)::capacity()> kept;
+    std::size_t count = 0;
+    OutputEvents::Param p {};
+    toAudio_.releaseOwnership();
+    while (toAudio_.pop(p))
+        if (std::ranges::find(clearedParamIds_, p.id) == clearedParamIds_.end())
+            kept[count++] = p;
+    clearedParamIds_.clear();
+    delivered_.store(queued_, std::memory_order_release);
+    undelivered_.clear();
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        const auto& edit = kept[k];
+        const auto found = paramIndex_.find(edit.id);
+        if (found == paramIndex_.end() || params_[found->second].readOnly() || ! toAudio_.push(edit))
+            continue;
+        ++queued_;
+        if (edit.kind == OutputEvents::Param::Value)
+        {
+            values_[found->second] = edit.value;
+            undelivered_.push_back({queued_, edit.id, edit.value});
+        }
+    }
+    toAudio_.releaseOwnership();
 }
 
 const ParamInfo* Instance::param(clap_id id) const noexcept
@@ -638,14 +693,13 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
                                            location + " " + loadKey);
     refreshParams();
     dirty_.store(true, std::memory_order_release);
+    processRequested_.store(true, std::memory_order_release);
     return {};
 }
 
 bool Instance::canSaveState() const noexcept
 {
-    return stateExt_ != nullptr ||
-           (paramsExt_ != nullptr && paramsExt_->flush != nullptr &&
-            std::any_of(params_.begin(), params_.end(), [](const ParamInfo& p) { return ! p.readOnly(); }));
+    return stateExt_ != nullptr || (paramsExt_ != nullptr && paramsExt_->flush != nullptr);
 }
 
 base::Result<std::vector<std::byte>> Instance::saveState()
@@ -686,16 +740,16 @@ base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const s
     auto copy = Instance::create(*registry_, info_.path, info_.id, role_, hostInfo_);
     if (! copy)
     {
-        APP_LOG_WARN(kTag, "%s: saved without the edits still queued (no second instance: %s)", info_.id.c_str(),
+        APP_LOG_WARN(kTag, "%s: cannot save the queued edits (no second instance: %s)", info_.id.c_str(),
                      copy.error().message.c_str());
-        return std::vector<std::byte>(live.begin(), live.end());
+        return copy.error();
     }
     auto& c = *copy.value();
     if (auto r = c.loadState(live); ! r)
     {
-        APP_LOG_WARN(kTag, "%s: saved without the edits still queued (%s)", info_.id.c_str(),
+        APP_LOG_WARN(kTag, "%s: cannot save the queued edits (%s)", info_.id.c_str(),
                      r.error().message.c_str());
-        return std::vector<std::byte>(live.begin(), live.end());
+        return r.error();
     }
     for (const auto& q : undelivered_)
         if (q.seq > delivered)
@@ -733,10 +787,9 @@ base::Result<std::vector<std::byte>> Instance::saveClapState(std::uint64_t& deli
 base::Result<void> Instance::loadState(std::span<const std::byte> bytes)
 {
     checkMain("state.load");
-    if (isParamsState(bytes)) // as PR #16: before the plug-in's own format, whether it has one or not
-        return loadParamsState(bytes);
     if (stateExt_ == nullptr)
-        return base::Result<void>::failure("The plug-in cannot load a state", info_.id);
+        return isParamsState(bytes) ? loadParamsState(bytes)
+                                   : base::Result<void>::failure("The plug-in cannot load a state", info_.id);
     struct Reader
     {
         std::span<const std::byte> data;
@@ -771,8 +824,6 @@ base::Result<std::vector<std::byte>> Instance::saveParamsState()
     for (std::size_t k = 0; k < params_.size(); ++k)
         if (! params_[k].readOnly())
             values.push_back({params_[k].id, values_[k]}); // the cache: host edits not yet processed included
-    if (values.empty())
-        return R::failure("The plug-in cannot save its state", info_.id);
     const std::string text = encodeParamsState(values);
     const auto* b = reinterpret_cast<const std::byte*>(text.data());
     clearDirty();
@@ -796,7 +847,10 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
             cookies.push_back(p->cookie);
         }
     if (apply.empty())
-        return R::failure("The plug-in rejected the saved state", info_.id);
+    {
+        processRequested_.store(true, std::memory_order_release);
+        return {};
+    }
     if (! activated_)
     {
         // Not active: one main-thread flush, as CLAP allows (bringUp loads the state before activate()), in lists

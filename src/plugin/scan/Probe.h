@@ -21,7 +21,8 @@ struct ScannedPlugin
     std::uint32_t inChannels = 0, outChannels = 0; // the main ports
     bool notes = false;                            // takes notes (CLAP or MIDI)
     std::string problem;                           // why it cannot be used (empty = usable)
-    bool usable() const noexcept { return problem.empty(); }
+    std::string shadowedBy;                        // search-path winner, determined anew on each scan
+    bool usable() const noexcept { return problem.empty() && shadowedBy.empty(); }
 };
 
 // The probe's work in this process (also usable in tests): every plug-in of the binary, or an error.

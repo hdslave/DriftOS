@@ -22,13 +22,13 @@ struct Crawl
     std::vector<std::string>* errors = nullptr;
     // the preset being received
     PresetEntry current;
-    bool open = false, forUs = true, anyId = false;
+    bool open = false, forUs = true, anyId = false, singlePlugin = false;
     std::uint32_t kind = 0;
     std::string location;
 
     void finish()
     {
-        if (open && (forUs || ! anyId))
+        if (open && (forUs || (! anyId && singlePlugin)))
             presets.push_back(current);
         open = false;
     }
@@ -237,6 +237,9 @@ base::Result<BundledPresets> BundledPresets::index(DsoRegistry& registry, const 
         return R::failure(dso.error().message, dso.error().detail);
     BundledPresets out;
     registry.withFactoryLock([&] {
+        const auto* plugins = dso.value()->pluginFactory();
+        const bool singlePlugin = plugins != nullptr && plugins->get_plugin_count != nullptr &&
+                                  plugins->get_plugin_count(plugins) == 1;
         const auto* f = static_cast<const clap_preset_discovery_factory_t*>(
             dso.value()->factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
         if (f == nullptr)
@@ -252,6 +255,7 @@ base::Result<BundledPresets> BundledPresets::index(DsoRegistry& registry, const 
                 continue;
             Crawl c;
             c.pluginId = pluginId;
+            c.singlePlugin = singlePlugin;
             c.provider = d->id;
             c.errors = &out.errors;
             const auto ix = indexer(c);

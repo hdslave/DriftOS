@@ -14,6 +14,10 @@ run everything from the repository root.
 | `stick-package.py`, `bundled-plugins.tsv` | build the app executable, stick ZIP with four pinned CLAP releases, and checksums through `scripts/stick-package.sh` |
 
 
-The stick packager verifies the ZIP and CLAP SHA-256 pins and keeps each plug-in's release files under
-`Plugins/`. It uses a verified download cache in `build/plugins/`. Set `PLUGINS_FROM` to a folder containing
-the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and the cache.
+The stick packager verifies the ZIP and CLAP SHA-256 pins and installs the release's `PluginDocs/` contents.
+For older releases, the optional `docs_folder` column identifies a separate `Plugins/<Name>-docs/` folder
+that the stick ZIP moves into the shared `PluginDocs/` at the stick root. It accepts the release's install,
+readme and third-party notices and its `licenses/` tree there. Leave the column empty for releases whose
+support files need to stay beside their plug-in. The verified download cache is in `build/plugins/`.
+Set `PLUGINS_FROM` to a folder containing the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and
+the cache.

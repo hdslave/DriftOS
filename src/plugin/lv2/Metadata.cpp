@@ -1,4 +1,5 @@
 #include "plugin/lv2/Metadata.h"
+#include "plugin/scan/SearchFolder.h"
 
 #include "base/os/File.h"
 #include "base/os/Paths.h"
@@ -241,7 +242,7 @@ std::vector<std::string> defaultSearchPaths()
     return out;
 }
 
-std::vector<std::string> findBundles(const std::vector<std::string>& paths)
+std::vector<std::string> findBundles(const std::vector<std::string>& paths, const fs::path& excludedFolder)
 {
     std::vector<std::string> out;
     std::unordered_set<std::string> seen;
@@ -249,21 +250,30 @@ std::vector<std::string> findBundles(const std::vector<std::string>& paths)
     {
         std::error_code ec;
         const auto canonical = fs::canonical(path, ec);
-        if (! ec && fs::is_regular_file(canonical / "manifest.ttl", ec) && seen.insert(canonical.string()).second)
+        if (! ec && ! scan::containsPath(excludedFolder, canonical) &&
+            fs::is_regular_file(canonical / "manifest.ttl", ec) && seen.insert(canonical.string()).second)
             out.push_back(canonical.string());
     };
-    for (const auto& root : paths)
+    for (const auto& path : paths)
     {
-        if (fs::path(root).extension() == ".lv2")
+        std::error_code ec;
+        const auto root = fs::canonical(path, ec);
+        if (ec || scan::containsPath(excludedFolder, root))
+            continue;
+        if (root.extension() == ".lv2" || fs::path(path).extension() == ".lv2")
         {
             add(root);
             continue;
         }
-        std::error_code ec;
         std::vector<fs::path> bundles;
         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
              ! ec && it != end; it.increment(ec))
         {
+            if (it->path() == excludedFolder)
+            {
+                it.disable_recursion_pending();
+                continue;
+            }
             if (it.depth() >= 4)
                 it.disable_recursion_pending();
             if (it->path().extension() == ".lv2" && it->is_directory(ec))

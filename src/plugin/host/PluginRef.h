@@ -24,7 +24,6 @@ struct PluginRef
     bool bypass = false;
 };
 
-// The binary to load for `ref`: the hinted one when the scanner lists the plug-in there, else any binary that
-// has it. Fails with the reason the picker shows (not installed, or the hinted binary's blocklist reason).
+// The scanner's preferred binary for the plug-in ID. A saved path can explain why an unavailable binary was blocked.
 base::Result<std::string> resolveBinary(const PluginRef& ref, const scan::Scanner& scanner);
 } // namespace plugin::host

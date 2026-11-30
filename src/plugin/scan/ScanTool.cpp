@@ -12,17 +12,24 @@
 
 namespace plugin::scan
 {
-int scanMain(std::span<const char* const> args)
+int scanMain(std::span<const char* const> args, const std::filesystem::path& unitRoot)
 {
     ScanOptions opt;
     opt.probeExe = base::os::executablePath();
+    opt.abi.unit = ! unitRoot.empty();
+    if (opt.abi.unit)
+        opt.documentationFolder = unitRoot / "PluginDocs";
     const std::string cacheDir = base::os::cacheDirectory() + "/hdslaveos-sp16";
     std::error_code ec;
     std::filesystem::create_directories(cacheDir, ec);
     opt.cacheFile = cacheDir + "/clap-cache.txt";
     std::vector<std::string> dirs(args.begin(), args.end());
     if (dirs.empty())
+    {
         dirs = Scanner::defaultSearchPaths();
+        if (opt.abi.unit)
+            dirs.insert(dirs.begin(), (unitRoot / "Plugins").string());
+    }
     Scanner s(opt);
     (void) s.loadCache();
     s.scanAll(dirs);
@@ -43,8 +50,10 @@ int scanMain(std::span<const char* const> args)
                                : p.info.instrument                ? "instrument"
                                : p.info.effect                    ? "effect"
                                                                   : "-";
+            const auto& reason = p.shadowedBy.empty() ? p.problem : p.shadowedBy;
             std::printf("  %-48s %-36s %-17s in %u out %u%s%s\n", p.info.id.c_str(), p.info.name.c_str(), role,
-                        p.inChannels, p.outChannels, p.usable() ? "" : "  unusable: ", p.problem.c_str());
+                        p.inChannels, p.outChannels,
+                        p.usable() ? "" : p.shadowedBy.empty() ? "  unusable: " : "  duplicate, using ", reason.c_str());
             usable += p.usable() ? 1 : 0;
         }
     }

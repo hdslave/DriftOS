@@ -1,4 +1,5 @@
 #include "plugin/scan/Scanner.h"
+#include "plugin/scan/SearchFolder.h"
 
 #include "plugin/lv2/Metadata.h"
 
@@ -13,6 +14,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace plugin::scan
 {
@@ -22,6 +25,20 @@ constexpr const char* kTag = "clap-scan";
 constexpr const char* kCacheMagic = "sp16-clap-cache";
 constexpr const char* kProbeMagic = "sp16-clap-probe";
 namespace fs = std::filesystem;
+
+std::string cacheHeader(const AbiPolicy& abi)
+{
+    return std::string(kCacheMagic) + "\t2\t" + std::to_string(abi.unit) + "\t" +
+           std::to_string(abi.maxGlibcMajor) + "." + std::to_string(abi.maxGlibcMinor);
+}
+
+bool clapExtension(const fs::path& path)
+{
+    const auto ext = path.extension().string();
+    return std::ranges::equal(ext, std::string_view(".clap"), [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b;
+    });
+}
 
 bool fileStamp(const std::string& path, std::uint64_t& size, std::int64_t& mtime)
 {
@@ -62,6 +79,13 @@ Scanner::Scanner(ScanOptions options) : opt_(std::move(options))
 {
     if (opt_.workDir.empty())
         opt_.workDir = base::os::tempDirectory();
+    if (! opt_.documentationFolder.empty())
+    {
+        std::error_code ec;
+        auto path = fs::weakly_canonical(opt_.documentationFolder, ec);
+        if (! ec)
+            opt_.documentationFolder = std::move(path);
+    }
 }
 
 std::vector<std::string> Scanner::defaultSearchPaths()
@@ -86,28 +110,46 @@ std::vector<std::string> Scanner::defaultSearchPaths()
     return dirs;
 }
 
-std::vector<std::string> Scanner::findBinaries(const std::vector<std::string>& dirs)
+std::vector<std::string> Scanner::findBinaries(const std::vector<std::string>& dirs,
+                                               const fs::path& excludedFolder)
 {
     std::vector<std::string> out;
+    std::unordered_set<std::string> visited;
     for (const auto& d : dirs)
     {
         std::error_code ec;
-        if (! fs::is_directory(d, ec))
+        const auto root = fs::canonical(d, ec);
+        if (ec || containsPath(excludedFolder, root) || ! fs::is_directory(root, ec))
             continue;
-        for (fs::recursive_directory_iterator it(d, fs::directory_options::skip_permission_denied, ec), end;
+        std::vector<fs::path> binaries;
+        for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
              ! ec && it != end; it.increment(ec))
         {
-            if (it.depth() > 4)
+            if (it->path() == excludedFolder)
             {
                 it.disable_recursion_pending();
                 continue;
             }
-            if (it->path().extension() == ".clap" && it->is_regular_file(ec))
-                out.push_back(fs::weakly_canonical(it->path(), ec).string());
+            const bool clap = clapExtension(it->path());
+            if (it.depth() >= 4 || clap)
+                it.disable_recursion_pending();
+            std::error_code status;
+            if (clap && it->is_regular_file(status))
+                binaries.push_back(it->path());
+        }
+        std::sort(binaries.begin(), binaries.end(), [](const fs::path& a, const fs::path& b) {
+            return a.native() < b.native();
+        });
+        for (const auto& binary : binaries)
+        {
+            const auto path = fs::weakly_canonical(binary, ec);
+            if (ec || containsPath(excludedFolder, path))
+                continue;
+            auto name = path.string();
+            if (visited.insert(name).second)
+                out.push_back(std::move(name));
         }
     }
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
 }
 
@@ -165,13 +207,41 @@ const ScannedFile& Scanner::scan(const std::string& path)
 
 void Scanner::scanAll(const std::vector<std::string>& dirs)
 {
-    for (const auto& p : findBinaries(dirs))
-        scan(p);
+    // The cache supplies probe results, not a search order or a list of installed binaries.
+    std::unordered_map<std::string, ScannedFile> cached;
+    for (auto& f : files_)
+        cached.emplace(f.path, std::move(f));
+    files_.clear();
+    const auto paths = findBinaries(dirs, opt_.documentationFolder);
+    files_.reserve(paths.size());
+    std::unordered_map<std::string, std::string> winners;
+    for (const auto& path : paths)
+    {
+        if (auto found = cached.find(path); found != cached.end())
+            files_.push_back(std::move(found->second));
+        scan(path);
+        auto& file = files_.back();
+        if (! file.blocked.empty())
+            continue;
+        for (auto& p : file.plugins)
+        {
+            p.shadowedBy.clear();
+            if (! p.usable())
+                continue;
+            const auto [winner, first] = winners.emplace(p.info.id, path);
+            if (! first)
+            {
+                p.shadowedBy = winner->second;
+                APP_LOG_WARN(kTag, "%s: ignoring duplicate plug-in %s (using %s)", path.c_str(), p.info.id.c_str(),
+                             p.shadowedBy.c_str());
+            }
+        }
+    }
 }
 
 void Scanner::scanLv2(const std::vector<std::string>& dirs)
 {
-    for (const auto& path : lv2::findBundles(dirs))
+    for (const auto& path : lv2::findBundles(dirs, opt_.documentationFolder))
     {
         ScannedFile file;
         file.path = path;
@@ -233,8 +303,12 @@ ScannedFile Scanner::probe(const std::string& path, std::uint64_t size, std::int
     if (! elf)
         return block(elf.error().message, elf.error().detail, false);
     if (const ElfInfo* host = hostElf(); host != nullptr)
+    {
         if (auto ok = checkCompatible(elf.value(), *host, opt_.abi); ! ok)
             return block(ok.error().message, ok.error().detail, false);
+    }
+    else if (opt_.abi.unit)
+        return block("The host's ARM ABI could not be checked", base::os::executablePath(), false);
 
     const std::string stem = opt_.workDir + "/clap-probe-" + std::to_string(base::os::processId()) + "-" +
                              std::to_string(++serial_);
@@ -293,7 +367,7 @@ base::Result<void> Scanner::saveCache() const
 {
     if (opt_.cacheFile.empty())
         return {};
-    std::string text = std::string(kCacheMagic) + "\t1\n";
+    std::string text = cacheHeader(opt_.abi) + "\n";
     for (const auto& f : files_)
     {
         text += "file\t" + escapeField(f.path) + "\t" + std::to_string(f.size) + "\t" + std::to_string(f.mtime) + "\t" +
@@ -313,8 +387,8 @@ base::Result<void> Scanner::loadCache()
     if (! bytes)
         return base::Result<void>::failure("No plug-in cache", bytes.error().detail);
     const auto ls = lines(bytes.value());
-    if (ls.empty() || splitFields(ls.front()).front() != kCacheMagic || ls.back() != "end")
-        return base::Result<void>::failure("The plug-in cache is damaged", opt_.cacheFile);
+    if (ls.empty() || ls.front() != cacheHeader(opt_.abi) || ls.back() != "end")
+        return base::Result<void>::failure("The plug-in cache needs a new scan", opt_.cacheFile);
     std::vector<ScannedFile> loaded;
     enum Field : std::size_t { Kind, Path, Size, Mtime, Crashed, Blocked, Detail, kFileFields };
     for (std::size_t i = 1; i + 1 < ls.size(); ++i)

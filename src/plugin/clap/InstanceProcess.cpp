@@ -10,6 +10,7 @@
 #include <clap/process.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -92,6 +93,7 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
             heldOn(e.noteId);
             ++voices_;
             noteEnded_ = false;
+            releasedAndQuiet_.store(false, std::memory_order_release);
             break;
         case NoteKind::Off: heldOff(e.noteId); break;
         case NoteKind::Choke:
@@ -106,7 +108,7 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
     const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc;
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
     engine::notes::NoteEvent n = e;
-    if (n.noteId < 0)
+    if (n.noteId <= engine::notes::kNoNote)
         n.noteId = -1;
     if (! pushNote_(n, d))
         ++droppedNotes_;
@@ -133,7 +135,26 @@ bool Instance::modulate(clap_id id, double amount, int frame) noexcept
 
 bool Instance::pushNote_(const engine::notes::NoteEvent& e, NoteDialect d) noexcept
 {
-    return plugin::clap::pushNote(events_, d, notePort_, e, maxFrames_);
+    using engine::notes::NoteKind;
+    const bool midi = d == NoteDialect::Midi;
+    const bool all = e.kind == NoteKind::AllOff || (e.kind == NoteKind::Choke && e.noteId <= 0);
+    if (midi && all && midiNoteChannels_ != 0)
+    {
+        bool sent = true;
+        for (auto channels = midiNoteChannels_; channels != 0; channels &= channels - 1)
+        {
+            auto event = e;
+            event.channel = static_cast<std::uint8_t>(std::countr_zero(channels));
+            sent &= plugin::clap::pushNote(events_, d, notePort_, event, maxFrames_);
+        }
+        if (sent && e.kind == NoteKind::Choke)
+            midiNoteChannels_ = 0;
+        return sent;
+    }
+    const bool sent = plugin::clap::pushNote(events_, d, notePort_, e, maxFrames_);
+    if (sent && midi && e.kind == NoteKind::On)
+        midiNoteChannels_ |= std::uint32_t {1} << (e.channel & 15u);
+    return sent;
 }
 
 bool Instance::startProcessing() noexcept
@@ -143,6 +164,7 @@ bool Instance::startProcessing() noexcept
         startFailed_.store(true, std::memory_order_release); // not asked again until it is activated again
         return false;
     }
+    releasedAndQuiet_.store(false, std::memory_order_release);
     processing_.store(true, std::memory_order_release);
     quietBlocks_ = 0;
     quietFrames_ = 0;
@@ -188,7 +210,9 @@ void Instance::dropEvents() noexcept
     // detached a running plug-in choked what it held; one that cannot start was given none).
     events_.clear();
     held_ = 0;
+    midiNoteChannels_ = 0;
     voices_ = 0;
+    noteEnded_ = false;
 }
 
 void Instance::stopProcessing() noexcept
@@ -223,10 +247,8 @@ void Instance::stopNow() noexcept
         stopProcessing();
 }
 
-void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, std::uint32_t frames,
-                          bool noteEnded) noexcept
+void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, std::uint32_t frames) noexcept
 {
-    noteEnded_ = noteEnded_ || noteEnded;
     if (st == CLAP_PROCESS_ERROR)
     {
         processErrors_.fetch_add(1, std::memory_order_relaxed);
@@ -235,21 +257,24 @@ void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, 
     }
     if (held_ > 0 || inputActive || peak > kQuiet)
     {
+        releasedAndQuiet_.store(false, std::memory_order_release);
         quietBlocks_ = 0;
         quietFrames_ = 0;
         return;
     }
-    ++quietBlocks_;
+    quietBlocks_ = frames == engine::kBlockFrames ? std::min(quietBlocks_ + 1, kIdleBlocks) : 0;
     quietFrames_ += frames;
+    if (noteEnded_ && voices_ <= 0)
+        releasedAndQuiet_.store(true, std::memory_order_release);
     bool sleep = false;
     switch (st)
     {
         case CLAP_PROCESS_SLEEP:
         case CLAP_PROCESS_CONTINUE_IF_NOT_QUIET: sleep = true; break;
         case CLAP_PROCESS_TAIL:
-            sleep = tailFrames_ != UINT32_MAX && quietFrames_ >= static_cast<std::int64_t>(tailFrames_);
+            sleep = tailFrames_ < INT32_MAX && quietFrames_ >= static_cast<std::int64_t>(tailFrames_);
             break;
-        default: sleep = (noteEnded_ && voices_ <= 0) || quietBlocks_ >= kIdleBlocks; break;
+        default: sleep = quietBlocks_ >= kIdleBlocks; break;
     }
     if (sleep)
         stopProcessing();
@@ -271,12 +296,16 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         return false;
     }
     const bool detach = state == DetachRequested;
-    const bool inputActive = ports_.inChannels > 0 && (! silent(inL, ctx.frames) || ! silent(inR, ctx.frames));
+    const bool transportStarted = ctx.playing && ! transportPlaying_;
+    transportPlaying_ = ctx.playing;
+    const bool hasInput = role_ == Role::Effect && ports_.inChannels > 0;
+    const bool inputActive = hasInput && (! silent(inL, frames) || ! silent(inR, frames));
+    const bool flush = flushRequested_.exchange(false, std::memory_order_acq_rel);
     if (! processing_.load(std::memory_order_relaxed))
     {
         const bool edits = toAudio_.sizeApprox() != 0;
         const bool asked = processRequested_.exchange(false, std::memory_order_acq_rel);
-        const bool wake = events_.size() > 0 || edits || asked || inputActive;
+        const bool wake = events_.size() > 0 || edits || asked || flush || inputActive || transportStarted;
         if (detach)
         {
             audio_.store(Detached, std::memory_order_release); // (not processing: nothing to stop)
@@ -300,7 +329,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         if (startFailed_.load(std::memory_order_relaxed) || ! startProcessing())
         {
             // It cannot process: no notes, no audio; what was asked of it arrives by a flush on this thread.
-            if (edits || asked)
+            if (edits || asked || flush)
                 flushInstead();
             dropEvents();
             letGo();
@@ -311,10 +340,11 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         processRequested_.store(false, std::memory_order_relaxed);
 
     // Host edits at frame 0 (before this block's notes, which are at ≥ 0: the list stays sorted), as many as the list
-    // has room for (one kept for a detach's choke); the rest stay queued for the next block, which they keep awake.
+    // has room for (reserve detach's choke events); the rest stay queued for the next block, which they keep awake.
     OutputEvents::Param p {};
     std::uint64_t taken = 0;
-    const std::uint32_t room = InputEvents::kCapacity - (detach && held_ > 0 ? 1u : 0u);
+    const auto chokeEvents = static_cast<std::uint32_t>(std::max(1, std::popcount(midiNoteChannels_)));
+    const std::uint32_t room = InputEvents::kCapacity - (detach && held_ > 0 ? chokeEvents : 0u);
     while (events_.size() < room && toAudio_.pop(p))
     {
         ++taken;
@@ -346,8 +376,8 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     for (std::size_t k = 0; k < inBufs_.size(); ++k)
     {
         auto& b = inBufs_[k];
-        const bool main = static_cast<int>(k) == ports_.mainIn && inputActive;
-        b.constant_mask = main ? 0u : ~0ull;
+        const bool main = hasInput && static_cast<int>(k) == ports_.mainIn && (inL != nullptr || inR != nullptr);
+        b.constant_mask = main ? 0u : (std::uint64_t {1} << b.channel_count) - 1;
         for (std::uint32_t c = 0; c < b.channel_count; ++c)
         {
             float* d = b.data32[c];
@@ -355,9 +385,15 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
                 std::memset(d, 0, frames * sizeof(float));
             else if (b.channel_count == 1)
                 for (std::uint32_t i = 0; i < frames; ++i)
-                    d[i] = 0.5f * (inL[i] + inR[i]);
+                    d[i] = 0.5f * ((inL != nullptr ? inL[i] : 0.0f) + (inR != nullptr ? inR[i] : 0.0f));
             else
-                std::memcpy(d, c == 0 ? inL : inR, frames * sizeof(float));
+            {
+                const auto* input = c == 0 ? inL : inR;
+                if (input != nullptr)
+                    std::memcpy(d, input, frames * sizeof(float));
+                else
+                    std::memset(d, 0, frames * sizeof(float));
+            }
         }
     }
     for (auto& b : outBufs_)
@@ -379,17 +415,16 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     steadyTime_ += frames;
     events_.clear();
 
-    bool noteEnded = false;
     for (std::uint32_t k = 0; k < out_.paramCount(); ++k)
     {
         fromAudio_.push(out_.param(k)); // full: the cache catches up on the next rescan
         if (out_.param(k).kind == OutputEvents::Param::Value)
             pluginEdited_.store(true, std::memory_order_relaxed);
     }
-    for (std::uint32_t k = 0; k < out_.noteEnds(); ++k)
+    if (const auto ended = out_.noteEnds(); ended > 0)
     {
-        --voices_;
-        noteEnded = true;
+        voices_ -= static_cast<int>(ended);
+        noteEnded_ = true;
     }
     out_.clear();
 
@@ -420,7 +455,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         stopProcessing(); // Running → DetachRequested: stopProcessing lands on Detached
         return wrote;
     }
-    sleepCheck(st, peak, inputActive, frames, noteEnded);
+    sleepCheck(st, peak, inputActive, frames);
     return wrote;
 }
 } // namespace plugin::clap

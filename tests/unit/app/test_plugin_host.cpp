@@ -122,6 +122,37 @@ TEST_CASE("PluginHost: LV2 and CLAP select, mount and save through the same host
     CHECK_FALSE(rig.slot(0, kTrack).state.empty());
 }
 
+TEST_CASE("PluginHost: the shared documentation tree stays out of both plug-in scans", "[plugin][scan]")
+{
+    Rig rig;
+    const auto plugins = rig.dir / "Plugins";
+    const auto docs = rig.dir / "PluginDocs";
+    const auto misplaced = docs / "Test-docs";
+    fs::create_directories(plugins);
+    fs::create_directories(misplaced);
+    fs::rename(rig.clapDir / "synth.clap", plugins / "synth.clap");
+    fs::copy_file(plugins / "synth.clap", misplaced / "unlisted.clap");
+    fs::copy(LV2_FIXTURE_DIR, plugins / "instrument.lv2", fs::copy_options::recursive);
+    fs::copy(LV2_FIXTURE_DIR, misplaced / "unlisted.lv2", fs::copy_options::recursive);
+    fs::create_directory_symlink(misplaced, rig.dir / "docs-alias");
+
+    auto options = rig.options();
+    options.scan.documentationFolder = docs;
+    // Additional search paths can include the stick root or point into its documentation.
+    options.searchPaths = {plugins.string(), rig.dir.string(), misplaced.string(), (rig.dir / "docs-alias").string()};
+    options.lv2Paths = options.searchPaths;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.requestScan();
+    REQUIRE(host.scanner() != nullptr);
+    REQUIRE(host.scanner()->files().size() == 2);
+    REQUIRE(host.scanner()->find(fs::canonical(plugins / "synth.clap").string()) != nullptr);
+    REQUIRE(host.scanner()->find(fs::canonical(plugins / "instrument.lv2").string()) != nullptr);
+    CHECK(host.scanner()->probesRun() == 1);
+    CHECK(host.scanner()->plugin("test.synth.clap") != nullptr);
+    CHECK(host.scanner()->plugin("lv2:urn:hdslave:test:synth") != nullptr);
+}
+
 TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot can be reused at the limit")
 {
     Rig rig;

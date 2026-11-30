@@ -211,7 +211,7 @@ TEST_CASE("clap: notes in the plug-in's dialect (note-ports)", "[plugin][clap][n
         play(*inst, {plugintest::note(NK::Off, 0, 48, 0, 5), plugintest::note(NK::AllOff, 1, 60, 0, 0)});
         CHECK(fx.midiNoteOffs == 1);
         CHECK(fx.midiCcs == 2); // all notes off: CC 123 (a release; CC 120 is for chokes)
-        CHECK(fx.lastMidiStatus == 0xb0);
+        CHECK(fx.lastMidiStatus == 0xb9); // wildcard reaches the channel that received the note
         play(*inst, {plugintest::note(NK::Choke, 0, 60, 0, 0)});
         CHECK(fx.midiCcs == 3);
         CHECK(fx.noteOns == 0);
@@ -304,7 +304,7 @@ TEST_CASE("clap: state saves and loads as binary", "[plugin][clap][state]")
     auto params = other->saveState(); // no state extension: the host keeps its parameters (test_params_state)
     REQUIRE(params);
     CHECK(std::string(reinterpret_cast<const char*>(params.value().data()), params.value().size()) ==
-          "params-v1:[[42, 25.0]]");
+          "params-v1:[[42, 25]]");
 }
 
 TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation (PARAM_MOD) from the audio thread",

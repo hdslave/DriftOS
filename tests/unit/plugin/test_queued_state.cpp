@@ -18,6 +18,8 @@
 
 #include "fixtures/clap/FixtureProbe.h"
 
+#include <clap/ext/params.h>
+
 #include <catch_amalgamated.hpp>
 
 #include <array>
@@ -48,6 +50,26 @@ double gainIn(const std::vector<std::byte>& state)
     return g;
 }
 } // namespace
+
+TEST_CASE("queued state: clearing a parameter discards its pending edits", "[plugin][state][queued]")
+{
+    Hosted h(plugintest::behaviourFixture(), kSynthId);
+    REQUIRE(h.inst->setValue(kGain, 0.5));
+    constexpr clap_id restart = 2;
+    REQUIRE(h.inst->setValue(restart, 0.0));
+    const auto* host = h.inst->host();
+    const auto* params = static_cast<const clap_host_params_t*>(host->get_extension(host, CLAP_EXT_PARAMS));
+    REQUIRE(params != nullptr);
+    params->clear(host, kGain, CLAP_PARAM_CLEAR_ALL);
+    h.inst->idle(0);
+    CHECK(h.inst->value(kGain) == 1.0);
+    CHECK(h.inst->editsPending());
+    h.block();
+    CHECK_FALSE(h.inst->editsPending());
+    const auto state = h.inst->saveState();
+    REQUIRE(state);
+    CHECK(gainIn(state.value()) == 1.0);
+}
 
 TEST_CASE("queued state: a save before the audio thread took a knob turn keeps the dirty flag; a settled one has it",
           "[plugin][state][queued]")
@@ -113,7 +135,7 @@ TEST_CASE("queued state: a plug-in without clap.state saves the queued turn from
     REQUIRE(h.inst->setValue(42, 80.0));
     auto st = h.inst->saveState();
     REQUIRE(st);
-    CHECK(std::string(reinterpret_cast<const char*>(st.value().data()), st.value().size()) == "params-v1:[[42, 80.0]]");
+    CHECK(std::string(reinterpret_cast<const char*>(st.value().data()), st.value().size()) == "params-v1:[[42, 80]]");
     CHECK_FALSE(h.inst->stateDirty());
 }
 
@@ -134,7 +156,7 @@ TEST_CASE("queued state: a save right after the plug-in changed a value itself h
     h.block();
     auto st = h.inst->saveState(); // in the same UI frame: no idle() took the event into the cache yet
     REQUIRE(st);
-    CHECK(std::string(reinterpret_cast<const char*>(st.value().data()), st.value().size()) == "params-v1:[[42, 66.0]]");
+    CHECK(std::string(reinterpret_cast<const char*>(st.value().data()), st.value().size()) == "params-v1:[[42, 66]]");
     CHECK(h.inst->value(42) == 66.0);
     h.inst->idle(1);
     CHECK_FALSE(h.inst->stateDirty()); // saved with it: nothing left for the autosave

@@ -12,6 +12,9 @@ base::Result<std::string> resolveBinary(const PluginRef& ref, const scan::Scanne
     using R = base::Result<std::string>;
     if (ref.pluginId.empty())
         return R::failure("No plug-in chosen");
+    std::string where;
+    if (scanner.plugin(ref.pluginId, &where) != nullptr)
+        return where;
     std::string blocked;
     if (! ref.pathHint.empty())
     {
@@ -22,14 +25,7 @@ base::Result<std::string> resolveBinary(const PluginRef& ref, const scan::Scanne
             f = scanner.find(canon);
         if (f != nullptr && ! f->blocked.empty())
             blocked = f->blocked;
-        else if (f != nullptr)
-            for (const auto& p : f->plugins)
-                if (p.info.id == ref.pluginId && p.usable())
-                    return f->path;
     }
-    std::string where;
-    if (scanner.plugin(ref.pluginId, &where) != nullptr)
-        return where;
     if (! blocked.empty())
         return R::failure(blocked, ref.pathHint);
     return R::failure("The plug-in is not installed", ref.pluginId);

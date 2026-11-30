@@ -1,6 +1,8 @@
 // hdslaveos-sp16 entry point: settings from the command line, then app::run (plan §14); or the CLAP probe process.
 #include "app/Bootstrap.h"
 #include "app/Settings.h"
+#include "base/os/Process.h"
+#include "platform/shared/system/SharedFolder.h"
 #include "plugin/scan/Probe.h"
 #include "plugin/scan/ScanTool.h"
 
@@ -14,7 +16,14 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string_view(argv[1]) == plugin::scan::kProbeFlag)
         return plugin::scan::probeMain(std::span<const char* const>(argv + 2, static_cast<std::size_t>(argc - 2)));
     if (argc > 1 && std::string_view(argv[1]) == plugin::scan::kScanFlag)
-        return plugin::scan::scanMain(std::span<const char* const>(argv + 2, static_cast<std::size_t>(argc - 2)));
+    {
+        const std::span<const char* const> args(argv + 2, static_cast<std::size_t>(argc - 2));
+#if defined(APP_PLATFORM_imx6)
+        return plugin::scan::scanMain(args, platform::shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK")));
+#else
+        return plugin::scan::scanMain(args, {});
+#endif
+    }
     auto settings = app::parseCommandLine(std::span<const char* const>(argv + 1, static_cast<std::size_t>(argc - 1)));
     if (! settings)
     {

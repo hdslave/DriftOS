@@ -103,20 +103,43 @@ struct HostCallbacks
     }
 
     // ---- params ----
-    static void paramsRescan(const clap_host_t* h, clap_param_rescan_flags) noexcept
+    static void paramsRescan(const clap_host_t* h, clap_param_rescan_flags flags) noexcept
     {
         if (auto* i = main(h, "params.rescan"))
+        {
             i->rescanParams_.store(true, std::memory_order_release);
+            if ((flags & (CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_ALL)) != 0)
+                i->remoteChanged_.store(true, std::memory_order_release);
+        }
     }
-    static void paramsClear(const clap_host_t* h, clap_id, clap_param_clear_flags) noexcept
+    static void paramsClear(const clap_host_t* h, clap_id id, clap_param_clear_flags flags) noexcept
     {
         if (auto* i = main(h, "params.clear"))
+        {
+            // The app has no persistent automation or modulation assignments to CLAP parameter IDs.
+            if ((flags & CLAP_PARAM_CLEAR_ALL) == 0)
+                return;
             i->rescanParams_.store(true, std::memory_order_release);
+            i->remoteChanged_.store(true, std::memory_order_release);
+            if (! i->editsPending())
+                return;
+            try
+            {
+                i->clearedParamIds_.push_back(id);
+            }
+            catch (...)
+            {
+                APP_LOG_ERROR("clap", "%s: could not clear a queued parameter edit", i->info_.id.c_str());
+                return;
+            }
+            if (i->activated_)
+                i->requestRestart();
+        }
     }
     static void paramsRequestFlush(const clap_host_t* h) noexcept
     {
         if (auto* i = self(h))
-            i->processRequested_.store(true, std::memory_order_release); // a wake runs process(), which flushes
+            i->flushRequested_.store(true, std::memory_order_release);
     }
 
     // ---- state ----

@@ -39,8 +39,7 @@ hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
     p.cache = p.data + "/cache";
     p.logs = p.data + "/logs";
     p.temp = "/tmp/hdslaveos-sp16"; // tmpfs
-    p.shared =
-        shared::setting(settings, "shared_dir", shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK")));
+    p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
     return p;
 }
 

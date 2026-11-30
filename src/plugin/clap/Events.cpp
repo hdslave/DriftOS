@@ -227,13 +227,13 @@ bool pushNote(InputEvents& out, NoteDialect dialect, std::int16_t port, const en
                 return out.midi(t, upPort, status(0x80), static_cast<std::uint8_t>(key), 0);
             }
             if (dialect == NoteDialect::Clap)
-                return out.note(CLAP_EVENT_NOTE_CHOKE, t, -1, port, -1, -1, 0.0);
+                return out.note(CLAP_EVENT_NOTE_CHOKE, t, -1, -1, -1, -1, 0.0);
             return out.midi(t, upPort, status(0xb0), 120, 0);
         case NoteKind::AllOff:
             // Every note released, tails ring (transport stop, a scene switch, MIDI All Notes Off): a wildcard
-            // NOTE_OFF (key, channel and id -1), or CC 123.
+            // NOTE_OFF (port, key, channel and id -1), or CC 123.
             if (dialect == NoteDialect::Clap)
-                return out.note(CLAP_EVENT_NOTE_OFF, t, -1, port, -1, -1, 0.0);
+                return out.note(CLAP_EVENT_NOTE_OFF, t, -1, -1, -1, -1, 0.0);
             return out.midi(t, upPort, status(0xb0), 123, 0);
         case NoteKind::Bend:
         {

@@ -9,6 +9,7 @@
 #include "model/Project.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
+#include "plugin/lv2/Metadata.h"
 
 #include <algorithm>
 #include <cctype>
@@ -246,7 +247,8 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect()
                         continue;
                     if (std::any_of(owned_.begin(), owned_.end(), [&](const Owned& o) { return o.id == p.info.id; }))
                         continue; // the first binary that has it, as the scanner's plugin() lookup
-                    owned_.push_back({p.info.id, p.info.name.empty() ? p.info.id : p.info.name, p.info.vendor, f.path});
+                    owned_.push_back({p.info.id, p.info.name.empty() ? p.info.id : p.info.name, p.info.vendor,
+                                      p.info.id.starts_with(plugin::lv2::kIdPrefix) ? f.path : std::string {}});
                 }
             }
         std::stable_sort(owned_.begin(), owned_.end(),

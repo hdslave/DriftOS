@@ -5,6 +5,7 @@
 #include "plugin/scan/ElfCheck.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,7 +39,8 @@ struct Description
 };
 
 std::vector<std::string> defaultSearchPaths();
-std::vector<std::string> findBundles(const std::vector<std::string>& paths);
+std::vector<std::string> findBundles(const std::vector<std::string>& paths,
+                                     const std::filesystem::path& excludedFolder = {});
 base::Result<std::vector<Description>> readBundle(const std::string& path);
 base::Result<void> check(const Description& plug, scan::AbiPolicy abi = {});
 } // namespace plugin::lv2

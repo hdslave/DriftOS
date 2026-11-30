@@ -1,11 +1,8 @@
 // The state of a plug-in without clap.state (PR #16's "params-v1"): its writable parameters, kept by the host. The text
 // `params-v1:` and a JSON array of [id, value], one pair per writable parameter in the plug-in's order:
 //   params-v1:[[10, 0.5], [13, 2.0], [16, 0.10000000000000001]]
-// Written exactly as PR #16 wrote it (JUCE's one-line JSON with at most 17 decimals: integral values as "2.0",
-// magnitudes below 1e-5 or from 1e6 on in exponent form, trailing zeros dropped), so a state saved by either host is
-// the same bytes and reads in the other. Reading takes any JSON numbers; as in PR #16 the ids must be integers in
-// 0..2^32-1 and the values finite, or the whole state is refused. Non-finite values are left out when writing (PR #16
-// wrote null, which it could not read back).
+// Values are written with double's round-trip precision and non-finite values are omitted. A reader accepts
+// legacy JSON number spellings and skips IDs outside the unsigned integer range.
 #pragma once
 
 #include <clap/id.h>

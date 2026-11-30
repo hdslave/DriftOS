@@ -122,9 +122,11 @@ USB stick/
 ├── autoexec.bin
 ├── hdslaveos-sp16
 ├── hdslaveos-sp16.conf        optional boot-menu settings
-├── hdslaveos-sp16-data/       created by the boot menu
-│   └── hdslaveos-sp16/       projects, samples, and app settings
+├── hdslaveos-sp16-data/
+│   ├── hdslaveos-sp16/       projects, samples, and app settings
+│   └── hdslaveos-sp16-docs/  app documentation
 ├── Plugins/                   optional CLAP plug-ins
+├── PluginDocs/                shared plug-in manuals and licenses
 └── Presets/Plugins/           shared plug-in user presets
 ```
 
@@ -164,7 +166,9 @@ The stick ZIP installs these four SP-16 CLAP plug-ins in `Plugins/` by default.
 | Reverie | [0.4.4-sp16.20](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.20) | Pad and chord synth |
 | Slink | [0.9.16](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.16) | Acid bass synth |
 
-Each ships with its original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
+in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.
+`hdslaveos-sp16-data/hdslaveos-sp16-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.
 

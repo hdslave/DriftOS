@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string_view>
 
 namespace plugin::scan
 {
@@ -15,6 +16,7 @@ constexpr std::size_t kIdentClass = 4, kIdentData = 5, kIdentSize = 0x10;
 constexpr std::uint16_t kEtDyn = 3;
 constexpr std::uint16_t kEmX86 = 3, kEmArm = 0x28, kEmX86_64 = 0x3e, kEmAarch64 = 0xb7;
 constexpr std::uint32_t kShtDynsym = 11, kShtDynamic = 0x6, kShtVerneed = 0x6ffffffe;
+constexpr std::uint32_t kShtArmAttributes = 0x70000003;
 constexpr std::int64_t kDtNeeded = 1;
 constexpr std::uint32_t kEfArmHardFloat = 0x400, kEfArmSoftFloat = 0x200;
 constexpr std::uint8_t kStbGlobal = 1, kStbWeak = 2, kStbGnuUnique = 10;
@@ -57,6 +59,77 @@ struct Section
     std::uint32_t type = 0, link = 0;
     std::uint64_t offset = 0, size = 0, entsize = 0;
 };
+
+// File-scope build attributes from ARM IHI 0045. These describe the compiler target, not individual instructions.
+void readArmAttributes(const Reader& r, const Section& section, ElfInfo& info)
+{
+    constexpr std::uint64_t cpuArch = 6, fpArch = 10, simdArch = 12, vfpArgs = 28, divUse = 44;
+    const auto end = section.offset + section.size;
+    if (! r.has(section.offset, section.size) || section.size == 0 || r.u(section.offset, 1) != 'A')
+        return;
+    const auto integer = [&](std::uint64_t& pos, std::uint64_t limit) {
+        std::uint64_t value = 0;
+        for (int shift = 0; pos < limit && shift < 64; shift += 7)
+        {
+            const auto byte = r.u(pos++, 1);
+            value |= (byte & 0x7f) << shift;
+            if ((byte & 0x80) == 0)
+                return value;
+        }
+        pos = limit;
+        return std::uint64_t {0};
+    };
+    const auto skipText = [&](std::uint64_t& pos, std::uint64_t limit) {
+        while (pos < limit && r.u(pos++, 1) != 0)
+        {
+        }
+    };
+    for (auto vendor = section.offset + 1; end - vendor >= 4;)
+    {
+        const auto size = r.u(vendor, 4);
+        if (size < 5 || size > end - vendor)
+            return;
+        auto pos = vendor + 4;
+        const auto vendorEnd = vendor + size;
+        const auto name = r.str(pos, vendorEnd - pos, 0);
+        skipText(pos, vendorEnd);
+        vendor = vendorEnd;
+        if (name != "aeabi")
+            continue;
+        while (pos < vendorEnd)
+        {
+            const auto start = pos;
+            const auto scope = integer(pos, vendorEnd);
+            if (vendorEnd - pos < 4)
+                break;
+            const auto length = r.u(pos, 4);
+            pos += 4;
+            if (length < pos - start || length > vendorEnd - start)
+                break;
+            const auto limit = start + length;
+            if (scope == 1) // Tag_File
+                while (pos < limit)
+                {
+                    const auto tag = integer(pos, limit);
+                    if (tag == 32) // Tag_compatibility
+                    {
+                        (void) integer(pos, limit);
+                        skipText(pos, limit);
+                    }
+                    else if (tag == 4 || tag == 5 || (tag > 32 && (tag & 1) != 0))
+                        skipText(pos, limit);
+                    else
+                    {
+                        const auto value = integer(pos, limit);
+                        info.armVfpRegisters |= tag == vfpArgs && value == 1;
+                        info.armRequiresNewerCpu |= (tag == cpuArch && value > 10) || (tag == fpArch && value > 4) ||
+                                                    (tag == simdArch && value > 1) || (tag == divUse && value == 2);
+                    }
+                }
+            pos = limit;
+        }
+    }
+}
 
 ElfInfo parse(std::span<const std::byte> bytes, std::string& error)
 {
@@ -101,6 +174,8 @@ ElfInfo parse(std::span<const std::byte> bytes, std::string& error)
     };
     for (const auto& sec : sections)
     {
+        if (sec.type == kShtArmAttributes && info.machine == kEmArm)
+            readArmAttributes(r, sec, info);
         const Section* st = strtab(sec);
         if (st == nullptr)
             continue;
@@ -247,8 +322,23 @@ base::Result<void> checkCompatible(const ElfInfo& p, const ElfInfo& host, const 
     for (const auto& n : p.needed)
         if (n.rfind("libstdc++", 0) == 0 || n.rfind("libgcc_s", 0) == 0)
             return R::failure("Links the C++ runtime dynamically", n + " (link it statically)");
-    if (format == BinaryFormat::Clap && p.exports.size() != 1)
+    if (format != BinaryFormat::Clap)
+        return {};
+    if (p.exports.size() != 1)
         return R::failure("Exports more than clap_entry", std::to_string(p.exports.size()) + " symbols");
+    constexpr std::uint32_t eabiMask = 0xff000000, eabi5 = 0x05000000;
+    if (p.machine != kEmArm || p.bits != 32 || ! p.littleEndian || (p.flags & eabiMask) != eabi5)
+        return R::failure("Needs ARM EABI5", p.describe());
+    if (p.armHardFloat() || p.armVfpRegisters)
+        return R::failure("Built for another float ABI", "the unit needs softfp");
+    if (p.armRequiresNewerCpu)
+        return R::failure("Built for another processor", "the unit needs ARMv7-A, VFPv3 and NEONv1");
+    constexpr std::string_view allowed[] = {
+        "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "ld-linux.so.3"
+    };
+    for (const auto& n : p.needed)
+        if (std::ranges::find(allowed, n) == std::end(allowed))
+            return R::failure("Needs an unsupported library", n);
     return {};
 }
 } // namespace plugin::scan

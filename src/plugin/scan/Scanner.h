@@ -8,6 +8,7 @@
 #include "plugin/scan/Probe.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@ struct ScanOptions
     std::string cacheFile;                                 // empty = no cache
     std::string workDir;                                   // probe result / log files (default: the temp dir)
     AbiPolicy abi {};
+    std::filesystem::path documentationFolder;             // the shared PluginDocs excluded from discovery
 };
 
 class Scanner
@@ -42,8 +44,9 @@ public:
 
     // $CLAP_PATH (':'-separated) first, then ~/.clap, /usr/lib/clap, /usr/local/lib/clap (the CLAP convention).
     static std::vector<std::string> defaultSearchPaths();
-    // The *.clap files below `dirs` (recursing into folders, including *.clap folders that bundle several binaries).
-    static std::vector<std::string> findBinaries(const std::vector<std::string>& dirs);
+    // The *.clap files below `dirs`, in search-root order and then in byte order within each root.
+    static std::vector<std::string> findBinaries(const std::vector<std::string>& dirs,
+                                                 const std::filesystem::path& excludedFolder = {});
 
     const ScannedFile& scan(const std::string& path);
     void scanAll(const std::vector<std::string>& dirs);

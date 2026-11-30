@@ -8,6 +8,8 @@ import io
 import os
 import pathlib
 import re
+import stat
+import string
 import struct
 import subprocess
 import sys
@@ -20,8 +22,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 EF_ARM_EABI_VER5 = 0x05000000
 EF_ARM_ABI_FLOAT_HARD = 0x400
 PIN_COLUMNS = ("plugin", "version", "repository", "tag", "asset", "zip_sha256", "clap_sha256")
+PLUGIN_DOCS = "PluginDocs"
+PLUGIN_DOC_FILES = {"INSTALL.txt", "README.md", "THIRD_PARTY.md"}
 MAX_RELEASE_BYTES = 200 * 1024 * 1024
 PROJECT = re.compile(r"^\s*project\(\s*([a-z][a-z0-9-]*)\s+VERSION\s+([0-9][0-9A-Za-z.+-]*)", re.M)
+ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 class Refused(Exception):
@@ -90,9 +95,14 @@ def read_pins(path: pathlib.Path) -> list[dict[str, str]]:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) != len(PIN_COLUMNS) or any(not field for field in fields):
-            raise Refused(f"{path}:{number}: expected {', '.join(PIN_COLUMNS)}")
+        count = len(PIN_COLUMNS)
+        if len(fields) not in (count, count + 1) or any(not field for field in fields[:count]):
+            raise Refused(f"{path}:{number}: expected {', '.join(PIN_COLUMNS)} and optional docs_folder")
         pin = dict(zip(PIN_COLUMNS, fields))
+        docs_folder = fields[count] if len(fields) > count else ""
+        if docs_folder and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. -]*-docs", docs_folder):
+            raise Refused(f"{path}:{number}: invalid docs folder {docs_folder!r}")
+        pin["docs_folder"] = docs_folder
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", pin["repository"]):
             raise Refused(f"{path}:{number}: invalid GitHub repository")
         if not all(re.fullmatch(r"[A-Za-z0-9_.-]+", pin[key]) for key in ("tag", "asset")):
@@ -132,44 +142,90 @@ def fetch_release(pin: dict[str, str], local: pathlib.Path | None, cache: pathli
     return data
 
 
+def check_plugin_path(info: zipfile.ZipInfo, used: dict[str, tuple[str, bool]], name: str) -> list[str]:
+    path = info.orig_filename
+    directory = info.is_dir()
+    parts = (path[:-1] if directory else path).split("/")
+    mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system in (3, 19) else 0
+    parents = parts if directory else parts[:-1]
+    if (parts[0] not in ("Plugins", PLUGIN_DOCS) or (not directory and len(parts) < 2)
+            or any(part in ("", ".", "..") for part in parts) or "\\" in path or "\0" in path
+            or any(part.translate(ASCII_LOWER).endswith(".clap") for part in parents)
+            or mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG)):
+        raise Refused(f"{name}: invalid release path {path!r}")
+    reserve_plugin_path(parts, directory, used, name)
+    return parts
+
+
+def reserve_plugin_path(parts: list[str], directory: bool, used: dict[str, tuple[str, bool]], name: str) -> None:
+    for level in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:level])
+        is_folder = directory or level < len(parts)
+        key = prefix.translate(ASCII_LOWER)
+        if key in used and (not is_folder or used[key] != (prefix, True)):
+            raise Refused(f"{name}: duplicate package path {prefix}")
+        used[key] = (prefix, is_folder)
+
+
 def add_plugins(files: dict[str, tuple[bytes, int]]) -> str:
     pins = read_pins(pathlib.Path(os.environ.get("PINS") or ROOT / "tools" / "bundled-plugins.tsv"))
     local = pathlib.Path(os.environ["PLUGINS_FROM"]) if os.environ.get("PLUGINS_FROM") else None
     cache = ROOT / "build" / "plugins"
     license_text = (ROOT / "LICENSE-hdslave-plugins.txt").read_bytes()
-    used = {path.casefold() for path in files}
+    used = {}
     lines = ["Bundled SP-16 CLAP releases", ""]
     for pin in pins:
         name = pin["plugin"]
+        docs_folder = pin["docs_folder"]
         data = fetch_release(pin, local, cache)
         clap = None
         license_path = None
+        support_folder = None
+        shared_docs_folder = None
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = []
             for info in archive.infolist():
-                if info.is_dir():
-                    continue
+                parts = check_plugin_path(info, used, name)
+                if parts[0] == PLUGIN_DOCS and (len(parts) > 1 or not info.is_dir()):
+                    if (len(parts) < (2 if info.is_dir() else 3)
+                            or len(parts[1]) <= 5 or not parts[1].endswith("-docs")
+                            or parts[-1].translate(ASCII_LOWER).endswith(".clap")
+                            or shared_docs_folder not in (None, parts[1])):
+                        raise Refused(f"{name}: expected documentation under one {PLUGIN_DOCS}/<Name>-docs/ folder")
+                    shared_docs_folder = parts[1]
+                if not info.is_dir():
+                    members.append((info, parts))
+
+            relocate_legacy = docs_folder and not any(parts[0] == PLUGIN_DOCS for _, parts in members)
+            for info, parts in members:
                 path = info.filename
-                parts = path.split("/")
-                mode = (info.external_attr >> 16) & 0o170000
-                if (len(parts) < 2 or parts[0] != "Plugins" or "\\" in path
-                        or any(part in ("", ".", "..") for part in parts) or mode not in (0, 0o100000)):
-                    raise Refused(f"{name}: invalid release path {path}")
-                if path.casefold() in used:
-                    raise Refused(f"{name}: duplicate package path {path}")
-                used.add(path.casefold())
                 body = archive.read(info)
-                if path.lower().endswith(".clap"):
-                    if len(parts) != 2 or clap is not None:
-                        raise Refused(f"{name}: expected one CLAP file directly in Plugins/")
-                    check_arm(body, path, (3,))
-                    if hashlib.sha256(body).hexdigest() != pin["clap_sha256"]:
-                        raise Refused(f"{name}: CLAP file does not match its SHA-256 pin")
-                    clap = path
+                if parts[0] == "Plugins":
+                    if path.translate(ASCII_LOWER).endswith(".clap"):
+                        if len(parts) not in (2, 3) or clap is not None:
+                            raise Refused(f"{name}: expected one .clap in Plugins/ or one level below")
+                        check_arm(body, path, (3,))
+                        if hashlib.sha256(body).hexdigest() != pin["clap_sha256"]:
+                            raise Refused(f"{name}: CLAP file does not match its SHA-256 pin")
+                        clap = path
+                    else:
+                        if len(parts) < 3 or support_folder not in (None, parts[1]):
+                            raise Refused(f"{name}: other files must be under one Plugins/<Folder>/")
+                        support_folder = parts[1]
+                        if relocate_legacy and support_folder == docs_folder:
+                            if not ((len(parts) == 3 and parts[2] in PLUGIN_DOC_FILES)
+                                    or (len(parts) > 3 and parts[2] == "licenses")):
+                                raise Refused(f"{name}: unexpected file in the declared docs folder: {path}")
+                            target = [PLUGIN_DOCS, *parts[1:]]
+                            reserve_plugin_path(target, False, used, name)
+                            path = "/".join(target)
                 if parts[-1] == "LICENSE-hdslave-plugin.txt" and body == license_text:
                     license_path = path
                 files[path] = (body, 0o755 if path == clap else 0o644)
         if clap is None or license_path is None:
             raise Refused(f"{name}: release must contain a CLAP binary and the hdslave Plug-in License")
+        if relocate_legacy and (support_folder != docs_folder or clap.startswith(f"Plugins/{docs_folder}/")):
+            raise Refused(f"{name}: expected a separate Plugins/{docs_folder}/ documentation folder")
         lines += [f"{name} {pin['version']}",
                   f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}",
                   f"{clap}  SHA-256 {pin['clap_sha256']}",
@@ -205,7 +261,8 @@ screen, then insert the stick and select {display}.
 
 The app stores its projects, samples, and settings under {name}-data/. For optional boot-menu settings,
 put key=value lines in {name}.conf. Anvil, Cortex Filter, Reverie, and Slink are installed in
-Plugins/ by this package, with their documentation and licenses. PLUGINS.txt lists their versions.
+Plugins/ by this package. Their documentation and licenses are in {PLUGIN_DOCS}/ at the root of the stick.
+PLUGINS.txt lists the bundled versions and license paths.
 Plug-in user presets are stored in Presets/Plugins/.
 
 Build instructions, migration help, and corresponding source:

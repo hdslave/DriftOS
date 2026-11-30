@@ -1,5 +1,5 @@
-// The state of a plug-in without clap.state (plugin/clap/ParamsState.h): PR #16's params-v1 text, written byte for
-// byte as PR #16 wrote it and read as PR #16 read it (malformed refused, unknown ids skipped, values clamped); applied
+// The state of a plug-in without clap.state (plugin/clap/ParamsState.h): params-v1 double round-trips, legacy
+// inputs, and valid states with unknown IDs; applied
 // by a main-thread flush before activation and as audio-thread edits while active; through the state store and the
 // PLUGIN tracks' autosave and remount.
 #include "PluginTestUtil.h"
@@ -70,21 +70,15 @@ struct TempDir
 };
 } // namespace
 
-TEST_CASE("params state: PR #16's params-v1 text, written as JUCE wrote it", "[plugin][state][params-v1]")
+TEST_CASE("params state: numbers round-trip as JSON", "[plugin][state][params-v1]")
 {
     using plugin::clap::encodeParamsState;
-    const std::vector<ParamValue> v = {{42, 25.0},     {1, 0.5},  {2, 0.1},          {3, 0.0},
-                                       {4, -0.75},     {5, 0.8},  {6, -3.0},         {7, 9.5367431640625e-07},
-                                       {8, 2097152.0}, {9, -0.0}, {4294967295u, 1.0}};
-    CHECK(encodeParamsState(v) ==
-          "params-v1:[[42, 25.0], [1, 0.5], [2, 0.10000000000000001], [3, 0.0], [4, -0.75], [5, 0.80000000000000004], "
-          "[6, -3.0], [7, 9.5367431640625e-7], [8, 2.097152e6], [9, -0.0], [4294967295, 1.0]]");
-    // More of what JUCE 9.0.6 (PR #16's) writes, captured from juce::JSON::toString(values, true, 17).
-    const std::vector<ParamValue> w = {{1, 123.456},  {2, 1e-6},     {3, 1e6},  {4, 3.14159265358979}, {5, -1e-300},
-                                       {6, 999999.5}, {7, 0.000123}, {8, 1e20}, {9, 7.0e-5},           {10, 65535.0}};
-    CHECK(encodeParamsState(w) ==
-          "params-v1:[[1, 123.45600000000000307], [2, 9.99999999999999955e-7], [3, 1.0e6], [4, 3.14159265358979001], "
-          "[5, -1.00000000000000003e-300], [6, 999999.5], [7, 0.000123], [8, 1.0e20], [9, 0.00007], [10, 65535.0]]");
+    const std::vector<ParamValue> v = {{42, 25.0}, {1, 0.5}, {2, 0.1}, {3, -0.0}, {4, -0.75},
+                                       {5, 0.000012345678901234567}, {6, 1e20}, {7, -1e-300},
+                                       {8, std::numeric_limits<double>::denorm_min()},
+                                       {9, std::numeric_limits<double>::max()}, {4294967295u, 1.0}};
+    CHECK(encodeParamsState(std::vector<ParamValue> {{1, 0.5}, {2, 3.0}}) ==
+          "params-v1:[[1, 0.5], [2, 3]]");
     CHECK(encodeParamsState({}) == "params-v1:[]");
     const std::vector<ParamValue> odd = {{1, std::numeric_limits<double>::quiet_NaN()}, {2, 1.5}};
     CHECK(encodeParamsState(odd) == "params-v1:[[2, 1.5]]"); // PR #16 wrote null, which it then refused
@@ -111,11 +105,16 @@ TEST_CASE("params state: what is read, what is refused", "[plugin][state][params
     CHECK((out[2].id == 9 && out[2].value == 100.0));
     REQUIRE(decodeParamsState("params-v1:[]", out));
     CHECK(out.empty());
-    for (const char* bad :
-         {"", "params-v1:", "params-v2:[[1, 1.0]]", "[[1, 1.0]]", "params-v1:[[1, null]]", "params-v1:[[1.5, 1.0]]",
-          "params-v1:[[1e2, 1.0]]", "params-v1:[[-1, 1.0]]", "params-v1:[[4294967296, 1.0]]",
-          "params-v1:[[1, 1.0, 2.0]]", "params-v1:[[1, 1.0]", "params-v1:[[1, 1.0]] x", "params-v1:[[1, 1e999]]",
-          "params-v1:[[1, \"1\"]]", "params-v1:[[1, true]]", "params-v1:[[1, +1]]", "params-v1:[[1, 1.0],]"})
+    REQUIRE(decodeParamsState(
+        "params-v1:[[1.5, 1], [1e2, 0.5], [-1, 2], [42.0, 3], [4294967296, 1], [1.000000000000000001, 9]]", out));
+    REQUIRE(out.size() == 2);
+    CHECK((out[0].id == 100 && out[0].value == 0.5));
+    CHECK((out[1].id == 42 && out[1].value == 3.0));
+    for (const char* bad : {"", "params-v1:", "params-v2:[[1, 1.0]]", "[[1, 1.0]]", "params-v1:[[1, null]]",
+                            "params-v1:[[1, 1.0, 2.0]]", "params-v1:[[1, 1.0]", "params-v1:[[1, 1.0]] x",
+                            "params-v1:[[1, 01]]", "params-v1:[[1, 1.]]",
+                            "params-v1:[[1, \"1\"]]", "params-v1:[[1, true]]", "params-v1:[[1, +1]]",
+                            "params-v1:[[1, 1.0],]"})
     {
         INFO(bad);
         CHECK_FALSE(decodeParamsState(bad, out));
@@ -132,12 +131,12 @@ TEST_CASE("params state: a plug-in without clap.state saves and loads its writab
     auto a = make(reg, plugintest::effectFixture(), "test.instrument");
     auto saved = a->saveState();
     REQUIRE(saved);
-    CHECK(text(saved.value()) == "params-v1:[[42, 25.0]]");
+    CHECK(text(saved.value()) == "params-v1:[[42, 25]]");
     REQUIRE(a->setValue(kGain, 70.0)); // inactive: flushed on the main thread
     CHECK(a->stateDirty());
     saved = a->saveState();
     REQUIRE(saved);
-    CHECK(text(saved.value()) == "params-v1:[[42, 70.0]]");
+    CHECK(text(saved.value()) == "params-v1:[[42, 70]]");
     CHECK_FALSE(a->stateDirty());
 
     SECTION("into an instance not yet active: one main-thread flush")
@@ -150,10 +149,10 @@ TEST_CASE("params state: a plug-in without clap.state saves and loads its writab
         // What PR #16 wrote for it reads the same way; out-of-range values are clamped, unknown ids skipped.
         REQUIRE(b->loadState(bytes("params-v1:[[42, 64.0]]")));
         CHECK(pluginGain(*b) == 64.0);
-        REQUIRE(b->loadState(bytes("params-v1:[[99, 1.0], [42, 1000]]")));
+        REQUIRE(b->loadState(bytes("params-v1:[[99, 1.0], [42, 1e999]]")));
         CHECK(pluginGain(*b) == 100.0);
-        CHECK_FALSE(b->loadState(bytes("params-v1:[[99, 1.0]]"))); // nothing it has
-        CHECK_FALSE(b->loadState(bytes("params-v1:[]")));
+        REQUIRE(b->loadState(bytes("params-v1:[[99, 1.0]]"))); // valid no-op
+        REQUIRE(b->loadState(bytes("params-v1:[]")));
         CHECK_FALSE(b->loadState(bytes("params-v1:[[42, null]]")));
         CHECK(pluginGain(*b) == 100.0); // a refused state changes nothing
         CHECK_FALSE(b->loadState(bytes("not a state")));
@@ -179,8 +178,8 @@ TEST_CASE("params state: the /1 fixture's parameters, read-only ones left out; a
     plugintest::Hosted h(plugintest::fixture("clap_screen1_fixture.clap"), "test.screen1");
     auto saved = h.inst->saveState();
     REQUIRE(saved);
-    CHECK(text(saved.value()) == "params-v1:[[10, 0.5], [11, 0.25], [12, 1.0], [13, 0.0], [14, 0.80000000000000004], "
-                                 "[15, 0.0], [16, 0.10000000000000001]]");
+    CHECK(text(saved.value()) == "params-v1:[[10, 0.5], [11, 0.25], [12, 1], [13, 0], [14, 0.80000000000000004], "
+                                 "[15, 0], [16, 0.10000000000000001]]");
     CHECK_FALSE(h.inst->stateDirty());
     // The plug-in says its values moved (it has no state of its own to mark dirty): the host's copy is stale.
     const auto* host =
@@ -218,7 +217,7 @@ TEST_CASE("params state: through the state store, autosave and a remount of a PL
         CHECK(ref->stateFile != first);
         auto blob = store.get(ref->stateFile);
         REQUIRE(blob);
-        CHECK(text(blob.value()) == "params-v1:[[42, 55.0]]");
+        CHECK(text(blob.value()) == "params-v1:[[42, 55]]");
         tracks.unmount(0, 3); // never processed: down at once
         CHECK_FALSE(tracks.mounted(0, 3));
 

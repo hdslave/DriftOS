@@ -2,6 +2,7 @@
 // and the unit's glibc / C++ runtime / export rules), the probe that loads a binary in a child process, the
 // blocklist for binaries that crash or hang there, and the cache keyed by path, size and modification time.
 #include "PluginTestUtil.h"
+#include "plugin/host/PluginRef.h"
 #include "plugin/scan/ElfCheck.h"
 #include "plugin/scan/Probe.h"
 #include "plugin/scan/Scanner.h"
@@ -82,6 +83,28 @@ TEST_CASE("elf check: architecture, clap_entry and the unit's ABI rules", "[plug
     CHECK(r.error().message == "Links the C++ runtime dynamically");
 #endif
 
+    // Enforce the unit boundary even for another ARM binary that would load on a newer desktop.
+    ElfInfo arm = synth.value();
+    arm.machine = 0x28;
+    arm.bits = 32;
+    arm.flags = 0x05000200;
+    arm.needed = {"libc.so.6", "libm.so.6"};
+    arm.glibcMajor = 2;
+    arm.glibcMinor = 13;
+    const auto unitHost = arm;
+    REQUIRE(checkCompatible(arm, unitHost, unit));
+    arm.needed.push_back("libz.so.1");
+    CHECK_FALSE(checkCompatible(arm, unitHost, unit));
+    arm = unitHost;
+    arm.flags = 0x04000200;
+    CHECK_FALSE(checkCompatible(arm, unitHost, unit));
+    arm = unitHost;
+    arm.armVfpRegisters = true;
+    CHECK_FALSE(checkCompatible(arm, unitHost, unit));
+    arm = unitHost;
+    arm.armRequiresNewerCpu = true;
+    CHECK_FALSE(checkCompatible(arm, unitHost, unit));
+
     // A fixture built without the version script exports more than clap_entry (still fine on a desktop).
     auto fx = readElf(plugintest::effectFixture());
     REQUIRE(fx);
@@ -97,9 +120,9 @@ TEST_CASE("elf check: architecture, clap_entry and the unit's ABI rules", "[plug
     // e_machine = ARM (0x28), or x86-64 (0x3E) when the host is ARM itself
     b[0x12] = std::byte {static_cast<unsigned char>(host->machine == 0x28 ? 0x3E : 0x28)};
     b[0x13] = std::byte {0};
-    const std::string arm = t.path + "/arm.clap";
-    REQUIRE(base::os::writeFileSynced(arm, b));
-    auto armElf = readElf(arm);
+    const std::string wrongMachine = t.path + "/wrong-machine.clap";
+    REQUIRE(base::os::writeFileSynced(wrongMachine, b));
+    auto armElf = readElf(wrongMachine);
     REQUIRE(armElf);
     r = checkCompatible(armElf.value(), *host, {});
     REQUIRE_FALSE(r);
@@ -180,6 +203,12 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     CHECK(c.plugin("org.freesp16.example-synth") != nullptr);
     CHECK(c.find(synth->path)->plugins[0].outChannels == 2);
 
+    // A cached desktop acceptance cannot stand in for a scan with the unit's stricter ABI.
+    auto unitOptions = options(t);
+    unitOptions.abi.unit = true;
+    Scanner strict(unitOptions);
+    CHECK_FALSE(strict.loadCache());
+
     // A changed binary is probed again; so is an unblocked one.
     const std::string copy = t.path + "/copy.clap";
     fs::copy_file(plugintest::exampleSynth(), copy);
@@ -199,6 +228,10 @@ TEST_CASE("scanner: probes in a child process, blocklists crashes and hangs, cac
     REQUIRE(base::os::writeFileSynced(t.path + "/cache.txt", {reinterpret_cast<const std::byte*>(junk), sizeof junk - 1}));
     Scanner d(options(t));
     CHECK_FALSE(d.loadCache());
+    const char previousCache[] = "sp16-clap-cache\t1\nend\n";
+    REQUIRE(base::os::writeFileSynced(t.path + "/cache.txt",
+                                      {reinterpret_cast<const std::byte*>(previousCache), sizeof previousCache - 1}));
+    CHECK_FALSE(d.loadCache());
 }
 
 TEST_CASE("scanner: the search path", "[plugin][scan]")
@@ -215,4 +248,41 @@ TEST_CASE("scanner: the search path", "[plugin][scan]")
     CHECK(dirs[1] == "/c");
     CHECK(dirs[2] == base::os::homeDirectory() + "/.clap");
     CHECK(dirs[3] == "/usr/lib/clap");
+}
+
+TEST_CASE("scanner: first search root wins even with duplicates in an old cache", "[plugin][scan]")
+{
+    TempDir t;
+    const auto shared = fs::path(t.path) / "z-stick" / "Plugins";
+    const auto other = fs::path(t.path) / "a-other";
+    const auto nested = shared / "a/b/c/d";
+    fs::create_directories(nested);
+    fs::create_directories(shared / "desktop.clap");
+    fs::create_directories(other);
+    const auto winner = nested / "Synth.CLAP";
+    const auto sameRoot = shared / "z.clap";
+    const auto fallback = other / "a.clap";
+    for (const auto& path : {winner, sameRoot, fallback, shared / "desktop.clap/inside.clap"})
+        fs::copy_file(plugintest::exampleSynth(), path);
+    const auto canonical = [](const fs::path& p) { return fs::weakly_canonical(p).string(); };
+    Scanner old(options(t));
+    old.scanAll({other.string(), shared.string()});
+    REQUIRE(old.saveCache());
+
+    Scanner current(options(t));
+    REQUIRE(current.loadCache());
+    current.scanAll({shared.string(), other.string()});
+    REQUIRE(current.files().size() == 3);
+    CHECK(current.probesRun() == 0);
+    CHECK(current.files()[0].path == canonical(winner));
+    CHECK(current.files()[1].plugins.at(0).shadowedBy == canonical(winner));
+    CHECK(current.files()[2].plugins.at(0).shadowedBy == canonical(winner));
+    plugin::host::PluginRef ref {"org.freesp16.example-synth", canonical(fallback), {}, {}, false};
+    CHECK(plugin::host::resolveBinary(ref, current).value() == canonical(winner));
+    fs::remove(winner);
+    fs::remove(sameRoot);
+    current.scanAll({shared.string(), other.string()});
+    REQUIRE(current.files().size() == 1);
+    CHECK(current.find(winner.string()) == nullptr);
+    CHECK(plugin::host::resolveBinary(ref, current).value() == canonical(fallback));
 }

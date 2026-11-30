@@ -93,6 +93,12 @@ TEST_CASE("clap: stop_processing when the plug-in may sleep", "[plugin][clap][ta
         CHECK(rig.fx->processes == processes);
         REQUIRE(rig.block({on})); // a note wakes it
         CHECK(rig.fx->starts == 2);
+        rig.block({off});
+        REQUIRE(rig.blocksUntilAsleep(4) > 0);
+        rig.ctx.playing = true;
+        CHECK(rig.block()); // starting transport also wakes it, even with no notes
+        CHECK(rig.fx->starts == 3);
+        CHECK_FALSE(rig.block()); // remaining in PLAY is not another start
         CHECK(rig.fx->wrongThread == 0);
     }
     SECTION("TAIL: the tail extension's frames of quiet")
@@ -116,7 +122,7 @@ TEST_CASE("clap: stop_processing when the plug-in may sleep", "[plugin][clap][ta
         rig.block({off});
         CHECK_FALSE(rig.inst->processingNow());
     }
-    SECTION("CONTINUE: the note-end of every voice, else 5 s of quiet")
+    SECTION("CONTINUE: 5 s of quiet, including when a note-end was reported")
     {
         Rig rig("test.synth.clap", 0);
         rig.fx->releaseFrames = 10;
@@ -124,8 +130,7 @@ TEST_CASE("clap: stop_processing when the plug-in may sleep", "[plugin][clap][ta
         rig.block({on});
         rig.block({off}); // the release and its NOTE_END in this block
         CHECK(rig.inst->processingNow());
-        rig.block(); // the first quiet block: every voice ended
-        CHECK_FALSE(rig.inst->processingNow());
+        CHECK(rig.blocksUntilAsleep(Instance::kIdleBlocks + 10) == Instance::kIdleBlocks);
 
         rig.fx->sendNoteEnd = false;
         rig.block({on});

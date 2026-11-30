@@ -151,20 +151,21 @@ TEST_CASE("presets: a FILE location is walked for the declared file type", "[plu
     t.write("other.tsyp", "name=Other\nplugin=test.synth.midi\ngain=0.5\n");
     t.write("notes.txt", "name=Ignored\ngain=1\n");
     fs::create_directories(t.path + "/sub");
-    t.write("sub/deep.tsyp", "name=Deep\ngain=0.5\n");
+    t.write("sub/deep.tsyp", "name=Deep\nplugin=test.synth.clap\ngain=0.5\n");
     ::setenv("FIXTURE_PRESET_DIR", t.path.c_str(), 1);
 
     Hosted h(plugintest::behaviourFixture(), "test.synth.clap");
     auto idx = BundledPresets::index(h.reg, plugintest::behaviourFixture(), "test.synth.clap");
     ::unsetenv("FIXTURE_PRESET_DIR");
     REQUIRE(idx);
-    CHECK(idx.value().presets().size() == 3); // Loud, Any, Deep
+    CHECK(idx.value().presets().size() == 2); // Loud and Deep identify this plug-in
     const auto* loud = idx.value().find("Loud");
     REQUIRE(loud != nullptr);
     CHECK(loud->kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE);
     CHECK(loud->location == t.path + "/loud.tsyp");
     CHECK(loud->creators == std::vector<std::string> {"fixture"});
     CHECK(idx.value().find("Other") == nullptr);
+    CHECK(idx.value().find("Any") == nullptr);
     CHECK(idx.value().find("Ignored") == nullptr);
     CHECK(idx.value().find("Deep") != nullptr);
 
@@ -293,7 +294,7 @@ TEST_CASE("user presets: a file PR #16 wrote loads; a save writes the same bytes
         CHECK(inst.value()->value(42) == 60.0);
         auto again = inst.value()->saveState();
         REQUIRE(again);
-        CHECK(UserPresets::encode(kInstrumentId, again.value()) == v1Params);
+        CHECK(text(again.value()) == "params-v1:[[42, 60]]");
     }
     REQUIRE(presets.save(kInstrumentId, "Loud 2", bytes("params-v1:[[42, 60.0]]"), false));
     CHECK(readAll(presets.folderOf(kInstrumentId) + "/p-Loud 2.preset") == v1Params);
@@ -308,6 +309,10 @@ TEST_CASE("user presets: a file PR #16 wrote loads; a save writes the same bytes
     auto back = UserPresets::decode(v1Escapes, oddId);
     REQUIRE(back);
     CHECK(back.value() == all);
+    const auto native = bytes("params-v1:[[42, 60]]");
+    const auto encoded = UserPresets::encode(kSynthId, native, true);
+    CHECK(encoded.find("params-v1:") == std::string::npos);
+    CHECK(UserPresets::decode(encoded, kSynthId).value() == native);
 }
 
 TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign files are refused", "[plugin][presets]")
@@ -392,6 +397,8 @@ TEST_CASE("user presets: names, case, a lock on the folder; damaged and foreign 
     refused("BadBase64", "{\"version\": 1, \"pluginId\": \"test.synth.clap\", \"state\": \"VFNZ*QAA\"}",
             "The preset is damaged");
     refused("ShortBase64", "{\"version\": 1, \"pluginId\": \"test.synth.clap\", \"state\": \"VFNZMQA\"}",
+            "The preset is damaged");
+    refused("NonCanonicalBase64", "{\"version\": 1, \"pluginId\": \"test.synth.clap\", \"state\": \"TR==\"}",
             "The preset is damaged");
     // A preset of another plug-in, copied into this one's folder.
     writeAll(dir + "/p-Foreign.preset", fromHex(kV1Params));

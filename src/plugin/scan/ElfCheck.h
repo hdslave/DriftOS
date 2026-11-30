@@ -22,6 +22,7 @@ struct ElfInfo
     std::vector<std::string> exports; // defined, default-visibility global / weak dynamic symbols
     std::vector<std::string> needed;  // DT_NEEDED libraries
     int glibcMajor = 0, glibcMinor = 0; // the newest GLIBC_x.y symbol version needed (0.0 = none)
+    bool armVfpRegisters = false, armRequiresNewerCpu = false; // from the file-scope AEABI build attributes
 
     bool exportsSymbol(const std::string& name) const;
     bool armHardFloat() const noexcept;

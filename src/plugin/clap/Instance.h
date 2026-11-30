@@ -9,10 +9,10 @@
 //            (pluginThreadViolations).
 //
 // Sleep      process() status: CONTINUE runs while notes sound or output is not quiet, sleeping after kIdleBlocks
-//            quiet blocks with no note held (or at once when every started voice reported NOTE_END);
+//            quiet blocks with no note held;
 //            CONTINUE_IF_NOT_QUIET sleeps after one quiet block with no note held; TAIL after the tail extension's
-//            frames of quiet; SLEEP at once. A note, a parameter edit, request_process or (effects) a non-silent input
-//            wakes it: start_processing on the audio thread. A plug-in whose start_processing fails is not asked again
+//            frames of quiet; SLEEP at once. Notes, edits, state loads, transport starts, request_process and
+//            non-silent effect input wake it on the audio thread. A plug-in whose start_processing fails is not asked again
 //            until it is activated again: silent, given no notes, its edits and requested flushes delivered by
 //            params.flush on the audio thread (active, not processing); idle() logs it once.
 //
@@ -190,6 +190,7 @@ public:
     base::Result<void> loadPreset(std::uint32_t kind, const std::string& location, const std::string& loadKey);
     bool canLoadPresets() const noexcept; // it has preset-load
     bool canSaveState() const noexcept;
+    bool hasNativeState() const noexcept { return stateExt_ != nullptr; }
     // LV2 state may change without a notification. Explicit snapshots also read clean instances.
     bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
     bool stateDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
@@ -237,6 +238,10 @@ public:
     bool automate(clap_id id, double value, int frame = 0) noexcept;
     bool modulate(clap_id id, double amount, int frame = 0) noexcept;
     bool sounding() const noexcept { return processing_.load(std::memory_order_relaxed) || held_ > 0; }
+    bool ringOutFinished() const noexcept
+    {
+        return ! processingNow() || releasedAndQuiet_.load(std::memory_order_acquire);
+    }
     // start_processing failed (until the next activation): silent, still takes its parameters.
     bool startRefused() const noexcept { return startFailed_.load(std::memory_order_acquire); }
     bool processingNow() const noexcept { return processing_.load(std::memory_order_relaxed); }
@@ -269,6 +274,7 @@ private:
     bool detachForMainThread() noexcept; // true when the audio side is detached (may need further idle() calls)
     void advanceRestart();
     void drainFromAudio();
+    void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
     // audio side
@@ -277,8 +283,7 @@ private:
     void letGo() noexcept;        // Running → Idle, or Detached when a detach was asked meanwhile
     void flushInstead() noexcept; // claimed: the edits and flush requests of a plug-in that cannot process
     void dropEvents() noexcept;   // a block that does not reach the plug-in: its notes are not delivered, none held
-    void sleepCheck(clap_process_status st, float peak, bool inputActive, std::uint32_t frames,
-                    bool noteEnded) noexcept;
+    void sleepCheck(clap_process_status st, float peak, bool inputActive, std::uint32_t frames) noexcept;
     bool pushNote_(const engine::notes::NoteEvent& e, NoteDialect d) noexcept;
     void heldOn(std::int32_t noteId) noexcept;
     void heldOff(std::int32_t noteId) noexcept;
@@ -314,6 +319,7 @@ private:
     std::vector<ParamInfo> params_;
     std::vector<double> values_;
     std::unordered_map<clap_id, std::size_t> paramIndex_;
+    std::vector<clap_id> clearedParamIds_;
     std::uint32_t paramsSerial_ = 0;
 
     struct Timer
@@ -326,6 +332,7 @@ private:
 
     // Cross-thread flags (host callbacks may come from any thread).
     std::atomic<bool> restartRequested_ {false}, callbackRequested_ {false}, processRequested_ {false};
+    std::atomic<bool> flushRequested_ {false};
     std::atomic<bool> rescanParams_ {false}, rescanNotePorts_ {false}, latencyChanged_ {false},
         tailChanged_ {true}, dirty_ {false}, remoteChanged_ {false}, redraw_ {false}, presetLoaded_ {false};
     std::atomic<bool> pluginEdited_ = false; // the plug-in's output events changed a value (audio → main)
@@ -355,15 +362,18 @@ private:
     std::uint64_t queued_ = 0;
     std::atomic<std::uint64_t> delivered_ {0};
     std::vector<Queued> undelivered_;
+    std::atomic<bool> releasedAndQuiet_ {false}; // a quiet block after the last voice's NOTE_END
 
     // Audio side (written by the audio thread only).
     InputEvents events_;
     OutputEvents out_;
     std::array<std::int32_t, 64> heldIds_ {};
     int held_ = 0;
-    int voices_ = 0;         // notes started minus NOTE_END reported
-    bool noteEnded_ = false; // a NOTE_END came since the last note on
+    std::uint32_t midiNoteChannels_ = 0;
+    int voices_ = 0;
+    bool noteEnded_ = false;
     bool fadeIn_ = false;
+    bool transportPlaying_ = false;
     int quietBlocks_ = 0;
     std::int64_t quietFrames_ = 0;
     std::uint32_t tailFrames_ = 0;
