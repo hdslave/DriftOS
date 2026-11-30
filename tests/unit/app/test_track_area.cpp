@@ -123,6 +123,15 @@ TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[a
     REQUIRE(sel->insert.size() > 1);
     CHECK(sel->insert[0].label == "NONE");
     CHECK(sel->current[0] == 0);
+    for (const auto list : {sel->insert, sel->send, sel->master})
+    {
+        REQUIRE_FALSE(list.empty());
+        CHECK(list.back().label == "PLUGIN");
+        CHECK(list.back().picker);
+        const auto pitch = std::ranges::find(list, "VINTAGE PITCH", &gui::popups::FxChoice::label);
+        REQUIRE(pitch != list.end());
+        CHECK_FALSE(pitch->extension);
+    }
     // Pick the insert list's delay (FX1 of track 1, scene 1).
     int delay = -1;
     for (std::size_t i = 0; i < sel->insert.size(); ++i)

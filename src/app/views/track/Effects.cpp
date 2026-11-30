@@ -54,7 +54,7 @@ struct EffectsPart
     PluginFx plugins;
     gui::screens::FxSlotsView slots;
     gui::popups::FxSelectView select;
-    // SELECT FX lists per slot kind (insert, send, master): NONE first, then fx::listFor's order.
+    // SELECT FX lists per slot kind (insert, send, master): NONE, built-in effects in catalog order, PLUGIN.
     std::array<std::vector<const fx::EffectDescriptor*>, 3> lists;
     std::array<std::vector<gui::popups::FxChoice>, 3> choices;
     gui::popups::FxSlot busPage = gui::popups::FxSlot::Send;
@@ -83,13 +83,15 @@ struct EffectsPart
             l.push_back(nullptr); // NONE
             c.push_back({"NONE", "none", false});
             const auto order = fx::referenceOrder(slotKind(k));
-            for (const auto* d : fx::listFor(reg, slotKind(k)))
+            auto effects = fx::listFor(reg, slotKind(k));
+            std::stable_partition(effects.begin(), effects.end(), [](const auto* d) { return ! fx::isPluginEffect(*d); });
+            for (const auto* d : effects)
             {
                 if (d == nullptr || d->id == "none" || engine::fxbank::effectTypeOf(d->id) == model::EffectType::Off)
                     continue; // the model cannot keep an effect without a model type (yet)
                 l.push_back(d);
-                const bool reference = std::find(order.begin(), order.end(), d->id) != order.end();
-                c.push_back({effectName(*d, k), gui::iconIdFor(d->id), ! reference, fx::isPluginEffect(*d)});
+                const bool extension = d->id != "vpitch" && std::find(order.begin(), order.end(), d->id) == order.end();
+                c.push_back({effectName(*d, k), gui::iconIdFor(d->id), extension, fx::isPluginEffect(*d)});
             }
         }
         select.insert = choices[0];
