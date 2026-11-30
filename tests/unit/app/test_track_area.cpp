@@ -10,6 +10,7 @@
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
@@ -23,6 +24,7 @@
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/popups/MidiChannelsView.h"
 #include "gui/screens/sequence/SequenceView.h"
+#include "gui/widgets/ListPopup.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -188,6 +190,86 @@ TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[a
     CHECK(slot.type == model::EffectType::Off);
     CHECK(a.cmd("fx.select", 0, 0, delay));
     CHECK(slot.params[0] == Catch::Approx(0.25));
+}
+
+TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selector", "[app][track][ducker]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    constexpr int scene = 1, track = 4; // scene 2, track 5
+    shell.state().scene = scene + 1;
+    shell.selectTrack(track + 1);
+    gui::DrawList draw;
+    double now = 1000;
+    const auto tap = [&](int x, int y) {
+        host.touch({hal::TouchEvent::Kind::Down, x, y}, ++now);
+        host.touch({hal::TouchEvent::Kind::Up, x, y}, ++now);
+    };
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    using enum base::FxSlot;
+    struct Page { base::FxSlot slot; std::string_view screen; };
+    constexpr Page pages[] = {{Fx1, "track.fx1"}, {Fx2, "track.fx2"}, {Fx3, "track.fx3"},
+                              {Send, "mixer.busFx"}, {Master, "mixer.busFx"}};
+    for (const auto& [slot, screen] : pages)
+    {
+        const int index = static_cast<int>(slot);
+        CAPTURE(index);
+        REQUIRE(domain::selectFxType(bus, index, scene, track, model::EffectType::Ducker));
+        const auto& effect = domain::fxSlotOf(bus.project(), index, scene, track);
+        const int initial = effect.type1;
+        shell.home();
+        REQUIRE(shell.open(screen));
+        draw.clear();
+        shell.frame(draw, ++now);
+        if (slot == Master || slot == Send)
+            tap(slot == Master ? 435 : 510, 118); // MASTER | SEND segment
+
+        if (slot == Fx3)
+        {
+            host.control({Turn, Selector, 4}, ++now); // SELECT FX, BYPASS, SYNC, SOURCE
+            host.control({Press, SelectorPush}, ++now);
+        }
+        else
+            tap(205, 175); // SOURCE option on the 800 x 480 panel
+        auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+        REQUIRE(list != nullptr);
+        CHECK(list->rowCount() == base::kTracks);
+        CHECK(list->focusedItem() == initial);
+        if (slot == Fx1)
+        {
+            const auto b = list->bounds();
+            const auto panel = [](float v) { return static_cast<int>(v / gui::touch::kToCanvas); };
+            const int rowY = panel(b.bottom() - gui::layout::rowH / 2);
+            tap(panel(b.right() - 8), rowY); // page down via the scrollbar
+            tap(panel(b.right() - 8), rowY);
+            REQUIRE(list->firstVisibleRow() == base::kTracks - gui::layout::listVisibleRows);
+            tap(panel(b.x + b.w / 2), rowY - panel(gui::layout::rowH)); // focus track 15
+            tap(panel(b.x + b.w / 2), rowY); // focus track 16
+            CHECK(list->focusedItem() == base::kTracks - 1);
+            CHECK(effect.type1 == initial);
+            tap(panel(b.x + b.w / 2), rowY); // choose track 16 by touch
+        }
+        else
+        {
+            host.control({Turn, Selector, base::kTracks - 1}, ++now);
+            CHECK(list->focusedItem() == base::kTracks - 1);
+            CHECK(effect.type1 == initial);
+            host.control({Press, SelectorPush}, ++now);
+        }
+        REQUIRE(shell.popupDepth() == 0);
+        CHECK(effect.type1 == base::kTracks - 1);
+        tap(205, 175);
+        list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+        REQUIRE(list != nullptr);
+        CHECK(list->focusedItem() == base::kTracks - 1);
+        host.control({Turn, Selector, -1}, ++now);
+        host.control({Press, Back}, ++now);
+        CHECK(effect.type1 == base::kTracks - 1);
+        REQUIRE(bus.undo());
+        CHECK(effect.type1 == initial);
+    }
 }
 
 TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effects", "[app][track]")
