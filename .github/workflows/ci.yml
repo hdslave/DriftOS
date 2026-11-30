@@ -1,4 +1,5 @@
-# Build and test the desktop, headless, SDK, and device packages.
+# Build and smoke-test the desktop, headless, SDK, and device packages.
+# Run the full test suites on version tags and manual runs.
 # Version tags produce draft releases with binaries and their matching source.
 name: ci
 
@@ -38,6 +39,8 @@ jobs:
       matrix:
         preset: [linux-gcc, linux-clang, headless]
     runs-on: ubuntu-24.04
+    env:
+      FULL_TEST_SUITE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -47,8 +50,17 @@ jobs:
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
-      - name: Unit tests
+        run: |
+          if [ "$FULL_TEST_SUITE" = true ]; then
+            cmake --build --preset ${{ matrix.preset }}
+          else
+            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin
+          fi
+      - name: Focused app and plug-in tests
+        if: env.FULL_TEST_SUITE != 'true'
+        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin)$'
+      - name: Full unit tests
+        if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}
       - name: Boot smoke (2 s, tone into a WAV file)
         # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
