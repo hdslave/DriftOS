@@ -109,10 +109,17 @@ public:
     // The block's context (tempo, triggers, MIDI tracks: ctx.midiTrackMask disables the inserts of a MIDI track,
     // FX-002); startedThisBlock retriggers the LFO effects (FX-089).
     const ::fx::ProcessContext& beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept;
+    // A settled controller has no audio or tail. Keep processing any other effect that is fading in or out.
+    bool insertProcessesAudio(const ::fx::FxProcessor& p) const noexcept
+    {
+        if (p.idle())
+            return false;
+        return analogControlType_ < 0 || p.pending() != analogControlType_ || p.current() != analogControlType_;
+    }
     bool insertIdle(int track) const noexcept
     {
         for (int unit = 0; unit < kInsertUnits; ++unit)
-            if (! slot(insertSlot(track, unit)).idle())
+            if (insertProcessesAudio(slot(insertSlot(track, unit))))
                 return false;
         return true;
     }
@@ -123,7 +130,7 @@ public:
         for (int unit = 0; unit < kInsertUnits; ++unit)
         {
             auto& processor = slot(insertSlot(track, unit));
-            if (! processor.idle())
+            if (insertProcessesAudio(processor))
                 processor.process(l, r, ctx_);
         }
     }
@@ -139,6 +146,7 @@ public:
             m.process(l, r, ctx_);
     }
     void publish(FxMeterFeed&) const noexcept;
+    AnalogFilterControls analogFilterControls() const noexcept;
 
     // ---- the mixer seams (engine/mix/Mixer.h Hooks) ----
     const ::fx::ProcessContext& context() const noexcept { return ctx_; }
@@ -179,6 +187,7 @@ private:
     };
     void push(int s, int type, int k) noexcept; // effective (+ modulation) of k → the effect
     ::fx::effects::Plugin* pluginEffect(int s) const noexcept; // the slot's PLUGIN instance (null: none held)
+    void selectAnalogController() noexcept;
     void attachPlugin(int s) noexcept;                         // gives it plugins_[s]
     void retype(int s, int type) noexcept;      // a type change: effective := stored of the new type, locks off
     static bool validSlot(int s) noexcept { return s >= 0 && s < kFxSlots; }
@@ -199,6 +208,8 @@ private:
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};
     std::array<std::int8_t, 3> pluginType_{-1, -1, -1}; // PLUGIN's type index per slot kind (Insert, Send, Master)
     std::vector<const ::fx::EffectDescriptor*> insertTypes_, sendTypes_, masterTypes_;
+    int analogControlType_ = -1;
+    const ::fx::FxShell* analogController_ = nullptr;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;
     std::uint16_t midiMask_ = 0;
     std::uint32_t triggerFlash_ = 0;

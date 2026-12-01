@@ -22,7 +22,7 @@ GovernorInput governorInput(const fxbank::FxSlotBank& bank) noexcept
 {
     GovernorInput in;
     for (int s = 0; s < fxbank::kInsertSlots; ++s)
-        if (! bank.slot(s).idle())
+        if (bank.insertProcessesAudio(bank.slot(s)))
             ++in.activeInserts;
     const auto& send = bank.slot(fxbank::kSendSlot);
     if (! send.idle())

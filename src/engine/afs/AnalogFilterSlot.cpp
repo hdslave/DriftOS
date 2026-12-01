@@ -216,6 +216,7 @@ void AnalogFilterSlot::prepare(double sampleRate) noexcept
     const double fs = sampleRate > 0.0 ? sampleRate : 44100.0;
     loop_.prepare();
     overHoldSamples_ = static_cast<int>(0.5 * fs + 0.5);
+    fxDrive_ = fxActive_ = -1;
     cur_ = target_ = wanted(); // no dip across a prepare
     phase_ = Dip::None;
     count_ = kDipSamples;
@@ -247,7 +248,27 @@ void AnalogFilterSlot::setConfig(const AfsConfig& c) noexcept
 void AnalogFilterSlot::setDrive(int index1023) noexcept
 {
     drive_ = std::clamp(index1023, 0, 1023);
-    driveTarget_ = driveGain(drive_);
+    if (fxDrive_ < 0)
+        rampDriveTo(drive_);
+}
+
+void AnalogFilterSlot::setFxControls(int drive, int active) noexcept
+{
+    if (drive != fxDrive_)
+    {
+        fxDrive_ = drive;
+        rampDriveTo(drive < 0 ? drive_ : drive);
+    }
+    if (active != fxActive_)
+    {
+        fxActive_ = active;
+        request();
+    }
+}
+
+void AnalogFilterSlot::rampDriveTo(int index1023) noexcept
+{
+    driveTarget_ = driveGain(index1023);
     driveStep_ = (driveTarget_ - driveCur_) / 100.0f; // F107: the 100-sample linear ramp
     driveLeft_ = 100;
 }
@@ -270,7 +291,7 @@ AnalogFilterSlot::Point AnalogFilterSlot::wanted() const noexcept
         p.route = config_.postFx ? Route::TrackPostFx : Route::TrackPreFx;
         p.track = config_.track;
     }
-    p.active = config_.active;
+    p.active = fxActive_ < 0 ? config_.active : fxActive_ != 0;
     p.loop = sendPort_ && returnPort_;
     return p;
 }

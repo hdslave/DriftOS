@@ -54,6 +54,14 @@ struct FxStepLocks
     std::int8_t type[kInsertUnits]{-1, -1, -1};
 };
 
+// Effective insert controls for the single physical analog board. A negative cutoff returns control to the panel.
+struct AnalogFilterControls
+{
+    int highpass = -1;
+    int drive = 0;
+    bool active = false;
+};
+
 // Effect panel feed (UID-834), published once per period with the engine's other feeds.
 struct FxMeterFeed
 {

@@ -77,6 +77,8 @@ void FxSlotBank::build(const ::fx::EffectRegistry& registry, std::span<const std
                        ::fx::Instances instances)
 {
     insertTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Insert, enabledFlags);
+    analogController_ = nullptr;
+    analogControlType_ = ::fx::typeIndexOf(insertTypes_, "afsControl");
     sendTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Send, enabledFlags);
     masterTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Master, enabledFlags);
     for (int k = 0; k < 3; ++k)
@@ -111,6 +113,32 @@ void FxSlotBank::attachPlugin(int s) noexcept
 {
     if (auto* p = pluginEffect(s); p != nullptr && p->node() != plugins_[static_cast<std::size_t>(s)])
         p->setNode(plugins_[static_cast<std::size_t>(s)]);
+}
+
+// One board serves all tracks. The lowest numbered enabled insert owns it, even during rests.
+void FxSlotBank::selectAnalogController() noexcept
+{
+    analogController_ = nullptr;
+    if (analogControlType_ < 0)
+        return;
+    for (int s = 0; s < kInsertSlots; ++s)
+    {
+        const auto& p = slot(s);
+        if (p.pending() == analogControlType_ && ! p.bypassed() && ! p.disabled())
+        {
+            analogController_ = p.shell(analogControlType_);
+            break;
+        }
+    }
+}
+
+AnalogFilterControls FxSlotBank::analogFilterControls() const noexcept
+{
+    if (analogController_ == nullptr)
+        return {};
+    // The shell holds the stored value after step locks and LFO modulation.
+    return {static_cast<int>(analogController_->param(0) * 1023.0f + 0.5f),
+            static_cast<int>(analogController_->param(1) * 1023.0f + 0.5f), analogController_->param(2) >= 0.5f};
 }
 
 void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
@@ -159,6 +187,7 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
     slot(kSendSlot).setDisabled(f.sendDisabled);
     slot(kMasterSlot).setDisabled(f.masterDisabled);
     midiMask_ = 0;
+    analogController_ = nullptr;
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
     return true;
@@ -203,13 +232,20 @@ void FxSlotBank::setType(int s, int type) noexcept
     const int before = proc.pending();
     proc.requestType(type);
     if (proc.pending() != before)
+    {
         retype(s, proc.pending());
+        if (s < kInsertSlots && (before == analogControlType_ || proc.pending() == analogControlType_))
+            selectAnalogController();
+    }
 }
 
 void FxSlotBank::setBypass(int s, bool on) noexcept
 {
-    if (validSlot(s))
-        slot(s).setBypass(on);
+    if (! validSlot(s) || slot(s).bypassed() == on)
+        return;
+    slot(s).setBypass(on);
+    if (s < kInsertSlots && analogControlType_ >= 0 && slot(s).pending() == analogControlType_)
+        selectAnalogController();
 }
 
 void FxSlotBank::setKnob(int s, int type, int k, float v01) noexcept
@@ -257,6 +293,7 @@ void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
                 proc.setOption(t, i, in.options[i]);
         retype(s, t);
     }
+    selectAnalogController();
     setFxMode(::fx::fxModeFromValue(scene.fxMode));
     setQuirkProfile(scene.quirkMask);
 }
@@ -347,6 +384,7 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated
         std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
     }
+    selectAnalogController();
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
 }
@@ -391,6 +429,7 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
                     slot(insertSlot(t, u)).setDisabled(midi);
             }
         midiMask_ = ctx.midiTrackMask;
+        selectAnalogController();
     }
     ctx_ = ctx;
     return ctx_;

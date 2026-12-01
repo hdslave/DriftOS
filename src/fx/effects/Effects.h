@@ -6,6 +6,7 @@
 
 namespace fx::effects
 {
+extern const EffectDescriptor kAnalogFilterControlEffect;
 extern const EffectDescriptor kChorusEffect;
 extern const EffectDescriptor kCompressorEffect;
 extern const EffectDescriptor kDistortionEffect;

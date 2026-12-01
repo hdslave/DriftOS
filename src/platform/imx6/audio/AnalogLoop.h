@@ -7,7 +7,7 @@
 //   limiter        GPIO5_IO06 "LMT_xOFF/ON" (line 134).
 //   HP CUTOFF      the 12-bit DAC (DAC7811 type) on /dev/dac_spi4.0: two bytes little-endian, code 4…3276.
 //
-// Message thread; every write only on change. A device that does not open fails once, is logged once and is not
+// GPIO uses the message thread; the high-pass DAC uses its own single writer. Every write only on change. A device that does not open fails once, is logged once and is not
 // retried; a DAC write error is retried at the next change, given up after kDacRetries.
 #pragma once
 

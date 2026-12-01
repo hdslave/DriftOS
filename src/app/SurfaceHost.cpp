@@ -159,8 +159,8 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
         using Kind = hal::ControlEvent::Kind;
         if (e.control == hal::Control::AfsActive)
         {
-            if (e.kind == Kind::Press && values.spec("afs.active") != nullptr)
-                values.set("afs.active", 0, values.get("afs.active", 0) >= 0.5f ? 0.0f : 1.0f);
+            if (e.kind == Kind::Press)
+                shell_.command({"afs.toggleActive"});
             return;
         }
         if (e.kind != Kind::Value)

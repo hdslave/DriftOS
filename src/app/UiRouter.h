@@ -44,6 +44,7 @@ namespace app
 {
 class Document;
 class EngineHost;
+class AnalogFilterCv;
 class ControllerHost;
 class ExtAudioHost;
 class MidiHost;
@@ -71,6 +72,7 @@ struct AppContext
     PowerHost* power = nullptr;            // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (null: tests)
     PluginHost* plugins = nullptr;         // PLUGIN tracks' CLAP host (null: plugins=0, tests)
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
+    AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started
     gui::ScreenHost* host = nullptr;
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.

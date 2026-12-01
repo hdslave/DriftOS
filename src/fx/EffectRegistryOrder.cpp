@@ -15,7 +15,8 @@ namespace
 constexpr std::string_view kInsertOrder[] = {"chorus",    "flanger",    "eq2",       "filter",   "delay",
                                              "lofi",      "distortion", "compressor", "phaser",   "ducker",
                                              "reverb",    "channeleq",  "transient",  "tapeecho", "limiter",
-                                             "ringmod",   "tremolo",    "autopan",    "autowah",  "parameq"};
+                                             "ringmod",   "tremolo",    "autopan",    "autowah",  "parameq",
+                                             "afsControl"};
 constexpr std::string_view kBusOrder[] = {"delayBus", "reverb", "chorus",     "flanger",    "eq2",
                                           "filter",   "lofi",   "compressor", "distortion", "phaser"};
 constexpr std::string_view kInsertPrefixes[] = {"fx1", "fx2", "fx3"};

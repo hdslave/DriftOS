@@ -3,6 +3,7 @@
 // pattern / steps / track edits, scene.queue to the engine's switcher with the selection following the switch),
 // BPM/QUANTIZE; PROJECT (app/views/frame/ProjectViews.cpp) and RENDER AUDIO (app/views/frame/RenderViews.cpp). The
 // edits are domain:: operations through the CommandBus; this file only translates UiCommand ↔ domain and fills views.
+#include "app/AnalogFilterCv.h"
 #include "app/EngineHost.h"
 #include "app/MidiHost.h"
 #include "app/SettingsValues.h"
@@ -61,7 +62,7 @@ public:
         const auto& a = domain::frame::afsOf(c_.bus->project(), scene());
         const auto cfg = engine::scene::afsConfigOf(a);
         if (key == "afs.active")
-            return a.enabled ? 1.0f : 0.0f;
+            return (control_.highpass >= 0 ? control_.active : a.enabled) ? 1.0f : 0.0f;
         if (key == "afs.insertTrack")
             return static_cast<float>(cfg.track + 1);
         if (key == "afs.insertOrder")
@@ -96,6 +97,8 @@ public:
         if (key == "afs.drive" || key == "afs.hpCutoff")
         {
             memory_[std::string(key)] = value;
+            if (key == "afs.hpCutoff" && c_.analogCv != nullptr)
+                c_.analogCv->setPanelCutoff(v);
             if (key == "afs.drive" && c_.engine != nullptr)
                 c_.engine->bridge().control(engine::bridge::ControlId::AfsDrive, static_cast<float>(v));
             return;
@@ -132,12 +135,20 @@ public:
         c_.bus->execute(domain::frame::setAfs(c_.bus->project(), scene(), a));
     }
 
+    // The button edits the scene even while an insert supplies the displayed ACTIVE state.
+    void toggleActive()
+    {
+        const bool active = domain::frame::afsOf(c_.bus->project(), scene()).enabled;
+        set("afs.active", 0, active ? 0.0f : 1.0f);
+    }
+
     // Every UI frame: the board and the computer's loop pairs follow.
     void frame()
     {
         if (c_.engine == nullptr)
             return;
         const auto feed = c_.engine->feed();
+        control_ = feed.afsFx;
         if (auto* board = c_.analogLoop)
         {
             if (! limiterSet_)
@@ -146,7 +157,12 @@ public:
                 limiterSet_ = true;
             }
             board->setRouting(feed.afsLooping);
-            board->setHighpassCv(static_cast<std::uint16_t>(std::lround(get("afs.hpCutoff", 0))));
+            if (c_.analogCv == nullptr)
+            {
+                // Encoders edit the panel setting even while the insert owns the DAC.
+                const auto cutoff = control_.highpass >= 0 ? control_.highpass : std::lround(get("afs.hpCutoff", 0));
+                board->setHighpassCv(static_cast<std::uint16_t>(cutoff));
+            }
         }
         else if (c_.settings != nullptr)
             c_.engine->setLoopPairs(static_cast<int>(std::lround(c_.settings->get("audio.out.afsSend", 0))),
@@ -160,6 +176,7 @@ private:
         return st != nullptr ? (st->scene - 1) & (base::kScenes - 1) : c_.bus->project().settings.currentScene;
     }
     AppContext& c_;
+    engine::fxbank::AnalogFilterControls control_ {};
     std::map<std::string, float, std::less<>> memory_;
     bool limiterSet_ = false;
 };
@@ -476,6 +493,10 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
         return true;
     });
     r.addValues("afs.", &s->afs);
+    r.addCommand("afs.toggleActive", [s](const UiCommand&) {
+        s->afs.toggleActive();
+        return true;
+    });
     r.addFrame([s](double) { s->afs.frame(); });
 
     r.addView("bpmQuantize", [s] { return static_cast<const void*>(s->bpmView()); });

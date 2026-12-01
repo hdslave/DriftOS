@@ -17,6 +17,7 @@
 #include "dsp/Vec.h"
 #include "engine/fx/FxSlotBank.h"
 #include "fx/EffectRegistry.h"
+#include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/SendDelay.h"
@@ -328,5 +329,20 @@ BENCH(fx_bank_idle, 2000)
     state.run([&] {
         bank->beginBlock(ctx, false);
         bench::doNotOptimize(bank->insertIdle(0));
+    });
+}
+
+BENCH(fx_analog_control_modulated, 2000)
+{
+    auto bank = std::make_unique<engine::fxbank::FxSlotBank>();
+    bank->build(::fx::EffectRegistry::builtin(), {}, fx::Instances::OnDemand);
+    bank->prepare(44100.0, N);
+    const int type = fx::typeIndexOf(bank->types(fx::SlotKind::Insert), "afsControl");
+    bank->setType(0, type);
+    float offset = 0.25f;
+    state.run([&] {
+        offset = -offset;
+        bank->setModulation(0, 0, type, 0, offset);
+        bench::doNotOptimize(bank->analogFilterControls().highpass);
     });
 }

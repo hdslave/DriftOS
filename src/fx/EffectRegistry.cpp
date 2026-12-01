@@ -34,6 +34,7 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kParamEqEffect);
         r.add(effects::kTransientEffect);
         r.add(effects::kTapeEchoEffect);
+        r.add(effects::kAnalogFilterControlEffect);
         return r;
     }();
     return registry;

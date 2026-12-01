@@ -1,5 +1,7 @@
 #include "app/Bootstrap.h"
 
+#include "app/AnalogFilterCv.h"
+
 #include "app/ControllerHost.h"
 #include "app/DevConsole.h"
 #include "app/Document.h"
@@ -423,6 +425,9 @@ int run(hal::PlatformSettings settings)
         {}, // USB MASS STORAGE MODE: not on these platforms yet
     });
     bool exitToBootmenu = false;
+    AnalogFilterCv filterCv;
+    auto* filterBoard = audio ? audio->analogLoop() : nullptr;
+    const bool hasCvWriter = filterBoard && filterCv.start(map, engine->engine(), *filterBoard);
     std::unique_ptr<GuiHost> gui;
     if (get(settings, "gui", "1") != "0")
     {
@@ -438,7 +443,8 @@ int run(hal::PlatformSettings settings)
         context.strip = &strip;
         context.power = &power;
         context.plugins = plugins.get();
-        context.analogLoop = audio ? audio->analogLoop() : nullptr;
+        context.analogLoop = filterBoard;
+        context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlasDirectory(settings), settingsFile, context);
@@ -656,6 +662,7 @@ int run(hal::PlatformSettings settings)
         APP_LOG_INFO("audio", "stopped after %llu periods, %llu xruns", static_cast<unsigned long long>(s.periods),
                      static_cast<unsigned long long>(s.xruns));
     }
+    filterCv.stop();
     audio.reset(); // the device is closed before the engine it called goes
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
     if (engine)

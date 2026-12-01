@@ -146,6 +146,7 @@ public:
     // ---- audio thread ----
     void setConfig(const AfsConfig& c) noexcept; // the current scene's settings (with the AFS-006 dip on a change)
     void setDrive(int index1023) noexcept;       // the DRIVE pot (F107 ramp)
+    void setFxControls(int drive, int active) noexcept; // −1 restores the panel drive and scene ACTIVE
     void ping() noexcept;                        // measure the loop's latency now (fails when the loop does not run)
     // Track exchange (Engine::exchangeTracks, current scene): an INSERT TRACK of a or b, and a dip on it, is the other
     // lane's now. The scene's new image names the moved track, so setConfig finds nothing to change (no dip).
@@ -214,6 +215,7 @@ private:
         return p.route == Route::Master ? 1u << kMasterPath : 1u << (p.track & (kTracks - 1));
     }
     void run(float* l, float* r) noexcept;   // drive → OVER → loop, at the current point
+    void rampDriveTo(int index1023) noexcept;
     void drive(float* l, float* r) noexcept; // the drive gain and its ramp
     void meterOver(const float* l, const float* r) noexcept;
     void applyDip(float* l, float* r) const noexcept;
@@ -246,6 +248,7 @@ private:
 
     float driveCur_ = 1.0f, driveStep_ = 0.0f, driveTarget_ = 1.0f;
     int drive_ = 0, driveLeft_ = 0;
+    int fxDrive_ = -1, fxActive_ = -1;
     alignas(16) float driveGain_[kBlockFrames] {};
     float overPeak_ = 0.0f;
     int overHold_ = 0, overHoldSamples_ = 22050;

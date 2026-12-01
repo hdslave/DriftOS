@@ -39,6 +39,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in
   FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3 and 4.
   Both pages are saved in native projects.
+- **ANALOG FILTER CTRL** in FX1, FX2 or FX3 controls the SP-16’s existing analog filter route. Its knobs are
+  **HP CUTOFF**, **DRIVE** and **ACTIVE**. Select any of the three on that track’s LFO destination page, or hold
+  steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
+  priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
+  settings. Bypassing or removing all controllers returns the filter to those settings.
 - **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
   In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
   insert delay adapted to the bus.

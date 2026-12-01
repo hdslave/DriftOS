@@ -138,6 +138,7 @@ struct UiFeed
     std::int32_t afsLatency = 0;            // the loop's measured latency in frames (0 none, −1 failed)
     std::uint32_t afsPings = 0;             // measurements finished so far
     bool afsLoop = false;                   // the send and the return ports are there (else the filter passes through)
+    fxbank::AnalogFilterControls afsFx {};  // controller insert values, including modulation
     bool afsLooping = false;                // ACTIVE and the loop in use
     fxbank::FxMeterFeed fx {};              // the metered FX slot's peaks and telemetry (the effect panel's visual)
     midi_rt::ScalePadHits scalePads {};     // sequenced MIDI pitches visible on the current SCALE pads
@@ -280,6 +281,8 @@ public:
     int heardOffset(std::int64_t timeNs) const noexcept;
 
     // ---- the UI feed (any thread) ----
+    // Independent of display refresh; the board's CV writer samples the latest block.
+    int analogFxHighpass() const noexcept { return analogFxHighpass_.load(std::memory_order_relaxed); }
     UiFeed uiFeed() const noexcept { return feed_.load(); }
 
     // ---- the input tap (AUDIO INPUT BPM: domain/InputBpm; AUDIO IN sync: app/AudioBeatSync) ----
@@ -346,6 +349,7 @@ private:
     fxbank::FxSlotBank fx_;
     mix::Hooks hooks_ {};
     afs::AnalogFilterSlot afs_;
+    std::atomic<int> analogFxHighpass_ {-1};
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;

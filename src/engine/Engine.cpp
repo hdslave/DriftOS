@@ -618,6 +618,12 @@ void Engine::stepTracks() noexcept
     fx_.fillHooks(hooks_);
     // The analog filter (step 9 to 13): its ports this block, its track point around that track's inserts.
     using model::input::kInReturnL, model::input::kInReturnR;
+    const auto control = fx_.analogFilterControls();
+    if (control.highpass != feedAcc_.afsFx.highpass)
+        analogFxHighpass_.store(control.highpass, std::memory_order_relaxed);
+    feedAcc_.afsFx = control;
+    const bool hasController = control.highpass >= 0;
+    afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR]);
     afs_.wrapHooks(hooks_);
     slots_.setKeepAlive(afs_.keepAliveMask());

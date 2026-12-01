@@ -87,6 +87,11 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
         c.lost(path + ".effectType", "VINTAGE PITCH", "Off", "freesp16's own effect (no stock counterpart)", As);
         out.type = "Off";
     }
+    else if (in.type == model::EffectType::AnalogFilterControl)
+    {
+        c.lost(path + ".effectType", "ANALOG FILTER CTRL", "Off", "the stock sampler has no filter controller insert", As);
+        out.type = "Off";
+    }
     else if (const auto name = sp16AppEffectName(in.type); ! name.empty())
     {
         c.lost(path + ".effectType", std::string(name), "Off", "an SP-16 APP effect (no stock counterpart)", As);

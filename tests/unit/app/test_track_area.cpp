@@ -1037,3 +1037,52 @@ TEST_CASE("track area: the MIXER card binds the track controls before opening MI
     tap(1006);
     CHECK(shell.current().id == "mixer");
 }
+
+TEST_CASE("track area: analog filter controller knobs are the three named LFO destinations", "[app][afs-control]")
+{
+    Area area;
+    for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
+    {
+        const auto slot = base::insertFxSlot(unit);
+        REQUIRE(domain::selectFxType(area.bus, static_cast<int>(slot), 0, 0, model::EffectType::AnalogFilterControl));
+        const auto* lfo = area.view<gui::screens::LfoTargetsView>("lfo.targets");
+        REQUIRE(lfo != nullptr);
+        constexpr std::string_view knobs[] = {"HP CUTOFF", "DRIVE", "ACTIVE"};
+        for (int k = 0; k < base::kKnobs; ++k)
+        {
+            const auto id = static_cast<int>(params::fxParamId(unit, k));
+            const auto it = std::find_if(lfo->targets.begin(), lfo->targets.end(), [id](const auto& t) { return t.id == id; });
+            if (k < 3)
+            {
+                REQUIRE(it != lfo->targets.end());
+                CHECK(it->name == std::string(base::effectSlotTab(slot)) + " " + std::string(knobs[k]));
+            }
+            else
+                CHECK(it == lfo->targets.end());
+        }
+    }
+}
+
+TEST_CASE("track area: the analog filter controller shows its knobs without compressor metering", "[app][afs-control]")
+{
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, 0, 0, 0, model::EffectType::AnalogFilterControl));
+    app::GuiHost guiHost {bus, nullptr, ""};
+    auto& shell = guiHost.shell();
+    REQUIRE(shell.open("track.fx1"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    draw.clear();
+    shell.frame(draw, 2000);
+    const auto drew = [&](std::string_view label) {
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        });
+    };
+    REQUIRE(drew("ANALOG FILTER CTRL"));
+    CHECK(drew("HP CUTOFF"));
+    CHECK(drew("DRIVE"));
+    CHECK(drew("ACTIVE"));
+    CHECK_FALSE(drew("TRANSFER"));
+    CHECK_FALSE(drew("GR"));
+}

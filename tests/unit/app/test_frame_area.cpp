@@ -1,11 +1,16 @@
 // The Frame area through app::UiRouter (no GUI, no engine): ARRANGER, SCENE MANAGER, MIXER / AFS and BPM/QUANTIZE
 // commands reach the model as undoable domain edits, and their views read it back.
+#include "app/AnalogFilterCv.h"
 #include "app/EngineHost.h"
 #include "app/ModelParamSource.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "base/os/Time.h"
 #include "edit/CommandBus.h"
+#include "fx/EffectRegistryOrder.h"
+#include "gui/core/Shell.h"
+#include "gui/screens/Screens.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -288,4 +293,114 @@ TEST_CASE("master key retunes following tracks and undoes the project-wide chang
     CHECK(sample.padScale.keyShift == -5);
     CHECK(sample.padScale.type == 1);
     CHECK(free.padScale.keyShift == -3);
+}
+
+TEST_CASE("Analog filter CV writer follows FX and panel changes between display frames", "[app][afs-control]")
+{
+    struct Board final : hal::AnalogLoop
+    {
+        void setRouting(bool) override {}
+        void setLimiter(bool) override {}
+        void setHighpassCv(std::uint16_t v) override { cutoff.store(v); }
+        std::atomic<int> cutoff {-1};
+    } board;
+    app::EngineHost host(2, 0, 44100.0);
+    app::AnalogFilterCv writer;
+    REQUIRE(writer.start({}, host.engine(), board));
+    edit::CommandBus bus;
+    app::AppContext context;
+    context.bus = &bus;
+    context.engine = &host;
+    context.analogLoop = &board;
+    context.analogCv = &writer;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto reaches = [&](int value) {
+        const auto deadline = base::os::monotonicNs() + 1'000'000'000;
+        while (board.cutoff.load() != value && base::os::monotonicNs() < deadline)
+            base::os::sleepForNs(1'000'000);
+        return board.cutoff.load() == value;
+    };
+
+    auto& e = host.engine();
+    const int type = fx::typeIndexOf(e.fx().types(fx::SlotKind::Insert), "afsControl");
+    REQUIRE(type >= 0);
+    router.values().set("afs.hpCutoff", 0, 92.0f);
+    REQUIRE(reaches(92));
+    e.setFxType(0, 0, type);
+    e.setFxKnob(0, 0, type, 0, 1.0f);
+    e.processBlock();
+    REQUIRE(reaches(1023));
+    e.setFxKnob(0, 0, type, 2, 1.0f);
+    engine::AudioIO period {};
+    period.frames = engine::kBlockFrames;
+    e.process(period); // publish the insert's ACTIVE state to the display
+    router.frame(16.0);
+    REQUIRE(router.values().get("afs.active", 0) == 1.0f);
+    REQUIRE(router.command({"afs.toggleActive"}));
+    CHECK(bus.project().settings.afs.enabled);
+    REQUIRE(router.command({"afs.toggleActive"}));
+    CHECK_FALSE(bus.project().settings.afs.enabled);
+    router.values().set("afs.hpCutoff", 0, 118.0f);
+    e.setFxKnob(0, 0, type, 0, 0.5f);
+    e.processBlock();
+    REQUIRE(reaches(512));
+    e.setFxBypass(0, 0, true);
+    e.processBlock();
+    CHECK(reaches(118));
+}
+
+TEST_CASE("Analog filter mixer encoders keep editing the manual settings under an FX override", "[app][afs-control]")
+{
+    struct Board final : hal::AnalogLoop
+    {
+        void setRouting(bool) override {}
+        void setLimiter(bool) override {}
+        void setHighpassCv(std::uint16_t value) override { cutoff = value; }
+        int cutoff = -1;
+    } board;
+    app::EngineHost host(12, 4, 44100.0, app::EngineHost::ChannelMap::UnitCodecs);
+    Rig r;
+    r.context.engine = &host;
+    r.context.analogLoop = &board;
+    auto& values = r.router.values();
+    values.set("afs.hpCutoff", 0, 100);
+    values.set("afs.drive", 0, 200);
+
+    auto& engine = host.engine();
+    const int type = fx::typeIndexOf(engine.fx().types(fx::SlotKind::Insert), "afsControl");
+    REQUIRE(type >= 0);
+    engine.setFxType(0, 0, type);
+    engine.setFxKnob(0, 0, type, 0, 0.75f);
+    engine.setFxKnob(0, 0, type, 1, 0.5f);
+    engine::AudioIO period {};
+    period.frames = engine::kBlockFrames;
+    engine.process(period);
+    r.router.frame(1000);
+    REQUIRE(board.cutoff == 767);
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values});
+    REQUIRE(shell.open("mixer.afs"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    for (int i = 0; i < 3; ++i)
+    {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, 1001 + i);
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1001 + i);
+    }
+    engine.process(period);
+    r.router.frame(1016);
+    CHECK(board.cutoff == 767);
+    CHECK(engine.fx().analogFilterControls().drive == 512);
+    CHECK(values.get("afs.drive", 0) == 176);
+    CHECK(values.get("afs.hpCutoff", 0) == 124);
+
+    engine.setFxBypass(0, 0, true);
+    engine.process(period);
+    r.router.frame(1032);
+    CHECK(board.cutoff == 124);
+    CHECK(values.get("afs.drive", 0) == 176);
 }

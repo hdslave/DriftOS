@@ -4,6 +4,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/scene/SceneImage.h"
+#include "fx/EffectRegistryOrder.h"
 #include "model/Scene.h"
 
 #include <catch_amalgamated.hpp>
@@ -537,4 +538,103 @@ TEST_CASE("afs.crossfade: FilterSend exact ramp and rapid mid-prime ON -> OFF re
     CHECK_FALSE(rig.engine->analogFilter().active());
     CHECK_FALSE(rig.engine->analogFilter().crossfading());
     CHECK_FALSE(rig.engine->analogFilter().dipping());
+}
+
+TEST_CASE("afs.controller: a silent track controls the board and restores panel settings on bypass", "[engine][afs-control]")
+{
+    auto e = makeEngine({.active = false});
+    thru(*e, 0);
+    auto& fx = e->fx();
+    const int type = fx::typeIndexOf(fx.types(fx::SlotKind::Insert), "afsControl");
+    REQUIRE(type >= 0);
+    constexpr int slot = engine::fxbank::insertSlot(3, 2);
+    e->setFxType(0, slot, type);
+    e->setFxKnob(0, slot, type, 0, 0.25f);
+    e->setFxKnob(0, slot, type, 1, 1.0f);
+    e->setFxKnob(0, slot, type, 2, 1.0f);
+    const auto wet = run(*e, 2048, 64, true);
+    CHECK(e->analogFxHighpass() == 256);
+    CHECK(e->uiFeed().afsFx.drive == 1023);
+    CHECK(e->uiFeed().afsLooping);
+    CHECK(wet.main.back() == kReturn);
+    CHECK(wet.send.back() == Catch::Approx(4.0f * inputAt(2047 - kBlockFrames)));
+
+    // The panel can move while the insert owns the board. Bypass exposes its latest value.
+    e->analogFilter().setDrive(512);
+    e->setFxBypass(0, slot, true);
+    const auto dry = run(*e, 2048, 64, true);
+    CHECK(e->analogFxHighpass() == -1);
+    CHECK_FALSE(e->uiFeed().afsLooping);
+    CHECK(dry.main.back() == Catch::Approx(engine::afs::driveGain(512) * inputAt(2047 - kBlockFrames)));
+
+    // Restore the insert and run the real track LFO through the FX modulation matrix on all three knobs.
+    e->setFxBypass(0, slot, false);
+    for (int k = 0; k < 3; ++k)
+    {
+        e->setFxKnob(0, slot, type, k, 0.5f);
+        engine::mod::LfoParams lfo;
+        lfo.destination = params::fxParamId(2, k);
+        lfo.depth = 127;
+        lfo.speed = 127;
+        lfo.shape = model::LfoShape::Square;
+        e->lfos().setParams(0, 3, lfo);
+        bool low = false, high = false;
+        for (int i = 0; i < 64; ++i)
+        {
+            run(*e, 64, 64, true);
+            const auto c = e->uiFeed().afsFx;
+            const int value = k == 0 ? c.highpass : (k == 1 ? c.drive : static_cast<int>(c.active));
+            low |= value == 0;
+            high |= value == (k == 2 ? 1 : 1023);
+        }
+        CAPTURE(k);
+        CHECK(low);
+        CHECK(high);
+    }
+    e->setFxType(0, slot, -1);
+    run(*e, 512, 64, true);
+    CHECK(e->analogFxHighpass() == -1);
+    CHECK_FALSE(e->uiFeed().afsLooping);
+}
+
+TEST_CASE("afs.controller: one insert owns the board across locks, track swaps and scene changes", "[engine][afs-control]")
+{
+    auto e = makeEngine({});
+    auto& bank = e->fx();
+    const int type = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "afsControl");
+    REQUIRE(type >= 0);
+    const int first = engine::fxbank::insertSlot(1, 1), second = engine::fxbank::insertSlot(2, 1);
+    for (int slot : {second, first})
+        bank.setType(slot, type);
+    bank.setKnob(first, type, 0, 0.25f);
+    bank.setKnob(second, type, 0, 1.0f);
+    CHECK(bank.analogFilterControls().highpass == 256);
+    CHECK(bank.insertIdle(1)); // a control-only track needs no audio work, including for silent steps
+    CHECK(bank.insertIdle(2));
+    engine::fxbank::FxStepLocks locks;
+    locks.type[1] = static_cast<std::int8_t>(type);
+    locks.mask[1] = 1;
+    locks.value[1][0] = 0.5f;
+    bank.applyStepLocks(1, locks);
+    CHECK(bank.analogFilterControls().highpass == 512);
+    bank.exchangeInserts(1, 2);
+    CHECK(bank.analogFilterControls().highpass == 1023);
+    bank.setBypass(first, true);
+    CHECK(bank.analogFilterControls().highpass == 512);
+    // The old controller has no audio tail. Replacing it must let a real effect start.
+    const int filter = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "filter");
+    REQUIRE(filter >= 0);
+    bank.setType(second, filter);
+    run(*e, 2048, 64, true);
+    CHECK(bank.slot(second).current() == filter);
+    CHECK(bank.analogFilterControls().highpass == -1);
+    bank.setType(second, type);
+    run(*e, 2048, 64, true);
+    CHECK(bank.slot(second).current() == type);
+    CHECK(bank.insertIdle(2));
+    engine::scene::SceneImage next;
+    next.scene = 1;
+    e->installScene(next);
+    e->activateScene(1);
+    CHECK(bank.analogFilterControls().highpass == -1);
 }
