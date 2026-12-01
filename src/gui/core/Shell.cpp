@@ -1268,6 +1268,12 @@ void Shell::showCautions()
     showList(std::move(r));
 }
 
+void Shell::showOptionList(std::string_view key)
+{
+    if (! present(key))
+        presentEnum(key, state_.trackScope());
+}
+
 void Shell::presentEnum(std::string_view key, std::uint16_t scope)
 {
     const auto* p = values_ != nullptr ? values_->spec(key) : nullptr;

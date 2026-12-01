@@ -272,6 +272,93 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
     }
 }
 
+TEST_CASE("track area: every effect option list opens and selects by touch and rotary", "[app][track][fx-lists]")
+{
+    using enum base::FxSlot;
+    const auto slot = GENERATE(Fx1, Fx2, Fx3, Send, Master);
+    const int index = static_cast<int>(slot);
+    CAPTURE(index);
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    shell.state().scene = 2;
+    shell.selectTrack(5);
+    const auto scope = shell.state().trackScope();
+    const bool insert = base::insertFxUnit(slot) >= 0;
+    const auto* menu = shell.viewAs<gui::popups::FxSelectView>("fx.select");
+    REQUIRE(menu != nullptr);
+    const auto choices = insert ? menu->insert : slot == Send ? menu->send : menu->master;
+    gui::DrawList draw;
+    double now = 1000;
+    const auto tap = [&](int x, int y) {
+        host.touch({hal::TouchEvent::Kind::Down, x, y}, ++now);
+        host.touch({hal::TouchEvent::Kind::Up, x, y}, ++now);
+    };
+    REQUIRE(shell.open(slot == Fx1 ? "track.fx1" : slot == Fx2 ? "track.fx2" :
+                       slot == Fx3 ? "track.fx3" : "mixer.busFx"));
+    shell.frame(draw, ++now);
+    if (! insert)
+        tap(slot == Master ? 435 : 510, 118);
+
+    int eqBands = 0;
+    for (int choice = 0; choice < static_cast<int>(choices.size()); ++choice)
+    {
+        REQUIRE(shell.command({"fx.select", index, scope, choice}));
+        const auto* slots = shell.viewAs<gui::screens::FxSlotsView>("fx.slots");
+        REQUIRE(slots != nullptr);
+        const auto effect = gui::screens::fxSlotOf(slots, slot);
+        for (const auto& option : effect.options)
+        {
+            if (option.control != gui::screens::FxOptionView::Control::Selector)
+                continue;
+            CAPTURE(option.key);
+            const auto* spec = shell.values().spec(option.key);
+            REQUIRE(spec != nullptr);
+            const int initial = static_cast<int>(shell.values().get(option.key, scope));
+            tap(75 + 130 * option.cell, 175); // centre of each option on the 800 x 480 screen
+            auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+            REQUIRE(list != nullptr);
+            if (effect.effect == "eq2")
+            {
+                ++eqBands;
+                draw.clear();
+                shell.frame(draw, now += 250);
+                for (auto label : {"HPF", "LPF", "PEAK", "HI-SHELF", "LO-SHELF"})
+                {
+                    CAPTURE(label);
+                    CHECK(std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+                        return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+                    }));
+                }
+            }
+            CHECK(list->rowCount() == static_cast<int>(spec->maxValue - spec->minValue) + 1);
+            CHECK(list->focusedItem() == initial - static_cast<int>(spec->minValue));
+            const int row = list->focusedItem() == list->firstVisibleRow() ? 1 : 0;
+            const int selected = static_cast<int>(spec->minValue) + list->firstVisibleRow() + row;
+            const float y = list->bounds().y + gui::layout::popupTitleH + (row + 0.5f) * gui::layout::rowH;
+            tap(400, static_cast<int>(y / gui::touch::kToCanvas)); // focus
+            CHECK(shell.values().get(option.key, scope) == initial);
+            tap(400, static_cast<int>(y / gui::touch::kToCanvas)); // choose
+            REQUIRE(shell.popupDepth() == 0);
+            CHECK(shell.values().get(option.key, scope) == selected);
+
+            using enum hal::ControlEvent::Kind;
+            using enum hal::Control;
+            host.control({Turn, Selector, -16}, ++now); // back to SELECT FX
+            host.control({Turn, Selector, static_cast<std::int16_t>((insert ? 2 : 3) + option.cell)}, ++now);
+            host.control({Press, SelectorPush}, ++now);
+            list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+            REQUIRE(list != nullptr);
+            CHECK(list->focusedItem() == selected - static_cast<int>(spec->minValue));
+            host.control({Turn, Selector, static_cast<std::int16_t>(initial - selected)}, ++now);
+            host.control({Press, SelectorPush}, ++now);
+            REQUIRE(shell.popupDepth() == 0);
+            CHECK(shell.values().get(option.key, scope) == initial);
+        }
+    }
+    CHECK(eqBands == 2);
+}
+
 TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effects", "[app][track]")
 {
     Area a;

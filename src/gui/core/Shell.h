@@ -87,6 +87,7 @@ public:
     void showToast(std::string_view text) override;
     Toast* showToast(ToastRequest) override;
     void showList(ListRequest) override;
+    void showOptionList(std::string_view key) override;
     void showSetting(SettingRequest) override;
     void showGrid(GridRequest) override;
     void showMessage(MessageRequest) override;
