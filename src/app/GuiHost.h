@@ -82,7 +82,8 @@ private:
     bool blanked_ = false;      // the screen saver's dark frame is on screen
     bool swallowTouch_ = false; // the touch that woke the screen, until it lifts
     hal::Control swallowControl_ = hal::Control::Count; // the press that woke the screen, until its release
-    std::uint64_t drawn_ = 0;
+    std::uint64_t drawn_ = 0, visibleFrame_ = 0;
+    gui::TextScrollCadence textScrollCadence_;
     bool atlasFailed_ = false;
 };
 } // namespace app

@@ -13,14 +13,14 @@ using namespace platform::shared;
 
 namespace
 {
-std::unique_ptr<linux_x11::X11Window> openTestWindow()
+std::unique_ptr<linux_x11::X11Window> openTestWindow(int width = 160, int height = 96)
 {
     if (! base::os::environment("DISPLAY"))
         return nullptr;
     linux_x11::X11WindowOptions o;
     o.managed = true;
-    o.width = 160;
-    o.height = 96;
+    o.width = width;
+    o.height = height;
     o.title = "freesp16 test";
     auto w = linux_x11::X11Window::open(o);
     return w ? std::move(w.value()) : nullptr;
@@ -116,4 +116,67 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     // Nothing changed: neither drawn nor presented.
     REQUIRE(gles->render(dl, t));
     REQUIRE(t.damagedPixels == 0);
+}
+
+TEST_CASE("gles2 retained scrolling names match full frames through scene changes")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(renderer);
+
+    constexpr std::size_t frames = 12;
+    std::vector<std::vector<std::uint32_t>> full(frames);
+    gui::DrawList dl;
+    const auto build = [&](std::size_t frame)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.fill({30, 105, 220, 31}, frame == 6 ? 0xff9b6621u : 0xff624133u);
+        if (frame >= 5 && frame < 8)
+            dl.fill({1400, 1400, 10, 10}, 0xff00ff00u);
+        // The insertion at frame five must skip presentation. The removal at frame eight includes a scroll step.
+        const int offset = static_cast<int>(frame < 5 ? frame : frame - 1);
+        dl.text(30, 120, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                "An Analog Percussion rehearsal take.wav", 0, {30, 250}, offset, true);
+        if (frame >= 9)
+            dl.fill({60, 112, 70, 20}, 0xaa2040ffu, 3); // a later overlay covers part of the name
+    };
+    renderer->setDamageTracking(false);
+    for (std::size_t frame = 0; frame < frames; ++frame)
+    {
+        gui::FrameTiming timing;
+        build(frame);
+        REQUIRE(renderer->render(dl, timing));
+        REQUIRE(renderer->readPixels(full[frame]));
+    }
+
+    renderer->setDamageTracking(true);
+    renderer->invalidate();
+    for (std::size_t frame = 0; frame < frames; ++frame)
+    {
+        CAPTURE(frame, scale);
+        gui::FrameTiming timing;
+        build(frame);
+        REQUIRE(renderer->render(dl, timing));
+        std::vector<std::uint32_t> retained;
+        REQUIRE(renderer->readPixels(retained));
+        REQUIRE(retained == full[frame]);
+        if (frame == 5)
+            CHECK(timing.damagedPixels == 0);
+        if (frame == 6)
+            CHECK(timing.damagedPixels < static_cast<long>(size.width) * size.height / 80);
+    }
 }

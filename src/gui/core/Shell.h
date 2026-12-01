@@ -21,6 +21,7 @@
 #include "gui/core/Popup.h"
 #include "gui/core/PopupSpec.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/core/TextScroll.h"
 #include "gui/core/UiState.h"
 #include "gui/widgets/ContextBar.h"
 #include "gui/widgets/KnobStrip.h"
@@ -31,6 +32,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,9 +61,9 @@ public:
     Shell(const Shell&) = delete;
     Shell& operator= (const Shell&) = delete;
 
-    void frame(DrawList&, double nowMs, float textScale = 0.625f);
+    void frame(DrawList&, double nowMs, float textScale = 0.625f, std::optional<TextScrollTick> scrollTick = {});
     void dispatch(const hal::ControlEvent&, double nowMs);
-    bool dirty(double nowMs) const;
+    bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
 
     Navigator& navigator() noexcept { return nav_; }
     FocusState& focus() noexcept { return focus_; }
@@ -159,9 +161,11 @@ private:
 
     std::uint32_t seenChanges_ = 0;
     double nowMs_ = 0, screenSinceMs_ = -1e9, pressedAtMs_ = -1e9;
-    double trackTextSinceMs_ = 0, trackTextWakeMs_ = std::numeric_limits<double>::infinity();
+    static constexpr auto kNoTextWake = std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t trackTextStep_ = 0, trackTextLastTick_ = 0, trackTextWakeStep_ = kNoTextWake;
+    unsigned trackTextHoldSteps_ = 0;
     float textScale_ = 0.625f;
-    bool animateTrackText_ = false;
+    bool animateTrackText_ = false, restartTrackText_ = true;
     int screenDirection_ = 0;
     DrawList slideList_ {};
     bool changedSinceFrame_ = true;

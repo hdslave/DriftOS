@@ -157,10 +157,10 @@ long toSurface(std::span<const RectF> canvas, const CanvasTransform& t, int widt
     return area;
 }
 
-std::uint64_t FrameDiff::hash(const DrawList& list, const DrawCmd& c) noexcept
+std::uint64_t FrameDiff::contentHash(const DrawList& list, const DrawCmd& c) noexcept
 {
     std::uint64_t h = static_cast<std::uint64_t>(c.op) | static_cast<std::uint64_t>(c.align) << 8 |
-                      static_cast<std::uint64_t>(c.style) << 16;
+                      static_cast<std::uint64_t>(c.style) << 16 | static_cast<std::uint64_t>(c.marquee) << 24;
     h = mix(h, (static_cast<std::uint64_t>(bits(c.rect.x)) << 32) | bits(c.rect.y));
     h = mix(h, (static_cast<std::uint64_t>(bits(c.rect.w)) << 32) | bits(c.rect.h));
     h = mix(h, (static_cast<std::uint64_t>(bits(c.radius)) << 32) | bits(c.strokeWidth));
@@ -174,7 +174,7 @@ std::uint64_t FrameDiff::hash(const DrawList& list, const DrawCmd& c) noexcept
     {
         if (c.textClip.active())
             h = mix(h, (static_cast<std::uint64_t>(bits(c.textClip.left)) << 32) | bits(c.textClip.right));
-        if (c.scrollPixels != 0)
+        if (! c.marquee && c.scrollPixels != 0)
             h = mix(h, static_cast<std::uint32_t>(c.scrollPixels));
         const auto s = list.textOf(c);
         std::size_t i = 0;
@@ -211,7 +211,28 @@ RectF FrameDiff::bounds(const DrawList& list, const DrawCmd& c) const noexcept
     }
     const float size = theme::textStyle(c.style).size;
     if (c.textClip.active())
-        return {c.textClip.left - aa, c.rect.y - size, c.textClip.right - c.textClip.left + 2 * aa, 2 * size};
+    {
+        float top = c.rect.y - size, bottom = c.rect.y + size;
+        if (atlas_ != nullptr && atlas_->loaded())
+        {
+            // The viewport is horizontal. Use the actual glyph rows to keep its damage away from adjacent controls.
+            float first = 0, last = 0;
+            const auto text = list.textOf(c);
+            for (std::size_t i = 0; i < text.size();)
+            {
+                const auto& g = *atlas_->find(c.style, nextCodepoint(text, i));
+                if (g.w != 0 && g.h != 0)
+                {
+                    first = std::min(first, g.top);
+                    last = std::max(last, g.top + static_cast<float>(g.h));
+                }
+            }
+            const auto base = atlas_->metrics(c.style).baselineBelowCentre();
+            top = c.rect.y + (first + base) / atlas_->scale() - aa;
+            bottom = c.rect.y + (last + base) / atlas_->scale() + aa;
+        }
+        return {c.textClip.left - aa, top, c.textClip.right - c.textClip.left + 2 * aa, bottom - top};
+    }
     if (atlas_ == nullptr || atlas_->scale() <= 0)
         return {0, c.rect.y - size, DamageTracker::kCanvasW, 2 * size};
     const float w = atlas_->measure(c.style, list.textOf(c), c.tracking * atlas_->scale()) / atlas_->scale();
@@ -245,43 +266,67 @@ void FrameDiff::diffImages(DamageTracker& out) const
         }
 }
 
-void FrameDiff::diff(const DrawList& now, DamageTracker& out)
+bool FrameDiff::diff(const DrawList& now, DamageTracker& out, bool hasBackdrop)
 {
     const auto cmds = now.commands();
     nowHash_.resize(cmds.size());
     nowBounds_.resize(cmds.size());
     nowImages_.clear();
+    bool sameContent = valid_ && cmds.size() == prevHash_.size();
+    bool marqueeMoved = false;
     for (std::size_t i = 0; i < cmds.size(); ++i)
     {
-        nowHash_[i] = hash(now, cmds[i]);
-        nowBounds_[i] =
-            valid_ && i < prevHash_.size() && nowHash_[i] == prevHash_[i] ? prevBounds_[i] : bounds(now, cmds[i]);
-        if (cmds[i].op == DrawCmd::Op::Image && cmds[i].image != nullptr)
-            nowImages_.push_back({cmds[i].image, cmds[i].rect, cmds[i].image->serial});
+        const auto& c = cmds[i];
+        nowHash_[i] = {contentHash(now, c), c.marquee ? c.scrollPixels : 0};
+        const bool sameCommand = valid_ && i < prevHash_.size() && nowHash_[i].content == prevHash_[i].content;
+        sameContent &= sameCommand;
+        if (c.marquee && sameCommand)
+            marqueeMoved |= c.scrollPixels != prevHash_[i].marqueeOffset;
+        nowBounds_[i] = sameCommand ? prevBounds_[i] : bounds(now, c);
+        if (c.op == DrawCmd::Op::Image && c.image != nullptr)
+            nowImages_.push_back({c.image, c.rect, c.image->serial});
     }
+    sceneUnchanged_ =
+        sameContent && std::equal(nowImages_.begin(), nowImages_.end(), prevImages_.begin(), prevImages_.end(),
+                                  [](const Shown& a, const Shown& b) { return a.serial == b.serial; });
     if (! valid_)
         out.invalidateAll();
+    else if (sameContent)
+    {
+        if (marqueeMoved && ! hasBackdrop)
+            for (std::size_t i = 0; i < cmds.size(); ++i)
+                if (nowHash_[i].marqueeOffset != prevHash_[i].marqueeOffset)
+                    out.invalidate(nowBounds_[i]);
+        if (! sceneUnchanged_)
+            diffImages(out);
+    }
     else
     {
         // Order-preserving greedy alignment: equal hashes advance both sides; otherwise look ahead (kLook commands)
         // for the nearest resynchronisation (an inserted or removed command) and damage what is skipped.
+        // With a separate backdrop, a matched marquee's offset belongs to its overlay, even when other commands change.
+        const auto matches = [hasBackdrop](const Stamp& a, const Stamp& b)
+        { return a.content == b.content && (hasBackdrop || a.marqueeOffset == b.marqueeOffset); };
         constexpr std::size_t kLook = 16;
+        marqueeMoved = false;
         const std::size_t n = prevHash_.size(), m = nowHash_.size();
         std::size_t i = 0, j = 0;
         while (i < n && j < m)
         {
-            if (prevHash_[i] == nowHash_[j])
+            if (matches(prevHash_[i], nowHash_[j]))
             {
-                ++i, ++j;
+                marqueeMoved |= prevHash_[i].marqueeOffset != nowHash_[j].marqueeOffset;
+                ++i;
+                ++j;
                 continue;
             }
             std::size_t skipOld = 0, skipNew = 0;
             bool found = false;
             for (std::size_t k = 1; k <= kLook && ! found; ++k)
             {
-                if (i + k < n && prevHash_[i + k] == nowHash_[j])
+                if (i + k < n && matches(prevHash_[i + k], nowHash_[j]))
                     skipOld = k, found = true;
-                else if (j + k < m && prevHash_[i] == nowHash_[j + k])
+                else if (j + k < m && matches(prevHash_[i], nowHash_[j + k]))
                     skipNew = k, found = true;
             }
             if (! found) // changed in place
@@ -303,9 +348,10 @@ void FrameDiff::diff(const DrawList& now, DamageTracker& out)
     std::swap(prevBounds_, nowBounds_);
     std::swap(prevImages_, nowImages_);
     valid_ = true;
+    return hasBackdrop && marqueeMoved;
 }
 
-FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int height)
+FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int height, bool hasBackdrop)
 {
     if (width != w_ || height != h_)
     {
@@ -313,11 +359,19 @@ FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int heig
         w_ = width;
         h_ = height;
     }
-    diff_.diff(list, tracker_); // always: keeps the previous frame current when tracking is switched back on
-    if (list.invalidatedAll() || ! enabled_)
+    const bool forcedFull = ! enabled_ || list.invalidatedAll();
+    const auto noBackdropDamage = diff_.diff(list, tracker_, ! forcedFull && hasBackdrop) ? Kind::Marquees : Kind::None;
+    sceneUnchanged_ = ! forcedFull && list.invalidated().empty() && diff_.sceneUnchanged();
+    if (forcedFull)
         tracker_.invalidateAll();
     for (const auto& r : list.invalidated())
         tracker_.invalidate(r);
+    if (tracker_.empty())
+    {
+        rects_.clear();
+        pixels_ = 0;
+        return noBackdropDamage;
+    }
     const bool full = tracker_.full();
     const auto canvas = tracker_.take();
     const long total = static_cast<long>(width) * height;
@@ -325,7 +379,7 @@ FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int heig
     {
         pixels_ = toSurface(canvas, CanvasTransform::fit(width, height), width, height, rects_);
         if (rects_.empty())
-            return Kind::None;
+            return noBackdropDamage;
         if (static_cast<float>(pixels_) <= kFullShare * static_cast<float>(total))
             return Kind::Partial;
     }

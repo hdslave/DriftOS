@@ -72,11 +72,13 @@ public:
     explicit FrameDiff(const GlyphAtlas* atlas = nullptr) : atlas_(atlas) {}
     // Compares `now` with the frame of the previous call and adds the changed bounds (canvas lpx) to `out`. After
     // reset() (or the first call) the whole canvas is damaged.
-    void diff(const DrawList& now, DamageTracker& out);
+    // With a backdrop, returns whether a matched marquee moved and leaves offset changes for compositing.
+    bool diff(const DrawList& now, DamageTracker& out, bool hasBackdrop = false);
+    bool sceneUnchanged() const noexcept { return sceneUnchanged_; }
+    std::span<const RectF> commandBounds() const noexcept { return prevBounds_; }
     void reset() noexcept { valid_ = false; }
     // Canvas bounds of one command, including stroke width and an anti-aliasing margin.
     RectF bounds(const DrawList& list, const DrawCmd& c) const noexcept;
-    static std::uint64_t hash(const DrawList& list, const DrawCmd& c) noexcept;
 
 private:
     struct Shown // an image of the frame: which, where, at which serial
@@ -85,13 +87,20 @@ private:
         RectF rect {};
         std::uint64_t serial = 0;
     };
+    static std::uint64_t contentHash(const DrawList& list, const DrawCmd& c) noexcept;
     void diffImages(DamageTracker& out) const;
 
+    struct Stamp
+    {
+        std::uint64_t content;
+        int marqueeOffset;
+    };
+
     const GlyphAtlas* atlas_;
-    std::vector<std::uint64_t> prevHash_, nowHash_;
+    std::vector<Stamp> prevHash_, nowHash_;
     std::vector<RectF> prevBounds_, nowBounds_;
     std::vector<Shown> prevImages_, nowImages_;
-    bool valid_ = false;
+    bool valid_ = false, sceneUnchanged_ = false;
 };
 
 // What a backend redraws this frame: FrameDiff + the list's explicit damage, in surface pixels. Full when damage
@@ -103,12 +112,16 @@ public:
     {
         None,    // nothing changed: skip drawing (and presenting)
         Partial, // redraw rects()
-        Full
+        Full,
+        Marquees // no visible backdrop damage and at least one name moved
     };
     explicit FrameDamage(const GlyphAtlas* atlas = nullptr) : diff_(atlas) {}
-    Kind compute(const DrawList& list, int width, int height);
+    Kind compute(const DrawList& list, int width, int height, bool hasBackdrop = false);
     std::span<const IRect> rects() const noexcept { return rects_; } // Partial: disjoint; Full: the whole surface
     long pixels() const noexcept { return pixels_; }
+    // Only marquee offsets may differ. Explicit damage always forces the caller to recheck its backdrop.
+    bool sceneUnchanged() const noexcept { return sceneUnchanged_; }
+    std::span<const RectF> commandBounds() const noexcept { return diff_.commandBounds(); }
     void forceFull() noexcept { diff_.reset(); }
     void setEnabled(bool on) noexcept { enabled_ = on; }
     bool enabled() const noexcept { return enabled_; }
@@ -120,6 +133,6 @@ private:
     std::vector<IRect> rects_;
     long pixels_ = 0;
     int w_ = 0, h_ = 0;
-    bool enabled_ = true;
+    bool enabled_ = true, sceneUnchanged_ = false;
 };
 } // namespace gui

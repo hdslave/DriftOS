@@ -502,6 +502,62 @@ TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its t
     CHECK(afterModal->scrollPixels == 0);
 }
 
+TEST_CASE("snapshot.theme: Classic scroll uses even steps at the display rate", "[snapshot][theme]")
+{
+    const struct
+    {
+        double hz;
+        unsigned framesPerStep, hold;
+    } cases[] = {{50.0, 2, 30}, {59.94, 2, 36}, {60.0, 2, 36}, {75.0, 3, 30}, {120.0, 4, 36}, {144.0, 5, 35}};
+    for (const auto& [hz, framesPerStep, hold] : cases)
+    {
+        CAPTURE(hz);
+        const gui::TextScrollCadence cadence(hz);
+        for (std::uint64_t step = 0; step < 128; ++step)
+        {
+            const auto first = cadence.atFrame(step * framesPerStep);
+            const auto last = cadence.atFrame((step + 1) * framesPerStep - 1);
+            CHECK(first.step == step);
+            CHECK(last.step == step);
+            CHECK(first.holdSteps == hold);
+        }
+    }
+}
+
+TEST_CASE("snapshot.theme: Classic name scroll survives a late frame and resumes from its modal hold",
+          "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Classic;
+    auto& sample = fx.shell->state().tracks[0];
+    sample.name = "Analog percussion overdub from the second rehearsal.wav";
+    const gui::TextScrollCadence cadence(60.0);
+    const double start = fx.now;
+    const auto draw = [&](std::uint64_t opportunity, double time)
+    {
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, start + time, 0.625f, cadence.atFrame(opportunity));
+        const auto* title = textCmd(fx.dl, sample.name);
+        REQUIRE(title != nullptr);
+        return title->scrollPixels;
+    };
+    CHECK(draw(0, 0) == 0);
+    CHECK_FALSE(fx.shell->dirty(start + 5000, cadence.atFrame(73)));
+    CHECK(fx.shell->dirty(start + 5000, cadence.atFrame(74)));
+    CHECK(draw(74, 5000) == 1);
+    CHECK_FALSE(fx.shell->dirty(start + 7000, cadence.atFrame(75)));
+    CHECK(draw(76, 7050) == 2);
+
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    CHECK(draw(78, 7200) == 2);
+    CHECK_FALSE(fx.dl.scrollingText());
+    CHECK(draw(408, 12700) == 2);
+    fx.shell->back();
+    CHECK(draw(432, 13100) == 2);
+    CHECK(fx.dl.scrollingText());
+    CHECK(draw(434, 13134) == 3);
+}
+
 TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MIDI names room", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;

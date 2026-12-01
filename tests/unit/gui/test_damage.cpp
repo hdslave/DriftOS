@@ -181,3 +181,86 @@ TEST_CASE("render damage: OffscreenRenderer skips unchanged frames and redraws t
     CHECK(first != second);
     CHECK(off.measure()(gui::TextStyleId::Label, "TILE") > 10.0f);
 }
+
+TEST_CASE("render damage: a scroll changes ink rows while the backdrop stays valid", "[render][damage]")
+{
+    const auto& atlas = rendertest::atlas(0.625f);
+    gui::FrameDamage damage(&atlas);
+    gui::DrawList dl;
+    constexpr gui::TextClip viewport{30, 250};
+    const auto build = [&](std::string_view name, int offset, bool offscreen = false)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        if (offscreen)
+            dl.fill({1400, 1400, 10, 10}, 0xffffffffu);
+        dl.text(30, 120, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffffffffu, name, 0, viewport, offset,
+                true);
+    };
+
+    build("Bass Stem 24", 0);
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Full);
+    CHECK_FALSE(damage.sceneUnchanged());
+    build("Bass Stem 24", 1);
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Partial);
+    CHECK(damage.sceneUnchanged());
+    REQUIRE(damage.rects().size() == 1);
+    CHECK(damage.rects()[0].y1 - damage.rects()[0].y0 < 28);
+    CHECK(damage.rects()[0].x0 <= 19);
+    CHECK(damage.rects()[0].x1 >= 156);
+
+    build("Bass Stem 24", 2);
+    CHECK(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::Marquees);
+    CHECK(damage.rects().empty());
+    CHECK(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::None);
+
+    build("Bass Stem 25", 2);
+    CHECK(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::Partial);
+    CHECK_FALSE(damage.sceneUnchanged());
+    CHECK(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::None);
+    CHECK(damage.sceneUnchanged());
+
+    build("Bass Stem 25", 2, true);
+    CHECK(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::None);
+    CHECK_FALSE(damage.sceneUnchanged()); // no visible damage, but the marquee command changed index
+
+    dl.invalidate({10, 10, 20, 20});
+    CHECK(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::Partial);
+    CHECK_FALSE(damage.sceneUnchanged());
+}
+
+TEST_CASE("render damage: repaint of a retained backdrop excludes matched scrolling names", "[render][damage]")
+{
+    const auto& atlas = rendertest::atlas(0.625f);
+    gui::FrameDamage damage(&atlas);
+    gui::DrawList dl;
+    const auto build = [&](int offset, gui::RectF control, std::uint32_t colour)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.fill(control, colour);
+        dl.text(30, 120, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffffffffu, "Bass Stem 24", 0, {30, 250},
+                offset, true);
+    };
+    const gui::RectF chip{28, 200, 12, 6};
+    build(0, chip, 0xff00ff00u);
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Full);
+    build(1, chip, 0xff0000ffu);
+    REQUIRE(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::Partial);
+    REQUIRE(damage.rects().size() == 1);
+    CHECK(damage.rects()[0].y0 >= 120);
+    CHECK(damage.rects()[0].area() < 100);
+    CHECK_FALSE(damage.sceneUnchanged());
+
+    build(2, {1400, 1400, 12, 6}, 0xff0000ffu);
+    REQUIRE(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::Partial);
+    build(3, {1400, 1400, 12, 6}, 0xff00ff00u);
+    CHECK(damage.compute(dl, 800, 480, true) == gui::FrameDamage::Kind::Marquees);
+    CHECK(damage.rects().empty());
+    CHECK_FALSE(damage.sceneUnchanged());
+
+    build(4, chip, 0xff00ff00u);
+    REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Partial);
+    REQUIRE(damage.rects().size() == 2); // complete framebuffer still needs the scrolling name's old pixels cleared
+    CHECK((damage.rects()[0].y0 < 80 || damage.rects()[1].y0 < 80));
+}

@@ -114,6 +114,7 @@ struct DrawCmd
     Op op = Op::Fill;
     Align align = Align::Left;
     TextStyleId style = TextStyleId::Body;
+    bool marquee = false; // clipped text animated only by its horizontal pixel offset
     RectF rect{}; // Text: x = anchor x, y = centre line
     float radius = 0, strokeWidth = 0;
     std::uint32_t argb = 0;
@@ -156,37 +157,38 @@ public:
     void setSquareCorners(bool square) noexcept { squareCorners_ = square; }
     bool squareCorners() const noexcept { return squareCorners_; }
     void setClassicText(bool classic) noexcept { classicText_ = classic; }
-    // A visible overflowing label can benefit from a retained framebuffer during its animation.
-    void markScrollingText() noexcept { scrollingText_ = true; }
     bool scrollingText() const noexcept { return scrollingText_; }
 
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back(
-                {DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, r, corner(r, radius), 0, argb, 0, 0, nullptr});
+            cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, false, r, corner(r, radius), 0, argb, 0,
+                             0, nullptr});
     }
     void stroke(RectF r, std::uint32_t argb, float width, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, r, corner(r, radius), width, argb, 0,
-                             0, nullptr});
+            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, false, r, corner(r, radius), width,
+                             argb, 0, 0, nullptr});
     }
     // `img` scaled into r; only argb's alpha is used (the opacity). An image without pixels draws nothing.
     void image(RectF r, const Image& img, std::uint32_t argb = 0xFFFFFFFFu)
     {
         if (img.pixels != nullptr && img.width > 0 && img.height > 0 && img.stride >= img.width && r.w > 0 && r.h > 0 &&
             (argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, r, 0, 0, argb, 0, 0, &img});
+            cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, false, r, 0, 0, argb, 0, 0, &img});
     }
     void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
-              float tracking = 0, TextClip clip = {}, int scrollPixels = 0)
+              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false)
     {
+        marquee = marquee && clip.active();
+        scrollingText_ |= marquee;
         const auto offset = static_cast<std::uint32_t>(text_.size());
         text_.insert(text_.end(), utf8.begin(), utf8.end());
         cmds_.push_back({DrawCmd::Op::Text,
                          align,
                          classicText_ ? classicTextStyle(style) : style,
+                         marquee,
                          {x, yCentre, 0, 0},
                          0,
                          0,

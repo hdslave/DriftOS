@@ -1,11 +1,13 @@
 #include "gui/render/GlesRenderer.h"
 
+#include "base/Limits.h"
 #include "base/os/Time.h"
 #include "gui/render/GlyphAtlas.h"
 #include "hal/Display.h"
 #include "hal/Gles2.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -165,9 +167,12 @@ public:
     bool render(const DrawList& list, FrameTiming& t) override
     {
         const double a = nowMs();
-        const auto kind = damage_.compute(list, w_, h_);
+        const auto kind = damage_.compute(list, w_, h_, backing_ == Backing::Backdrop);
         if (kind == FrameDamage::Kind::None)
         {
+            // An off-screen command can move the name commands in the list without changing the window.
+            if (backing_ == Backing::Backdrop && ! damage_.sceneUnchanged() && ! prepareMarquees(list))
+                invalidate();
             t.damagedPixels = 0;
             t.rasterMs = nowMs() - a;
             t.presentMs = 0;
@@ -179,19 +184,51 @@ public:
             return false;
         }
         const auto nextBg = background(list);
-        const bool partial = backingValid_ && nextBg == bg_ && kind == FrameDamage::Kind::Partial;
+        const bool sameBg = nextBg == bg_;
+        const bool partial = sameBg && kind == FrameDamage::Kind::Partial;
+        const bool stable = damage_.sceneUnchanged() && (partial || kind == FrameDamage::Kind::Marquees);
+        if (! stable)
+        {
+            steadyScrollFrames_ = 0;
+            marqueeChecked_ = false;
+        }
         bg_ = nextBg;
+        const long screenPixels = static_cast<long>(w_) * h_;
         if (list.scrollingText() && damage_.enabled() && ensureBacking())
         {
-            paintBacking(list, partial ? damage_.rects() : std::span<const IRect>{});
-            t.damagedPixels = partial ? damage_.pixels() : static_cast<long>(w_) * h_;
+            const bool reuse =
+                sameBg && kind == FrameDamage::Kind::Marquees && (damage_.sceneUnchanged() || prepareMarquees(list));
+            const bool repair = partial && backing_ == Backing::Backdrop && prepareMarquees(list);
+            const bool seed = stable && backing_ == Backing::Complete && shouldSeedBackdrop(list);
+            if (reuse || repair || seed)
+            {
+                t.damagedPixels = marqueePixels_;
+                if (! reuse)
+                {
+                    const bool patch = repair || marqueeCount_ == 1;
+                    paintBacking(list, patch ? damage_.rects() : std::span<const IRect>{}, Pass::Backdrop);
+                    backing_ = Backing::Backdrop;
+                    t.damagedPixels = patch ? damage_.pixels() : screenPixels;
+                }
+                build(list, nullptr, Pass::Marquees);
+                copyBacking();
+                draw(false);
+            }
+            else
+            {
+                const bool patch = partial && backing_ == Backing::Complete;
+                paintBacking(list, patch ? damage_.rects() : std::span<const IRect>{});
+                copyBacking();
+                backing_ = Backing::Complete;
+                t.damagedPixels = patch ? damage_.pixels() : screenPixels;
+            }
         }
         else
         {
-            backingValid_ = false;
+            backing_ = Backing::None;
             build(list);
             draw();
-            t.damagedPixels = static_cast<long>(w_) * h_;
+            t.damagedPixels = screenPixels;
         }
         const double b = nowMs();
         surface_.present({}); // waits for vsync where the platform does
@@ -205,10 +242,14 @@ public:
         if (! surface_.makeCurrent())
             return false;
         // The window's back buffer is undefined after a swap. Reconstruct the last frame before reading.
-        if (backingValid_)
-            copyBacking();
-        else
+        if (backing_ == Backing::None)
             draw();
+        else
+        {
+            copyBacking();
+            if (backing_ == Backing::Backdrop)
+                draw(false);
+        }
         std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_) * 4);
         api_->pixelStorei(gl::kPackAlignment, 1);
         api_->readPixels(0, 0, w_, h_, gl::kRgba, gl::kUnsignedByte, rgba.data());
@@ -226,6 +267,64 @@ public:
     }
 
 private:
+    enum class Backing : std::uint8_t
+    {
+        None,
+        Complete,
+        Backdrop
+    };
+    enum class Pass : std::uint8_t
+    {
+        All,
+        Backdrop,
+        Marquees
+    };
+
+    bool shouldSeedBackdrop(const DrawList& list)
+    {
+        // Warm a backdrop once the scene settles.
+        constexpr unsigned stableFrames = 3;
+        if (marqueeChecked_ || ++steadyScrollFrames_ < stableFrames)
+            return false;
+        marqueeChecked_ = true;
+        return prepareMarquees(list);
+    }
+
+    bool prepareMarquees(const DrawList& list)
+    {
+        marqueeCount_ = 0;
+        marqueePixels_ = 0;
+        const auto commands = list.commands();
+        const auto bounds = damage_.commandBounds();
+        const auto scale = atlas_.scale();
+        // Damage bounds already include one canvas pixel. Allow one full surface pixel for shape quads.
+        const float pad = std::max(0.0f, 1.0f - scale);
+        for (std::size_t i = 0; i < commands.size(); ++i)
+        {
+            if (! commands[i].marquee)
+                continue;
+            if (marqueeCount_ == marqueeIndices_.size())
+                return false;
+            const auto& ink = bounds[i];
+            const auto& clip = commands[i].textClip;
+            // The horizontal clip snaps exactly to pixel edges. Test the first and last sample centres.
+            const float left = std::round(clip.left * scale) + 0.5f;
+            const float right = std::round(clip.right * scale) - 0.5f;
+            const float top = ink.y * scale - pad, bottom = ink.bottom() * scale + pad;
+            // Compositing the names last is only safe when no later static painter can cover them.
+            for (std::size_t j = i + 1; j < commands.size(); ++j)
+            {
+                const auto& b = bounds[j];
+                if (! commands[j].marquee && left <= b.right() * scale + pad && right >= b.x * scale - pad &&
+                    top <= b.bottom() * scale + pad && bottom >= b.y * scale - pad)
+                    return false;
+            }
+            marqueeIndices_[marqueeCount_++] = i;
+            marqueePixels_ += static_cast<long>(std::ceil(ink.w * scale)) * static_cast<long>(std::ceil(ink.h * scale));
+        }
+        return marqueeCount_ != 0;
+    }
+
     // Only a visible marquee requests this texture. Its first full frame seeds the backing store before motion starts.
     bool ensureBacking()
     {
@@ -280,13 +379,13 @@ private:
         return true;
     }
 
-    void paintBacking(const DrawList& list, std::span<const IRect> rects)
+    void paintBacking(const DrawList& list, std::span<const IRect> rects, Pass pass = Pass::All)
     {
         const auto& g = *api_;
         g.bindFramebuffer(gl::kFramebuffer, backingFbo_);
         if (rects.empty())
         {
-            build(list);
+            build(list, nullptr, pass);
             draw();
         }
         else
@@ -295,14 +394,12 @@ private:
             for (const auto& r : rects)
             {
                 g.scissor(r.x0, h_ - r.y1, r.x1 - r.x0, r.y1 - r.y0);
-                build(list, &r);
+                build(list, &r, pass);
                 draw();
             }
             g.disable(gl::kScissorTest);
         }
         g.bindFramebuffer(gl::kFramebuffer, 0);
-        copyBacking();
-        backingValid_ = true;
     }
 
     void copyBacking()
@@ -317,12 +414,15 @@ private:
         g.useProgram(program_);
     }
 
-    void draw()
+    void draw(bool clear = true)
     {
         const auto& g = *api_;
-        g.clearColor(static_cast<float>((bg_ >> 16) & 0xFF) / 255.0f, static_cast<float>((bg_ >> 8) & 0xFF) / 255.0f,
-                     static_cast<float>(bg_ & 0xFF) / 255.0f, 1.0f);
-        g.clear(gl::kColorBufferBit);
+        if (clear)
+        {
+            g.clearColor(static_cast<float>((bg_ >> 16) & 0xFF) / 255.0f,
+                         static_cast<float>((bg_ >> 8) & 0xFF) / 255.0f, static_cast<float>(bg_ & 0xFF) / 255.0f, 1.0f);
+            g.clear(gl::kColorBufferBit);
+        }
         if (verts_.empty())
             return;
         const auto* base = reinterpret_cast<const char*>(verts_.data());
@@ -500,7 +600,7 @@ private:
             batches_.back().image = next;
     }
 
-    void build(const DrawList& list, const IRect* region = nullptr)
+    void build(const DrawList& list, const IRect* region = nullptr, Pass pass = Pass::All)
     {
         verts_.clear();
         batches_.clear();
@@ -515,8 +615,13 @@ private:
             return region == nullptr ||
                    (left < region->x1 && right > region->x0 && top < region->y1 && bottom > region->y0);
         };
-        for (const auto& c : list.commands())
+        const auto commands = list.commands();
+        const std::size_t count = pass == Pass::Marquees ? marqueeCount_ : commands.size();
+        for (std::size_t index = 0; index < count; ++index)
         {
+            const auto& c = commands[pass == Pass::Marquees ? marqueeIndices_[index] : index];
+            if (pass == Pass::Backdrop && c.marquee)
+                continue;
             if (c.op == DrawCmd::Op::Image)
             {
                 if (c.image == nullptr)
@@ -603,7 +708,12 @@ private:
     std::uint32_t bg_ = 0;
     std::string info_;
     unsigned backingFbo_ = 0, backingTex_ = 0, copyProgram_ = 0;
-    bool backingTried_ = false, backingValid_ = false;
+    bool backingTried_ = false, marqueeChecked_ = false;
+    Backing backing_ = Backing::None;
+    std::array<std::size_t, base::kTracks + 2> marqueeIndices_{};
+    std::size_t marqueeCount_ = 0;
+    long marqueePixels_ = 0;
+    unsigned steadyScrollFrames_ = 0;
     FrameDamage damage_;
 };
 } // namespace

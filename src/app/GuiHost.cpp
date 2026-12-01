@@ -12,6 +12,7 @@
 #include "gui/core/Touch.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/Screens.h"
+#include "hal/Platform.h"
 
 #include <algorithm>
 #include <array>
@@ -101,6 +102,8 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
 {
     context_.bus = &bus;
     context_.engine = engine;
+    if (const auto* display = context_.platform != nullptr ? context_.platform->display() : nullptr)
+        textScrollCadence_ = gui::TextScrollCadence(display->mode().refreshHz);
     if (context_.settings == nullptr) // the application's (shared with its subsystems), else the GUI's own
         context_.settings = &settings_;
     context_.settings->attachProject(&bus);
@@ -270,7 +273,11 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         return false;
     const bool unblank = ! blank && blanked_;
     const bool moving = live && feed.playing;
-    if (! blank && ! unblank && ! shell_->dirty(nowMs) && ! moving && ! input && drawn_ > 0)
+    // Count opportunities before the dirty check. A delayed UI loop cannot skip pixels to catch up.
+    const auto scrollTick = textScrollCadence_.atFrame(visibleFrame_);
+    if (! blank)
+        ++visibleFrame_;
+    if (! blank && ! unblank && ! shell_->dirty(nowMs, scrollTick) && ! moving && ! input && drawn_ > 0)
         return false;
     std::string error;
     if (! ensureRenderer(surface, error))
@@ -284,7 +291,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     if (blank)
         dl_.fill({0, 0, 1280, 768}, 0xFF000000u); // lint-ok: the canvas
     else
-        shell_->frame(dl_, nowMs, atlas_.scale());
+        shell_->frame(dl_, nowMs, atlas_.scale(), scrollTick);
     if (unblank)
         renderer_->invalidate();
     blanked_ = blank;

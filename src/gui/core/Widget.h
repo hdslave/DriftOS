@@ -43,9 +43,10 @@ struct UiContext
     const TextMeasure& measure;
     double nowMs;
     FocusState& focus;
-    double trackTextSinceMs = 0;
+    std::uint64_t trackTextStep = 0;
+    unsigned trackTextHoldSteps = 0;
     float textScale = 0.625f;
-    double* trackTextWakeMs = nullptr; // earliest redraw requested by a scrolling name, null when motion is reduced
+    std::uint64_t* trackTextWakeStep = nullptr; // next step requested by a visible marquee
 };
 
 class Widget

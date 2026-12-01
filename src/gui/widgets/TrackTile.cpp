@@ -177,32 +177,23 @@ void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, f
             return;
         int scrollPixels = 0;
         const float distance = textW(ctx, style, name) - width;
-        if (distance > 0 && ctx.trackTextWakeMs != nullptr)
+        const bool marquee = distance > 0 && ctx.trackTextWakeStep != nullptr;
+        if (distance > 0 && (marquee || ctx.trackTextStep != 0))
         {
-            dl.markScrollingText();
-            constexpr double pauseMs = 1200, pixelMs = 1000.0 / 30;
-            // Advance by a whole surface pixel so the glyph run moves as a unit. Absolute step times keep
-            // the cadence across late frames and never request frames for an unchanged position.
-            const auto pixels = static_cast<int>(std::ceil(distance * ctx.textScale));
-            const double end = pauseMs + pixelMs * pixels;
-            const double cycle = end + pauseMs;
-            constexpr double clockToleranceMs = 0.0001; // avoid missing a pixel boundary to round-off
-            const double elapsed = std::max(0.0, ctx.nowMs - ctx.trackTextSinceMs);
-            const double phase = std::fmod(elapsed + clockToleranceMs, cycle);
-            double next = cycle;
-            if (phase < pauseMs)
-                next = pauseMs + pixelMs;
-            else if (phase < end)
+            const auto pixels = static_cast<unsigned>(std::ceil(distance * ctx.textScale));
+            const auto hold = static_cast<std::uint64_t>(ctx.trackTextHoldSteps);
+            const auto end = hold + pixels;
+            const auto cycle = end + hold;
+            const auto phase = ctx.trackTextStep % cycle;
+            if (phase > hold)
+                scrollPixels = static_cast<int>(std::min<std::uint64_t>(pixels, phase - hold));
+            if (marquee)
             {
-                const double step = std::floor((phase - pauseMs) / pixelMs);
-                scrollPixels = static_cast<int>(step);
-                next = pauseMs + (step + 1) * pixelMs;
+                const auto until = phase <= hold ? hold + 1 - phase : (phase < end ? 1 : cycle - phase);
+                *ctx.trackTextWakeStep = std::min(*ctx.trackTextWakeStep, ctx.trackTextStep + until);
             }
-            else
-                scrollPixels = pixels;
-            *ctx.trackTextWakeMs = std::min(*ctx.trackTextWakeMs, ctx.nowMs + (next - phase));
         }
-        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels);
+        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels, marquee);
         return;
     }
     char buf[96];

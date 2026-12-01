@@ -144,8 +144,14 @@ void Shell::log(const char* fmt, ...) const
 UiContext Shell::context(const tokens::Palette& p, double nowMs)
 {
     const bool classic = p.classic && ! p.hdslave;
-    return UiContext{p,          classic ? classicMeasure_ : measure_,           nowMs, focus_, trackTextSinceMs_,
-                     textScale_, animateTrackText_ ? &trackTextWakeMs_ : nullptr};
+    return UiContext{p,
+                     classic ? classicMeasure_ : measure_,
+                     nowMs,
+                     focus_,
+                     trackTextStep_,
+                     trackTextHoldSteps_,
+                     textScale_,
+                     animateTrackText_ ? &trackTextWakeStep_ : nullptr};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -155,7 +161,8 @@ void Shell::enterScreen(double nowMs)
     if (! nav_.hasCurrent())
         return;
     const auto& s = nav_.current();
-    screenSinceMs_ = trackTextSinceMs_ = nowMs;
+    screenSinceMs_ = nowMs;
+    restartTrackText_ = true;
     screenDirection_ = nav_.lastDirection();
     stripOverride_ = nullptr;
     focus_.screen = s.id;
@@ -244,7 +251,7 @@ void Shell::selectTrack(int t)
         return;
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
-        trackTextSinceMs_ = nowMs_;
+        restartTrackText_ = true;
     changedSinceFrame_ = true;
 }
 
@@ -489,7 +496,7 @@ void Shell::updateFrameModels(double nowMs)
     }
 }
 
-void Shell::frame(DrawList& dl, double nowMs, float textScale)
+void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<TextScrollTick> scrollTick)
 {
     nowMs_ = nowMs;
     textScale_ = textScale;
@@ -509,11 +516,20 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale)
                                    [nowMs](const auto& p) { return p->modal() && p->visibleAt(nowMs); }) ||
                        std::any_of(closing_.begin(), closing_.end(),
                                    [nowMs](const auto& p) { return p->modal() && nowMs - p->closedMs < tk::motionBaseMs; });
-    const bool animate = classic && ! state_.reduceMotion && ! modal;
-    if (animate && ! animateTrackText_)
-        trackTextSinceMs_ = nowMs;
+    const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
+    const bool enabled = classic && ! state_.reduceMotion;
+    const bool animate = enabled && ! modal;
+    if (restartTrackText_ || ! enabled || tick.step < trackTextLastTick_ || tick.holdSteps != trackTextHoldSteps_ ||
+        (animateTrackText_ && trackTextWakeStep_ == kNoTextWake))
+        trackTextStep_ = 0;
+    else if (animate && animateTrackText_)
+        trackTextStep_ += tick.step - trackTextLastTick_;
+    // Keep the last drawn position behind a modal and drop the covered display ticks when it closes.
+    restartTrackText_ = false;
+    trackTextLastTick_ = tick.step;
+    trackTextHoldSteps_ = tick.holdSteps;
     animateTrackText_ = animate;
-    trackTextWakeMs_ = std::numeric_limits<double>::infinity();
+    trackTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
     dl.setSquareCorners(base.hdslave);
     dl.setClassicText(classic);
@@ -553,8 +569,6 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale)
     updateStripModel(nowMs); // a body can bind the strip it needs while building
     if (slide != 0)
     {
-        if (slideList_.scrollingText())
-            dl.markScrollingText();
         for (const auto& c : slideList_.commands())
         {
             const RectF r {c.rect.x + slide, c.rect.y, c.rect.w, c.rect.h};
@@ -568,7 +582,8 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale)
             {
                 const auto clip =
                     c.textClip.active() ? TextClip{c.textClip.left + slide, c.textClip.right + slide} : TextClip{};
-                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking, clip, c.scrollPixels);
+                dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking, clip, c.scrollPixels,
+                        c.marquee);
             }
         }
     }
@@ -641,10 +656,17 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
     }
 }
 
-bool Shell::dirty(double nowMs) const
+bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
 {
-    if (changedSinceFrame_ || nowMs >= trackTextWakeMs_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 ||
-        strip_.dirty(nowMs) || statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
+    if (animateTrackText_ && trackTextWakeStep_ != kNoTextWake)
+    {
+        const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
+        if (tick.step < trackTextLastTick_ || tick.holdSteps != trackTextHoldSteps_ ||
+            tick.step - trackTextLastTick_ >= trackTextWakeStep_ - trackTextStep_)
+            return true;
+    }
+    if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
+        statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view())
         return true;
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
