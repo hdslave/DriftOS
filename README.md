@@ -1,5 +1,7 @@
 # hdslaveOS-SP16
 
+> **Work in progress.**
+
 hdslaveOS-SP16 is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16 and Linux. The
 application and its artwork are AGPL-3.0-only. On the SP-16 it runs
 from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code from
