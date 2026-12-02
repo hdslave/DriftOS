@@ -8,21 +8,10 @@ built against `ca00d8e2` plus this branch's DSP changes.
 ## Run the comparison
 
 Use the same binary, test stick, saved project, and workload in A, B, and a repeat of A.
-Keep the SP-16 internal codec configuration at 44.1 kHz, 64 frames × 2 periods. Set these
-values in the existing `hdslaveos-sp16.conf`, keeping the project's data location and other settings.
-
-```ini
-audio_device=default
-audio_rate=44100
-audio_period=64
-audio_periods=2
-audio_diagnostics=1
-log_file=1
-log_level=info
-dsp_threads=0
-```
-
-Set only `dsp_threads=1` for B. Relaunch between runs. Use a warmed-up unit. Repeat with a
+Keep the SP-16 internal codec configuration at 44.1 kHz, 64 frames × 2 periods. Copy the settings from
+[A · one core](core3-ab/A-one-core.conf) or [B · core 3 helper](core3-ab/B-core-3-helper.conf)
+into the existing `hdslaveos-sp16.conf`. Keep the project's data location and other settings.
+The two configurations differ only in `dsp_threads`. Relaunch between runs. Use a warmed-up unit. Repeat with a
 light project and a busy project with sample tracks and built-in effects. Keep plug-in load,
 scene changes, recording, and pad and MIDI activity consistent between runs.
 Hosted plug-ins, the analog filter track, SEND, and MASTER run on core 1.
