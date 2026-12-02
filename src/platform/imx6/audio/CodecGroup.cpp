@@ -1,8 +1,10 @@
 // The unit's internal audio device (see CodecGroup.h).
 #include "platform/imx6/audio/CodecGroup.h"
 
+#include "base/Log.h"
 #include "base/os/Memory.h"
 #include "base/os/Time.h"
+#include "base/rt/RealtimeContract.h"
 #include "base/threads/Spawn.h"
 #include "platform/imx6/audio/AnalogLoop.h"
 #include "platform/imx6/io/CodecMap.h"
@@ -19,7 +21,7 @@ namespace platform::imx6
 struct CodecGroup::Pcm
 {
     snd_pcm_t* pcm = nullptr;
-    snd_pcm_uframes_t prefillPeriods = 0;
+    snd_pcm_uframes_t prefillPeriods = 0, bufferFrames = 0;
     ~Pcm()
     {
         if (pcm != nullptr)
@@ -69,6 +71,7 @@ base::Result<std::unique_ptr<CodecGroup::Pcm>> openPcm(const std::string& name, 
         e = snd_pcm_hw_params(p->pcm, hw);
     if (e < 0)
         return R::failure("The internal audio device refuses the format", alsaError(name, "hw_params", e));
+    p->bufferFrames = buffer;
     snd_pcm_sw_params_t* sw = nullptr;
     snd_pcm_sw_params_alloca(&sw);
     snd_pcm_sw_params_current(p->pcm, sw);
@@ -212,7 +215,17 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     lastCap_.fill(0.0f);
     if (options_.lockMemory)
         (void) base::os::lockCurrentMemory();
-    auto t = base::threads::spawn(map_, base::threads::Role::Audio, [this] { run(); }, "audio");
+    timing_ = {};
+    phonesDrops_ = sendDrops_ = captureGaps_ = 0;
+    using base::threads::Role;
+    const auto role = map_[Role::Audio];
+    auto t = base::threads::spawn(
+        map_, Role::Audio, [this] { run(); }, "audio",
+        [this, role](const base::os::Applied& applied)
+        {
+            callback_->audioThreadReady(role.cores == (1u << 1) && applied.pinned && applied.realtime &&
+                                        applied.priority == role.priority);
+        });
     if (! t)
         return base::Result<void>::failure("The audio thread cannot start", t.error().detail);
     thread_ = std::move(t.value());
@@ -223,7 +236,11 @@ void CodecGroup::stop()
 {
     quit_.store(true, std::memory_order_release);
     if (thread_.joinable())
+    {
         thread_.join();
+        if (options_.diagnostics)
+            reportTiming();
+    }
     for (auto* p : {return_.get(), send_.get(), lineIn_.get(), phones_.get(), main_.get()})
         if (p != nullptr)
             snd_pcm_drop(p->pcm);
@@ -280,15 +297,16 @@ bool CodecGroup::writeMain() noexcept
     return true;
 }
 
-void CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes) noexcept
+bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes) noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     const auto n = snd_pcm_writei(p.pcm, bytes, period);
     if (n == static_cast<snd_pcm_sframes_t>(period))
-        return;
-    auxDrops_.fetch_add(1, std::memory_order_relaxed); // full, short or an xrun: never wait for it
+        return true;
+    // Full, short or an xrun: never wait for it.
     if (n == -EPIPE)
         snd_pcm_prepare(p.pcm); // restarts at its threshold
+    return false;
 }
 
 void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float gain) noexcept
@@ -298,7 +316,6 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     auto avail = snd_pcm_avail_update(pcm);
     if (avail < 0) // an overrun (or the device is gone): restart the capture
     {
-        captureGaps_.fetch_add(1, std::memory_order_relaxed);
         snd_pcm_prepare(pcm);
         snd_pcm_start(pcm);
         avail = 0;
@@ -320,7 +337,7 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         lastCap_[static_cast<std::size_t>(firstInput + 1)] = r[period - 1];
         return;
     }
-    captureGaps_.fetch_add(1, std::memory_order_relaxed);
+    ++captureGaps_;
     constexpr int kFade = 32;
     const int fade = std::min(kFade, static_cast<int>(period));
     const float lastL = lastCap_[static_cast<std::size_t>(firstInput)];
@@ -335,6 +352,48 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     std::fill(r + fade, r + period, 0.0f);
     lastCap_[static_cast<std::size_t>(firstInput)] = 0.0f;
     lastCap_[static_cast<std::size_t>(firstInput + 1)] = 0.0f;
+}
+
+void CodecGroup::recordQueue() noexcept
+{
+    snd_pcm_sframes_t avail = 0, delay = 0;
+    if (snd_pcm_avail_delay(main_->pcm, &avail, &delay) < 0)
+    {
+        ++timing_.queueErrors;
+        return;
+    }
+    const auto queued = static_cast<std::int64_t>(main_->bufferFrames) - avail;
+    if (timing_.queueSamples++ == 0 || queued < timing_.minQueued)
+        timing_.minQueued = queued;
+    timing_.emptyQueue += queued <= 0;
+    timing_.nearEmptyQueue += queued > 0 && queued <= format_.periodFrames / 4;
+}
+
+void CodecGroup::reportTiming() const noexcept
+{
+    const auto report = [](const char* stage, const base::rt::TimingHistogram& h)
+    {
+        APP_LOG_INFO("audio", "%s: n=%llu p99_us=%llu p999_us=%llu max_us=%llu", stage,
+                     static_cast<unsigned long long>(h.count()), static_cast<unsigned long long>(h.percentileUs(990)),
+                     static_cast<unsigned long long>(h.percentileUs(999)), static_cast<unsigned long long>(h.maxUs()));
+    };
+    report("capture and clear", timing_.capture);
+    report("engine callback", timing_.callback);
+    report("output packing", timing_.packing);
+    report("auxiliary writes", timing_.auxWrite);
+    report("period ready to write", timing_.ready);
+    report("MAIN queue probe", timing_.queueProbe);
+    report("MAIN write and wait", timing_.mainWrite);
+    report("whole period", timing_.wholePeriod);
+    APP_LOG_INFO("audio", "MAIN queue: buffer_frames=%lu samples=%llu min_frames=%lld empty=%llu near_empty=%llu "
+                          "query_errors=%llu",
+                 static_cast<unsigned long>(main_->bufferFrames),
+                 static_cast<unsigned long long>(timing_.queueSamples), static_cast<long long>(timing_.minQueued),
+                 static_cast<unsigned long long>(timing_.emptyQueue), static_cast<unsigned long long>(timing_.nearEmptyQueue),
+                 static_cast<unsigned long long>(timing_.queueErrors));
+    APP_LOG_INFO("audio", "capture_gaps=%llu headphone_drops=%llu filter_send_drops=%llu",
+                 static_cast<unsigned long long>(captureGaps_), static_cast<unsigned long long>(phonesDrops_),
+                 static_cast<unsigned long long>(sendDrops_));
 }
 
 void CodecGroup::run() noexcept
@@ -359,6 +418,7 @@ void CodecGroup::run() noexcept
     std::int64_t wake = base::os::monotonicNs();
     while (! quit_.load(std::memory_order_acquire))
     {
+        const auto periodStart = options_.diagnostics ? base::os::monotonicNs() : 0;
         if (lineIn_)
             readCapture(*lineIn_, lineBytes_.data(), 0, 1.0f);
         if (return_)
@@ -369,22 +429,40 @@ void CodecGroup::run() noexcept
             std::fill(out, out + frames, 0.0f);
         }
         const std::int64_t begin = base::os::monotonicNs();
-        callback_->process(buffers_.io(index, wake));
-        const std::int64_t spent = base::os::monotonicNs() - begin;
+        {
+            base::rt::ScopedRealtimeThread realtime;
+            callback_->process(buffers_.io(index, wake));
+        }
+        const auto packedStart = base::os::monotonicNs();
+        const auto spent = packedStart - begin;
         for (int c = 0; c < 2 * io::kTdmPairs; ++c)
             logical[static_cast<std::size_t>(c)] = buffers_.output(c);
         io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data());
+        std::int64_t auxWriteNs = 0;
         if (phones_)
         {
             io::packS24(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
                         options_.phonesGain, phonesBytes_.data());
-            writeAux(*phones_, phonesBytes_.data());
+            const auto write = options_.diagnostics ? base::os::monotonicNs() : 0;
+            phonesDrops_ += ! writeAux(*phones_, phonesBytes_.data());
+            if (options_.diagnostics)
+                auxWriteNs += base::os::monotonicNs() - write;
         }
         if (send_)
         {
             io::packS24(buffers_.output(io::kSendFirst), buffers_.output(io::kSendFirst + 1), frames,
                         options_.sendGain, sendBytes_.data());
-            writeAux(*send_, sendBytes_.data());
+            const auto write = options_.diagnostics ? base::os::monotonicNs() : 0;
+            sendDrops_ += ! writeAux(*send_, sendBytes_.data());
+            if (options_.diagnostics)
+                auxWriteNs += base::os::monotonicNs() - write;
+        }
+        auto ready = std::int64_t {0}, writeStart = std::int64_t {0};
+        if (options_.diagnostics)
+        {
+            ready = base::os::monotonicNs();
+            recordQueue();
+            writeStart = base::os::monotonicNs();
         }
         if (! writeMain())
         {
@@ -393,6 +471,17 @@ void CodecGroup::run() noexcept
             return;
         }
         const std::int64_t now = base::os::monotonicNs();
+        if (options_.diagnostics)
+        {
+            timing_.capture.add(begin - periodStart);
+            timing_.callback.add(spent);
+            timing_.packing.add(ready - packedStart - auxWriteNs);
+            timing_.auxWrite.add(auxWriteNs);
+            timing_.ready.add(ready - periodStart);
+            timing_.queueProbe.add(writeStart - ready);
+            timing_.mainWrite.add(now - writeStart);
+            timing_.wholePeriod.add(now - periodStart);
+        }
         const std::int64_t periodNs = static_cast<std::int64_t>(frames) * 1'000'000'000 / 44100;
         load_.record(spent, periodNs);
         wake = now;

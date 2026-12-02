@@ -9,6 +9,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
 #include <cstring>
 #include <thread>
 
@@ -132,4 +133,135 @@ TEST_CASE("forkjoin.run: without a helper both parts run on the caller; an empty
     CHECK(fj.forks() == 1000);
     fj.stop();
     helper.join();
+}
+
+TEST_CASE("forkjoin.stop: waking an idle helper never publishes or replays a job", "[engine][forkjoin]")
+{
+    unsigned calls = 0;
+    for (const bool render : {false, true})
+    {
+        for (int i = 0; i < 100; ++i)
+        {
+            ForkJoin fj;
+            std::thread helper([&] { fj.workerLoop(); });
+            while (! fj.hasWorker())
+                std::this_thread::yield();
+            if (render)
+                fj.run([](void* ctx, std::uint32_t mask) noexcept
+                       { *static_cast<unsigned*>(ctx) += mask != 0; },
+                       &calls, 0, 1u);
+            fj.wake(); // Early bell, with no published work.
+            fj.stop();
+            helper.join();
+        }
+    }
+    CHECK(calls == 100);
+}
+
+TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
+{
+    struct State
+    {
+        std::thread::id caller = std::this_thread::get_id();
+        std::atomic<bool> claimed {false}, reclaimed {false}, helperTimedOut {false};
+        std::array<std::atomic<int>, 3> calls {};
+    } state;
+
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+
+    fj.run([](void* ctx, std::uint32_t mask) noexcept
+           {
+               auto& s = *static_cast<State*>(ctx);
+               const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+               if ((mask & 1u) != 0)
+               {
+                   ++s.calls[0];
+                   while (! s.claimed.load() && std::chrono::steady_clock::now() < deadline)
+                       std::this_thread::yield();
+               }
+               if ((mask & 2u) != 0)
+               {
+                   ++s.calls[1];
+                   if (std::this_thread::get_id() != s.caller)
+                   {
+                       s.claimed.store(true);
+                       while (! s.reclaimed.load() && std::chrono::steady_clock::now() < deadline)
+                           std::this_thread::yield();
+                       s.helperTimedOut.store(! s.reclaimed.load());
+                   }
+               }
+               if ((mask & 4u) != 0)
+               {
+                   ++s.calls[2];
+                   s.reclaimed.store(std::this_thread::get_id() == s.caller);
+               }
+           }, &state, 1u, 6u);
+    fj.stop();
+    helper.join();
+
+    CHECK(state.claimed.load());
+    CHECK(state.reclaimed.load());
+    CHECK_FALSE(state.helperTimedOut.load());
+    CHECK(fj.takebacks() == 1);
+    CHECK(fj.renderedTracks() == 1);
+    for (const auto& count : state.calls)
+        CHECK(count.load() == 1);
+}
+
+TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across active and empty tracks", "[engine][forkjoin]")
+{
+    struct ProbeInstrument final : engine::sources::InstrumentSource
+    {
+        void push(const engine::notes::NoteEvent&) noexcept override {}
+        void allNotesOff(int) noexcept override {}
+        bool sounding() const noexcept override { return true; }
+        bool render(const engine::BlockContext&, float*, float*) noexcept override
+        {
+            onCaller &= std::this_thread::get_id() == caller;
+            ++calls;
+            return false;
+        }
+        std::thread::id caller = std::this_thread::get_id();
+        bool onCaller = true;
+        unsigned calls = 0;
+    } instrument;
+    voicetest::TestBuffer buf(noise(32768, 7u), noise(32768, 13u));
+    Side one(buf), two(buf);
+    constexpr int kHostedTrack = engine::kTracks - 1;
+    for (auto* side : {&one, &two})
+        side->rig->sources.setType(kHostedTrack, engine::notes::TrackType::Plugin);
+    two.rig->sources.setInstrument(kHostedTrack, &instrument, false);
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    two.slots.setForkJoin(&fj);
+    two.slots.setAdaptiveSplit(true);
+    two.slots.setSerialTracks(0xFFu);
+    bool identical = true;
+    for (int block = 0; block < 128; ++block)
+    {
+        if (block == 64)
+        {
+            // Changing the track back to SAMPLE still leaves the outgoing instrument's tail on the caller.
+            two.rig->sources.setInstrument(kHostedTrack, nullptr, true);
+            for (auto* side : {&one, &two})
+                side->rig->sources.setType(kHostedTrack, engine::notes::TrackType::Sample);
+        }
+        one.block(block);
+        two.slots.wakeHelper();
+        two.block(block);
+        identical &= one.b->activeTracks == two.b->activeTracks;
+        identical &= same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus);
+        identical &= same(&one.b->sendBus, &two.b->sendBus, sizeof one.b->sendBus);
+    }
+    fj.stop();
+    helper.join();
+    CHECK(identical);
+    CHECK(instrument.onCaller);
+    CHECK(instrument.calls == 128);
+    CHECK(fj.forks() > 0);
 }

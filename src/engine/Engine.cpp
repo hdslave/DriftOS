@@ -1,5 +1,7 @@
 #include "engine/Engine.h"
 
+#include "base/os/Time.h"
+
 #include "dsp/SampleBuffer.h"
 #include "fx/FxMode.h"
 
@@ -532,6 +534,7 @@ void Engine::publishFeed() noexcept
 
 void Engine::processBlock() noexcept
 {
+    slots_.wakeHelper();
     stepDrain();                                   // 1
     stepInputs();                                  // 2
     stepMidiIn();                                  // 3
@@ -539,9 +542,25 @@ void Engine::processBlock() noexcept
     const auto sampleScaleHits = stepProducers();  // 6
     stepModulation();                              // 7
     midi_.processOut(ctx_, sampleScaleHits);       // 8
-    stepTracks();                                  // 9
-    stepSend();                                    // 10
-    stepMaster();                                  // 11
+    if (measureDsp_)
+    {
+        const auto tracks = base::os::monotonicNs();
+        stepTracks();
+        const auto send = base::os::monotonicNs();
+        stepSend();
+        const auto master = base::os::monotonicNs();
+        stepMaster();
+        const auto end = base::os::monotonicNs();
+        dspTiming_.tracks.add(send - tracks);
+        dspTiming_.send.add(master - send);
+        dspTiming_.master.add(end - master);
+    }
+    else
+    {
+        stepTracks();                              // 9
+        stepSend();                                // 10
+        stepMaster();                              // 11
+    }
     stepOutputs();                                 // 12
     stepTaps();                                    // 13 (14: the events are pushed by the stages as they happen)
     accumulateFeed();
@@ -730,7 +749,7 @@ void Engine::stepTracks() noexcept
     const bool hasController = control.highpass >= 0;
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR]);
-    afs_.wrapHooks(hooks_);
+    slots_.setSerialTracks(afs_.wrapHooks(hooks_));
     hooks_.xyFx = &xyFx_;
     {
         const int ps = b.timing.scene, pp = b.timing.pattern;

@@ -193,7 +193,17 @@ public:
         drain_ = hook;
         drainUser_ = user;
     }
-    void setForkJoin(parallel::ForkJoin* fj) noexcept { slots_.setForkJoin(fj); } // null = single-threaded
+    void setForkJoin(parallel::ForkJoin* fj, bool adaptive = false) noexcept
+    {
+        slots_.setAdaptiveSplit(adaptive);
+        slots_.setForkJoin(fj);
+    }
+    struct DspTiming
+    {
+        base::rt::TimingHistogram tracks, send, master;
+    };
+    void setDspTiming(bool on) noexcept { measureDsp_ = on; }
+    const DspTiming& dspTiming() const noexcept { return dspTiming_; } // read after audio stops
     double sampleRate() const noexcept { return config_.sampleRate; }
 
     // ---- audio thread ----
@@ -404,6 +414,8 @@ private:
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
+    DspTiming dspTiming_;
+    bool measureDsp_ = false;
     mix::OutputRouterStage outputs_;
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click

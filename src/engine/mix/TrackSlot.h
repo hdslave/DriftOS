@@ -8,9 +8,7 @@
 //                   (none = all here); then BlockBuffers::activeTracks from the per-track results and Mixer::endTracks
 //                   (main / send bus in track order). The output does not depend on the partition or the threads.
 //
-// Partition: tracks 9–16 on the helper by default (plan §7.3); setHelperTracks() changes it (a cost-based partition,
-// only at pattern boundaries to stay deterministic in time). MIDI / AS-1 tracks have no audio source: their render
-// is silent and their strip idles.
+// Fixed partitions are used by the parity checks. The unit can opt into cost-based partitioning of native tracks.
 #pragma once
 
 #include "engine/BlockBuffers.h"
@@ -49,6 +47,11 @@ public:
         mixer_ = mixer;
     }
     void setForkJoin(parallel::ForkJoin* fj) noexcept { forkJoin_ = fj; }
+    void setAdaptiveSplit(bool enabled) noexcept { adaptive_ = enabled; }
+
+    // Audio thread. Wake during block setup if the previous block had work for the helper.
+    void wakeHelper() noexcept;
+    void setSerialTracks(std::uint32_t mask) noexcept { serial_ = mask; }
 
     // ---- audio thread ----
     void setHelperTracks(std::uint32_t mask) noexcept { helper_ = mask & kAllTracks; }
@@ -70,6 +73,7 @@ public:
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
+    std::uint32_t chooseHelperTracks() noexcept;
 
     sources::SourceBank* sources_ = nullptr;
     fxbank::FxSlotBank* fx_ = nullptr;
@@ -80,6 +84,9 @@ private:
     BlockBuffers* b_ = nullptr;
     const Hooks* hooks_ = nullptr;
     std::array<bool, kTracks> active_ {};
-    std::uint32_t keepAlive_ = 0;
+    std::array<unsigned, kTracks> costUs_ {};
+    std::uint32_t keepAlive_ = 0, serial_ = 0, previousHelper_ = 0;
+    int nextMeasurement_ = 0, measureTrack_ = -1;
+    bool adaptive_ = false;
 };
 } // namespace engine::mix

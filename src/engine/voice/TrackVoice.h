@@ -114,6 +114,7 @@ public:
     {
         return main_.active || tail_.active || cut_.active || stretch_.tailActive() || resynth_.tailActive();
     }
+    bool hasPendingEvents() const noexcept { return numEvents_ != 0 || deferred_; }
     bool mainActive() const noexcept { return main_.active; }
     bool deferred() const noexcept { return deferred_; } // a MASTER TEMPO start waits for this block's render
     bool stretching() const noexcept { return stretch_.active(); }            // the main note runs a stretcher

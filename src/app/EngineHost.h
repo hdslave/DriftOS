@@ -8,6 +8,7 @@
 // on the device's audio thread; postNote from any thread.
 #pragma once
 
+#include "base/threads/Spawn.h"
 #include "domain/EngineSync.h"
 #include "domain/PadTriggers.h"
 #include "engine/Engine.h"
@@ -70,6 +71,12 @@ public:
         returnPair_.store(unit_ ? 0 : std::max(returnPair, 0), std::memory_order_relaxed);
     }
 
+    // Startup only. Stop the audio device before detaching or destroying the helper.
+    bool startDspHelper(const base::threads::ThreadMap& map, bool timing);
+    void stopDspHelper() noexcept;
+    void reportDspTiming() const noexcept; // after audio stops
+    void audioThreadReady(bool qualified) noexcept override;
+
     // hal::AudioCallback
     void prepare(const hal::AudioFormat& format) override;
     void process(const hal::AudioIO& io) noexcept override;
@@ -79,6 +86,10 @@ private:
     std::unique_ptr<engine::bridge::EngineBridge> bridge_;
     std::unique_ptr<domain::EngineSync> sync_;
     std::unique_ptr<domain::PadTriggers> triggers_;
+    std::unique_ptr<engine::parallel::ForkJoin> dsp_;
+    base::os::Thread dspThread_;
+    std::atomic<int> dspScheduling_ {0}; // 0 pending, 1 granted, -1 refused
+    bool dspInUse_ = false; // written by the device before the first callback, read after join
     bool padsDirect_ = false;
     std::array<float*, engine::Engine::kOutputs> out_ {};
     std::array<const float*, engine::Engine::kInputs> in_ {};

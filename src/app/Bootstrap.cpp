@@ -298,6 +298,15 @@ int run(hal::PlatformSettings settings)
 
     if (audio)
     {
+        if (internalCodecs && toneHz <= 0)
+        {
+            const bool timing = get(settings, "audio_diagnostics", "0") == "1";
+            engine->engine().setDspTiming(timing);
+            if (get(settings, "dsp_threads", "0") == "1")
+                APP_LOG_INFO("dsp", "%s", engine->startDspHelper(map, timing)
+                                            ? "core 3 helper ready; activation requires audio on core 1"
+                                            : "core 3 helper unavailable; rendering on one core");
+        }
         hal::AudioCallback& callback = toneHz > 0   ? static_cast<hal::AudioCallback&>(tone)
                                        : converter ? static_cast<hal::AudioCallback&>(*converter)
                                                    : *engine;
@@ -313,6 +322,7 @@ int run(hal::PlatformSettings settings)
             APP_LOG_ERROR("audio", "%s: %s (%s)", request.id.c_str(), started.error().message.c_str(),
                           started.error().detail.c_str());
             audio.reset();
+            engine->stopDspHelper();
         }
     }
 
@@ -675,13 +685,15 @@ int run(hal::PlatformSettings settings)
         panel->stop();
     if (audio)
     {
-        const auto s = audio->stats();
         audio->stop();
+        const auto s = audio->stats();
         APP_LOG_INFO("audio", "stopped after %llu periods, %llu xruns", static_cast<unsigned long long>(s.periods),
                      static_cast<unsigned long long>(s.xruns));
     }
     filterCv.stop();
     audio.reset(); // the device is closed before the engine it called goes
+    engine->stopDspHelper();
+    engine->reportDspTiming();
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
     if (engine)
         engine->sync().removeExchangeHook(pluginExchange);
