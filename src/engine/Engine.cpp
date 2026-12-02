@@ -1,5 +1,7 @@
 #include "engine/Engine.h"
 
+#include "base/os/Time.h"
+
 #include "dsp/SampleBuffer.h"
 #include "fx/FxMode.h"
 
@@ -475,6 +477,7 @@ void Engine::publishFeed() noexcept
 
 void Engine::processBlock() noexcept
 {
+    slots_.wakeHelper();
     stepDrain();      // 1
     stepInputs();     // 2
     stepMidiIn();     // 3
@@ -482,9 +485,25 @@ void Engine::processBlock() noexcept
     stepProducers();  // 6
     stepModulation(); // 7
     stepMidiOut();    // 8
-    stepTracks();     // 9
-    stepSend();       // 10
-    stepMaster();     // 11
+    if (measureDsp_)
+    {
+        const auto tracks = base::os::monotonicNs();
+        stepTracks();
+        const auto send = base::os::monotonicNs();
+        stepSend();
+        const auto master = base::os::monotonicNs();
+        stepMaster();
+        const auto end = base::os::monotonicNs();
+        dspTiming_.tracks.add(send - tracks);
+        dspTiming_.send.add(master - send);
+        dspTiming_.master.add(end - master);
+    }
+    else
+    {
+        stepTracks(); // 9
+        stepSend(); // 10
+        stepMaster(); // 11
+    }
     stepOutputs();    // 12
     stepTaps();       // 13 (14: the events are pushed by the stages as they happen)
     accumulateFeed();
@@ -619,7 +638,7 @@ void Engine::stepTracks() noexcept
     // The analog filter (step 9 to 13): its ports this block, its track point around that track's inserts.
     using model::input::kInReturnL, model::input::kInReturnR;
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR]);
-    afs_.wrapHooks(hooks_);
+    slots_.setSerialTracks(afs_.wrapHooks(hooks_));
     slots_.setKeepAlive(afs_.keepAliveMask());
     slots_.process(b, hooks_);
 }

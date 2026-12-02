@@ -109,6 +109,8 @@ const char* usage() noexcept
            "  audio_rate=<hz>       44100 (default)\n"
            "  audio_period=<frames> 64 for SP-16 internal audio, 256 elsewhere by default\n"
            "  audio_periods=<n>      2 for SP-16 internal audio, 3 elsewhere by default\n"
+           "  dsp_threads=0|1      experimental core 3 DSP helper on SP-16 internal audio (default 0)\n"
+           "  audio_diagnostics=0|1  log SP-16 period, queue and DSP timings at exit (default 0)\n"
            "  audio_inputs=<n>      input channels to open (-1 = all; default: all on the unit, 0 on a desktop)\n"
            "  test_tone=<hz>        play a sine on MAIN instead of the engine (diagnostics)\n"
            "  run_seconds=<s>       quit after s seconds (smoke tests)\n"

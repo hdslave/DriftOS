@@ -1,14 +1,18 @@
 #include "engine/mix/TrackSlot.h"
 
+#include "base/os/Time.h"
 #include "engine/fx/FxSlotBank.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/sources/SourceBank.h"
+
+#include <algorithm>
 
 namespace engine::mix
 {
 void TrackSlots::renderTrack(int track) noexcept
 {
     const auto t = static_cast<std::size_t>(track & (kTracks - 1));
+    const auto start = track == measureTrack_ ? base::os::monotonicNs() : 0;
     auto& blk = b_->track[t];
     bool on = sources_ != nullptr &&
               sources_->render(static_cast<int>(t), b_->inputs.data(), static_cast<int>(b_->inputs.size()), blk.l, blk.r);
@@ -20,6 +24,12 @@ void TrackSlots::renderTrack(int track) noexcept
     active_[t] = on;
     if (mixer_ != nullptr)
         mixer_->stripTrack(static_cast<int>(t), *b_, *hooks_, on);
+    if (track == measureTrack_)
+    {
+        const auto sample = static_cast<unsigned>(std::clamp<std::int64_t>(
+            (base::os::monotonicNs() - start) / 1000, 1, 5000));
+        costUs_[t] = costUs_[t] == 0 ? sample : (3 * costUs_[t] + sample + 3) / 4;
+    }
 }
 
 void TrackSlots::job(void* self, std::uint32_t mask) noexcept
@@ -29,17 +39,99 @@ void TrackSlots::job(void* self, std::uint32_t mask) noexcept
         s->renderTrack(__builtin_ctz(m));
 }
 
+void TrackSlots::wakeHelper() noexcept
+{
+    if (adaptive_ && forkJoin_ != nullptr && previousHelper_ != 0)
+        forkJoin_->wake();
+}
+
+std::uint32_t TrackSlots::chooseHelperTracks() noexcept
+{
+    constexpr unsigned kNewTrackUs = 20;
+    constexpr unsigned kMinimumWorkUs = 70;
+    constexpr unsigned kHandoffUs = 15;
+    constexpr unsigned kRebalanceUs = 10;
+    std::array<unsigned, kTracks> weights {};
+    std::array<int, kTracks> order {};
+    unsigned total = 0, caller = 0, helper = kHandoffUs, oldHelper = kHandoffUs;
+    std::uint32_t eligible = 0;
+    int count = 0;
+    for (int track = 0; track < kTracks; ++track)
+    {
+        const auto i = static_cast<std::size_t>(track);
+        const auto bit = 1u << track;
+        const bool hosted = sources_ != nullptr &&
+                            (sources_->instrument(track) != nullptr || sources_->fadingInstruments(track) != 0 ||
+                             sources_->type(track) == notes::TrackType::Plugin);
+        bool hostedFx = false;
+        if (fx_ != nullptr)
+            for (int slot = 0; slot < fxbank::kInsertUnits; ++slot)
+                hostedFx |= fx_->plugin(fxbank::insertSlot(track, slot)) != nullptr;
+        const bool busy = hosted || hostedFx || (keepAlive_ & bit) != 0 ||
+                          (sources_ != nullptr && (sources_->sounding(track) ||
+                                                   sources_->sample(track).voice().hasPendingEvents())) ||
+                          (fx_ != nullptr && ! fx_->insertIdle(track));
+        if (! busy)
+            continue;
+        const auto weight = costUs_[i] == 0 ? kNewTrackUs : costUs_[i];
+        total += weight;
+        weights[i] = weight;
+        if ((serial_ & bit) != 0 || hosted || hostedFx)
+        {
+            caller += weight;
+            continue;
+        }
+        eligible |= bit;
+        order[static_cast<std::size_t>(count++)] = track;
+        if ((previousHelper_ & bit) != 0)
+            oldHelper += weight;
+    }
+    measureTrack_ = weights[static_cast<std::size_t>(nextMeasurement_)] == 0 ? -1 : nextMeasurement_;
+    nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
+    if (total < kMinimumWorkUs || eligible == 0)
+        return 0;
+
+    std::sort(order.begin(), order.begin() + count, [&weights](int a, int b)
+              {
+                  return weights[static_cast<std::size_t>(a)] > weights[static_cast<std::size_t>(b)];
+              });
+    std::uint32_t chosen = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const int track = order[static_cast<std::size_t>(i)];
+        const auto weight = weights[static_cast<std::size_t>(track)];
+        if (helper < caller || (helper == caller && chosen == 0))
+        {
+            helper += weight;
+            chosen |= 1u << track;
+        }
+        else
+            caller += weight;
+    }
+    const auto best = std::max(caller, helper);
+    if (best + kRebalanceUs >= total)
+        return 0;
+    const auto old = previousHelper_ & eligible;
+    if (old != 0 && std::max(oldHelper, total - (oldHelper - kHandoffUs)) <= best + kRebalanceUs)
+        return old;
+    return chosen;
+}
+
 void TrackSlots::process(BlockBuffers& b, const Hooks& hooks) noexcept
 {
     b_ = &b;
     hooks_ = &hooks;
     if (mixer_ != nullptr)
         mixer_->beginTracks(b);
-    const std::uint32_t helper = forkJoin_ != nullptr ? helper_ : 0u;
     if (forkJoin_ != nullptr)
-        forkJoin_->run(&TrackSlots::job, this, kAllTracks & ~helper, helper);
+    {
+        const auto mask = adaptive_ ? chooseHelperTracks() : helper_ & ~serial_;
+        previousHelper_ = mask;
+        forkJoin_->run(&TrackSlots::job, this, kAllTracks & ~mask, mask);
+    }
     else
         job(this, kAllTracks);
+    measureTrack_ = -1;
     std::uint32_t active = 0;
     for (int t = 0; t < kTracks; ++t)
         active |= active_[static_cast<std::size_t>(t)] ? 1u << t : 0u;

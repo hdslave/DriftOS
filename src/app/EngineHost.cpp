@@ -2,6 +2,8 @@
 
 #include "audio/bridge/BridgeSet.h"
 #include "base/Log.h"
+#include "base/os/Time.h"
+#include "base/threads/Spawn.h"
 #include "model/InputCodes.h"
 
 #include <algorithm>
@@ -58,11 +60,102 @@ base::Result<void> EngineHost::attachPanel(hal::Panel& panel)
 
 EngineHost::~EngineHost()
 {
+    stopDspHelper();
     // The device is stopped before the host goes (Bootstrap): the bridge frees what it holds, then the engine.
     sync_.reset();
     triggers_.reset(); // the panel was stopped first (Bootstrap)
     bridge_.reset();
     engine_.reset();
+}
+
+bool EngineHost::startDspHelper(const base::threads::ThreadMap& map, bool timing)
+{
+    if (dsp_ != nullptr)
+        return dsp_->hasWorker();
+    using base::threads::Role;
+    const auto& audio = map[Role::Audio];
+    const auto& helper = map[Role::Dsp];
+    if (audio.cores != (1u << 1) || helper.cores != (1u << 3) || ! audio.realtime || ! helper.realtime ||
+        helper.priority >= audio.priority)
+        return false;
+
+    dsp_ = std::make_unique<engine::parallel::ForkJoin>();
+    dsp_->setTiming(timing);
+    dspScheduling_.store(0, std::memory_order_relaxed);
+    auto thread = base::threads::spawn(
+        map, Role::Dsp, [this]
+        {
+            if (dspScheduling_.load(std::memory_order_acquire) == 1)
+                dsp_->workerLoop();
+        }, "dsp",
+        [this, priority = helper.priority](const base::os::Applied& applied)
+        {
+            dspScheduling_.store(applied.pinned && applied.realtime && applied.priority == priority ? 1 : -1,
+                                 std::memory_order_release);
+        });
+    if (! thread)
+    {
+        dsp_.reset();
+        return false;
+    }
+    dspThread_ = std::move(thread.value());
+    const auto deadline = base::os::monotonicNs() + 100'000'000;
+    while (! dsp_->hasWorker() && dspScheduling_.load(std::memory_order_acquire) >= 0 &&
+           base::os::monotonicNs() < deadline)
+        base::os::sleepForNs(1'000'000);
+    if (dsp_->hasWorker())
+        return true;
+    stopDspHelper();
+    return false;
+}
+
+void EngineHost::audioThreadReady(bool qualified) noexcept
+{
+    if (dsp_ == nullptr)
+        return;
+    dspInUse_ = qualified;
+    engine_->setForkJoin(qualified ? dsp_.get() : nullptr, qualified);
+}
+
+void EngineHost::stopDspHelper() noexcept
+{
+    if (dsp_ == nullptr)
+        return;
+    engine_->setForkJoin(nullptr);
+    dsp_->stop();
+    dspThread_.join();
+    const auto& waits = dsp_->waits();
+    APP_LOG_INFO("dsp", "helper %s: forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu",
+                 dspInUse_ ? "active" : "unused (audio thread was not qualified)",
+                 static_cast<unsigned long long>(dsp_->forks()),
+                 static_cast<unsigned long long>(dsp_->renderedTracks()),
+                 static_cast<unsigned long long>(dsp_->takebacks()),
+                 static_cast<unsigned long long>(dsp_->sleeps()));
+    if (waits.count() != 0)
+        APP_LOG_INFO("dsp", "helper wait: n=%llu p99_us=%llu p999_us=%llu max_us=%llu",
+                     static_cast<unsigned long long>(waits.count()),
+                     static_cast<unsigned long long>(waits.percentileUs(990)),
+                     static_cast<unsigned long long>(waits.percentileUs(999)),
+                     static_cast<unsigned long long>(waits.maxUs()));
+    dspInUse_ = false;
+    dsp_.reset();
+}
+
+void EngineHost::reportDspTiming() const noexcept
+{
+    const auto report = [](const char* stage, const base::rt::TimingHistogram& h)
+    {
+        if (h.count() != 0)
+            APP_LOG_INFO("dsp", "%s: n=%llu p99_us=%llu p999_us=%llu max_us=%llu", stage,
+                         static_cast<unsigned long long>(h.count()),
+                         static_cast<unsigned long long>(h.percentileUs(990)),
+                         static_cast<unsigned long long>(h.percentileUs(999)),
+                         static_cast<unsigned long long>(h.maxUs()));
+    };
+    const auto& timing = engine_->dspTiming();
+    report("tracks", timing.tracks);
+    report("send", timing.send);
+    report("master", timing.master);
 }
 
 void EngineHost::prepare(const hal::AudioFormat& format)

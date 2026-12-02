@@ -439,7 +439,7 @@ std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept
     return 1u << cur_.track; // a silent source: the return still sounds (also while it primes / crossfades)
 }
 
-void AnalogFilterSlot::wrapHooks(mix::Hooks& h) noexcept
+std::uint32_t AnalogFilterSlot::wrapHooks(mix::Hooks& h) noexcept
 {
     std::uint32_t need = dipBlock_ ? (dipPaths_ & 0xFFFFu) : 0u;
     if (cur_.route != Route::Master && cur_.track >= 0)
@@ -451,6 +451,7 @@ void AnalogFilterSlot::wrapHooks(mix::Hooks& h) noexcept
             hook.inner = h.insert[static_cast<std::size_t>(t)];
             h.insert[static_cast<std::size_t>(t)] = &hook;
         }
+    return need;
 }
 
 void AnalogFilterSlot::TrackHook::process(float* l, float* r) noexcept
