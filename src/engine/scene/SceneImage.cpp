@@ -25,7 +25,7 @@ constexpr int kEnvAttackMax = 127, kEnvTimeMax = 128; // hold / release 128 = IN
 constexpr int kKnobMax = 127;
 } // namespace
 
-TrackImage trackImageOf(const model::Track& t) noexcept
+TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcept
 {
     TrackImage im;
     im.type = t.type;
@@ -67,6 +67,7 @@ TrackImage trackImageOf(const model::Track& t) noexcept
     e.velocitySensitive = t.ampEnv.velocitySensitive;
     e.retrigger = t.ampEnv.retrigger;
     e.sync = t.ampEnv.sync;
+    e.stockTiming = stockEnvelopeTiming;
     e.bypass = t.ampEnv.bypass;
     e.attackCurve = t.ampEnv.attackCurve;
     e.releaseCurve = t.ampEnv.releaseCurve;
@@ -115,8 +116,10 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     const auto& sc = project.scenes[static_cast<std::size_t>(s)];
     im->scene = static_cast<std::uint8_t>(s);
     im->bpm = sc.bpm ? static_cast<float>(*sc.bpm) : 0.0f;
+    const auto stockEnvelopeTiming = project.stockEnvelopeTiming(s);
     for (int t = 0; t < base::kTracks; ++t)
-        im->tracks[static_cast<std::size_t>(t)] = trackImageOf(sc.tracks[static_cast<std::size_t>(t)]);
+        im->tracks[static_cast<std::size_t>(t)] =
+            trackImageOf(sc.tracks[static_cast<std::size_t>(t)], stockEnvelopeTiming);
     for (int p = 0; p < base::kPatterns; ++p)
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];

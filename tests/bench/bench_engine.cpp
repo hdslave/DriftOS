@@ -121,6 +121,26 @@ BENCH(engine_midi_scale_lamps, 18000)
     });
 }
 
+BENCH(engine_sample_scale_lamps, 24000)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    dsp::retain(sample.get()); // the engine owns the slot reference
+    e->setSample(0, 0, sample.get());
+    e->router().setPadMode(engine::notes::PadMode::Scale);
+    engine::notes::NoteEvent step;
+    step.velocity = 100;
+    step.semitones = 4;
+    step.source = engine::notes::NoteSource::Sequencer;
+    Io io;
+    state.run([&] {
+        e->router().push(step);
+        e->process(io.io);
+        bench::doNotOptimize(e->midi().scalePadHits().blocks[4]);
+    });
+}
+
 BENCH(engine_16_voices, 111000)
 {
     auto e = std::make_unique<Engine>();

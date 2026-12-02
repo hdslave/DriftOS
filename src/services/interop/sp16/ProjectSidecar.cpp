@@ -101,17 +101,22 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
 {
     auto extras = std::make_unique<model::Project>();
     extras->ribbon.aftertouch = project.ribbon.aftertouch;
-    if (sourceScene >= 0 && sourceScene < base::kScenes)
+    const bool oneScene = sourceScene >= 0 && sourceScene < base::kScenes;
+    const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.stockEnvelopeTiming();
+    if (oneScene)
         copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), true);
     else
     {
         extras->settings.masterKey = project.settings.masterKey;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
+        {
             copySceneExtras(project.scenes[i], extras->scenes[i], true);
+            extras->scenes[i].stockEnvelopeTiming = project.scenes[i].stockEnvelopeTiming;
+        }
     }
 
     auto data = store::toCbor(*extras);
-    if (data.asMap().empty())
+    if (stockTiming && data.asMap().empty())
         return Bytes {};
     auto fingerprint = stockFingerprint(stock);
     if (! fingerprint)
@@ -121,6 +126,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("stock", std::move(fingerprint.value()));
     value.set("extras", std::move(data));
     value.set("envelopeAndPressure", cbor::Value(true));
+    value.set("stockEnvelopeTiming", cbor::Value(stockTiming));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
@@ -146,8 +152,9 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     const auto* format = decoded.value().find("format");
     const auto* expected = decoded.value().find("stock");
     const auto* data = decoded.value().find("extras");
+    const auto* timing = decoded.value().find("stockEnvelopeTiming");
     if (format == nullptr || format->asText() != kFormat || expected == nullptr || ! expected->isText() ||
-        data == nullptr || ! data->isMap())
+        data == nullptr || ! data->isMap() || (timing != nullptr && ! timing->isBool()))
         return Result<void>::failure("The stock project sidecar has an unknown format");
     auto fingerprint = stockFingerprint(stock);
     if (! fingerprint)
@@ -166,8 +173,13 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     const bool envelopeAndPressure = feature != nullptr && feature->asBool();
     if (envelopeAndPressure)
         project.ribbon.aftertouch = extras->ribbon.aftertouch;
+    // Older hdslaveOS sidecars were written when every project used native timing.
+    project.origin.nativeEnvelopeTiming = timing == nullptr || ! timing->asBool();
     for (std::size_t i = 0; i < project.scenes.size(); ++i)
+    {
         copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure);
+        project.scenes[i].stockEnvelopeTiming = extras->scenes[i].stockEnvelopeTiming;
+    }
     return {};
 }
 } // namespace services::interop::sp16

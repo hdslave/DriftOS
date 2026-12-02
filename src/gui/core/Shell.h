@@ -176,6 +176,7 @@ private:
     bool boundShiftPage_ = false;
     std::array<const ColumnSpec*, base::kKnobs> bound_ {};
     std::array<std::string_view, base::kKnobs> boundKey_ {};
+    std::array<std::array<char, 24>, base::kKnobs> envelopeTimeText_ {};
     std::array<double, base::kKnobs> touchedMs_ {};
     std::uint8_t groupMask_ = 0;
     FixedText<48> tab_ {}, tabShown_ {};

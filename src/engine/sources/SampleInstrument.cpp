@@ -2,6 +2,7 @@
 
 #include "dsp/BlockOps.h"
 
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -107,6 +108,30 @@ voice::PlaybackParams SampleInstrument::withNoteSlice(voice::PlaybackParams p) c
     return p;
 }
 
+void SampleInstrument::beginScalePadHits(std::span<const std::int8_t> pads) noexcept
+{
+    scalePads_ = hasSample() && ! base_.bypass ? pads : std::span<const std::int8_t> {};
+    scalePadHits_ = 0;
+}
+
+std::uint16_t SampleInstrument::endScalePadHits() noexcept
+{
+    scalePads_ = {};
+    return scalePadHits_;
+}
+
+void SampleInstrument::recordScaleHit(const notes::NoteEvent& e, float relativeCents) noexcept
+{
+    if (scalePads_.empty() || (e.source != NoteSource::Sequencer && e.source != NoteSource::Retrigger))
+        return;
+    for (std::size_t pad = 0; pad < scalePads_.size(); ++pad)
+    {
+        const float padCents = static_cast<float>(scalePads_[pad]) * voice::kPitchCentsPerUnit;
+        if (std::abs(relativeCents - padCents) < 0.5f) // same pitch to the nearest cent
+            scalePadHits_ = static_cast<std::uint16_t>(scalePadHits_ | (1u << pad));
+    }
+}
+
 void SampleInstrument::push(const notes::NoteEvent& e) noexcept
 {
     if (bank_ == nullptr)
@@ -132,6 +157,7 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             s.cents = static_cast<float>(e.semitones) * voice::kPitchCentsPerUnit;
             s.params = params;
             s.slice = static_cast<std::int8_t>(slice);
+            recordScaleHit(e, params.pitchCents - base_.pitchCents + s.cents);
             return;
         }
         case NoteKind::Half: // SEQ-011: the envelope restarts on the sounding voice, the sample continues
@@ -143,6 +169,12 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
                 const auto resolved = locks_.resolve(base_, mask, values, change);
                 basePitch_ = resolved.pitchCents;
                 voice_.update(withNoteSlice(resolved));
+            }
+            if (! scalePads_.empty())
+            {
+                const float offset = numStarts_ > 0 ? starts_[static_cast<std::size_t>(numStarts_ - 1)].cents
+                                                    : voice_.modCents(static_cast<int>(voice::ModSource::Note));
+                recordScaleHit(e, basePitch_ - base_.pitchCents + offset);
             }
             return;
         case NoteKind::LockOnly:

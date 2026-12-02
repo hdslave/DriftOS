@@ -59,12 +59,13 @@ struct MidiStats
     std::uint64_t received = 0, late = 0, notesIn = 0, ccsIn = 0, ticksIn = 0, sent = 0, dropped = 0, ignored = 0;
 };
 
-// Last trigger block (1-based) for each pad in the selected MIDI scale layout. A zero entry has never played.
+// Last trigger block (1-based) for each pad in the selected SCALE layout. Zero means no hit.
 struct ScalePadHits
 {
     std::array<std::uint64_t, base::kPads> blocks {};
     int scene = -1, track = -1;
     int scaleType = 0, root = 60, window = 0, degreeOffset = 0;
+    model::TrackType trackType = model::TrackType::Sample;
 };
 
 class MidiStage
@@ -110,7 +111,7 @@ public:
     // (0 = synthetic), its frames and the frames until it is heard (0 = unknown).
     void beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames) noexcept;
     void processIn(const BlockContext& ctx) noexcept; // step 3 (before the transport advances)
-    void processOut(const BlockContext& ctx) noexcept; // step 8 (after the router and the modulation)
+    void processOut(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept; // step 8 (after the router and the modulation)
     // Tests: an event scheduled at an exact engine frame (as if it arrived with the fixed latency applied).
     void injectAt(const MidiInEvent& e, double frame) noexcept { queue_.schedule(e, frame); }
 
@@ -156,7 +157,7 @@ private:
     void event(int kind, int track, int scene, int value, float amount) noexcept;
     // MidiOutGen.cpp
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
-    void recordScalePadHits(const BlockContext& ctx) noexcept;
+    void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;

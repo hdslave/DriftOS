@@ -23,9 +23,9 @@
 //   - HOLD (RIB-005): the last value stays after the strip is released; the tracks that received it under HOLD keep
 //     it even when their pads are released, and pads pressed later receive it too. HOLD off releases everything; a
 //     MODE change cancels HOLD (and the UI turns the HOLD lamp off).
-//   - REPEAT repeats the held pads when any pad is held (RIB-003, preserving pressure, scale semitones, and slice
-//     locks); when no pad is held, it falls back to ribbon.applyTo (HeldPads = none, SelectedTrack = selected track,
-//     AllTracks = all 16 tracks, with nominal velocity 100 when never pressed), also under HOLD (the latched rate). Running:
+//   - REPEAT repeats the held pads (RIB-003, preserving pressure, scale semitones, and slice locks). HOLD keeps
+//     the rate available for later pad presses. With HOLD off and the strip touched, REPEAT can instead fall back
+//     to the selected track or all tracks according to ribbon.applyTo. Running:
 //     hits on the pattern's grid (k · interval from the pass start, every pass start a grid line: odd lengths,
 //     CONTINUE switches; the sequencer's frame rounding); stopped: free-running from the moment REPEAT became active
 //     (first hit one interval later; the pad hit itself is the first note). A rate change applies from the last hit.
@@ -109,12 +109,13 @@ public:
     }
     // Step 6, before the router: this block's REPEAT hits (frame-accurate), at most kMaxHits; returns the count.
     void stopRepeats() noexcept;
-    int collectHits(const BlockContext&, std::span<notes::NoteEvent, kMaxHits> out) noexcept;
+    int collectHits(const BlockContext&, std::span<notes::NoteEvent, kMaxHits> out,
+                    std::span<const notes::NoteEvent> pending = {}) noexcept;
     template <class Sink> // NoteRouter (push(const NoteEvent&) → bool) or a test sink
-    void collect(const BlockContext& ctx, Sink& sink) noexcept
+    void collect(const BlockContext& ctx, Sink& sink, std::span<const notes::NoteEvent> pending = {}) noexcept
     {
         std::array<notes::NoteEvent, kMaxHits> hits;
-        const int n = collectHits(ctx, hits);
+        const int n = collectHits(ctx, hits, pending);
         for (int i = 0; i < n; ++i)
             if (! sink.push(hits[static_cast<std::size_t>(i)]))
                 ++dropped_;

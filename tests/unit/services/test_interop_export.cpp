@@ -385,6 +385,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     track.lfo.envelopeDestination = "fx3.p1";
     track.lfo.envelopeDepth = 31;
     source->settings.masterKey = 9;
+    source->scenes[1].stockEnvelopeTiming = true;
     source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
     auto stock = exportOf(*source, nullptr);
     auto extra = makeProjectSidecar(*source, stock.tree);
@@ -406,6 +407,8 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
     CHECK(project->settings.masterKey == 9);
+    CHECK_FALSE(project->stockEnvelopeTiming(0));
+    CHECK(project->stockEnvelopeTiming(1));
     REQUIRE(project->scenes[0].patterns[0].lock(0, 0, model::LockSlot::Fx3P1) != nullptr);
 
     track.pan = 42;

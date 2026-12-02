@@ -191,6 +191,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     {
         if ((cap & kCapturePads) != 0)
         {
+            if (release) // This pad may have started a note before the screen captured it.
+                perf_.padRelease(hal::indexOf(c) - 1);
             shell_.forward(e, nowMs);
             return;
         }

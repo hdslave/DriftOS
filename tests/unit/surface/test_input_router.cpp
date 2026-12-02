@@ -464,6 +464,29 @@ TEST_CASE("ext keys: undo / redo, TAP, NUDGE")
     CHECK(r.perf.nudging() == 0);
 }
 
+TEST_CASE("pads released after screen capture still stop ribbon repeats", "[ribbon]")
+{
+    Rig r;
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::StripMode); // from PITCH to REPEAT
+    r.tap(Control::StripHold);
+    r.ev(Kind::Touch, Control::Strip, 112);
+    r.ev(Kind::Release, Control::Strip, 112);
+    r.press(Control::Pad1);
+    r.press(Control::Pad2);
+    CHECK(r.playedTracks() == std::vector<int> {0, 1});
+    REQUIRE(r.engine->ribbon().heldTracks() == 0x3);
+    r.shell.capture = surface::kCapturePads;
+    r.release(Control::Pad1);
+    r.release(Control::Pad2);
+    CHECK(r.playedTracks().empty());
+    CHECK(r.shell.forwardedControl(Control::Pad1));
+    CHECK(r.shell.forwardedControl(Control::Pad2));
+    CHECK(r.engine->ribbon().heldTracks() == 0);
+    runBlocks(*r.engine, 1);
+    CHECK_FALSE(r.engine->ribbon().repeating());
+}
+
 TEST_CASE("direct pads: the fast path sounds the pad, the surface only selects; PATTERN held or a capturing screen "
           "silence the engine's pads")
 {

@@ -196,9 +196,10 @@ public:
 private:
     template <typename Get> EnvelopeModel shapeOf(Get get) const
     {
-        return shape(get, host_->state());
+        const auto& state = host_->state();
+        return shape(get, state, host_->values().stockEnvelopeTiming(state.trackScope()));
     }
-    template <typename Get> static EnvelopeModel shape(Get get, const UiState& st)
+    template <typename Get> static EnvelopeModel shape(Get get, const UiState& st, bool stockTiming)
     {
         EnvelopeModel m;
         const bool sync = get("env.sync", 0) >= 0.5f;
@@ -210,8 +211,8 @@ private:
         m.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm);
         m.holdInf = env::isInfinite(env::EnvStage::Hold, ih);
         m.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
-        m.holdS = m.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm);
-        m.releaseS = m.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm);
+        m.holdS = m.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm, stockTiming);
+        m.releaseS = m.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm, stockTiming);
         m.decayS = static_cast<float>(env::decaySeconds(static_cast<int>(std::lround(get("env.decay", 0)))));
         const float sustain = std::clamp(get("env.sustain", 0) / 127.0f, 0.0f, 1.0f);
         m.sustainGain = sustain * sustain;
@@ -222,7 +223,8 @@ private:
     }
 
     // Seconds → the nearest display index of a stage (a drag past the plot's right end = INFINITY).
-    static float indexFor(env::EnvStage stage, float seconds, bool sync, double bpm, bool pastEnd) noexcept
+    static float indexFor(env::EnvStage stage, float seconds, bool sync, double bpm, bool pastEnd,
+                          bool stockTiming = false) noexcept
     {
         if (pastEnd && env::hasInfinity(stage))
             return env::kInfinityIndex;
@@ -230,7 +232,7 @@ private:
         float bestD = 1e9f;
         for (int i = 0; i <= env::kMaxFiniteIndex; ++i)
         {
-            const float d = std::fabs(env::envSeconds(stage, static_cast<std::uint8_t>(i), sync, bpm) - seconds);
+            const float d = std::fabs(env::envSeconds(stage, static_cast<std::uint8_t>(i), sync, bpm, stockTiming) - seconds);
             if (d < bestD)
                 bestD = d, best = i;
         }
@@ -244,6 +246,7 @@ private:
         const auto& plot = EnvelopeEditor::kPlot;
         const float s = std::max(0.0f, (x - plot.x) / plot.w * m.windowS);
         const bool pastEnd = x > plot.right();
+        const bool stockTiming = host_->values().stockEnvelopeTiming(host_->state().trackScope(t));
         if (h == 0)
         {
             setTrackParam(*host_, "env.attack", t, indexFor(env::EnvStage::Attack, s, m.sync, bpm, false));
@@ -252,11 +255,11 @@ private:
                 setTrackParam(*host_, "env.velocity", t, std::round(level * 127));
         }
         else if (h == 1)
-            setTrackParam(*host_, kStageIds[1], t, indexFor(env::EnvStage::Hold, s, m.sync, bpm, pastEnd));
+            setTrackParam(*host_, kStageIds[1], t, indexFor(env::EnvStage::Hold, s, m.sync, bpm, pastEnd, stockTiming));
         else
             setTrackParam(*host_, kStageIds[2], t,
                               indexFor(env::EnvStage::Release, std::max(0.0f, s - std::max(m.attackS, m.holdS)), m.sync,
-                                       bpm, pastEnd));
+                                       bpm, pastEnd, stockTiming));
     }
 
     // SETTING: the popup of Attack Curve, Release Curve and Retrigger (env.attackCurve, env.releaseCurve,

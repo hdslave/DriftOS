@@ -212,7 +212,14 @@ void Ribbon::setHold(bool on) noexcept
         return;
     hold_ = on;
     if (! on)
+    {
         releaseAll(); // `releaseParameters`: values return to base
+        if (mode_ == Mode::Repeat && ! contact_)
+        {
+            repeatActive_ = false;
+            deferred_ = catchUp_ = 0;
+        }
+    }
 }
 
 void Ribbon::setApplyTo(ApplyTo a) noexcept
@@ -333,6 +340,8 @@ std::uint16_t Ribbon::repeatTargets() const noexcept
 {
     if (held_ != 0)
         return held_;
+    if (hold_) // HOLD retains the rate; only a held pad can use it.
+        return 0;
     switch (applyTo_)
     {
         case ApplyTo::HeldPads: return 0;
@@ -352,7 +361,8 @@ void Ribbon::stopRepeats() noexcept
     deferred_ = catchUp_ = 0;
 }
 
-int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMaxHits> out) noexcept
+int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMaxHits> out,
+                        std::span<const notes::NoteEvent> pending) noexcept
 {
     const int p = effectivePosition();
     const bool engaged = mode_ == Mode::Repeat && p >= 0;
@@ -405,6 +415,22 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
     if (now == 0)
         return 0;
 
+    auto heldAtHit = held_;
+    if (hold_ && hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
+    {
+        auto remaining = heldCount_;
+        // The router applies lifts later in this block. At the repeat frame, count only pads still held.
+        for (const auto& e : pending)
+        {
+            if (e.source != notes::NoteSource::Pad || e.frame > hitFrame || e.track >= kTracks ||
+                (e.kind != notes::NoteKind::Off && ! e.padReleased))
+                continue;
+            auto& count = remaining[e.track];
+            if (count > 0 && --count == 0)
+                heldAtHit = static_cast<std::uint16_t>(heldAtHit & ~(1u << e.track));
+        }
+    }
+
     int n = 0;
     for (int t = 0; t < kTracks; ++t)
     {
@@ -413,7 +439,9 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
         const auto ti = static_cast<std::size_t>(t);
         const auto bit = static_cast<std::uint16_t>(1u << t);
         const bool first = (deferred_ & bit) != 0, late = hitFrame < 0;
-        const bool isHeld = (held_ & bit) != 0;
+        const bool isHeld = (heldAtHit & bit) != 0;
+        if (hold_ && ! first && ! isHeld)
+            continue;
         // the pad's own hit is that note (no flam); a quantised press has none, and unheld targets have no pad hit
         if (! first && isHeld && sincePress_[ti] - kBlockFrames + hitFrame < 0.5 * interval)
             continue;

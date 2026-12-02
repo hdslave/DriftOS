@@ -486,6 +486,109 @@ TEST_CASE("ribbon.repeat: HOLD keeps the rate after the release while a pad is h
     CHECK(h.events.size() == before); // RIB-003: only while a pad is held
 }
 
+TEST_CASE("ribbon.repeat: HOLD cannot repeat unheld tracks", "[ribbon]")
+{
+    const auto target = GENERATE(ApplyTo::SelectedTrack, ApplyTo::AllTracks);
+    const bool playing = GENERATE(false, true);
+    auto r = makeRibbon();
+    r.setMode(Mode::Repeat);
+    r.setApplyTo(target);
+    r.setHold(true);
+    r.onStrip(112, true); // 1/32
+    r.onStrip(112, false);
+    engine::notes::PadState pads;
+    pads.selected = 4;
+    long n = 0;
+    auto advance = [&] {
+        Hits h;
+        for (long end = n + 150; n < end; ++n)
+            r.collect(block(n, 120.0, playing), h);
+        std::uint16_t mask = 0;
+        for (const auto& e : h.events)
+            mask = static_cast<std::uint16_t>(mask | (1u << e.track));
+        return mask;
+    };
+    auto pad = [&](int track, bool down) {
+        const auto e = padEvent(track, down);
+        r.observe(std::span<const NoteEvent>(&e, 1), pads);
+    };
+    auto navigate = [&](engine::notes::PadMode mode) {
+        pads.mode = mode;
+        ++pads.selected;
+        r.observe({}, pads);
+        CHECK(advance() == 0);
+    };
+
+    pad(0, true);
+    pad(1, true);
+    CHECK(advance() == 0x3);
+    pad(0, false);
+    CHECK(advance() == 0x2);
+    pad(1, false);
+    for (const auto mode : {engine::notes::PadMode::Track, engine::notes::PadMode::Mute,
+                           engine::notes::PadMode::Slice, engine::notes::PadMode::Scale})
+        navigate(mode);
+    CHECK(r.ledMask() != 0);
+    pad(1, true);
+    CHECK(advance() == 0x2);
+    pad(1, false);
+    r.setHold(false);
+    CHECK(r.ledMask() == 0);
+    CHECK(advance() == 0);
+    r.setHold(true);
+    CHECK(advance() == 0);
+    pad(1, true);
+    CHECK(advance() == 0);
+}
+
+TEST_CASE("ribbon.repeat: HOLD respects releases at the repeat frame", "[ribbon]")
+{
+    auto r = makeRibbon(40976.0); // 1/32 is 2561 frames at 120 BPM, frame 1 of block 40
+    r.setMode(Mode::Repeat);
+    r.setHold(true);
+    r.setApplyTo(ApplyTo::AllTracks);
+    r.onStrip(112, true);
+    r.onStrip(112, false);
+    press(r, 0, true);
+    press(r, 1, true);
+    Hits h;
+    for (long n = 0; n < 40; ++n)
+        r.collect(block(n, 120.0, false), h);
+    REQUIRE(h.events.empty());
+
+    const auto releases = std::array {padEvent(0, false, 0, 1), padEvent(1, false, 0, 2)};
+    r.collect(block(40, 120.0, false), h, releases);
+    REQUIRE(h.events.size() == 1);
+    CHECK(h.events[0].track == 1);
+    CHECK(h.events[0].frame == 1);
+    r.observe(releases, {});
+
+    h.events.clear();
+    for (long n = 41; n < 130; ++n)
+        r.collect(block(n, 120.0, false), h);
+    CHECK(h.events.empty());
+}
+
+TEST_CASE("ribbon.repeat: disabling HOLD cancels its queued grid hit after the strip is released", "[ribbon]")
+{
+    auto r = makeRibbon();
+    r.setMode(Mode::Repeat);
+    r.setHold(true);
+    r.onStrip(112, true);
+    r.onStrip(112, false);
+    Pending pending;
+    pending.events.push_back(padEvent(5, true)); // after the catch-up window, before the next 1/32 line
+    r.quantizePadHits(block(30, 120.0, true), pending);
+    REQUIRE(pending.events.empty());
+    REQUIRE(r.heldTracks() == (1u << 5));
+    r.setHold(false);
+    r.setHold(true);
+    Hits h;
+    for (long n = 30; n < 95; ++n)
+        r.collect(block(n, 120.0, true), h);
+    CHECK(h.events.empty());
+}
+
 TEST_CASE("ribbon.repeat: a repeat replays the held pad's scale note (SCALE pad mode)", "[ribbon]")
 {
     auto r = makeRibbon();

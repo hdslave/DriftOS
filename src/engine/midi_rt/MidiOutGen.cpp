@@ -247,25 +247,34 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     }
 }
 
-void MidiStage::recordScalePadHits(const BlockContext& ctx) noexcept
+void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept
 {
     const auto& router = engine_->router();
     const auto& pads = router.padState();
     const int scene = router.scene(), track = pads.selected;
     const auto& settings = router.settings(scene, track);
-    if (pads.mode != notes::PadMode::Scale || ! isNoteOut(settings.type))
+    const bool sample = settings.type == model::TrackType::Sample;
+    if (pads.mode != notes::PadMode::Scale || (! sample && ! isNoteOut(settings.type)))
     {
         if (scalePadHits_.track >= 0)
             scalePadHits_ = {};
         return;
     }
 
-    if (scalePadHits_.track != track || scalePadHits_.scene != scene ||
-        scalePadHits_.scaleType != settings.midiScaleType || scalePadHits_.root != settings.midiRoot ||
-        scalePadHits_.window != settings.midiWindow || scalePadHits_.degreeOffset != settings.midiDegreeOffset)
+    const int scaleType = sample ? settings.scaleType : settings.midiScaleType;
+    const int root = sample ? settings.keyShift : settings.midiRoot;
+    const int window = sample ? settings.window : settings.midiWindow;
+    const int degreeOffset = sample ? 0 : settings.midiDegreeOffset;
+    if (scalePadHits_.track != track || scalePadHits_.scene != scene || scalePadHits_.trackType != settings.type ||
+        scalePadHits_.scaleType != scaleType || scalePadHits_.root != root || scalePadHits_.window != window ||
+        scalePadHits_.degreeOffset != degreeOffset)
+        scalePadHits_ = {{}, scene, track, scaleType, root, window, degreeOffset, settings.type};
+
+    if (sample)
     {
-        scalePadHits_ = {{}, scene, track, settings.midiScaleType, settings.midiRoot, settings.midiWindow,
-                         settings.midiDegreeOffset};
+        for (auto mask = sampleScaleHits; mask != 0; mask &= static_cast<std::uint16_t>(mask - 1u))
+            scalePadHits_.blocks[static_cast<std::size_t>(__builtin_ctz(mask))] = ctx.blockIndex + 1;
+        return;
     }
 
     constexpr int kKeysPerWord = 64;
@@ -319,7 +328,7 @@ void MidiStage::publishPadChannelPressure(std::uint32_t ports) noexcept
     padChannelPressure_ = next;
 }
 
-void MidiStage::processOut(const BlockContext& ctx) noexcept
+void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept
 {
     if (engine_ == nullptr)
         return;
@@ -348,7 +357,7 @@ void MidiStage::processOut(const BlockContext& ctx) noexcept
     }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);
-    recordScalePadHits(ctx); // show sequenced notes even when external MIDI output is disabled
+    recordScalePadHits(ctx, sampleScaleHits); // show sequenced notes even when external MIDI output is disabled
     publishPadChannelPressure(ports);
     const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
                               out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};

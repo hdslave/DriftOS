@@ -475,18 +475,18 @@ void Engine::publishFeed() noexcept
 
 void Engine::processBlock() noexcept
 {
-    stepDrain();      // 1
-    stepInputs();     // 2
-    stepMidiIn();     // 3
-    stepTransport();  // 4–5 (the sync correction runs inside the transport's advance)
-    stepProducers();  // 6
-    stepModulation(); // 7
-    stepMidiOut();    // 8
-    stepTracks();     // 9
-    stepSend();       // 10
-    stepMaster();     // 11
-    stepOutputs();    // 12
-    stepTaps();       // 13 (14: the events are pushed by the stages as they happen)
+    stepDrain();                                   // 1
+    stepInputs();                                  // 2
+    stepMidiIn();                                  // 3
+    stepTransport();                               // 4–5 (the sync correction runs inside the transport's advance)
+    const auto sampleScaleHits = stepProducers();  // 6
+    stepModulation();                              // 7
+    midi_.processOut(ctx_, sampleScaleHits);       // 8
+    stepTracks();                                  // 9
+    stepSend();                                    // 10
+    stepMaster();                                  // 11
+    stepOutputs();                                 // 12
+    stepTaps();                                    // 13 (14: the events are pushed by the stages as they happen)
     accumulateFeed();
     ++ctx_.blockIndex;
 }
@@ -523,8 +523,6 @@ void Engine::stepInputs() noexcept
 
 void Engine::stepMidiIn() noexcept { midi_.processIn(ctx_); }
 
-void Engine::stepMidiOut() noexcept { midi_.processOut(ctx_); }
-
 void Engine::stepTransport() noexcept
 {
     auto& b = *b_;
@@ -545,7 +543,7 @@ void Engine::stepTransport() noexcept
         activateScene(b.timing.scene);
 }
 
-void Engine::stepProducers() noexcept
+std::uint16_t Engine::stepProducers() noexcept
 {
     auto& b = *b_;
     const auto& tm = b.timing;
@@ -554,10 +552,17 @@ void Engine::stepProducers() noexcept
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     sequencer_.collect(ctx_, b.timing, router_);
     perf_.process(ctx_, b.timing, router_);
-    ribbon_.collect(ctx_, router_);
+    ribbon_.collect(ctx_, router_, router_.pendingEvents());
+    const auto& pads = router_.padState();
+    auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
+                            ? &sources_.sample(pads.selected)
+                            : nullptr;
+    if (scaleSample != nullptr)
+        scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     router_.process();
     perf_.afterRouter(router_);
-    ribbon_.observe(router_.blockEvents(), router_.padState());
+    ribbon_.observe(router_.blockEvents(), pads);
+    return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
 }
 
 void Engine::stepModulation() noexcept

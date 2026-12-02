@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace engine::sources
 {
@@ -56,6 +57,9 @@ public:
     int playingSlice() const noexcept { return voice_.mainActive() ? noteSlice_ : -1; } // −1 = whole region / idle
     void push(const notes::NoteEvent&) noexcept override;
     void allNotesOff(int frame) noexcept override;
+    // Collect sequenced pad flashes during NoteRouter::process, using the selected SAMPLE track's scale.
+    void beginScalePadHits(std::span<const std::int8_t> pads) noexcept;
+    std::uint16_t endScalePadHits() noexcept;
     void stopPlayback(bool loopsOnly) noexcept { voice_.stopPlayback(loopsOnly); }
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
     void stop() noexcept;           // TRK-002 (type change): the sounding note fades out over 2 ms
@@ -88,6 +92,7 @@ private:
                      const std::uint8_t* change) noexcept;
     voice::PlaybackParams withNoteSlice(voice::PlaybackParams p) const noexcept; // the sounding slice's region
     bool applySlice(voice::PlaybackParams& p, int slice) const noexcept;
+    void recordScaleHit(const notes::NoteEvent& e, float relativeCents) noexcept;
 
     mod::AmpEnvelopeBank* bank_ = nullptr;
     int lane_ = 0;
@@ -97,6 +102,8 @@ private:
     float basePitch_ = 0.0f;
     std::array<Start, kMaxStarts> starts_; // written before read
     int numStarts_ = 0;
+    std::span<const std::int8_t> scalePads_ {};
+    std::uint16_t scalePadHits_ = 0;
     const voice::SliceMap* sliceMap_ = nullptr;
     int heldSlice_ = -1, liveSlice_ = -1, noteSlice_ = -1; // Hold lock, last pad slice (REPEAT hits), sounding
     alignas(16) float gain_[kBlockFrames] {};

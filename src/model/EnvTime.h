@@ -61,8 +61,8 @@ constexpr bool isInfinite(EnvStage s, std::uint8_t index) noexcept
 }
 
 // ENV-002/003: the stage's length in seconds; +infinity for INFINITY. `bpm` is read only when `sync` (clamped 20–999).
-float envSeconds(EnvStage, std::uint8_t index, bool sync, double bpm) noexcept;
-double envSecondsExact(EnvStage, std::uint8_t index, bool sync, double bpm) noexcept; // the same in double (tables)
+float envSeconds(EnvStage, std::uint8_t index, bool sync, double bpm, bool stockTiming = false) noexcept;
+double envSecondsExact(EnvStage, std::uint8_t index, bool sync, double bpm, bool stockTiming = false) noexcept;
 
 // ENV-003, ours: 1/64, 1/32, 1/16T, 1/16, 1/8T, 1/16D, 1/8, 1/4T, 1/8D, 1/4, 1/4D, 1/2, 1/2D, 1 bar, 2 bars, 4 bars.
 int syncStep(std::uint8_t index) noexcept; // index × 16 / 128 → 0–15 (finite indices)
@@ -73,10 +73,14 @@ const char* syncLabel(int step) noexcept;  // "1/64" … "4 BAR"
 double storedFromIndex(EnvStage, std::uint8_t index) noexcept;
 std::uint8_t indexFromStored(EnvStage, double) noexcept; // hold / release ≥ 1.0 → 128; attack ≥ 1.0 → 127
 
+// Peak gain for the AMP ENVELOPE VELOCITY control (before per-note velocity).
+float velocityGain(int index) noexcept;
+
 // Optional amp decay reaches −60 dB in this many seconds. Index 0 disables it.
 double decaySeconds(int index) noexcept;
 
 // Caption text of a stage value: "0 ms", "0.5 ms", "132 ms", "1.25 s", "32.0 s", "INF", or the sync label. Returns the
 // number of characters written (snprintf semantics); no allocation.
-int formatEnvTime(EnvStage, std::uint8_t index, bool sync, char* buf, int bufSize) noexcept;
+int formatEnvTime(EnvStage, std::uint8_t index, bool sync, char* buf, int bufSize, bool stockTiming = false,
+                  double bpm = 120.0) noexcept;
 } // namespace model::ampenv

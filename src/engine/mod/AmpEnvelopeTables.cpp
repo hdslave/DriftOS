@@ -2,6 +2,7 @@
 
 #include "base/Limits.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::mod
@@ -53,6 +54,10 @@ void AmpEnvTables::prepare(double sampleRate) noexcept
             framesOf(model::ampenv::envSecondsExact(EnvStage::Hold, idx, false, 120.0), sampleRate_);
         release_[static_cast<std::size_t>(i)] =
             releaseSegment(model::ampenv::envSecondsExact(EnvStage::Release, idx, false, 120.0), sampleRate_);
+        const auto stockSeconds = model::ampenv::envSecondsExact(EnvStage::Hold, idx, false, 120.0, true);
+        stockSeconds_[idx] = stockSeconds;
+        stockHold_[idx] = framesOf(stockSeconds, sampleRate_);
+        stockRelease_[idx] = releaseSegment(stockSeconds, sampleRate_);
     }
     bpm_ = 0.0;
     setTempo(120.0);
@@ -83,17 +88,23 @@ AmpEnvTables::Segment AmpEnvTables::attack(std::uint8_t index, bool sync) const 
     return sync ? syncAttack_[static_cast<std::size_t>(model::ampenv::syncStep(index))] : attack_[index];
 }
 
-std::int32_t AmpEnvTables::hold(std::uint8_t index, bool sync) const noexcept
+std::int32_t AmpEnvTables::hold(std::uint8_t index, bool sync, bool stockTiming) const noexcept
 {
     if (index >= model::ampenv::kInfinityIndex)
         return kInfinite;
+    if (stockTiming)
+        return sync ? framesOf(stockSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)), sampleRate_)
+                    : stockHold_[index];
     return sync ? syncHold_[static_cast<std::size_t>(model::ampenv::syncStep(index))] : hold_[index];
 }
 
-AmpEnvTables::Segment AmpEnvTables::release(std::uint8_t index, bool sync) const noexcept
+AmpEnvTables::Segment AmpEnvTables::release(std::uint8_t index, bool sync, bool stockTiming) const noexcept
 {
     if (index >= model::ampenv::kInfinityIndex)
         return release_[model::ampenv::kInfinityIndex];
+    if (stockTiming)
+        return sync ? releaseSegment(stockSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)), sampleRate_)
+                    : stockRelease_[index];
     return sync ? syncRelease_[static_cast<std::size_t>(model::ampenv::syncStep(index))] : release_[index];
 }
 } // namespace engine::mod

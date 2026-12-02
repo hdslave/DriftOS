@@ -1,7 +1,6 @@
 #include "engine/mod/AmpEnvelopeBank.h"
 
-#include "dsp/GainLaw.h"
-
+#include <cmath>
 #include <cstring>
 
 namespace engine::mod
@@ -38,7 +37,7 @@ template <int N> void AmpEnvelopeLanes<N>::prepare(double sampleRate) noexcept
         decayFactors_[static_cast<std::size_t>(i)] = static_cast<float>(
             std::pow(0.001, 1.0 / (rate * model::ampenv::decaySeconds(i))));
     for (int i = 0; i < 128; ++i)
-        peakGain_[static_cast<std::size_t>(i)] = dsp::GainLaw::gain(i);
+        peakGain_[static_cast<std::size_t>(i)] = model::ampenv::velocityGain(i);
     for (int lane = 0; lane < N; ++lane)
     {
         base_[static_cast<std::size_t>(lane)] = AmpEnvParams {};
@@ -297,7 +296,8 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     if (p.velocitySensitive) // PLY-041 / ENV-005: the ceiling scaled by (vel/127)²
         peak *= static_cast<float>(e.velocity) * static_cast<float>(e.velocity) * kVelocityScale;
     const auto hold = tables_.hold(
-        static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Hold, e.lockHold >= 0 ? e.lockHold : p.hold)), p.sync);
+        static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Hold, e.lockHold >= 0 ? e.lockHold : p.hold)),
+        p.sync, p.stockTiming);
     holdEnd_[i] = hold;
     if (p.bypass) // the peak and HOLD are still the note's: a live bypass off returns to them
     {
@@ -427,7 +427,7 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
     const float from = level_[i];
     const auto idx = static_cast<std::uint8_t>(
         modulated(lane, AmpEnvField::Release, lockedRelease_[i] >= 0 ? lockedRelease_[i] : p.release));
-    const auto seg = tables_.release(idx, p.sync);
+    const auto seg = tables_.release(idx, p.sync, p.stockTiming);
     if (seg.frames == AmpEnvTables::kInfinite) // RELEASE = INFINITY: never completes (the voice ends with the sample)
         setConst(lane, AmpEnvStage::Release, from, AmpEnvTables::kInfinite);
     else if (! (from > 0.0f))

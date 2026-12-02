@@ -45,6 +45,11 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
     return static_cast<float>(v ? *v : p->defaultValue);
 }
 
+bool ModelParamSource::stockEnvelopeTiming(std::uint16_t scope) const noexcept
+{
+    return bus_.project().stockEnvelopeTiming(scope >> 4);
+}
+
 void ModelParamSource::set(std::string_view key, std::uint16_t scope, float value)
 {
     const auto* p = params::find(key);

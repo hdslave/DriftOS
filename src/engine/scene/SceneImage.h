@@ -89,5 +89,5 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
 // MASTER route = MASTER); INSERT ORDER is the route mode PRE / POST, else the send mode (0 PRE FX, 1 POST FX).
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;
 // One track's part (tests, the track copy / swap operations).
-TrackImage trackImageOf(const model::Track& track) noexcept;
+TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false) noexcept;
 } // namespace engine::scene

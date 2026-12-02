@@ -1,7 +1,9 @@
 #include "model/EnvTime.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 
 namespace model::ampenv
@@ -17,6 +19,24 @@ constexpr const char* kSyncLabels[kSyncSteps] = {
     "1/64", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8",   "1/4T",
     "1/8D", "1/4",  "1/4D",  "1/2",  "1/2D", "1 BAR", "2 BAR", "4 BAR",
 };
+// HOLD and RELEASE from stock 1.60 audio measurements with generated tones. The two stages
+// share the curve. SYNC stretches it by the ratio between the reference tempo and the current tempo.
+constexpr struct { int index, milliseconds; } kStockTiming[] = {
+    {0, 0}, {20, 125}, {30, 250}, {60, 1000}, {92, 2000}, {96, 2250}, {110, 4000}, {126, 8000},
+};
+
+double stockSeconds(std::uint8_t index) noexcept
+{
+    const int i = std::min<int>(index, kStockTiming[std::size(kStockTiming) - 1].index);
+    for (std::size_t k = 1; k < std::size(kStockTiming); ++k)
+    {
+        const auto [a, x] = kStockTiming[k - 1];
+        const auto [b, y] = kStockTiming[k];
+        if (i <= b)
+            return (x + static_cast<double>((i - a) * (y - x)) / (b - a)) / 1000.0;
+    }
+    return static_cast<double>(kStockTiming[std::size(kStockTiming) - 1].milliseconds) / 1000.0;
+}
 } // namespace
 
 std::uint8_t clampIndex(EnvStage s, float value) noexcept
@@ -44,10 +64,12 @@ const char* syncLabel(int step) noexcept
     return kSyncLabels[step < 0 ? 0 : (step >= kSyncSteps ? kSyncSteps - 1 : step)];
 }
 
-double envSecondsExact(EnvStage s, std::uint8_t index, bool sync, double bpm) noexcept
+double envSecondsExact(EnvStage s, std::uint8_t index, bool sync, double bpm, bool stockTiming) noexcept
 {
     if (isInfinite(s, index))
         return std::numeric_limits<double>::infinity();
+    if (stockTiming && hasInfinity(s))
+        return stockSeconds(index) * (sync ? 120.0 / std::clamp(bpm, 20.0, 999.0) : 1.0);
     if (index > kMaxFiniteIndex)
         index = kMaxFiniteIndex;
     if (sync)
@@ -61,9 +83,9 @@ double envSecondsExact(EnvStage s, std::uint8_t index, bool sync, double bpm) no
     return r.minSeconds * std::pow(r.maxSeconds / r.minSeconds, static_cast<double>(index) / kMaxFiniteIndex);
 }
 
-float envSeconds(EnvStage s, std::uint8_t index, bool sync, double bpm) noexcept
+float envSeconds(EnvStage s, std::uint8_t index, bool sync, double bpm, bool stockTiming) noexcept
 {
-    return static_cast<float>(envSecondsExact(s, index, sync, bpm));
+    return static_cast<float>(envSecondsExact(s, index, sync, bpm, stockTiming));
 }
 
 namespace
@@ -88,19 +110,37 @@ std::uint8_t indexFromStored(EnvStage s, double v) noexcept
     return static_cast<std::uint8_t>(r > kMaxFiniteIndex ? kMaxFiniteIndex : r);
 }
 
+float velocityGain(int index) noexcept
+{
+    // Calibrated at Drive zero with generated tones. Index 127 is unity, as with the envelope bypassed.
+    constexpr float kAt1 = 0.00316228f;
+    constexpr float kAt8 = kAt1 + 7 * 0.001f;
+    constexpr float kAt14 = kAt8 + 6 * 0.003f;
+    constexpr float kAt19 = kAt14 + 5 * 0.006f;
+    if (index <= 0)
+        return 0.0f;
+    if (index <= 8)
+        return kAt1 + static_cast<float>(index - 1) * 0.001f;
+    if (index <= 14)
+        return kAt8 + static_cast<float>(index - 8) * 0.003f;
+    if (index <= 19)
+        return kAt14 + static_cast<float>(index - 14) * 0.006f;
+    return kAt19 + (1.0f - kAt19) * (static_cast<float>(std::min(index, 127) - 19) / 108.0f);
+}
+
 double decaySeconds(int index) noexcept
 {
     return index <= 0 ? 0.0 : 0.01 * std::pow(1000.0, (std::min(index, 127) - 1) / 126.0);
 }
 
-int formatEnvTime(EnvStage s, std::uint8_t index, bool sync, char* buf, int bufSize) noexcept
+int formatEnvTime(EnvStage s, std::uint8_t index, bool sync, char* buf, int bufSize, bool stockTiming, double bpm) noexcept
 {
     const auto n = static_cast<std::size_t>(bufSize > 0 ? bufSize : 0);
     if (isInfinite(s, index))
         return std::snprintf(buf, n, "INF");
-    if (sync)
+    if (sync && (! stockTiming || ! hasInfinity(s)))
         return std::snprintf(buf, n, "%s", syncLabel(syncStep(index)));
-    const double t = envSecondsExact(s, index, false, 120.0);
+    const double t = envSecondsExact(s, index, sync, bpm, stockTiming);
     if (t < 0.01)
         return t == 0.0 ? std::snprintf(buf, n, "0 ms") : std::snprintf(buf, n, "%.1f ms", t * 1000.0);
     if (t < 1.0)

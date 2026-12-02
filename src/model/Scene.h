@@ -41,6 +41,7 @@ struct Scene
     EffectSlot masterFx {};
     SceneRouting routing {};
     std::optional<AfsSettings> afs {}; // none = the project's
+    std::optional<bool> stockEnvelopeTiming {}; // none = use the project origin
     Unknown unknown {};
     friend bool operator== (const Scene&, const Scene&) = default;
 };

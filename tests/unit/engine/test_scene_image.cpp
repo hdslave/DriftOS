@@ -112,6 +112,22 @@ TEST_CASE("scene.image: scale pads retain negative pitch windows after install",
     CHECK(engine::notes::scalePadSemitones(e->router().settings(0, 1), 0) == -32);
 }
 
+TEST_CASE("scene.image: the stock envelope timing follows project origin", "[engine][scene][ampenv]")
+{
+    auto e = makeEngine();
+    auto p = model::newProject();
+    CHECK_FALSE(engine::scene::buildSceneImage(*p, 0, e->fx())->tracks[0].env.stockTiming);
+    p->origin.format = "sp16-prj";
+    p->origin.sourceVersion = 3;
+    auto im = engine::scene::buildSceneImage(*p, 0, e->fx());
+    e->installScene(*im);
+    CHECK(e->envelope(0, 0).stockTiming);
+    CHECK(e->sources().envelopes().params(0).stockTiming);
+    p->scenes[0].stockEnvelopeTiming = false;
+    CHECK_FALSE(engine::scene::buildSceneImage(*p, 0, e->fx())->tracks[0].env.stockTiming);
+    CHECK(engine::scene::buildSceneImage(*p, 1, e->fx())->tracks[0].env.stockTiming);
+}
+
 TEST_CASE("scene.image: install fills the per-scene tables", "[engine][scene]")
 {
     auto e = makeEngine();

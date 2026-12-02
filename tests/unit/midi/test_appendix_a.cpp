@@ -2,6 +2,7 @@
 // after the row. A.1 rows whose storage is the model's (project / machine settings) check the model's default and
 // the engine's behaviour for the setting; A.2 rows check the routing of midi/Merge; A.3 / A.4 drive the engine.
 #include "MidiRig.h"
+#include "dsp/SampleBuffer.h"
 #include "engine/bridge/ParamApply.h"
 #include "midi/Merge.h"
 #include "midi/Profiles.h"
@@ -847,6 +848,77 @@ TEST_CASE("MIDI SCALE reports the selected track's sequenced pitches", "[scale-l
     CHECK(hits.track == 1);
     CHECK(hits.blocks[0] == r.e->blocks());
     router.setPadMode(engine::notes::PadMode::Play);
+    r.blocks(1);
+    CHECK(hits.track == -1);
+}
+
+TEST_CASE("sample SCALE flashes the pitches of sequenced sample notes", "[scale-lamps]")
+{
+    using engine::notes::PadMode;
+    using engine::notes::TrackField;
+    using engine::voice::PlaybackField;
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(
+        dsp::allocateSampleBuffer(4096, 1, kRate));
+    REQUIRE(sample);
+    Rig r;
+    auto& router = r.e->router();
+    router.setPadMode(PadMode::Scale);
+    router.setSelected(1);
+    r.e->setPlaybackField(0, 1, PlaybackField::Pitch, -2.0f);
+    const auto& hits = r.midi().scalePadHits();
+    const auto last = [&](int pad) { return hits.blocks[static_cast<std::size_t>(pad)]; };
+    r.press(1, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    CHECK(last(0) == 0); // no sample loaded
+
+    dsp::retain(sample.get()); // the engine owns the slot reference
+    r.e->setSample(0, 1, sample.get());
+    r.press(1, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    CHECK(hits.track == 1);
+    CHECK(last(0) == r.e->blocks()); // the track's base pitch
+
+    std::array<float, model::kLockSlotCount> values {};
+    std::array<std::uint8_t, model::kLockSlotCount> changes {};
+    const auto pitch = static_cast<std::size_t>(model::LockSlot::Pitch);
+    values[pitch] = 2;
+    changes[pitch] = static_cast<std::uint8_t>(model::LockChange::Hold);
+    const engine::notes::LockSet locks {std::uint64_t {1} << pitch, values.data(), changes.data()};
+    engine::notes::NoteEvent step;
+    step.track = 1;
+    step.velocity = 100;
+    step.source = NoteSource::Sequencer;
+    step.locks = &locks;
+    REQUIRE(router.push(step));
+    r.blocks(1);
+    CHECK(last(4) == r.e->blocks()); // locked pitch +2 st is four semitones above the track
+    r.press(1, 0, 100, NoteSource::Retrigger);
+    r.blocks(1);
+    CHECK(last(4) == r.e->blocks()); // lock with HOLD still applies
+    r.press(1, 0, 100, NoteSource::Sequencer, NoteKind::Half);
+    r.blocks(1);
+    CHECK(last(4) == r.e->blocks()); // HALF flashes the note already sounding
+
+    const auto flash = last(4);
+    r.press(1);
+    r.blocks(1);
+    CHECK(last(4) == flash); // live hits are handled by the surface
+
+    router.setTrackParam(0, 1, TrackField::KeyShift, 1.0f);
+    r.press(1, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    CHECK(last(4) == 0);
+    CHECK(last(3) == r.e->blocks());
+    engine::AudioIO io;
+    io.frames = kBlock;
+    r.e->process(io);
+    CHECK(r.e->uiFeed().scalePads.blocks[3] == last(3));
+
+    router.setSelected(0);
+    r.blocks(1);
+    CHECK(hits.track == 0);
+    CHECK(last(3) == 0);
+    router.setPadMode(PadMode::Play);
     r.blocks(1);
     CHECK(hits.track == -1);
 }

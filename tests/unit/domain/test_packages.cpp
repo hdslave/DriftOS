@@ -116,9 +116,15 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     const auto disk = scratch("scene-disk");
     auto im = sp::importScenePackageFile(saved.value().file, disk);
     REQUIRE(im);
-    edit::CommandBus bus(model::newProject());
+    CHECK_FALSE(im.value().project->stockEnvelopeTiming(0));
+    auto destination = model::newProject();
+    destination->origin.format = "sp16-prj";
+    destination->origin.sourceVersion = 3;
+    edit::CommandBus bus(std::move(destination));
     REQUIRE(domain::packages::importScene(bus, 7, *im.value().project));
     const auto& q = bus.project();
+    CHECK_FALSE(q.stockEnvelopeTiming(7));
+    CHECK(q.stockEnvelopeTiming(6));
     CHECK(q.scenes[7].name == "Groove A");
     CHECK(q.scenes[7].tracks[2].lfo.useAftertouchMappings);
     CHECK(q.scenes[7].tracks[2].ampEnv.decay == 28);
@@ -132,6 +138,17 @@ TEST_CASE("packages: EXPORT SCENE then IMPORT SCENE brings the scene and its sam
     CHECK(bus.project().scenes[7].name != "Groove A");
     CHECK(bus.project().samples.empty());
     CHECK(bus.project().ribbon.aftertouch[7].target.empty());
+}
+
+TEST_CASE("packages: a stock scene retains its envelope timing in a native project")
+{
+    auto stock = model::newProject();
+    stock->origin.format = "sp16-prj";
+    stock->origin.sourceVersion = 3;
+    edit::CommandBus bus(model::newProject());
+    REQUIRE(domain::packages::importScene(bus, 7, *stock));
+    CHECK(bus.project().stockEnvelopeTiming(7));
+    CHECK_FALSE(bus.project().stockEnvelopeTiming(6));
 }
 
 TEST_CASE("packages: scene import preserves the project's aftertouch ranges on conflict")

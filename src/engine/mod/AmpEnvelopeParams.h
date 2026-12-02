@@ -22,6 +22,7 @@ struct AmpEnvParams // [scene][track] block; parameter-change target
     std::uint8_t velocity = 127, decay = 0, sustain = 0;
     bool velocitySensitive = true, retrigger = false, sync = false, bypass = false;
     EnvCurve attackCurve = EnvCurve::Linear, releaseCurve = EnvCurve::Linear;
+    bool stockTiming = false;
     friend bool operator== (const AmpEnvParams&, const AmpEnvParams&) = default;
 };
 

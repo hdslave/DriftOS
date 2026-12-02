@@ -16,12 +16,14 @@
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/SettingPopup.h"
 #include "gui/widgets/Toast.h"
+#include "params/Display.h"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -398,6 +400,17 @@ void Shell::updateStripModel(double nowMs)
                 c.value = lock;
             }
             c.disabled = ! spec->lockable;
+        }
+        if ((key == "env.hold" || key == "env.release") && values_->stockEnvelopeTiming(scope))
+        {
+            namespace env = params::display::ampenv;
+            const auto stage = key == "env.hold" ? env::EnvStage::Hold : env::EnvStage::Release;
+            const bool sync = values_->get("env.sync", scope) >= 0.5f;
+            const double bpm = std::strtod(state_.bpm.text, nullptr);
+            auto& text = envelopeTimeText_[n];
+            const int len = env::formatEnvTime(stage, env::clampIndex(stage, c.value), sync, text.data(),
+                                               static_cast<int>(text.size()), true, bpm);
+            c.valueText = {text.data(), static_cast<std::size_t>(std::clamp(len, 0, static_cast<int>(text.size()) - 1))};
         }
         if (values_->columnDisabled(key, scope))
             c.disabled = true;

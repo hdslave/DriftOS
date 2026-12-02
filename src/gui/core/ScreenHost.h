@@ -31,6 +31,7 @@ public:
     virtual ~ParamSource() = default;
     virtual const ColumnSpec* spec(std::string_view key) const = 0; // null: unknown here
     virtual float get(std::string_view key, std::uint16_t scope) const = 0;
+    virtual bool stockEnvelopeTiming(std::uint16_t) const noexcept { return false; }
     virtual void set(std::string_view key, std::uint16_t scope, float value) = 0;
     // The lock at pattern step `step` (1–64) on the scope's track: false = no lock.
     virtual bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const

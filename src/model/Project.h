@@ -122,9 +122,15 @@ struct ProjectOrigin
     std::string contentId {}; // "sha256:<hex>" of the source's bytes
     int sourceVersion = 0, sourceMinorVersion = 0;
     int importer = 0; // the importer's version
+    bool nativeEnvelopeTiming = false; // an hdslaveOS package can carry native timing
     Unknown unknown {};
     friend bool operator== (const ProjectOrigin&, const ProjectOrigin&) = default;
     bool imported() const noexcept { return ! format.empty(); }
+    // Stock 1.60 writes project format version 3. Its HOLD and RELEASE are stock knob indices.
+    bool stockEnvelopeTiming() const noexcept
+    {
+        return format == "sp16-prj" && sourceVersion == 3 && ! nativeEnvelopeTiming;
+    }
 };
 
 struct Project
@@ -141,6 +147,11 @@ struct Project
     friend bool operator== (const Project&, const Project&) = default;
 
     const SampleRef* sample(std::string_view id) const noexcept;
+    bool stockEnvelopeTiming(int scene) const noexcept
+    {
+        return scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))].stockEnvelopeTiming.value_or(
+            origin.stockEnvelopeTiming());
+    }
 };
 
 // A new project as the manual describes it: the header defaults plus the per-index ones (track n and scene n take

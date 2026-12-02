@@ -640,14 +640,15 @@ private:
             const auto ih = env::clampIndex(env::EnvStage::Hold, trackParam(*host_, "env.hold", t, 128));
             const auto ir = env::clampIndex(env::EnvStage::Release, trackParam(*host_, "env.release", t));
             const bool sync = trackParam(*host_, "env.sync", t) >= 0.5f;
+            const bool stockTiming = host_->values().stockEnvelopeTiming(st.trackScope(t));
             const double bpm = std::max(20.0, std::strtod(st.bpm.text, nullptr));
             auto& e = m.envelope;
             e.sync = sync;
             e.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm);
             e.holdInf = env::isInfinite(env::EnvStage::Hold, ih);
             e.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
-            e.holdS = e.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm);
-            e.releaseS = e.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm);
+            e.holdS = e.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm, stockTiming);
+            e.releaseS = e.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm, stockTiming);
         }
         m.bypassed = bypassedCard(kCard0 + s);
         m.bypassable = st.bypassMode && bypassable(kCard0 + s);
