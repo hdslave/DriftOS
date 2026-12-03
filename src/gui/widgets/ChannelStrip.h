@@ -28,6 +28,7 @@ struct ChannelStripModel
     float faderDb = 0; // track volume in dB (fader marker)
     float volume01 = 0; // Classic fader position on its linear control scale
     float pan = 0;     // −1 … +1
+    bool showMidiSend = false;
     float send01 = 0;  // 0 … 1
     bool mute = false, solo = false, selected = false;
     bool hasContent = true, otherSolo = false, midi = false;

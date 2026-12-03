@@ -59,6 +59,11 @@ TxTrack txTrackOf(const model::MidiTrack& m) noexcept
     };
     extra(m.cc3, t.extraCc[0]);
     extra(m.cc4, t.extraCc[1]);
+    for (std::size_t i = 0; i < t.mixCc.size(); ++i)
+    {
+        t.mixCc[i] = clampTo<std::int8_t>(m.mixCc[i], -1, kValueMax);
+        t.mixValue[i] = clampTo<std::int8_t>(m.mixValue[i], -1, kValueMax);
+    }
     t.bankMsb = clampTo<std::uint8_t>(m.bankMsb, 0, kValueMax);
     t.bankLsb = clampTo<std::uint8_t>(m.bankLsb, 0, kValueMax);
     t.program = clampTo<std::uint8_t>(m.program, 0, kValueMax);
@@ -101,6 +106,12 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept
     }
     switch (id)
     {
+        case ParamId::MidiMixVolume: t.mixValue[0] = clampTo<std::int8_t>(v, -1, kValueMax); return true;
+        case ParamId::MidiMixVolumeCc: t.mixCc[0] = clampTo<std::int8_t>(v, -1, kValueMax); return true;
+        case ParamId::MidiMixPan: t.mixValue[1] = clampTo<std::int8_t>(v, -1, kValueMax); return true;
+        case ParamId::MidiMixPanCc: t.mixCc[1] = clampTo<std::int8_t>(v, -1, kValueMax); return true;
+        case ParamId::MidiMixSend: t.mixValue[2] = clampTo<std::int8_t>(v, -1, kValueMax); return true;
+        case ParamId::MidiMixSendCc: t.mixCc[2] = clampTo<std::int8_t>(v, -1, kValueMax); return true;
         case ParamId::MidiNote: t.notes[0] = clampTo<std::int16_t>(v, 0, kNoteMax); return true;
         case ParamId::MidiNote2: t.notes[1] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
         case ParamId::MidiNote3: t.notes[2] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;

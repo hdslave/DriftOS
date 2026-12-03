@@ -74,7 +74,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
             dl.fill({cx - 0.8f, cy - radius - 1, 1.6f, 4}, dialInk);
         dl.text(cx, cy, Align::Centre, TextStyleId::Label, label, letter);
     };
-    if (! m.midi)
+    if (! m.midi || m.showMidiSend)
         ring(193.6f, m.send01, false, "S");
     ring(235.2f, 0.5f + 0.5f * m.pan, true, "P");
     if (! m.outAssign.empty() && m.outAssign != "--")
@@ -147,7 +147,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     else
         dl.text(cx, 162, Align::Centre, TextStyleId::Caption, assigned ? p.text2 : p.text3, m.outAssign);
     const bool dim = m.mute;
-    if (! output && ! m.midi)
+    if (! output && (! m.midi || m.showMidiSend))
         miniRing(dl, ctx, cx, 192, m.send01, false, m.colour, "S", dim);
     miniRing(dl, ctx, cx, 228, 0.5f + 0.5f * std::clamp(m.pan, -1.0f, 1.0f), true, m.colour, "P", dim);
     if (! output)

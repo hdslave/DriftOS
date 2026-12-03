@@ -43,6 +43,9 @@ void MidiStage::prepare(double sampleRate) noexcept
     blockStart_ = 0;
     scalePadHits_ = {};
     audibleNoteMask_ = 0;
+    mixerSent_ = {};
+    mixerActive_ = false;
+    nextMixerFrame_ = 0;
     padOutput_ = {};
     padChannelPressure_ = {};
     remoteScene_ = -1;
@@ -63,6 +66,8 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
         resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
         master_ = Master::Unknown;
     }
+    if (output && which == Enable::NoteCc && ! on)
+        mixerSent_ = {};
     enables[static_cast<std::size_t>(which)] = on;
 }
 

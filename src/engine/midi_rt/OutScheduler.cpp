@@ -215,7 +215,10 @@ void OutScheduler::endBlock() noexcept
         if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
             sent_ += count;
         else
+        {
+            failedPorts_ |= 1u << first->port;
             dropped_ += count;
+        }
         i += count;
     }
     numEvents_ = 0;

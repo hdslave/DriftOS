@@ -59,6 +59,7 @@ class StripOwner
 {
 public:
     virtual ~StripOwner() = default;
+    virtual const StripSpec* contextualStrip() const { return nullptr; }
     virtual std::string_view stripTab() const { return {}; }
     // A column key the screen defines itself (a screen setting with no parameter row, v1's UI-only ParamSpecs): its
     // ColumnSpec (static storage), or null = the ParamSource's. The screen fills such a column's value in stripColumn

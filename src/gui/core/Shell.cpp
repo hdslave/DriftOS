@@ -288,10 +288,11 @@ void Shell::resolveStrip()
         if (! (*it)->closed && ! (*it)->bindings().empty())
             top = it->get();
     popupStrip_ = top != nullptr;
-    const void* source = top != nullptr              ? static_cast<const void*>(top)
-                         : stripOverride_ != nullptr ? static_cast<const void*>(stripOverride_)
-                                                     : static_cast<const void*>(&nav_.current());
-    const auto& strip = stripOverride_ != nullptr ? *stripOverride_ : nav_.current().strip;
+    const auto* selected = stripOverride_;
+    if (selected == nullptr && stripOwner_ != nullptr && top == nullptr)
+        selected = stripOwner_->contextualStrip();
+    const auto& strip = selected != nullptr ? *selected : nav_.current().strip;
+    const void* source = top != nullptr ? static_cast<const void*>(top) : static_cast<const void*>(&strip);
     const bool shiftPage = top == nullptr && state_.shift && ! strip.shiftTab.empty();
     if (source == boundSource_ && shiftPage == boundShiftPage_)
         return;

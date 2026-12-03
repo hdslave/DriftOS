@@ -1131,3 +1131,36 @@ TEST_CASE("track area: BROWSE dispatches Trash for the selected file and refresh
     REQUIRE(view->rows.size() == 1);
     CHECK(view->rows.front().kind == gui::TreeRowModel::Kind::Message);
 }
+
+TEST_CASE("MIXER binds MIDI track and SHIFT controller assignments on the first turn", "[app][midi-mix]")
+{
+    edit::CommandBus bus;
+    app::GuiHost guiHost {bus, nullptr, ""};
+    auto& shell = guiHost.shell();
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    shell.values().set("track.type", 0, static_cast<float>(type));
+    REQUIRE(shell.open("mixer"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto& tr = bus.project().scenes[0].tracks[0];
+    CHECK(tr.midi.mixValue[0] == -1);
+    shell.dispatch({Turn, Knob1, 1}, 1001);
+    CHECK(tr.midi.mixValue[0] == 101);
+    CHECK(tr.volume == 100);
+    shell.dispatch({Press, Shift}, 1002);
+    shell.dispatch({Turn, Knob2, 1}, 1003);
+    CHECK(tr.midi.mixCc[1] == 11);
+    CHECK(tr.midi.mixValue[1] == -1);
+    shell.dispatch({Release, Shift}, 1004);
+    shell.values().set("midi.mixCc.volume", 0, -1);
+    draw.clear();
+    shell.frame(draw, 1004);
+    CHECK(shell.strip().model().columns[0].valueText == "OFF");
+    CHECK(shell.strip().model().columns[1].subReadout == "CC 11");
+    shell.selectTrack(2);
+    shell.dispatch({Turn, Knob1, -1}, 1005);
+    CHECK(bus.project().scenes[0].tracks[1].volume == 99);
+    CHECK(tr.midi.mixValue[0] == 101);
+}

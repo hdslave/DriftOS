@@ -483,6 +483,22 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                 track.midiScale.type = model::scales::kDrumMap;
                 ++applied;
             }
+            const auto* mix = child(&t, "Sp16MidiMix");
+            constexpr std::array<std::string_view, 3> values {"vol", "pan", "send"}, numbers {"ccVol", "ccPan", "ccSend"};
+            for (std::size_t i = 0; i < values.size(); ++i)
+            {
+                if (property(mix, values[i]) != nullptr)
+                {
+                    const int v = integer(mix, values[i]);
+                    track.midi.mixValue[i] = i == 1 ? std::clamp(v, -64, 63) + 64 : std::clamp(v, 0, 127);
+                    ++applied;
+                }
+                if (property(mix, numbers[i]) != nullptr)
+                {
+                    track.midi.mixCc[i] = std::clamp(integer(mix, numbers[i]), -1, 127);
+                    ++applied;
+                }
+            }
             const auto* midi = child(&t, "MidiTrackData");
             applied += controls(child(midi, "Sp16MidiCc3Data"), track.midi.cc3, track.midi.cc3Bypass);
             applied += controls(child(midi, "Sp16MidiCc4Data"), track.midi.cc4, track.midi.cc4Bypass);

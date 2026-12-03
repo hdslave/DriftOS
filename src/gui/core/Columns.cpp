@@ -38,6 +38,15 @@ int formatPan(const void*, float v, char* buf, int n) noexcept
     return put(buf, n, "%c%ld", p < 0 ? 'L' : 'R', p < 0 ? -p : p);
 }
 
+int formatMidiPan(const void* ctx, float v, char* buf, int n) noexcept
+{
+    return v < 0 ? put(buf, n, "--") : formatPan(ctx, v - 64.0f, buf, n);
+}
+int formatCcNumber(const void*, float v, char* buf, int n) noexcept
+{
+    return v < 0 ? put(buf, n, "OFF") : put(buf, n, "CC %ld", std::lround(v));
+}
+
 int formatPitch(const void*, float v, char* buf, int n) noexcept
 {
     if (std::fabs(v) < 0.05f)
@@ -153,6 +162,10 @@ constexpr Override kOverrides[] = {
     {"midi.cc2.p4", nullptr, false, "PARAM 4"},
     {"midi.cc2.p5", nullptr, false, "PARAM 5"},
     {"midi.cc2.p6", nullptr, false, "PARAM 6"},
+    {"midi.mix.pan", &formatMidiPan},
+    {"midi.mixCc.volume", &formatCcNumber},
+    {"midi.mixCc.pan", &formatCcNumber},
+    {"midi.mixCc.send", &formatCcNumber},
     {"midi.length", &formatSteps},
     {"midi.note", nullptr, false, "NOTE 1"},
     {"midi.note2", nullptr, false, "NOTE 2"},
@@ -195,6 +208,8 @@ ColumnSpec make(const params::ParamSpec& s) noexcept
     c.coarseStep = static_cast<float>(s.coarseStep);
     c.fineStep = static_cast<float>(s.fineStep);
     c.ctx = &s;
+    if (s.id == params::ParamId::MidiMixVolume || s.id == params::ParamId::MidiMixPan || s.id == params::ParamId::MidiMixSend)
+        c.unsetOrigin = s.id == params::ParamId::MidiMixVolume ? 100.0f : s.id == params::ParamId::MidiMixPan ? 64.0f : 0.0f;
     const bool special = s.specialValue.has_value();
     if (s.type == ParamType::Enum || s.type == ParamType::Bool || s.type == ParamType::Note || special)
         c.format = &formatSpec;

@@ -142,6 +142,44 @@ void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t por
     }
 }
 
+void MidiStage::sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept
+{
+    if (blockStart_ < nextMixerFrame_)
+        return;
+    nextMixerFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * 0.006));
+    ports &= hub_.outputMask();
+    for (std::size_t t = 0; t < mixerSent_.size(); ++t)
+    {
+        const auto& tx = tracks_[static_cast<std::size_t>(scene)][t];
+        const int channel = outChannel_[t] - 1;
+        for (std::size_t i = 0; i < tx.mixCc.size(); ++i)
+        {
+            auto& sent = mixerSent_[t][i];
+            const int cc = tx.mixCc[i], value = tx.mixValue[i];
+            if (!(tracks & (1u << t)) || cc < 0 || value < 0)
+            {
+                sent = {};
+                continue;
+            }
+            if (cc != sent.number || value != sent.value || channel != sent.channel)
+                sent = {cc, value, channel, 0};
+            sent.ports &= ports;
+            for (std::uint32_t todo = ports & ~sent.ports, p = 0; todo != 0; ++p, todo >>= 1)
+            {
+                if (!(todo & 1u))
+                    continue;
+                const OutScheduler::Controller message {cc, value};
+                if (outSched_.controllerGroup(static_cast<int>(p), channel, {&message, 1}, blockStart_))
+                {
+                    sent.ports |= 1u << p;
+                    ccCache_[p][static_cast<std::size_t>(channel)][static_cast<std::size_t>(cc)] =
+                        static_cast<std::int16_t>(value);
+                }
+            }
+        }
+    }
+}
+
 void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
 {
     auto& router = engine_->router();
@@ -168,7 +206,12 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                 pad = {};
     audibleNoteMask_ = audible;
     if (ports == 0 || mask == 0)
+    {
+        if (mixerActive_)
+            mixerSent_ = {};
+        mixerActive_ = false;
         return;
+    }
 
     // BANK / PROGRAM: on a scene change, the first Start, and on request (popup, type change, project load). Not
     // gated by OUT NOTE/CC (plan §9.5; to confirm on the unit, §17).
@@ -181,12 +224,17 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         setCcResend(ccResend_); // the ON CHANGE cache starts over
     if (sceneChanged || firstStart || bankPending_)
     {
+        if (bankPending_)
+            mixerSent_ = {}; // a project load or explicit program recall restores its external mix
+        nextMixerFrame_ = blockStart_;
         bankPending_ = false;
         sendBankProgram(scene, mask, ports);
     }
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
         return;
 
+    mixerActive_ = true;
+    sendMixer(scene, mask, ports);
     const double framesPerStep = 0.25 * 60.0 / (ctx.bpm > 0.0 ? ctx.bpm : 120.0) * sampleRate_;
     for (const auto& e : router.blockEvents())
     {
@@ -352,6 +400,9 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
             padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
             for (auto& pad : padOutput_)
                 pad.ports &= ~(1u << p);
+            for (auto& track : mixerSent_)
+                for (auto& control : track)
+                    control.ports &= ~(1u << p);
             for (auto& ch : ccCache_[static_cast<std::size_t>(p)])
                 ch.fill(-1);
         }
@@ -374,6 +425,10 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
     clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     outSched_.endBlock();
+    if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)
+        for (auto& track : mixerSent_)
+            for (auto& control : track)
+                control.ports &= ~failed;
     if (outSched_.dropped() != dropped && ccResend_ == CcResend::OnChange)
         setCcResend(ccResend_); // a later trigger must retry values whose messages could not be queued
 }

@@ -169,6 +169,8 @@ APP_FIELD(MidiTrack, cc3,            17, "midi.cc3")
 APP_FIELD(MidiTrack, cc4,            18, "midi.cc4")
 APP_FIELD(MidiTrack, cc3Bypass,      19, "midi.cc3Bypass")
 APP_FIELD(MidiTrack, cc4Bypass,      20, "midi.cc4Bypass")
+APP_FIELD(MidiTrack, mixValue,        21, "midi.mix.")
+APP_FIELD(MidiTrack, mixCc,           22, "midi.mixCc.")
 APP_MODEL_END(MidiTrack)
 
 APP_MODEL_STRUCT(PluginInstrument)

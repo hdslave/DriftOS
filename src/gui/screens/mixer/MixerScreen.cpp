@@ -18,6 +18,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/MidiMix.h"
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -130,13 +131,24 @@ public:
         m.otherSolo = anySolo && ! m.solo;
         const int mode = trackMode(h, t);
         m.midi = mode == 1 || mode == 3;
+        if (m.midi)
+        {
+            const float level = trackParam(h, "midi.mix.volume", t, -1);
+            const float pan = trackParam(h, "midi.mix.pan", t, -1);
+            m.volume01 = (level < 0 ? 100.0f : level) / 127.0f;
+            m.faderDb = volumeDb(level < 0 ? 100.0f : level);
+            m.pan = pan < 0 ? 0.0f : (pan - 64.0f) / 64.0f;
+            const float send = trackParam(h, "midi.mix.send", t, -1);
+            m.showMidiSend = send >= 0;
+            m.send01 = std::max(0.0f, send) / 127.0f;
+        }
         char buf[24];
         auto out = trackLabel(h, "track.output", t, buf, sizeof buf); // the short form (`3-4`) on the strip
         if (out.substr(0, 3) == "OUT")
             out.remove_prefix(3);
         outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].set(out);
         const auto shown = outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].view();
-        m.outAssign = shown.empty() ? std::string_view("--") : shown;
+        m.outAssign = m.midi || shown.empty() ? std::string_view("--") : shown;
         const auto& lv = h.feeds().track(t);
         for (int ch = 0; ch < 2; ++ch)
         {
@@ -167,6 +179,20 @@ public:
             Meter::drawClassicBusPair(dl, ctx, send, master);
         else
             Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
+    }
+
+    const StripSpec* contextualStrip() const override
+    {
+        if (host_ == nullptr)
+            return nullptr;
+        const int mode = trackMode(*host_, host_->state().selectedTrack);
+        return mode == 1 || mode == 3 ? &kMidiMixStrip : nullptr;
+    }
+
+    void stripColumn(int column, ParamColumnModel& c) const override
+    {
+        if (contextualStrip() != nullptr)
+            midiMixReadout(*host_, column, c, mixLabels_);
     }
 
     std::string_view stripTab() const override
@@ -560,9 +586,14 @@ private:
         auto* h = host_;
         const int track = h->state().selectedTrack;
         const auto scope = h->state().trackScope();
-        static constexpr std::string_view keys[] = {"send.postFader", "track.output", "track.mute", "track.solo"};
+        static constexpr std::string_view audioKeys[] = {"send.postFader", "track.output", "track.mute", "track.solo"};
+        static constexpr std::string_view midiKeys[] = {"midi.mix.volume", "midi.mix.pan", "midi.mix.send",
+            "midi.mixCc.volume", "midi.mixCc.pan", "midi.mixCc.send", "track.mute", "track.solo"};
+        const bool midi = contextualStrip() != nullptr;
+        const std::span<const std::string_view> keys = midi ? std::span<const std::string_view>(midiKeys)
+                                                            : std::span<const std::string_view>(audioKeys);
         SettingRequest req;
-        req.title = "TRACK MIXER";
+        req.title = midi ? "MIDI MIXER" : "TRACK MIXER";
         for (auto key : keys)
         {
             const auto* spec = h->values().spec(key);
@@ -574,7 +605,7 @@ private:
             row.value = trackParam(*h, key, track);
             req.rows.push_back(std::move(row));
         }
-        req.onCommit = [h, scope](int row, int, float value) {
+        req.onCommit = [h, scope, keys](int row, int, float value) {
             if (row >= 0 && row < static_cast<int>(std::size(keys)))
                 h->values().set(keys[row], scope, value);
         };
@@ -684,16 +715,18 @@ private:
 
     void setFaderFromY(int t, float y)
     {
+        const int mode = trackMode(*host_, t);
+        const auto key = mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
         if (wideMixer())
         {
             const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
             const float inset = Meter::kClassicFaderInset;
             const auto volume =
                 std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
-            setTrackParam(*host_, "track.volume", t, volume);
+            setTrackParam(*host_, key, t, volume);
             return;
         }
-        setTrackParam(*host_, "track.volume", t, static_cast<float>(volumeIndexAtY(y, ChannelStrip::kMeterTopHold)));
+        setTrackParam(*host_, key, t, static_cast<float>(volumeIndexAtY(y, ChannelStrip::kMeterTopHold)));
     }
 
     ScreenHost* host_;
@@ -701,6 +734,7 @@ private:
     int pressedChip_ = 0;
     bool chipShift_ = false;
     double chipDownMs_ = 0;
+    mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};

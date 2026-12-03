@@ -56,7 +56,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
-- **Mix routing**: press the selector on a MIXER track to choose a pre- or post-fader send, output, mute, or solo.
+- **MIDI mixer**. On MIDI and AS-1 tracks, the first three MIXER encoders send volume, pan and send over MIDI.
+  They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
+  A control showing `--` stays silent until its first edit.
+- **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or solo.
   Muting a MIDI or AS-1 track in STOP SOUND mode ends its external notes immediately, as does soloing another track.
   The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output pairs.
   In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the

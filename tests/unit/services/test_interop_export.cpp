@@ -652,3 +652,24 @@ TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "
     CHECK(restored->ribbon.aftertouch == project->ribbon.aftertouch);
     CHECK(restored->scenes[0].patterns[0].locks == pattern.locks);
 }
+
+TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CCs", "[tristan-sidecar][midi-mix]")
+{
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"Sp16MidiMix", {{"pan", Var::ofInt(-21)}, {"vol", Var::ofInt(0)},
+                                           {"ccPan", Var::ofInt(-1)}, {"ccVol", Var::ofInt(11)}}, {}}}},
+        {"TrackData1", {}, {}}
+    }}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 4);
+    const auto& tracks = project->scenes[0].tracks;
+    CHECK(tracks[0].midi.mixValue == std::array<int, 3>{0, 43, -1});
+    CHECK(tracks[0].midi.mixCc == std::array<int, 3>{11, -1, 91});
+    CHECK(tracks[1].midi.mixValue == std::array<int, 3>{-1, -1, -1});
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[0].tracks[0].midi.mixValue == tracks[0].midi.mixValue);
+    CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
+}

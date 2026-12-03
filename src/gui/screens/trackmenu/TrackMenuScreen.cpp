@@ -39,6 +39,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/MidiMix.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -144,6 +145,7 @@ constexpr Card kFx1 {"fx1", "FX1 : NONE", Thumb::Effect, "track.fx1", nullptr};
 constexpr Card kFx2 {"fx2", "FX2 : NONE", Thumb::Effect, "track.fx2", nullptr};
 constexpr Card kFx3 {"fx3", "FX3 : NONE", Thumb::Effect, "track.fx3", nullptr};
 constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
+constexpr Card kMidiMixer {"mixer", "MIDI MIXER", Thumb::Mixer, "mixer", &kMidiMixStrip};
 constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
 constexpr Card kNote {"note", "NOTE", Thumb::Keys, "track.note", &kNoteStrip};
 constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &kCc1Strip, false, 1};
@@ -165,7 +167,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
     // Midi
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -182,7 +184,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      3},
     // Instrument (AS-1 profile, MID-060)
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -244,6 +246,7 @@ public:
         {
             mode_ = mode;
             focus_ = chain().openFocus;
+            boundFocus_ = -2;
         }
         if (const auto* v = mode_ == kPluginMode ? h.viewAs<PluginPageView>("plugin.page") : nullptr)
             pluginChanges_ = v->changes; // drawn with these values (the strip too, whatever holds the focus)
@@ -281,7 +284,13 @@ public:
 
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
     const ColumnSpec* stripSpec(std::string_view key) const override { return knobs_.stripSpec(key); }
-    void stripColumn(int column0, ParamColumnModel& c) const override { knobs_.stripColumn(column0, c); }
+    void stripColumn(int column0, ParamColumnModel& c) const override
+    {
+        if (boundStrip_ == &kMidiMixStrip)
+            midiMixReadout(*host_, column0, c, mixLabels_);
+        else
+            knobs_.stripColumn(column0, c);
+    }
     bool stripTurn(int column0, const ColumnSpec&, int detents, bool fine) override
     {
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
@@ -1021,6 +1030,7 @@ private:
     mutable std::array<std::array<char, 40>, base::kInsertsPerTrack> fxTitle_ {};
     mutable SampleView view_ {};
     mutable std::array<FixedText<16>, 4> values_ {}; // lint-ok: text size. BANK SELECT / PROG CHANGE texts
+    mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<40> motionText_ {};
 };
 

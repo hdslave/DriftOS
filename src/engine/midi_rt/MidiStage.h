@@ -156,6 +156,7 @@ private:
     bool trackIs(int track, bool sampleOnly) const noexcept; // SAMPLE (and THRU unless sampleOnly)
     void event(int kind, int track, int scene, int value, float amount) noexcept;
     // MidiOutGen.cpp
+    void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
@@ -216,6 +217,14 @@ private:
     int remoteScene_ = -1;
     std::int64_t remoteSceneAt_ = 0;
     float shownTempo_ = 0.0f;
+    struct MixerControlSent
+    {
+        int number = -1, value = -1, channel = -1;
+        std::uint32_t ports = 0;
+    };
+    bool mixerActive_ = false;
+    std::array<std::array<MixerControlSent, 3>, base::kTracks> mixerSent_ {};
+    std::int64_t nextMixerFrame_ = 0;
     int lastScene_ = -1;
     std::array<std::int64_t, kMaxPorts> activityAt_ {};
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene

@@ -219,6 +219,8 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     bool cc2Bypass = false;
     std::array<MidiControl, base::kKnobs> cc3 {}, cc4 {};
     bool cc3Bypass = false, cc4Bypass = false;
+    std::array<int, 3> mixValue {-1, -1, -1}; // 7-bit wire values; -1 means untouched
+    std::array<int, 3> mixCc {7, 10, 91};       // volume, pan, reverb send; -1 disables a control
     int bankMsb = 0, bankLsb = 0, program = 0; // 0–127, always sent (no OFF, as the firmware)
     Unknown unknown {};
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;

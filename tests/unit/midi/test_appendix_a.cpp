@@ -1413,3 +1413,76 @@ TEST_CASE("MIDI controller groups are dropped whole when the destination queue f
     CHECK(event.bytes[1] == 53);
     CHECK_FALSE(hub->popOut(0, event));
 }
+
+TEST_CASE("MIDI mixer sends assigned controls once per destination and retries after reconnect", "[midi-mix]")
+{
+    using enum params::ParamId;
+    Rig r;
+    midiTrack(r, 0, {}, GENERATE(TrackType::Midi, TrackType::As1));
+    r.midi().setUnitOutPorts(1);
+    r.midi().setEnable(true, Enable::NoteCc, true);
+    r.blocks(10);
+    const auto heard = [&](int number, int value, int channel = 0, int port = 0) {
+        const auto events = r.sent(0xb0, port);
+        return std::count_if(events.begin(), events.end(), [&](const auto& event) {
+            return event.bytes[0] == (0xb0 | channel) && event.bytes[1] == number && event.bytes[2] == value;
+        });
+    };
+    CHECK(heard(7, 0) == 0);
+    r.clear();
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 0));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixPan, 64));
+    r.blocks(10);
+    CHECK(heard(7, 0) == 1);
+    CHECK(heard(10, 64) == 1);
+    r.clear();
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 20));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 78));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolumeCc, 11));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixPanCc, -1));
+    r.blocks(40);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 20) == 0);
+    CHECK(heard(10, 64) == 0);
+    r.clear();
+    r.midi().setUnitOutPorts(3);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 0);
+    CHECK(heard(11, 78, 0, 1) == 1);
+    r.clear();
+    r.midi().hub().bumpGeneration(0);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 78, 0, 1) == 0);
+    r.clear();
+    r.midi().setOutChannel(0, 4);
+    r.blocks(10);
+    CHECK(heard(11, 78, 3) == 1);
+    CHECK(heard(11, 78, 3, 1) == 1);
+}
+
+TEST_CASE("MIDI mixer retries a full output queue without resending to the other port", "[midi-mix]")
+{
+    Rig r;
+    midiTrack(r, 0);
+    r.midi().setUnitOutPorts(3);
+    r.midi().setEnable(true, Enable::NoteCc, true);
+    r.blocks(10);
+    r.clear();
+    auto& hub = r.midi().hub();
+    engine::midi_rt::MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub.pushOut(filler)) {}
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiMixSend, 89));
+    // Keep port 0 full until at least one mixer tick has dropped there.
+    for (int i = 0; i < 7; ++i)
+        r.e->processBlock();
+    r.drain();
+    r.blocks(15);
+    for (int port = 0; port < 2; ++port)
+    {
+        const auto events = r.sent(0xb0, port);
+        CHECK(std::count_if(events.begin(), events.end(), [](const auto& e) {
+            return e.bytes[1] == 91 && e.bytes[2] == 89;
+        }) == 1);
+    }
+}

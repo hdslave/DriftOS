@@ -60,7 +60,7 @@ void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
         to.shiftParams = from.shiftParams;
 }
 
-void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAndPressure)
+void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAndPressure, bool midiMixer)
 {
     for (std::size_t i = 0; i < ir::kStockInserts; ++i)
         copyEffectExtras(from.insertFx[i], to.insertFx[i], false);
@@ -95,6 +95,11 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
         to.lfo.useAftertouchMappings = from.lfo.useAftertouchMappings;
     }
     to.midi.padAftertouchMode = from.midi.padAftertouchMode;
+    if (midiMixer)
+    {
+        to.midi.mixCc = from.midi.mixCc;
+        to.midi.mixValue = from.midi.mixValue;
+    }
     to.midi.cc3 = from.midi.cc3;
     to.midi.cc4 = from.midi.cc4;
     to.midi.cc3Bypass = from.midi.cc3Bypass;
@@ -104,12 +109,12 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
         to.midiScale.type = from.midiScale.type;
 }
 
-void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure)
+void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)
 {
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
     for (std::size_t i = 0; i < from.tracks.size(); ++i)
-        copyTrackExtras(from.tracks[i], to.tracks[i], envelopeAndPressure);
+        copyTrackExtras(from.tracks[i], to.tracks[i], envelopeAndPressure, midiMixer);
     for (std::size_t i = 0; i < from.patterns.size(); ++i)
     {
         auto& pattern = to.patterns[i];
@@ -130,14 +135,14 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     const bool oneScene = sourceScene >= 0 && sourceScene < base::kScenes;
     const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.stockEnvelopeTiming();
     if (oneScene)
-        copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), true);
+        copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), true, true);
     else
     {
         extras->settings.masterKey = project.settings.masterKey;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
-            copySceneExtras(project.scenes[i], extras->scenes[i], true);
+            copySceneExtras(project.scenes[i], extras->scenes[i], true, true);
             extras->scenes[i].stockEnvelopeTiming = project.scenes[i].stockEnvelopeTiming;
         }
     }
@@ -152,6 +157,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("format", kFormat);
     value.set("stock", std::move(fingerprint.value()));
     value.set("extras", std::move(data));
+    value.set("midiMixer", cbor::Value(true));
     value.set("envelopeAndPressure", cbor::Value(true));
     value.set("stockEnvelopeTiming", cbor::Value(stockTiming));
     auto bytes = cbor::encode(value);
@@ -202,6 +208,8 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
     // Sidecars written before the port do not override newly readable Tristan fields.
+    const auto* mixer = decoded.value().find("midiMixer");
+    const bool midiMixer = mixer != nullptr && mixer->asBool();
     const auto* feature = decoded.value().find("envelopeAndPressure");
     const bool envelopeAndPressure = feature != nullptr && feature->asBool();
     if (envelopeAndPressure)
@@ -210,7 +218,7 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     project.origin.nativeEnvelopeTiming = timing == nullptr || ! timing->asBool();
     for (std::size_t i = 0; i < project.scenes.size(); ++i)
     {
-        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure);
+        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure, midiMixer);
         project.scenes[i].stockEnvelopeTiming = extras->scenes[i].stockEnvelopeTiming;
     }
     return {};

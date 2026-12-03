@@ -34,7 +34,7 @@ public:
     void reset() noexcept; // forget everything (prepare)
 
     // The block whose messages are collected: [blockStart, blockStart + 64).
-    void beginBlock(std::int64_t blockStart) noexcept { blockStart_ = blockStart; }
+    void beginBlock(std::int64_t blockStart) noexcept { blockStart_ = blockStart; failedPorts_ = 0; }
     // owner = the track that plays the note (its notes end with trackNotesOff), −1 = none.
     void note(int port, int ch, int note, int vel, std::int64_t frame, std::int64_t lengthFrames, int owner = -1) noexcept;
     void noteOff(int port, int ch, int note, std::int64_t frame) noexcept;
@@ -59,6 +59,7 @@ public:
     }
     int soundingCount() const noexcept;
     std::uint64_t dropped() const noexcept { return dropped_; } // block full / hub full
+    std::uint32_t failedPorts() const noexcept { return failedPorts_; }
     std::uint64_t sent() const noexcept { return sent_; }
     int pendingCount() const noexcept { return numEvents_; } // the block's messages before endBlock() (tests)
     const MidiOutEvent* pendingBegin() const noexcept { return events_.data(); }
@@ -84,6 +85,7 @@ private:
     std::array<PendingOff, kMaxPendingOffs> offs_;
     int numEvents_ = 0, numOffs_ = 0;
     std::array<std::array<std::uint32_t, 4>, kMaxPorts * kChannels> sounding_ {};
+    std::uint32_t failedPorts_ = 0;
     std::uint64_t dropped_ = 0, sent_ = 0;
 };
 } // namespace engine::midi_rt

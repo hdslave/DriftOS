@@ -460,3 +460,33 @@ APP_PARAM(SendPostFader, APP_ON(Track, Send, postFader, send.postFader),
 APP_PARAM(ProjectSendIntoMaster, APP_ON(Project, ProjectSettings, sendIntoMaster, settings.sendIntoMaster),
     .key = "project.sendIntoMaster", .label = "SEND RETURN", .shortLabel = "RETURN", .group = "MIXER",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kSendOrders, .scope = ParamScope::Project)
+
+APP_PARAM(MidiMixVolume, APP_ON(Track, MidiTrack, mixValue, midi.mixValue[0]),
+    .key = "midi.mix.volume", .label = "VOLUME", .shortLabel = "VOLUME", .group = "MIDI MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = -1,
+    .specialValue = -1, .specialLabel = "--", .scope = ParamScope::Track)
+
+APP_PARAM(MidiMixVolumeCc, APP_ON(Track, MidiTrack, mixCc, midi.mixCc[0]),
+    .key = "midi.mixCc.volume", .label = "VOLUME CC", .shortLabel = "VOL CC", .group = "MIDI MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = 7,
+    .specialValue = -1, .specialLabel = "OFF", .scope = ParamScope::Track)
+
+APP_PARAM(MidiMixPan, APP_ON(Track, MidiTrack, mixValue, midi.mixValue[1]),
+    .key = "midi.mix.pan", .label = "PAN", .shortLabel = "PAN", .group = "MIDI MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = -1,
+    .specialValue = -1, .specialLabel = "--", .scope = ParamScope::Track)
+
+APP_PARAM(MidiMixPanCc, APP_ON(Track, MidiTrack, mixCc, midi.mixCc[1]),
+    .key = "midi.mixCc.pan", .label = "PAN CC", .shortLabel = "PAN CC", .group = "MIDI MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = 10,
+    .specialValue = -1, .specialLabel = "OFF", .scope = ParamScope::Track)
+
+APP_PARAM(MidiMixSend, APP_ON(Track, MidiTrack, mixValue, midi.mixValue[2]),
+    .key = "midi.mix.send", .label = "SEND", .shortLabel = "SEND", .group = "MIDI MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = -1,
+    .specialValue = -1, .specialLabel = "--", .scope = ParamScope::Track)
+
+APP_PARAM(MidiMixSendCc, APP_ON(Track, MidiTrack, mixCc, midi.mixCc[2]),
+    .key = "midi.mixCc.send", .label = "SEND CC", .shortLabel = "SEND CC", .group = "MIDI MIXER",
+    .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = 91,
+    .specialValue = -1, .specialLabel = "OFF", .scope = ParamScope::Track)
