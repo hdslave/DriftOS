@@ -311,11 +311,12 @@ real-time rules of the audio thread.
 Report bugs and propose changes in [this project's issues](https://github.com/hdslave/hdslaveOS-SP16/issues).
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
-## Credits
+## Contributors
 
-The v2 base is from [freesp16](https://github.com/freesp16/freesp16). Thanks to technopop47 for the v2 rewrite and
-the MIDI clock follower. The nine SP-16 APP effects are tristantinus's designs, ported with the author's
-permission. The HDSLAVE theme and app artwork are hdslave's. See the Git history for contributors.
+- [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
+- [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for hdslaveOS-SP16. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
+- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed the nine SP-16 APP effects, including CHANNEL EQ, TRANSIENT, and TAPE ECHO, and gave permission for their port to hdslaveOS-SP16.
+- [hdslave](https://github.com/hdslave) created the HDSLAVE theme and app artwork.
 
 ## License
 
