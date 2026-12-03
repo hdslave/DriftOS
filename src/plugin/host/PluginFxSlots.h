@@ -101,6 +101,7 @@ public:
 
     bool mounted(int scene, int slot) const noexcept;
     bool live(int scene, int slot) const noexcept;
+    bool failed(int scene, int slot) const noexcept; // its bring-up gave up (logged; lastError())
     bool busy() const noexcept; // uninstalls still waiting for the bridge
     adapters::PluginEffect* node(int scene, int slot) noexcept;
     // The live slot's encoder pages and screen (null while it is not live). Valid until the slot is taken down: compare
@@ -130,6 +131,8 @@ private:
         std::string stateFile, presetRef; // the project's reference (PluginRef)
         bool stateUnsaved = false;        // `state` is newer than stateFile
         bool unmountWhenDown = false;
+        bool failed = false;     // bringUp() gave up (logged): not retried until the slot is mounted again
+        std::uint16_t busyTries = 0; // bringUp()s the engine's install queue refused in a row
         adapters::PluginEffect* node = nullptr;
         std::unique_ptr<clap::Instance> waiting; // replace(): the instance bringUp() takes instead of creating one
         std::unique_ptr<clap::RemoteControls> controls;

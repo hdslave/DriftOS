@@ -40,6 +40,7 @@ struct FixtureIntrospect
     std::atomic<std::uint32_t> outputChannels {2};
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
+    std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
 
     void reset() noexcept
     {
@@ -71,5 +72,6 @@ struct FixtureIntrospect
         outputChannels = 2;
         localSequence = false;
         sequenceRestBlocks = 0;
+        refuseActivate = false;
     }
 };

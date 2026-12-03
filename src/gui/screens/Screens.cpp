@@ -28,6 +28,8 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerTouchCalibration(screens, bodies);
     registerBpmQuantize(screens, bodies);
     registerMixer(screens, bodies);
+    registerXyFx(screens, bodies);
+    registerXfader(screens, bodies);
     registerOutput(screens, bodies);
     registerAfs(screens, bodies);
     registerArranger(screens, bodies);

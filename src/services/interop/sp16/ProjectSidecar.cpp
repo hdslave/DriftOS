@@ -7,6 +7,7 @@
 #include "services/store/ModelCodec.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace services::interop::sp16
 {
@@ -19,13 +20,25 @@ using Bytes = std::vector<std::byte>;
 
 constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1";
 
-Result<std::string> stockFingerprint(const Node& tree)
+Result<std::string> stockFingerprint(const Node& tree, bool legacySwing = false)
 {
     auto read = importTree(tree);
     if (! read)
         return read.error();
     auto& project = *read.value().project;
     project.origin = {}; // importer version and the file name are not stock project fields
+    if (legacySwing)
+    {
+        MigrationReport report;
+        const auto data = ir::read(tree, report);
+        if (! data)
+            return data.error();
+        const double swing = data.value().props.swingRate.value_or(0.0);
+        // Schema 1's default (50) was omitted. Use the new default to reproduce that omission.
+        project.settings.swing = swing >= 1.0 && swing <= 50.0
+                                     ? static_cast<int>(std::lround(50.0 + swing / 2.0))
+                                     : 0;
+    }
     const auto bytes = cbor::encode(store::toCbor(project));
     return base::Sha256::contentId(bytes);
 }
@@ -57,6 +70,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
         if (to.insertFx.back().type == EffectType::Plugin)
             to.insertFx.back().plugin.state.clear();
     }
+    if (! from.name.empty())
+        to.name = from.name;
     to.masterKeyFollow = from.masterKeyFollow;
     if (model::lfo::extendedSpeed(from.lfo.speed))
         to.lfo.speed = from.lfo.speed;
@@ -92,6 +107,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
     for (std::size_t i = 0; i < from.patterns.size(); ++i)
     {
         auto& pattern = to.patterns[i];
+        pattern.xfadeB = from.patterns[i].xfadeB;
         for (const auto& lock : from.patterns[i].locks)
             if ((lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6) ||
                 (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||
@@ -164,7 +180,11 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     if (! fingerprint)
         return fingerprint.error();
     if (fingerprint.value() != expected->asText())
-        return Result<void>::failure("The sidecar belongs to a different stock project state");
+    {
+        const auto legacy = stockFingerprint(stock, true);
+        if (! legacy || legacy.value() != expected->asText())
+            return Result<void>::failure("The sidecar belongs to a different stock project state");
+    }
 
     auto extras = std::make_unique<model::Project>();
     store::DecodeReport report;

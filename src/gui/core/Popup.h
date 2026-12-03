@@ -144,6 +144,7 @@ struct DialogRequest
     std::string title, prompt, text, hint;
     std::vector<MessageButton> buttons; // ≤ 3 at the fixed slots: CANCEL, primary, secondary (project.md)
     int primary = 1, cancel = 0;
+    bool allowEmpty = false; // the primary button also on an empty field (TRACK NAME: empty = the sample's name)
     std::function<std::string(std::string_view)> validate; // non-empty = error text (rec), primary disabled
     std::function<void(int button, std::string_view text)> onResult;
 };

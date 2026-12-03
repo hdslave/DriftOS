@@ -20,6 +20,12 @@
 //               others / unmute all, one undo step, A p.89), PATTERN + pad (clear that track's triggers, A p.23), the
 //               pattern length (SHIFT + PATTERN, SCN-011), step entry (a step key on the selected track, SEQ-040),
 //               undo / redo, SHIFT + REC (undo the last recording pass, A p.23 / p.89)
+//   mute latch  (freesp16) armMutes(scene, picked): while the sequencer plays, the picked tracks are armed — a muted
+//               one to unmute, the others to mute; a track armed before keeps its action — and the engine changes them
+//               at the end of the playing pass (engine/seq/ScenePatternSwitcher.h); stopped (or without an engine)
+//               they change at once (one "MUTE" undo step). Picking nothing disarms all. onEngineEvent takes the
+//               engine's MuteLatch events: the landed mutes into the model (one "MUTE" undo step), a cancel (STOP)
+//               forgets them
 //   scenes      requestPattern(scene, pattern) → the switcher's request (queued to PATTERN QUANTIZE; the current one
 //               again cancels, SCN-020/021)
 //   queries     what the lamps and the pad modes need of the model (colours, mutes, content), so the surface never
@@ -38,6 +44,10 @@
 namespace edit
 {
 class CommandBus;
+}
+namespace engine
+{
+struct EngineEvent;
 }
 namespace engine::bridge
 {
@@ -139,10 +149,25 @@ public:
     // ---- edits (true = the document changed) ----
     bool toggleMute(int scene, int track);
     bool toggleSolo(int scene, int track);
+    // Mute latch: `picked` bit t = track t. True = something was armed, disarmed or changed.
+    bool armMutes(int scene, std::uint16_t picked);
+    std::uint16_t armedToMute() const noexcept { return armMute_; }
+    std::uint16_t armedToUnmute() const noexcept { return armUnmute_; }
+    bool muteArmed() const noexcept { return (armMute_ | armUnmute_) != 0; }
+    // The engine's MuteLatch events (true = it was one: consumed); other kinds are left alone.
+    bool onEngineEvent(const engine::EngineEvent& e);
+    // An arm was canceled (picked nothing, or STOP) since the last call: the app shows it once.
+    bool takeArmCanceled() noexcept
+    {
+        const bool c = armCanceled_;
+        armCanceled_ = false;
+        return c;
+    }
     bool muteOthers(int scene, int track); // every other track muted already: unmute all
     bool clearTriggers(int scene, int pattern, int track);
     bool setPatternLength(int scene, int pattern, int steps);
     bool toggleStep(int scene, int pattern, int track, int step);
+    bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
     void setStepTrig(int trig) noexcept { stepTrig_ = trig; } // the TRIGGER TYPE step entry writes (1 FULL, 2 HALF)
     bool undo();
     bool redo();
@@ -178,5 +203,7 @@ private:
     std::unique_ptr<model::musictime::TapTempo> tap_;
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
     bool stripHold_ = false, stripContact_ = false;
+    std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
+    bool armCanceled_ = false;
 };
 } // namespace domain

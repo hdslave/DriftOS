@@ -41,7 +41,9 @@ public:
     virtual int selectedTrack() const = 0;
     virtual void selectTrack(int track0) = 0;
     // The bar addressed by step entry, 0-based, for the shell's hold-and-turn parameter locks.
+    virtual int stepBar() const { return -1; }
     virtual void setStepBar(int /*bar0*/) {}
+    virtual int stepEntry() const { return 0; }
     // A pad hit for the screen's track tiles (HOME's flash).
     virtual void trackHit(int /*track0*/, double /*nowMs*/) {}
     virtual bool showing(Destination) const = 0;

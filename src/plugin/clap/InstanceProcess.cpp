@@ -97,7 +97,7 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
             break;
         case NoteKind::Off: heldOff(e.noteId); break;
         case NoteKind::Choke:
-            if (e.noteId > 0)
+            if (e.noteId > engine::notes::kNoNote)
                 heldOff(e.noteId);
             else
                 held_ = 0;
@@ -107,10 +107,7 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
     }
     const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc;
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
-    engine::notes::NoteEvent n = e;
-    if (n.noteId <= engine::notes::kNoNote)
-        n.noteId = -1;
-    if (! pushNote_(n, d))
+    if (! pushNote_(e, d))
         ++droppedNotes_;
 }
 
@@ -365,8 +362,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         // It lets go of the audio thread (a restart, an unmount): what it holds is choked after this block's own
         // events (the block fades out), or a note-off dropped while it is detached would leave the note held.
         engine::notes::NoteEvent choke;
-        choke.kind = engine::notes::NoteKind::Choke;
-        choke.noteId = -1;
+        choke.kind = engine::notes::NoteKind::Choke; // (no note id: every note)
         choke.frame = static_cast<std::uint8_t>(std::min<std::uint32_t>(frames - 1, UINT8_MAX));
         if (! pushNote_(choke, dialect_))
             ++droppedNotes_;

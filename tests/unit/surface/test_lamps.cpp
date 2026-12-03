@@ -156,8 +156,8 @@ TEST_CASE("the pad ladder: an empty track lights without flashing; a muted pad i
 }
 
 // MUTE LED BRIGHTNESS (lamps.mutedBrightness): OFF keeps a muted pad dark; the other settings light it steadily in its
-// track colour at one level, in every mode that shows the track, selected, soloed, hit or empty; PAD/BUTTON BRIGHTNESS
-// scales it like any lamp and never puts it out.
+// track colour at one level, in every mode that shows the track, selected, hit or empty; under a solo it is dark, so a
+// mute toggle there always changes the light; PAD/BUTTON BRIGHTNESS scales it like any lamp and never puts it out.
 TEST_CASE("the pad ladder: MUTE LED BRIGHTNESS lights a muted pad at its own level")
 {
     REQUIRE(kMutedPadLevels.size() == 5); // OFF, FAINT, LOW, MEDIUM, HIGH
@@ -181,8 +181,7 @@ TEST_CASE("the pad ladder: MUTE LED BRIGHTNESS lights a muted pad at its own lev
             CHECK(lamp.mode == (setting == 1 ? LampMode::Faint : LampMode::Level));
             CHECK(lamp.rgb == 0x30A0FF); // the track colour
             CHECK(resolve(lamp, 0).level == level);
-            p.selected = true; // selected, soloed, hit, empty: the same steady light (no full, breath or flash)
-            p.soloed = p.anySolo = true;
+            p.selected = true; // selected, hit, empty: the same steady light (no full or flash)
             p.lastHitMs = 0;
             CHECK(padLamp(mode, p).mode == lamp.mode);
             CHECK(resolve(padLamp(mode, p), 0).level == level);
@@ -192,6 +191,9 @@ TEST_CASE("the pad ladder: MUTE LED BRIGHTNESS lights a muted pad at its own lev
             const auto dimmest = resolve(lamp, 0, LampBrightness::Dimmed3).level; // PAD/BUTTON BRIGHTNESS
             CHECK(dimmest > 0);
             CHECK(dimmest <= level);
+            p.anySolo = true; // a solo (elsewhere or its own): dark, unlike the faint pad the solo silences
+            CHECK(padLamp(mode, p).mode == LampMode::Off);
+            p.anySolo = false;
             p.mutedLevel = 0; // OFF: dark again
             CHECK(padLamp(mode, p).mode == LampMode::Off);
         }

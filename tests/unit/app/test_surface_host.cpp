@@ -166,7 +166,9 @@ TEST_CASE("surface in the app: overlapping step taps enter each trigger")
     r.ev(Kind::Press, Control::Step1);
     r.ev(Kind::Press, Control::Step3);
     r.ev(Kind::Press, Control::Step5);
-    CHECK(steps[0].trig == model::Trig::Off);
+    CHECK(steps[0].trig == model::Trig::Full);
+    CHECK(steps[2].trig == model::Trig::Full);
+    CHECK(steps[4].trig == model::Trig::Full);
     r.ev(Kind::Release, Control::Step3, 0);
     r.ev(Kind::Release, Control::Step5, 0);
     r.ev(Kind::Release, Control::Step1, 0);
@@ -209,8 +211,8 @@ TEST_CASE("surface in the app: an encoder locks every held step at its original 
     r.tap(Control::Step8); // a new tap can still enter a trigger after a turn on the other held steps
     r.ev(Kind::Release, Control::Step3, 0);
     const auto& steps = r.bus.project().scenes[0].patterns[0].cells[0];
-    CHECK(steps[2].trig == model::Trig::Off);
-    CHECK(steps[22].trig == model::Trig::Off);
+    CHECK(steps[2].trig == model::Trig::Full);
+    CHECK(steps[22].trig == model::Trig::Full);
     CHECK(steps[23].trig == model::Trig::Full);
     CHECK(shell.state().stepHeld == 0);
 }
@@ -528,4 +530,37 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
     CHECK(run(100).repeats == 0u);
     event(Control::Pad2, Kind::Release, 0);
     CHECK(gui.shell().current().id == "home");
+}
+
+TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE LATCH in the status row")
+{
+    Rig r;
+    using View = gui::UiState::PadMuteView;
+    r.ev(Kind::Press, Control::PadModeMute);
+    r.ev(Kind::Press, Control::PadModeTrack);
+    r.frame();
+    CHECK(r.gui.shell().state().padMuteView == View::Latch);
+    r.tap(Control::Pad6);
+    r.ev(Kind::Release, Control::PadModeTrack, 0);
+    r.ev(Kind::Release, Control::PadModeMute, 0);
+    r.frame();
+    CHECK(r.bus.project().scenes[0].tracks[5].mute); // no engine: at once
+    CHECK(r.gui.shell().state().padMuteView == View::None);
+}
+
+
+TEST_CASE("surface in the app: the selected HALF and PARAM trigger types enter on press")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto& steps = r.bus.project().scenes[0].patterns[0].cells[0];
+    REQUIRE(shell.command({"seq.triggerType", 1}));
+    r.ev(Kind::Press, Control::Step1);
+    CHECK(steps[0].trig == model::Trig::Half);
+    r.ev(Kind::Release, Control::Step1, 0);
+    REQUIRE(shell.command({"seq.triggerType", 2}));
+    r.ev(Kind::Press, Control::Step2);
+    CHECK(steps[1].trig == model::Trig::Param);
+    r.ev(Kind::Release, Control::Step2, 0);
+    CHECK(steps[1].trig == model::Trig::Param);
 }

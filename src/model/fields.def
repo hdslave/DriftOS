@@ -241,6 +241,7 @@ APP_FIELD(Pattern, trackMutes, 2, "")
 APP_FIELD(Pattern, trackSolos, 3, "")
 APP_FIELD(Pattern, cells,      4, "")
 APP_FIELD(Pattern, locks,      5, "")
+APP_FIELD(Pattern, xfadeB,     6, "") // XFADER (freesp16): the tracks in group B
 APP_MODEL_END(Pattern)
 
 APP_MODEL_STRUCT(SceneRouting)

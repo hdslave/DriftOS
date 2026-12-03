@@ -212,6 +212,31 @@ TEST_CASE("bundle: a chunk from a newer build opens read-only", "[services][bund
     CHECK(opened.value().readOnlyReason.find("scene-05.cbor schema 9") != std::string::npos);
 }
 
+TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as the shown 0–50", "[services][bundle]")
+{
+    const auto dir = scratch("swing1");
+    const auto bundle = dir / "Song.sixteen";
+    for (const auto& [stored, opens] : {std::pair {60, 20}, std::pair {75, 50}, std::pair {0, 0}})
+    {
+        auto p = sampleProject();
+        p->settings.swing = stored; // as 0.2.1 wrote it (0 = never written: 0.2.1's default 50)
+        REQUIRE(saveBundle(*p, bundle).ok());
+        auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
+        REQUIRE(bytes.ok());
+        auto v = cbor::decode(bytes.value()).value();
+        for (auto& [k, val] : v.map())
+            if (k.asInt() == 4)
+                for (auto& c : val.array())
+                    if (c.find(1)->asText() == "project.cbor")
+                        c.set(2, 1);
+        REQUIRE(base::os::writeFileSynced((bundle / "manifest.cbor").string(), cbor::encode(v)).ok());
+        auto opened = openBundle(bundle);
+        REQUIRE(opened.ok());
+        CHECK(opened.value().project->settings.swing == opens);
+        CHECK_FALSE(opened.value().readOnly);
+    }
+}
+
 TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[services][bundle]")
 {
     const auto dir = scratch("carry");

@@ -182,7 +182,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "THEME", "ui.theme"},
     {kValue, "UI SCALE", "ui.scale"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
-    {kValue, "CPU USAGE", "ui.showCpu"},
+    {kValue, "DSP USAGE", "ui.showDsp"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };

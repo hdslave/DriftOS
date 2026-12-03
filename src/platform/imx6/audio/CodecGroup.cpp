@@ -394,8 +394,7 @@ void CodecGroup::run() noexcept
         }
         const std::int64_t now = base::os::monotonicNs();
         const std::int64_t periodNs = static_cast<std::int64_t>(frames) * 1'000'000'000 / 44100;
-        loadPermille_.store(static_cast<std::uint32_t>(std::clamp<std::int64_t>(spent * 1000 / periodNs, 0, 10000)),
-                            std::memory_order_relaxed);
+        load_.record(spent, periodNs);
         wake = now;
         ++index;
         periods_.fetch_add(1, std::memory_order_relaxed);
@@ -409,7 +408,7 @@ hal::AudioStats CodecGroup::stats() const noexcept
     s.xruns = xruns_.load(std::memory_order_relaxed);
     s.outputLatencyFrames = static_cast<std::int64_t>(format_.periodFrames) * format_.periods;
     s.inputLatencyFrames = lineIn_ ? format_.periodFrames : 0;
-    s.load = static_cast<float>(loadPermille_.load(std::memory_order_relaxed)) / 1000.0f;
+    s.load = load_.last();
     return s;
 }
 } // namespace platform::imx6

@@ -179,7 +179,9 @@ struct Page
         if (chosen && node != nullptr)
             status = Status::Live;
         else if (chosen)
-            status = ! host->scanned() || host->scanning() || host->tracks().mounted(sh.scene(), sh.track())
+            status = ! host->scanned() || host->scanning() ||
+                             (host->tracks().mounted(sh.scene(), sh.track()) &&
+                              ! host->tracks().failed(sh.scene(), sh.track()))
                          ? Status::Loading
                          : Status::Missing;
         if (status != view.status)

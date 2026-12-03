@@ -44,10 +44,12 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
         s.missing = false;
         if (x.type == model::TrackType::Thru) // its SOURCE: the LINE IN / USB channel(s) it passes through
             s.missing = ! gui::popups::sourcePresent(inputs, x.inputSource);
+        s.ownName = x.name; // TRACK NAME (freesp16): shown instead of the sample's
         if (x.type != model::TrackType::Sample)
         {
             s.hasContent = true;
             s.name = x.name;
+            s.sampleName = {};
             s.stretchBadge = {};
             s.loopGlyph = {};
             continue;
@@ -57,7 +59,8 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
         std::string_view name;
         if (ref != nullptr)
             name = ref->name.empty() ? fileName(ref->path) : std::string_view(ref->name);
-        s.name = name;
+        s.sampleName = name;
+        s.name = x.name.empty() ? name : std::string_view(x.name);
         s.stretchBadge = kStretch[static_cast<std::size_t>(x.playback.stretch) % std::size(kStretch)];
         s.loopGlyph = x.playback.loop ? kLoop : kOneShot;
     }
@@ -86,11 +89,16 @@ void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
     gui::MeterSnapshot m;
     for (int t = 0; t < base::kTracks; ++t)
         for (int c = 0; c < 2; ++c)
+        {
             m.trackPeak[static_cast<std::size_t>(t)][static_cast<std::size_t>(c)] = feed.peak[t][c];
+            m.trackHold[static_cast<std::size_t>(t)][static_cast<std::size_t>(c)] = feed.peakHold[t][c];
+        }
     for (int c = 0; c < 2; ++c)
     {
         m.sendPeak[static_cast<std::size_t>(c)] = feed.peak[base::kTracks][c];
         m.masterPeak[static_cast<std::size_t>(c)] = feed.peak[base::kTracks + 1][c];
+        m.sendHold[static_cast<std::size_t>(c)] = feed.peakHold[base::kTracks][c];
+        m.masterHold[static_cast<std::size_t>(c)] = feed.peakHold[base::kTracks + 1][c];
     }
     gui::PlayheadSnapshot ph;
     ph.trackPosition = feed.position;

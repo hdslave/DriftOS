@@ -27,13 +27,13 @@ inline float volumeDb(float index) noexcept
 
 // The 0–127 fader index whose marker sits nearest y on a ChannelStrip meter (MIXER, OUTPUT SETTING touch fader). The
 // strip's scale reaches volumeDb(127), so the top of the meter is 127.
-inline int volumeIndexAtY(float y) noexcept
+inline int volumeIndexAtY(float y, float top = ChannelStrip::kMeterTop) noexcept
 {
     int best = 100;
     float bestD = 1e9f;
     for (int i = 0; i <= 127; ++i)
     {
-        const float d = std::fabs(meterY(volumeDb(static_cast<float>(i)), ChannelStrip::kMeterTop,
+        const float d = std::fabs(meterY(volumeDb(static_cast<float>(i)), top,
                                          ChannelStrip::kMeterBottom, ChannelStrip::kMeterTopDb) -
                                   y);
         if (d < bestD)

@@ -10,6 +10,8 @@ app_module(engine
         bridge/EngineBridge.cpp
         bridge/ParamApply.cpp
         fx/FxSlotBank.cpp
+        fx/XyFx.cpp
+        fx/XyOwn.cpp
         midi_rt/ClockFollower.cpp
         midi_rt/ClockOut.cpp
         midi_rt/InQueue.cpp
@@ -22,6 +24,7 @@ app_module(engine
         mix/InputMonitor.cpp
         mix/Metronome.cpp
         mix/Mixer.cpp
+        mix/Xfader.cpp
         mix/OutputRouter.cpp
         mix/OutputRouterStage.cpp
         mix/StripKernels.cpp

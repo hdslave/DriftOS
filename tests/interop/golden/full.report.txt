@@ -5,7 +5,7 @@ info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccValue1: int 0 (not
 info  Scene 1 › Track 6.futureField: int64 123456789012 (not used by freesp16 (kept in the source); documented)
 info  Project › MysteryData: 2 properties (node not used by freesp16 (kept in the source); documented)
 approx  Project.monitorVolume: int 300 → 127 (clamped to 0…127; documented)
-approx  Project.swingRate: 16 → 58 % (read as the shown 0–50; assumed)
+approx  Project.swingRate: 16 → 16 % (read as the shown 0–75; assumed)
 info  Scene * › Track *.midimode: int 0 (ignored on a Sample track; firmware) ×254
 lost  Scene 1 › Track 2.trackMode: string "Granular" → default (unknown track mode; firmware)
 lost  Scene 1 › Track 1 › PlaybackData.audioSourceUrl: string "$Int0/%Tmp/kick.wav" → default (sample not found (kept as missing); observed)

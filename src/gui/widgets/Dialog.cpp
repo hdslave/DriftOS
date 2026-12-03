@@ -32,7 +32,7 @@ RectF Dialog::bounds() const noexcept
 void Dialog::revalidate()
 {
     error_.clear();
-    if (field_.characters() == 0)
+    if (field_.characters() == 0 && ! req_.allowEmpty)
         error_ = " "; // empty: primary disabled, no message (project.md)
     else if (req_.validate)
         error_ = req_.validate(field_.text());

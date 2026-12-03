@@ -52,6 +52,8 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     for (int t = 0; t < kTracks; ++t)
         sources_.sample(t).voice().attachStretch(&stretch_, t);
     mixer_.prepare(fs, kBlockFrames);
+    peakHold_.setSampleRate(fs); // MIXER's peak readouts: the 2 s hold and the 20 dB/s fall
+    feedFrames_ = 0;
     mixer_.setTrimInMaster(false); // the output stage trims every logical output (MIX-023)
     router_.attach(&sources_, &mixer_);
     router_.prepare();
@@ -66,6 +68,11 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     ribbon_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.prepare(fs, kBlockFrames);
+    xyFx_.build(::fx::EffectRegistry::builtin()); // XY FX (freesp16): its own Master processors
+    xyFx_.prepare(fs, kBlockFrames);
+    xyFx_.setContext(&fx_.context());
+    xyFx_.setBlock(&ctx_); // LOOPER: the transport's grid
+    xfader_.prepare(fs);   // XFADER (freesp16)
     slots_.attach(&sources_, &fx_, &mixer_);
     outputs_.prepare(fs);
     outputs_.setTopology(config.topology);
@@ -126,6 +133,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         switcher_.setPatternLength(s, p, im.patternLength[static_cast<std::size_t>(p)]);
         switcher_.setPatternMuteSolo(s, p, im.patternMute[static_cast<std::size_t>(p)],
                                      im.patternSolo[static_cast<std::size_t>(p)]);
+        xfader_.setGroups(s, p, im.patternXfadeB[static_cast<std::size_t>(p)]);
     }
     switcher_.setSceneBpm(s, im.bpm);
     outputs_.set(mix::RoutingParam::AssignMode, sceneScope, static_cast<float>(im.assignMode));
@@ -420,6 +428,7 @@ void Engine::accumulateFeed() noexcept
         for (int c = 0; c < 2; ++c)
             feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
     feedAcc_.clip |= m.clip;
+    feedFrames_ += kBlockFrames;
 }
 
 void Engine::publishFeed() noexcept
@@ -441,6 +450,12 @@ void Engine::publishFeed() noexcept
     feedAcc_.playing = transport_.playing();
     feedAcc_.scene = b_->timing.scene;
     feedAcc_.pattern = b_->timing.pattern;
+    feedAcc_.xfadePos = xfader_.position();
+    feedAcc_.xfadeAuto = xfader_.autoRunning();
+    feedAcc_.xfadeEngaged = xfader_.engaged();
+    feedAcc_.xfadeProgress = xfader_.autoProgress();
+    for (int t = 0; t < kTracks; ++t)
+        feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
     feedAcc_.pendingScene = switcher_.state().pendingScene;
     feedAcc_.pendingPattern = switcher_.state().pendingPattern;
     const auto row = arranger_.playing();
@@ -465,6 +480,11 @@ void Engine::publishFeed() noexcept
                                 : static_cast<double>(a.leadNs) / a.nsPerFrame;
         feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead));
     }
+    peakHold_.period(feedAcc_.peak, feedFrames_);
+    feedFrames_ = 0;
+    for (int k = 0; k < mix::kMeters; ++k)
+        for (int c = 0; c < 2; ++c)
+            feedAcc_.peakHold[k][c] = peakHold_.value(k, c);
     feed_.store(feedAcc_);
     feedAcc_.clip = 0;
     for (auto& k : feedAcc_.peak)
@@ -541,6 +561,16 @@ void Engine::stepTransport() noexcept
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
         activateScene(b.timing.scene);
+    if (r.latched) // mute latch: the track mutes of the scene that plays from r.frame (the model follows the event)
+        for (int t = 0; t < kTracks; ++t)
+        {
+            const auto bit = 1u << t;
+            if (((r.latchedMute | r.latchedUnmute) & bit) == 0)
+                continue;
+            auto p = mixer_.strip(b.timing.scene, t);
+            p.mute = (r.latchedMute & bit) != 0;
+            mixer_.setStrip(b.timing.scene, t, p, r.frame);
+        }
 }
 
 std::uint16_t Engine::stepProducers() noexcept
@@ -631,6 +661,12 @@ void Engine::stepTracks() noexcept
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR]);
     afs_.wrapHooks(hooks_);
+    hooks_.xyFx = &xyFx_;
+    {
+        const int ps = b.timing.scene, pp = b.timing.pattern;
+        xfader_.beginBlock(ps, pp, ctx_, static_cast<double>(switcher_.patternLength(ps, pp)) * seq::kQuartersPerStep);
+        hooks_.xfader = &xfader_;
+    }
     slots_.setKeepAlive(afs_.keepAliveMask());
     slots_.process(b, hooks_);
 }

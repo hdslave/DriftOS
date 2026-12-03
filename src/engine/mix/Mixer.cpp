@@ -1,4 +1,5 @@
 #include "engine/mix/Mixer.h"
+#include "engine/mix/Xfader.h"
 
 #include "engine/ExchangeBits.h"
 
@@ -457,6 +458,8 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
     }
     if (h.insert[ti] != nullptr)
         h.insert[ti]->process(blk.l, blk.r);
+    if (h.xfader != nullptr)
+        h.xfader->process(t, blk.l, blk.r);
 
     kernels::StripArgs a;
     a.l = blk.l;
@@ -563,6 +566,8 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         dsp::add(m.l, monitorL_, kN);
         dsp::add(m.r, monitorR_, kN);
     }
+    if (h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
+        h.xyFx->process(m.l, m.r);
     applyGain(masterRamp_, busGain_, m.l, m.r, m.l, m.r);
     if (b.auxActive) // post-master additions (preview, metronome)
     {

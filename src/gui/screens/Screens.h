@@ -31,6 +31,8 @@ void registerTouchCalibration(ScreenRegistry&, BodyRegistry&); // TOUCH PANEL CA
 void registerBpmQuantize(ScreenRegistry&, BodyRegistry&); // the BPM/QUANTIZE panel body
 void registerBpmQuantizePopup(PopupRegistry&);            // … and its Modal popup `bpmQuantize`
 void registerMixer(ScreenRegistry&, BodyRegistry&);
+void registerXyFx(ScreenRegistry&, BodyRegistry&); // XY FX (freesp16, xyfx/)
+void registerXfader(ScreenRegistry&, BodyRegistry&); // XFADER (freesp16, xfader/)
 void registerOutput(ScreenRegistry&, BodyRegistry&);
 void registerAfs(ScreenRegistry&, BodyRegistry&);
 void registerArranger(ScreenRegistry&, BodyRegistry&);

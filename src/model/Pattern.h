@@ -46,6 +46,9 @@ struct Pattern
     std::array<bool, base::kTracks> trackMutes {}, trackSolos {};
     std::array<TrackSteps, base::kTracks> cells {}; // cells[track][step] (track-major, as the stock StepData)
     std::vector<StepLock> locks {};                 // sorted by (step, track, slot), no duplicates
+    // XFADER (freesp16): the tracks in the crossfader's group B (the others are in A); a pattern never set: 9–16 in B.
+    std::array<bool, base::kTracks> xfadeB {false, false, false, false, false, false, false, false,
+                                            true,  true,  true,  true,  true,  true,  true,  true};
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 

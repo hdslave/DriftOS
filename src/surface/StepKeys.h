@@ -61,7 +61,8 @@ private:
     struct StepPress
     {
         int patternStep = -1;
-        bool lockWritten = false;
+        int scene = 0, pattern = 0, track = 0;
+        bool added = false, lockWritten = false;
     };
 
     void select(int scene, int pattern);

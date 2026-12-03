@@ -204,7 +204,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
           "HEADPHONES", "AFS SEND", "AFS RETURN"}},
         {"utility.display",
-         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE", "CPU TEMP",
+         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
@@ -223,7 +223,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE"});
+          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE"});
 }
 
 namespace
@@ -255,7 +255,7 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     namespace u = gui::screens::utility;
     u::forgetUtilityFocus();
     snapshot::ShellFixture fx;
-    u::UtilityView view; // a computer with a sensor: THEME, UI SCALE, AMP ENV AUTO ZOOM, CPU USAGE, CPU TEMP
+    u::UtilityView view; // a computer with a sensor: THEME, UI SCALE, AMP ENV AUTO ZOOM, DSP USAGE, CPU TEMP
     view.temperature = true;
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.display"));
@@ -290,12 +290,10 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     view.temperature = false; // no sensor: the row is not offered
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
-          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "CPU USAGE"});
+          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE"});
 }
 
-// CPU USAGE and CPU TEMP share one CPU label; each value sits in a fixed field, so the temperature keeps its place
-// whether the usage is shown or how many digits it has, and the label is drawn once.
-TEST_CASE("snapshot.utility: the status row's CPU usage and temperature share one label in fixed fields", "[snapshot]")
+TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")
 {
     gui::FocusState focus;
     const gui::TextMeasure measure = &snapshot::measure;
@@ -303,7 +301,7 @@ TEST_CASE("snapshot.utility: the status row's CPU usage and temperature share on
     const std::string_view deg = "47\xC2\xB0" "C";
     const auto draw = [&](std::string_view load, std::string_view heat) {
         gui::StatusRowModel m;
-        m.cpu = load;
+        m.dsp = load;
         m.cpuTemp = heat;
         gui::StatusRow row;
         row.set(m);
@@ -314,18 +312,20 @@ TEST_CASE("snapshot.utility: the status row's CPU usage and temperature share on
     const auto none = draw({}, {}), heat = draw({}, deg), load = draw("7%", {}), both = draw("7%", deg),
                wide = draw("100%", deg);
     CHECK(count(none, "CPU") == 0);
-    for (const auto* t : {&heat, &load, &both, &wide})
-        CHECK(count(*t, "CPU") == 1);
+    CHECK(count(none, "DSP") == 0);
+    CHECK(count(heat, "CPU") == 1);
+    CHECK(count(heat, "DSP") == 0);
+    CHECK(count(load, "CPU") == 0);
+    CHECK(count(load, "DSP") == 1);
+    CHECK(count(both, "DSP") == 1);
+    CHECK(count(both, "CPU") == 1);
     CHECK(count(heat, deg) == 1);
-    CHECK(xOf(both, deg) == Catch::Approx(xOf(heat, deg))); // the usage does not push the temperature
-    CHECK(xOf(wide, deg) == Catch::Approx(xOf(both, deg))); // nor do its digits
-    const auto width = [&](std::string_view t) { return measure(gui::TextStyleId::Caption, t); };
-    // Both fields end at the same slot: "100%" or "100°C" wide, the usage left of the temperature by the 8 lpx gap.
-    CHECK(xOf(load, "7%") + width("100%") == Catch::Approx(xOf(heat, deg) + width("100\xC2\xB0" "C")));
-    CHECK(xOf(both, "7%") == Catch::Approx(xOf(both, deg) - 8 - width("100%")));
-    CHECK(xOf(both, "CPU") == Catch::Approx(xOf(both, "7%") - 4)); // right-aligned 4 lpx before the first value
-    CHECK(xOf(heat, "CPU") == Catch::Approx(xOf(heat, deg) - 4));
-    CHECK(xOf(load, "CPU") == Catch::Approx(xOf(load, "7%") - 4));
+    CHECK(xOf(both, deg) == Catch::Approx(xOf(heat, deg)));
+    CHECK(xOf(wide, deg) == Catch::Approx(xOf(both, deg)));
+    CHECK(xOf(wide, "100%") == Catch::Approx(xOf(both, "7%")));
+    CHECK(xOf(both, "DSP") < xOf(both, "7%"));
+    CHECK(xOf(both, "7%") < xOf(both, "CPU"));
+    CHECK(xOf(both, "CPU") < xOf(both, deg));
 }
 
 TEST_CASE("snapshot.utility: a preference edits live, BACK restores it and stays on the page", "[snapshot]")

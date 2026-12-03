@@ -56,7 +56,10 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
             if (now > kFlashFloorDb && now - before >= kFlashRiseDb)
                 hitMs_[t] = nowMs;
             decay(tracks_[t], in, nowMs, frameMs);
+            tracks_[t].holdDb = toDb(std::max(m.trackHold[t][0], m.trackHold[t][1]));
         }
+        master_.holdDb = toDb(std::max(m.masterHold[0], m.masterHold[1]));
+        send_.holdDb = toDb(std::max(m.sendHold[0], m.sendHold[1]));
         const float master[2] = {toDb(m.masterPeak[0]), toDb(m.masterPeak[1])};
         const float send[2] = {toDb(m.sendPeak[0]), toDb(m.sendPeak[1])};
         decay(master_, master, nowMs, frameMs);

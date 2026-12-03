@@ -23,7 +23,8 @@ int StepKeys::bars() const noexcept
 
 int StepKeys::shownBar() const noexcept
 {
-    return std::min(shownBar_, bars());
+    const int uiBar = shell_.stepBar();
+    return std::clamp(uiBar < 0 ? shownBar_ : uiBar + 1, 1, bars());
 }
 
 void StepKeys::select(int scene, int pattern)
@@ -78,16 +79,22 @@ bool StepKeys::stepKey(int key, bool pressed)
         auto& press = presses_[static_cast<std::size_t>(key - 1)];
         if (pressed)
         {
-            if (press.patternStep < 0)
-                press.patternStep = (shownBar() - 1) * kKeys + key - 1;
+            const int step = (shownBar() - 1) * kKeys + key - 1;
+            if (press.patternStep < 0 && step < perf_.patternLength(scene, pattern))
+            {
+                const int track = shell_.selectedTrack();
+                press = {step, scene, pattern, track};
+                press.added = perf_.setStepTrigger(scene, pattern, track, step, true,
+                                                   1 + std::clamp(shell_.stepEntry(), 0, 2));
+            }
         }
         else if (press.patternStep >= 0)
         {
-            const int step = press.patternStep;
-            const bool toggle = ! press.lockWritten;
+            const auto target = press;
             press = {};
-            if (toggle && step < perf_.patternLength(scene, pattern))
-                perf_.toggleStep(scene, pattern, shell_.selectedTrack(), step);
+            if (! target.added && ! target.lockWritten &&
+                target.patternStep < perf_.patternLength(target.scene, target.pattern))
+                perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);
         }
         return false; // the shell sees the step keys too (hold + turn = a lock)
     }
@@ -121,7 +128,10 @@ bool StepKeys::barKey(int bar)
     if (mode_ == KeyMode::Length)
         perf_.setPatternLength(perf_.currentScene(), perf_.currentPattern(), bar * kKeys);
     else if (mode_ == KeyMode::Off)
+    {
         shownBar_ = std::min(bar, bars());
+        shell_.setStepBar(shownBar_ - 1);
+    }
     return true;
 }
 
@@ -132,8 +142,7 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
     const int pendScene = pendPattern >= 0 ? perf_.pendingScene() : -1;
     std::array<SlotState, kKeys> slots {};
     std::array<std::uint32_t, kKeys> rgb {};
-    if (mode_ != KeyMode::Length)
-        barLamps(bars(), shownBar(), playing && playStep >= 0 ? playStep / kKeys + 1 : 0, playing, beatPhase, f);
+    barLamps(bars(), shownBar(), playing && playStep >= 0 ? playStep / kKeys + 1 : 0, playing, beatPhase, f);
     switch (mode_)
     {
     case KeyMode::Length: lengthModeLamps(bars(), f); return;
@@ -173,17 +182,17 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
     const int length = perf_.patternLength(curScene, curPattern);
     const int bar0 = shownBar() - 1;
     std::array<std::uint8_t, kKeys> trig {};
+    std::uint16_t locked = 0;
     for (int k = 0; k < kKeys; ++k)
     {
         const int step = bar0 * kKeys + k;
         if (step >= length)
             break;
-        int kind = perf_.stepTrig(curScene, curPattern, track, step);
-        if (kind == 0 && perf_.hasLocks(curScene, curPattern, track, step))
-            kind = 3; // light an untriggered step with locks like a parameter step
-        trig[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(kind);
+        trig[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(perf_.stepTrig(curScene, curPattern, track, step));
+        if (perf_.hasLocks(curScene, curPattern, track, step))
+            locked |= static_cast<std::uint16_t>(1u << k);
     }
     const int play = playing && playStep >= 0 && playStep / kKeys == bar0 ? playStep % kKeys + 1 : 0;
-    sequenceStepLamps(trig, ledColour(perf_.track(curScene, track).colour), play, f);
+    sequenceStepLamps(trig, locked, ledColour(perf_.track(curScene, track).colour), play, f);
 }
 } // namespace surface

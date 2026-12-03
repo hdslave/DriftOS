@@ -35,6 +35,7 @@ void ScenePatternSwitcher::reset() noexcept
     for (int s = 0; s < kScenes; ++s)
         for (int p = 0; p < kPatterns; ++p)
             mute_[s][p] = solo_[s][p] = 0;
+    armMute_ = armUnmute_ = 0;
 }
 
 void ScenePatternSwitcher::request(int scene, int pattern, bool applyBpm) noexcept
@@ -126,6 +127,39 @@ void ScenePatternSwitcher::setPatternMuteSolo(int scene, int pattern, std::uint1
         masksDirty_ = true; // an edit of the playing pattern: the mixer hears it at the next block start
 }
 
+void ScenePatternSwitcher::armMute(int track, int action) noexcept
+{
+    if (action == kMuteArmCancelAll)
+    {
+        cancelMuteArm();
+        return;
+    }
+    if (track < 0 || track >= kTracks)
+        return;
+    const auto bit = static_cast<std::uint16_t>(1u << track);
+    armMute_ = static_cast<std::uint16_t>(armMute_ & ~bit);
+    armUnmute_ = static_cast<std::uint16_t>(armUnmute_ & ~bit);
+    if (action == kMuteArmMute)
+        armMute_ = static_cast<std::uint16_t>(armMute_ | bit);
+    else if (action == kMuteArmUnmute)
+        armUnmute_ = static_cast<std::uint16_t>(armUnmute_ | bit);
+}
+
+void ScenePatternSwitcher::cancelMuteArm() noexcept
+{
+    armMute_ = armUnmute_ = 0;
+}
+
+void ScenePatternSwitcher::latchMutes(int frame, SwitchResult& r) noexcept
+{
+    r.latched = true;
+    r.latchedMute = armMute_;
+    r.latchedUnmute = armUnmute_;
+    armMute_ = armUnmute_ = 0;
+    if (! r.switched)
+        r.frame = frame; // a switch in this block already set the same frame
+}
+
 double ScenePatternSwitcher::nextBoundary(double p0) const noexcept
 {
     const double start = state_.patternStartPpq;
@@ -158,8 +192,8 @@ void ScenePatternSwitcher::switchTo(double at, int frame, SwitchResult& r) noexc
     r.switched = true;
     r.sceneChanged = scene != state_.scene;
     r.frame = frame;
-    if (r.sceneChanged && sceneBpm_[static_cast<std::size_t>(scene)] > 0.0f && (followBpm_ || applyBpm_))
-        r.tempo = sceneBpm_[static_cast<std::size_t>(scene)]; // SCN-004
+    if (sceneBpm_[static_cast<std::size_t>(scene)] > 0.0f && (followBpm_ || applyBpm_))
+        r.tempo = sceneBpm_[static_cast<std::size_t>(scene)]; // SCN-004: any pattern of a scene with a SCENE BPM
     state_.scene = static_cast<std::uint8_t>(scene);
     state_.pattern = static_cast<std::uint8_t>(pattern);
     state_.pendingScene = state_.pendingPattern = -1;
@@ -186,14 +220,15 @@ SwitchResult ScenePatternSwitcher::advance(const BlockContext& ctx, BlockBuffers
             start -= std::ceil((start - p0) / lenQ - kEps) * lenQ;
         if (p0 >= start + lenQ - kEps) // passes completed before this block (wraps, a shortened pattern, a locate)
             start += std::floor((p0 - start) / lenQ + kEps) * lenQ;
+        const double frames = ctx.frames > 0 ? static_cast<double>(ctx.frames) : static_cast<double>(kBlockFrames);
+        const double ppqPerFrame = (p1 - p0) / frames;
+        // In this block iff its frame is < kBlockFrames (the same rounding as frameAt; the next block finds it at
+        // frame 0).
+        const auto inBlock = [&](double t) { return ppqPerFrame > 0.0 && (t - p0) / ppqPerFrame + 1e-6 < frames; };
         if (pending)
         {
-            const double frames = ctx.frames > 0 ? static_cast<double>(ctx.frames) : static_cast<double>(kBlockFrames);
-            const double ppqPerFrame = (p1 - p0) / frames;
             const double b = nextBoundary(p0);
-            // In this block iff its frame is < kBlockFrames (the same rounding as frameAt; the next block finds it at
-            // frame 0).
-            if (ppqPerFrame > 0.0 && (b - p0) / ppqPerFrame + 1e-6 < frames)
+            if (inBlock(b))
             {
                 const int frame = frameAt(b, p0, ppqPerFrame);
                 switchTo(b, frame, r);
@@ -202,9 +237,30 @@ SwitchResult ScenePatternSwitcher::advance(const BlockContext& ctx, BlockBuffers
                 timing.boundary.ppq = b;
             }
         }
+        if (armMute_ != 0 || armUnmute_ != 0)
+        {
+            if (r.switched)
+                latchMutes(r.frame, r); // a queued switch comes first: the mutes land with the new pattern
+            else
+            {
+                // The end of the playing pass (= the start of the next; the pass start itself when p0 is on it).
+                const double lenNow = lengthQuarters(state_.scene, state_.pattern);
+                double k = std::ceil((p0 - start) / lenNow - kEps);
+                if (k < 0.0)
+                    k = 0.0;
+                const double e = start + k * lenNow;
+                if (inBlock(e))
+                    latchMutes(frameAt(e, p0, ppqPerFrame), r);
+            }
+        }
     }
     else if (pending)
         switchTo(p0 > 0.0 ? p0 : 0.0, 0, r); // SCN-024: stopped (or counting in) — immediate, at the block start
+    if (! ctx.playing && (armMute_ != 0 || armUnmute_ != 0))
+    {
+        cancelMuteArm(); // STOP drops what was armed (the pre-count keeps it: the pass starts after it)
+        r.latchCanceled = true;
+    }
 
     if (masksDirty_)
     {

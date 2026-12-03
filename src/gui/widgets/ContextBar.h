@@ -21,7 +21,7 @@ struct ContextBarModel
     bool playing = false;
     bool sceneSelected = false; // SCENE MANAGER open: accent-weak + top bar
     bool sceneDimmed = false;   // SAMPLING/EDIT: SCENE | PATTERN greyed (UI-206)
-    int menuSelected = -1;      // 0 TRACKS … 3 UTILITY, -1 none
+    int menuSelected = -1;      // 0 TRACKS … 4 UTILITY, -1 none
     int pressed = -1;           // Item pressed (surface-3 for motion.fast)
     // TrackContext
     int track = 1;
@@ -55,6 +55,7 @@ public:
         Menu1,
         Menu2,
         Menu3,
+        Menu4,
         TrackBox,
         TrackType,
         Bypass,

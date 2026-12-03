@@ -457,6 +457,8 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 expectMain(self(pl));
                 self(pl).outputChannels = gInfo.outputChannels.load();
                 ++gInfo.activates;
+                if (gInfo.refuseActivate)
+                    return false;
                 self(pl).host->request_callback(self(pl).host);
                 return true;
             };

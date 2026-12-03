@@ -370,7 +370,7 @@ TEST_CASE("SHIFT + PATTERN: pattern-length mode on the step and BAR keys (SCN-01
     CHECK(r.router.steps().mode() == surface::KeyMode::Off);
 }
 
-TEST_CASE("step entry: a short press toggles a trigger; hold + turn writes a lock instead; a screen may take the keys")
+TEST_CASE("step entry: press sets a trigger; hold + turn keeps the trigger; a screen may take the keys")
 {
     Rig r;
     r.shell.selected = 2;
@@ -380,7 +380,7 @@ TEST_CASE("step entry: a short press toggles a trigger; hold + turn writes a loc
     r.press(Control::Step6);
     r.ev(Kind::Turn, Control::Knob1, 1);
     r.release(Control::Step6);
-    CHECK(r.perf.stepTrig(0, 0, 2, 5) == 0);
+    CHECK(r.perf.stepTrig(0, 0, 2, 5) == 1);
     r.shell.capture = surface::kCaptureSteps;
     r.tap(Control::Step7);
     CHECK(r.perf.stepTrig(0, 0, 2, 6) == 0);
@@ -664,4 +664,62 @@ TEST_CASE("SHIFT + USB STOP held 1.5 s calls exitToBootmenu once without safeEje
     CHECK(r.shell.ejects == 0);
     r.release(Control::UsbStop);
     r.release(Control::Shift);
+}
+
+TEST_CASE("mute latch: MUTE + TRACK picks pads without sound or solo; stopped, the release mutes at once", "[latch]")
+{
+    Rig r;
+    r.press(Control::PadModeMute);
+    r.press(Control::PadModeTrack);
+    CHECK(r.router.pads().latching());
+    CHECK(r.engine->router().padState().mode == engine::notes::PadMode::Play); // posted at the next drain
+    r.tap(Control::Pad3);
+    r.tap(Control::Pad5);
+    r.tap(Control::Pad5); // a tap again drops the pad
+    CHECK(r.router.pads().latchPicked() == (1u << 2));
+    CHECK(r.playedTracks().empty());
+    CHECK_FALSE(r.track(2).solo); // not the MUTE + pad solo chord
+    CHECK_FALSE(r.track(2).mute);
+    // Lamps: MUTE and TRACK blink fast, the picked pad blinks fast.
+    surface::LampFrame f;
+    r.router.lamps(f, {}, r.now);
+    CHECK(f[Control::PadModeMute].mode == surface::LampMode::BlinkFast);
+    CHECK(f[Control::PadModeTrack].mode == surface::LampMode::BlinkFast);
+    CHECK(f[Control::Pad3].mode == surface::LampMode::BlinkFast);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().latching()); // MUTE still held
+    r.release(Control::PadModeMute);
+    CHECK_FALSE(r.router.pads().latching());
+    CHECK(r.track(2).mute); // stopped: at once
+    CHECK(r.router.pads().mode() == PadMode::Play); // the gesture is no mode change
+}
+
+TEST_CASE("mute latch: MUTE released first ends the gesture with TRACK; playing, the picked tracks are armed",
+          "[latch]")
+{
+    Rig r;
+    r.perf.play();
+    runBlocks(*r.engine, 20);
+    r.press(Control::PadModeMute);
+    r.press(Control::PadModeTrack);
+    r.tap(Control::Pad8);
+    r.release(Control::PadModeMute);
+    CHECK(r.router.pads().latching());
+    r.tap(Control::Pad9); // still picking while TRACK is held
+    r.release(Control::PadModeTrack);
+    CHECK_FALSE(r.router.pads().latching());
+    CHECK(r.perf.armedToMute() == ((1u << 7) | (1u << 8)));
+    CHECK_FALSE(r.track(7).mute); // waits for the pass end
+    surface::LampFrame f;
+    r.router.lamps(f, {}, r.now);
+    CHECK(f[Control::Pad8].mode == surface::LampMode::BlinkSlow);
+    CHECK(f[Control::Pad1].mode != surface::LampMode::BlinkSlow);
+    // A new gesture starts from the armed set: tapping pad 8 drops it.
+    r.press(Control::PadModeMute);
+    r.press(Control::PadModeTrack);
+    CHECK(r.router.pads().latchPicked() == ((1u << 7) | (1u << 8)));
+    r.tap(Control::Pad8);
+    r.release(Control::PadModeTrack);
+    r.release(Control::PadModeMute);
+    CHECK(r.perf.armedToMute() == (1u << 8));
 }

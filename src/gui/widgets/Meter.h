@@ -34,11 +34,23 @@ struct MeterModel
     bool dim = false;     // 40 % (muted strip, non-soloed strip while a solo is on)
     bool markerOver = false; // fader marker as a cap across the bars instead of a triangle right of them
     float topDb = kMeterTopDb; // the dB at the top of the bars (meterY)
+    bool trackColours = false; // track signal zones use restrained green, orange, and red
+    bool showHold = false;     // drawBusPair: the peak readout under the caption (holdDb; freesp16, MIXER)
+    float holdDb = -120.0f;    // the recent held peak (EngineFeeds::Level::holdDb)
 };
 
 class Meter final : public Widget
 {
 public:
+    static constexpr float kOrangeDb = -6.0f, kRedDb = -1.0f;
+    static std::uint32_t trackLevelColour(const tokens::Palette&, float db) noexcept;
+    // MIXER's peak readout (freesp16): the held peak in dB, one decimal, centred at (cx, cy) in caption — text-2, warn
+    // above −3 dB, at 0 dBFS or over "+x.x" on a rec-filled 16 lpx box (w wide), "-∞" in text-3 while nothing was
+    // heard (≤ −60 dB); `dim` (a muted strip) draws the value in text-3.
+    static void peakReadout(DrawList&, const UiContext&, float cx, float cy, float w, float holdDb, bool dim);
+    // The bus pair's readout row, column 0 = left, 1 = right; with readouts the bars start at kBusTopHold.
+    static RectF busReadoutRect(int column) noexcept;
+    static constexpr float kBusTopHold = 206;
     Meter(RectF column, std::string_view binds, const UiState* state, const EngineFeeds* feeds) noexcept
         : column_(column), binds_(binds), state_(state), feeds_(feeds)
     {

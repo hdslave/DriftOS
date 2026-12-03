@@ -6,6 +6,7 @@
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Arc.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/Meter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -148,14 +149,21 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             midiPort(dl, p, t.x + t.w / 2, t.y + t.h / 2, m.port);
             break;
         case ModuleCardModel::Thumb::Mixer:
-            for (std::size_t channel = 0; channel < m.meter.size(); ++channel)
+            for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
             {
                 const float y = t.y + 31 + 18.0f * static_cast<float>(channel);
                 const float w = t.w - 24;
                 dl.fill({t.x + 12, y, w, 8}, p.surface3, 2);
-                const float fill = std::min(w, static_cast<float>(m.meter[channel]));
+                const auto width = [w](float db) { return w * (db + 60.0f) / 60.0f; };
+                const float fill = width(0.5f * static_cast<float>(m.meterHalfDb[channel]));
+                const float orange = width(Meter::kOrangeDb), red = width(Meter::kRedDb);
                 if (fill > 0)
-                    dl.fill({t.x + 12, y, fill, 8}, m.colour, 2);
+                    dl.fill({t.x + 12, y, std::min(fill, orange), 8}, Meter::trackLevelColour(p, -18.0f), 2);
+                if (fill > orange)
+                    dl.fill({t.x + 12 + orange, y, std::min(fill, red) - orange, 8},
+                            Meter::trackLevelColour(p, Meter::kOrangeDb));
+                if (fill > red)
+                    dl.fill({t.x + 12 + red, y, fill - red, 8}, Meter::trackLevelColour(p, Meter::kRedDb));
             }
             break;
         case ModuleCardModel::Thumb::None:

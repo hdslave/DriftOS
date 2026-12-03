@@ -381,6 +381,9 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     auto source = model::newProject();
     auto& track = source->scenes[0].tracks[0];
     track.pan = 12;
+    track.name = "Drum Top";
+    source->settings.swing = 63;
+    source->scenes[0].patterns[0].xfadeB[0] = true;
     track.insertFx[2].type = model::EffectType::TapeEcho;
     track.lfo.envelopeDestination = "fx3.p1";
     track.lfo.envelopeDepth = 31;
@@ -407,7 +410,12 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     auto project = importOf(archived.project);
     CHECK(project->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
     CHECK(project->scenes[0].tracks[0].lfo.speed == 0);
+    CHECK(project->settings.swing == 63);
+    CHECK(project->scenes[0].tracks[0].name.empty());
+    CHECK_FALSE(project->scenes[0].patterns[0].xfadeB[0]);
     REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[0].name == "Drum Top");
+    CHECK(project->scenes[0].patterns[0].xfadeB[0]);
     CHECK(project->scenes[0].tracks[0].lfo.speed == 129);
     const auto* speedLock = project->scenes[0].patterns[0].lock(1, 0, model::LockSlot::LfoSpeed);
     REQUIRE(speedLock != nullptr);

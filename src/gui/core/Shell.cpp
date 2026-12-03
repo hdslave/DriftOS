@@ -48,10 +48,13 @@ constexpr auto kClassicHomeHeader = [] {
 }();
 
 // Fixed-area targets (UID-305, UI-206/207): the screen ids the screens register.
-constexpr std::string_view kMenuTargets[] = {"trackSetting", "mixer", "arranger", "utility"};
+constexpr std::string_view kMenuTargets[] = {"trackSetting", "mixer", "xyfx", "arranger", "utility"};
+constexpr int kArrangerMenu = 3; // XY FX (freesp16) sits between MIXER and ARRANGER
 constexpr std::string_view kProject = "project", kSceneManager = "sceneManager", kBpmQuantize = "bpmQuantize",
                            kTrackType = "track.type", kUtility = "utility";
 constexpr int kMaxPopupDepth = 2; // UID-914 (a Message may stack above, errors only)
+constexpr double kDspIntervalMs = 1000; // DSP USAGE: one readout per second, the average load over it
+constexpr float kDspHigh = 0.8f;        // the readout turns `warn` at or above 80 % (a lasting 100 % cracks)
 
 // UI-102, UI-403: the screen an extension jump key opens; SHIFT gives the neighbouring fixed-area screen that has no
 // key of its own (SHIFT + ext.mixer = ARRANGER, SHIFT + ext.utility = TRACK SETTING). Empty = not a jump key.
@@ -60,7 +63,7 @@ std::string_view jumpTarget(Control c, bool shift) noexcept
     switch (c)
     {
     case Control::ExtMixer:
-        return shift ? kMenuTargets[2] : kMenuTargets[1];
+        return shift ? kMenuTargets[kArrangerMenu] : kMenuTargets[1];
     case Control::ExtUtility:
         return shift ? kMenuTargets[0] : kUtility;
     case Control::ExtProject:
@@ -442,12 +445,49 @@ std::string_view Shell::muteModeSummary()
     return muteModeText_.view();
 }
 
+bool Shell::dspShown() const
+{
+    return values_ != nullptr && values_->spec("ui.showDsp") != nullptr && values_->get("ui.showDsp", 0) >= 0.5f;
+}
+
 void Shell::updateFrameModels(double nowMs)
 {
     const auto& s = nav_.current();
-    statusRow_.set({nav_.breadcrumb(), state_.playing, state_.recArmed || state_.samplerRec, state_.midiInAtMs,
-                    state_.midiOutAtMs, state_.syncBadge, state_.syncLost, {}, false,
-                    state_.padMuteView, muteModeSummary(), state_.cpuTemp.view()});
+    // DSP USAGE: the time the audio callback took against the real time it rendered, averaged over the last second;
+    // `warn` from 80 % or when the device had an xrun (an audible crack) within that second. "--" for the first second
+    // after it turns on (the device's window starts then) and without a device.
+    const bool showDsp = dspShown();
+    if (showDsp && ! dspShown_)
+    {
+        dsp_ = dspLoad_ ? dspLoad_() : DspLoad{}; // drops the load gathered while the readout was off
+        dspSampledMs_ = nowMs;
+        dspHigh_ = false;
+        dspText_.set("--");
+    }
+    else if (showDsp && nowMs - dspSampledMs_ >= kDspIntervalMs)
+    {
+        dspSampledMs_ = nowMs;
+        const DspLoad d = dspLoad_ ? dspLoad_() : DspLoad{};
+        dspHigh_ = d.load >= kDspHigh || d.xruns != dsp_.xruns;
+        dsp_ = d;
+        if (d.load >= 0)
+            dspText_.format("%d%%", static_cast<int>(std::lround(std::min(d.load, 9.99f) * 100.0f)));
+        else
+            dspText_.set("--");
+    }
+    dspShown_ = showDsp;
+    statusRow_.set({nav_.breadcrumb(),
+                    state_.playing,
+                    state_.recArmed || state_.samplerRec,
+                    state_.midiInAtMs,
+                    state_.midiOutAtMs,
+                    state_.syncBadge,
+                    state_.syncLost,
+                    showDsp ? dspText_.view() : std::string_view{},
+                    showDsp && dspHigh_,
+                    state_.padMuteView,
+                    muteModeSummary(),
+                    state_.cpuTemp.view()});
     drawnPadMuteView_ = state_.padMuteView;
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
@@ -469,7 +509,7 @@ void Shell::updateFrameModels(double nowMs)
     cb.sceneDimmed = state_.sceneLocked; // UI-206
     cb.menuSelected = -1;
     for (const auto id : nav_.path())
-        for (int i = 0; i < 4; ++i) // lint-ok: the four fixed-area menu targets
+        for (int i = 0; i < static_cast<int>(std::size(kMenuTargets)); ++i)
             if (id == kMenuTargets[i])
                 cb.menuSelected = i;
     const auto& tr = state_.selected();
@@ -703,6 +743,8 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view())
         return true;
+    if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
+        return true; // the DSP readout turned on or off, or is due
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;
     for (const auto& p : stack_)
@@ -837,6 +879,7 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Menu1:
     case ContextBar::Menu2:
     case ContextBar::Menu3:
+    case ContextBar::Menu4:
     {
         const auto target = kMenuTargets[item - ContextBar::Menu0];
         if (item == ContextBar::Menu0 && current != Navigator::kRoot) // TRACKS: HOME from everywhere but HOME

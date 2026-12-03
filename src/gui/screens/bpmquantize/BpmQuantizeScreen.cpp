@@ -16,8 +16,7 @@
 //     ("– – –" while searching, in the warning colour while holding) and TAP becomes BEAT 1: pressed (on screen or
 //     the TAP key) on a downbeat it marks the beat heard as the bar's beat 1 (command sync.beatOne), and the box
 //     shows BAR once one is marked.
-// Values: project.tempo and project.swing (stored 50–75 %, shown 0–50 % = 2 × (stored − 50), as v1 and the stock
-// screen); the record quantise grid and the metronome come from the view "bpmQuantize" and change by commands
+// Values: project.tempo and project.swing (0–75 %, as the stock screen shows it); the record quantise grid and the metronome come from the view "bpmQuantize" and change by commands
 // (BpmQuantizeView.h, Commands.md). The panel writes the context bar's BPM / QUANTIZE texts (UiState) until the
 // transport feeds them.
 #include "gui/core/Layout.h"
@@ -110,7 +109,7 @@ public:
                          ! external,    focus_ == 0,
                          external,      host_ != nullptr ? host_->state().syncBadge : std::string_view {}};
         BigValueField::draw(dl, ctx, kBpm, b);
-        swingText_.format("%ld", std::lround(shownSwing()));
+        swingText_.format("%ld", std::lround(value(kSwingKey, 0.0f)));
         BigValueModel sw {swingText_.view(), "%", true, focus_ == 1, false, {}, 176, 8, 6};
         BigValueField::draw(dl, ctx, kSwing, sw);
 
@@ -309,7 +308,6 @@ private:
     {
         return host_ != nullptr && host_->values().spec(key) != nullptr ? host_->values().get(key, 0) : fallback;
     }
-    float shownSwing() const { return 2.0f * (value(kSwingKey, 50.0f) - 50.0f); }
     void caption(DrawList& dl, const UiContext& ctx, float x, float y, float w, std::string_view text) const
     {
         if (ctx.palette.hdslave)
@@ -353,7 +351,7 @@ private:
             break;
         case 1:
             if (const auto* s = host_->values().spec(kSwingKey))
-                set(kSwingKey, s->step(value(kSwingKey, 50), detents, false));
+                set(kSwingKey, s->step(value(kSwingKey, 0), detents, false));
             break;
         case 2:
             host_->command({"seq.recordQuantize", std::clamp(quantize() + detents, 0, kQuantizeCount - 1)});

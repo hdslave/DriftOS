@@ -280,6 +280,7 @@ private:
     void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
+    void resumeGestures(std::uint64_t delivered) noexcept; // after a restart's activate (gestures_)
     // audio side
     bool startProcessing() noexcept; // claimed (Running): start_processing; false = refused (startFailed_)
     void stopProcessing() noexcept;
@@ -368,6 +369,10 @@ private:
     std::atomic<std::uint64_t> delivered_ {0};
     std::vector<Queued> undelivered_;
     std::atomic<bool> releasedAndQuiet_ {false}; // a quiet block after the last voice's NOTE_END
+    // Host gestures begun and not ended yet (main): the parameter and the queued_ of its GESTURE_BEGIN. A restart
+    // deactivates the plug-in, which forgets them (CLAP pairs gestures within an activation): one whose begin it had
+    // taken is begun again once it is active again, so its end is not unmatched.
+    std::vector<Queued> gestures_;
 
     // Audio side (written by the audio thread only).
     InputEvents events_;

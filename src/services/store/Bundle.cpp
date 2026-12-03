@@ -284,6 +284,9 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     // project.cbor first (it is small), then the scenes, each into its own Scene, on up to `threads` threads.
     std::array<Part, 1 + base::kScenes> parts {};
     load(kProjectChunk, kProjectSchema, "", *out.project, parts[0]);
+    // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): now the shown 0–75.
+    if (const auto* e = m.find(kProjectChunk); e != nullptr && e->schema < 2 && out.project->settings.swing > 0)
+        out.project->settings.swing = std::max(0, 2 * (out.project->settings.swing - 50));
     std::atomic<int> next {0};
     const auto work = [&]
     {

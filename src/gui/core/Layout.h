@@ -42,17 +42,23 @@ inline constexpr float ctlY = contextY + tk::space[3], ctlH = 72;
 inline constexpr RectF slotA{16, ctlY, 96, ctlH};
 inline constexpr RectF slotB{120, ctlY, 256, ctlH}; // BPM 120–248 · QUANTIZE 248–376
 inline constexpr RectF slotC{384, ctlY, 256, ctlH}; // SCENE 384–512 · PATTERN 512–640
-inline constexpr RectF slotD{648, ctlY, 160, ctlH}; // BAR:BEAT:STEP readout (text at x 656)
+inline constexpr RectF slotD{648, ctlY, 160, ctlH}; // BAR:BEAT:STEP readout
 inline constexpr RectF slotE{824, ctlY, 440, ctlH};
-inline constexpr float menuButtonW = 104, menuPitch = menuButtonW + gap; // 824, 936, 1048, 1160
+// Menu headers use a narrower SCENE / PATTERN pair to fit the fifth button.
+inline constexpr RectF menuScene{384, ctlY, 192, ctlH}, menuPosition{584, ctlY, 160, ctlH};
+// Menu: TRACKS, MIXER, XY FX (freesp16), ARRANGER, UTILITY — five 96-wide buttons on 8 lpx gaps filling slot E:
+// 752, 856, 960, 1064, 1168.
+inline constexpr int menuCount = 5;
+inline constexpr float menuButtonW = 96, menuPitch = menuButtonW + gap;
+inline constexpr float menuX0 = slotE.x + slotE.w - menuCount * menuButtonW - (menuCount - 1) * gap;
 inline constexpr RectF menuButton(int i) noexcept
 {
-    return {slotE.x + menuPitch * static_cast<float>(i), ctlY, menuButtonW, ctlH};
+    return {menuX0 + menuPitch * static_cast<float>(i), ctlY, menuButtonW, ctlH};
 }
 inline constexpr float pairW = 216; // TRACK TYPE + BYPASS
 inline constexpr RectF trackTypeBox{slotE.x, ctlY, pairW, ctlH};
 inline constexpr RectF bypassBox{slotE.x + pairW + gap, ctlY, pairW, ctlH};
-inline constexpr float readoutX = 656, captionY = 72, valueY = 104; // context items: caption y+20, value y+52
+inline constexpr float captionY = 72, valueY = 104; // context items: caption y+20, value y+52
 
 // Body templates (03-layout-grid.md "Body layouts"). Empty rects (w = 0) mean the template has no such column.
 struct BodyRects

@@ -67,6 +67,56 @@ private:
     std::string name_;
 };
 
+class SetXfadeGroup final : public edit::Command
+{
+public:
+    SetXfadeGroup(int scene, int pattern, int track, bool b)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), b_(b)
+    {
+    }
+    std::string_view label() const override { return "XFADER GROUP"; }
+    void apply(Project& p) override { p.scenes[at(scene_)].patterns[at(pattern_)].xfadeB[at(track_)] = b_; }
+    std::unique_ptr<edit::Command> inverse(const Project&) const override
+    {
+        return std::make_unique<SetXfadeGroup>(scene_, pattern_, track_, ! b_);
+    }
+    void collectChanges(edit::ChangeSet& c) const override // the pattern's masks live in the scene image
+    {
+        c.add(edit::StructuralChange {edit::Structure::Pattern, base::Scope::ofScene(sceneIx(scene_)),
+                                      base::PatternIndex {pattern_}});
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this); }
+
+private:
+    int scene_, pattern_, track_;
+    bool b_;
+};
+
+class SetTrackName final : public edit::Command
+{
+public:
+    SetTrackName(int scene, int track, std::string name)
+        : Command(edit::CommandKind::Other), scene_(scene), track_(track), name_(std::move(name))
+    {
+    }
+    std::string_view label() const override { return "TRACK NAME"; }
+    void apply(Project& p) override { p.scenes[at(scene_)].tracks[at(track_)].name = name_; }
+    std::unique_ptr<edit::Command> inverse(const Project& before) const override
+    {
+        return std::make_unique<SetTrackName>(scene_, track_, before.scenes[at(scene_)].tracks[at(track_)].name);
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Name,
+                                      base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}), {}});
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this) + name_.capacity(); }
+
+private:
+    int scene_, track_;
+    std::string name_;
+};
+
 // The record of a track exchange (edit::TrackExchange) for the engine and the hosts; changes nothing in the model and
 // is its own inverse (an exchange undone is the same exchange again).
 class ExchangeMark final : public edit::Command
@@ -114,22 +164,32 @@ private:
     std::optional<model::AfsSettings> value_;
 };
 
+// Selecting a pattern of a scene with a SCENE BPM sets the tempo to it (manual addendum 1.6, 2.3 SCENE BPM).
 class SetCurrent final : public edit::Command
 {
 public:
-    SetCurrent(int scene, int pattern) noexcept : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern) {}
+    SetCurrent(int scene, int pattern, std::optional<double> tempo) noexcept
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), tempo_(tempo)
+    {
+    }
     std::string_view label() const override { return "SELECT"; }
     void apply(Project& p) override
     {
         p.settings.currentScene = scene_;
         p.settings.currentPattern = pattern_;
+        p.settings.tempo = tempo_.value_or(p.settings.tempo);
     }
     std::unique_ptr<edit::Command> inverse(const Project&) const override { return nullptr; }
-    void collectChanges(edit::ChangeSet&) const override {}
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        if (tempo_)
+            c.add(edit::ParamChange {params::ParamId::ProjectTempo, base::Scope::project()});
+    }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
 private:
     int scene_, pattern_;
+    std::optional<double> tempo_;
 };
 
 // A track's motion lanes, one undo step (SWAP / PASTE / DELETE PATTERN carry the lanes of the pattern they move).
@@ -302,6 +362,7 @@ Column columnOf(const Pattern& p, int track)
         }
     c.mute = p.trackMutes[at(track)];
     c.solo = p.trackSolos[at(track)];
+    c.xfadeB = p.xfadeB[at(track)];
     return c;
 }
 
@@ -316,6 +377,7 @@ void putColumn(Pattern& p, int track, const Column& c)
     }
     p.trackMutes[at(track)] = c.mute;
     p.trackSolos[at(track)] = c.solo;
+    p.xfadeB[at(track)] = c.xfadeB;
 }
 
 // ---- the clipboard
@@ -610,7 +672,9 @@ std::unique_ptr<edit::Command> resetTrack(const Project& p, int scene, int track
         for (int pat = 0; pat < base::kPatterns; ++pat)
         {
             Pattern np = patternOf(p, scene, pat);
-            putColumn(np, track, Column {});
+            Column cleared;
+            cleared.xfadeB = track >= base::kTracks / 2;
+            putColumn(np, track, cleared);
             if (np != patternOf(p, scene, pat))
                 g->add(exchangePattern("DELETE TRACK", scene, pat, std::move(np)));
         }
@@ -633,11 +697,51 @@ std::unique_ptr<edit::Command> renameScene(const Project& p, int scene, std::str
     return std::make_unique<SetName>(scene, std::string(name));
 }
 
+std::string normalizeTrackName(std::string_view s)
+{
+    while (! s.empty() && s.front() == ' ')
+        s.remove_prefix(1);
+    while (! s.empty() && s.back() == ' ')
+        s.remove_suffix(1);
+    std::size_t end = 0;
+    int chars = 0;
+    while (end < s.size() && chars < kMaxTrackName) // whole code points: a lead byte and its continuation bytes
+    {
+        ++end;
+        while (end < s.size() && (static_cast<unsigned char>(s[end]) & 0xC0u) == 0x80u) // lint-ok: UTF-8 bits
+            ++end;
+        ++chars;
+    }
+    s = s.substr(0, end);
+    while (! s.empty() && s.back() == ' ') // the cut may end on a space
+        s.remove_suffix(1);
+    return std::string(s);
+}
+
+std::unique_ptr<edit::Command> renameTrack(const Project& p, int scene, int track, std::string_view name)
+{
+    if (! sceneOk(scene) || ! trackOk(track))
+        return nullptr;
+    auto n = normalizeTrackName(name);
+    if (p.scenes[at(scene)].tracks[at(track)].name == n)
+        return nullptr;
+    return std::make_unique<SetTrackName>(scene, track, std::move(n));
+}
+
+std::unique_ptr<edit::Command> setXfadeGroup(const Project& p, int scene, int pattern, int track, bool groupB)
+{
+    if (! sceneOk(scene) || ! patternOk(pattern) || ! trackOk(track))
+        return nullptr;
+    if (p.scenes[at(scene)].patterns[at(pattern)].xfadeB[at(track)] == groupB)
+        return nullptr;
+    return std::make_unique<SetXfadeGroup>(scene, pattern, track, groupB);
+}
+
 std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int pattern)
 {
     if (! sceneOk(scene) || ! patternOk(pattern) ||
         (p.settings.currentScene == scene && p.settings.currentPattern == pattern))
         return nullptr;
-    return std::make_unique<SetCurrent>(scene, pattern);
+    return std::make_unique<SetCurrent>(scene, pattern, p.scenes[at(scene)].bpm);
 }
 } // namespace domain::scenes

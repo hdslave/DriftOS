@@ -20,7 +20,9 @@ namespace gui
 {
 struct TrackSummary
 {
-    std::string_view name{};                     // sample / source name; empty = empty track
+    std::string_view name{};                     // the track's own name, else the sample / source name; empty = none
+    std::string_view ownName{};                  // the track's own name (TRACK NAME, freesp16); empty = none
+    std::string_view sampleName{};               // the sample / source name (shown after an own name)
     std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / AS-1
     std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP
     std::string_view loopGlyph = "\xE2\x86\x92"; // → one shot (home.md "Tile status glyphs")
@@ -74,7 +76,8 @@ struct UiState
     bool playing = false, recArmed = false, dirty = false;
     bool shift = false; // SHIFT held: fine steps or the strip's SHIFT page (UID-161)
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
-    int shownBar = 0;   // 0–3: the bar the step keys address (SEQUENCE's BAR, command seq.showBar)
+    int shownBar = 0; // 0–3: the bar shown on screen and on the step keys
+    int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
     bool bypassMode = false;
@@ -98,8 +101,9 @@ struct UiState
     // set by the body each frame (blinking in standby), cleared on every screen entry.
     bool samplerRec = false;
     // The pads' MUTE key, for the status row's MUTE / SOLO badge: Mute = MUTE pad mode (pads toggle mutes), Solo = the
-    // MUTE key held (pads toggle solos). Set by the composition root every frame from the pad controller.
-    enum class PadMuteView : std::uint8_t { None, Mute, Solo } padMuteView = PadMuteView::None;
+    // MUTE key held (pads toggle solos); Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
+    // armed to change at the pattern end (freesp16). Set by the composition root every frame from the pad controller.
+    enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed } padMuteView = PadMuteView::None;
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
 

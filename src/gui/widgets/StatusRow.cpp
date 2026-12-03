@@ -12,7 +12,7 @@ constexpr std::string_view kChevron = "\xE2\x80\xBA";  // ›
 constexpr std::string_view kEllipsis = "\xE2\x80\xA6"; // …
 // A 12 lpx (glyph size) chevron with 8 lpx gaps on both sides (frame.md Breadcrumb), as the mockups place it.
 constexpr float kGap = tk::space[2];
-constexpr float kCpuGap = tk::space[1]; // between the CPU label and its value
+constexpr float kDspGap = tk::space[1]; // between the DSP label and its value
 constexpr TextStyleId kCrumb = TextStyleId::Title; // the breadcrumb, large enough to read from a distance
 
 float chevronW(const TextMeasure& m)
@@ -107,32 +107,34 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         dl.text(ix, cy, Align::Right, TextStyleId::Caption, model_.syncLost ? p.warn : p.text2, model_.syncBadge);
         ix -= layout::indicatorPitch;
     }
-    // CPU: the usage and the temperature under one label, each value left-aligned in a fixed field ("100%", "100°C")
-    // ending at the slot, so neither the label nor a value moves as the digits change.
+    // Reserve fixed fields for DSP usage and CPU temperature.
     const auto width = [&ctx](std::string_view s)
     { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 8.0f * static_cast<float>(s.size()); };
-    const bool load = ! model_.cpu.empty(), heat = ! model_.cpuTemp.empty();
-    if (load || heat)
+    if (! model_.cpuTemp.empty())
     {
-        const float loadField = load ? width("100%") : 0.0f, heatField = heat ? width("100\xC2\xB0" "C") : 0.0f;
-        float vx = ix - loadField - heatField - (load && heat ? kGap : 0.0f); // the first value's left edge
-        dl.text(vx - kCpuGap, cy, Align::Right, TextStyleId::Caption, p.text3, "CPU");
-        const float labelLeft = vx - kCpuGap - width("CPU");
-        if (load)
-        {
-            dl.text(vx, cy, Align::Left, TextStyleId::Caption, model_.cpuHigh ? p.warn : p.text2, model_.cpu);
-            vx += loadField + kGap;
-        }
-        if (heat)
-            dl.text(vx, cy, Align::Left, TextStyleId::Caption, p.text2, model_.cpuTemp);
-        ix = labelLeft - tk::space[5];
+        const float field = width("100\xC2\xB0" "C");
+        dl.text(ix - field, cy, Align::Left, TextStyleId::Caption, p.text2, model_.cpuTemp);
+        dl.text(ix - field - kDspGap, cy, Align::Right, TextStyleId::Caption, p.text3, "CPU");
+        ix -= field + kDspGap + width("CPU") + tk::space[5];
+    }
+    if (! model_.dsp.empty())
+    {
+        const float field = width("100%");
+        dl.text(ix - field, cy, Align::Left, TextStyleId::Caption, model_.dspHigh ? p.warn : p.text2, model_.dsp);
+        dl.text(ix - field - kDspGap, cy, Align::Right, TextStyleId::Caption, p.text3, "DSP");
+        ix -= field + kDspGap + width("DSP") + tk::space[5];
     }
     // MUTE / SOLO: a filled badge, right-aligned before the indicators, the MUTE MODE detail after it.
     if (model_.padMute != UiState::PadMuteView::None)
     {
-        const bool solo = model_.padMute == UiState::PadMuteView::Solo;
-        const std::string_view label = solo ? "SOLO" : "MUTE";
-        const auto detail = solo ? std::string_view{} : model_.muteMode;
+        using View = UiState::PadMuteView;
+        const auto view = model_.padMute;
+        const bool solo = view == View::Solo, armed = view == View::Armed; // warn: SOLO, MUTES ARMED
+        const std::string_view label = solo                  ? "SOLO"
+                                       : armed               ? "MUTES ARMED"
+                                       : view == View::Latch ? "MUTE LATCH"
+                                                             : "MUTE";
+        const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};
         // In Label, so the badge reads well beside the screen's name.
         const auto labelW = [&ctx](std::string_view s)
         { return ctx.measure ? ctx.measure(TextStyleId::Label, s) : 9.0f * static_cast<float>(s.size()); };
@@ -143,7 +145,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
             right -= labelW(detail) + static_cast<float>(tk::space[3]);
         }
         const float w = labelW(label) + 2 * static_cast<float>(tk::space[4]), h = 30;
-        dl.fill({right - w, cy - h / 2, w, h}, solo ? p.warn : p.accent, tk::radiusXs);
+        dl.fill({right - w, cy - h / 2, w, h}, solo || armed ? p.warn : p.accent, tk::radiusXs);
         dl.text(right - w / 2, cy, Align::Centre, TextStyleId::Label, p.onAccent, label);
     }
 }

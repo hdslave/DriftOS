@@ -131,8 +131,8 @@ void registerSequence(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("seq.triggerType", [part](const gui::UiCommand& c) {
-        static constexpr model::Trig kTypes[] = {model::Trig::Full, model::Trig::Half, model::Trig::Param};
-        part->sh.entryType = kTypes[std::clamp(c.a, 0, 2)];
+        if (auto* host = part->sh.ctx.host)
+            host->state().stepEntry = std::clamp(c.a, 0, 2);
         return true;
     });
     r.addCommand("seq.shift", [part](const gui::UiCommand& c) {

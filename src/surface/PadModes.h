@@ -11,6 +11,11 @@
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
 //   MUTE held  the pads toggle SOLO (freesp16); the pads never sound meanwhile; when a pad was used, the release
 //              restores the mode the press found, else the press works as a mode key press
+//   MUTE + TRACK mute latch (freesp16): hold MUTE, press and hold TRACK, tap pads (a tap again drops the pad), let go
+//              of both: while the sequencer plays, the picked tracks are armed — a muted one to unmute, the others to
+//              mute — and change at the end of the playing pass, whatever the pattern length (domain::Performer::
+//              armMutes); stopped, they change at once. The gesture starts from what is armed, so it also edits an
+//              armed set; picking no pad disarms all. The pads never sound meanwhile (MUTE to the engine)
 //
 // The chords (SHIFT + pad, MUTE + SHIFT + pad, PATTERN + pad) are KeyChords rows; InputRouter calls solo / muteOthers /
 // pause for them. Releases always go to the engine (it releases the note the press started). Message thread.
@@ -21,6 +26,7 @@
 #include "hal/Controls.h"
 
 #include <array>
+#include <cstdint>
 
 namespace surface
 {
@@ -47,12 +53,17 @@ public:
     void sync();
 
     domain::PadMode mode() const noexcept { return mode_; }
+    // Mute latch: the MUTE + TRACK gesture is open; the pads picked in it (bit t = track t); blink phases.
+    bool latching() const noexcept { return latching_; }
+    std::uint16_t latchPicked() const noexcept { return latchPick_; }
+    double latchSinceMs() const noexcept { return latchSinceMs_; }
+    double armSinceMs() const noexcept { return armSinceMs_; }
     bool muteHeld() const noexcept { return muteDown_; }
     double muteHeldSinceMs() const noexcept { return muteDown_ ? muteDownMs_ : -1.0; }
     // The track of pad `pad`'s lamp: SLICE / SCALE show the selected track on every pad.
     bool padsShowSelected() const noexcept
     {
-        return ! muteDown_ && (mode_ == domain::PadMode::Slice || mode_ == domain::PadMode::Scale);
+        return ! muteDown_ && ! latching_ && (mode_ == domain::PadMode::Slice || mode_ == domain::PadMode::Scale);
     }
     double lastTrackHitMs(int track) const noexcept { return lastHit_[static_cast<std::size_t>(track & (base::kTracks - 1))]; }
     double lastPadHitMs(int pad) const noexcept { return lastPadHit_[static_cast<std::size_t>(pad & (base::kPads - 1))]; }
@@ -60,6 +71,8 @@ public:
 private:
     void onModeKey(domain::PadMode m);
     void onMuteKey(bool pressed, double nowMs);
+    void onTrackKeyWhileMute(bool pressed, double nowMs); // mute latch: TRACK while MUTE is held
+    void endLatch(double nowMs);                         // both keys up: arm (or change at once when stopped)
     void post(); // the effective mode to the engine (MUTE while MUTE is held)
     void select(int track);
     bool selectedIsNoteTrack() const noexcept;
@@ -74,6 +87,9 @@ private:
     bool muteDown_ = false, soloUsed_ = false;
     domain::PadMode modeBeforeMute_ = domain::PadMode::Play;
     double muteDownMs_ = 0;
+    bool latching_ = false, trackDown_ = false; // mute latch: the gesture is open; TRACK is held in it
+    std::uint16_t latchPick_ = 0;
+    double latchSinceMs_ = 0, armSinceMs_ = 0;
     int postedSelection_ = -1;
     std::array<double, base::kTracks> lastHit_ {};
     std::array<double, base::kPads> lastPadHit_ {};

@@ -40,7 +40,9 @@ enum class Kind : std::uint8_t
     Speaker,
     Display,
     Score, // the Classic header's ARRANGER and UTILITY keys: a note on a staff (the staff runs past the grid), a gear
-    Gear
+    Gear,
+    Edit, // pencil: an editable name (TRACK MENU's name row)
+    XyPad // XY FX (freesp16): a pad with its crosshair and the finger
 };
 
 // A straight stroke of `width` lpx from (x1, y1) to (x2, y2) with round caps.

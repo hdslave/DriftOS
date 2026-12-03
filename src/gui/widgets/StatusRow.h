@@ -1,11 +1,10 @@
 // StatusRow (components/frame.md "StatusRow", "Breadcrumb", "StatusIndicators"; UID-300, UI-200/201): y 0–40 on `bg`.
 // Breadcrumb at x 16 in the label style, ancestors text-2, current text-1, `›` separators in text-3 with 8 lpx gaps,
 // middle segments collapse to `…` beyond 560 lpx. Indicators right-aligned to x 1264, 40 apart: PLAY ▶, REC ●, OUT,
-// IN (+ the SYNC badge when not internal, then "CPU 37%" while UTILITY › CPU USAGE is ON and "CPU 47°C" while CPU TEMP
-// is, one CPU label for both: "CPU 37% 47°C"). The notification slot (x 320–880) belongs to Toast / caution chips. Left
-// of the indicators, while the pads are in MUTE mode, a MUTE badge (accent, the MIXER's MUTE colour). Scenes with
-// STOP STEPS tracks add "STOP STEPS" or the split "SOUND 12 · STEPS 4". While the MUTE key is held, a SOLO badge
-// (warn, the MIXER's SOLO colour) takes its place.
+// IN, the SYNC badge when active, and independently enabled DSP usage and CPU temperature.
+// The centre notification slot belongs to toasts and caution chips. MUTE or SOLO sits before the indicators.
+// The mute latch (freesp16): MUTE LATCH (accent) while its MUTE + TRACK gesture is open, MUTES ARMED (warn) until the
+// armed tracks change.
 #pragma once
 
 #include "gui/core/UiState.h"
@@ -24,8 +23,8 @@ struct StatusRowModel
     double midiInAtMs = -1e9, midiOutAtMs = -1e9;
     std::string_view syncBadge{};
     bool syncLost = false;
-    std::string_view cpu{}; // CPU USAGE ON: "37%" (or "--"); empty = hidden
-    bool cpuHigh = false;   // drawn in `warn`
+    std::string_view dsp{}; // DSP USAGE ON: "37%" (or "--"); empty = hidden
+    bool dspHigh = false;   // drawn in `warn` (a high load, or an xrun in the last second)
     UiState::PadMuteView padMute = UiState::PadMuteView::None;
     std::string_view muteMode{}; // the MUTE badge's detail (the tracks' MUTE MODE), empty = none
     std::string_view cpuTemp{};  // CPU TEMP ON: "47°C" (or "N/A"); empty = hidden

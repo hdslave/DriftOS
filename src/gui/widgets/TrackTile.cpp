@@ -3,6 +3,7 @@
 #include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/widgets/Meter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,6 +77,14 @@ void playbackBadge(DrawList& dl, RectF r, std::uint32_t fill, std::uint32_t ink,
         dl.text(cx, cy, Align::Centre, TextStyleId::ValueS, ink, mode);
 }
 
+std::uint32_t meterSegment(const tk::Palette& p, int segment, float db, bool muted)
+{
+    const float top = segment == TrackTile::kLevelSegments - 1 ? 0.0f
+                      : segment == TrackTile::kLevelSegments - 2 ? Meter::kOrangeDb
+                                                                  : -18.0f;
+    return theme::withOpacity(Meter::trackLevelColour(p, std::min(db, top)), muted ? 0.4f : 1.0f);
+}
+
 // The SP-16 Classic pad header: joined strips of the stock display (number, type, stretch, loop) in the track's
 // saturated colour, a muted pad's at half strength; the level as short strips along the bottom edge.
 void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileModel& m, const TrackSummary& s,
@@ -130,7 +139,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     const int level = TrackTile::levelSegments(m.levelDb);
     for (int i = 0; i < level; ++i)
         dl.fill({r.x + kHomeInset + 8 * kPanelPixel * i, r.bottom() - 7 * kPanelPixel,
-                 7 * kPanelPixel, 2 * kPanelPixel}, strip);
+                 7 * kPanelPixel, 2 * kPanelPixel}, meterSegment(p, i, m.levelDb, s.muted));
 }
 } // namespace
 
@@ -260,7 +269,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const float segH = (b.h - 24 - segGap * (kLevelSegments - 1)) / kLevelSegments;
         for (int k = 0; k < kLevelSegments; ++k)
             dl.fill({meterX, b.y + b.h - 12 - segH - (segH + segGap) * static_cast<float>(k), 8, segH},
-                    k < segs ? colour : p.surface3, 1);
+                    k < segs ? meterSegment(p, k, m.levelDb, s.muted) : p.surface3, 1);
     }
 
     if (m.loading >= 0) // UI-410: a 4 lpx accent progress bar instead of the name
@@ -270,7 +279,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         dl.fill({b.x + inset, b.y + 68, w, 4}, p.surface3, 2);
         dl.fill({b.x + inset, b.y + 68, std::max(4.0f, w * std::min(1.0f, m.loading)), 4}, p.accent, 2);
     }
-    else if (s.hasContent && ! s.name.empty())
+    else if (! s.name.empty()) // a sample / source, or a name of the track's own (also without a sample)
     {
         // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved.
         const bool sample = stockHome && s.typeBadge == "SMPL";
@@ -296,7 +305,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         }
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = stockHome ? (sample ? 46 : 44) * kPanelPixel : (p.hdslave ? 73 : 72);
-        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing ? p.text3 : p.text1, s.name, tracking);
+        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, s.name, tracking);
     }
 
     // One thin outline inside the tile (1 device px at x0.625, as on MIXER): the track colour when

@@ -4,6 +4,7 @@
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Touch.h"
+#include "gui/widgets/Meter.h"
 #include "gui/widgets/ModuleCard.h"
 #include "params/Display.h"
 
@@ -20,6 +21,36 @@ TEST_CASE("snapshot.track_menu: TRACK MENU matches its reference frame", "[snaps
     const auto d = fx.against("track_menu");
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.same());
+}
+
+
+TEST_CASE("snapshot.track_menu: track meters show green, orange and red as the signal rises", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& palette = gui::theme::palette(fx.shell->state().skin);
+    const auto card = gui::ModuleCard::rect(5, true);
+    const auto checkLevel = [&](float signal, bool orange, bool red)
+    {
+        gui::MeterSnapshot meters;
+        meters.trackPeak[0] = {signal, signal};
+        fx.shell->feeds().supply(meters, {});
+        const auto& dl = fx.settle();
+        const auto has = [&](float db)
+        {
+            const auto ink = gui::Meter::trackLevelColour(palette, db);
+            return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.x >= card.x &&
+                       c.rect.right() <= card.right() && c.rect.y >= card.y && c.rect.bottom() <= card.bottom();
+            });
+        };
+        CHECK(has(-12.0f));
+        CHECK(has(-3.0f) == orange);
+        CHECK(has(0.0f) == red);
+    };
+    checkLevel(0.25f, false, false);
+    checkLevel(0.75f, true, false);
+    checkLevel(1.0f, true, true);
 }
 
 namespace
@@ -183,4 +214,74 @@ TEST_CASE("snapshot.track_menu: the AMP ENVELOPE thumbnail keeps the peak at REL
                                                         std::log(range.maxSeconds / range.minSeconds))
               .margin(0.05));
     CHECK(std::abs(e.xa - plain) > 2.0f);
+}
+
+#include "gui/core/Touch.h"
+#include "gui/screens/trackmenu/TrackNameView.h"
+#include "gui/widgets/Dialog.h"
+
+#include <cmath>
+#include <string>
+
+namespace
+{
+void tapAt(snapshot::ShellFixture& fx, float x, float y)
+{
+    hal::ControlEvent e;
+    e.kind = hal::ControlEvent::Kind::Touch;
+    e.control = hal::Control::Screen;
+    e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+    e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+    e.value = gui::touch::kDown;
+    fx.shell->dispatch(e, fx.now);
+    e.value = gui::touch::kUp;
+    fx.shell->dispatch(e, fx.now);
+    fx.settle();
+}
+} // namespace
+
+TEST_CASE("snapshot.track_menu: a tap on the name row opens TRACK NAME; OK renames the track (freesp16)", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    int renamedScene = -1, renamedTrack = -1;
+    std::string renamed = "-";
+    gui::screens::TrackNameView view;
+    view.setName = [&](int s, int t, std::string_view n) {
+        renamedScene = s;
+        renamedTrack = t;
+        renamed = std::string(n);
+    };
+    fx.views[std::string(gui::screens::kTrackNameView)] = &view;
+    fx.shell->selectTrack(3);
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    tapAt(fx, 200, 224); // the name row: the dialog on the first tap
+    auto* d = dynamic_cast<gui::Dialog*>(fx.shell->topPopup());
+    REQUIRE(d != nullptr);
+    CHECK(d->valid()); // an empty field may be confirmed: the sample's name again
+    d->text("HIHAT");
+    d->finish(1);
+    CHECK(renamedScene == 0);
+    CHECK(renamedTrack == 2);
+    CHECK(renamed == "HIHAT");
+}
+
+TEST_CASE("snapshot.track_menu: an own name with its sample's name after it, and the pencil (freesp16)", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    auto& t = fx.shell->state().tracks[0];
+    t.ownName = "KICK";
+    t.sampleName = t.name;
+    t.name = "KICK";
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& dl = fx.settle();
+    bool own = false, sample = false;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text)
+        {
+            own |= dl.textOf(c) == "KICK";
+            sample |= dl.textOf(c) == "Kick_01";
+        }
+    CHECK(own);
+    CHECK(sample);
 }

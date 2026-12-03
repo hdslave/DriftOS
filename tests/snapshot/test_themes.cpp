@@ -7,6 +7,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/widgets/Meter.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -397,8 +398,9 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
         CHECK(pixel(x + 10, y + 26) == face);
         if (t == 1) // The active meter keeps two clear rows above the selected pad's bottom outline.
         {
-            CHECK(pixel(x + 10, y + 57) == pixel(x + 10, y + 10));
-            CHECK(pixel(x + 10, y + 58) == pixel(x + 10, y + 10));
+            const auto green = gui::Meter::trackLevelColour(gui::theme::palette(Skin::Classic), track.levelDb);
+            CHECK(pixel(x + 10, y + 57) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, y + 58) == (green & 0xffffffu));
             CHECK(pixel(x + 10, y + 59) == face);
             CHECK(pixel(x + 10, y + 60) == face);
         }

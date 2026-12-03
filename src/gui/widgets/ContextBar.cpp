@@ -6,6 +6,7 @@
 #include "gui/widgets/TrackTile.h"
 
 #include <cstdio>
+#include <iterator>
 
 namespace gui
 {
@@ -26,9 +27,20 @@ struct HeaderLayout
     }
 };
 
-constexpr HeaderLayout normalHeader {L::slotA, L::slotB, L::slotC, L::slotD, L::slotE.x, L::menuPitch};
+constexpr HeaderLayout normalHeader {L::slotA, L::slotB, L::slotC, L::slotD, L::menuX0, L::menuPitch};
+constexpr HeaderLayout menuHeader {L::slotA, L::slotB, L::menuScene, L::menuPosition, L::menuX0, L::menuPitch};
 constexpr HeaderLayout classicHeader {
     {29, 58, 113, 78}, {152, 58, 236, 78}, {398, 58, 236, 78}, {644, 58, 161, 78}, 806, 114};
+constexpr HeaderLayout classicMenuHeader {
+    {29, 58, 113, 78}, {152, 58, 228, 78}, {390, 58, 192, 78}, {592, 58, 151, 78}, 752, L::menuPitch};
+
+const HeaderLayout& headerLayout(const ContextBarModel& model, bool classic) noexcept
+{
+    const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
+    if (classic)
+        return menu ? classicMenuHeader : classicHeader;
+    return menu ? menuHeader : normalHeader;
+}
 
 bool in(const RectF& r, float x, float y) noexcept
 {
@@ -157,7 +169,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const auto& m = model_;
-    const auto& slots = p.classic ? classicHeader : normalHeader;
+    const auto& slots = headerLayout(m, p.classic);
     if (! p.hdslave) // HDSLAVE: the keys stand on the backdrop
         dl.fill(L::contextBar, p.classic ? p.bg : p.surface1);
     if (! p.classic)
@@ -178,7 +190,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
               m.pressed == Bpm || m.pressed == Quantize ? 0 : -1);
     splitItem(dl, p, ctx.measure, slots.scene, "SCENE", m.scene, "PATTERN", m.pattern, m.sceneSelected, m.sceneDimmed,
               m.pressed == Scene || m.pressed == Pattern ? 0 : -1);
-    const float readoutX = p.classic ? slots.position.x + 5 : L::readoutX;
+    const float readoutX = slots.position.x + (p.classic ? 5 : 8);
     const float readoutW = slots.position.x + slots.position.w - readoutX;
     dl.text(readoutX, p.classic ? 77 : L::captionY, Align::Left,
             p.classic ? TextStyleId::Body
@@ -201,10 +213,11 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     {
     case ContextBarKind::Menu:
     {
-        static constexpr std::string_view captions[] = {"TRACKS", "MIXER", "ARRANGER", "UTILITY"};
-        static constexpr glyph::Kind icons[] = {glyph::Kind::Tracks, glyph::Kind::Mixer, glyph::Kind::Arranger,
-                                                glyph::Kind::Utility};
-        for (int i = 0; i < 4; ++i)
+        static constexpr std::string_view captions[] = {"TRACKS", "MIXER", "XY FX", "ARRANGER", "UTILITY"};
+        static constexpr glyph::Kind icons[] = {glyph::Kind::Tracks, glyph::Kind::Mixer, glyph::Kind::XyPad,
+                                                glyph::Kind::Arranger, glyph::Kind::Utility};
+        static_assert(std::size(captions) == L::menuCount);
+        for (int i = 0; i < L::menuCount; ++i)
         {
             const auto r = slots.menu(i);
             const bool sel = m.menuSelected == i;
@@ -213,13 +226,14 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             {
                 if (p.hdslave && sel)
                     draw::focusRing(dl, p, r, 0);
-                const auto icon = i == 2 ? glyph::Kind::Score : (i == 3 ? glyph::Kind::Gear : icons[i]);
+                const auto icon = i == 3 ? glyph::Kind::Score : (i == 4 ? glyph::Kind::Gear : icons[i]);
                 glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
                 continue;
             }
             if (sel)
                 selectedBar(dl, p, r);
-            glyph::draw(dl, icons[i], r.x + 40, r.y + 12, tk::sizeIcon, sel ? p.accent : p.text1);
+            glyph::draw(dl, icons[i], r.x + (r.w - tk::sizeIcon) / 2, r.y + 12, tk::sizeIcon,
+                        sel ? p.accent : p.text1);
             dl.text(r.x + r.w / 2, r.y + 54, Align::Centre,
                     fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, captions[i], r.w - 8),
                     sel ? p.accent : p.text1, captions[i]);
@@ -281,7 +295,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 
 ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
 {
-    const auto& slots = classic ? classicHeader : normalHeader;
+    const auto& slots = headerLayout(model_, classic);
     if (in(slots.project, x, y))
         return SlotA;
     if (in(slots.tempo, x, y))
@@ -301,7 +315,7 @@ ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
     switch (model_.kind)
     {
     case ContextBarKind::Menu:
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < L::menuCount; ++i)
             if (in(slots.menu(i), x, y))
                 return static_cast<Item>(Menu0 + i);
         break;

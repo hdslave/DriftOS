@@ -177,7 +177,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         return;
     }
     const std::uint32_t cap = shell_.captures();
-    if (press)
+    if (press && ! (hal::isPad(c) && pads_.latching())) // the mute latch picks pads: no MUTE + pad solo chord
     {
         ChordContext ctx;
         ctx.held = static_cast<std::uint8_t>((shift_ ? kHeldShift : 0) | (steps_.patternHeld() ? kHeldPattern : 0) |

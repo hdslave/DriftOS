@@ -47,13 +47,17 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     m.afsActive = feed.afsActive;
     m.over = feed.afsOver;
     modeLamps(m, f);
+    if (pads_.latching()) // mute latch: MUTE and TRACK blink fast while the gesture is open
+        f[hal::Control::PadModeMute] = f[hal::Control::PadModeTrack] =
+            LampState {LampMode::BlinkFast, lampcolour::white, pads_.latchSinceMs()};
     stripLamps(perf_.stripLeds(), f);
 
     const int scene = perf_.currentScene();
     const int selected = shell_.selectedTrack();
     const bool anySolo = perf_.anySolo(scene);
     const bool onSelected = pads_.padsShowSelected();
-    const auto mode = lampMode(pads_.mode(), pads_.muteHeld());
+    const auto mode = pads_.latching() ? LampPadMode::Mute : lampMode(pads_.mode(), pads_.muteHeld());
+    const auto armed = static_cast<std::uint16_t>(perf_.armedToMute() | perf_.armedToUnmute());
     const bool scalePlayback = mode == LampPadMode::Scale && feed.scaleScene == scene && feed.scaleTrack == selected;
     for (int pad = 0; pad < base::kPads; ++pad)
     {
@@ -74,6 +78,11 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         if (mode == LampPadMode::Scale)
             p.root = perf_.scaleRoot(scene, selected, pad);
         f[hal::pad(pad + 1)] = padLamp(mode, p);
+        const auto bit = 1u << track;
+        if (pads_.latching() && (pads_.latchPicked() & bit) != 0) // mute latch: picked in the open gesture
+            f[hal::pad(pad + 1)] = {LampMode::BlinkFast, p.rgb, pads_.latchSinceMs()};
+        else if (! pads_.latching() && ! onSelected && (armed & bit) != 0) // armed, waiting for the pass end
+            f[hal::pad(pad + 1)] = {LampMode::BlinkSlow, p.rgb, pads_.armSinceMs()};
     }
     steps_.lamps(f, feed.playStep, feed.beatPhase, feed.playing);
 }

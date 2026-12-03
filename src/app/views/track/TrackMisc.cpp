@@ -7,11 +7,13 @@
 #include "app/views/track/TrackShared.h"
 
 #include "domain/ModelSlots.h"
+#include "domain/SceneOps.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
 #include "gui/popups/MidiChannelsView.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/trackmenu/TrackNameView.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -74,6 +76,7 @@ struct MiscPart
     std::array<std::vector<gui::WaveOverview::Level>, base::kTracks> levels {};
     std::array<std::string, base::kTracks> names {};
     gui::popups::MidiChannelsView channels;
+    gui::screens::TrackNameView trackName;
     TrackUiKeys keys;
 
     const gui::screens::SampleViews* fillSamples()
@@ -116,6 +119,12 @@ void registerTrackMisc(UiRouter& r, Shared& sh)
     auto part = std::make_shared<MiscPart>(sh);
     r.addValues(&part->keys);
     r.addView("samples", [part] { return static_cast<const void*>(part->fillSamples()); });
+    // TRACK NAME (freesp16): TRACK MENU's name row.
+    part->trackName.setName = [p = part.get()](int scene, int track, std::string_view name) {
+        if (auto c = domain::scenes::renameTrack(p->sh.project(), scene, track, name))
+            p->sh.bus().execute(std::move(c));
+    };
+    r.addView(gui::screens::kTrackNameView, [part] { return static_cast<const void*>(&part->trackName); });
     r.addView("midi.outChannels", [part] {
         part->channels.out = part->sh.project().midi.output.channels;
         return static_cast<const void*>(&part->channels);

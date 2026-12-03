@@ -43,13 +43,22 @@ bool PluginInstrument::render(const engine::BlockContext& ctx, float* l, float* 
     if (! bypass_.load(std::memory_order_acquire))
     {
         choked_ = false;
+        // sp16plugins 4.5: the first STOP releases every note (a wildcard NOTE_OFF: tails ring), the second chokes
+        // them; after the block's own notes at frame 0 (the sequencer's offs), before any struck later in it.
+        if (ctx.stoppedThisBlock)
+            allNotesOff(0);
+        if (ctx.hardStopThisBlock)
+        {
+            engine::notes::NoteEvent choke;
+            choke.kind = engine::notes::NoteKind::Choke;
+            instance_->pushNote(choke);
+        }
         return instance_->process(ctx, nullptr, nullptr, l, r);
     }
     if (! choked_)
     {
         engine::notes::NoteEvent choke; // every note, after this block's own (a note struck in it included)
         choke.kind = engine::notes::NoteKind::Choke;
-        choke.noteId = -1;
         choke.frame = static_cast<std::uint8_t>(std::clamp(ctx.frames - 1, 0, engine::kBlockFrames - 1));
         instance_->pushNote(choke);
         choked_ = true;

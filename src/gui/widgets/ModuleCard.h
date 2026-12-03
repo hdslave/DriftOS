@@ -48,7 +48,7 @@ struct ModuleCardModel
     double waveFrom = 0, waveTo = 0;
     float playhead = -1;      // Wave: 0–1 of the thumbnail, < 0 none
     EnvelopeModel envelope{}; // Envelope
-    std::array<int, 2> meter {}; // filled pixels for left and right
+    std::array<int, 2> meterHalfDb {-120, -120}; // L/R in half dB, from -60 dBFS
     int port = 0;             // Port: CC page number
 };
 

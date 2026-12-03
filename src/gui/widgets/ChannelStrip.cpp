@@ -19,7 +19,7 @@ constexpr float kPi = 3.14159265f;
 void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
 {
     const auto& p = ctx.palette;
-    const auto layout = ChannelStrip::mixerLayout(m.track, true);
+    const auto layout = ChannelStrip::mixerLayout(m.track, true, m.showHold);
     const auto& r = layout.strip;
     const float cx = r.x + r.w / 2;
     const auto colour = (p.bg & 0xff000000u) | (m.colour & 0x00ffffffu);
@@ -81,6 +81,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         dl.text(cx, 253, Align::Centre, TextStyleId::Caption, label, m.outAssign);
 
     MeterModel level;
+    level.trackColours = true;
     for (int ch = 0; ch < 2; ++ch)
     {
         level.db[ch] = m.mute ? -120.0f : m.levelDb[ch];
@@ -89,6 +90,9 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     level.dim = m.mute || m.otherSolo;
     level.volume01 = m.volume01;
     Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
+
+    if (m.showHold)
+        Meter::peakReadout(dl, ctx, cx, 272, r.w - 6, m.holdDb, level.dim);
 
     const RectF chip{cx - 16, 579.2f, 32, 32};
     dl.fill(chip, pad, 3);
@@ -164,6 +168,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
         }
     }
     MeterModel mm;
+    mm.trackColours = true;
     for (int ch = 0; ch < 2; ++ch)
     {
         mm.db[ch] = m.mute ? -120.0f : m.levelDb[ch];
@@ -173,7 +178,12 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     mm.dim = dim || m.otherSolo;
     mm.markerOver = true;
     mm.topDb = kMeterTopDb;
-    Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, kMeterTop, kMeterBottom, 10, mm);
+    Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, m.showHold ? kMeterTopHold : kMeterTop, kMeterBottom, 10, mm);
+    if (m.showHold)
+    {
+        const auto rr = readoutRect(m.track);
+        Meter::peakReadout(dl, ctx, cx, rr.y + rr.h / 2 - 1, kW - 12, m.holdDb, dim);
+    }
 
     const auto chip = m.hasContent ? m.colour : m.colourDim;
     const float chipR = x + kW - 4;

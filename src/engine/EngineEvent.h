@@ -20,13 +20,19 @@ struct EngineEvent
         MidiParam,  // a received CC set a parameter: value = params::ParamId, step = scene, track; amount = the value
                     // in parameter units (already applied in the engine: the domain updates the model, no repost)
         SyncTempo,  // the followed tempo (MIDI clock / PRO DJ LINK) for BPM/QUANTIZE: amount = BPM (0 = none/lost)
-        MidiActivity // input on port `track` (at most every 50 ms per port): the MIDI indicator
+        MidiActivity, // input on port `track` (at most every 50 ms per port): the MIDI indicator
+        // Mute latch (freesp16, engine/seq/ScenePatternSwitcher.h): origin kLatchLanded = the armed mutes landed in
+        // (scene, pattern) at frame `step` of the block, value = the muted track bits (as std::uint16_t), unmuted =
+        // the unmuted ones (already applied in the engine: the domain writes them into the model, one undo step).
+        // kLatchCanceled: the transport stopped with tracks armed, nothing changed.
+        MuteLatch
     } kind = Kind::RecordedHit;
     std::uint8_t track = 0, step = 0;
     std::int16_t value = 0;   // velocity, scene × kPatterns + pattern, mark index … per kind
     std::int8_t offset24 = 0; // micro-timing of a recorded hit, −24…+24 = ±1 step (SEQ-005)
     std::uint8_t origin = 0;  // RecordedHit: kOriginLive (a pad / MIDI hit) or kOriginRepeat (touch strip REPEAT)
     static constexpr std::uint8_t kOriginLive = 0, kOriginRepeat = 1;
+    static constexpr std::uint8_t kLatchLanded = 0, kLatchCanceled = 1; // MuteLatch's origin
     // RecordedHit: a pitched hit (a MIDI note, a SCALE pad) and the semitones it played at (NoteEvent::semitones);
     // the recorder stores them as the step's PITCH lock (SEQ-041: the step replays what was heard).
     std::int8_t semitones = 0;
@@ -35,6 +41,7 @@ struct EngineEvent
     // before a pattern switch goes to the pattern that was playing.
     std::int8_t scene = -1, pattern = -1;
     float amount = 0.0f; // MidiParam / SyncTempo
+    std::uint16_t unmuted = 0; // MuteLatch: the tracks the latch unmuted
 };
 static_assert(std::is_trivially_copyable_v<EngineEvent>);
 

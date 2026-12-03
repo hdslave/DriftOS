@@ -1,9 +1,9 @@
 // MIXER (07-ui-design/screens/mixer.md; UI-270…274, UID-550…563; v1 ui/screens/mixer/MixerScreen.cpp). Template
 // rail+content+meters2, context bar menu (MIXER selected): 16 ChannelStrips at 168 + 62·(n−1), the compact SEND /
 // MASTER pair at x 1168 (Meter::drawBusPair: bars only) and the 144-wide rail ANALOG FILTER SETTING (OptionSelector
-// look) · FX SETTING (a card over rail slots 2–3: MODE and TYPE zones) · OUTPUT SETTING. The rail is the shell's
-// (RailOwner): the FX SETTING card is two rail items with their own rects, drawn by this body as one card; the
-// selectors run this screen's popups. The rotary walks the rail, then past its end the strips (railFocusEnter);
+// look) · FX SETTING (a card over rail slots 2–3: MODE and TYPE zones) · XFADER (freesp16) over a shorter OUTPUT
+// SETTING (the last slot, shared). The rail is the shell's (RailOwner): the FX SETTING card is two rail items with
+// their own rects, drawn by this body as one card (the last slot's two, too); the selectors run this screen's popups. The rotary walks the rail, then past its end the strips (railFocusEnter);
 // turning back from strip 1 returns to the rail's last item. Strip columns 1–3 (VOLUME, PAN, SEND AMOUNT) follow
 // the selected track, 4–6 (HEADPHONES, SEND, MASTER) are global (separator before column 4). MUTE/SOLO toggle per
 // strip; a drag on a strip's meter moves its fader (UID-561, UI-209).
@@ -11,6 +11,8 @@
 // TRACK, INSERT ORDER (disabled while INSERT TRACK = MASTER), ACTIVE, PROCESSOR (EXTERNAL, the analog filter: opens
 // `mixer.afs`), DRIVE, HP CUTOFF (LP CUTOFF and RESONANCE are the analog board's own pots). FX MODE is
 // routing.fxMode; the bus effects' names come from the "mixer" view.
+// Peak readouts (freesp16): above every strip's meter and under the SEND / MASTER captions, the recent peak in dB —
+// held 2 s, then falling 20 dB/s (in the engine, over every period: engine::UiFeed::peakHold).
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
@@ -27,6 +29,7 @@
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -42,6 +45,10 @@ constexpr int kTracks = base::kTracks;
 // The FX SETTING card over rail slots 2–3 and its MODE / TYPE zones.
 constexpr float kRailW = L::railNarrowW;
 constexpr RectF kFxCard {16, 270, kRailW, 220}, kFxMode {16, 296, kRailW, 72}, kFxType {16, 372, kRailW, 118};
+// XFADER (freesp16) and OUTPUT SETTING share the last rail slot, half each.
+constexpr RectF kLastSlot = L::railItem(3);
+constexpr RectF kXfaderItem {16, kLastSlot.y, kRailW, L::floor4((kLastSlot.h - 8) / 2)};
+constexpr RectF kOutputItem {16, kXfaderItem.y + kXfaderItem.h + 8, kRailW, kLastSlot.h - kXfaderItem.h - 8};
 constexpr std::string_view kFxModes[] = {"BOTH", "SEND", "MASTER"};
 constexpr std::string_view kAnalogValues[] = {"MASTER",   "TRACK 1",  "TRACK 2",  "TRACK 3",  "TRACK 4",  "TRACK 5",
                                               "TRACK 6",  "TRACK 7",  "TRACK 8",  "TRACK 9",  "TRACK 10", "TRACK 11",
@@ -57,14 +64,15 @@ enum Zone : int
     AnalogFilter = 0,
     FxMode,
     FxType,
+    Xfader,
     OutputSetting,
     Strips
 };
-constexpr int kRailAnalog = 0, kRailMode = 1, kRailType = 2, kRailOutput = 3;
+constexpr int kRailAnalog = 0, kRailMode = 1, kRailType = 2, kRailXfader = 3, kRailOutput = 4;
 constexpr int kBusSend = 0, kBusMaster = 1; // the "mixer.busPage" command's slot
 
 constexpr RectF stockFilter{28.8f, 172.8f, 179.2f, 102.4f}, stockFx{28.8f, 286.4f, 179.2f, 214.4f},
-    stockOutput{28.8f, 508.8f, 179.2f, 102.4f};
+    stockXfader{28.8f, 508.8f, 179.2f, 48.0f}, stockOutput{28.8f, 563.2f, 179.2f, 48.0f};
 constexpr float stockTypeY = 388.8f;
 constexpr RectF stockFxMode{stockFx.x, stockFx.y, stockFx.w, stockTypeY - stockFx.y};
 constexpr RectF stockFxType{stockFx.x, stockTypeY, stockFx.w, stockFx.y + stockFx.h - stockTypeY};
@@ -135,6 +143,9 @@ public:
             m.levelDb[ch] = lv.db[ch];
             m.peakDb[ch] = lv.peakDb[ch];
         }
+        m.showHold = true;
+        m.holdDb = lv.holdDb;
+        drawnHold_[static_cast<std::size_t>((t - 1) & (kTracks - 1))] = lv.holdDb;
         return m;
     }
 
@@ -174,6 +185,12 @@ public:
         const auto& f = host_->feeds();
         if (f.master().db[0] > -120.0f || f.send().db[0] > -120.0f)
             return true;
+        // A peak readout changed (still falling after the bars went silent).
+        if (f.send().holdDb != drawnHold_[kTracks] || f.master().holdDb != drawnHold_[kTracks + 1])
+            return true;
+        for (int t = 1; t <= kTracks; ++t)
+            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)])
+                return true;
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
@@ -227,13 +244,17 @@ public:
     {
         if (wideMixer())
         {
-            constexpr RectF controls[] = {stockFilter, stockFxMode, stockFxType, stockOutput};
+            constexpr RectF controls[] = {stockFilter, stockFxMode, stockFxType, stockXfader, stockOutput};
             r = controls[index];
         }
         else if (index == kRailMode)
             r = kFxMode;
         else if (index == kRailType)
             r = kFxType;
+        else if (index == kRailXfader)
+            r = kXfaderItem;
+        else if (index == kRailOutput)
+            r = kOutputItem;
         else
             return false;
         return true;
@@ -249,6 +270,13 @@ public:
         if (index == kRailAnalog)
         {
             drawAnalog(dl, ctx, st);
+            return true;
+        }
+        if (index == kRailXfader || index == kRailOutput) // the last slot, shared (the shell's compact slots differ)
+        {
+            Button::draw(dl, ctx, index == kRailXfader ? kXfaderItem : kOutputItem,
+                         {index == kRailXfader ? std::string_view("XFADER") : std::string_view("OUTPUT SETTING"),
+                          ButtonStyle::Plain, st.disabled, st.pressed, st.focused});
             return true;
         }
         if (index != kRailMode && index != kRailType)
@@ -296,6 +324,8 @@ private:
             return FxMode;
         case kRailType:
             return FxType;
+        case kRailXfader:
+            return Xfader;
         case kRailOutput:
             return OutputSetting;
         default:
@@ -353,12 +383,12 @@ private:
             const auto k = insertTrack();
             well(220.8f, 41.6f, kAnalogValues[k]);
         }
-        else if (index == kRailOutput)
+        else if (index == kRailXfader || index == kRailOutput)
         {
-            focus = stockOutput;
+            focus = index == kRailXfader ? stockXfader : stockOutput;
             draw::controlFace(dl, p, focus, st.pressed ? p.surface3 : cardFill, 2);
-            dl.text(cx, 550, Align::Centre, TextStyleId::ValueS, p.text1, "OUTPUT");
-            dl.text(cx, 572, Align::Centre, TextStyleId::ValueS, p.text1, "SETTING");
+            dl.text(cx, focus.y + focus.h / 2, Align::Centre, TextStyleId::Label, p.text1,
+                    index == kRailXfader ? "XFADER" : "OUTPUT SETTING");
         }
         else if (index == kRailMode)
         {
@@ -461,10 +491,12 @@ private:
         const auto volume = host_ != nullptr ? trackParam(*host_, level, 1, 100) : 100.0f;
         m.faderDb = volumeDb(volume);
         m.volume01 = volume / 127;
+        m.showHold = true;
+        drawnHold_[binds == "send" ? kTracks : kTracks + 1] = m.holdDb;
         return m;
     }
 
-    // Focus order (the shell's rail, then the strips): ANALOG FILTER → MODE → TYPE → OUTPUT SETTING → strips 1 … 16.
+    // Focus order (the shell's rail, then the strips): ANALOG FILTER → MODE → TYPE → XFADER → OUTPUT SETTING → strips 1 … 16.
     void activate(int zone)
     {
         switch (zone)
@@ -489,6 +521,9 @@ private:
         }
         case FxType:
             openBusPage(kBusSend);
+            break;
+        case Xfader:
+            host_->open("xfader");
             break;
         case OutputSetting:
             host_->open("mixer.output");
@@ -573,7 +608,7 @@ private:
         const bool wide = wideMixer();
         for (int t = 1; t <= kTracks; ++t)
         {
-            const auto layout = ChannelStrip::mixerLayout(t, wide);
+            const auto layout = ChannelStrip::mixerLayout(t, wide, true);
             const auto r = layout.strip;
             const float gutter = wide ? 0.8f : 2;
             if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
@@ -603,14 +638,14 @@ private:
     {
         if (wideMixer())
         {
-            const auto meter = ChannelStrip::mixerLayout(t, true).meter;
+            const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
             const float inset = Meter::kClassicFaderInset;
             const auto volume =
                 std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
             setTrackParam(*host_, "track.volume", t, volume);
             return;
         }
-        setTrackParam(*host_, "track.volume", t, static_cast<float>(volumeIndexAtY(y)));
+        setTrackParam(*host_, "track.volume", t, static_cast<float>(volumeIndexAtY(y, ChannelStrip::kMeterTopHold)));
     }
 
     ScreenHost* host_;
@@ -619,6 +654,7 @@ private:
     bool chipShift_ = false;
     double chipDownMs_ = 0;
     mutable FixedText<32> soloTab_;
+    mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
 };
 
@@ -636,6 +672,7 @@ constexpr StripSpec kMixerStrip {"TRACK {track}",
 constexpr RailItemSpec kMixerRail[] = {{RailItemSpec::Kind::Option, "ANALOG FILTER SETTING"},
                                        {RailItemSpec::Kind::Option, "FX MODE"},
                                        {RailItemSpec::Kind::Button, "FX TYPE"},
+                                       {RailItemSpec::Kind::Button, "XFADER", "xfader"},
                                        {RailItemSpec::Kind::Button, "OUTPUT SETTING", "mixer.output"}};
 } // namespace
 

@@ -48,7 +48,9 @@ public:
     void forward(const hal::ControlEvent& e, double nowMs) override { shell_.dispatch(e, nowMs); }
     int selectedTrack() const override { return (shell_.state().selectedTrack - 1) & (base::kTracks - 1); }
     void selectTrack(int track0) override { shell_.selectTrack((track0 & (base::kTracks - 1)) + 1); }
+    int stepBar() const override { return shell_.state().shownBar; }
     void setStepBar(int bar0) override { shell_.state().shownBar = bar0; }
+    int stepEntry() const override { return shell_.state().stepEntry; }
     void trackHit(int track0, double nowMs) override
     {
         shell_.state().tracks[static_cast<std::size_t>(track0 & (base::kTracks - 1))].lastHitMs = nowMs;
@@ -219,7 +221,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     {
         engine::EngineEvent ev;
         while (engine_->engine().events().pop(ev))
-            if (! recorder_.onEvent(ev, perf_.currentScene(), perf_.currentPattern()) && engineEvent)
+            if (! recorder_.onEvent(ev, perf_.currentScene(), perf_.currentPattern()) && ! perf_.onEngineEvent(ev) &&
+                engineEvent)
                 engineEvent(ev);
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
@@ -227,9 +230,14 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     st.recArmed = perf_.recArmed();
-    st.padMuteView = router_.pads().muteHeld()                     ? gui::UiState::PadMuteView::Solo
-                     : router_.pads().mode() == domain::PadMode::Mute ? gui::UiState::PadMuteView::Mute
-                                                                      : gui::UiState::PadMuteView::None;
+    using View = gui::UiState::PadMuteView;
+    st.padMuteView = router_.pads().latching()                        ? View::Latch // mute latch: MUTE + TRACK held
+                     : router_.pads().muteHeld()                      ? View::Solo
+                     : perf_.muteArmed()                              ? View::Armed // waiting for the pattern end
+                     : router_.pads().mode() == domain::PadMode::Mute ? View::Mute
+                                                                      : View::None;
+    if (perf_.takeArmCanceled())
+        shell_.showToast("ARM CANCELED");
     paintLamps(nowMs, feed);
     const bool changed = changed_;
     changed_ = false;

@@ -74,6 +74,7 @@ struct SceneImage
     std::array<TrackImage, base::kTracks> tracks {};
     std::array<std::uint8_t, base::kPatterns> patternLength {};
     std::array<std::uint16_t, base::kPatterns> patternMute {}, patternSolo {};
+    std::array<std::uint16_t, base::kPatterns> patternXfadeB {}; // XFADER (freesp16): the tracks in group B
     model::AssignMode assignMode = model::AssignMode::MasterPlus6;
     std::uint8_t headphoneCue = 0;
     afs::AfsConfig afs {}; // the analog filter's ACTIVE / INSERT TRACK / INSERT ORDER (the scene's or the project's)

@@ -139,3 +139,22 @@ TEST_CASE("fillUiState: a THRU track whose SOURCE the running devices lack is mi
     CHECK(st.tracks[2].missing);
     CHECK_FALSE(st.tracks[3].missing);
 }
+
+TEST_CASE("fillUiState: a track's own name (freesp16) replaces its sample's on the tiles")
+{
+    edit::CommandBus bus;
+    auto p = bus.project();
+    auto& tr = p.scenes[0].tracks;
+    tr[4].name = "KICK"; // no sample: the tile shows the name (dimmed by the tile, hasContent false)
+    tr[5].type = model::TrackType::Midi;
+    tr[5].name = "BASS SYNTH";
+    gui::UiState st;
+    app::fillUiState(st, p, nullptr);
+    CHECK(st.tracks[4].name == "KICK");
+    CHECK(st.tracks[4].ownName == "KICK");
+    CHECK(st.tracks[4].sampleName.empty());
+    CHECK_FALSE(st.tracks[4].hasContent);
+    CHECK(st.tracks[5].name == "BASS SYNTH");
+    CHECK(st.tracks[0].name.empty()); // nothing named, no sample
+    CHECK(st.tracks[0].ownName.empty());
+}

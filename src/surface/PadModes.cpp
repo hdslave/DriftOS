@@ -37,7 +37,7 @@ void PadModes::setModeHoldMs(double ms) noexcept
 
 void PadModes::post()
 {
-    perf_.setPadMode(muteDown_ ? PadMode::Mute : mode_);
+    perf_.setPadMode(muteDown_ || latching_ ? PadMode::Mute : mode_);
 }
 
 bool PadModes::selectedIsNoteTrack() const noexcept
@@ -84,6 +84,11 @@ bool PadModes::modeKey(hal::Control key, bool pressed, double nowMs)
     const PadMode m = modeOf(key);
     if (m == PadMode::Play)
         return false;
+    if (m == PadMode::Track && ((muteDown_ && pressed) || trackDown_))
+    {
+        onTrackKeyWhileMute(pressed, nowMs); // mute latch, not TRACK mode
+        return true;
+    }
     if (m == PadMode::Mute)
     {
         onMuteKey(pressed, nowMs);
@@ -128,11 +133,48 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
     if (! muteDown_)
         return;
     muteDown_ = false;
+    if (latching_ && ! trackDown_)
+        endLatch(nowMs);
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play;
     if (soloUsed_)
         mode_ = modeBeforeMute_; // a solo gesture, not a mode change
     post();
+}
+
+void PadModes::onTrackKeyWhileMute(bool pressed, double nowMs)
+{
+    if (! pressed)
+    {
+        trackDown_ = false;
+        if (! muteDown_)
+        {
+            endLatch(nowMs);
+            post(); // MUTE went up first: the pads play in their own mode again
+        }
+        return;
+    }
+    if (trackDown_)
+        return; // a repeated press without its release
+    trackDown_ = true;
+    if (latching_)
+        return; // TRACK again within the same gesture (MUTE still held)
+    latching_ = true;
+    soloUsed_ = true;          // the MUTE release restores the mode the press found
+    heldMode_ = PadMode::Play; // OVER 1sec: the held MUTE key no longer switches the mode
+    latchPick_ = static_cast<std::uint16_t>(perf_.armedToMute() | perf_.armedToUnmute()); // edit what is armed
+    latchSinceMs_ = nowMs;
+    post();
+}
+
+void PadModes::endLatch(double nowMs)
+{
+    latching_ = false;
+    const bool hadArmed = perf_.muteArmed();
+    perf_.armMutes(perf_.currentScene(), latchPick_);
+    latchPick_ = 0;
+    if (! hadArmed && perf_.muteArmed())
+        armSinceMs_ = nowMs;
 }
 
 void PadModes::tick(double nowMs)
@@ -161,6 +203,11 @@ void PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     if (! pressed)
     {
         perf_.padRelease(pad); // the engine releases what the press started
+        return;
+    }
+    if (latching_) // MUTE + TRACK: pick / drop the pad's track, never a sound
+    {
+        latchPick_ = static_cast<std::uint16_t>(latchPick_ ^ (1u << pad));
         return;
     }
     if (muteDown_)

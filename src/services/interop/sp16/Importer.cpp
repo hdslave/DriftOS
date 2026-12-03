@@ -896,16 +896,16 @@ void mapProjectProps(Ctx& c, const ir::ProjectProps& in, model::Project& p)
     c.flag(in.playArrangement, s.playArrangement);
     if (in.swingRate)
     {
-        // Read as the shown 0–50 (%), the model's 50–75 % (an assumption to confirm).
+        // Read as the shown 0–75 (%), the model's own unit (an assumption to confirm).
         const double x = *in.swingRate;
-        if (x >= 0.0 && x <= 50.0)
+        if (x >= 0.0 && x <= 75.0)
         {
-            s.swing = static_cast<int>(std::lround(50.0 + x / 2.0));
+            s.swing = static_cast<int>(std::lround(x));
             if (x != 0.0)
-                c.approx(w + "swingRate", fmt(x), std::to_string(s.swing) + " %", "read as the shown 0–50", As);
+                c.approx(w + "swingRate", fmt(x), std::to_string(s.swing) + " %", "read as the shown 0–75", As);
         }
         else
-            c.lost(w + "swingRate", fmt(x), "outside 0–50", As);
+            c.lost(w + "swingRate", fmt(x), "outside 0–75", As);
     }
     const auto& tempo = params::spec(params::ParamId::ProjectTempo);
     c.number(in.bpm, s.tempo, tempo.minValue, tempo.maxValue, w + "projectBpm", Doc);

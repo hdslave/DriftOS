@@ -9,6 +9,11 @@
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
+//   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
+//   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
+//   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
+//   engine_16_voices_xfader    engine_16_voices with XFADER in the middle and both groups' HP on (a biquad and a
+//                              gain ramp per track)
 #include "bench/harness/Bench.h"
 
 #include "dsp/SampleBuffer.h"
@@ -159,6 +164,29 @@ BENCH(engine_16_voices, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
+// XFADER (freesp16): engine_16_voices with the crossfader in the middle (every track's gain ramps) and HP A / HP B on.
+BENCH(engine_16_voices_xfader, 131000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    using F = engine::mix::XfField;
+    e->xfader().onField(F::Pos, 0.5f);
+    e->xfader().onField(F::HpA, 40.0f);
+    e->xfader().onField(F::HpB, 60.0f);
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 BENCH(engine_16_voices_forkjoin, 111000)
 {
     auto e = std::make_unique<Engine>();
@@ -283,5 +311,69 @@ BENCH(midi_controller_burst, 250000)
         for (int port = 0; port < 2; ++port)
             while (hub->popOut(port, event))
                 bench::doNotOptimize(event.bytes);
+    });
+}
+
+// Mute latch (freesp16): the transport running on a 4-step pattern (a pass every 690 blocks), every track re-armed
+// each block (mute / unmute in turn); the latch lands on the 16 mixer strips at each pass end. Over engine_empty: the
+// running transport and the arm checks.
+BENCH(engine_mute_latch, 16500)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    engine::bridge::EngineBridge b(*e);
+    e->switcher().setPatternLength(0, 0, 4);
+    b.transport(engine::TransportCmd::Play);
+    Io io;
+    e->process(io.io);
+    int k = 0;
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t) // what ControlId::MuteArm does, without the bridge's queue
+            e->switcher().armMute(t, ((t + k) & 1) != 0 ? engine::seq::kMuteArmMute : engine::seq::kMuteArmUnmute);
+        ++k;
+        e->process(io.io);
+        engine::EngineEvent ev;
+        while (e->events().pop(ev))
+            bench::doNotOptimize(ev.value);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+// XY FX (freesp16): engine_empty with XY FX played (REVERB, a finger on the pad): one Master-slot reverb and the
+// crossfade on the master bus (idle it is two peak scans, inside engine_empty).
+BENCH(engine_xyfx_reverb, 37000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    using F = engine::fxbank::XyField;
+    e->xyFx().onField(F::Effect, static_cast<float>(engine::fxbank::xyIndexOf("REVERB")));
+    e->xyFx().onField(F::Touch, 1.0f);
+    e->xyFx().onField(F::X, 0.7f);
+    Io io;
+    for (int i = 0; i < 8; ++i) // engaged and faded in
+        e->process(io.io);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+// XY FX's LOOPER (freesp16): engine_empty with the LOOPER played at 0.5× (the slowest read: interpolated, the wrap
+// crossfade every quarter beat): the ring write and the loop read on the master bus.
+BENCH(engine_xyfx_looper, 19500)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    using F = engine::fxbank::XyField;
+    e->xyFx().onField(F::Effect, static_cast<float>(engine::fxbank::xyIndexOf("LOOPER")));
+    e->xyFx().onField(F::X, 0.2f);
+    e->xyFx().onField(F::Y, 0.8f);
+    e->xyFx().onField(F::Touch, 1.0f);
+    Io io;
+    for (int i = 0; i < 8; ++i)
+        e->process(io.io);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
     });
 }

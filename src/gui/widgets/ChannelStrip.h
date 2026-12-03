@@ -6,6 +6,7 @@
 // the toggles and chip), and the track chip 44 × 32 at
 // y 572. States: selected (one 1.6 lpx track-colour outline inside the strip), muted (rings, meter, chip
 // 40 %, ✕ glyph on the chip), soloed, dimmed by another strip's solo, empty (chip dim), MIDI (no send ring).
+// MIXER adds a peak readout above the bars.
 #pragma once
 
 #include "gui/core/Widget.h"
@@ -33,6 +34,8 @@ struct ChannelStripModel
     std::uint32_t colour = 0; // pad colour (0xAARRGGBB)
     std::uint32_t colourDim = 0;
     std::string_view outAssign = "--";
+    bool showHold = false; // the peak readout above the meter (freesp16, MIXER): holdDb
+    float holdDb = -120.0f;
     Variant variant = Variant::Mixer;
 };
 
@@ -42,6 +45,8 @@ public:
     static constexpr float kX0 = 168, kPitch = 62, kW = 58;
     static constexpr float kBarsW = 18; // two 8 lpx bars on a 10 lpx pitch, centred in the strip
     static constexpr float kMeterTop = 356, kMeterBottom = 560;
+    static constexpr float kReadoutY = 348, kReadoutH = 20;
+    static constexpr float kMeterTopHold = kReadoutY + kReadoutH + 4;
     // The strip meter's top: the fader's full travel, volume 127 = ×2 (+6.02 dB), so every 0–127 step has its own y.
     static constexpr float kMeterTopDb = 6.0206f;
     static constexpr RectF rect(int track1Based) noexcept
@@ -50,19 +55,25 @@ public:
     }
     static constexpr RectF muteRect(int t) noexcept { return {rect(t).x, 252, kW, 44}; }
     static constexpr RectF soloRect(int t) noexcept { return {rect(t).x, 300, kW, 44}; }
-    static constexpr RectF meterRect(int t) noexcept { return {rect(t).x, kMeterTop, kW, kMeterBottom - kMeterTop}; }
+    static constexpr RectF meterRect(int t, bool hold = false) noexcept
+    {
+        const float top = hold ? kMeterTopHold : kMeterTop;
+        return {rect(t).x, top, kW, kMeterBottom - top};
+    }
+    // The peak readout row between SOLO and the meter (freesp16).
+    static constexpr RectF readoutRect(int t) noexcept { return {rect(t).x, kReadoutY, kW, kReadoutH}; }
 
     struct MixerLayout
     {
         RectF strip, mute, solo, meter;
     };
-    static constexpr MixerLayout mixerLayout(int t, bool classic) noexcept
+    static constexpr MixerLayout mixerLayout(int t, bool classic, bool hold = false) noexcept
     {
         if (! classic)
-            return {rect(t), muteRect(t), soloRect(t), meterRect(t)};
+            return {rect(t), muteRect(t), soloRect(t), meterRect(t, hold)};
         constexpr float pitch = 57.6f, w = pitch - 1.6f;
         const float x = 219.2f + pitch * (t - 1);
-        return {{x, 168, w, 452.8f}, {x, 574.4f, w, 46.4f}, {}, {x, 262.4f, w, 308.8f}};
+        return {{x, 168, w, 452.8f}, {x, 574.4f, w, 46.4f}, {}, {x, hold ? 284.8f : 262.4f, w, hold ? 286.4f : 308.8f}};
     }
     static void drawClassic(DrawList&, const UiContext&, const ChannelStripModel&);
     static void draw(DrawList&, const UiContext&, const ChannelStripModel&);

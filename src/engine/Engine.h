@@ -38,9 +38,12 @@
 #include "engine/afs/AnalogFilterSlot.h"
 #include "engine/fx/FxPlugin.h"
 #include "engine/fx/FxSlotBank.h"
+#include "engine/fx/XyFx.h"
+#include "engine/mix/Xfader.h"
 #include "engine/midi_rt/MidiStage.h"
 #include "engine/mix/Mixer.h"
 #include "engine/mix/OutputRouterStage.h"
+#include "engine/mix/PeakHold.h"
 #include "engine/mix/TrackSlot.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/ModMatrix.h"
@@ -122,6 +125,9 @@ struct EngineConfig
 struct UiFeed
 {
     float peak[mix::kMeters][2] {};
+    // MIXER's peak readouts (freesp16, mix::PeakHold): the recent peak per meter, linear — held 2 s, then falling
+    // 20 dB/s.
+    float peakHold[mix::kMeters][2] {};
     std::uint32_t clip = 0;
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
     double ppq = 0.0;                       // the transport's position (the render's)
@@ -147,6 +153,10 @@ struct UiFeed
     bool syncLost = false;                  // the followed source is lost now (the transport keeps its tempo)
     std::int32_t periodFrames = 0;          // the device's period (the audio input's latency estimate)
     std::int32_t leadFrames = 0;            // frames from render to heard (the output latency; 0 = unknown)
+    // XFADER (freesp16): the fader 0 = A … 1 = B, AUTO running and its progress 0–1, each track's crossfade gain.
+    float xfadePos = 0.0f, xfadeProgress = 0.0f;
+    bool xfadeAuto = false, xfadeEngaged = false;
+    std::array<float, kTracks> xfadeGain {};
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 
@@ -193,6 +203,8 @@ public:
     afs::AnalogFilterSlot& analogFilter() noexcept { return afs_; }
     fxbank::FxSlotBank& fx() noexcept { return fx_; }
     const fxbank::FxSlotBank& fx() const noexcept { return fx_; }
+    fxbank::XyFx& xyFx() noexcept { return xyFx_; }
+    mix::Xfader& xfader() noexcept { return xfader_; }
     voice::stretch::StretcherBank& stretchBank() noexcept { return stretch_; }
     mix::Mixer& mixer() noexcept { return mixer_; }
     mix::TrackSlots& tracks() noexcept { return slots_; }
@@ -308,6 +320,8 @@ private:
     void publishFeed() noexcept;    // end of every process()
     base::rt::SeqLock<UiFeed> feed_ {};
     UiFeed feedAcc_ {};
+    mix::PeakHold peakHold_ {};
+    int feedFrames_ = 0; // frames accumulated into feedAcc_ since the last publish
     std::unique_ptr<base::capture::CaptureRing> inputTap_;
     std::atomic<int> inputTapUsers_ {0};
     std::atomic<int> inputTapSource_ {0}; // LINE IN
@@ -346,6 +360,8 @@ private:
     mod::MotionPlayer motion_;
     mod::Ribbon ribbon_;
     fxbank::FxSlotBank fx_;
+    fxbank::XyFx xyFx_; // XY FX (freesp16)
+    mix::Xfader xfader_; // XFADER (freesp16)
     mix::Hooks hooks_ {};
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};

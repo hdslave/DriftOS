@@ -230,7 +230,7 @@ constexpr Setting kSettings[] = {
     choice("ui.theme", "THEME", lTheme, 2), // HDSLAVE, this fork's own; a saved choice is kept
     integer("ui.scale", "UI SCALE", 100, 200, 100, &formatPercent, 25, 5),
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
-    choice("ui.showCpu", "CPU USAGE", lOffOn, 0),
+    choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),

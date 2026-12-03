@@ -433,3 +433,45 @@ TEST_CASE("plugin tracks: an outgoing instrument hears STOP while the host keeps
     CHECK_FALSE(fx.lastPlaying);
     CHECK(rig.e->sources().fadingInstruments(kTrack) == 1);
 }
+
+TEST_CASE("plugin tracks: a plug-in that will not start is tried once, stays in the project and is shown as failed",
+          "[plugin][engine][failed]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    auto probe = Instance::create(reg, synth, "test.synth.clap", Role::Instrument);
+    REQUIRE(probe);
+    FixtureIntrospect& fx = plugintest::introspect(*probe.value());
+    fx.refuseActivate = true;
+    const int before = fx.activates.load();
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        tracks.setScenes(0, -1);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+        CHECK_FALSE(tracks.live(0, kTrack));
+        CHECK(tracks.failed(0, kTrack));
+        CHECK(tracks.mounted(0, kTrack));
+        CHECK(tracks.ref(0, kTrack).has_value()); // a save keeps it in the project
+        CHECK_FALSE(tracks.lastError().empty());
+        for (std::uint32_t k = 0; k < 10; ++k) // the UI frames: not created and dropped again on each
+        {
+            tracks.setScenes(0, -1);
+            tracks.idle(k * 16);
+        }
+        CHECK(fx.activates.load() == before + 1);
+
+        // Its scene leaves the window and comes back: tried again, and this time it starts.
+        fx.refuseActivate = false;
+        tracks.setScenes(1, -1);
+        CHECK_FALSE(tracks.failed(0, kTrack));
+        tracks.setScenes(0, -1);
+        CHECK(tracks.live(0, kTrack));
+        CHECK(fx.activates.load() == before + 2);
+    }
+    fx.refuseActivate = false;
+    probe.value().reset();
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}

@@ -5,13 +5,17 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/MixerView.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Meter.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
+#include <vector>
 
 TEST_CASE("snapshot.mixer: MIXER is v1's frame pixel for pixel", "[snapshot]")
 {
@@ -110,7 +114,7 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
         fx.shell->state().skin = skin;
         REQUIRE(fx.shell->open("mixer"));
         fx.settle();
-        const auto layout = gui::ChannelStrip::mixerLayout(16, true);
+        const auto layout = gui::ChannelStrip::mixerLayout(16, true, true);
         const auto scope = fx.shell->state().trackScope(16);
         const float cx = layout.strip.x + layout.strip.w / 2;
         const float chipY = layout.mute.y + layout.mute.h / 2;
@@ -166,7 +170,7 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
         fx.shell->selectTrack(2);
         gui::MeterSnapshot meters;
         meters.trackPeak[0] = {0.32f, 0.26f};
-        meters.trackPeak[1] = {0.75f, 0.58f};
+        meters.trackPeak[1] = {1.1f, 0.58f};
         meters.trackPeak[2] = {0.1f, 0.09f};
         meters.trackPeak[4] = {0.45f, 0.4f};
         meters.trackPeak[10] = {0.23f, 0.19f};
@@ -210,6 +214,18 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                     ++outlines;
                 }
             }
+            const auto meter = gui::ChannelStrip::mixerLayout(2, true, true).meter;
+            const auto& palette = skin == gui::theme::Skin::Classic ? gui::theme::classicMixer
+                                                                   : gui::theme::palette(skin);
+            for (const float db : {-12.0f, -3.0f, 0.0f})
+            {
+                CAPTURE(skin, solo, db);
+                const auto ink = gui::Meter::trackLevelColour(palette, db) & 0xffffffu;
+                CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+                    return c.op == gui::DrawCmd::Op::Fill && (c.argb & 0xffffffu) == ink && c.rect.x >= meter.x &&
+                           c.rect.right() <= meter.right() && c.rect.y >= meter.y && c.rect.bottom() <= meter.bottom();
+                }));
+            }
             CHECK(scales == 1);
             CHECK(outlines == (solo ? 13 : 0));
             CHECK(soloTab == solo);
@@ -219,4 +235,27 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                                       (solo ? "-wide-mixer-solo.ppm" : "-wide-mixer.ppm"));
         }
     }
+}
+
+TEST_CASE("snapshot.mixer: the peak readouts show the engine's held peaks (freesp16)", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("mixer"));
+    gui::MeterSnapshot m;
+    m.trackHold[0] = {0.5f, 0.25f};   // −6.0 dB (the louder channel)
+    m.trackHold[1] = {0.9f, 0.9f};    // −0.9 dB: warn
+    m.trackHold[2] = {1.2f, 1.0f};    // +1.6 dB: over 0 dBFS
+    m.masterHold = {0.1f, 0.1f};      // −20.0 dB
+    fx.shell->feeds().supply(m, gui::PlayheadSnapshot {});
+    const auto& dl = fx.settle();
+    std::vector<std::string> texts;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text)
+            texts.emplace_back(dl.textOf(c));
+    const auto has = [&](std::string_view t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
+    CHECK(has("-6.0"));
+    CHECK(has("-0.9"));
+    CHECK(has("+1.6"));
+    CHECK(has("-20.0"));
+    CHECK(has("-\xE2\x88\x9E")); // the silent tracks and SEND
 }

@@ -124,14 +124,16 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];
         im->patternLength[static_cast<std::size_t>(p)] = clampTo<std::uint8_t>(pat.length, 1, base::kStepsPerPattern);
-        std::uint16_t mute = 0, solo = 0;
+        std::uint16_t mute = 0, solo = 0, xfB = 0;
         for (int t = 0; t < base::kTracks; ++t)
         {
+            xfB = static_cast<std::uint16_t>(xfB | (pat.xfadeB[static_cast<std::size_t>(t)] ? 1u << t : 0u));
             mute = static_cast<std::uint16_t>(mute | (pat.trackMutes[static_cast<std::size_t>(t)] ? 1u << t : 0u));
             solo = static_cast<std::uint16_t>(solo | (pat.trackSolos[static_cast<std::size_t>(t)] ? 1u << t : 0u));
         }
         im->patternMute[static_cast<std::size_t>(p)] = mute;
         im->patternSolo[static_cast<std::size_t>(p)] = solo;
+        im->patternXfadeB[static_cast<std::size_t>(p)] = xfB;
     }
     im->assignMode = sc.routing.assignMode;
     im->headphoneCue = clampTo<std::uint8_t>(sc.routing.headphoneSource, 0, UINT8_MAX);

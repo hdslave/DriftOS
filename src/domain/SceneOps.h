@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -31,7 +32,7 @@ struct Column
 {
     model::TrackSteps cells {};
     std::vector<model::StepLock> locks {}; // track = 0 (re-targeted on paste)
-    bool mute = false, solo = false;
+    bool mute = false, solo = false, xfadeB = false;
 };
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);
@@ -90,6 +91,14 @@ std::unique_ptr<edit::Command> resetTrack(const model::Project&, int scene, int 
 // SCENE NAME (one undo step; at most kMaxSceneName bytes are kept).
 inline constexpr std::size_t kMaxSceneName = 32; // lint-ok: a text length, not a count
 std::unique_ptr<edit::Command> renameScene(const model::Project&, int scene, std::string_view name);
+// TRACK NAME (freesp16; one undo step): the track's own name, shown instead of its sample's (HOME's tiles, TRACK
+// MENU). Spaces at the ends are dropped and at most kMaxTrackName characters (UTF-8 code points) kept; empty = the
+// sample's name again. Null = nothing changes.
+inline constexpr int kMaxTrackName = 16;
+std::string normalizeTrackName(std::string_view name);
+std::unique_ptr<edit::Command> renameTrack(const model::Project&, int scene, int track, std::string_view name);
+// XFADER GROUP (freesp16; one undo step): track's crossfader group in a pattern (true = B). Null = nothing changes.
+std::unique_ptr<edit::Command> setXfadeGroup(const model::Project&, int scene, int pattern, int track, bool groupB);
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
 std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);

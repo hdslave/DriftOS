@@ -1,0 +1,114 @@
+// XFADER (freesp16): a DJ-style crossfader between two groups of tracks of the pattern that plays — both groups play
+// all the time and the fader sets how much of each is heard (xfadeGains: no dip — both at full level in the middle,
+// each side fading out over its half with a quarter cosine). Each track is in group A or B per pattern (model::Pattern::xfadeB, installed with the scene image:
+// setGroups); a pattern switch moves the tracks with it. Each group has its own high-pass (HP A / HP B, 0 = off), a
+// 12 dB/oct Butterworth per track. AUTO moves the fader by itself to the other side over 1, 2, 4 or 8 lengths of the
+// pattern that plays, counted on the transport's position (stopped: in time at the tempo); a fader move stops it.
+//
+// The mixer calls process(track, l, r) on every sounding track after its insert FX, before its fader, pan and send
+// (mix::Hooks::xfader), so the sends follow the crossfader too. The position arrives as XfField::Pos, from the touch
+// strip as onStrip while Strip is on (instead of the ribbon), or from AUTO. Gains ramp over the block.
+//
+// Engaged: until the user takes the XFADER in hand (Engage: the screen opened, the fader moved, AUTO started, the
+// touch strip used as the fader) it passes every track untouched — a project plays as it always did, and an offline
+// render (its own engine) is never crossfaded. Engaged, the fader starts at A.
+//
+// Real-time: everything here runs on the audio thread except prepare(); nothing allocates.
+#pragma once
+
+#include "engine/Block.h"
+#include "engine/BlockContext.h"
+
+#include <array>
+#include <cstdint>
+
+namespace engine::mix
+{
+inline constexpr std::uint16_t kXfadeDefaultB = 0xFF00;  // a pattern never set: tracks 9–16 in B
+inline constexpr int kXfadeAutoLengths[] = {1, 2, 4, 8}; // AUTO LENGTH: pattern lengths
+inline constexpr float kXfadeHpMinHz = 20.0f, kXfadeHpMaxHz = 4000.0f;
+// The HP knob 0–100: 0 = off, 1–100 = kXfadeHpMinHz … kXfadeHpMaxHz exponentially.
+float xfadeHpHz(float knob) noexcept;
+// The two groups' gains at a fader position 0 (A) … 1 (B): A at 1 up to the middle, then cos down to 0 at B; B the
+// mirror. Both 0 dB in the centre (an equal-power curve's −3 dB dip was too audible).
+void xfadeGains(float pos, float& a, float& b) noexcept;
+// The RES knob 0–100: the high-pass's Q, 1/√2 (no peak, Butterworth) … kXfadeMaxQ exponentially.
+inline constexpr float kXfadeMaxQ = 5.0f;
+float xfadeResQ(float knob) noexcept;
+
+// ControlId::Xfade's `a`.
+enum class XfField : std::uint8_t
+{
+    Pos,     // 0–1: A … B (stops AUTO)
+    HpA,     // knob 0–100 (xfadeHpHz)
+    HpB,     // knob 0–100
+    AutoLen, // 0–3: kXfadeAutoLengths
+    Auto,    // 1 = start towards the far side, 0 = stop
+    Strip,   // 0 / 1: the touch strip moves the fader
+    Engage,  // 1: the crossfader acts from now on (until the engine restarts)
+    Enable,  // 0 / 1: XFADER ON / OFF (a preference): OFF passes every track untouched, AUTO and the strip stop
+    ResA,    // knob 0–100: group A's high-pass resonance (xfadeResQ)
+    ResB,    // knob 0–100
+    Count
+};
+
+class Xfader
+{
+public:
+    void prepare(double sampleRate) noexcept;
+    void setGroups(int scene, int pattern, std::uint16_t groupB) noexcept; // message thread via the scene install
+    void onField(XfField field, float value) noexcept;
+    void onStrip(int position, bool contact) noexcept;
+    bool stripEnabled() const noexcept { return strip_ && enabled_; }
+    bool engaged() const noexcept { return engaged_; }
+    bool enabled() const noexcept { return enabled_; }
+    bool active() const noexcept { return engaged_ && enabled_; } // the crossfader shapes the tracks
+
+    // Block start: the scene / pattern that play, the transport, and the pattern's length in quarters (AUTO).
+    void beginBlock(int scene, int pattern, const BlockContext& ctx, double patternQuarters) noexcept;
+    // One track's 64 frames, in place (after its insert FX).
+    void process(int track, float* l, float* r) noexcept;
+
+    float position() const noexcept { return pos_; }
+    bool autoRunning() const noexcept { return auto_; }
+    float autoProgress() const noexcept { return autoProgress_; } // 0–1 of the current AUTO
+    std::uint16_t groupB() const noexcept { return groupB_; }     // this block's group B
+    // The track's crossfade gain now (1 until engaged, and while OFF).
+    float gain(int track) const noexcept
+    {
+        if (! active())
+            return 1.0f;
+        return ((groupB_ >> (track & (kTracks - 1))) & 1u) != 0 ? gainB_ : gainA_;
+    }
+
+private:
+    struct Biquad
+    {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    };
+    struct State
+    {
+        float x1[2]{}, x2[2]{}, y1[2]{}, y2[2]{};
+    };
+    static Biquad highPass(float hz, float res, double sampleRate) noexcept;
+    void updateHp(int group) noexcept;
+    void setPos(float p) noexcept;
+    void advanceAuto(const BlockContext& ctx, double patternQuarters) noexcept;
+
+    double sampleRate_ = 48000.0; // lint-ok: until prepare
+    std::array<std::array<std::uint16_t, base::kPatterns>, base::kScenes> groups_{};
+    std::uint16_t groupB_ = kXfadeDefaultB;
+    float pos_ = 0.0f, gainA_ = 1.0f, gainB_ = 0.0f;
+    float hpKnob_[2]{}, hpHz_[2]{}, resQ_[2]{0.70710678f, 0.70710678f};
+    Biquad hp_[2]{};
+    std::array<State, kTracks> state_{};
+    std::array<float, kTracks> gain_{}; // each track's gain at the end of the last block (the ramps' start)
+    std::array<bool, kTracks> filtering_{};
+    std::array<bool, kTracks> processed_{}; // process() ran for it since the last beginBlock (else: no ramp)
+    bool strip_ = false, stripTouch_ = false, engaged_ = false, enabled_ = true;
+    // AUTO
+    bool auto_ = false;
+    int autoLen_ = 1; // index into kXfadeAutoLengths
+    float autoFrom_ = 0.0f, autoTo_ = 1.0f, autoProgress_ = 0.0f;
+};
+} // namespace engine::mix

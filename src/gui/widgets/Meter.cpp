@@ -48,12 +48,24 @@ float meterY(float db, float top, float bottom, float topDb) noexcept
     return top + (topDb - std::min(db, topDb)) * span / (topDb + 50.0f);
 }
 
+std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
+{
+    if (db >= kRedDb)
+        return theme::mix(0xffec6b65u, p.meterHigh, 0.25f);
+    if (db >= kOrangeDb)
+        return theme::mix(0xffefa251u, p.meterMid, 0.2f);
+    return theme::mix(0xff57c58bu, p.meterLow, 0.25f);
+}
+
 // --- drawing ---------------------------------------------------------------------------------------------------------
 void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, float bottom, float pitch,
                      const MeterModel& m)
 {
     const auto& p = ctx.palette;
     const float op = m.dim ? 0.4f : 1.0f;
+    const auto low = m.trackColours ? trackLevelColour(p, -18.0f) : p.meterLow;
+    const auto mid = m.trackColours ? trackLevelColour(p, kOrangeDb) : p.meterMid;
+    const auto high = m.trackColours ? trackLevelColour(p, kRedDb) : p.meterHigh;
     for (int ch = 0; ch < 2; ++ch)
     {
         const float bx = x + pitch * static_cast<float>(ch);
@@ -61,14 +73,14 @@ void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, flo
         const float db = std::clamp(m.db[ch], -120.0f, m.topDb);
         if (db > -119.0f)
         {
-            const float y = meterY(db, top, bottom, m.topDb), yMid = meterY(-6.0f, top, bottom, m.topDb),
-                        yHigh = meterY(-1.0f, top, bottom, m.topDb);
+            const float y = meterY(db, top, bottom, m.topDb), yMid = meterY(kOrangeDb, top, bottom, m.topDb),
+                        yHigh = meterY(kRedDb, top, bottom, m.topDb);
             const float lowTop = std::max(y, yMid);
-            dl.fill({bx, lowTop, 8, bottom - lowTop}, theme::withOpacity(p.meterLow, op), 2);
+            dl.fill({bx, lowTop, 8, bottom - lowTop}, theme::withOpacity(low, op), 2);
             if (y < yMid)
-                dl.fill({bx, std::max(y, yHigh), 8, yMid - std::max(y, yHigh)}, theme::withOpacity(p.meterMid, op));
+                dl.fill({bx, std::max(y, yHigh), 8, yMid - std::max(y, yHigh)}, theme::withOpacity(mid, op));
             if (y < yHigh)
-                dl.fill({bx, y, 8, yHigh - y}, theme::withOpacity(p.meterHigh, op));
+                dl.fill({bx, y, 8, yHigh - y}, theme::withOpacity(high, op));
         }
         if (m.peakDb[ch] > -50.0f)
             dl.fill({bx, meterY(m.peakDb[ch], top, bottom, m.topDb) - 1, 8, 2}, theme::withOpacity(p.text1, op));
@@ -146,7 +158,22 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
         {
             const float y = mixerLevelY(m.db[ch], top, bottom);
             const RectF lit{x, y, barW, bottom - y};
-            if (washedColour)
+            if (m.trackColours)
+            {
+                const float orange = mixerLevelY(kOrangeDb, top, bottom);
+                const float red = mixerLevelY(kRedDb, top, bottom);
+                const auto zone = [&](float a, float b, float db)
+                {
+                    const float start = std::max(y, a);
+                    if (start < b)
+                        dl.fill({x, start, barW, b - start},
+                                theme::withOpacity(trackLevelColour(p, db), m.dim ? 0.4f : 1.0f));
+                };
+                zone(orange, bottom, -18.0f);
+                zone(red, orange, kOrangeDb);
+                zone(top, red, kRedDb);
+            }
+            else if (washedColour)
                 dl.fill(lit, washedColour);
             else
                 dl.image(lit, ramp.tails[rampRow(y)], tint);
@@ -154,7 +181,10 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
         if (m.peakDb[ch] > -55)
         {
             const float y = std::min(mixerLevelY(m.peakDb[ch], top, bottom), bottom - pixel);
-            const auto ink = washedColour ? washedColour : (tint & 0xff000000u) | (ramp.colours[rampRow(y)] & 0xffffffu);
+            const auto ink = m.trackColours
+                                 ? theme::withOpacity(trackLevelColour(p, m.peakDb[ch]), m.dim ? 0.4f : 1.0f)
+                                 : (washedColour ? washedColour :
+                                                   (tint & 0xff000000u) | (ramp.colours[rampRow(y)] & 0xffffffu));
             dl.fill({x, y, barW, pixel}, ink);
         }
         if (m.clip[ch])
@@ -177,7 +207,10 @@ void Meter::drawClassicBusPair(DrawList& dl, const UiContext& ctx, const MeterMo
     {
         const auto& well = i == 0 ? sendWell : masterWell;
         dl.text(well.x + well.w / 2, 182, Align::Centre, TextStyleId::Body, ctx.palette.text2, i == 0 ? "SEND" : "MASTER");
-        drawClassicMixerBars(dl, ctx, well, i == 0 ? send : master);
+        const auto& meter = i == 0 ? send : master;
+        if (meter.showHold)
+            peakReadout(dl, ctx, well.x + well.w / 2, 203, 60, meter.holdDb, false);
+        drawClassicMixerBars(dl, ctx, well, meter);
     }
     for (const int db : {3, 0, -10, -20, -30, -40, -50})
     {
@@ -209,8 +242,43 @@ void Meter::drawBusPair(DrawList& dl, const UiContext& ctx, std::string_view lef
         dl.text(cx, y, Align::Centre, TextStyleId::Caption, ctx.palette.text2, cols[i].caption);
         auto m = cols[i].m;
         m.markerOver = true;
-        drawBars(dl, ctx, cx - 9, kBusTop, kBusBottom, 10, m);
+        drawBars(dl, ctx, cx - 9, m.showHold ? kBusTopHold : kBusTop, kBusBottom, 10, m);
+        if (m.showHold)
+        {
+            const auto r = busReadoutRect(i);
+            peakReadout(dl, ctx, cx, r.y + r.h / 2, r.w - 4, m.holdDb, false);
+        }
     }
+}
+
+RectF Meter::busReadoutRect(int column) noexcept
+{
+    return {kBusX + kBusPitch * static_cast<float>(column & 1), 186, kBusW, 16}; // under the two-line captions (174)
+}
+
+void Meter::peakReadout(DrawList& dl, const UiContext& ctx, float cx, float cy, float w, float holdDb, bool dim)
+{
+    const auto& p = ctx.palette;
+    char text[16]; // lint-ok: a text buffer
+    std::uint32_t ink = dim ? p.text3 : p.text2;
+    if (holdDb <= -60.0f)
+    {
+        std::snprintf(text, sizeof text, "-\xE2\x88\x9E"); // -∞
+        ink = p.text3;
+    }
+    else if (holdDb >= 0.0f)
+    {
+        std::snprintf(text, sizeof text, "+%.1f", static_cast<double>(holdDb));
+        dl.fill({cx - w / 2, cy - 8, w, 16}, dim ? theme::withOpacity(p.rec, 0.4f) : p.rec, tk::radiusXs);
+        ink = p.onAccent;
+    }
+    else
+    {
+        std::snprintf(text, sizeof text, "%.1f", static_cast<double>(holdDb)); // −0.04 reads "-0.0": below 0 dBFS
+        if (holdDb > -3.0f && ! dim)
+            ink = p.warn;
+    }
+    dl.text(cx, cy, Align::Centre, TextStyleId::Caption, ink, text);
 }
 
 MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const UiState* state, double nowMs) noexcept
@@ -227,6 +295,7 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
         m.peakDb[ch] = l.peakDb[ch];
         m.clip[ch] = nowMs - l.clipAtMs[ch] < kClipLatchMs;
     }
+    m.holdDb = l.holdDb;
     m.faderDb = 0;
     if (! send && state != nullptr)
         m.faderDb = state->masterGain > 0 ? 20.0f * std::log10(state->masterGain) : -120.0f;

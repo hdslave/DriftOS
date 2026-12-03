@@ -214,11 +214,11 @@ private:
     {
         if (host_ != nullptr && host_->values().spec("seq.triggerType") != nullptr)
             return std::clamp(static_cast<int>(std::lround(host_->values().get("seq.triggerType", 0))), 0, 2);
-        return triggerType_;
+        return host_ != nullptr ? host_->state().stepEntry : 0;
     }
     void setTriggerType(int type)
     {
-        triggerType_ = type;
+        host_->state().stepEntry = type;
         if (host_->values().spec("seq.triggerType") != nullptr)
             host_->values().set("seq.triggerType", 0, static_cast<float>(type));
         host_->command({"seq.triggerType", type, 0, 0});
@@ -420,7 +420,6 @@ private:
     mutable StepGridModel model_ {};
     mutable int bar_ = 1;
     std::uint64_t targets_ = 0; // bit s = pattern step s (0-based) is a target
-    int triggerType_ = 0;       // FULL (SEQ-011: the type step entry writes), without a seq.triggerType value
     int focus_ = 0;             // TRIGGER TYPE has the focus on entry (mockup)
     int pressed_ = -1;
     std::uint32_t pressedStepKeys_ = 0;
