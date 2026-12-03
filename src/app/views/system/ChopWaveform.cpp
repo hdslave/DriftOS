@@ -21,19 +21,28 @@ using Kind = hal::ControlEvent::Kind;
 class Waveform final : public PopupWidget
 {
 public:
-    Waveform(std::shared_ptr<SlicePlan> plan, std::function<void()> back, std::function<void(std::size_t)> edit)
-        : PopupWidget(PopupSpec::Kind::Modal), plan_(std::move(plan)), back_(std::move(back)), edit_(std::move(edit))
+    Waveform(std::shared_ptr<SlicePlan> plan, std::function<void()> back, std::function<void(std::size_t)> edit,
+             std::function<void(std::size_t)> audition, std::function<void()> stop)
+        : PopupWidget(PopupSpec::Kind::Modal), plan_(std::move(plan)), back_(std::move(back)), edit_(std::move(edit)),
+          audition_(std::move(audition)), stop_(std::move(stop))
     {
         syncPoints();
     }
 
     RectF bounds() const noexcept override { return place({64, 104, 1152, 544}); }
 
+    void cancel() override
+    {
+        if (stop_)
+            stop_();
+        closed = true;
+    }
+
     void back() override
     {
         if (! closed)
         {
-            closed = true;
+            cancel();
             back_();
         }
     }
@@ -58,6 +67,11 @@ public:
                       static_cast<double>(plan_->boundary(selected_ + 1)) / plan_->rate, zoom_,
                       plan_->slices[selected_].marked ? "     MARKED" : "");
         dl.text(b.x + 16, b.y + 424, Align::Left, TextStyleId::BodyStrong, p.text1, status);
+        if (audition_)
+        {
+            Button::draw(dl, ctx, listenButton(), {.label = "AUDITION"});
+            Button::draw(dl, ctx, stopButton(), {.label = "STOP"});
+        }
         for (std::size_t n = 0; n < kTools.size(); ++n)
         {
             const auto r = button(n);
@@ -95,6 +109,10 @@ public:
                 dragging_ = false;
             else if (e.value == touch::kDown && ! contains(bounds(), x, y))
                 back();
+            else if (e.value == touch::kDown && audition_ && contains(listenButton(), x, y))
+                audition_(selected_);
+            else if (e.value == touch::kDown && stop_ && contains(stopButton(), x, y))
+                stop_();
             else if (contains(wave(), x, y) && (e.value == touch::kDown || dragging_))
             {
                 dragging_ = mode_ == Start || mode_ == End;
@@ -120,6 +138,8 @@ private:
     static constexpr std::array<std::string_view, 8> kTools {
         "SELECT", "START", "END", "SPLIT", "MARK", "ZOOM -", "ZOOM +", "EDIT"};
     RectF wave() const noexcept { return place({80, 168, 1120, 340}); }
+    RectF listenButton() const noexcept { return place({910, 516, 174, 39}); }
+    RectF stopButton() const noexcept { return place({1090, 516, 110, 39}); }
     RectF button(std::size_t n) const noexcept { return place({80 + 140 * static_cast<float>(n), 558, 132, 64}); }
 
     void syncPoints()
@@ -147,7 +167,7 @@ private:
     }
     void details()
     {
-        closed = true;
+        cancel();
         edit_(selected_);
     }
     void activate(std::size_t tool)
@@ -187,7 +207,8 @@ private:
 
     std::shared_ptr<SlicePlan> plan_;
     std::function<void()> back_;
-    std::function<void(std::size_t)> edit_;
+    std::function<void(std::size_t)> edit_, audition_;
+    std::function<void()> stop_;
     std::vector<std::int64_t> points_;
     std::size_t selected_ = 0, mode_ = Select;
     double centre_ = 0.5;
@@ -197,8 +218,9 @@ private:
 } // namespace
 
 std::unique_ptr<gui::PopupWidget> waveformPopup(std::shared_ptr<SlicePlan> plan, std::function<void()> back,
-                                               std::function<void(std::size_t)> edit)
+                                               std::function<void(std::size_t)> edit, std::function<void(std::size_t)> audition,
+                                               std::function<void()> stop)
 {
-    return std::make_unique<Waveform>(std::move(plan), std::move(back), std::move(edit));
+    return std::make_unique<Waveform>(std::move(plan), std::move(back), std::move(edit), std::move(audition), std::move(stop));
 }
 } // namespace app::chop

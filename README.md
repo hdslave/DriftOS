@@ -53,7 +53,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   BPM-grid, transient, or manually timed cuts to the Samples library. CHOP retains 16-bit and 24-bit PCM and exports
   MP3 slices as 24-bit WAV. In **EDIT SLICES → WAVEFORM**, tap SELECT and touch a slice, or turn the selector.
   START and END let you drag a boundary or nudge it one frame per detent. SPLIT inserts a cut in the selected slice.
-  EDIT opens its frame numbers, merge, gain, fades and mono switch. Export one slice, the marked set or all slices.
+  AUDITION plays the first 30 seconds of the selected slice with its gain, fades, channel mix and normalization.
+  STOP or BACK ends the preview. EDIT opens its frame numbers, merge, gain, fades and mono switch. Export one slice, the marked set or all slices.
   FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS.
   BACK cancels the operation. SAMPLING/EDIT blends gain across the edges of a normalized selection.
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of

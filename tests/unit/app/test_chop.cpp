@@ -1,5 +1,6 @@
 #include "app/Document.h"
 #include "app/GuiHost.h"
+#include "app/SampleHost.h"
 #include "app/views/system/Chop.h"
 #include "app/views/system/ChopWaveform.h"
 #include "gui/core/Touch.h"
@@ -254,6 +255,11 @@ TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and dete
     CHECK(samples[4] == Catch::Approx(samples[8] * 0.5f));
     CHECK(samples[6098 - 8] == Catch::Approx(samples[8] * 0.5f));
     CHECK(samples[6098] == 0);
+    auto preview = app::chop::auditionSlice(*plan, 1, false, progress);
+    REQUIRE(preview);
+    REQUIRE(preview.value()->frames == report.source.frames);
+    for (auto frame : {0, 4, 8, 4030, 6090, 6098})
+        CHECK(preview.value()->ch[0][frame] == samples[frame]);
     options.markedOnly = false;
     options.onlySlice = 0;
     auto single = app::chop::exportSlices(recording.input, dest, options, progress);
@@ -329,6 +335,12 @@ TEST_CASE("CHOP mono normalization measures the stereo fold-down", "[chop]")
     CHECK(mono->buffer->ch[0][0] == 0.0f);
     CHECK(mono->buffer->ch[0][1] == Catch::Approx(0.988553).margin(1e-6));
     CHECK(mono->buffer->ch[0][2] == Catch::Approx(-0.988553).margin(1e-6));
+    auto preview = app::chop::auditionSlice(*plan, 0, true, progress);
+    REQUIRE(preview);
+    CHECK(preview.value()->channels == 1);
+    CHECK(preview.value()->ch[0][1] == Catch::Approx(mono->buffer->ch[0][1]).margin(1e-6));
+    progress.cancelled = true;
+    CHECK_FALSE(app::chop::auditionSlice(*plan, 0, true, progress));
 }
 
 TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice to the library", "[chop]")
@@ -337,6 +349,16 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
     app::AppContext context;
     context.document = &document;
+    app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [] { return fs::path {}; });
+    context.samples = &samples;
+    int auditions = 0;
+    std::int64_t heardFrames = 0;
+    samples.preview().onPlay = [&](const dsp::SampleBuffer* buffer) {
+        if (buffer != nullptr)
+            ++auditions;
+        heardFrames = buffer != nullptr ? buffer->frames : 0;
+        return true;
+    };
     app::GuiHost host(document.bus(), nullptr, "", {}, context);
     auto& shell = host.shell();
     shell.state().reduceMotion = true;
@@ -361,6 +383,16 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     REQUIRE(wait([&] { return displayed("WAVEFORM"); }));
     REQUIRE(shell.textKey(gui::TextKey::Return));
     REQUIRE(displayed("CHOP WAVEFORM"));
+    REQUIRE(displayed("AUDITION"));
+    const auto audition = [&] {
+        shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 613, 333}, ++now);
+    };
+    audition();
+    REQUIRE(wait([&] { host.router().frame(++now); return auditions == 1; }));
+    CHECK(heardFrames == 500);
+    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 707, 333}, ++now);
+    CHECK(heardFrames == 0);
+    audition(); // leaving before completion must not start a stale preview
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 1}, ++now);
     shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 450, 365}, ++now);
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
@@ -370,6 +402,7 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
     REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
     CHECK_FALSE(fs::exists(dir / "Take 001.wav"));
+    CHECK(auditions == 1);
     host.router().frame(++now);
 }
 

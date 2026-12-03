@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "services/library/Decoder.h"
 
 #include <atomic>
 #include <filesystem>
@@ -72,6 +73,8 @@ base::Result<SlicePlan> planSlices(const std::filesystem::path&, const Options&,
 // Worker thread. Stages and publishes one new folder of WAV slices, leaving the input file untouched.
 base::Result<Output> exportSlices(const std::filesystem::path& input, const std::filesystem::path& directory,
                                   const Options&, Progress&);
+base::Result<services::library::SampleBufferPtr> auditionSlice(const SlicePlan&, std::size_t slice, bool normalize,
+                                                               Progress&);
 base::Result<std::filesystem::path> normalizeCopy(const std::filesystem::path& input, Progress&);
 base::Result<std::vector<double>> parseCuts(std::string_view text);
 } // namespace app::chop

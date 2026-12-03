@@ -72,6 +72,12 @@ class Files : public std::enable_shared_from_this<Files>
 public:
     explicit Files(AppContext& context) : ctx_(context) {}
 
+    ~Files()
+    {
+        if (audition_)
+            audition_->cancelled = true;
+    }
+
     void frame()
     {
         if (worker_)
@@ -416,6 +422,49 @@ private:
         });
     }
 
+    void stopAudition()
+    {
+        if (! audition_)
+            return;
+        audition_->cancelled = true;
+        audition_.reset();
+        ctx_.samples->preview().stop();
+    }
+
+    void auditionSlice(const Session& session, std::size_t i)
+    {
+        if (! ctx_.samples)
+            return;
+        if (audition_)
+            stopAudition();
+        else
+            ctx_.samples->preview().stop();
+        const auto progress = std::make_shared<chop::Progress>();
+        audition_ = progress;
+        // Edits on the UI thread can continue while the worker prepares this audition.
+        auto plan = std::make_shared<chop::SlicePlan>();
+        plan->source = session->plan->source;
+        plan->rate = session->plan->rate;
+        plan->frames = session->plan->frames;
+        plan->modified = session->plan->modified;
+        plan->bytes = session->plan->bytes;
+        plan->slices.push_back(session->plan->slices[i]);
+        plan->end = session->plan->boundary(i + 1);
+        using Clip = base::Result<lib::SampleBufferPtr>;
+        auto clip = std::make_shared<std::optional<Clip>>();
+        workers().run([clip, progress, plan, normalize = session->options.normalize] {
+            clip->emplace(chop::auditionSlice(*plan, 0, normalize, *progress));
+        }, [weak = weak_from_this(), clip, progress, file = plan->source] {
+            auto self = weak.lock();
+            if (! self || self->audition_ != progress)
+                return;
+            if (auto& result = **clip; result)
+                self->ctx_.samples->preview().playClip(file, std::move(result.value()));
+            else
+                self->ctx_.host->showToast(result.error().message);
+        });
+    }
+
     void exportEdited(const Session& session, int only = -1, bool marked = false)
     {
         auto options = session->options;
@@ -430,9 +479,13 @@ private:
         std::vector<Entry> entries;
         const auto& plan = *session->plan;
         entries.push_back({"WAVEFORM", [this, session] {
+            std::function<void(std::size_t)> listen;
+            if (ctx_.samples)
+                listen = [this, session](std::size_t i) { auditionSlice(session, i); };
             ctx_.host->showPopup(chop::waveformPopup(session->plan,
                 [this, session] { sliceList(session); },
-                [this, session](std::size_t i) { sliceMenu(session, i); }));
+                [this, session](std::size_t i) { sliceMenu(session, i); },
+                std::move(listen), [this] { stopAudition(); }));
         }});
         entries.push_back({"EXPORT ALL", [this, session] { exportEdited(session); }});
         if (std::any_of(plan.slices.begin(), plan.slices.end(), [](const auto& slice) { return slice.marked; }))
@@ -972,6 +1025,7 @@ private:
     std::map<fs::path, bool> marked_;
     bool busy_ = false;
     std::shared_ptr<FileProgress> progress_;
+    std::shared_ptr<chop::Progress> audition_;
     std::unique_ptr<services::library::Workers> worker_;
 };
 } // namespace

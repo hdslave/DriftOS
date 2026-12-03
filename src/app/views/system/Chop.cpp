@@ -7,6 +7,7 @@
 #include "services/library/Decoder.h"
 #include "services/library/FileOps.h"
 #include "services/library/Locations.h"
+#include "services/library/PreviewService.h"
 #include "services/store/AtomicWriter.h"
 
 #include <algorithm>
@@ -228,7 +229,7 @@ base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& i
 
 base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
                                         const std::vector<Frame>& cuts, Progress& progress, float from, float to,
-                                        const SlicePlan* plan = nullptr)
+                                        const SlicePlan* plan = nullptr, std::size_t first = 0)
 {
     Reader scan(source, info);
     if (auto opened = scan.open(); ! opened)
@@ -240,7 +241,7 @@ base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::Au
         auto measured = scan.visit(cuts[i], cuts[i + 1], progress, [&](Frame frame, int n, const float* l, const float* r) {
             for (int j = 0; j < n; ++j)
             {
-                const bool mono = plan != nullptr && plan->slices[i].mono && info.channels == 2;
+                const bool mono = plan != nullptr && plan->slices[first + i].mono && info.channels == 2;
                 peak = std::max(peak, std::fabs(mono ? 0.5f * (l[j] + r[j]) : l[j]));
                 if (info.channels == 2 && ! mono)
                     peak = std::max(peak, std::fabs(r[j]));
@@ -270,6 +271,15 @@ base::Result<lib::AudioFileInfo> audioInfo(lib::ByteSource& source)
     return info;
 }
 
+bool matchesSource(const SlicePlan& plan, const fs::path& input, const lib::ByteSource& source,
+                   const lib::AudioFileInfo& info)
+{
+    std::error_code ec;
+    return plan.source == input && plan.frames == info.frames && plan.rate == info.sampleRate &&
+           plan.bytes == static_cast<std::uintmax_t>(source.size()) &&
+           plan.modified == fs::last_write_time(input, ec) && ! ec;
+}
+
 Format sliceFormat(const lib::AudioFileInfo& info)
 {
     if (info.container == lib::AudioContainer::Mp3 || info.bitsPerSample == 24)
@@ -279,25 +289,19 @@ Format sliceFormat(const lib::AudioFileInfo& info)
     return Format::Float32;
 }
 
-base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
-                               const fs::path& file, Format format, double gain, Progress& progress,
-                               float from, float to, const Slice& edit = {})
+template <class Consume>
+base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
+                                 Frame readEnd, const Slice& edit, double gain, Progress& progress,
+                                 float from, float to, Consume consume)
 {
     const auto channels = static_cast<std::size_t>(edit.mono ? 1 : info.channels);
-    const std::size_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
-    constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
-    if (static_cast<std::uint64_t>(end - begin) > kMaxWavPayload / (bytes * channels))
-        return base::Result<void>::failure("The output exceeds the WAV size limit");
-    platform::shared::WavWriter stream;
-    if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), static_cast<int>(channels), format); ! opened)
-        return opened;
     const auto fadeFrames = [&](int ms) {
         return std::min<Frame>(end - begin, static_cast<Frame>(std::llround(ms * info.sampleRate / 1000.0)));
     };
     const Frame fadeIn = fadeFrames(edit.fadeInMs), fadeOut = fadeFrames(edit.fadeOutMs);
     gain *= std::pow(10.0, edit.gainDb / 20.0);
     std::vector<float> samples(2 * kChunk);
-    auto written = reader.visit(begin, end, progress, [&](Frame at, int count, const float* l, const float* r) {
+    return reader.visit(begin, readEnd, progress, [&](Frame at, int count, const float* l, const float* r) {
         for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
         {
             const Frame index = at + static_cast<Frame>(j);
@@ -313,8 +317,24 @@ base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, F
         }
         const double fraction = static_cast<double>(at + count - begin) / static_cast<double>(end - begin);
         progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
-        return stream.write(std::span(samples).first(static_cast<std::size_t>(count) * channels));
+        return consume(at - begin, std::span(samples).first(static_cast<std::size_t>(count) * channels));
     });
+}
+
+base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
+                               const fs::path& file, Format format, double gain, Progress& progress,
+                               float from, float to, const Slice& edit = {})
+{
+    const auto channels = static_cast<std::size_t>(edit.mono ? 1 : info.channels);
+    const std::size_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
+    constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
+    if (static_cast<std::uint64_t>(end - begin) > kMaxWavPayload / (bytes * channels))
+        return base::Result<void>::failure("The output exceeds the WAV size limit");
+    platform::shared::WavWriter stream;
+    if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), static_cast<int>(channels), format); ! opened)
+        return opened;
+    auto written = processRegion(reader, info, begin, end, end, edit, gain, progress, from, to,
+        [&](Frame, std::span<float> samples) { return stream.write(samples); });
     return written ? stream.close() : written;
 }
 } // namespace
@@ -466,9 +486,7 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     if (! info)
         return info.error();
     std::error_code ec;
-    if (plan->source != input || plan->frames != info->frames || plan->rate != info->sampleRate ||
-        plan->bytes != static_cast<std::uintmax_t>(source.value()->size()) ||
-        plan->modified != fs::last_write_time(input, ec) || ec)
+    if (! matchesSource(*plan, input, *source.value(), info.value()))
         return base::Result<Output>::failure("The source changed. Reopen CHOP.");
     const auto include = [&](std::size_t i) {
         return (opts.onlySlice < 0 || static_cast<int>(i) == opts.onlySlice) &&
@@ -544,6 +562,57 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
         return committed.error();
     progress.fraction.store(1.0f, std::memory_order_relaxed);
     return output;
+}
+
+base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::size_t i, bool normalize, Progress& progress)
+{
+    using Result = base::Result<lib::SampleBufferPtr>;
+    if (progress.cancelled.load(std::memory_order_relaxed))
+        return Result::failure("Cancelled");
+    if (i >= plan.slices.size())
+        return Result::failure("Select a slice to audition");
+    auto source = lib::FileSource::open(plan.source);
+    if (! source)
+        return source.error();
+    auto info = audioInfo(*source.value());
+    if (! info)
+        return info.error();
+    if (! matchesSource(plan, plan.source, *source.value(), info.value()))
+        return Result::failure("The source changed. Reopen CHOP.");
+    const Frame begin = plan.boundary(i), end = plan.boundary(i + 1);
+    if (begin < 0 || end <= begin || end > info->frames)
+        return Result::failure("Invalid slice boundaries");
+    const Frame frames = std::min<Frame>(end - begin, static_cast<Frame>(plan.rate * lib::PreviewService::kMaxSeconds));
+    const auto& edit = plan.slices[i];
+    const int channels = edit.mono ? 1 : info->channels;
+    double gain = 1.0;
+    if (normalize)
+    {
+        auto gains = gainsOf(*source.value(), info.value(), {begin, end}, progress, 0, 0.5f, &plan, i);
+        if (! gains)
+            return gains.error();
+        gain = gains->front();
+    }
+    lib::SampleBufferPtr buffer(dsp::allocateSampleBuffer(frames, channels, plan.rate));
+    if (! buffer)
+        return Result::failure(lib::Decoder::kNoMemory);
+    Reader reader(*source.value(), info.value());
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    auto result = processRegion(reader, info.value(), begin, end, begin + frames, edit, gain, progress, 0.5f, 1,
+        [&](Frame offset, std::span<float> samples) {
+            const auto stride = static_cast<std::size_t>(channels);
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                auto* dst = dsp::writableChannel(buffer.get(), ch) + offset;
+                for (auto j = static_cast<std::size_t>(ch); j < samples.size(); j += stride)
+                    *dst++ = samples[j];
+            }
+            return true;
+        });
+    if (! result)
+        return result.error();
+    return buffer;
 }
 
 base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress)

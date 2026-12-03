@@ -107,6 +107,18 @@ void PreviewService::publish(const fs::path& file, const dsp::SampleBuffer* buff
         playing_ = file;
 }
 
+void PreviewService::playClip(const fs::path& file, SampleBufferPtr clip)
+{
+    if (! clip)
+        return;
+    supersede();
+    pending_ = false;
+    const auto* buffer = clip.get();
+    owned_.push_back(buffer);
+    clip.release();
+    publish(file, buffer);
+}
+
 void PreviewService::start(const fs::path& file)
 {
     if (const dsp::SampleBuffer* resident = pool_.find(file, rate_))
@@ -146,9 +158,7 @@ void PreviewService::start(const fs::path& file)
                     onError(r.error());
                 return;
             }
-            const dsp::SampleBuffer* buffer = r.value().buffer.release();
-            owned_.push_back(buffer);
-            publish(file, buffer);
+            playClip(file, std::move(r.value().buffer));
         });
 }
 } // namespace services::library
