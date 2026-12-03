@@ -379,9 +379,9 @@ private:
             {
                 case 0: options->mode = static_cast<chop::Mode>(selected); break;
                 case 1: options->parts = static_cast<int>(std::lround(value)); break;
-                case 2: options->bpm = value; break;
-                case 3: options->beats = value; break;
-                case 4: options->firstSeconds = value; break;
+                case 2: options->bpm = static_cast<double>(value); break;
+                case 3: options->beats = static_cast<double>(value); break;
+                case 4: options->firstSeconds = static_cast<double>(value); break;
                 case 5: options->sensitivity = static_cast<int>(std::lround(value)); break;
                 case 6: manualCuts(options); break;
                 case 7: options->zeroSnap = selected != 0; break;

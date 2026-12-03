@@ -182,7 +182,7 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
         return;
     if (e->def != nullptr)
     {
-        const double target = e->spec.clamp(value);
+        const double target = static_cast<double>(e->spec.clamp(value));
         const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
         if (e->spec.lockable && unit >= 0 && shared_.ctx.motionGesture)
             shared_.ctx.motionGesture(params::spec(params::fxParamId(unit, e->def->k)).key,

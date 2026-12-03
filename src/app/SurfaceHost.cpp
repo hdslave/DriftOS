@@ -226,7 +226,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         {
             if (ev.kind == engine::EngineEvent::Kind::MidiParam && ev.value >= 0 && ev.value < params::kParamCount)
                 motionGesture(params::spec(static_cast<params::ParamId>(ev.value)).key,
-                              base::Scope::ofTrack(base::SceneIndex {ev.step}, base::TrackIndex {ev.track}), ev.amount);
+                              base::Scope::ofTrack(base::SceneIndex {ev.step}, base::TrackIndex {ev.track}), static_cast<double>(ev.amount));
             if (! recorder_.onEvent(ev, perf_.currentScene(), perf_.currentPattern()) && ! perf_.onEngineEvent(ev) &&
                 engineEvent)
                 engineEvent(ev);

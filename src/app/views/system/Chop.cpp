@@ -227,7 +227,7 @@ base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::Au
     Reader scan(source, info);
     if (auto opened = scan.open(); ! opened)
         return opened.error();
-    std::vector<double> gains(cuts.size() - 1, 1.0f);
+    std::vector<double> gains(cuts.size() - 1, 1.0);
     for (std::size_t i = 0; i < gains.size(); ++i)
     {
         float peak = 0.0f;
