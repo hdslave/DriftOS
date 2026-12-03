@@ -28,6 +28,7 @@ struct ListItem
     std::string_view icon {};  // icon id for the icon column
     int value = 0;             // what selecting the row sets (enum index, …)
     bool enabled = true;
+    std::string_view detail {}; // optional trailing value
 };
 
 // Fills `out` (cleared by the caller) for the spec's argument. Message thread.

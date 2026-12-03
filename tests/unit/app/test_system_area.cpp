@@ -3,6 +3,8 @@
 // channel mapping reset; the library locations preference (ADD LOCATION, REMOVE); AUDIO INTERFACE without an external
 // audio host refuses. Without platform, MIDI or audio hosts the view shows its empty state. The strip's live marker,
 // KEYBOARD MAP from the platform's bindings.
+#include "app/Document.h"
+#include "app/GuiHost.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
 #include "app/UiRouter.h"
@@ -20,6 +22,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 
 namespace
 {
@@ -222,4 +225,52 @@ TEST_CASE("SystemArea: aftertouch mappings are independently editable and undoab
     CHECK(f.strip().user[bank][7].target.empty());
     f.bus.undo();
     CHECK(f.bus.project().ribbon.aftertouch[7].bottom == 0.5);
+}
+
+TEST_CASE("FILES protects System through the UI and BACK walks up to locations", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-protected-library");
+    fs::create_directories(root / "System");
+    const auto sample = root / "System" / "protected.wav";
+    { std::ofstream(sample) << "fixture"; }
+    app::Document document({.dataDir = root, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    auto& shell = app.shell();
+    shell.state().reduceMotion = true;
+    double now = 1000;
+    const auto hasText = [&](std::string_view text) {
+        gui::DrawList draw;
+        shell.frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    REQUIRE(app.router().command({"system.files"}));
+    REQUIRE(hasText("LIBRARY"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.textKey(gui::TextKey::End));
+    REQUIRE(hasText("System/"));
+    REQUIRE(hasText("SYSTEM"));
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // System
+    REQUIRE(hasText("PROTECTED: WHY?"));
+    CHECK_FALSE(hasText("NEW FOLDER"));
+    REQUIRE(shell.textKey(gui::TextKey::End));
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // protected.wav
+    REQUIRE(hasText("MARK FOR COPY"));
+    CHECK_FALSE(hasText("RENAME"));
+    CHECK_FALSE(hasText("MOVE TO TRASH"));
+    CHECK_FALSE(app.context().trashSample(sample, {})); // BROWSE shares the guard
+    REQUIRE(fs::exists(sample));
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    REQUIRE(hasText("protected.wav"));
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    REQUIRE(hasText("NEW FOLDER"));
+    shell.back();
+    REQUIRE(hasText("LIBRARY"));
+    shell.home();
+    CHECK(shell.topPopup() == nullptr);
+    fs::remove_all(root);
 }

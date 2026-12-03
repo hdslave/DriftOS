@@ -3,6 +3,7 @@
 #include "app/views/system/Chop.h"
 #include "app/Document.h"
 #include "app/SampleHost.h"
+#include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
@@ -52,6 +53,7 @@ struct Entry
     std::string label;
     std::function<void()> action;
     fs::path audio {};
+    std::string_view detail {};
 };
 
 struct FileProgress
@@ -81,10 +83,15 @@ public:
         std::vector<Entry> entries {{"LIBRARY", [this, root] { folder(root, root, false); }}};
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
-                if ((volume.removable || volume.id == "internal") && ! volume.mountPoint.empty())
-                    entries.push_back({volume.label, [this, path = fs::path(volume.mountPoint), ro = volume.readOnly] {
-                        folder(path, path, ro);
-                    }});
+            {
+                const auto path = filesDriveRoot(volume);
+                if (path.empty())
+                    continue;
+                const auto label = volume.removable
+                    ? "ALL FILES (WHOLE USB STICK) " + (volume.label.empty() ? path.filename().string() : volume.label)
+                    : "ALL FILES (" + path.filename().string() + ")";
+                entries.push_back({label, [this, path, ro = volume.readOnly] { folder(path, path, ro); }});
+            }
         list("FILES", std::move(entries));
         return true;
     }
@@ -114,26 +121,63 @@ public:
     }
 
 private:
-    fs::path writableRoot(const fs::path& file) const
+    libfiles::DriveKind driveKind(const fs::path& root) const
     {
-        const auto inside = [&file](const fs::path& root) {
-            return ! root.empty() && services::library::safeRelativePath(file.lexically_relative(root).generic_string());
-        };
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
-                if ((volume.removable || volume.id == "internal") && inside(volume.mountPoint))
-                    return volume.readOnly ? fs::path {} : fs::path(volume.mountPoint);
-        const auto data = ctx_.document->projectsDir().parent_path();
-        return inside(data) ? data : fs::path {};
+                if (volume.removable && root == volume.mountPoint)
+                    return libfiles::DriveKind::Usb;
+        return libfiles::DriveKind::Library;
     }
 
-    void list(std::string_view title, std::vector<Entry> entries, bool preview = false)
+    bool canChange(const fs::path& root, const fs::path& path, const fs::path& source = {}) const
+    {
+        const auto data = ctx_.document->projectsDir().parent_path();
+        bool available = root == data;
+        auto kind = libfiles::DriveKind::Library;
+        if (ctx_.platform != nullptr)
+            for (const auto& volume : ctx_.platform->storage().volumes())
+            {
+                const fs::path mount(volume.mountPoint);
+                if (mount.empty())
+                    continue;
+                if (volume.readOnly && (path == mount || lib::safeRelativePath(path.lexically_relative(mount).generic_string())))
+                    return false;
+                if (root == filesDriveRoot(volume))
+                {
+                    available = true;
+                    if (volume.removable)
+                        kind = libfiles::DriveKind::Usb;
+                }
+            }
+        return available && libfiles::reachableDrivePath(root, path) &&
+               libfiles::driveProtection(root, kind, path, source).lock == libfiles::WriteLock::None;
+    }
+
+    fs::path writableRoot(const fs::path& file) const
+    {
+        const auto data = ctx_.document->projectsDir().parent_path();
+        if (canChange(data, file))
+            return data;
+        if (ctx_.platform != nullptr)
+            for (const auto& volume : ctx_.platform->storage().volumes())
+            {
+                const auto root = filesDriveRoot(volume);
+                if (! root.empty() && canChange(root, file))
+                    return root;
+            }
+        return {};
+    }
+
+    void list(std::string_view title, std::vector<Entry> entries, bool preview = false,
+              std::function<void()> back = {})
     {
         auto items = std::make_shared<std::vector<Entry>>(std::move(entries));
         gui::ListRequest request;
         request.title = title;
+        request.onBack = std::move(back);
         for (std::size_t i = 0; i < items->size(); ++i)
-            request.items.push_back({(*items)[i].label, {}, {}, static_cast<int>(i)});
+            request.items.push_back({(*items)[i].label, {}, {}, static_cast<int>(i), true, (*items)[i].detail});
         if (request.items.empty())
             request.items.push_back({"EMPTY FOLDER", {}, {}, -1});
         request.onChoose = [items, preview, weak = weak_from_this()](int, const gui::ListItem& item) {
@@ -165,10 +209,16 @@ private:
     void folder(const fs::path& path, const fs::path& root, bool readOnly)
     {
         std::vector<Entry> actions;
-        if (path != root)
-            actions.push_back({"PARENT FOLDER", [this, path, root, readOnly] { folder(path.parent_path(), root, readOnly); }});
-        else
-            actions.push_back({"LOCATIONS", [this] { open(); }});
+        const auto back = [this, path, root, readOnly] {
+            if (path == root)
+                open();
+            else
+                folder(path.parent_path(), root, readOnly);
+        };
+        actions.push_back({path == root ? "LOCATIONS" : "PARENT FOLDER", back});
+        const auto kind = driveKind(root);
+        const auto guard = libfiles::driveProtection(root, kind, path);
+        addProtection(actions, guard, readOnly);
         if (ctx_.samples != nullptr)
         {
             const bool on = ctx_.samples->preview().enabled();
@@ -185,7 +235,7 @@ private:
                 return ctx_.host->showToast("Could not read disk space");
             info("DISK SPACE", {sizeText(space.available) + " free", sizeText(space.capacity) + " total"});
         }});
-        if (! readOnly)
+        if (! readOnly && guard.lock != libfiles::WriteLock::Tree)
         {
             actions.push_back({"NEW FOLDER", [this, path, root] { newFolder(path, root); }});
             if (! marked_.empty())
@@ -226,17 +276,29 @@ private:
         for (const auto& entry : files)
         {
             auto child = entry.path();
+            const auto guardChild = libfiles::driveProtection(root, kind, child);
+            const auto detail = guardChild.lock == libfiles::WriteLock::None ? "" : "SYSTEM";
             std::error_code typeError;
             if (entry.is_directory(typeError) && ! domain::projects::extensionIs(child, domain::projects::kExtension))
                 actions.push_back({child.filename().string() + "/", [this, child, root, readOnly] {
                     folder(child, root, readOnly);
-                }});
+                }, {}, detail});
             else if (! entry.is_directory(typeError))
                 actions.push_back({(marked_.contains(child) ? std::string("✓ ") : std::string{}) + child.filename().string(), [this, child, path, root, readOnly] {
                     chooseFile(child, path, root, readOnly);
-                }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}});
+                }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}, detail});
         }
-        list("FILES", std::move(actions), true);
+        list("FILES", std::move(actions), true, back);
+    }
+
+    void addProtection(std::vector<Entry>& actions, libfiles::Protection guard, bool readOnly)
+    {
+        if (readOnly || guard.lock != libfiles::WriteLock::None)
+            actions.push_back({"PROTECTED: WHY?", [this, guard, readOnly] {
+                info("PROTECTED", {readOnly ? "This volume is read-only" : std::string(guard.reason),
+                     ! readOnly && guard.lock == libfiles::WriteLock::Item ? "You can edit the contents."
+                                                                          : "Files can be read and copied out."});
+            }});
     }
 
     void chooseFile(const fs::path& file, const fs::path& path, const fs::path& root, bool readOnly)
@@ -247,13 +309,16 @@ private:
         actions.push_back({"FILE INFO", [this, file] { fileInfo(file); }});
         if (lib::isAudioFileName(file.filename().string()))
             actions.push_back({"OPEN IN CHOP", [this, file] { chopSettings(file); }});
-        actions.push_back({marked_.contains(file) ? "CLEAR MARK" : "MARK FOR COPY OR MOVE",
-                           [this, file, path, root, readOnly] {
+        const auto guard = libfiles::driveProtection(root, driveKind(root), file);
+        const bool locked = readOnly || guard.lock != libfiles::WriteLock::None;
+        addProtection(actions, guard, readOnly);
+        actions.push_back({marked_.contains(file) ? "CLEAR MARK" : locked ? "MARK FOR COPY" : "MARK FOR COPY OR MOVE",
+                           [this, file, path, root, readOnly, locked] {
             if (! marked_.erase(file))
-                marked_.emplace(file, readOnly);
+                marked_.emplace(file, locked);
             folder(path, root, readOnly);
         }});
-        if (! readOnly)
+        if (! locked)
         {
             if (lib::isAudioFileName(file.filename().string()))
                 actions.push_back({"NORMALIZE (COPY)", [this, file, path, root] { normalizeCopy(file, path, root); }});
@@ -261,7 +326,7 @@ private:
             actions.push_back({"MOVE TO TRASH", [this, file, root] { reviewTrash(file, root); }});
         }
         actions.push_back({"BACK TO FILES", [this, path, root, readOnly] { folder(path, root, readOnly); }});
-        list("FILE ACTIONS", std::move(actions));
+        list("FILE ACTIONS", std::move(actions), false, [this, path, root, readOnly] { folder(path, root, readOnly); });
     }
 
     void chopSettings(const fs::path& file)
@@ -347,6 +412,8 @@ private:
 
     void normalizeCopy(const fs::path& file, const fs::path& path, const fs::path& root)
     {
+        if (! canChange(root, file))
+            return ctx_.host->showToast("This location is protected or unavailable");
         job<fs::path>("NORMALIZE COPY", [file](chop::Progress& progress) {
             return chop::normalizeCopy(file, progress);
         }, [this, path, root](const auto& result) {
@@ -462,6 +529,9 @@ private:
         request.onResult = [this, path, root](int button, std::string_view name) {
             if (button != 1)
                 return;
+            const auto target = FileOps::uniqueChild(path, lib::safeFileName(name));
+            if (! canChange(root, target))
+                return ctx_.host->showToast("This folder name or location is protected");
             const FileOps files(ctx_.document->systemDir() / "trash");
             auto made = files.newFolder(path, name);
             if (! made)
@@ -567,6 +637,8 @@ private:
             const auto target = path / (std::string(stem) + source.extension().string());
             if (target == source)
                 return folder(path, root, false);
+            if (! canChange(root, source))
+                return ctx_.host->showToast("The source is protected or unavailable");
             reviewMove({{source, target}}, path, root, "RENAME FILE");
         };
         ctx_.host->showDialog(std::move(request));
@@ -579,13 +651,15 @@ private:
         for (const auto& [source, readOnly] : marked_)
         {
             if (move && readOnly)
-                return ctx_.host->showToast("A marked file is on a read-only volume");
+                return ctx_.host->showToast("A marked file is protected or read-only");
             if (move && source.parent_path() == path)
                 continue;
             auto target = FileOps::uniqueChild(path, source.filename().string());
             for (int i = 2; occupied.contains(target); ++i)
                 target = FileOps::uniqueChild(path, source.stem().string() + " " + std::to_string(i) +
                                                        source.extension().string());
+            if (! canChange(root, target, source))
+                return ctx_.host->showToast("The destination is protected or unavailable");
             occupied.insert(target);
             changes.push_back({source, target});
         }
@@ -606,11 +680,16 @@ private:
 
     void reviewMove(std::vector<libfiles::Change> changes, const fs::path& path, const fs::path& root, std::string title)
     {
+        const auto writable = [this, root](const libfiles::Change& change) {
+            return ! writableRoot(change.source).empty() && canChange(root, change.target, change.source);
+        };
+        if (! std::all_of(changes.begin(), changes.end(), writable))
+            return ctx_.host->showToast("A source or destination is protected or unavailable");
         auto scan = catalog();
         auto saved = std::make_shared<std::vector<libfiles::Change>>(std::move(changes));
         job<libfiles::References>("CHECK PROJECT REFERENCES", [scan, saved] {
             return libfiles::references(scan, *saved);
-        }, [this, scan, saved, path, root, title = std::move(title)](const auto& result) {
+        }, [this, scan, saved, path, root, writable, title = std::move(title)](const auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             if (! result.value().stock.empty())
@@ -630,7 +709,9 @@ private:
                 lines.push_back("and " + std::to_string(result.value().native.size() - 3) + " more");
             if (live)
                 lines.push_back("Update the open project and clear its undo history");
-            confirm(title, std::move(lines), "APPLY", [this, scan, saved, refs = result.value(), path, root, live] {
+            confirm(title, std::move(lines), "APPLY", [this, scan, saved, refs = result.value(), path, root, live, writable] {
+                if (! std::all_of(saved->begin(), saved->end(), writable))
+                    return ctx_.host->showToast("A source or destination is no longer writable");
                 if (ctx_.document->bundle() != scan.roots.bundle ||
                     libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved) != live)
                     return ctx_.host->showToast("The open project changed. Review the move again.");
@@ -663,6 +744,8 @@ private:
 
     void reviewTrash(const fs::path& file, const fs::path& root, std::function<void()> done = {})
     {
+        if (! canChange(root, file))
+            return ctx_.host->showToast("This location is protected or unavailable");
         const auto source = libfiles::inspectTrashSource(root, file);
         if (! source)
             return ctx_.host->showToast(source.error().message);
@@ -682,7 +765,7 @@ private:
                 return info("FILE IN USE", {names.front().filename().string()});
             }
             confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, root, selected, source, done] {
-                if (writableRoot(selected.source).empty())
+                if (! canChange(root, selected.source))
                     return ctx_.host->showToast("This location is no longer writable");
                 const auto current = catalog();
                 if (libfiles::uses(ctx_.bus->project().samples, current.roots, {&selected, 1}))
@@ -720,6 +803,8 @@ private:
             for (const auto& item : r.value())
                 entries.push_back({item.original.filename().string(), [this, root, item] {
                     confirm("RESTORE FILE", {item.original.lexically_relative(root).string()}, "RESTORE", [this, root, item] {
+                        if (! canChange(root, item.original, item.savedFile()))
+                            return ctx_.host->showToast("The original location is protected or unavailable");
                         job<void>("RESTORE FILE", [root, item] { return libfiles::restore(root, item); },
                                   [this, root](const auto& restored) {
                             ctx_.host->showToast(restored ? "File restored" : restored.error().message);

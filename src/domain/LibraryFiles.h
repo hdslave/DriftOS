@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace model { struct SampleRef; }
@@ -14,6 +15,18 @@ namespace model { struct SampleRef; }
 namespace domain::libraryFiles
 {
 namespace fs = std::filesystem;
+
+enum class DriveKind { Library, Usb };
+enum class WriteLock { None, Item, Tree };
+struct Protection
+{
+    WriteLock lock = WriteLock::None;
+    std::string_view reason {};
+};
+
+// Classify a listed item or a proposed name. For a copy/rename, the source supplies the new file's format.
+Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path& path, const fs::path& source = {});
+bool reachableDrivePath(const fs::path& root, const fs::path& path);
 
 struct Catalog
 {
@@ -34,7 +47,11 @@ struct References
     friend bool operator==(const References&, const References&) = default;
 };
 
-struct TrashItem { fs::path entry, original; };
+struct TrashItem
+{
+    fs::path entry, original;
+    fs::path savedFile() const;
+};
 struct TrashSource
 {
     fs::path root, file;

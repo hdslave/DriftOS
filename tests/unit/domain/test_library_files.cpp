@@ -153,3 +153,44 @@ TEST_CASE("Files protects stock samples referenced only in sidecar metadata", "[
     CHECK(fs::exists(target.string() + ".dat"));
     fs::remove_all(root);
 }
+
+TEST_CASE("FILES distinguishes writable folder contents from protected trees and USB boot files", "[library-files]")
+{
+    using enum files::WriteLock;
+    const auto root = fs::temp_directory_path() / ("hdslave-drive-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    const auto stick = root / "stick";
+    const auto library = stick / "PIONEER DJ SAMPLER";
+    fs::create_directories(library / "Samples");
+    fs::create_directories(stick / "Music");
+    const auto usb = [&](const fs::path& name, const fs::path& source = {}) {
+        return files::driveProtection(stick, files::DriveKind::Usb, stick / name, source).lock;
+    };
+    const auto internal = [&](const fs::path& name) {
+        return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
+    };
+    for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
+                             "other-DATA/prefs", "skin-gui", "System Volume Information", ".hdslave-trash",
+                             "PIONEER DJ SAMPLER/sYstem/resume"})
+        CHECK(usb(name) == Tree);
+    CHECK(usb("Music/private.conf") == None);
+    CHECK(usb("Music/skin-gui") == None);
+    CHECK(usb("PIONEER DJ SAMPLER") == Item);
+    for (const auto* name : {"Samples", "Projects", "Midi", "SCENES"})
+        CHECK(internal(name) == Item);
+    CHECK(internal("System/settings") == Tree);
+    CHECK(internal("Samples/kit/kick.wav") == None);
+    const auto program = stick / "other-sampler";
+    constexpr std::string_view executable = "\x7f" "ELF more bytes";
+    REQUIRE(base::os::writeFileSynced(program.string(), std::as_bytes(std::span(executable))));
+    CHECK(usb("other-sampler") == Tree);
+    CHECK(usb("renamed", program) == Tree);
+    CHECK(usb("Music/other-sampler", program) == None);
+    CHECK(files::reachableDrivePath(stick, stick));
+    CHECK(files::reachableDrivePath(stick, library / "Samples/new.wav"));
+    CHECK_FALSE(files::reachableDrivePath(stick, stick / "../outside"));
+    fs::create_directory_symlink(library, stick / "link");
+    CHECK_FALSE(files::reachableDrivePath(stick, stick / "link/Samples/new.wav"));
+    CHECK_FALSE(files::reachableDrivePath(root / "absent", root / "absent/new.wav"));
+    fs::remove_all(root);
+}

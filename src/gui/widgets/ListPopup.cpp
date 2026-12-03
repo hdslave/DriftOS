@@ -149,6 +149,15 @@ void ListPopup::choose()
         req_.onChoose(item, req_.items[static_cast<std::size_t>(item)]);
 }
 
+void ListPopup::back()
+{
+    if (closed)
+        return;
+    cancel();
+    if (req_.onBack)
+        req_.onBack();
+}
+
 void ListPopup::cancel()
 {
     if (! closed && ! chosen_ && req_.onCancel)
@@ -180,7 +189,7 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
     }
     if (e.control == hal::Control::Back && e.kind == Kind::Press)
     {
-        cancel();
+        back();
         return true;
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
@@ -250,7 +259,7 @@ bool ListPopup::textKey(TextKey k)
         choose();
         return true;
     case TextKey::Escape:
-        cancel();
+        back();
         return true;
     default:
         return false;
@@ -301,6 +310,9 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             m.focused = r == focus_;
             m.current = row.item == req_.current;
             m.disabled = ! it.enabled;
+            m.value = it.detail;
+            if (! it.detail.empty())
+                m.valueX = b.w - 120.0f;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(row.item) ? 24.0f : 72.0f;
         }

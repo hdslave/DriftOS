@@ -62,6 +62,7 @@ public:
         return true;
     }
     virtual void cancel() { closed = true; } // BACK / HOME / click outside (when allowed)
+    virtual void back() { cancel(); }
     virtual bool text(std::string_view utf8) // a physical keyboard typed text
     {
         (void) utf8;
@@ -105,6 +106,7 @@ struct ListRequest
     std::function<void()> onCancel;
     std::vector<ListChip> chips; // per item (index-aligned with items; shorter = no chip on the rest)
     std::function<void(const ListItem&)> onFocus; // called when the focused row changes
+    std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
 };
 
 struct SettingRow

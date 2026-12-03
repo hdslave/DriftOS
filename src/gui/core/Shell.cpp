@@ -1223,7 +1223,7 @@ bool Shell::popupOpen() const
 void Shell::dismissTop()
 {
     if (auto* top = topPopup())
-        top->cancel();
+        top->back();
     eraseClosedPopups();
 }
 

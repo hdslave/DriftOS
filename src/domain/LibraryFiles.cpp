@@ -13,6 +13,7 @@
 #include "services/store/Bundle.h"
 
 #include <algorithm>
+#include <fstream>
 #include <map>
 #include <set>
 
@@ -228,6 +229,75 @@ bool safeOrigin(const fs::path& root, const fs::path& path)
     return lib::safeRelativePath(relative.generic_string()) && *relative.begin() != kTrash;
 }
 } // namespace
+
+bool reachableDrivePath(const fs::path& root, const fs::path& path)
+{
+    if (root.empty() || ! root.is_absolute() || root == root.root_path())
+        return false;
+    const auto relative = path.lexically_relative(root);
+    if (path != root && ! lib::safeRelativePath(relative.generic_string()))
+        return false;
+    std::error_code ec;
+    const auto resolvedRoot = fs::canonical(root, ec);
+    if (ec)
+        return false;
+    const auto resolved = fs::weakly_canonical(path, ec);
+    // Reject links below the browse root, including a link to another folder on the same drive.
+    return ! ec && resolved == (path == root ? resolvedRoot : resolvedRoot / relative);
+}
+
+Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path& path, const fs::path& source)
+{
+    const auto relative = path.lexically_relative(root);
+    if (root.empty() || root == root.root_path() || relative.empty())
+        return {WriteLock::Tree, "Outside the drive"};
+    if (relative == ".")
+        return {WriteLock::Item, "Top of this location"};
+    if (! lib::safeRelativePath(relative.generic_string()))
+        return {WriteLock::Tree, "Outside the drive"};
+    const auto lower = [](const fs::path& part) {
+        auto name = part.string();
+        for (auto& c : name)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        return name;
+    };
+    auto it = relative.begin();
+    const auto first = lower(*it++);
+    const bool sampler = first == "pioneer dj sampler" || first == "toraiz";
+    if (first.starts_with('.'))
+        return {WriteLock::Tree, "Hidden application or drive data"};
+    if (kind == DriveKind::Library || sampler)
+    {
+        if (sampler && it == relative.end())
+            return {WriteLock::Item, "Sampler library folder"};
+        const auto name = sampler ? lower(*it++) : first;
+        if (name == "system" || name.starts_with('.'))
+            return {WriteLock::Tree, "Sampler settings and recovery data"};
+        if (it == relative.end() && (name == "samples" || name == "projects" || name == "midi" || name == "scenes"))
+            return {WriteLock::Item, "The sampler expects this folder here"};
+        return {};
+    }
+    if (first == "autoexec.bin" || first == "apps" || first.starts_with("bootmenu"))
+        return {WriteLock::Tree, "Boot menu files"};
+    if (first.ends_with("-data") || first.ends_with("-gui") || first.ends_with(".conf"))
+        return {WriteLock::Tree, "Application settings or resources"};
+    if (first == "system volume information" || first == "lost+found")
+        return {WriteLock::Tree, "Drive maintenance data"};
+    if (it == relative.end())
+    {
+        const auto& input = source.empty() ? path : source;
+        std::error_code ec;
+        if (fs::is_regular_file(fs::symlink_status(input, ec)))
+        {
+            char magic[4];
+            std::ifstream file(input, std::ios::binary);
+            if (file.read(magic, sizeof(magic)) && std::string_view(magic, sizeof(magic)) == "\x7f" "ELF")
+                return {WriteLock::Tree, "Boot menu application"};
+        }
+    }
+    return {};
+}
 
 bool uses(std::span<const model::SampleRef> samples, const lib::SampleRoots& roots, std::span<const Change> changes)
 {
@@ -464,11 +534,13 @@ Result<std::vector<TrashItem>> trashed(const fs::path& root)
     return items;
 }
 
+fs::path TrashItem::savedFile() const { return entry / kData / original.filename(); }
+
 Result<void> restore(const fs::path& root, const TrashItem& item)
 {
     if (! safeOrigin(root, item.original) || item.entry.parent_path() != root / kTrash)
         return Result<void>::failure("The original path is unavailable");
-    const auto saved = item.entry / kData / item.original.filename();
+    const auto saved = item.savedFile();
     std::error_code ec;
     if (! fs::is_directory(fs::symlink_status(item.entry, ec)) ||
         ! fs::is_directory(fs::symlink_status(saved.parent_path(), ec)))
