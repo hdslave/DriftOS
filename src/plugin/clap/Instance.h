@@ -280,7 +280,8 @@ private:
     void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
-    void resumeGestures(std::uint64_t delivered) noexcept; // after a restart's activate (gestures_)
+    void prepareGestureReplay() noexcept; // main, before publishing the restarted activation
+    void replayGestureBegins(std::uint32_t room) noexcept; // audio, before consuming the host edit queue
     // audio side
     bool startProcessing() noexcept; // claimed (Running): start_processing; false = refused (startFailed_)
     void stopProcessing() noexcept;
@@ -369,10 +370,18 @@ private:
     std::atomic<std::uint64_t> delivered_ {0};
     std::vector<Queued> undelivered_;
     std::atomic<bool> releasedAndQuiet_ {false}; // a quiet block after the last voice's NOTE_END
-    // Host gestures begun and not ended yet (main): the parameter and the queued_ of its GESTURE_BEGIN. A restart
-    // deactivates the plug-in, which forgets them (CLAP pairs gestures within an activation): one whose begin it had
-    // taken is begun again once it is active again, so its end is not unmatched.
-    std::vector<Queued> gestures_;
+    // The queue sequences of a gesture's begin and end. A restart replays a delivered begin if its end is
+    // still pending, including an end already queued. Main retains the records until the audio thread delivers them.
+    struct Gesture
+    {
+        clap_id id;
+        std::uint64_t begin;
+        std::uint64_t end = 0;
+    };
+    std::vector<Gesture> gestures_;
+    // Main prepares this while detached. Audio consumes it ahead of pending values and ends after activation.
+    std::array<clap_id, decltype(toAudio_)::capacity()> gestureReplay_ {};
+    std::size_t gestureReplayAt_ = 0, gestureReplaySize_ = 0;
 
     // Audio side (written by the audio thread only).
     InputEvents events_;

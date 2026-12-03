@@ -168,6 +168,12 @@ bool Instance::startProcessing() noexcept
     return true;
 }
 
+void Instance::replayGestureBegins(std::uint32_t room) noexcept
+{
+    while (gestureReplayAt_ < gestureReplaySize_ && events_.size() < room)
+        events_.paramGesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, 0, gestureReplay_[gestureReplayAt_++]);
+}
+
 void Instance::flushInstead() noexcept
 {
     checkAudio("params.flush");
@@ -175,8 +181,9 @@ void Instance::flushInstead() noexcept
     for (bool more = true; more;)
     {
         events_.clear(); // its notes are dropped
+        replayGestureBegins(InputEvents::kCapacity);
         std::uint32_t n = 0;
-        while (n < InputEvents::kCapacity && toAudio_.pop(p))
+        while (events_.size() < InputEvents::kCapacity && toAudio_.pop(p))
         {
             ++n;
             if (p.kind == OutputEvents::Param::Value)
@@ -186,7 +193,7 @@ void Instance::flushInstead() noexcept
                                                                           : CLAP_EVENT_PARAM_GESTURE_END,
                                      0, p.id);
         }
-        more = n == InputEvents::kCapacity;
+        more = events_.size() == InputEvents::kCapacity;
         if (paramsExt_ != nullptr && paramsExt_->flush != nullptr)
             call(offline_, [this] { paramsExt_->flush(plugin_, events_.list(), out_.list()); });
         delivered_.fetch_add(n, std::memory_order_release); // in the plug-in's state now (Instance.h "State")
@@ -347,6 +354,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     std::uint64_t taken = 0;
     const auto chokeEvents = static_cast<std::uint32_t>(std::max(1, std::popcount(midiNoteChannels_)));
     const std::uint32_t room = InputEvents::kCapacity - (detach && held_ > 0 ? chokeEvents : 0u);
+    replayGestureBegins(room);
     while (events_.size() < room && toAudio_.pop(p))
     {
         ++taken;

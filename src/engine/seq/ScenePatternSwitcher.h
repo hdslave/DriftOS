@@ -31,7 +31,7 @@
 //     with boundary.has = false. Play from the top (start edge with p0 ≤ 0, incl. the pre-count's negative PPQ)
 //     anchors the pass at PPQ 0; Continue keeps the pass phase; a locate backwards steps back whole passes.
 //
-// Mute latch (freesp16): the UI arms per-track mutes / unmutes (armMute, ControlId::MuteArm); they land at the end of
+// Mute latch (freesp16): the UI arms per-track mutes / unmutes (setMuteArm, bridge::MuteArmMsg); they land at the end of
 // the playing pass, whatever the pattern length (4–64 steps), or at an earlier queued switch (PATTERN QUANTIZE STEP /
 // BEAT / BAR, a chain step), in the scene that plays from that frame. SwitchResult::latched carries them (the engine
 // sets the mixer strips' mute at r.frame, the 128-sample mute ramp starts there) and process() pushes EngineEvent
@@ -71,7 +71,7 @@ constexpr double kQuartersPerBeat = 1.0, kQuartersPerBar = model::musictime::kQu
 constexpr int kQueueCancel = -1, kQueueBlock = -2, kQueueUnblock = -3, kQueueApplyBpm = 256;
 static_assert(kScenes * kPatterns <= kQueueApplyBpm);
 
-// Mute latch actions (ControlId::MuteArm value): what the track does at the end of the playing pass; kMuteArmCancelAll
+// Mute latch actions for armMute(): what the track does at the end of the playing pass; kMuteArmCancelAll
 // (any track) disarms every track without an event.
 constexpr int kMuteArmNone = 0, kMuteArmMute = 1, kMuteArmUnmute = 2, kMuteArmCancelAll = -1;
 
@@ -136,6 +136,7 @@ public:
     void setPatternLength(int scene, int pattern, int steps) noexcept; // 1–64 (the UI enforces 4–64)
     void setPatternMuteSolo(int scene, int pattern, std::uint16_t mute, std::uint16_t solo) noexcept; // SCN-011/012
     void armMute(int track, int action) noexcept; // mute latch: a kMuteArm* action for track 0–15
+    void setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute) noexcept;
     void cancelMuteArm() noexcept;                // disarm every track (no event)
 
     // ---- step 5 ----

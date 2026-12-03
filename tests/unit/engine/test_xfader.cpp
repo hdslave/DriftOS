@@ -246,3 +246,25 @@ TEST_CASE("xfader: RES peaks the group's high-pass at its cutoff", "[xfader]")
     r.set(XfField::ResA, 0.0f);
     CHECK(r.peak() == Catch::Approx(flat).epsilon(0.03));
 }
+
+TEST_CASE("performance strip: taking over releases the ribbon's active touch", "[xfader][ribbon]")
+{
+    Rig r;
+    REQUIRE(r.b->control(ControlId::RibbonStrip, 96.0f, true));
+    r.run(engine::kBlockFrames);
+    REQUIRE(r.e->ribbon().contact());
+
+    SECTION("XFADER takes the strip")
+    {
+        r.set(XfField::Strip, 1.0f);
+    }
+    SECTION("XY FX takes the strip")
+    {
+        REQUIRE(r.b->control(ControlId::Xy, 1.0f, false, static_cast<int>(engine::fxbank::XyField::Strip)));
+    }
+    r.run(engine::kBlockFrames);
+    CHECK_FALSE(r.e->ribbon().contact());
+    REQUIRE(r.b->control(ControlId::RibbonStrip, 96.0f, false));
+    r.run(engine::kBlockFrames);
+    CHECK_FALSE(r.e->ribbon().contact());
+}

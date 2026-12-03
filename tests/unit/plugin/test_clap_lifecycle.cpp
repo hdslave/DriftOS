@@ -384,3 +384,35 @@ TEST_CASE("clap: one load and init per binary; live and offline hosts run instan
     CHECK(violations[1] == 0);
     CHECK(reg.loaded() == 1);
 }
+
+TEST_CASE("clap: a restart resumes a gesture before pending edits or its end", "[plugin][clap][restart]")
+{
+    Rig rig;
+    rig.activate();
+    constexpr clap_id gain = 1;
+    REQUIRE(rig.inst->beginEdit(gain));
+    REQUIRE(rig.block());
+    REQUIRE(rig.fx->gestures == 1);
+    rig.inst->requestRestart();
+    rig.inst->idle(0);
+    REQUIRE(rig.inst->restartPending());
+    REQUIRE(rig.block()); // fade out and detach before another UI edit
+    REQUIRE(rig.inst->edit(gain, 0.6));
+    bool ended = false;
+    SECTION("the edit ends before the restart")
+    {
+        REQUIRE(rig.inst->endEdit(gain));
+        ended = true;
+    }
+    SECTION("the edit ends after the restart") {}
+    rig.inst->idle(1);
+    REQUIRE(rig.inst->restarts() == 1);
+    REQUIRE(rig.block());
+    CHECK(rig.fx->gesturesBeforeLastValue == 2);
+    if (! ended)
+    {
+        REQUIRE(rig.inst->endEdit(gain));
+        REQUIRE(rig.block());
+    }
+    CHECK(rig.fx->gestures == 3);
+}

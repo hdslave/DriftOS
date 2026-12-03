@@ -129,7 +129,6 @@ enum class ControlId : std::uint8_t
     LiveNudge,            // value = frames
     LiveTakeReady,        // a = track, value = the take's liveSeq: its buffer is installed in the track's slot
     LiveUnload,           // a = track: the take left the track (no more loop triggers)
-    MuteArm,              // mute latch (freesp16): a = track, value = seq::kMuteArm* (kMuteArmCancelAll: every track)
     Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)
     Xfade,                // XFADER (freesp16): a = mix::XfField, value
     Count
@@ -169,6 +168,12 @@ struct InstallMsg
     void (*destroy)(const void*) noexcept = nullptr; // frees `object` off the audio thread (null for samples)
 };
 
-using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg>;
+// Change the armed actions as a unit. Tracks outside changed keep their actions.
+struct MuteArmMsg
+{
+    std::uint16_t changed = 0, mute = 0, unmute = 0;
+};
+
+using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

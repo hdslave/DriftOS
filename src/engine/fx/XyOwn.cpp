@@ -277,7 +277,7 @@ void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexc
     {
     case XyOwn::NoiseSweep:
     {
-        const auto c = svfCoef(noiseSweepHz(b.knob[0]), 0.7f + 7.3f * clamp01(b.knob[2]), b.sampleRate);
+        const auto c = svfCoef(static_cast<double>(noiseSweepHz(b.knob[0])), 0.7f + 7.3f * clamp01(b.knob[2]), b.sampleRate);
         const float level = 0.5f * clamp01(b.knob[1]) * clamp01(b.knob[1]);
         const bool high = b.option[0] == 0, pinkNoise = b.option[1] == 1;
         float gl[kBlockFrames], gr[kBlockFrames];

@@ -363,6 +363,9 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     build(ports_.outputs, outPtrs_, outBufs_);
     if (plugin_->activate == nullptr || ! plugin_->activate(plugin_, sampleRate_, 1, maxFrames_))
         return base::Result<void>::failure("The plug-in could not start its audio", info_.id);
+    gestureReplayAt_ = gestureReplaySize_ = 0;
+    if (restarting_ || restartActivationPending_)
+        prepareGestureReplay();
     activated_ = true;
     restartActivationPending_ = false;
     startFailed_.store(false, std::memory_order_release); // a new activation may start
@@ -439,14 +442,11 @@ void Instance::advanceRestart()
         fromAudio_.releaseOwnership();
         fadeIn_ = true;
     }
-    const auto delivered = delivered_.load(std::memory_order_acquire);
     if (auto r = activateAgain ? activate(sampleRate_, maxFrames_) : queryPorts(); ! r)
     {
         restartActivationPending_ = activateAgain;
         APP_LOG_ERROR(kTag, "%s: restart: %s", info_.id.c_str(), r.error().message.c_str());
     }
-    else if (activateAgain)
-        resumeGestures(delivered);
     restarting_ = false;
     ++restarts_;
 }
@@ -540,23 +540,45 @@ void Instance::discardClearedParamEdits()
     if (clearedParamIds_.empty())
         return;
     // Inactive after detach. Retire the old queue's sequence numbers and requeue IDs that still apply.
-    std::array<OutputEvents::Param, decltype(toAudio_)::capacity()> kept;
+    struct PendingEdit
+    {
+        OutputEvents::Param event;
+        std::uint64_t sequence;
+    };
+    std::array<PendingEdit, decltype(toAudio_)::capacity()> kept;
     std::size_t count = 0;
     OutputEvents::Param p {};
+    const auto delivered = delivered_.load(std::memory_order_acquire);
+    std::erase_if(gestures_, [&](const Gesture& g) {
+        const auto* info = param(g.id);
+        return (g.end != 0 && g.end <= delivered) || info == nullptr || info->readOnly() ||
+               std::ranges::find(clearedParamIds_, g.id) != clearedParamIds_.end();
+    });
+    auto sequence = delivered;
     toAudio_.releaseOwnership();
     while (toAudio_.pop(p))
+    {
+        ++sequence;
         if (std::ranges::find(clearedParamIds_, p.id) == clearedParamIds_.end())
-            kept[count++] = p;
+            kept[count++] = {p, sequence};
+    }
     clearedParamIds_.clear();
     delivered_.store(queued_, std::memory_order_release);
     undelivered_.clear();
     for (std::size_t k = 0; k < count; ++k)
     {
-        const auto& edit = kept[k];
+        const auto& [edit, previousSequence] = kept[k];
         const auto found = paramIndex_.find(edit.id);
         if (found == paramIndex_.end() || params_[found->second].readOnly() || ! toAudio_.push(edit))
             continue;
         ++queued_;
+        for (auto& g : gestures_)
+        {
+            if (g.begin == previousSequence)
+                g.begin = queued_;
+            if (g.end == previousSequence)
+                g.end = queued_;
+        }
         if (edit.kind == OutputEvents::Param::Value)
         {
             values_[found->second] = edit.value;
@@ -673,9 +695,12 @@ bool Instance::beginEdit(clap_id id) noexcept
 {
     if (! queueParam(OutputEvents::Param::Begin, id, 0.0))
         return false;
-    std::erase_if(gestures_, [id](const Queued& g) { return g.id == id; });
+    const auto delivered = delivered_.load(std::memory_order_acquire);
+    std::erase_if(gestures_, [id, delivered](const Gesture& g) {
+        return g.end == 0 ? g.id == id : g.end <= delivered;
+    });
     if (activated_ && gestures_.size() < gestures_.capacity())
-        gestures_.push_back({queued_, id, 0.0});
+        gestures_.push_back({id, queued_});
     return true;
 }
 
@@ -683,15 +708,31 @@ bool Instance::edit(clap_id id, double v) noexcept { return queueParam(OutputEve
 
 bool Instance::endEdit(clap_id id) noexcept
 {
-    std::erase_if(gestures_, [id](const Queued& g) { return g.id == id; });
-    return queueParam(OutputEvents::Param::End, id, 0.0);
+    if (! queueParam(OutputEvents::Param::End, id, 0.0))
+        return false;
+    const auto open = std::ranges::find_if(gestures_, [id](const Gesture& g) { return g.id == id && g.end == 0; });
+    if (open != gestures_.end())
+    {
+        if (activated_)
+            open->end = queued_;
+        else
+            gestures_.erase(open);
+    }
+    return true;
 }
 
-void Instance::resumeGestures(std::uint64_t delivered) noexcept
+void Instance::prepareGestureReplay() noexcept
 {
-    for (auto& g : gestures_)
-        if (g.seq <= delivered && queueParam(OutputEvents::Param::Begin, g.id, 0.0))
-            g.seq = queued_;
+    const auto delivered = delivered_.load(std::memory_order_acquire);
+    std::erase_if(gestures_, [&](const Gesture& g) {
+        const auto* info = param(g.id);
+        return (g.end != 0 && g.end <= delivered) || info == nullptr || info->readOnly();
+    });
+    for (const auto& g : gestures_)
+        if (g.begin <= delivered)
+            gestureReplay_[gestureReplaySize_++] = g.id;
+    if (gestureReplaySize_ != 0)
+        processRequested_.store(true, std::memory_order_release);
 }
 
 bool Instance::canLoadPresets() const noexcept

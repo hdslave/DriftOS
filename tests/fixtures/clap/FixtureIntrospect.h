@@ -15,7 +15,7 @@ struct FixtureIntrospect
     std::atomic<int> wrongThread {0};
     // events seen by process()
     std::atomic<int> noteOns {0}, noteOffs {0}, chokes {0}, midiNoteOns {0}, midiNoteOffs {0}, midiCcs {0},
-        midiBends {0}, expressions {0}, paramValues {0}, gestures {0};
+        midiBends {0}, expressions {0}, paramValues {0}, gestures {0}, gesturesBeforeLastValue {0};
     std::atomic<int> lastKey {-1}, lastNoteId {-2}, lastChannel {-1}, lastMidiStatus {0};
     std::atomic<int> lastOffKey {-2}, lastOffNoteId {-2}; // the last NOTE_OFF / NOTE_CHOKE
     std::atomic<int> paramMods {0};
@@ -46,7 +46,7 @@ struct FixtureIntrospect
     {
         for (auto* a : {&inits, &activates, &deactivates, &starts, &stops, &processes, &resets, &wrongThread, &noteOns,
                         &noteOffs, &chokes, &midiNoteOns, &midiNoteOffs, &midiCcs, &midiBends, &expressions,
-                        &paramValues, &gestures, &timerTicks, &mainThreadCallbacks, &statusMode})
+                        &paramValues, &gestures, &gesturesBeforeLastValue, &timerTicks, &mainThreadCallbacks, &statusMode})
             a->store(0);
         lastKey = -1;
         lastNoteId = -2;

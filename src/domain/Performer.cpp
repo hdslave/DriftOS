@@ -362,8 +362,9 @@ bool Performer::armMutes(int scene, std::uint16_t picked)
     if (bridge_ == nullptr || ! running)
     {
         // Stopped: no pass to wait for — the picked tracks change now (one undo step).
-        if (hadArmed && bridge_ != nullptr)
-            bridge_->control(ControlId::MuteArm, static_cast<float>(engine::seq::kMuteArmCancelAll));
+        constexpr std::uint16_t allTracks = 0xffffu;
+        if (hadArmed && bridge_ != nullptr && ! bridge_->post(engine::bridge::MuteArmMsg {allTracks, 0, 0}))
+            return false;
         armMute_ = armUnmute_ = 0;
         auto group = std::make_unique<edit::CommandGroup>("MUTE");
         for (int t = 0; t < base::kTracks; ++t)
@@ -384,15 +385,9 @@ bool Performer::armMutes(int scene, std::uint16_t picked)
                 ((armMute_ | armUnmute_) & bit) != 0 ? (armUnmute_ & bit) != 0 : trackAt(p, scene, t).mute;
             (toUnmute ? unmute : mute) |= bit;
         }
-    const auto action = [](std::uint16_t m, std::uint16_t u, int t)
-    {
-        return ((m >> t) & 1u) != 0   ? engine::seq::kMuteArmMute
-               : ((u >> t) & 1u) != 0 ? engine::seq::kMuteArmUnmute
-                                      : engine::seq::kMuteArmNone;
-    };
-    for (int t = 0; t < base::kTracks; ++t)
-        if (const int a = action(mute, unmute, t); a != action(armMute_, armUnmute_, t))
-            bridge_->control(ControlId::MuteArm, static_cast<float>(a), false, t);
+    const auto changed = static_cast<std::uint16_t>((mute ^ armMute_) | (unmute ^ armUnmute_));
+    if (changed != 0 && ! bridge_->post(engine::bridge::MuteArmMsg {changed, mute, unmute}))
+        return false;
     armMute_ = mute;
     armUnmute_ = unmute;
     if (hadArmed && ! muteArmed())

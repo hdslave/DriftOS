@@ -326,11 +326,12 @@ BENCH(engine_mute_latch, 16500)
     b.transport(engine::TransportCmd::Play);
     Io io;
     e->process(io.io);
-    int k = 0;
+    std::uint16_t mute = 0xaaaau;
     state.run([&] {
-        for (int t = 0; t < base::kTracks; ++t) // what ControlId::MuteArm does, without the bridge's queue
-            e->switcher().armMute(t, ((t + k) & 1) != 0 ? engine::seq::kMuteArmMute : engine::seq::kMuteArmUnmute);
-        ++k;
+        constexpr std::uint16_t all = 0xffffu;
+        const auto unmute = static_cast<std::uint16_t>(mute ^ all);
+        e->switcher().setMuteArm(all, mute, unmute);
+        mute = unmute;
         e->process(io.io);
         engine::EngineEvent ev;
         while (e->events().pop(ev))

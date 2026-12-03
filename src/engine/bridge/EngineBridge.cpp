@@ -315,6 +315,10 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 applyControl(e, c);
                 return true;
             },
+            [&](const MuteArmMsg& a) noexcept {
+                e.switcher().setMuteArm(a.changed, a.mute, a.unmute);
+                return true;
+            },
             [&](const InstallMsg& i) noexcept { return applyInstall(e, i); },
         },
         m);
@@ -614,7 +618,6 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::LiveNudge: smp.live().setNudge(v); break;
         case ControlId::LiveTakeReady: smp.live().takeReady(m.a, static_cast<std::uint32_t>(m.value)); break;
         case ControlId::LiveUnload: smp.live().unload(m.a); break;
-        case ControlId::MuteArm: e.switcher().armMute(m.a, v); break;
         case ControlId::Xy:
             if (m.a < static_cast<int>(fxbank::XyField::Count))
                 e.xyFx().onField(static_cast<fxbank::XyField>(m.a), m.value, m.b);
@@ -625,5 +628,9 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         case ControlId::Count: break;
     }
+    // Reassigning a held strip acts like lifting it from the ribbon. Its next release may go to another owner.
+    if ((m.id == ControlId::Xy || m.id == ControlId::Xfade) && e.ribbon().contact() &&
+        (e.xyFx().stripEnabled() || e.xfader().stripEnabled()))
+        e.ribbon().onStrip(0, false);
 }
 } // namespace engine::bridge

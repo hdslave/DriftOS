@@ -137,12 +137,13 @@ void ScenePatternSwitcher::armMute(int track, int action) noexcept
     if (track < 0 || track >= kTracks)
         return;
     const auto bit = static_cast<std::uint16_t>(1u << track);
-    armMute_ = static_cast<std::uint16_t>(armMute_ & ~bit);
-    armUnmute_ = static_cast<std::uint16_t>(armUnmute_ & ~bit);
-    if (action == kMuteArmMute)
-        armMute_ = static_cast<std::uint16_t>(armMute_ | bit);
-    else if (action == kMuteArmUnmute)
-        armUnmute_ = static_cast<std::uint16_t>(armUnmute_ | bit);
+    setMuteArm(bit, action == kMuteArmMute ? bit : 0, action == kMuteArmUnmute ? bit : 0);
+}
+
+void ScenePatternSwitcher::setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute) noexcept
+{
+    armMute_ = static_cast<std::uint16_t>((armMute_ & ~changed) | (mute & changed));
+    armUnmute_ = static_cast<std::uint16_t>((armUnmute_ & ~changed) | (unmute & changed));
 }
 
 void ScenePatternSwitcher::cancelMuteArm() noexcept

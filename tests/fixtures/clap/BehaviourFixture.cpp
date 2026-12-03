@@ -208,6 +208,7 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
         {
             const auto* v = reinterpret_cast<const clap_event_param_value_t*>(e);
             ++gInfo.paramValues;
+            gInfo.gesturesBeforeLastValue = gInfo.gestures.load();
             gInfo.lastParamTime = e->time;
             if (v->param_id == kGain)
                 s.gain = v->value;

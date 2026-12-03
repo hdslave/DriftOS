@@ -141,3 +141,28 @@ TEST_CASE("mute latch: a re-pick keeps an armed track's action; picking nothing 
     CHECK(r.perf.takeArmCanceled());
     CHECK_FALSE(r.track(2).mute);
 }
+
+TEST_CASE("mute latch: a selection fits in one message and a full queue leaves it unchanged", "[latch]")
+{
+    using engine::bridge::ControlId;
+    using engine::bridge::EngineBridge;
+    Rig r;
+    r.perf.play();
+    r.run(10);
+
+    for (std::size_t i = 1; i < EngineBridge::kMsgCapacity; ++i)
+        REQUIRE(r.bridge.control(ControlId::RibbonHold, 0.0f));
+    constexpr std::uint16_t picked = (1u << 1) | (1u << 15);
+    CHECK(r.perf.armMutes(0, picked));
+    CHECK(r.bridge.dropped() == 0);
+    r.run(10);
+    CHECK(r.engine->switcher().armedMute() == picked);
+    CHECK(r.perf.armedToMute() == picked);
+
+    for (std::size_t i = 0; i < EngineBridge::kMsgCapacity; ++i)
+        REQUIRE(r.bridge.control(ControlId::RibbonHold, 0.0f));
+    CHECK_FALSE(r.perf.armMutes(0, 1u << 2));
+    CHECK(r.perf.armedToMute() == picked);
+    r.run(10);
+    CHECK(r.engine->switcher().armedMute() == picked);
+}
