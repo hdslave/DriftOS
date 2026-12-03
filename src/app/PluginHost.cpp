@@ -24,7 +24,7 @@ std::unique_ptr<plugin::scan::Scanner> runScan(const plugin::scan::ScanOptions& 
 {
     auto s = std::make_unique<plugin::scan::Scanner>(options);
     if (! options.cacheFile.empty())
-        (void) s->loadCache(); // a missing or stale cache only costs probes
+        (void)s->loadCache(); // a missing or stale cache only costs probes
     s->scanAll(dirs);
     if (! options.cacheFile.empty())
         if (auto saved = s->saveCache(); ! saved)
@@ -58,7 +58,7 @@ PluginHost::~PluginHost()
 
 std::filesystem::path PluginHost::storeDir() const
 {
-    const auto b = bundle_ ? bundle_() : std::filesystem::path {};
+    const auto b = bundle_ ? bundle_() : std::filesystem::path{};
     return b.empty() ? b : b / "plugins";
 }
 
@@ -477,11 +477,38 @@ public:
             .tracks[static_cast<std::size_t>(track_)]
             .plugin.preset;
     }
+    const model::PluginInstrument& model() const
+    {
+        return host_.bus_.project()
+            .scenes[static_cast<std::size_t>(scene_)]
+            .tracks[static_cast<std::size_t>(track_)]
+            .plugin;
+    }
+    model::PresetMark mark() const override { return model().mark; }
+    std::string stateId() const override { return model().state; }
+    std::string pluginName() const override { return model().name; }
     base::Result<void> commit(std::vector<std::byte> before, std::unique_ptr<plugin::clap::Instance> fresh,
-                              std::vector<std::byte> after, std::string ref, std::string_view label) override
+                              std::vector<std::byte> after, std::string ref, std::string_view label,
+                              model::PresetMark mark) override
     {
         return host_.commitPreset(scene_, track_, std::move(before), std::move(fresh), std::move(after), std::move(ref),
-                                  label);
+                                  label, std::move(mark));
+    }
+    base::Result<void> saved(std::vector<std::byte> state, model::PresetMark mark, std::string_view label) override
+    {
+        mark.snapshot = host_.keep(state);
+        if (! mark.snapshot.empty())
+        {
+            domain::plugins::recordPluginState(host_.bus_, scene_, track_, mark.snapshot);
+            auto& m = host_.mounted_[static_cast<std::size_t>(scene_)][static_cast<std::size_t>(track_)];
+            m.state = mark.snapshot; // the slot holds it: the record does not mount it again
+        }
+        domain::plugins::setTrackPresetMark(host_.bus_, scene_, track_, mark, label);
+        return {};
+    }
+    void rename(model::PresetMark mark, std::string_view label) override
+    {
+        domain::plugins::setTrackPresetMark(host_.bus_, scene_, track_, mark, label);
     }
 
 private:
@@ -507,11 +534,36 @@ public:
     {
         return domain::fxSlotOf(host_.bus_.project(), slot_, scene_, track_).plugin.preset;
     }
+    const model::PluginFx& model() const
+    {
+        return domain::fxSlotOf(host_.bus_.project(), slot_, scene_, track_).plugin;
+    }
+    model::PresetMark mark() const override { return model().mark; }
+    std::string stateId() const override { return model().state; }
+    std::string pluginName() const override { return model().name; }
+    std::string chip() const override { return slot_ == 2 ? "SEND" : slot_ == 3 ? "MST" : std::string(); }
     base::Result<void> commit(std::vector<std::byte> before, std::unique_ptr<plugin::clap::Instance> fresh,
-                              std::vector<std::byte> after, std::string ref, std::string_view label) override
+                              std::vector<std::byte> after, std::string ref, std::string_view label,
+                              model::PresetMark mark) override
     {
         return host_.commitFxPreset(scene_, e_, std::move(before), std::move(fresh), std::move(after), std::move(ref),
-                                    label);
+                                    label, std::move(mark));
+    }
+    base::Result<void> saved(std::vector<std::byte> state, model::PresetMark mark, std::string_view label) override
+    {
+        mark.snapshot = host_.keep(state);
+        if (! mark.snapshot.empty())
+        {
+            domain::recordFxPluginState(host_.bus_, slot_, scene_, track_, mark.snapshot);
+            auto& m = host_.mountedFx_[static_cast<std::size_t>(scene_)][static_cast<std::size_t>(e_)];
+            m.state = mark.snapshot;
+        }
+        domain::setFxPluginMark(host_.bus_, slot_, scene_, track_, mark, label);
+        return {};
+    }
+    void rename(model::PresetMark mark, std::string_view label) override
+    {
+        domain::setFxPluginMark(host_.bus_, slot_, scene_, track_, mark, label);
     }
 
 private:
@@ -531,7 +583,8 @@ std::unique_ptr<PresetSlot> PluginHost::presetFxSlot(int scene, int slot, int tr
 
 base::Result<void> PluginHost::commitFxPreset(int scene, int engineSlot, std::vector<std::byte> before,
                                               std::unique_ptr<plugin::clap::Instance> fresh,
-                                              std::vector<std::byte> after, std::string ref, std::string_view label)
+                                              std::vector<std::byte> after, std::string ref, std::string_view label,
+                                              model::PresetMark mark)
 {
     using R = base::Result<void>;
     auto& m = mountedFx_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(engineSlot)];
@@ -550,7 +603,8 @@ base::Result<void> PluginHost::commitFxPreset(int scene, int engineSlot, std::ve
         return r;
     m.state = afterId; // the slot holds it now: the change below does not mount it again
     m.preset = ref;
-    domain::setFxPluginState(bus_, slot, scene, track, afterId, ref, label);
+    mark.snapshot = afterId;
+    domain::setFxPluginState(bus_, slot, scene, track, afterId, ref, label, &mark);
     return {};
 }
 
@@ -581,7 +635,7 @@ std::string PluginHost::keep(const std::vector<std::byte>& state)
 
 base::Result<void> PluginHost::commitPreset(int scene, int track, std::vector<std::byte> before,
                                             std::unique_ptr<plugin::clap::Instance> fresh, std::vector<std::byte> after,
-                                            std::string ref, std::string_view label)
+                                            std::string ref, std::string_view label, model::PresetMark mark)
 {
     using R = base::Result<void>;
     auto& m = mounted_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
@@ -594,12 +648,13 @@ base::Result<void> PluginHost::commitPreset(int scene, int track, std::vector<st
     // The state from before, recorded first (no undo step): the preset's undo step brings it back.
     if (! beforeId.empty())
         domain::plugins::recordPluginState(bus_, scene, track, beforeId);
-    const std::string stored = ! afterId.empty() && held_.count(afterId) == 0 ? afterId : std::string {};
+    const std::string stored = ! afterId.empty() && held_.count(afterId) == 0 ? afterId : std::string{};
     if (auto r = tracks_.replace(scene, track, std::move(fresh), std::move(after), stored, ref); ! r)
         return r;
     m.state = afterId; // the slot holds it now: the change below does not mount it again
     m.preset = ref;
-    domain::plugins::setTrackPreset(bus_, scene, track, afterId, ref, label);
+    mark.snapshot = afterId;
+    domain::plugins::setTrackPreset(bus_, scene, track, afterId, ref, label, &mark);
     return {};
 }
 
@@ -613,7 +668,8 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
     std::vector<Running> running;
     // The slot's state now into the copy (by its content id), its bytes into memory; a slot on its defaults, or whose
     // plug-in could not save, keeps the project's id.
-    const auto take = [&](std::string& stateId, base::Result<std::vector<std::byte>> now) {
+    const auto take = [&](std::string& stateId, base::Result<std::vector<std::byte>> now)
+    {
         if (! now || now.value().empty())
             return;
         stateId = base::Sha256::contentId(now.value());
@@ -622,9 +678,8 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
     // Only a slot mounted from what the project names (a project changed since the last frame keeps its own, and one
     // replaced since then has none mounted yet).
     const bool same = sameProject();
-    const auto current = [same](const Mounted& m, const std::string& id, const std::string& state) {
-        return same && ! m.failed && ! id.empty() && m.id == id && m.state == state;
-    };
+    const auto current = [same](const Mounted& m, const std::string& id, const std::string& state)
+    { return same && ! m.failed && ! id.empty() && m.id == id && m.state == state; };
     for (int s = 0; s < base::kScenes; ++s)
         for (int t = 0; t < base::kTracks; ++t)
         {
@@ -659,7 +714,8 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
     domain::render::Plugins out;
     out.registry = &registry_;
     out.binary = [running = std::move(running),
-                  scanner = scanner_.get()](const plugin::host::PluginRef& ref) -> base::Result<std::string> {
+                  scanner = scanner_.get()](const plugin::host::PluginRef& ref) -> base::Result<std::string>
+    {
         // What the live slot runs (a newer scan does not mount it again), the same hint first.
         const Running* any = nullptr;
         for (const auto& r : running)
@@ -675,7 +731,8 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
             return any->path;
         return base::Result<std::string>::failure("The plug-ins are not scanned yet", ref.pluginId);
     };
-    out.state = [bytes, dir = storeDir()](const std::string& id) -> base::Result<std::vector<std::byte>> {
+    out.state = [bytes, dir = storeDir()](const std::string& id) -> base::Result<std::vector<std::byte>>
+    {
         if (const auto it = bytes->find(id); it != bytes->end())
             return it->second;
         if (dir.empty())

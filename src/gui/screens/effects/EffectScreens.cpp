@@ -34,17 +34,18 @@
 #include "gui/screens/effects/visuals/VisualModel.h"
 
 #include "gui/core/Layout.h"
+#include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/mixer/MixerView.h"
-#include "gui/screens/plugin/PluginPresets.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/EffectIcon.h"
 #include "gui/widgets/OptionSelector.h"
+#include "gui/widgets/PresetBrowser.h"
 #include "gui/widgets/Segmented.h"
 #include "gui/widgets/Toggle.h"
 #include "gui/widgets/TrackTile.h"
@@ -101,7 +102,7 @@ constexpr float kArcR = 33, kArcW = 4, kBodyR = 26, kStart = 135, kSweep = 270;
 constexpr int kArcSteps = 78; // ≈ 2 lpx per dot along the arc
 struct ArcTable
 {
-    std::array<float, kArcSteps + 1> c {}, s {};
+    std::array<float, kArcSteps + 1> c{}, s{};
     ArcTable()
     {
         for (int i = 0; i <= kArcSteps; ++i)
@@ -143,7 +144,7 @@ FxSlot& busPage() noexcept
     return page;
 }
 
-class EffectPanel final : public Widget
+class EffectPanel final : public Widget, public PresetOwner
 {
 public:
     enum class Target : std::uint8_t
@@ -161,7 +162,7 @@ public:
     EffectPanel(const BodyArgs& a, FxSlot slot) : host_(a.host), slot_(slot)
     {
         EffectIcon::warm();
-        (void) arcTable();
+        (void)arcTable();
     }
 
     RectF bounds() const noexcept override { return kPanel; }
@@ -281,6 +282,18 @@ private:
     };
 
     const FxSlotsView* view() const noexcept { return host_->viewAs<FxSlotsView>("fx.slots"); }
+
+public:
+    // PresetOwner: the shown slot's presets (view "fx.presets"; the PRESET card in the context bar).
+    PresetSource* presetSource() const override
+    {
+        const auto* v = host_ != nullptr ? host_->viewAs<FxPresetsView>("fx.presets") : nullptr;
+        if (v != nullptr)
+            return v->slots[static_cast<std::size_t>(slot_)];
+        return host_ != nullptr && isPlugin() ? plugin().presets.source : nullptr; // an app without "fx.presets"
+    }
+
+private:
     const FxPluginView* pluginView() const noexcept { return host_->viewAs<FxPluginView>("fx.plugin"); }
     bool isPlugin() const noexcept { return slot().effect == "plugin"; }
     const FxPluginSlotView& plugin() const noexcept { return fxPluginOf(pluginView(), static_cast<int>(slot_)); }
@@ -363,7 +376,7 @@ private:
         strip.shiftTab = hasShift ? fxShiftTab(slot_) : std::string_view {};
         host_->bindStrip(&strip);
         // Visual: keep the renderer while the kind is unchanged (CHORUS → PHASER keeps the lfoCurve).
-        const std::string_view kind = fxIsNone(s.effect) ? std::string_view {} : s.visual;
+        const std::string_view kind = fxIsNone(s.effect) ? std::string_view{} : s.visual;
         if (! visual_ || visual_->kind() != kind)
             visual_ = fxvis::makeFxVisual(kind);
         adapter_ = fxvis::visualAdapter(kind, s.effect);
@@ -564,7 +577,7 @@ private:
                 m.items = std::span<const std::string_view>(segmentItems_.data(), static_cast<std::size_t>(n));
                 m.selected = std::min(enumIndex(spec, v), n - 1);
                 // An option bracketed to its knobs needs no caption: the bracket names what it governs.
-                m.caption = sv.bracketOption == oi ? std::string_view {} : spec.label;
+                m.caption = sv.bracketOption == oi ? std::string_view{} : spec.label;
                 m.captionBackground = p.surface1;
                 m.focused = focused;
                 Segmented::draw(dl, ctx, {r.x, kOptionY + 24, r.w, 56}, m);
@@ -781,9 +794,9 @@ private:
         focus_ = index;
         switch (focusTarget())
         {
-        case Target::Presets: // the tracks' PRESETS list over this slot's plug-in (NO PLUGIN LOADED without one)
+        case Target::Presets: // the PRESETS browser over this slot's presets (the plug-in's)
             editorTouch_ = false;
-            host_->showList(pluginPresetsList(*host_, plugin().presets.source));
+            openPresetBrowser(*host_, presetSource());
             return;
         case Target::Editor:
             editorTouch_ = false;
@@ -830,7 +843,7 @@ private:
     ScreenHost* host_;
     FxSlot slot_;
     int focus_ = -1;
-    mutable Key key_ {};
+    mutable Key key_{};
     mutable bool bound_ = false;
     mutable std::array<const ColumnSpec*, kKnobs> columns_ {}, shiftColumns_ {};
     mutable std::array<const ColumnSpec*, kKnobs> optionSpecs_ {};
@@ -846,9 +859,9 @@ private:
     mutable std::uint64_t paintedSerial_ = 0;
     bool editorTouch_ = false;
     mutable FixedText<64> bannerText_;
-    mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_ {};
-    mutable std::array<std::string_view, kMaxSegments> segmentItems_ {};
-    mutable std::array<char, 32> valueText_ {};
+    mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_{};
+    mutable std::array<std::string_view, kMaxSegments> segmentItems_{};
+    mutable std::array<char, 32> valueText_{};
 };
 
 std::unique_ptr<Widget> makeEffectPanel(const ScreenSpec& s, const BodyArgs& a)

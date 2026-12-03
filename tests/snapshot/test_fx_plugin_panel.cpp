@@ -11,6 +11,7 @@
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
+#include "gui/widgets/PresetBrowser.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -356,6 +357,13 @@ struct FxDemoPresets final : gui::screens::PluginPresetSource
         calls.push_back("list");
         return true;
     }
+    bool info(gui::PresetInfo& out) const override
+    {
+        out.target = "DEMO";
+        out.name = "Soft Pad";
+        out.origin = gui::PresetKind::Factory;
+        return true;
+    }
     std::string validateName(std::string_view) const override { return {}; }
     Saved save(std::uint64_t, const std::string&, bool, std::string&) override { return Saved::Done; }
     bool load(std::uint64_t t, std::size_t index, std::string&) override
@@ -380,34 +388,42 @@ TEST_CASE("fx plugin panel: PRESETS opens the plug-in's presets over the slot's 
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
     CHECK(p.drew("PRESETS"));
-    p.tap(384, 188); // PRESETS
+    p.tap(384, 188); // PRESETS: the browser over the slot's source
     CHECK(fx1.calls == std::vector<std::string>{"list"});
     CHECK(send.calls.empty());
-    CHECK(p.drew("SAVE PRESET\xE2\x80\xA6"));
+    auto* browser = dynamic_cast<gui::PresetBrowser*>(p.shell->topPopup());
+    REQUIRE(browser != nullptr);
+    p.settle();
+    CHECK(p.drew("PRESETS \xC2\xB7 DEMO"));
     CHECK(p.drew("Loud"));
     CHECK(p.drew("INIT (parameter defaults)"));
-    p.send({Kind::Turn, Control::Selector, 1}); // SAVE PRESET… → Loud
-    p.send({Kind::Press, Control::SelectorPush, 1});
-    REQUIRE(fx1.calls.size() == 2);
-    CHECK(fx1.calls.back() == "load 0 8");
-    CHECK(p.drew("Loud")); // the toast names it
+    CHECK(p.drew("SAVE AS\xE2\x80\xA6"));
+    CHECK(browser->selectedItem() == 0);             // no current preset: the first
+    p.send({Kind::Press, Control::SelectorPush, 1}); // loads Loud; the browser stays to audition
+    REQUIRE(fx1.calls.size() == 3);
+    CHECK(fx1.calls[1] == "load 0 8");
+    CHECK(fx1.calls[2] == "list");
+    CHECK(p.shell->popupDepth() == 1);
+    p.send({Kind::Press, Control::Back, 1});
+    CHECK(p.shell->popupDepth() == 0);
 
     // The rotary: SELECT FX → BYPASS → PRESETS.
     p.settle();
     p.send({Kind::Turn, Control::Selector, 3});
     p.send({Kind::Press, Control::SelectorPush, 1});
-    CHECK(fx1.calls.size() == 3);
     CHECK(fx1.calls.back() == "list");
-    CHECK(p.drew("SAVE PRESET\xE2\x80\xA6"));
+    CHECK(dynamic_cast<gui::PresetBrowser*>(p.shell->topPopup()) != nullptr);
 
-    // No plug-in host (no source): NO PLUGIN LOADED. Not a PLUGIN slot: no PRESETS.
+    // No plug-in host (no source): nothing to browse. Not a PLUGIN slot: no PRESETS.
     Panel q;
     q.plugin.slots[0].name = "Stereo gain";
     q.changed();
     REQUIRE(q.shell->open("track.fx1"));
     q.settle();
-    q.tap(384, 188);
-    CHECK(q.drew("NO PLUGIN LOADED"));
+    q.touch(384, 188, gui::touch::kDown); // (the toast, before the up's frames time it out)
+    CHECK(q.shell->popupDepth() == 0);
+    CHECK(q.drew("Nothing here has presets"));
+    q.touch(384, 188, gui::touch::kUp);
     Panel r;
     r.slots.slots[0].effect = "chorus";
     r.slots.slots[0].name = "CHORUS";

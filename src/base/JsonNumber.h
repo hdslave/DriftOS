@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <string_view>
 
-namespace plugin::clap
+namespace base
 {
 // Consume a JSON number at the current position and return its spelling. The caller checks the following delimiter.
 inline std::string_view jsonNumber(std::string_view text, std::size_t& pos) noexcept
@@ -40,4 +40,4 @@ inline std::string_view jsonNumber(std::string_view text, std::size_t& pos) noex
     }
     return text.substr(from, pos - from);
 }
-} // namespace plugin::clap
+} // namespace base

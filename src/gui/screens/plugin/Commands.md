@@ -12,5 +12,5 @@ on the selected track's plug-in in the current scene; the app ignores them (retu
 - `plugin.selector` — a = detents: the rotary, to the canvas.
 - `plugin.push` — the rotary's push, to the canvas.
 
-BYPASS is the parameter `plugin.bypass` (an undoable track value), not a command. PRESETS is the popup `plugin.presets`
-over the view `plugin.presets` (PluginPresets.h: a source object, since saving needs a name), not a command.
+BYPASS uses the undoable track parameter `plugin.bypass`. The PRESET card and PRESETS button open the shared
+browser through the view `plugin.presets` (`PluginPresets.h`). The card's arrows step through the same list.

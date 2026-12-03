@@ -1,6 +1,6 @@
 #include "plugin/clap/ParamsState.h"
 
-#include "plugin/clap/JsonNumber.h"
+#include "base/JsonNumber.h"
 
 #include <charconv>
 #include <cmath>
@@ -33,7 +33,7 @@ struct Reader
     std::string_view number() noexcept
     {
         space();
-        return jsonNumber(s, at);
+        return base::jsonNumber(s, at);
     }
 };
 

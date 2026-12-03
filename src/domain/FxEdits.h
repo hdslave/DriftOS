@@ -39,6 +39,7 @@ class CommandBus;
 namespace model
 {
 struct EffectSlot;
+struct PresetMark;
 struct Project;
 } // namespace model
 
@@ -49,6 +50,12 @@ std::uint8_t fxSlotBit(int slot) noexcept;
 const model::EffectSlot& fxSlotOf(const model::Project&, int slot, int scene, int track) noexcept;
 // The slot kind may hold this type (Off always).
 bool fxTypeAllowed(int slot, model::EffectType) noexcept;
+
+// The slot kind's defaults of `type` (FX-092) into the slot's knobs and options (its type, plug-in and memory stay).
+void applyFxDefaults(model::EffectSlot&, model::EffectType, int slot);
+// `next` in place of the slot as one undo step labelled `label` (a literal); false when unchanged. The slot's plug-in
+// reference is kept as it is (SetEffectSlot's rule for edits that are not about it).
+bool commitFxSlot(edit::CommandBus&, int slot, int scene, int track, model::EffectSlot next, std::string_view label);
 
 // The pure rewrite selectFxType applies.
 model::EffectSlot withFxType(const model::EffectSlot&, model::EffectType, int slot, int track);
@@ -68,7 +75,11 @@ bool recordFxPluginState(edit::CommandBus&, int slot, int scene, int track, cons
 // `presetRef`: the bundled preset the state came from ("" = none: a user preset, INIT, a state). False when the slot
 // is not PLUGIN with a plug-in, or names both already. `label`: a literal (the undo step keeps it).
 bool setFxPluginState(edit::CommandBus&, int slot, int scene, int track, const std::string& stateId,
-                      const std::string& presetRef = {}, std::string_view label = "PLUG-IN STATE");
+                      const std::string& presetRef = {}, std::string_view label = "PLUG-IN STATE",
+                      const model::PresetMark* mark = nullptr);
+// The preset the slot's plug-in names now (PluginFx::mark), one undo step; false when unchanged or not PLUGIN.
+bool setFxPluginMark(edit::CommandBus&, int slot, int scene, int track, const model::PresetMark& mark,
+                     std::string_view label = "SAVE PRESET");
 // The engine's FX slot index (engine::fxbank: FX1 of track t = 2t, FX2 = 2t + 1, SEND 32, MASTER 33) ↔ FxSlot order
 // and track.
 int fxEngineSlot(int slot, int track) noexcept;

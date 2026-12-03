@@ -14,6 +14,7 @@
 //   - The six encoders: PluginKnobs (plugin.turn, through the plug-in's remote-controls pages).
 //   - No plug-in on the track: NO PLUGIN and SELECT PLUGIN; one that does not run: its name, why, SELECT PLUGIN.
 #include "gui/screens/plugin/PluginKnobs.h"
+#include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
 
 #include "gui/core/Layout.h"
@@ -39,11 +40,11 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 using Status = PluginPageView::Status;
 
-constexpr RectF kBody {16, L::contentTop, 1248, L::contentH}; // {16, 152, 1248, 456} lpx = 780 × 285 px on the unit
-constexpr RectF kPick {490, 404, 300, 64};                    // SELECT PLUGIN of the empty states
+constexpr RectF kBody{16, L::contentTop, 1248, L::contentH}; // {16, 152, 1248, 456} lpx = 780 × 285 px on the unit
+constexpr RectF kPick{490, 404, 300, 64};                    // SELECT PLUGIN of the empty states
 // The parameter page's header row.
-constexpr RectF kPrev {496, 168, 60, 56}, kNext {672, 168, 60, 56};
-constexpr RectF kPresets {748, 168, 152, 56}, kSelect {912, 168, 184, 56}, kBypass {1108, 168, 136, 56};
+constexpr RectF kPrev{496, 168, 60, 56}, kNext{672, 168, 60, 56};
+constexpr RectF kPresets{748, 168, 152, 56}, kSelect{912, 168, 184, 56}, kBypass{1108, 168, 136, 56};
 constexpr float kRuleY = 238;
 constexpr RectF cardRect(int col) noexcept
 {
@@ -56,8 +57,17 @@ constexpr RectF canvasRect(int w, int h) noexcept
 }
 constexpr std::int32_t kTouchDown = 0, kTouchMove = 1, kTouchUp = 2; // sixteen_touch_phase
 
-class PluginPage final : public Widget, public StripOwner
+class PluginPage final : public Widget, public StripOwner, public PresetOwner
 {
+public:
+    // PresetOwner: the instrument's presets (view "plugin.presets"): the PRESET card in the context bar, in the place
+    // the FX slots' card is (a plug-in's own screen fills the body, sp16plugins SPEC 9.5).
+    PresetSource* presetSource() const override
+    {
+        const auto* v = host_ != nullptr ? host_->viewAs<PluginPresetsView>("plugin.presets") : nullptr;
+        return v != nullptr ? v->source : nullptr;
+    }
+
 public:
     explicit PluginPage(const BodyArgs& a) : host_(a.host), knobs_(a.host)
     {
@@ -220,7 +230,12 @@ private:
     // The PLUGIN menu: SELECT PLUGIN, PRESETS and BYPASS.
     void menu()
     {
-        enum : int { kSelectItem, kPresetsItem, kBypassItem };
+        enum : int
+        {
+            kSelectItem,
+            kPresetsItem,
+            kBypassItem
+        };
         ListRequest req;
         req.title = "PLUGIN";
         req.items.push_back({"SELECT PLUGIN", {}, {}, kSelectItem});
@@ -321,7 +336,7 @@ private:
             r.x + r.w * 0.5f, r.y + 156, Align::Centre,
             fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, k.value, r.w - 16),
             off ? p.text3 : p.text1, k.value);
-        const RectF bar {r.x + 20, r.y + 224, r.w - 40, 10};
+        const RectF bar{r.x + 20, r.y + 224, r.w - 40, 10};
         dl.fill(bar, p.surface1, 5.0f);
         const float norm = std::clamp(k.norm, 0.0f, 1.0f);
         const auto ink = off ? p.text3 : colour;
@@ -339,9 +354,9 @@ private:
     PluginKnobs knobs_;
     bool touching_ = false;
     mutable const StripSpec* bound_ = nullptr;
-    mutable std::uint64_t drawnChanges_ = ~std::uint64_t {0}, drawnSerial_ = ~std::uint64_t {0};
-    mutable FixedText<24> pageText_ {};
-    mutable std::array<FixedText<8>, base::kKnobs> knobText_ {};
+    mutable std::uint64_t drawnChanges_ = ~std::uint64_t{0}, drawnSerial_ = ~std::uint64_t{0};
+    mutable FixedText<24> pageText_{};
+    mutable std::array<FixedText<8>, base::kKnobs> knobText_{};
 };
 
 std::unique_ptr<Widget> makePluginPage(const ScreenSpec&, const BodyArgs& a)
@@ -353,7 +368,7 @@ std::unique_ptr<Widget> makePluginPage(const ScreenSpec&, const BodyArgs& a)
 void registerPluginPage(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("PluginPage", &makePluginPage);
-    screens.add(ScreenSpec {
+    screens.add(ScreenSpec{
         .id = "track.plugin",
         .title = "PLUGIN",
         .parent = "track.menu",

@@ -76,7 +76,7 @@ class PluginHost
 public:
     struct Options
     {
-        plugin::scan::ScanOptions scan;                                      // probe executable, cache file
+        plugin::scan::ScanOptions scan; // probe executable, cache file
         std::vector<std::string> searchPaths = plugin::scan::Scanner::defaultSearchPaths();
         std::vector<std::string> lv2Paths;
         float dspCeiling = 0.0f; // 0 disables the load check; otherwise fraction of one audio period.
@@ -95,7 +95,7 @@ public:
                edit::CommandBus& bus, BundleDir bundle, Options options);
     ~PluginHost(); // waits for a running scan; releases every plug-in (the engine must no longer render them)
     PluginHost(const PluginHost&) = delete;
-    PluginHost& operator= (const PluginHost&) = delete;
+    PluginHost& operator=(const PluginHost&) = delete;
 
     // The UI frame: current / queued scene (0-based, −1 = none) from the engine's feed.
     void frame(std::uint32_t nowMs, int currentScene, int queuedScene);
@@ -130,7 +130,7 @@ public:
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
     base::Result<void> checkSelection(int scene, bool replacing) const;
     void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
-    std::uint64_t scanGeneration() const noexcept { return scanGeneration_; } // +1 per finished scan
+    std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
     const std::string& installFolder() const noexcept { return opt_.installFolder; }
 
@@ -176,10 +176,10 @@ private:
     std::string keep(const std::vector<std::byte>& state);
     base::Result<void> commitPreset(int scene, int track, std::vector<std::byte> before,
                                     std::unique_ptr<plugin::clap::Instance> fresh, std::vector<std::byte> after,
-                                    std::string ref, std::string_view label);
+                                    std::string ref, std::string_view label, model::PresetMark mark);
     base::Result<void> commitFxPreset(int scene, int engineSlot, std::vector<std::byte> before,
                                       std::unique_ptr<plugin::clap::Instance> fresh, std::vector<std::byte> after,
-                                      std::string ref, std::string_view label);
+                                      std::string ref, std::string_view label, model::PresetMark mark);
 
     edit::CommandBus& bus_;
     plugin::clap::DsoRegistry& registry_;
@@ -196,7 +196,7 @@ private:
     std::thread worker_;
     std::mutex scanMutex_;
     std::unique_ptr<plugin::scan::Scanner> scanned_; // a finished background scan (under scanMutex_)
-    std::atomic<bool> scanDone_ {false};
+    std::atomic<bool> scanDone_{false};
     std::uint32_t savedMs_ = 0;
     std::string lastError_;
     std::uint64_t project_; // the bus's generation the slots were reconciled with

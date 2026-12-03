@@ -1,6 +1,6 @@
-# Effect screens commands (FX1 / FX2, and MIXER's MASTER/SEND FX through the same panel)
+# Effect screens commands (FX1 / FX2 / FX3, and MIXER's MASTER/SEND FX through the same panel)
 
-- `fx.toggleBypass` — a = FX slot (FxSlot: 0 FX1, 1 FX2, 2 SEND, 3 MASTER), b = scene 0–15, c = track 0–15: flips the slot's bypass (SetFxBypass, FX-044). Shared with TRACK MENU's FX cards.
+- `fx.toggleBypass` — a = FX slot (FxSlot: 0 FX1, 1 FX2, 2 SEND, 3 MASTER, 4 FX3), b = scene 0–15, c = track 0–15: flips the slot's bypass (SetFxBypass, FX-044). Shared with TRACK MENU's FX cards.
 - `fx.meter` — a = FX slot (FxSlot), b = scene 0–15, c = track 0–15: the slot whose peaks and telemetry the engine measures for the panel's visual (FxMeteredSlot; one slot at a time), read back as view `fx.live`.
 - `fx.setMode` — a = scene 0–15, b = FX mode (FxMode: 0 BOTH, 1 SEND, 2 MASTER): sets the scene's FX mode (SetFxMode, FX-008) — the bus page's MASTER | SEND segment in a parity mode, and the banner's USE SEND / USE MASTER.
 
@@ -12,8 +12,8 @@
 Option values and knob values are parameters (`FxSlotView::options[i].key`, `columns[n]`) written through the ParamSource.
 
 Popup ids opened:
-- PLUGIN's PRESETS — no id: `ScreenHost::showList(pluginPresetsList(host, source))` over the slot's source (`fx.plugin`'s `presets`), the PLUGIN tracks' PRESETS list (gui/screens/plugin/PluginPresets.h: SAVE PRESET…, the user presets, the bundled ones or INIT; a load is one undo step).
-- `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: `track.fx2` → FX2, `mixer.busFx` → the bus page, else FX1); its choice is the domain's SelectFxType (FX-041).
+- The PRESET card opens the shared browser through the slot's `fx.presets` source. On plug-in FX pages, the PRESETS button opens the same browser. The browser lists user presets, factory presets where available, and INIT. The card steps through the list with its arrows. Loading a preset is one undo step.
+- `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: `track.fx2` → FX2, `track.fx3` → FX3, `mixer.busFx` → the bus page, else FX1); its choice is the domain's SelectFxType (FX-041).
 - An effect option opens its registered picker when it has one, such as the Ducker’s SOURCE track list. Other selectors build the list from the parameter’s labels and highlight its current value.
 
 A PLUGIN slot's knobs are parameter keys too: `<slot>.plugin.c1` … `c6` (the plug-in's current page, slots 1–6) and `<slot>.plugin.mix`.

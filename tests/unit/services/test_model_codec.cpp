@@ -270,7 +270,9 @@ TEST_CASE("model codec: FX SHIFT settings are sparse and survive native project 
     slot.params = {0.0, 0.5, 0.5, 0.5, 0.5, 0.5};
     DecodeReport report;
     auto old = roundTrip(*p, report);
-    CHECK_FALSE(old->scenes[0].tracks[0].insertFx[0].shiftParams);
+    const auto& oldSlot = old->scenes[0].tracks[0].insertFx[0];
+    CHECK_FALSE(oldSlot.shiftParams);
+    CHECK(oldSlot.preset.origin == model::PresetOrigin::None);
     CHECK(*old == *p);
 
     slot.type = model::EffectType::ParametricEqFour;
@@ -278,6 +280,8 @@ TEST_CASE("model codec: FX SHIFT settings are sparse and survive native project 
     model::EffectSettings savedChannelEq;
     savedChannelEq.type = model::EffectType::ChannelEq;
     savedChannelEq.shiftParams = std::array<double, base::kKnobs>{0.25, 0.50, 0.75, 0.60, 0, 0};
+    savedChannelEq.preset = {"Stored EQ", model::PresetOrigin::User, "fx-v1;effect=channeleq;hicut=25", {}};
+    slot.preset = {"Four bands", model::PresetOrigin::User, "fx-v1;effect=parameq", {}};
     slot.memory.push_back(savedChannelEq);
     auto saved = roundTrip(*p, report);
     CHECK(report.warnings.empty());

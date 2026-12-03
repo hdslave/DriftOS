@@ -79,7 +79,74 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
     auto state = live->saveSettledState();
     if (! state)
         return state.error();
-    return users_.save(live->info().id, name, state.value(), replace, live->hasNativeState());
+    auto r = users_.save(live->info().id, name, state.value(), replace, live->hasNativeState());
+    if (! r || ! r.value())
+        return r;
+    // The slot names the preset now (with the case the file keeps: a save over another case keeps that name).
+    std::string kept = name;
+    for (auto& n : users_.names(live->info().id))
+        if (presets::PresetFiles::sameName(n, name))
+            kept = std::move(n);
+    if (auto m = slot.saved(std::move(state.value()), {kept, model::PresetOrigin::User, {}, {}}, "SAVE PRESET"); ! m)
+        APP_LOG_WARN("plugin", "%s: preset %s: %s", live->info().id.c_str(), kept.c_str(), m.error().message.c_str());
+    return true;
+}
+
+base::Result<void> PluginPresets::remove(PresetSlot& slot, const std::string& name) const
+{
+    auto* live = slot.instance();
+    if (live == nullptr)
+        return base::Result<void>::failure("No plug-in is loaded");
+    return users_.remove(live->info().id, name);
+}
+
+base::Result<bool> PluginPresets::rename(PresetSlot& slot, const std::string& from, const std::string& to) const
+{
+    using R = base::Result<bool>;
+    if (auto why = nameError(to); ! why.empty())
+        return R::failure(why, to);
+    auto* live = slot.instance();
+    if (live == nullptr)
+        return R::failure("No plug-in is loaded");
+    auto r = users_.rename(live->info().id, from, to);
+    if (! r || ! r.value())
+        return r;
+    auto m = slot.mark();
+    if (m.origin == model::PresetOrigin::User && presets::PresetFiles::sameName(m.name, from))
+    {
+        m.name = to;
+        slot.rename(std::move(m), "RENAME PRESET");
+    }
+    return true;
+}
+
+bool PluginPresets::modified(PresetSlot& slot)
+{
+    const auto m = slot.mark();
+    if (m.name.empty())
+        return false;
+    auto* live = slot.instance();
+    return slot.stateId() != m.snapshot || (live != nullptr && live->stateDirty());
+}
+
+bool PluginPresets::current(const PresetSlot& slot, const Entry& e)
+{
+    const auto m = slot.mark();
+    if (m.name.empty()) // a project from before the marks: the bundled preset it names
+    {
+        const std::string ref = slot.presetRef();
+        return e.kind == Kind::Factory && ! ref.empty() && e.ref == ref;
+    }
+    switch (e.kind)
+    {
+    case Kind::User:
+        return m.origin == model::PresetOrigin::User && presets::PresetFiles::sameName(m.name, e.name);
+    case Kind::Factory:
+        return m.origin == model::PresetOrigin::Factory && m.name == e.name;
+    case Kind::Init:
+        return m.origin == model::PresetOrigin::Init;
+    }
+    return false;
 }
 
 base::Result<void> PluginPresets::load(PresetSlot& slot, const Entry& entry) const
@@ -137,14 +204,20 @@ base::Result<void> PluginPresets::load(PresetSlot& slot, const Entry& entry) con
     std::vector<std::byte> before;
     if (auto st = live->saveSettledState(); st)
         before = std::move(st.value());
+    model::PresetMark mark;
+    mark.name = entry.kind == Kind::Init ? std::string("INIT") : entry.name;
+    mark.origin = entry.kind == Kind::User      ? model::PresetOrigin::User
+                  : entry.kind == Kind::Factory ? model::PresetOrigin::Factory
+                                                : model::PresetOrigin::Init;
     return slot.commit(std::move(before), std::move(fresh.value()), std::move(after), std::move(ref),
-                       entry.kind == Kind::Init ? "INIT PRESET" : "LOAD PRESET");
+                       entry.kind == Kind::Init ? "INIT PRESET" : "LOAD PRESET", std::move(mark));
 }
 // ---- PresetSource ----
 PresetSlot* PresetSource::bound(std::uint64_t token, std::string& message)
 {
     auto* live = bound_ != nullptr && token == token_ ? bound_->instance() : nullptr;
-    if (live == nullptr || live->info().id != pluginId_)
+    const auto selected = live != nullptr && slot_ ? slot_() : nullptr;
+    if (selected == nullptr || selected->instance() != live || live->info().id != pluginId_)
     {
         message = "Plugin selection changed";
         return nullptr;
@@ -152,9 +225,43 @@ PresetSlot* PresetSource::bound(std::uint64_t token, std::string& message)
     return bound_.get();
 }
 
-bool PresetSource::list(std::vector<gui::screens::PluginPresetItem>& out, std::uint64_t& token)
+bool PresetSource::info(gui::PresetInfo& out) const
 {
-    using Item = gui::screens::PluginPresetItem;
+    auto slot = slot_ ? slot_() : nullptr;
+    auto* live = slot != nullptr ? slot->instance() : nullptr;
+    if (live == nullptr)
+        return false;
+    std::string name = live->info().name; // the plug-in's own name (the project's is shown while it is missing)
+    if (name.empty())
+        name = slot->pluginName();
+    for (auto& c : name)
+        if (c >= 'a' && c <= 'z')
+            c = static_cast<char>(c - 'a' + 'A');
+    out.target = std::move(name);
+    out.chip = slot->chip();
+    const auto m = slot->mark();
+    out.name = m.name;
+    if (m.name.empty()) // a project from before the marks: the bundled preset's name, when it names one
+        if (const auto ref = slot->presetRef(); ! ref.empty())
+            for (const auto& e : entries_)
+                if (e.kind == Kind::Factory && e.ref == ref && live->info().id == pluginId_)
+                    out.name = e.name;
+    out.origin = m.origin == model::PresetOrigin::User   ? gui::PresetKind::User
+                 : m.origin == model::PresetOrigin::Init ? gui::PresetKind::Init
+                                                         : gui::PresetKind::Factory;
+    out.modified = PluginPresets::modified(*slot);
+    if (out.name.empty()) // named nothing yet (a plug-in just selected): INIT, modified once its state moved
+    {
+        out.name = "INIT";
+        out.origin = gui::PresetKind::Init;
+        out.modified = ! slot->stateId().empty() || live->stateDirty();
+    }
+    return true;
+}
+
+bool PresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& token)
+{
+    using Item = gui::PresetItem;
     out.clear();
     ++token_;
     entries_.clear();
@@ -165,13 +272,12 @@ bool PresetSource::list(std::vector<gui::screens::PluginPresetItem>& out, std::u
         return false;
     pluginId_ = live->info().id;
     entries_ = library_.entries(*bound_);
-    const std::string current = bound_->presetRef();
     for (const auto& e : entries_)
         out.push_back({e.name,
                        e.kind == Kind::User      ? Item::Kind::User
                        : e.kind == Kind::Factory ? Item::Kind::Factory
                                                  : Item::Kind::Init,
-                       e.kind == Kind::Factory && ! current.empty() && e.ref == current});
+                       PluginPresets::current(*bound_, e)});
     token = token_;
     return true;
 }
@@ -204,5 +310,41 @@ bool PresetSource::load(std::uint64_t token, std::size_t index, std::string& mes
     if (! r)
         message = r.error().message;
     return r.ok();
+}
+
+bool PresetSource::remove(std::uint64_t token, std::size_t index, std::string& message)
+{
+    auto* slot = bound(token, message);
+    if (slot == nullptr)
+        return false;
+    if (index >= entries_.size() || entries_[index].kind != Kind::User)
+    {
+        message = "Only your own presets can be deleted";
+        return false;
+    }
+    auto r = library_.remove(*slot, entries_[index].name);
+    if (! r)
+        message = r.error().message;
+    return r.ok();
+}
+
+PresetSource::Saved PresetSource::rename(std::uint64_t token, std::size_t index, const std::string& to,
+                                         std::string& message)
+{
+    auto* slot = bound(token, message);
+    if (slot == nullptr)
+        return Saved::Failed;
+    if (index >= entries_.size() || entries_[index].kind != Kind::User)
+    {
+        message = "Only your own presets can be renamed";
+        return Saved::Failed;
+    }
+    auto r = library_.rename(*slot, entries_[index].name, to);
+    if (! r)
+    {
+        message = r.error().message;
+        return Saved::Failed;
+    }
+    return r.value() ? Saved::Done : Saved::Exists;
 }
 } // namespace app

@@ -46,7 +46,7 @@ constexpr const char* kTestSynth = "test.synth.clap";
 void makePlugin(edit::CommandBus& bus, app::EngineHost& audio, int track, const std::string& id)
 {
     bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                 base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {track}),
+                                                 base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{track}),
                                                  static_cast<double>(model::TrackType::Plugin)));
     audio.engine().router().setTrackParam(0, track, engine::notes::TrackField::Type,
                                           static_cast<float>(model::TrackType::Plugin));
@@ -58,7 +58,7 @@ struct Rig
     fs::path dir = fs::path(base::os::tempDirectory()) / ("plugin-presets-" + std::to_string(base::os::processId()));
     fs::path clapDir = dir / "clap", bundle = dir / "Song.sixteen", presets = dir / "Presets" / "Plugins";
     plugin::clap::DsoRegistry libraries;
-    app::EngineHost engine {2, 0, 44100.0};
+    app::EngineHost engine{2, 0, 44100.0};
     edit::CommandBus ownBus;
     edit::CommandBus* bus = &ownBus;
     std::function<fs::path()> where = [this] { return bundle; };
@@ -186,9 +186,20 @@ TEST_CASE("plugin presets: USER A to Z, then FACTORY; INIT when the plug-in has 
     REQUIRE(page.source().save(token, "alpha", false, why) == Saved::Done);
     items = listOf(page.source(), token);
     REQUIRE(items.size() == 5);
-    CHECK(items[0].name == "Zed"); // byte order, as PR #16 listed them
+    CHECK(items[0].name == "alpha"); // A to Z, ASCII case ignored (presets::PresetFiles::names)
+    {
+        // The PRESET card: the slot names the preset saved last, unmodified (the state it records is the file's).
+        gui::PresetInfo info;
+        REQUIRE(page.source().info(info));
+        CHECK(info.name == "alpha");
+        CHECK(info.origin == gui::PresetKind::User);
+        CHECK_FALSE(info.modified);
+        CHECK(info.target == "EXAMPLE SYNTH");
+        CHECK(items[0].current);
+        CHECK(rig.bus->undoLabel() == "SAVE PRESET");
+    }
     CHECK(items[0].kind == Kind::User);
-    CHECK(items[1].name == "alpha");
+    CHECK(items[1].name == "Zed");
     CHECK(items[2].name == "Init");
     CHECK(items[2].kind == Kind::Factory);
 
@@ -262,6 +273,13 @@ TEST_CASE("plugin presets: a bundled preset loads on a fresh instance as one und
     CHECK(host->tracks().ref(0, 0)->stateFile == padState); // in the store already
     host->frame(now += 16, 0, -1);
     CHECK(host->tracks().node(0, 0) == after); // the project change does not mount it again
+    CHECK(rig.slot().mark.name == "Soft Pad"); // the PRESET card's name, origin and snapshot
+    CHECK(rig.slot().mark.origin == model::PresetOrigin::Factory);
+    CHECK(rig.slot().mark.snapshot == padState);
+    gui::PresetInfo info;
+    REQUIRE(page.source().info(info));
+    CHECK(info.name == "Soft Pad");
+    CHECK_FALSE(info.modified);
     items = listOf(page.source(), token);
     CHECK(items[static_cast<std::size_t>(indexOf(items, "Soft Pad"))].current);
     CHECK_FALSE(items[static_cast<std::size_t>(indexOf(items, "Init"))].current);
@@ -281,6 +299,12 @@ TEST_CASE("plugin presets: a bundled preset loads on a fresh instance as one und
     CHECK(rig.slot().state == padState);
     CHECK(live(*host).value(sp16example::Attack) == 600.0);
     CHECK(host->tracks().ref(0, 0)->presetRef == "plugin:pad");
+    // A turn after it: the card says modified ("*").
+    REQUIRE(page.command("plugin.turn", 1, 3, 0));
+    settle(rig, *host, now);
+    REQUIRE(page.source().info(info));
+    CHECK(info.name == "Soft Pad");
+    CHECK(info.modified);
     fs::remove_all(rig.dir);
 }
 
@@ -538,7 +562,7 @@ TEST_CASE("plugin presets: after SAVE AS, undo of a preset load and a plug-in ke
     settle(rig, *host, now);
     REQUIRE(doc.save().ok());
     rig.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                      base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1}),
+                                                      base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{1}),
                                                       static_cast<double>(model::TrackType::Sample)));
     settle(rig, *host, now);
     REQUIRE_FALSE(host->tracks().mounted(0, 1));

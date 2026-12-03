@@ -13,6 +13,7 @@
 #include "gui/widgets/Message.h"
 #include "gui/widgets/Meter.h"
 #include "gui/widgets/Modal.h"
+#include "gui/widgets/PresetBrowser.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/SettingPopup.h"
 #include "gui/widgets/Toast.h"
@@ -71,12 +72,12 @@ std::string_view jumpTarget(Control c, bool shift) noexcept
 
 const ScreenRegistry& required(const ScreenRegistry* r)
 {
-    static const ScreenRegistry empty {};
+    static const ScreenRegistry empty{};
     return r != nullptr ? *r : empty;
 }
 const BodyRegistry& required(const BodyRegistry* r)
 {
-    static const BodyRegistry empty {};
+    static const BodyRegistry empty{};
     return r != nullptr ? *r : empty;
 }
 
@@ -88,7 +89,7 @@ std::string_view ParamSource::label(std::string_view key, std::uint16_t scope, c
     if (s == nullptr || s->kind != ColumnSpec::Kind::Enum || size <= 0)
         return {};
     const int n = s->formatValue(get(key, scope), buf, size);
-    return n > 0 ? std::string_view(buf, static_cast<std::size_t>(std::min(n, size - 1))) : std::string_view {};
+    return n > 0 ? std::string_view(buf, static_cast<std::size_t>(std::min(n, size - 1))) : std::string_view{};
 }
 
 void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps,
@@ -106,7 +107,8 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, std::
 
 Shell::Shell(ShellConfig cfg)
     : screens_(required(cfg.screens)), bodies_(required(cfg.bodies)), popups_(cfg.popups), values_(cfg.values),
-      measure_(std::move(cfg.measure)), log_(std::move(cfg.log)), commands_(std::move(cfg.commands)), views_(std::move(cfg.views)), nav_(screens_)
+      measure_(std::move(cfg.measure)), log_(std::move(cfg.log)), commands_(std::move(cfg.commands)),
+      views_(std::move(cfg.views)), nav_(screens_)
 {
     if (measure_)
         classicMeasure_ = [this](TextStyleId style, std::string_view text)
@@ -179,12 +181,14 @@ void Shell::enterScreen(double nowMs)
     railOwner_ = nullptr;
     stripOwner_ = nullptr;
     leaveGuard_ = nullptr;
+    presetOwner_ = nullptr;
     body_.reset(); // the old body goes before the new one is made (it may unbind what the new one binds)
     const auto make = s.bodyComponent.empty() ? nullptr : bodies_.find(s.bodyComponent);
-    body_ = make != nullptr ? make(s, BodyArgs {rects.content, {}, this}) : nullptr;
+    body_ = make != nullptr ? make(s, BodyArgs{rects.content, {}, this}) : nullptr;
     railOwner_ = dynamic_cast<RailOwner*>(body_.get());
     stripOwner_ = dynamic_cast<StripOwner*>(body_.get());
     leaveGuard_ = dynamic_cast<LeaveGuard*>(body_.get());
+    presetOwner_ = dynamic_cast<PresetOwner*>(body_.get());
     meter_.reset();
     if (! s.meter.empty())
         meter_ = std::make_unique<Meter>(rects.meter, s.meter, &state_, &feeds_);
@@ -477,10 +481,27 @@ void Shell::updateFrameModels(double nowMs)
                    : tr.typeBadge == "AS-1" ? std::string_view("TORAIZ AS-1")
                    : tr.typeBadge == "PLUG" ? std::string_view("PLUGIN")
                                             : tr.typeBadge;
-    cb.stretchBadge = tr.hasContent ? tr.stretchBadge : std::string_view {};
-    cb.loopGlyph = tr.hasContent ? tr.loopGlyph : std::string_view {};
+    cb.stretchBadge = tr.hasContent ? tr.stretchBadge : std::string_view{};
+    cb.loopGlyph = tr.hasContent ? tr.loopGlyph : std::string_view{};
     cb.missing = tr.missing;
     cb.bypass = state_.bypassMode;
+    // A body that shows a slot with presets puts its PRESET card in slot E (gui/core/Presets.h).
+    auto* presets = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr;
+    cb.preset = presets != nullptr && presets->info(presetInfo_);
+    if (cb.preset)
+    {
+        presetCaption_ = presetCaption(presetInfo_);
+        presetName_ = presetInfo_.name.empty() ? std::string("No preset") : presetInfo_.name;
+        cb.presetCaption = presetCaption_;
+        cb.presetName = presetName_;
+        cb.presetModified = presetInfo_.modified;
+        cb.presetNone = presetInfo_.name.empty();
+        cb.presetOrigin = presetInfo_.origin == PresetKind::User      ? std::string_view("USER")
+                          : presetInfo_.origin == PresetKind::Factory ? std::string_view("FACTORY")
+                                                                      : std::string_view{}; // INIT says it
+        cb.presetChip = presetInfo_.chip;
+        cb.back = true; // the card replaces the menu buttons: BACK leaves
+    }
     if (nowMs - pressedAtMs_ > tk::motionFastMs)
         cb.pressed = -1; // pressed state for motion.fast (UID-156)
     contextBar_.set(cb);
@@ -584,7 +605,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     {
         for (const auto& c : slideList_.commands())
         {
-            const RectF r {c.rect.x + slide, c.rect.y, c.rect.w, c.rect.h};
+            const RectF r{c.rect.x + slide, c.rect.y, c.rect.w, c.rect.h};
             if (c.op == DrawCmd::Op::Fill)
                 dl.fill(r, c.argb, c.radius);
             else if (c.op == DrawCmd::Op::Stroke)
@@ -644,9 +665,9 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
         auto pctx = context(pal, nowMs);
         p->build(dl, pctx);
     }
-    closing_.erase(std::remove_if(closing_.begin(), closing_.end(),
-                                  [&](const auto& p) { return nowMs - p->closedMs >= baseMs; }),
-                   closing_.end());
+    closing_.erase(
+        std::remove_if(closing_.begin(), closing_.end(), [&](const auto& p) { return nowMs - p->closedMs >= baseMs; }),
+        closing_.end());
     // Caution chips and the toast above the scrim (UID-916): at most two chips, then the newest plus "+n" (UID-909).
     if (cautionCount_ > 0)
     {
@@ -826,6 +847,17 @@ void Shell::contextAction(ContextBar::Item item)
     }
     case ContextBar::TrackType:
         open(kTrackType);
+        break;
+    case ContextBar::PresetCard:
+    case ContextBar::PresetPrev:
+    case ContextBar::PresetNext:
+        if (auto* src = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr; src != nullptr)
+        {
+            if (item == ContextBar::PresetCard)
+                openPresetBrowser(*this, src);
+            else
+                stepPreset(*this, *src, item == ContextBar::PresetNext ? 1 : -1);
+        }
         break;
     case ContextBar::Bypass: // UI-221: a mode toggle, not a parameter
         state_.bypassMode = ! state_.bypassMode;
@@ -1236,7 +1268,7 @@ Progress* Shell::showProgress(ProgressRequest r)
 
 Toast* Shell::showToast(ToastRequest r)
 {
-    log("TOAST %s", r.text.c_str()); // one trace line per toast (the live set's evidence of a result)
+    log("TOAST %s", r.text.c_str());                // one trace line per toast (the live set's evidence of a result)
     toast_ = std::make_unique<Toast>(std::move(r)); // a new toast replaces the current one
     toast_->openedMs = nowMs_;
     toast_->state = &state_;
@@ -1327,7 +1359,7 @@ bool Shell::presentSpec(const PopupSpec& spec)
     if (spec.create != nullptr)
         if (auto popup = spec.create(spec, *this))
             return pushPopup(std::move(popup)) != nullptr;
-    const auto bindsKey = spec.list != nullptr ? spec.list->binds : std::string_view {};
+    const auto bindsKey = spec.list != nullptr ? spec.list->binds : std::string_view{};
     const auto* bound = ! bindsKey.empty() && values_ != nullptr ? values_->spec(bindsKey) : nullptr;
     const auto scope = state_.trackScope();
     std::vector<ListItem> items;
@@ -1385,7 +1417,7 @@ bool Shell::presentSpec(const PopupSpec& spec)
     {
         std::unique_ptr<Widget> body;
         if (const auto make = spec.bodyComponent.empty() ? nullptr : bodies_.find(spec.bodyComponent))
-            body = make(nav_.current(), BodyArgs {L::modalPanel, spec.id, this});
+            body = make(nav_.current(), BodyArgs{L::modalPanel, spec.id, this});
         pushPopup(std::make_unique<Modal>(spec.title, std::move(body), spec.bindings));
         return true;
     }

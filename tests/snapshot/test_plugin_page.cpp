@@ -11,10 +11,12 @@
 #include "gui/popups/PluginSelectView.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
+#include "gui/widgets/ContextBar.h"
 #include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Message.h"
 #include "gui/widgets/ModuleCard.h"
+#include "gui/widgets/PresetBrowser.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -32,12 +34,12 @@ using Kind = hal::ControlEvent::Kind;
 // A slot's presets as the app would list them: one user preset, two bundled ones (the second is current).
 struct DemoPresets final : gui::screens::PluginPresetSource
 {
-    std::vector<PluginPresetItem> items {{"My Bass", PluginPresetItem::Kind::User, false},
-                                         {"Init", PluginPresetItem::Kind::Factory, false},
-                                         {"Soft Pad", PluginPresetItem::Kind::Factory, true}};
+    std::vector<PluginPresetItem> items{{"My Bass", PluginPresetItem::Kind::User, false},
+                                        {"Init", PluginPresetItem::Kind::Factory, false},
+                                        {"Soft Pad", PluginPresetItem::Kind::Factory, true}};
     bool running = true;
     std::uint64_t token = 40;
-    std::set<std::string> names {"My Bass"};
+    std::set<std::string> names{"My Bass"};
     std::vector<std::string> calls;
 
     bool list(std::vector<PluginPresetItem>& out, std::uint64_t& t) override
@@ -46,6 +48,13 @@ struct DemoPresets final : gui::screens::PluginPresetSource
             return false;
         out = items;
         t = ++token;
+        return true;
+    }
+    bool info(gui::PresetInfo& out) const override
+    {
+        out.target = "DEMO";
+        out.name = "Soft Pad";
+        out.origin = gui::PresetKind::Factory;
         return true;
     }
     std::string validateName(std::string_view n) const override
@@ -58,6 +67,17 @@ struct DemoPresets final : gui::screens::PluginPresetSource
         if (! replace && names.count(name) != 0)
             return Saved::Exists;
         names.insert(name);
+        return Saved::Done;
+    }
+    bool remove(std::uint64_t t, std::size_t index, std::string&) override
+    {
+        calls.push_back("remove " + std::to_string(index) + " " + std::to_string(t));
+        return true;
+    }
+    Saved rename(std::uint64_t t, std::size_t index, const std::string& to, std::string&) override
+    {
+        calls.push_back("rename " + std::to_string(index) + " " + to + " " + std::to_string(t));
+        items[index].name = to;
         return Saved::Done;
     }
     bool load(std::uint64_t t, std::size_t index, std::string& message) override
@@ -85,10 +105,10 @@ struct PageFixture
     double now = 10000;
 
     PluginPageView page;
-    std::vector<gui::popups::PluginChoice> choices {{"org.acme.bass", "Bass Station", "Acme"}};
+    std::vector<gui::popups::PluginChoice> choices{{"org.acme.bass", "Bass Station", "Acme"}};
     gui::popups::PluginSelectView select;
     DemoPresets presets;
-    gui::screens::PluginPresetsView presetsView {&presets};
+    gui::screens::PluginPresetsView presetsView{&presets};
     std::vector<std::uint32_t> pixels = std::vector<std::uint32_t>(780u * 285u, 0xFF2040C0u);
 
     PageFixture()
@@ -140,7 +160,7 @@ struct PageFixture
     }
     ~PageFixture() { shell.reset(); }
     PageFixture(const PageFixture&) = delete;
-    PageFixture& operator= (const PageFixture&) = delete;
+    PageFixture& operator=(const PageFixture&) = delete;
 
     void settle()
     {
@@ -198,6 +218,7 @@ struct PageFixture
         return shell->strip().model().columns[static_cast<std::size_t>(n)];
     }
     gui::ListPopup* list() { return dynamic_cast<gui::ListPopup*>(shell->topPopup()); }
+    gui::PresetBrowser* browser() { return dynamic_cast<gui::PresetBrowser*>(shell->topPopup()); }
     void withCanvas()
     {
         page.hasScreen = page.screenOpen = true;
@@ -257,6 +278,21 @@ TEST_CASE("plugin page: the host's parameter page; the encoders turn the plug-in
     ++fx.page.changes;
     fx.settle();
     CHECK(fx.drew("PG 2/2"));
+    CHECK(fx.shell->strip().model().tab == "Mod");
+    // The page bound while the body is built: the strip names it in that same frame, whatever the length of the name it
+    // replaces (the model used to view the new text by the old name's length until another frame was drawn).
+    fx.page.pageName = "Modulation";
+    ++fx.page.changes;
+    fx.now += 1000;
+    fx.dl.clear();
+    fx.shell->frame(fx.dl, fx.now);
+    CHECK(fx.shell->strip().model().tab == "Modulation");
+    CHECK(fx.drew("Modulation"));
+    fx.page.pageName = "Mod";
+    ++fx.page.changes;
+    fx.now += 1000;
+    fx.dl.clear();
+    fx.shell->frame(fx.dl, fx.now);
     CHECK(fx.shell->strip().model().tab == "Mod");
 
     // BYPASS is the track's plugin.bypass; SELECT PLUGIN opens the list.
@@ -337,8 +373,9 @@ TEST_CASE("plugin page: the plug-in's canvas fills the body; input goes to the p
     CHECK(fx.drew("BYPASS: OFF"));
     fx.send(hal::Control::Selector, Kind::Turn, 1);
     fx.send(hal::Control::SelectorPush, Kind::Press); // PRESETS: the plug-in's presets
-    REQUIRE(fx.list() != nullptr);
-    CHECK(fx.drew("SAVE PRESET\xE2\x80\xA6"));
+    REQUIRE(fx.browser() != nullptr);
+    fx.settle();
+    CHECK(fx.drew("SAVE AS\xE2\x80\xA6"));
     CHECK(fx.drew("Soft Pad"));
     fx.send(hal::Control::Back, Kind::Press);
     REQUIRE(fx.shell->popupDepth() == 0);
@@ -405,8 +442,9 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
 
     // PRESETS (the second header action) lists the plug-in's presets.
     fx.tap(752 + 80, 168 + 36);
-    REQUIRE(fx.list() != nullptr);
-    CHECK(fx.drew("SAVE PRESET\xE2\x80\xA6"));
+    REQUIRE(fx.browser() != nullptr);
+    fx.settle();
+    CHECK(fx.drew("SAVE AS\xE2\x80\xA6"));
     CHECK(fx.drew("My Bass"));
     fx.send(hal::Control::Back, Kind::Press);
     REQUIRE(fx.shell->popupDepth() == 0);
@@ -474,45 +512,44 @@ TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs lists the plug-i
     CHECK(fx.sentLast("plugin.select 0 0 0"));
 }
 
-TEST_CASE("plugin page: PRESETS lists SAVE PRESET, USER and FACTORY; a choice loads; a new name saves, an existing one "
-          "asks REPLACE PRESET",
+TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; push loads; SAVE AS asks a name, an existing one "
+          "asks REPLACE PRESET; RENAME and DELETE act on user presets",
           "[snapshot][plugin][presets]")
 {
+    using Action = gui::PresetBrowser::Action;
     PageFixture fx;
     REQUIRE(fx.shell->open("track.plugin"));
     fx.settle();
-    fx.tap(748 + 76, 168 + 28); // PRESETS
-    auto* list = fx.list();
-    REQUIRE(list != nullptr);
-    for (const char* t : {"PRESETS", "SAVE PRESET\xE2\x80\xA6", "USER", "My Bass", "FACTORY", "Init", "Soft Pad"})
+    CHECK(fx.drew("PRESET \xC2\xB7 DEMO")); // the PRESET card in the context bar
+    fx.tap(748 + 76, 168 + 28);             // PRESETS
+    auto* b = fx.browser();
+    REQUIRE(b != nullptr);
+    fx.settle();
+    for (const char* t : {"PRESETS \xC2\xB7 DEMO", "USER", "My Bass", "FACTORY", "Init", "Soft Pad", "LOAD",
+                          "SAVE AS\xE2\x80\xA6", "RENAME\xE2\x80\xA6", "DELETE\xE2\x80\xA6", "CURRENT PRESET"})
     {
         INFO(t);
         CHECK(fx.drew(t));
     }
-    CHECK(list->focusedItem() == 3); // the current preset (SAVE PRESET…, My Bass, Init, Soft Pad)
+    CHECK(b->selectedItem() == 2);           // the current preset (My Bass, Init, Soft Pad)
+    CHECK_FALSE(b->enabled(Action::Rename)); // a factory preset
     fx.send(hal::Control::SelectorPush, Kind::Press);
     REQUIRE(fx.presets.calls.size() == 1);
     CHECK(fx.presets.calls.back() == "load 2 41");
-    CHECK(fx.shell->popupDepth() == 0);
-    CHECK(fx.drew("Soft Pad")); // the toast
+    CHECK(fx.shell->popupDepth() == 1); // the browser stays: audition
 
     // A preset that does not load says why.
-    fx.tap(748 + 76, 168 + 28);
-    REQUIRE(fx.list() != nullptr);
     fx.send(hal::Control::Selector, Kind::Turn, -1);
     fx.send(hal::Control::SelectorPush, Kind::Press);
     CHECK(fx.presets.calls.back() == "load 1 42");
     CHECK(fx.drew("The plug-in could not load the preset"));
 
-    // SAVE PRESET…: the name dialog; a new name is saved for the plug-in the list was made for.
-    fx.tap(748 + 76, 168 + 28);
-    REQUIRE(fx.list() != nullptr);
-    fx.send(hal::Control::Selector, Kind::Turn, -3);
-    fx.send(hal::Control::SelectorPush, Kind::Press);
+    // SAVE AS…: the name dialog; a new name is saved for the plug-in the list was made for.
+    b->act(Action::SaveAs);
     auto* dialog = dynamic_cast<gui::Dialog*>(fx.shell->topPopup());
     REQUIRE(dialog != nullptr);
     fx.settle();
-    CHECK(fx.drew("SAVE PLUGIN PRESET"));
+    CHECK(fx.drew("SAVE PRESET"));
     CHECK(fx.drew("Available in all projects on this drive"));
     fx.shell->typeText("Lead/");
     CHECK_FALSE(dialog->valid()); // the source's name rule
@@ -521,13 +558,12 @@ TEST_CASE("plugin page: PRESETS lists SAVE PRESET, USER and FACTORY; a choice lo
     CHECK(fx.presets.calls.back() == "save Lead 43");
     fx.settle();
     CHECK(fx.drew("Saved Lead"));
+    CHECK(fx.shell->popupDepth() == 1);
 
     // An existing name: REPLACE PRESET, CANCEL by default; REPLACE saves over it.
     for (int replace = 0; replace < 2; ++replace)
     {
-        fx.tap(748 + 76, 168 + 28);
-        fx.send(hal::Control::Selector, Kind::Turn, -3);
-        fx.send(hal::Control::SelectorPush, Kind::Press);
+        b->act(Action::SaveAs);
         REQUIRE(dynamic_cast<gui::Dialog*>(fx.shell->topPopup()) != nullptr);
         fx.shell->typeText("My Bass");
         fx.shell->textKey(gui::TextKey::Return);
@@ -540,21 +576,120 @@ TEST_CASE("plugin page: PRESETS lists SAVE PRESET, USER and FACTORY; a choice lo
         if (replace == 0)
         {
             fx.send(hal::Control::SelectorPush, Kind::Press); // CANCEL
-            CHECK(fx.presets.calls.back() == "save My Bass " + std::to_string(44));
+            CHECK(fx.presets.calls.back().rfind("save My Bass ", 0) == 0);
         }
         else
         {
             confirm->press(1);
             fx.settle();
-            CHECK(fx.presets.calls.back() == "save My Bass replace 45");
+            CHECK(fx.presets.calls.back().rfind("save My Bass replace ", 0) == 0);
             CHECK(fx.drew("Saved My Bass"));
         }
-        CHECK(fx.shell->popupDepth() == 0);
+        fx.settle();
+        CHECK(fx.shell->popupDepth() == 1);
     }
+
+    // RENAME… and DELETE… on a user preset.
+    b->select(0); // My Bass
+    REQUIRE(b->enabled(Action::Rename));
+    b->act(Action::Rename);
+    REQUIRE(dynamic_cast<gui::Dialog*>(fx.shell->topPopup()) != nullptr);
+    fx.settle();
+    CHECK(fx.drew("RENAME PRESET"));
+    fx.shell->textKey(gui::TextKey::End);
+    fx.shell->typeText(" 2");
+    fx.shell->textKey(gui::TextKey::Return);
+    CHECK(fx.presets.calls.back().rfind("rename 0 My Bass 2 ", 0) == 0);
+    fx.settle();
+    CHECK(fx.drew("Renamed to My Bass 2"));
+    b->select(0);
+    b->act(Action::Delete);
+    auto* sure = dynamic_cast<gui::Message*>(fx.shell->topPopup());
+    REQUIRE(sure != nullptr);
+    CHECK(sure->focusedButton() == 0); // CANCEL by default
+    fx.settle();
+    CHECK(fx.drew("DELETE PRESET"));
+    sure->press(1);
+    CHECK(fx.presets.calls.back().rfind("remove 0 ", 0) == 0);
+    fx.send(hal::Control::Back, Kind::Press);
+    CHECK(fx.shell->popupDepth() == 0);
+
+    // The card's \xE2\x80\xBA steps to the next preset.
+    const auto next = gui::ContextBar::presetNextRect();
+    fx.tap(next.x + next.w / 2, next.y + next.h / 2);
+    CHECK(fx.presets.calls.back().rfind("load 0 ", 0) == 0); // Soft Pad is current: wraps to the first
 
     // No plug-in running in the slot: nothing to list.
     fx.presets.running = false;
     fx.tap(748 + 76, 168 + 28);
-    REQUIRE(fx.list() != nullptr);
-    CHECK(fx.drew("NO PLUGIN LOADED"));
+    REQUIRE(fx.browser() != nullptr);
+    fx.settle();
+    CHECK(fx.drew("Nothing here has presets"));
+}
+
+namespace
+{
+// A long list: two user presets and 20 factory ones, none current.
+struct ManyPresets final : gui::PresetSource
+{
+    bool info(gui::PresetInfo& out) const override
+    {
+        out.target = "MANY";
+        out.name = "INIT";
+        out.origin = gui::PresetKind::Init;
+        return true;
+    }
+    bool list(std::vector<gui::PresetItem>& out, std::uint64_t& token) override
+    {
+        out = {{"Mine A", gui::PresetKind::User, false}, {"Mine B", gui::PresetKind::User, false}};
+        for (int i = 1; i <= 20; ++i)
+            out.push_back({"Factory " + std::to_string(i), gui::PresetKind::Factory, false});
+        token = 1;
+        return true;
+    }
+    std::string validateName(std::string_view) const override { return {}; }
+    Saved save(std::uint64_t, const std::string&, bool, std::string&) override { return Saved::Failed; }
+    bool load(std::uint64_t, std::size_t, std::string&) override { return true; }
+};
+
+int rowOf(const gui::PresetBrowser& b, int item)
+{
+    for (std::size_t r = 0; r < b.rows().size(); ++r)
+        if (b.rows()[r].item == item)
+            return static_cast<int>(r);
+    return -1;
+}
+} // namespace
+
+TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with the edge it moves towards",
+          "[snapshot][presets]")
+{
+    ManyPresets source;
+    gui::PresetBrowser b(&source);
+    const auto bounds = b.bounds();
+    const float top = bounds.y + 72, bottom = top + 536;
+
+    // Opens at the top: the USER header first.
+    REQUIRE(b.selectedItem() == 0);
+    CHECK(b.firstVisibleRow() == 0);
+    CHECK(b.rowRect(0).y == Catch::Approx(top));
+
+    // Down the list: the row after the selection ends on the bottom edge (the top row is cut).
+    b.select(12);
+    CHECK(b.rowRect(rowOf(b, 13)).bottom() == Catch::Approx(bottom));
+    CHECK(b.rowRect(b.firstVisibleRow()).y < top);
+
+    // The end: the last row on the bottom edge, never past it.
+    b.select(21);
+    const int last = static_cast<int>(b.rows().size()) - 1;
+    CHECK(b.rowRect(last).bottom() == Catch::Approx(bottom));
+
+    // Back up: the row before the selection starts on the top edge.
+    b.select(5);
+    CHECK(b.rowRect(rowOf(b, 4)).y == Catch::Approx(top));
+
+    // The first preset of a group brings its header in.
+    b.select(2);
+    CHECK(b.rowRect(rowOf(b, 2) - 1).y == Catch::Approx(top));
+    CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
 }

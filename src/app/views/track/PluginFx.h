@@ -57,6 +57,8 @@ public:
     // or slots 1–6 while its EDITOR is open.
     void columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out) const;
     std::uint32_t changes(int slot) const; // what columns() and the knobs' specs depend on (fx.slots' change hash)
+    // The presets of PLUGIN slot `slot`'s plug-in (FxSlot order; null: no plug-in host).
+    gui::PresetSource* presets(int slot);
 
     // gui::ParamSource ("<slot>.plugin.c<n>")
     const gui::ColumnSpec* spec(std::string_view key) const override;

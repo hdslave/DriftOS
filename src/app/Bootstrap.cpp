@@ -443,6 +443,9 @@ int run(hal::PlatformSettings settings)
         context.strip = &strip;
         context.power = &power;
         context.plugins = plugins.get();
+        // Built-in effect presets live beside the shared plug-in presets.
+        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
+            context.fxPresetsFolder = (std::filesystem::path(root) / "Presets" / "FX").string();
         context.analogLoop = filterBoard;
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
