@@ -1,6 +1,7 @@
 #include "app/views/system/SystemViews.h"
 
 #include "app/views/system/Chop.h"
+#include "app/views/FolderCounts.h"
 #include "app/Document.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
@@ -54,6 +55,8 @@ struct Entry
     std::function<void()> action;
     fs::path audio {};
     std::string_view detail {};
+    fs::path folder {};
+    FolderCounts::Cell count {};
 };
 
 struct FileProgress
@@ -121,6 +124,13 @@ public:
     }
 
 private:
+    lib::Workers& workers()
+    {
+        if (! worker_)
+            worker_ = std::make_unique<lib::Workers>(1);
+        return *worker_;
+    }
+
     libfiles::DriveKind driveKind(const fs::path& root) const
     {
         if (ctx_.platform != nullptr)
@@ -188,6 +198,20 @@ private:
         };
         if (preview)
         {
+            request.rowDetail = [items, weak = weak_from_this()](int index) -> std::string_view {
+                if (index < 0 || static_cast<std::size_t>(index) >= items->size())
+                    return {};
+                auto& row = (*items)[static_cast<std::size_t>(index)];
+                auto self = weak.lock();
+                if (! self || row.folder.empty())
+                    return row.detail;
+                if (row.count)
+                    return *row.count;
+                return self->counts_.label(row.count, row.folder, FolderCounts::View::Files, self->workers(), [weak] {
+                    if (auto files = weak.lock())
+                        files->ctx_.host->requestRedraw();
+                }, row.detail);
+            };
             request.onFocus = [items, weak = weak_from_this()](const gui::ListItem& item) {
                 if (auto self = weak.lock(); self && item.value >= 0)
                     self->previewFile((*items)[static_cast<std::size_t>(item.value)].audio);
@@ -258,14 +282,7 @@ private:
         for (auto it = fs::directory_iterator(path, fs::directory_options::skip_permission_denied, ec);
              ! ec && it != fs::directory_iterator(); it.increment(ec))
         {
-            const auto name = it->path().filename().string();
-            std::error_code entryError;
-            const auto status = it->symlink_status(entryError);
-            if (! entryError && ! name.empty() && name.front() != '.' && ! fs::is_symlink(status) &&
-                ! domain::projects::extensionIs(it->path(), sp::kProjectSidecarSuffix) &&
-                ! (domain::projects::extensionIs(it->path(), ".dat") &&
-                    services::library::isAudioFileName(it->path().stem().string())) &&
-                (fs::is_directory(status) || fs::is_regular_file(status)))
+            if (visibleFilesEntry(*it))
                 files.push_back(*it);
         }
         if (ec)
@@ -279,11 +296,11 @@ private:
             const auto guardChild = libfiles::driveProtection(root, kind, child);
             const auto detail = guardChild.lock == libfiles::WriteLock::None ? "" : "SYSTEM";
             std::error_code typeError;
-            if (entry.is_directory(typeError) && ! domain::projects::extensionIs(child, domain::projects::kExtension))
+            if (entry.is_directory(typeError))
                 actions.push_back({child.filename().string() + "/", [this, child, root, readOnly] {
                     folder(child, root, readOnly);
-                }, {}, detail});
-            else if (! entry.is_directory(typeError))
+                }, {}, detail, child});
+            else if (! typeError)
                 actions.push_back({(marked_.contains(child) ? std::string("✓ ") : std::string{}) + child.filename().string(), [this, child, path, root, readOnly] {
                     chooseFile(child, path, root, readOnly);
                 }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}, detail});
@@ -446,11 +463,9 @@ private:
     {
         if (busy_)
             return;
-        if (! worker_)
-            worker_ = std::make_unique<services::library::Workers>(1);
         busy_ = true;
         auto lines = std::make_shared<std::vector<std::string>>();
-        worker_->run(
+        workers().run(
             [lines, file] {
                 lines->push_back(file.filename().string());
                 std::error_code e;
@@ -571,8 +586,6 @@ private:
     {
         if (busy_)
             return;
-        if (! worker_)
-            worker_ = std::make_unique<services::library::Workers>(1);
         busy_ = true;
         if (editsFiles)
             ctx_.document->setFileEditInProgress(true);
@@ -587,7 +600,7 @@ private:
             };
         run->popup = ctx_.host->showProgress(std::move(request));
         progress_ = run;
-        worker_->run([result, run, work = std::move(work)] {
+        workers().run([result, run, work = std::move(work)] {
             if constexpr (cancellable)
                 result->emplace(work(run->progress));
             else
@@ -832,6 +845,7 @@ private:
     }
 
     AppContext& ctx_;
+    FolderCounts counts_;
     std::map<fs::path, bool> marked_;
     bool busy_ = false;
     std::shared_ptr<FileProgress> progress_;

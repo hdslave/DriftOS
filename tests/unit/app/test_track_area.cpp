@@ -458,6 +458,9 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     fs::create_directories(lib / "Samples" / "Drums");
     writeWav(lib / "Samples" / "Drums" / "kick.wav", 4410);
     writeWav(lib / "Samples" / "Drums" / "snare.wav", 2205);
+    std::ofstream(lib / "Samples/Drums/kick.wav.dat") << "sidecar";
+    std::ofstream(lib / "Samples/Drums/.hidden.wav") << "hidden";
+    std::ofstream(lib / "Samples/Drums/notes.txt") << "notes";
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
     Area a(&samples);
 
@@ -466,6 +469,10 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(v != nullptr);
     REQUIRE(v->rows.size() == 1); // the library location
     CHECK(v->assignedEmpty);
+    REQUIRE(v->folderCount);
+    CHECK(v->folderCount(0).empty());
+    samples.workers().drain();
+    CHECK(v->folderCount(0) == "3"); // Samples, Recordings and RenderedAudio
     auto rowOf = [&](std::string_view name) {
         const auto* b = a.view<gui::screens::BrowseView>("browse");
         for (std::size_t i = 0; i < b->rows.size(); ++i)
@@ -476,6 +483,9 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(a.cmd("browse.toggle", 0, 0));
     REQUIRE(rowOf("Samples") > 0);
     REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    REQUIRE(v->folderCount(rowOf("Drums")).empty());
+    samples.workers().drain();
+    REQUIRE(v->folderCount(rowOf("Drums")) == "2"); // exclude dotfiles, sidecars and non-audio files
     REQUIRE(a.cmd("browse.toggle", rowOf("Drums"), 0));
     const int kick = rowOf("kick.wav");
     REQUIRE(kick > 0);

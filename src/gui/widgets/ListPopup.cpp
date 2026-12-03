@@ -310,9 +310,9 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             m.focused = r == focus_;
             m.current = row.item == req_.current;
             m.disabled = ! it.enabled;
-            m.value = it.detail;
-            if (! it.detail.empty())
-                m.valueX = b.w - 120.0f;
+            m.value = req_.rowDetail ? req_.rowDetail(row.item) : it.detail;
+            if (! m.value.empty())
+                m.valueX = b.w - 160.0f;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(row.item) ? 24.0f : 72.0f;
         }

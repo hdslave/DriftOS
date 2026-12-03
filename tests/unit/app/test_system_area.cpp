@@ -21,6 +21,8 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 
@@ -233,7 +235,10 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-protected-library");
     fs::create_directories(root / "System");
     const auto sample = root / "System" / "protected.wav";
-    { std::ofstream(sample) << "fixture"; }
+    std::ofstream(sample) << "fixture";
+    std::ofstream(sample.string() + ".dat") << "sidecar";
+    std::ofstream(root / "System" / ".hidden.wav") << "hidden";
+    fs::create_directories(root / "System" / "Hidden.sixteen");
     app::Document document({.dataDir = root, .resume = false, .autosave = false});
     app::AppContext context;
     context.document = &document;
@@ -254,6 +259,13 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     REQUIRE(shell.textKey(gui::TextKey::End));
     REQUIRE(hasText("System/"));
     REQUIRE(hasText("SYSTEM"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (! hasText("SYSTEM  1") && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        app.router().frame(++now);
+    }
+    REQUIRE(hasText("SYSTEM  1"));
     REQUIRE(shell.textKey(gui::TextKey::Return)); // System
     REQUIRE(hasText("PROTECTED: WHY?"));
     CHECK_FALSE(hasText("NEW FOLDER"));

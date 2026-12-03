@@ -105,6 +105,8 @@ public:
         return searchIn(locations_, text, maxResults);
     }
 
+    // Count exactly the visible direct children without probing audio headers or sorting.
+    static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot);
     static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder);
     static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults);
 

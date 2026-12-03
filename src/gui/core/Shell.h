@@ -94,6 +94,7 @@ public:
     void bindStrip(const StripSpec*) override;
     void showToast(std::string_view text) override;
     Toast* showToast(ToastRequest) override;
+    void requestRedraw() override { changedSinceFrame_ = true; }
     void showList(ListRequest) override;
     void showOptionList(std::string_view key) override;
     void showSetting(SettingRequest) override;

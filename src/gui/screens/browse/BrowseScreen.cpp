@@ -147,6 +147,8 @@ public:
         m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
         m.loadingRow = v != nullptr ? v->loadingRow : -1;
+        if (v != nullptr)
+            m.folderCount = v->folderCount;
         ListTable::draw(dl, ctx, m);
     }
 
