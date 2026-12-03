@@ -17,6 +17,7 @@
 
 #include "gui/core/ScreenHost.h"
 
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -79,6 +80,7 @@ struct AppContext
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
     std::function<void()> exitToBootmenu;
+    std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };

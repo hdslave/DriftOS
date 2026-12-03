@@ -16,6 +16,7 @@
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/library/AudioFile.h"
 #include "services/library/FileOps.h"
+#include "services/library/Locations.h"
 #include "services/library/Workers.h"
 #include "services/interop/sp16/StockDisk.h"
 
@@ -66,7 +67,7 @@ public:
         std::vector<Entry> entries {{"LIBRARY", [this, root] { folder(root, root, false); }}};
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
-                if (volume.removable && ! volume.mountPoint.empty())
+                if ((volume.removable || volume.id == "internal") && ! volume.mountPoint.empty())
                     entries.push_back({volume.label, [this, path = fs::path(volume.mountPoint), ro = volume.readOnly] {
                         folder(path, path, ro);
                     }});
@@ -74,7 +75,35 @@ public:
         return true;
     }
 
+    bool trashSample(const fs::path& file, std::function<void()> done)
+    {
+        if (busy_ || ctx_.document == nullptr || ctx_.host == nullptr ||
+            ! services::library::isAudioFileName(file.filename().string()))
+            return false;
+        const auto root = writableRoot(file);
+        if (root.empty())
+        {
+            ctx_.host->showToast("This sample is on a read-only or unavailable location");
+            return false;
+        }
+        reviewTrash(file, root, std::move(done));
+        return true;
+    }
+
 private:
+    fs::path writableRoot(const fs::path& file) const
+    {
+        const auto inside = [&file](const fs::path& root) {
+            return ! root.empty() && services::library::safeRelativePath(file.lexically_relative(root).generic_string());
+        };
+        if (ctx_.platform != nullptr)
+            for (const auto& volume : ctx_.platform->storage().volumes())
+                if ((volume.removable || volume.id == "internal") && inside(volume.mountPoint))
+                    return volume.readOnly ? fs::path {} : fs::path(volume.mountPoint);
+        const auto data = ctx_.document->projectsDir().parent_path();
+        return inside(data) ? data : fs::path {};
+    }
+
     void list(std::string_view title, std::vector<Entry> entries)
     {
         auto items = std::make_shared<std::vector<Entry>>(std::move(entries));
@@ -307,7 +336,7 @@ private:
             for (const auto& volume : ctx_.platform->storage().volumes())
             {
                 const auto root = fs::path(volume.mountPoint);
-                if (! volume.removable || root.empty())
+                if ((! volume.removable && volume.id != "internal") || root.empty())
                     continue;
                 std::error_code ec;
                 for (const auto& candidate : {root / "PIONEER DJ SAMPLER" / "Projects",
@@ -470,7 +499,7 @@ private:
         });
     }
 
-    void reviewTrash(const fs::path& file, const fs::path& root)
+    void reviewTrash(const fs::path& file, const fs::path& root, std::function<void()> done = {})
     {
         const auto scan = catalog();
         const libfiles::Change selected {file, {}};
@@ -478,7 +507,7 @@ private:
             return info("FILE IN USE", {"The open project links to " + file.filename().string()});
         job<libfiles::References>("CHECK PROJECT REFERENCES", [scan, selected] {
             return libfiles::references(scan, {&selected, 1});
-        }, [this, scan, selected, root](const auto& result) {
+        }, [this, scan, selected, root, done = std::move(done)](const auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             if (! result.value().native.empty() || ! result.value().stock.empty() || ! result.value().recovery.empty())
@@ -487,7 +516,9 @@ private:
                 const auto& names = ! refs.native.empty() ? refs.native : ! refs.stock.empty() ? refs.stock : refs.recovery;
                 return info("FILE IN USE", {names.front().filename().string()});
             }
-            confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, scan, root, selected] {
+            confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, scan, root, selected, done] {
+                if (writableRoot(selected.source).empty())
+                    return ctx_.host->showToast("This location is no longer writable");
                 if (libfiles::uses(ctx_.bus->project().samples, scan.roots, {&selected, 1}))
                     return ctx_.host->showToast("The open project now uses this file");
                 job<void>("MOVE TO TRASH", [scan, selected, root] {
@@ -497,11 +528,17 @@ private:
                     if (! refs.value().native.empty() || ! refs.value().stock.empty() || ! refs.value().recovery.empty())
                         return base::Result<void>::failure("A project now uses this file");
                     return libfiles::trash(root, selected.source);
-                }, [this, selected, root](const auto& moved) {
+                }, [this, selected, root, done](const auto& moved) {
                     if (moved)
                         marked_.erase(selected.source);
                     ctx_.host->showToast(moved ? "Moved to Trash" : moved.error().message);
-                    folder(selected.source.parent_path(), root, false);
+                    if (done)
+                    {
+                        if (moved)
+                            done();
+                    }
+                    else
+                        folder(selected.source.parent_path(), root, false);
                 }, true);
             });
         });
@@ -554,6 +591,10 @@ void registerFilesApp(UiRouter& router, AppContext& context)
 {
     auto files = std::make_shared<Files>(context);
     router.addFrame([files](double) { files->frame(); });
+    context.trashSample = [weak = std::weak_ptr<Files>(files)](const fs::path& file, std::function<void()> done) {
+        const auto service = weak.lock();
+        return service && service->trashSample(file, std::move(done));
+    };
     router.addCommand("system.files", [files](const gui::UiCommand&) { return files->open(); });
 }
 } // namespace app

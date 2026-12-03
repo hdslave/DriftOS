@@ -144,7 +144,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         nodes.clear();
         focus = -1;
         values[kFilterType] = 1;
-        for (const auto& e : library().searchNow(text))
+        for (const auto& e : library().searchNow(query))
             if (! e.folder)
                 nodes.push_back(nodeOf(e, 0));
         if (nodes.empty())
@@ -390,6 +390,31 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return true;
     }
 
+    bool trash(int row)
+    {
+        if (! validRow(row) || pendingLoads != 0 || ! sh.ctx.trashSample)
+            return false;
+        const auto& node = nodes[static_cast<std::size_t>(row)];
+        if (node.folder || node.message)
+            return false;
+        const auto file = node.file;
+        host()->preview().stop();
+        return sh.ctx.trashSample(file, [weak = weak_from_this(), file] {
+            if (auto part = weak.lock())
+            {
+                if (! part->query.empty())
+                    part->search(part->query);
+                else
+                {
+                    std::erase_if(part->nodes, [&file](const Node& item) { return ! item.folder && item.file == file; });
+                    part->focusRow(-1);
+                    part->view.focusRow = -1;
+                    ++part->view.focusSerial;
+                }
+            }
+        });
+    }
+
     const gui::screens::BrowseView* fill()
     {
         if (host() == nullptr)
@@ -423,6 +448,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.title = title;
         view.freeSpace = freeSpace;
         view.assignedEmpty = assigned.empty();
+        view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
         view.previewing = pv.enabled() && validRow(focus) && ! pv.playing().empty() &&
                           pv.playing() == nodes[static_cast<std::size_t>(focus)].file;
@@ -519,6 +545,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
         return true;
     });
     on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, c.b, c.c); });
+    on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {
         return domain::unloadSample(p.sh.bus(), p.sh.scene(), c.a & (base::kTracks - 1));
     });

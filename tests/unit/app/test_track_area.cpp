@@ -1086,3 +1086,33 @@ TEST_CASE("track area: the analog filter controller shows its knobs without comp
     CHECK_FALSE(drew("TRANSFER"));
     CHECK_FALSE(drew("GR"));
 }
+
+TEST_CASE("track area: BROWSE dispatches Trash for the selected file and refreshes the list", "[app][track]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-browse-trash";
+    fs::create_directories(lib / "Samples");
+    const auto file = lib / "Samples" / "trash-fixture.wav";
+    writeWav(file, 3000);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    std::function<void()> complete;
+    a.ctx.trashSample = [&](const fs::path& selected, std::function<void()> done) {
+        CHECK(selected == file);
+        complete = std::move(done);
+        return true;
+    };
+    REQUIRE(a.cmd("browse.search.trash-fixture"));
+    const auto* view = a.view<gui::screens::BrowseView>("browse");
+    REQUIRE(view != nullptr);
+    REQUIRE(view->canTrash);
+    REQUIRE(view->rows.size() == 1);
+    REQUIRE(view->rows.front().kind == gui::TreeRowModel::Kind::File);
+    CHECK_FALSE(a.cmd("browse.trash", -1));
+    REQUIRE(a.cmd("browse.trash", 0));
+    REQUIRE(complete);
+    REQUIRE(fs::remove(file));
+    complete();
+    view = a.view<gui::screens::BrowseView>("browse");
+    REQUIRE(view->rows.size() == 1);
+    CHECK(view->rows.front().kind == gui::TreeRowModel::Kind::Message);
+}

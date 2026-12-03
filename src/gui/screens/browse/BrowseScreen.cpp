@@ -231,7 +231,7 @@ public:
             st.disabled = empty || filterText();
             break;
         case kRailUnload:
-            st.disabled = empty;
+            st.disabled = empty && ! canTrash(v);
             break;
         default:
             break;
@@ -267,6 +267,12 @@ public:
 private:
     static constexpr TreeRowModel kUnavailable {0, TreeRowModel::Kind::Message, "Library not available", {}, {},
                                                 false, false, true};
+
+    bool canTrash(const BrowseView* v) const
+    {
+        return v != nullptr && v->canTrash && focus_ >= 0 && static_cast<std::size_t>(focus_) < v->rows.size() &&
+               v->rows[static_cast<std::size_t>(focus_)].kind == TreeRowModel::Kind::File;
+    }
 
     const BrowseView* view() const noexcept { return host_->viewAs<BrowseView>("browse"); }
     int rowCount() const noexcept
@@ -381,13 +387,23 @@ private:
             if (v != nullptr && ! v->assignedEmpty && ! filterText())
                 host_->command({"browse.open", t0, 0, 0});
             break;
-        case kRailUnload: // UNLOAD: at once, undoable, with a toast (UID-683)
-            if (v != nullptr && ! v->assignedEmpty)
-            {
-                host_->command({"browse.unload", t0, 0, 0});
-                host_->showToast("Unloaded");
-            }
+        case kRailUnload:
+        {
+            ListRequest request;
+            request.title = "SAMPLE ACTIONS";
+            request.items = {{"UNLOAD TRACK", {}, {}, 0, v != nullptr && ! v->assignedEmpty},
+                             {"MOVE TO TRASH", {}, {}, 1, canTrash(v)}};
+            auto* host = host_;
+            const int selected = focus_;
+            request.onChoose = [host, t0, selected](int, const ListItem& item) {
+                if (item.value == 1)
+                    host->command({"browse.trash", selected, 0, 0});
+                else if (host->command({"browse.unload", t0, 0, 0}))
+                    host->showToast("Unloaded");
+            };
+            host_->showList(std::move(request));
             break;
+        }
         default:
             break;
         }
@@ -409,7 +425,7 @@ constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYP
                                         {RailItemSpec::Kind::Toggle, "PREVIEW"},
                                         {RailItemSpec::Kind::Button, "SETTING"},
                                         {RailItemSpec::Kind::Button, "ASSIGNED SAMPLE"},
-                                        {RailItemSpec::Kind::Button, "UNLOAD"}};
+                                        {RailItemSpec::Kind::Button, "SAMPLE ACTIONS"}};
 } // namespace
 
 void registerBrowse(ScreenRegistry& screens, BodyRegistry& bodies)

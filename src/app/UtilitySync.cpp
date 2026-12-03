@@ -4,6 +4,7 @@
 #include "edit/CommandBus.h"
 #include "engine/bridge/EngineBridge.h"
 #include "params/Params.h"
+#include "model/RibbonLaw.h"
 
 #include <cmath>
 
@@ -30,7 +31,7 @@ UtilitySync::Config UtilitySync::wanted() const
                 p.top = static_cast<float>(item.top);
             }
     }
-    c.applyTo = static_cast<int>(std::lround(settings_.get("ribbon.applyTo", 0)));
+    c.applyTo = static_cast<int>(std::lround(settings_.get("ribbon.applyTo", model::ribbon::kDefaultApplyTo)));
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
     return c;

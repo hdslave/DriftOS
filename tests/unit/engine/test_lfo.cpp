@@ -92,7 +92,7 @@ TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYN
         const auto d = model::lfo::divisions(table);
         const int n = static_cast<int>(d.size());
         INFO("table " << static_cast<int>(table));
-        CHECK(model::lfo::syncDivisionIndex(0, table) == 0);
+        CHECK(model::lfo::syncDivisionIndex(0, table) == (table == SyncTable::Steps ? 2 : 0));
         CHECK(model::lfo::syncDivisionIndex(127, table) == n - 1);
         for (int i = 0; i < n; ++i)
         {
@@ -101,10 +101,10 @@ TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYN
                 CHECK(d[static_cast<std::size_t>(i)].quarters < d[static_cast<std::size_t>(i - 1)].quarters);
         }
     }
-    // The manual's step counts (a step = 0.25 quarter): 128 steps … 1/2 step, the default table.
+    // Native extensions followed by the stock step counts (a step = 0.25 quarter).
     const auto steps = model::lfo::divisions(SyncTable::Steps);
-    REQUIRE(steps.size() == 12u);
-    constexpr double counts[] = {128, 64, 48, 32, 16, 12, 8, 4, 3, 2, 1, 0.5};
+    REQUIRE(steps.size() == 14u);
+    constexpr double counts[] = {512, 256, 128, 64, 48, 32, 16, 12, 8, 4, 3, 2, 1, 0.5};
     for (std::size_t i = 0; i < steps.size(); ++i)
         CHECK(steps[i].quarters == counts[i] * 0.25);
     CHECK(model::lfo::syncQuarters(127) == 0.125);
@@ -115,7 +115,7 @@ TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYN
     CHECK(model::lfo::phase01(64) == 0.5f);
     CHECK(model::lfo::phase01(127) < 1.0f);
     // The catalogue's knob ranges and defaults are the law's.
-    CHECK(params::spec(params::ParamId::LfoSpeed).maxValue == static_cast<double>(model::lfo::kKnobMax));
+    CHECK(params::spec(params::ParamId::LfoSpeed).maxValue == static_cast<double>(model::lfo::kSteps512));
     CHECK(params::spec(params::ParamId::LfoSpeed).defaultValue == 21.0);
     CHECK(params::spec(params::ParamId::LfoShape).maxValue == static_cast<double>(engine::mod::kLfoShapes - 1));
 }

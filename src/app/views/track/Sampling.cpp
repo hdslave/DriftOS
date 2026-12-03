@@ -94,7 +94,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::vector<Take> takes; // unsaved, one per (scene, track) at most
     int liveTrack = -1, liveScene = 0;
     bool liveUnsaved = false;
+    bool normalizing = false;
     std::string liveSample;       // the live take's sample id once on its track ("" = not yet)
+    std::vector<std::string> liveVersions; // original and normalized copies for undo/redo
     model::Playback livePlayback; // its track before the take (UNLOAD)
     model::SliceSettings liveSlices;
     bool armRequested = false; // LIVE ARM sent, the engine not armed on it yet
@@ -289,6 +291,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         liveTrack = -1;
         liveUnsaved = false;
         liveSample.clear();
+        liveVersions.clear();
     }
 
     fs::path recordings() const
@@ -391,6 +394,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         std::erase_if(takes, [&](const Take& o) { return o.scene == scene && o.track == track; });
         if (live)
         {
+            liveVersions.clear();
             livePlayback = t.playback;
             liveSlices = t.slices;
         }
@@ -470,6 +474,110 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return f;
     }
 
+    static float normalizationGain(const dsp::SampleBuffer& sample, int channels, std::int64_t start,
+                                   std::int64_t length)
+    {
+        float peak = 0;
+        for (int channel = 0; channel < channels; ++channel)
+            for (std::int64_t i = start; i < start + length; ++i)
+                peak = std::max(peak, std::abs(sample.ch[channel][i]));
+        return peak > 0 ? 1.0f / peak : 0.0f;
+    }
+
+    bool normalizeLive()
+    {
+        if (normalizing || liveTrack < 0 || liveSample.empty() || sh.ctx.samples == nullptr ||
+            ! plays(liveScene, liveTrack, liveSample))
+            return false;
+
+        const base::SceneIndex scene {liveScene};
+        const base::TrackIndex track {liveTrack};
+        auto& samples = *sh.ctx.samples;
+        auto buffer = lib::SampleHandle::retain(samples.tracks().current(scene, track));
+        const auto dir = recordings();
+        if (! buffer || dir.empty())
+            return false;
+        const auto original = liveSample;
+        const auto* ref = sh.project().sample(original);
+        const auto file = freeFile(dir, safeName(ref != nullptr ? ref->name : "TAKE") + " NORM");
+        enum class Output { Failed, Silent, Written };
+        auto output = std::make_shared<Output>(Output::Failed);
+        normalizing = true;
+        samples.workers().run(
+            [buffer = std::move(buffer), file, output] {
+                const int channels = buffer->channels > 1 ? 2 : 1;
+                const float gain = normalizationGain(*buffer.get(), channels, 0, buffer->frames);
+                if (gain == 0)
+                {
+                    *output = Output::Silent;
+                    return;
+                }
+                // Use one gain for the take and its margins, including frames reached by LIVE NUDGE.
+                const bool written = writeWav(file, buffer->sampleRate, channels, buffer->frames,
+                                    [&](std::int64_t at, int count, float* left, float* right) {
+                    for (int i = 0; i < count; ++i)
+                    {
+                        left[i] = buffer->ch[0][at + i] * gain;
+                        right[i] = buffer->ch[channels - 1][at + i] * gain;
+                    }
+                    return true;
+                });
+                if (written)
+                    *output = Output::Written;
+            },
+            [weak = weak_from_this(), file, output, scene, track, original] {
+                const auto part = weak.lock();
+                if (! part)
+                    return;
+                if (*output != Output::Written)
+                {
+                    part->normalizing = false;
+                    part->sh.toast(*output == Output::Silent ? "The take is silent" : "The normalized take could not be saved");
+                    return;
+                }
+                part->sh.ctx.samples->pool().request(
+                    {file, base::kEngineRate, true},
+                    [weak, file, scene, track, original](base::Result<lib::SampleHandle> loaded, const lib::LoadInfo& info) {
+                        const auto owner = weak.lock();
+                        if (! owner)
+                            return;
+                        owner->normalizing = false;
+                        if (loaded && owner->liveScene == scene.value() && owner->liveTrack == track.value() &&
+                            owner->liveSample == original && owner->plays(scene.value(), track.value(), original))
+                        {
+                            auto& tracks = owner->sh.ctx.samples->tracks();
+                            domain::SampleLoad load;
+                            load.ref = tracks.refFor(file, info);
+                            load.frames = loaded.value()->frames;
+                            load.resetSlices = false;
+                            load.keepRegion = true;
+                            if (domain::assignSample(owner->sh.bus(), scene.value(), track.value(), load))
+                            {
+                                tracks.sync(owner->sh.project(), scene, track, base::kEngineRate);
+                                if (owner->liveVersions.empty())
+                                    owner->liveVersions.push_back(original);
+                                if (std::find(owner->liveVersions.begin(), owner->liveVersions.end(), load.ref.id) ==
+                                    owner->liveVersions.end())
+                                    owner->liveVersions.push_back(load.ref.id);
+                                owner->liveSample = load.ref.id;
+                                if (auto* take = owner->takeOf(scene.value(), track.value()))
+                                {
+                                    take->file = file;
+                                    take->sample = load.ref.id;
+                                }
+                                owner->sh.toast("Take normalized");
+                                return;
+                            }
+                        }
+                        std::error_code ec;
+                        fs::remove(file, ec);
+                        if (! loaded)
+                            owner->sh.toast("The normalized take could not be loaded");
+                    });
+            });
+        return true;
+    }
+
     bool edit(int scene, int track, Edit op, std::string_view name = {}, bool replace = false)
     {
         scene &= base::kScenes - 1;
@@ -520,13 +628,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         float gain = 1.0f;
         if (op == Edit::Normalize)
         {
-            float peak = 0;
-            for (int c = 0; c < channels; ++c)
-                for (std::int64_t i = start; i < start + length; ++i)
-                    peak = std::max(peak, std::abs(b->ch[c][i]));
-            if (peak <= 0.0f)
+            gain = normalizationGain(*b, channels, start, length);
+            if (gain == 0)
                 return false;
-            gain = 1.0f / peak;
         }
         const auto rampAt = [&](std::int64_t i) {
             if (i < start || i >= start + length)
@@ -569,8 +673,24 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         // The live take off its track (another sample there now): no more loop triggers of it.
         if (liveTrack >= 0 && ! liveSample.empty() && ! plays(liveScene, liveTrack, liveSample))
         {
-            control(ControlId::LiveUnload, 0, false, liveTrack);
-            forgetLive();
+            const auto& id = sh.project().scenes[static_cast<std::size_t>(liveScene)]
+                                 .tracks[static_cast<std::size_t>(liveTrack)].playback.sample;
+            if (std::find(liveVersions.begin(), liveVersions.end(), id) != liveVersions.end())
+            {
+                liveSample = id;
+                if (auto* take = takeOf(liveScene, liveTrack))
+                    if (const auto* ref = sh.project().sample(id))
+                        if (const auto file = lib::resolveSamplePath(ref->path, sh.ctx.samples->tracks().roots()))
+                        {
+                            take->file = *file;
+                            take->sample = id;
+                        }
+            }
+            else
+            {
+                control(ControlId::LiveUnload, 0, false, liveTrack);
+                forgetLive();
+            }
         }
         if (auto* host = sh.ctx.host) // the tiles' UNSAVED TAKE badge, HOME's swap guard
         {
@@ -650,6 +770,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 view.unsaved |= 1u << t.track;
         view.liveTrack = liveScene == scene ? liveTrack : -1;
         view.liveUnsaved = liveUnsaved && view.liveTrack >= 0;
+        view.liveCanNormalize = view.liveTrack >= 0 && ! liveSample.empty() && ! normalizing;
         view.settings = settings;
         if (sh.ctx.engine != nullptr)
         {
@@ -794,6 +915,7 @@ void registerSampling(UiRouter& r, Shared& sh)
                                   "UNLOAD TAKE");
         return true;
     });
+    r.addCommand("live.normalize", [part](const gui::UiCommand&) { return part->normalizeLive(); });
     r.addCommand("live.save", [part](const gui::UiCommand&) {
         if (part->liveTrack < 0)
             return false;

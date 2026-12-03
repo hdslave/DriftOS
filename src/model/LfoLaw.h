@@ -21,10 +21,19 @@ namespace model::lfo
 {
 constexpr float kMinHz = 0.01f, kMaxHz = 40.0f;
 constexpr float kKnobMax = 127.0f;
+// Reserved native values keep every existing 0–127 project's tempo division intact.
+constexpr int kSteps256 = 128, kSteps512 = 129;
+constexpr bool extendedSpeed(double value) noexcept { return value == kSteps256 || value == kSteps512; }
+constexpr float clampSpeed(float knob) noexcept
+{
+    return extendedSpeed(knob) ? knob : (!(knob >= 0.0f) ? 0.0f : (knob > kKnobMax ? kKnobMax : knob));
+}
+constexpr float stockSpeed(float knob) noexcept { return extendedSpeed(knob) ? 0.0f : clampSpeed(knob); }
+
 
 inline float speedHz(float knob) noexcept
 {
-    const float v = ! (knob >= 0.0f) ? 0.0f : (knob > kKnobMax ? kKnobMax : knob);
+    const float v = stockSpeed(knob);
     return kMinHz * std::exp2(v / kKnobMax * 11.965784284662087f); // log2(4000): 0 → 0.01 Hz, 127 → 40 Hz
 }
 
@@ -37,8 +46,8 @@ struct SyncDivision
 enum class SyncTable : std::uint8_t { Steps, Musical };
 
 // The manual's step counts, longest first (a step = 1/16 note = 0.25 quarter).
-inline constexpr std::array<SyncDivision, 12> kStepDivisions {{
-    {32.0, "128"}, {16.0, "64"}, {12.0, "48"}, {8.0, "32"}, {4.0, "16"}, {3.0, "12"},
+inline constexpr std::array<SyncDivision, 14> kStepDivisions {{
+    {128.0, "512"}, {64.0, "256"}, {32.0, "128"}, {16.0, "64"}, {12.0, "48"}, {8.0, "32"}, {4.0, "16"}, {3.0, "12"},
     {2.0, "8"},    {1.0, "4"},   {0.75, "3"},  {0.5, "2"},  {0.25, "1"}, {0.125, "1/2"},
 }};
 // v1's musical divisions, longest first (03-ui/enumerations.md "Speed, sync"; ours).
@@ -58,16 +67,23 @@ constexpr std::span<const SyncDivision> divisions(SyncTable t) noexcept
 // The division a SPEED knob value selects in SYNC.
 constexpr int syncDivisionIndex(float knob, SyncTable t = SyncTable::Steps) noexcept
 {
-    const int n = static_cast<int>(divisions(t).size());
-    const float v = ! (knob >= 0.0f) ? 0.0f : (knob > kKnobMax ? kKnobMax : knob);
+    const int extension = t == SyncTable::Steps ? 2 : 0;
+    if (extension != 0 && extendedSpeed(knob))
+        return knob == kSteps512 ? 0 : 1;
+    const int n = static_cast<int>(divisions(t).size()) - extension;
+    const float v = stockSpeed(knob);
     const int i = static_cast<int>(v * static_cast<float>(n) / (kKnobMax + 1.0f));
-    return i < n ? i : n - 1;
+    return extension + (i < n ? i : n - 1);
 }
 // The lowest knob value of a division (the value the UI writes when it steps through the divisions).
 constexpr float syncDivisionKnob(int index, SyncTable t = SyncTable::Steps) noexcept
 {
-    const int n = static_cast<int>(divisions(t).size());
-    const int i = index < 0 ? 0 : (index >= n ? n - 1 : index);
+    const int extension = t == SyncTable::Steps ? 2 : 0;
+    if (extension != 0 && index < extension)
+        return index <= 0 ? kSteps512 : kSteps256;
+    const int n = static_cast<int>(divisions(t).size()) - extension;
+    const int legacyIndex = index - extension;
+    const int i = legacyIndex < 0 ? 0 : (legacyIndex >= n ? n - 1 : legacyIndex);
     const int k = (i * 128 + n - 1) / n; // ceil(i · 128 / n)
     return static_cast<float>(k);
 }

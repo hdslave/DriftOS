@@ -6,6 +6,7 @@
 #include "gui/core/Shell.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
+#include "model/RibbonLaw.h"
 
 #include <cmath>
 #include <string>
@@ -192,7 +193,7 @@ void SurfaceHost::readSettings()
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
     o.preCountBars = get("transport.preCount");
-    o.stripApplyTo = std::clamp(get("ribbon.applyTo"), 0, 2);
+    o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     router_.setOptions(o);

@@ -1,6 +1,7 @@
 #include "gui/screens/utility/SettingsColumns.h"
 
 #include "base/Compiler.h"
+#include "params/Display.h"
 
 #include <cmath>
 #include <cstdarg>
@@ -234,7 +235,7 @@ constexpr Setting kSettings[] = {
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
-    choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, 1),
+    choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
     choice("fx.restartLfoOnPlay", "RESTART FX LFOS ON PLAY", lOffOn, 1, Kind::Bool),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)

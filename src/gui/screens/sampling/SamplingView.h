@@ -40,6 +40,7 @@ struct SamplingView
     std::uint32_t unsaved = 0; // bit t = track t of the current scene
     int liveTrack = -1;
     bool liveUnsaved = false;
+    bool liveCanNormalize = false;
     double bpm = 120, ppq = 0;
     bool playing = false;
     std::array<float, kSamplingSettings> settings = kSamplingDefaults;

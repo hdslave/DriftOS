@@ -6,10 +6,12 @@
 #include "model/EnvTime.h"
 #include "model/LfoLaw.h"
 #include "model/Scales.h"
+#include "model/RibbonLaw.h"
 
 namespace params::display
 {
 namespace ampenv = ::model::ampenv;
 namespace lfo = ::model::lfo;
+namespace ribbon = ::model::ribbon;
 namespace scales = ::model::scales;
 } // namespace params::display

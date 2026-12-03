@@ -17,6 +17,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -305,4 +306,37 @@ TEST_CASE("live take: OPEN and CREATE NEW wait for the live take; a new project 
     CHECK(r.view().liveTrack == -1);
     CHECK_FALSE(r.cmd("sampling.discard", 1, 0));
     CHECK(r.cmd("scene.swap", 0, 2));
+}
+
+TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be undone")
+{
+    const auto lib = scratch("normalize");
+    Rig r(lib);
+    r.arm(0, 3);
+    r.finishLive();
+    const auto original = r.track(0, 3).playback;
+    REQUIRE(r.view().liveCanNormalize);
+    REQUIRE(r.cmd("live.normalize"));
+    CHECK_FALSE(r.cmd("live.normalize"));
+    r.settle(); // write the copy
+    r.settle(); // decode and install
+    r.settle();
+    const auto& normalized = r.track(0, 3).playback;
+    REQUIRE(normalized.sample != original.sample);
+    CHECK(normalized.start == original.start);
+    CHECK(normalized.length == original.length);
+    CHECK(normalized.loopStart == original.loopStart);
+    CHECK(r.view().liveUnsaved);
+    CHECK(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav"));
+    CHECK(fs::exists(lib / "Recordings" / "REC S01 T04 001 NORM.wav"));
+    const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
+    REQUIRE(buffer != nullptr);
+    float peak = 0.0f;
+    for (std::int64_t i = 0; i < buffer->frames; ++i)
+        peak = std::max(peak, std::abs(buffer->ch[0][i]));
+    CHECK(peak > 0.999f);
+    r.bus().undo();
+    r.router.frame(0);
+    CHECK(r.track(0, 3).playback.sample == original.sample);
+    CHECK(r.view().liveUnsaved);
 }

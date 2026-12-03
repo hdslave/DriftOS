@@ -1,6 +1,7 @@
 #include "services/interop/sp16/ProjectSidecar.h"
 
 #include "base/Sha256.h"
+#include "model/LfoLaw.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/TristanSidecar.h"
 #include "services/store/ModelCodec.h"
@@ -57,6 +58,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
             to.insertFx.back().plugin.state.clear();
     }
     to.masterKeyFollow = from.masterKeyFollow;
+    if (model::lfo::extendedSpeed(from.lfo.speed))
+        to.lfo.speed = from.lfo.speed;
     to.lfo.destination2 = from.lfo.destination2;
     to.lfo.depth2 = from.lfo.depth2;
     to.lfo.envelopeDestination = from.lfo.envelopeDestination;
@@ -91,6 +94,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
         auto& pattern = to.patterns[i];
         for (const auto& lock : from.patterns[i].locks)
             if ((lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6) ||
+                (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||
                 (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)))
                 pattern.setLock(lock);
     }

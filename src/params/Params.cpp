@@ -1,6 +1,7 @@
 #include "params/Params.h"
 #include "params/MasterKey.h"
 
+#include "model/LfoLaw.h"
 #include "model/Project.h"
 #include "model/Reflect.h"
 
@@ -356,6 +357,8 @@ double ParamSpec::clamp(double v) const noexcept
     if (std::isnan(v))
         return defaultValue;
     v = std::clamp(v, minValue, maxValue);
+    if (id == ParamId::LfoSpeed && v > static_cast<double>(model::lfo::kKnobMax))
+        v = std::round(v);
     return integral() ? std::round(v) : v;
 }
 
@@ -374,6 +377,8 @@ double ParamSpec::fromNormalised(double n) const noexcept
 double ParamSpec::fromMidi(int cc) const noexcept
 {
     const double c = std::clamp(cc, 0, 127);
+    if (id == ParamId::LfoSpeed)
+        return c;
     if (has(kBipolar) && minValue < 0 && maxValue > 0)
         return clamp(c >= 64 ? (c - 64) / 63.0 * maxValue : minValue * (64 - c) / 64.0);
     return clamp(minValue + c / 127.0 * (maxValue - minValue));
@@ -382,6 +387,8 @@ double ParamSpec::fromMidi(int cc) const noexcept
 int ParamSpec::toMidi(double v) const noexcept
 {
     v = clamp(v);
+    if (id == ParamId::LfoSpeed)
+        return static_cast<int>(std::lround(model::lfo::extendedSpeed(v) ? 0.0 : v));
     double c;
     if (has(kBipolar) && minValue < 0 && maxValue > 0)
         c = v >= 0 ? 64 + v / maxValue * 63 : 64 - v / minValue * 64;

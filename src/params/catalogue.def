@@ -186,7 +186,7 @@ APP_PARAM(SendAmount, APP_ON(Track, Send, amount, send.amount),
 // ---- LFO
 APP_PARAM(LfoSpeed, APP_ON(Track, Lfo, speed, lfo.speed),
     .key = "lfo.speed", .label = "SPEED", .shortLabel = "SPEED", .group = "LFO", .type = ParamType::Continuous,
-    .minValue = 0, .maxValue = 127, .defaultValue = 21, .coarseStep = 1, .fineStep = 0.1, .flags = kLockable, .midiCc = 60,
+    .minValue = 0, .maxValue = 129, .defaultValue = 21, .coarseStep = 1, .fineStep = 0.1, .flags = kLockable, .midiCc = 60,
     .scope = ParamScope::Track, .lockSlot = model::LockSlot::LfoSpeed)
 APP_PARAM(LfoDepth, APP_ON(Track, Lfo, depth, lfo.depth),
     .key = "lfo.depth", .label = "DEPTH", .shortLabel = "DEPTH", .group = "LFO", .type = ParamType::Integer,

@@ -28,6 +28,7 @@
 #include "params/Display.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -147,10 +148,19 @@ public:
         if (column == kColSpeed)
         {
             if (sync())
+            {
                 c.valueText = lfo::divisions(kSyncTable)[static_cast<std::size_t>(lfo::syncDivisionIndex(c.value, kSyncTable))]
                                   .label;
+                c.stepped = true;
+            }
             else
+            {
+                freeSpeedColumn_ = *c.spec;
+                freeSpeedColumn_.maxValue = lfo::kKnobMax;
+                c.spec = &freeSpeedColumn_;
+                c.value = lfo::stockSpeed(c.value);
                 c.fine = host_->state().shift;
+            }
         }
         else if (column == kColDestination)
         {
@@ -169,25 +179,35 @@ public:
             return false;
         const auto& state = host_->state();
         const int t = state.selectedTrack;
-        if (column == kColSpeed && state.shift && ! sync())
+        if (column == kColSpeed)
         {
             const auto scope = state.trackScope();
             auto& source = host_->values();
+            const bool tempoSync = sync();
+            const auto stepSpeed = [&](float value) {
+                if (! tempoSync)
+                    return std::clamp(spec.step(lfo::stockSpeed(value), detents, state.shift), 0.0f, lfo::kKnobMax);
+                const int count = static_cast<int>(lfo::divisions(kSyncTable).size());
+                const int index = lfo::syncDivisionIndex(value, kSyncTable);
+                return lfo::syncDivisionKnob(std::clamp(index + detents, 0, count - 1), kSyncTable);
+            };
+            const float speed = source.get("lfo.speed", scope);
             if (state.stepHeld > 0)
-                source.turnStepLocks("lfo.speed", scope, state.heldPatternSteps(), spec, detents, true);
+            {
+                for (auto steps = state.heldPatternSteps(); steps != 0; steps &= steps - 1)
+                {
+                    const int step = std::countr_zero(steps) + 1;
+                    float locked = speed;
+                    source.lockOf("lfo.speed", scope, step, locked);
+                    source.setLock("lfo.speed", scope, step, stepSpeed(locked));
+                }
+            }
             else
-                source.set("lfo.speed", scope, spec.step(source.get("lfo.speed", scope), detents, true));
+                source.set("lfo.speed", scope, stepSpeed(speed));
             return true;
         }
         if (state.stepHeld > 0)
             return false; // a held step: the shell's lock write
-        if (column == kColSpeed && sync())
-        {
-            const auto n = static_cast<int>(lfo::divisions(kSyncTable).size());
-            const int i = lfo::syncDivisionIndex(param("lfo.speed", 21), kSyncTable);
-            setTrackParam(*host_, "lfo.speed", t, lfo::syncDivisionKnob(std::clamp(i + detents, 0, n - 1), kSyncTable));
-            return true;
-        }
         if (column == kColDestination)
         {
             const auto* v = targets();
@@ -305,6 +325,7 @@ private:
     }
 
     ScreenHost* host_;
+    mutable ColumnSpec freeSpeedColumn_ {};
     mutable LfoGraph graph_ {};
     mutable bool focusSet_ = false, wasPlaying_ = false;
     mutable double anchorMs_ = 0, lastHit_ = -1e9;

@@ -302,7 +302,7 @@ TEST_CASE("lfo.stage: SYNC picks the step-count table by default, v1's musical t
     m.prepare();
     LfoParams p;
     p.sync = true;
-    p.speed = model::lfo::syncDivisionKnob(10); // "1" step
+    p.speed = model::lfo::syncDivisionKnob(12); // "1" step
     stage.setParams(0, 5, p);
     stage.process(stopped(), 0, {}, m);
     CHECK(stage.lfo(5).synced());
@@ -444,4 +444,20 @@ TEST_CASE("mod.sink: an LFO on an envelope field a step locks modulates the lock
     f.sink.modulate(track, ParamId::EnvVelocity, down);
     CHECK(f.rig->bank().modulated(track, AmpEnvField::Velocity, 90) == 70);
     CHECK(f.rig->bank().modulated(track, AmpEnvField::Velocity, 127) == 107);
+}
+
+TEST_CASE("lfo: longer sync divisions preserve every original knob value", "[lfo]")
+{
+    namespace law = model::lfo;
+    constexpr double legacy[] = {32.0, 16.0, 12.0, 8.0, 4.0, 3.0,
+                                 2.0, 1.0, 0.75, 0.5, 0.25, 0.125};
+    for (int i = 0; i <= 127; ++i)
+        CHECK(law::syncQuarters(static_cast<float>(i)) == legacy[i * 12 / 128]);
+    CHECK(law::syncQuarters(law::syncDivisionKnob(0)) == 128.0);
+    CHECK(law::syncQuarters(law::syncDivisionKnob(1)) == 64.0);
+    CHECK(law::speedHz(law::kSteps512) == law::speedHz(0));
+    const auto& speed = params::spec(params::ParamId::LfoSpeed);
+    CHECK(speed.fromMidi(127) == 127);
+    CHECK(speed.fromMidi(21) == 21);
+    CHECK(speed.toMidi(21) == 21);
 }

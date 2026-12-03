@@ -81,4 +81,5 @@ enum class ApplyTo : std::uint8_t
     SelectedTrack,
     AllTracks
 };
+inline constexpr int kDefaultApplyTo = static_cast<int>(ApplyTo::HeldPads);
 } // namespace model::ribbon

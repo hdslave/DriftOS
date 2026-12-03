@@ -48,7 +48,7 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
                               params::ParamId envelope, params::ParamId aftertouch) noexcept
 {
     LfoParams p;
-    p.speed = clampF(static_cast<float>(l.speed), 0.0f, model::lfo::kKnobMax);
+    p.speed = model::lfo::clampSpeed(static_cast<float>(l.speed));
     p.depth = knobByte(l.depth);
     p.phase = knobByte(l.phaseOffset);
     p.randomStart = knobByte(l.randomSeedCount);
@@ -149,7 +149,7 @@ void LfoStage::applyLocks(int track, const notes::LockSet* locks) noexcept
         if (locks != nullptr && locks->get(kLockSlots[k], v))
         {
             mask = static_cast<std::uint8_t>(mask | bit);
-            lk.value[k] = clampF(v, 0.0f, model::lfo::kKnobMax);
+            lk.value[k] = k == 0 ? model::lfo::clampSpeed(v) : clampF(v, 0.0f, model::lfo::kKnobMax);
             if (locks->change != nullptr && locks->change[kLockSlots[k]] != 0) // 1 Hold, 2 Glide (held)
                 hold = static_cast<std::uint8_t>(hold | bit);
         }

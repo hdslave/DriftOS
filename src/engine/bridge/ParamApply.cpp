@@ -60,7 +60,7 @@ bool lfo(Engine& e, Where w, ParamId id, float v) noexcept
     auto p = e.lfos().params(w.scene, w.track);
     switch (id)
     {
-        case ParamId::LfoSpeed: p.speed = v < 0.0f ? 0.0f : (v > model::lfo::kKnobMax ? model::lfo::kKnobMax : v); break;
+        case ParamId::LfoSpeed: p.speed = model::lfo::clampSpeed(v); break;
         case ParamId::LfoDepth: p.depth = clampTo<std::uint8_t>(v, 0, 127); break;      // lint-ok: the knob range
         case ParamId::LfoDepth2: p.depth2 = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: the signed second depth
         case ParamId::EnvelopeModDepth: p.envelopeDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth

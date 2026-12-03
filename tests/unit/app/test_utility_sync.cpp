@@ -15,6 +15,7 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     app::SettingsValues settings;
     edit::CommandBus bus;
     settings.attachProject(&bus);
+    CHECK(settings.get("ribbon.applyTo", 0) == 0.0f);
     app::UtilitySync sync(engine.bridge(), settings, &bus);
     const auto step = [&] {
         sync.frame();

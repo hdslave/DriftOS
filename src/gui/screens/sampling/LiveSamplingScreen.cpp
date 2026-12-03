@@ -4,7 +4,7 @@
 //   - Rail (compact, five items): REC (Rec Toggle: off / armed blinking — starts at the next pattern-quantize
 //     boundary — / recording), SOURCE (the sampler's input: the side's tag and the source; opens the SOURCE picker,
 //     gui/popups/SourcePicker.h, not while a take records), SOFT LIMITER, UNLOAD (the take leaves the track,
-//     undoable), SAVE (the take to SAVE TO; disabled with no take).
+//     undoable), LAST TAKE (SAVE or NORMALIZE; disabled with no take).
 //   - The RingView (gui/widgets/RingView.h: 6 bars back, 2 forward of NOW at 75 %, bar lines, the pending take
 //     region, the countdown chip) and the TakeStrip (LAST TAKE, its window offset by NUDGE, `NUDGE +12 ms`).
 //   - Knobs TRACK (live.track, the selected track on entry; SHIFT + knob 1 = SOURCE, SAMPLING/EDIT's, as the
@@ -158,9 +158,20 @@ public:
                 host_->showToast("Take unloaded");
             }
             return true;
-        case kRailSave: // to SAVE TO; the session toasts "Saved to Recordings/" or the failure
+        case kRailSave:
             if (hasTake())
-                host_->command({"live.save", static_cast<int>(std::lround(settings_.get(kLiveSaveTo))), 0, 0});
+            {
+                ListRequest request;
+                request.title = "LAST TAKE";
+                const auto* view = settings_.view();
+                request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view != nullptr && view->liveCanNormalize}};
+                auto* host = host_;
+                const int destination = static_cast<int>(std::lround(settings_.get(kLiveSaveTo)));
+                request.onChoose = [host, destination](int, const ListItem& item) {
+                    host->command({item.value == 1 ? "live.normalize" : "live.save", destination, 0, 0});
+                };
+                host_->showList(std::move(request));
+            }
             return true;
         default:
             return false;
@@ -308,7 +319,7 @@ constexpr RailItemSpec kRail[] = {{RailItemSpec::Kind::Toggle, "REC"},
                                   {RailItemSpec::Kind::Button, "SOURCE"},
                                   {RailItemSpec::Kind::Toggle, "SOFT LIMITER", {}, "project.softLimiter"},
                                   {RailItemSpec::Kind::Button, "UNLOAD"},
-                                  {RailItemSpec::Kind::Button, "SAVE"}};
+                                  {RailItemSpec::Kind::Button, "LAST TAKE"}};
 } // namespace
 
 void registerLiveSampling(ScreenRegistry& screens, BodyRegistry& bodies)

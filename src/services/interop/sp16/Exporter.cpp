@@ -1,5 +1,6 @@
 #include "services/interop/sp16/Exporter.h"
 
+#include "model/LfoLaw.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StockNames.h"
@@ -344,7 +345,11 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
 
     auto& l = out.lfo ? *out.lfo : out.lfo.emplace();
     const auto lp = path + kArrow + "LfoData.";
-    l.speed = orig.lfo && orig.lfo->speed && *orig.lfo->speed > 1.0 ? in.lfo.speed : in.lfo.speed / 127.0;
+    const double speed = model::lfo::extendedSpeed(in.lfo.speed) ? 0.0 : in.lfo.speed;
+    if (model::lfo::extendedSpeed(in.lfo.speed))
+        c.lost(lp + "speed", in.lfo.speed == model::lfo::kSteps512 ? "512" : "256", "128",
+               "long LFO divisions use the native sidecar", As);
+    l.speed = orig.lfo && orig.lfo->speed && *orig.lfo->speed > 1.0 ? speed : speed / 127.0;
     l.depth = in.lfo.depth;
     l.phaseOffset = in.lfo.phaseOffset;
     if (in.lfo.destination.empty())

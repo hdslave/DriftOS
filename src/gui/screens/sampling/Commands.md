@@ -22,6 +22,7 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `live.nudge` | frames | | | NUDGE turned: the take window slides and the loop follows (SMP-024) |
 | `live.unload` | scene | track | | UNLOAD: the live take leaves the track (undoable, SMP-025) |
 | `live.save` | SAVE TO | | | SAVE: the live take goes to SAVE TO (LIBRARY = `<library>/Recordings`). The session toasts `Saved to Recordings/` or the failure |
+| `live.normalize` | | | | LAST TAKE → NORMALIZE writes a peak-normalized copy on a worker and assigns it to the take’s track, preserving its playback region. |
 
 SELECTION START and SELECTION END are written straight to the track's `playback.start`, `playback.loopStart` and
 `playback.length` through the ParamSource, as v1 did.

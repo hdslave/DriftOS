@@ -384,10 +384,14 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     track.insertFx[2].type = model::EffectType::TapeEcho;
     track.lfo.envelopeDestination = "fx3.p1";
     track.lfo.envelopeDepth = 31;
+    track.lfo.sync = true;
+    track.lfo.speed = 129;
     source->settings.masterKey = 9;
     source->scenes[1].stockEnvelopeTiming = true;
     source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
+    source->scenes[0].patterns[0].setLock({1, 0, model::LockSlot::LfoSpeed, 128});
     auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("long LFO divisions") != std::string::npos);
     auto extra = makeProjectSidecar(*source, stock.tree);
     REQUIRE(extra);
     REQUIRE_FALSE(extra.value().empty());
@@ -402,7 +406,12 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     auto& archived = reread.value();
     auto project = importOf(archived.project);
     CHECK(project->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
+    CHECK(project->scenes[0].tracks[0].lfo.speed == 0);
     REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[0].lfo.speed == 129);
+    const auto* speedLock = project->scenes[0].patterns[0].lock(1, 0, model::LockSlot::LfoSpeed);
+    REQUIRE(speedLock != nullptr);
+    CHECK(speedLock->value == 128);
     CHECK(project->scenes[0].tracks[0].pan == 12);
     CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
