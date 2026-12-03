@@ -317,7 +317,7 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
             end = start + length;
             for (auto slot = start; slot < end; ++slot)
             {
-                const double value = std::bit_cast<float>(take(4));
+                const double value = static_cast<double>(std::bit_cast<float>(take(4)));
                 if (spec != nullptr && slot < kNativeSlots && std::isfinite(value))
                     lane.points.push_back({static_cast<double>(slot) / kSubsteps,
                                            spec->clamp(dest == 10 ? value / 100.0 : value)});
