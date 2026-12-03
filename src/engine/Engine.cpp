@@ -450,6 +450,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.playing = transport_.playing();
     feedAcc_.scene = b_->timing.scene;
     feedAcc_.pattern = b_->timing.pattern;
+    feedAcc_.patternStep = feedAcc_.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(feedAcc_.ppq)) : 0;
     feedAcc_.xfadePos = xfader_.position();
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();

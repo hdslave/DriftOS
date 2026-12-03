@@ -4,9 +4,8 @@
 #include "gui/core/Feeds.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
-
-#include <cmath>
 
 namespace app
 {
@@ -76,10 +75,8 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
     st.playing = feed != nullptr && feed->playing;
     if (feed != nullptr)
     {
-        // BAR : BEAT : STEP of the transport (4/4, 16th steps), 1-based.
-        const double ppq = feed->ppq > 0 ? feed->ppq : 0.0;
-        const auto steps = static_cast<long long>(std::floor(ppq * 4.0));
-        st.position.format("%03lld:%02lld:%02lld", steps / 16 + 1, steps / 4 % 4 + 1, steps % 4 + 1); // lint-ok: 4/4
+        const auto pos = model::musictime::toPosition(feed->patternStep * model::musictime::kQuartersPerStep);
+        st.position.format("%03d:%02d:%02d", pos.bar, pos.beat, pos.step);
     }
     st.masterGain = dsp::GainLaw::gain(p.settings.masterVolume);
 }

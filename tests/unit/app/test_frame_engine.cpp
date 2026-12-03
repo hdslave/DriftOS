@@ -3,13 +3,16 @@
 // saved selection reaches the engine, the ARRANGER shows the row the song plays, nudge / metronome reach the engine.
 #include "app/EngineHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -77,6 +80,45 @@ struct Rig
     const model::ProjectSettings& settings() const { return bus.project().settings; }
 };
 } // namespace
+
+TEST_CASE("Frame area + engine: the bar counter follows the running pattern through a loop")
+{
+    const bool partialBar = GENERATE(false, true);
+    const int length = partialBar ? 19 : 64;
+    auto p = model::newProject();
+    p->scenes[0].patterns[0].length = length;
+    Rig r(std::move(p));
+    gui::UiState ui;
+    const auto position = [&] {
+        const auto feed = r.host.feed();
+        app::fillUiState(ui, r.bus.project(), &feed);
+        return ui.position.view();
+    };
+    constexpr double stepPpq = model::musictime::kQuartersPerStep;
+    const double loopEnd = length * stepPpq;
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+    r.run(8);
+    CHECK(position() == "001:01:01");
+
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Locate, loopEnd - stepPpq));
+    r.run(4);
+    CHECK(position() == (partialBar ? "002:01:03" : "004:04:04"));
+
+    // Cross the loop in real playback, with the transport clock still advancing.
+    for (int i = 0; i < 16 && r.host.feed().ppq < loopEnd; ++i)
+        r.run(8);
+    REQUIRE(r.host.feed().ppq >= loopEnd);
+    CHECK(position() == "001:01:01");
+    r.run(96);
+    CHECK(position() == "001:01:02");
+
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Pause));
+    r.run(4);
+    CHECK(position() == "001:01:02");
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
+    r.run(4);
+    CHECK(position() == "001:01:01");
+}
 
 TEST_CASE("Frame area + engine: scene / pattern switches and the selection")
 {
