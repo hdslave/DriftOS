@@ -63,6 +63,19 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         linkGridSeq_ = seq;
         linkGrid_ = hub_.linkGrid();
     }
+    for (int p = 0; p < kMaxPorts; ++p)
+    {
+        auto& seen = generation_[static_cast<std::size_t>(p)];
+        const auto generation = hub_.generation(p);
+        if (seen != generation)
+        {
+            seen = generation;
+            changedPorts_ |= 1u << p;
+            queue_.discardPort(p);
+            for (int t = 0; t < base::kTracks; ++t)
+                releasePluginInput(t, p);
+        }
+    }
     queue_.collect(hub_, clock_, blockStart_, inputLatency());
     for (const DueEvent* d = queue_.begin(); d != queue_.end(); ++d)
         handle(*d);
@@ -228,12 +241,116 @@ void MidiStage::realtime(const DueEvent& d) noexcept
     }
 }
 
+void MidiStage::liftPluginPedal(int track, int channel, int port) noexcept
+{
+    auto& pedal = sustainPort_[static_cast<std::size_t>(track)];
+    if (pedal < 0 || (port >= 0 && port != pedal))
+        return;
+    notes::NoteEvent up {};
+    up.track = static_cast<std::uint8_t>(track);
+    up.channel = static_cast<std::uint8_t>(channel);
+    up.port = static_cast<std::uint8_t>(pedal);
+    up.source = notes::NoteSource::Midi;
+    up.kind = notes::NoteKind::Cc;
+    up.key = 64;
+    engine_->router().push(up);
+    pedal = -1;
+}
+
+void MidiStage::releasePluginInput(int track, int port) noexcept
+{
+    if (engine_ == nullptr)
+        return;
+    auto& router = engine_->router();
+    if (router.settings(router.scene(), track).type == model::TrackType::Plugin)
+    {
+        liftPluginPedal(track, inChannel(track) - 1, port);
+        router.releaseMidi(track, port);
+    }
+    else
+        sustainPort_[static_cast<std::size_t>(track)] = -1;
+}
+
+bool MidiStage::pluginInput(const MidiInEvent& e, int frame) noexcept
+{
+    if (engine_ == nullptr)
+        return false;
+    auto& router = engine_->router();
+    notes::NoteEvent msg {};
+    msg.source = notes::NoteSource::Midi;
+    msg.frame = static_cast<std::uint8_t>(frame);
+    msg.port = e.port;
+    msg.channel = static_cast<std::uint8_t>(channelOf(e.bytes[0]));
+    msg.key = e.bytes[1] & 127;
+    msg.velocity = e.bytes[2] & 127;
+    using notes::NoteKind;
+    switch (e.bytes[0] & 0xf0)
+    {
+        case 0x80: msg.kind = NoteKind::Off; break;
+        case 0x90: msg.kind = msg.velocity == 0 ? NoteKind::Off : NoteKind::On; break;
+        case 0xa0: msg.kind = NoteKind::PolyPressure; break;
+        case 0xb0:
+            msg.kind = msg.key == kCcAllNotesOff ? NoteKind::AllOff :
+                       msg.key == kCcAllSoundOff ? NoteKind::Choke : NoteKind::Cc;
+            msg.value = msg.velocity;
+            break;
+        case 0xc0: msg.kind = NoteKind::Program; break;
+        case 0xd0: msg.kind = NoteKind::Pressure; msg.value = msg.key / 127.0f; break;
+        case 0xe0:
+            msg.kind = NoteKind::Bend;
+            msg.value = static_cast<float>((msg.key | (msg.velocity << 7)) - 8192) / 4096.0f;
+            break;
+        default: return false;
+    }
+    bool mapped = false;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        if (inChannel(t) != msg.channel + 1 || router.settings(router.scene(), t).type != model::TrackType::Plugin)
+            continue;
+        mapped = true;
+        msg.track = static_cast<std::uint8_t>(t);
+        if (msg.kind == NoteKind::On)
+        {
+            if (router.pushMidi(t, frame, msg.key, msg.channel, msg.port, msg.velocity, msg.key - 60))
+                ++notesIn_;
+        }
+        else if (msg.kind != NoteKind::Off && router.push(msg))
+        {
+            if (msg.kind == NoteKind::Choke || msg.kind == NoteKind::AllOff)
+                router.forgetMidi(t);
+            if (msg.kind == NoteKind::Cc && msg.key == 64)
+                sustainPort_[static_cast<std::size_t>(t)] = msg.velocity >= 64 ? static_cast<std::int8_t>(msg.port) : -1;
+        }
+    }
+    return mapped;
+}
+
 void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
 {
     if (! in_[static_cast<std::size_t>(Enable::NoteCc)]) // IN NOTE/CC (A.1)
         return;
     const int type = e.bytes[0] & 0xF0, ch = channelOf(e.bytes[0]);
     const int d1 = e.bytes[1] & 127, d2 = e.bytes[2] & 127;
+    // Plug-in channels carry the full keyboard and its controllers, including bank select. A sample explicitly
+    // layered on the same channel can still receive its pitched notes, CCs and bend below.
+    const bool instrument = pluginInput(e, frame);
+    if (type == 0x80 || (type == 0x90 && d2 == 0))
+    {
+        if (engine_ != nullptr)
+            engine_->router().midiOff(frame, e.bytes[1] & 127, static_cast<std::uint8_t>(ch), e.port, e.bytes[2] & 127);
+        return;
+    }
+    if (instrument)
+    {
+        if (type == 0xb0 && (d1 == kCcScene || d1 == kCcPattern))
+        {
+            ++ccsIn_;
+            return;
+        }
+        if ((type == 0x90 && (d1 < kPitchedLow || d1 > kPitchedHigh)) ||
+            type == 0xa0 || type == 0xc0 || type == 0xd0)
+            return;
+    }
     if (remoteScene_ >= 0 &&
         blockStart_ + frame - remoteSceneAt_ > static_cast<std::int64_t>(kRemoteSelectWaitS * sampleRate_))
         remoteScene_ = -1; // the CC32 never came
@@ -241,8 +358,7 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
     {
         // A p.88: other MIDI is ignored while a CC0 waits for its CC32, except what only ends sound (nothing hangs).
         const bool select = type == 0xB0 && (d1 == kCcScene || d1 == kCcPattern);
-        const bool ends = type == 0x80 || (type == 0x90 && d2 == 0) ||
-                          (type == 0xB0 && (d1 == kCcAllNotesOff || d1 == kCcAllSoundOff));
+        const bool ends = type == 0xB0 && (d1 == kCcAllNotesOff || d1 == kCcAllSoundOff);
         if (! select && ! ends)
         {
             ++ignored_;
@@ -251,7 +367,6 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
     }
     switch (type)
     {
-        case 0x80:
         case 0x90: note(e, frame); return;
         case 0xB0: controlChange(ch, d1, d2, frame); return;
         case 0xE0: // pitch bend: the strip's PITCH mode, SAMPLE tracks of the channel (A.3)
@@ -274,11 +389,6 @@ void MidiStage::note(const MidiInEvent& e, int frame) noexcept
         return;
     auto& router = engine_->router();
     const int ch = channelOf(e.bytes[0]), key = e.bytes[1] & 127, vel = e.bytes[2] & 127;
-    if ((e.bytes[0] & 0xF0) == 0x80 || vel == 0)
-    {
-        router.midiOff(frame, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(ch), e.port);
-        return;
-    }
     const auto play = [&](int t, int semis) noexcept
     {
         if (router.pushMidi(t, frame, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(ch), e.port,

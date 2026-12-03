@@ -3,6 +3,7 @@
 #include "engine/Engine.h"
 #include "engine/ExchangeBits.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -45,6 +46,8 @@ void MidiStage::prepare(double sampleRate) noexcept
     noteMask_ = 0;
     padOutput_ = {};
     padChannelPressure_ = {};
+    sustainPort_.fill(-1);
+    changedPorts_ = 0;
     remoteScene_ = -1;
     activityAt_.fill(-(1LL << 40));
     for (int p = 0; p < kMaxPorts; ++p)
@@ -63,13 +66,20 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
         resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
         master_ = Master::Unknown;
     }
+    if (! output && which == Enable::NoteCc && ! on && enables[static_cast<std::size_t>(which)])
+        for (int t = 0; t < base::kTracks; ++t)
+            releasePluginInput(t);
     enables[static_cast<std::size_t>(which)] = on;
 }
 
 void MidiStage::setInChannel(int track, int channel) noexcept
 {
-    inChannel_[static_cast<std::size_t>(track & kTracksMask)] =
-        static_cast<std::int8_t>(channel < 0 ? 0 : (channel > kChannels ? kChannels : channel));
+    const int t = track & kTracksMask;
+    auto& mapped = inChannel_[static_cast<std::size_t>(t)];
+    const auto next = static_cast<std::int8_t>(std::clamp(channel, 0, kChannels));
+    if (mapped != next)
+        releasePluginInput(t);
+    mapped = next;
 }
 
 void MidiStage::setOutChannel(int track, int channel) noexcept
@@ -268,6 +278,13 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(sc[static_cast<std::size_t>(a)], sc[static_cast<std::size_t>(b)]);
     if (! live)
         return;
+    std::swap(sustainPort_[static_cast<std::size_t>(a)], sustainPort_[static_cast<std::size_t>(b)]);
+    // Receive channels belong to the lanes. Lift a moved pedal if its original release can no longer reach it.
+    if (inChannel(a) != inChannel(b))
+    {
+        liftPluginPedal(a, inChannel(b) - 1);
+        liftPluginPedal(b, inChannel(a) - 1);
+    }
     noteMask_ = exchangeBits(noteMask_, a, b);
     for (auto& pad : padOutput_)
         pad.track = exchangedTrack(pad.track, a, b);

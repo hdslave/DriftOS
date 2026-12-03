@@ -3,7 +3,9 @@
 //
 //   step 3  processIn   (MidiInApply.cpp) drain the ports, schedule at arrival + the fixed latency (InQueue), then
 //                       per due event in time order — Appendix A.3:
-//                         notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
+//                         PLUGIN receive channels deliver keyboard pitches 0–127 and channel messages to their
+//                         instruments. Low-key pad shortcuts and scene/pattern select use other channels.
+//                         On the sampler channels, notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
 //                         track of the channel at note − 48 (±12 under MASTER TEMPO); Note Off / On vel 0 releases
 //                         the notes the same (port, channel, key) started (NoteRouter::midiOff)
 //                         CCs of the catalogue's fixed map (params::forMidiCc; 21–23 over the track's sample, 46–51 /
@@ -149,6 +151,9 @@ private:
     void handle(const DueEvent& d) noexcept;
     void realtime(const DueEvent& d) noexcept;
     void channelMessage(const MidiInEvent& e, int frame) noexcept;
+    bool pluginInput(const MidiInEvent& e, int frame) noexcept;
+    void liftPluginPedal(int track, int channel, int port = -1) noexcept;
+    void releasePluginInput(int track, int port = -1) noexcept;
     void note(const MidiInEvent& e, int frame) noexcept;
     void controlChange(int ch, int cc, int value, int frame) noexcept;
     void applyCc(int scene, int track, int cc, int value) noexcept;
@@ -213,6 +218,8 @@ private:
     std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
     void publishPadChannelPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};
+    std::uint32_t changedPorts_ = 0;
+    std::array<std::int8_t, base::kTracks> sustainPort_ {}; // last pedal-down sender per plug-in lane, −1 = up
     int remoteScene_ = -1;
     std::int64_t remoteSceneAt_ = 0;
     float shownTempo_ = 0.0f;

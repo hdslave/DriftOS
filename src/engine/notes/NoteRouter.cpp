@@ -25,6 +25,7 @@ void NoteRouter::prepare()
 {
     heldPads_.fill(HeldPad {});
     heldMidi_.fill(HeldMidi {});
+    retryMidiOffs_ = false;
     latch_.fill(kNoNote);
     numEvents_ = numApplied_ = 0;
 }
@@ -82,7 +83,9 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
 {
     const int t = e.track;
     auto& latch = latch_[static_cast<std::size_t>(t)];
-    if (settings_[scene_][t].triggerMode == TriggerMode::Toggle)
+    const bool keyboard = pad < 0 && settings_[scene_][t].type == TrackType::Plugin;
+    e.gate = keyboard;
+    if (! keyboard && settings_[scene_][t].triggerMode == TriggerMode::Toggle)
     {
         if (pad >= 0)
             heldPads_[static_cast<std::size_t>(pad)] = HeldPad {}; // a TOGGLE lift does nothing
@@ -101,12 +104,16 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
     if (pad >= 0)
         heldPads_[static_cast<std::size_t>(pad)] = HeldPad {static_cast<std::int8_t>(t), e.semitones, e.noteId};
     else
+    {
         for (auto& h : heldMidi_)
             if (h.noteId == kNoNote)
             {
                 h = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
-                break;
+                return push(e);
             }
+        if (keyboard)
+            return false; // never start a plug-in note whose release we cannot pair
+    }
     return push(e);
 }
 
@@ -258,24 +265,58 @@ bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t c
     return pushLiveNote(e, -1);
 }
 
-void NoteRouter::midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port) noexcept
+void NoteRouter::forgetMidi(int track) noexcept
 {
     for (auto& h : heldMidi_)
-        if (h.noteId != kNoNote && h.port == port && h.channel == channel && h.key == key)
-        {
-            NoteEvent e {};
-            e.track = h.track;
-            e.frame = static_cast<std::uint8_t>(frame < 0 ? 0 : (frame >= kBlockFrames ? kBlockFrames - 1 : frame));
-            e.kind = NoteKind::Off;
-            e.source = NoteSource::Midi;
-            e.key = key;
-            e.channel = channel;
-            e.port = port;
-            e.semitones = h.semitones;
-            e.noteId = h.noteId;
+        if (h.track == track)
             h = HeldMidi {};
-            push(e);
-        }
+}
+
+void NoteRouter::releaseMidiNote(HeldMidi& h, int frame, std::uint8_t velocity) noexcept
+{
+    NoteEvent e {};
+    e.track = h.track;
+    e.frame = static_cast<std::uint8_t>(std::clamp(frame, 0, kBlockFrames - 1));
+    e.kind = NoteKind::Off;
+    e.source = NoteSource::Midi;
+    e.key = h.key;
+    e.velocity = velocity;
+    e.channel = h.channel;
+    e.port = h.port;
+    e.semitones = h.semitones;
+    e.noteId = h.noteId;
+    if (push(e))
+        h = HeldMidi {};
+    else
+    {
+        h.releaseVelocity = velocity;
+        retryMidiOffs_ = true;
+    }
+}
+
+void NoteRouter::releaseMidi(int track, int port) noexcept
+{
+    for (auto& h : heldMidi_)
+        if (h.track == track && h.noteId != kNoNote && (port < 0 || h.port == port))
+            releaseMidiNote(h, 0, 0);
+}
+
+void NoteRouter::midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port,
+                         std::uint8_t velocity) noexcept
+{
+    std::array<HeldMidi*, kTracks> oldest {};
+    for (auto& h : heldMidi_)
+    {
+        if (h.noteId == kNoNote || h.releaseVelocity >= 0 || h.port != port || h.channel != channel || h.key != key)
+            continue;
+        if (settings_[scene_][h.track].type != TrackType::Plugin)
+            releaseMidiNote(h, frame, velocity);
+        else if (oldest[h.track] == nullptr || h.noteId < oldest[h.track]->noteId)
+            oldest[h.track] = &h; // overlapping strikes of the same pitch: one key-up per note-on, on each layer
+    }
+    for (auto* h : oldest)
+        if (h != nullptr)
+            releaseMidiNote(*h, frame, velocity);
 }
 
 void NoteRouter::setChoke(int scene, int track, int group) noexcept
@@ -299,6 +340,7 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         setChoke(s, t, static_cast<int>(value + 0.5f));
         return;
     }
+    const auto previousType = ts.type;
     if (! applyTrackParam(ts, field, value) || s != scene_)
         return;
     if (field == TrackField::TriggerMode && ts.triggerMode != TriggerMode::Toggle)
@@ -307,6 +349,8 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
         return;
     if (field == TrackField::Type)
     {
+        if (previousType == TrackType::Plugin && ts.type != previousType)
+            forgetMidi(t);
         latch_[static_cast<std::size_t>(t)] = kNoNote;
         sinks_->setType(t, ts.type);
     }
@@ -330,7 +374,11 @@ void NoteRouter::setScene(int scene) noexcept
 {
     if ((scene & (kScenes - 1)) != scene_)
         for (int t = 0; t < kTracks; ++t)
+        {
             releaseLatch(t, 0); // a latch belongs to the scene it was played in
+            if (settings_[scene_][t].type == TrackType::Plugin)
+                forgetMidi(t); // the outgoing instance already received its scene-wide release
+        }
     scene_ = scene & (kScenes - 1);
     if (sinks_ == nullptr)
         return;
@@ -481,6 +529,13 @@ void NoteRouter::process() noexcept
     }
     numApplied_ = numEvents_;
     numEvents_ = 0;
+    if (retryMidiOffs_)
+    {
+        retryMidiOffs_ = false;
+        for (auto& h : heldMidi_)
+            if (h.releaseVelocity >= 0)
+                releaseMidiNote(h, 0, static_cast<std::uint8_t>(h.releaseVelocity));
+    }
     if (slicePads_ != nullptr)
         slicePads_->endBlock(); // the next block's pad hits use the other lock bank
 }

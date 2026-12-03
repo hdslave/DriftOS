@@ -65,6 +65,15 @@ void AudioClock::period(std::int64_t frame, std::int64_t timeNs, int frames, int
     anchor_.ns = std::llround(predictedNs_);
 }
 
+void InQueue::discardPort(int port) noexcept
+{
+    int kept = 0;
+    for (int i = 0; i < numPending_; ++i)
+        if (pending_[static_cast<std::size_t>(i)].event.port != port)
+            pending_[static_cast<std::size_t>(kept++)] = pending_[static_cast<std::size_t>(i)];
+    numPending_ = kept;
+}
+
 void InQueue::schedule(const MidiInEvent& e, double at) noexcept
 {
     if (numPending_ == kMaxPending)

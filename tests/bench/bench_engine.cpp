@@ -378,3 +378,25 @@ BENCH(engine_xyfx_looper, 19500)
         bench::doNotOptimize(io.bufs[0][3]);
     });
 }
+
+BENCH(engine_plugin_midi_chord, 35000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    Io io;
+    state.run([&] {
+        const double start = static_cast<double>(e->blocks() * N);
+        for (std::uint8_t key = 60; key < 68; ++key)
+        {
+            engine::midi_rt::MidiInEvent msg;
+            msg.size = 3;
+            msg.bytes = {0x90, key, 100};
+            e->midi().injectAt(msg, start);
+            msg.bytes[0] = 0x80;
+            e->midi().injectAt(msg, start + N / 2);
+        }
+        e->process(io.io);
+        bench::doNotOptimize(e->router().blockEvents().size());
+    });
+}

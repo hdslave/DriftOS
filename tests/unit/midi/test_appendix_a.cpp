@@ -1328,3 +1328,140 @@ TEST_CASE("MIDI controller groups are dropped whole when the destination queue f
     CHECK(event.bytes[1] == 53);
     CHECK_FALSE(hub->popOut(0, event));
 }
+
+TEST_CASE("External keyboard plays every pitch and pairs eight independent gates on its PLUGIN track", "[midi][keyboard]")
+{
+    Rig r;
+    constexpr int track = 4;
+    r.setType(track, TrackType::Plugin);
+    r.e->router().setTrackParam(0, track, engine::notes::TrackField::TriggerMode,
+                                static_cast<float>(model::TriggerMode::Toggle)); // a pad preference
+    r.midi().setInChannel(track, 11);
+    r.midi().setInChannel(10, 0);
+    const std::array<int, 8> keys {0, 16, 23, 24, 60, 72, 73, 127};
+    for (int i = 0; i < 8; ++i)
+        noteIn(r, 10, keys[i], 42 + i, 1, 5 + i);
+    noteIn(r, 2, 96); // a different receive channel
+    r.blocks(1);
+    const auto on = ons(r, track);
+    REQUIRE(on.size() == keys.size());
+    CHECK(countMidiOns(r) == 8); // the keyboard's low C did not also trigger sample track 1
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK(on[i].frame == 5 + i);
+        CHECK(on[i].e.gate);
+        CHECK(on[i].e.velocity == 42 + i);
+        CHECK(on[i].e.semitones + 60 == keys[i]);
+        CHECK(on[i].e.channel == 10);
+        CHECK(on[i].e.port == 1);
+        REQUIRE(on[i].e.noteId > 0);
+        for (int j = 0; j < i; ++j)
+            CHECK(on[i].e.noteId != on[j].e.noteId);
+    }
+    r.clear();
+    for (int i = 7; i >= 0; --i)
+        r.in(r.frame() + 10 - i, {static_cast<std::uint8_t>(i % 2 ? 0x8a : 0x9a),
+                                  static_cast<std::uint8_t>(keys[i]), static_cast<std::uint8_t>(i % 2 ? 53 : 0)}, 1);
+    r.blocks(1);
+    const auto off = r.heard(track);
+    REQUIRE(off.size() == keys.size());
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK(off[7 - i].e.kind == NoteKind::Off);
+        CHECK(off[7 - i].e.noteId == on[i].e.noteId);
+        CHECK(off[7 - i].e.velocity == (i % 2 ? 53 : 0));
+        CHECK(off[7 - i].e.key == keys[i]);
+    }
+}
+
+TEST_CASE("A PLUGIN keyboard channel owns bank select and keeps an explicitly layered sample in pitch range",
+          "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    r.midi().setInChannel(2, 4); // sample and plug-in both listen to CH4
+    cc(r, 3, 0, 2);
+    cc(r, 3, 32, 3);
+    cc(r, 3, 64, 127);
+    r.in(3, {0xe3, 5, 83});
+    r.in(4, {0xd3, 99});
+    r.in(5, {0xa3, 126, 56});
+    r.in(6, {0xc3, 41});
+    noteIn(r, 3, 60, 90, 0, 7);
+    r.blocks(1);
+    CHECK(r.e->currentScene() == 0);
+    const auto events = r.heard(3);
+    REQUIRE(events.size() == 8);
+    CHECK(events[0].e.kind == NoteKind::Cc);
+    CHECK(events[0].e.key == 0);
+    CHECK(events[1].e.key == 32);
+    CHECK(events[2].e.key == 64);
+    CHECK(events[2].e.value == 127);
+    CHECK(events[3].e.kind == NoteKind::Bend);
+    CHECK(events[3].e.value == ((83 * 128 + 5) - 8192) / 4096.0f);
+    CHECK(events[4].e.kind == NoteKind::Pressure);
+    CHECK(events[4].e.value == 99 / 127.0f);
+    CHECK(events[5].e.kind == NoteKind::PolyPressure);
+    CHECK(events[5].e.key == 126);
+    CHECK(events[5].e.velocity == 56);
+    CHECK(events[6].e.kind == NoteKind::Program);
+    CHECK(events[6].e.key == 41);
+    REQUIRE(ons(r, 2).size() == 1);
+    CHECK(ons(r, 2)[0].e.semitones == 12);
+    CHECK(events[7].e.semitones == 0);
+
+    r.clear();
+    SECTION("remapping while sustained releases the old assignment") { r.midi().setInChannel(3, 9); }
+    SECTION("disabling MIDI IN releases the old assignment") { r.midi().setEnable(false, Enable::NoteCc, false); }
+    noteIn(r, 3, 84);
+    r.blocks(1);
+    const auto end = r.heard(3);
+    REQUIRE(end.size() == 2);
+    CHECK(end[0].e.kind == NoteKind::Cc);
+    CHECK(end[0].e.channel == 3);
+    CHECK(end[0].e.key == 64);
+    CHECK(end[0].e.value == 0);
+    CHECK(end[1].e.kind == NoteKind::Off);
+    CHECK(end[1].e.noteId == events[7].e.noteId);
+}
+
+TEST_CASE("Keyboard note ownership survives overlapping strikes, port changes and a full event block", "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(0, TrackType::Plugin);
+    noteIn(r, 0, 60, 90, 0);
+    noteIn(r, 0, 60, 99, 0);
+    noteIn(r, 0, 60, 91, 1);
+    cc(r, 0, 64, 127, 1);
+    r.blocks(1);
+    const auto held = ons(r, 0);
+    REQUIRE(held.size() == 3);
+    r.clear();
+    noteIn(r, 0, 60, 0, 0);
+    r.blocks(1);
+    REQUIRE(r.notes.size() == 1);
+    CHECK(r.notes.front().e.noteId == held[0].e.noteId);
+    r.clear();
+
+    r.midi().hub().bumpGeneration(1);
+    r.blocks(1);
+    REQUIRE(r.notes.size() == 2);
+    CHECK(r.notes[0].e.kind == NoteKind::Cc);
+    CHECK(r.notes[0].e.key == 64);
+    CHECK(r.notes[0].e.value == 0);
+    CHECK(r.notes[1].e.noteId == held[2].e.noteId);
+    r.clear();
+
+    // A full block defers the key-up. Its owner and release velocity must survive to the next block.
+    engine::notes::NoteEvent filler {};
+    filler.kind = NoteKind::LockOnly;
+    for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+        REQUIRE(r.e->router().push(filler));
+    r.in(r.frame() + 1, {0x80, 60, 47}, 0);
+    r.blocks(1);
+    r.clear();
+    r.blocks(1);
+    REQUIRE(r.notes.size() == 1);
+    CHECK(r.notes[0].e.noteId == held[1].e.noteId);
+    CHECK(r.notes[0].e.velocity == 47);
+}

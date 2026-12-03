@@ -2,6 +2,8 @@
 #include "engine/Engine.h"
 #include "engine/midi_rt/MidiStage.h"
 
+#include <bit>
+
 #include <algorithm>
 #include <cmath>
 
@@ -334,20 +336,17 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         return;
     const auto dropped = outSched_.dropped();
     outSched_.beginBlock(blockStart_);
-    for (int p = 0; p < kMaxPorts; ++p) // a port change ends that port's sounding notes
+    for (auto ports = changedPorts_; ports != 0; ports &= ports - 1)
     {
-        const std::uint32_t g = hub_.generation(p);
-        if (g != generation_[static_cast<std::size_t>(p)])
-        {
-            generation_[static_cast<std::size_t>(p)] = g;
-            outSched_.allNotesOff(p);
-            padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
-            for (auto& pad : padOutput_)
-                pad.ports &= ~(1u << p);
-            for (auto& ch : ccCache_[static_cast<std::size_t>(p)])
-                ch.fill(-1);
-        }
+        const auto p = static_cast<std::size_t>(std::countr_zero(ports));
+        outSched_.allNotesOff(static_cast<int>(p));
+        padChannelPressure_[p].fill(0);
+        for (auto& pad : padOutput_)
+            pad.ports &= ~(1u << p);
+        for (auto& ch : ccCache_[p])
+            ch.fill(-1);
     }
+    changedPorts_ = 0;
     auto& ts = engine_->transport();
     const auto& tr = ts.transport();
     if (ctx.stoppedThisBlock || ts.hardStopThisBlock() || tr.restartedThisBlock())

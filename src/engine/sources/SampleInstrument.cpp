@@ -192,6 +192,8 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
         case NoteKind::Bend:
         case NoteKind::Pressure:
         case NoteKind::Cc:
+        case NoteKind::Program:
+        case NoteKind::PolyPressure:
         case NoteKind::Expr: return; // the sample voice has no per-note expression
     }
 }

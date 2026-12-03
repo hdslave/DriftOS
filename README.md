@@ -207,6 +207,8 @@ scene transitions, undo, presets, and offline renders use their saved plug-in as
 
 ## Plug-in presets
 
+For an external keyboard, enable its input in **MIDI PORTS** and use the **INSTRUMENT** role under **CONTROLLERS**. To play a PLUGIN track, open **UTILITY → MIDI → PROJECT SETTING (MIDI IN)**, enable **NOTE/CC** and set **CHANNEL MAPPING** for that track to the keyboard's transmit channel. Track 1 defaults to channel 1, track 2 to channel 2, and so on. Each mapped instrument receives keys 0–127, velocity, sustain, pitch bend and keyboard expression while the transport is stopped or playing. The instrument determines its voice count. Low-key pad triggers and scene/pattern bank-select commands remain available on other channels.
+
 Open **PRESETS** on a PLUGIN track or a PLUGIN FX slot. **SAVE PRESET…** saves the plug-in's sound under a name; it
 is listed under **USER** for the same plug-in in every project on the stick, and insert, send and master slots share
 one library. User presets are kept in `Presets/Plugins/` at the root of the stick, beside `Plugins/`. Neither folder

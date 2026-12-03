@@ -105,7 +105,8 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
         case NoteKind::AllOff: held_ = 0; break;
         default: break;
     }
-    const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc;
+    const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc
+                            || e.kind == NoteKind::PolyPressure || e.kind == NoteKind::Program;
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
     if (! pushNote_(e, d))
         ++droppedNotes_;

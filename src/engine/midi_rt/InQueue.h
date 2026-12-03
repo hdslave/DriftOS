@@ -64,6 +64,7 @@ public:
     static constexpr int kMaxDue = 256;     // events handed out per block; the rest waits for the next block
 
     void prepare() noexcept { numPending_ = numDue_ = 0; }
+    void discardPort(int port) noexcept; // a disconnected port's previously scheduled events
     static int latencyFor(int periodFrames) noexcept
     {
         const int p = periodFrames < kBlockFrames ? kBlockFrames : periodFrames;

@@ -20,7 +20,7 @@
 
 namespace engine::notes
 {
-enum class NoteKind : std::uint8_t { On, Half, LockOnly, Off, Choke, AllOff, Bend, Pressure, Cc, Expr };
+enum class NoteKind : std::uint8_t { On, Half, LockOnly, Off, Choke, AllOff, Bend, Pressure, Cc, Expr, PolyPressure, Program };
 enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat };
 
 // A step's locks: a view owned by the sender for the whole block (the sequencer's pattern image, the slice-pad bank).
