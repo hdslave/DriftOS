@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 namespace lib = services::library;
 using Frame = std::int64_t;
 using Format = platform::shared::WavSampleFormat;
-constexpr int kChunk = 4096, kMaxSlices = 999;
+constexpr int kChunk = 4096;
 constexpr double kMaxTrackSeconds = 64.0;
 constexpr double kSamplePeak = 0.9885530946569389; // -0.1 dBFS
 
@@ -113,7 +113,7 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
     std::vector<Frame> cuts {start};
     if (opts.mode == Mode::Equal)
     {
-        const auto parts = std::min<Frame>(remaining, std::clamp(opts.parts, 1, kMaxSlices));
+        const auto parts = std::min<Frame>(remaining, std::clamp(opts.parts, 1, static_cast<int>(kMaxSlices)));
         for (Frame i = 1; i < parts; ++i)
             cuts.push_back(start + remaining / parts * i + remaining % parts * i / parts);
     }
@@ -125,7 +125,7 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
         const double step = opts.beats * 60.0 * info.sampleRate / opts.bpm;
         for (int i = 1; std::llround(i * step) < remaining; ++i)
         {
-            if (i == kMaxSlices)
+            if (i == static_cast<int>(kMaxSlices))
                 return Result::failure("The grid exceeds 999 slices. Use a larger beat division.");
             cuts.push_back(start + static_cast<Frame>(std::llround(i * step)));
         }
@@ -227,7 +227,8 @@ base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& i
 }
 
 base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
-                                        const std::vector<Frame>& cuts, Progress& progress, float from, float to)
+                                        const std::vector<Frame>& cuts, Progress& progress, float from, float to,
+                                        const SlicePlan* plan = nullptr)
 {
     Reader scan(source, info);
     if (auto opened = scan.open(); ! opened)
@@ -239,8 +240,9 @@ base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::Au
         auto measured = scan.visit(cuts[i], cuts[i + 1], progress, [&](Frame frame, int n, const float* l, const float* r) {
             for (int j = 0; j < n; ++j)
             {
-                peak = std::max(peak, std::fabs(l[j]));
-                if (info.channels == 2)
+                const bool mono = plan != nullptr && plan->slices[i].mono && info.channels == 2;
+                peak = std::max(peak, std::fabs(mono ? 0.5f * (l[j] + r[j]) : l[j]));
+                if (info.channels == 2 && ! mono)
                     peak = std::max(peak, std::fabs(r[j]));
             }
             const double fraction = static_cast<double>(frame + n - cuts.front()) /
@@ -279,23 +281,35 @@ Format sliceFormat(const lib::AudioFileInfo& info)
 
 base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
                                const fs::path& file, Format format, double gain, Progress& progress,
-                               float from, float to)
+                               float from, float to, const Slice& edit = {})
 {
-    const auto channels = static_cast<std::size_t>(info.channels);
+    const auto channels = static_cast<std::size_t>(edit.mono ? 1 : info.channels);
     const std::size_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
     constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
     if (static_cast<std::uint64_t>(end - begin) > kMaxWavPayload / (bytes * channels))
         return base::Result<void>::failure("The output exceeds the WAV size limit");
     platform::shared::WavWriter stream;
-    if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), info.channels, format); ! opened)
+    if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), static_cast<int>(channels), format); ! opened)
         return opened;
+    const auto fadeFrames = [&](int ms) {
+        return std::min<Frame>(end - begin, static_cast<Frame>(std::llround(ms * info.sampleRate / 1000.0)));
+    };
+    const Frame fadeIn = fadeFrames(edit.fadeInMs), fadeOut = fadeFrames(edit.fadeOutMs);
+    gain *= std::pow(10.0, edit.gainDb / 20.0);
     std::vector<float> samples(2 * kChunk);
     auto written = reader.visit(begin, end, progress, [&](Frame at, int count, const float* l, const float* r) {
         for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
         {
-            samples[j * channels] = static_cast<float>(static_cast<double>(l[j]) * gain);
+            const Frame index = at + static_cast<Frame>(j);
+            double level = gain;
+            if (index - begin < fadeIn)
+                level *= static_cast<double>(index - begin) / static_cast<double>(fadeIn);
+            if (end - 1 - index < fadeOut)
+                level *= static_cast<double>(end - 1 - index) / static_cast<double>(fadeOut);
+            const float left = edit.mono && info.channels == 2 ? 0.5f * (l[j] + r[j]) : l[j];
+            samples[j * channels] = static_cast<float>(static_cast<double>(left) * level);
             if (channels == 2)
-                samples[j * channels + 1] = static_cast<float>(static_cast<double>(r[j]) * gain);
+                samples[j * channels + 1] = static_cast<float>(static_cast<double>(r[j]) * level);
         }
         const double fraction = static_cast<double>(at + count - begin) / static_cast<double>(end - begin);
         progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
@@ -337,11 +351,46 @@ base::Result<std::vector<double>> parseCuts(std::string_view text)
     return cuts;
 }
 
-base::Result<Output> exportSlices(const fs::path& input, const fs::path& directory, const Options& opts,
-                                  Progress& progress)
+bool SlicePlan::move(std::size_t i, Frame frame)
+{
+    if (i > slices.size() || slices.empty() || frame < 0 || frame > frames ||
+        (i > 0 && frame <= boundary(i - 1)) || (i < slices.size() && frame >= boundary(i + 1)))
+        return false;
+    if (i == slices.size())
+        end = frame;
+    else
+        slices[i].start = frame;
+    return true;
+}
+
+bool SlicePlan::split(std::size_t i, Frame frame)
+{
+    if (i >= slices.size() || slices.size() >= kMaxSlices || frame <= boundary(i) || frame >= boundary(i + 1))
+        return false;
+    auto right = slices[i];
+    right.start = frame;
+    slices.insert(slices.begin() + static_cast<std::ptrdiff_t>(i + 1), right);
+    return true;
+}
+
+bool SlicePlan::mergePrevious(std::size_t i)
+{
+    if (i == 0 || i >= slices.size())
+        return false;
+    slices.erase(slices.begin() + static_cast<std::ptrdiff_t>(i));
+    return true;
+}
+
+base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, Progress& progress, bool overview)
 {
     if (progress.cancelled.load(std::memory_order_relaxed))
-        return base::Result<Output>::failure("Cancelled");
+        return base::Result<SlicePlan>::failure("Cancelled");
+    SlicePlan plan;
+    plan.source = input;
+    std::error_code ec;
+    plan.modified = fs::last_write_time(input, ec);
+    if (ec)
+        return base::Result<SlicePlan>::failure("Could not inspect the source", ec.message());
     auto source = lib::FileSource::open(input);
     if (! source)
         return source.error();
@@ -351,22 +400,103 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     auto cuts = cutsOf(*source.value(), info.value(), opts, progress);
     if (! cuts)
         return cuts.error();
-    auto& points = cuts.value();
     if (opts.zeroSnap)
-        if (auto snapped = snapCuts(*source.value(), info.value(), points, progress); ! snapped)
+        if (auto snapped = snapCuts(*source.value(), info.value(), cuts.value(), progress); ! snapped)
             return snapped.error();
+    plan.frames = info->frames;
+    plan.rate = info->sampleRate;
+    plan.end = cuts->back();
+    plan.bytes = static_cast<std::uintmax_t>(source.value()->size());
+    for (auto it = cuts->begin(); it != cuts->end() - 1; ++it)
+        plan.slices.push_back({*it});
+    if (overview)
+    {
+        constexpr Frame kMaxBins = 4096;
+        plan.framesPerBin = 1 + (plan.frames - 1) / kMaxBins;
+        const auto bins = static_cast<std::size_t>(1 + (plan.frames - 1) / plan.framesPerBin);
+        plan.low.assign(bins, 1.0f);
+        plan.high.assign(bins, -1.0f);
+        Reader scan(*source.value(), info.value());
+        if (auto opened = scan.open(); ! opened)
+            return opened.error();
+        const float from = progress.fraction.load(std::memory_order_relaxed);
+        auto scanned = scan.visit(0, plan.frames, progress, [&](Frame at, int count, const float* l, const float* r) {
+            for (int j = 0; j < count;)
+            {
+                const auto frame = at + j;
+                const auto bin = static_cast<std::size_t>(frame / plan.framesPerBin);
+                const auto n = static_cast<int>(std::min<Frame>(count - j, plan.framesPerBin - frame % plan.framesPerBin));
+                const auto add = [&](const float* ch) {
+                    const auto [lo, hi] = std::minmax_element(ch + j, ch + j + n);
+                    plan.low[bin] = std::min(plan.low[bin], *lo);
+                    plan.high[bin] = std::max(plan.high[bin], *hi);
+                };
+                add(l);
+                if (info->channels == 2)
+                    add(r);
+                j += n;
+            }
+            const double fraction = static_cast<double>(at + count) / static_cast<double>(plan.frames);
+            progress.fraction.store(from + (1.0f - from) * static_cast<float>(fraction), std::memory_order_relaxed);
+            return true;
+        });
+        if (! scanned)
+            return scanned.error();
+    }
+    return plan;
+}
+
+base::Result<Output> exportSlices(const fs::path& input, const fs::path& directory, const Options& opts,
+                                  Progress& progress)
+{
+    if (progress.cancelled.load(std::memory_order_relaxed))
+        return base::Result<Output>::failure("Cancelled");
+    auto plan = opts.edited;
+    if (! plan)
+    {
+        auto generated = planSlices(input, opts, progress);
+        if (! generated)
+            return generated.error();
+        plan = std::make_shared<SlicePlan>(std::move(generated.value()));
+    }
+    auto source = lib::FileSource::open(input);
+    if (! source)
+        return source.error();
+    auto info = audioInfo(*source.value());
+    if (! info)
+        return info.error();
+    std::error_code ec;
+    if (plan->source != input || plan->frames != info->frames || plan->rate != info->sampleRate ||
+        plan->bytes != static_cast<std::uintmax_t>(source.value()->size()) ||
+        plan->modified != fs::last_write_time(input, ec) || ec)
+        return base::Result<Output>::failure("The source changed. Reopen CHOP.");
+    const auto include = [&](std::size_t i) {
+        return (opts.onlySlice < 0 || static_cast<int>(i) == opts.onlySlice) &&
+               (! opts.markedOnly || plan->slices[i].marked);
+    };
+    std::vector<Frame> points;
+    bool any = false;
+    for (std::size_t i = 0; i < plan->slices.size(); ++i)
+    {
+        if (plan->boundary(i) < 0 || plan->boundary(i) >= plan->boundary(i + 1))
+            return base::Result<Output>::failure("Invalid slice boundaries");
+        points.push_back(plan->boundary(i));
+        any |= include(i);
+    }
+    if (! any || plan->end > info->frames)
+        return base::Result<Output>::failure("No valid slices selected");
+    points.push_back(plan->end);
     float writeStart = opts.mode == Mode::Transient ? 0.45f : 0.0f;
     std::vector<double> gains(points.size() - 1, 1.0);
     if (opts.normalize)
     {
         const float scanEnd = writeStart + (1.0f - writeStart) * 0.5f;
-        auto measured = gainsOf(*source.value(), info.value(), points, progress, writeStart, scanEnd);
+        auto measured = gainsOf(*source.value(), info.value(), points, progress, writeStart, scanEnd, plan.get());
         writeStart = scanEnd;
         if (! measured)
             return measured.error();
         gains = std::move(measured.value());
     }
-    std::error_code ec;
     fs::create_directories(directory, ec);
     if (ec)
         return base::Result<Output>::failure("Could not open the Samples folder", ec.message());
@@ -393,12 +523,14 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     const auto format = sliceFormat(info.value());
     for (std::size_t i = 0; i < gains.size(); ++i)
     {
+        if (! include(i))
+            continue;
         const auto length = points[i + 1] - points[i];
         char number[20];
         std::snprintf(number, sizeof(number), " %03d.wav", static_cast<int>(i + 1));
         const auto path = writer.stagingFile(lib::safeFileName(stem + number));
         if (auto written = writeRegion(reader, info.value(), points[i], points[i + 1], path, format, gains[i], progress,
-                                       fractionAt(points[i]), fractionAt(points[i + 1])); ! written)
+                                       fractionAt(points[i]), fractionAt(points[i + 1]), plan->slices[i]); ! written)
             return written.error();
         ++output.files;
         if (static_cast<double>(length) > kMaxTrackSeconds * info->sampleRate)
@@ -406,6 +538,8 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     }
     if (progress.cancelled.load(std::memory_order_relaxed))
         return base::Result<Output>::failure("Cancelled");
+    if (fs::last_write_time(input, ec) != plan->modified || ec || fs::file_size(input, ec) != plan->bytes || ec)
+        return base::Result<Output>::failure("The source changed during export. Reopen CHOP.");
     if (auto committed = writer.commitNew(); ! committed)
         return committed.error();
     progress.fraction.store(1.0f, std::memory_order_relaxed);

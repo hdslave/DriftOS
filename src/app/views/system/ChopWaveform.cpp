@@ -1,0 +1,204 @@
+#include "app/views/system/ChopWaveform.h"
+
+#include "app/views/system/Chop.h"
+#include "base/Limits.h"
+#include "gui/core/Touch.h"
+#include "gui/theme/Draw.h"
+#include "gui/widgets/Button.h"
+#include "gui/widgets/WaveformEditor.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+
+namespace app::chop
+{
+namespace
+{
+using namespace gui;
+using Kind = hal::ControlEvent::Kind;
+
+class Waveform final : public PopupWidget
+{
+public:
+    Waveform(std::shared_ptr<SlicePlan> plan, std::function<void()> back, std::function<void(std::size_t)> edit)
+        : PopupWidget(PopupSpec::Kind::Modal), plan_(std::move(plan)), back_(std::move(back)), edit_(std::move(edit))
+    {
+        syncPoints();
+    }
+
+    RectF bounds() const noexcept override { return place({64, 104, 1152, 544}); }
+
+    void back() override
+    {
+        if (! closed)
+        {
+            closed = true;
+            back_();
+        }
+    }
+
+    void build(DrawList& dl, const UiContext& ctx) const override
+    {
+        const auto b = bounds();
+        const auto& p = ctx.palette;
+        draw::panel(dl, p, b);
+        draw::titleBand(dl, p, b, 48, "CHOP WAVEFORM", false, false, false);
+        const WaveOverview::Level level {plan_->low.data(), plan_->high.data(),
+            static_cast<std::int64_t>(plan_->low.size()), static_cast<double>(plan_->framesPerBin)};
+        const WaveOverview overview {{&level, 1}, plan_->frames};
+        auto m = model();
+        m.overview = &overview;
+        m.colour = p.accent;
+        WaveformEditor::drawEditor(dl, ctx, wave(), m);
+        char status[128];
+        std::snprintf(status, sizeof(status), "SLICE %u / %u     %.3f - %.3f s     %dx%s",
+                      static_cast<unsigned>(selected_ + 1), static_cast<unsigned>(plan_->slices.size()),
+                      static_cast<double>(plan_->boundary(selected_)) / plan_->rate,
+                      static_cast<double>(plan_->boundary(selected_ + 1)) / plan_->rate, zoom_,
+                      plan_->slices[selected_].marked ? "     MARKED" : "");
+        dl.text(b.x + 16, b.y + 424, Align::Left, TextStyleId::BodyStrong, p.text1, status);
+        for (std::size_t n = 0; n < kTools.size(); ++n)
+        {
+            const auto r = button(n);
+            const bool active = n == mode_ || (n == Mark && plan_->slices[selected_].marked);
+            Button::draw(dl, ctx, r, {.label = kTools[n], .style = active ? ButtonStyle::Primary : ButtonStyle::Plain});
+        }
+    }
+
+    bool handle(const hal::ControlEvent& e, UiContext&) override
+    {
+        using enum hal::Control;
+        if (e.control == Back && e.kind == Kind::Press)
+            back();
+        else if (e.control == SelectorPush && e.kind == Kind::Press)
+            details();
+        else if (e.control == Selector && e.kind == Kind::Turn)
+        {
+            if (mode_ == Start || mode_ == End)
+            {
+                const auto i = selected_ + (mode_ == End ? 1u : 0u);
+                if (plan_->move(i, plan_->boundary(i) + e.value))
+                    syncPoints();
+            }
+            else
+            {
+                selected_ = static_cast<std::size_t>(std::clamp(static_cast<int>(selected_) + e.value, 0,
+                                                            static_cast<int>(plan_->slices.size()) - 1));
+                centreSelection();
+            }
+        }
+        else if (touch::isTouch(e))
+        {
+            const float x = touch::x(e), y = touch::y(e);
+            if (e.value == touch::kUp)
+                dragging_ = false;
+            else if (e.value == touch::kDown && ! contains(bounds(), x, y))
+                back();
+            else if (contains(wave(), x, y) && (e.value == touch::kDown || dragging_))
+            {
+                dragging_ = mode_ == Start || mode_ == End;
+                auto plot = wave();
+                plot.x += 8;
+                plot.w -= 16;
+                touchFrame(WaveformEditor::frameAt(model(), plot, x));
+            }
+            else if (e.value == touch::kDown)
+            {
+                for (std::size_t n = 0; n < kTools.size(); ++n)
+                    if (contains(button(n), x, y))
+                        activate(n);
+            }
+        }
+        else
+            return false;
+        return true;
+    }
+
+private:
+    enum Tool : std::size_t { Select, Start, End, Split, Mark, ZoomOut, ZoomIn, Edit };
+    static constexpr std::array<std::string_view, 8> kTools {
+        "SELECT", "START", "END", "SPLIT", "MARK", "ZOOM -", "ZOOM +", "EDIT"};
+    RectF wave() const noexcept { return place({80, 168, 1120, 340}); }
+    RectF button(std::size_t n) const noexcept { return place({80 + 140 * static_cast<float>(n), 558, 132, 64}); }
+
+    void syncPoints()
+    {
+        points_.resize(plan_->slices.size() + 1);
+        for (std::size_t i = 0; i < points_.size(); ++i)
+            points_[i] = plan_->boundary(i);
+    }
+    WaveformModel model() const
+    {
+        WaveformModel m;
+        m.frames = plan_->frames;
+        m.zoomCentre = centre_;
+        m.zoomX = zoom_;
+        m.currentSlice = static_cast<int>(selected_ + 1);
+        m.slices = static_cast<int>(plan_->slices.size());
+        m.firstBox = static_cast<int>(selected_ / base::kPads) * base::kPads;
+        m.slicePoints = points_;
+        return m;
+    }
+    void centreSelection()
+    {
+        const auto a = plan_->boundary(selected_), b = plan_->boundary(selected_ + 1);
+        centre_ = static_cast<double>(a + (b - a) / 2) / static_cast<double>(plan_->frames);
+    }
+    void details()
+    {
+        closed = true;
+        edit_(selected_);
+    }
+    void activate(std::size_t tool)
+    {
+        if (tool <= Split)
+            mode_ = tool;
+        else if (tool == Mark)
+            plan_->slices[selected_].marked = ! plan_->slices[selected_].marked;
+        else if (tool == Edit)
+            details();
+        else
+        {
+            zoom_ = std::clamp(tool == ZoomIn ? zoom_ * 2 : zoom_ / 2, 1, 64);
+            centreSelection();
+        }
+    }
+    void touchFrame(std::int64_t frame)
+    {
+        if (mode_ == Select)
+        {
+            const auto it = std::upper_bound(points_.begin(), points_.end(), frame);
+            const auto index = std::max<std::ptrdiff_t>(0, it - points_.begin() - 1);
+            selected_ = std::min(static_cast<std::size_t>(index), plan_->slices.size() - 1);
+        }
+        else if (mode_ == Split)
+        {
+            if (plan_->split(selected_, frame))
+            {
+                ++selected_;
+                mode_ = Select;
+                syncPoints();
+            }
+        }
+        else if (plan_->move(selected_ + (mode_ == End ? 1u : 0u), frame))
+            syncPoints();
+    }
+
+    std::shared_ptr<SlicePlan> plan_;
+    std::function<void()> back_;
+    std::function<void(std::size_t)> edit_;
+    std::vector<std::int64_t> points_;
+    std::size_t selected_ = 0, mode_ = Select;
+    double centre_ = 0.5;
+    int zoom_ = 1;
+    bool dragging_ = false;
+};
+} // namespace
+
+std::unique_ptr<gui::PopupWidget> waveformPopup(std::shared_ptr<SlicePlan> plan, std::function<void()> back,
+                                               std::function<void(std::size_t)> edit)
+{
+    return std::make_unique<Waveform>(std::move(plan), std::move(back), std::move(edit));
+}
+} // namespace app::chop

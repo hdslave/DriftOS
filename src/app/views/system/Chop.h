@@ -4,12 +4,39 @@
 
 #include <atomic>
 #include <filesystem>
+#include <cstdint>
+#include <memory>
 #include <string_view>
 #include <vector>
 
 namespace app::chop
 {
+inline constexpr std::size_t kMaxSlices = 999;
 enum class Mode { Equal, BeatGrid, Transient, Manual };
+
+struct Slice
+{
+    std::int64_t start = 0;
+    bool marked = false, mono = false;
+    int gainDb = 0, fadeInMs = 0, fadeOutMs = 0;
+};
+
+struct SlicePlan
+{
+    std::filesystem::path source;
+    std::filesystem::file_time_type modified;
+    std::uintmax_t bytes = 0;
+    double rate = 0;
+    std::int64_t frames = 0, end = 0;
+    std::vector<Slice> slices;
+    std::int64_t framesPerBin = 1;
+    std::vector<float> low, high; // bounded waveform overview for the on-device editor
+
+    std::int64_t boundary(std::size_t i) const { return i == slices.size() ? end : slices.at(i).start; }
+    bool move(std::size_t boundaryIndex, std::int64_t frame);
+    bool split(std::size_t slice, std::int64_t frame);
+    bool mergePrevious(std::size_t slice);
+};
 
 struct Options
 {
@@ -22,6 +49,9 @@ struct Options
     bool normalize = false;
     bool zeroSnap = false;
     std::vector<double> cutsSeconds;
+    std::shared_ptr<const SlicePlan> edited;
+    bool markedOnly = false;
+    int onlySlice = -1;
 };
 
 struct Progress
@@ -36,6 +66,8 @@ struct Output
     int files = 0;
     int over64Seconds = 0;
 };
+
+base::Result<SlicePlan> planSlices(const std::filesystem::path&, const Options&, Progress&, bool overview = false);
 
 // Worker thread. Stages and publishes one new folder of WAV slices, leaving the input file untouched.
 base::Result<Output> exportSlices(const std::filesystem::path& input, const std::filesystem::path& directory,

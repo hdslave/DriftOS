@@ -1,4 +1,8 @@
+#include "app/Document.h"
+#include "app/GuiHost.h"
 #include "app/views/system/Chop.h"
+#include "app/views/system/ChopWaveform.h"
+#include "gui/core/Touch.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
 #include "services/library/Decoder.h"
@@ -10,6 +14,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -206,6 +211,166 @@ TEST_CASE("FILES normalizes beyond the former 64 MiB decoded limit through the l
     float* channels[] = {&last};
     services::library::convertPcm(pcm.data(), info->encoding, false, 1, 1, channels, 1);
     CHECK(last == Catch::Approx(-0.988553).margin(1e-6));
+}
+
+TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and detects a replaced source", "[chop]")
+{
+    Recording recording;
+    app::chop::Options options;
+    options.parts = 2;
+    app::chop::Progress progress;
+    auto prepared = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(prepared);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(prepared.value()));
+    CHECK_FALSE(plan->split(0, 4000));
+    REQUIRE(plan->split(0, 2000));
+    REQUIRE(plan->move(1, 1900));
+    CHECK_FALSE(plan->move(2, 1900));
+    REQUIRE(plan->move(3, 7999));
+    CHECK_FALSE(plan->mergePrevious(0));
+    REQUIRE(plan->mergePrevious(2));
+    CHECK(plan->slices.size() == 2);
+    options.edited = plan;
+    options.markedOnly = true;
+    auto dest = recording.directory / "Samples";
+    CHECK_FALSE(app::chop::exportSlices(recording.input, dest, options, progress));
+    CHECK_FALSE(fs::exists(dest));
+    auto& slice = plan->slices[1];
+    slice.marked = true;
+    slice.gainDb = 6;
+    slice.fadeInMs = 1;
+    slice.fadeOutMs = 2;
+    auto written = app::chop::exportSlices(recording.input, dest, options, progress);
+    REQUIRE(written);
+    CHECK(written->files == 1);
+    CHECK_FALSE(fs::exists(written->folder / "Take 001.wav"));
+    services::library::DecodeReport report;
+    auto audio = services::library::Decoder::decode(written->folder / "Take 002.wav", 8000, report);
+    REQUIRE(audio);
+    REQUIRE(report.source.frames == 6099);
+    const auto* samples = &audio->buffer->ch[0][0];
+    CHECK(samples[0] == 0);
+    CHECK(samples[8] == Catch::Approx(0.4988156).margin(0.00001));
+    CHECK(samples[4] == Catch::Approx(samples[8] * 0.5f));
+    CHECK(samples[6098 - 8] == Catch::Approx(samples[8] * 0.5f));
+    CHECK(samples[6098] == 0);
+    options.markedOnly = false;
+    options.onlySlice = 0;
+    auto single = app::chop::exportSlices(recording.input, dest, options, progress);
+    REQUIRE(single);
+    CHECK(single->files == 1);
+    CHECK(fs::exists(single->folder / "Take 001.wav"));
+    fs::last_write_time(recording.input, plan->modified - std::chrono::seconds(1));
+    CHECK_FALSE(app::chop::exportSlices(recording.input, dest, options, progress));
+}
+
+TEST_CASE("CHOP waveform touch selects, splits, marks and nudges the same boundaries used for export", "[chop]")
+{
+    Recording recording;
+    app::chop::Options options;
+    options.parts = 2;
+    app::chop::Progress progress;
+    auto generated = app::chop::planSlices(recording.input, options, progress, true);
+    REQUIRE(generated);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+    REQUIRE(plan->high.size() == 4000);
+    CHECK(plan->low.front() == 0.25f);
+    CHECK(plan->high.back() == 0.25f);
+    int details = -1;
+    auto view = app::chop::waveformPopup(plan, [] {}, [&](std::size_t i) { details = static_cast<int>(i); });
+    gui::FocusState focus;
+    const gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    gui::DrawList draw;
+    view->build(draw, ctx);
+    const auto touch = [&](int x, int y) {
+        return view->handle({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0,
+                             static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)}, ctx);
+    };
+    REQUIRE(touch(625, 200)); // select the second half on the 800-pixel display
+    REQUIRE(touch(350, 365)); // SPLIT
+    REQUIRE(touch(590, 200));
+    REQUIRE(plan->slices.size() == 3);
+    const auto inserted = plan->boundary(2);
+    CHECK(inserted > 4000);
+    REQUIRE(touch(450, 365)); // MARK the new right-hand slice
+    CHECK(plan->slices[2].marked);
+    REQUIRE(touch(172, 365)); // START
+    REQUIRE(view->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -1}, ctx));
+    CHECK(plan->boundary(2) == inserted - 1);
+    REQUIRE(touch(705, 365)); // EDIT that slice
+    CHECK(view->closed);
+    CHECK(details == 2);
+}
+
+TEST_CASE("CHOP mono normalization measures the stereo fold-down", "[chop]")
+{
+    Recording recording;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 2, platform::shared::WavSampleFormat::Pcm24));
+    constexpr std::array<float, 6> audio {0.5f, -0.5f, 0.25f, 0.0f, -0.25f, 0.0f};
+    REQUIRE(wav.write(audio));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.parts = 1;
+    options.normalize = true;
+    app::chop::Progress progress;
+    auto generated = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(generated);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+    plan->slices[0].mono = true;
+    options.edited = plan;
+    auto output = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(output);
+    services::library::DecodeReport report;
+    auto mono = services::library::Decoder::decode(output->folder / "Take 001.wav", 8000, report);
+    REQUIRE(mono);
+    CHECK(report.source.channels == 1);
+    CHECK(mono->buffer->ch[0][0] == 0.0f);
+    CHECK(mono->buffer->ch[0][1] == Catch::Approx(0.988553).margin(1e-6));
+    CHECK(mono->buffer->ch[0][2] == Catch::Approx(-0.988553).margin(1e-6));
+}
+
+TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice to the library", "[chop]")
+{
+    Recording recording;
+    app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    double now = 0;
+    auto displayed = [&](std::string_view label) {
+        gui::DrawList draw;
+        host.router().frame(++now);
+        shell.frame(draw, now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        });
+    };
+    auto wait = [&](auto ready) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! ready() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ready();
+    };
+    REQUIRE(host.context().openChop(recording.input));
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 10}, ++now);
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now);
+    REQUIRE(wait([&] { return displayed("WAVEFORM"); }));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(displayed("CHOP WAVEFORM"));
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 1}, ++now);
+    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 450, 365}, ++now);
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    REQUIRE(displayed("EXPORT MARKED"));
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 2}, ++now);
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
+    REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
+    CHECK_FALSE(fs::exists(dir / "Take 001.wav"));
+    host.router().frame(++now);
 }
 
 

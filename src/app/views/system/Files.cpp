@@ -1,6 +1,7 @@
 #include "app/views/system/SystemViews.h"
 
 #include "app/views/system/Chop.h"
+#include "app/views/system/ChopWaveform.h"
 #include "app/views/FolderCounts.h"
 #include "app/Document.h"
 #include "app/SampleHost.h"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -373,7 +375,8 @@ private:
                         {"MANUAL CUT TIMES", {}, 0, nullptr, 0, false, true},
                         {"ZERO SNAP", {"OFF", "ON"}},
                         {"NORMALIZE EACH SLICE", {"OFF", "ON"}},
-                        {"EXPORT TO SAMPLES", {}, 0, nullptr, 0, false, true}};
+                        {"EXPORT TO SAMPLES", {}, 0, nullptr, 0, false, true},
+                        {"EDIT SLICES", {}, 0, nullptr, 0, false, true}};
         request.onCommit = [this, file, options](int row, int selected, float value) {
             switch (row)
             {
@@ -387,10 +390,130 @@ private:
                 case 7: options->zeroSnap = selected != 0; break;
                 case 8: options->normalize = selected != 0; break;
                 case 9: exportChop(file, *options); break;
+                case 10: editChop(file, *options); break;
                 default: break;
             }
         };
         ctx_.host->showSetting(std::move(request));
+    }
+
+    struct ChopSession
+    {
+        chop::Options options;
+        std::shared_ptr<chop::SlicePlan> plan;
+    };
+    using Session = std::shared_ptr<ChopSession>;
+
+    void editChop(const fs::path& file, chop::Options options)
+    {
+        job<chop::SlicePlan>("PREPARE SLICES", [file, options](chop::Progress& progress) {
+            return chop::planSlices(file, options, progress, true);
+        }, [this, options](auto& result) {
+            if (! result)
+                return ctx_.host->showToast(result.error().message);
+            auto plan = std::make_shared<chop::SlicePlan>(std::move(result.value()));
+            sliceList(std::make_shared<ChopSession>(ChopSession {options, std::move(plan)}));
+        });
+    }
+
+    void exportEdited(const Session& session, int only = -1, bool marked = false)
+    {
+        auto options = session->options;
+        options.edited = std::make_shared<const chop::SlicePlan>(*session->plan);
+        options.onlySlice = only;
+        options.markedOnly = marked;
+        exportChop(session->plan->source, std::move(options));
+    }
+
+    void sliceList(const Session& session)
+    {
+        std::vector<Entry> entries;
+        const auto& plan = *session->plan;
+        entries.push_back({"WAVEFORM", [this, session] {
+            ctx_.host->showPopup(chop::waveformPopup(session->plan,
+                [this, session] { sliceList(session); },
+                [this, session](std::size_t i) { sliceMenu(session, i); }));
+        }});
+        entries.push_back({"EXPORT ALL", [this, session] { exportEdited(session); }});
+        if (std::any_of(plan.slices.begin(), plan.slices.end(), [](const auto& slice) { return slice.marked; }))
+            entries.push_back({"EXPORT MARKED", [this, session] { exportEdited(session, -1, true); }});
+        for (std::size_t i = 0; i < plan.slices.size(); ++i)
+        {
+            char label[96];
+            std::snprintf(label, sizeof(label), "%s%03u   %.3f - %.3f s", plan.slices[i].marked ? "* " : "",
+                          static_cast<unsigned>(i + 1), static_cast<double>(plan.boundary(i)) / plan.rate,
+                          static_cast<double>(plan.boundary(i + 1)) / plan.rate);
+            entries.push_back({label, [this, session, i] { sliceMenu(session, i); }});
+        }
+        list("EDIT SLICES", std::move(entries));
+    }
+
+    void sliceMenu(const Session& session, std::size_t i)
+    {
+        auto& plan = *session->plan;
+        auto& slice = plan.slices[i];
+        std::vector<Entry> entries;
+        const auto number = [this, &entries, session, i](std::string label, std::int64_t current,
+            std::int64_t lo, std::int64_t hi, std::function<void(std::int64_t)> apply) {
+            if (lo > hi)
+                return;
+            auto display = label + "   " + std::to_string(current);
+            entries.push_back({std::move(display), [this, session, i, label, current, lo, hi, apply] {
+                gui::DialogRequest request;
+                request.title = label;
+                request.text = std::to_string(current);
+                request.prompt = "Enter " + std::to_string(lo) + " to " + std::to_string(hi);
+                request.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"APPLY", gui::ButtonStyle::Primary}};
+                auto parse = [lo, hi](std::string_view text) -> std::optional<std::int64_t> {
+                    std::int64_t value = 0;
+                    const auto [ptr, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+                    if (error != std::errc{} || ptr != text.data() + text.size() || value < lo || value > hi)
+                        return {};
+                    return value;
+                };
+                request.validate = [parse](std::string_view text) {
+                    return parse(text) ? "" : "Enter a whole number in range";
+                };
+                request.onResult = [this, session, i, apply, parse](int button, std::string_view text) {
+                    if (button == 1)
+                        if (auto value = parse(text))
+                            apply(*value);
+                    sliceMenu(session, i);
+                };
+                ctx_.host->showDialog(std::move(request));
+            }});
+        };
+        const auto start = plan.boundary(i), end = plan.boundary(i + 1);
+        number("START FRAME", start, i == 0 ? 0 : plan.boundary(i - 1) + 1, end - 1,
+               [session, i](auto frame) { session->plan->move(i, frame); });
+        number("END FRAME", end, start + 1, i + 1 == plan.slices.size() ? plan.frames : plan.boundary(i + 2) - 1,
+               [session, i](auto frame) { session->plan->move(i + 1, frame); });
+        if (plan.slices.size() < chop::kMaxSlices)
+            number("SPLIT AT FRAME", start + (end - start) / 2, start + 1, end - 1,
+                   [session, i](auto frame) { session->plan->split(i, frame); });
+        if (i > 0)
+            entries.push_back({"MERGE WITH PREVIOUS", [this, session, i] {
+                session->plan->mergePrevious(i);
+                sliceList(session);
+            }});
+        entries.push_back({slice.marked ? "UNMARK SLICE" : "MARK SLICE", [this, session, i] {
+            auto& marked = session->plan->slices[i].marked;
+            marked = ! marked;
+            sliceList(session);
+        }});
+        entries.push_back({slice.mono ? "CHANNELS   MONO" : "CHANNELS   ORIGINAL", [this, session, i] {
+            auto& mono = session->plan->slices[i].mono;
+            mono = ! mono;
+            sliceMenu(session, i);
+        }});
+        number("GAIN (dB)", slice.gainDb, -60, 24,
+               [session, i](auto v) { session->plan->slices[i].gainDb = static_cast<int>(v); });
+        number("FADE IN (ms)", slice.fadeInMs, 0, 10000,
+               [session, i](auto v) { session->plan->slices[i].fadeInMs = static_cast<int>(v); });
+        number("FADE OUT (ms)", slice.fadeOutMs, 0, 10000,
+               [session, i](auto v) { session->plan->slices[i].fadeOutMs = static_cast<int>(v); });
+        entries.push_back({"EXPORT THIS SLICE", [this, session, i] { exportEdited(session, static_cast<int>(i)); }});
+        list("EDIT SLICE", std::move(entries), false, [this, session] { sliceList(session); });
     }
 
     void manualCuts(const std::shared_ptr<chop::Options>& options)
