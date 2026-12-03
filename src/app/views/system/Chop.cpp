@@ -25,8 +25,10 @@ namespace
 namespace fs = std::filesystem;
 namespace lib = services::library;
 using Frame = std::int64_t;
+using Format = platform::shared::WavSampleFormat;
 constexpr int kChunk = 4096, kMaxSlices = 999;
 constexpr double kMaxTrackSeconds = 64.0;
+constexpr double kSamplePeak = 0.9885530946569389; // -0.1 dBFS
 
 class Reader
 {
@@ -54,7 +56,7 @@ public:
         while (cursor_ < end)
         {
             if (progress.cancelled.load(std::memory_order_relaxed))
-                return base::Result<void>::failure("Chop cancelled");
+                return base::Result<void>::failure("Cancelled");
             const auto count = std::min<Frame>(kChunk, (cursor_ < begin ? begin : end) - cursor_);
             auto got = count;
             const unsigned char* pcm = bytes_.data();
@@ -76,7 +78,7 @@ public:
                 float* channels[] = {left_.data(), right_.data()};
                 lib::convertPcm(pcm, info_.encoding, info_.bigEndian, info_.channels, count, channels, info_.channels);
                 if (! visit(cursor_, static_cast<int>(count), left_.data(), right_.data()))
-                    return base::Result<void>::failure("Could not write a slice");
+                    return base::Result<void>::failure("Could not write the audio file");
             }
             cursor_ += count;
         }
@@ -219,31 +221,82 @@ base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& i
     return {};
 }
 
-base::Result<std::vector<float>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
-                                        const std::vector<Frame>& cuts, Progress& progress)
+base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
+                                        const std::vector<Frame>& cuts, Progress& progress, float from, float to)
 {
     Reader scan(source, info);
     if (auto opened = scan.open(); ! opened)
         return opened.error();
-    std::vector<float> gains(cuts.size() - 1, 1.0f);
+    std::vector<double> gains(cuts.size() - 1, 1.0f);
     for (std::size_t i = 0; i < gains.size(); ++i)
     {
         float peak = 0.0f;
-        auto measured = scan.visit(cuts[i], cuts[i + 1], progress, [&](Frame, int n, const float* l, const float* r) {
+        auto measured = scan.visit(cuts[i], cuts[i + 1], progress, [&](Frame frame, int n, const float* l, const float* r) {
             for (int j = 0; j < n; ++j)
             {
                 peak = std::max(peak, std::fabs(l[j]));
                 if (info.channels == 2)
                     peak = std::max(peak, std::fabs(r[j]));
             }
+            const double fraction = static_cast<double>(frame + n - cuts.front()) /
+                                    static_cast<double>(cuts.back() - cuts.front());
+            progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
             return true;
         });
         if (! measured)
             return measured.error();
         if (peak > 0.0f)
-            gains[i] = 0.9885531f / peak; // -0.1 dBFS
+            gains[i] = kSamplePeak / static_cast<double>(peak);
     }
     return gains;
+}
+
+base::Result<lib::AudioFileInfo> audioInfo(lib::ByteSource& source)
+{
+    auto info = lib::probeAudio(source);
+    if (! info)
+        return info.error();
+    if (info->channels < 1 || info->channels > 2 || info->frames <= 0 || info->truncated)
+        return base::Result<lib::AudioFileInfo>::failure("A complete mono or stereo file is required");
+    if (info->sampleRate < lib::Decoder::kMinEngineRate || info->sampleRate > lib::Decoder::kMaxEngineRate)
+        return base::Result<lib::AudioFileInfo>::failure("Sample rate is out of range");
+    return info;
+}
+
+Format sliceFormat(const lib::AudioFileInfo& info)
+{
+    if (info.container == lib::AudioContainer::Mp3 || info.bitsPerSample == 24)
+        return Format::Pcm24;
+    if (info.bitsPerSample == 16) // lint-ok: source PCM bit depth
+        return Format::Pcm16;
+    return Format::Float32;
+}
+
+base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
+                               const fs::path& file, Format format, double gain, Progress& progress,
+                               float from, float to)
+{
+    const auto channels = static_cast<std::size_t>(info.channels);
+    const std::size_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
+    constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
+    if (static_cast<std::uint64_t>(end - begin) > kMaxWavPayload / (bytes * channels))
+        return base::Result<void>::failure("The output exceeds the WAV size limit");
+    platform::shared::WavWriter stream;
+    if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), info.channels, format); ! opened)
+        return opened;
+    std::array<float, 2 * kChunk> samples;
+    auto written = reader.visit(begin, end, progress, [&](Frame at, int count, const float* l, const float* r) {
+        for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
+        {
+            samples[j * channels] = static_cast<float>(static_cast<double>(l[j]) * gain);
+            if (channels == 2)
+                samples[j * channels + 1] = static_cast<float>(static_cast<double>(r[j]) * gain);
+        }
+        const double fraction = static_cast<double>(at + count - begin) / static_cast<double>(end - begin);
+        progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
+        return stream.write(std::span(samples).first(static_cast<std::size_t>(count) * channels));
+    });
+    return written ? stream.close() : written;
 }
 } // namespace
 
@@ -283,17 +336,13 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
                                   Progress& progress)
 {
     if (progress.cancelled.load(std::memory_order_relaxed))
-        return base::Result<Output>::failure("Chop cancelled");
+        return base::Result<Output>::failure("Cancelled");
     auto source = lib::FileSource::open(input);
     if (! source)
         return source.error();
-    auto info = lib::probeAudio(*source.value());
+    auto info = audioInfo(*source.value());
     if (! info)
         return info.error();
-    if (info->channels < 1 || info->channels > 2 || info->frames <= 0 || info->truncated)
-        return base::Result<Output>::failure("Chop needs a complete mono or stereo file");
-    if (info->sampleRate < lib::Decoder::kMinEngineRate || info->sampleRate > lib::Decoder::kMaxEngineRate)
-        return base::Result<Output>::failure("Sample rate is out of range");
     auto cuts = cutsOf(*source.value(), info.value(), opts, progress);
     if (! cuts)
         return cuts.error();
@@ -301,10 +350,13 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     if (opts.zeroSnap)
         if (auto snapped = snapCuts(*source.value(), info.value(), points, progress); ! snapped)
             return snapped.error();
-    std::vector<float> gains(points.size() - 1, 1.0f);
+    float writeStart = opts.mode == Mode::Transient ? 0.45f : 0.0f;
+    std::vector<double> gains(points.size() - 1, 1.0);
     if (opts.normalize)
     {
-        auto measured = gainsOf(*source.value(), info.value(), points, progress);
+        const float scanEnd = writeStart + (1.0f - writeStart) * 0.5f;
+        auto measured = gainsOf(*source.value(), info.value(), points, progress, writeStart, scanEnd);
+        writeStart = scanEnd;
         if (! measured)
             return measured.error();
         gains = std::move(measured.value());
@@ -328,50 +380,63 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     Reader reader(*source.value(), info.value());
     if (auto opened = reader.open(); ! opened)
         return opened.error();
-    std::array<float, 2 * kChunk> samples {};
+    const auto fractionAt = [&](Frame frame) {
+        const double fraction = static_cast<double>(frame - points.front()) /
+                                static_cast<double>(points.back() - points.front());
+        return writeStart + (0.98f - writeStart) * static_cast<float>(fraction);
+    };
+    const auto format = sliceFormat(info.value());
     for (std::size_t i = 0; i < gains.size(); ++i)
     {
         const auto length = points[i + 1] - points[i];
-        const auto channels = static_cast<std::size_t>(info->channels);
-        constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
-        if (static_cast<std::uint64_t>(length) > kMaxWavPayload / (sizeof(float) * channels))
-            return base::Result<Output>::failure("A slice exceeds the WAV size limit");
         char number[20];
         std::snprintf(number, sizeof(number), " %03d.wav", static_cast<int>(i + 1));
         const auto path = writer.stagingFile(lib::safeFileName(stem + number));
-        platform::shared::WavWriter stream;
-        auto opened = stream.open(path.string(), static_cast<int>(std::lround(info->sampleRate)), info->channels,
-                                  platform::shared::WavSampleFormat::Float32);
-        if (! opened)
-            return opened.error();
-        const float gain = gains[i];
-        const float progressStart = opts.mode == Mode::Transient ? 0.45f : 0.0f;
-        auto written = reader.visit(points[i], points[i + 1], progress, [&](Frame at, int count, const float* l, const float* r) {
-            for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
-            {
-                samples[j * channels] = l[j] * gain;
-                if (channels == 2)
-                    samples[j * channels + 1] = r[j] * gain;
-            }
-            progress.fraction.store(progressStart + (0.98f - progressStart) *
-                                    static_cast<float>(static_cast<double>(at + count - points.front()) /
-                                                       static_cast<double>(info->frames - points.front())),
-                                    std::memory_order_relaxed);
-            return stream.write(std::span(samples).first(static_cast<std::size_t>(count) * channels));
-        });
-        if (! written)
+        if (auto written = writeRegion(reader, info.value(), points[i], points[i + 1], path, format, gains[i], progress,
+                                       fractionAt(points[i]), fractionAt(points[i + 1])); ! written)
             return written.error();
-        if (auto closed = stream.close(); ! closed)
-            return closed.error();
         ++output.files;
         if (static_cast<double>(length) > kMaxTrackSeconds * info->sampleRate)
             ++output.over64Seconds;
     }
     if (progress.cancelled.load(std::memory_order_relaxed))
-        return base::Result<Output>::failure("Chop cancelled");
+        return base::Result<Output>::failure("Cancelled");
     if (auto committed = writer.commitNew(); ! committed)
         return committed.error();
     progress.fraction.store(1.0f, std::memory_order_relaxed);
     return output;
+}
+
+base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress)
+{
+    if (progress.cancelled.load(std::memory_order_relaxed))
+        return base::Result<fs::path>::failure("Cancelled");
+    auto source = lib::FileSource::open(input);
+    if (! source)
+        return source.error();
+    auto info = audioInfo(*source.value());
+    if (! info)
+        return info.error();
+    auto gains = gainsOf(*source.value(), info.value(), {0, info->frames}, progress, 0, 0.5f);
+    if (! gains)
+        return gains.error();
+    auto lock = base::os::FolderLock::acquire(input.parent_path().string());
+    if (! lock)
+        return lock.error();
+    const auto target = lib::FileOps::uniqueChild(input.parent_path(), lib::safeFileName(input.stem().string() + " NORM.wav"));
+    services::store::AtomicWriter writer(target);
+    Reader reader(*source.value(), info.value());
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    constexpr auto name = "normalized.wav";
+    if (auto written = writeRegion(reader, info.value(), 0, info->frames, writer.stagingFile(name), Format::Pcm24,
+                                   gains->front(), progress, 0.5f, 0.99f); ! written)
+        return written.error();
+    if (progress.cancelled.load(std::memory_order_relaxed))
+        return base::Result<fs::path>::failure("Cancelled");
+    if (auto saved = writer.commitNewFile(name); ! saved)
+        return saved.error();
+    progress.fraction.store(1.0f, std::memory_order_relaxed);
+    return target;
 }
 } // namespace app::chop

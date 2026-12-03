@@ -1,4 +1,4 @@
-// A streaming RIFF/WAVE writer: 16-bit PCM or 32-bit float, any channel count. close() patches the sizes; on a pipe
+// A streaming RIFF/WAVE writer: 16/24-bit PCM or 32-bit float, any channel count. close() patches the sizes; on a pipe
 // or FIFO (no seek) the header keeps the "unknown length" sizes. Not for real-time threads (stdio).
 #pragma once
 
@@ -15,6 +15,7 @@ enum class WavSampleFormat : std::uint8_t
 {
     Pcm16,
     Float32,
+    Pcm24,
 };
 
 class WavWriter
@@ -36,7 +37,7 @@ public:
 
 private:
     bool writeHeader(std::uint32_t dataBytes);
-    int bytesPerFrame() const noexcept { return channels_ * (format_ == WavSampleFormat::Pcm16 ? 2 : 4); }
+    int bytesPerFrame() const noexcept;
 
     std::FILE* file_ = nullptr;
     std::string path_;

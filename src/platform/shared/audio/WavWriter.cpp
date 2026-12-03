@@ -1,7 +1,11 @@
 #include "platform/shared/audio/WavWriter.h"
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace platform::shared
 {
@@ -21,6 +25,11 @@ void put32(unsigned char* p, std::uint32_t v) noexcept
 
 WavWriter::~WavWriter() { (void) close(); }
 
+int WavWriter::bytesPerFrame() const noexcept
+{
+    return channels_ * (format_ == WavSampleFormat::Pcm16 ? 2 : format_ == WavSampleFormat::Pcm24 ? 3 : 4);
+}
+
 bool WavWriter::writeHeader(std::uint32_t dataBytes)
 {
     // Float data needs WAVE_FORMAT_IEEE_FLOAT (3) and an 18-byte fmt chunk with cbSize = 0 (plus a fact chunk is
@@ -29,7 +38,7 @@ bool WavWriter::writeHeader(std::uint32_t dataBytes)
     const std::uint32_t fmtSize = isFloat ? 18 : 16;
     unsigned char h[46] {};
     std::memcpy(h, "RIFF", 4);
-    put32(h + 4, 4 + (8 + fmtSize) + 8 + dataBytes);
+    put32(h + 4, 4 + (8 + fmtSize) + 8 + dataBytes + (dataBytes & 1u));
     std::memcpy(h + 8, "WAVEfmt ", 8);
     put32(h + 16, fmtSize);
     put16(h + 20, isFloat ? 3 : 1);
@@ -37,7 +46,7 @@ bool WavWriter::writeHeader(std::uint32_t dataBytes)
     put32(h + 24, static_cast<std::uint32_t>(rate_));
     put32(h + 28, static_cast<std::uint32_t>(rate_ * bytesPerFrame()));
     put16(h + 32, static_cast<std::uint32_t>(bytesPerFrame()));
-    put16(h + 34, isFloat ? 32 : 16);
+    put16(h + 34, static_cast<std::uint32_t>(bytesPerFrame() / channels_) * 8u);
     std::size_t n = 36;
     if (isFloat)
         n += 2; // cbSize = 0
@@ -50,6 +59,9 @@ bool WavWriter::writeHeader(std::uint32_t dataBytes)
 base::Result<void> WavWriter::open(const std::string& path, int rate, int channels, WavSampleFormat format)
 {
     (void) close();
+    if (rate <= 0 || channels <= 0 || channels > UINT16_MAX / 4 ||
+        rate > std::numeric_limits<int>::max() / (channels * 4))
+        return base::Result<void>::failure("Invalid WAV format");
     file_ = std::fopen(path.c_str(), "wb");
     if (file_ == nullptr)
         return base::Result<void>::failure("Cannot create the audio file", path + ": " + std::strerror(errno));
@@ -81,8 +93,35 @@ bool WavWriter::write(std::span<const std::int16_t> samples)
 
 bool WavWriter::write(std::span<const float> samples)
 {
-    if (file_ == nullptr || format_ != WavSampleFormat::Float32 || failed_)
+    if (file_ == nullptr || failed_)
         return false;
+    if (format_ != WavSampleFormat::Float32)
+    {
+        const int bytes = format_ == WavSampleFormat::Pcm24 ? 3 : 2;
+        const int scale = 1 << (8 * bytes - 1);
+        std::array<unsigned char, 3 * 512> packed;
+        while (! samples.empty())
+        {
+            const auto block = samples.first(std::min<std::size_t>(samples.size(), 512));
+            auto* out = packed.data();
+            for (float sample : block)
+            {
+                const double x = std::isfinite(sample) ? std::clamp(static_cast<double>(sample), -1.0, 1.0) : 0.0;
+                const auto value = static_cast<std::uint32_t>(std::min<long>(std::lround(x * scale), scale - 1));
+                for (int i = 0; i < bytes; ++i)
+                    *out++ = static_cast<unsigned char>(value >> (8 * i));
+            }
+            const auto n = std::fwrite(packed.data(), static_cast<std::size_t>(bytes), block.size(), file_);
+            dataBytes_ += n * static_cast<std::size_t>(bytes);
+            if (n != block.size())
+            {
+                failed_ = true;
+                return false;
+            }
+            samples = samples.subspan(n);
+        }
+        return true;
+    }
     const auto n = std::fwrite(samples.data(), sizeof(float), samples.size(), file_);
     dataBytes_ += n * sizeof(float);
     failed_ = n != samples.size();
@@ -94,6 +133,8 @@ base::Result<void> WavWriter::close()
     if (file_ == nullptr)
         return {};
     bool ok = ! failed_;
+    if ((dataBytes_ & 1u) != 0)
+        ok = std::fputc(0, file_) != EOF && ok;
     if (std::fseek(file_, 0, SEEK_SET) == 0) // not on a FIFO
         ok = writeHeader(static_cast<std::uint32_t>(dataBytes_ > 0xFFFFFFF0u ? 0xFFFFFFF0u : dataBytes_)) && ok;
     ok = std::fclose(file_) == 0 && ok;

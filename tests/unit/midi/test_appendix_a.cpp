@@ -1174,6 +1174,43 @@ TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift
         CHECK(message.bytes.back() == 0);
 }
 
+TEST_CASE("MIDI and AS-1 stop sounding notes on mute or solo exclusion", "[midi-mute]")
+{
+    Rig r;
+    const bool solo = GENERATE(false, true);
+    const bool as1 = GENERATE(false, true);
+    engine::midi_rt::TxTrack tx;
+    midiTrack(r, 0, tx, as1 ? TrackType::As1 : TrackType::Midi);
+    midiTrack(r, 1, tx);
+    r.press(0);
+    r.press(1);
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 2);
+    r.clear();
+    auto& mixer = r.e->mixer();
+    const int changedTrack = solo ? 1 : 0;
+    auto strip = mixer.strip(0, changedTrack);
+    strip.solo = solo;
+    strip.mute = ! solo;
+    mixer.setStrip(0, changedTrack, strip, 0);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
+    const auto off = r.sent(0x80);
+    REQUIRE(off.size() == 1);
+    CHECK(off.front().bytes[0] == 0x80);
+    r.clear();
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
+    CHECK(r.sent(0x80).empty());
+    strip.solo = strip.mute = false;
+    mixer.setStrip(0, changedTrack, strip, 0);
+    r.press(0);
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 1);
+}
+
 TEST_CASE("A.4 CC1 P3-6: CC 7 / 1 / 2 / 10 (MIDI); 70 / 71 / 78 / 79 (AS-1)")
 {
     Rig r;

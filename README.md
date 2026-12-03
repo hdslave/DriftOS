@@ -50,8 +50,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   MIDI CC 110–115 control FX3. Incoming channel and poly pressure on held MIDI notes feed the track's aftertouch routes.
 - **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero
   crossings, and trim to a new copy with rebased slices and region locks. Open CHOP from FILES or BROWSE to export equal,
-  BPM-grid, transient, or manually timed cuts to the Samples library.
+  BPM-grid, transient, or manually timed cuts to the Samples library. CHOP retains 16-bit and 24-bit PCM and exports
+  MP3 slices as 24-bit WAV. FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS.
+  BACK cancels the operation. SAMPLING/EDIT blends gain across the edges of a normalized selection.
 - **Mix routing**: press the selector on a MIXER track to choose a pre- or post-fader send, output, mute, or solo.
+  Muting a MIDI or AS-1 track in STOP SOUND mode ends its external notes immediately, as does soloing another track.
   The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output pairs.
   In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
   insert delay adapted to the bus.

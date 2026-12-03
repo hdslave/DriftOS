@@ -200,7 +200,7 @@ private:
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;
     std::int64_t blockStart_ = 0;
     ScalePadHits scalePadHits_ {};
-    std::uint16_t noteMask_ = 0; // tracks that were MIDI / AS-1 last block
+    std::uint16_t audibleNoteMask_ = 0; // unmuted MIDI / AS-1 tracks in the previous block
     struct PadOutput
     {
         std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};

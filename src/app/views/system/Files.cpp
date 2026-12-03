@@ -9,7 +9,6 @@
 #include "domain/MidiImport.h"
 #include "domain/ModelSlots.h"
 #include "domain/Projects.h"
-#include "domain/Render.h"
 #include "edit/SetValue.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ColumnSpec.h"
@@ -18,12 +17,10 @@
 #include "hal/Platform.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/library/AudioFile.h"
-#include "services/library/Decoder.h"
 #include "services/library/FileOps.h"
 #include "services/library/Locations.h"
 #include "services/library/Workers.h"
 #include "services/interop/sp16/StockDisk.h"
-#include "services/store/AtomicWriter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <type_traits>
 #include <utility>
 #include <string>
 #include <vector>
@@ -56,11 +54,10 @@ struct Entry
     fs::path audio {};
 };
 
-struct ChopRun
+struct FileProgress
 {
     chop::Progress progress;
     gui::Progress* popup = nullptr; // owned by the shell; cleared immediately on cancellation
-    std::optional<base::Result<chop::Output>> result;
 };
 
 class Files : public std::enable_shared_from_this<Files>
@@ -72,8 +69,8 @@ public:
     {
         if (worker_)
             worker_->pump();
-        if (chopRun_ && chopRun_->popup != nullptr)
-            chopRun_->popup->set(chopRun_->progress.fraction.load(std::memory_order_relaxed));
+        if (progress_ && progress_->popup != nullptr)
+            progress_->popup->set(progress_->progress.fraction.load(std::memory_order_relaxed));
     }
 
     bool open()
@@ -334,77 +331,30 @@ private:
 
     void exportChop(const fs::path& file, chop::Options options)
     {
-        if (busy_)
-            return;
-        if (! worker_)
-            worker_ = std::make_unique<lib::Workers>(1);
         const auto root = ctx_.document->projectsDir().parent_path();
-        auto run = std::make_shared<ChopRun>();
-        chopRun_ = run;
-        busy_ = true;
-        ctx_.document->setFileEditInProgress(true);
-        run->popup = ctx_.host->showProgress({"EXPORT CHOPS", file.filename().string(), true, [run] {
-            run->popup = nullptr;
-            run->progress.cancelled.store(true, std::memory_order_relaxed);
-        }});
-        worker_->run([run, file, directory = root / "Samples", options] {
-            run->result.emplace(chop::exportSlices(file, directory, options, run->progress));
-        }, [weak = weak_from_this(), run, root] {
-            const auto owner = weak.lock();
-            if (! owner)
-                return;
-            owner->ctx_.document->setFileEditInProgress(false);
-            owner->busy_ = false;
-            owner->chopRun_.reset();
-            if (run->popup != nullptr)
-                run->popup->done();
-            const auto& result = *run->result;
+        job<chop::Output>("EXPORT CHOPS", [directory = root / "Samples", file, options](chop::Progress& progress) {
+            return chop::exportSlices(file, directory, options, progress);
+        }, [this, root](const auto& result) {
             if (! result)
-                return owner->ctx_.host->showToast(result.error().message);
+                return ctx_.host->showToast(result.error().message);
             auto status = std::to_string(result->files) + " slices exported";
             if (result->over64Seconds > 0)
                 status += ". " + std::to_string(result->over64Seconds) + " over 64 seconds.";
-            owner->ctx_.host->showToast(status);
-            owner->folder(result->folder, root, false);
-        });
+            ctx_.host->showToast(status);
+            folder(result->folder, root, false);
+        }, true);
     }
 
     void normalizeCopy(const fs::path& file, const fs::path& path, const fs::path& root)
     {
-        job<fs::path>("NORMALIZE COPY", [file, path]() -> base::Result<fs::path> {
-            auto source = lib::FileSource::open(file);
-            if (! source)
-                return source.error();
-            auto info = lib::probeAudio(*source.value());
-            if (! info)
-                return info.error();
-            if (info.value().channels > 2 || info.value().truncated)
-                return base::Result<fs::path>::failure("Normalize needs a complete mono or stereo file");
-            lib::DecodeOptions options;
-            options.limitBytes = 64ll << 20;
-            lib::DecodeReport report;
-            auto decoded = lib::Decoder::decode(*source.value(), info.value().sampleRate, report, options);
-            if (! decoded)
-                return decoded.error();
-            const auto& b = *decoded.value().buffer;
-            const auto frames = static_cast<std::size_t>(b.frames);
-            double peakDb = 0.0;
-            const std::span<const float> left(b.ch[0], frames);
-            const std::span<const float> right = b.channels == 2 ? std::span<const float>(b.ch[1], frames)
-                                                                : std::span<const float>();
-            const auto wav = domain::render::encodeWav(left, right, b.sampleRate, 24, true, peakDb);
-            const auto name = lib::safeFileName(file.stem().string() + " NORM.wav");
-            const auto target = FileOps::uniqueChild(path, name);
-            services::store::AtomicWriter staging(target);
-            if (auto wrote = staging.writeFile("normalized.wav", wav); ! wrote)
-                return wrote.error();
-            return FileOps({}).copyAs(staging.stagingFile("normalized.wav"), target);
+        job<fs::path>("NORMALIZE COPY", [file](chop::Progress& progress) {
+            return chop::normalizeCopy(file, progress);
         }, [this, path, root](const auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             ctx_.host->showToast("Saved " + result.value().filename().string());
             folder(path, root, false);
-        });
+        }, true);
     }
 
     static std::string sizeText(std::uintmax_t bytes)
@@ -557,16 +507,30 @@ private:
         if (editsFiles)
             ctx_.document->setFileEditInProgress(true);
         auto result = std::make_shared<std::optional<base::Result<T>>>();
-        auto* progress = ctx_.host->showProgress({std::move(title), {}, false, {}});
-        worker_->run([result, work = std::move(work)] { result->emplace(work()); },
-                     [weak = weak_from_this(), result, progress, done = std::move(done), editsFiles] {
+        constexpr bool cancellable = std::is_invocable_v<Work&, chop::Progress&>;
+        auto run = std::make_shared<FileProgress>();
+        gui::ProgressRequest request {std::move(title), {}, cancellable, {}};
+        if constexpr (cancellable)
+            request.onCancel = [run] {
+                run->popup = nullptr;
+                run->progress.cancelled.store(true, std::memory_order_relaxed);
+            };
+        run->popup = ctx_.host->showProgress(std::move(request));
+        progress_ = run;
+        worker_->run([result, run, work = std::move(work)] {
+            if constexpr (cancellable)
+                result->emplace(work(run->progress));
+            else
+                result->emplace(work());
+        }, [weak = weak_from_this(), result, run, done = std::move(done), editsFiles] {
             if (const auto self = weak.lock())
             {
                 if (editsFiles)
                     self->ctx_.document->setFileEditInProgress(false);
                 self->busy_ = false;
-                if (progress != nullptr)
-                    progress->done();
+                self->progress_.reset();
+                if (run->popup != nullptr)
+                    run->popup->done();
                 done(**result);
             }
         });
@@ -785,7 +749,7 @@ private:
     AppContext& ctx_;
     std::map<fs::path, bool> marked_;
     bool busy_ = false;
-    std::shared_ptr<ChopRun> chopRun_;
+    std::shared_ptr<FileProgress> progress_;
     std::unique_ptr<services::library::Workers> worker_;
 };
 } // namespace

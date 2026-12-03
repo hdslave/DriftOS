@@ -65,6 +65,8 @@ public:
     base::Result<void> commit();
     // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.
     base::Result<void> commitNew();
+    // Publish a single staged file to the fresh target, preserving any existing file.
+    base::Result<void> commitNewFile(const Path& name);
 
     struct Recovery
     {

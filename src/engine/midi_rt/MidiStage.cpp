@@ -42,7 +42,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     startedOnce_ = false;
     blockStart_ = 0;
     scalePadHits_ = {};
-    noteMask_ = 0;
+    audibleNoteMask_ = 0;
     padOutput_ = {};
     padChannelPressure_ = {};
     remoteScene_ = -1;
@@ -268,7 +268,7 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(sc[static_cast<std::size_t>(a)], sc[static_cast<std::size_t>(b)]);
     if (! live)
         return;
-    noteMask_ = exchangeBits(noteMask_, a, b);
+    audibleNoteMask_ = exchangeBits(audibleNoteMask_, a, b);
     for (auto& pad : padOutput_)
         pad.track = exchangedTrack(pad.track, a, b);
     outSched_.exchangeOwners(a, b);

@@ -155,10 +155,18 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         if (type == model::TrackType::As1)
             mono = static_cast<std::uint16_t>(mono | (1u << t));
     }
-    for (std::uint32_t left = static_cast<std::uint32_t>(noteMask_ & ~mask), t = 0; left != 0; ++t, left >>= 1)
+    // STOP SOUND and solo exclusions gate external instruments just as they gate the audio strips.
+    // STOP STEPS is handled by the note router and still allows live pads.
+    const auto audible = static_cast<std::uint16_t>(mask & engine_->mixer().audibleMask());
+    const auto ended = static_cast<std::uint16_t>(audibleNoteMask_ & ~audible);
+    for (std::uint32_t left = ended, t = 0; left != 0; ++t, left >>= 1)
         if (left & 1u)
-            outSched_.trackNotesOff(static_cast<int>(t)); // the track left MIDI / AS-1: its notes end
-    noteMask_ = mask;
+            outSched_.trackNotesOff(static_cast<int>(t));
+    if (ended != 0)
+        for (auto& pad : padOutput_)
+            if (pad.track >= 0 && ((ended >> pad.track) & 1u) != 0)
+                pad = {};
+    audibleNoteMask_ = audible;
     if (ports == 0 || mask == 0)
         return;
 
@@ -183,7 +191,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     for (const auto& e : router.blockEvents())
     {
         const int t = e.track;
-        if (! (mask >> t & 1u))
+        if (! (audible >> t & 1u))
             continue;
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {

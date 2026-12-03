@@ -493,14 +493,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return f;
     }
 
-    static float normalizationGain(const dsp::SampleBuffer& sample, int channels, std::int64_t start,
+    static double normalizationGain(const dsp::SampleBuffer& sample, int channels, std::int64_t start,
                                    std::int64_t length)
     {
         float peak = 0;
         for (int channel = 0; channel < channels; ++channel)
             for (std::int64_t i = start; i < start + length; ++i)
                 peak = std::max(peak, std::abs(sample.ch[channel][i]));
-        return peak > 0 ? 1.0f / peak : 0.0f;
+        return peak > 0 ? 1.0 / static_cast<double>(peak) : 0.0;
     }
 
     bool normalizeLive()
@@ -528,7 +528,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         samples.workers().run(
             [buffer = std::move(buffer), file, output, start, end] {
                 const int channels = buffer->channels > 1 ? 2 : 1;
-                const float gain = normalizationGain(*buffer.get(), channels, start, end - start);
+                const double gain = normalizationGain(*buffer.get(), channels, start, end - start);
                 if (gain == 0)
                 {
                     *output = Output::Silent;
@@ -540,9 +540,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     for (int i = 0; i < count; ++i)
                     {
                         const auto frame = at + i;
-                        const float scale = frame >= start && frame < end ? gain : 1.0f;
-                        left[i] = buffer->ch[0][frame] * scale;
-                        right[i] = buffer->ch[channels - 1][frame] * scale;
+                        const double scale = frame >= start && frame < end ? gain : 1.0;
+                        left[i] = static_cast<float>(static_cast<double>(buffer->ch[0][frame]) * scale);
+                        right[i] = static_cast<float>(static_cast<double>(buffer->ch[channels - 1][frame]) * scale);
                     }
                     return true;
                 });
@@ -678,35 +678,40 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("Saved to Recordings/");
             return true;
         }
-        // NORMALIZE: the selection's peak to full scale; FADE IN / OUT: a linear ramp over the selection. The whole
+        // NORMALIZE: leave 0.1 dB of headroom; FADE IN / OUT: a linear ramp over the selection. The whole
         // sample is rewritten (a new file); the track keeps its region.
-        float gain = 1.0f;
+        double gain = 1.0;
         if (op == Edit::Normalize || op == Edit::NormalizeWhole)
         {
-            gain = normalizationGain(*b, channels, start, length);
+            gain = 0.9885530946569389 * normalizationGain(*b, channels, start, length); // sample edit target: -0.1 dBFS
             if (gain == 0)
                 return false;
         }
-        const auto rampAt = [&](std::int64_t i) {
+        const auto edge = std::min<std::int64_t>((length - 1) / 2, std::llround(b->sampleRate * 0.002));
+        const auto rampAt = [&](std::int64_t i) -> double {
             if (i < start || i >= start + length)
-                return 1.0f;
-            const float x = static_cast<float>(static_cast<double>(i - start) / static_cast<double>(std::max<std::int64_t>(1, length - 1)));
-            switch (op)
+                return 1.0;
+            if (op == Edit::NormalizeWhole || op == Edit::Normalize)
             {
-            case Edit::NormalizeWhole:
-            case Edit::Normalize: return gain;
-            case Edit::FadeIn: return x;
-            case Edit::FadeOut: return 1.0f - x;
-            default: return 1.0f;
+                // Where edited audio meets the original, blend the gain over up to 2 ms.
+                auto distance = edge;
+                if (start > 0)
+                    distance = std::min(distance, i - start);
+                if (start + length < b->frames)
+                    distance = std::min(distance, start + length - 1 - i);
+                return distance < edge ? 1.0 + (gain - 1.0) * static_cast<double>(distance) /
+                                                    static_cast<double>(edge) : gain;
             }
+            const double x = static_cast<double>(i - start) / static_cast<double>(std::max<std::int64_t>(1, length - 1));
+            return op == Edit::FadeIn ? x : 1.0 - x;
         };
         const auto file = freeFile(dir, stem + (op == Edit::FadeIn ? " FADE IN" : op == Edit::FadeOut ? " FADE OUT" : " NORM"));
         const bool ok = writeWav(file, b->sampleRate, channels, b->frames, [&](std::int64_t at, int n, float* l, float* r) {
             for (int i = 0; i < n; ++i)
             {
-                const float g = rampAt(at + i);
-                l[i] = b->ch[0][at + i] * g;
-                r[i] = b->ch[channels > 1 ? 1 : 0][at + i] * g;
+                const double g = rampAt(at + i);
+                l[i] = static_cast<float>(static_cast<double>(b->ch[0][at + i]) * g);
+                r[i] = static_cast<float>(static_cast<double>(b->ch[channels - 1][at + i]) * g);
             }
             return true;
         });

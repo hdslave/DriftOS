@@ -40,5 +40,6 @@ struct Output
 // Worker thread. Stages and publishes one new folder of WAV slices, leaving the input file untouched.
 base::Result<Output> exportSlices(const std::filesystem::path& input, const std::filesystem::path& directory,
                                   const Options&, Progress&);
+base::Result<std::filesystem::path> normalizeCopy(const std::filesystem::path& input, Progress&);
 base::Result<std::vector<double>> parseCuts(std::string_view text);
 } // namespace app::chop

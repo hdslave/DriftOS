@@ -868,6 +868,9 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     pb.start = 1000;
     pb.length = 2000;
     const auto before = pb.sample;
+    const auto* original = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    REQUIRE(original);
+    const float first = original->ch[0][1000], last = original->ch[0][2999];
 
     REQUIRE(a.cmd("sampling.normalize", 1, 0));
     samples.workers().drain();
@@ -882,7 +885,9 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     float peak = 0;
     for (std::int64_t i = 1000; i < 3000; ++i)
         peak = std::max(peak, std::abs(buf->ch[0][i]));
-    CHECK(peak == Catch::Approx(1.0f).margin(1e-3));
+    CHECK(peak == Catch::Approx(0.988553f).margin(1e-3));
+    CHECK(buf->ch[0][1000] == Catch::Approx(first).margin(0.0001));
+    CHECK(buf->ch[0][2999] == Catch::Approx(last).margin(0.0001));
     CHECK(std::abs(buf->ch[0][3100]) < 0.3f); // outside the selection: untouched (the tone peaks at 8000 / 32768)
 
     REQUIRE(a.cmd("sampling.fadeIn", 1, 0));
