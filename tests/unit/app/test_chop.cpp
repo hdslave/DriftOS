@@ -2,6 +2,9 @@
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
 #include "services/library/Decoder.h"
+#include "services/library/Workers.h"
+
+#include <optional>
 #include "services/store/AtomicWriter.h"
 
 #include <catch_amalgamated.hpp>
@@ -203,4 +206,26 @@ TEST_CASE("FILES normalizes beyond the former 64 MiB decoded limit through the l
     float* channels[] = {&last};
     services::library::convertPcm(pcm.data(), info->encoding, false, 1, 1, channels, 1);
     CHECK(last == Catch::Approx(-0.988553).margin(1e-6));
+}
+
+
+TEST_CASE("CHOP exports transient cuts with zero snap and normalization on the library worker", "[chop]")
+{
+    Recording recording;
+    services::library::Workers workers(1);
+    REQUIRE(workers.threads() == 1);
+    app::chop::Options options;
+    options.mode = app::chop::Mode::Transient;
+    options.zeroSnap = true;
+    options.normalize = true;
+    app::chop::Progress progress;
+    std::optional<base::Result<app::chop::Output>> output;
+    workers.run([&] {
+        output.emplace(app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress));
+    });
+    workers.drain();
+    REQUIRE(output.has_value());
+    REQUIRE(output->ok());
+    CHECK(output->value().files >= 1);
+    CHECK(fs::is_regular_file(output->value().folder / "Take 001.wav"));
 }

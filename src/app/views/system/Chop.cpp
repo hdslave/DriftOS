@@ -59,25 +59,25 @@ public:
                 return base::Result<void>::failure("Cancelled");
             const auto count = std::min<Frame>(kChunk, (cursor_ < begin ? begin : end) - cursor_);
             auto got = count;
-            const unsigned char* pcm = bytes_.data();
+            const unsigned char* pcm = scratch_->bytes.data();
             if (decoder_)
             {
-                got = decoder_->read(count, compressed_.data());
-                pcm = reinterpret_cast<const unsigned char*>(compressed_.data());
+                got = decoder_->read(count, scratch_->compressed.data());
+                pcm = reinterpret_cast<const unsigned char*>(scratch_->compressed.data());
             }
             else
             {
                 const auto bytes = static_cast<std::size_t>(count * info_.bytesPerFrame);
-                const auto read = source_.read(info_.dataOffset + cursor_ * info_.bytesPerFrame, bytes_.data(), bytes);
+                const auto read = source_.read(info_.dataOffset + cursor_ * info_.bytesPerFrame, scratch_->bytes.data(), bytes);
                 got = static_cast<Frame>(read / static_cast<std::size_t>(info_.bytesPerFrame));
             }
             if (got != count)
                 return base::Result<void>::failure("The audio file ended before the last cut");
             if (cursor_ >= begin)
             {
-                float* channels[] = {left_.data(), right_.data()};
+                float* channels[] = {scratch_->left.data(), scratch_->right.data()};
                 lib::convertPcm(pcm, info_.encoding, info_.bigEndian, info_.channels, count, channels, info_.channels);
-                if (! visit(cursor_, static_cast<int>(count), left_.data(), right_.data()))
+                if (! visit(cursor_, static_cast<int>(count), scratch_->left.data(), scratch_->right.data()))
                     return base::Result<void>::failure("Could not write the audio file");
             }
             cursor_ += count;
@@ -90,9 +90,14 @@ private:
     const lib::AudioFileInfo& info_;
     std::unique_ptr<lib::CompressedAudio> decoder_;
     Frame cursor_ = 0;
-    std::array<unsigned char, 2 * sizeof(double) * kChunk> bytes_ {};
-    std::array<float, 2 * kChunk> compressed_ {};
-    std::array<float, kChunk> left_ {}, right_ {};
+    // CHOP runs on the library worker. Nested scan passes must fit its fixed stack.
+    struct Scratch
+    {
+        std::array<unsigned char, 2 * sizeof(double) * kChunk> bytes;
+        std::array<float, 2 * kChunk> compressed;
+        std::array<float, kChunk> left, right;
+    };
+    std::unique_ptr<Scratch> scratch_ = std::make_unique<Scratch>();
 };
 
 base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
@@ -284,7 +289,7 @@ base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, F
     platform::shared::WavWriter stream;
     if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), info.channels, format); ! opened)
         return opened;
-    std::array<float, 2 * kChunk> samples;
+    std::vector<float> samples(2 * kChunk);
     auto written = reader.visit(begin, end, progress, [&](Frame at, int count, const float* l, const float* r) {
         for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
         {
