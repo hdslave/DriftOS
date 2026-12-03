@@ -261,6 +261,7 @@ public:
             action(dl, ctx, s, c.actions[static_cast<std::size_t>(s)], focus_ == s);
         const auto lockMask = lockedCards();
         drawnMixerLevel_ = mixerLevel();
+        drawnMidi_ = h.feeds().midi(t);
         for (int s = 0; s < cardCount(); ++s)
             ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
         for (int s = 0; s < cardCount() - 1; ++s)
@@ -276,7 +277,7 @@ public:
             return false;
         const auto& st = host_->state();
         if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
-            mixerLevel() != drawnMixerLevel_)
+            mixerLevel() != drawnMixerLevel_ || host_->feeds().midi(st.selectedTrack) != drawnMidi_)
             return true;
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
         return v != nullptr && v->changes != pluginChanges_; // the plug-in's values on the strip
@@ -640,7 +641,11 @@ private:
         m.compact = compactCards();
         m.colour = colour;
         if (cd.thumb == Thumb::Mixer)
+        {
             m.meterHalfDb = drawnMixerLevel_;
+            m.midiMixer = mode_ == 1 || mode_ == 3;
+            m.activity = drawnMidi_;
+        }
         if (cd.id.empty())
         {
             m.state = ModuleCardModel::State::Empty;
@@ -1026,6 +1031,7 @@ private:
     mutable std::array<StripSpec, 2> fxStrips_ {};
     mutable std::array<char, 48> pluginTitle_ {};
     mutable int fxStripIndex_ = 0;
+    mutable MidiMeter drawnMidi_ {};
     mutable std::array<int, 2> drawnMixerLevel_ {-120, -120};
     mutable std::array<std::array<char, 40>, base::kInsertsPerTrack> fxTitle_ {};
     mutable SampleView view_ {};

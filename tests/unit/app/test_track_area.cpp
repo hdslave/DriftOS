@@ -1164,3 +1164,23 @@ TEST_CASE("MIXER binds MIDI track and SHIFT controller assignments on the first 
     CHECK(bus.project().scenes[0].tracks[1].volume == 99);
     CHECK(tr.midi.mixValue[0] == 101);
 }
+
+TEST_CASE("MIDI meter holds a sounding note, warns while stopped and decays after release", "[midi-mix]")
+{
+    gui::EngineFeeds feeds;
+    gui::MeterSnapshot input;
+    input.midi[0] = {1, 120, 2};
+    input.playing = true;
+    auto poll = [&](double ms) { feeds.supply(input, {}); feeds.poll(ms, nullptr); return feeds.midi(1); };
+    CHECK(poll(0).velocity == 120);
+    CHECK_FALSE(poll(5000).hanging);
+    input.playing = false;
+    CHECK_FALSE(poll(5050).hanging);
+    CHECK(poll(9100).hanging);
+    input.midi[0].notes = 0;
+    CHECK(poll(9150).notes == 0);
+    CHECK(poll(9300).velocity == 60);
+    CHECK(poll(9450).velocity == 0);
+    ++input.midi[0].attacks; // a gate entirely between two UI polls
+    CHECK(poll(9500).velocity == 120);
+}

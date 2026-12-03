@@ -62,7 +62,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
 - **MIDI mixer**. On MIDI and AS-1 tracks, the first three MIXER encoders send volume, pan and send over MIDI.
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
-  A control showing `--` stays silent until its first edit.
+  A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
+  active pitches. Mirrored DIN and USB output counts once. The note bar turns red after four seconds held while stopped.
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or solo.
   Muting a MIDI or AS-1 track in STOP SOUND mode ends its external notes immediately, as does soloing another track.
   The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output pairs.

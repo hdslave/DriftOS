@@ -149,6 +149,11 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             midiPort(dl, p, t.x + t.w / 2, t.y + t.h / 2, m.port);
             break;
         case ModuleCardModel::Thumb::Mixer:
+            if (m.midiMixer)
+            {
+                Meter::drawMidiActivity(dl, ctx, {t.x + 12, t.y + 31, t.w - 24, 26}, m.activity, false);
+                break;
+            }
             for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
             {
                 const float y = t.y + 31 + 18.0f * static_cast<float>(channel);

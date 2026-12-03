@@ -263,6 +263,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         engine_->collect();
         feed = engine_->feed();
         supplyFeeds(shell_->feeds(), feed);
+        shell_->feeds().pollMidi(nowMs);
     }
     fillUiState(state, bus_.project(), live ? &feed : nullptr,
                 static_cast<const gui::popups::InputSourcesView*>(router_.view(gui::popups::kInputSourcesView)));

@@ -131,6 +131,7 @@ public:
         m.otherSolo = anySolo && ! m.solo;
         const int mode = trackMode(h, t);
         m.midi = mode == 1 || mode == 3;
+        drawnMidi_[static_cast<std::size_t>(t - 1)] = m.activity = h.feeds().midi(t);
         if (m.midi)
         {
             const float level = trackParam(h, "midi.mix.volume", t, -1);
@@ -215,7 +216,8 @@ public:
         if (f.send().holdDb != drawnHold_[kTracks] || f.master().holdDb != drawnHold_[kTracks + 1])
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)])
+            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
+                f.midi(t) != drawnMidi_[static_cast<std::size_t>(t - 1)])
                 return true;
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
@@ -717,10 +719,10 @@ private:
     {
         const int mode = trackMode(*host_, t);
         const auto key = mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
-        if (wideMixer())
+        if (wideMixer() || mode == 1 || mode == 3)
         {
-            const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
-            const float inset = Meter::kClassicFaderInset;
+            const auto meter = ChannelStrip::mixerLayout(t, wideMixer(), true).meter;
+            const float inset = wideMixer() ? Meter::kClassicFaderInset : 1.0f;
             const auto volume =
                 std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
             setTrackParam(*host_, key, t, volume);
@@ -736,6 +738,7 @@ private:
     double chipDownMs_ = 0;
     mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
+    mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
 };

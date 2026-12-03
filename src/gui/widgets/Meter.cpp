@@ -58,6 +58,29 @@ std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
 }
 
 // --- drawing ---------------------------------------------------------------------------------------------------------
+void Meter::drawMidiActivity(DrawList& dl, const UiContext& ctx, RectF r, MidiMeter m, bool vertical)
+{
+    const auto& p = ctx.palette;
+    const auto velocityInk = trackLevelColour(p, m.velocity >= 120 ? kRedDb : m.velocity >= 100 ? kOrangeDb : -18);
+    const auto noteInk = m.hanging ? p.rec : p.accent;
+    const auto bar = [&](int lane, float from, float to, std::uint32_t ink) {
+        if (to <= from)
+            return;
+        if (vertical)
+            dl.fill({r.x + static_cast<float>(lane) * r.w * 0.55f, r.bottom() - to * r.h,
+                     r.w * 0.45f, (to - from) * r.h}, ink);
+        else
+            dl.fill({r.x + from * r.w, r.y + static_cast<float>(lane) * r.h * 0.65f,
+                     (to - from) * r.w, 0.35f * r.h}, ink);
+    };
+    bar(0, 0, 1, p.surface3);
+    bar(1, 0, 1, p.surface3);
+    bar(0, 0, static_cast<float>(m.velocity) / 127.0f, velocityInk);
+    constexpr int segments = 8;
+    for (int i = 0; i < std::min(m.notes, segments); ++i)
+        bar(1, static_cast<float>(i) / segments, (static_cast<float>(i) + 0.88f) / segments, noteInk);
+}
+
 void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, float bottom, float pitch,
                      const MeterModel& m)
 {

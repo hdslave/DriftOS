@@ -14,6 +14,13 @@ namespace
 {
 namespace tk = ::gui::tokens;
 constexpr float kPi = 3.14159265f;
+
+void midiReadout(DrawList& dl, float cx, float cy, std::uint32_t ink, MidiMeter activity)
+{
+    char values[24];
+    std::snprintf(values, sizeof(values), "%d/%d", activity.velocity, activity.notes);
+    dl.text(cx, cy, Align::Centre, TextStyleId::Caption, ink, values);
+}
 } // namespace
 
 void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
@@ -89,9 +96,19 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     level.dim = m.mute || m.otherSolo;
     level.volume01 = m.volume01;
-    Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
+    if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
+    {
+        const auto area = layout.meter;
+        Meter::drawMidiActivity(dl, ctx, {cx - 12, area.y, 24, area.h}, m.activity, true);
+        const float inset = Meter::kClassicFaderInset;
+        dl.fill({cx - 19, area.bottom() - inset - m.volume01 * (area.h - 2 * inset) - 1, 38, 2}, label);
+    }
+    else
+        Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
 
-    if (m.showHold)
+    if (m.showHold && m.midi)
+        midiReadout(dl, cx, 272, label, m.activity);
+    else if (m.showHold)
         Meter::peakReadout(dl, ctx, cx, 272, r.w - 6, m.holdDb, level.dim);
 
     const RectF chip{cx - 16, 579.2f, 32, 32};
@@ -178,11 +195,21 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     mm.dim = dim || m.otherSolo;
     mm.markerOver = true;
     mm.topDb = kMeterTopDb;
-    Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, m.showHold ? kMeterTopHold : kMeterTop, kMeterBottom, 10, mm);
+    if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
+    {
+        const auto area = meterRect(m.track, m.showHold);
+        Meter::drawMidiActivity(dl, ctx, {cx - 10, area.y, 20, area.h}, m.activity, true);
+        dl.fill({cx - 15, area.bottom() - m.volume01 * (area.h - 2) - 2, 30, 2}, p.text2);
+    }
+    else
+        Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, m.showHold ? kMeterTopHold : kMeterTop, kMeterBottom, 10, mm);
     if (m.showHold)
     {
         const auto rr = readoutRect(m.track);
-        Meter::peakReadout(dl, ctx, cx, rr.y + rr.h / 2 - 1, kW - 12, m.holdDb, dim);
+        if (m.midi)
+            midiReadout(dl, cx, rr.y + rr.h / 2, p.text2, m.activity);
+        else
+            Meter::peakReadout(dl, ctx, cx, rr.y + rr.h / 2 - 1, kW - 12, m.holdDb, dim);
     }
 
     const auto chip = m.hasContent ? m.colour : m.colourDim;

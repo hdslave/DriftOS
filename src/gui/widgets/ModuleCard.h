@@ -9,6 +9,7 @@
 #include "gui/widgets/EnvelopeEditor.h"
 #include "gui/widgets/WaveformEditor.h"
 #include "gui/core/Widget.h"
+#include "gui/core/Feeds.h"
 
 #include <array>
 #include <cstdint>
@@ -49,6 +50,8 @@ struct ModuleCardModel
     float playhead = -1;      // Wave: 0–1 of the thumbnail, < 0 none
     EnvelopeModel envelope{}; // Envelope
     std::array<int, 2> meterHalfDb {-120, -120}; // L/R in half dB, from -60 dBFS
+    bool midiMixer = false;
+    MidiMeter activity {};
     int port = 0;             // Port: CC page number
 };
 

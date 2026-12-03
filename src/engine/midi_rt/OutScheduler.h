@@ -12,6 +12,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/MidiActivity.h"
 #include "engine/Block.h"
 #include "engine/midi_rt/MidiWire.h"
 
@@ -57,6 +58,8 @@ public:
     {
         return (sounding_[idx(port, ch)][static_cast<std::size_t>((note >> 5) & 3)] >> (note & 31) & 1u) != 0;
     }
+    const auto& activity() const noexcept { return activity_; }
+    void forgetPortActivity(int port) noexcept;
     int soundingCount() const noexcept;
     std::uint64_t dropped() const noexcept { return dropped_; } // block full / hub full
     std::uint32_t failedPorts() const noexcept { return failedPorts_; }
@@ -73,6 +76,12 @@ private:
     void setSounding(int port, int ch, int note, bool on) noexcept;
     void removePendingOff(int port, int ch, int note) noexcept;
 
+    void meterNote(const MidiOutEvent& event, int owner) noexcept;
+    std::array<base::MidiActivity, base::kTracks> activity_ {};
+    // An output can mirror the same pitch to multiple ports. Count it once per track.
+    std::array<std::array<std::uint8_t, 128>, kMaxPorts * kChannels> meterOwners_ {}; // track + 1
+    std::array<std::array<std::uint8_t, 128>, base::kTracks> meterRefs_ {};
+    std::array<std::int8_t, kMaxBlockEvents> eventOwners_ {};
     struct PendingOff
     {
         std::int64_t at;

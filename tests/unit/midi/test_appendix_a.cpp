@@ -1493,3 +1493,40 @@ TEST_CASE("MIDI mixer retries a full output queue without resending to the other
         }) == 1);
     }
 }
+
+TEST_CASE("MIDI activity follows queued attacks, mirrored chord pitches, releases and port loss", "[midi-mix]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    scheduler.beginBlock(0);
+    scheduler.note(0, 0, 60, 108, 0, 256, 0);
+    scheduler.note(1, 0, 60, 108, 0, 256, 0);
+    scheduler.note(1, 0, 67, 123, 1, 256, 0);
+    scheduler.note(2, 0, 72, 50, 2, 256, 0); // disconnected
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[0].velocity == 123);
+    CHECK(scheduler.activity()[0].notes == 2);
+    scheduler.beginBlock(64);
+    scheduler.note(1, 0, 67, 70, 64, 1, 1); // retrigger under another owner; gate ends in this block
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[1].notes == 0);
+    CHECK(scheduler.activity()[1].velocity == 70);
+    CHECK(scheduler.activity()[1].attacks > 0);
+    CHECK(scheduler.activity()[0].notes == 1);
+    scheduler.forgetPortActivity(1);
+    CHECK(scheduler.activity()[0].notes == 1);
+    scheduler.exchangeOwners(0, 3);
+    CHECK(scheduler.activity()[3].notes == 1);
+    scheduler.trackNotesOff(3);
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[3].notes == 0);
+
+    MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub->pushOut(filler)) {}
+    scheduler.note(0, 0, 70, 127, 128, 500, 4);
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[4].attacks == 0);
+}

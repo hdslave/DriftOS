@@ -148,6 +148,7 @@ struct UiFeed
     fxbank::AnalogFilterControls afsFx {};  // controller insert values, including modulation
     bool afsLooping = false;                // ACTIVE and the loop in use
     fxbank::FxMeterFeed fx {};              // the metered FX slot's peaks and telemetry (the effect panel's visual)
+    std::array<base::MidiActivity, kTracks> midiActivity {};
     midi_rt::ScalePadHits scalePads {};     // sequenced pitches visible on the current SCALE pads
     std::uint8_t syncSource = 0;            // midi_rt::SyncSource
     float syncBpm = 0.0f;                   // the followed tempo shown (0 = INTERNAL, or none yet)

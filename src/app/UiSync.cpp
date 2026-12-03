@@ -84,6 +84,8 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
 {
     gui::MeterSnapshot m;
+    m.midi = feed.midiActivity;
+    m.playing = feed.playing;
     for (int t = 0; t < base::kTracks; ++t)
         for (int c = 0; c < 2; ++c)
         {

@@ -10,6 +10,7 @@
 #pragma once
 
 #include "gui/core/Widget.h"
+#include "gui/core/Feeds.h"
 
 #include <cstdint>
 #include <string_view>
@@ -36,6 +37,7 @@ struct ChannelStripModel
     std::uint32_t colourDim = 0;
     std::string_view outAssign = "--";
     bool showHold = false; // the peak readout above the meter (freesp16, MIXER): holdDb
+    MidiMeter activity {};
     float holdDb = -120.0f;
     Variant variant = Variant::Mixer;
 };

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/MidiActivity.h"
 
 #include <array>
 #include <cstddef>
@@ -19,9 +20,18 @@ struct UiState;
 
 float toDb(float linear) noexcept; // linear peak → dBFS, −120 for silence
 
+struct MidiMeter
+{
+    int velocity = 0, notes = 0;
+    bool hanging = false;
+    bool operator==(const MidiMeter&) const = default;
+};
+
 struct MeterSnapshot
 {
     std::array<std::array<float, 2>, base::kTracks> trackPeak {}; // linear
+    std::array<base::MidiActivity, base::kTracks> midi {};
+    bool playing = false;
     std::array<float, 2> masterPeak {}, sendPeak {};
     // MIXER's peak readouts (freesp16): the engine's held peaks (linear), engine::UiFeed::peakHold.
     std::array<std::array<float, 2>, base::kTracks> trackHold {};
@@ -48,6 +58,7 @@ public:
     void reset() noexcept { *this = EngineFeeds {}; }
 
     // Once per frame (a second call with the same nowMs does nothing). `state` may be null.
+    void pollMidi(double nowMs) noexcept; // advance low-rate activity even while the display is idle
     void poll(double nowMs, const UiState* state) noexcept;
     bool live() const noexcept { return live_; }
 
@@ -61,6 +72,7 @@ public:
     {
         return tracks_[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
     }
+    const MidiMeter& midi(int track1Based) const noexcept { return midi_[static_cast<std::size_t>(track1Based - 1)]; }
     const Level& master() const noexcept { return master_; }
     const Level& send() const noexcept { return send_; }
     double lastHitMs(int track1Based) const noexcept
@@ -81,6 +93,10 @@ private:
     std::uint64_t polls_ = 0;
     std::array<Level, base::kTracks> tracks_ {};
     std::array<double, base::kTracks> hitMs_ {};
+    std::array<MidiMeter, base::kTracks> midi_ {};
+    std::array<std::uint16_t, base::kTracks> attacks_ {};
+    std::array<double, base::kTracks> velocityAt_ {}, stoppedSince_ {};
+    double nextMidiPoll_ = -1;
     Level master_ {}, send_ {};
 };
 } // namespace gui

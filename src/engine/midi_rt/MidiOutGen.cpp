@@ -397,6 +397,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         {
             generation_[static_cast<std::size_t>(p)] = g;
             outSched_.allNotesOff(p);
+            outSched_.forgetPortActivity(p);
             padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
             for (auto& pad : padOutput_)
                 pad.ports &= ~(1u << p);
