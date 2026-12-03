@@ -132,7 +132,7 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Download the [0.0.2 stick ZIP with Reverie 0.4.4-sp16.22](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-reverie-sp16.22.zip).
+Download the [0.0.2 stick ZIP with Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-reverie-sp16.23.zip).
 For the VHS transition, take `autoexec.bin` from the optional `hdslaveos-sp16-vhs-bootmenu.zip` when listed among
 the release assets. The regular menu with the power-off handoff is available from
 [Boot menu v1.3.0 and later](https://github.com/freesp16/bootmenu/releases).
@@ -187,7 +187,7 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 |---|---|---|
 | Anvil | [0.11.1](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.1) | Percussion synth |
 | Cortex Filter | [0.3.7](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.7) | Stereo filter effect |
-| Reverie | [0.4.4-sp16.22](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.22) | Pad and chord synth |
+| Reverie | [0.4.4-sp16.23](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.23) | Pad and chord synth |
 | Slink | [0.9.20](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.20) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
