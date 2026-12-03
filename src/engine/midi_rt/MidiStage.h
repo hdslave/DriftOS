@@ -92,7 +92,7 @@ public:
     int outChannel(int track) const noexcept { return outChannel_[static_cast<std::size_t>(track & (kTracksMask))]; }
     void setSyncSource(SyncSource s) noexcept;
     void setSyncPorts(int dinPort, int usbPort) noexcept; // which hub slots are "DIN" and "USB" (§9.2)
-    void setUnitOutPorts(std::uint32_t mask) noexcept { unitOut_ = mask; }
+    void setUnitOutPorts(std::uint32_t mask) noexcept;
     void setClockLoss(ClockLoss l) noexcept { clockLoss_ = l; }
     void setClockWhileStopped(bool on) noexcept { clockWhileStopped_ = on; }
     void setCcResend(CcResend r) noexcept;

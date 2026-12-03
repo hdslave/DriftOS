@@ -1450,6 +1450,13 @@ TEST_CASE("MIDI mixer sends assigned controls once per destination and retries a
     CHECK(heard(11, 78) == 0);
     CHECK(heard(11, 78, 0, 1) == 1);
     r.clear();
+    // A route can be switched off and back on between two mixer ticks.
+    r.midi().setUnitOutPorts(2);
+    r.midi().setUnitOutPorts(3);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 78, 0, 1) == 0);
+    r.clear();
     r.midi().hub().bumpGeneration(0);
     r.blocks(10);
     CHECK(heard(11, 78) == 1);

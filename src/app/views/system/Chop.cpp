@@ -612,6 +612,8 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
         });
     if (! result)
         return result.error();
+    if (! matchesSource(plan, plan.source, *source.value(), info.value()))
+        return Result::failure("The source changed during audition. Reopen CHOP.");
     return buffer;
 }
 

@@ -790,7 +790,8 @@ private:
                 self->progress_.reset();
                 if (run->popup != nullptr)
                     run->popup->done();
-                done(**result);
+                if (! run->progress.cancelled.load(std::memory_order_relaxed))
+                    done(**result);
             }
         });
     }

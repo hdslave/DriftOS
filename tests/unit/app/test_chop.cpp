@@ -400,7 +400,11 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 2}, ++now);
     REQUIRE(shell.textKey(gui::TextKey::Return));
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
-    REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
+    // The WAV can already be published while the UI still owns the cancellable progress popup.
+    REQUIRE(wait([&] { return fs::exists(dir / "Take 002.wav"); }));
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    REQUIRE(wait([&] { host.router().frame(++now); return static_cast<bool>(document.prepareStandby()); }));
+    CHECK_FALSE(displayed("FILES"));
     CHECK_FALSE(fs::exists(dir / "Take 001.wav"));
     CHECK(auditions == 1);
     host.router().frame(++now);

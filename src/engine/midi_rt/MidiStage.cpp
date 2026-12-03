@@ -71,6 +71,15 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
     enables[static_cast<std::size_t>(which)] = on;
 }
 
+void MidiStage::setUnitOutPorts(std::uint32_t mask) noexcept
+{
+    if ((unitOut_ & ~mask) != 0)
+        for (auto& track : mixerSent_)
+            for (auto& control : track)
+                control.ports &= mask;
+    unitOut_ = mask;
+}
+
 void MidiStage::setInChannel(int track, int channel) noexcept
 {
     inChannel_[static_cast<std::size_t>(track & kTracksMask)] =
