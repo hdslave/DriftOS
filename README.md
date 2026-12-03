@@ -124,7 +124,7 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Download the [0.0.2 stick ZIP with Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-reverie-sp16.23.zip).
+Download the [0.0.2 stick ZIP with Slink 0.9.21 and Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-slink-0.9.21.zip).
 For the VHS transition, take `autoexec.bin` from the optional `hdslaveos-sp16-vhs-bootmenu.zip` when listed among
 the release assets. The regular menu with the power-off handoff is available from
 [Boot menu v1.3.0 and later](https://github.com/freesp16/bootmenu/releases).
