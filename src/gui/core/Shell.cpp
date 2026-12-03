@@ -1167,6 +1167,8 @@ bool Shell::popupHandle(const hal::ControlEvent& e, UiContext& ctx)
         turnEncoder(hal::indexOf(e.control) - 1, e.value, nowMs_);
         return true;
     }
+    if (top->capturesPads() && (hal::isPad(e.control) || encoder) && top->handle(e, ctx))
+        return true;
     if (encoder || hal::isPad(e.control) || e.control == Control::Play || e.control == Control::Stop ||
         e.control == Control::Rec)
         return false; // performance controls and unbound encoders reach the screen behind

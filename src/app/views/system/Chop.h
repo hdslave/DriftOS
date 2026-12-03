@@ -19,6 +19,9 @@ struct Slice
 {
     std::int64_t start = 0;
     bool marked = false, mono = false;
+    bool reverse = false;
+    int semitones = 0;
+    double durationRatio = 1.0; // source BPM / project BPM
     int gainDb = 0, fadeInMs = 0, fadeOutMs = 0;
 };
 

@@ -9,16 +9,19 @@
 #include "services/library/Decoder.h"
 #include "services/library/Workers.h"
 
-#include <optional>
 #include "services/store/AtomicWriter.h"
+#include "../services/CompressedFixtures.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <array>
-#include <thread>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
+#include <optional>
 #include <string>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace
@@ -392,10 +395,18 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     CHECK(heardFrames == 500);
     shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 707, 333}, ++now);
     CHECK(heardFrames == 0);
+    const int originalTrack = shell.state().selectedTrack;
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad2, 100}, ++now);
+    REQUIRE(wait([&] { host.router().frame(++now); return auditions == 2; }));
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::Pad2}, ++now);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad2, 100}, ++now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
     audition(); // leaving before completion must not start a stale preview
-    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 1}, ++now);
-    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 450, 365}, ++now);
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    host.control({hal::ControlEvent::Kind::Pressure, hal::Control::Pad2, 90}, ++now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::Pad2}, ++now);
+    CHECK(shell.state().selectedTrack == originalTrack);
     REQUIRE(displayed("EXPORT MARKED"));
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 2}, ++now);
     REQUIRE(shell.textKey(gui::TextKey::Return));
@@ -406,7 +417,7 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     REQUIRE(wait([&] { host.router().frame(++now); return static_cast<bool>(document.prepareStandby()); }));
     CHECK_FALSE(displayed("FILES"));
     CHECK_FALSE(fs::exists(dir / "Take 001.wav"));
-    CHECK(auditions == 1);
+    CHECK(auditions == 2);
     host.router().frame(++now);
 }
 
@@ -430,4 +441,186 @@ TEST_CASE("CHOP exports transient cuts with zero snap and normalization on the l
     REQUIRE(output->ok());
     CHECK(output->value().files >= 1);
     CHECK(fs::is_regular_file(output->value().folder / "Take 001.wav"));
+}
+
+TEST_CASE("CHOP reverse reads both compressed channels backwards across block boundaries", "[chop]")
+{
+    Recording recording;
+    const bool flac = GENERATE(true, false);
+    const auto path = recording.directory / (flac ? "slice.flac" : "slice.mp3");
+    const auto bytes = flac ? std::span(compressed_test::flac, sizeof compressed_test::flac)
+                            : std::span(compressed_test::mp3, sizeof compressed_test::mp3);
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                               static_cast<std::streamsize>(bytes.size()));
+    app::chop::Options opts;
+    opts.parts = 1;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(path, opts, progress);
+    REQUIRE(plan);
+    REQUIRE(plan->move(0, 17));
+    REQUIRE(plan->move(1, plan->end - 23));
+    auto forward = app::chop::auditionSlice(plan.value(), 0, false, progress);
+    REQUIRE(forward);
+    plan->slices[0].reverse = true;
+    auto reverse = app::chop::auditionSlice(plan.value(), 0, false, progress);
+    INFO(reverse.error().message);
+    REQUIRE(reverse);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        const auto* a = forward.value()->ch[ch];
+        const auto* b = reverse.value()->ch[ch];
+        float difference = 0;
+        for (std::int64_t j = 0; j < reverse.value()->frames; ++j)
+            difference = std::max(difference, std::abs(b[j] - a[reverse.value()->frames - 1 - j]));
+        CHECK(difference < 0.00001f);
+    }
+}
+
+TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration", "[chop]")
+{
+    Recording recording;
+    constexpr int rate = 44100;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), rate, 2, platform::shared::WavSampleFormat::Float32));
+    std::vector<float> tone(2 * rate);
+    for (int n = 0; n < rate; ++n)
+    {
+        tone[2 * n] = static_cast<float>(0.4 * std::sin(2 * std::numbers::pi * 220 * n / rate));
+        tone[2 * n + 1] = -0.5f * tone[2 * n];
+    }
+    REQUIRE(wav.write(tone));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.parts = 1;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(plan);
+    const auto [pitch, duration] = GENERATE(table<int, double>({{12, 1.0}, {0, 1.5}, {-12, 0.75}, {24, 1.25}, {-24, 5.0}}));
+    plan->slices.front().semitones = pitch;
+    plan->slices.front().durationRatio = duration;
+    plan->slices.front().reverse = true;
+    auto preview = app::chop::auditionSlice(plan.value(), 0, true, progress);
+    REQUIRE(preview);
+    const auto& clip = *preview.value();
+    REQUIRE(clip.frames == std::llround(rate * duration));
+    float peak = 0;
+    int crossings = 0;
+    const auto lo = clip.frames / 4, hi = clip.frames * 3 / 4;
+    for (std::int64_t i = 0; i < clip.frames; ++i)
+    {
+        peak = std::max(peak, std::abs(clip.ch[0][i]));
+        if (i >= lo && i < hi && clip.ch[0][i - 1] < 0 && clip.ch[0][i] >= 0)
+            ++crossings;
+    }
+    CHECK(peak == Catch::Approx(0.988553).margin(0.0001));
+    CHECK(static_cast<double>(crossings * rate) / static_cast<double>(hi - lo) ==
+          Catch::Approx(220 * std::exp2(pitch / 12.0)).margin(3));
+    options.normalize = true;
+    options.edited = std::make_shared<app::chop::SlicePlan>(plan.value());
+    auto result = app::chop::exportSlices(recording.input, recording.directory / "out", options, progress);
+    REQUIRE(result);
+    services::library::DecodeReport report;
+    auto saved = services::library::Decoder::decode(result->folder / "Take 001.wav", rate, report);
+    REQUIRE(saved);
+    REQUIRE(saved->buffer->frames == clip.frames);
+    for (int ch = 0; ch < 2; ++ch)
+        CHECK(std::equal(clip.ch[ch], clip.ch[ch] + clip.frames, saved->buffer->ch[ch]));
+}
+
+TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past the end", "[chop]")
+{
+    auto plan = std::make_shared<app::chop::SlicePlan>();
+    plan->frames = plan->end = 21;
+    plan->rate = 44100;
+    for (int i = 0; i < 21; ++i)
+        plan->slices.push_back({i});
+    std::vector<std::size_t> heard;
+    auto view = app::chop::waveformPopup(plan, [] {}, [](std::size_t) {}, [&](std::size_t n) { heard.push_back(n); });
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    REQUIRE(view->handle({hal::ControlEvent::Kind::Turn, hal::Control::Knob5, 99}, ctx));
+    REQUIRE(view->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad16, 90}, ctx));
+    REQUIRE(view->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad1, 95}, ctx));
+    CHECK(heard == std::vector<std::size_t> {20, 5});
+    plan->slices.resize(2);
+    auto shortView = app::chop::waveformPopup(plan, [] {}, [](std::size_t) {}, [&](std::size_t n) { heard.push_back(n); });
+    CHECK(shortView->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad3, 95}, ctx));
+    CHECK(heard.size() == 2);
+}
+
+TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the file editor", "[chop]")
+{
+    Recording recording;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 1, platform::shared::WavSampleFormat::Float32));
+    std::vector<float> input(8000);
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = static_cast<float>(std::sin(0.17 * static_cast<double>(i)) * static_cast<double>(i) / 16000.0);
+    REQUIRE(wav.write(input));
+    REQUIRE(wav.close());
+    app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    const double bpm = document.bus().project().settings.tempo;
+    double now = 0;
+    auto turn = [&](int n) {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(n)}, ++now);
+    };
+    auto push = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now); };
+    auto back = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now); };
+    auto visible = [&](std::string_view label) {
+        gui::DrawList draw;
+        host.router().frame(++now);
+        shell.frame(draw, now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        });
+    };
+    auto wait = [&](auto ready) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! ready() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ready();
+    };
+    REQUIRE(host.context().openChop(recording.input));
+    turn(1); push(); turn(-14); push(); // two equal slices
+    turn(1); push(); turn(-30); push(); // source is 30 BPM slower than the project
+    turn(8); push();
+    REQUIRE(wait([&] { return visible("WAVEFORM"); }));
+    turn(2); push(); // first slice
+    REQUIRE(visible("EDIT SLICE"));
+    turn(4); push(); // PROCESS TARGET: THIS SLICE -> ALL (nothing marked)
+    turn(6); push(); // REVERSE
+    REQUIRE(visible("REVERSE   ON"));
+    turn(7); push(); // PITCH
+    REQUIRE(shell.typeText("12"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    turn(8); push(); // TIME STRETCH
+    back();
+    turn(1); push(); // EXPORT ALL
+    const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
+    REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
+    app::chop::Options options;
+    options.parts = 2;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(plan);
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        auto& edit = plan->slices[i];
+        edit.reverse = true;
+        edit.semitones = 12;
+        edit.durationRatio = (bpm - 30) / bpm;
+        auto expected = app::chop::auditionSlice(plan.value(), i, false, progress);
+        REQUIRE(expected);
+        services::library::DecodeReport report;
+        auto saved = services::library::Decoder::decode(dir / (i == 0 ? "Take 001.wav" : "Take 002.wav"), 8000, report);
+        REQUIRE(saved);
+        REQUIRE(expected.value()->frames == saved->buffer->frames);
+        CHECK(std::equal(expected.value()->ch[0], expected.value()->ch[0] + expected.value()->frames, saved->buffer->ch[0]));
+    }
 }

@@ -3,6 +3,7 @@
 #include <dr_flac.h> // lint-ok: vendored FLAC decoder
 #include <dr_mp3.h> // lint-ok: vendored MP3 decoder
 
+#include <array>
 #include <limits>
 
 namespace services::library
@@ -59,6 +60,10 @@ public:
     {
         stream_ = drflac_open(Cursor::read, Cursor::seekFlac, Cursor::tell<drflac_int64>, &cursor_, nullptr);
     }
+    bool seek(std::int64_t frame) noexcept override
+    {
+        return frame >= 0 && drflac_seek_to_pcm_frame(stream_, static_cast<drflac_uint64>(frame));
+    }
     ~Flac() override
     {
         if (stream_ != nullptr)
@@ -100,6 +105,21 @@ public:
     {
         ready_ = drmp3_init(&stream_, Cursor::read, Cursor::seekMp3, Cursor::tell<drmp3_int64>, nullptr, &cursor_, nullptr) != 0;
     }
+    bool seek(std::int64_t frame) noexcept override
+    {
+        if (frame < 0)
+            return false;
+        if (! indexed_)
+        {
+            // Reverse walks backwards in blocks. Avoid decoding from the start for each block.
+            auto count = static_cast<drmp3_uint32>(points_.size());
+            if (! drmp3_calculate_seek_points(&stream_, &count, points_.data()) ||
+                ! drmp3_bind_seek_table(&stream_, count, points_.data()))
+                return false;
+            indexed_ = true;
+        }
+        return drmp3_seek_to_pcm_frame(&stream_, static_cast<drmp3_uint64>(frame));
+    }
     ~Mp3() override
     {
         if (ready_)
@@ -129,6 +149,8 @@ public:
 private:
     Cursor cursor_;
     drmp3 stream_ {};
+    std::array<drmp3_seek_point, 256> points_ {};
+    bool indexed_ = false;
     bool ready_ = false;
 };
 } // namespace

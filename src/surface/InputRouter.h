@@ -106,6 +106,7 @@ private:
     StepKeys steps_;
     EncoderAccel accel_;
     SurfaceOptions options_ {};
+    std::array<std::uint16_t, 256> capturedPads_ {}; // presses owned by the foreground editor until release
     std::uint32_t shellStepKeys_ = 0; // deliver releases to the shell for the step presses it received
     bool shift_ = false;
     bool direct_ = false;

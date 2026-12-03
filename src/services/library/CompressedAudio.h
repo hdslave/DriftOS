@@ -15,6 +15,7 @@ public:
     static base::Result<std::unique_ptr<CompressedAudio>> open(ByteSource&, AudioContainer, bool countFrames);
 
     const AudioFileInfo& info() const noexcept { return info_; }
+    virtual bool seek(std::int64_t frame) noexcept = 0;
     virtual std::int64_t read(std::int64_t frames, float* interleaved) noexcept = 0;
 
 protected:

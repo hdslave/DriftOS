@@ -6,7 +6,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       PowerHost.cpp TemperatureReadout.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
                       StandbyHandoff.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp
-                      views/system/Files.cpp views/system/Chop.cpp views/system/ChopWaveform.cpp views/FolderCounts.cpp
+                      views/system/Files.cpp views/system/Chop.cpp views/system/ChopStretch.cpp views/system/ChopWaveform.cpp views/FolderCounts.cpp
                       views/frame/ProjectViews.cpp views/frame/RenderViews.cpp views/frame/XyFxViews.cpp views/frame/XfaderViews.cpp
                       views/track/Shared.cpp views/track/Sequence.cpp views/track/Effects.cpp views/track/FxKeys.cpp
                       views/track/Browse.cpp views/track/Motion.cpp views/track/Slices.cpp views/track/Lfo.cpp

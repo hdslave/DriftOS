@@ -360,7 +360,7 @@ private:
             return;
         using Kind = gui::ColumnSpec::Kind;
         static constexpr gui::ColumnSpec parts {.label = "EQUAL PARTS", .kind = Kind::Integer, .minValue = 1, .maxValue = 999};
-        static constexpr gui::ColumnSpec bpm {.label = "GRID BPM", .kind = Kind::Continuous,
+        static constexpr gui::ColumnSpec bpm {.label = "SOURCE / GRID BPM", .kind = Kind::Continuous,
             .minValue = 20, .maxValue = 300, .coarseStep = 1, .fineStep = 0.1f};
         static constexpr gui::ColumnSpec beats {.label = "BEATS PER SLICE", .kind = Kind::Continuous,
             .minValue = 0.25f, .maxValue = 16, .coarseStep = 1, .fineStep = 0.25f};
@@ -407,6 +407,14 @@ private:
     {
         chop::Options options;
         std::shared_ptr<chop::SlicePlan> plan;
+        enum class Target { Selected, Marked, All } target = Target::Selected;
+
+        template <class Change> void process(std::size_t selected, Change change)
+        {
+            for (std::size_t i = 0; i < plan->slices.size(); ++i)
+                if (target == Target::All || (target == Target::Marked ? plan->slices[i].marked : i == selected))
+                    change(plan->slices[i]);
+        }
     };
     using Session = std::shared_ptr<ChopSession>;
 
@@ -554,17 +562,49 @@ private:
             marked = ! marked;
             sliceList(session);
         }});
-        entries.push_back({slice.mono ? "CHANNELS   MONO" : "CHANNELS   ORIGINAL", [this, session, i] {
-            auto& mono = session->plan->slices[i].mono;
-            mono = ! mono;
+        using Target = ChopSession::Target;
+        const auto firstMarked = std::find_if(plan.slices.begin(), plan.slices.end(), [](const auto& s) { return s.marked; });
+        const bool marked = firstMarked != plan.slices.end();
+        if (! marked && session->target == Target::Marked)
+            session->target = Target::Selected;
+        const std::string target = session->target == Target::Marked ? "MARKED" :
+                                   session->target == Target::All ? "ALL" : "THIS SLICE";
+        entries.push_back({"PROCESS TARGET   " + target, [this, session, i, marked] {
+            session->target = session->target == Target::Selected && marked ? Target::Marked :
+                              session->target == Target::All ? Target::Selected : Target::All;
             sliceMenu(session, i);
         }});
-        number("GAIN (dB)", slice.gainDb, -60, 24,
-               [session, i](auto v) { session->plan->slices[i].gainDb = static_cast<int>(v); });
-        number("FADE IN (ms)", slice.fadeInMs, 0, 10000,
-               [session, i](auto v) { session->plan->slices[i].fadeInMs = static_cast<int>(v); });
-        number("FADE OUT (ms)", slice.fadeOutMs, 0, 10000,
-               [session, i](auto v) { session->plan->slices[i].fadeOutMs = static_cast<int>(v); });
+        const auto& settings = session->target == Target::Marked && ! slice.marked ? *firstMarked : slice;
+        entries.push_back({settings.mono ? "CHANNELS   MONO" : "CHANNELS   ORIGINAL", [this, session, i, mono = ! settings.mono] {
+            session->process(i, [mono](auto& s) { s.mono = mono; });
+            sliceMenu(session, i);
+        }});
+        entries.push_back({settings.reverse ? "REVERSE   ON" : "REVERSE   OFF", [this, session, i, reverse = ! settings.reverse] {
+            session->process(i, [reverse](auto& s) { s.reverse = reverse; });
+            sliceMenu(session, i);
+        }});
+        number("PITCH (semitones)", settings.semitones, -24, 24, [session, i](auto v) {
+            session->process(i, [v](auto& s) { s.semitones = static_cast<int>(v); });
+        });
+        const double bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
+        char stretch[96];
+        std::snprintf(stretch, sizeof(stretch), "TIME STRETCH   %s   %.1f > %.1f BPM",
+                      settings.durationRatio == 1.0 ? "OFF" : "ON", session->options.bpm, bpm);
+        entries.push_back({stretch, [this, session, i, ratio = settings.durationRatio == 1.0 ? session->options.bpm / bpm : 1.0] {
+            session->process(i, [ratio](auto& s) { s.durationRatio = ratio; });
+            sliceMenu(session, i);
+            if (ratio == 1.0 && session->options.bpm == ctx_.bus->project().settings.tempo)
+                ctx_.host->showToast("Source and project already have the same tempo");
+        }});
+        number("GAIN (dB)", settings.gainDb, -60, 24, [session, i](auto v) {
+            session->process(i, [v](auto& s) { s.gainDb = static_cast<int>(v); });
+        });
+        number("FADE IN (ms)", settings.fadeInMs, 0, 10000, [session, i](auto v) {
+            session->process(i, [v](auto& s) { s.fadeInMs = static_cast<int>(v); });
+        });
+        number("FADE OUT (ms)", settings.fadeOutMs, 0, 10000, [session, i](auto v) {
+            session->process(i, [v](auto& s) { s.fadeOutMs = static_cast<int>(v); });
+        });
         entries.push_back({"EXPORT THIS SLICE", [this, session, i] { exportEdited(session, static_cast<int>(i)); }});
         list("EDIT SLICE", std::move(entries), false, [this, session] { sliceList(session); });
     }

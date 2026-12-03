@@ -215,7 +215,7 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))
         return;
-    shell_->dispatch(e, nowMs);
+    surface_->control(e, nowMs); // update direct-pad capture as soon as a touch opens or closes an editor
 }
 
 bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)

@@ -3,6 +3,7 @@
 #include "app/views/system/Chop.h"
 #include "base/Limits.h"
 #include "gui/core/Touch.h"
+#include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/WaveformEditor.h"
@@ -30,6 +31,8 @@ public:
     }
 
     RectF bounds() const noexcept override { return place({64, 104, 1152, 544}); }
+
+    bool capturesPads() const override { return true; }
 
     void cancel() override
     {
@@ -61,10 +64,12 @@ public:
         m.colour = p.accent;
         WaveformEditor::drawEditor(dl, ctx, wave(), m);
         char status[128];
-        std::snprintf(status, sizeof(status), "SLICE %u / %u     %.3f - %.3f s     %dx%s",
+        std::snprintf(status, sizeof(status), "SLICE %u / %u     %.3f - %.3f s     %dx    PADS %u-%u%s",
                       static_cast<unsigned>(selected_ + 1), static_cast<unsigned>(plan_->slices.size()),
                       static_cast<double>(plan_->boundary(selected_)) / plan_->rate,
                       static_cast<double>(plan_->boundary(selected_ + 1)) / plan_->rate, zoom_,
+                      static_cast<unsigned>(window_ + 1),
+                      static_cast<unsigned>(std::min(window_ + base::kPads, plan_->slices.size())),
                       plan_->slices[selected_].marked ? "     MARKED" : "");
         dl.text(b.x + 16, b.y + 424, Align::Left, TextStyleId::BodyStrong, p.text1, status);
         if (audition_)
@@ -83,7 +88,27 @@ public:
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
         using enum hal::Control;
-        if (e.control == Back && e.kind == Kind::Press)
+        if (hal::isPad(e.control))
+        {
+            const auto slice = window_ + static_cast<std::size_t>(hal::indexOf(e.control) - 1);
+            if (e.kind == Kind::Press && slice < plan_->slices.size())
+            {
+                selected_ = slice;
+                centreSelection();
+                if (state && state->shift)
+                    activate(Mark);
+                else if (audition_)
+                    audition_(slice);
+            }
+        }
+        else if (e.control == Knob5 && e.kind == Kind::Turn)
+        {
+            const auto last = std::max(0, static_cast<int>(plan_->slices.size()) - base::kPads);
+            window_ = static_cast<std::size_t>(std::clamp(static_cast<int>(window_) + e.value, 0, last));
+            selected_ = std::clamp(selected_, window_, std::min(plan_->slices.size(), window_ + base::kPads) - 1);
+            centreSelection();
+        }
+        else if (e.control == Back && e.kind == Kind::Press)
             back();
         else if (e.control == SelectorPush && e.kind == Kind::Press)
             details();
@@ -156,12 +181,16 @@ private:
         m.zoomX = zoom_;
         m.currentSlice = static_cast<int>(selected_ + 1);
         m.slices = static_cast<int>(plan_->slices.size());
-        m.firstBox = static_cast<int>(selected_ / base::kPads) * base::kPads;
+        m.firstBox = static_cast<int>(window_);
         m.slicePoints = points_;
         return m;
     }
     void centreSelection()
     {
+        if (selected_ < window_)
+            window_ = selected_;
+        else if (selected_ >= window_ + base::kPads)
+            window_ = selected_ - base::kPads + 1;
         const auto a = plan_->boundary(selected_), b = plan_->boundary(selected_ + 1);
         centre_ = static_cast<double>(a + (b - a) / 2) / static_cast<double>(plan_->frames);
     }
@@ -191,12 +220,14 @@ private:
             const auto it = std::upper_bound(points_.begin(), points_.end(), frame);
             const auto index = std::max<std::ptrdiff_t>(0, it - points_.begin() - 1);
             selected_ = std::min(static_cast<std::size_t>(index), plan_->slices.size() - 1);
+            centreSelection();
         }
         else if (mode_ == Split)
         {
             if (plan_->split(selected_, frame))
             {
                 ++selected_;
+                centreSelection();
                 mode_ = Select;
                 syncPoints();
             }
@@ -210,7 +241,7 @@ private:
     std::function<void(std::size_t)> edit_, audition_;
     std::function<void()> stop_;
     std::vector<std::int64_t> points_;
-    std::size_t selected_ = 0, mode_ = Select;
+    std::size_t selected_ = 0, window_ = 0, mode_ = Select;
     double centre_ = 0.5;
     int zoom_ = 1;
     bool dragging_ = false;

@@ -78,6 +78,8 @@ public:
     void back() override { shell_.back(); }
     std::uint32_t captures() const override
     {
+        if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
+            return surface::kCapturePads;
         const auto id = shell_.current().id;
         for (const auto& c : kCaptures)
             if (c.screen == id)

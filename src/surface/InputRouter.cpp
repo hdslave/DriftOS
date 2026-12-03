@@ -189,9 +189,21 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (hal::isPad(c))
     {
-        if ((cap & kCapturePads) != 0)
+        const auto bit = static_cast<std::uint16_t>(1u << (hal::indexOf(c) - 1));
+        auto& captured = capturedPads_[e.source];
+        if (press && (cap & kCapturePads))
+            captured |= bit;
+        if ((captured & bit) != 0)
         {
-            if (release) // This pad may have started a note before the screen captured it.
+            if (release)
+                captured = static_cast<std::uint16_t>(captured & ~bit);
+            if (cap & kCapturePads)
+                shell_.forward(e, nowMs);
+            return;
+        }
+        if ((cap & kCapturePads) && ! press)
+        {
+            if (release) // End a note started before this editor opened.
                 perf_.padRelease(hal::indexOf(c) - 1);
             shell_.forward(e, nowMs);
             return;

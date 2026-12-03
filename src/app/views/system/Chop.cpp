@@ -1,5 +1,6 @@
 #include "app/views/system/Chop.h"
 
+#include "app/views/system/ChopStretch.h"
 #include "base/os/File.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
@@ -51,7 +52,11 @@ public:
     template <class Visit> base::Result<void> visit(Frame begin, Frame end, Progress& progress, Visit visit)
     {
         if (decoder_ && begin < cursor_)
-            return base::Result<void>::failure("The compressed stream cannot seek backwards");
+        {
+            if (! decoder_->seek(begin))
+                return base::Result<void>::failure("Could not seek within the compressed slice");
+            cursor_ = begin;
+        }
         if (! decoder_)
             cursor_ = begin;
         while (cursor_ < end)
@@ -227,38 +232,6 @@ base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& i
     return {};
 }
 
-base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
-                                        const std::vector<Frame>& cuts, Progress& progress, float from, float to,
-                                        const SlicePlan* plan = nullptr, std::size_t first = 0)
-{
-    Reader scan(source, info);
-    if (auto opened = scan.open(); ! opened)
-        return opened.error();
-    std::vector<double> gains(cuts.size() - 1, 1.0);
-    for (std::size_t i = 0; i < gains.size(); ++i)
-    {
-        float peak = 0.0f;
-        auto measured = scan.visit(cuts[i], cuts[i + 1], progress, [&](Frame frame, int n, const float* l, const float* r) {
-            for (int j = 0; j < n; ++j)
-            {
-                const bool mono = plan != nullptr && plan->slices[first + i].mono && info.channels == 2;
-                peak = std::max(peak, std::fabs(mono ? 0.5f * (l[j] + r[j]) : l[j]));
-                if (info.channels == 2 && ! mono)
-                    peak = std::max(peak, std::fabs(r[j]));
-            }
-            const double fraction = static_cast<double>(frame + n - cuts.front()) /
-                                    static_cast<double>(cuts.back() - cuts.front());
-            progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
-            return true;
-        });
-        if (! measured)
-            return measured.error();
-        if (peak > 0.0f)
-            gains[i] = kSamplePeak / static_cast<double>(peak);
-    }
-    return gains;
-}
-
 base::Result<lib::AudioFileInfo> audioInfo(lib::ByteSource& source)
 {
     auto info = lib::probeAudio(source);
@@ -289,36 +262,119 @@ Format sliceFormat(const lib::AudioFileInfo& info)
     return Format::Float32;
 }
 
+Frame renderedFrames(Frame sourceFrames, const Slice& edit)
+{
+    constexpr double maxStretch = 4.0 * 4.0; // two stretch passes
+    if (! std::isfinite(edit.durationRatio) || edit.durationRatio < 1.0 / maxStretch || edit.durationRatio > maxStretch ||
+        edit.semitones < -24 || edit.semitones > 24)
+        return 0;
+    return std::max<Frame>(1, std::llround(static_cast<double>(sourceFrames) * edit.durationRatio));
+}
+
 template <class Consume>
 base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
-                                 Frame readEnd, const Slice& edit, double gain, Progress& progress,
+                                 Frame outputLimit, const Slice& edit, double gain, Progress& progress,
                                  float from, float to, Consume consume)
 {
+    const Frame length = renderedFrames(end - begin, edit);
     const auto channels = static_cast<std::size_t>(edit.mono ? 1 : info.channels);
     const auto fadeFrames = [&](int ms) {
-        return std::min<Frame>(end - begin, static_cast<Frame>(std::llround(ms * info.sampleRate / 1000.0)));
+        return std::min<Frame>(length, static_cast<Frame>(std::llround(ms * info.sampleRate / 1000.0)));
     };
     const Frame fadeIn = fadeFrames(edit.fadeInMs), fadeOut = fadeFrames(edit.fadeOutMs);
     gain *= std::pow(10.0, edit.gainDb / 20.0);
     std::vector<float> samples(2 * kChunk);
-    return reader.visit(begin, readEnd, progress, [&](Frame at, int count, const float* l, const float* r) {
+    const auto emit = [&](Frame at, int count, const float* l, const float* r) {
         for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
         {
             const Frame index = at + static_cast<Frame>(j);
             double level = gain;
-            if (index - begin < fadeIn)
-                level *= static_cast<double>(index - begin) / static_cast<double>(fadeIn);
-            if (end - 1 - index < fadeOut)
-                level *= static_cast<double>(end - 1 - index) / static_cast<double>(fadeOut);
+            if (index < fadeIn)
+                level *= static_cast<double>(index) / static_cast<double>(fadeIn);
+            if (length - 1 - index < fadeOut)
+                level *= static_cast<double>(length - 1 - index) / static_cast<double>(fadeOut);
             const float left = edit.mono && info.channels == 2 ? 0.5f * (l[j] + r[j]) : l[j];
             samples[j * channels] = static_cast<float>(static_cast<double>(left) * level);
             if (channels == 2)
                 samples[j * channels + 1] = static_cast<float>(static_cast<double>(r[j]) * level);
         }
-        const double fraction = static_cast<double>(at + count - begin) / static_cast<double>(end - begin);
+        const double fraction = static_cast<double>(at + count) / static_cast<double>(outputLimit);
         progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
-        return consume(at - begin, std::span(samples).first(static_cast<std::size_t>(count) * channels));
-    });
+        return consume(at, std::span(samples).first(static_cast<std::size_t>(count) * channels));
+    };
+    if (! edit.reverse && edit.durationRatio == 1.0 && edit.semitones == 0)
+        return reader.visit(begin, begin + outputLimit, progress, [&](Frame at, int n, const float* l, const float* r) {
+            return emit(at - begin, n, l, r);
+        });
+
+    Frame consumed = 0;
+    const auto pull = [&](int count, float* const* dst) -> base::Result<void> {
+        const auto available = std::min<Frame>(count, end - begin - consumed);
+        const Frame first = edit.reverse ? end - consumed - available : begin + consumed;
+        if (available > 0)
+        {
+            auto result = reader.visit(first, first + available, progress, [&](Frame at, int n, const float* l, const float* r) {
+                for (int ch = 0; ch < info.channels; ++ch)
+                {
+                    const auto* in = ch == 0 ? l : r;
+                    if (edit.reverse)
+                        std::reverse_copy(in, in + n, dst[ch] + (available - (at - first) - n));
+                    else
+                        std::copy_n(in, n, dst[ch] + (at - first));
+                }
+                return true;
+            });
+            if (! result)
+                return result;
+        }
+        for (int ch = 0; ch < info.channels; ++ch)
+            std::fill(dst[ch] + available, dst[ch] + count, 0.0f);
+        consumed += available;
+        return {};
+    };
+    return renderAudio(info.sampleRate, info.channels, end - begin, edit.durationRatio, edit.semitones,
+                       outputLimit, pull, emit, progress);
+}
+
+base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
+                                        const std::vector<Frame>& cuts, Progress& progress, float from, float to,
+                                        const SlicePlan* plan = nullptr, std::size_t first = 0,
+                                        const Options* selection = nullptr)
+{
+    Reader scan(source, info);
+    if (auto opened = scan.open(); ! opened)
+        return opened.error();
+    std::vector<double> gains(cuts.size() - 1, 1.0);
+    const auto fractionAt = [&](Frame frame) {
+        const double part = static_cast<double>(frame - cuts.front()) / static_cast<double>(cuts.back() - cuts.front());
+        return from + (to - from) * static_cast<float>(part);
+    };
+    for (std::size_t i = 0; i < gains.size(); ++i)
+    {
+        Slice edit = plan ? plan->slices[first + i] : Slice {};
+        if (selection && ((selection->markedOnly && ! edit.marked) ||
+            (selection->onlySlice >= 0 && static_cast<std::size_t>(selection->onlySlice) != first + i)))
+            continue;
+        edit.gainDb = edit.fadeInMs = edit.fadeOutMs = 0;
+        // Reversing alone preserves the peak. Pitch and tempo edits need a peak scan of the transformed output.
+        if (edit.semitones == 0 && edit.durationRatio == 1.0)
+            edit.reverse = false;
+        const Frame frames = renderedFrames(cuts[i + 1] - cuts[i], edit);
+        if (frames < 1)
+            return base::Result<std::vector<double>>::failure("Invalid pitch or time stretch ratio");
+        float peak = 0;
+        auto measured = processRegion(scan, info, cuts[i], cuts[i + 1], frames, edit, 1.0, progress,
+            fractionAt(cuts[i]), fractionAt(cuts[i + 1]), [&](Frame, std::span<float> samples) {
+                for (float sample : samples)
+                    peak = std::max(peak, std::abs(sample));
+                return true;
+            });
+        if (! measured)
+            return measured.error();
+        if (peak > 0)
+            gains[i] = kSamplePeak / static_cast<double>(peak);
+    }
+    return gains;
 }
 
 base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
@@ -328,12 +384,15 @@ base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, F
     const auto channels = static_cast<std::size_t>(edit.mono ? 1 : info.channels);
     const std::size_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
     constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
-    if (static_cast<std::uint64_t>(end - begin) > kMaxWavPayload / (bytes * channels))
+    const auto frames = renderedFrames(end - begin, edit);
+    if (frames == 0)
+        return base::Result<void>::failure("Invalid pitch or time stretch ratio");
+    if (static_cast<std::uint64_t>(frames) > kMaxWavPayload / (bytes * channels))
         return base::Result<void>::failure("The output exceeds the WAV size limit");
     platform::shared::WavWriter stream;
     if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), static_cast<int>(channels), format); ! opened)
         return opened;
-    auto written = processRegion(reader, info, begin, end, end, edit, gain, progress, from, to,
+    auto written = processRegion(reader, info, begin, end, frames, edit, gain, progress, from, to,
         [&](Frame, std::span<float> samples) { return stream.write(samples); });
     return written ? stream.close() : written;
 }
@@ -509,7 +568,7 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     if (opts.normalize)
     {
         const float scanEnd = writeStart + (1.0f - writeStart) * 0.5f;
-        auto measured = gainsOf(*source.value(), info.value(), points, progress, writeStart, scanEnd, plan.get());
+        auto measured = gainsOf(*source.value(), info.value(), points, progress, writeStart, scanEnd, plan.get(), 0, &opts);
         writeStart = scanEnd;
         if (! measured)
             return measured.error();
@@ -543,7 +602,7 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     {
         if (! include(i))
             continue;
-        const auto length = points[i + 1] - points[i];
+        const auto length = renderedFrames(points[i + 1] - points[i], plan->slices[i]);
         char number[20];
         std::snprintf(number, sizeof(number), " %03d.wav", static_cast<int>(i + 1));
         const auto path = writer.stagingFile(lib::safeFileName(stem + number));
@@ -582,7 +641,10 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
     const Frame begin = plan.boundary(i), end = plan.boundary(i + 1);
     if (begin < 0 || end <= begin || end > info->frames)
         return Result::failure("Invalid slice boundaries");
-    const Frame frames = std::min<Frame>(end - begin, static_cast<Frame>(plan.rate * lib::PreviewService::kMaxSeconds));
+    const Frame rendered = renderedFrames(end - begin, plan.slices[i]);
+    if (rendered == 0)
+        return Result::failure("Invalid pitch or time stretch ratio");
+    const Frame frames = std::min<Frame>(rendered, static_cast<Frame>(plan.rate * lib::PreviewService::kMaxSeconds));
     const auto& edit = plan.slices[i];
     const int channels = edit.mono ? 1 : info->channels;
     double gain = 1.0;
@@ -599,7 +661,7 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
     Reader reader(*source.value(), info.value());
     if (auto opened = reader.open(); ! opened)
         return opened.error();
-    auto result = processRegion(reader, info.value(), begin, end, begin + frames, edit, gain, progress, 0.5f, 1,
+    auto result = processRegion(reader, info.value(), begin, end, frames, edit, gain, progress, 0.5f, 1,
         [&](Frame offset, std::span<float> samples) {
             const auto stride = static_cast<std::size_t>(channels);
             for (int ch = 0; ch < channels; ++ch)
