@@ -32,6 +32,7 @@ struct ClapFixtureProbe
     std::atomic<int> heldKeys = 0;              // instrument keys a NOTE_ON holds until their NOTE_OFF or a choke
     std::atomic<int> noteOns = 0, chokes = 0;
     // The last process() call's transport as a plug-in that follows its flags reads it (0 when not declared).
+    std::atomic<std::int64_t> steadyTime = -1;
     std::atomic<double> tempo = 0.0;
     std::atomic<int> tsigNum = 0, tsigDenom = 0;
     std::atomic<bool> playing = false;

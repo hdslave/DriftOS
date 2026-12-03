@@ -190,6 +190,7 @@ clap_process_status playInstrument(const clap_plugin_t* p, const clap_process_t*
 
 clap_process_status applyGain(const clap_plugin_t* p, const clap_process_t* block)
 {
+    probe.steadyTime = block->steady_time;
     const auto& in = block->audio_inputs[0];
     const auto& out = block->audio_outputs[0];
     if (in.channel_count != out.channel_count || in.constant_mask)

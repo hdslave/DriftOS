@@ -56,6 +56,11 @@ public:
     static constexpr int kFading = 2; // instruments fading out per track (an older one is dropped: drop())
 
 private:
+    struct FadingInstrument
+    {
+        InstrumentSource* source = nullptr;
+        double stopPpq = 0.0;
+    };
     static std::size_t idx(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }
 
     mod::AmpEnvelopeBank envelopes_;
@@ -64,7 +69,7 @@ private:
     std::array<notes::TrackType, kTracks> types_ {};
     std::array<notes::NoteSink*, kTracks> noteSinks_ {};
     std::array<InstrumentSource*, kTracks> instruments_ {};
-    std::array<std::array<InstrumentSource*, kFading>, kTracks> fading_ {};
+    std::array<std::array<FadingInstrument, kFading>, kTracks> fading_ {};
     const BlockContext* ctx_ = nullptr;
 };
 } // namespace engine::sources

@@ -409,3 +409,27 @@ TEST_CASE("plugin tracks: BYPASS reaches the live instrument and one brought up 
         rig.block();
     rig.bridge->collect();
 }
+
+TEST_CASE("plugin tracks: an outgoing instrument hears STOP while the host keeps playing", "[plugin][engine][scene]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.clap", Role::Instrument);
+    REQUIRE(made);
+    auto& fx = plugintest::introspect(*made.value());
+    fx.reset();
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new plugin::adapters::PluginInstrument(std::move(made.value()));
+    const bool installed = node->installInto(*rig.bridge, 0, kTrack);
+    node->release(); // only the engine's reference remains
+    REQUIRE(installed);
+
+    REQUIRE(rig.bridge->transport(engine::TransportCmd::Play));
+    rig.block();
+    REQUIRE(fx.lastPlaying);
+    rig.audio.run([&] { rig.e->sources().setInstrument(kTrack, nullptr, true); });
+    rig.block();
+    CHECK(rig.e->context().playing);
+    CHECK_FALSE(fx.lastPlaying);
+    CHECK(rig.e->sources().fadingInstruments(kTrack) == 1);
+}

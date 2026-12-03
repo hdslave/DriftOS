@@ -69,11 +69,11 @@ void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noe
     {
         cur->allNotesOff(0);
         auto& f = fading_[idx(track)];
-        if (auto* oldest = f[kFading - 1]; oldest != nullptr && ctx_ != nullptr)
+        if (auto* oldest = f[kFading - 1].source; oldest != nullptr && ctx_ != nullptr)
             oldest->drop(*ctx_);              // it is never rendered again: it lets go now, not when it is torn down
         for (int i = kFading - 1; i > 0; --i) // the oldest fade is dropped
             f[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(i - 1)];
-        f[0] = cur;
+        f[0] = {cur, ctx_ != nullptr ? ctx_->ppqStart : 0.0};
     }
     cur = inst;
 }
@@ -97,15 +97,15 @@ void SourceBank::forget(const InstrumentSource* inst) noexcept
         return;
     for (auto& f : fading_)
         for (auto& p : f)
-            if (p == inst)
-                p = nullptr;
+            if (p.source == inst)
+                p = {};
 }
 
 int SourceBank::fadingInstruments(int track) const noexcept
 {
     int n = 0;
-    for (const auto* p : fading_[idx(track)])
-        n += p != nullptr ? 1 : 0;
+    for (const auto& p : fading_[idx(track)])
+        n += p.source != nullptr ? 1 : 0;
     return n;
 }
 
@@ -152,11 +152,15 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
         wrote = renderInstrument(*inst, ctx, l, r, wrote) || wrote;
     for (auto& f : fading_[t])
     {
-        if (f == nullptr)
+        if (f.source == nullptr)
             continue;
-        wrote = renderInstrument(*f, ctx, l, r, wrote) || wrote;
-        if (! f->sounding())
-            f = nullptr;
+        // Let the old scene's voices ring, with its sequencer stopped at the handoff.
+        auto tail = ctx;
+        tail.playing = tail.startedThisBlock = tail.stoppedThisBlock = false;
+        tail.ppqStart = tail.ppqEnd = f.stopPpq;
+        wrote = renderInstrument(*f.source, tail, l, r, wrote) || wrote;
+        if (! f.source->sounding())
+            f = {};
     }
     return wrote;
 }

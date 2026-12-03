@@ -301,7 +301,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         return false;
     }
     const bool detach = state == DetachRequested;
-    const bool transportStarted = ctx.playing && ! transportPlaying_;
+    const bool transportStarted = ctx.startedThisBlock || (ctx.playing && ! transportPlaying_);
     transportPlaying_ = ctx.playing;
     const bool hasInput = role_ == Role::Effect && ports_.inChannels > 0;
     const bool inputActive = hasInput && (! silent(inL, frames) || ! silent(inR, frames));
@@ -405,7 +405,9 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         b.constant_mask = 0;
     const clap_event_transport_t transport = transportOf(ctx);
     clap_process_t proc {};
-    proc.steady_time = steadyTime_;
+    // Keep the clock advancing across skipped blocks and when an insert is attached mid-session.
+    const auto engineTime = static_cast<std::int64_t>(ctx.blockIndex) * engine::kBlockFrames;
+    proc.steady_time = std::max(steadyTime_, engineTime);
     proc.frames_count = frames;
     proc.transport = &transport;
     proc.audio_inputs = inBufs_.empty() ? nullptr : inBufs_.data();
@@ -417,7 +419,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     checkAudio("process");
     const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
     delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
-    steadyTime_ += frames;
+    steadyTime_ = proc.steady_time + frames;
     events_.clear();
 
     for (std::uint32_t k = 0; k < out_.paramCount(); ++k)

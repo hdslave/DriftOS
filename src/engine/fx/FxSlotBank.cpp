@@ -432,6 +432,8 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
         selectAnalogController();
     }
     ctx_ = ctx;
+    ctx_.blockIndex = blockIndex_ - 1;
+    ctx_.transportStarted = startedThisBlock;
     return ctx_;
 }
 
