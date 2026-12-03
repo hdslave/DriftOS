@@ -267,7 +267,7 @@ base::Result<model::EffectSlot> withFxPreset(const model::EffectSlot& now, std::
                     return R::failure("The preset is damaged");
                 const auto g = gridOf(d, s.sync);
                 const int step = std::clamp(*v, g.lo, g.hi - 1);
-                const double value = fx::valueOfStep(step, g);
+                const double value = static_cast<double>(fx::valueOfStep(step, g));
                 if (d.k < base::kKnobs)
                 {
                     s.params[static_cast<std::size_t>(d.k)] = value;
@@ -279,7 +279,7 @@ base::Result<model::EffectSlot> withFxPreset(const model::EffectSlot& now, std::
                     for (const auto& shifted : set->params)
                         if (shifted.k >= base::kKnobs && shifted.k < base::kEffectKnobs)
                             (*s.shiftParams)[static_cast<std::size_t>(shifted.k - base::kKnobs)] =
-                                fx::defaultFor(shifted, fxSlotBit(slot));
+                                static_cast<double>(fx::defaultFor(shifted, fxSlotBit(slot)));
                 }
                 (*s.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] = value;
             }

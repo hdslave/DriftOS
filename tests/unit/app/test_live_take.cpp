@@ -65,18 +65,21 @@ struct Rig
         REQUIRE(view().hub != nullptr);
         return const_cast<cap::CaptureHub*>(view().hub)->status; // test only: the engine's side
     }
-    void fillRing()
+    void fillRing(bool stereoWithLoudMargins = false)
     {
         auto* hub = const_cast<cap::CaptureHub*>(view().hub);
-        std::vector<float> block(4096);
+        std::vector<float> block(4096), right(4096);
         for (int b = 0; b < 4; ++b)
         {
             for (std::size_t i = 0; i < block.size(); ++i)
             {
-                const double x = 0.01 * static_cast<double>(b * 4096 + static_cast<int>(i));
-                block[i] = 0.25f * static_cast<float>(std::sin(x));
+                const auto frame = b * 4096 + static_cast<int>(i);
+                const double x = 0.01 * static_cast<double>(frame);
+                const float gain = stereoWithLoudMargins && (frame < 2000 || frame >= 6000) ? 0.8f : 0.25f;
+                block[i] = gain * static_cast<float>(std::sin(x));
+                right[i] = 0.5f * block[i];
             }
-            hub->ring.write(block.data(), nullptr, 4096);
+            hub->ring.write(block.data(), stereoWithLoudMargins ? right.data() : nullptr, 4096);
         }
     }
     // The frame hook, then the take decoded and assigned (the workers, the sample host's frame).
@@ -103,11 +106,11 @@ struct Rig
         settle();
     }
     // LIVE SAMPLING armed on (scene, track), as the engine reports it.
-    void arm(int scene, int t)
+    void arm(int scene, int t, bool stereoWithLoudMargins = false)
     {
         REQUIRE(cmd("live.screen", 1));
         REQUIRE(cmd("live.arm", scene, t));
-        fillRing();
+        fillRing(stereoWithLoudMargins);
         auto& st = status();
         st.liveTrack = t;
         st.liveScene = scene;
@@ -115,13 +118,13 @@ struct Rig
         router.frame(0);
     }
     // The armed live take complete, and on its track.
-    void finishLive()
+    void finishLive(bool stereo = false)
     {
         auto& st = status();
         st.liveStart = 2000;
         st.liveLength = 4000;
         st.liveMargin = 500;
-        st.ringChannels = 1;
+        st.ringChannels = stereo ? 2 : 1;
         st.liveSeq = st.liveSeq + 1;
         st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
         settle();
@@ -312,8 +315,8 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
 {
     const auto lib = scratch("normalize");
     Rig r(lib);
-    r.arm(0, 3);
-    r.finishLive();
+    r.arm(0, 3, true);
+    r.finishLive(true);
     const auto original = r.track(0, 3).playback;
     REQUIRE(r.view().liveCanNormalize);
     REQUIRE(r.cmd("live.normalize"));
@@ -331,10 +334,19 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
     CHECK(fs::exists(lib / "Recordings" / "REC S01 T04 001 NORM.wav"));
     const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
     REQUIRE(buffer != nullptr);
-    float peak = 0.0f;
-    for (std::int64_t i = 0; i < buffer->frames; ++i)
+    REQUIRE(buffer->channels == 2);
+    REQUIRE(buffer->frames == 5000);
+    float peak = 0.0f, rightPeak = 0.0f, marginPeak = 0.0f;
+    for (int i = 500; i < 4500; ++i)
+    {
         peak = std::max(peak, std::abs(buffer->ch[0][i]));
+        rightPeak = std::max(rightPeak, std::abs(buffer->ch[1][i]));
+    }
+    for (int i = 0; i < 500; ++i)
+        marginPeak = std::max(marginPeak, std::abs(buffer->ch[0][i]));
     CHECK(peak > 0.999f);
+    CHECK(rightPeak == Catch::Approx(0.5).margin(0.001));
+    CHECK(marginPeak == Catch::Approx(0.8).margin(0.001));
     r.bus().undo();
     r.router.frame(0);
     CHECK(r.track(0, 3).playback.sample == original.sample);

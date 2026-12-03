@@ -173,7 +173,7 @@ void LiveSampler::takeReady(int track, std::uint32_t seq) noexcept
 {
     if ((seq & kSeqMask) != (seq_ & kSeqMask) || (track & (kTracks - 1)) != take_.track)
         return;
-    if (state_ == LiveState::Done && take_.loopAfterRec)
+    if ((state_ == LiveState::Done || state_ == LiveState::Looping) && take_.loopAfterRec)
     {
         state_ = LiveState::LoopPending;
         statusDirty_ = true;

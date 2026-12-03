@@ -379,10 +379,39 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
     return {};
 }
 
+Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::path& file)
+{
+    using R = Result<TrashSource>;
+    if (! safeOrigin(root, file))
+        return R::failure("This file is outside its library location");
+    std::error_code ec;
+    if (! fs::is_regular_file(fs::symlink_status(file, ec)))
+        return R::failure("The file is unavailable");
+    const auto size = fs::file_size(file, ec);
+    if (ec)
+        return R::failure("Could not read the file size", ec.message());
+    const auto time = fs::last_write_time(file, ec);
+    if (ec)
+        return R::failure("Could not read the file timestamp", ec.message());
+    return TrashSource {root, file, size, time};
+}
+
 Result<void> trash(const fs::path& root, const fs::path& file)
 {
-    if (! safeOrigin(root, file))
-        return Result<void>::failure("This file is outside its library location");
+    const auto source = inspectTrashSource(root, file);
+    return source ? trash(source.value()) : Result<void>(source.error());
+}
+
+Result<void> trash(const TrashSource& source)
+{
+    const auto& root = source.root;
+    const auto& file = source.file;
+    const auto unchanged = [&] {
+        const auto current = inspectTrashSource(root, file);
+        return current && current.value() == source;
+    };
+    if (! unchanged())
+        return Result<void>::failure("The file changed. Review the move to Trash again.");
     const auto relative = normalized(file).lexically_relative(normalized(root)).generic_string();
     std::error_code ec;
     const auto storage = root / kTrash;
@@ -402,6 +431,8 @@ Result<void> trash(const fs::path& root, const fs::path& file)
         return result;
     if (auto result = copy({file, data}); ! result)
         return result;
+    if (! unchanged())
+        return Result<void>::failure("The file changed during copying. The original was kept.");
     return removePair(file);
 }
 

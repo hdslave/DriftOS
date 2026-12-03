@@ -87,6 +87,7 @@ public:
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
     void stopPlayback() noexcept; // restart a playing take on the next boundary
     void setNudge(std::int32_t frames) noexcept;
+    // A replacement buffer restarts a running loop on the next boundary.
     void takeReady(int track, std::uint32_t seq) noexcept;
     void unload(int track) noexcept; // the take's track was unloaded / replaced: no more loop triggers
 

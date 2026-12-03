@@ -3,6 +3,7 @@
 #include "base/Result.h"
 #include "services/library/Locations.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -34,6 +35,13 @@ struct References
 };
 
 struct TrashItem { fs::path entry, original; };
+struct TrashSource
+{
+    fs::path root, file;
+    std::uintmax_t size = 0;
+    fs::file_time_type writeTime {};
+    friend bool operator==(const TrashSource&, const TrashSource&) = default;
+};
 
 base::Result<References> references(const Catalog&, std::span<const Change>);
 bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>);
@@ -42,6 +50,9 @@ bool uses(std::span<const model::SampleRef>, const services::library::SampleRoot
 // Copy first, commit each referenced bundle, then remove originals. A failed bundle write leaves both copies.
 base::Result<void> relocate(const Catalog&, std::span<const Change>, const References& confirmed);
 base::Result<void> copy(const Change&);
+base::Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::path& file);
+base::Result<void> trash(const TrashSource&);
+// Inspect and move in a single operation when the caller has no separate confirmation step.
 base::Result<void> trash(const fs::path& root, const fs::path& file);
 base::Result<std::vector<TrashItem>> trashed(const fs::path& root);
 base::Result<void> restore(const fs::path& root, const TrashItem&);

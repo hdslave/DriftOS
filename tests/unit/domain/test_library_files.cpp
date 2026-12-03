@@ -86,6 +86,15 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
         CHECK(reopened.value().project->samples[0].path == "$Lib/Imported/new.wav");
     }
 
+    const auto confirmed = files::inspectTrashSource(path, free);
+    REQUIRE(confirmed);
+    REQUIRE(base::os::writeFileSynced(free.string(), bytes.first(3)));
+    CHECK_FALSE(files::trash(confirmed.value()));
+    REQUIRE(fs::exists(free));
+    const auto beforeTrash = files::trashed(path);
+    REQUIRE(beforeTrash);
+    CHECK(beforeTrash.value().empty());
+
     REQUIRE(files::trash(path, free));
     CHECK_FALSE(fs::exists(free));
     auto trash = files::trashed(path);

@@ -23,7 +23,10 @@ constexpr float kMinHz = 0.01f, kMaxHz = 40.0f;
 constexpr float kKnobMax = 127.0f;
 // Reserved native values keep every existing 0–127 project's tempo division intact.
 constexpr int kSteps256 = 128, kSteps512 = 129;
-constexpr bool extendedSpeed(double value) noexcept { return value == kSteps256 || value == kSteps512; }
+template <typename Speed> constexpr bool extendedSpeed(Speed value) noexcept
+{
+    return value == static_cast<Speed>(kSteps256) || value == static_cast<Speed>(kSteps512);
+}
 constexpr float clampSpeed(float knob) noexcept
 {
     return extendedSpeed(knob) ? knob : (!(knob >= 0.0f) ? 0.0f : (knob > kKnobMax ? kKnobMax : knob));

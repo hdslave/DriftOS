@@ -43,6 +43,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
@@ -75,6 +76,12 @@ struct Take
     std::string sample; // the take's sample id once it is on its track ("" = not yet)
 };
 
+struct LiveVersion
+{
+    std::string sample;
+    fs::path file; // the recording made by this take, independent of a deduplicated model reference
+};
+
 struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 {
     explicit SamplingPart(Shared& s) : sh(s) {}
@@ -94,9 +101,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::vector<Take> takes; // unsaved, one per (scene, track) at most
     int liveTrack = -1, liveScene = 0;
     bool liveUnsaved = false;
-    bool normalizing = false;
+    bool normalizing = false, refreshLiveLoop = false;
     std::string liveSample;       // the live take's sample id once on its track ("" = not yet)
-    std::vector<std::string> liveVersions; // original and normalized copies for undo/redo
+    std::vector<LiveVersion> liveVersions;
+    std::int64_t liveLength = 0, liveMargin = 0;
     model::Playback livePlayback; // its track before the take (UNLOAD)
     model::SliceSettings liveSlices;
     bool armRequested = false; // LIVE ARM sent, the engine not armed on it yet
@@ -292,6 +300,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         liveUnsaved = false;
         liveSample.clear();
         liveVersions.clear();
+        liveLength = liveMargin = 0;
+        refreshLiveLoop = false;
     }
 
     fs::path recordings() const
@@ -395,6 +405,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (live)
         {
             liveVersions.clear();
+            refreshLiveLoop = false;
             livePlayback = t.playback;
             liveSlices = t.slices;
         }
@@ -440,7 +451,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 if (take != nullptr)
                     take->sample = load.ref.id;
                 if (ours)
+                {
                     part->liveSample = load.ref.id;
+                    part->liveVersions.push_back({load.ref.id, file});
+                }
                 if (live)
                     part->control(ControlId::LiveTakeReady, static_cast<float>(seq), false, tr2.value());
             });
@@ -495,8 +509,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         auto& samples = *sh.ctx.samples;
         auto buffer = lib::SampleHandle::retain(samples.tracks().current(scene, track));
         const auto dir = recordings();
-        if (! buffer || dir.empty())
+        if (! buffer || dir.empty() || liveLength <= 0 || samples.tracks().loading(scene, track))
             return false;
+        const auto nudge = std::clamp<std::int64_t>(setting(gui::screens::kLiveNudge), -liveMargin, liveMargin);
+        const auto start = std::min(liveMargin + nudge, buffer->frames);
+        const auto end = start + std::min(liveLength, buffer->frames - start);
         const auto original = liveSample;
         const auto* ref = sh.project().sample(original);
         const auto file = freeFile(dir, safeName(ref != nullptr ? ref->name : "TAKE") + " NORM");
@@ -504,21 +521,23 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         auto output = std::make_shared<Output>(Output::Failed);
         normalizing = true;
         samples.workers().run(
-            [buffer = std::move(buffer), file, output] {
+            [buffer = std::move(buffer), file, output, start, end] {
                 const int channels = buffer->channels > 1 ? 2 : 1;
-                const float gain = normalizationGain(*buffer.get(), channels, 0, buffer->frames);
+                const float gain = normalizationGain(*buffer.get(), channels, start, end - start);
                 if (gain == 0)
                 {
                     *output = Output::Silent;
                     return;
                 }
-                // Use one gain for the take and its margins, including frames reached by LIVE NUDGE.
+                // Normalize the audible window, keeping its margins available for LIVE NUDGE.
                 const bool written = writeWav(file, buffer->sampleRate, channels, buffer->frames,
                                     [&](std::int64_t at, int count, float* left, float* right) {
                     for (int i = 0; i < count; ++i)
                     {
-                        left[i] = buffer->ch[0][at + i] * gain;
-                        right[i] = buffer->ch[channels - 1][at + i] * gain;
+                        const auto frame = at + i;
+                        const float scale = frame >= start && frame < end ? gain : 1.0f;
+                        left[i] = buffer->ch[0][frame] * scale;
+                        right[i] = buffer->ch[channels - 1][frame] * scale;
                     }
                     return true;
                 });
@@ -554,17 +573,19 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                             if (domain::assignSample(owner->sh.bus(), scene.value(), track.value(), load))
                             {
                                 tracks.sync(owner->sh.project(), scene, track, base::kEngineRate);
-                                if (owner->liveVersions.empty())
-                                    owner->liveVersions.push_back(original);
-                                if (std::find(owner->liveVersions.begin(), owner->liveVersions.end(), load.ref.id) ==
-                                    owner->liveVersions.end())
-                                    owner->liveVersions.push_back(load.ref.id);
-                                owner->liveSample = load.ref.id;
-                                if (auto* take = owner->takeOf(scene.value(), track.value()))
+                                auto version = owner->liveVersion(load.ref.id);
+                                if (version == owner->liveVersions.end())
                                 {
-                                    take->file = file;
-                                    take->sample = load.ref.id;
+                                    owner->liveVersions.push_back({load.ref.id, file});
+                                    version = std::prev(owner->liveVersions.end());
                                 }
+                                else
+                                {
+                                    // A repeated edit after Undo can produce the same version again.
+                                    std::error_code ec;
+                                    fs::remove(file, ec);
+                                }
+                                owner->selectLiveVersion(*version);
                                 owner->sh.toast("Take normalized");
                                 return;
                             }
@@ -664,6 +685,23 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return true;
     }
 
+    std::vector<LiveVersion>::iterator liveVersion(const std::string& id)
+    {
+        return std::find_if(liveVersions.begin(), liveVersions.end(),
+                            [&](const LiveVersion& version) { return version.sample == id; });
+    }
+
+    void selectLiveVersion(const LiveVersion& version)
+    {
+        liveSample = version.sample;
+        refreshLiveLoop = true;
+        if (auto* take = takeOf(liveScene, liveTrack))
+        {
+            take->file = version.file;
+            take->sample = version.sample;
+        }
+    }
+
     void frame()
     {
         // The SOURCE's channels of the external interface are converted whatever THRU tracks use (the ring, the
@@ -675,21 +713,26 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         {
             const auto& id = sh.project().scenes[static_cast<std::size_t>(liveScene)]
                                  .tracks[static_cast<std::size_t>(liveTrack)].playback.sample;
-            if (std::find(liveVersions.begin(), liveVersions.end(), id) != liveVersions.end())
-            {
-                liveSample = id;
-                if (auto* take = takeOf(liveScene, liveTrack))
-                    if (const auto* ref = sh.project().sample(id))
-                        if (const auto file = lib::resolveSamplePath(ref->path, sh.ctx.samples->tracks().roots()))
-                        {
-                            take->file = *file;
-                            take->sample = id;
-                        }
-            }
+            if (const auto version = liveVersion(id); version != liveVersions.end())
+                selectLiveVersion(*version);
             else
             {
                 control(ControlId::LiveUnload, 0, false, liveTrack);
                 forgetLive();
+            }
+        }
+        if (refreshLiveLoop && liveTrack >= 0 && sh.ctx.samples != nullptr)
+        {
+            const base::SceneIndex scene {liveScene};
+            const base::TrackIndex track {liveTrack};
+            const auto& tracks = sh.ctx.samples->tracks();
+            const auto* ref = sh.project().sample(liveSample);
+            // Installing another sample fades the playing head. Restart the live loop after its new buffer arrives.
+            if (ref != nullptr && ! tracks.loading(scene, track) && tracks.current(scene, track) != nullptr &&
+                tracks.path(scene, track) == ref->path)
+            {
+                refreshLiveLoop = false;
+                control(ControlId::LiveTakeReady, static_cast<float>(builtLiveSeq), false, liveTrack);
             }
         }
         if (auto* host = sh.ctx.host) // the tiles' UNSAVED TAKE badge, HOME's swap guard
@@ -751,6 +794,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     liveTrack = track;
                     liveScene = scene;
                     liveUnsaved = true;
+                    liveLength = length;
+                    liveMargin = margin;
                     liveSample.clear();
                     loadTake(scene, track, file, true, liveSeq);
                 }

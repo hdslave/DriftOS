@@ -501,13 +501,16 @@ private:
 
     void reviewTrash(const fs::path& file, const fs::path& root, std::function<void()> done = {})
     {
+        const auto source = libfiles::inspectTrashSource(root, file);
+        if (! source)
+            return ctx_.host->showToast(source.error().message);
         const auto scan = catalog();
         const libfiles::Change selected {file, {}};
         if (libfiles::uses(ctx_.bus->project().samples, scan.roots, {&selected, 1}))
             return info("FILE IN USE", {"The open project links to " + file.filename().string()});
         job<libfiles::References>("CHECK PROJECT REFERENCES", [scan, selected] {
             return libfiles::references(scan, {&selected, 1});
-        }, [this, scan, selected, root, done = std::move(done)](const auto& result) {
+        }, [this, selected, root, source = source.value(), done = std::move(done)](const auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             if (! result.value().native.empty() || ! result.value().stock.empty() || ! result.value().recovery.empty())
@@ -516,18 +519,19 @@ private:
                 const auto& names = ! refs.native.empty() ? refs.native : ! refs.stock.empty() ? refs.stock : refs.recovery;
                 return info("FILE IN USE", {names.front().filename().string()});
             }
-            confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, scan, root, selected, done] {
+            confirm("MOVE TO TRASH", {selected.source.filename().string()}, "MOVE TO TRASH", [this, root, selected, source, done] {
                 if (writableRoot(selected.source).empty())
                     return ctx_.host->showToast("This location is no longer writable");
-                if (libfiles::uses(ctx_.bus->project().samples, scan.roots, {&selected, 1}))
+                const auto current = catalog();
+                if (libfiles::uses(ctx_.bus->project().samples, current.roots, {&selected, 1}))
                     return ctx_.host->showToast("The open project now uses this file");
-                job<void>("MOVE TO TRASH", [scan, selected, root] {
-                    const auto refs = libfiles::references(scan, {&selected, 1});
+                job<void>("MOVE TO TRASH", [current, selected, source] {
+                    const auto refs = libfiles::references(current, {&selected, 1});
                     if (! refs)
                         return base::Result<void>(refs.error());
                     if (! refs.value().native.empty() || ! refs.value().stock.empty() || ! refs.value().recovery.empty())
                         return base::Result<void>::failure("A project now uses this file");
-                    return libfiles::trash(root, selected.source);
+                    return libfiles::trash(source);
                 }, [this, selected, root, done](const auto& moved) {
                     if (moved)
                         marked_.erase(selected.source);

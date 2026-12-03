@@ -346,6 +346,16 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     CHECK(v == 1.0f);
     CHECK((rig.playFrames - kBlockFrames + e.frame) % kPassFrames <= 1); // on the pass end (frame rounding)
 
+    live.takeReady(6, live.seq()); // a normalized replacement arrived while the original loop was sounding
+    CHECK(live.state() == LiveState::LoopPending);
+    while (live.state() == LiveState::LoopPending)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    CHECK(live.state() == LiveState::Looping);
+    CHECK(rig.notes->router.pendingEvents().size() == 1);
+
     // NUDGE restarts the loop with the moved window; unload stops the loop triggers.
     live.setNudge(-100);
     CHECK(live.state() == LiveState::LoopPending);
