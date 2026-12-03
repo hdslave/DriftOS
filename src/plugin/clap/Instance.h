@@ -9,6 +9,7 @@
 //            (pluginThreadViolations).
 //
 // Sleep      process() status: CONTINUE keeps a transport-aware plug-in running during PLAY, even in silence.
+//            A CONTINUE plug-in may also request processing again from its current process call.
 //            Otherwise, it sleeps after kIdleBlocks quiet blocks with no note held.
 //            CONTINUE_IF_NOT_QUIET sleeps after one quiet block with no note held; TAIL after the tail extension's
 //            frames of quiet; SLEEP at once. Notes, edits, state loads, transport starts, request_process and

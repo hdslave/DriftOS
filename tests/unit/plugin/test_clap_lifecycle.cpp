@@ -203,6 +203,34 @@ TEST_CASE("clap: a sequencer plays after a silent rest longer than the idle time
     CHECK(rig.blocksUntilAsleep(Instance::kIdleBlocks + 1) == Instance::kIdleBlocks);
 }
 
+TEST_CASE("clap: a local sequencer can request processing through a long rest", "[plugin][clap][tail]")
+{
+    Rig rig;
+    rig.activate();
+    const int rest = Instance::kIdleBlocks + 8;
+    rig.fx->sequenceRestBlocks = rest;
+    rig.fx->localSequence = true;
+    rig.inst->host()->request_process(rig.inst->host());
+    for (int i = 0; i < rest; ++i)
+        rig.block();
+    REQUIRE(rig.fx->processes == rest);
+    CHECK(rig.out.l[0] == 0.0f);
+    REQUIRE(rig.block());
+    CHECK(rig.out.l[0] == 0.5f);
+    CHECK(rig.fx->starts == 1);
+
+    rig.fx->releaseFrames = 10;
+    REQUIRE(rig.block({plugintest::note(NK::On, 0, 60, 127, 1)}));
+    rig.block({plugintest::note(NK::Off, 0, 60, 0, 1)});
+    CHECK_FALSE(rig.inst->ringOutFinished()); // the release was audible in this block
+    rig.block();
+    CHECK(rig.inst->processingNow());
+    CHECK(rig.inst->ringOutFinished()); // NOTE_END still permits a scene to detach after ring-out
+
+    rig.fx->localSequence = false;
+    CHECK(rig.blocksUntilAsleep(Instance::kIdleBlocks + 1) == Instance::kIdleBlocks);
+}
+
 TEST_CASE("clap: request_restart detaches, re-activates and fades back in", "[plugin][clap][restart]")
 {
     Rig rig;

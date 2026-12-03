@@ -262,9 +262,13 @@ void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, 
         quietFrames_ = 0;
         return;
     }
+    // Local sequencers can renew request_process each block even when the host transport is stopped.
+    const bool requestedRest = st == CLAP_PROCESS_CONTINUE && processRequested_.load(std::memory_order_acquire);
     const bool transportRest = st == CLAP_PROCESS_CONTINUE && transportPlaying_ && receivesTransport_;
-    quietBlocks_ = frames == engine::kBlockFrames && ! transportRest ? std::min(quietBlocks_ + 1, kIdleBlocks) : 0;
-    quietFrames_ += frames;
+    quietBlocks_ = frames == engine::kBlockFrames && ! transportRest && ! requestedRest
+                       ? std::min(quietBlocks_ + 1, kIdleBlocks)
+                       : 0;
+    quietFrames_ = requestedRest ? 0 : quietFrames_ + frames;
     if (noteEnded_ && voices_ <= 0)
         releasedAndQuiet_.store(true, std::memory_order_release);
     bool sleep = false;

@@ -372,7 +372,10 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     float* l = pr->audio_outputs[0].data32[0];
     float* r = s.outputChannels == 2 ? pr->audio_outputs[0].data32[1] : nullptr;
     const int rest = gInfo.sequenceRestBlocks.load();
-    s.playingBlocks = playing ? s.playingBlocks + 1 : 0;
+    const bool local = gInfo.localSequence.load();
+    if (local)
+        s.host->request_process(s.host);
+    s.playingBlocks = (playing || local) ? s.playingBlocks + 1 : 0;
     const bool pulse = rest > 0 && s.playingBlocks == static_cast<unsigned>(rest) + 1;
     const std::uint32_t n = pr->in_events->size(pr->in_events);
     std::uint32_t next = 0;

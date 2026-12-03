@@ -4,12 +4,14 @@
 //
 //   plugin_asleep            an active instance with nothing to do (the common case of an idle PLUGIN track)
 //   plugin_transport_rest    a silent CONTINUE instrument that still follows transport during playback
+//   plugin_requested_rest    a silent instrument that requests processing under its local transport
 //   plugin_host_one_voice    the host's own cost: the behaviour fixture (a trivial voice) with one held note
 //   plugin_example_8_voices  the SDK example synth with all 8 voices sounding
 #include "bench/harness/Bench.h"
 
 #include "base/rt/RealtimeContract.h"
 #include "engine/BlockContext.h"
+#include "fixtures/clap/FixtureIntrospect.h"
 #include "plugin/clap/DsoRegistry.h"
 #include "plugin/clap/Instance.h"
 
@@ -79,6 +81,20 @@ BENCH(plugin_transport_rest, 6000)
         return;
     h.ctx.playing = true;
     h.timed([&] { state.run([&] { h.block(); }); });
+}
+
+BENCH(plugin_requested_rest, 6000)
+{
+    Hosted h("clap_behaviour_fixture.clap", "test.synth.clap");
+    if (! h.inst)
+        return;
+    auto* fixture = static_cast<FixtureIntrospect*>(const_cast<void*>(h.inst->extension(FIXTURE_EXT_INTROSPECT)));
+    if (! fixture)
+        return;
+    fixture->localSequence = true;
+    h.inst->host()->request_process(h.inst->host());
+    h.timed([&] { state.run([&] { h.block(); }); });
+    fixture->localSequence = false;
 }
 
 BENCH(plugin_host_one_voice, 6000)
