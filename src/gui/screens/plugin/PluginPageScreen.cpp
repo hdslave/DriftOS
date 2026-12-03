@@ -54,6 +54,10 @@ constexpr RectF canvasRect(int w, int h) noexcept
 {
     return {kBody.x, kBody.y, static_cast<float>(w) * touch::kToCanvas, static_cast<float>(h) * touch::kToCanvas};
 }
+int canvasPixel(float point, float origin, int size)
+{
+    return std::clamp(static_cast<int>(std::floor((point - origin) / touch::kToCanvas + 1e-3f)), 0, size - 1);
+}
 constexpr std::int32_t kTouchDown = 0, kTouchMove = 1, kTouchUp = 2; // sixteen_touch_phase
 
 class PluginPage final : public Widget, public StripOwner
@@ -126,7 +130,15 @@ public:
             else if (shift)
                 menu();
             else if (canvas(*v))
-                host_->command({"plugin.push", 0, 0, 0});
+            {
+                const auto r = canvasRect(v->screen.width, v->screen.height);
+                const auto x = touch::x(e), y = touch::y(e);
+                if (contains(r, x, y))
+                    host_->command({"plugin.push", 1, canvasPixel(x, r.x, v->screen.width),
+                                    canvasPixel(y, r.y, v->screen.height)});
+                else
+                    host_->command({"plugin.push", 0, 0, 0});
+            }
             return true;
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
@@ -205,9 +217,7 @@ private:
         else if (! touching_)
             return false;
         // Back to panel points (the touch's own unit): canvas pixel = point − the body's corner.
-        const auto pixel = [](float lpx, float origin, int size)
-        { return std::clamp(static_cast<int>(std::floor((lpx - origin) / touch::kToCanvas + 1e-3f)), 0, size - 1); };
-        const int px = pixel(x, r.x, v.screen.width), py = pixel(y, r.y, v.screen.height);
+        const int px = canvasPixel(x, r.x, v.screen.width), py = canvasPixel(y, r.y, v.screen.height);
         const std::int32_t phase = e.value == touch::kDown   ? kTouchDown
                                    : e.value == touch::kDrag ? kTouchMove
                                                              : kTouchUp;

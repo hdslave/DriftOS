@@ -1,4 +1,5 @@
 #include "plugin/clap/PluginScreen.h"
+#include "plugin/clap/sp16_selector_pointer.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -8,7 +9,7 @@ namespace plugin::clap
 PluginScreen::PluginScreen(Instance& instance) : inst_(instance)
 {
     ext_ = screenV2(inst_);
-    v1_ = screenV1(inst_);
+    v1_ = ext_ == nullptr ? screenV1(inst_) : nullptr;
     dirty_.resize(SIXTEEN_SCREEN_MAX_DIRTY);
 }
 
@@ -181,5 +182,19 @@ bool PluginScreen::selectorPush()
     const bool used = ext_->selector_push(inst_.plugin());
     pending_ = pending_ || used;
     return used;
+}
+bool PluginScreen::selectorPushAt(std::int32_t x, std::int32_t y)
+{
+    if (open_ && ext_ != nullptr)
+    {
+        const auto* plugin = inst_.plugin();
+        const auto* pointer = static_cast<const SlinkSelectorPointer*>(plugin->get_extension(plugin, slinkSelectorPointerExt));
+        if (pointer != nullptr && pointer->pushAt != nullptr && pointer->pushAt(plugin, x, y))
+        {
+            pending_ = true;
+            return true;
+        }
+    }
+    return selectorPush();
 }
 } // namespace plugin::clap

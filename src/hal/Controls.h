@@ -209,7 +209,7 @@ struct ControlEvent
     std::int16_t value = 0;   // velocity, detents, absolute value, strip position
     std::uint8_t source = 0;  // ControlSource below
     std::int64_t timeNs = 0;  // monotonic
-    std::int16_t x = 0, y = 0; // Touch on Control::Screen: the logical 800 × 480 point (UI-110)
+    std::int16_t x = 0, y = 0; // Logical 800 × 480 point for touch and pointer Select presses.
 };
 
 enum ControlSource : std::uint8_t

@@ -270,7 +270,7 @@ struct Page
         else if (c.id == "plugin.selector")
             used = screen->selectorTurn(c.a);
         else if (c.id == "plugin.push")
-            used = screen->selectorPush();
+            used = c.a != 0 ? screen->selectorPushAt(c.b, c.c) : screen->selectorPush();
         controls->syncScreenBank(); // an org.sixteen.screen/1 plug-in may name other encoders' parameters now
         return used;
     }

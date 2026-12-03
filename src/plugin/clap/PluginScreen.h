@@ -23,7 +23,7 @@ namespace plugin::clap
 class PluginScreen
 {
 public:
-    static constexpr std::uint32_t kMinFrameMs = 33;
+    static constexpr std::uint32_t kMinFrameMs = 16;
     static constexpr std::uint32_t kLoadedFrameMs = 100;
     static constexpr std::uint16_t kMinSide = 32;
 
@@ -48,6 +48,7 @@ public:
     bool touch(std::int32_t phase, std::int32_t x, std::int32_t y);
     bool selectorTurn(std::int32_t delta);
     bool selectorPush();
+    bool selectorPushAt(std::int32_t x, std::int32_t y);
 
     const std::uint32_t* pixels() const noexcept { return pixels_.data(); }
     std::uint16_t width() const noexcept { return surface_.width; }

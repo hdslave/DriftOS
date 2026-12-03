@@ -131,6 +131,13 @@ bool X11Input::pump()
                 lastY_ = static_cast<int>(ev.xbutton.y / scale_);
                 touch_.inject({down ? hal::TouchEvent::Kind::Down : hal::TouchEvent::Kind::Up, lastX_, lastY_, 0, t});
             }
+            else if (ev.xbutton.button == Button3)
+            {
+                const auto kind = ev.type == ButtonPress ? hal::ControlEvent::Kind::Press : hal::ControlEvent::Kind::Release;
+                const auto x = static_cast<std::int16_t>(ev.xbutton.x / scale_);
+                const auto y = static_cast<std::int16_t>(ev.xbutton.y / scale_);
+                events_.push_back({kind, hal::Control::SelectorPush, 0, hal::kSourceKeyboard, t, x, y});
+            }
             else if (ev.type == ButtonPress && (ev.xbutton.button == Button4 || ev.xbutton.button == Button5))
             {
                 const auto detents = static_cast<std::int16_t>(ev.xbutton.button == Button4 ? 1 : -1); // up = +1
