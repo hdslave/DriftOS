@@ -180,7 +180,7 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 | Anvil | [0.11.1](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.1) | Percussion synth |
 | Cortex Filter | [0.3.7](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.7) | Stereo filter effect |
 | Reverie | [0.4.4-sp16.23](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.23) | Pad and chord synth |
-| Slink | [0.9.20](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.20) | Acid bass synth and step sequencer |
+| Slink | [0.9.21](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.21) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
 in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.
