@@ -10,6 +10,7 @@
 // (kCaptures below: the capture masks of plan §12.2, kept here until ScreenSpec carries them). UI thread only.
 #pragma once
 
+#include "base/Types.h"
 #include "domain/Performer.h"
 #include "domain/Recorder.h"
 #include "surface/InputRouter.h"
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string_view>
 
 namespace edit
 {
@@ -57,6 +59,7 @@ public:
     domain::Performer& performer() noexcept { return perf_; }
     surface::InputRouter& router() noexcept { return router_; }
     domain::Recorder& recorder() noexcept { return recorder_; }
+    void motionGesture(std::string_view key, base::Scope scope, double value);
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).
     std::function<void(const engine::EngineEvent&)> engineEvent;

@@ -8,7 +8,9 @@
 #include "base/FxSlot.h"
 
 #include "domain/FxEdits.h"
+#include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
+#include "edit/CommandBus.h"
 #include "engine/fx/FxModel.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
@@ -110,6 +112,64 @@ struct MotionPart
         if (w.track == sh.track())
             added = 0;
     }
+
+    bool recordedLanes(int t)
+    {
+        auto* host = sh.ctx.host;
+        if (host == nullptr)
+            return false;
+        const int scene = sh.scene(), pattern = sh.pattern();
+        const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t)];
+        struct Entry
+        {
+            std::string key, label;
+            bool enabled;
+        };
+        auto entries = std::make_shared<std::vector<Entry>>();
+        for (const auto& lane : tr.motion)
+        {
+            if (lane.pattern != pattern)
+                continue;
+            std::string label = lane.param;
+            if (const auto* spec = params::find(lane.param))
+            {
+                const int unit = params::fxParamUnit(spec->id);
+                label = unit < 0 ? std::string(spec->label)
+                                 : std::string(base::effectSlotTab(base::insertFxSlot(unit))) + " KNOB " +
+                                       std::to_string(static_cast<int>(spec->id) - static_cast<int>(params::fxParamId(unit, 0)) + 1);
+            }
+            label += "  ·  " + std::to_string(lane.points.size()) + " points  ·  " + (lane.enabled ? "ON" : "OFF");
+            entries->push_back({lane.param, std::move(label), lane.enabled});
+        }
+        if (entries->empty())
+        {
+            sh.toast("No recorded lanes in this pattern");
+            return true;
+        }
+        gui::ListRequest list;
+        list.title = "RECORDED MOTION";
+        for (std::size_t i = 0; i < entries->size(); ++i)
+        {
+            const auto& e = (*entries)[i];
+            list.items.push_back({e.label, {}, {}, static_cast<int>(i)});
+        }
+        const auto generation = sh.bus().generation();
+        list.onChoose = [this, host, entries, scene, pattern, t, generation](int, const gui::ListItem& item) {
+            const auto& lane = (*entries)[static_cast<std::size_t>(item.value)];
+            gui::ListRequest options;
+            options.title = "MOTION LANE";
+            options.items = {{lane.enabled ? "DISABLE" : "ENABLE", {}, {}, 0}, {"CLEAR LANE", {}, {}, 1}};
+            options.onChoose = [this, scene, pattern, t, key = lane.key, generation](int, const gui::ListItem& action) {
+                if (sh.bus().generation() != generation)
+                    return;
+                sh.bus().execute(domain::scenes::setMotionLane(sh.project(), scene, pattern, t, key, action.value == 1));
+                recordedLanes(t);
+            };
+            host->showList(std::move(options));
+        };
+        host->showList(std::move(list));
+        return true;
+    }
 };
 } // namespace
 
@@ -117,6 +177,9 @@ void registerMotion(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<MotionPart>(sh);
     r.addView("motion", [part] { return static_cast<const void*>(part->fill()); });
+    r.addCommand("motion.recordedLanes", [part](const gui::UiCommand& c) {
+        return part->recordedLanes(c.a & (base::kTracks - 1));
+    });
     r.addCommand("motion.clearStep", [part](const gui::UiCommand& c) {
         return domain::clearLocks(part->sh.bus(), part->at(c.a), c.b, c.c) > 0;
     });

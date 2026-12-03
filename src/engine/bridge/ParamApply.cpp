@@ -49,6 +49,7 @@ bool strip(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::TrackMuteMode: p.stopSteps = roundi(v) == static_cast<int>(model::MuteMode::Steps); break;
         case ParamId::SendAmount: p.send = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob range
         case ParamId::SendChannel: p.sendChannel = clampTo<std::uint8_t>(v, 0, 1); break;
+        case ParamId::SendPostFader: p.sendPostFader = on(v); break;
         default: return false;
     }
     e.mixer().setStrip(w.scene, w.track, p, 0);
@@ -133,7 +134,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::TrackSolo:
         case ParamId::TrackMuteMode:
         case ParamId::SendAmount:
-        case ParamId::SendChannel: return t.ok && strip(e, t, id, v);
+        case ParamId::SendChannel:
+        case ParamId::SendPostFader: return t.ok && strip(e, t, id, v);
 
         // ---- LFO
         case ParamId::LfoSpeed:
@@ -207,6 +209,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         // ---- project
         case ParamId::ProjectMasterVolume: e.mixer().setGlobal(mix::GlobalParam::MasterVolume, v); return true;
         case ParamId::ProjectSendVolume: e.mixer().setGlobal(mix::GlobalParam::SendReturnVolume, v); return true;
+        case ParamId::ProjectSendIntoMaster: e.mixer().setGlobal(mix::GlobalParam::SendIntoMaster, v); return true;
         case ParamId::ProjectHeadphoneVolume:
             e.mixer().setGlobal(mix::GlobalParam::HeadphoneVolume, v);
             e.outputs().setHeadphoneVolume(v);

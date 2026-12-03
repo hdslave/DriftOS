@@ -44,6 +44,7 @@ private:
     }
     void moveFocus(int detents, bool byGroup);
     void scrollToFocus();
+    void notifyFocus(int before);
     int rowAt(float x, float y) const noexcept;
 
     ListRequest req_;

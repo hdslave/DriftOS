@@ -28,6 +28,7 @@
 #include "app/SampleHost.h"
 #include "base/rt/CaptureHub.h"
 #include "domain/SampleEdits.h"
+#include "domain/SliceEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/bridge/EngineBridge.h"
@@ -102,6 +103,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     int liveTrack = -1, liveScene = 0;
     bool liveUnsaved = false;
     bool normalizing = false, refreshLiveLoop = false;
+    bool editing = false;
     std::string liveSample;       // the live take's sample id once on its track ("" = not yet)
     std::vector<LiveVersion> liveVersions;
     std::int64_t liveLength = 0, liveMargin = 0;
@@ -465,8 +467,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         Save,
         Normalize,
+        NormalizeWhole,
         FadeIn,
-        FadeOut
+        FadeOut,
+        ZeroSnap,
+        Trim
     };
 
     static std::string safeName(std::string_view name)
@@ -601,6 +606,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 
     bool edit(int scene, int track, Edit op, std::string_view name = {}, bool replace = false)
     {
+        if (editing)
+            return false;
         scene &= base::kScenes - 1;
         track &= base::kTracks - 1;
         const auto dir = recordings();
@@ -613,10 +620,37 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return false;
         }
         const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-        const std::int64_t start = std::clamp<std::int64_t>(tr.playback.start, 0, b->frames - 1);
-        const std::int64_t length = tr.playback.length > 0 ? std::min(tr.playback.length, b->frames - start)
-                                                           : b->frames - start;
+        const std::int64_t start = op == Edit::NormalizeWhole ? 0 : std::clamp<std::int64_t>(tr.playback.start, 0, b->frames - 1);
+        const std::int64_t length = op == Edit::NormalizeWhole || tr.playback.length <= 0
+                                       ? b->frames - start : std::min(tr.playback.length, b->frames - start);
         const int channels = b->channels > 1 ? 2 : 1;
+        if (op == Edit::ZeroSnap)
+        {
+            auto next = tr.playback;
+            const int window = domain::slice::windowFrames(*b);
+            const auto snap = [&](std::int64_t at) {
+                return at > 0 && at < b->frames ? domain::slice::nearestZeroCrossing(*b, at, window) : at;
+            };
+            auto end = snap(start + length);
+            next.start = snap(start);
+            if (end <= next.start)
+            {
+                next.start = start;
+                end = start + length;
+            }
+            next.length = end - next.start;
+            next.loopStart = std::clamp(snap(next.loopStart), next.start, end - 1);
+            return domain::restoreSample(sh.bus(), scene, track, next, tr.slices, "ZERO SNAP");
+        }
+        if (op == Edit::Trim)
+        {
+            if (start == 0 && length == b->frames)
+            {
+                sh.toast("The selection already covers the whole sample");
+                return false;
+            }
+            return trim(scene, track, lib::SampleHandle::retain(b), start, length, dir);
+        }
         std::string stem;
         if (const auto* ref = sh.project().sample(tr.playback.sample))
             stem = safeName(! ref->name.empty() ? ref->name : fs::path(ref->path).stem().string());
@@ -647,7 +681,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         // NORMALIZE: the selection's peak to full scale; FADE IN / OUT: a linear ramp over the selection. The whole
         // sample is rewritten (a new file); the track keeps its region.
         float gain = 1.0f;
-        if (op == Edit::Normalize)
+        if (op == Edit::Normalize || op == Edit::NormalizeWhole)
         {
             gain = normalizationGain(*b, channels, start, length);
             if (gain == 0)
@@ -659,13 +693,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             const float x = static_cast<float>(static_cast<double>(i - start) / static_cast<double>(std::max<std::int64_t>(1, length - 1)));
             switch (op)
             {
+            case Edit::NormalizeWhole:
             case Edit::Normalize: return gain;
             case Edit::FadeIn: return x;
             case Edit::FadeOut: return 1.0f - x;
             default: return 1.0f;
             }
         };
-        const auto file = freeFile(dir, stem + (op == Edit::Normalize ? " NORM" : op == Edit::FadeIn ? " FADE IN" : " FADE OUT"));
+        const auto file = freeFile(dir, stem + (op == Edit::FadeIn ? " FADE IN" : op == Edit::FadeOut ? " FADE OUT" : " NORM"));
         const bool ok = writeWav(file, b->sampleRate, channels, b->frames, [&](std::int64_t at, int n, float* l, float* r) {
             for (int i = 0; i < n; ++i)
             {
@@ -682,6 +717,65 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         std::erase_if(takes, [&](const Take& t) { return t.scene == scene && t.track == track; });
         assignFile(scene, track, file, false, true, false, 0);
+        return true;
+    }
+
+    bool trim(int scene, int track, lib::SampleHandle sample, std::int64_t start, std::int64_t length,
+              const fs::path& dir)
+    {
+        const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        const auto playback = tr.playback;
+        const auto* ref = sh.project().sample(playback.sample);
+        const auto name = safeName(ref != nullptr ? ref->name : "SAMPLE");
+        const auto file = freeFile(dir, (name.empty() ? "SAMPLE" : name) + std::string(" TRIM"));
+        const auto generation = sh.bus().generation();
+        const auto frames = sample->frames;
+        auto written = std::make_shared<bool>(false);
+        editing = true;
+        sh.ctx.samples->workers().run(
+            [sample = std::move(sample), file, written, start, length] {
+                const int channels = sample->channels > 1 ? 2 : 1;
+                *written = writeWav(file, sample->sampleRate, channels, length,
+                                    [&](std::int64_t at, int n, float* l, float* r) {
+                    std::copy_n(sample->ch[0] + start + at, n, l);
+                    std::copy_n(sample->ch[channels - 1] + start + at, n, r);
+                    return true;
+                });
+            },
+            [weak = weak_from_this(), written, file, scene, track, playback, generation, start, frames] {
+                const auto part = weak.lock();
+                if (! part)
+                    return;
+                if (! *written)
+                {
+                    part->editing = false;
+                    part->sh.toast("The trim could not be saved");
+                    return;
+                }
+                part->sh.ctx.samples->pool().request({file, base::kEngineRate, true},
+                    [weak, file, scene, track, playback, generation, start, frames](base::Result<lib::SampleHandle> loaded,
+                                                                                   const lib::LoadInfo& info) {
+                        const auto owner = weak.lock();
+                        if (! owner)
+                            return;
+                        owner->editing = false;
+                        const auto& current = owner->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+                        if (loaded && owner->sh.bus().generation() == generation && current.playback == playback &&
+                            current.type == model::TrackType::Sample)
+                        {
+                            domain::SampleLoad load;
+                            load.ref = owner->sh.ctx.samples->tracks().refFor(file, info);
+                            load.frames = loaded.value()->frames;
+                            if (domain::assignTrimmedSample(owner->sh.bus(), scene, track, load, start, frames))
+                            {
+                                std::erase_if(owner->takes, [&](const Take& t) { return t.scene == scene && t.track == track; });
+                                owner->sh.toast("Trim saved to Recordings/");
+                                return;
+                            }
+                        }
+                        owner->sh.toast("Trim saved to Recordings/. Load the copy from BROWSE.");
+                    });
+            });
         return true;
     }
 
@@ -901,6 +995,15 @@ void registerSampling(UiRouter& r, Shared& sh)
     // EDIT (sampling.editList): a = track, b = scene. SAVE SELECTION: the name rides on the id, c = 1 SAVE & REPLACE.
     r.addCommand("sampling.normalize", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::Normalize);
+    });
+    r.addCommand("sampling.normalizeWhole", [part](const gui::UiCommand& c) {
+        return part->edit(c.b, c.a, SamplingPart::Edit::NormalizeWhole);
+    });
+    r.addCommand("sampling.zeroSnap", [part](const gui::UiCommand& c) {
+        return part->edit(c.b, c.a, SamplingPart::Edit::ZeroSnap);
+    });
+    r.addCommand("sampling.trim", [part](const gui::UiCommand& c) {
+        return part->edit(c.b, c.a, SamplingPart::Edit::Trim);
     });
     r.addCommand("sampling.fadeIn", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::FadeIn);

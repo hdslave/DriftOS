@@ -99,6 +99,10 @@ std::string normalizeTrackName(std::string_view name);
 std::unique_ptr<edit::Command> renameTrack(const model::Project&, int scene, int track, std::string_view name);
 // XFADER GROUP (freesp16; one undo step): track's crossfader group in a pattern (true = B). Null = nothing changes.
 std::unique_ptr<edit::Command> setXfadeGroup(const model::Project&, int scene, int pattern, int track, bool groupB);
+std::unique_ptr<edit::Command> recordMotionPoint(const model::Project&, int scene, int pattern, int track,
+                                                std::string_view key, double step, double value);
+std::unique_ptr<edit::Command> setMotionLane(const model::Project&, int scene, int pattern, int track, std::string_view key,
+                                            bool clear);
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
 std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);

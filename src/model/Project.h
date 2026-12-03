@@ -29,6 +29,7 @@ struct ProjectSettings // ProjectData
     bool padStartsSequence = false;
     int currentScene = 0, currentPattern = 0;
     int masterKey = 0; // OFF or the index of a Camelot key
+    bool sendIntoMaster = false; // in BOTH mode, process the send return through MASTER FX
     Unknown unknown {};
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;
 };

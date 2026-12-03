@@ -13,7 +13,8 @@ constexpr int kTrackNotes = base::kTracks; // notes 0–15 trigger tracks 1–16
 constexpr int kPitchedLow = 24, kPitchedHigh = 72, kPitchedRoot = 48;
 constexpr int kMasterTempoRange = 12;      // M.TMP clamps ±12
 constexpr int kCcScene = 0, kCcPattern = 32, kCcAllNotesOff = 123, kCcAllSoundOff = 120;
-constexpr int kCcFx1 = 46, kCcFx2 = 63;    // FX1 / FX2 knobs 1–6
+constexpr int kFxCcFirst[] = {46, 63, 110}; // each insert's knobs 1–6
+static_assert(std::size(kFxCcFirst) == base::kInsertsPerTrack);
 inline int clampi(int v, int lo, int hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
 } // namespace
 
@@ -253,7 +254,17 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
     {
         case 0x80:
         case 0x90: note(e, frame); return;
-        case 0xB0: controlChange(ch, d1, d2, frame); return;
+        case 0xA0: // poly pressure applies only to the held key
+        case 0xD0: // channel pressure applies to every held key on the port and channel
+            if (engine_ != nullptr)
+                engine_->router().midiPressure(e.port, static_cast<std::uint8_t>(ch), type == 0xA0 ? d1 : -1,
+                                               static_cast<std::uint8_t>(type == 0xA0 ? d2 : d1));
+            return;
+        case 0xB0:
+            if (engine_ != nullptr && (d1 == kCcAllNotesOff || d1 == kCcAllSoundOff))
+                engine_->router().forgetMidiChannel(e.port, static_cast<std::uint8_t>(ch));
+            controlChange(ch, d1, d2, frame);
+            return;
         case 0xE0: // pitch bend: the strip's PITCH mode, SAMPLE tracks of the channel (A.3)
         {
             if (engine_ == nullptr)
@@ -264,7 +275,7 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
                     engine_->ribbon().onPitchBend(t, v14);
             return;
         }
-        default: ++ignored_; return; // program change, aftertouch: not received
+        default: ++ignored_; return; // program change: not received
     }
 }
 
@@ -361,17 +372,18 @@ void MidiStage::controlChange(int ch, int cc, int value, int frame) noexcept
 void MidiStage::applyCc(int scene, int t, int cc, int value) noexcept
 {
     const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {t});
-    if ((cc >= kCcFx1 && cc < kCcFx1 + base::kKnobs) || (cc >= kCcFx2 && cc < kCcFx2 + base::kKnobs))
+    for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
     {
-        // FX1 / FX2 knob k of the track's current effect (an Off slot ignores it).
-        const int unit = cc >= kCcFx2 ? 1 : 0, k = cc - (unit == 0 ? kCcFx1 : kCcFx2);
+        const int k = cc - kFxCcFirst[unit];
+        if (k < 0 || k >= base::kKnobs)
+            continue;
         const int slot = fxbank::insertSlot(t, unit);
         const int type = engine_->fxScene(scene).slot[static_cast<std::size_t>(slot)].type;
         if (type < 0)
             return;
         const float v01 = static_cast<float>(value) / 127.0f;
         engine_->setFxKnob(scene, slot, type, k, v01);
-        const auto id = static_cast<int>(params::ParamId::Fx1P1) + unit * base::kKnobs + k;
+        const auto id = static_cast<int>(params::fxParamId(unit, k));
         event(static_cast<int>(EngineEvent::Kind::MidiParam), t, scene, id, v01);
         return;
     }

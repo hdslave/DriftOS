@@ -79,6 +79,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     s.solo = t.solo;
     s.send = clampTo<std::uint8_t>(t.send.amount, 0, kKnobMax);
     s.sendChannel = clampTo<std::uint8_t>(t.send.channel, 0, 1);
+    s.sendPostFader = t.send.postFader;
     s.stopSteps = t.muteMode == model::MuteMode::Steps;
 
     const auto lfoDestination = [](std::string_view key) {

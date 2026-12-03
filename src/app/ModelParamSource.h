@@ -7,6 +7,7 @@
 // bits it does not use. Message thread only.
 #pragma once
 
+#include "base/Types.h"
 #include "gui/core/ScreenHost.h"
 
 #include <functional>
@@ -28,6 +29,7 @@ public:
     }
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
+    std::function<void(std::string_view, base::Scope, double)> motionGesture;
 
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;

@@ -1,0 +1,377 @@
+#include "app/views/system/Chop.h"
+
+#include "base/os/File.h"
+#include "platform/shared/audio/WavWriter.h"
+#include "services/library/AudioFile.h"
+#include "services/library/CompressedAudio.h"
+#include "services/library/Decoder.h"
+#include "services/library/FileOps.h"
+#include "services/library/Locations.h"
+#include "services/store/AtomicWriter.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace app::chop
+{
+namespace
+{
+namespace fs = std::filesystem;
+namespace lib = services::library;
+using Frame = std::int64_t;
+constexpr int kChunk = 4096, kMaxSlices = 999;
+constexpr double kMaxTrackSeconds = 64.0;
+
+class Reader
+{
+public:
+    Reader(lib::ByteSource& source, const lib::AudioFileInfo& info) : source_(source), info_(info) {}
+
+    base::Result<void> open()
+    {
+        if (info_.container == lib::AudioContainer::Flac || info_.container == lib::AudioContainer::Mp3)
+        {
+            auto decoder = lib::CompressedAudio::open(source_, info_.container, false);
+            if (! decoder)
+                return decoder.error();
+            decoder_ = std::move(decoder.value());
+        }
+        return {};
+    }
+
+    template <class Visit> base::Result<void> visit(Frame begin, Frame end, Progress& progress, Visit visit)
+    {
+        if (decoder_ && begin < cursor_)
+            return base::Result<void>::failure("The compressed stream cannot seek backwards");
+        if (! decoder_)
+            cursor_ = begin;
+        while (cursor_ < end)
+        {
+            if (progress.cancelled.load(std::memory_order_relaxed))
+                return base::Result<void>::failure("Chop cancelled");
+            const auto count = std::min<Frame>(kChunk, (cursor_ < begin ? begin : end) - cursor_);
+            auto got = count;
+            const unsigned char* pcm = bytes_.data();
+            if (decoder_)
+            {
+                got = decoder_->read(count, compressed_.data());
+                pcm = reinterpret_cast<const unsigned char*>(compressed_.data());
+            }
+            else
+            {
+                const auto bytes = static_cast<std::size_t>(count * info_.bytesPerFrame);
+                const auto read = source_.read(info_.dataOffset + cursor_ * info_.bytesPerFrame, bytes_.data(), bytes);
+                got = static_cast<Frame>(read / static_cast<std::size_t>(info_.bytesPerFrame));
+            }
+            if (got != count)
+                return base::Result<void>::failure("The audio file ended before the last cut");
+            if (cursor_ >= begin)
+            {
+                float* channels[] = {left_.data(), right_.data()};
+                lib::convertPcm(pcm, info_.encoding, info_.bigEndian, info_.channels, count, channels, info_.channels);
+                if (! visit(cursor_, static_cast<int>(count), left_.data(), right_.data()))
+                    return base::Result<void>::failure("Could not write a slice");
+            }
+            cursor_ += count;
+        }
+        return {};
+    }
+
+private:
+    lib::ByteSource& source_;
+    const lib::AudioFileInfo& info_;
+    std::unique_ptr<lib::CompressedAudio> decoder_;
+    Frame cursor_ = 0;
+    std::array<unsigned char, 2 * sizeof(double) * kChunk> bytes_ {};
+    std::array<float, 2 * kChunk> compressed_ {};
+    std::array<float, kChunk> left_ {}, right_ {};
+};
+
+base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
+                                      const Options& opts, Progress& progress)
+{
+    using Result = base::Result<std::vector<Frame>>;
+    if (! std::isfinite(opts.firstSeconds) || opts.firstSeconds < 0 || opts.firstSeconds >= info.seconds())
+        return Result::failure("Invalid first cut");
+    const auto start = std::min(info.frames - 1,
+                               static_cast<Frame>(std::llround(std::clamp(opts.firstSeconds, 0.0, info.seconds()) *
+                                                               info.sampleRate)));
+    const auto remaining = info.frames - start;
+    std::vector<Frame> cuts {start};
+    if (opts.mode == Mode::Equal)
+    {
+        const auto parts = std::min<Frame>(remaining, std::clamp(opts.parts, 1, kMaxSlices));
+        for (Frame i = 1; i < parts; ++i)
+            cuts.push_back(start + remaining / parts * i + remaining % parts * i / parts);
+    }
+    else if (opts.mode == Mode::BeatGrid)
+    {
+        if (! std::isfinite(opts.bpm) || ! std::isfinite(opts.beats) || opts.bpm < 20.0 || opts.bpm > 300.0 ||
+            opts.beats < 0.25 || opts.beats > 16.0)
+            return Result::failure("Invalid BPM grid");
+        const double step = opts.beats * 60.0 * info.sampleRate / opts.bpm;
+        for (int i = 1; std::llround(i * step) < remaining; ++i)
+        {
+            if (i == kMaxSlices)
+                return Result::failure("The grid exceeds 999 slices. Use a larger beat division.");
+            cuts.push_back(start + static_cast<Frame>(std::llround(i * step)));
+        }
+    }
+    else if (opts.mode == Mode::Manual)
+    {
+        if (opts.cutsSeconds.empty())
+            return Result::failure("Enter manual cut times before exporting");
+        if (opts.cutsSeconds.size() >= kMaxSlices)
+            return Result::failure("A maximum of 999 slices can be exported");
+        for (double seconds : opts.cutsSeconds)
+        {
+            if (! std::isfinite(seconds) || seconds <= opts.firstSeconds || seconds >= info.seconds())
+                return Result::failure("Manual cuts must be inside the selected audio");
+            const auto cut = static_cast<Frame>(std::llround(seconds * info.sampleRate));
+            if (cut > start && cut < info.frames)
+                cuts.push_back(cut);
+        }
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    }
+    else
+    {
+        Reader sourceReader(source, info);
+        if (auto opened = sourceReader.open(); ! opened)
+            return opened.error();
+        const Frame window = std::max<Frame>(1, static_cast<Frame>(info.sampleRate * 0.005));
+        const Frame spacing = static_cast<Frame>(info.sampleRate * 0.055);
+        const float sensitivity = static_cast<float>(std::clamp(opts.sensitivity, 1, 100)) / 100.0f;
+        float peak = 0.0f, envelope = 0.0f;
+        auto scanned = sourceReader.visit(start, info.frames, progress,
+            [&](Frame frame, int n, const float* l, const float* r) {
+                for (int i = 0; i < n; ++i)
+                {
+                    peak = std::max(peak, std::fabs(l[i]));
+                    if (info.channels == 2)
+                        peak = std::max(peak, std::fabs(r[i]));
+                    const auto end = frame + i + 1;
+                    if ((end - start) % window != 0)
+                        continue;
+                    const auto cut = end - window;
+                    if (peak > (0.13f - sensitivity * 0.125f) &&
+                        peak > envelope * (2.8f - sensitivity * 1.65f) &&
+                        cut - cuts.back() >= spacing && cuts.size() < kMaxSlices)
+                        cuts.push_back(cut);
+                    envelope = std::max(peak, envelope * 0.9f);
+                    peak = 0.0f;
+                }
+                progress.fraction.store(0.45f * static_cast<float>(static_cast<double>(frame + n - start) /
+                                                                  static_cast<double>(remaining)), std::memory_order_relaxed);
+                return true;
+            });
+        if (! scanned)
+            return scanned.error();
+    }
+    cuts.push_back(info.frames);
+    return cuts;
+}
+
+base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& info, std::vector<Frame>& cuts,
+                            Progress& progress)
+{
+    Reader reader(source, info);
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    const auto window = static_cast<Frame>(std::llround(info.sampleRate * 0.005));
+    // Non-overlapping search windows let compressed audio use the same single sequential pass as PCM.
+    Frame previous = cuts.front();
+    for (std::size_t i = 1; i + 1 < cuts.size(); ++i)
+    {
+        const Frame cut = cuts[i];
+        const Frame lo = std::max(cut - window, previous + (cut - previous) / 2 + 1);
+        const Frame hi = std::min(cut + window, cut + (cuts[i + 1] - cut) / 2 - 1);
+        previous = cut;
+        if (lo >= hi)
+            continue;
+        Frame best = cut, distance = window + 1;
+        bool haveLast = false, negative = false;
+        auto found = reader.visit(lo - 1, hi + 1, progress, [&](Frame at, int n, const float* l, const float* r) {
+            for (int j = 0; j < n; ++j)
+            {
+                const bool next = std::signbit(l[j] + (info.channels == 2 ? r[j] : 0.0f));
+                const Frame d = std::abs(at + j - cut);
+                if (haveLast && next != negative && d < distance)
+                {
+                    best = at + j;
+                    distance = d;
+                }
+                haveLast = true;
+                negative = next;
+            }
+            return true;
+        });
+        if (! found)
+            return found.error();
+        cuts[i] = best;
+    }
+    return {};
+}
+
+base::Result<std::vector<float>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
+                                        const std::vector<Frame>& cuts, Progress& progress)
+{
+    Reader scan(source, info);
+    if (auto opened = scan.open(); ! opened)
+        return opened.error();
+    std::vector<float> gains(cuts.size() - 1, 1.0f);
+    for (std::size_t i = 0; i < gains.size(); ++i)
+    {
+        float peak = 0.0f;
+        auto measured = scan.visit(cuts[i], cuts[i + 1], progress, [&](Frame, int n, const float* l, const float* r) {
+            for (int j = 0; j < n; ++j)
+            {
+                peak = std::max(peak, std::fabs(l[j]));
+                if (info.channels == 2)
+                    peak = std::max(peak, std::fabs(r[j]));
+            }
+            return true;
+        });
+        if (! measured)
+            return measured.error();
+        if (peak > 0.0f)
+            gains[i] = 0.9885531f / peak; // -0.1 dBFS
+    }
+    return gains;
+}
+} // namespace
+
+base::Result<std::vector<double>> parseCuts(std::string_view text)
+{
+    using Result = base::Result<std::vector<double>>;
+    std::vector<double> cuts;
+    while (! text.empty())
+    {
+        auto value = text.substr(0, text.find(','));
+        auto first = value.find_first_not_of(' ');
+        while (! value.empty() && value.back() == ' ')
+            value.remove_suffix(1);
+        if (first == std::string_view::npos || value.empty())
+            return Result::failure("Enter cut times separated by commas");
+        value.remove_prefix(first);
+        double seconds = 0.0;
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), seconds);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || ! std::isfinite(seconds) || seconds <= 0.0)
+            return Result::failure("Enter positive cut times in seconds");
+        if (cuts.size() == kMaxSlices - 1)
+            return Result::failure("A maximum of 999 slices can be exported");
+        cuts.push_back(seconds);
+        const auto comma = text.find(',');
+        if (comma == std::string_view::npos)
+            break;
+        text.remove_prefix(comma + 1);
+        if (text.empty())
+            return Result::failure("Enter a cut time after the comma");
+    }
+    if (cuts.empty())
+        return Result::failure("Enter at least one cut time");
+    return cuts;
+}
+
+base::Result<Output> exportSlices(const fs::path& input, const fs::path& directory, const Options& opts,
+                                  Progress& progress)
+{
+    if (progress.cancelled.load(std::memory_order_relaxed))
+        return base::Result<Output>::failure("Chop cancelled");
+    auto source = lib::FileSource::open(input);
+    if (! source)
+        return source.error();
+    auto info = lib::probeAudio(*source.value());
+    if (! info)
+        return info.error();
+    if (info->channels < 1 || info->channels > 2 || info->frames <= 0 || info->truncated)
+        return base::Result<Output>::failure("Chop needs a complete mono or stereo file");
+    if (info->sampleRate < lib::Decoder::kMinEngineRate || info->sampleRate > lib::Decoder::kMaxEngineRate)
+        return base::Result<Output>::failure("Sample rate is out of range");
+    auto cuts = cutsOf(*source.value(), info.value(), opts, progress);
+    if (! cuts)
+        return cuts.error();
+    auto& points = cuts.value();
+    if (opts.zeroSnap)
+        if (auto snapped = snapCuts(*source.value(), info.value(), points, progress); ! snapped)
+            return snapped.error();
+    std::vector<float> gains(points.size() - 1, 1.0f);
+    if (opts.normalize)
+    {
+        auto measured = gainsOf(*source.value(), info.value(), points, progress);
+        if (! measured)
+            return measured.error();
+        gains = std::move(measured.value());
+    }
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    if (ec)
+        return base::Result<Output>::failure("Could not open the Samples folder", ec.message());
+    auto lock = base::os::FolderLock::acquire(directory.string());
+    if (! lock)
+        return lock.error();
+    auto stem = lib::safeFileName(input.stem().string());
+    constexpr std::size_t kStemBytes = 48; // reserve space for slice numbers and file extensions
+    auto keep = std::min(stem.size(), kStemBytes);
+    while (keep < stem.size() && (static_cast<unsigned char>(stem[keep]) & 0xc0u) == 0x80u)
+        --keep;
+    stem.resize(keep);
+    Output output;
+    output.folder = lib::FileOps::uniqueChild(directory, lib::safeFileName(stem + " chops"));
+    services::store::AtomicWriter writer(output.folder);
+    Reader reader(*source.value(), info.value());
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    std::array<float, 2 * kChunk> samples {};
+    for (std::size_t i = 0; i < gains.size(); ++i)
+    {
+        const auto length = points[i + 1] - points[i];
+        const auto channels = static_cast<std::size_t>(info->channels);
+        constexpr std::uint64_t kMaxWavPayload = UINT32_MAX - 64u;
+        if (static_cast<std::uint64_t>(length) > kMaxWavPayload / (sizeof(float) * channels))
+            return base::Result<Output>::failure("A slice exceeds the WAV size limit");
+        char number[20];
+        std::snprintf(number, sizeof(number), " %03d.wav", static_cast<int>(i + 1));
+        const auto path = writer.stagingFile(lib::safeFileName(stem + number));
+        platform::shared::WavWriter stream;
+        auto opened = stream.open(path.string(), static_cast<int>(std::lround(info->sampleRate)), info->channels,
+                                  platform::shared::WavSampleFormat::Float32);
+        if (! opened)
+            return opened.error();
+        const float gain = gains[i];
+        const float progressStart = opts.mode == Mode::Transient ? 0.45f : 0.0f;
+        auto written = reader.visit(points[i], points[i + 1], progress, [&](Frame at, int count, const float* l, const float* r) {
+            for (std::size_t j = 0; j < static_cast<std::size_t>(count); ++j)
+            {
+                samples[j * channels] = l[j] * gain;
+                if (channels == 2)
+                    samples[j * channels + 1] = r[j] * gain;
+            }
+            progress.fraction.store(progressStart + (0.98f - progressStart) *
+                                    static_cast<float>(static_cast<double>(at + count - points.front()) /
+                                                       static_cast<double>(info->frames - points.front())),
+                                    std::memory_order_relaxed);
+            return stream.write(std::span(samples).first(static_cast<std::size_t>(count) * channels));
+        });
+        if (! written)
+            return written.error();
+        if (auto closed = stream.close(); ! closed)
+            return closed.error();
+        ++output.files;
+        if (static_cast<double>(length) > kMaxTrackSeconds * info->sampleRate)
+            ++output.over64Seconds;
+    }
+    if (progress.cancelled.load(std::memory_order_relaxed))
+        return base::Result<Output>::failure("Chop cancelled");
+    if (auto committed = writer.commitNew(); ! committed)
+        return committed.error();
+    progress.fraction.store(1.0f, std::memory_order_relaxed);
+    return output;
+}
+} // namespace app::chop

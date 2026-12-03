@@ -71,7 +71,7 @@ public:
 
     void installScene(const model::Project& project, int scene);
     void installPattern(const model::Project& project, int scene, int pattern);
-    void installMotion(const model::Project& project, int scene);
+    void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
     bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);

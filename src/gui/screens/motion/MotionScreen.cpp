@@ -49,11 +49,12 @@ constexpr int kBeatSteps = 4, kBarSteps = base::kStepsPerPattern / 4;
 constexpr float kLaneY = 208, kLaneH = 64, kLaneGap = 0;
 constexpr float kNameX = 32, kPlotX = 264, kPlotR = 1240, kPlotPad = 8;
 constexpr RectF kRecToggle {1056, 152, 208, 48};
-constexpr int kButtons = 4;
-constexpr std::string_view kButtonLabels[kButtons] = {"ADD PARAMETER", "CLEAR STEP", "CLEAR PARAMETER", "CLEAR ALL"};
+constexpr int kButtons = 5, kRecorded = kButtons - 1;
+constexpr std::string_view kButtonLabels[kButtons] = {"ADD PARAMETER", "CLEAR STEP", "CLEAR PARAMETER", "CLEAR ALL",
+                                                      "RECORDED LANES"};
 constexpr RectF buttonRect(int i) noexcept
 {
-    return {16 + 316 * static_cast<float>(i), 544, 300, 64};
+    return {16 + 252 * static_cast<float>(i), 544, 240, 64};
 }
 constexpr RectF laneRect(int row) noexcept
 {
@@ -154,7 +155,7 @@ public:
         // Buttons.
         for (int i = 0; i < kButtons; ++i)
         {
-            const bool disabled = i > 0 && laneCount_ == 0;
+            const bool disabled = i > 0 && i != kRecorded && laneCount_ == 0;
             Button::draw(dl, ctx, buttonRect(i),
                          {kButtonLabels[i], i == 3 ? ButtonStyle::Destructive : ButtonStyle::Plain, disabled, false,
                           focus_ == buttonItem(i)});
@@ -409,7 +410,7 @@ private:
         if (f == kRecItem || (f >= 0 && f < laneCount_))
             return true;
         const int b = f - laneCount_;
-        return b == 0 || (b > 0 && b < kButtons && laneCount_ > 0);
+        return b == 0 || b == kRecorded || (b > 0 && b < kButtons && laneCount_ > 0);
     }
     void moveFocus(int d)
     {
@@ -466,6 +467,9 @@ private:
         case 3:
             if (laneCount_ > 0) // the domain asks "Clear the motion of N parameter(s) on track T, this pattern?"
                 h.command({"motion.confirmClearAll", track_ - 1, laneCount_, 0});
+            return;
+        case kRecorded:
+            h.command({"motion.recordedLanes", track_ - 1});
             return;
         default:
             return;

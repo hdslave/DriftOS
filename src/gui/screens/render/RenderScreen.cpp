@@ -3,10 +3,9 @@
 // PROJECT screen already used), template grid, breadcrumb HOME › PROJECT › RENDER AUDIO, slot A = BACK. Moved here from
 // ui/screens/project (where it was laid out behind flag `render`) and wired to the offline render through
 // RenderHost (the RenderService in the product).
-//   - RENDERED TARGET: MIX (OUT1-2 MASTER on by default; OUT3-4 … OUT7-8 stay disabled: the render service
-//     renders the master mix and single tracks, a per-output stem needs a router tap — I-item) and INDIVIDUAL TRACKS
-//     1–16 in pad order (empty tracks disabled). Each target that is on renders one file: MIX = the pattern (or the
-//     song) with the send / master FX; a track = that track through its insert FX on a direct output (REN-001).
+//   - RENDERED TARGET: the four stereo output pairs (OUT1-2 MASTER on by default) and INDIVIDUAL TRACKS
+//     1–16 in pad order (empty tracks disabled). Each enabled pair captures the pattern or arrangement through
+//     its scene routing. Individual tracks render the pattern through their own inserts (REN-001).
 //   - RENDER MODE PATTERN | ARRANGEMENT (disabled while the arrangement is empty), REMAINDER CUT | WRAP | LEAVE
 //     (render.remainder, REN-002), DESTINATION LIBRARY | EXTERNAL | TO TRACK (REN-003/004; TO TRACK needs one empty
 //     track per file: the summary says so in `warn` and RENDER is disabled).
@@ -75,7 +74,6 @@ constexpr int trackAtFocus(int f) noexcept // focus 0–15 → track 1–16 in p
 {
     return 13 - 4 * (f / 4) + f % 4;
 }
-constexpr std::uint8_t kMixEnabled = 1; // OUT1-2 MASTER only (OUT3-4 … OUT7-8: see the header)
 
 // The screen's choices for the session (OUT1-2 MASTER on by default; kept while the app runs).
 struct Memory
@@ -117,7 +115,7 @@ public:
             {"OUT1-2", "MASTER"}, {"OUT3-4", {}}, {"OUT5-6", {}}, {"OUT7-8", {}}};
         for (int i = 0; i < 4; ++i)
             ledToggle(dl, ctx, mixToggle(i), mix[i][0], mix[i][1], (mem.mix >> i & 1u) != 0,
-                      (kMixEnabled >> i & 1u) == 0, focus == kFocusMix + i);
+                      false, focus == kFocusMix + i);
         caption(dl, ctx, 32, 300, 744, "INDIVIDUAL TRACKS", p.surface1);
         for (int f = 0; f < base::kTracks; ++f)
         {
@@ -275,7 +273,7 @@ private:
         auto& mem = memory();
         int n = 0;
         for (int i = 0; i < 4; ++i)
-            n += (mem.mix >> i & 1u) != 0 && (kMixEnabled >> i & 1u) != 0 ? 1 : 0;
+            n += static_cast<int>(mem.mix >> i & 1u);
         for (int t = 1; t <= base::kTracks; ++t)
             n += (mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t) ? 1 : 0;
         return n;
@@ -302,8 +300,7 @@ private:
         }
         else if (f < kFocusMode)
         {
-            if ((kMixEnabled >> (f - kFocusMix) & 1u) != 0)
-                mem.mix = static_cast<std::uint8_t>(mem.mix ^ (1u << (f - kFocusMix)));
+            mem.mix = static_cast<std::uint8_t>(mem.mix ^ (1u << (f - kFocusMix)));
         }
         else if (f == kFocusMode)
         {
@@ -338,7 +335,8 @@ private:
         if (mem.destination == 2 && freeTracks() < files)
             return;
         RenderRequest req;
-        req.mix = (mem.mix & kMixEnabled & 1u) != 0;
+        req.mix = (mem.mix & 1u) != 0;
+        req.directOutputs = static_cast<std::uint8_t>(mem.mix >> 1u);
         req.arrangement = mem.mode == 1;
         for (int t = 1; t <= base::kTracks; ++t)
             if ((mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t))

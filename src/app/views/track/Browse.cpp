@@ -9,6 +9,7 @@
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
+#include "app/SettingsValues.h"
 #include "app/SampleHost.h"
 #include "domain/SampleEdits.h"
 #include "gui/core/Popup.h"
@@ -103,7 +104,12 @@ struct Node
 
 struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 {
-    explicit BrowsePart(Shared& s) : sh(s) {}
+    explicit BrowsePart(Shared& s) : sh(s)
+    {
+        if (sh.ctx.settings != nullptr && host() != nullptr)
+            for (const int k : {kPreview, kPreviewVolume})
+                setting(k, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[static_cast<std::size_t>(k)], 0))));
+    }
     Shared& sh;
     std::vector<Node> nodes;
     std::vector<Row> rows;
@@ -298,11 +304,15 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             break;
         case kPreview:
             host()->preview().setEnabled(v != 0);
+            if (sh.ctx.settings != nullptr)
+                sh.ctx.settings->set("browse.preview", 0, static_cast<float>(v != 0));
             break;
         case kPreviewVolume:
             if (sh.ctx.engine != nullptr)
                 sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewGain,
                                                 static_cast<float>(std::clamp(v, 0, 127)) / 127.0f);
+            if (sh.ctx.settings != nullptr)
+                sh.ctx.settings->set("browse.previewVolume", 0, static_cast<float>(v));
             break;
         case kLoadTo:
             loadTo = std::clamp(v, 0, 2);
@@ -413,6 +423,17 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 }
             }
         });
+    }
+
+    bool chop(int row)
+    {
+        if (! validRow(row) || ! sh.ctx.openChop)
+            return false;
+        const auto& node = nodes[static_cast<std::size_t>(row)];
+        if (node.folder || node.message || ! node.readable)
+            return false;
+        host()->preview().stop();
+        return sh.ctx.openChop(node.file);
     }
 
     const gui::screens::BrowseView* fill()
@@ -546,6 +567,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
     });
     on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, c.b, c.c); });
     on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
+    on("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {
         return domain::unloadSample(p.sh.bus(), p.sh.scene(), c.a & (base::kTracks - 1));
     });

@@ -4,6 +4,7 @@
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
@@ -19,6 +20,7 @@
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "fx/EffectRegistryOrder.h"
 
 #include <array>
 #include <cmath>
@@ -154,6 +156,34 @@ BENCH(engine_16_voices, 111000)
     Io io;
     {
         engine::bridge::EngineBridge b(*e);
+        voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_voices_post_send, 145000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        using namespace engine::fxbank;
+        engine::bridge::EngineBridge b(*e);
+        e->setFxType(0, kSendSlot, ::fx::typeIndexOf(e->fx().types(::fx::SlotKind::Send), "compressor"));
+        e->setFxType(0, kMasterSlot, ::fx::typeIndexOf(e->fx().types(::fx::SlotKind::Master), "compressor"));
+        b.setParam(ParamId::ProjectSendIntoMaster, base::Scope::project(), 1.0f);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            b.setParam(ParamId::SendAmount, trackScope(t), 100.0f);
+            b.setParam(ParamId::SendPostFader, trackScope(t), 1.0f);
+            b.setParam(ParamId::TrackVolume, trackScope(t), 42.0f);
+        }
         voices(*e, b, buf, 1, io);
         state.run([&] {
             e->process(io.io);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -269,6 +270,76 @@ bool commaInts(std::string_view value, std::span<int> numbers, char delimiter)
     return value.empty();
 }
 
+int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
+{
+    const auto* raw = property(&pattern, "sp16appMotion");
+    if (raw == nullptr || raw->t != Var::T::Binary)
+        return 0;
+    const auto& bytes = raw->bin;
+    if (bytes.size() < 2 || bytes[0] != std::byte{'M'} || bytes[1] != std::byte{1})
+        return 0;
+    constexpr unsigned kSubsteps = 8, kNativeSlots = kSubsteps * base::kStepsPerPattern;
+    constexpr std::size_t kMaxLanes = 64; // lint-ok: the v1 format's pattern lane limit
+    std::size_t at = 2;
+    const auto take = [&](unsigned count) {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < count; ++i)
+            value |= std::to_integer<std::uint32_t>(bytes[at++]) << (8 * i);
+        return value;
+    };
+    std::vector<std::pair<unsigned, model::MotionLane>> decoded;
+    std::size_t lanes = 0;
+    while (at < bytes.size())
+    {
+        if (bytes.size() - at < 7 || ++lanes > kMaxLanes)
+            return 0;
+        const auto flags = take(1);
+        const auto dest = take(4);
+        const auto count = take(2);
+        const auto track = flags & 0x7fu;
+        if (track >= scene.tracks.size())
+            return 0;
+        model::MotionLane lane;
+        lane.pattern = index;
+        lane.enabled = (flags & 0x80u) == 0;
+        const auto* spec = dest == 10 || dest == 30 || dest == 31 || dest == 32
+                               ? params::find(modulationTarget(static_cast<int>(dest))) : nullptr;
+        if (spec != nullptr)
+            lane.param = spec->key;
+        unsigned end = 0;
+        for (unsigned run = 0; run < count; ++run)
+        {
+            if (bytes.size() - at < 4)
+                return 0;
+            const auto start = take(2), length = take(2);
+            if (length == 0 || start < end || length > (bytes.size() - at) / 4)
+                return 0;
+            end = start + length;
+            for (auto slot = start; slot < end; ++slot)
+            {
+                const double value = std::bit_cast<float>(take(4));
+                if (spec != nullptr && slot < kNativeSlots && std::isfinite(value))
+                    lane.points.push_back({static_cast<double>(slot) / kSubsteps,
+                                           spec->clamp(dest == 10 ? value / 100.0 : value)});
+            }
+        }
+        if (! lane.points.empty())
+            decoded.emplace_back(track, std::move(lane));
+    }
+    for (auto& [track, lane] : decoded)
+    {
+        auto& target = scene.tracks[track].motion;
+        const auto found = std::find_if(target.begin(), target.end(), [&lane](const auto& old) {
+            return old.pattern == lane.pattern && old.param == lane.param;
+        });
+        if (found == target.end())
+            target.push_back(std::move(lane));
+        else
+            *found = std::move(lane);
+    }
+    return static_cast<int>(decoded.size());
+}
+
 int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 {
     if (page == nullptr)
@@ -306,6 +377,12 @@ int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 int restoreTristanInline(const Node& stock, model::Project& p)
 {
     int applied = 0;
+    const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
+    if (bothBuses)
+    {
+        p.settings.sendIntoMaster = true;
+        ++applied;
+    }
     if (const int key = camelot(string(&stock, "masterKey")); key != 0)
     {
         p.settings.masterKey = key;
@@ -335,13 +412,25 @@ int restoreTristanInline(const Node& stock, model::Project& p)
         if (! indexed(source, "SceneData", base::kScenes))
             continue;
         auto& scene = p.scenes[static_cast<std::size_t>(*splitSuffix(source.type).second)];
+        if (bothBuses)
+            scene.routing.fxMode = model::FxMode::Both;
         applied += effect(child(&source, "MasterFx"), scene.masterFx, false);
         applied += effect(child(&source, "SendFx"), scene.sendFx, false);
         for (const auto& t : source.children)
         {
+            if (indexed(t, "PatternData", base::kPatterns))
+            {
+                applied += restoreMixMotion(t, scene, *splitSuffix(t.type).second);
+                continue;
+            }
             if (! indexed(t, "TrackData", base::kTracks))
                 continue;
             auto& track = scene.tracks[static_cast<std::size_t>(*splitSuffix(t.type).second)];
+            if (const auto tap = string(child(&t, "SendData"), "sp16SendMode"); tap == "PRE" || tap == "POST")
+            {
+                track.send.postFader = tap == "POST";
+                ++applied;
+            }
             applied += effect(child(&t, "InsertFx0"), track.insertFx[0], false);
             applied += effect(child(&t, "InsertFx1"), track.insertFx[1], false);
             applied += effect(child(&t, "InsertFx2"), track.insertFx[2], true);

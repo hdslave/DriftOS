@@ -180,6 +180,8 @@ constexpr Setting normalised(std::string_view key, std::string_view label, float
 }
 
 constexpr Setting kSettings[] = {
+    choice("browse.preview", "PREVIEW", lOffOn, 1, Kind::Bool),
+    integer("browse.previewVolume", "PREVIEW VOLUME", 0, 127, 50),
     // ---- the project's MIDI switches and channel maps (v1 ProjectSettings: saved with the project, undoable)
     choice("midi.in.clock", "CLOCK", lEnable, 1),
     choice("midi.in.startStop", "START/STOP/CONTINUE", lEnable, 1),

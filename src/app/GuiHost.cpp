@@ -145,6 +145,10 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         });
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform);
     surface_->exitToBootmenu = context_.exitToBootmenu;
+    context_.motionGesture = [this](std::string_view key, base::Scope scope, double value) {
+        surface_->motionGesture(key, scope, value);
+    };
+    values_.motionGesture = context_.motionGesture;
     registerAreas(router_, context_);
 }
 

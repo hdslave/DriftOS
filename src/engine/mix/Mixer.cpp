@@ -317,7 +317,8 @@ void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
             break;
         case GlobalParam::HeadphoneVolume: globals_[i] = clampi(v, 0, 127); break;
         case GlobalParam::SoftLimiter:
-        case GlobalParam::MasterLimiter: globals_[i] = value >= 0.5f ? 1 : 0; break;
+        case GlobalParam::MasterLimiter:
+        case GlobalParam::SendIntoMaster: globals_[i] = value >= 0.5f ? 1 : 0; break;
         case GlobalParam::OutputTrim:
             globals_[i] = clampi(v, 0, 1023);
             trimRamp_.setTarget(outputTrimGain(globals_[i]), frame);
@@ -475,6 +476,7 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
         std::fill(std::begin(tap.r), std::end(tap.r), -0.0f);
         a.sendL = tap.l;
         a.sendR = tap.r;
+        a.sendPostFader = params_[static_cast<std::size_t>(scene_)][ti].sendPostFader;
         res.send = true;
     }
     if (busy)
@@ -552,15 +554,18 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
-    if (h.masterFx != nullptr)
+    const bool serial = h.masterFx != nullptr && global(GlobalParam::SendIntoMaster) != 0;
+    if (h.masterFx != nullptr && ! serial)
         h.masterFx->process(b.mainBus.l, b.mainBus.r);
     auto& m = b.master;
     std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
-    if (returnActive_) // the send return is added after the master FX (F106)
+    if (returnActive_)
     {
         dsp::add(m.l, return_.l, kN);
         dsp::add(m.r, return_.r, kN);
     }
+    if (serial)
+        h.masterFx->process(m.l, m.r);
     if (monitorL_ != nullptr && monitorR_ != nullptr) // + input monitor, before the master fader
     {
         dsp::add(m.l, monitorL_, kN);

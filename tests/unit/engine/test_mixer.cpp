@@ -65,6 +65,26 @@ TEST_CASE("mixer.laws: linear balance pan, fader and send gain law", "[mixer]")
     CHECK(dsp::GainLaw::gain(127) * 0.5f == Catch::Approx(1.0f).margin(1e-6)); // send 127 = unity
 }
 
+TEST_CASE("mixer: post-fader sends follow the strip and the return can feed master FX", "[mixer]")
+{
+    mixertest::Rig rig;
+    Scale send(0.5f), master(0.25f);
+    rig.hooks.sendFx = &send;
+    rig.hooks.masterFx = &master;
+    rig.m().setStrip(0, 0, strip(0, 0, 100), 0);
+    rig.m().prepare(44100.0, kN);
+    rig.dc(1u);
+    CHECK(rig.b->master.l[0] == Catch::Approx(0.25f));
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1);
+    rig.dc(1u);
+    CHECK(rig.b->master.l[0] == Catch::Approx(0.0625f));
+    auto post = strip(0, 0, 100);
+    post.sendPostFader = true;
+    rig.m().setStrip(0, 0, post, 0);
+    rig.dc(1u);
+    CHECK(rig.b->master.l[0] == 0.0f);
+}
+
 TEST_CASE("mixer.transparency: volume 100, pan 0, no FX, default master is bit-transparent (NFR-030)", "[mixer]")
 {
     mixertest::Rig rig;

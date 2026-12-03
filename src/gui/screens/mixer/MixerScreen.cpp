@@ -212,7 +212,10 @@ public:
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
+        {
+            trackSettings();
             return true;
+        }
         if (touch::isTouch(e))
             return touchAt(e, e.timeNs > 0 ? static_cast<double>(e.timeNs) / 1e6 : ctx.nowMs);
         return false;
@@ -510,9 +513,15 @@ private:
             req.title = "FX MODE";
             for (int i = 0; i < 3; ++i)
                 req.items.push_back({kFxModes[i], {}, {}, i});
+            req.items.push_back({"SEND RETURN ROUTING", {}, {}, -1});
             req.current = fxMode();
             req.onChoose = [this](int, const ListItem& it) // the scene's FX mode (FX-008), undoable
             {
+                if (it.value < 0)
+                {
+                    sendReturnSettings();
+                    return;
+                }
                 if (host_->values().spec("routing.fxMode") != nullptr)
                     host_->values().set("routing.fxMode", host_->state().trackScope(), static_cast<float>(it.value));
             };
@@ -531,6 +540,45 @@ private:
         default:
             break;
         }
+    }
+
+    void sendReturnSettings()
+    {
+        auto* h = host_;
+        ListRequest req;
+        req.title = "SEND RETURN";
+        req.items = {{"AFTER MASTER FX", {}, {}, 0}, {"INTO MASTER FX", {}, {}, 1}};
+        req.current = h->values().get("project.sendIntoMaster", 0) >= 0.5f ? 1 : 0;
+        req.onChoose = [h](int, const ListItem& it) {
+            h->values().set("project.sendIntoMaster", 0, static_cast<float>(it.value));
+        };
+        h->showList(std::move(req));
+    }
+
+    void trackSettings()
+    {
+        auto* h = host_;
+        const int track = h->state().selectedTrack;
+        const auto scope = h->state().trackScope();
+        static constexpr std::string_view keys[] = {"send.postFader", "track.output", "track.mute", "track.solo"};
+        SettingRequest req;
+        req.title = "TRACK MIXER";
+        for (auto key : keys)
+        {
+            const auto* spec = h->values().spec(key);
+            if (spec == nullptr)
+                return;
+            SettingRow row;
+            row.label = spec->label;
+            row.spec = spec;
+            row.value = trackParam(*h, key, track);
+            req.rows.push_back(std::move(row));
+        }
+        req.onCommit = [h, scope](int row, int, float value) {
+            if (row >= 0 && row < static_cast<int>(std::size(keys)))
+                h->values().set(keys[row], scope, value);
+        };
+        h->showSetting(std::move(req));
     }
 
     // ANALOG FILTER SETTING (mixer.md "Popups"; UID-556/557): enum rows carry the labels, DRIVE and HP CUTOFF are

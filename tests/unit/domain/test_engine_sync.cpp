@@ -75,6 +75,8 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     auto p = model::newProject();
     p->scenes[3].tracks[5].volume = 42;
     p->scenes[3].patterns[2].cells[1][0].trig = model::Trig::Full;
+    p->settings.currentScene = 3;
+    p->arrangement.sections.push_back({6, 0, 1, {}, {}});
     REQUIRE(params::set(*p, ParamId::ProjectTempo, base::Scope::project(), 133.0));
     r.bus.replaceProject(std::move(p)); // the hook hears Structure::Project
     for (int k = 0; k < 16 && r.bridge.applied() < r.sync.stats().params + r.sync.stats().scenes; ++k)
@@ -83,6 +85,9 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.sync.stats().scenes == static_cast<std::uint64_t>(base::kScenes));
     CHECK(r.sync.stats().patterns == static_cast<std::uint64_t>(base::kScenes * base::kPatterns));
     CHECK(r.sampleCalls.size() == static_cast<std::size_t>(base::kScenes * base::kTracks));
+    REQUIRE(r.sampleCalls.size() >= static_cast<std::size_t>(base::kTracks + 1));
+    CHECK(r.sampleCalls.front() == std::pair<int, int> {3, 0});
+    CHECK(r.sampleCalls[base::kTracks] == std::pair<int, int> {6, 0});
     r.settle(8);
     CHECK(r.engine->mixer().strip(3, 5).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(133.0));

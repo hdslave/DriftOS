@@ -30,7 +30,7 @@ struct GuideFile
 };
 using Apply = std::function<void(const midi::GuideControl&)>;
 
-void controls(gui::ScreenHost& host, const fs::path& file, const Apply& apply)
+void controls(gui::ScreenHost& host, const fs::path& file, bool extended, const Apply& apply)
 {
     auto bytes = base::os::readFile(file.string(), kMaxGuideBytes);
     if (! bytes)
@@ -43,7 +43,10 @@ void controls(gui::ScreenHost& host, const fs::path& file, const Apply& apply)
     gui::ListRequest request;
     request.title = "INSTRUMENT CONTROLS";
     for (std::size_t i = 0; i < list->size(); ++i)
-        request.items.push_back({(*list)[i].name, (*list)[i].section, {}, static_cast<int>(i)});
+        if (extended || (*list)[i].type == midi::GuideControl::Type::Cc7)
+            request.items.push_back({(*list)[i].name, (*list)[i].section, {}, static_cast<int>(i)});
+    if (request.items.empty())
+        return host.showToast("This guide has no 7-bit controls. Use CC3 or CC4.");
     request.grouped = true;
     request.onChoose = [list, apply](int, const gui::ListItem& item) {
         apply((*list)[static_cast<std::size_t>(item.value)]);
@@ -76,8 +79,8 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
 {
     router.addCommand("midi.guide", [&sh](const gui::UiCommand& command) {
         auto* host = sh.ctx.host;
-        if (host == nullptr || sh.ctx.document == nullptr || (command.a != 3 && command.a != 4) ||
-            command.b < 0 || command.b >= base::kKnobs)
+        if (host == nullptr || sh.ctx.document == nullptr || command.a < 1 || command.a > 4 ||
+            command.b < 0 || command.b >= base::kKnobs || (command.a == 1 && command.b < 2))
             return false;
 
         auto guides = std::make_shared<std::vector<GuideFile>>();
@@ -104,11 +107,14 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
         for (std::size_t i = 0; i < guides->size(); ++i)
             request.items.push_back({(*guides)[i].name, (*guides)[i].maker, {}, static_cast<int>(i)});
         const auto scope = host->state().trackScope();
+        const bool extended = command.a >= 3;
         const auto key = "midi.cc" + std::to_string(command.a) + ".p" + std::to_string(command.b + 1);
-        request.onChoose = [host, guides, scope, key](int, const gui::ListItem& item) {
-            controls(*host, (*guides)[static_cast<std::size_t>(item.value)].path, [host, scope, key](const auto& control) {
+        request.onChoose = [host, guides, scope, key, extended](int, const gui::ListItem& item) {
+            controls(*host, (*guides)[static_cast<std::size_t>(item.value)].path, extended,
+                     [host, scope, key, extended](const auto& control) {
                 auto& values = host->values();
-                values.set(key + ".mode", scope, static_cast<float>(control.type));
+                if (extended)
+                    values.set(key + ".mode", scope, static_cast<float>(control.type));
                 values.set(key + ".cc", scope, static_cast<float>(control.number));
             });
         };

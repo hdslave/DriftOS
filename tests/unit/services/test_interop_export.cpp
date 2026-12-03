@@ -382,6 +382,8 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     auto& track = source->scenes[0].tracks[0];
     track.pan = 12;
     track.name = "Drum Top";
+    track.send.postFader = true;
+    track.slices.gridStart = 120;
     source->settings.swing = 63;
     source->scenes[0].patterns[0].xfadeB[0] = true;
     track.insertFx[2].type = model::EffectType::TapeEcho;
@@ -390,6 +392,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     track.lfo.sync = true;
     track.lfo.speed = 129;
     source->settings.masterKey = 9;
+    source->settings.sendIntoMaster = true;
     source->scenes[1].stockEnvelopeTiming = true;
     source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
     source->scenes[0].patterns[0].setLock({1, 0, model::LockSlot::LfoSpeed, 128});
@@ -424,6 +427,9 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
     CHECK(project->settings.masterKey == 9);
+    CHECK(project->settings.sendIntoMaster);
+    CHECK(project->scenes[0].tracks[0].send.postFader);
+    CHECK(project->scenes[0].tracks[0].slices.gridStart == 120);
     CHECK_FALSE(project->stockEnvelopeTiming(0));
     CHECK(project->stockEnvelopeTiming(1));
     REQUIRE(project->scenes[0].patterns[0].lock(0, 0, model::LockSlot::Fx3P1) != nullptr);
@@ -583,6 +589,39 @@ TEST_CASE("Tristan sidecar restores matching units after a stock edit", "[trista
     auto unrelated = importOf(stock);
     CHECK_FALSE(restoreProjectSidecar(bytes, stock, *unrelated));
     CHECK(unrelated->scenes[0].tracks[1].insertFx[2].type == model::EffectType::Off);
+}
+
+TEST_CASE("Tristan mixer and supported recorded motion import together", "[tristan-sidecar]")
+{
+    // One disabled volume lane on track 1, with a value of 100 at step position 2.
+    const unsigned char wire[] = {'M', 1, 0x80, 30, 0, 0, 0, 1, 0, 16, 0, 1, 0, 0, 0, 0xc8, 0x42};
+    const auto bytes = std::as_bytes(std::span(wire));
+    Node stock {"ProjectData", {{"sp16BusFx", Var::ofString("BOTH")}}, {
+        {"SceneData0", {}, {
+            {"TrackData0", {}, {{"SendData", {{"sp16SendMode", Var::ofString("POST")}}, {}}}},
+            {"PatternData0", {{"sp16appMotion", Var::ofBinary({bytes.begin(), bytes.end()})}}, {}}
+        }}
+    }};
+    auto p = importOf(stock);
+    p->scenes[0].routing.fxMode = model::FxMode::Master;
+    CHECK(restoreTristanInline(stock, *p) == 3);
+    CHECK(p->settings.sendIntoMaster);
+    CHECK(p->scenes[0].routing.fxMode == model::FxMode::Both);
+    const auto& tr = p->scenes[0].tracks[0];
+    CHECK(tr.send.postFader);
+    REQUIRE(tr.motion.size() == 1);
+    CHECK(tr.motion.front().param == "track.volume");
+    CHECK_FALSE(tr.motion.front().enabled);
+    REQUIRE(tr.motion.front().points.size() == 1);
+    CHECK(tr.motion.front().points.front().position == 2.0);
+    CHECK(tr.motion.front().points.front().value == 100.0);
+
+    auto malformed = stock;
+    auto& bin = malformed.children.front().children.back().props.front().second.bin;
+    bin.pop_back();
+    auto other = importOf(stock);
+    CHECK(restoreTristanInline(malformed, *other) == 2);
+    CHECK(other->scenes[0].tracks[0].motion.empty());
 }
 
 TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "[tristan-sidecar]")

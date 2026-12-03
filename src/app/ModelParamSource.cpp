@@ -76,6 +76,8 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             bus_.execute(std::move(edit));
         return;
     }
+    if (motionGesture && s.isTrack())
+        motionGesture(key, s, v);
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 

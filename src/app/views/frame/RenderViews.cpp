@@ -84,9 +84,12 @@ public:
         const int rem = static_cast<int>(std::lround(prefs_.get("render.remainder", 0)));
         proto.remainder = rem == 1 ? rd::Remainder::Wrap : rem == 2 ? rd::Remainder::Leave : rd::Remainder::Cut;
         std::vector<rd::Job> jobs;
-        if (req.mix)
+        for (int output = 0; output < static_cast<int>(rd::Output::Count); ++output)
         {
+            if (output == 0 ? ! req.mix : ((req.directOutputs >> (output - 1)) & 1u) == 0)
+                continue;
             auto j = proto;
+            j.output = static_cast<rd::Output>(output);
             if (req.arrangement)
             {
                 if (p.arrangement.sections.empty())

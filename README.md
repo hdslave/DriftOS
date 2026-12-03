@@ -47,8 +47,16 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
   settings. Bypassing or removing all controllers returns the filter to those settings.
 - **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
+  MIDI CC 110–115 control FX3. Incoming channel and poly pressure on held MIDI notes feed the track's aftertouch routes.
+- **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero
+  crossings, and trim to a new copy with rebased slices and region locks. Open CHOP from FILES or BROWSE to export equal,
+  BPM-grid, transient, or manually timed cuts to the Samples library.
+- **Mix routing**: press the selector on a MIXER track to choose a pre- or post-fader send, output, mute, or solo.
+  The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output pairs.
   In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
   insert delay adapted to the bus.
+- **Recorded motion**: enable MOTION RECORD on the track, arm REC and play. Mixer, pitch and insert knob moves create
+  continuous playback lanes. Open RECORDED LANES on the MOTION page to enable, disable or clear them.
 - **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
   DESTINATION 2 and DEPTH 2.
 - **Envelope and aftertouch routing** lives under LFO → SETTING. Audio tracks have ENV DEST and AT DEST

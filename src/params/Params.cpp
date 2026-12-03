@@ -19,6 +19,8 @@ namespace
 {
 // ---- Labels (manual wording; v1 EnumStrings for the ones the manual does not list)
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
+constexpr std::string_view kSendTaps[] = {"PRE", "POST"};
+constexpr std::string_view kSendOrders[] = {"AFTER MASTER FX", "INTO MASTER FX"};
 constexpr std::string_view kMasterKeyFollowLabels[] = {"AUTO", "FOLLOW", "OFF"};
 constexpr std::string_view kTrackTypeLabels[] = {"SAMPLE", "THRU", "MIDI", "AS-1", "PLUGIN"};
 constexpr std::string_view kTriggerModeLabels[] = {"ONE SHOT", "GATE", "TOGGLE"};

@@ -155,7 +155,7 @@ std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
     req.title = s.title;
     const auto* v = h.viewAs<screens::SliceView>("slices");
     const int now = v != nullptr ? v->gridCount : screens::SliceView {}.gridCount;
-    const int edited = v != nullptr ? std::popcount(v->edited) : 0;
+    const int edited = v != nullptr ? std::popcount(v->edited >> 1u) : 0; // GRID keeps the first cut
     for (std::size_t i = 0; i < kGridCounts.size(); ++i)
     {
         req.items.push_back({kGridLabels[i], {}, {}, kGridCounts[i]});
@@ -327,7 +327,6 @@ std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec& s, ScreenHost& h
         if (row != 1)
             return;
         h.values().set("browse.previewVolume", 0, value);
-        h.command({"browse.setting", 3, static_cast<int>(std::lround(value))});
     };
     return std::make_unique<SettingPopup>(std::move(req));
 }
@@ -384,8 +383,10 @@ std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h
     return std::make_unique<Dialog>(std::move(d));
 }
 
-constexpr std::string_view kEditRows[] = {"SAVE SELECTION", "NORMALIZE", "FADE IN", "FADE OUT"};
-constexpr std::string_view kEditCommands[] = {"", "sampling.normalize", "sampling.fadeIn", "sampling.fadeOut"};
+constexpr std::string_view kEditRows[] = {"SAVE SELECTION", "NORMALIZE SELECTION", "NORMALIZE WHOLE SAMPLE",
+                                         "FADE IN", "FADE OUT", "ZERO SNAP", "TRIM TO SELECTION"};
+constexpr std::string_view kEditCommands[] = {"", "sampling.normalize", "sampling.normalizeWhole", "sampling.fadeIn",
+                                             "sampling.fadeOut", "sampling.zeroSnap", "sampling.trim"};
 
 std::unique_ptr<PopupWidget> makeEditList(const PopupSpec& s, ScreenHost& h)
 {

@@ -107,6 +107,8 @@ public:
     bool pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port, std::uint8_t velocity,
                   int semitones) noexcept;
     void midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port) noexcept;
+    void forgetMidiChannel(std::uint8_t port, std::uint8_t channel) noexcept;
+    void midiPressure(std::uint8_t port, std::uint8_t channel, int key, std::uint8_t value) noexcept; // key −1: channel
     std::int32_t newNoteId() noexcept;       // for producers that pair their own On / Off
 
     void setChoke(int scene, int track, int group) noexcept; // 0 = none, 1–8 (TRK-020)
@@ -171,6 +173,8 @@ private:
         std::int32_t noteId = kNoNote; // kNoNote = free
         std::uint8_t port = 0, channel = 0, key = 0, track = 0;
         std::int8_t semitones = 0;
+        std::uint8_t pressure = 0;
+        bool acceptsPressure = true;
     };
 
     bool pushLiveNote(NoteEvent e, int pad) noexcept; // TOGGLE latching, then push
@@ -197,6 +201,8 @@ private:
     };
     std::array<HeldPad, base::kPads> heldPads_ {};
     std::array<HeldMidi, kMaxHeldMidi> heldMidi_ {};
+    static_assert(kMaxHeldMidi <= 64);
+    std::uint64_t pressuredMidi_ = 0; // bit per held MIDI note with nonzero pressure
     std::array<std::int32_t, kTracks> latch_ {}; // TOGGLE: the latched note per track
     std::array<NoteEvent, kMaxEvents> events_, applied_;
     int numEvents_ = 0, numApplied_ = 0;

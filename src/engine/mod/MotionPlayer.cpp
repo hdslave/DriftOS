@@ -29,7 +29,7 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern) // rt-ok: m
     for (int t = 0; t < kTracks; ++t)
         for (const auto& lane : scene.tracks[static_cast<std::size_t>(t)].motion)
         {
-            if (lane.pattern != pi || lane.points.empty())
+            if (lane.pattern != pi || ! lane.enabled || lane.points.empty())
                 continue;
             const params::ParamSpec* spec = params::find(lane.param);
             if (spec == nullptr)

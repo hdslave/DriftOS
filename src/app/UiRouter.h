@@ -15,6 +15,8 @@
 // Message thread only. Providers return pointers valid until the next call of the same provider.
 #pragma once
 
+#include "base/Types.h"
+
 #include "gui/core/ScreenHost.h"
 
 #include <filesystem>
@@ -81,6 +83,8 @@ struct AppContext
     std::function<std::string()> projectChangeBlocked;
     std::function<void()> exitToBootmenu;
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
+    std::function<bool(const std::filesystem::path&)> openChop;
+    std::function<void(std::string_view, base::Scope, double)> motionGesture;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };

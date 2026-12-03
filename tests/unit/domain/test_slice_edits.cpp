@@ -81,16 +81,34 @@ TEST_CASE("domain: SET SLICE edits are undoable and keep slices non-empty", "[do
     CHECK(sl::editedPoints(slices(bus, 1, 3)) == 0);
     CHECK_FALSE(sl::setArea(bus, 1, 3, 9, kFrames)); // clamps to the one area it has: no change
     CHECK(slices(bus, 1, 3).windowOffset == 0); // 16 slices: one area
-    CHECK(sl::setCount(bus, 1, 3, 64));
+    CHECK(sl::setCount(bus, 1, 3, 64, kFrames));
     CHECK(slices(bus, 1, 3).gridCount == 64);
     CHECK(sl::setArea(bus, 1, 3, 3, kFrames));
     CHECK(slices(bus, 1, 3).windowOffset == 3);
-    CHECK_FALSE(sl::setCount(bus, 1, 3, 64)); // no change
+    CHECK_FALSE(sl::setCount(bus, 1, 3, 64, kFrames)); // no change
 
     while (bus.undo())
     {
     }
     CHECK(slices(bus, 1, 3) == before);
+}
+
+TEST_CASE("domain: rebuilding the slice grid starts from the current first cut", "[domain][slice]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 1600;
+    CHECK(sl::movePoint(bus, 0, 0, 0, 80, frames));
+    CHECK(sl::setCount(bus, 0, 0, 4, frames));
+    auto points = sl::slicePoints(slices(bus, 0, 0), frames);
+    REQUIRE(points.count == 4);
+    CHECK(points.start(0) == 80);
+    CHECK(points.start(1) == 460);
+    CHECK(points.start(3) == 1220);
+    CHECK(sl::movePoint(bus, 0, 0, 0, 100, frames));
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 460);
+    CHECK(bus.undo());
+    CHECK(bus.undo());
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 100);
 }
 
 TEST_CASE("domain: an imported slice area positions the pads one slice at a time", "[domain][slice]")

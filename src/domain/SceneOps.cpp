@@ -4,6 +4,7 @@
 #include "edit/Commands.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -196,19 +197,19 @@ private:
 class SetMotion final : public edit::Command
 {
 public:
-    SetMotion(int scene, int track, std::vector<model::MotionLane> lanes)
-        : Command(edit::CommandKind::Other), scene_(scene), track_(track), lanes_(std::move(lanes))
+    SetMotion(int scene, int track, std::vector<model::MotionLane> lanes, base::PatternIndex pattern = {})
+        : Command(edit::CommandKind::Other), scene_(scene), track_(track), lanes_(std::move(lanes)), pattern_(pattern)
     {
     }
     std::string_view label() const override { return "MOTION"; }
     void apply(Project& p) override { p.scenes[at(scene_)].tracks[at(track_)].motion = lanes_; }
     std::unique_ptr<edit::Command> inverse(const Project& before) const override
     {
-        return std::make_unique<SetMotion>(scene_, track_, before.scenes[at(scene_)].tracks[at(track_)].motion);
+        return std::make_unique<SetMotion>(scene_, track_, before.scenes[at(scene_)].tracks[at(track_)].motion, pattern_);
     }
     void collectChanges(edit::ChangeSet& c) const override
     {
-        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}), {}});
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}), pattern_});
     }
     std::size_t sizeBytes() const override
     {
@@ -221,9 +222,92 @@ public:
 private:
     int scene_, track_;
     std::vector<model::MotionLane> lanes_;
+    base::PatternIndex pattern_;
 };
 
 using Lanes = std::vector<model::MotionLane>;
+constexpr double kMotionSubsteps = 8.0;
+
+auto findLane(auto& lanes, int pattern, std::string_view key)
+{
+    return std::find_if(lanes.begin(), lanes.end(), [&](const auto& lane) { return lane.pattern == pattern && lane.param == key; });
+}
+
+auto findMotionPoint(auto& points, double bucket)
+{
+    return std::find_if(points.begin(), points.end(), [bucket](const auto& point) {
+        return point.position >= bucket && point.position < bucket + 1.0 / kMotionSubsteps;
+    });
+}
+
+class SetMotionPoint final : public edit::Command
+{
+public:
+    SetMotionPoint(int scene, int pattern, int track, std::string_view key, double bucket,
+                   std::optional<model::MotionPoint> point, std::optional<bool> enabled)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key),
+          bucket_(bucket), point_(std::move(point)), enabled_(enabled)
+    {
+    }
+
+    std::string_view label() const override { return "MOTION POINT"; }
+    void apply(Project& p) override
+    {
+        auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        const auto found = findLane(lanes, pattern_, key_);
+        if (! enabled_)
+        {
+            if (found != lanes.end())
+                lanes.erase(found);
+            return;
+        }
+        auto& lane = found == lanes.end() ? lanes.emplace_back() : *found;
+        lane.param = key_;
+        lane.pattern = pattern_;
+        lane.enabled = *enabled_;
+        const auto point = findMotionPoint(lane.points, bucket_);
+        if (point == lane.points.end())
+        {
+            if (point_)
+                lane.points.push_back(*point_);
+        }
+        else if (point_)
+            *point = *point_;
+        else
+            lane.points.erase(point);
+    }
+
+    std::unique_ptr<edit::Command> inverse(const Project& p) const override
+    {
+        const auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        std::optional<bool> enabled;
+        std::optional<model::MotionPoint> oldPoint;
+        const auto lane = findLane(lanes, pattern_, key_);
+        if (lane != lanes.end())
+        {
+            enabled = lane->enabled;
+            const auto found = findMotionPoint(lane->points, bucket_);
+            if (found != lane->points.end())
+                oldPoint = *found;
+        }
+        return std::make_unique<SetMotionPoint>(scene_, pattern_, track_, key_, bucket_, std::move(oldPoint), enabled);
+    }
+
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                      base::PatternIndex {pattern_}});
+    }
+
+    std::size_t sizeBytes() const override { return sizeof(*this) + key_.capacity(); }
+
+private:
+    int scene_, pattern_, track_;
+    std::string key_;
+    double bucket_;
+    std::optional<model::MotionPoint> point_;
+    std::optional<bool> enabled_;
+};
 
 // The lanes of `pattern` on a track.
 Lanes lanesOf(const Track& t, int pattern)
@@ -260,7 +344,7 @@ void addMotion(edit::CommandGroup& g, const Project& p, int scene, int track, La
 bool sameLanes(const Lanes& a, const Lanes& b)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const model::MotionLane& x, const model::MotionLane& y) {
-        return x.param == y.param && x.points == y.points && x.unknown == y.unknown;
+        return x.param == y.param && x.points == y.points && x.enabled == y.enabled && x.unknown == y.unknown;
     });
 }
 
@@ -743,5 +827,51 @@ std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int patte
         (p.settings.currentScene == scene && p.settings.currentPattern == pattern))
         return nullptr;
     return std::make_unique<SetCurrent>(scene, pattern, p.scenes[at(scene)].bpm);
+}
+std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, int pattern, int track,
+                                                std::string_view key, double step, double value)
+{
+    if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
+        track < 0 || track >= base::kTracks || ! std::isfinite(step) || ! std::isfinite(value))
+        return {};
+    const auto& s = p.scenes[at(scene)];
+    const auto& t = s.tracks[at(track)];
+    if (! t.motionRec)
+        return {};
+    const auto* spec = params::find(key);
+    if (spec == nullptr)
+        return {};
+    const double length = std::clamp(s.patterns[at(pattern)].length, 1, base::kStepsPerPattern);
+    const double position = std::floor(std::clamp(step, 0.0, length - 1.0 / kMotionSubsteps) * kMotionSubsteps) /
+                            kMotionSubsteps;
+    value = spec->clamp(value);
+    model::MotionPoint next {position, value};
+    if (const auto lane = findLane(t.motion, pattern, key); lane != t.motion.end())
+    {
+        const auto point = findMotionPoint(lane->points, position);
+        if (point != lane->points.end())
+        {
+            if (point->value == value && point->position == position && lane->enabled)
+                return {};
+            next.unknown = point->unknown;
+        }
+    }
+    return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), true);
+}
+
+std::unique_ptr<edit::Command> setMotionLane(const Project& p, int scene, int pattern, int track, std::string_view key,
+                                            bool clear)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    auto lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    const auto lane = findLane(lanes, pattern, key);
+    if (lane == lanes.end())
+        return {};
+    if (clear)
+        lanes.erase(lane);
+    else
+        lane->enabled = ! lane->enabled;
+    return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
 }
 } // namespace domain::scenes

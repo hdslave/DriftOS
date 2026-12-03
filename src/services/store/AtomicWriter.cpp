@@ -424,6 +424,20 @@ Result<void> AtomicWriter::writeJournal(Step step)
     return {};
 }
 
+Result<void> AtomicWriter::commitNew()
+{
+    if (done_ || crashed_ || ! initError_.empty())
+        return Result<void>::failure("Cannot publish the staged folder", initError_);
+    if (auto r = syncTree(staging_); ! r)
+        return r;
+    if (present(bundle_))
+        return Result<void>::failure("The destination already exists", str(bundle_));
+    if (const auto e = renamePath(staging_, bundle_); ! e.empty())
+        return failure("publish", bundle_, e);
+    done_ = true;
+    return base::os::syncDirectory(str(bundle_.parent_path()));
+}
+
 Result<void> AtomicWriter::commit()
 {
     if (done_ || crashed_)

@@ -45,7 +45,7 @@ struct SlicesPart
         const auto pts = domain::slice::slicePoints(s, n);
         view = {};
         view.gridCount = domain::slice::gridCountOf(s);
-        view.customPoints = false;
+        view.customPoints = s.gridStart != 0;
         for (int i = 0; i < pts.count; ++i)
         {
             const auto& p = pts.point[static_cast<std::size_t>(i)];
@@ -96,7 +96,8 @@ void registerSlices(UiRouter& r, Shared& sh)
         return domain::slice::setArea(part->sh.bus(), part->sh.scene(), t, c.b, part->frames(t));
     });
     r.addCommand("slice.setCount", [part](const gui::UiCommand& c) {
-        return domain::slice::setCount(part->sh.bus(), part->sh.scene(), c.a & (base::kTracks - 1), c.b);
+        const int t = c.a & (base::kTracks - 1);
+        return domain::slice::setCount(part->sh.bus(), part->sh.scene(), t, c.b, part->frames(t));
     });
 }
 } // namespace app::track

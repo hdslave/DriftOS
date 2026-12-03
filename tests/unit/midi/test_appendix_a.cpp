@@ -581,6 +581,53 @@ TEST_CASE("A.3 CC 46-51 / 63-68: FX1 knob 1-6 / FX2 knob 1-6")
     CHECK(off.events(engine::EngineEvent::Kind::MidiParam).empty());
 }
 
+TEST_CASE("MIDI channel and poly pressure follow held notes on their input port", "[midi]")
+{
+    Rig r;
+    noteIn(r, 0, 48);
+    noteIn(r, 0, 50);
+    r.blocks(2);
+    r.in(r.frame() + 1, {0xD0, 43}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    r.in(r.frame() + 1, {0xA0, 48, 92}, 1);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    r.in(r.frame() + 1, {0xA0, 48, 92}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 92);
+    noteIn(r, 0, 48, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    cc(r, 0, 123, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 0);
+    r.in(r.frame() + 1, {0xD0, 108}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 0);
+    noteIn(r, 0, 50);
+    r.blocks(2);
+    r.in(r.frame() + 1, {0xD0, 108}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 108);
+}
+
+TEST_CASE("MIDI CC 110–115 control the third insert only", "[midi]")
+{
+    Rig r;
+    const int slot = engine::fxbank::insertSlot(0, 2);
+    r.e->setFxType(0, slot, 0);
+    cc(r, 0, 109, 1);
+    cc(r, 0, 110, 127);
+    cc(r, 0, 115, 32);
+    cc(r, 0, 116, 1);
+    r.blocks(2);
+    CHECK(r.e->fxScene(0).slot[static_cast<std::size_t>(slot)].params[0] == 1.0f);
+    CHECK(r.e->fxScene(0).slot[static_cast<std::size_t>(slot)].params[base::kKnobs - 1] == 32.0f / 127.0f);
+    CHECK(paramEvents(r, params::ParamId::Fx3P1).size() == 1);
+    CHECK(paramEvents(r, params::ParamId::Fx3P6).size() == 1);
+}
+
 TEST_CASE("A.3 CC 54 / 55 / 56: Offset / Retrigger count / Retrigger speed")
 {
     using P = params::ParamId;
@@ -694,7 +741,7 @@ TEST_CASE("A.3 Pitch bend, mapped: strip PITCH mode only, R(v-8192)/8191 up, R(8
     CHECK(cents(0) == 0.0f); // not PITCH: ignored
 }
 
-TEST_CASE("A.3 Program change, aftertouch, SysEx: not received")
+TEST_CASE("A.3 Program change and SysEx are ignored, pressure without held notes is inert")
 {
     Rig r;
     r.in(r.frame() + 1, {0xC0, 5});
@@ -703,7 +750,8 @@ TEST_CASE("A.3 Program change, aftertouch, SysEx: not received")
     r.blocks(2);
     CHECK(r.notes.empty());
     CHECK(r.events(engine::EngineEvent::Kind::MidiParam).empty());
-    CHECK(r.midi().stats().ignored == 3);
+    CHECK(r.midi().stats().ignored == 1);
+    CHECK(r.e->router().padPressure()[0] == 0);
     // SysEx never reaches the engine: the hub carries 1–3 byte messages (midi::Parser hands SysEx to the merge only).
     STATIC_REQUIRE(sizeof(engine::midi_rt::MidiInEvent::bytes) == 3);
 }

@@ -7,6 +7,8 @@
 #include "hal/Input.h"
 #include "hal/Platform.h"
 #include "model/RibbonLaw.h"
+#include "model/MusicTime.h"
+#include "params/Params.h"
 
 #include <cmath>
 #include <string>
@@ -221,9 +223,14 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     {
         engine::EngineEvent ev;
         while (engine_->engine().events().pop(ev))
+        {
+            if (ev.kind == engine::EngineEvent::Kind::MidiParam && ev.value >= 0 && ev.value < params::kParamCount)
+                motionGesture(params::spec(static_cast<params::ParamId>(ev.value)).key,
+                              base::Scope::ofTrack(base::SceneIndex {ev.step}, base::TrackIndex {ev.track}), ev.amount);
             if (! recorder_.onEvent(ev, perf_.currentScene(), perf_.currentPattern()) && ! perf_.onEngineEvent(ev) &&
                 engineEvent)
                 engineEvent(ev);
+        }
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
@@ -242,6 +249,24 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     const bool changed = changed_;
     changed_ = false;
     return changed;
+}
+
+void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double value)
+{
+    if (engine_ == nullptr || ! perf_.recArmed() || ! scope.isTrack())
+        return;
+    const auto* spec = params::find(key);
+    if (spec == nullptr)
+        return;
+    using params::ParamId;
+    if (spec->id != ParamId::TrackVolume && spec->id != ParamId::TrackPan && spec->id != ParamId::SendAmount &&
+        spec->id != ParamId::PlaybackPitch && params::fxParamUnit(spec->id) < 0)
+        return;
+    const auto feed = engine_->feed();
+    if (! feed.playing || feed.ppq < 0 || feed.scene != scope.scene.value())
+        return;
+    const double step = (feed.heardPpq - feed.patternStartPpq) / model::musictime::kQuartersPerStep;
+    recorder_.recordMotion(feed.scene, feed.pattern, scope.track.value(), key, step, value);
 }
 
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)

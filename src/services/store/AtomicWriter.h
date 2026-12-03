@@ -63,6 +63,8 @@ public:
     base::Result<void> copyFolder(const Path& from, const Path& folder);
 
     base::Result<void> commit();
+    // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.
+    base::Result<void> commitNew();
 
     struct Recovery
     {

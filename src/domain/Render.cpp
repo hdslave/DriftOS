@@ -32,6 +32,10 @@ namespace eb = engine::bridge;
 
 std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
 
+constexpr std::array kMixPorts {engine::OutPort::Main, engine::OutPort::Out34, engine::OutPort::Out56,
+                                engine::OutPort::Out78};
+static_assert(kMixPorts.size() == static_cast<std::size_t>(Output::Count));
+
 constexpr float kSilence = 3.1622776e-5f; // −90 dBFS
 constexpr double kNormalizeTarget = 0.8912509381337456; // −1 dBFS (REN-011)
 constexpr int kSettleBlocks = 16; // the project's messages (≤ 512 a block) and sample swaps are in before PLAY
@@ -168,7 +172,11 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     auto& r = *rig_;
     r.project = prepared(project, job);
     r.engine = std::make_unique<Engine>();
-    r.engine->prepare(engine::EngineConfig {});
+    engine::EngineConfig config;
+    if (job.source != Source::Track)
+        for (const auto port : kMixPorts)
+            config.topology.outputs |= engine::bit(port);
+    r.engine->prepare(config);
     r.bridge = std::make_unique<eb::EngineBridge>(*r.engine);
     r.sync = std::make_unique<EngineSync>(*r.bridge, r.engine->fx());
     r.bufs.assign(Engine::kOutputs, std::vector<float>(engine::kBlockFrames, 0.0f));
@@ -311,8 +319,11 @@ bool OfflineRender::step(int blocks)
         r.block();
         if ((frames_ / engine::kBlockFrames) % 16 == 0) // lint-ok: collect every 16 blocks, not a count
             r.bridge->collect();
-        const auto& l = r.bufs[at(2 * static_cast<int>(engine::OutPort::Main))];
-        const auto& rr = r.bufs[at(2 * static_cast<int>(engine::OutPort::Main) + 1)];
+        const int output = job_.source == Source::Track ? 0 :
+            std::min(static_cast<int>(job_.output), static_cast<int>(Output::Count) - 1);
+        const auto channel = static_cast<std::size_t>(kMixPorts[at(output)]) * 2;
+        const auto& l = r.bufs[channel];
+        const auto& rr = r.bufs[channel + 1];
         out_.left.insert(out_.left.end(), l.begin(), l.end());
         out_.right.insert(out_.right.end(), rr.begin(), rr.end());
         frames_ += engine::kBlockFrames;
@@ -496,6 +507,12 @@ std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view
     else
         std::snprintf(buf, sizeof buf, "_%02d_%02d", job.scene + 1, job.pattern + 1);
     stem += buf;
+    if (job.source != Source::Track && job.output != Output::Main)
+    {
+        constexpr std::array<std::string_view, kMixPorts.size()> suffixes {"", "_OUT3-4", "_OUT5-6", "_OUT7-8"};
+        if (const auto pair = at(static_cast<int>(job.output)); pair < suffixes.size())
+            stem += suffixes[pair];
+    }
     std::error_code ec;
     for (int n = 1;; ++n)
     {

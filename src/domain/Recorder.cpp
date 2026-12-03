@@ -1,4 +1,5 @@
 #include "domain/Recorder.h"
+#include "domain/SceneOps.h"
 
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -67,6 +68,15 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     }
     ++recorded_;
     return true;
+}
+
+bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)
+{
+    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value);
+    if (! command)
+        return false;
+    begin();
+    return bus_.execute(std::move(command));
 }
 
 void Recorder::update(bool armed, bool running)

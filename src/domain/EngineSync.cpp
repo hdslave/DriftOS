@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <memory>
 
 namespace domain
@@ -89,11 +90,13 @@ void EngineSync::installPattern(const model::Project& project, int scene, int pa
         ++stats_.failed; // installRaw freed it
 }
 
-void EngineSync::installMotion(const model::Project& project, int scene)
+void EngineSync::installMotion(const model::Project& project, int scene, std::uint64_t mask)
 {
     const auto& sc = project.scenes[static_cast<std::size_t>(scene)];
     for (int p = 0; p < base::kPatterns; ++p)
     {
+        if (((mask >> p) & 1u) == 0)
+            continue;
         const auto* set = engine::mod::buildMotion(sc, p);
         if (bridge_.installRaw(InstallKind::Motion, scene, p, set, &destroyMotionSet))
             ++stats_.motions;
@@ -166,13 +169,26 @@ void EngineSync::installProject(const model::Project& project)
         installMotion(project, s);
     }
     installArrangement(project);
-    if (sampleHook_)
-        for (int s = 0; s < base::kScenes; ++s)
-            for (int t = 0; t < base::kTracks; ++t)
-            {
-                sampleHook_(project, s, t);
-                ++stats_.samples;
-            }
+    if (! sampleHook_)
+        return;
+    // Workers begin with the visible scene and the arrangement's first uses. Every scene is still requested,
+    // so direct scene switches, reverse navigation and offline render keep their existing sample availability.
+    std::bitset<base::kScenes> requested;
+    const auto requestScene = [&](int scene) {
+        if (scene < 0 || scene >= base::kScenes || requested.test(static_cast<std::size_t>(scene)))
+            return;
+        requested.set(static_cast<std::size_t>(scene));
+        for (int track = 0; track < base::kTracks; ++track)
+        {
+            sampleHook_(project, scene, track);
+            ++stats_.samples;
+        }
+    };
+    requestScene(project.settings.currentScene);
+    for (const auto& row : project.arrangement.sections)
+        requestScene(row.scene);
+    for (int scene = 0; scene < base::kScenes; ++scene)
+        requestScene(scene);
 }
 
 void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& project)
@@ -201,8 +217,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             reload[si] = static_cast<std::uint16_t>(reload[si] | 1u << x.a.value() | 1u << x.b.value());
     }
     // Structural changes: each scene image / pattern once per set, however many changes name it.
-    std::uint16_t scenes = 0, motions = 0, samplesAll = 0;
-    std::array<std::uint64_t, base::kScenes> patterns {};
+    std::uint16_t scenes = 0, samplesAll = 0;
+    std::array<std::uint64_t, base::kScenes> patterns {}, motions {};
     std::array<std::uint16_t, base::kScenes> sampleTracks {};
     static_assert(base::kPatterns <= 8 * sizeof(std::uint64_t) && base::kTracks <= 8 * sizeof(std::uint16_t) &&
                   base::kScenes <= 8 * sizeof(std::uint16_t));
@@ -220,7 +236,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             {
                 scenes |= sceneBit;
                 patterns[static_cast<std::size_t>(s)] = ~0ull;
-                motions |= sceneBit;
+                motions[static_cast<std::size_t>(s)] = UINT64_MAX;
                 samplesAll |= sceneBit;
             }
             break;
@@ -242,7 +258,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 patterns[static_cast<std::size_t>(s)] |= 1ull << c.pattern.value();
             break;
         case Structure::Motion:
-            motions |= sceneBit;
+            if (s >= 0)
+                motions[static_cast<std::size_t>(s)] |= c.pattern.valid() ? 1ull << c.pattern.value() : UINT64_MAX;
             break;
         case Structure::Arrangement:
             arrangement = true;
@@ -272,8 +289,8 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             for (int p = 0; p < base::kPatterns; ++p)
                 if (patterns[static_cast<std::size_t>(s)] & (1ull << p))
                     installPattern(project, s, p);
-            if (motions & (1u << s))
-                installMotion(project, s);
+            if (const auto mask = motions[static_cast<std::size_t>(s)]; mask != 0)
+                installMotion(project, s, mask);
         }
         if (! sampleHook_)
             continue;

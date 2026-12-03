@@ -1,5 +1,6 @@
 #include "app/views/system/SystemViews.h"
 
+#include "app/views/system/Chop.h"
 #include "app/Document.h"
 #include "app/SampleHost.h"
 #include "app/UiRouter.h"
@@ -8,19 +9,24 @@
 #include "domain/MidiImport.h"
 #include "domain/ModelSlots.h"
 #include "domain/Projects.h"
+#include "domain/Render.h"
 #include "edit/SetValue.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/core/ColumnSpec.h"
 #include "gui/core/UiState.h"
 #include "gui/widgets/Progress.h"
 #include "hal/Platform.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/library/AudioFile.h"
+#include "services/library/Decoder.h"
 #include "services/library/FileOps.h"
 #include "services/library/Locations.h"
 #include "services/library/Workers.h"
 #include "services/interop/sp16/StockDisk.h"
+#include "services/store/AtomicWriter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -40,12 +46,21 @@ namespace fs = std::filesystem;
 namespace sp = services::interop::sp16;
 namespace libfiles = domain::libraryFiles;
 using services::library::FileOps;
+namespace lib = services::library;
 constexpr std::size_t kMaxMidiFileBytes = 16u << 20; // bounded Standard MIDI file input
 
 struct Entry
 {
     std::string label;
     std::function<void()> action;
+    fs::path audio {};
+};
+
+struct ChopRun
+{
+    chop::Progress progress;
+    gui::Progress* popup = nullptr; // owned by the shell; cleared immediately on cancellation
+    std::optional<base::Result<chop::Output>> result;
 };
 
 class Files : public std::enable_shared_from_this<Files>
@@ -57,6 +72,8 @@ public:
     {
         if (worker_)
             worker_->pump();
+        if (chopRun_ && chopRun_->popup != nullptr)
+            chopRun_->popup->set(chopRun_->progress.fraction.load(std::memory_order_relaxed));
     }
 
     bool open()
@@ -90,6 +107,15 @@ public:
         return true;
     }
 
+    bool openChop(const fs::path& file)
+    {
+        if (busy_ || ctx_.document == nullptr || ctx_.host == nullptr ||
+            ! lib::isAudioFileName(file.filename().string()))
+            return false;
+        chopSettings(file);
+        return true;
+    }
+
 private:
     fs::path writableRoot(const fs::path& file) const
     {
@@ -104,7 +130,7 @@ private:
         return inside(data) ? data : fs::path {};
     }
 
-    void list(std::string_view title, std::vector<Entry> entries)
+    void list(std::string_view title, std::vector<Entry> entries, bool preview = false)
     {
         auto items = std::make_shared<std::vector<Entry>>(std::move(entries));
         gui::ListRequest request;
@@ -113,11 +139,30 @@ private:
             request.items.push_back({(*items)[i].label, {}, {}, static_cast<int>(i)});
         if (request.items.empty())
             request.items.push_back({"EMPTY FOLDER", {}, {}, -1});
-        request.onChoose = [items](int, const gui::ListItem& item) {
+        request.onChoose = [items, preview, weak = weak_from_this()](int, const gui::ListItem& item) {
+            if (auto self = weak.lock(); self && preview)
+                self->previewFile({});
             if (item.value >= 0)
                 (*items)[static_cast<std::size_t>(item.value)].action();
         };
+        if (preview)
+        {
+            request.onFocus = [items, weak = weak_from_this()](const gui::ListItem& item) {
+                if (auto self = weak.lock(); self && item.value >= 0)
+                    self->previewFile((*items)[static_cast<std::size_t>(item.value)].audio);
+            };
+            request.onCancel = [weak = weak_from_this()] {
+                if (auto self = weak.lock())
+                    self->previewFile({});
+            };
+        }
         ctx_.host->showList(std::move(request));
+    }
+
+    void previewFile(const fs::path& file)
+    {
+        if (ctx_.samples != nullptr)
+            ctx_.samples->preview().focus(file);
     }
 
     void folder(const fs::path& path, const fs::path& root, bool readOnly)
@@ -127,6 +172,15 @@ private:
             actions.push_back({"PARENT FOLDER", [this, path, root, readOnly] { folder(path.parent_path(), root, readOnly); }});
         else
             actions.push_back({"LOCATIONS", [this] { open(); }});
+        if (ctx_.samples != nullptr)
+        {
+            const bool on = ctx_.samples->preview().enabled();
+            actions.push_back({on ? "PREVIEW ON" : "PREVIEW OFF", [this, path, root, readOnly, on] {
+                ctx_.host->values().set("browse.preview", 0, on ? 0.0f : 1.0f);
+                folder(path, root, readOnly);
+            }});
+            actions.push_back({"PREVIEW VOLUME", [this] { ctx_.host->open("browse.setting"); }});
+        }
         actions.push_back({"DISK SPACE", [this, path] {
             std::error_code ec;
             const auto space = fs::space(path, ec);
@@ -183,9 +237,9 @@ private:
             else if (! entry.is_directory(typeError))
                 actions.push_back({(marked_.contains(child) ? std::string("✓ ") : std::string{}) + child.filename().string(), [this, child, path, root, readOnly] {
                     chooseFile(child, path, root, readOnly);
-                }});
+                }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}});
         }
-        list("FILES", std::move(actions));
+        list("FILES", std::move(actions), true);
     }
 
     void chooseFile(const fs::path& file, const fs::path& path, const fs::path& root, bool readOnly)
@@ -194,6 +248,8 @@ private:
         if (domain::projects::extensionIs(file, ".mid") || domain::projects::extensionIs(file, ".midi"))
             actions.push_back({"IMPORT TO TRACK", [this, file] { confirmImport(file); }});
         actions.push_back({"FILE INFO", [this, file] { fileInfo(file); }});
+        if (lib::isAudioFileName(file.filename().string()))
+            actions.push_back({"OPEN IN CHOP", [this, file] { chopSettings(file); }});
         actions.push_back({marked_.contains(file) ? "CLEAR MARK" : "MARK FOR COPY OR MOVE",
                            [this, file, path, root, readOnly] {
             if (! marked_.erase(file))
@@ -202,11 +258,153 @@ private:
         }});
         if (! readOnly)
         {
+            if (lib::isAudioFileName(file.filename().string()))
+                actions.push_back({"NORMALIZE (COPY)", [this, file, path, root] { normalizeCopy(file, path, root); }});
             actions.push_back({"RENAME", [this, file, path, root] { rename(file, path, root); }});
             actions.push_back({"MOVE TO TRASH", [this, file, root] { reviewTrash(file, root); }});
         }
         actions.push_back({"BACK TO FILES", [this, path, root, readOnly] { folder(path, root, readOnly); }});
         list("FILE ACTIONS", std::move(actions));
+    }
+
+    void chopSettings(const fs::path& file)
+    {
+        if (busy_)
+            return;
+        using Kind = gui::ColumnSpec::Kind;
+        static constexpr gui::ColumnSpec parts {.label = "EQUAL PARTS", .kind = Kind::Integer, .minValue = 1, .maxValue = 999};
+        static constexpr gui::ColumnSpec bpm {.label = "GRID BPM", .kind = Kind::Continuous,
+            .minValue = 20, .maxValue = 300, .coarseStep = 1, .fineStep = 0.1f};
+        static constexpr gui::ColumnSpec beats {.label = "BEATS PER SLICE", .kind = Kind::Continuous,
+            .minValue = 0.25f, .maxValue = 16, .coarseStep = 1, .fineStep = 0.25f};
+        static constexpr gui::ColumnSpec first {.label = "FIRST CUT (SECONDS)", .kind = Kind::Continuous,
+            .minValue = 0, .maxValue = 86400, .coarseStep = 1, .fineStep = 0.01f};
+        static constexpr gui::ColumnSpec sensitivity {.label = "TRANSIENT SENSITIVITY", .kind = Kind::Integer,
+            .minValue = 1, .maxValue = 100};
+        auto options = std::make_shared<chop::Options>();
+        options->bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
+        gui::SettingRequest request;
+        request.title = "CHOP";
+        request.rows = {{"CUT MODE", {"EQUAL", "BPM GRID", "TRANSIENT", "MANUAL"}},
+                        {parts.label, {}, 0, &parts, static_cast<float>(options->parts)},
+                        {bpm.label, {}, 0, &bpm, static_cast<float>(options->bpm)},
+                        {beats.label, {}, 0, &beats, static_cast<float>(options->beats)},
+                        {first.label, {}, 0, &first, static_cast<float>(options->firstSeconds)},
+                        {sensitivity.label, {}, 0, &sensitivity, static_cast<float>(options->sensitivity)},
+                        {"MANUAL CUT TIMES", {}, 0, nullptr, 0, false, true},
+                        {"ZERO SNAP", {"OFF", "ON"}},
+                        {"NORMALIZE EACH SLICE", {"OFF", "ON"}},
+                        {"EXPORT TO SAMPLES", {}, 0, nullptr, 0, false, true}};
+        request.onCommit = [this, file, options](int row, int selected, float value) {
+            switch (row)
+            {
+                case 0: options->mode = static_cast<chop::Mode>(selected); break;
+                case 1: options->parts = static_cast<int>(std::lround(value)); break;
+                case 2: options->bpm = value; break;
+                case 3: options->beats = value; break;
+                case 4: options->firstSeconds = value; break;
+                case 5: options->sensitivity = static_cast<int>(std::lround(value)); break;
+                case 6: manualCuts(options); break;
+                case 7: options->zeroSnap = selected != 0; break;
+                case 8: options->normalize = selected != 0; break;
+                case 9: exportChop(file, *options); break;
+                default: break;
+            }
+        };
+        ctx_.host->showSetting(std::move(request));
+    }
+
+    void manualCuts(const std::shared_ptr<chop::Options>& options)
+    {
+        gui::DialogRequest request;
+        request.title = "MANUAL CUTS";
+        request.prompt = "Enter cut times in seconds, separated by commas";
+        request.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"SET CUTS", gui::ButtonStyle::Primary}};
+        request.validate = [](std::string_view text) {
+            auto cuts = chop::parseCuts(text);
+            return cuts ? std::string {} : cuts.error().message;
+        };
+        request.onResult = [options](int result, std::string_view text) {
+            if (result == 1)
+                if (auto cuts = chop::parseCuts(text); cuts)
+                    options->cutsSeconds = std::move(cuts.value());
+        };
+        ctx_.host->showDialog(std::move(request));
+    }
+
+    void exportChop(const fs::path& file, chop::Options options)
+    {
+        if (busy_)
+            return;
+        if (! worker_)
+            worker_ = std::make_unique<lib::Workers>(1);
+        const auto root = ctx_.document->projectsDir().parent_path();
+        auto run = std::make_shared<ChopRun>();
+        chopRun_ = run;
+        busy_ = true;
+        ctx_.document->setFileEditInProgress(true);
+        run->popup = ctx_.host->showProgress({"EXPORT CHOPS", file.filename().string(), true, [run] {
+            run->popup = nullptr;
+            run->progress.cancelled.store(true, std::memory_order_relaxed);
+        }});
+        worker_->run([run, file, directory = root / "Samples", options] {
+            run->result.emplace(chop::exportSlices(file, directory, options, run->progress));
+        }, [weak = weak_from_this(), run, root] {
+            const auto owner = weak.lock();
+            if (! owner)
+                return;
+            owner->ctx_.document->setFileEditInProgress(false);
+            owner->busy_ = false;
+            owner->chopRun_.reset();
+            if (run->popup != nullptr)
+                run->popup->done();
+            const auto& result = *run->result;
+            if (! result)
+                return owner->ctx_.host->showToast(result.error().message);
+            auto status = std::to_string(result->files) + " slices exported";
+            if (result->over64Seconds > 0)
+                status += ". " + std::to_string(result->over64Seconds) + " over 64 seconds.";
+            owner->ctx_.host->showToast(status);
+            owner->folder(result->folder, root, false);
+        });
+    }
+
+    void normalizeCopy(const fs::path& file, const fs::path& path, const fs::path& root)
+    {
+        job<fs::path>("NORMALIZE COPY", [file, path]() -> base::Result<fs::path> {
+            auto source = lib::FileSource::open(file);
+            if (! source)
+                return source.error();
+            auto info = lib::probeAudio(*source.value());
+            if (! info)
+                return info.error();
+            if (info.value().channels > 2 || info.value().truncated)
+                return base::Result<fs::path>::failure("Normalize needs a complete mono or stereo file");
+            lib::DecodeOptions options;
+            options.limitBytes = 64ll << 20;
+            lib::DecodeReport report;
+            auto decoded = lib::Decoder::decode(*source.value(), info.value().sampleRate, report, options);
+            if (! decoded)
+                return decoded.error();
+            const auto& b = *decoded.value().buffer;
+            const auto frames = static_cast<std::size_t>(b.frames);
+            double peakDb = 0.0;
+            const std::span<const float> left(b.ch[0], frames);
+            const std::span<const float> right = b.channels == 2 ? std::span<const float>(b.ch[1], frames)
+                                                                : std::span<const float>();
+            const auto wav = domain::render::encodeWav(left, right, b.sampleRate, 24, true, peakDb);
+            const auto name = lib::safeFileName(file.stem().string() + " NORM.wav");
+            const auto target = FileOps::uniqueChild(path, name);
+            services::store::AtomicWriter staging(target);
+            if (auto wrote = staging.writeFile("normalized.wav", wav); ! wrote)
+                return wrote.error();
+            return FileOps({}).copyAs(staging.stagingFile("normalized.wav"), target);
+        }, [this, path, root](const auto& result) {
+            if (! result)
+                return ctx_.host->showToast(result.error().message);
+            ctx_.host->showToast("Saved " + result.value().filename().string());
+            folder(path, root, false);
+        });
     }
 
     static std::string sizeText(std::uintmax_t bytes)
@@ -587,6 +785,7 @@ private:
     AppContext& ctx_;
     std::map<fs::path, bool> marked_;
     bool busy_ = false;
+    std::shared_ptr<ChopRun> chopRun_;
     std::unique_ptr<services::library::Workers> worker_;
 };
 } // namespace
@@ -598,6 +797,10 @@ void registerFilesApp(UiRouter& router, AppContext& context)
     context.trashSample = [weak = std::weak_ptr<Files>(files)](const fs::path& file, std::function<void()> done) {
         const auto service = weak.lock();
         return service && service->trashSample(file, std::move(done));
+    };
+    context.openChop = [weak = std::weak_ptr<Files>(files)](const fs::path& file) {
+        const auto service = weak.lock();
+        return service && service->openChop(file);
     };
     router.addCommand("system.files", [files](const gui::UiCommand&) { return files->open(); });
 }

@@ -181,7 +181,14 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
     if (engine::fxbank::effectIdOf(s.type) != e->effect)
         return;
     if (e->def != nullptr)
-        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, static_cast<double>(e->spec.clamp(value)));
+    {
+        const double target = e->spec.clamp(value);
+        const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+        if (e->spec.lockable && unit >= 0 && shared_.ctx.motionGesture)
+            shared_.ctx.motionGesture(params::spec(params::fxParamId(unit, e->def->k)).key,
+                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
+        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, target);
+    }
     else
         domain::setFxOption(shared_.bus(), e->slot, scene, track, e->opt->key,
                             static_cast<int>(std::lround(e->spec.clamp(value))));

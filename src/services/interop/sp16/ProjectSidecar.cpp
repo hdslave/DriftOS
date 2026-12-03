@@ -72,6 +72,12 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     }
     if (! from.name.empty())
         to.name = from.name;
+    if (from.send.postFader)
+        to.send.postFader = true;
+    if (from.slices.gridStart != 0 || ! from.slices.grids.empty())
+        to.slices = from.slices;
+    if (! from.motion.empty())
+        to.motion = from.motion;
     to.masterKeyFollow = from.masterKeyFollow;
     if (model::lfo::extendedSpeed(from.lfo.speed))
         to.lfo.speed = from.lfo.speed;
@@ -128,6 +134,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     else
     {
         extras->settings.masterKey = project.settings.masterKey;
+        extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
             copySceneExtras(project.scenes[i], extras->scenes[i], true);
@@ -192,6 +199,8 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     if (! report.warnings.empty())
         return Result<void>::failure("The stock project sidecar has invalid settings");
     project.settings.masterKey = extras->settings.masterKey;
+    if (extras->settings.sendIntoMaster)
+        project.settings.sendIntoMaster = true;
     // Sidecars written before the port do not override newly readable Tristan fields.
     const auto* feature = decoded.value().find("envelopeAndPressure");
     const bool envelopeAndPressure = feature != nullptr && feature->asBool();

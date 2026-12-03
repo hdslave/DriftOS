@@ -70,6 +70,30 @@ TEST_CASE("recorded hits and erased steps land in the pattern; a pass is one und
     CHECK(rec.erased() == 1);
 }
 
+TEST_CASE("motion gestures record into one pattern and undo together", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    CHECK_FALSE(rec.recordMotion(0, 1, 3, "track.pan", 1.2, -23));
+    REQUIRE(bus.execute(std::make_unique<edit::SetParam>(
+        params::ParamId::TrackMotionRec, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {3}), 1.0)));
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.pan", 1.2, -23));
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.pan", 1.24, -24));
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.pan", 1.26, 79));
+    const auto& lanes = bus.project().scenes[0].tracks[3].motion;
+    REQUIRE(lanes.size() == 1);
+    CHECK(lanes[0].pattern == 1);
+    REQUIRE(lanes[0].points.size() == 2);
+    CHECK(lanes[0].points[0].position == 1.125);
+    CHECK(lanes[0].points[0].value == -24);
+    CHECK(lanes[0].points[1].position == 1.25);
+    CHECK(lanes[0].points[1].value == 64);
+    rec.update(false, true);
+    CHECK(bus.undoLabel() == "RECORD");
+    REQUIRE(bus.undo());
+    CHECK(lanes.empty());
+}
+
 TEST_CASE("a pitched hit on a sample track locks PITCH to what was heard (SEQ-041)")
 {
     edit::CommandBus bus;

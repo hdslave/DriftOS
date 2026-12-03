@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 namespace edit
 {
@@ -33,6 +34,7 @@ public:
 
     // True when the event was a recording event (written into scene / pattern, the engine's current ones).
     bool onEvent(const engine::EngineEvent& e, int scene, int pattern);
+    bool recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value);
     // Once per UI frame: the pass ends when REC is off or the transport is not running.
     void update(bool armed, bool running);
 

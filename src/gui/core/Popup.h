@@ -104,6 +104,7 @@ struct ListRequest
     std::function<void(int index, const ListItem&)> onChoose;
     std::function<void()> onCancel;
     std::vector<ListChip> chips; // per item (index-aligned with items; shorter = no chip on the rest)
+    std::function<void(const ListItem&)> onFocus; // called when the focused row changes
 };
 
 struct SettingRow

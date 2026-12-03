@@ -309,10 +309,12 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     sq.transpose = in.seq.transpose;
 
     auto& sl = out.slice ? *out.slice : out.slice.emplace();
-    const bool editedGrid = baseline ? in.slices.grids != baseline->slices.grids : ! in.slices.grids.empty();
+    const bool editedGrid =
+        baseline ? in.slices.grids != baseline->slices.grids || in.slices.gridStart != baseline->slices.gridStart
+                 : ! in.slices.grids.empty() || in.slices.gridStart != 0;
     if (editedGrid)
-        c.lost(path + kArrow + "SliceData.grids", std::to_string(in.slices.grids.size() / 2) + " slice edits", "",
-               "custom slice edits are not written", Ob);
+        c.lost(path + kArrow + "SliceData.grids", "custom slice grid", "",
+               "custom slice edits use the native sidecar", Ob);
     if (! sl.grids)
         sl.grids = Var::ofArray({});
     sl.gridCount = in.slices.gridCount;
@@ -342,6 +344,10 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     auto& sd = out.send ? *out.send : out.send.emplace();
     sd.channel = in.send.channel;
     sd.amount = in.send.amount;
+    if (in.send.postFader)
+        c.lost(path + kArrow + "SendData.tap", "POST", "PRE", "the post-fader send uses the native sidecar", As);
+    if (! in.motion.empty())
+        c.lost(path + kArrow + "Motion", "recorded lanes", "", "recorded motion uses the native sidecar", As);
 
     auto& l = out.lfo ? *out.lfo : out.lfo.emplace();
     const auto lp = path + kArrow + "LfoData.";
@@ -733,6 +739,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
 
     if (p.settings.masterKey != 0)
         c.lost("Project.MasterKey", "set", "", "stock has no project-wide key setting", As);
+    if (p.settings.sendIntoMaster)
+        c.lost("Project.SendReturn", "INTO MASTER FX", "", "send return routing uses the native sidecar", As);
     auto& arrangement = out.arrangement ? *out.arrangement : out.arrangement.emplace();
     const auto count = std::min<std::size_t>(p.arrangement.sections.size(), kSectionCount);
     // Stock keeps default records in unused slots. Only length determines which rows belong to the song.

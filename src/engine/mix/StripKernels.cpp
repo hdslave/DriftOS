@@ -53,13 +53,16 @@ template <bool kRamp, bool kMute, bool kSend, bool kMain> StereoMeter stripT(con
             xl = xl * mg;
             xr = xr * mg;
         }
-        if constexpr (kSend)
-        {
-            (F32x4::load(a.sendL + i) + xl * gs).store(a.sendL + i);
-            (F32x4::load(a.sendR + i) + xr * gs).store(a.sendR + i);
-        }
+        const auto preL = xl, preR = xr;
         xl = xl * gf;
         xr = xr * gf;
+        if constexpr (kSend)
+        {
+            const auto sendL = a.sendPostFader ? xl : preL;
+            const auto sendR = a.sendPostFader ? xr : preR;
+            (F32x4::load(a.sendL + i) + sendL * gs).store(a.sendL + i);
+            (F32x4::load(a.sendR + i) + sendR * gs).store(a.sendR + i);
+        }
         xl.store(a.l + i);
         xr.store(a.r + i);
         if constexpr (kMain)
