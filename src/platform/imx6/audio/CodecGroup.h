@@ -89,7 +89,7 @@ private:
     std::vector<hal::ChannelInfo> inputNames_, outputNames_;
     std::unique_ptr<Pcm> main_, phones_, lineIn_, send_, return_;
     std::vector<std::int16_t> tdm_;
-    std::vector<std::int32_t> phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
+    std::vector<std::int32_t> silence_, phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
     shared::PlanarBuffers buffers_;
     std::array<float, 4> lastCap_ {};
     hal::AudioCallback* callback_ = nullptr;

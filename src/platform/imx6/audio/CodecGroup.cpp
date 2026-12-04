@@ -185,6 +185,8 @@ base::Result<std::unique_ptr<CodecGroup>> CodecGroup::open(hal::AudioDeviceInfo 
     for (int c = 0; c < d->format_.inputChannels; ++c)
         d->inputNames_.push_back({kInputNames[c]});
     d->tdm_.assign(period * boards::kMainPcmChannels, 0);
+    // Zeros as long as the widest period (MAIN: 16 × S16 = 32 bytes a frame; the S24 pairs need 8).
+    d->silence_.assign(period * boards::kMainPcmChannels / 2, 0);
     d->phonesBytes_.assign(period * 2, 0);
     d->lineBytes_.assign(period * 2, 0);
     d->sendBytes_.assign(period * 2, 0);
@@ -250,36 +252,49 @@ void CodecGroup::prefill() noexcept
 {
     // Prefill periods - 1 silence periods (2 periods = 11.6 ms at periods == 3) ahead of the first computed one,
     // matching start_threshold both at initial start and after -EPIPE recovery.
-    std::fill(tdm_.begin(), tdm_.end(), std::int16_t {0});
-    std::fill(phonesBytes_.begin(), phonesBytes_.end(), 0);
-    std::fill(sendBytes_.begin(), sendBytes_.end(), 0);
+    // From a buffer of its own: after an xrun writeMain() writes the period it was given behind this prefill, so the
+    // packed period must not be cleared here.
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
-    const auto fill = [period](Pcm* pcm, const void* silence)
+    const void* silence = silence_.data();
+    const auto fill = [period, silence](Pcm* pcm)
     {
         if (pcm != nullptr)
             for (snd_pcm_uframes_t i = 0; i < pcm->prefillPeriods; ++i)
                 if (snd_pcm_writei(pcm->pcm, silence, period) != static_cast<snd_pcm_sframes_t>(period))
                     break;
     };
-    fill(main_.get(), tdm_.data());
-    fill(phones_.get(), phonesBytes_.data());
-    fill(send_.get(), sendBytes_.data());
+    fill(main_.get());
+    fill(phones_.get());
+    fill(send_.get());
 }
 
 bool CodecGroup::writeMain() noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     snd_pcm_uframes_t done = 0;
+    int stalls = 0;
     while (done < period)
     {
         const auto n = snd_pcm_writei(main_->pcm, tdm_.data() + done * boards::kMainPcmChannels, period - done);
         if (n >= 0)
         {
             done += static_cast<snd_pcm_uframes_t>(n);
+            stalls = 0;
             continue;
         }
         if (n == -EINTR)
             continue;
+        if (n == -EAGAIN)
+        {
+            // A full buffer answered with -EAGAIN although MAIN blocks (seen on the unit's kernel by freesp16's
+            // platform, deck f7f713f): wait for room, woken by the period interrupt, instead of losing the device or
+            // retrying in a loop that holds the core. Three timeouts in a row are a stalled DMA.
+            if (quit_.load(std::memory_order_acquire))
+                return true;
+            if (snd_pcm_wait(main_->pcm, 50) == 0 && ++stalls >= 3)
+                return false;
+            continue;
+        }
         if (n == -EPIPE || n == -ESTRPIPE)
         {
             xruns_.fetch_add(1, std::memory_order_relaxed);
