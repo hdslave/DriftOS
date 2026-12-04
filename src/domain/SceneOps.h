@@ -27,12 +27,13 @@ model::Track defaultTrack(int track);
 bool hasContent(const model::Pattern&) noexcept;            // any trigger
 bool hasContent(const model::Project&, int scene) noexcept; // any pattern with content, a sample or a name
 
-// The track's column of a pattern: its cells, locks and pattern mute / solo.
+// The track's column of a pattern: its cells, locks, pattern mute / solo, XFADER group and MIDI FX OFF.
 struct Column
 {
     model::TrackSteps cells {};
     std::vector<model::StepLock> locks {}; // track = 0 (re-targeted on paste)
     bool mute = false, solo = false, xfadeB = false;
+    bool midiFxOff = false; // the pattern's MIDI FX OFF for the track (FREEZE TO PATTERN)
 };
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);

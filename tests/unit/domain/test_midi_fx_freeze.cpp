@@ -1,0 +1,261 @@
+// domain::midifx::freezeToPattern: what a MIDI track's MIDI FX play, written into the next empty pattern as steps
+// (NOTE / NOTE2–4 / VELOCITY / LENGTH locks, offsets from the swung grid) with the track's MIDI FX OFF there; the
+// refusals; the period (passes) and the one-take case; one undo step. And the proof: the frozen pattern played dry
+// sends what the live chain sends from the source, note for note (time within half an OFFSET unit).
+#include "domain/MidiFxFreeze.h"
+
+#include "edit/CommandBus.h"
+#include "engine/Engine.h"
+#include "engine/scene/SceneImage.h"
+#include "engine/seq/PatternData.h"
+#include "model/Project.h"
+#include "params/MidiFx.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <tuple>
+#include <vector>
+
+namespace fxp = params::midifx;
+namespace mfx = domain::midifx;
+
+namespace
+{
+constexpr double kSps = 5512.5; // samples per step at 120 BPM, 44.1 kHz
+
+std::unique_ptr<model::Project> midiProject(int length = 16)
+{
+    auto p = model::newProject();
+    p->settings.tempo = 120.0;
+    auto& t = p->scenes[0].tracks[0];
+    t.type = model::TrackType::Midi;
+    t.midi.length = 1.0;
+    t.midi.velocity = 0; // OFF: the steps' velocities
+    p->scenes[0].patterns[0].length = length;
+    return p;
+}
+
+void slot(model::Project& p, int s, fxp::Type type, std::initializer_list<std::pair<int, int>> values = {})
+{
+    auto& sl = p.scenes[0].tracks[0].midiFx[static_cast<std::size_t>(s)];
+    sl.type = static_cast<int>(type);
+    sl.values = fxp::defaults(type);
+    for (const auto& [k, v] : values)
+        sl.values[static_cast<std::size_t>(k)] = v;
+}
+
+void step(model::Project& p, int s, int velocity = 100)
+{
+    auto& c = p.scenes[0].patterns[0].cells[0][static_cast<std::size_t>(s)];
+    c.trig = model::Trig::Full;
+    c.velocity = static_cast<std::uint8_t>(velocity);
+}
+
+double lockOf(const model::Pattern& p, int s, model::LockSlot slot)
+{
+    const auto* l = p.lock(s, 0, slot);
+    return l == nullptr ? -999.0 : l->value;
+}
+
+struct On
+{
+    double at; // frames from PLAY
+    int key, vel;
+};
+
+// Plays `pattern` of scene 1 of `p` (as the bridge installs it) for `steps` steps; the MIDI note-ons of port 1.
+std::vector<On> play(const model::Project& p, int pattern, double steps)
+{
+    auto e = std::make_unique<engine::Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->midi().hub().setOutputMask(0xFF);
+    e->installScene(*engine::scene::buildSceneImage(p, 0, e->fx()));
+    std::vector<const engine::seq::PatternData*> built;
+    for (int q = 0; q < base::kPatterns; ++q)
+    {
+        built.push_back(engine::seq::buildPattern(p.scenes[0].patterns[static_cast<std::size_t>(q)]));
+        e->sequencer().install(0, q, built.back());
+    }
+    e->sequencer().setSwing(p.settings.swing);
+    e->switcher().request(0, pattern);
+    e->processBlock();
+    REQUIRE(e->switcher().state().pattern == pattern);
+    e->transport().setTempo(p.settings.tempo);
+    e->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    const auto start = static_cast<std::int64_t>(e->blocks()) * engine::kBlockFrames;
+    std::vector<On> ons;
+    while (static_cast<double>(static_cast<std::int64_t>(e->blocks()) * engine::kBlockFrames - start) < steps * kSps)
+    {
+        e->processBlock();
+        engine::midi_rt::MidiOutEvent m;
+        while (e->midi().hub().popOut(0, m))
+            if ((m.bytes[0] & 0xF0) == 0x90 && m.bytes[2] > 0)
+                ons.push_back({static_cast<double>(m.frame - start) + m.frac / 65536.0, m.bytes[1], m.bytes[2]});
+    }
+    for (int q = 0; q < base::kPatterns; ++q)
+        e->sequencer().install(0, q, nullptr);
+    for (const auto* d : built)
+        engine::seq::destroyPattern(d);
+    return ons;
+}
+
+// The live chain (source) against the frozen pattern played dry, over `period` steps after `from` steps. The same key
+// struck twice at the same time counts once, at the louder velocity (a step plays it once).
+void sameNotes(const model::Project& live, const model::Project& frozen, int target, double from, double period)
+{
+    const auto window = [&](const std::vector<On>& all) {
+        std::vector<std::tuple<int, int, double>> w;
+        for (const auto& o : all)
+            if (o.at >= (from - 0.5) * kSps && o.at < (from + period - 0.5) * kSps)
+            {
+                const auto twin = std::find_if(w.begin(), w.end(), [&](const auto& x) {
+                    return std::get<0>(x) == o.key && std::abs(std::get<2>(x) - o.at) <= kSps / 48.0;
+                });
+                if (twin == w.end())
+                    w.emplace_back(o.key, o.vel, o.at);
+                else
+                    std::get<1>(*twin) = std::max(std::get<1>(*twin), o.vel);
+            }
+        std::sort(w.begin(), w.end(), [](const auto& a, const auto& b) { return std::get<2>(a) < std::get<2>(b); });
+        return w;
+    };
+    const auto a = window(play(live, 0, from + period + 1));
+    const auto b = window(play(frozen, target, from + period + 1));
+    REQUIRE(! a.empty());
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        INFO("note " << i << " live at " << std::get<2>(a[i]) << " frozen at " << std::get<2>(b[i]));
+        CHECK(std::get<0>(a[i]) == std::get<0>(b[i]));
+        CHECK(std::get<1>(a[i]) == std::get<1>(b[i]));
+        CHECK(std::abs(std::get<2>(a[i]) - std::get<2>(b[i])) <= kSps / 48.0 + 2.0);
+    }
+}
+} // namespace
+
+TEST_CASE("FREEZE TO PATTERN: refusals", "[domain][midi-fx][freeze]")
+{
+    auto p = midiProject();
+    step(*p, 0);
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "NO MIDI FX ON THIS TRACK");
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
+    p->scenes[0].tracks[0].midiFx[0].bypass = true;
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "NO MIDI FX ON THIS TRACK"); // bypassed only
+    p->scenes[0].tracks[0].midiFx[0].bypass = false;
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 1).why == "MIDI / AS-1 TRACKS ONLY"); // a SAMPLE track
+    p->scenes[0].tracks[1].type = model::TrackType::Plugin;
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 1).why == "MIDI / AS-1 TRACKS ONLY");
+    CHECK(mfx::freezeToPattern(*p, 0, 1, 0).why == "NO STEPS ON THIS TRACK");
+    p->scenes[0].patterns[0].midiFxOff[0] = true;
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "THIS PATTERN'S MIDI FX ARE OFF");
+    p->scenes[0].patterns[0].midiFxOff[0] = false;
+    for (int q = 1; q < base::kPatterns; ++q)
+        p->scenes[0].patterns[static_cast<std::size_t>(q)].cells[5][0].trig = model::Trig::Full;
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "NO EMPTY PATTERN IN THIS SCENE");
+}
+
+TEST_CASE("FREEZE TO PATTERN: PITCH into the next empty pattern, MIDI FX OFF there, one undo step",
+          "[domain][midi-fx][freeze]")
+{
+    auto p = midiProject();
+    for (int s = 0; s < 16; s += 4)
+        step(*p, s, 90);
+    step(*p, 2, 50);
+    p->scenes[0].patterns[0].cells[3][7].trig = model::Trig::Full; // another track's step comes along
+    p->scenes[0].patterns[1].cells[3][0].trig = model::Trig::Full; // pattern 2 is not empty: pattern 3 is the target
+    p->scenes[0].tracks[0].midi.notes = {60, 4, 0, 0};             // the track's own NOTE2 (+4)
+    slot(*p, 1, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.target == 2);
+    CHECK(f.report.length == 16);
+    CHECK(f.report.passes == 1);
+    CHECK(f.report.repeats);
+    CHECK(f.report.steps == 5);
+    CHECK(f.report.notes == 10); // NOTE and NOTE2 of each step, as one chord each
+    CHECK(f.report.moved + f.report.merged + f.report.dropped + f.report.shortNotes == 0);
+    bus.execute(std::move(f.command));
+    const auto& src = bus.project().scenes[0].patterns[0];
+    const auto& out = bus.project().scenes[0].patterns[2];
+    CHECK_FALSE(src.midiFxOff[0]);
+    CHECK(out.midiFxOff[0]);
+    CHECK(out.cells[3][7].trig == model::Trig::Full);
+    for (int s = 0; s < 16; ++s)
+    {
+        INFO("step " << s + 1);
+        const bool on = s % 4 == 0 || s == 2;
+        CHECK((out.cells[0][static_cast<std::size_t>(s)].trig == model::Trig::Full) == on);
+        if (! on)
+            continue;
+        CHECK(out.cells[0][static_cast<std::size_t>(s)].offset == 0);
+        CHECK(lockOf(out, s, model::LockSlot::MidiNote) == 67.0);
+        CHECK(lockOf(out, s, model::LockSlot::Note2) == 4.0);
+        CHECK(lockOf(out, s, model::LockSlot::MidiVelocity) == (s == 2 ? 50.0 : 90.0));
+        CHECK(lockOf(out, s, model::LockSlot::MidiLength) == Catch::Approx(1.0).margin(1e-3));
+    }
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == *p);
+}
+
+TEST_CASE("FREEZE TO PATTERN: the frozen pattern played dry = the live chain (ECHO > PITCH > SWING, SWING on)",
+          "[domain][midi-fx][freeze]")
+{
+    auto p = midiProject(12);
+    p->settings.swing = 20;
+    step(*p, 0, 110);
+    step(*p, 5, 80);
+    step(*p, 9, 100);
+    slot(*p, 0, fxp::Type::Echo, {{fxp::echo::Repeats, 3}, {fxp::echo::Time, 4}, {fxp::echo::Feedback, 60}});
+    slot(*p, 1, fxp::Type::Pitch, {{fxp::pitch::Transpose, -5}});
+    slot(*p, 2, fxp::Type::Swing, {{fxp::swing::Amount, 62}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    const auto r = f.report;
+    bus.execute(std::move(f.command));
+    CHECK(r.repeats);
+    CHECK(r.passes == 1);
+    // Step 6's third repeat lands on step 10 (both swung): one note, the louder. Twelve steps hold the other eleven.
+    CHECK(r.merged == 1);
+    CHECK(r.notes == 11);
+    CHECK(r.moved + r.dropped == 0);
+    const double period = static_cast<double>(r.length);
+    sameNotes(bus.project(), bus.project(), r.target, 4.0 * period, period);
+}
+
+TEST_CASE("FREEZE TO PATTERN: ARP over passes takes the whole cycle; RANDOM takes one take of 64 steps",
+          "[domain][midi-fx][freeze]")
+{
+    auto p = midiProject(12);
+    p->scenes[0].tracks[0].midi.notes = {60, 4, 7, 0};
+    step(*p, 0);
+    p->scenes[0].tracks[0].midi.length = 12.0; // the chord held the whole pass
+    // ARP UP 1/8T over a three-note chord: 12 steps hold 9 notes, the cycle of 3 starts again after one pass.
+    slot(*p, 0, fxp::Type::Arp, {{fxp::arp::Rate, 4}, {fxp::arp::Mode, 0}});
+    {
+        edit::CommandBus bus(std::make_unique<model::Project>(*p));
+        auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+        INFO(f.why);
+        REQUIRE(f.command);
+        const auto r = f.report;
+        CHECK(r.repeats);
+        bus.execute(std::move(f.command));
+        sameNotes(bus.project(), bus.project(), r.target, 3.0 * r.length, r.length);
+    }
+    slot(*p, 1, fxp::Type::Velocity, {{fxp::velocity::Random, 40}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    REQUIRE(f.command);
+    CHECK_FALSE(f.report.repeats);
+    CHECK(f.report.passes == 5); // 5 × 12 steps fit 64
+    CHECK(f.report.length == 60);
+    bus.execute(std::move(f.command));
+    CHECK(bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)].length == 60);
+}
+
