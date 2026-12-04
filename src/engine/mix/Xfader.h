@@ -18,6 +18,7 @@
 
 #include "engine/Block.h"
 #include "engine/BlockContext.h"
+#include "engine/mix/XfaderKernels.h"
 
 #include <array>
 #include <cstdint>
@@ -82,14 +83,8 @@ public:
     }
 
 private:
-    struct Biquad
-    {
-        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    };
-    struct State
-    {
-        float x1[2]{}, x2[2]{}, y1[2]{}, y2[2]{};
-    };
+    using Biquad = xfk::Biquad;
+    using State = xfk::State;
     static Biquad highPass(float hz, float res, double sampleRate) noexcept;
     void updateHp(int group) noexcept;
     void setPos(float p) noexcept;

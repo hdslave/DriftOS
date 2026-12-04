@@ -208,29 +208,7 @@ void Xfader::process(int track, float* l, float* r) noexcept
             s = {};
             filtering_[t] = true;
         }
-        const auto& q = hp_[g];
-        float* ch[2] = {l, r};
-        for (int c = 0; c < 2; ++c)
-        {
-            float x1 = s.x1[c], x2 = s.x2[c], y1 = s.y1[c], y2 = s.y2[c];
-            float* x = ch[c];
-            for (int n = 0; n < kBlockFrames; ++n)
-            {
-                const float in = x[n];
-                float y = q.b0 * in + q.b1 * x1 + q.b2 * x2 - q.a1 * y1 - q.a2 * y2;
-                if (std::fabs(y) < 1e-20f)
-                    y = 0.0f; // no denormals
-                x2 = x1;
-                x1 = in;
-                y2 = y1;
-                y1 = y;
-                x[n] = y;
-            }
-            s.x1[c] = x1;
-            s.x2[c] = x2;
-            s.y1[c] = y1;
-            s.y2[c] = y2;
-        }
+        xfk::vector::highPass(hp_[g], s, l, r, kBlockFrames);
     }
     else
         filtering_[t] = false;
@@ -239,13 +217,6 @@ void Xfader::process(int track, float* l, float* r) noexcept
     gain_[t] = to;
     if (from == 1.0f && to == 1.0f)
         return;
-    const float step = (to - from) / static_cast<float>(kBlockFrames);
-    float k = from;
-    for (int n = 0; n < kBlockFrames; ++n)
-    {
-        k += step;
-        l[n] *= k;
-        r[n] *= k;
-    }
+    xfk::vector::ramp(from, (to - from) / static_cast<float>(kBlockFrames), l, r, kBlockFrames);
 }
 } // namespace engine::mix

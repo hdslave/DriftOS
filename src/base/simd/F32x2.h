@@ -76,4 +76,23 @@ APP_ALWAYS_INLINE F32x2 operator+ (F32x2 a, F32x2 b) noexcept { return add(a, b)
 APP_ALWAYS_INLINE F32x2 operator- (F32x2 a, F32x2 b) noexcept { return sub(a, b); }
 APP_ALWAYS_INLINE F32x2 operator* (F32x2 a, F32x2 b) noexcept { return mul(a, b); }
 APP_ALWAYS_INLINE F32x2 operator* (F32x2 a, float s) noexcept { return mul(a, F32x2::splat(s)); }
+
+// x where |x| ≥ limit (limit > 0), else +0: a recursive filter's guard `if (fabs(y) < limit) y = 0`. A NaN stays.
+APP_ALWAYS_INLINE F32x2 zeroBelow(F32x2 x, F32x2 limit) noexcept
+{
+#if APP_SIMD_NEON
+    return {vreinterpret_f32_u32(vbic_u32(vreinterpret_u32_f32(x.v), vcalt_f32(x.v, limit.v)))};
+#elif APP_SIMD_SSE2
+    const __m128 magnitude = _mm_andnot_ps(_mm_set1_ps(-0.0f), x.v);
+    return {_mm_andnot_ps(_mm_cmplt_ps(magnitude, limit.v), x.v)};
+#else
+    F32x2 r;
+    for (int k = 0; k < 2; ++k)
+    {
+        const float magnitude = x.v[k] < 0.0f ? -x.v[k] : x.v[k];
+        r.v[k] = magnitude < limit.v[k] ? 0.0f : x.v[k];
+    }
+    return r;
+#endif
+}
 } // namespace base::simd

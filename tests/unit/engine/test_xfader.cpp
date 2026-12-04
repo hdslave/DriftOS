@@ -1,5 +1,6 @@
 // XFADER (freesp16, engine/mix/Xfader.h): an equal-power crossfader between the tracks of group A and of group B
 // (per pattern), a high-pass per group, AUTO to the other side over pattern lengths, the touch strip as the fader.
+// Its vector loops (xfk::vector, NEON on the unit) give the bits of their scalar references.
 #include "base/rt/RealtimeContract.h"
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
@@ -10,8 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <memory>
+#include <numbers>
+#include <random>
 #include <vector>
 
 using engine::bridge::ControlId;
@@ -267,4 +272,122 @@ TEST_CASE("performance strip: taking over releases the ribbon's active touch", "
     REQUIRE(r.b->control(ControlId::RibbonStrip, 96.0f, false));
     r.run(engine::kBlockFrames);
     CHECK_FALSE(r.e->ribbon().contact());
+}
+
+namespace
+{
+bool sameBits(const std::vector<float>& a, const std::vector<float>& b)
+{
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (std::bit_cast<std::uint32_t>(a[i]) != std::bit_cast<std::uint32_t>(b[i]))
+            return false;
+    return a.size() == b.size();
+}
+} // namespace
+
+TEST_CASE("xfader: the two-lane high-pass gives the per-channel reference's bits", "[xfader][simd]")
+{
+    namespace xfk = engine::mix::xfk;
+    std::mt19937 rng(21);
+    std::uniform_real_distribution<float> sample(-1.0f, 1.0f), unit(0.0f, 1.0f);
+    for (int trial = 0; trial < 300; ++trial)
+    {
+        // A resonant high-pass (the cookbook form) from 20 Hz to 18 kHz, Q 0.5 … 8, and odd coefficient sets.
+        xfk::Biquad q;
+        if (trial % 10 != 9)
+        {
+            const double w = 2.0 * std::numbers::pi * 20.0 * std::pow(900.0, static_cast<double>(unit(rng))) / 44100.0;
+            const double alpha = std::sin(w) / (2.0 * (0.5 + 7.5 * static_cast<double>(unit(rng))));
+            const double a0 = 1.0 + alpha, c = std::cos(w);
+            q = {static_cast<float>((1.0 + c) / 2.0 / a0), static_cast<float>(-(1.0 + c) / a0),
+                 static_cast<float>((1.0 + c) / 2.0 / a0), static_cast<float>(-2.0 * c / a0),
+                 static_cast<float>((1.0 - alpha) / a0)};
+        }
+        else
+            q = {sample(rng), sample(rng), sample(rng), 0.5f * sample(rng), 0.25f * sample(rng)};
+        xfk::State got {}, want {};
+        if (trial % 3 == 1) // a filter already ringing, the two channels apart
+            for (int c = 0; c < 2; ++c)
+            {
+                got.x1[c] = want.x1[c] = sample(rng);
+                got.x2[c] = want.x2[c] = sample(rng);
+                got.y1[c] = want.y1[c] = sample(rng);
+                got.y2[c] = want.y2[c] = sample(rng);
+            }
+        // Several blocks in a row, the state carried: noise, then silence (the output falls through the 1e-20 guard
+        // to exact zero), one channel silent throughout in some trials, and block lengths 0 … 64.
+        for (int block = 0; block < 40; ++block)
+        {
+            const int n = block % 7 == 3 ? static_cast<int>(rng() % 65u) : engine::kBlockFrames;
+            const float level = block < 6 ? 1.0f : (block < 8 ? 1e-18f : 0.0f);
+            std::vector<float> gl(engine::kBlockFrames + 4, 3.0f), gr(gl), wl(gl), wr(gl);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto k = static_cast<std::size_t>(i);
+                gl[k] = wl[k] = level * sample(rng);
+                gr[k] = wr[k] = trial % 4 == 2 ? 0.0f : level * sample(rng);
+            }
+            xfk::vector::highPass(q, got, gl.data(), gr.data(), n);
+            xfk::scalar::highPass(q, want, wl.data(), wr.data(), n);
+            INFO("trial " << trial << " block " << block << " n " << n);
+            REQUIRE(sameBits(gl, wl));
+            REQUIRE(sameBits(gr, wr));
+            for (int c = 0; c < 2; ++c)
+            {
+                REQUIRE(std::bit_cast<std::uint32_t>(got.x1[c]) == std::bit_cast<std::uint32_t>(want.x1[c]));
+                REQUIRE(std::bit_cast<std::uint32_t>(got.x2[c]) == std::bit_cast<std::uint32_t>(want.x2[c]));
+                REQUIRE(std::bit_cast<std::uint32_t>(got.y1[c]) == std::bit_cast<std::uint32_t>(want.y1[c]));
+                REQUIRE(std::bit_cast<std::uint32_t>(got.y2[c]) == std::bit_cast<std::uint32_t>(want.y2[c]));
+            }
+        }
+    }
+    // The guard itself: a filter left ringing just above 1e-20 with no input falls to exact zero in both versions
+    // (without the guard a 12 kHz high-pass of Q 0.7 would still be at 1e-25 or so after a block, not at zero).
+    const double w = 2.0 * std::numbers::pi * 12000.0 / 44100.0, alpha = std::sin(w) / 1.4, a0 = 1.0 + alpha;
+    const xfk::Biquad q {static_cast<float>((1.0 + std::cos(w)) / 2.0 / a0), static_cast<float>(-(1.0 + std::cos(w)) / a0),
+                         static_cast<float>((1.0 + std::cos(w)) / 2.0 / a0), static_cast<float>(-2.0 * std::cos(w) / a0),
+                         static_cast<float>((1.0 - alpha) / a0)};
+    xfk::State got {}, want {};
+    got.y1[0] = want.y1[0] = 4e-19f;
+    got.y1[1] = want.y1[1] = -5e-19f;
+    got.y2[1] = want.y2[1] = 2e-19f;
+    std::vector<float> gl(engine::kBlockFrames, 0.0f), gr(gl), wl(gl), wr(gl);
+    xfk::vector::highPass(q, got, gl.data(), gr.data(), engine::kBlockFrames);
+    xfk::scalar::highPass(q, want, wl.data(), wr.data(), engine::kBlockFrames);
+    CHECK(sameBits(gl, wl));
+    CHECK(sameBits(gr, wr));
+    CHECK(wl[0] != 0.0f);
+    CHECK(wr[0] != 0.0f);
+    for (int c = 0; c < 2; ++c)
+    {
+        CHECK(std::bit_cast<std::uint32_t>(want.y1[c]) == 0u); // +0, not a tiny value and not −0
+        CHECK(std::bit_cast<std::uint32_t>(got.y1[c]) == 0u);
+        CHECK(std::bit_cast<std::uint32_t>(got.y2[c]) == 0u);
+    }
+}
+
+TEST_CASE("xfader: the vector gain ramp gives the reference's bits", "[xfader][simd]")
+{
+    namespace xfk = engine::mix::xfk;
+    std::mt19937 rng(22);
+    std::uniform_real_distribution<float> sample(-1.5f, 1.5f), unit(0.0f, 1.0f);
+    for (int trial = 0; trial < 600; ++trial)
+    {
+        const int n = trial <= 2 * engine::kBlockFrames ? trial : static_cast<int>(rng() % 200u);
+        const float from = trial % 5 == 0 ? 1.0f : unit(rng), to = trial % 7 == 0 ? from : unit(rng);
+        const float step = (to - from) / static_cast<float>(engine::kBlockFrames);
+        std::vector<float> gl(204, 0.0f), gr(gl), wl, wr;
+        for (std::size_t i = 0; i < gl.size(); ++i)
+        {
+            gl[i] = sample(rng);
+            gr[i] = trial % 4 == 0 ? -0.0f : sample(rng);
+        }
+        wl = gl;
+        wr = gr;
+        xfk::vector::ramp(from, step, gl.data(), gr.data(), n);
+        xfk::scalar::ramp(from, step, wl.data(), wr.data(), n);
+        INFO("trial " << trial << " n " << n);
+        REQUIRE(sameBits(gl, wl)); // and nothing past n
+        REQUIRE(sameBits(gr, wr));
+    }
 }
