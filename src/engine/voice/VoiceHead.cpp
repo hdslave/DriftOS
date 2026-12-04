@@ -53,27 +53,93 @@ void wrapLoop(Head& h) noexcept
     }
 }
 
+// The interpolator `kind` over float channels src (srcFrames frames, `pad` readable zero frames on each side) at
+// pos / step: m frames into o[c].
+void interpolate(InterpolatorKind kind, const float* const* src, int ch, std::int64_t srcFrames, int pad, Fixed pos,
+                 Fixed step, bool unpitched, int dir, float* const o[2], int m) noexcept
+{
+    float* d[2] = {o[0], o[1]};
+    switch (kind)
+    {
+        case InterpolatorKind::Sinc16: kernels::sinc16Checked(src, ch, srcFrames, pad, pos, step, d, m); break;
+        case InterpolatorKind::Linear: kernels::scalar::linear(src, ch, pos, step, d, m); break;
+        case InterpolatorKind::Hermite4:
+            if (unpitched)
+                kernels::copy(src, ch, kernels::indexOf(pos), dir, d, m); // unpitched: the common drum case
+            else
+                kernels::hermite4(src, ch, pos, step, d, m);
+            break;
+    }
+}
+
+// The taps an interpolator reads around a position's index: [index + lo, index + hi].
+struct TapSpan
+{
+    int lo, hi;
+};
+TapSpan tapsOf(InterpolatorKind kind, bool unpitched) noexcept
+{
+    if (kind == InterpolatorKind::Sinc16)
+        return {-(kernels::kSincTaps / 2 - 1), kernels::kSincTaps / 2};
+    if (kind == InterpolatorKind::Linear)
+        return {0, 1};
+    return unpitched ? TapSpan {0, 0} : TapSpan {-1, 2};
+}
+
+// An int16 buffer (16-bit sample memory): the frames the kernel reads are converted to float into a stack window
+// first, then the same kernel runs on the window with the position moved by whole frames (its fraction, and so every
+// weight, unchanged). int16 → float is exact and the window reads 0 outside the sample as the float buffer's padding
+// does, so the output is bit-identical to a float buffer's. A pass covers at most kWindow source frames: very fast
+// rates take several passes.
+constexpr int kWindow = 512;
+
+void readConverted(const Head& h, Fixed pos, Fixed step, bool unpitched, float* const o[2], int m) noexcept
+{
+    const int ch = channelsOf(h);
+    if (unpitched && h.dir > 0) // a forward copy converts straight into the output
+    {
+        for (int c = 0; c < ch; ++c)
+            dsp::readFrames(*h.buf, c, kernels::indexOf(pos), m, o[c]);
+        return;
+    }
+    const TapSpan taps = tapsOf(h.interp, unpitched);
+    const Fixed magnitude = step < 0 ? -step : step;
+    const std::int64_t room = kWindow - (taps.hi - taps.lo) - 2; // index span one pass may cover
+    const Fixed perPass = 1 + room * kOne / magnitude;           // (k − 1)·|step| ≤ room frames
+    alignas(16) float window[2][kWindow];
+    const float* src[2] = {window[0], window[1]};
+    for (int done = 0; done < m;)
+    {
+        const int k = static_cast<int>(perPass < m - done ? perPass : m - done);
+        const Fixed last = pos + static_cast<Fixed>(k - 1) * step;
+        const std::int64_t first = kernels::indexOf(step > 0 ? pos : last) + taps.lo;
+        const int len = static_cast<int>(kernels::indexOf(step > 0 ? last : pos) + taps.hi - first + 1);
+        for (int c = 0; c < ch; ++c)
+            dsp::readFrames(*h.buf, c, first, len, window[c]);
+        float* dst[2] = {o[0] + done, o[1] + done};
+        interpolate(h.interp, src, ch, len, 0, pos - first * kOne, step, unpitched, h.dir, dst, k);
+        pos += static_cast<Fixed>(k) * step;
+        done += k;
+    }
+}
+
 // m frames read at direction-normalised position d into out[c] + offset.
 void readAt(const Head& h, Fixed d, float* const out[2], int offset, int m) noexcept
 {
+    if (m <= 0)
+        return;
     const Fixed pos = h.dir > 0 ? d : -d;
     const Fixed step = h.dir > 0 ? h.step : -h.step;
-    const int ch = channelsOf(h);
-    const float* const* src = h.buf->ch;
+    const bool unpitched =
+        h.interp == InterpolatorKind::Hermite4 && h.step == kOne && static_cast<std::uint32_t>(pos) == 0;
     float* o[2] = {out[0] + offset, out[1] + offset};
-    switch (h.interp)
+    if (h.buf->format == dsp::SampleFormat::Int16)
     {
-        case InterpolatorKind::Sinc16:
-            kernels::sinc16Checked(src, ch, h.buf->frames, SampleBuffer::pad, pos, step, o, m);
-            break;
-        case InterpolatorKind::Linear: kernels::scalar::linear(src, ch, pos, step, o, m); break;
-        case InterpolatorKind::Hermite4:
-            if (h.step == kOne && static_cast<std::uint32_t>(pos) == 0)
-                kernels::copy(src, ch, kernels::indexOf(pos), h.dir, o, m); // unpitched: the common drum case
-            else
-                kernels::hermite4(src, ch, pos, step, o, m);
-            break;
+        readConverted(h, pos, step, unpitched, o, m);
+        return;
     }
+    const float* src[2] = {h.buf->floats(0), h.buf->floats(1)};
+    interpolate(h.interp, src, channelsOf(h), h.buf->frames, SampleBuffer::pad, pos, step, unpitched, h.dir, o, m);
 }
 
 // The seam: outgoing at d, crossfaded into its continuation one loop length earlier (or into silence).

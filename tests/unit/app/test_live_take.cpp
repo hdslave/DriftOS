@@ -5,6 +5,7 @@
 // No engine: the tests publish the capture hub's status as the SamplingStage and the LiveSampler would.
 #include "app/Document.h"
 #include "app/SampleHost.h"
+#include "dsp/SampleBuffer.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
@@ -339,11 +340,11 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
     float peak = 0.0f, rightPeak = 0.0f, marginPeak = 0.0f;
     for (int i = 500; i < 4500; ++i)
     {
-        peak = std::max(peak, std::abs(buffer->ch[0][i]));
-        rightPeak = std::max(rightPeak, std::abs(buffer->ch[1][i]));
+        peak = std::max(peak, std::abs(dsp::sampleAt(*buffer, 0, i)));
+        rightPeak = std::max(rightPeak, std::abs(dsp::sampleAt(*buffer, 1, i)));
     }
     for (int i = 0; i < 500; ++i)
-        marginPeak = std::max(marginPeak, std::abs(buffer->ch[0][i]));
+        marginPeak = std::max(marginPeak, std::abs(dsp::sampleAt(*buffer, 0, i)));
     CHECK(peak > 0.999f);
     CHECK(rightPeak == Catch::Approx(0.5).margin(0.001));
     CHECK(marginPeak == Catch::Approx(0.8).margin(0.001));

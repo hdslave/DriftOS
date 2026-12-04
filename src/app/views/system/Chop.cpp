@@ -111,12 +111,19 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
                                       const Options& opts, Progress& progress)
 {
     using Result = base::Result<std::vector<Frame>>;
-    if (! std::isfinite(opts.firstSeconds) || opts.firstSeconds < 0 || opts.firstSeconds >= info.seconds())
+    const bool fromFrame = opts.firstFrame >= 0;
+    if (! fromFrame &&
+        (! std::isfinite(opts.firstSeconds) || opts.firstSeconds < 0 || opts.firstSeconds >= info.seconds()))
         return Result::failure("Invalid first cut");
-    const auto start = std::min(info.frames - 1,
-                               static_cast<Frame>(std::llround(std::clamp(opts.firstSeconds, 0.0, info.seconds()) *
-                                                               info.sampleRate)));
-    const auto remaining = info.frames - start;
+    if (info.frames < 1)
+        return Result::failure("The file holds no audio");
+    // The part to cut: [start, last). AUTO SLICE in an edited plan keeps its first start and its end.
+    const Frame last = opts.endFrame > 0 ? std::min(opts.endFrame, info.frames) : info.frames;
+    const auto start = fromFrame ? std::min(opts.firstFrame, last - 1)
+                                 : std::min(last - 1, static_cast<Frame>(std::llround(
+                                                          std::clamp(opts.firstSeconds, 0.0, info.seconds()) *
+                                                          info.sampleRate)));
+    const auto remaining = last - start;
     std::vector<Frame> cuts {start};
     if (opts.mode == Mode::Equal)
     {
@@ -145,10 +152,10 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
             return Result::failure("A maximum of 999 slices can be exported");
         for (double seconds : opts.cutsSeconds)
         {
-            if (! std::isfinite(seconds) || seconds <= opts.firstSeconds || seconds >= info.seconds())
+            if (! std::isfinite(seconds) || (! fromFrame && seconds <= opts.firstSeconds) || seconds >= info.seconds())
                 return Result::failure("Manual cuts must be inside the selected audio");
             const auto cut = static_cast<Frame>(std::llround(seconds * info.sampleRate));
-            if (cut > start && cut < info.frames)
+            if (cut > start && cut < last) // in an edited plan: the cuts inside its kept start and end
                 cuts.push_back(cut);
         }
         std::sort(cuts.begin(), cuts.end());
@@ -163,7 +170,7 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
         const Frame spacing = static_cast<Frame>(info.sampleRate * 0.055);
         const float sensitivity = static_cast<float>(std::clamp(opts.sensitivity, 1, 100)) / 100.0f;
         float peak = 0.0f, envelope = 0.0f;
-        auto scanned = sourceReader.visit(start, info.frames, progress,
+        auto scanned = sourceReader.visit(start, last, progress,
             [&](Frame frame, int n, const float* l, const float* r) {
                 for (int i = 0; i < n; ++i)
                 {
@@ -188,7 +195,7 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
         if (! scanned)
             return scanned.error();
     }
-    cuts.push_back(info.frames);
+    cuts.push_back(last);
     return cuts;
 }
 

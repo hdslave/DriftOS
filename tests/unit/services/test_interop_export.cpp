@@ -673,3 +673,19 @@ TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CC
     CHECK(restored->scenes[0].tracks[0].midi.mixValue == tracks[0].midi.mixValue);
     CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
 }
+
+TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][interop][sp16x]")
+{
+    auto source = model::newProject();
+    auto& slices = source->scenes[0].tracks[0].slices;
+    slices.gridCount = 4;
+    slices.grids = {0, 1234}; // slice 1 starts 1234 frames in
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("custom slice grid") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto project = importOf(stock.tree);
+    CHECK(project->scenes[0].tracks[0].slices.grids.empty());
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
+    CHECK(project->scenes[0].tracks[0].slices == slices);
+}

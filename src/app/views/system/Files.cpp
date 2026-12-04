@@ -27,6 +27,7 @@
 #include "services/interop/sp16/StockDisk.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <charconv>
 #include <cstdio>
@@ -39,6 +40,7 @@
 #include <type_traits>
 #include <utility>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace app
@@ -507,6 +509,7 @@ private:
         entries.push_back({"EXPORT ALL", [this, session] { exportEdited(session); }});
         if (std::any_of(plan.slices.begin(), plan.slices.end(), [](const auto& slice) { return slice.marked; }))
             entries.push_back({"EXPORT MARKED", [this, session] { exportEdited(session, -1, true); }});
+        entries.push_back({"AUTO SLICE", [this, session] { confirmAutoSlice(session); }});
         for (std::size_t i = 0; i < plan.slices.size(); ++i)
         {
             char label[96];
@@ -516,6 +519,39 @@ private:
             entries.push_back({label, [this, session, i] { sliceMenu(session, i); }});
         }
         list("EDIT SLICES", std::move(entries));
+    }
+
+    // AUTO SLICE in the editor: the CHOP settings' CUT MODE cuts the plan again between its first start and its end,
+    // so a moved slice 1 start (and a moved end) stay where they are; the slices' edits and marks are replaced.
+    void confirmAutoSlice(const Session& session)
+    {
+        static constexpr std::array<std::string_view, 4> kModes {"EQUAL", "BPM GRID", "TRANSIENT", "MANUAL"};
+        const auto& plan = *session->plan;
+        char range[64];
+        std::snprintf(range, sizeof(range), "%.3f - %.3f s", static_cast<double>(plan.boundary(0)) / plan.rate,
+                      static_cast<double>(plan.end) / plan.rate);
+        confirm("AUTO SLICE",
+                {"Cut " + std::string(range) + " again with " +
+                     std::string(kModes[static_cast<std::size_t>(session->options.mode)]) + "?",
+                 "Slice 1's start and the end stay. Slice edits and marks are replaced."},
+                "AUTO SLICE", [this, session] { autoSlice(session); });
+    }
+
+    void autoSlice(const Session& session)
+    {
+        auto options = session->options;
+        options.edited.reset();
+        options.firstFrame = session->plan->boundary(0);
+        options.endFrame = session->plan->end;
+        const auto file = session->plan->source;
+        job<chop::SlicePlan>("AUTO SLICE", [file, options](chop::Progress& progress) {
+            return chop::planSlices(file, options, progress, true);
+        }, [this, session](auto& result) {
+            if (! result)
+                return ctx_.host->showToast(result.error().message);
+            *session->plan = std::move(result.value());
+            sliceList(session);
+        });
     }
 
     void sliceMenu(const Session& session, std::size_t i)
