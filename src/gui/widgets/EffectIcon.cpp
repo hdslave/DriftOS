@@ -93,6 +93,13 @@ constexpr IconPart kTapeecho[] = {{K::Circle, {}, 7, 10, 4},
                                   {K::Disc, {}, 7, 10, 1.2f},
                                   {K::Disc, {}, 17, 10, 1.2f},
                                   {K::Path, "M 3 10 V 19 H 21 V 10", {}, 0, 0, 0, 0, 0.5f}};
+// platereverb: a plate hung on two wires, ringing out from where it is struck
+constexpr IconPart kPlatereverb[] = {{K::Path, "M 7 2.5 V 7 M 17 2.5 V 7", {}, 0, 0, 0, 0, 0.4f},
+                                     {K::Path, "M 2.5 7 H 21.5 V 19.5 H 2.5 Z"},
+                                     {K::Disc, {}, 12, 13.25f, 1.5f},
+                                     {K::Circle, {}, 12, 13.25f, 3.5f, 0, 0, 0.7f},
+                                     {K::Arc, {}, 12, 13.25f, 6.5f, -40, 40, 0.4f},
+                                     {K::Arc, {}, 12, 13.25f, 6.5f, 140, 220, 0.4f}};
 // ext: any effect without its own drawing (P3 extensions, test effects)
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
@@ -120,6 +127,7 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"parameq", kParamEq},
                               {"transient", kTransient},
                               {"tapeecho", kTapeecho},
+                              {"platereverb", kPlatereverb},
                               {"ext", kExt}};
 
 // --- flattening into primitives

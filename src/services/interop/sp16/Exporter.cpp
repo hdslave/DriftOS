@@ -76,6 +76,7 @@ std::string_view sp16AppEffectName(model::EffectType t) noexcept
         case model::EffectType::Transient: return "TRANSIENT";
         case model::EffectType::TapeEcho: return "TAPE ECHO";
         case model::EffectType::ParametricEqFour: return "PARAMETRIC EQ";
+        case model::EffectType::PlateReverb: return "PLATE REVERB";
         default: return {};
     }
 }

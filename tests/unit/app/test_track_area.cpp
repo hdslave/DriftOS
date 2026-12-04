@@ -372,10 +372,10 @@ TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effe
         return -1;
     };
     // hdslaveOS's order, each with its own icon and no EXT badge; also listed on the expanded SEND and MASTER pickers
-    constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",
-                                        "ringmod",   "tremolo",   "autopan",  "autowah", "parameq"};
-    constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",
-                                          "RING MOD",   "TREMOLO",   "AUTO PAN",  "AUTO WAH", "PARAM EQ"};
+    constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",    "ringmod",
+                                        "tremolo",   "autopan",   "autowah",  "parameq",    "platereverb"};
+    constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",  "RING MOD",
+                                          "TREMOLO",    "AUTO PAN",  "AUTO WAH",  "PARAM EQ", "PLATE REVERB"};
     const int reverb = at(sel->insert, "reverb");
     REQUIRE(reverb > 0);
     for (std::size_t k = 0; k < std::size(ids); ++k)

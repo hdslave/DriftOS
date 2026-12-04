@@ -112,7 +112,7 @@ TEST_CASE("fx.bank: the translator resolves slot, type, internal index and optio
 
 TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as bank data", "[fx][bank]")
 {
-    for (int i = 1; i <= static_cast<int>(model::EffectType::AnalogFilterControl); ++i) // PLUGIN and the SP-16 APP effects too
+    for (int i = 1; i <= static_cast<int>(model::EffectType::PlateReverb); ++i) // PLUGIN and the SP-16 APP effects too
     {
         const auto t = static_cast<model::EffectType>(i);
         INFO("type " << i);
@@ -176,7 +176,8 @@ TEST_CASE("fx.model: the SP-16 APP effects run in inserts and buses; CLIP and SY
     const auto ins = bank.types(SlotKind::Insert), snd = bank.types(SlotKind::Send);
     for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
                    model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
-                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour})
+                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour,
+                   model::EffectType::PlateReverb})
     {
         INFO("type " << static_cast<int>(t));
         model::EffectSlot s;
