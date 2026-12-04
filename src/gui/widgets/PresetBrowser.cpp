@@ -723,7 +723,6 @@ bool stepPreset(ScreenHost& h, PresetSource& source, int dir)
         showToast(&h, message.empty() ? std::string("Could not load the preset") : message);
         return false;
     }
-    showToast(&h, items[static_cast<std::size_t>(next)].name);
-    return true;
+    return true; // no toast: the card names the preset it loaded
 }
 } // namespace gui

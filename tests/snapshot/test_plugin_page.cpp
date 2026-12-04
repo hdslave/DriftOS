@@ -621,10 +621,13 @@ TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; push loads;
     fx.send(hal::Control::Back, Kind::Press);
     CHECK(fx.shell->popupDepth() == 0);
 
-    // The card's \xE2\x80\xBA steps to the next preset.
+    // The card's \xE2\x80\xBA steps to the next preset, with no toast of its name (the card names it).
     const auto next = gui::ContextBar::presetNextRect();
-    fx.tap(next.x + next.w / 2, next.y + next.h / 2);
+    const auto loaded = fx.presets.items.front().name;
+    fx.touch(next.x + next.w / 2, next.y + next.h / 2, gui::touch::kDown);
     CHECK(fx.presets.calls.back().rfind("load 0 ", 0) == 0); // Soft Pad is current: wraps to the first
+    CHECK_FALSE(fx.drew(loaded)); // (a toast would still show: its frames are inside its time)
+    fx.touch(next.x + next.w / 2, next.y + next.h / 2, gui::touch::kUp);
 
     // No plug-in running in the slot: nothing to list.
     fx.presets.running = false;
