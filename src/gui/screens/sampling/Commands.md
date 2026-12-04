@@ -14,6 +14,9 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `sampling.discard` | track | scene | | sent by the `sampling.discard` popup's DISCARD: the unsaved take is thrown away and the replaced sample comes back (SMP-010) |
 | `sampling.keep` | track | scene | | sent by the `sampling.discard` popup's SAVE…: the take (already written to `Recordings/`) stays on the track and is no longer unsaved |
 | `sampling.normalize` / `sampling.fadeIn` / `sampling.fadeOut` | track | scene | | EDIT: the selection (START … START + LENGTH) brought to full scale / faded in / out; the whole sample is written to `Recordings/` as a new file and the track plays it with its region kept (undoable) |
+| `sampling.normalizeWhole` | track | scene | | Normalize every frame to a new copy and keep the track's region. |
+| `sampling.zeroSnap` | track | scene | | Move START, LOOP START and the selection end to nearby zero crossings. |
+| `sampling.trim` | track | scene | | Copy the selection to `Recordings/`, then assign it with rebased slice points and region locks as one undo step. |
 | `sampling.saveSelection.<name>` | track | scene | 1 = SAVE & REPLACE | SAVE SELECTION: the selection written to `Recordings/<name>.wav` (the name rides on the id: UiCommand carries no text); SAVE & REPLACE also loads it onto the track |
 | `sampling.set` | setting (`SamplingSetting`) | value | | a session value changed (SOURCE, REC THRESHOLD, REC LENGTH, REC QUANTIZE, live TRACK, REC LENGTH, LOOP AFTER REC, NUDGE, SAVE TO). These have no catalogue row; the session keeps them and mirrors them in `SamplingView::settings` |
 | `live.screen` | 1 open / 0 closed | | | LIVE SAMPLING opened or closed: `live.mode` (the live sampler listens) and the input monitor follow it |

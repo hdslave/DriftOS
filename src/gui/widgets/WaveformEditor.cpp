@@ -6,19 +6,23 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <type_traits>
 
 namespace gui
 {
 namespace
 {
-// The min / max of n samples folded into mn / mx (v1 services::analysis::kernels::minMax, scalar form).
-void minMax(const float* x, int n, float& mn, float& mx) noexcept
+// The min / max of n samples folded into mn / mx (v1 services::analysis::kernels::minMax, scalar form; int16 values
+// convert exactly, so their extremes are the extremes of the floats they stand for).
+template <typename T> void minMax(const T* x, int n, float& mn, float& mx) noexcept
 {
     float a = mn, b = mx;
     for (int i = 0; i < n; ++i)
     {
-        a = x[i] < a ? x[i] : a;
-        b = x[i] > b ? x[i] : b;
+        const float v = std::is_same_v<T, float> ? static_cast<float>(x[i])
+                                                  : static_cast<float>(x[i]) * (1.0f / 32768.0f);
+        a = v < a ? v : a;
+        b = v > b ? v : b;
     }
     mn = a + 0.0f;
     mx = b + 0.0f;
@@ -46,7 +50,7 @@ const WaveOverview::Level* pickLevel(const WaveOverview& o, double framesPerColu
     return best;
 }
 
-// The overview as an exact min / max pyramid (WaveOverview::ch): level k + 1's bin = step[k] of level k's bins.
+// The overview as an exact min / max pyramid (WaveOverview::data): level k + 1's bin = step[k] of level k's bins.
 constexpr int kMaxLevels = 32;
 struct Pyramid
 {
@@ -59,7 +63,7 @@ struct Pyramid
 // bin count does not match) ends the pyramid there.
 bool pyramidOf(const WaveOverview& o, Pyramid& p) noexcept
 {
-    if (o.ch == nullptr || o.channels <= 0 || o.frames <= 0 || o.levels.empty())
+    if (o.data == nullptr || o.channels <= 0 || o.frames <= 0 || o.levels.empty())
         return false;
     p.o = &o;
     p.levels = 0;
@@ -95,7 +99,7 @@ void traceAt(const WaveOverview& o, double t, float& lo, float& hi) noexcept
     const auto fr = static_cast<float>(t - static_cast<double>(i));
     for (int c = 0; c < o.channels; ++c)
     {
-        const float v = o.ch[c][i] + (o.ch[c][j] - o.ch[c][i]) * fr;
+        const float a = o.sample(c, i), v = a + (o.sample(c, j) - a) * fr;
         lo = std::min(lo, v);
         hi = std::max(hi, v);
     }
@@ -105,7 +109,12 @@ void rawSpan(const WaveOverview& o, std::int64_t i0, std::int64_t i1, float& lo,
 {
     if (i1 > i0)
         for (int c = 0; c < o.channels; ++c)
-            minMax(o.ch[c] + i0, static_cast<int>(i1 - i0), lo, hi);
+        {
+            if (o.int16)
+                minMax(static_cast<const std::int16_t*>(o.data[c]) + i0, static_cast<int>(i1 - i0), lo, hi);
+            else
+                minMax(static_cast<const float*>(o.data[c]) + i0, static_cast<int>(i1 - i0), lo, hi);
+        }
 }
 
 // The exact min / max of the trace over frames [a, b]: its two ends, the samples between them — whole bins from the
@@ -150,7 +159,93 @@ void exactSpan(const Pyramid& p, double a, double b, float& lo, float& hi) noexc
         b1 = u1 / r;
     }
 }
+
+// --- WAVEFORM STYLE TWO TONE's loudness: sums of the per-frame mean square (over the channels) -----------------------
+double binFrames(const WaveOverview& o, double framesPerBin, std::int64_t k) noexcept // the last bin may be short
+{
+    return std::max(0.0, std::min(framesPerBin, static_cast<double>(o.frames) - static_cast<double>(k) * framesPerBin));
+}
+
+void rawPower(const WaveOverview& o, std::int64_t i0, std::int64_t i1, double& sum) noexcept
+{
+    const double perChannel = 1.0 / o.channels;
+    for (int c = 0; c < o.channels; ++c)
+        for (auto i = i0; i < i1; ++i)
+        {
+            const auto v = static_cast<double>(o.sample(c, i));
+            sum += v * v * perChannel;
+        }
+}
+
+bool pyramidPower(const Pyramid& p) noexcept // every level of the pyramid carries its bins' power
+{
+    for (int k = 0; k < p.levels; ++k)
+        if (p.o->levels[static_cast<std::size_t>(k)].power == nullptr)
+            return false;
+    return p.levels > 0;
+}
+
+// The summed power of the whole frames [i0, i1), walked as exactSpan walks the min / max.
+void exactPower(const Pyramid& p, std::int64_t i0, std::int64_t i1, double& sum) noexcept
+{
+    const auto& o = *p.o;
+    const auto fpb = static_cast<std::int64_t>(o.levels[0].framesPerBin);
+    std::int64_t b0 = (i0 + fpb - 1) / fpb, b1 = i1 / fpb;
+    if (b1 <= b0)
+    {
+        rawPower(o, i0, i1, sum);
+        return;
+    }
+    rawPower(o, i0, b0 * fpb, sum);
+    rawPower(o, b1 * fpb, i1, sum);
+    auto take = [&](const WaveOverview::Level& l, std::int64_t from, std::int64_t to)
+    {
+        for (auto k = from; k < to; ++k)
+            sum += static_cast<double>(l.power[k]) * binFrames(o, l.framesPerBin, k);
+    };
+    for (int k = 0; b0 < b1; ++k)
+    {
+        const auto& l = o.levels[static_cast<std::size_t>(k)];
+        if (k + 1 >= p.levels)
+        {
+            take(l, b0, b1);
+            break;
+        }
+        const auto r = p.step[k];
+        const auto u0 = std::min(b1, (b0 + r - 1) / r * r), u1 = std::max(u0, b1 / r * r);
+        take(l, b0, u0);
+        take(l, u1, b1);
+        b0 = u0 / r;
+        b1 = u1 / r;
+    }
+}
+
+bool lightColour(std::uint32_t argb) noexcept
+{
+    const auto ch = [argb](int shift) { return static_cast<float>((argb >> shift) & 255u); };
+    return 0.2126f * ch(16) + 0.7152f * ch(8) + 0.0722f * ch(0) > 127.5f;
+}
 } // namespace
+
+WaveLook WaveLook::of(const UiContext& ctx, float minHalf) noexcept
+{
+    return {ctx.waveStyle, minHalf, lightColour(ctx.palette.surface1)};
+}
+
+void waveTones(std::uint32_t colour, bool lightPlot, std::uint32_t& muted, std::uint32_t& strong) noexcept
+{
+    std::uint32_t m = colour & 0xFF000000u, s = m;
+    for (const int shift : {0, 8, 16}) // blue, green, red
+    {
+        const int c = static_cast<int>((colour >> shift) & 255u);
+        const int d = lightPlot ? 255 - c : c; // the ink's distance from the plot's side (black, or white)
+        const int dm = (d * 55 + 50) / 100, ds = std::min(255, (d * 125 + 3060 + 50) / 100); // × 0.55, × 1.25 + 0.12
+        m |= static_cast<std::uint32_t>(lightPlot ? 255 - dm : dm) << shift;
+        s |= static_cast<std::uint32_t>(lightPlot ? 255 - ds : ds) << shift;
+    }
+    muted = m;
+    strong = s;
+}
 
 double WaveformEditor::windowLength(const WaveformModel& m) noexcept
 {
@@ -176,7 +271,7 @@ std::int64_t WaveformEditor::frameAt(const WaveformModel& m, RectF plot, float x
 
 void WaveformEditor::drawColumns(DrawList& dl, const WaveOverview& o, double f0, double f1, int columns, float x,
                                  float pitch, float width, float cy, float h, std::int64_t in0, std::int64_t in1,
-                                 std::uint32_t colour)
+                                 std::uint32_t colour, const WaveLook& look)
 {
     if (columns <= 0 || f1 <= f0)
         return;
@@ -188,12 +283,31 @@ void WaveformEditor::drawColumns(DrawList& dl, const WaveOverview& o, double f0,
         return;
     const auto dim = theme::withOpacity(colour, 0.35f);
     const float half = width * 0.5f;
+    // TWO TONE (WaveLook): the tones, whether the overview carries the loudness, and the band's fade-in.
+    const bool two = look.style == WaveStyle::TwoTone;
+    std::uint32_t muted = 0, strong = 0;
+    if (two)
+        waveTones(colour, look.lightPlot, muted, strong);
+    const std::uint32_t mutedDim = theme::withOpacity(muted, 0.35f), strongDim = theme::withOpacity(strong, 0.35f);
+    const bool curve = per < 4.0; // deep zoom: the column is the curve itself, in the strong tone
+    const bool loud = two && ! curve && (exact ? pyramidPower(pyramid) : level->power != nullptr);
+    const auto fade = static_cast<float>(std::clamp((per - 4.0) / 12.0, 0.0, 1.0));
     for (int i = 0; i < columns; ++i)
     {
         const double a = f0 + per * i, b = a + per;
         float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
+        double power = 0, frames = 0;
         if (exact)
+        {
             exactSpan(pyramid, a, b, lo, hi);
+            if (loud)
+            {
+                const auto i0 = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::ceil(a)), 0, o.frames);
+                const auto i1 = std::clamp<std::int64_t>(static_cast<std::int64_t>(std::ceil(b)), i0, o.frames);
+                exactPower(pyramid, i0, i1, power);
+                frames = static_cast<double>(i1 - i0);
+            }
+        }
         else
         {
             auto b0 = static_cast<std::int64_t>(a / level->framesPerBin);
@@ -204,12 +318,40 @@ void WaveformEditor::drawColumns(DrawList& dl, const WaveOverview& o, double f0,
             {
                 lo = std::min(lo, level->min[k]);
                 hi = std::max(hi, level->max[k]);
+                if (loud)
+                {
+                    const double n = binFrames(o, level->framesPerBin, k);
+                    power += static_cast<double>(level->power[k]) * n;
+                    frames += n;
+                }
             }
+        }
+        const double mid = (a + b) / 2;
+        const bool inside = mid >= static_cast<double>(in0) && mid <= static_cast<double>(in1);
+        if (two)
+        {
+            if (lo > hi) // no frames in the column
+                continue;
+            if ((hi - lo) * 0.5f < look.minHalf)
+            {
+                const float m = (hi + lo) * 0.5f;
+                lo = m - look.minHalf;
+                hi = m + look.minHalf;
+            }
+            const float rms = curve ? 1.0f
+                              : frames > 0 ? static_cast<float>(std::sqrt(power / frames)) * fade
+                                           : 0.0f;
+            const float x0 = x + pitch * static_cast<float>(i);
+            const float yTop = cy - hi * h, yBottom = cy - lo * h;
+            const float cTop = std::max(yTop, cy - rms * h), cBottom = std::min(yBottom, cy + rms * h);
+            if (cTop > yTop || cBottom < yBottom) // the envelope shows outside the band
+                dl.fill({x0, yTop, pitch, yBottom - yTop}, inside ? muted : mutedDim);
+            if (cBottom > cTop)
+                dl.fill({x0, cTop, pitch, cBottom - cTop}, inside ? strong : strongDim);
+            continue;
         }
         const float xx = x + pitch * static_cast<float>(i) + pitch / 2;
         const float yTop = cy - hi * h, yBottom = cy - lo * h;
-        const double mid = (a + b) / 2;
-        const bool inside = mid >= static_cast<double>(in0) && mid <= static_cast<double>(in1);
         dl.fill({xx - half, yTop - half, width, std::max(0.0f, yBottom - yTop) + width}, inside ? colour : dim, half);
     }
 }
@@ -287,7 +429,7 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
     const double ws = windowStart(m), wl = windowLength(m);
     const std::int64_t in0 = m.slices > 0 ? 0 : m.start, in1 = m.slices > 0 ? m.frames : m.end;
     drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, p.hdslave ? 3.0f : 1.8f, cy,
-                bandH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col);
+                bandH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col, WaveLook::of(ctx, 0.012f));
     draw::hline(dl, plot.x, plot.right(), cy, p.border);
 
     if (m.slices > 0 && points) // SET SLICE: lines at every slice start, boxes for the AREA's 16
@@ -375,6 +517,26 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             vline(dl, gx, y0, y1, 1, theme::withOpacity(p.mod, 0.8f));
             flag(dl, ctx, k == 2 ? gx - 24 : gx, k == 0 ? y0 : r.bottom() - 32, letters[k], p.mod, p.mod, k != 2, true);
         }
+    if (m.waveFrom >= 0 && m.waveTo > m.waveFrom) // WAVE: the frame being played, shaded
+    {
+        const float x0 = std::max(plot.x, xOf(m, plot, m.waveFrom));
+        const float x1 = std::min(plot.right(), xOf(m, plot, m.waveTo));
+        if (x1 > x0)
+            dl.fill({x0, y0, std::max(1.0f, x1 - x0), y1 - y0}, theme::withOpacity(p.mod, 0.18f));
+    }
+    for (std::size_t g = 0; g < m.grainFrames.size(); ++g) // GRAIN: each grain where it reads, by its window
+    {
+        const float gx = xOf(m, plot, m.grainFrames[g]);
+        const float level = g < m.grainLevels.size() ? std::clamp(m.grainLevels[g], 0.0f, 1.0f) : 1.0f;
+        if (inPlot(gx))
+            vline(dl, gx, y0 + 24, y1 - 24, 1, theme::withOpacity(p.warn, 0.25f + 0.75f * level));
+    }
+    if (m.cloudHead >= 0) // … and the cloud's position
+    {
+        const float hx = xOf(m, plot, m.cloudHead);
+        if (inPlot(hx))
+            vline(dl, hx, y0, y1, 1, p.mod);
+    }
     if (m.play >= 0)
     {
         const float px = xOf(m, plot, m.play);
@@ -411,7 +573,7 @@ void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, c
     }
     const int columns = static_cast<int>(iw / 2);
     drawColumns(dl, *m.overview, 0, frames, columns, ix, 2, p.hdslave ? 2.0f : 1.2f, r.y + r.h / 2,
-                (r.h - 12) / 2 * 0.85f, 0, m.frames, p.classic ? p.accent : m.colour);
+                (r.h - 12) / 2 * 0.85f, 0, m.frames, p.classic ? p.accent : m.colour, WaveLook::of(ctx, 0.03f));
     draw::hline(dl, ix, ix + iw, r.y + r.h / 2, p.border);
     if (m.slices > 0 && ! m.slicePoints.empty()) // a tick per slice start at its frame
         for (int k = 0; k < m.slices && k + 1 < static_cast<int>(m.slicePoints.size()); ++k)

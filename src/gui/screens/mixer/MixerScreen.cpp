@@ -18,8 +18,10 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/MidiMix.h"
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/GainDb.h"
+#include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
@@ -130,13 +132,25 @@ public:
         m.otherSolo = anySolo && ! m.solo;
         const int mode = trackMode(h, t);
         m.midi = mode == 1 || mode == 3;
+        drawnMidi_[static_cast<std::size_t>(t - 1)] = m.activity = h.feeds().midi(t);
+        if (m.midi)
+        {
+            const float level = trackParam(h, "midi.mix.volume", t, -1);
+            const float pan = trackParam(h, "midi.mix.pan", t, -1);
+            m.volume01 = (level < 0 ? 100.0f : level) / 127.0f;
+            m.faderDb = volumeDb(level < 0 ? 100.0f : level);
+            m.pan = pan < 0 ? 0.0f : (pan - 64.0f) / 64.0f;
+            const float send = trackParam(h, "midi.mix.send", t, -1);
+            m.showMidiSend = send >= 0;
+            m.send01 = std::max(0.0f, send) / 127.0f;
+        }
         char buf[24];
         auto out = trackLabel(h, "track.output", t, buf, sizeof buf); // the short form (`3-4`) on the strip
         if (out.substr(0, 3) == "OUT")
             out.remove_prefix(3);
         outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].set(out);
         const auto shown = outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].view();
-        m.outAssign = shown.empty() ? std::string_view("--") : shown;
+        m.outAssign = m.midi || shown.empty() ? std::string_view("--") : shown;
         const auto& lv = h.feeds().track(t);
         for (int ch = 0; ch < 2; ++ch)
         {
@@ -145,7 +159,9 @@ public:
         }
         m.showHold = true;
         m.holdDb = lv.holdDb;
+        m.motionLane = motionMark(h, t, {"track.volume", "track.pan", "send.amount"}, m.motion);
         drawnHold_[static_cast<std::size_t>((t - 1) & (kTracks - 1))] = lv.holdDb;
+        liveStrip(h, t, m); // the heard VOLUME, PAN and SEND (gui/screens/mixer/LiveStrip.h)
         return m;
     }
 
@@ -167,6 +183,22 @@ public:
             Meter::drawClassicBusPair(dl, ctx, send, master);
         else
             Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
+        if (host_ != nullptr)
+            drawnLiveSerial_ = host_->values().liveSerial();
+    }
+
+    const StripSpec* contextualStrip() const override
+    {
+        if (host_ == nullptr)
+            return nullptr;
+        const int mode = trackMode(*host_, host_->state().selectedTrack);
+        return mode == 1 || mode == 3 ? &kMidiMixStrip : nullptr;
+    }
+
+    void stripColumn(int column, ParamColumnModel& c) const override
+    {
+        if (contextualStrip() != nullptr)
+            midiMixReadout(*host_, column, c, mixLabels_);
     }
 
     std::string_view stripTab() const override
@@ -189,12 +221,13 @@ public:
         if (f.send().holdDb != drawnHold_[kTracks] || f.master().holdDb != drawnHold_[kTracks + 1])
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)])
+            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
+                f.midi(t) != drawnMidi_[static_cast<std::size_t>(t - 1)])
                 return true;
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
-        return false;
+        return host_->values().liveSerial() != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -212,7 +245,10 @@ public:
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
+        {
+            trackSettings();
             return true;
+        }
         if (touch::isTouch(e))
             return touchAt(e, e.timeNs > 0 ? static_cast<double>(e.timeNs) / 1e6 : ctx.nowMs);
         return false;
@@ -510,9 +546,15 @@ private:
             req.title = "FX MODE";
             for (int i = 0; i < 3; ++i)
                 req.items.push_back({kFxModes[i], {}, {}, i});
+            req.items.push_back({"SEND RETURN ROUTING", {}, {}, -1});
             req.current = fxMode();
             req.onChoose = [this](int, const ListItem& it) // the scene's FX mode (FX-008), undoable
             {
+                if (it.value < 0)
+                {
+                    sendReturnSettings();
+                    return;
+                }
                 if (host_->values().spec("routing.fxMode") != nullptr)
                     host_->values().set("routing.fxMode", host_->state().trackScope(), static_cast<float>(it.value));
             };
@@ -531,6 +573,50 @@ private:
         default:
             break;
         }
+    }
+
+    void sendReturnSettings()
+    {
+        auto* h = host_;
+        ListRequest req;
+        req.title = "SEND RETURN";
+        req.items = {{"AFTER MASTER FX", {}, {}, 0}, {"INTO MASTER FX", {}, {}, 1}};
+        req.current = h->values().get("project.sendIntoMaster", 0) >= 0.5f ? 1 : 0;
+        req.onChoose = [h](int, const ListItem& it) {
+            h->values().set("project.sendIntoMaster", 0, static_cast<float>(it.value));
+        };
+        h->showList(std::move(req));
+    }
+
+    void trackSettings()
+    {
+        auto* h = host_;
+        const int track = h->state().selectedTrack;
+        const auto scope = h->state().trackScope();
+        static constexpr std::string_view audioKeys[] = {"send.postFader", "track.output", "track.mute", "track.solo"};
+        static constexpr std::string_view midiKeys[] = {"midi.mix.volume", "midi.mix.pan", "midi.mix.send",
+            "midi.mixCc.volume", "midi.mixCc.pan", "midi.mixCc.send", "track.mute", "track.solo"};
+        const bool midi = contextualStrip() != nullptr;
+        const std::span<const std::string_view> keys = midi ? std::span<const std::string_view>(midiKeys)
+                                                            : std::span<const std::string_view>(audioKeys);
+        SettingRequest req;
+        req.title = midi ? "MIDI MIXER" : "TRACK MIXER";
+        for (auto key : keys)
+        {
+            const auto* spec = h->values().spec(key);
+            if (spec == nullptr)
+                return;
+            SettingRow row;
+            row.label = spec->label;
+            row.spec = spec;
+            row.value = trackParam(*h, key, track);
+            req.rows.push_back(std::move(row));
+        }
+        req.onCommit = [h, scope, keys](int row, int, float value) {
+            if (row >= 0 && row < static_cast<int>(std::size(keys)))
+                h->values().set(keys[row], scope, value);
+        };
+        h->showSetting(std::move(req));
     }
 
     // ANALOG FILTER SETTING (mixer.md "Popups"; UID-556/557): enum rows carry the labels, DRIVE and HP CUTOFF are
@@ -614,7 +700,11 @@ private:
             if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
                 continue;
             host_->selectTrack(t);
-            if (wide && contains(layout.mute, x, y))
+            std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
+            if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan", "send.amount"}, mark);
+                lane >= 0 && contains(ChannelStrip::motionBadge(t, wide, true), x, y))
+                host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
+            else if (wide && contains(layout.mute, x, y))
             {
                 pressedChip_ = t;
                 chipShift_ = host_->state().shift;
@@ -636,16 +726,18 @@ private:
 
     void setFaderFromY(int t, float y)
     {
-        if (wideMixer())
+        const int mode = trackMode(*host_, t);
+        const auto key = mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
+        if (wideMixer() || mode == 1 || mode == 3)
         {
-            const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
-            const float inset = Meter::kClassicFaderInset;
+            const auto meter = ChannelStrip::mixerLayout(t, wideMixer(), true).meter;
+            const float inset = wideMixer() ? Meter::kClassicFaderInset : 1.0f;
             const auto volume =
                 std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
-            setTrackParam(*host_, "track.volume", t, volume);
+            setTrackParam(*host_, key, t, volume);
             return;
         }
-        setTrackParam(*host_, "track.volume", t, static_cast<float>(volumeIndexAtY(y, ChannelStrip::kMeterTopHold)));
+        setTrackParam(*host_, key, t, static_cast<float>(volumeIndexAtY(y, ChannelStrip::kMeterTopHold)));
     }
 
     ScreenHost* host_;
@@ -653,9 +745,12 @@ private:
     int pressedChip_ = 0;
     bool chipShift_ = false;
     double chipDownMs_ = 0;
+    mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
+    mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
+    mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 
 std::unique_ptr<Widget> makeMixer(const ScreenSpec&, const BodyArgs& a)

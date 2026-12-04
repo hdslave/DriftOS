@@ -108,6 +108,36 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, std::
     }
 }
 
+bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps)
+{
+    const unsigned modes = lockEnds(key);
+    if ((modes & ~(1u << kLockStep)) == 0)
+        return false; // STEP only
+    int first = -1;
+    for (auto h = heldSteps; h != 0 && first < 0; h &= h - 1)
+        first = lockEndOf(key, scope, std::countr_zero(h) + 1);
+    if (first < 0)
+        return false; // no held step has a lock of the key
+    int next = first;
+    for (int i = 1; i <= 3; ++i)
+        if (const int m = (first + i) % 3; ((modes >> m) & 1u) != 0)
+        {
+            next = m;
+            break;
+        }
+    std::uint64_t change = 0;
+    for (; heldSteps != 0; heldSteps &= heldSteps - 1)
+    {
+        const int step = std::countr_zero(heldSteps) + 1;
+        if (const int now = lockEndOf(key, scope, step); now >= 0 && now != next)
+            change |= std::uint64_t {1} << (step - 1);
+    }
+    if (change == 0)
+        return false;
+    setLockEnds(key, scope, change, next); // one undo step for the tap
+    return true;
+}
+
 Shell::Shell(ShellConfig cfg)
     : screens_(required(cfg.screens)), bodies_(required(cfg.bodies)), popups_(cfg.popups), values_(cfg.values),
       measure_(std::move(cfg.measure)), log_(std::move(cfg.log)), commands_(std::move(cfg.commands)),
@@ -158,7 +188,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      trackTextStep_,
                      trackTextHoldSteps_,
                      textScale_,
-                     animateTrackText_ ? &trackTextWakeStep_ : nullptr};
+                     animateTrackText_ ? &trackTextWakeStep_ : nullptr,
+                     waveStyle_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -288,15 +319,17 @@ void Shell::resolveStrip()
         if (! (*it)->closed && ! (*it)->bindings().empty())
             top = it->get();
     popupStrip_ = top != nullptr;
-    const void* source = top != nullptr              ? static_cast<const void*>(top)
-                         : stripOverride_ != nullptr ? static_cast<const void*>(stripOverride_)
-                                                     : static_cast<const void*>(&nav_.current());
-    const auto& strip = stripOverride_ != nullptr ? *stripOverride_ : nav_.current().strip;
+    const auto* selected = stripOverride_;
+    if (selected == nullptr && stripOwner_ != nullptr && top == nullptr)
+        selected = stripOwner_->contextualStrip();
+    const auto& strip = selected != nullptr ? *selected : nav_.current().strip;
+    const void* source = top != nullptr ? static_cast<const void*>(top) : static_cast<const void*>(&strip);
     const bool shiftPage = top == nullptr && state_.shift && ! strip.shiftTab.empty();
     if (source == boundSource_ && shiftPage == boundShiftPage_)
         return;
     boundSource_ = source;
     boundShiftPage_ = shiftPage;
+    boundShiftFine_ = shiftPage ? strip.shiftFine : 0;
     bound_.fill(nullptr);
     boundKey_.fill({});
     touchedMs_.fill(-1e9);
@@ -337,7 +370,7 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
     if (spec == nullptr || col.disabled || col.readOnly || detents == 0)
         return; // an empty or disabled column ignores its encoder (UI-002/003)
     const auto scope = state_.trackScope();
-    const bool fine = state_.shift && ! boundShiftPage_;
+    const bool fine = state_.shift && (! boundShiftPage_ || ((boundShiftFine_ >> n0) & 1u) != 0);
     if (state_.stepHeld > 0 && spec->lockable)
         state_.markStepKeysEdited();
     if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, fine))
@@ -368,6 +401,28 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         state_.stepHeld > 0 ? " lock" : "");
 }
 
+bool Shell::tapLockEnd(int n0)
+{
+    if (state_.stepHeld <= 0 || popupStrip_ || values_ == nullptr || n0 < 0 || n0 >= base::kKnobs)
+        return false;
+    updateStripModel(nowMs_);
+    const auto n = static_cast<std::size_t>(n0);
+    const auto* spec = bound_[n];
+    if (spec == nullptr || ! spec->lockable)
+        return false;
+    const auto key = boundKey_[n];
+    const auto scope = state_.trackScope();
+    if (! values_->cycleLockEnd(key, scope, state_.heldPatternSteps()))
+        return false;
+    state_.markStepKeysEdited(); // the held step keys were edited: their release keeps the steps as they are
+    changedSinceFrame_ = true;
+    static constexpr const char* names[] = {"STEP", "LATCH", "RING"};
+    const int mode = values_->lockEndOf(key, scope, state_.heldPatternStep());
+    log("INPUT lock end %.*s = %s", static_cast<int>(key.size()), key.data(),
+        mode >= 0 && mode < 3 ? names[mode] : "?");
+    return true;
+}
+
 void Shell::updateStripModel(double nowMs)
 {
     resolveStrip();
@@ -387,6 +442,7 @@ void Shell::updateStripModel(double nowMs)
         m.tab = t;
     const auto scope = state_.trackScope();
     const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
+    bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
     {
         auto& c = m.columns[n];
@@ -405,8 +461,17 @@ void Shell::updateStripModel(double nowMs)
             {
                 c.locked = true;
                 c.value = lock;
+                // Its end mode under the value (STEP, the default, untagged); a tap on the column cycles it.
+                const int end = values_->lockEndOf(key, scope, state_.heldPatternStep());
+                c.subReadout = end == ParamSource::kLockLatch ? "LATCH" : end == ParamSource::kLockRing ? "RING" : "";
             }
             c.disabled = ! spec->lockable;
+        }
+        if (float now = 0; values_->liveOf(key, scope, now)) // the moving value: not while a step shows its locks
+        {
+            live = true;
+            c.hasLive = state_.stepHeld == 0;
+            c.live = now;
         }
         if ((key == "env.hold" || key == "env.release") && values_->stockEnvelopeTiming(scope))
         {
@@ -422,10 +487,16 @@ void Shell::updateStripModel(double nowMs)
         if (values_->columnDisabled(key, scope))
             c.disabled = true;
         c.touched = nowMs - touchedMs_[n] < timing::recentlyTouchedMs;
-        c.fine = state_.shift && ! boundShiftPage_;
+        c.fine = state_.shift && (! boundShiftPage_ || ((boundShiftFine_ >> n) & 1u) != 0);
+        int mark = 0; // MOTION RECORD's M badge: a recorded lane under the column in the current pattern
+        if (const int lane = values_->motionLane(key, scope, mark); lane >= 0)
+            c.motion = static_cast<std::uint8_t>(mark), c.motionLane = lane;
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
     }
+    stripLive_ = live;
+    if (live)
+        drawnLiveSerial_ = values_->liveSerial();
 }
 
 // Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
@@ -581,6 +652,9 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
         return;
     feeds_.poll(nowMs, &state_);
     updateFrameModels(nowMs);
+    const bool twoTone =
+        values_ != nullptr && values_->spec("ui.waveStyle") != nullptr && values_->get("ui.waveStyle", 0) >= 0.5f;
+    waveStyle_ = twoTone ? WaveStyle::TwoTone : WaveStyle::Standard; // UTILITY › DISPLAY › WAVEFORM STYLE
 
     const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
                                                                                        : theme::palette(state_.skin);
@@ -745,6 +819,8 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         return true;
     if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
         return true; // the DSP readout turned on or off, or is due
+    if (stripLive_ && values_ != nullptr && values_->liveSerial() != drawnLiveSerial_)
+        return true; // a live value on the strip moved
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;
     for (const auto& p : stack_)
@@ -926,6 +1002,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 updateStripModel(nowMs_);
                 turnEncoder(dragColumn_, detents, nowMs_);
                 dragY_ -= static_cast<float>(detents) * 8 * touch::kToCanvas;
+                stripTurned_ = true;
             }
             return;
         }
@@ -939,6 +1016,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         if (touchDrags_ > 0)
             log("INPUT touch up %.0f,%.0f (%s, %d drags%s)", static_cast<double>(x), static_cast<double>(y),
                 owners[static_cast<int>(touchOwner_)], touchDrags_, dragColumn_ >= 0 ? ", column" : "");
+        if (touchOwner_ == TouchOwner::Strip && dragColumn_ >= 0 && ! stripTurned_)
+            tapLockEnd(dragColumn_);
         touchDrags_ = 0;
         dragColumn_ = -1;
         touchOwner_ = TouchOwner::None;
@@ -960,8 +1039,23 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     if (y >= L::stripY)
     {
         touchOwner_ = TouchOwner::Strip;
+        if (y < L::stripY + L::tabH && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
+            stripOwner_->activateStripTab())
+            return;
         dragColumn_ = strip_.columnAt(x, y);
         dragY_ = y;
+        stripTurned_ = false;
+        if (dragColumn_ >= 0) // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
+        {
+            const auto& c = strip_.model().columns[static_cast<std::size_t>(dragColumn_)];
+            if (c.motion != 0 && c.motionLane >= 0 &&
+                contains(ParamColumn::motionBadge(dragColumn_, ctx.palette, c.compactReadout), x, y))
+            {
+                dragColumn_ = -1;
+                log("INPUT motion badge %d", c.motionLane);
+                command({"motion.open", state_.selectedTrack - 1, c.motionLane, state_.shift ? 1 : 0});
+            }
+        }
         return;
     }
     if (y >= L::contextY && y < L::bodyY)
@@ -1166,6 +1260,8 @@ bool Shell::popupHandle(const hal::ControlEvent& e, UiContext& ctx)
         turnEncoder(hal::indexOf(e.control) - 1, e.value, nowMs_);
         return true;
     }
+    if (top->capturesPads() && (hal::isPad(e.control) || encoder) && top->handle(e, ctx))
+        return true;
     if (encoder || hal::isPad(e.control) || e.control == Control::Play || e.control == Control::Stop ||
         e.control == Control::Rec)
         return false; // performance controls and unbound encoders reach the screen behind
@@ -1223,7 +1319,7 @@ bool Shell::popupOpen() const
 void Shell::dismissTop()
 {
     if (auto* top = topPopup())
-        top->cancel();
+        top->back();
     eraseClosedPopups();
 }
 

@@ -94,12 +94,16 @@ struct MiscPart
             auto& lv = levels[i];
             lv.clear();
             for (const auto& l : o.levels)
-                lv.push_back({l.min.data(), l.max.data(), static_cast<std::int64_t>(std::min(l.min.size(), l.max.size())),
-                              static_cast<double>(l.framesPerBin)});
+            {
+                const auto bins = std::min(l.min.size(), l.max.size());
+                lv.push_back({l.min.data(), l.max.data(), static_cast<std::int64_t>(bins),
+                              static_cast<double>(l.framesPerBin), l.power.size() >= bins ? l.power.data() : nullptr});
+            }
             auto& w = overviews[i];
             w.levels = lv;
             w.frames = b->frames;
-            w.ch = b->ch;
+            w.data = b->data;
+            w.int16 = b->format == dsp::SampleFormat::Int16;
             w.channels = b->channels;
             v.overview = &w;
             v.frames = b->frames;

@@ -27,16 +27,25 @@ model::Track defaultTrack(int track);
 bool hasContent(const model::Pattern&) noexcept;            // any trigger
 bool hasContent(const model::Project&, int scene) noexcept; // any pattern with content, a sample or a name
 
-// The track's column of a pattern: its cells, locks and pattern mute / solo.
+// The track's column of a pattern: its cells, locks, pattern mute / solo, XFADER group and MIDI FX OFF.
 struct Column
 {
     model::TrackSteps cells {};
     std::vector<model::StepLock> locks {}; // track = 0 (re-targeted on paste)
     bool mute = false, solo = false, xfadeB = false;
+    // POLYMETER: the track's own loop and RATE (model::TrackLoops) travel with its column.
+    std::uint8_t loopStart = 0, loopLength = 0;
+    model::TrackRate rate = model::TrackRate::Sixteenth;
+    model::FollowRule follow {}; // FOLLOW ACTIONS: the track's rule in the pattern
+    bool midiFxOff = false; // the pattern's MIDI FX OFF for the track (FREEZE TO PATTERN)
 };
 // Identifies the sequenced inputs recorded into a phrase, including choke-group peers.
 std::string printSignature(const model::Scene&, const model::Pattern&, int track, std::vector<model::MotionLane> lanes);
 std::string printSignature(const model::Scene&, int pattern, int track);
+// Why Freeze cannot record the track as one repeating pass per pattern, or "" when it can: every pass of each pattern
+// must play the same notes on the pattern's grid (PROBABILITY 100, no POLYMETER loop or RATE of its own, no FOLLOW
+// ACTIONS), and so must the steps of its choke group's peers; its MIDI FX bypassed where its steps play.
+std::string_view freezeRefusal(const model::Scene&, int track);
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);
 
@@ -111,7 +120,29 @@ std::string normalizeTrackName(std::string_view name);
 std::unique_ptr<edit::Command> renameTrack(const model::Project&, int scene, int track, std::string_view name);
 // XFADER GROUP (freesp16; one undo step): track's crossfader group in a pattern (true = B). Null = nothing changes.
 std::unique_ptr<edit::Command> setXfadeGroup(const model::Project&, int scene, int pattern, int track, bool groupB);
+std::unique_ptr<edit::Command> recordMotionPoint(const model::Project&, int scene, int pattern, int track,
+                                                std::string_view key, double step, double value);
+std::unique_ptr<edit::Command> setMotionLane(const model::Project&, int scene, int pattern, int track, std::string_view key,
+                                            bool clear);
+// MOTION RECORD (one undo step with the pass): the points of the lane (track, key, pattern) at positions in [from, to)
+// steps go, where a move passed over them. Null = MOTION RECORD is off on the track or nothing is there.
+std::unique_ptr<edit::Command> eraseMotionSpan(const model::Project&, int scene, int pattern, int track,
+                                              std::string_view key, double from, double to);
+// RECORDED MOTION's CLEAR ALL (one undo step): every lane of the track in the pattern goes. Null = none is there.
+std::unique_ptr<edit::Command> clearMotionLanes(const model::Project&, int scene, int pattern, int track);
+// TRACK TYPE (ported from tristantinus's SP-16 APP, its own design): the track's new type and, as one undo step, its
+// MOTION RECORD lanes dropped in every pattern of the scene (they hold the old type's parameters). `dropped` = how
+// many lanes went. Null when the track has no lanes (a plain TRACK TYPE edit then).
+std::unique_ptr<edit::Command> changeTrackType(const model::Project&, int scene, int track, double type, int& dropped);
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
 std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);
+// FOLLOW ACTIONS (ported from tristantinus's SP-16 APP; one undo step, turns of one field coalesce): one field of the
+// scene's rule (`track` kSceneRule), the pattern's (kPatternRule) or a track's of the pattern. Values are clamped
+// (COUNT 1–64, CHANCE 1–100, GOTO 0–15); a track has no STOP and only the scene's COUNT may be in bars (UNIT 1).
+// Null = nothing changes.
+inline constexpr int kSceneRule = -2, kPatternRule = -1;
+enum class FollowField : std::uint8_t { Action, Count, Chance, Target, Unit };
+std::unique_ptr<edit::Command> setFollow(const model::Project&, int scene, int pattern, int track, FollowField field,
+                                         int value);
 } // namespace domain::scenes

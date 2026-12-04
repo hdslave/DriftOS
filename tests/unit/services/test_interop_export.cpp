@@ -9,10 +9,13 @@
 
 #include "InteropCompare.h"
 #include "InteropFixtures.h"
+#include "params/MidiFx.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/store/Cbor.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -382,6 +385,8 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     auto& track = source->scenes[0].tracks[0];
     track.pan = 12;
     track.name = "Drum Top";
+    track.send.postFader = true;
+    track.slices.gridStart = 120;
     source->settings.swing = 63;
     source->scenes[0].patterns[0].xfadeB[0] = true;
     track.insertFx[2].type = model::EffectType::TapeEcho;
@@ -390,6 +395,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     track.lfo.sync = true;
     track.lfo.speed = 129;
     source->settings.masterKey = 9;
+    source->settings.sendIntoMaster = true;
     source->scenes[1].stockEnvelopeTiming = true;
     source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
     source->scenes[0].patterns[0].setLock({1, 0, model::LockSlot::LfoSpeed, 128});
@@ -424,6 +430,9 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
     CHECK(project->settings.masterKey == 9);
+    CHECK(project->settings.sendIntoMaster);
+    CHECK(project->scenes[0].tracks[0].send.postFader);
+    CHECK(project->scenes[0].tracks[0].slices.gridStart == 120);
     CHECK_FALSE(project->stockEnvelopeTiming(0));
     CHECK(project->stockEnvelopeTiming(1));
     REQUIRE(project->scenes[0].patterns[0].lock(0, 0, model::LockSlot::Fx3P1) != nullptr);
@@ -434,6 +443,106 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK_FALSE(restoreProjectSidecar(archived.projectSidecar, changed.tree, *other));
     CHECK(other->scenes[0].tracks[0].pan == 42);
     CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
+}
+
+TEST_CASE("stock project sidecar: a TIME STRETCH GRAIN track exports as OFF and comes back GRAIN",
+          "[services][interop][sp16x][grain]")
+{
+    auto source = model::newProject();
+    auto& track = source->scenes[0].tracks[3];
+    track.playback.stretch = model::StretchMode::Grain;
+    track.playback.grain = {5, -20, 90, 12, 70, 33};
+    track.lfo.destination = "playback.grain.density";
+    source->scenes[0].patterns[0].setLock({2, 3, model::LockSlot::GrainSize, 100});   // slot 63
+    source->scenes[0].patterns[0].setLock({2, 3, model::LockSlot::GrainSpray, 7});    // slot 65
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("TIME STRETCH GRAIN") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto package = packTree(stock.tree, "GRAIN", {});
+    REQUIRE(package);
+    package.value().projectSidecar = std::move(extra.value());
+    auto zip = writePackage(package.value());
+    REQUIRE(zip);
+    auto reread = readPackage(zip.value());
+    REQUIRE(reread);
+    auto& archived = reread.value();
+    auto project = importOf(archived.project);
+    // The stock file alone: OFF, the knobs at their defaults, no GRAIN lock.
+    CHECK(project->scenes[0].tracks[3].playback.stretch == model::StretchMode::Off);
+    CHECK(project->scenes[0].tracks[3].playback.grain == model::Track {}.playback.grain);
+    CHECK(project->scenes[0].patterns[0].lock(2, 3, model::LockSlot::GrainSize) == nullptr);
+    REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[3].playback.stretch == model::StretchMode::Grain);
+    CHECK(project->scenes[0].tracks[3].playback.grain == track.playback.grain);
+    CHECK(project->scenes[0].tracks[3].lfo.destination == "playback.grain.density");
+    const auto* size = project->scenes[0].patterns[0].lock(2, 3, model::LockSlot::GrainSize);
+    REQUIRE(size != nullptr);
+    CHECK(size->value == 100);
+    REQUIRE(project->scenes[0].patterns[0].lock(2, 3, model::LockSlot::GrainSpray) != nullptr);
+    // Other tracks keep OFF.
+    CHECK(project->scenes[0].tracks[2].playback.stretch == model::StretchMode::Off);
+}
+
+TEST_CASE("stock project sidecar: a TIME STRETCH WAVE track exports as OFF and comes back WAVE",
+          "[services][interop][sp16x][wave]")
+{
+    auto source = model::newProject();
+    auto& track = source->scenes[0].tracks[6];
+    track.playback.stretch = model::StretchMode::Wave;
+    track.playback.wave = {40, 10, 2, 64, 30, 90};
+    track.lfo.destination = "playback.wave.morph";
+    source->scenes[0].patterns[0].setLock({4, 6, model::LockSlot::WavePosition, 99});
+    source->scenes[0].patterns[0].setLock({4, 6, model::LockSlot::WaveDetune, 5});
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("TIME STRETCH WAVE") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto package = packTree(stock.tree, "WAVE", {});
+    REQUIRE(package);
+    package.value().projectSidecar = std::move(extra.value());
+    auto zip = writePackage(package.value());
+    REQUIRE(zip);
+    auto reread = readPackage(zip.value());
+    REQUIRE(reread);
+    auto& archived = reread.value();
+    auto project = importOf(archived.project);
+    // The stock file alone: OFF, the knobs at their defaults, no WAVE lock.
+    CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::Off);
+    CHECK(project->scenes[0].tracks[6].playback.wave == model::Track {}.playback.wave);
+    CHECK(project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WavePosition) == nullptr);
+    REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::Wave);
+    CHECK(project->scenes[0].tracks[6].playback.wave == track.playback.wave);
+    CHECK(project->scenes[0].tracks[6].lfo.destination == "playback.wave.morph");
+    const auto* position = project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WavePosition);
+    REQUIRE(position != nullptr);
+    CHECK(position->value == 99);
+    REQUIRE(project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WaveDetune) != nullptr);
+    CHECK(project->scenes[0].tracks[5].playback.stretch == model::StretchMode::Off);
+}
+
+TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY and its step locks",
+          "[services][interop][sp16x][chance]")
+{
+    auto source = model::newProject();
+    source->scenes[0].tracks[3].seq.probability = 40;
+    source->scenes[2].tracks[0].seq.probability = 0;
+    source->scenes[0].patterns[1].setLock({.step = 5, .track = 3, .slot = model::LockSlot::Probability, .value = 75});
+    auto stock = exportOf(*source, nullptr);
+    auto project = importOf(stock.tree);
+    CHECK(project->scenes[0].tracks[3].seq.probability == 100); // the stock file has no chance
+    CHECK(project->scenes[0].patterns[1].lock(5, 3, model::LockSlot::Probability) == nullptr);
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    CHECK(project->scenes[0].tracks[3].seq.probability == 40);
+    CHECK(project->scenes[2].tracks[0].seq.probability == 0);
+    CHECK(project->scenes[0].tracks[0].seq.probability == 100);
+    const auto* lock = project->scenes[0].patterns[1].lock(5, 3, model::LockSlot::Probability);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == 75);
 }
 
 TEST_CASE("export: third inserts and incompatible bus effects are reported", "[services][interop][fx3]")
@@ -585,6 +694,39 @@ TEST_CASE("Tristan sidecar restores matching units after a stock edit", "[trista
     CHECK(unrelated->scenes[0].tracks[1].insertFx[2].type == model::EffectType::Off);
 }
 
+TEST_CASE("Tristan mixer and supported recorded motion import together", "[tristan-sidecar]")
+{
+    // One disabled volume lane on track 1, with a value of 100 at step position 2.
+    const unsigned char wire[] = {'M', 1, 0x80, 30, 0, 0, 0, 1, 0, 16, 0, 1, 0, 0, 0, 0xc8, 0x42};
+    const auto bytes = std::as_bytes(std::span(wire));
+    Node stock {"ProjectData", {{"sp16BusFx", Var::ofString("BOTH")}}, {
+        {"SceneData0", {}, {
+            {"TrackData0", {}, {{"SendData", {{"sp16SendMode", Var::ofString("POST")}}, {}}}},
+            {"PatternData0", {{"sp16appMotion", Var::ofBinary({bytes.begin(), bytes.end()})}}, {}}
+        }}
+    }};
+    auto p = importOf(stock);
+    p->scenes[0].routing.fxMode = model::FxMode::Master;
+    CHECK(restoreTristanInline(stock, *p) == 3);
+    CHECK(p->settings.sendIntoMaster);
+    CHECK(p->scenes[0].routing.fxMode == model::FxMode::Both);
+    const auto& tr = p->scenes[0].tracks[0];
+    CHECK(tr.send.postFader);
+    REQUIRE(tr.motion.size() == 1);
+    CHECK(tr.motion.front().param == "track.volume");
+    CHECK_FALSE(tr.motion.front().enabled);
+    REQUIRE(tr.motion.front().points.size() == 1);
+    CHECK(tr.motion.front().points.front().position == 2.0);
+    CHECK(tr.motion.front().points.front().value == 100.0);
+
+    auto malformed = stock;
+    auto& bin = malformed.children.front().children.back().props.front().second.bin;
+    bin.pop_back();
+    auto other = importOf(stock);
+    CHECK(restoreTristanInline(malformed, *other) == 2);
+    CHECK(other->scenes[0].tracks[0].motion.empty());
+}
+
 TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "[tristan-sidecar]")
 {
     Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
@@ -612,4 +754,348 @@ TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "
     CHECK(restored->scenes[0].tracks[0].lfo.useAftertouchMappings);
     CHECK(restored->ribbon.aftertouch == project->ribbon.aftertouch);
     CHECK(restored->scenes[0].patterns[0].locks == pattern.locks);
+}
+
+TEST_CASE("Tristan inline GRAIN: the flag and the six knobs import; an LFO aimed at a GRAIN knob keeps it",
+          "[tristan-sidecar][grain]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"SceneData0", {}, {
+            {"TrackData0", {}, {{"LfoData", {{"grainOn", Var::ofInt(3)}, {"grainScatter", Var::ofInt(12)},
+                                             {"grainScan", Var::ofInt(-90)}, {"grainSize", Var::ofInt(100)},
+                                             {"grainDensity", Var::ofInt(64)}, {"grainSpray", Var::ofInt(300)},
+                                             {"destination2", Var::ofInt(39)}}, {}}}},
+            {"TrackData1", {}, {{"LfoData", {{"grainOn", Var::ofInt(2)}, {"grainSize", Var::ofInt(7)}}, {}}}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    const auto& t0 = project->scenes[0].tracks[0];
+    CHECK(t0.playback.stretch == model::StretchMode::Grain);
+    CHECK(t0.playback.grain == std::array<int, model::kGrainKnobs> {12, -64, 100, 64, 127, 0}); // clamped; SPREAD default
+    CHECK(t0.lfo.destination2 == "playback.grain.size");
+    // Bit 0 clear: the knobs import, the track keeps its stock TIME STRETCH.
+    const auto& t1 = project->scenes[0].tracks[1];
+    CHECK(t1.playback.stretch == model::StretchMode::Off);
+    CHECK(t1.playback.grain[2] == 7);
+}
+
+TEST_CASE("Tristan inline WAVE: the flag and the six knobs import; an LFO aimed at a WAVE knob keeps it",
+          "[tristan-sidecar][wave]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"SceneData0", {}, {
+            {"TrackData0", {}, {{"LfoData", {{"waveOn", Var::ofInt(3)}, {"wavePosition", Var::ofInt(70)},
+                                             {"waveScan", Var::ofInt(-90)}, {"waveFrameSize", Var::ofInt(9)},
+                                             {"waveDetune", Var::ofInt(20)}, {"waveTone", Var::ofInt(300)},
+                                             {"destination2", Var::ofInt(46)}}, {}}}},
+            {"TrackData1", {}, {{"LfoData", {{"waveOn", Var::ofInt(2)}, {"waveMorph", Var::ofInt(7)},
+                                             {"destination2", Var::ofInt(45)}}, {}}}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) >= 2);
+    const auto& t0 = project->scenes[0].tracks[0];
+    CHECK(t0.playback.stretch == model::StretchMode::Wave);
+    CHECK(t0.playback.wave == std::array<int, model::kWaveKnobs> {70, -64, 5, 127, 20, 127}); // clamped; MORPH default
+    CHECK(t0.lfo.destination2 == "playback.wave.morph");
+    // Bit 0 clear: the knobs import, the track keeps its stock TIME STRETCH; FRAME SIZE (45) is no LFO target.
+    const auto& t1 = project->scenes[0].tracks[1];
+    CHECK(t1.playback.stretch == model::StretchMode::Off);
+    CHECK(t1.playback.wave[3] == 7);
+    CHECK(t1.lfo.destination2.find("playback.wave.") == std::string::npos);
+}
+
+TEST_CASE("Tristan inline AT RELEASE imports to the nearest choice and round-trips", "[tristan-sidecar][aftertouch]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"RibbonData", {{"modAtDest2", Var::ofInt(31)}, {"modAtRelease", Var::ofInt(240)},
+                         {"modAtRelease2", Var::ofInt(1400)}, {"modAtRelease5", Var::ofInt(0)}}, {}}}};
+    auto project = importOf(stock);
+    CHECK(project->ribbon.aftertouchRelease == 0); // a stock project alone: AUTO
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    CHECK(project->ribbon.aftertouchRelease == 6);    // 240 ms → 200 ms
+    CHECK(project->ribbon.aftertouch[2].release == 11); // 1400 ms → 1.5 s
+    CHECK(project->ribbon.aftertouch[5].release == 0);  // 0 = the project's
+    CHECK(project->ribbon.aftertouch[2].target == "track.pan");
+
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->ribbon.aftertouchRelease == 6);
+    CHECK(restored->ribbon.aftertouch == project->ribbon.aftertouch);
+}
+
+TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CCs", "[tristan-sidecar][midi-mix]")
+{
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"Sp16MidiMix", {{"pan", Var::ofInt(-21)}, {"vol", Var::ofInt(0)},
+                                           {"ccPan", Var::ofInt(-1)}, {"ccVol", Var::ofInt(11)}}, {}}}},
+        {"TrackData1", {}, {}}
+    }}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 4);
+    const auto& tracks = project->scenes[0].tracks;
+    CHECK(tracks[0].midi.mixValue == std::array<int, 3>{0, 43, -1});
+    CHECK(tracks[0].midi.mixCc == std::array<int, 3>{11, -1, 91});
+    CHECK(tracks[1].midi.mixValue == std::array<int, 3>{-1, -1, -1});
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[0].tracks[0].midi.mixValue == tracks[0].midi.mixValue);
+    CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
+}
+
+TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][interop][sp16x]")
+{
+    auto source = model::newProject();
+    auto& slices = source->scenes[0].tracks[0].slices;
+    slices.gridCount = 4;
+    slices.grids = {0, 1234}; // slice 1 starts 1234 frames in
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("custom slice grid") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto project = importOf(stock.tree);
+    CHECK(project->scenes[0].tracks[0].slices.grids.empty());
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
+    CHECK(project->scenes[0].tracks[0].slices == slices);
+}
+
+TEST_CASE("POLYMETER: Tristan track loops import; the stock sidecar carries them", "[tristan-sidecar][polymeter]")
+{
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"PatternData2", {{"sp16appLength", Var::ofString("12,0,4")}, {"sp16appStart", Var::ofString("0,0,8")},
+                          {"sp16appRate", Var::ofString("2,4,1,2,2,2,2,2,2,2,2,2,2,2,2,5")},
+                          {"sp16appReset", Var::ofInt(3)}}, {}}
+    }}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 1);
+    const auto& loops = project->scenes[0].patterns[2].loops;
+    CHECK(loops.length[0] == 12);
+    CHECK(loops.length[1] == 0);
+    CHECK(loops.length[2] == 4);
+    CHECK(loops.start[2] == 8);
+    CHECK(loops.rate[1] == model::TrackRate::Eighth);
+    CHECK(loops.rate[2] == model::TrackRate::SixteenthTriplet);
+    CHECK(loops.rate[15] == model::TrackRate::Quarter);
+    CHECK(loops.reset == model::PhaseReset::Bars2);
+    CHECK(project->scenes[0].patterns[0].loops == model::TrackLoops {}); // untouched patterns keep the defaults
+
+    // The stock export drops them; the sidecar brings them back.
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    auto restored = importOf(stock);
+    CHECK(restored->scenes[0].patterns[2].loops == model::TrackLoops {});
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[0].patterns[2].loops == loops);
+}
+
+TEST_CASE("FOLLOW ACTIONS: Tristan rules import; the stock sidecar carries them", "[tristan-sidecar][follow]")
+{
+    const auto packed = [](const model::FollowRule& r) { return Var::ofInt(model::packFollow(r)); };
+    model::FollowRule sceneRule {model::FollowAction::Next, 8, 100, 0, true};
+    model::FollowRule patternRule {model::FollowAction::Goto, 2, 75, 5, false};
+    model::FollowRule bank {model::FollowAction::Goto, 1, 100, 20, false}; // GOTO pattern B5: not here
+    std::vector<std::byte> tracks(64);
+    const auto putRule = [&tracks](int t, const model::FollowRule& r) {
+        const auto u = static_cast<std::uint32_t>(model::packFollow(r));
+        for (int b = 0; b < 4; ++b)
+            tracks[static_cast<std::size_t>(t * 4 + b)] = static_cast<std::byte>((u >> (8 * b)) & 0xFFu);
+    };
+    putRule(3, {model::FollowAction::Random, 4, 50, 0, false});
+    putRule(4, {model::FollowAction::Stop, 1, 100, 0, false}); // a track has no STOP
+    Node stock {"ProjectData", {}, {{"SceneData1", {{"sp16xFollow", packed(sceneRule)}}, {
+        {"PatternData2", {{"sp16xFollow", packed(patternRule)}, {"sp16xFollowTracks", Var::ofBinary(tracks)}}, {}},
+        {"PatternData3", {{"sp16xFollow", packed(bank)}}, {}}
+    }}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 4);
+    const auto& scene = project->scenes[1];
+    CHECK(scene.follow == sceneRule);
+    CHECK(scene.patterns[2].follow == patternRule);
+    CHECK(scene.patterns[2].trackFollow[3] == model::FollowRule {model::FollowAction::Random, 4, 50, 0, false});
+    CHECK_FALSE(scene.patterns[2].trackFollow[4].on());
+    CHECK_FALSE(scene.patterns[3].follow.on());
+    CHECK_FALSE(project->scenes[0].follow.on());
+
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    CHECK_FALSE(restored->scenes[1].patterns[2].follow.on()); // the stock export drops them
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[1].follow == sceneRule);
+    CHECK(restored->scenes[1].patterns[2].follow == patternRule);
+    CHECK(restored->scenes[1].patterns[2].trackFollow == scene.patterns[2].trackFollow);
+}
+
+TEST_CASE("Tristan MIDI FX and pattern MIDI FX OFF import, and the project sidecar keeps them", "[tristan-sidecar][midi-fx]")
+{
+    namespace fxp = params::midifx;
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"Sp16MidiFx", {}, {
+            {"Slot", {{"index", Var::ofInt(1)}, {"type", Var::ofString("NoteEcho")}, {"p0", Var::ofInt(99)},
+                      {"p3", Var::ofInt(-5)}}, {}},
+            {"Slot", {{"index", Var::ofInt(0)}, {"type", Var::ofString("Arp")}, {"bBypass", Var::ofInt(1)}}, {}},
+            {"Slot", {{"index", Var::ofInt(2)}, {"type", Var::ofString("NoSuchEffect")}}, {}},
+            {"Slot", {{"index", Var::ofInt(3)}, {"type", Var::ofString("Gate")}}, {}}}}}},
+        {"PatternData0", {{"sp16appMfxOff", Var::ofInt(0x8001)}}, {}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    const auto& fx = project->scenes[0].tracks[0].midiFx;
+    CHECK(fx[0].type == static_cast<int>(fxp::Type::Arp));
+    CHECK(fx[0].bypass);
+    CHECK(fx[0].values == fxp::defaults(fxp::Type::Arp));
+    CHECK(fx[1].type == static_cast<int>(fxp::Type::Echo));
+    CHECK_FALSE(fx[1].bypass);
+    CHECK(fx[1].values[fxp::echo::Repeats] == 16); // clamped to its range
+    CHECK(fx[1].values[fxp::echo::Pitch] == -5);
+    CHECK(fx[1].values[fxp::echo::Time] == fxp::defaults(fxp::Type::Echo)[fxp::echo::Time]);
+    CHECK(fx[2].type == 0); // an unknown effect stays an empty slot
+    const auto& off = project->scenes[0].patterns[0].midiFxOff;
+    CHECK(off[0]);
+    CHECK(off[base::kTracks - 1]);
+    CHECK(std::count(off.begin(), off.end(), true) == 2);
+
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto plain = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *plain));
+    CHECK(plain->scenes[0].tracks[0].midiFx == fx);
+    CHECK(plain->scenes[0].patterns[0].midiFxOff == off);
+}
+
+TEST_CASE("stock project sidecar: one written before MIDI FX and GRAIN/WAVE leaves SP-16 APP's fields as read",
+          "[tristan-sidecar][midi-fx][grain]")
+{
+    const bool older = GENERATE(false, true);
+    CAPTURE(older);
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"Sp16MidiFx", {}, {
+            {"Slot", {{"index", Var::ofInt(0)}, {"type", Var::ofString("Arp")}}, {}}}}}},
+        {"PatternData0", {{"sp16appMfxOff", Var::ofInt(0x0001)}}, {}}}}}};
+    auto exported = importOf(stock); // the sidecar's project: no MIDI FX, GRAIN knobs at their defaults
+    exported->scenes[0].tracks[1].seq.probability = 50; // something for the sidecar to carry
+    auto sidecar = makeProjectSidecar(*exported, stock);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    if (older)
+    {
+        auto decoded = services::store::cbor::decode(sidecar.value());
+        REQUIRE(decoded);
+        decoded.value().set("midiFx", services::store::cbor::Value(false)); // as before the parts existed
+        decoded.value().set("grainWave", services::store::cbor::Value(false));
+        sidecar = services::store::cbor::encode(decoded.value());
+    }
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 2);
+    project->scenes[0].tracks[0].playback.grain[0] = exported->scenes[0].tracks[0].playback.grain[0] + 7;
+    const auto read = *project;
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *project));
+    CHECK(project->scenes[0].tracks[1].seq.probability == 50);
+    const auto& t = project->scenes[0].tracks[0];
+    CHECK((t.midiFx == read.scenes[0].tracks[0].midiFx) == older);
+    CHECK((project->scenes[0].patterns[0].midiFxOff == read.scenes[0].patterns[0].midiFxOff) == older);
+    CHECK((t.playback.grain == read.scenes[0].tracks[0].playback.grain) == older);
+}
+
+TEST_CASE("lock ends: the stock file reverts LATCH and RING; the project sidecar keeps them on the stock's locks",
+          "[services][interop][sp16x][lockend]")
+{
+    auto source = model::newProject();
+    auto& pattern = source->scenes[0].patterns[2];
+    pattern.cells[1][0].trig = model::Trig::Full;
+    pattern.cells[1][4].trig = model::Trig::Full;
+    pattern.setLock({.step = 0, .track = 1, .slot = LockSlot::Volume, .value = 60, .change = model::LockChange::Hold});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx1P2, .value = 0.5, .change = model::LockChange::Ring});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx2P1, .value = 0.25, .change = model::LockChange::Hold});
+    pattern.setLock({.step = 0, .track = 1, .slot = LockSlot::Pan, .value = 10});
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("3 LATCH / RING / GLIDE") != std::string::npos);
+    auto project = importOf(stock.tree);
+    auto& imported = project->scenes[0].patterns[2];
+    for (const auto& lock : imported.locks)
+        CHECK(lock.change == model::LockChange::Revert); // the stock file has no lock end mode
+    REQUIRE(imported.lock(4, 1, LockSlot::Fx2P1) != nullptr);
+    imported.clearLock(4, 1, LockSlot::Fx2P1); // a lock the stock file lost stays lost
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    const auto* volume = imported.lock(0, 1, LockSlot::Volume);
+    const auto* ring = imported.lock(4, 1, LockSlot::Fx1P2);
+    REQUIRE(volume != nullptr);
+    REQUIRE(ring != nullptr);
+    CHECK(volume->change == model::LockChange::Hold);
+    CHECK(volume->value == 60);
+    CHECK(ring->change == model::LockChange::Ring);
+    CHECK(imported.lock(0, 1, LockSlot::Pan)->change == model::LockChange::Revert);
+    CHECK(imported.lock(4, 1, LockSlot::Fx2P1) == nullptr);
+}
+
+TEST_CASE("lock ends: SP-16 APP's sp16appLockModes land on the locks read from their words", "[tristan-sidecar][lockend]")
+{
+    auto source = model::newProject();
+    auto& pattern = source->scenes[0].patterns[0];
+    pattern.cells[1][2].trig = model::Trig::Full;
+    pattern.cells[1][4].trig = model::Trig::Full;
+    pattern.setLock({.step = 2, .track = 1, .slot = LockSlot::SendAmount, .value = 90});
+    pattern.setLock({.step = 2, .track = 1, .slot = LockSlot::Pitch, .value = 3});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx1P3, .value = 0.5});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx2P1, .value = 0.75});
+    auto stock = exportOf(*source, nullptr).tree;
+    const auto wordOf = [](LockSlot slot) {
+        for (const auto& rule : sampleLockRules())
+            if (rule.target == slot)
+                return rule.slot + 3; // the record's words 0–2 are the step's own
+        return -1;
+    };
+    REQUIRE(wordOf(LockSlot::SendAmount) > 0);
+    REQUIRE(wordOf(LockSlot::Pitch) > 0);
+    const auto entry = [](int step, int track, int word, int mode) {
+        return static_cast<std::uint32_t>(step << 12 | track << 8 | word << 2 | mode);
+    };
+    const std::uint32_t entries[] = {
+        entry(2, 1, wordOf(LockSlot::SendAmount), 1), // LATCH
+        entry(4, 1, 28, 2),                            // FX1 knob 3: RING
+        entry(4, 1, 32, 1),                            // FX2 knob 1: LATCH
+        entry(2, 1, wordOf(LockSlot::Pitch), 1),       // PITCH has no modes here
+        entry(6, 1, 28, 1),                            // no lock on step 7
+        entry(2, 1, wordOf(LockSlot::SendAmount), 3),  // not a mode
+    };
+    std::vector<std::byte> bytes;
+    for (const auto e : entries)
+        for (int i = 0; i < 4; ++i)
+            bytes.push_back(static_cast<std::byte>(e >> (8 * i) & 0xffu));
+    auto with = stock;
+    Node* scene = nullptr;
+    for (auto& c : with.children)
+        if (c.type == "SceneData0")
+            scene = &c;
+    REQUIRE(scene != nullptr);
+    Node* target = nullptr;
+    for (auto& c : scene->children)
+        if (c.type == "PatternData0")
+            target = &c;
+    REQUIRE(target != nullptr);
+    target->props.emplace_back("sp16appLockModes", Var::ofBinary(bytes));
+
+    auto plain = importOf(stock);
+    auto project = importOf(with);
+    const int base = restoreTristanInline(stock, *plain);
+    CHECK(restoreTristanInline(with, *project) == base + 3);
+    const auto& p = project->scenes[0].patterns[0];
+    CHECK(p.lock(2, 1, LockSlot::SendAmount)->change == model::LockChange::Hold);
+    CHECK(p.lock(4, 1, LockSlot::Fx1P3)->change == model::LockChange::Ring);
+    CHECK(p.lock(4, 1, LockSlot::Fx2P1)->change == model::LockChange::Hold);
+    CHECK(p.lock(2, 1, LockSlot::Pitch)->change == model::LockChange::Revert);
+    CHECK(p.lock(6, 1, LockSlot::Fx1P3) == nullptr);
+
+    auto odd = with; // a length that is not whole entries: ignored
+    for (auto& c : odd.children)
+        if (c.type == "SceneData0")
+            for (auto& q : c.children)
+                if (q.type == "PatternData0")
+                    q.props.back().second.bin.pop_back();
+    auto other = importOf(odd);
+    CHECK(restoreTristanInline(odd, *other) == base);
 }

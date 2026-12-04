@@ -75,6 +75,17 @@ int formatNormalised(const void*, float v, char* buf, int n) noexcept // ribbon.
 {
     return put(buf, n, "%.1f", static_cast<double>(v));
 }
+int formatAtSensitivity(const void*, float v, char* buf, int n) noexcept // AT SENSITIVITY "8 (Default)"
+{
+    const long i = std::lround(v);
+    return i == params::display::aftertouch::kSensitivityNeutral ? put(buf, n, "%ld (Default)", i)
+                                                                 : put(buf, n, "%ld", i);
+}
+int formatAtThreshold(const void*, float v, char* buf, int n) noexcept // AT THRESHOLD "OFF" / "12"
+{
+    const long i = std::lround(v);
+    return i <= 0 ? put(buf, n, "OFF") : put(buf, n, "%ld", i);
+}
 
 // ---- labels (v1 catalogue wording) ----
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
@@ -100,6 +111,9 @@ constexpr std::string_view kApplyTo[] = {"HELD PADS", "SELECTED TRACK", "ALL TRA
 constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
+constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes::Memory
+constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
+constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
@@ -125,7 +139,16 @@ APP_LABELS(lApplyTo, kApplyTo)
 APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
+APP_LABELS(lMuteMemory, kMuteMemory)
+APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
+APP_LABELS(lWaveStyle, kWaveStyle)
 #undef APP_LABELS
+// AFTERTOUCH FEEL (own design, model/AftertouchLaw.h): the curves without FIXED, the AT ATTACK / AT RELEASE choices.
+namespace at = params::display::aftertouch;
+constexpr Labels lAtCurve {kCurve, static_cast<int>(std::size(kCurve)) - 1};
+constexpr Labels lAtAttack {at::kAttackLabels.data(), at::kAttackChoices};
+constexpr Labels lAtRelease {at::kReleaseLabels.data(), at::kReleaseChoices};
+constexpr Labels lAtPlaceRelease {at::kPlaceReleaseLabels.data(), at::kReleaseChoices};
 
 // An enum (v1 ParamType::Enum) or a switch (ParamType::Bool: OFF / ON) of `labels`, default `def`.
 constexpr Setting choice(std::string_view key, std::string_view label, const Labels& l, float def,
@@ -180,6 +203,8 @@ constexpr Setting normalised(std::string_view key, std::string_view label, float
 }
 
 constexpr Setting kSettings[] = {
+    choice("browse.preview", "PREVIEW", lOffOn, 1, Kind::Bool),
+    integer("browse.previewVolume", "PREVIEW VOLUME", 0, 127, 50),
     // ---- the project's MIDI switches and channel maps (v1 ProjectSettings: saved with the project, undoable)
     choice("midi.in.clock", "CLOCK", lEnable, 1),
     choice("midi.in.startStop", "START/STOP/CONTINUE", lEnable, 1),
@@ -196,6 +221,8 @@ constexpr Setting kSettings[] = {
     integer("midi.syncPort", "SYNC PORT", 1, 8, 1),
     choice("midi.clockLoss", "CLOCK LOSS", lClockLoss, 0),
     choice("midi.clockWhileStopped", "CLOCK WHILE STOPPED", lOffOn, 0, Kind::Bool),
+    // A machine setting (not "midi.in.": the project does not store it): MIDI IN keys play MIDI / AS-1 tracks.
+    choice("midi.inToMidiTracks", "MIDI IN TO MIDI TRACKS", lOffOn, 1, Kind::Bool),
     integer("midi.outLatency", "OUTPUT LATENCY", 0, 100, 12, &formatMs),
     choice("midi.portIn", "IN", lOffOn, 1),
     choice("midi.portMode", "PORT MODE", lPortMode, 0),
@@ -233,10 +260,17 @@ constexpr Setting kSettings[] = {
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
+    // How sample waveforms are drawn (gui::WaveStyle, gui/widgets/WaveformEditor.h WaveLook): STANDARD by default.
+    choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
+    // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
+    choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
     choice("fx.restartLfoOnPlay", "RESTART FX LFOS ON PLAY", lOffOn, 1, Kind::Bool),
+    // MUTE / SOLO MEMORY (after tristantinus's SP-16 APP; model/MuteLayers.h): mutes and solos kept per pattern or per
+    // scene. Saved projects play the same either way.
+    choice("seq.muteMemory", "MUTE / SOLO MEMORY", lMuteMemory, 0),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("audio.hybrid", "HYBRID", lOffOn, 0),
@@ -257,6 +291,17 @@ constexpr Setting kSettings[] = {
     // ---- TOUCH STRIP SETTING: the focused place's range, normalised (v1 ribbon.cpp; scope = set × 8 + place)
     normalised("ribbon.userBottom", "BOTTOM VALUE", 0),
     normalised("ribbon.userTop", "TOP VALUE", 1),
+    // ---- AFTERTOUCH FEEL (own design, model/AftertouchLaw.h): machine preferences, then the project's AT RELEASE and
+    // an AFTERTOUCH SETTING place's own (scope = 2 × 8 + place, domain/SystemSettings)
+    integer("pads.atSensitivity", "AT SENSITIVITY", at::kSensitivityMin, at::kSensitivityMax, at::kSensitivityNeutral,
+            &formatAtSensitivity),
+    choice("pads.atCurve", "AT CURVE", lAtCurve, at::kDefaultCurve),
+    integer("pads.atThreshold", "AT THRESHOLD", 0, at::kThresholdMax, 0, &formatAtThreshold, 4),
+    choice("pads.atAttack", "AT ATTACK", lAtAttack, 0),
+    choice("ribbon.atRelease", "AT RELEASE", lAtRelease, 0),
+    choice("ribbon.atPlaceRelease", "RELEASE", lAtPlaceRelease, 0),
+    // ---- FILES: Trash entries older than this go when FILES opens (app/views/system/Files.cpp), OFF by default
+    choice("files.trashAutoEmpty", "TRASH AUTO-EMPTY", lTrashAutoEmpty, 0),
 };
 } // namespace
 

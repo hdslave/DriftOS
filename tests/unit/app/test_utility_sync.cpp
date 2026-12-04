@@ -51,3 +51,32 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     CHECK(sync.wanted().applyTo == 2);
     CHECK(sync.wanted().metronomeVolume == 64);
 }
+
+TEST_CASE("UtilitySync: AT ATTACK and the AT RELEASE times reach the engine's pressure follower", "[aftertouch]")
+{
+    app::EngineHost engine(2, 0, 44100.0);
+    app::SettingsValues settings;
+    edit::CommandBus bus;
+    settings.attachProject(&bus);
+    app::UtilitySync sync(engine.bridge(), settings, &bus);
+    const auto step = [&] {
+        sync.frame();
+        engine.engine().processBlock();
+    };
+    step();
+    const auto& follow = engine.engine().pressureFollow();
+    CHECK(follow.attackMs() == 0.0f); // the defaults: OFF, AUTO, the project's
+    CHECK(follow.releaseMs() == -1.0f);
+    CHECK(follow.placeReleaseMs(4) == -1.0f);
+    settings.set("pads.atAttack", 0, 3);                                 // 20 ms
+    settings.set("ribbon.atRelease", 0, 5);                              // 100 ms, the project's
+    settings.set("ribbon.atPlaceRelease", model::kAftertouchMappings * model::kRibbonItems + 4, 1); // INSTANT
+    CHECK(bus.project().ribbon.aftertouchRelease == 5);
+    step();
+    CHECK(follow.attackMs() == 20.0f);
+    CHECK(follow.releaseMs() == 100.0f);
+    CHECK(follow.placeReleaseMs(4) == 0.0f);
+    bus.undo(); // the place's
+    step();
+    CHECK(follow.placeReleaseMs(4) == -1.0f);
+}

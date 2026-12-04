@@ -17,6 +17,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
+#include "domain/MidiFxEdits.h"
 #include "domain/Render.h"
 #include "domain/SceneOps.h"
 #include "dsp/SampleBuffer.h"
@@ -26,6 +27,7 @@
 #include "engine/fx/FxSlotState.h"
 #include "gui/screens/render/RenderHost.h"
 #include "model/Project.h"
+#include "params/MidiFx.h"
 #include "plugin/clap/Presets.h"
 #include "plugin/host/PluginRef.h"
 #include "services/store/Bundle.h"
@@ -621,6 +623,13 @@ TEST_CASE("Freeze prints the selected instrument and restores its live state", "
     const gui::UiCommand toggle{"plugin.freeze", 0, kSynth, 0};
     const auto& track = rig.bus.project().scenes[0].tracks[kSynth];
     CHECK_FALSE(router.command({"plugin.freeze", 0, 0, 0}));
+    // A MIDI FX chain plays other notes than the steps the recording would play from: refused, nothing recorded.
+    REQUIRE(rig.bus.execute(
+        domain::midifx::setType(rig.bus.project(), 0, kSynth, 0, static_cast<int>(params::midifx::Type::Echo))));
+    CHECK_FALSE(router.command(toggle));
+    router.frame(0);
+    CHECK_FALSE(track.isFrozen());
+    REQUIRE(rig.bus.undo());
     REQUIRE(router.command(toggle));
     router.frame(0);
     REQUIRE(router.command(toggle));
@@ -662,10 +671,10 @@ TEST_CASE("Freeze prints the selected instrument and restores its live state", "
     auto* sample = samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth});
     REQUIRE(sample);
     REQUIRE(sample->channels == 2);
-    CHECK(sample->ch[0][frozen.start[0] + 1000] == Catch::Approx(0.35));
-    CHECK(sample->ch[1][frozen.start[0] + 1000] == Catch::Approx(0.175));
-    CHECK(sample->ch[0][frozen.start[1] + 1000] == 0.0f);
-    CHECK(sample->ch[0][frozen.start[1] + 23000] > 0.1f);
+    CHECK(dsp::sampleAt(*sample, 0, frozen.start[0] + 1000) == Catch::Approx(0.35));
+    CHECK(dsp::sampleAt(*sample, 1, frozen.start[0] + 1000) == Catch::Approx(0.175));
+    CHECK(dsp::sampleAt(*sample, 0, frozen.start[1] + 1000) == 0.0f);
+    CHECK(dsp::sampleAt(*sample, 0, frozen.start[1] + 23000) > 0.1f);
     const auto lookup = [&](int s, int t)
     { return samples.tracks().current(base::SceneIndex{s}, base::TrackIndex{t}); };
     rd::Job job;

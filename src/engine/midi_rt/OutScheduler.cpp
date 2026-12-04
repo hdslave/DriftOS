@@ -14,6 +14,9 @@ std::uint8_t u8(int v) noexcept { return static_cast<std::uint8_t>(v); }
 void OutScheduler::reset() noexcept
 {
     numEvents_ = numOffs_ = 0;
+    activity_ = {};
+    meterOwners_ = {};
+    meterRefs_ = {};
     for (auto& s : sounding_)
         s = {};
 }
@@ -25,6 +28,7 @@ void OutScheduler::push(const MidiOutEvent& e) noexcept
         ++dropped_;
         return;
     }
+    eventOwners_[static_cast<std::size_t>(numEvents_)] = -1;
     events_[static_cast<std::size_t>(numEvents_++)] = e;
 }
 
@@ -73,7 +77,10 @@ void OutScheduler::note(int port, int ch, int note, int vel, std::int64_t t, std
         removePendingOff(port, ch, note);
         message(port, u8(0x80 | ch), u8(note), 0, 3, t);
     }
+    const int on = numEvents_;
     message(port, u8(0x90 | ch), u8(note), u8(vel), 3, t);
+    if (numEvents_ > on && owner >= 0 && owner < base::kTracks)
+        eventOwners_[static_cast<std::size_t>(on)] = static_cast<std::int8_t>(owner);
     setSounding(port, ch, note, true);
     if (numOffs_ == kMaxPendingOffs)
     {
@@ -197,14 +204,18 @@ void OutScheduler::endBlock() noexcept
     for (int i = 1; i < numEvents_; ++i)
     {
         const auto e = events_[static_cast<std::size_t>(i)];
+        const auto owner = eventOwners_[static_cast<std::size_t>(i)];
         int j = i;
         while (j > 0 && later(events_[static_cast<std::size_t>(j - 1)], e))
         {
             events_[static_cast<std::size_t>(j)] = events_[static_cast<std::size_t>(j - 1)];
+            eventOwners_[static_cast<std::size_t>(j)] = eventOwners_[static_cast<std::size_t>(j - 1)];
             --j;
         }
         events_[static_cast<std::size_t>(j)] = e;
+        eventOwners_[static_cast<std::size_t>(j)] = owner;
     }
+    const auto activePorts = hub_ != nullptr ? hub_->outputMask() : 0u;
     std::uint32_t touched = 0;
     // A group was appended contiguously with the same sort keys, so stable sorting keeps it together.
     for (int i = 0; i < numEvents_;)
@@ -213,9 +224,17 @@ void OutScheduler::endBlock() noexcept
         const auto count = first->groupSize;
         touched |= 1u << first->port;
         if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
+        {
             sent_ += count;
+            if (activePorts & (1u << first->port))
+                for (int n = 0; n < count; ++n)
+                    meterMessage(first[n], eventOwners_[static_cast<std::size_t>(i + n)]);
+        }
         else
+        {
+            failedPorts_ |= 1u << first->port;
             dropped_ += count;
+        }
         i += count;
     }
     numEvents_ = 0;
@@ -224,8 +243,63 @@ void OutScheduler::endBlock() noexcept
             if (m & 1u)
                 hub_->signalOut(static_cast<int>(p));
 }
+
+void OutScheduler::meterMessage(const MidiOutEvent& e, int owner) noexcept
+{
+    const int kind = e.bytes[0] & 0xf0;
+    if (e.size != 3 || e.bytes[1] >= 128)
+        return;
+    constexpr int allSoundOff = 120, allNotesOff = 123;
+    if (kind == 0xb0 && (e.bytes[1] == allSoundOff || e.bytes[1] >= allNotesOff))
+    {
+        // Omni, mono and poly mode changes also release the notes of the addressed channel.
+        forgetChannelActivity(e.port, channelOf(e.bytes[0]));
+        return;
+    }
+    if (kind != 0x80 && kind != 0x90)
+        return;
+    const auto pitch = e.bytes[1];
+    auto& previous = meterOwners_[idx(e.port, channelOf(e.bytes[0]))][pitch];
+    if (previous != 0 && --meterRefs_[previous - 1u][pitch] == 0)
+        --activity_[previous - 1u].notes;
+    previous = 0;
+    if (kind == 0x90 && e.bytes[2] != 0 && owner >= 0)
+    {
+        const auto track = static_cast<std::size_t>(owner);
+        previous = static_cast<std::uint8_t>(owner + 1);
+        if (meterRefs_[track][pitch]++ == 0)
+            ++activity_[track].notes;
+        ++activity_[track].attacks;
+        activity_[track].velocity = e.bytes[2];
+    }
+}
+
+void OutScheduler::forgetChannelActivity(int port, int channel) noexcept
+{
+    auto& owners = meterOwners_[idx(port, channel)];
+    for (std::size_t pitch = 0; pitch < owners.size(); ++pitch)
+    {
+        const auto old = owners[pitch];
+        if (old != 0 && --meterRefs_[old - 1u][pitch] == 0)
+            --activity_[old - 1u].notes;
+    }
+    owners = {};
+}
+
+void OutScheduler::forgetPortActivity(int port) noexcept
+{
+    for (int ch = 0; ch < kChannels; ++ch)
+        forgetChannelActivity(port, ch);
+}
+
 void OutScheduler::exchangeOwners(int a, int b) noexcept
 {
+    std::swap(activity_[static_cast<std::size_t>(a)], activity_[static_cast<std::size_t>(b)]);
+    std::swap(meterRefs_[static_cast<std::size_t>(a)], meterRefs_[static_cast<std::size_t>(b)]);
+    for (auto& channel : meterOwners_)
+        for (auto& owner : channel)
+            if (owner == a + 1 || owner == b + 1)
+                owner = static_cast<std::uint8_t>(owner == a + 1 ? b + 1 : a + 1);
     for (int i = 0; i < numOffs_; ++i)
     {
         auto& o = offs_[static_cast<std::size_t>(i)];

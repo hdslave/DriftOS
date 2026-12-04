@@ -141,3 +141,144 @@ TEST_CASE("motion.player", "[engine][motion]")
     player.process(playingAt(9.0), timing, matrix);
     CHECK(player.published() == 0);
 }
+
+TEST_CASE("motion.live: a lane being recorded rests while the move goes on", "[engine][motion]")
+{
+    auto scene = sceneWithLanes();
+    SetPtr set {buildMotion(*scene, 0)};
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.0), timing, matrix); // step 4
+    }
+    CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
+
+    player.setLive(2, ParamId::TrackVolume, true);
+    CHECK(player.live(2, ParamId::TrackVolume));
+    CHECK_FALSE(player.live(3, ParamId::TrackVolume));
+    player.process(playingAt(1.0), timing, matrix);
+    CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume)); // released: the knob is heard
+    CHECK(player.published() == 1);                       // the other lane plays on
+    CHECK(matrix.modulated(5, ParamId::LfoShape));
+
+    player.setLive(2, ParamId::TrackVolume, true); // twice: one slot
+    player.setLive(2, ParamId::TrackVolume, false);
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume));
+    player.process(playingAt(1.0), timing, matrix);
+    CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
+    CHECK(player.published() == 2);
+}
+
+TEST_CASE("motion.midi: a MIDI row's lane is kept for the MIDI stage, not put in the matrix", "[engine][motion]")
+{
+    model::Scene scene;
+    scene.patterns[0].length = 16; // lint-ok: a 16-step pattern
+    scene.tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 0.0, {}}, {8.0, 100.0, {}}}));
+    scene.tracks[4].motion.push_back(lane("midi.pitchBend", 0, {{0.0, -8192.0, {}}}));
+    SetPtr set {buildMotion(scene, 0)};
+    REQUIRE(set != nullptr);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.0), timing, matrix); // step 4: halfway up the CC
+    }
+    int v = -1;
+    REQUIRE(player.midiValue(4, ParamId::Cc2P1Value, v));
+    CHECK(v == 50);
+    REQUIRE(player.midiValue(4, ParamId::MidiPitchBend, v));
+    CHECK(v == -8192);
+    CHECK_FALSE(player.midiValue(4, ParamId::Cc2P2Value, v));
+    CHECK_FALSE(player.midiValue(3, ParamId::Cc2P1Value, v));
+    CHECK_FALSE(matrix.modulated(4, ParamId::Cc2P1Value)); // no matrix slot spent
+    CHECK(player.published() == 0);
+
+    player.setLive(4, ParamId::Cc2P1Value, true); // being recorded: the knob's own value goes out
+    player.process(playingAt(1.0), timing, matrix);
+    CHECK_FALSE(player.midiValue(4, ParamId::Cc2P1Value, v));
+    player.setLive(4, ParamId::Cc2P1Value, false);
+    player.process(engine::BlockContext {}, timing, matrix); // stopped: none
+    CHECK_FALSE(player.midiValue(4, ParamId::MidiPitchBend, v));
+    CHECK(engine::mod::midiMotionRow(ParamId::TrackVolume) == -1);
+    CHECK(engine::mod::midiMotionRow(ParamId::Cc4P6Value) == engine::mod::kMidiMotionRows - 1);
+}
+
+TEST_CASE("motion.takeOver: a lane taken over with REC off rests until its pass ends", "[engine][motion]")
+{
+    auto scene = sceneWithLanes(); // pattern 0: 16 steps = 4 quarters a pass
+    SetPtr set {buildMotion(*scene, 0)};
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    timing.patternStartPpq = 4.0; // the second pass: [4, 8)
+
+    player.setTaken(2, ParamId::TrackVolume, true);
+    CHECK(player.taken(2, ParamId::TrackVolume));
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(5.0), timing, matrix); // step 4 of the pass it was taken in
+    }
+    CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume)); // the knob is heard
+    CHECK(matrix.modulated(5, ParamId::LfoShape));          // the track's other lanes play on
+    player.setTaken(2, ParamId::TrackVolume, true);          // turned again in that pass: still until its end
+    player.process(playingAt(7.9), timing, matrix);
+    CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume));
+
+    timing.patternStartPpq = 8.0; // the next pass: the lane plays again
+    player.process(playingAt(9.0), timing, matrix);
+    CHECK_FALSE(player.taken(2, ParamId::TrackVolume));
+    CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
+
+    // STOP ends it too, and so does the message thread (the pass it saw ended first).
+    player.setTaken(2, ParamId::TrackVolume, true);
+    player.process(playingAt(9.0), timing, matrix);
+    player.process(engine::BlockContext {}, timing, matrix);
+    CHECK_FALSE(player.taken(2, ParamId::TrackVolume));
+    player.setTaken(2, ParamId::TrackVolume, true);
+    player.setTaken(2, ParamId::TrackVolume, false);
+    player.process(playingAt(9.0), timing, matrix);
+    CHECK(matrix.modulated(2, ParamId::TrackVolume));
+
+    // A MIDI row taken over sends nothing from its lane (the knob's value goes out with the next trigger).
+    model::Scene midi;
+    midi.tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 64.0, {}}}));
+    SetPtr midiSet {buildMotion(midi, 0)};
+    player.install(0, 0, midiSet.get());
+    player.setTaken(4, ParamId::Cc2P1Value, true);
+    player.process(playingAt(9.0), timing, matrix);
+    CHECK(player.midiRows(4) == 0u);
+    player.install(0, 0, nullptr);
+}
+
+TEST_CASE("motion.midi: in the block of a pass start a MIDI row takes the lane's value at that start", "[engine][motion]")
+{
+    model::Scene scene;
+    scene.patterns[0].length = 16; // lint-ok: a 16-step pattern (4 quarters)
+    scene.tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 0.0, {}}, {16.0, 127.0, {}}}));
+    SetPtr set {buildMotion(scene, 0)};
+    REQUIRE(set != nullptr);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    const auto cc2At = [&](double ppq) {
+        {
+            base::rt::ScopedRealtimeThread rt;
+            player.process(playingAt(ppq), timing, matrix);
+        }
+        int v = -1;
+        REQUIRE(player.midiValue(4, ParamId::Cc2P1Value, v));
+        return v;
+    };
+    CHECK(cc2At(3.0) == 95);  // mid-pass: the lane where the block starts
+    CHECK(cc2At(3.995) == 0); // the wrap is inside the block: step 1's value, not the end's
+    timing.patternStartPpq = 8.0; // a switch's boundary ahead of the block start: the new pass's first value
+    CHECK(cc2At(7.995) == 0);
+}

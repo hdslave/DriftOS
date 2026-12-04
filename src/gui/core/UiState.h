@@ -24,7 +24,7 @@ struct TrackSummary
     std::string_view ownName{};                  // the track's own name (TRACK NAME, freesp16); empty = none
     std::string_view sampleName{};               // the sample / source name (shown after an own name)
     std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / AS-1
-    std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP
+    std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP / GRAIN / WAVE
     std::string_view loopGlyph = "\xE2\x86\x92"; // → one shot (home.md "Tile status glyphs")
     bool hasContent = false;
     bool muted = false, soloed = false, missing = false;
@@ -36,6 +36,9 @@ struct TrackSummary
     int scaleKey = kNoKey;
     float levelDb = -120.0f; // mini level
     float loading = -1.0f;   // 0–1 while the pool loads the track's sample (UI-410), < 0 = not loading
+    // MOTION RECORD's M badge (MotionMark): 1 a recorded lane plays in the current pattern, 2 all its lanes there are
+    // OFF, 3 a move records one now, 4 a control took one over (REC off); 0 none.
+    std::uint8_t motion = 0;
 };
 
 // A short fixed text (BPM "120.0", position "001:01:01"): set with printf-style formatting, read as a view.

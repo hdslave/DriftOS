@@ -91,7 +91,7 @@ std::size_t FileAudioDevice::drain()
         std::copy_n(ring_.data() + ((tail + i) % ringFrames_) * channels, channels, chunk_.data() + i * channels);
     tail_.store(head, std::memory_order_release);
     const auto samples = frames * channels;
-    if (sampleFormat_ == WavSampleFormat::Float32)
+    if (sampleFormat_ != WavSampleFormat::Pcm16)
         writer_.write(std::span<const float>(chunk_.data(), samples));
     else
     {

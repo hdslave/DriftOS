@@ -46,12 +46,16 @@ struct FxSlotState
 };
 
 // The FX p-locks of one step of one track (FX-078…080): bit k of mask = k locked; the
-// lock applies only while the slot holds `type` (FX-080).
+// lock applies only while the slot holds `type` (FX-080). Bit k of hold = the lock of k is LATCH: it stays through the
+// following unlocked steps until the next lock of k or a release (FxSlotBank::releaseLatches); bit k of ring = the
+// lock of k is RING: when it ends, the effect's tail rings on with the locked values (FxSlotBank); else STEP.
 struct FxStepLocks
 {
     std::uint8_t mask[kInsertUnits]{};
     float value[kInsertUnits][base::kKnobs]{};
     std::int8_t type[kInsertUnits]{-1, -1, -1};
+    std::uint8_t hold[kInsertUnits]{};
+    std::uint8_t ring[kInsertUnits]{};
 };
 
 // Effective insert controls for the single physical analog board. A negative cutoff returns control to the panel.
@@ -74,8 +78,19 @@ struct FxMeterFeed
     std::array<std::int8_t, kFxSlots> current{}; // current type index per slot, −1 = Off
 };
 
+// The FX inserts of one track as their effects hear them now (the knob, a step lock until the next trigger, plus the
+// modulation of LFO / ENV / aftertouch / strip / motion, FX-079/084), published with the feed for the GUI's live knob
+// markers and pictures. moved bit k = value k differs from the stored knob (a lock or a modulation moves it).
+struct FxInsertLive
+{
+    std::int8_t track = -1;                                   // −1 = none published
+    std::array<std::int8_t, kInsertUnits> type {-1, -1, -1};  // the units' pending types (Off = −1)
+    std::array<std::array<float, base::kKnobs>, kInsertUnits> value {};
+    std::array<std::uint8_t, kInsertUnits> moved {};
+};
+
 static_assert(std::is_trivially_copyable_v<FxSlotState> && std::is_trivially_copyable_v<FxStepLocks> &&
-                  std::is_trivially_copyable_v<FxMeterFeed>,
+                  std::is_trivially_copyable_v<FxMeterFeed> && std::is_trivially_copyable_v<FxInsertLive>,
               "FX bank data crosses threads by copy");
 static_assert(kFxSlots <= 64, "FxMeterFeed::runningMask holds one bit per slot");
 } // namespace engine::fxbank

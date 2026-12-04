@@ -1,14 +1,21 @@
 #include "services/interop/sp16/TristanSidecar.h"
 
 #include "base/Limits.h"
+#include "model/FollowRule.h"
+#include "model/LockEnds.h"
+#include "model/AftertouchLaw.h"
 #include "model/Scales.h"
+#include "params/MidiFx.h"
 #include "params/Params.h"
+#include "services/interop/sp16/Importer.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -186,7 +193,9 @@ template <typename Array> void fxValues(const Var* value, Array& slots)
     }
 }
 
-bool effect(const Node* n, model::EffectSlot& slot, bool extensionSlot)
+enum class Unit { Bus, Insert, Extension }; // Send/Master, FX1/FX2, FX3
+
+bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
 {
     using T = model::EffectType;
     auto name = string(n, "effectType");
@@ -201,10 +210,14 @@ bool effect(const Node* n, model::EffectSlot& slot, bool extensionSlot)
         {"Sp16ChannelEq", T::ChannelEq}, {"Sp16ParamEq", T::ParametricEqFour}, {"Sp16Transient", T::Transient}
     };
     const auto found = std::find_if(std::begin(names), std::end(names), [&](const auto& row) { return row.first == name; });
+    // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.
+    auto type = found == std::end(names) ? T::Off : found->second;
+    if (type == T::Reverb && unit != Unit::Bus)
+        type = T::PlateReverb;
     bool changed = false;
-    if (found != std::end(names) && (extensionSlot || (slot.type == T::Off && found->second >= T::RingMod)))
+    if (found != std::end(names) && (unit == Unit::Extension || (slot.type == T::Off && type >= T::RingMod)))
     {
-        slot.type = found->second;
+        slot.type = type;
         slot.bypass = integer(n, "bBypass") != 0;
         slot.sync = integer(n, "bSync") != 0;
         slot.type1 = integer(n, "bType1");
@@ -236,6 +249,17 @@ std::string modulationTarget(int id)
         case 32: return "send.amount";
         case 35: return "env.decay";
         case 36: return "env.sustain";
+        case 37: return "playback.grain.jitter"; // 37–42: SP-16 APP's GRAIN knobs, knob order
+        case 38: return "playback.grain.speed";
+        case 39: return "playback.grain.size";
+        case 40: return "playback.grain.density";
+        case 41: return "playback.grain.spray";
+        case 42: return "playback.grain.spread";
+        case 43: return "playback.wave.position"; // 43–48: SP-16 APP's WAVE knobs (45, FRAME SIZE, is never a target)
+        case 44: return "playback.wave.scan";
+        case 46: return "playback.wave.morph";
+        case 47: return "playback.wave.detune";
+        case 48: return "playback.wave.tone";
         default: break;
     }
     const auto slot = id / 100;
@@ -267,6 +291,243 @@ bool commaInts(std::string_view value, std::span<int> numbers, char delimiter)
             return false;
     }
     return value.empty();
+}
+
+int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
+{
+    const auto* raw = property(&pattern, "sp16appMotion");
+    if (raw == nullptr || raw->t != Var::T::Binary)
+        return 0;
+    const auto& bytes = raw->bin;
+    if (bytes.size() < 2 || bytes[0] != std::byte{'M'} || bytes[1] != std::byte{1})
+        return 0;
+    constexpr unsigned kSubsteps = 8, kNativeSlots = kSubsteps * base::kStepsPerPattern;
+    constexpr std::size_t kMaxLanes = 64; // lint-ok: the v1 format's pattern lane limit
+    std::size_t at = 2;
+    const auto take = [&](unsigned count) {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < count; ++i)
+            value |= std::to_integer<std::uint32_t>(bytes[at++]) << (8 * i);
+        return value;
+    };
+    std::vector<std::pair<unsigned, model::MotionLane>> decoded;
+    std::size_t lanes = 0;
+    while (at < bytes.size())
+    {
+        if (bytes.size() - at < 7 || ++lanes > kMaxLanes)
+            return 0;
+        const auto flags = take(1);
+        const auto dest = take(4);
+        const auto count = take(2);
+        const auto track = flags & 0x7fu;
+        if (track >= scene.tracks.size())
+            return 0;
+        model::MotionLane lane;
+        lane.pattern = index;
+        lane.enabled = (flags & 0x80u) == 0;
+        const auto* spec = dest == 10 || dest == 30 || dest == 31 || dest == 32
+                               ? params::find(modulationTarget(static_cast<int>(dest))) : nullptr;
+        if (spec != nullptr)
+            lane.param = spec->key;
+        unsigned end = 0;
+        for (unsigned run = 0; run < count; ++run)
+        {
+            if (bytes.size() - at < 4)
+                return 0;
+            const auto start = take(2), length = take(2);
+            if (length == 0 || start < end || length > (bytes.size() - at) / 4)
+                return 0;
+            end = start + length;
+            for (auto slot = start; slot < end; ++slot)
+            {
+                const double value = static_cast<double>(std::bit_cast<float>(take(4)));
+                if (spec != nullptr && slot < kNativeSlots && std::isfinite(value))
+                    lane.points.push_back({static_cast<double>(slot) / kSubsteps,
+                                           spec->clamp(dest == 10 ? value / 100.0 : value)});
+            }
+        }
+        if (! lane.points.empty())
+            decoded.emplace_back(track, std::move(lane));
+    }
+    for (auto& [track, lane] : decoded)
+    {
+        auto& target = scene.tracks[track].motion;
+        const auto found = std::find_if(target.begin(), target.end(), [&lane](const auto& old) {
+            return old.pattern == lane.pattern && old.param == lane.param;
+        });
+        if (found == target.end())
+            target.push_back(std::move(lane));
+        else
+            *found = std::move(lane);
+    }
+    return static_cast<int>(decoded.size());
+}
+
+// A list property of up to 16 comma-separated integers ("1,0,12"), each clamped to [lo, hi]; false when absent.
+bool intList(const Node* node, std::string_view key, std::span<int, base::kTracks> out, int lo, int hi)
+{
+    auto text = string(node, key);
+    if (text.empty())
+        return false;
+    for (int& n : out)
+    {
+        while (text.starts_with(' '))
+            text.remove_prefix(1);
+        if (text.empty())
+            break;
+        int v = 0;
+        const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+        if (r.ec == std::errc {})
+            n = std::clamp(v, lo, hi);
+        const auto comma = text.find(',');
+        if (comma == std::string_view::npos)
+            break;
+        text.remove_prefix(comma + 1);
+    }
+    return true;
+}
+
+// POLYMETER: a PatternData's track loops, RATE and RESET (sp16appLength / sp16appStart / sp16appRate, 16 values each;
+// sp16appReset). Loops longer than our 64 steps are clamped; one that then no longer fits plays the whole pattern.
+int restoreTrackLoops(const Node& pattern, model::Pattern& to)
+{
+    std::array<int, base::kTracks> length {}, start {}, rate {};
+    rate.fill(static_cast<int>(model::TrackRate::Sixteenth));
+    const bool any = intList(&pattern, "sp16appLength", length, 0, base::kStepsPerPattern) |
+                     intList(&pattern, "sp16appStart", start, 0, base::kStepsPerPattern - 1) |
+                     intList(&pattern, "sp16appRate", rate, 0, 5); // lint-ok: the six RATE values
+    const bool reset = property(&pattern, "sp16appReset") != nullptr;
+    if (! any && ! reset)
+        return 0;
+    for (std::size_t t = 0; t < base::kTracks; ++t)
+    {
+        to.loops.length[t] = static_cast<std::uint8_t>(length[t]);
+        to.loops.start[t] = static_cast<std::uint8_t>(start[t]);
+        to.loops.rate[t] = static_cast<model::TrackRate>(rate[t]);
+    }
+    to.loops.reset = static_cast<model::PhaseReset>(std::clamp(integer(&pattern, "sp16appReset"), 0, 6)); // lint-ok: RESET values
+    return 1;
+}
+
+// FOLLOW ACTIONS: a packed rule (sp16xFollow on a SceneData or PatternData: action | bars << 7 | count << 8 |
+// chance << 16 | target << 24, model/FollowRule.h) and a PatternData's 16 track rules (sp16xFollowTracks: 64 bytes, each
+// rule little-endian). Another app's banks: a GOTO past pattern (scene) 16 is OFF; a track rule has no STOP.
+int restoreFollow(const Node& node, model::FollowRule& to)
+{
+    const auto* v = property(&node, "sp16xFollow");
+    if (v == nullptr || ! v->isNumber())
+        return 0;
+    to = model::unpackFollow(static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(v->number()))));
+    return 1;
+}
+int restoreTrackFollow(const Node& pattern, model::Pattern& to)
+{
+    constexpr std::size_t kRuleBytes = 4; // lint-ok: one packed 32-bit rule
+    const auto* v = property(&pattern, "sp16xFollowTracks");
+    if (v == nullptr || v->t != Var::T::Binary || v->bin.size() < base::kTracks * kRuleBytes)
+        return 0;
+    for (std::size_t t = 0; t < base::kTracks; ++t)
+    {
+        std::uint32_t u = 0;
+        for (std::size_t b = 0; b < kRuleBytes; ++b)
+            u |= static_cast<std::uint32_t>(std::to_integer<unsigned char>(v->bin[t * kRuleBytes + b])) << (8 * b);
+        auto r = model::unpackFollow(static_cast<std::int32_t>(u));
+        if (r.action == model::FollowAction::Stop)
+            r.action = model::FollowAction::Off;
+        to.trackFollow[t] = r;
+    }
+    return 1;
+}
+
+// SP-16 APP's MIDI FX: SceneDataN/TrackDataM/Sp16MidiFx holds one Slot per used slot (index, type = the effect's tree
+// name, p0..p11 = its values, bBypass); an absent slot is empty.
+int midiFx(const Node* node, model::Track& track)
+{
+    if (node == nullptr)
+        return 0;
+    namespace fxp = params::midifx;
+    int applied = 0;
+    for (const auto& slot : node->children)
+    {
+        const int s = integer(&slot, "index", -1);
+        const auto* d = slot.type == "Slot" ? fxp::byTreeName(string(&slot, "type")) : nullptr;
+        if (d == nullptr || s < 0 || s >= model::kMidiFxSlots)
+            continue;
+        auto& out = track.midiFx[static_cast<std::size_t>(s)];
+        out = {};
+        out.type = static_cast<int>(d->type);
+        const auto defaults = fxp::defaults(d->type);
+        for (int k = 0; k < d->count; ++k)
+        {
+            const auto i = static_cast<std::size_t>(k);
+            out.values[i] = fxp::clampValue(d->type, k, integer(&slot, "p" + std::to_string(k), defaults[i]));
+        }
+        out.bypass = integer(&slot, "bBypass") != 0;
+        ++applied;
+    }
+    return applied;
+}
+
+// The lock a word of the stock step record holds as this importer reads it (sampleLockRules / midiLockRules; words
+// 26–37 = FX1 and FX2 knobs 1–6), or none.
+std::optional<model::LockSlot> lockSlotOfWord(model::TrackType type, int word)
+{
+    constexpr int kFxWords = 26, kRecordStart = 3;
+    if (word >= kFxWords && word < kFxWords + 2 * base::kKnobs)
+        return static_cast<model::LockSlot>(static_cast<int>(model::LockSlot::Fx1P1) + word - kFxWords);
+    const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1;
+    for (const auto& rule : midi ? midiLockRules() : sampleLockRules())
+        if (rule.slot == word - kRecordStart)
+            return rule.target;
+    return std::nullopt;
+}
+
+// SP-16 APP's lock end modes (PatternData property sp16appLockModes): 4 bytes per entry, little endian, step << 12 |
+// track << 8 | word << 2 | mode (1 LATCH, 2 RING), word = the lock's word in the stock step record. A mode goes to the
+// lock this importer read from that word, when that lock exists and its slot has the mode here (model/LockEnds.h; RING
+// on the insert knobs only).
+int restoreLockEnds(const Node& pattern, model::Scene& scene, int index)
+{
+    const auto* raw = property(&pattern, "sp16appLockModes");
+    if (raw == nullptr || raw->t != Var::T::Binary || raw->bin.size() % 4 != 0)
+        return 0;
+    auto& pat = scene.patterns[static_cast<std::size_t>(index)];
+    int applied = 0;
+    for (std::size_t at = 0; at + 4 <= raw->bin.size(); at += 4)
+    {
+        std::uint32_t e = 0;
+        for (std::size_t i = 0; i < 4; ++i)
+            e |= std::to_integer<std::uint32_t>(raw->bin[at + i]) << (8 * i);
+        const int mode = static_cast<int>(e & 3u), word = static_cast<int>(e >> 2 & 63u);
+        const int track = static_cast<int>(e >> 8 & 15u), step = static_cast<int>(e >> 12 & 0xffu);
+        if ((mode != model::lockend::kLatch && mode != model::lockend::kRing) || step >= base::kStepsPerPattern)
+            continue;
+        const auto slot = lockSlotOfWord(scene.tracks[static_cast<std::size_t>(track)].type, word);
+        if (! slot)
+            continue;
+        const bool allowed = mode == model::lockend::kRing ? model::fxLockUnit(*slot) >= 0
+                                                           : ((model::lockend::modes(*slot) >> mode) & 1u) != 0;
+        const auto* lock = pat.lock(step, track, *slot);
+        if (! allowed || lock == nullptr)
+            continue;
+        auto changed = *lock;
+        changed.change = model::lockend::change(mode);
+        pat.setLock(changed);
+        ++applied;
+    }
+    return applied;
+}
+
+// SP-16 APP's per-pattern MIDI FX OFF: PatternData's sp16appMfxOff, one bit per track.
+int midiFxOff(const Node& pattern, model::Pattern& p)
+{
+    const auto* v = property(&pattern, "sp16appMfxOff");
+    if (v == nullptr || ! v->isNumber() || ! std::isfinite(v->number()) || v->number() < 0 || v->number() > 65535)
+        return 0;
+    const auto mask = static_cast<std::uint32_t>(v->number());
+    for (int t = 0; t < base::kTracks; ++t)
+        p.midiFxOff[static_cast<std::size_t>(t)] = ((mask >> t) & 1u) != 0;
+    return mask != 0 ? 1 : 0;
 }
 
 int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
@@ -306,6 +567,12 @@ int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 int restoreTristanInline(const Node& stock, model::Project& p)
 {
     int applied = 0;
+    const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
+    if (bothBuses)
+    {
+        p.settings.sendIntoMaster = true;
+        ++applied;
+    }
     if (const int key = camelot(string(&stock, "masterKey")); key != 0)
     {
         p.settings.masterKey = key;
@@ -330,21 +597,56 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             p.ribbon.aftertouch[i] = {key, normalized("modAtTop", hi), normalized("modAtBottom", lo)};
             ++applied;
         }
+    // AT RELEASE in ms: the project's, a place's (0 = the project's).
+    if (const auto* ribbon = child(&stock, "RibbonData"))
+    {
+        namespace at = model::aftertouch;
+        if (property(ribbon, "modAtRelease") != nullptr)
+        {
+            p.ribbon.aftertouchRelease = at::releaseIndexNear(std::max(0, integer(ribbon, "modAtRelease")));
+            ++applied;
+        }
+        for (std::size_t i = 0; i < p.ribbon.aftertouch.size(); ++i)
+            if (const int ms = integer(ribbon, "modAtRelease" + std::to_string(i)); ms > 0)
+            {
+                p.ribbon.aftertouch[i].release = at::releaseIndexNear(ms);
+                ++applied;
+            }
+    }
     for (const auto& source : stock.children)
     {
         if (! indexed(source, "SceneData", base::kScenes))
             continue;
         auto& scene = p.scenes[static_cast<std::size_t>(*splitSuffix(source.type).second)];
-        applied += effect(child(&source, "MasterFx"), scene.masterFx, false);
-        applied += effect(child(&source, "SendFx"), scene.sendFx, false);
+        if (bothBuses)
+            scene.routing.fxMode = model::FxMode::Both;
+        applied += effect(child(&source, "MasterFx"), scene.masterFx, Unit::Bus);
+        applied += effect(child(&source, "SendFx"), scene.sendFx, Unit::Bus);
+        applied += restoreFollow(source, scene.follow);
         for (const auto& t : source.children)
         {
+            if (indexed(t, "PatternData", base::kPatterns))
+            {
+                const int index = *splitSuffix(t.type).second;
+                applied += restoreMixMotion(t, scene, index);
+                applied += restoreTrackLoops(t, scene.patterns[static_cast<std::size_t>(index)]);
+                applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow);
+                applied += restoreTrackFollow(t, scene.patterns[static_cast<std::size_t>(index)]);
+                applied += midiFxOff(t, scene.patterns[static_cast<std::size_t>(index)]);
+                applied += restoreLockEnds(t, scene, index);
+                continue;
+            }
             if (! indexed(t, "TrackData", base::kTracks))
                 continue;
             auto& track = scene.tracks[static_cast<std::size_t>(*splitSuffix(t.type).second)];
-            applied += effect(child(&t, "InsertFx0"), track.insertFx[0], false);
-            applied += effect(child(&t, "InsertFx1"), track.insertFx[1], false);
-            applied += effect(child(&t, "InsertFx2"), track.insertFx[2], true);
+            if (const auto tap = string(child(&t, "SendData"), "sp16SendMode"); tap == "PRE" || tap == "POST")
+            {
+                track.send.postFader = tap == "POST";
+                ++applied;
+            }
+            applied += effect(child(&t, "InsertFx0"), track.insertFx[0], Unit::Insert);
+            applied += effect(child(&t, "InsertFx1"), track.insertFx[1], Unit::Insert);
+            applied += effect(child(&t, "InsertFx2"), track.insertFx[2], Unit::Extension);
             const auto* lfo = child(&t, "LfoData");
             if (property(lfo, "ampDecay") != nullptr || property(lfo, "ampSustain") != nullptr)
             {
@@ -355,6 +657,38 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             if (track.type == model::TrackType::Sample && integer(lfo, "atDestination") != 0)
             {
                 track.lfo.useAftertouchMappings = true;
+                ++applied;
+            }
+            if (property(lfo, "grainOn") != nullptr) // TIME STRETCH GRAIN: SP-16 APP keeps it on LfoData
+            {
+                // grainOn bit 0 = the track plays GRAIN; the knobs in SP-16 APP's order (its SCATTER is JITTER, its
+                // SCAN is SPEED). The stock TIME STRETCH of such a track reads Off.
+                constexpr std::string_view kGrainProps[] = {"grainScatter", "grainScan",  "grainSize",
+                                                            "grainDensity", "grainSpray", "grainSpread"};
+                static_assert(std::size(kGrainProps) == model::kGrainKnobs);
+                for (std::size_t k = 0; k < std::size(kGrainProps); ++k)
+                    if (property(lfo, kGrainProps[k]) != nullptr)
+                    {
+                        const bool speed = k == 1; // −64 … 63, the others 0 … 127
+                        track.playback.grain[k] = std::clamp(integer(lfo, kGrainProps[k]), speed ? -64 : 0, speed ? 63 : 127);
+                    }
+                if ((integer(lfo, "grainOn") & 1) != 0)
+                    track.playback.stretch = model::StretchMode::Grain;
+                ++applied;
+            }
+            if (property(lfo, "waveOn") != nullptr) // TIME STRETCH WAVE: on LfoData too, GRAIN's way
+            {
+                // waveOn bit 0 = the track plays WAVE (SP-16 APP switches GRAIN off when WAVE goes on); the knobs in
+                // this port's order.
+                constexpr std::string_view kWaveProps[] = {"wavePosition", "waveScan",   "waveFrameSize",
+                                                           "waveMorph",    "waveDetune", "waveTone"};
+                static_assert(std::size(kWaveProps) == model::kWaveKnobs);
+                constexpr int kLo[] = {0, -64, 0, 0, 0, 0}, kHi[] = {127, 63, 5, 127, 127, 127};
+                for (std::size_t k = 0; k < std::size(kWaveProps); ++k)
+                    if (property(lfo, kWaveProps[k]) != nullptr)
+                        track.playback.wave[k] = std::clamp(integer(lfo, kWaveProps[k]), kLo[k], kHi[k]);
+                if ((integer(lfo, "waveOn") & 1) != 0)
+                    track.playback.stretch = model::StretchMode::Wave;
                 ++applied;
             }
             if (property(lfo, "destination2") != nullptr)
@@ -394,9 +728,26 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                 track.midiScale.type = model::scales::kDrumMap;
                 ++applied;
             }
+            const auto* mix = child(&t, "Sp16MidiMix");
+            constexpr std::array<std::string_view, 3> values {"vol", "pan", "send"}, numbers {"ccVol", "ccPan", "ccSend"};
+            for (std::size_t i = 0; i < values.size(); ++i)
+            {
+                if (property(mix, values[i]) != nullptr)
+                {
+                    const int v = integer(mix, values[i]);
+                    track.midi.mixValue[i] = i == 1 ? std::clamp(v, -64, 63) + 64 : std::clamp(v, 0, 127);
+                    ++applied;
+                }
+                if (property(mix, numbers[i]) != nullptr)
+                {
+                    track.midi.mixCc[i] = std::clamp(integer(mix, numbers[i]), -1, 127);
+                    ++applied;
+                }
+            }
             const auto* midi = child(&t, "MidiTrackData");
             applied += controls(child(midi, "Sp16MidiCc3Data"), track.midi.cc3, track.midi.cc3Bypass);
             applied += controls(child(midi, "Sp16MidiCc4Data"), track.midi.cc4, track.midi.cc4Bypass);
+            applied += midiFx(child(&t, "Sp16MidiFx"), track);
         }
     }
     return applied;

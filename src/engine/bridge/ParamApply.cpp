@@ -1,6 +1,7 @@
 #include "engine/bridge/ParamApply.h"
 
 #include "engine/Engine.h"
+#include "params/MasterKey.h"
 
 #include <cmath>
 
@@ -49,6 +50,7 @@ bool strip(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::TrackMuteMode: p.stopSteps = roundi(v) == static_cast<int>(model::MuteMode::Steps); break;
         case ParamId::SendAmount: p.send = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob range
         case ParamId::SendChannel: p.sendChannel = clampTo<std::uint8_t>(v, 0, 1); break;
+        case ParamId::SendPostFader: p.sendPostFader = on(v); break;
         default: return false;
     }
     e.mixer().setStrip(w.scene, w.track, p, 0);
@@ -133,7 +135,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::TrackSolo:
         case ParamId::TrackMuteMode:
         case ParamId::SendAmount:
-        case ParamId::SendChannel: return t.ok && strip(e, t, id, v);
+        case ParamId::SendChannel:
+        case ParamId::SendPostFader: return t.ok && strip(e, t, id, v);
 
         // ---- LFO
         case ParamId::LfoSpeed:
@@ -156,6 +159,11 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             if (! t.ok)
                 return false;
             e.sequencer().setTrackOffset(t.scene, t.track, roundi(v));
+            return true;
+        case ParamId::SeqProbability:
+            if (! t.ok)
+                return false;
+            e.sequencer().setTrackProbability(t.scene, t.track, roundi(v));
             return true;
         case ParamId::SeqRetriggerCount:
         case ParamId::SeqRetriggerSpeed:
@@ -207,6 +215,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         // ---- project
         case ParamId::ProjectMasterVolume: e.mixer().setGlobal(mix::GlobalParam::MasterVolume, v); return true;
         case ParamId::ProjectSendVolume: e.mixer().setGlobal(mix::GlobalParam::SendReturnVolume, v); return true;
+        case ParamId::ProjectSendIntoMaster: e.mixer().setGlobal(mix::GlobalParam::SendIntoMaster, v); return true;
         case ParamId::ProjectHeadphoneVolume:
             e.mixer().setGlobal(mix::GlobalParam::HeadphoneVolume, v);
             e.outputs().setHeadphoneVolume(v);
@@ -218,6 +227,12 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             e.sampling().setLimiter(on(v));
             return true;
         case ParamId::ProjectSwing: e.sequencer().setSwing(roundi(v)); return true;
+        case ParamId::ProjectMasterKey: // MIDI FX: the scale of PITCH / NOTE ECHO with SCALE ON
+        {
+            const int key = clampTo<int>(v, 0, params::masterKey::kLast);
+            e.midiFx().setKey(key == 0 ? -1 : params::masterKey::pitchClass(key), params::masterKey::minor(key));
+            return true;
+        }
         case ParamId::ProjectTempo:
             if (! (v > 0.0f))
                 return false;

@@ -93,3 +93,18 @@ TEST_CASE("sample volumes: no stock folder, the data folder on a stick, one labe
     CHECK(l[2].alias != "$Ext:USB");
     CHECK(l[2].alias.starts_with("$Ext:"));
 }
+
+TEST_CASE("FILES keeps internal browsing inside the sampler folder and opens a whole USB stick", "[files-ui]")
+{
+    TempDir t;
+    const auto mount = t.path / "internal";
+    fs::create_directory(mount);
+    const auto internal = volume("internal", "INTERNAL", mount, false);
+    CHECK(app::filesDriveRoot(internal).empty());
+    fs::create_directory(mount / app::kStockFolderOld);
+    CHECK(app::filesDriveRoot(internal) == mount / app::kStockFolderOld);
+    fs::create_directory(mount / app::kStockFolder);
+    CHECK(app::filesDriveRoot(internal) == mount / app::kStockFolder);
+    CHECK(app::filesDriveRoot(volume("usb", "USB", t.path, true)) == t.path);
+    CHECK(app::filesDriveRoot(volume("usb", "USB", "/", true)).empty());
+}

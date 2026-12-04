@@ -9,6 +9,7 @@
 #include "gui/widgets/EnvelopeEditor.h"
 #include "gui/widgets/WaveformEditor.h"
 #include "gui/core/Widget.h"
+#include "gui/core/Feeds.h"
 
 #include <array>
 #include <cstdint>
@@ -16,6 +17,8 @@
 
 namespace gui
 {
+struct IconMotion; // gui/widgets/EffectIcon.h
+
 struct ModuleCardModel
 {
     enum class State : std::uint8_t
@@ -41,6 +44,7 @@ struct ModuleCardModel
     std::string_view title{};
     Thumb thumb = Thumb::None;
     std::string_view effect{}; // Thumb::Effect: the slot's effect id ("" / "none" = the ⊘ NONE glyph)
+    const IconMotion* motion = nullptr; // Thumb::Effect: the icon's pose (ANIMATED FX ICONS); null = still
     State state = State::Rest;
     bool locked = false, bypassed = false, bypassable = false; // bypassable: BYPASS mode's dashed warn outline
     std::uint32_t colour = 0;
@@ -49,6 +53,8 @@ struct ModuleCardModel
     float playhead = -1;      // Wave: 0–1 of the thumbnail, < 0 none
     EnvelopeModel envelope{}; // Envelope
     std::array<int, 2> meterHalfDb {-120, -120}; // L/R in half dB, from -60 dBFS
+    bool midiMixer = false;
+    MidiMeter activity {};
     int port = 0;             // Port: CC page number
 };
 

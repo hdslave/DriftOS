@@ -13,11 +13,11 @@
 //     to them.
 //   - The six encoders: PluginKnobs (plugin.turn, through the plug-in's remote-controls pages).
 //   - No plug-in on the track: NO PLUGIN and SELECT PLUGIN; one that does not run: its name, why, SELECT PLUGIN.
+#include "gui/screens/plugin/PluginCanvas.h"
 #include "gui/screens/plugin/PluginKnobs.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
 
-#include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
@@ -36,12 +36,11 @@ namespace gui::screens
 namespace
 {
 namespace tk = ::gui::tokens;
-namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 using Status = PluginPageView::Status;
 
-constexpr RectF kBody{16, L::contentTop, 1248, L::contentH}; // {16, 152, 1248, 456} lpx = 780 × 285 px on the unit
-constexpr RectF kPick{490, 404, 300, 64};                    // SELECT PLUGIN of the empty states
+constexpr RectF kBody = pluginCanvas::body;
+constexpr RectF kPick{490, 404, 300, 64}; // SELECT PLUGIN of the empty states
 // The parameter page's header row.
 constexpr RectF kPrev{496, 168, 60, 56}, kNext{672, 168, 60, 56};
 constexpr RectF kPresets{748, 168, 152, 56}, kSelect{912, 168, 184, 56}, kBypass{1108, 168, 136, 56};
@@ -49,11 +48,6 @@ constexpr float kRuleY = 238;
 constexpr RectF cardRect(int col) noexcept
 {
     return {32.0f + static_cast<float>(col) * 204.0f, 252.0f, 192.0f, 336.0f};
-}
-// The canvas: canvas pixels × 1.6 lpx (the unit's panel pixel), from the body's corner.
-constexpr RectF canvasRect(int w, int h) noexcept
-{
-    return {kBody.x, kBody.y, static_cast<float>(w) * touch::kToCanvas, static_cast<float>(h) * touch::kToCanvas};
 }
 constexpr std::int32_t kTouchDown = 0, kTouchMove = 1, kTouchUp = 2; // sixteen_touch_phase
 
@@ -102,7 +96,7 @@ public:
         }
         if (canvas(*v))
         {
-            const auto r = canvasRect(v->screen.width, v->screen.height);
+            const auto r = pluginCanvas::rect(v->screen.width, v->screen.height);
             dl.fill(kBody, p.bg);
             dl.image(r, v->screen);
             if (bypassed())
@@ -205,7 +199,7 @@ private:
     // A touch that starts on the canvas belongs to the plug-in until it ends (moves and the release follow it out).
     bool canvasTouch(const PluginPageView& v, const hal::ControlEvent& e, float x, float y)
     {
-        const auto r = canvasRect(v.screen.width, v.screen.height);
+        const auto r = pluginCanvas::rect(v.screen.width, v.screen.height);
         if (e.value == touch::kDown)
         {
             if (! contains(r, x, y))
@@ -214,10 +208,8 @@ private:
         }
         else if (! touching_)
             return false;
-        // Back to panel points (the touch's own unit): canvas pixel = point − the body's corner.
-        const auto pixel = [](float lpx, float origin, int size)
-        { return std::clamp(static_cast<int>(std::floor((lpx - origin) / touch::kToCanvas + 1e-3f)), 0, size - 1); };
-        const int px = pixel(x, r.x, v.screen.width), py = pixel(y, r.y, v.screen.height);
+        const int px = pluginCanvas::pixel(x, r.x, v.screen.width);
+        const int py = pluginCanvas::pixel(y, r.y, v.screen.height);
         const std::int32_t phase = e.value == touch::kDown   ? kTouchDown
                                    : e.value == touch::kDrag ? kTouchMove
                                                              : kTouchUp;

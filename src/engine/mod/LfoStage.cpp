@@ -168,6 +168,15 @@ void LfoStage::applyLocks(int track, const notes::LockSet* locks) noexcept
 void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
                        ModMatrix& matrix, sources::SourceBank* sources, std::span<const std::uint8_t> pressure) noexcept
 {
+    std::array<float, kTracks> p01 {};
+    for (std::size_t t = 0; t < kTracks && t < pressure.size(); ++t)
+        p01[t] = model::lfo::depth01(static_cast<float>(pressure[t]));
+    process(ctx, scene, events, matrix, sources, std::span<const float>(p01));
+}
+
+void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
+                       ModMatrix& matrix, sources::SourceBank* sources, std::span<const float> pressure) noexcept
+{
     scene &= kScenes - 1;
     if (scene != scene_)
     {
@@ -251,10 +260,10 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         publishRoute(matrix, t, ModSource::Envelope, env > 0.0f ? envDest : kNoDest,
                      appliedEnvelope_[i], env * depthAmount(p.envelopeDepth));
 
-        const auto at = i < pressure.size() ? pressure[i] : 0;
-        const auto atDest = at == 0 || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
+        const float at = i < pressure.size() ? clampF(pressure[i], 0.0f, 1.0f) : 0.0f;
+        const auto atDest = ! (at > 0.0f) || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
         publishRoute(matrix, t, ModSource::Aftertouch, atDest, appliedAftertouch_[i],
-                     model::lfo::depth01(static_cast<float>(at)) * depthAmount(p.aftertouchDepth));
+                     at * depthAmount(p.aftertouchDepth));
     }
     dirty_ = 0;
 }
@@ -265,6 +274,13 @@ bool TrackModSink::modulate(int track, params::ParamId dest, const ModValue& v) 
 
 void TrackModSink::release(int track, params::ParamId dest) noexcept { apply(track, dest, nullptr); }
 
+static_assert(static_cast<int>(ParamId::PlaybackGrainSpread) - static_cast<int>(ParamId::PlaybackGrainJitter) ==
+                  voice::kGrainKnobs - 1,
+              "the GRAIN knobs' ParamIds are consecutive, knob order");
+static_assert(static_cast<int>(ParamId::PlaybackWaveTone) - static_cast<int>(ParamId::PlaybackWavePosition) ==
+                  voice::kWaveKnobs - 1,
+              "the WAVE knobs' ParamIds are consecutive, knob order");
+
 bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noexcept
 {
     if (sources_ == nullptr || track < 0 || track >= kTracks)
@@ -273,6 +289,23 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
     {
         case ParamId::PlaybackPitch:
             sources_->sample(track).voice().setPitchModulation(v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackGrainJitter:
+        case ParamId::PlaybackGrainSpeed:
+        case ParamId::PlaybackGrainSize:
+        case ParamId::PlaybackGrainDensity:
+        case ParamId::PlaybackGrainSpray:
+        case ParamId::PlaybackGrainSpread:
+            sources_->sample(track).voice().setGrainModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackGrainJitter), v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackWavePosition: // FRAME SIZE is no target (it rebuilds the table)
+        case ParamId::PlaybackWaveScan:
+        case ParamId::PlaybackWaveMorph:
+        case ParamId::PlaybackWaveDetune:
+        case ParamId::PlaybackWaveTone:
+            sources_->sample(track).voice().setWaveModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackWavePosition), v != nullptr ? *v : ModValue {});
             return true;
         case ParamId::EnvVelocity: sources_->envelopes().setModulation(track, AmpEnvField::Velocity, v); return true;
         case ParamId::EnvAttack: sources_->envelopes().setModulation(track, AmpEnvField::Attack, v); return true;

@@ -4,6 +4,7 @@ app_module(engine
     SOURCES
         Engine.cpp
         EngineExchange.cpp
+        EngineMidiFx.cpp
         afs/AnalogFilterSlot.cpp
         fx/FxModel.cpp
         scene/SceneImage.cpp
@@ -38,7 +39,11 @@ app_module(engine
         mod/ModMatrix.cpp
         mod/MotionPlayer.cpp
         mod/Ribbon.cpp
+        mod/PressureFollow.cpp
+        mix/TrackLive.cpp
         notes/NoteRouter.cpp
+        notes/mfx/Kernels.cpp
+        notes/mfx/MidiFxStage.cpp
         parallel/ForkJoin.cpp
         notes/TrackSettings.cpp
         sources/FrozenNotes.cpp
@@ -52,6 +57,8 @@ app_module(engine
         seq/Retrigger.cpp
         seq/ScenePatternSwitcher.cpp
         seq/Sequencer.cpp
+        seq/SequencerOwnGrid.cpp
+        seq/FollowPlayer.cpp
         sources/ThruSource.cpp
         taps/InputStage.cpp
         taps/LiveSampler.cpp
@@ -62,11 +69,14 @@ app_module(engine
         voice/Interpolators.cpp
         voice/PlaybackParams.cpp
         voice/PreviewVoice.cpp
+        voice/ResynthStage.cpp
         voice/SliceMap.cpp
         voice/TrackVoice.cpp
         voice/VoiceHead.cpp
+        voice/grain/GrainCloud.cpp
         voice/stretch/StretcherBank.cpp
         voice/stretch/StretchGovernor.cpp
         voice/stretch/StretchMode.cpp
         voice/stretch/VoiceStretch.cpp
+        voice/wave/WaveTable.cpp
     DEPS app::fx app::params app::model app::dsp app::base)

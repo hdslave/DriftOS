@@ -6,7 +6,8 @@
 //
 // The panel's encoders on a PLUGIN slot are parameter keys like any effect's (FxSlotView::columns): "<slot>.plugin.c1"
 // … "c6" (slot fx1, fx2, send, master) = slots 1–6 of the plug-in's current remote-control page, "<slot>.plugin.mix" =
-// MIX. SLOT MIX shows c1–c5 and MIX; EDITOR shows c1–c6 over the plug-in's screen.
+// MIX. SLOT MIX shows c1–c5 and MIX, with c6 on SHIFT + K6. The native editor shows c1–c6, with slot MIX in the FX menu.
+// SHIFT + K1/K2 reach c7/c8; under SHIFT a knob without a control of its own there turns its own finely.
 //
 // PRESETS (gui/screens/plugin/PluginPresets.h): each slot's source, which the panel's PRESETS lists.
 //
@@ -28,9 +29,10 @@ namespace gui::screens
 {
 struct FxPluginSlotView
 {
+    std::string_view id{}, format{}; // stored assignment and its plug-in format
     std::string_view name{}; // the plug-in's name; empty = none chosen (or the slot is not PLUGIN)
     bool loaded = false;     // the plug-in runs (else PLUGIN UNAVAILABLE: not installed, failed, not scanned yet)
-    bool screen = false;     // it has a screen: the EDITOR | SLOT MIX toggle
+    bool screen = false;     // it supplies a device editor
     bool editor = false;     // its EDITOR is open
     std::string_view page{}; // the encoders' page name ("" = none)
     int pageIndex = 0, pageCount = 0;

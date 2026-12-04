@@ -14,6 +14,7 @@
 #include "base/Result.h"
 #include "dsp/SampleBuffer.h"
 #include "services/library/SamplePool.h"
+#include "services/library/Decoder.h"
 #include "services/library/Workers.h"
 
 #include <atomic>
@@ -41,6 +42,7 @@ public:
     void focus(const std::filesystem::path& file); // the browser's focus moved to this file (a folder / none: {})
     void setEnabled(bool);                         // browse.preview (default ON)
     bool enabled() const noexcept { return enabled_; }
+    void playClip(const std::filesystem::path&, SampleBufferPtr); // explicit audition of an edited file region
     void stop(); // silence now (leaving BROWSE, loading the file)
     void tick(); // frame loop: debounce, frees spent buffers
 

@@ -76,6 +76,7 @@ std::string_view sp16AppEffectName(model::EffectType t) noexcept
         case model::EffectType::Transient: return "TRANSIENT";
         case model::EffectType::TapeEcho: return "TAPE ECHO";
         case model::EffectType::ParametricEqFour: return "PARAMETRIC EQ";
+        case model::EffectType::PlateReverb: return "PLATE REVERB";
         default: return {};
     }
 }
@@ -91,6 +92,17 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     else if (in.type == model::EffectType::AnalogFilterControl)
     {
         c.lost(path + ".effectType", "ANALOG FILTER CTRL", "Off", "the stock sampler has no filter controller insert", As);
+        out.type = "Off";
+    }
+    else if (insert && in.type == model::EffectType::PlateReverb)
+    {
+        // A track insert's "Reverb" is the SP-16 APP plate (the importer reads it so): the plate keeps that name and
+        // its knobs, and the REVERB has no insert spelling left.
+        out.type = styled(*spelling(model::EffectType::Reverb, kEffects), "FxType_", orig.type, true);
+    }
+    else if (insert && in.type == model::EffectType::Reverb)
+    {
+        c.lost(path + ".effectType", "REVERB", "Off", "a track insert's Reverb is read as PLATE REVERB", Doc);
         out.type = "Off";
     }
     else if (const auto name = sp16AppEffectName(in.type); ! name.empty())
@@ -259,9 +271,15 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         const bool longForm = orig.playback && orig.playback->stretchMode &&
                               (*orig.playback->stretchMode == "MasterTempo" || *orig.playback->stretchMode == "Resample");
         const auto s = in.playback.stretch;
-        pb.stretchMode = s == model::StretchMode::Off            ? std::string("Off")
+        const bool native = s == model::StretchMode::Grain || s == model::StretchMode::Wave; // the sidecar's modes
+        pb.stretchMode = s == model::StretchMode::Off || native ? std::string("Off")
                          : s == model::StretchMode::MasterTempo ? std::string(longForm ? "MasterTempo" : "MT")
                                                                 : std::string(longForm ? "Resample" : "RS");
+        if (native)
+            c.lost(path + kArrow + "PlaybackData.stretchMode", s == model::StretchMode::Grain ? "GRAIN" : "WAVE", "Off",
+                   s == model::StretchMode::Grain ? "TIME STRETCH GRAIN uses the native sidecar"
+                                                  : "TIME STRETCH WAVE uses the native sidecar",
+                   As);
     }
     pb.bypass = in.playback.bypass;
     if (in.playback.sample.empty())
@@ -309,10 +327,12 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     sq.transpose = in.seq.transpose;
 
     auto& sl = out.slice ? *out.slice : out.slice.emplace();
-    const bool editedGrid = baseline ? in.slices.grids != baseline->slices.grids : ! in.slices.grids.empty();
+    const bool editedGrid =
+        baseline ? in.slices.grids != baseline->slices.grids || in.slices.gridStart != baseline->slices.gridStart
+                 : ! in.slices.grids.empty() || in.slices.gridStart != 0;
     if (editedGrid)
-        c.lost(path + kArrow + "SliceData.grids", std::to_string(in.slices.grids.size() / 2) + " slice edits", "",
-               "custom slice edits are not written", Ob);
+        c.lost(path + kArrow + "SliceData.grids", "custom slice grid", "",
+               "custom slice edits use the native sidecar", Ob);
     if (! sl.grids)
         sl.grids = Var::ofArray({});
     sl.gridCount = in.slices.gridCount;
@@ -342,6 +362,10 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     auto& sd = out.send ? *out.send : out.send.emplace();
     sd.channel = in.send.channel;
     sd.amount = in.send.amount;
+    if (in.send.postFader)
+        c.lost(path + kArrow + "SendData.tap", "POST", "PRE", "the post-fader send uses the native sidecar", As);
+    if (! in.motion.empty())
+        c.lost(path + kArrow + "Motion", "recorded lanes", "", "recorded motion uses the native sidecar", As);
 
     auto& l = out.lfo ? *out.lfo : out.lfo.emplace();
     const auto lp = path + kArrow + "LfoData.";
@@ -733,6 +757,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
 
     if (p.settings.masterKey != 0)
         c.lost("Project.MasterKey", "set", "", "stock has no project-wide key setting", As);
+    if (p.settings.sendIntoMaster)
+        c.lost("Project.SendReturn", "INTO MASTER FX", "", "send return routing uses the native sidecar", As);
     auto& arrangement = out.arrangement ? *out.arrangement : out.arrangement.emplace();
     const auto count = std::min<std::size_t>(p.arrangement.sections.size(), kSectionCount);
     // Stock keeps default records in unused slots. Only length determines which rows belong to the song.
@@ -836,7 +862,7 @@ void reportTally(Ctx& c, const Tally& t)
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
     if (t.changes > 0)
-        c.approx("Step locks", std::to_string(t.changes) + " HOLD / GLIDE", "REVERT",
+        c.approx("Step locks", std::to_string(t.changes) + " LATCH / RING / GLIDE", "REVERT (STEP)",
                  "the stock's value-change field is not understood", As);
     if (t.sampleVelocity > 0)
         c.lost("Steps", std::to_string(t.sampleVelocity) + " step velocities on sample tracks", "",

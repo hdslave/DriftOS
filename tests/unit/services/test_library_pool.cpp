@@ -249,7 +249,7 @@ TEST_CASE("lib.pool: editing a file on disk reloads it on every track", "[librar
 TEST_CASE("lib.pool: the memory limit refuses a sample; unreferenced buffers are evicted first", "[library][pool]")
 {
     SamplePool::Config config;
-    config.limitBytes = 300 * 1024; // room for one 1.5 s mono sample (≈ 260 KB), not two
+    config.limitBytes = 150 * 1024; // room for one 1.5 s mono 16-bit sample (≈ 130 KB held as int16), not two
     config.cacheBytes = 0;
     Fixture f(config);
     const auto a = writeSample(f.samples() / "a.wav", 66150, 100);
@@ -622,4 +622,78 @@ TEST_CASE("lib.audiofile: the header probe reads a file; audio file names", "[li
     CHECK(isAudioFileName("x.mp3"));
     CHECK_FALSE(isAudioFileName("wav"));
     CHECK_FALSE(isAudioFileName(""));
+}
+
+TEST_CASE("lib.pool: the overview carries each bin's mean square, frame-weighted up the pyramid", "[library][pool]")
+{
+    // WAVEFORM STYLE TWO TONE's loudness band: a stereo buffer of 1,000 frames (the last finest bin is 40 frames
+    // short), left a ramp, right its negation halved, so every bin's power is known in closed form.
+    constexpr std::int64_t frames = 1000;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> b(dsp::allocateSampleBuffer(frames, 2, 44100));
+    REQUIRE(b != nullptr);
+    auto* l = dsp::writableChannel(b.get(), 0);
+    auto* r = dsp::writableChannel(b.get(), 1);
+    for (std::int64_t i = 0; i < frames; ++i)
+    {
+        l[i] = static_cast<float>(i) / frames;
+        r[i] = -0.5f * l[i];
+    }
+    const auto expected = [&](std::int64_t first, std::int64_t end)
+    {
+        double sum = 0;
+        for (auto i = first; i < end; ++i)
+        {
+            const auto a = static_cast<double>(l[i]), c = static_cast<double>(r[i]);
+            sum += a * a + c * c;
+        }
+        return sum / static_cast<double>(2 * (end - first));
+    };
+    const auto o = Overview::build(*b);
+    REQUIRE(o.levels.size() == 3); // 16, 4 and 1 bins of 64, 256 and 1,024 frames
+    for (const auto& level : o.levels)
+    {
+        INFO("frames per bin " << level.framesPerBin);
+        REQUIRE(level.power.size() == level.min.size());
+        for (std::size_t k = 0; k < level.power.size(); ++k)
+        {
+            const auto first = static_cast<std::int64_t>(k) * level.framesPerBin;
+            const auto end = std::min(frames, first + level.framesPerBin);
+            CHECK(level.power[k] == Catch::Approx(expected(first, end)).epsilon(1e-5));
+        }
+    }
+}
+
+TEST_CASE("lib.pool: a 16-bit sample's overview equals its float reading's, mean square included", "[library][pool]")
+{
+    // 16-bit sample memory holds the buffer as int16; the overview (min, max and TWO TONE's mean square) reads it
+    // through the same exact conversion the voices use.
+    constexpr std::int64_t frames = 1000;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> held(
+        dsp::allocateSampleBuffer(frames, 2, 44100, dsp::SampleFormat::Int16));
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> twin(dsp::allocateSampleBuffer(frames, 2, 44100));
+    REQUIRE(held != nullptr);
+    REQUIRE(twin != nullptr);
+    for (int c = 0; c < 2; ++c)
+    {
+        auto* q = dsp::writableInt16(held.get(), c);
+        auto* f = dsp::writableChannel(twin.get(), c);
+        REQUIRE(q != nullptr);
+        REQUIRE(f != nullptr);
+        for (std::int64_t i = 0; i < frames; ++i)
+        {
+            q[i] = static_cast<std::int16_t>((c == 0 ? 31 : -17) * (i - 500));
+            f[i] = dsp::toFloat(q[i]);
+        }
+    }
+    const auto a = Overview::build(*held), b = Overview::build(*twin);
+    REQUIRE(a.levels.size() == b.levels.size());
+    REQUIRE(a.levels.size() == 3);
+    for (std::size_t n = 0; n < a.levels.size(); ++n)
+    {
+        INFO("level " << n);
+        CHECK(a.levels[n].min == b.levels[n].min);
+        CHECK(a.levels[n].max == b.levels[n].max);
+        CHECK(a.levels[n].power == b.levels[n].power);
+        CHECK(a.levels[n].power[0] > 0.0f);
+    }
 }

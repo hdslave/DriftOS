@@ -1,6 +1,6 @@
 // WaveformEditor (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…710): the PLAYBACK / SET SLICE editor
 // 224, 152, 960 × 360 — min/max columns every 3 lpx (exact per column when the overview carries its samples, see
-// WaveOverview::ch; otherwise from the pyramid level whose bin is ≤ one column), the START / LOOP START / END flags
+// WaveOverview::data; otherwise from the pyramid level whose bin is ≤ one column), the START / LOOP START / END flags
 // (24 × 28 touch objects) with their lines, the loop band (track colour 12 %), the slice grid (play 18 %, with GRID
 // SNAP beats 35 % / bars 70 %), slice boxes (SET SLICE), the 2 lpx playhead, `mod` ghost flags for locked positions
 // while a step is held, and the accent ring on the active cursor. Plus the OverviewStrip (224, 528, 960 × 64: whole
@@ -28,6 +28,9 @@ struct WaveOverview
         const float* max = nullptr;
         std::int64_t bins = 0;
         double framesPerBin = 1;
+        // The mean square of each bin's samples over every channel (`bins` values; the last bin may be short): the
+        // loudness band of WAVEFORM STYLE TWO TONE. Null = the level carries none (TWO TONE draws the envelope only).
+        const float* power = nullptr;
     };
     std::span<const Level> levels;
     std::int64_t frames = 0;
@@ -36,9 +39,36 @@ struct WaveOverview
     // frames: whole bins inside it, the raw samples at its ragged edges and the straight line between samples where
     // it is narrower than a frame — not the bins it touches (a column narrower than the finest bin drew that bin's
     // block, and a transient bled into its neighbours).
-    const float* const* ch = nullptr;
+    // Planar channel storage as the sample buffer holds it: float, or int16 (value v reads as v / 32768, exactly).
+    const void* const* data = nullptr;
+    bool int16 = false;
     int channels = 0;
+
+    float sample(int c, std::int64_t i) const noexcept
+    {
+        return int16 ? static_cast<float>(static_cast<const std::int16_t*>(data[c])[i]) * (1.0f / 32768.0f)
+                     : static_cast<const float*>(data[c])[i];
+    }
 };
+
+// WAVEFORM STYLE (UTILITY › DISPLAY; ported from tristantinus's SP-16 APP's TWO TONE, its own look) as drawColumns
+// applies it. STANDARD: the columns as before. TWO TONE: each column is pitch wide (the shape reads as one area): the
+// peak envelope (min … max) in the muted tone and the loudness band ± RMS about the centre line, clipped to the
+// envelope, in the strong tone; the band fades in from 4 to 16 frames a column, and below 4 frames a column (deep
+// zoom) the whole column is the curve itself in the strong tone; no column is thinner than ± minHalf of the half
+// height. Edges are anti-aliased by the renderer (fractional rectangle edges).
+struct WaveLook
+{
+    WaveStyle style = WaveStyle::Standard;
+    float minHalf = 0;      // TWO TONE: the thinnest half height, a fraction of the half lane
+    bool lightPlot = false; // TWO TONE: the plot is light, so the tones mirror (muted = towards white)
+    // The context's style on its palette's plot; minHalf 0.012 for an editor, 0.03 for an overview strip, 0.04 for a
+    // thumbnail.
+    static WaveLook of(const UiContext&, float minHalf) noexcept;
+};
+// TWO TONE's tones of `colour` (its alpha kept). On a dark plot: muted = colour × 0.55, strong = colour × 1.25 + 0.12
+// (per channel, clipped); on a light plot the same towards white (muted) and away from it (strong).
+void waveTones(std::uint32_t colour, bool lightPlot, std::uint32_t& muted, std::uint32_t& strong) noexcept;
 
 struct WaveformModel
 {
@@ -59,6 +89,14 @@ struct WaveformModel
     std::uint64_t slicesEdited = 0;
     int firstBox = 0;
     std::uint32_t colour = 0;
+    // TIME STRETCH GRAIN (PLAYBACK): the sounding note's grains (frames; their window 0–1 sets the line's strength)
+    // and the cloud's position (frames, < 0 = none).
+    std::span<const std::int64_t> grainFrames{};
+    std::span<const float> grainLevels{};
+    std::int64_t cloudHead = -1;
+    // TIME STRETCH WAVE (PLAYBACK): the frame the note plays nearest its position (frames, < 0 = none); cloudHead is
+    // the table position.
+    std::int64_t waveFrom = -1, waveTo = -1;
 };
 
 class WaveformEditor
@@ -71,9 +109,10 @@ public:
     static void drawOverview(DrawList&, const UiContext&, RectF r, const WaveformModel&);
     static void drawZoomGauge(DrawList&, const UiContext&, float x, float y, float level01);
     // Min/max columns of the frames [f0, f1) over `columns` columns of `pitch` lpx starting at x, centred on cy with
-    // half-height h; columns whose frames lie outside [in0, in1) are drawn at 35 %.
+    // half-height h; columns whose frames lie outside [in0, in1) are drawn at 35 %. `look`: WAVEFORM STYLE.
     static void drawColumns(DrawList&, const WaveOverview&, double f0, double f1, int columns, float x, float pitch,
-                            float width, float cy, float h, std::int64_t in0, std::int64_t in1, std::uint32_t colour);
+                            float width, float cy, float h, std::int64_t in0, std::int64_t in1, std::uint32_t colour,
+                            const WaveLook& look = {});
     // The x of frame f in the editor's plot for the model's zoom window.
     static float xOf(const WaveformModel&, RectF plot, std::int64_t f) noexcept;
     static std::int64_t frameAt(const WaveformModel&, RectF plot, float x) noexcept;

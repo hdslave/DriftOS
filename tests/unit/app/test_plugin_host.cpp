@@ -10,6 +10,7 @@
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/UiRouter.h"
+#include "app/views/track/PluginFx.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/DynLib.h"
 #include "base/os/Paths.h"
@@ -749,7 +750,10 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
           "the plug-in's page")
 {
     FxRig rig;
-    auto host = rig.host();
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    auto host = std::make_unique<app::PluginHost>(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                                                  [&] { return rig.bundle; }, std::move(options));
     app::AppContext ctx;
     ctx.bus = &rig.bus;
     ctx.plugins = host.get();
@@ -761,18 +765,21 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     REQUIRE(view != nullptr);
     REQUIRE(host->scanned());
     std::vector<std::string> names;
-    int stereo = -1;
+    int stereo = -1, lv2 = -1;
     for (std::size_t i = 0; i < view->plugins.size(); ++i)
     {
         names.emplace_back(view->plugins[i].name);
+        if (view->plugins[i].id == "lv2:urn:hdslave:test:gain")
+            lv2 = static_cast<int>(i);
         if (view->plugins[i].id == "test.stereo")
             stereo = static_cast<int>(i);
         CHECK(view->plugins[i].id != "test.instrument"); // effects only
         CHECK(view->plugins[i].id != "test.synth.clap");
         CHECK(view->plugins[i].id != "test.unsupported"); // 6 channels
     }
-    CHECK(names == std::vector<std::string>{"Mono gain", "Stereo gain"}); // A→Z
+    CHECK(names == std::vector<std::string>{"LV2 Gain", "Mono gain", "Stereo gain"}); // A→Z
     REQUIRE(stereo >= 0);
+    REQUIRE(lv2 >= 0);
     CHECK(view->current[0] == -1);
 
     // SELECT FX lists PLUGIN as a picker (it opens this list instead of choosing).
@@ -800,6 +807,7 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     const auto* panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     REQUIRE(panel != nullptr);
     CHECK(panel->slots[0].name == "Stereo gain");
+    CHECK(panel->slots[0].format == "CLAP");
     CHECK(panel->slots[0].loaded);
     CHECK_FALSE(panel->slots[0].screen);
     CHECK(panel->slots[0].pageCount == 1);
@@ -820,6 +828,23 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     char text[32];
     CHECK(gain->formatValue(30.0f, text, sizeof text) > 0);
     CHECK_FALSE(router.command({"fx.plugin.editor", 0, 0, 1})); // no screen
+
+    // During a replacement the previous instance must never supply the new assignment's controls.
+    REQUIRE(router.command({"fx.pluginSelect", 0, 0, lv2}));
+    CHECK(values.spec("fx1.plugin.c1") == nullptr);
+    host->frame(24, 0, -1);
+    panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
+    CHECK(panel->slots[0].name == "LV2 Gain");
+    CHECK(panel->slots[0].format == "LV2");
+    CHECK(panel->slots[0].loaded);
+    CHECK_FALSE(panel->slots[0].screen);
+    REQUIRE(values.spec("fx1.plugin.c1") != nullptr);
+    CHECK(values.spec("fx1.plugin.c1")->maxValue == 1.0f);
+    values.set("fx1.plugin.c1", 0, 0.75f);
+    CHECK_THAT(values.get("fx1.plugin.c1", 0), Catch::Matchers::WithinAbs(0.75, 0.001));
+    slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
+    CHECK(slots->slots[0].name == "LV2 Gain");
+    CHECK(slots->slots[0].visual.empty());
 
     // NONE: the slot goes Off; undo brings the plug-in back.
     REQUIRE(router.command({"fx.pluginSelect", 0, 0, -1}));
@@ -887,6 +912,7 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK_FALSE(panel->slots[0].editor);
     const auto* slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
     CHECK(slots->slots[0].columns[5] == "fx1.plugin.mix"); // SLOT MIX: knob 6 is MIX
+    CHECK(slots->slots[0].visual.empty()); // no built-in visual: the compressor's meters are not a plug-in's
 
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
     CHECK(probe->screenOpens == opens + 1);
@@ -905,7 +931,8 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK(panel->image.serial >= 3); // opened (+2: drawn whole), rendered (+1)
     CHECK_FALSE(panel->image.dirty.empty());
     slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
-    CHECK(slots->slots[0].columns[5] == "fx1.plugin.c6"); // EDITOR: knob 6 on the page's slot 6
+    CHECK(slots->slots[0].columns[5] == "fx1.plugin.c6");
+    CHECK(slots->slots[0].pluginMixKey == "fx1.plugin.mix");
 
     REQUIRE(router.command({"fx.plugin.touch", 0, 10, 20}));
     CHECK(probe->screenTouches == touches + 1);
@@ -928,7 +955,7 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK(probe->screenRenders == renders + 1);
     ctx.power = nullptr;
 
-    page.page.id = "home"; // no effect page shows it: closed by the next frame
+    page.page.id = "track.fx2"; // leaving FX1 closes its editor even on another effect page
     router.frame(200);
     CHECK(probe->screenCloses == closes + 1);
     panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
@@ -941,6 +968,19 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 0})); // SLOT MIX
     CHECK(probe->screenCloses == closes + 2);
+}
+
+TEST_CASE("PluginFx: once SHIFT has a plug-in control of its own, its other knobs keep theirs, turned finely",
+          "[app][plugin][fx]")
+{
+    using Keys = std::array<std::string_view, 6>;
+    const Keys columns{"fx1.plugin.c1", "fx1.plugin.c2", "fx1.plugin.c3", "", "fx1.plugin.c5", "fx1.plugin.mix"};
+    Keys none{};
+    CHECK(app::track::shiftFallback(columns, none) == 0); // no SHIFT page: SHIFT already turns every knob finely
+    CHECK(none == Keys{});
+    Keys shifted{"fx1.plugin.c7", "", "", "", "", "fx1.plugin.c6"}; // slot 7 on knob 1, slot 6 under MIX
+    CHECK(app::track::shiftFallback(columns, shifted) == 0b010110);
+    CHECK(shifted == Keys{"fx1.plugin.c7", "fx1.plugin.c2", "fx1.plugin.c3", "", "fx1.plugin.c5", "fx1.plugin.c6"});
 }
 
 TEST_CASE("PluginHost: a SEND or MASTER EDITOR stays open and shown across a track change; an insert's closes",

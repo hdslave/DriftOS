@@ -58,7 +58,7 @@ const fx::EffectDescriptor fx::effects::kPluginEffect{
     .slots = fx::kAllSlotKinds,
     .params = {"", "", "", "", "", "fx.plugin.mix"},
     .options = {},
-    .visual = "meters",
+    .visual = "none",
     .shell = {.gateMode = static_cast<std::uint8_t>(fx::GateMode::Open),
               .mixLaw = static_cast<std::uint8_t>(fx::MixLaw::WetOnly),
               .wetHighPass = false,

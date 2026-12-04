@@ -1,10 +1,10 @@
 // The track mixer, send bus, master and meters (ported from v1 engine/mixer/Mixer; research docs/effects/
 // signal-flow.md and the MIT models tools/fx/track_mix.py, bus_mix.py):
 //
-//   per track (step 9):   source → insert hook → pan (linear balance) → mute ramp (128) → send tap (pre-fader,
-//                         GainLaw × 0.5) → fader (GainLaw) → main bus / send bus; ramps 100 samples
+//   per track (step 9):   source → insert hook → pan (linear balance) → mute ramp (128) → fader (GainLaw) →
+//                         main bus. The send taps before or after the fader (GainLaw × 0.5); ramps 100 samples
 //   send (step 10):       send bus → Send FX hook (null = Send FX Off = the return is silence) → return fader
-//   master (step 11):     main bus → Master FX hook → + send return (after the master FX) → + input monitor →
+//   master (step 11):     main bus → Master FX hook and send return (order selected per project) → + input monitor →
 //                         XY FX hook (freesp16) → master fader → + aux (preview, metronome) → master soft limiter
 //                         (optional, default off) → meter → output trim (MIX-060) → BlockBuffers::master
 //
@@ -57,6 +57,7 @@ struct StripParams // per [scene][track]
     // track.muteMode (our addition): false = STOP SOUND (mute / solo gate the strip), true = STOP STEPS (the strip
     // sounds; the sequencer's steps of the track are skipped while mute / solo would silence it, TriggerRouter)
     bool stopSteps = false;
+    bool sendPostFader = false;
 
     friend bool operator== (const StripParams&, const StripParams&) = default;
 };
@@ -77,7 +78,8 @@ enum class GlobalParam : std::uint8_t
     HeadphoneVolume,  // 0–127, kept for the output router (GainLaw × 0.5)
     SoftLimiter,      // input soft limiter on/off (bSoftLimitter, OQ-13): kept for the sampling input stage
     MasterLimiter,    // master soft limiter on/off (default off)
-    OutputTrim        // 0–1023 (MIX-060)
+    OutputTrim,       // 0–1023 (MIX-060)
+    SendIntoMaster    // return enters the master FX when both buses are active
 };
 
 // Static soft-knee waveshaper (MIX-021, our design): y = x for |x| ≤ −3 dBFS; above,
@@ -122,6 +124,9 @@ public:
     // slot overrides the strip's value from `frame`; an unlocked slot reverts to it unless the previous lock said Hold
     // (or Glide: held, not ramped). null = no locks (pads).
     template <class LockSet> void applyLocks(int track, const LockSet* locks, int frame) noexcept;
+    // Every held lock (Hold / Glide: LATCH in the UI) ends from `frame`: the strips return to their own values, ramping
+    // as any change does (transport start or stop, another pattern or scene).
+    void releaseHolds(int frame) noexcept;
     // per-block modulation of a strip value (engine::modulation::ModMatrix track destinations), an offset in
     // the value's index units added to the stored or locked value and clamped to its range (FX-084 law); ramps from
     // frame 0 over MIX-002's lengths. 0 = unmodulated. With `hasOverride`, `override` (index units) replaces the stored
@@ -169,6 +174,7 @@ public:
     const StripParams& strip(int scene, int track) const noexcept;
     // What the strip plays now: the stored value, the step's lock over it, then the modulation (tests, UI).
     StripParams applied(int track) const noexcept { return effective(track); }
+    int scene() const noexcept { return scene_; } // the scene whose stored strips play (setScene)
     int global(GlobalParam p) const noexcept { return globals_[static_cast<std::size_t>(p)]; }
     // Track t's MUTE MODE is STOP STEPS and it is muted (or not soloed): its sequencer steps do not trigger, its strip
     // sounds.
@@ -229,7 +235,7 @@ private:
     std::uint16_t audible_ = 0xFFFF, patternMute_ = 0, patternSolo_ = 0, hardCut_ = 0;
 
     // Buses.
-    std::array<int, 6> globals_ {100, 100, 100, 0, 0, 1023};
+    std::array<int, 7> globals_ {100, 100, 100, 0, 0, 1023, 0};
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
     GainRamp returnRamp_, masterRamp_, trimRamp_;
     SoftLimiter limiter_;

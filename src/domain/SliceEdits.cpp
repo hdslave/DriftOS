@@ -55,7 +55,13 @@ void updateArea(model::SliceSettings& s, int area, int slices) noexcept
 
 float valueAt(const dsp::SampleBuffer& b, std::int64_t i) noexcept
 {
-    return b.channels > 1 ? b.ch[0][i] + b.ch[1][i] : b.ch[0][i];
+    return b.channels > 1 ? dsp::sampleAt(b, 0, i) + dsp::sampleAt(b, 1, i) : dsp::sampleAt(b, 0, i);
+}
+
+std::int64_t frameOnGrid(const model::SliceSettings& s, int g, int count, std::int64_t frames) noexcept
+{
+    const auto origin = std::clamp<std::int64_t>(s.gridStart, 0, frames - 1);
+    return origin + gridFrame(g, count, frames - origin);
 }
 } // namespace
 
@@ -86,7 +92,7 @@ SlicePoints slicePoints(const model::SliceSettings& s, std::int64_t frames) noex
     std::array<SlicePoint, 2 * kMaxSlices> cand {};
     int m = 0;
     for (int g = 0; g < n; ++g)
-        cand[static_cast<std::size_t>(m++)] = {gridFrame(g, n, frames), static_cast<std::int8_t>(g), false};
+        cand[static_cast<std::size_t>(m++)] = {frameOnGrid(s, g, n, frames), static_cast<std::int8_t>(g), false};
     for (std::size_t i = 0; i + 1 < s.grids.size(); i += 2)
     {
         const std::int64_t tag = s.grids[i], frame = s.grids[i + 1];
@@ -94,7 +100,7 @@ SlicePoints slicePoints(const model::SliceSettings& s, std::int64_t frames) noex
         {
             auto& p = cand[static_cast<std::size_t>(tag)];
             p.frame = frame;
-            p.moved = frame != gridFrame(static_cast<int>(tag), n, frames);
+            p.moved = frame != frameOnGrid(s, static_cast<int>(tag), n, frames);
         }
         else if (tag == kAddedTag && m < static_cast<int>(cand.size()))
             cand[static_cast<std::size_t>(m++)] = {frame, -1, false};
@@ -184,7 +190,7 @@ int windowFrames(const dsp::SampleBuffer& b, double ms) noexcept
 
 std::int64_t nearestZeroCrossing(const dsp::SampleBuffer& b, std::int64_t frame, int window) noexcept
 {
-    if (b.frames < 2 || b.ch[0] == nullptr)
+    if (b.frames < 2 || b.data[0] == nullptr)
         return std::max<std::int64_t>(frame, 0);
     const std::int64_t last = b.frames - 1;
     const std::int64_t at = std::clamp<std::int64_t>(frame, 0, last);
@@ -198,13 +204,18 @@ std::int64_t nearestZeroCrossing(const dsp::SampleBuffer& b, std::int64_t frame,
     return best;
 }
 
-bool setCount(edit::CommandBus& bus, int scene, int track, int count)
+bool setCount(edit::CommandBus& bus, int scene, int track, int count, std::int64_t frames)
 {
+    if (frames <= 0)
+        return false;
     const auto& now = settingsOf(bus.project(), scene, track);
+    const auto points = slicePoints(now, frames);
     model::SliceSettings s = now;
     s.gridCount = validCount(count);
+    if (points.count > 0)
+        s.gridStart = points.start(0);
     s.grids.clear();
-    updateArea(s, s.padOffset.value_or(s.windowOffset), s.gridCount);
+    updateArea(s, s.padOffset.value_or(s.windowOffset), slicePoints(s, frames).count);
     if (s == now)
         return false;
     commit(bus, scene, track, std::move(s), "GRID SLICE", edit::Coalesce::No);
@@ -234,7 +245,7 @@ bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int6
         erasePair(s, pair);
     if (pt.grid >= 0)
     {
-        if (frame != gridFrame(pt.grid, gridCountOf(s), frames)) // back on the grid = not moved
+        if (frame != frameOnGrid(s, pt.grid, gridCountOf(s), frames)) // back on the grid = not moved
             s.grids.insert(s.grids.end(), {static_cast<std::int64_t>(pt.grid), frame});
     }
     else

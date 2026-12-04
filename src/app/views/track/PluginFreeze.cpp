@@ -284,6 +284,8 @@ struct Part : std::enable_shared_from_this<Part>
         }
         if (t.plugin.bypass)
             return refuse("Enable the instrument before freezing");
+        if (const auto why = domain::scenes::freezeRefusal(sh.project().scenes[c.a], c.b); ! why.empty())
+            return refuse(why);
         auto job = std::make_shared<Take>();
         auto state = host->freezeState(c.a, c.b, &job->plugins);
         if (! state)
@@ -318,7 +320,7 @@ struct Part : std::enable_shared_from_this<Part>
             t.chokeGroup != saved.chokeGroup || now.bpm != before.bpm ||
             p.settings.tempo != j.project->settings.tempo || p.settings.swing != j.project->settings.swing ||
             t.seq != saved.seq || t.midi != saved.midi || t.midiScale != saved.midiScale ||
-            t.triggerMode != saved.triggerMode)
+            t.triggerMode != saved.triggerMode || t.midiFx != saved.midiFx)
             return false;
         for (int i = 0; i < base::kPatterns; ++i)
             if (domain::scenes::printSignature(now, i, j.track) != j.signatures[i])

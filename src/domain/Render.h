@@ -56,6 +56,7 @@ enum class Source : std::uint8_t
     Track,
     Arrangement
 };
+enum class Output : std::uint8_t { Main, Out34, Out56, Out78, Count };
 enum class Remainder : std::uint8_t
 {
     Cut,
@@ -73,6 +74,7 @@ struct Job
     bool normalize = false;                // REN-010: peak to −1 dBFS
     int isolatedOnset = -1;                // absolute frame of a single dry note to record through release
     bool instrumentOnly = false;           // print the selected instrument before the channel strip
+    Output output = Output::Main;          // physical stereo pair for a mix render
 };
 
 struct Rendered

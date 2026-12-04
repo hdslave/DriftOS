@@ -112,7 +112,7 @@ TEST_CASE("fx.bank: the translator resolves slot, type, internal index and optio
 
 TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as bank data", "[fx][bank]")
 {
-    for (int i = 1; i <= static_cast<int>(model::EffectType::AnalogFilterControl); ++i) // PLUGIN and the SP-16 APP effects too
+    for (int i = 1; i <= static_cast<int>(model::EffectType::PlateReverb); ++i) // PLUGIN and the SP-16 APP effects too
     {
         const auto t = static_cast<model::EffectType>(i);
         INFO("type " << i);
@@ -176,7 +176,8 @@ TEST_CASE("fx.model: the SP-16 APP effects run in inserts and buses; CLIP and SY
     const auto ins = bank.types(SlotKind::Insert), snd = bank.types(SlotKind::Send);
     for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
                    model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
-                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour})
+                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour,
+                   model::EffectType::PlateReverb})
     {
         INFO("type " << static_cast<int>(t));
         model::EffectSlot s;
@@ -465,6 +466,9 @@ TEST_CASE("fx.bank: step locks, edits during a lock, type-tagged locks, LFO amou
     CHECK(bank.effective(s, 0) == 0.75f);
     bank.applyStepLocks(2, FxStepLocks{}); // next trigger without a lock: back to the stored value (FX-079)
     CHECK(bank.effective(s, 0) == 0.5f);
+    CHECK(bank.slot(s).shell(gt)->param(0) == 0.75f); // gliding back from the lock (lock end modes)
+    for (int b = 0; b < FxSlotBank::kGlideBlocks; ++b)
+        bank.beginBlock(banktest::context(), false);
     CHECK(bank.slot(s).shell(gt)->param(0) == 0.5f);
     FxStepLocks other = lk;
     other.type[1] = static_cast<std::int8_t>(none); // FX-080: a lock of another type does nothing
@@ -703,4 +707,59 @@ TEST_CASE("fx.bank: FX3, SEND and MASTER run the new effects on their own signal
     CHECK(send.l[17] == Catch::Approx(expected));
     CHECK(master.l[17] == Catch::Approx(expected));
     CHECK(equal(input, other));
+}
+
+TEST_CASE("fx.bank: publishInserts reports what a track's inserts hear: the knob, a step lock, the modulation",
+          "[fx][bank][fx-live]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const int gt = gainTestType(bank);
+    const int s = insertSlot(2, 1);
+    banktest::post(bank, "fx2.type", static_cast<float>(gt + 1), 2);
+    banktest::post(bank, "fx2.gainTest.gain", 0.25f, 2);
+    FxInsertLive live;
+    bank.publishInserts(2, live);
+    CHECK(live.track == 2);
+    CHECK(live.type[0] == -1); // FX1 Off
+    CHECK(live.type[1] == gt);
+    CHECK(live.value[1][0] == 0.25f);
+    CHECK(live.moved[1] == 0); // the knob as set
+
+    FxStepLocks lk;
+    lk.type[1] = static_cast<std::int8_t>(gt);
+    lk.mask[1] = 1u;
+    lk.value[1][0] = 0.75f;
+    bank.applyStepLocks(2, lk);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.75f); // the lock until the next trigger
+    CHECK(live.moved[1] == 1u);
+
+    bank.applyStepLocks(2, FxStepLocks {});
+    bank.setModulation(2, 1, gt, 0, 0.5f); // FX-084: clamp(effective + amount)
+    // GAIN glides back from its lock (lock end modes): the report follows the glide, as the effect hears it.
+    REQUIRE(bank.glideMask(s) == 1u);
+    for (int b = 0; b <= FxSlotBank::kGlideBlocks; ++b)
+    {
+        bank.publishInserts(2, live);
+        INFO("block " << b);
+        CHECK(live.value[1][0] == bank.slot(s).shell(gt)->param(0));
+        bank.beginBlock(banktest::context(), false);
+    }
+    REQUIRE(bank.glideMask(s) == 0u);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.75f);
+    CHECK(live.value[1][0] == bank.slot(s).shell(gt)->param(0)); // exactly what the effect has
+    CHECK(live.moved[1] == 1u);
+    bank.setModulation(2, 1, gt, 0, 0.9f); // clamped
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 1.0f);
+
+    bank.setModulation(2, 1, gt, 0, 0.0f);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.25f);
+    CHECK(live.moved[1] == 0);
+    bank.publishInserts(-1, live); // no track: nothing
+    CHECK(live.track == -1);
+    CHECK(live.moved[1] == 0);
 }

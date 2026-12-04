@@ -8,6 +8,7 @@
 #include "gui/theme/Theme.h"
 #include "hal/Controls.h"
 
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <string_view>
@@ -37,6 +38,13 @@ struct FocusState
     bool stripBound = false; // first tap bound the knob strip (two-tap model)
 };
 
+// UTILITY › DISPLAY › WAVEFORM STYLE: how sample waveforms are drawn (gui/widgets/WaveformEditor.h WaveLook).
+enum class WaveStyle : std::uint8_t
+{
+    Standard, // one-colour min / max columns in the theme's geometry
+    TwoTone   // the peak envelope in a muted tone, the loudness (RMS) band in a strong one
+};
+
 struct UiContext
 {
     const tokens::Palette& palette;
@@ -47,6 +55,7 @@ struct UiContext
     unsigned trackTextHoldSteps = 0;
     float textScale = 0.625f;
     std::uint64_t* trackTextWakeStep = nullptr; // next step requested by a visible marquee
+    WaveStyle waveStyle = WaveStyle::Standard;   // the shell sets it from the setting ui.waveStyle every frame
 };
 
 class Widget

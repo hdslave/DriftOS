@@ -8,6 +8,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "model/Project.h"
+#include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -165,4 +166,61 @@ TEST_CASE("mute latch: a selection fits in one message and a full queue leaves i
     CHECK(r.perf.armedToMute() == picked);
     r.run(10);
     CHECK(r.engine->switcher().armedMute() == picked);
+}
+
+TEST_CASE("mute latch with PATTERN memory: lands in the playing pattern's mutes, in the engine and the model",
+          "[latch][mutes]")
+{
+    Rig r;
+    // Track 4 muted by its own mute, in the model and in the engine's mixer (this rig has no model → engine sync).
+    r.perf.toggleMute(0, 3);
+    REQUIRE(r.bridge.setParam(params::ParamId::TrackMute, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {3}),
+                              1.0f));
+    r.perf.setMuteMemory(model::mutes::Memory::Pattern);
+    r.perf.play();
+    r.run(200);
+    REQUIRE(r.perf.playing());
+    CHECK(r.perf.armMutes(0, (1u << 1) | (1u << 3))); // track 2 to mute, track 4 to unmute
+    const int blocks = r.run(2 * kPassBlocks, [&] { return ! r.perf.muteArmed(); });
+    REQUIRE(blocks > 0);
+    // The engine: track 2 by pattern 1's mask, track 4's own mute moved to the other patterns.
+    const auto& sw = r.engine->switcher();
+    CHECK(sw.patternMute(0, 0) == (1u << 1));
+    for (int q = 1; q < base::kPatterns; ++q)
+        CHECK(sw.patternMute(0, q) == (1u << 3));
+    CHECK_FALSE(r.engine->mixer().strip(0, 1).mute);
+    CHECK_FALSE(r.engine->mixer().strip(0, 3).mute);
+    // The model, by the same rule.
+    const auto& sc = r.bus.project().scenes[0];
+    CHECK_FALSE(r.track(1).mute);
+    CHECK(sc.patterns[0].trackMutes[1]);
+    CHECK_FALSE(r.track(3).mute);
+    CHECK_FALSE(sc.patterns[0].trackMutes[3]);
+    CHECK(sc.patterns[5].trackMutes[3]);
+    CHECK(r.perf.track(0, 1).muted);
+    CHECK_FALSE(r.perf.track(0, 3).muted);
+    CHECK(r.perf.undo()); // one undo step
+    CHECK(r.track(3).mute);
+    CHECK_FALSE(sc.patterns[0].trackMutes[1]);
+    CHECK_FALSE(sc.patterns[5].trackMutes[3]);
+}
+
+TEST_CASE("mute latch with SCENE memory: an unmute also clears the track's pattern mutes in the engine",
+          "[latch][mutes]")
+{
+    Rig r;
+    // Pattern 1 mutes track 3 (as a stock project can); the engine has it in the switcher's masks.
+    r.engine->switcher().setPatternMuteSolo(0, 0, 1u << 2, 0);
+    auto p = model::newProject();
+    p->scenes[0].patterns[0].trackMutes[2] = true;
+    r.bus.replaceProject(std::move(p));
+    CHECK(r.perf.track(0, 2).muted);
+    r.perf.play();
+    r.run(200);
+    CHECK(r.perf.armMutes(0, 1u << 2)); // muted: armed to unmute
+    CHECK(r.perf.armedToUnmute() == (1u << 2));
+    REQUIRE(r.run(2 * kPassBlocks, [&] { return ! r.perf.muteArmed(); }) > 0);
+    CHECK(r.engine->switcher().patternMute(0, 0) == 0);
+    CHECK_FALSE(r.bus.project().scenes[0].patterns[0].trackMutes[2]);
+    CHECK_FALSE(r.perf.track(0, 2).muted);
 }

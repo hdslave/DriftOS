@@ -4,6 +4,7 @@
 
 #include "edit/CommandBus.h"
 #include "model/Project.h"
+#include "params/MidiFx.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -275,4 +276,190 @@ TEST_CASE("scenes: XFADER groups per pattern (freesp16)")
     CHECK_FALSE(setXfadeGroup(bus.project(), 2, 5, 16, false));  // out of range
     REQUIRE(bus.undo());                                         // one step
     CHECK_FALSE(pat().xfadeB[0]);
+}
+
+TEST_CASE("scenes: POLYMETER's track loop and RATE travel with the track's column", "[polymeter]")
+{
+    auto p = sample();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.loops.length[2] = 12;
+    pat.loops.start[2] = 2;
+    pat.loops.rate[2] = model::TrackRate::Eighth;
+    pat.loops.reset = model::PhaseReset::Bar1;
+    edit::CommandBus bus(std::move(p));
+    const auto original = bus.project();
+    Clipboard clip;
+    REQUIRE(clip.copyTrack(bus.project(), 0, 2, true));
+    REQUIRE(run(bus, clip.pasteTrack(bus.project(), 1, 9, true)));
+    const auto& pasted = pattern(bus, 1, 0).loops;
+    CHECK(pasted.length[9] == 12);
+    CHECK(pasted.start[9] == 2);
+    CHECK(pasted.rate[9] == model::TrackRate::Eighth);
+    CHECK(pasted.reset == model::PhaseReset::Free); // RESET belongs to the pattern, not the track
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == original);
+
+    REQUIRE(run(bus, exchangeTracks(bus.project(), 0, 2, 5)));
+    CHECK(pattern(bus, 0, 0).loops.length[5] == 12);
+    CHECK(pattern(bus, 0, 0).loops.length[2] == 0);
+    CHECK(pattern(bus, 0, 0).loops.rate[5] == model::TrackRate::Eighth);
+    REQUIRE(bus.undo());
+
+    REQUIRE(run(bus, resetTrack(bus.project(), 0, 2, true)));
+    CHECK(pattern(bus, 0, 0).loops.length[2] == 0);
+    CHECK(pattern(bus, 0, 0).loops.rate[2] == model::TrackRate::Sixteenth);
+}
+
+TEST_CASE("scenes: FOLLOW ACTIONS' fields, clamps, undo, and a track's rule with its column", "[follow]")
+{
+    edit::CommandBus bus(sample());
+    const auto original = bus.project();
+    using F = FollowField;
+    using A = model::FollowAction;
+    // The scene's rule: STOP, COUNT 4 BARS.
+    REQUIRE(run(bus, setFollow(bus.project(), 2, 5, kSceneRule, F::Action, static_cast<int>(A::Stop))));
+    REQUIRE(run(bus, setFollow(bus.project(), 2, 5, kSceneRule, F::Count, 4)));
+    REQUIRE(run(bus, setFollow(bus.project(), 2, 5, kSceneRule, F::Unit, 1)));
+    const auto& sr = bus.project().scenes[2].follow;
+    CHECK(sr.action == A::Stop);
+    CHECK(sr.count == 4);
+    CHECK(sr.bars);
+    // A pattern's rule: GOTO 12, CHANCE clamped to 100; COUNT clamped to 64; a pattern's COUNT is in plays only.
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, kPatternRule, F::Action, static_cast<int>(A::Goto))));
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, kPatternRule, F::Target, 11)));
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, kPatternRule, F::Count, 200)));
+    CHECK_FALSE(setFollow(bus.project(), 0, 0, kPatternRule, F::Chance, 300)); // already 100
+    CHECK_FALSE(setFollow(bus.project(), 0, 0, kPatternRule, F::Unit, 1));
+    const auto& pr = bus.project().scenes[0].patterns[0].follow;
+    CHECK(pr.action == A::Goto);
+    CHECK(pr.target == 11);
+    CHECK(pr.count == 64);
+    // A track has no STOP (the action stops at GOTO).
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, 2, F::Action, static_cast<int>(A::Stop))));
+    CHECK(bus.project().scenes[0].patterns[0].trackFollow[2].action == A::Goto);
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, 2, F::Chance, 25)));
+    CHECK_FALSE(setFollow(bus.project(), 0, 0, 16, F::Chance, 25)); // no track 17
+    CHECK_FALSE(setFollow(bus.project(), 16, 0, kSceneRule, F::Count, 2)); // no scene 17
+
+    // The track's rule travels with its column.
+    Clipboard clip;
+    REQUIRE(clip.copyTrack(bus.project(), 0, 2, true));
+    REQUIRE(run(bus, clip.pasteTrack(bus.project(), 1, 9, true)));
+    CHECK(pattern(bus, 1, 0).trackFollow[9].chance == 25);
+    REQUIRE(bus.undo());
+    REQUIRE(run(bus, exchangeTracks(bus.project(), 0, 2, 5)));
+    CHECK(pattern(bus, 0, 0).trackFollow[5].action == A::Goto);
+    CHECK_FALSE(pattern(bus, 0, 0).trackFollow[2].on());
+    REQUIRE(bus.undo());
+    while (bus.undo())
+    {
+    }
+    CHECK(bus.project() == original);
+}
+
+TEST_CASE("scenes: Freeze refuses a track whose passes differ, and a print's signature holds when its steps play",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    auto& s = p->scenes[0];
+    constexpr int kSynth = 3, kPeer = 5, kOther = 6;
+    s.tracks[kSynth].type = model::TrackType::Plugin;
+    auto& pat = s.patterns[0];
+    pat.length = 16;
+    pat.cells[kSynth][0].trig = model::Trig::Full;
+    pat.cells[kSynth][8].trig = model::Trig::Full;
+    pat.cells[kPeer][4].trig = model::Trig::Full;
+    pat.cells[kOther][4].trig = model::Trig::Full;
+    s.tracks[kOther].seq.probability = 10; // not in the synth's choke group: its chance never matters
+    CHECK(freezeRefusal(s, kSynth).empty());
+    const auto before = printSignature(s, 0, kSynth);
+
+    SECTION("MIDI FX: refused while one plays the steps; bypassed, empty or OFF in the pattern, the steps play dry")
+    {
+        auto& slot = s.tracks[kSynth].midiFx[1];
+        slot.type = static_cast<int>(params::midifx::Type::Echo);
+        CHECK(freezeRefusal(s, kSynth) == "Bypass the track's MIDI FX to freeze");
+        slot.bypass = true;
+        CHECK(freezeRefusal(s, kSynth).empty());
+        slot.bypass = false;
+        pat.midiFxOff[kSynth] = true; // the only pattern with notes
+        CHECK(freezeRefusal(s, kSynth).empty());
+        CHECK(printSignature(s, 0, kSynth) != before);
+        s.patterns[2].cells[kSynth][0].trig = model::Trig::Full; // another pattern plays them through the chain
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        s.patterns[2].cells[kSynth][0].trig = model::Trig::Param; // a lock-only step: no note for the chain
+        CHECK(freezeRefusal(s, kSynth).empty());
+        slot.type = 99; // not an effect: no chain
+        pat.midiFxOff[kSynth] = false;
+        s.patterns[2].cells[kSynth][0].trig = model::Trig::Full;
+        CHECK(freezeRefusal(s, kSynth).empty());
+    }
+    SECTION("PROBABILITY: the track's own, or a step's lock, below 100")
+    {
+        s.tracks[kSynth].seq.probability = 99;
+        CHECK(freezeRefusal(s, kSynth) == "Set the track's PROBABILITY to 100 to freeze");
+        pat.setLock(model::StepLock {0, kSynth, model::LockSlot::Probability, 100.0, model::LockChange::Revert});
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty()); // step 9 still takes the track's
+        pat.setLock(model::StepLock {8, kSynth, model::LockSlot::Probability, 100.0, model::LockChange::Revert});
+        CHECK(freezeRefusal(s, kSynth).empty()); // every step locked to always
+        pat.setLock(model::StepLock {8, kSynth, model::LockSlot::Probability, 99.6, model::LockChange::Revert});
+        CHECK(freezeRefusal(s, kSynth).empty()); // rounds to 100, as the sequencer reads it
+        pat.setLock(model::StepLock {8, kSynth, model::LockSlot::Probability, 99.4, model::LockChange::Revert});
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        s.tracks[kSynth].seq.probability = 100;
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        pat.clearLock(8, kSynth, model::LockSlot::Probability);
+        pat.cells[kSynth][12].trig = model::Trig::Param; // its locks roll too
+        pat.setLock(model::StepLock {12, kSynth, model::LockSlot::Probability, 50.0, model::LockChange::Revert});
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        pat.cells[kSynth][12].trig = model::Trig::Off; // a lock on an empty step never plays
+        CHECK(freezeRefusal(s, kSynth).empty());
+    }
+    SECTION("POLYMETER: a loop or RATE of its own where it has steps")
+    {
+        pat.loops.length[kSynth] = 12;
+        CHECK(freezeRefusal(s, kSynth) == "Clear the track's POLYMETER to freeze");
+        CHECK(printSignature(s, 0, kSynth) != before);
+        pat.loops.length[kSynth] = 16; // the whole pattern
+        CHECK(freezeRefusal(s, kSynth).empty());
+        pat.loops.rate[kSynth] = model::TrackRate::Eighth;
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        pat.loops.rate[kSynth] = model::TrackRate::Sixteenth;
+        s.patterns[1].loops.start[kSynth] = 4;
+        s.patterns[1].loops.length[kSynth] = 4;
+        CHECK(freezeRefusal(s, kSynth).empty()); // pattern 2 has no steps for it
+        pat.loops.reset = model::PhaseReset::Bars2; // only a track with its own grid hears RESET
+        CHECK(printSignature(s, 0, kSynth) == before);
+    }
+    SECTION("FOLLOW ACTIONS: a track's rule plays another pattern's steps")
+    {
+        s.patterns[7].trackFollow[kSynth].action = model::FollowAction::Next;
+        CHECK(freezeRefusal(s, kSynth) == "Turn off the track's FOLLOW ACTIONS to freeze");
+        s.patterns[7].trackFollow[kSynth].action = model::FollowAction::Off;
+        pat.follow.action = model::FollowAction::Next; // the pattern's own rule switches patterns, as a switch does
+        CHECK(freezeRefusal(s, kSynth).empty());
+        pat.trackFollow[kSynth].action = model::FollowAction::Goto;
+        CHECK(printSignature(s, 0, kSynth) != before);
+    }
+    SECTION("its choke group's peers: their notes choke it, so they too must play every pass")
+    {
+        s.tracks[kSynth].chokeGroup = 2;
+        s.tracks[kPeer].chokeGroup = 2;
+        const auto grouped = printSignature(s, 0, kSynth);
+        s.tracks[kPeer].seq.probability = 50;
+        CHECK(freezeRefusal(s, kSynth) == "Set the choke group's PROBABILITY to 100 to freeze");
+        s.tracks[kPeer].seq.probability = 100;
+        pat.loops.rate[kPeer] = model::TrackRate::SixteenthTriplet;
+        CHECK(freezeRefusal(s, kSynth) == "Clear the choke group's POLYMETER to freeze");
+        CHECK(printSignature(s, 0, kSynth) != grouped);
+        pat.loops.rate[kPeer] = model::TrackRate::Sixteenth;
+        pat.trackFollow[kPeer].action = model::FollowAction::Random;
+        CHECK(freezeRefusal(s, kSynth) == "Turn off the choke group's FOLLOW ACTIONS to freeze");
+        pat.trackFollow[kPeer].action = model::FollowAction::Off;
+        s.tracks[kPeer].midiFx[0].type = static_cast<int>(params::midifx::Type::Arp); // chokes come from its steps
+        CHECK(freezeRefusal(s, kSynth).empty());
+        pat.cells[kPeer][4].trig = model::Trig::Param; // a peer's lock-only step chokes nothing
+        s.tracks[kPeer].seq.probability = 50;
+        CHECK(freezeRefusal(s, kSynth).empty());
+    }
 }

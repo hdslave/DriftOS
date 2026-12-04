@@ -262,6 +262,13 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
     c.named(in.type, out.type, kEffects, {"FxType_", "EffectType_"}, path + ".effectType", Ob);
     if (in.type && out.type == EffectType::VintagePitch)
         c.approx(path + ".effectType", "string \"" + *in.type + "\"", "VINTAGE PITCH", "freesp16's own effect", As);
+    if (in.type && insert && out.type == EffectType::Reverb)
+    {
+        // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.
+        out.type = EffectType::PlateReverb;
+        c.info(path + ".effectType", "string \"" + *in.type + "\"", "PLATE REVERB",
+               "a track insert's Reverb is the SP-16 APP plate", Doc);
+    }
     if (in.params)
     {
         const auto& a = in.params->a;

@@ -11,6 +11,8 @@
 #include "base/Limits.h"
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
+#include "model/FollowRule.h"
+#include "model/TrackLoop.h"
 
 #include <array>
 #include <cstdint>
@@ -25,7 +27,7 @@ struct FrozenHit;
 namespace engine::seq
 {
 inline constexpr int kLockSlots = model::kLockSlotCount;
-static_assert(kLockSlots <= 64, "a LockSet mask is 64 bits");
+static_assert(kLockSlots <= 2 * notes::LockSet::kWordSlots, "a LockSet holds two 64-bit masks");
 inline constexpr std::uint16_t kNoLockIndex = 0xFFFF;
 
 struct StepCell // velocity 0 = empty step (SEQ-010)
@@ -62,6 +64,14 @@ struct PatternData
     std::array<std::uint64_t, base::kTracks> triggerMask {}; // bit s = step s holds a trigger ("has content")
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
     std::span<const notes::LockSet> locks {};
+    // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.
+    std::uint16_t ownGridMask = 0;
+    model::PhaseReset reset = model::PhaseReset::Free;
+    std::array<model::trackloop::Grid, base::kTracks> grids {};
+    // FOLLOW ACTIONS (engine/seq/FollowPlayer.h): the pattern's rule, each track's, and bit t = track t has a trigger.
+    model::FollowRule follow {};
+    std::array<model::FollowRule, base::kTracks> trackFollow {};
+    std::uint16_t tracksWithSteps = 0;
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept
     {

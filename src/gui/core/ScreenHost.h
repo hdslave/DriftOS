@@ -13,6 +13,7 @@
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
 
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -46,6 +47,31 @@ public:
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
     void turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps, const ColumnSpec&,
                        int detents, bool fine);
+    // Lock end modes (model/LockEnds.h: kLockStep, kLockLatch, kLockRing): the mode of the lock at `step` (−1 = no
+    // lock), the modes the key's locks can take (bit m = mode m; 0 = the key has none) and a change of one lock's mode.
+    static constexpr int kLockStep = 0, kLockLatch = 1, kLockRing = 2;
+    virtual int lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+    {
+        (void) key, (void) scope, (void) step;
+        return -1;
+    }
+    virtual unsigned lockEnds(std::string_view key) const
+    {
+        (void) key;
+        return 0;
+    }
+    virtual void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+    {
+        (void) key, (void) scope, (void) step, (void) mode;
+    }
+    // The locks at the steps of `steps` (bit s − 1 = step s) take `mode` as one edit (one undo step).
+    virtual void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+    {
+        for (; steps != 0; steps &= steps - 1)
+            setLockEnd(key, scope, std::countr_zero(steps) + 1, mode);
+    }
+    // Every held step that has a lock of `key` takes the mode after the first one's: false = nothing changed.
+    bool cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps);
     // A column greyed by a rule of the current values (v1 ColumnRules: e.g. LOOP while TRIGGER MODE is GATE).
     virtual bool columnDisabled(std::string_view key, std::uint16_t scope) const
     {
@@ -54,6 +80,29 @@ public:
     }
     // An enum's label (rail options, tile badges); empty when the value has none.
     std::string_view label(std::string_view key, std::uint16_t scope, char* buf, int size) const;
+    // The value the engine applies now to the parameter behind `key` (moved off the set value by a modulation, a step
+    // lock or a motion lane: the live marks of gui/widgets/LiveMarks.h): true = the engine reports it (it may equal
+    // get()), false = not a live parameter here.
+    // liveSerial() changes whenever a live value may have changed (a widget showing one redraws); 0 = none here.
+    virtual bool liveOf(std::string_view key, std::uint16_t scope, float& value) const
+    {
+        (void) key, (void) scope, (void) value;
+        return false;
+    }
+    virtual std::uint32_t liveSerial() const { return 0; }
+    // MOTION RECORD (the M badges): the lane key `key` records into on the scope's track (the catalogue key, an FX
+    // knob's fx1.p3 …), empty = none; and the recorded lane under it in the current pattern: its index in the track's
+    // lanes (UiCommand motion.open's b), -1 = none, with `mark` = 1 ON, 2 OFF, 3 a move records it now, 4 taken over.
+    virtual std::string_view motionKey(std::string_view key, std::uint16_t scope) const
+    {
+        (void) key, (void) scope;
+        return {};
+    }
+    virtual int motionLane(std::string_view key, std::uint16_t scope, int& mark) const
+    {
+        (void) key, (void) scope, (void) mark;
+        return -1;
+    }
 };
 
 // An edit a screen asks the application for that is not a parameter value (v1 called the model's commands directly):
@@ -90,6 +139,7 @@ public:
 
     // Popups and feedback (v1 ShellApi; popups-and-feedback.md). open(id) also presents a registered popup. The
     // defaults show nothing (a host without a popup stack); the Shell implements them.
+    virtual void requestRedraw() {} // asynchronous view data changed on the message thread
     virtual void showList(ListRequest) {}
     // Open the parameter's custom picker, or a list of its enum values, for the current track scope.
     virtual void showOptionList(std::string_view key) { open(key); }

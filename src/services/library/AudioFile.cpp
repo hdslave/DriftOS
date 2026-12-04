@@ -407,9 +407,9 @@ std::size_t FileSource::read(std::int64_t offset, void* dst, std::size_t n) noex
 {
     if (offset < 0 || offset >= size_ || n == 0)
         return 0;
-    if (static_cast<std::size_t>(offset) + n <= headLen_)
+    if (static_cast<std::uint64_t>(offset) < headLen_ && n <= headLen_ - static_cast<std::size_t>(offset))
     {
-        std::memcpy(dst, head_ + offset, n);
+        std::memcpy(dst, head_ + static_cast<std::size_t>(offset), n);
         return n;
     }
     in_.clear();

@@ -6,9 +6,11 @@
 // GO). The browse.* preferences are a parameter layer (no catalogue rows), so the screen, its strip and the SETTING
 // popup read and write the same values.
 #include "app/SampleVolumes.h"
+#include "app/views/FolderCounts.h"
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
+#include "app/SettingsValues.h"
 #include "app/SampleHost.h"
 #include "domain/SampleEdits.h"
 #include "gui/core/Popup.h"
@@ -99,12 +101,33 @@ struct Node
     int level = 0;
     bool folder = false, open = false, message = false, removable = false, readable = true;
     float seconds = 0;
+    FolderCounts::Cell count {};
 };
 
 struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 {
-    explicit BrowsePart(Shared& s) : sh(s) {}
+    explicit BrowsePart(Shared& s) : sh(s)
+    {
+        view.folderCount = [this](int i) -> std::string_view {
+            if (! validRow(i) || host() == nullptr)
+                return {};
+            auto& node = nodes[static_cast<std::size_t>(i)];
+            if (! node.folder)
+                return {};
+            if (node.count)
+                return *node.count;
+            const auto mode = node.alias == lib::kLibPrefix ? FolderCounts::View::LibraryRoot : FolderCounts::View::Browse;
+            return counts.label(node.count, node.file, mode, host()->workers(), [weak = weak_from_this()] {
+                if (const auto part = weak.lock(); part && part->sh.ctx.host != nullptr)
+                    part->sh.ctx.host->requestRedraw();
+            });
+        };
+        if (sh.ctx.settings != nullptr && host() != nullptr)
+            for (const int k : {kPreview, kPreviewVolume})
+                setting(k, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[static_cast<std::size_t>(k)], 0))));
+    }
     Shared& sh;
+    FolderCounts counts;
     std::vector<Node> nodes;
     std::vector<Row> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
@@ -176,6 +199,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         std::vector<Node> children;
         for (const auto& e : library().listNow(n.alias, sort))
             children.push_back(nodeOf(e, n.level + 1));
+        n.count = std::make_shared<std::string>(std::to_string(children.size()));
         if (children.empty())
         {
             Node empty;
@@ -298,11 +322,15 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             break;
         case kPreview:
             host()->preview().setEnabled(v != 0);
+            if (sh.ctx.settings != nullptr)
+                sh.ctx.settings->set("browse.preview", 0, static_cast<float>(v != 0));
             break;
         case kPreviewVolume:
             if (sh.ctx.engine != nullptr)
                 sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewGain,
                                                 static_cast<float>(std::clamp(v, 0, 127)) / 127.0f);
+            if (sh.ctx.settings != nullptr)
+                sh.ctx.settings->set("browse.previewVolume", 0, static_cast<float>(v));
             break;
         case kLoadTo:
             loadTo = std::clamp(v, 0, 2);
@@ -407,12 +435,26 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 else
                 {
                     std::erase_if(part->nodes, [&file](const Node& item) { return ! item.folder && item.file == file; });
+                    for (auto& folder : part->nodes)
+                        if (folder.folder && folder.file == file.parent_path())
+                            folder.count.reset();
                     part->focusRow(-1);
                     part->view.focusRow = -1;
                     ++part->view.focusSerial;
                 }
             }
         });
+    }
+
+    bool chop(int row)
+    {
+        if (! validRow(row) || ! sh.ctx.openChop)
+            return false;
+        const auto& node = nodes[static_cast<std::size_t>(row)];
+        if (node.folder || node.message || ! node.readable)
+            return false;
+        host()->preview().stop();
+        return sh.ctx.openChop(node.file);
     }
 
     const gui::screens::BrowseView* fill()
@@ -546,6 +588,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
     });
     on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, c.b, c.c); });
     on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
+    on("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {
         return domain::unloadSample(p.sh.bus(), p.sh.scene(), c.a & (base::kTracks - 1));
     });

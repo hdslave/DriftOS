@@ -1,0 +1,292 @@
+// PLATE REVERB (fx/effects/PlateReverb.*; ported from tristantinus's SP-16 APP, its own code): sample for sample the
+// original's plate at 44.1 kHz (ROOM SIZE glide and DECAY ramp included), its lines sized for the rate (the original's
+// sizes at 44.1 kHz, the same tail at 48 and 96 kHz), the idle gate (zero in gives exact zeros out: fresh, after
+// kClearState and once the tail has died), DECAY and ROOM SIZE, a decorrelated stereo tail, and the knob set.
+#include "unit/fx/FxTestUtil.h"
+
+#include "fx/EffectRegistry.h"
+#include "fx/Knobs.h"
+#include "fx/effects/PlateReverb.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+using Catch::Approx;
+using fx::PlateReverb;
+
+namespace
+{
+constexpr int N = base::kBlockFrames;
+
+// PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE as 0 … 1; prepared, set, then reset (a slot switched in).
+PlateReverb make(float pre, float size, float decay, float damping, float tone, double fs = 44100.0)
+{
+    PlateReverb p;
+    p.prepare(fs, N);
+    p.setParam(0, pre);
+    p.setParam(1, size);
+    p.setParam(2, decay);
+    p.setParam(3, damping);
+    p.setParam(4, tone);
+    p.reset();
+    return p;
+}
+
+void block(PlateReverb& p, std::vector<float>& l, std::vector<float>& r, std::size_t at, double fs = 44100.0)
+{
+    p.process(l.data() + at, r.data() + at, fxtest::context(fs));
+}
+
+// The same deterministic noise as the reference run: an LCG, 24 bits to −1 … 1.
+struct Noise
+{
+    std::uint32_t s = 12345u;
+    float next()
+    {
+        s = s * 1664525u + 1013904223u;
+        return static_cast<float>(static_cast<std::int32_t>(s >> 8)) / 8388608.0f - 1.0f;
+    }
+};
+
+// An impulse (both channels) at sample 0, `seconds` of output.
+void impulse(PlateReverb& p, double fs, double seconds, std::vector<float>& l, std::vector<float>& r)
+{
+    const auto blocks = static_cast<std::size_t>(seconds * fs / N) + 1;
+    l.assign(blocks * N, 0.0f);
+    r.assign(blocks * N, 0.0f);
+    l[0] = r[0] = 0.5f;
+    for (std::size_t b = 0; b < blocks; ++b)
+        block(p, l, r, b * N, fs);
+}
+
+double energy(const std::vector<float>& l, const std::vector<float>& r, std::size_t a, std::size_t b)
+{
+    double e = 0;
+    for (std::size_t i = a; i < b && i < l.size(); ++i)
+    {
+        const auto x = static_cast<double>(l[i]), y = static_cast<double>(r[i]);
+        e += x * x + y * y;
+    }
+    return e;
+}
+
+// Seconds until the tail's energy (in 10 ms windows) has fallen 40 dB below its loudest window.
+double fall40(const std::vector<float>& l, const std::vector<float>& r, double fs)
+{
+    const auto w = static_cast<std::size_t>(0.01 * fs);
+    double peak = 0;
+    for (std::size_t a = 0; a + w <= l.size(); a += w)
+        peak = std::max(peak, energy(l, r, a, a + w));
+    std::size_t last = 0;
+    for (std::size_t a = 0; a + w <= l.size(); a += w)
+        if (energy(l, r, a, a + w) >= peak * 1e-4)
+            last = a + w;
+    return static_cast<double>(last) / fs;
+}
+} // namespace
+
+TEST_CASE("fx.platereverb: the original's plate sample for sample at 44.1 kHz (glide and ramp included)",
+          "[fx][platereverb]")
+{
+    // The reference values are the original's output for this run (its own code, compiled as published with this
+    // project's -ffp-contract=off, MIX 100 so its output is the wet signal): noise for 4096 samples, then silence;
+    // ROOM SIZE 50 → 80 at block 100 (a glide), DECAY 70 → 40, DAMPING 30 → 60 and TONE 80 → 50 at block 450. The
+    // port matched it bit for bit (44.1 and 48 kHz); the margin allows another compiler's rounding.
+    struct Ref
+    {
+        int at;
+        float l, r;
+    };
+    constexpr Ref kRef[] = {{2047, -0.0439497158f, 0.0311090276f},   {4095, 0.130802155f, -0.0351037011f},
+                            {5000, -0.0221631154f, -0.0332291909f},  {6400, 0.113418221f, -0.0192381851f},
+                            {6500, -0.20270279f, 0.0417524688f},     {9000, 0.0098019056f, 0.131594673f},
+                            {12000, -0.0807539225f, -0.00367238023f}, {20000, -0.00746559398f, -0.0533889718f},
+                            {25000, 0.0161858182f, -0.0440243557f},  {28800, -0.0484627075f, 0.0538263507f},
+                            {29000, 0.00596206589f, -0.0115340315f}, {33000, -0.0206085946f, -0.0553340092f},
+                            {44799, -0.00448706048f, 0.0130581316f}};
+    constexpr int kBlocks = 700;
+    std::vector<float> l(kBlocks * N, 0.0f), r(kBlocks * N, 0.0f);
+    Noise n;
+    for (int i = 0; i < 4096; ++i)
+    {
+        l[static_cast<std::size_t>(i)] = 0.5f * n.next();
+        r[static_cast<std::size_t>(i)] = 0.5f * n.next();
+    }
+    auto p = make(0.25f, 0.5f, 0.7f, 0.3f, 0.8f);
+    for (int b = 0; b < kBlocks; ++b)
+    {
+        if (b == 100)
+            p.setParam(1, 0.8f);
+        if (b == 450)
+        {
+            p.setParam(2, 0.4f);
+            p.setParam(3, 0.6f);
+            p.setParam(4, 0.5f);
+        }
+        block(p, l, r, static_cast<std::size_t>(b * N));
+    }
+    for (const auto& x : kRef)
+    {
+        INFO("sample " << x.at);
+        CHECK(l[static_cast<std::size_t>(x.at)] == Approx(x.l).margin(1e-6));
+        CHECK(r[static_cast<std::size_t>(x.at)] == Approx(x.r).margin(1e-6));
+    }
+    float early = 0; // PRE DELAY 25 = 882 samples: nothing (but the denormal guard's residue) before it
+    for (int i = 0; i < 564; ++i)
+        early = std::max(early, std::fabs(l[static_cast<std::size_t>(i)]));
+    CHECK(early < 1e-15f);
+    CHECK(energy(l, r, 0, l.size()) == Approx(356.957807).epsilon(1e-6)); // the reference run's total
+}
+
+TEST_CASE("fx.platereverb: lines sized for the rate: the original's at 44.1 kHz, the same tail at 48 and 96 kHz",
+          "[fx][platereverb]")
+{
+    // 44.1 kHz: PRE 4096 + four diffusers × 1024 + per branch 2048 + 8192 + 8192 + 8192 (the original's fixed sizes)
+    CHECK(make(0, 0.5f, 0.5f, 0.3f, 0.8f).lineFloats() == 4096u + 4u * 1024u + 2u * (2048u + 3u * 8192u));
+    // PRE DELAY 100 is 80 ms at every rate (the original's fixed 4096-sample line held 46 ms at 96 kHz)
+    for (double fs : {44100.0, 48000.0, 96000.0})
+    {
+        INFO("fs " << fs);
+        CHECK(make(1, 0.5f, 0.5f, 0.3f, 0.8f, fs).preDelaySamples() == static_cast<int>(0.08f * static_cast<float>(fs)));
+    }
+    // ROOM SIZE 100, DECAY 90: the longest tank (its first line is 8618 samples at 48 kHz, past the original's 8192)
+    std::vector<float> l, r;
+    double t44 = 0;
+    for (double fs : {44100.0, 48000.0, 96000.0})
+    {
+        INFO("fs " << fs);
+        auto p = make(0, 1, 0.9f, 0.3f, 0.8f, fs);
+        impulse(p, fs, 12.0, l, r);
+        const double t = fall40(l, r, fs);
+        if (fs == 44100.0)
+            t44 = t;
+        CHECK(t > 2.0);
+        CHECK(t == Approx(t44).epsilon(0.03));
+    }
+}
+
+TEST_CASE("fx.platereverb: zero in gives exact zeros out: fresh, after kClearState, and once the tail has died",
+          "[fx][platereverb]")
+{
+    std::vector<float> l(200 * N, 0.0f), r(200 * N, 0.0f);
+    auto p = make(0, 0.5f, 0.5f, 0.3f, 0.8f);
+    CHECK(p.asleep());
+    for (int b = 0; b < 4; ++b)
+        block(p, l, r, static_cast<std::size_t>(b * N));
+    for (float v : l)
+        CHECK(v == 0.0f);
+    CHECK(p.asleep());
+    // a click wakes it; kClearState mid-tail: the next silent block is exact zeros
+    l.assign(l.size(), 0.0f);
+    r.assign(r.size(), 0.0f);
+    l[0] = r[0] = 0.5f;
+    for (int b = 0; b < 40; ++b)
+        block(p, l, r, static_cast<std::size_t>(b * N));
+    CHECK_FALSE(p.asleep());
+    CHECK(energy(l, r, 20 * N, 40 * N) > 1e-4);
+    p.setOption(fx::kClearState, 1);
+    block(p, l, r, 40 * N);
+    for (int i = 40 * N; i < 41 * N; ++i)
+        CHECK(l[static_cast<std::size_t>(i)] == 0.0f);
+    CHECK(p.asleep());
+    // the tail dies on its own: DECAY 0, a click, then silence: asleep within 0.5 s + the tail, exact zeros after
+    auto q = make(0, 0.5f, 0.0f, 0.3f, 0.8f);
+    std::vector<float> ql, qr;
+    impulse(q, 44100.0, 3.0, ql, qr);
+    CHECK(q.asleep());
+    const auto tail = static_cast<std::size_t>(2.5 * 44100.0);
+    CHECK(energy(ql, qr, tail, ql.size()) == 0.0);
+    CHECK(energy(ql, qr, 0, tail) > 1e-4);
+}
+
+TEST_CASE("fx.platereverb: DECAY lengthens the tail, ROOM SIZE glides, L and R are decorrelated", "[fx][platereverb]")
+{
+    std::vector<float> l, r;
+    double t[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        auto p = make(0, 0.5f, i == 0 ? 0.3f : 0.8f, 0.3f, 0.8f);
+        impulse(p, 44100.0, 8.0, l, r);
+        t[i] = fall40(l, r, 44100.0);
+    }
+    CHECK(t[1] > 2.0 * t[0]);
+    CHECK(PlateReverb::feedbackOf(0) == Approx(0.25f));
+    CHECK(PlateReverb::feedbackOf(1) == Approx(0.95f));
+
+    // decorrelated: the tail's L / R correlation is small
+    double lr = 0, ll = 0, rr = 0;
+    for (std::size_t i = 4410; i < 44100; ++i)
+    {
+        const auto a = static_cast<double>(l[i]), b = static_cast<double>(r[i]);
+        lr += a * b;
+        ll += a * a;
+        rr += b * b;
+    }
+    CHECK(std::fabs(lr / std::sqrt(ll * rr)) < 0.5);
+
+    // ROOM SIZE 0 → 100 while ringing: the scale moves at most 0.8·k/1.5 per second, reaching 1.2·k in ≈ 1.5 s
+    auto p = make(0, 0.0f, 0.8f, 0.3f, 0.8f);
+    const float k = 44100.0f / 29761.0f, step = k * 0.8f / 1.5f * N / 44100.0f;
+    std::vector<float> bl(N, 0.0f), br(N, 0.0f);
+    bl[0] = br[0] = 0.5f;
+    p.process(bl.data(), br.data(), fxtest::context());
+    CHECK(p.roomScale() == Approx(0.4f * k));
+    p.setParam(1, 1.0f);
+    float last = p.roomScale(), widest = 0;
+    int blocks = 0;
+    while (p.roomScale() < 1.2f * k - 1e-5f && blocks < 2000)
+    {
+        bl.assign(N, 0.0f);
+        br.assign(N, 0.0f);
+        p.process(bl.data(), br.data(), fxtest::context());
+        widest = std::max(widest, p.roomScale() - last);
+        last = p.roomScale();
+        ++blocks;
+    }
+    CHECK_FALSE(p.asleep());
+    CHECK(widest <= step * 1.0001f);
+    CHECK(blocks * N / 44100.0 == Approx(1.5).margin(0.01));
+}
+
+TEST_CASE("fx.platereverb: the knob set, the descriptor and every FX slot", "[fx][platereverb]")
+{
+    const auto* d = fx::EffectRegistry::builtin().find("platereverb");
+    REQUIRE(d != nullptr);
+    CHECK(d->name == "PLATE REVERB");
+    CHECK(d->visual == "decayCurve");
+    CHECK(d->slots == fx::kAllSlotKinds);
+    for (const std::uint8_t slot : {fx::kSlotInsert, fx::kSlotSend, fx::kSlotMaster})
+    {
+        const auto* set = fx::effectParams("platereverb", slot);
+        REQUIRE(set != nullptr);
+        REQUIRE(set->params.size() == 6);
+        CHECK(set->options.empty());
+    }
+    const auto& set = *fx::effectParams("platereverb", fx::kSlotInsert);
+    const char* labels[] = {"PRE DELAY", "ROOM SIZE", "DECAY", "DAMPING", "TONE", "MIX RATIO"};
+    const float defaults[] = {0.0f, 0.5f, 0.5f, 0.3f, 0.8f, 0.3f};
+    for (int k = 0; k < 6; ++k)
+    {
+        const auto* p = fx::paramByK(set, k);
+        REQUIRE(p != nullptr);
+        CHECK(p->label == labels[k]);
+        CHECK(fx::defaultFor(*p, fx::kSlotInsert) == Approx(defaults[k]));
+    }
+    CHECK(fx::defaultFor(*fx::paramByK(set, 5), fx::kSlotSend) == Approx(1.0f));
+    CHECK(fx::defaultFor(*fx::paramByK(set, 5), fx::kSlotMaster) == Approx(0.5f));
+    char b[32];
+    fx::paramByK(set, 0)->format(1.0f, b, sizeof b);
+    CHECK(std::string(b) == "80.0 ms");
+    fx::paramByK(set, 0)->format(0.25f, b, sizeof b);
+    CHECK(std::string(b) == "20.0 ms");
+    CHECK(PlateReverb::preDelayMs(0.25f) == Approx(20.0f));
+    fx::paramByK(set, 1)->format(0.5f, b, sizeof b);
+    CHECK(std::string(b) == "50");
+    fx::paramByK(set, 5)->format(0.3f, b, sizeof b);
+    CHECK(std::string(b) == "30 %");
+}

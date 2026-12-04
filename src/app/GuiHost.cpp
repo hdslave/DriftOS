@@ -13,9 +13,11 @@
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/Screens.h"
 #include "hal/Platform.h"
+#include "model/MuteLayers.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -145,6 +147,20 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         });
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform);
     surface_->exitToBootmenu = context_.exitToBootmenu;
+    context_.motionGesture = [this](std::string_view key, base::Scope scope, double value) {
+        surface_->motionGesture(key, scope, value);
+    };
+    values_.motionGesture = context_.motionGesture;
+    values_.muteMemory = [this] {
+        return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));
+    };
+    context_.motionMoving = [this](int scene, int pattern, int track, std::string_view key) {
+        return surface_->recorder().moving(scene, pattern, track, key);
+    };
+    values_.motionMoving = context_.motionMoving;
+    values_.motionTaken = [this](int scene, int pattern, int track, std::string_view key) {
+        return surface_->recorder().takenOver(scene, pattern, track, key);
+    };
     registerAreas(router_, context_);
 }
 
@@ -211,7 +227,7 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))
         return;
-    shell_->dispatch(e, nowMs);
+    surface_->control(e, nowMs); // update direct-pad capture as soon as a touch opens or closes an editor
 }
 
 bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)
@@ -259,10 +275,19 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         engine_->collect();
         feed = engine_->feed();
         supplyFeeds(shell_->feeds(), feed);
+        shell_->feeds().pollMidi(nowMs);
     }
     fillUiState(state, bus_.project(), live ? &feed : nullptr,
                 static_cast<const gui::popups::InputSourcesView*>(router_.view(gui::popups::kInputSourcesView)));
     pattern_ = state.pattern - 1;
+    for (int t = 0; t < base::kTracks; ++t) // a tile's M badge: REC colour while a move records, dim while taken over
+        if (auto& s = state.tracks[static_cast<std::size_t>(t)]; s.motion != 0)
+        {
+            const auto& rec = surface_->recorder();
+            s.motion = rec.moving(state.scene - 1, pattern_, t, {})     ? 3
+                       : rec.takenOver(state.scene - 1, pattern_, t, {}) ? 4
+                                                                         : s.motion;
+        }
     const bool input = surface_->frame(nowMs, live ? &feed : nullptr);
     router_.frame(nowMs);
     if (context_.power != nullptr)

@@ -2,7 +2,9 @@
 // Template full, context bar TRACK TYPE + BYPASS. The TrackPanel: identity block (chip, type / stretch / loop badges,
 // name — the HOME tile header; at its right end the small MUTE button toggling track.muteMode between SOUND = STOP
 // SOUND and STEPS = STOP STEPS), four header action slots, six fixed ModuleCard slots per track type with connectors
-// only between chain neighbours, the wide SEQUENCE card and under it the MOTION bar (a tap opens the MOTION page).
+// only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
+// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the MOTION bar (a tap
+// opens the MOTION page).
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
@@ -20,11 +22,18 @@
 //     its own, the sample's name follows in text-3) ends in a pencil. A tap on the row, or the rotary on it (after the
 //     MUTE MODE button) and a push, opens the TRACK NAME dialog (≤ 16 characters, empty = the sample's name again;
 //     the view track.name, one undo step). Every track type has the row.
+//   - MIDI FX (MIDI, AS-1 and PLUGIN tracks, the view midiFx.slots): the SEQUENCE card leaves room for three tiles
+//     MIDI FX1–FX3 (the slot's effect and its values in short; BYPASS; OFF while the current pattern plays the steps
+//     dry). The first tap binds the strip to the slot's values (gui/screens/midifx/MidiFxKnobs.h), the second opens the
+//     MIDI FX page on that slot (midiFx.select, track.midiFx); BYPASS mode: a tap toggles the slot's bypass.
 // v2: the FX slots, the sample overview and the recorded motion come through views (fx.slots, samples, motion), FX
 // bypass through the fx.toggleBypass command; the popups (track.type, the MIDI pickers) are opened by id.
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/midifx/MidiFxKnobs.h"
+#include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/trackmenu/FxIconMotion.h"
 #include "gui/screens/trackmenu/TrackNameView.h"
 
 #include "gui/popups/InputSourcesView.h"
@@ -40,6 +49,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/MidiMix.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -69,6 +79,13 @@ constexpr int kCards = base::kKnobs + 1; // the longest module chain
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
+// With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
+constexpr RectF kSequenceMidiFx {48, 448, 560, 88};
+constexpr int kMidiFxSlots = params::midifx::kSlots;
+constexpr RectF midiFxTile(int slot) noexcept
+{
+    return {616 + 208 * static_cast<float>(slot), 448, 200, 88};
+}
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
 constexpr RectF kFreeze{288, 162, 148, 42};
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
@@ -146,6 +163,7 @@ constexpr Card kFx1 {"fx1", "FX1 : NONE", Thumb::Effect, "track.fx1", nullptr};
 constexpr Card kFx2 {"fx2", "FX2 : NONE", Thumb::Effect, "track.fx2", nullptr};
 constexpr Card kFx3 {"fx3", "FX3 : NONE", Thumb::Effect, "track.fx3", nullptr};
 constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
+constexpr Card kMidiMixer {"mixer", "MIDI MIXER", Thumb::Mixer, "mixer", &kMidiMixStrip};
 constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
 constexpr Card kNote {"note", "NOTE", Thumb::Keys, "track.note", &kNoteStrip};
 constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &kCc1Strip, false, 1};
@@ -167,7 +185,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
     // Midi
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -184,7 +202,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      3},
     // Instrument (AS-1 profile, MID-060)
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -217,14 +235,15 @@ constexpr int kAs1Programs = 99;
 // Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, the MUTE MODE button and the name row. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
-              kNameItem = kMuteItem + 1, kFreezeItem = kNameItem + 1, kLastItem = kFreezeItem;
-constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, 0, 1, 2,  3,        4,
-                               5,           6,         7,         8, 9, 10, kSeqItem, kMotionItem};
+              kNameItem = kMuteItem + 1, kFreezeItem = kNameItem + 1;
+constexpr int kMidiFx0 = kFreezeItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
+constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
+                               kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
 public:
-    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host)
+    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host)
     {
         if (host_ != nullptr)
         {
@@ -248,6 +267,7 @@ public:
         {
             mode_ = mode;
             focus_ = chain().openFocus;
+            boundFocus_ = -2;
         }
         if (const auto* v = mode_ == kPluginMode ? h.viewAs<PluginPageView>("plugin.page") : nullptr)
             pluginChanges_ = v->changes; // drawn with these values (the strip too, whatever holds the focus)
@@ -262,33 +282,58 @@ public:
             action(dl, ctx, s, c.actions[static_cast<std::size_t>(s)], focus_ == s);
         const auto lockMask = lockedCards();
         drawnMixerLevel_ = mixerLevel();
+        drawnMidi_ = h.feeds().midi(t);
+        fxFrame(ctx.nowMs); // ANIMATED FX ICONS: this frame's poses of the FX cards' icons
         for (int s = 0; s < cardCount(); ++s)
             ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
         for (int s = 0; s < cardCount() - 1; ++s)
             if (c.links & (1u << s))
                 ModuleCard::connector(dl, ctx, s, compactCards());
         sequence(dl, ctx, c.sequence);
+        if (const auto* v = midiFx())
+        {
+            drawnMidiFx_ = v->changes + 1;
+            for (int s = 0; s < kMidiFxSlots; ++s)
+                midiFxTileDraw(dl, ctx, *v, s);
+        }
         motionBar(dl, ctx, c.sequence, colour);
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         if (host_ == nullptr)
             return false;
+        if (fxDirty(nowMs))
+            return true;
         const auto& st = host_->state();
         if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
-            mixerLevel() != drawnMixerLevel_)
+            mixerLevel() != drawnMixerLevel_ || host_->feeds().midi(st.selectedTrack) != drawnMidi_)
             return true;
+        if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
+            return true; // the MIDI FX tiles
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
         return (mode_ == kPluginMode && drawnFreeze_ != freezeState()) ||
                (v != nullptr && v->changes != pluginChanges_); // the plug-in's values on the strip
     }
 
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
-    const ColumnSpec* stripSpec(std::string_view key) const override { return knobs_.stripSpec(key); }
-    void stripColumn(int column0, ParamColumnModel& c) const override { knobs_.stripColumn(column0, c); }
-    bool stripTurn(int column0, const ColumnSpec&, int detents, bool fine) override
+    const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        return MidiFxKnobs::isKey(key) ? midiFxKnobs_.stripSpec(key) : knobs_.stripSpec(key);
+    }
+    void stripColumn(int column0, ParamColumnModel& c) const override
+    {
+        if (midiFxKnobs_.stripColumn(c))
+            return;
+        if (boundStrip_ == &kMidiMixStrip)
+            midiMixReadout(*host_, column0, c, mixLabels_);
+        else
+            knobs_.stripColumn(column0, c);
+    }
+    bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
+    {
+        if (midiFxKnobs_.stripTurn(spec, detents, fine))
+            return true;
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
     }
 
@@ -354,8 +399,9 @@ private:
 
     RectF itemRect(int i) const noexcept
     {
-        return i < kCard0         ? actionRect(i)
-               : i == kSeqItem    ? kSequence
+        return i < kCard0          ? actionRect(i)
+               : i == kSeqItem    ? sequenceRect()
+               : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
                : i == kFreezeItem ? kFreeze
@@ -371,6 +417,8 @@ private:
             return mode_ == kPluginMode && freezeState() != PluginFreezeState::Empty;
         if (i == kMuteItem || i == kNameItem)
             return true;
+        if (i >= kMidiFx0)
+            return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
         if (i == kSeqItem || i == kMotionItem)
@@ -423,6 +471,8 @@ private:
             return nullptr;
         if (i == kNameItem)
             return &kNameStrip;
+        if (i >= kMidiFx0)
+            return midiFxKnobs_.strip(i - kMidiFx0);
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
         if (isFx(cd.id))
             return fxStrip(fxSlot(cd.id));
@@ -441,7 +491,10 @@ private:
             strip.columns = v.columns;
             strip.shiftColumns = v.shiftColumns;
             if (std::any_of(v.shiftColumns.begin(), v.shiftColumns.end(), [](auto key) { return ! key.empty(); }))
+            {
                 strip.shiftTab = fxShiftTab(slot);
+                strip.shiftFine = v.shiftFine;
+            }
         }
         return &strip;
     }
@@ -466,12 +519,15 @@ private:
     {
         const auto key = fxKey();
         const StripSpec* plugin = pluginFocused() ? knobs_.strip() : nullptr;
-        if (focus_ == boundFocus_ && key == boundFx_ && plugin == boundPlugin_)
+        // A MIDI FX tile follows its slot (a new effect, SYNC / MODE): a new strip object (MidiFxKnobs).
+        const StripSpec* midi = focus_ >= kMidiFx0 && midiFx() != nullptr ? midiFxKnobs_.strip(focus_ - kMidiFx0) : nullptr;
+        if (focus_ == boundFocus_ && key == boundFx_ && plugin == boundPlugin_ && midi == boundMidiFx_)
             return;
         boundFocus_ = focus_;
         boundFx_ = key;
         boundPlugin_ = plugin;
-        boundStrip_ = plugin != nullptr ? plugin : stripOf(focus_);
+        boundMidiFx_ = midi;
+        boundStrip_ = plugin != nullptr ? plugin : (midi != nullptr ? midi : stripOf(focus_));
         host_->bindStrip(boundStrip_);
     }
     // UI-221: the bypass of a card (a parameter or an FX slot); empty = not bypassable. A MIDI / AS-1 track bypasses
@@ -515,6 +571,14 @@ private:
     }
     bool toggleBypass(int i)
     {
+        if (state().bypassMode && i >= kMidiFx0)
+        {
+            const auto* v = midiFx();
+            if (v == nullptr || v->slots[static_cast<std::size_t>(i - kMidiFx0)].type == 0)
+                return false;
+            host_->command({"midiFx.toggleBypass", i - kMidiFx0});
+            return true;
+        }
         if (! state().bypassMode || ! bypassable(i))
             return false;
         const auto id = bypassId(i);
@@ -559,6 +623,13 @@ private:
             askName();
             return;
         }
+        if (i >= kMidiFx0) // the MIDI FX page on this slot
+        {
+            host_->command({"midiFx.select", i - kMidiFx0});
+            if (host_->open("track.midiFx"))
+                s_returnFocus = i;
+            return;
+        }
         if (i < kCard0)
         {
             const auto& a = c.actions[static_cast<std::size_t>(i)];
@@ -579,6 +650,50 @@ private:
             opens = "plugin.select"; // nothing to show yet: the list
         if (! opens.empty() && host_->open(opens))
             s_returnFocus = i; // BACK returns with the focus on this module
+    }
+
+    // The MIDI FX tiles' view: MIDI, AS-1 and PLUGIN tracks (null: another type, or no app behind the screen).
+    const MidiFxSlotsView* midiFx() const
+    {
+        if (host_ == nullptr || (mode_ != 1 && mode_ != 3 && mode_ != kPluginMode) || ! chain().sequence)
+            return nullptr;
+        const auto* v = host_->viewAs<MidiFxSlotsView>(kMidiFxView);
+        return v != nullptr && v->takes ? v : nullptr;
+    }
+    RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+
+    // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
+    // warn at the right (the name in text-3 then); BYPASS mode: the dashed warn outline on a slot that holds an effect.
+    void midiFxTileDraw(DrawList& dl, const UiContext& ctx, const MidiFxSlotsView& v, int s) const
+    {
+        const auto& p = ctx.palette;
+        const auto r = midiFxTile(s);
+        const auto& slot = v.slots[static_cast<std::size_t>(s)];
+        const bool focused = focus_ == kMidiFx0 + s && state().stepHeld == 0;
+        const auto* d = params::midifx::def(slot.type);
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focused);
+        dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text2,
+                kMidiFxTitles[static_cast<std::size_t>(s)]);
+        if (d != nullptr && (slot.bypass || v.patternOff))
+            dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, p.warn,
+                    slot.bypass ? std::string_view("BYPASS") : std::string_view("OFF"));
+        const bool dim = d == nullptr || slot.bypass || v.patternOff;
+        dl.text(r.x + 16, r.y + 46, Align::Left, TextStyleId::BodyStrong, dim ? p.text3 : p.text1,
+                d == nullptr ? std::string_view("NONE") : d->rowName);
+        if (d != nullptr)
+        {
+            auto& text = midiFxSummary_[static_cast<std::size_t>(s)];
+            const int n = params::midifx::summary(text.data(), static_cast<int>(text.size()), d->type, slot.values);
+            if (n > 0)
+                dl.text(r.x + 16, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
+        }
+        if (state().bypassMode && d != nullptr)
+            ModuleCard::dashedRect(dl, r, p.warn);
+        if (focused)
+        {
+            draw::focusRing(dl, p, r, tk::radiusM);
+            ModuleCard::cornerTriangle(dl, r, p.accent);
+        }
     }
 
     // The selected track holds a plug-in in this scene (installed or not).
@@ -667,7 +782,11 @@ private:
         m.compact = compactCards();
         m.colour = colour;
         if (cd.thumb == Thumb::Mixer)
+        {
             m.meterHalfDb = drawnMixerLevel_;
+            m.midiMixer = mode_ == 1 || mode_ == 3;
+            m.activity = drawnMidi_;
+        }
         if (cd.id.empty())
         {
             m.state = ModuleCardModel::State::Empty;
@@ -748,6 +867,8 @@ private:
             e.releaseS = e.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm, stockTiming);
         }
         m.bypassed = bypassedCard(kCard0 + s);
+        if (isFx(cd.id))
+            m.motion = fxPose(fxSlot(cd.id));
         m.bypassable = st.bypassMode && bypassable(kCard0 + s);
         return m;
     }
@@ -984,7 +1105,7 @@ private:
     void sequence(DrawList& dl, const UiContext& ctx, bool present) const
     {
         const auto& p = ctx.palette;
-        const auto r = kSequence;
+        const auto r = sequenceRect();
         if (! present)
         {
             ModuleCard::dashedRect(dl, r, p.border);
@@ -1007,7 +1128,16 @@ private:
             draw::vline(dl, ix + iw * static_cast<float>(k) / kTicks, r.y + (tall ? 56 : 62), r.y + 72,
                         tall ? p.borderStrong : p.border);
         }
-        // The triggers of the shown bar come from the pattern; none are drawn here.
+        // The triggers of the shown bar come from the pattern; none are drawn here. MOTION RECORD's recorded movement
+        // (ported from tristantinus's SP-16 APP, its own design): a 2 lpx accent line under each step of the shown bar
+        // that holds a point of an ON lane.
+        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps != 0)
+        {
+            const int bar = state().shownBar & 3;
+            for (int i = 0; i < kSteps; ++i)
+                if ((mv->recordedSteps >> (bar * kSteps + i) & 1u) != 0)
+                    dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
+        }
         if (focus_ == kSeqItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
@@ -1031,7 +1161,7 @@ private:
         dl.text(r.x + 24, cy, Align::Left, TextStyleId::Label, p.text1, "MOTION");
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
-        const int params = mv != nullptr ? std::popcount(mv->lanes) : 0;
+        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) : 0;
         const std::uint64_t stepMask = mv == nullptr ? 0
                                        : length >= base::kStepsPerPattern ? mv->stepsMask
                                                       : mv->stepsMask & ((std::uint64_t {1} << length) - 1);
@@ -1064,21 +1194,132 @@ private:
         }
     }
 
+    // --- ANIMATED FX ICONS (UTILITY › DISPLAY; FxIconMotion.h) ------------------------------------------------------
+    // The FX cards' icons move only with the setting on, while the transport plays or within half a second of the
+    // track sounding; a bypassed or empty slot stays still. The poses step every 50 ms (≤ 20 a second, so the frame
+    // diff redraws the icons no more often) and each slot's phase advances by its effect's rate over the step (at most
+    // 0.1 s, after a stall), so a rate change never jumps. Off, or with the TRACK MENU closed, nothing runs.
+    static constexpr double kFxStepMs = 50, kFxSoundingMs = 500, kFxMaxStepS = 0.1;
+    // A track's last trigger: a pad press (the shell's) or a step or MIDI note (the engine's feed), as HOME flashes.
+    double fxLastHitMs(int track1Based) const noexcept
+    {
+        const auto& s = host_->state().tracks[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
+        return std::max(s.lastHitMs, host_->feeds().lastHitMs(track1Based));
+    }
+    bool fxSounding(double nowMs) const noexcept
+    {
+        const auto& st = host_->state();
+        return st.playing || nowMs - fxLastHitMs(st.selectedTrack) < kFxSoundingMs;
+    }
+    bool fxAnyLive() const noexcept
+    {
+        for (int u = 0; u < base::kInsertsPerTrack; ++u)
+            if (const auto& v = fxView(base::insertFxSlot(u)); ! fxIsNone(v.effect) && ! v.bypass)
+                return true;
+        return false;
+    }
+    void fxFrame(double nowMs) const
+    {
+        fxAnimOn_ = host_->values().get("ui.fxIconAnim", 0) >= 0.5f;
+        fxMoving_ = fxAnimOn_ && fxSounding(nowMs);
+        if (! fxMoving_)
+        {
+            fxStep_ = -1;
+            return;
+        }
+        const double step = std::floor(nowMs / kFxStepMs);
+        if (step == fxStep_)
+            return; // the poses of this step
+        const double dt = fxStep_ < 0 ? 0 : std::min(kFxMaxStepS, (nowMs - fxStepMs_) / 1000);
+        fxStep_ = step;
+        fxStepMs_ = nowMs;
+        for (int u = 0; u < base::kInsertsPerTrack; ++u)
+        {
+            const auto i = static_cast<std::size_t>(u);
+            const auto& v = fxView(base::insertFxSlot(u));
+            fxLive_[i] = ! fxIsNone(v.effect) && ! v.bypass;
+            if (! fxLive_[i])
+                continue;
+            const auto drive = fxDrive(v, nowMs);
+            // 12 whole cycles of every motion (the delay's sequence is 3), so the wrap is seamless
+            fxPhase_[i] = std::fmod(fxPhase_[i] + static_cast<double>(drive.hz) * dt, 12.0);
+            fxPose_[i] = fxIconMotion(iconIdFor(v.icon.empty() ? v.effect : v.icon), drive, fxPhase_[i], nowMs);
+        }
+    }
+    const IconMotion* fxPose(FxSlot slot) const noexcept
+    {
+        const auto i = static_cast<std::size_t>(base::insertFxUnit(slot));
+        return fxMoving_ && fxLive_[i] ? &fxPose_[i] : nullptr;
+    }
+    // A slot's drive: its page's visual model from the knob values (as the FX page reads them), the track's level and
+    // its last hit (the ducker's: its SOURCE track's).
+    FxIconDrive fxDrive(const FxSlotView& v, double nowMs) const
+    {
+        const auto& st = host_->state();
+        auto& values = host_->values();
+        const auto scope = st.trackScope();
+        auto knob = [&](std::string_view key)
+        {
+            const auto* spec = key.empty() ? nullptr : values.spec(key);
+            return spec == nullptr ? 0.0f : spec->normalised(values.get(key, scope));
+        };
+        fxvis::VisualInputs in;
+        for (std::size_t n = 0; n < v.columns.size(); ++n)
+        {
+            in.knob01[n] = knob(v.columns[n]);
+            in.knob01[n + base::kKnobs] = knob(v.shiftColumns[n]);
+        }
+        for (std::size_t n = 0; n < in.options.size() && n < v.options.size(); ++n)
+            if (const auto* spec = v.options[n].key.empty() ? nullptr : values.spec(v.options[n].key))
+                in.options[n] = static_cast<int>(std::lround(values.get(v.options[n].key, scope) - spec->minValue));
+        in.sync = v.sync;
+        in.bpm = std::strtod(st.bpm.text, nullptr);
+        if (in.bpm <= 0)
+            in.bpm = 120;
+        fxvis::VisualModel model;
+        fxvis::visualAdapter(v.visual, v.effect)(in, model);
+        model.sync = in.sync;
+        auto d = fxIconDrive(v.visual, model, in.bpm);
+        d.level = std::clamp((st.selected().levelDb + 60) / 60, 0.0f, 1.0f);
+        const int source = v.visual == "duckEnvelope" && in.options[1] >= 0 ? in.options[1] : st.selectedTrack - 1;
+        d.sinceHitMs = nowMs - fxLastHitMs((source & (base::kTracks - 1)) + 1); // TRANSIENT, DUCKER: steps too
+        return d;
+    }
+    bool fxDirty(double nowMs) const noexcept
+    {
+        if (! fxAnimOn_)
+            return false;
+        if (! fxSounding(nowMs))
+            return fxMoving_; // once more, to draw the icons still
+        return std::floor(nowMs / kFxStepMs) != fxStep_ && fxAnyLive();
+    }
+    mutable bool fxAnimOn_ = false, fxMoving_ = false;
+    mutable double fxStep_ = -1, fxStepMs_ = 0;
+    mutable std::array<bool, base::kInsertsPerTrack> fxLive_ {};
+    mutable std::array<double, base::kInsertsPerTrack> fxPhase_ {};
+    mutable std::array<IconMotion, base::kInsertsPerTrack> fxPose_ {};
+
     ScreenHost* host_;
     PluginKnobs knobs_;
     mutable PluginFreezeState drawnFreeze_ = PluginFreezeState::Empty;
+    MidiFxKnobs midiFxKnobs_;
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
     mutable std::uint32_t boundFx_ = 0;
     mutable const StripSpec* boundPlugin_ = nullptr;
+    mutable const StripSpec* boundMidiFx_ = nullptr;
+    mutable std::uint32_t drawnMidiFx_ = 0;
+    mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
     mutable const StripSpec* boundStrip_ = nullptr;
     mutable std::uint64_t pluginChanges_ = 0;
     mutable std::array<StripSpec, 2> fxStrips_ {};
     mutable std::array<char, 48> pluginTitle_ {};
     mutable int fxStripIndex_ = 0;
+    mutable MidiMeter drawnMidi_ {};
     mutable std::array<int, 2> drawnMixerLevel_ {-120, -120};
     mutable std::array<std::array<char, 40>, base::kInsertsPerTrack> fxTitle_ {};
     mutable SampleView view_ {};
     mutable std::array<FixedText<16>, 4> values_ {}; // lint-ok: text size. BANK SELECT / PROG CHANGE texts
+    mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<40> motionText_ {};
 };
 

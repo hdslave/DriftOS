@@ -340,7 +340,16 @@ private:
             host_->showSetting(std::move(request));
             return;
         }
-        host_->open(id); // the CC NUMBER list over the card's number parameter: "CC #n <name>" 0–127, current ✓
+        ListRequest request;
+        request.title = "MIDI CONTROLLER";
+        request.items = {{"CC NUMBER", {}, {}, 0}, {"INSTRUMENT GUIDE", {}, {}, 1}};
+        request.onChoose = [this, id, i](int, const ListItem& item) {
+            if (item.value == 0)
+                host_->open(id);
+            else
+                host_->command({"midi.guide", page_, i});
+        };
+        host_->showList(std::move(request));
     }
 
     ScreenHost* host_;

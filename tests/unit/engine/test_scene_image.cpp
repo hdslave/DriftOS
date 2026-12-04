@@ -58,6 +58,7 @@ model::Project makeProject()
             tr.seq.retriggerCount = 1 + (t & 7);
             tr.seq.offset = t - 4;
             tr.seq.transpose = s;
+            tr.seq.probability = 100 - 5 * t;
             tr.ampEnv.attack = 0.5;
             tr.ampEnv.volume = 90 + s;
             tr.playback.pitchCents = 100 * s + t;
@@ -87,6 +88,8 @@ TEST_CASE("scene.image: built from the model", "[engine][scene]")
     CHECK(im->tracks[5].retrig.count == 6);
     CHECK(im->tracks[0].offset24 == -4);
     CHECK(im->tracks[0].transpose == 2);
+    CHECK(im->tracks[0].probability == 100);
+    CHECK(im->tracks[6].probability == 70);
     CHECK(im->tracks[7].env.attack == 64);
     CHECK(im->tracks[7].env.velocity == 92);
     CHECK(im->tracks[7].playback.pitchCents == 207.0f);
@@ -146,6 +149,7 @@ TEST_CASE("scene.image: install fills the per-scene tables", "[engine][scene]")
         CHECK(e->router().settings(2, t).transpose == tr.transpose);
         CHECK(e->lfos().params(2, t) == tr.lfo);
         CHECK(e->perf().trackRetrig(2, t).count == tr.retrig.count);
+        CHECK(e->sequencer().trackProbability(2, t) == tr.probability);
         CHECK(e->playback(2, t).pitchCents == tr.playback.pitchCents);
         CHECK(e->envelope(2, t) == tr.env);
     }

@@ -51,6 +51,13 @@ struct Head
     bool fading() const noexcept { return fadeLeft > 0; }
 };
 
+// The voices' one sample reader (every read of a playing sample's frames goes through here: the heads below, the
+// GRAIN cloud): m ≤ 64 frames of `buf` from the signed position `pos` with the signed `step` into out[0] (out[1] too
+// for a stereo buffer; a mono one writes out[0] only). Rate ±1 on a whole frame copies; else `interp`. The caller
+// keeps the taps inside [−pad, frames + pad) (Sinc16 is checked).
+void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind interp, float* const out[2],
+                int m) noexcept;
+
 // Starts `h` on `buf` (retained) at the beginning of `region` (clamped here) with |rate| `step`.
 void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept;
 // Update a playing head’s region and direction without moving its source position.
@@ -63,6 +70,10 @@ void fadeHead(Head& h, int frames) noexcept;
 // Renders n ≤ 64 frames of `h` (pre-gain) into out[0], out[1] (mono buffers are copied to out[1]); frames after the
 // region end are zero. `scratch` (2 × 64 floats) holds the seam's second read. Does not apply the gain.
 void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) noexcept;
+
+// Moves `h` n frames on without reading (the GRAIN note's play position: loop wrap, region end): the frames played
+// before a non-looping region's end (n while it loops); `finished` as renderHead sets it.
+int skipHead(Head& h, int n) noexcept;
 
 // out[c][j] *= the fade's gain for the fading frames, zero after the fade; advances the fade (ending the head
 // when it reaches zero). Constant-gain heads are scaled by `gain` unless it is 1.

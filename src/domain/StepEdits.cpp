@@ -175,18 +175,26 @@ int clearAllLocks(edit::CommandBus& bus, TrackPattern at)
     return static_cast<int>(n);
 }
 
-std::uint64_t lockedSlots(const model::Pattern& p, int track, std::uint64_t* steps) noexcept
+std::uint64_t lockedSlots(const model::Pattern& p, int track, std::uint64_t* steps, std::uint64_t* high) noexcept
 {
+    constexpr int kWord = 64; // lint-ok: bits of one mask word, not a count
+    static_assert(model::kLockSlotCount <= 2 * kWord, "two words of slot bits");
     const auto t = static_cast<unsigned>(track & (base::kTracks - 1));
-    std::uint64_t slots = 0, at = 0;
+    std::uint64_t slots = 0, upper = 0, at = 0;
     for (const auto& l : p.locks)
         if (l.track == t && l.step < p.length)
         {
-            slots |= std::uint64_t {1} << static_cast<int>(l.slot);
+            const int s = static_cast<int>(l.slot);
+            if (s < kWord)
+                slots |= std::uint64_t {1} << s;
+            else if (s < 2 * kWord)
+                upper |= std::uint64_t {1} << (s - kWord);
             at |= std::uint64_t {1} << l.step;
         }
     if (steps != nullptr)
         *steps = at;
+    if (high != nullptr)
+        *high = upper;
     return slots;
 }
 
@@ -208,5 +216,50 @@ bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig en
         clearSteps(next, at.track, std::uint64_t {1} << step);
     commit(bus, at, std::move(next), "STEP", edit::Coalesce::No);
     return set;
+}
+
+// ---- POLYMETER
+void storeLoop(model::Pattern& p, int track, int start, int length) noexcept
+{
+    const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
+    const int first = std::clamp(start, 0, base::kStepsPerPattern - 1);
+    const int len = std::clamp(length, 1, base::kStepsPerPattern - first);
+    const bool whole = first == 0 && len == std::clamp(p.length, 1, base::kStepsPerPattern);
+    p.loops.start[t] = static_cast<std::uint8_t>(whole ? 0 : first);
+    p.loops.length[t] = static_cast<std::uint8_t>(whole ? 0 : len);
+}
+
+bool setTrackLoop(edit::CommandBus& bus, TrackPattern at, int start, int length)
+{
+    const auto& now = patternOf(bus.project(), at);
+    model::Pattern next = now;
+    storeLoop(next, at.track, start, length);
+    if (next == now)
+        return false;
+    commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes);
+    return true;
+}
+
+bool setTrackRate(edit::CommandBus& bus, TrackPattern at, model::TrackRate rate)
+{
+    const auto& now = patternOf(bus.project(), at);
+    const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    if (now.loops.rate[t] == rate)
+        return false;
+    model::Pattern next = now;
+    next.loops.rate[t] = rate;
+    commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes);
+    return true;
+}
+
+bool setLoopReset(edit::CommandBus& bus, TrackPattern at, model::PhaseReset reset)
+{
+    const auto& now = patternOf(bus.project(), at);
+    if (now.loops.reset == reset)
+        return false;
+    model::Pattern next = now;
+    next.loops.reset = reset;
+    commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes);
+    return true;
 }
 } // namespace domain

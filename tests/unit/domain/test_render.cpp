@@ -101,6 +101,22 @@ TEST_CASE("render: a stem hears only its track")
     CHECK(peak(run(*p, job, b).left, 0, 88200) < 1e-6f);
 }
 
+TEST_CASE("render: a physical output stem follows the scene's routing")
+{
+    Burst b(2000);
+    auto p = project();
+    auto& scene = p->scenes[0];
+    scene.routing.assignMode = model::AssignMode::EightChannel;
+    scene.tracks[0].output = model::OutputAssign::Out56;
+    Job job;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
+    job.output = Output::Out56;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) > 0.05f);
+    CHECK(fileFor(".", "Kit", job).filename() == "Kit_01_01_OUT5-6_1.wav");
+    job.output = Output::Out78;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
+}
+
 TEST_CASE("render: the arrangement until the song stops")
 {
     Burst b(2000);

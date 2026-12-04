@@ -11,6 +11,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string_view>
 
 namespace edit
 {
@@ -31,6 +33,19 @@ struct SampleLoad
 
 // False: nothing to do (an empty id, or the track already plays exactly this).
 bool assignSample(edit::CommandBus&, int scene, int track, const SampleLoad&);
+struct TrackSampleLoad
+{
+    int track;
+    SampleLoad sample;
+    std::optional<model::SliceSettings> slices; // an exact manual grid for a joined chain
+};
+
+// Prepared files onto sample tracks in one undoable project edit. No partial kit on a refused edit.
+// The label must outlive the undo history (a string literal): the edits keep a view of it.
+bool assignTrackSamples(edit::CommandBus&, int scene, std::span<const TrackSampleLoad>, std::string_view label);
+// Replace a sample with a copy of [start, start + load.frames), rebasing its slices and region locks in one undo.
+bool assignTrimmedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
+                         std::int64_t sourceFrames);
 bool unloadSample(edit::CommandBus&, int scene, int track);
 // DISCARD of an unsaved take (SMP-010): the track's playback and slices back to what they were before the take
 // (one undo step, `label`). False when they already are.

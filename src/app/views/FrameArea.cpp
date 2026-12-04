@@ -329,6 +329,11 @@ struct FrameState
         return &arranger;
     }
 
+    static gui::screens::FollowRuleView followView(const model::FollowRule& r) noexcept // FOLLOW ACTIONS
+    {
+        return {static_cast<std::uint8_t>(r.action), r.count, r.chance, r.target, r.bars};
+    }
+
     const gui::screens::SceneManagerView* sceneManagerView()
     {
         const auto& p = project();
@@ -344,12 +349,16 @@ struct FrameState
                 auto& slot = slots[at(s)];
                 slot.name = scene.name;
                 slot.hasContent = sc::hasContent(p, s);
+                slot.follow = followView(scene.follow);
                 for (int pat = 0; pat < base::kPatterns; ++pat)
                 {
                     const auto& src = scene.patterns[at(pat)];
                     auto& dst = slot.patterns[at(pat)];
                     dst.length = src.length;
                     dst.hasContent = false;
+                    dst.follow = followView(src.follow);
+                    for (int t = 0; t < base::kTracks; ++t)
+                        dst.trackFollow[at(t)] = followView(src.trackFollow[at(t)]);
                     for (int t = 0; t < base::kTracks; ++t)
                     {
                         std::uint64_t bits = 0;
@@ -495,6 +504,13 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     });
     r.addCommand("track.delete", [s](const UiCommand& c) {
         return s->run(sc::resetTrack(s->project(), c.a, c.b, c.c != 0));
+    });
+    r.addCommand("follow.set", [=](const UiCommand& c) { // FOLLOW ACTIONS: c = field << 8 | value
+        const int field = (c.c >> kByte) & kByteMask;
+        if (field > static_cast<int>(sc::FollowField::Unit))
+            return false;
+        return s->run(sc::setFollow(s->project(), sceneOf(c.a), patternOf(c.a), c.b,
+                                    static_cast<sc::FollowField>(field), c.c & kByteMask));
     });
 }
 

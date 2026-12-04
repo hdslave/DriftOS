@@ -5,6 +5,7 @@
 
 #include "engine/seq/FxLocks.h"
 #include "fx/EffectRegistry.h"
+#include "model/MuteLayers.h"
 
 #include <algorithm>
 #include <cstring>
@@ -66,6 +67,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     lfos_.prepare(fs);
     modSink_.attach(&sources_, &mixer_);
     ribbon_.prepare(fs);
+    pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.prepare(fs, kBlockFrames);
     xyFx_.build(::fx::EffectRegistry::builtin()); // XY FX (freesp16): its own Master processors
@@ -121,11 +123,13 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         perf_.setRetrig(s, t, tr.retrig.count, tr.retrig.speedIndex);
         sequencer_.setGateSteps(s, t, tr.gateSteps);
         sequencer_.setTrackOffset(s, t, tr.offset24);
+        sequencer_.setTrackProbability(s, t, tr.probability);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
         outputs_.set(mix::RoutingParam::OutAssign, ts, tr.outAssign);
         outputs_.set(mix::RoutingParam::ThruBypass, ts, tr.thruBypass ? 1.0f : 0.0f);
         playback_.at(s, t) = tr.playback;
         midi_.setTrack(s, t, tr.midi);
+        mfx_.setTrack(s, t, tr.midiFx);
         env_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.env;
     }
     for (int p = 0; p < seq::kPatterns; ++p)
@@ -134,8 +138,10 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         switcher_.setPatternMuteSolo(s, p, im.patternMute[static_cast<std::size_t>(p)],
                                      im.patternSolo[static_cast<std::size_t>(p)]);
         xfader_.setGroups(s, p, im.patternXfadeB[static_cast<std::size_t>(p)]);
+        sequencer_.setMidiFxOff(s, p, im.patternMidiFxOff[static_cast<std::size_t>(p)]);
     }
     switcher_.setSceneBpm(s, im.bpm);
+    follow_.setSceneRule(s, im.follow);
     outputs_.set(mix::RoutingParam::AssignMode, sceneScope, static_cast<float>(im.assignMode));
     outputs_.set(mix::RoutingParam::HeadphoneCue, sceneScope, im.headphoneCue);
     afsScenes_[static_cast<std::size_t>(s)] = im.afs;
@@ -144,6 +150,12 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
     installedScenes_ = static_cast<std::uint16_t>(installedScenes_ | 1u << s);
     if (s == currentScene())
         activateScene(s);
+}
+
+void Engine::setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept
+{
+    const int s = scene & (kScenes - 1), p = pattern & (seq::kPatterns - 1);
+    switcher_.setPatternMuteSolo(s, p, solo ? switcher_.patternMute(s, p) : mask, solo ? mask : switcher_.patternSolo(s, p));
 }
 
 void Engine::activateScene(int s) noexcept
@@ -162,6 +174,7 @@ void Engine::activateScene(int s) noexcept
         const voice::SliceMap* m = sliceMaps_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
         sources_.sample(t).setSliceMap(m);
         slicePads_.setMap(t, m);
+        sources_.sample(t).voice().setWaveTable(waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     }
     for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
         sources_.setInstrument(t, instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)], true);
@@ -339,6 +352,15 @@ void Engine::setSliceMap(int s, int t, const voice::SliceMap* map) noexcept
     }
 }
 
+void Engine::setWaveTable(int s, int t, const voice::wave::WaveTable* table) noexcept
+{
+    s &= kScenes - 1;
+    t &= kTracks - 1;
+    waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = table;
+    if (s == currentScene())
+        sources_.sample(t).voice().setWaveTable(table);
+}
+
 void Engine::exchangeTracks(int s, int a, int b) noexcept
 {
     s &= kScenes - 1;
@@ -352,6 +374,7 @@ void Engine::exchangeTracks(int s, int a, int b) noexcept
     // installed next carries the rest of the scene's per-track tables (playback, envelope, strips, routing, FX).
     std::swap(samples_[sc][ia], samples_[sc][ib]);
     std::swap(sliceMaps_[sc][ia], sliceMaps_[sc][ib]);
+    std::swap(waveTables_[sc][ia], waveTables_[sc][ib]); // the current scene's voices take theirs along
     std::swap(instruments_[sc][ia], instruments_[sc][ib]);
     for (int u = 0; u < fxbank::kInsertUnits; ++u) // the PLUGIN inserts' hosted effects
         std::swap(fxPlugins_[sc][static_cast<std::size_t>(fxbank::insertSlot(a, u))],
@@ -466,9 +489,18 @@ void Engine::accumulateFeed() noexcept
 void Engine::publishFeed() noexcept
 {
     for (int t = 0; t < kTracks; ++t)
+    {
+        const auto& v = sources_.sample(t).voice();
         feedAcc_.position[static_cast<std::size_t>(t)] = sources_.sample(t).playPosition();
+        auto& marks = feedAcc_.resynth[static_cast<std::size_t>(t)];
+        if ((v.playMode() == voice::StretchMode::Grain || v.playMode() == voice::StretchMode::Wave) && v.mainActive())
+            v.resynth().marks(marks, v.sample() != nullptr ? v.sample()->frames : 0);
+        else if (marks.head >= 0.0f || marks.count != 0)
+            marks = {};
+    }
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
+    feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
         const auto& a = midi_.clock().anchor();
@@ -489,6 +521,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.xfadeProgress = xfader_.autoProgress();
     for (int t = 0; t < kTracks; ++t)
         feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
+    feedAcc_.ribbonTargets = ribbon_.targetTracks();
     feedAcc_.pendingScene = switcher_.state().pendingScene;
     feedAcc_.pendingPattern = switcher_.state().pendingPattern;
     const auto row = arranger_.playing();
@@ -501,6 +534,9 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
     fx_.publish(feedAcc_.fx);
+    fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
+    mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
+    feedAcc_.midiActivity = midi_.out().activity();
     feedAcc_.scalePads = midi_.scalePadHits();
     feedAcc_.syncSource = static_cast<std::uint8_t>(midi_.syncSource());
     feedAcc_.syncBpm = midi_.syncTempo();
@@ -586,6 +622,8 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
+        transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());
     chain_.process(ctx_, b.timing, switcher_, chainPlan_);
     arranger_.process(ctx_, b.timing, switcher_, transport_, arrangementPlan_);
@@ -606,16 +644,45 @@ void Engine::stepTransport() noexcept
                 else
                     sources_.sample(t).releasePrint();
             }
-    if (r.latched) // mute latch: the track mutes of the scene that plays from r.frame (the model follows the event)
-        for (int t = 0; t < kTracks; ++t)
+    // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes).
+    const bool otherPattern = r.switched && (r.sceneChanged || switcher_.previous().pattern != switcher_.state().pattern);
+    if (ctx_.startedThisBlock || ctx_.stoppedThisBlock || otherPattern)
+    {
+        mixer_.releaseHolds(ctx_.startedThisBlock || ctx_.stoppedThisBlock ? 0 : r.frame);
+        fx_.releaseLatches();
+    }
+    if (r.latched) // mute latch: the mutes of the scene that plays from r.frame (the model follows the event)
+        landMutes(r, b.timing.scene);
+}
+
+// The latched tracks change by the message thread's rule (model/MuteLayers.h), on the engine's own two layers: SCENE
+// memory changes the tracks' own mutes (an unmute also clears the track's pattern mutes in the scene), PATTERN memory
+// the playing pattern's (an unmute of a track held by its own mute moves that mute to the scene's other patterns).
+void Engine::landMutes(const seq::SwitchResult& r, int s) noexcept
+{
+    model::mutes::Layers was;
+    for (int t = 0; t < kTracks; ++t)
+        if (mixer_.strip(s, t).mute)
+            was.scene = static_cast<std::uint16_t>(was.scene | 1u << t);
+    for (int q = 0; q < seq::kPatterns; ++q)
+        was.patterns[static_cast<std::size_t>(q)] = switcher_.patternMute(s, q);
+    const int cur = switcher_.state().pattern;
+    const auto memory = r.latchToPattern ? model::mutes::Memory::Pattern : model::mutes::Memory::Scene;
+    const auto now = model::mutes::change(was, memory, cur, r.latchedMute, r.latchedUnmute);
+    for (int q = 0; q < seq::kPatterns; ++q)
+        if (const auto m = now.patterns[static_cast<std::size_t>(q)]; m != was.patterns[static_cast<std::size_t>(q)])
+            switcher_.setPatternMuteSolo(s, q, m, switcher_.patternSolo(s, q));
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto p = mixer_.strip(s, t);
+        if (const bool mute = (now.scene >> t & 1u) != 0; p.mute != mute)
         {
-            const auto bit = 1u << t;
-            if (((r.latchedMute | r.latchedUnmute) & bit) == 0)
-                continue;
-            auto p = mixer_.strip(b.timing.scene, t);
-            p.mute = (r.latchedMute & bit) != 0;
-            mixer_.setStrip(b.timing.scene, t, p, r.frame);
+            p.mute = mute;
+            mixer_.setStrip(s, t, p, r.frame);
         }
+    }
+    if (const auto m = now.patterns[static_cast<std::size_t>(cur)]; m != was.patterns[static_cast<std::size_t>(cur)])
+        mixer_.setPatternMuteSolo(m, switcher_.patternSolo(s, cur), r.frame); // the switcher's copy follows next block
 }
 
 std::uint16_t Engine::stepProducers() noexcept
@@ -634,6 +701,7 @@ std::uint16_t Engine::stepProducers() noexcept
             if (sources_.sample(t).needsPrintStretch(ctx_.bpm))
                 sequencer_.sampleArrived(tm.scene, t);
         }
+    stepMidiFxBegin();
     sequencer_.collect(ctx_, b.timing, router_);
     for (const auto& print : sequencer_.printStarts())
         if (sources_.type(print.track) == notes::TrackType::Sample)
@@ -662,6 +730,7 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     router_.process();
+    stepMidiFx();
     perf_.afterRouter(router_);
     ribbon_.observe(router_.blockEvents(), pads);
     return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
@@ -670,8 +739,8 @@ std::uint16_t Engine::stepProducers() noexcept
 void Engine::stepModulation() noexcept
 {
     auto& b = *b_;
-    const auto pressure = router_.padPressure();
-    lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure);
+    pressure_.process(router_.padPressure()); // AT ATTACK / AT RELEASE (identity by default)
+    lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure_.dest());
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
     std::uint16_t aftertouchTracks = 0;
@@ -679,7 +748,7 @@ void Engine::stepModulation() noexcept
         if (sources_.type(t) == notes::TrackType::Sample &&
             lfos_.params(b.timing.scene, t).useAftertouchMappings)
             aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks | (1u << t));
-    ribbon_.publishPadMappings(matrix_, pressure, aftertouchTracks);
+    ribbon_.publishPadMappings(matrix_, pressure_.held(), aftertouchTracks, pressure_.mappingTimes());
     seq::applyFxLocks(router_, fx_);
     matrix_.applyBlock(fx_, modSink_);
 }

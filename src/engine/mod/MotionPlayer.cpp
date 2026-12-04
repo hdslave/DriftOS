@@ -2,6 +2,7 @@
 
 #include "engine/ExchangeBits.h"
 #include "model/MusicTime.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,7 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern) // rt-ok: m
     for (int t = 0; t < kTracks; ++t)
         for (const auto& lane : scene.tracks[static_cast<std::size_t>(t)].motion)
         {
-            if (lane.pattern != pi || lane.points.empty())
+            if (lane.pattern != pi || ! lane.enabled || lane.points.empty())
                 continue;
             const params::ParamSpec* spec = params::find(lane.param);
             if (spec == nullptr)
@@ -87,8 +88,35 @@ float motionValueAt(const MotionLaneData& lane, double step) noexcept
     return a.value01 + (b.value01 - a.value01) * f;
 }
 
+int midiMotionRow(params::ParamId id) noexcept
+{
+    using params::ParamId;
+    constexpr std::array<ParamId, kMidiMotionRows> kRows {
+        ParamId::MidiPitchBend, ParamId::MidiAftertouch, ParamId::Cc1P3Value, ParamId::Cc1P4Value, ParamId::Cc1P5Value,
+        ParamId::Cc1P6Value, ParamId::Cc2P1Value, ParamId::Cc2P2Value, ParamId::Cc2P3Value, ParamId::Cc2P4Value,
+        ParamId::Cc2P5Value, ParamId::Cc2P6Value, ParamId::Cc3P1Value, ParamId::Cc3P2Value, ParamId::Cc3P3Value,
+        ParamId::Cc3P4Value, ParamId::Cc3P5Value, ParamId::Cc3P6Value, ParamId::Cc4P1Value, ParamId::Cc4P2Value,
+        ParamId::Cc4P3Value, ParamId::Cc4P4Value, ParamId::Cc4P5Value, ParamId::Cc4P6Value};
+    for (int r = 0; r < kMidiMotionRows; ++r)
+        if (kRows[static_cast<std::size_t>(r)] == id)
+            return r;
+    return -1;
+}
+
+bool MotionPlayer::midiValue(int track, params::ParamId dest, int& value) const noexcept
+{
+    const int r = midiMotionRow(dest);
+    if (r < 0 || track < 0 || track >= kTracks || (midiMask_[static_cast<std::size_t>(track)] >> r & 1u) == 0)
+        return false;
+    value = midi_[static_cast<std::size_t>(track)][static_cast<std::size_t>(r)];
+    return true;
+}
+
 void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 {
+    midiMask_.fill(0);
+    slot_ = -1;
+    taken_.fill({});
     for (int i = 0; i < count_; ++i)
         matrix.clear(pub_[static_cast<std::size_t>(i)].track, pub_[static_cast<std::size_t>(i)].dest, ModSource::Motion);
     count_ = 0;
@@ -98,6 +126,9 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
 {
     const MotionSet* set = ctx.playing && ! timing.preCount ? installed(timing.scene, timing.pattern) : nullptr;
     int n = 0;
+    midiMask_.fill(0);
+    slot_ = -1;
+    endTakeOvers(set, ctx, timing);
     if (set != nullptr)
     {
         const double len = set->length > 0 ? set->length : 1;
@@ -106,8 +137,29 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
         if (steps < 0.0)
             steps += len;
         playhead_ = steps;
+        slot_ = static_cast<int>(std::floor(steps * kSlotsPerStep));
+        // MIDI rows leave with the track's triggers (MidiStage): in a block that holds a pass start (the pattern's wrap,
+        // or a switch's boundary ahead of the block start) they take the value at that start, so the step-1 trigger
+        // sends the lane's first value, not the last one of the pass before.
+        double midiSteps = steps;
+        {
+            const double passQ = len * model::musictime::kQuartersPerStep;
+            const double rel = ctx.ppqStart - timing.patternStartPpq, relEnd = ctx.ppqEnd - timing.patternStartPpq;
+            if (rel < 0.0 || relEnd > (std::floor(rel / passQ) + 1.0) * passQ)
+                midiSteps = 0.0;
+        }
         for (const auto& lane : set->lanes)
         {
+            if (live(lane.track, lane.dest) || taken(lane.track, lane.dest))
+                continue; // being recorded or taken over: released below, the knob is heard
+            if (const int row = midiMotionRow(lane.dest); row >= 0)
+            {
+                const auto t = static_cast<std::size_t>(lane.track & (kTracks - 1));
+                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, midiSteps));
+                midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
+                midiMask_[t] |= 1u << row;
+                continue; // sent by the MIDI stage with the track's triggers, never through the matrix
+            }
             if (n == kMaxPublished)
                 break;
             if (matrix.set(lane.track, lane.dest, ModSource::Motion, ModKind::Override, motionValueAt(lane, steps)))
@@ -129,6 +181,86 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
     std::copy_n(next_.begin(), n, pub_.begin());
     count_ = n;
 }
+void MotionPlayer::setLive(int track, params::ParamId dest, bool on) noexcept
+{
+    if (track < 0 || track >= kTracks || dest >= kNoDest)
+        return;
+    auto& slots = live_[static_cast<std::size_t>(track)];
+    for (auto& d : slots)
+        if (d == dest)
+        {
+            if (! on)
+                d = kNoDest;
+            return;
+        }
+    if (on)
+        for (auto& d : slots)
+            if (d == kNoDest)
+            {
+                d = dest;
+                return;
+            }
+}
+
+// A take-over ends with the pass it was taken in: the PPQ that pass began at changes (the next pass, a switch to
+// another pattern), or nothing plays (STOP, the pre-count, a pattern without lanes).
+void MotionPlayer::endTakeOvers(const MotionSet* set, const BlockContext& ctx, const BlockBuffers::Timing& timing) noexcept
+{
+    double pass = 0.0;
+    if (set != nullptr)
+    {
+        const double quarters = (set->length > 0 ? set->length : 1) * model::musictime::kQuartersPerStep;
+        pass = timing.patternStartPpq + std::floor((ctx.ppqStart - timing.patternStartPpq) / quarters) * quarters;
+    }
+    for (auto& t : taken_)
+    {
+        if (t.dest == kNoDest)
+            continue;
+        if (set == nullptr)
+            t = {};
+        else if (! t.placed)
+            t = {t.track, timing.scene, timing.pattern, t.dest, true, pass};
+        else if (t.scene != timing.scene || t.pattern != timing.pattern || std::fabs(t.pass - pass) > 1e-9)
+            t = {};
+    }
+}
+
+void MotionPlayer::setTaken(int track, params::ParamId dest, bool on) noexcept
+{
+    if (track < 0 || track >= kTracks || dest >= kNoDest)
+        return;
+    for (auto& t : taken_)
+        if (t.dest == dest && t.track == track)
+        {
+            if (! on)
+                t = {};
+            return; // taken again in its pass: it keeps that pass
+        }
+    if (on)
+        for (auto& t : taken_)
+            if (t.dest == kNoDest)
+            {
+                t = {static_cast<std::uint8_t>(track), 0, 0, dest, false, 0.0};
+                return;
+            }
+}
+
+bool MotionPlayer::taken(int track, params::ParamId dest) const noexcept
+{
+    if (dest >= kNoDest)
+        return false;
+    return std::any_of(taken_.begin(), taken_.end(),
+                       [&](const Taken& t) { return t.dest == dest && t.track == (track & (kTracks - 1)); });
+}
+
+bool MotionPlayer::live(int track, params::ParamId dest) const noexcept
+{
+    if (dest >= kNoDest)
+        return false;
+    const auto& slots = live_[static_cast<std::size_t>(track & (kTracks - 1))];
+    return std::find(slots.begin(), slots.end(), dest) != slots.end();
+}
+
 void MotionPlayer::exchangeTracks(int a, int b) noexcept
 {
     for (int i = 0; i < count_; ++i)

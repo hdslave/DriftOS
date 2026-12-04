@@ -4,8 +4,16 @@
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
+//   engine_16_grain            16 TIME STRETCH GRAIN voices at the default knobs (a voice = (this − empty) / 16)
+//   engine_16_grain_dense      the same with every grain busy: SIZE and DENSITY at 127, SPREAD 127 (no grain reads
+//                              at the sample's own rate, so none takes the copy path), SPRAY 64
+//   engine_16_wave             16 TIME STRETCH WAVE voices at the default knobs, one shared table (a voice = (this −
+//                              empty) / 16)
+//   engine_16_wave_busy        the same at WAVE's dearest: DETUNE 127 (two oscillators), MORPH 127 between two frames,
+//                              SCAN 40 (the position moving), TONE 64 (the low-pass running)
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
@@ -14,14 +22,24 @@
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
 //   engine_16_voices_xfader    engine_16_voices with XFADER in the middle and both groups' HP on (a biquad and a
 //                              gain ramp per track)
+//   aftertouch_follow_16       the aftertouch's time stages with AT ATTACK and AT RELEASE set, 16 tracks pressing
+//                              and lifting, all 8 AT MAPPINGS places in use with their own RELEASE: the follower and
+//                              the places' weights (the stages the engine runs once per block before the LFOs)
 #include "bench/harness/Bench.h"
 
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/voice/wave/WaveTable.h"
+#include "engine/mod/ModMatrix.h"
+#include "engine/mod/PressureFollow.h"
+#include "engine/mod/Ribbon.h"
+#include "fx/EffectRegistryOrder.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -164,6 +182,34 @@ BENCH(engine_16_voices, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
+BENCH(engine_16_voices_post_send, 145000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        using namespace engine::fxbank;
+        engine::bridge::EngineBridge b(*e);
+        e->setFxType(0, kSendSlot, ::fx::typeIndexOf(e->fx().types(::fx::SlotKind::Send), "compressor"));
+        e->setFxType(0, kMasterSlot, ::fx::typeIndexOf(e->fx().types(::fx::SlotKind::Master), "compressor"));
+        b.setParam(ParamId::ProjectSendIntoMaster, base::Scope::project(), 1.0f);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            b.setParam(ParamId::SendAmount, trackScope(t), 100.0f);
+            b.setParam(ParamId::SendPostFader, trackScope(t), 1.0f);
+            b.setParam(ParamId::TrackVolume, trackScope(t), 42.0f);
+        }
+        voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 // XFADER (freesp16): engine_16_voices with the crossfader in the middle (every track's gain ramps) and HP A / HP B on.
 BENCH(engine_16_voices_xfader, 131000)
 {
@@ -229,6 +275,108 @@ BENCH(engine_16_master_tempo, 400000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+namespace
+{
+// TIME STRETCH GRAIN: the cloud renders up to 8 grains per voice through the voice's own reader.
+void grainVoices(bench::State& state, bool dense)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        if (dense)
+            for (int t = 0; t < base::kTracks; ++t)
+            {
+                b.setParam(ParamId::PlaybackGrainSize, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackGrainDensity, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackGrainSpread, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackGrainSpray, trackScope(t), 64.0f);
+            }
+        voices(*e, b, buf, 3, io);
+        for (int i = 0; i < 400; ++i) // past the first grains' start: the cloud at its steady overlap
+            e->process(io.io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+} // namespace
+
+BENCH(engine_16_grain, 400000)
+{
+    grainVoices(state, false);
+}
+
+BENCH(engine_16_grain_dense, 600000)
+{
+    grainVoices(state, true);
+}
+
+namespace
+{
+// TIME STRETCH WAVE: each voice renders one oscillator (two with DETUNE) from a table built here, off the clock.
+void waveVoices(bench::State& state, bool busy)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    std::shared_ptr<const engine::voice::wave::WaveTable> table =
+        engine::voice::wave::build(buf, 0, buf->frames, 0); // AUTO: 21 frames of 2048
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            b.install(engine::bridge::InstallKind::WaveTable, 0, t,
+                      std::make_unique<engine::voice::wave::WaveTableRef>(engine::voice::wave::WaveTableRef {table}));
+            if (busy)
+            {
+                b.setParam(ParamId::PlaybackWavePosition, trackScope(t), 30.0f);
+                b.setParam(ParamId::PlaybackWaveScan, trackScope(t), 40.0f);
+                b.setParam(ParamId::PlaybackWaveMorph, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackWaveDetune, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackWaveTone, trackScope(t), 64.0f);
+            }
+        }
+        voices(*e, b, buf, 4, io);
+        float peak = 0.0f;
+        for (int i = 0; i < 100; ++i)
+        {
+            e->process(io.io);
+            for (const float v : io.bufs[0])
+                peak = std::max(peak, std::fabs(v));
+        }
+        int playing = 0; // the voices really play a table (a WAVE note without one is silent and cheap)
+        for (int t = 0; t < base::kTracks; ++t)
+            playing += e->waveTable(0, t) == table.get() ? 1 : 0;
+        std::printf("BENCH %s: tables=%d main_peak=%.3f\n", busy ? "engine_16_wave_busy" : "engine_16_wave", playing,
+                    static_cast<double>(peak));
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    table.reset();
+    dsp::freeSampleBuffer(buf);
+}
+} // namespace
+
+BENCH(engine_16_wave, 400000)
+{
+    waveVoices(state, false);
+}
+
+BENCH(engine_16_wave_busy, 600000)
+{
+    waveVoices(state, true);
 }
 
 BENCH(bridge_drain_512, 60000)
@@ -376,5 +524,38 @@ BENCH(engine_xyfx_looper, 19500)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(aftertouch_follow_16, 6000)
+{
+    engine::mod::PressureFollow follow;
+    follow.setAttackMs(20.0f);
+    follow.setReleaseMs(200.0f);
+    for (int i = 0; i < model::kRibbonItems; ++i)
+        follow.setPlaceReleaseMs(i, i % 2 == 0 ? -1.0f : 50.0f * static_cast<float>(i));
+    engine::mod::Ribbon ribbon;
+    ribbon.prepare(base::kEngineRate);
+    const std::array<ParamId, model::kRibbonItems> targets {ParamId::TrackPan,      ParamId::TrackVolume,
+                                                            ParamId::PlaybackStart, ParamId::PlaybackLength,
+                                                            ParamId::PlaybackPitch, ParamId::SendAmount,
+                                                            ParamId::EnvAttack,     ParamId::EnvRelease};
+    for (int i = 0; i < model::kRibbonItems; ++i)
+        ribbon.setItem(model::kAftertouchMappings, i, {targets[static_cast<std::size_t>(i)], 0.0f, 1.0f});
+    auto matrix = std::make_unique<engine::mod::ModMatrix>();
+    matrix->prepare();
+    std::array<std::uint8_t, base::kTracks> pressure {};
+    int block = 0;
+    state.run([&] {
+        // Every track presses for 48 blocks and lifts for 16, offset per track, the pressure moving while held.
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const int phase = (block + 4 * t) & 63;
+            pressure[static_cast<std::size_t>(t)] = phase < 48 ? static_cast<std::uint8_t>(40 + phase) : 0;
+        }
+        ++block;
+        follow.process(pressure);
+        ribbon.publishPadMappings(*matrix, follow.held(), 0xFFFF, follow.mappingTimes());
+        bench::doNotOptimize(follow.dest()[5]);
     });
 }

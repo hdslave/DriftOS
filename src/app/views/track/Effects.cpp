@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -121,14 +122,20 @@ struct EffectsPart
         v.effect = d->id;
         v.name = effectName(*d, kindOf(slot));
         v.icon = gui::iconIdFor(d->id);
+        if (fx::isPluginEffect(*d))
+        {
+            if (! s.plugin.name.empty())
+                v.name = s.plugin.name;
+            v.pluginMixKey = keys.knobKey(slot, *d, d->params[base::kKnobs - 1], false);
+            v.shiftFine = plugins.columns(slot, v.pluginMixKey, v.columns, v.shiftColumns);
+            return;
+        }
         v.visual = d->visual;
         for (std::size_t n = 0; n < v.columns.size(); ++n)
         {
             v.columns[n] = keys.knobKey(slot, *d, d->params[n], s.sync);
             v.shiftColumns[n] = keys.knobKey(slot, *d, d->params[n + base::kKnobs], s.sync);
         }
-        if (fx::isPluginEffect(*d)) // the plug-in's page on the knobs (MIX on knob 6 unless its EDITOR is open)
-            plugins.columns(slot, v.columns[base::kKnobs - 1], v.columns);
         const int count = std::min<int>(static_cast<int>(d->options.size()), base::kKnobs);
         for (int i = 0; i < count; ++i)
         {
@@ -160,7 +167,10 @@ struct EffectsPart
             const auto& m = domain::fxSlotOf(sh.project(), s, scene, track);
             h = (h ^ (static_cast<std::uint32_t>(m.type) << 1 | (m.sync ? 1u : 0u))) * 16777619u;
             if (m.type == model::EffectType::Plugin)
+            {
+                h = (h ^ static_cast<std::uint32_t>(std::hash<std::string_view>{}(m.plugin.id))) * 16777619u;
                 h = (h ^ plugins.changes(s)) * 16777619u;
+            }
         }
         h = (h ^ static_cast<std::uint32_t>(scene << 4 | track)) * 16777619u;
         slots.changes = h;
@@ -265,6 +275,7 @@ void registerEffects(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<EffectsPart>(sh);
     r.addValues(&part->keys);
+    r.addFrame([part](double nowMs) { part->keys.frame(nowMs); }); // the live knob values' poll clock
     part->plugins.registerWith(r);
     sh.fx = &part->keys;
     r.addView("fx.slots", [part] { return static_cast<const void*>(part->fillSlots()); });

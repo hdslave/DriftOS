@@ -120,9 +120,13 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     dl.text(ix - 2, ry + 22, Align::Right, TextStyleId::Body, p.text3, open ? "\xE2\x96\xBE" : "\xE2\x96\xB8");
     folderIcon(dl, ix + 2, ry + 11, open, p.text2);
     const float badgeWidth = r.badge.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.badge) + 16;
-    const float room = kX + kW - 16 - (ix + 32) - (r.badge.empty() ? 0 : badgeWidth + 12);
-    const auto name = p.hdslave ? TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit) : r.name;
+    const float countWidth = r.value.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.value) + 20;
+    const float room = kX + kW - 16 - (ix + 32) - (r.badge.empty() ? 0 : badgeWidth + 12) - countWidth;
+    const auto name = p.hdslave || ! r.value.empty()
+        ? TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit) : r.name;
     dl.text(ix + 32, ry + 22, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
+    if (! r.value.empty())
+        dl.text(kX + kW - 20, ry + 22, Align::Right, TextStyleId::Caption, p.text3, r.value);
     if (! r.badge.empty())
     {
         const float bx = ix + 32 + textW(ctx, style, name) + 12;
@@ -151,7 +155,10 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
                 dl.fill({kX, ry, kW, kRowH}, i % 2 == 0 ? p.surface2 : p.surface1);
             continue;
         }
-        drawRow(dl, ctx, ry, i, m.rows[static_cast<std::size_t>(k)], k == m.focused, m.previewing);
+        auto row = m.rows[static_cast<std::size_t>(k)];
+        if (m.folderCount && (row.kind == TreeRowModel::Kind::OpenFolder || row.kind == TreeRowModel::Kind::ClosedFolder))
+            row.value = m.folderCount(k);
+        drawRow(dl, ctx, ry, i, row, k == m.focused, m.previewing);
         if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
         {
             const float x0 = kX + 24 + 24 * static_cast<float>(m.rows[static_cast<std::size_t>(k)].level) + 28;

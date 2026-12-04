@@ -36,10 +36,13 @@
 #pragma once
 
 #include "domain/VelocityCurve.h"
+#include "model/MuteLayers.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace edit
 {
@@ -90,6 +93,9 @@ public:
     // ---- pads ----
     void setFeel(const PadFeel& feel) noexcept { feel_ = feel; }
     const PadFeel& feel() const noexcept { return feel_; }
+    // AFTERTOUCH FEEL (SENSITIVITY, CURVE, THRESHOLD): shapes every pad pressure padPressure() posts.
+    void setPressureFeel(const PressureFeel& feel) noexcept;
+    const PressureFeel& pressureFeel() const noexcept { return pressureFeel_; }
     // The velocity posted (0 = nothing: no hit, or the queue was full). With direct pads the velocity the fast path
     // posted, nothing is posted here.
     int padPress(int pad, int rawVelocity) noexcept;
@@ -149,6 +155,10 @@ public:
     // ---- edits (true = the document changed) ----
     bool toggleMute(int scene, int track);
     bool toggleSolo(int scene, int track);
+    // MUTE / SOLO MEMORY (model/MuteLayers.h): the layer mute and solo edits write, the playing pattern's or the
+    // tracks' own. Without the UTILITY setting: SCENE, the tracks' own (what this class always did).
+    void setMuteMemory(model::mutes::Memory m) noexcept { memory_ = m; }
+    model::mutes::Memory muteMemory() const noexcept { return memory_; }
     // Mute latch: `picked` bit t = track t. True = something was armed, disarmed or changed.
     bool armMutes(int scene, std::uint16_t picked);
     std::uint16_t armedToMute() const noexcept { return armMute_; }
@@ -166,6 +176,8 @@ public:
     bool muteOthers(int scene, int track); // every other track muted already: unmute all
     bool clearTriggers(int scene, int pattern, int track);
     bool setPatternLength(int scene, int pattern, int steps);
+    // POLYMETER (TRACK LENGTH mode): the track's loop [start, start + steps) in the pattern (domain/StepEdits.h).
+    bool setTrackLoop(int scene, int pattern, int track, int start, int steps);
     bool toggleStep(int scene, int pattern, int track, int step);
     bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
     void setStepTrig(int trig) noexcept { stepTrig_ = trig; } // the TRIGGER TYPE step entry writes (1 FULL, 2 HALF)
@@ -179,6 +191,8 @@ public:
     std::uint16_t patternContent(int scene) const noexcept; // bit p = pattern p has a trigger
     bool sceneHasContent(int scene) const noexcept;
     int patternLength(int scene, int pattern) const noexcept;
+    // POLYMETER: the loop the track plays (first step 0-based, steps; the whole pattern when it has none of its own).
+    std::pair<int, int> trackLoop(int scene, int pattern, int track) const noexcept;
     int stepTrig(int scene, int pattern, int track, int step) const noexcept; // 0 off, 1 full, 2 half, 3 param
     bool hasLocks(int scene, int pattern, int track, int step) const noexcept;
     int sceneColour(int scene) const noexcept; // the scene colour 0–15
@@ -190,6 +204,9 @@ private:
     edit::CommandBus& bus_;
     engine::bridge::EngineBridge* bridge_;
     PadFeel feel_ {};
+    PressureFeel pressureFeel_ {};
+    std::array<std::uint8_t, 128> pressureTable_ = identityPressure(); // shapePressure of 0–127 under pressureFeel_
+    static std::array<std::uint8_t, 128> identityPressure() noexcept;
     PadMode mode_ = PadMode::Play;
     bool direct_ = false, silent_ = false;
     int selected_ = 0;
@@ -204,6 +221,8 @@ private:
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
     bool stripHold_ = false, stripContact_ = false;
     std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
+    model::mutes::Memory memory_ = model::mutes::Memory::Scene;
+    model::mutes::Memory latchMemory_ = model::mutes::Memory::Scene; // the memory the armed tracks land with
     bool armCanceled_ = false;
 };
 } // namespace domain

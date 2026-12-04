@@ -52,6 +52,7 @@ public:
     // The knob-strip bindings while this popup is open (UID-125); empty = the strip is dimmed under the scrim and the
     // encoders keep editing the screen behind.
     virtual std::span<const PopupBinding> bindings() const { return {}; }
+    virtual bool capturesPads() const { return false; }
     virtual bool swallowsEncoders() const { return false; } // a Modal binds the encoders itself
     virtual bool coversStrip() const { return false; }      // Dialog: the docked keyboard hides the strip
     virtual bool blocksHome() const { return false; }       // Progress: HOME ignored until done
@@ -62,6 +63,7 @@ public:
         return true;
     }
     virtual void cancel() { closed = true; } // BACK / HOME / click outside (when allowed)
+    virtual void back() { cancel(); }
     virtual bool text(std::string_view utf8) // a physical keyboard typed text
     {
         (void) utf8;
@@ -104,6 +106,9 @@ struct ListRequest
     std::function<void(int index, const ListItem&)> onChoose;
     std::function<void()> onCancel;
     std::vector<ListChip> chips; // per item (index-aligned with items; shorter = no chip on the rest)
+    std::function<void(const ListItem&)> onFocus; // called when the focused row changes
+    std::function<std::string_view(int)> rowDetail {}; // queried for visible rows only
+    std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
 };
 
 struct SettingRow
@@ -189,5 +194,6 @@ struct ToastRequest
     glyph::Kind glyph = glyph::Kind::Check;
     float progress = -1;           // ≥ 0: inline bar; the toast stays until the job ends
     std::function<void()> onClick; // a toast with a target opens it
+    double holdMs = 0;             // > 0: its time on screen before it fades (ms); 0 = timing::toastMs
 };
 } // namespace gui

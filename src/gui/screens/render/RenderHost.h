@@ -19,6 +19,7 @@ struct RenderRequest
     int repeats = 1;          // 1, 2, 4, 8 (PATTERN)
     int destination = 0;      // 0 LIBRARY, 1 EXTERNAL, 2 TO TRACK (one empty track per file, undoable)
     int scene = 0, pattern = 0; // 0-based, the current ones
+    std::uint8_t directOutputs = 0; // bits 0…2: OUT 3–4, 5–6, 7–8
 };
 
 struct RenderStatus

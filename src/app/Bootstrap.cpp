@@ -21,6 +21,7 @@
 #include "app/Settings.h"
 #include "app/TestTone.h"
 #include "app/UtilitySync.h"
+#include "app/WaveTables.h"
 #include "base/Log.h"
 #include "base/os/Cpu.h"
 #include "base/os/Os.h"
@@ -265,6 +266,8 @@ int run(hal::PlatformSettings settings)
                      base::kEngineRate);
     }
     samples.attach(*engine);
+    // TIME STRETCH WAVE's tables: built on the samples' workers, installed per scene and track (app/WaveTables.h).
+    WaveTables waveTables(samples.workers(), samples.tracks(), engine->bridge());
     // BROWSE's INTERNAL and USB sample folders (the unit's stock disk, sticks), before the resumed project loads its
     // samples; the frame below follows plugged / pulled volumes.
     samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data), nullptr);
@@ -649,6 +652,7 @@ int run(hal::PlatformSettings settings)
                 samples.setVolumes(sampleLocations(platform.storage().volumes(), paths.data), &bus.project());
             }
             samples.frame();
+            waveTables.frame(bus.project());
         });
 
     const auto result = loop.run();

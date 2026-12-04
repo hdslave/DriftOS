@@ -37,6 +37,29 @@ float toDb(float linear) noexcept
     return linear > 1e-6f ? 20.0f * std::log10(linear) : -120.0f;
 }
 
+void EngineFeeds::pollMidi(double nowMs) noexcept
+{
+    if (! live_ || nowMs < nextMidiPoll_)
+        return;
+    nextMidiPoll_ = nowMs + 50.0;
+    const auto& m = supplied_;
+    for (std::size_t t = 0; t < midi_.size(); ++t)
+    {
+        const auto& src = m.midi[t];
+        auto& meter = midi_[t];
+        if (src.notes > 0 || attacks_[t] != src.attacks || meter.notes > 0)
+            velocityAt_[t] = nowMs;
+        if (m.playing || wasPlaying_ || src.notes == 0 || meter.notes == 0 || attacks_[t] != src.attacks)
+            stoppedSince_[t] = nowMs;
+        attacks_[t] = src.attacks;
+        meter.notes = src.notes;
+        meter.hanging = src.notes > 0 && ! m.playing && nowMs - stoppedSince_[t] >= 4000.0;
+        const double remaining = std::clamp(1.0 - (nowMs - velocityAt_[t]) / 300.0, 0.0, 1.0);
+        meter.velocity = static_cast<int>(std::lround(src.velocity * remaining));
+    }
+    wasPlaying_ = m.playing;
+}
+
 void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
 {
     if (nowMs == lastPollMs_)
@@ -44,6 +67,7 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
     const double frameMs = lastPollMs_ < -1e17 ? 1000.0 / 60.0 : std::clamp(nowMs - lastPollMs_, 0.0, 100.0);
     lastPollMs_ = nowMs;
     ++polls_;
+    pollMidi(nowMs);
     if (live_)
     {
         playhead_ = suppliedPlayhead_;
@@ -58,6 +82,7 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
             decay(tracks_[t], in, nowMs, frameMs);
             tracks_[t].holdDb = toDb(std::max(m.trackHold[t][0], m.trackHold[t][1]));
         }
+
         master_.holdDb = toDb(std::max(m.masterHold[0], m.masterHold[1]));
         send_.holdDb = toDb(std::max(m.sendHold[0], m.sendHold[1]));
         const float master[2] = {toDb(m.masterPeak[0]), toDb(m.masterPeak[1])};

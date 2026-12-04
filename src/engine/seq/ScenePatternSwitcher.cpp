@@ -140,10 +140,12 @@ void ScenePatternSwitcher::armMute(int track, int action) noexcept
     setMuteArm(bit, action == kMuteArmMute ? bit : 0, action == kMuteArmUnmute ? bit : 0);
 }
 
-void ScenePatternSwitcher::setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute) noexcept
+void ScenePatternSwitcher::setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute,
+                                      bool toPattern) noexcept
 {
     armMute_ = static_cast<std::uint16_t>((armMute_ & ~changed) | (mute & changed));
     armUnmute_ = static_cast<std::uint16_t>((armUnmute_ & ~changed) | (unmute & changed));
+    latchToPattern_ = toPattern;
 }
 
 void ScenePatternSwitcher::cancelMuteArm() noexcept
@@ -156,6 +158,7 @@ void ScenePatternSwitcher::latchMutes(int frame, SwitchResult& r) noexcept
     r.latched = true;
     r.latchedMute = armMute_;
     r.latchedUnmute = armUnmute_;
+    r.latchToPattern = latchToPattern_;
     armMute_ = armUnmute_ = 0;
     if (! r.switched)
         r.frame = frame; // a switch in this block already set the same frame

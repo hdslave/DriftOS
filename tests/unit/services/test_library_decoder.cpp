@@ -51,9 +51,10 @@ double maxErrorLsb(const dsp::SampleBuffer& b, const std::vector<std::vector<flo
     double worst = 0;
     for (std::size_t c = 0; c < src.size(); ++c)
         for (std::size_t i = 0; i < src[c].size(); ++i)
-            worst = std::max(worst, std::fabs(static_cast<double>(b.ch[c][i]) -
-                                              libtest::quantised(static_cast<double>(src[c][i]), e)) /
-                                        lsb);
+        {
+            const auto got = static_cast<double>(dsp::sampleAt(b, static_cast<int>(c), static_cast<std::int64_t>(i)));
+            worst = std::max(worst, std::fabs(got - libtest::quantised(static_cast<double>(src[c][i]), e)) / lsb);
+        }
     return worst;
 }
 
@@ -152,7 +153,7 @@ TEST_CASE("lib.decoder: every format and bit depth decodes within 1 LSB of the s
         }
 }
 
-TEST_CASE("lib.decoder: buffers are padded with zeros and 16-byte aligned; mono reads ch[1] = ch[0]",
+TEST_CASE("lib.decoder: buffers are padded with zeros and 16-byte aligned; mono reads data[1] = data[0]",
           "[library][decoder]")
 {
     for (int channels : {1, 2})
@@ -169,15 +170,15 @@ TEST_CASE("lib.decoder: buffers are padded with zeros and 16-byte aligned; mono 
             REQUIRE(b.frames == frames);
             for (int c = 0; c < 2; ++c)
             {
-                CHECK(reinterpret_cast<std::uintptr_t>(b.ch[c]) % 16 == 0);
+                CHECK(reinterpret_cast<std::uintptr_t>(b.data[c]) % 16 == 0);
                 for (int i = 1; i <= dsp::SampleBuffer::pad; ++i)
                 {
-                    CHECK(b.ch[c][-i] == 0.0f);
-                    CHECK(b.ch[c][frames + i - 1] == 0.0f);
+                    CHECK(dsp::sampleAt(b, c, -i) == 0.0f);
+                    CHECK(dsp::sampleAt(b, c, frames + i - 1) == 0.0f);
                 }
             }
             if (channels == 1)
-                CHECK(b.ch[1] == b.ch[0]);
+                CHECK(b.data[1] == b.data[0]);
             CHECK(b.refs.load() == 0);
         }
 }
@@ -198,8 +199,8 @@ TEST_CASE("lib.decoder: more than two channels mix down to stereo with a note", 
     CHECK(report.mixedDown);
     REQUIRE_FALSE(report.notes.empty());
     CHECK(report.notes[0].find("mixed down") != std::string::npos);
-    CHECK(std::fabs(b.ch[0][50] - (0.1f + 0.3f + 0.5f) / 3) < 1e-6f); // channels 1, 3, 5 (even indices)
-    CHECK(std::fabs(b.ch[1][50] - (0.2f + 0.4f + 0.6f) / 3) < 1e-6f);
+    CHECK(std::fabs(dsp::sampleAt(b, 0, 50) - (0.1f + 0.3f + 0.5f) / 3) < 1e-6f); // channels 1, 3, 5 (even indices)
+    CHECK(std::fabs(dsp::sampleAt(b, 1, 50) - (0.2f + 0.4f + 0.6f) / 3) < 1e-6f);
 }
 
 TEST_CASE("lib.resampler: 48 kHz → 44.1 kHz with <= -90 dB aliasing in 0-18 kHz", "[library][resampler]")
@@ -219,7 +220,10 @@ TEST_CASE("lib.resampler: 48 kHz → 44.1 kHz with <= -90 dB aliasing in 0-18 kH
         CHECK(report.resampled);
         CHECK(b.frames == 44100);
         CHECK(b.sampleRate == 44100);
-        const double db = residualDb(b.ch[0], 2000, b.frames - 2000, hz, 44100);
+        REQUIRE(b.format == dsp::SampleFormat::Float32); // resampled: float
+        std::vector<float> x(static_cast<std::size_t>(b.frames));
+        dsp::readFrames(b, 0, 0, static_cast<int>(b.frames), x.data());
+        const double db = residualDb(x.data(), 2000, b.frames - 2000, hz, 44100);
         INFO("residual " << db << " dB");
         CHECK(db <= -90.0);
     }
@@ -362,10 +366,11 @@ TEST_CASE("lib.decoder: FLAC and MP3 probe and decode through the sample loader"
     REQUIRE(decoded);
     const auto& buffer = *decoded.value().buffer;
     CHECK(buffer.frames == probed.value().frames);
-    const auto* left = buffer.ch[0];
-    const auto* right = buffer.ch[1];
-    CHECK(std::any_of(left, left + buffer.frames, [](float x) { return x > 0.15f; }));
-    CHECK_FALSE(std::equal(left, left + buffer.frames, right));
+    std::vector<float> left(static_cast<std::size_t>(buffer.frames)), right(left.size());
+    dsp::readFrames(buffer, 0, 0, static_cast<int>(buffer.frames), left.data());
+    dsp::readFrames(buffer, 1, 0, static_cast<int>(buffer.frames), right.data());
+    CHECK(std::any_of(left.begin(), left.end(), [](float x) { return x > 0.15f; }));
+    CHECK_FALSE(left == right);
     if (lossless)
     {
         CHECK(left[0] == 0);
@@ -421,4 +426,111 @@ TEST_CASE("lib.decoder: the header probe reads length, channels and rate without
     CHECK_FALSE(isAudioFileName(".hidden.wav"));
     CHECK_FALSE(isAudioFileName("notes.txt"));
     CHECK_FALSE(isAudioFileName("kick.wav.json"));
+}
+
+namespace
+{
+// Every frame of every channel of `b` as floats (whatever its storage).
+std::vector<float> allFloats(const dsp::SampleBuffer& b)
+{
+    std::vector<float> out(static_cast<std::size_t>(b.frames) * b.channels);
+    for (int c = 0; c < b.channels; ++c)
+        dsp::readFrames(b, c, 0, static_cast<int>(b.frames), out.data() + static_cast<std::size_t>(c) * b.frames);
+    return out;
+}
+bool sameBits(const std::vector<float>& a, const std::vector<float>& b)
+{
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+}
+} // namespace
+
+TEST_CASE("lib.decoder: 8- and 16-bit PCM at the engine rate stays int16 and reads as the float decode",
+          "[library][decoder][int16]")
+{
+    struct Case
+    {
+        Container container;
+        PcmEncoding encoding;
+        bool aifcLittle;
+    };
+    const Case cases[] = {
+        {Container::Wav, PcmEncoding::S16, false},  {Container::WavExtensible, PcmEncoding::S16, false},
+        {Container::Aiff, PcmEncoding::S16, false}, {Container::Aifc, PcmEncoding::S16, true},
+        {Container::Wav, PcmEncoding::U8, false},   {Container::Aiff, PcmEncoding::S8, false}};
+    for (const auto& k : cases)
+        for (const int channels : {1, 2})
+        {
+            INFO(name(k.container) << " encoding " << static_cast<int>(k.encoding) << ", " << channels << " ch");
+            Spec s;
+            s.container = k.container;
+            s.encoding = k.encoding;
+            s.littleEndianAifc = k.aifcLittle;
+            s.channels = channels;
+            std::vector<std::vector<float>> src;
+            for (int c = 0; c < channels; ++c)
+                src.push_back(libtest::noise(5000, static_cast<std::uint32_t>(c + 3), 1.0));
+            const auto bytes = libtest::encode(s, src);
+            DecodeReport report;
+            auto packed = decodeBytes(bytes, 44100, report);
+            REQUIRE(packed.ok());
+            DecodeOptions keep;
+            keep.keepFloat = true;
+            auto wide = decodeBytes(bytes, 44100, report, keep);
+            REQUIRE(wide.ok());
+            const auto& a = *packed.value().buffer;
+            const auto& b = *wide.value().buffer;
+            CHECK(a.format == dsp::SampleFormat::Int16);
+            CHECK(b.format == dsp::SampleFormat::Float32);
+            CHECK(a.contentId == b.contentId); // the pool key is the audio, not its storage
+            CHECK(sameBits(allFloats(a), allFloats(b)));
+            CHECK(dsp::sampleBufferBytes(&a) * 2 < dsp::sampleBufferBytes(&b) + 256);
+            CHECK(Decoder::decodedBytes(report.source, 44100) == dsp::sampleBufferBytes(&a));
+            CHECK(Decoder::decodedBytes(report.source, 44100, 0, true) == dsp::sampleBufferBytes(&b));
+        }
+}
+
+TEST_CASE("lib.decoder: what is not 16-bit at the engine rate stays float", "[library][decoder][int16]")
+{
+    const auto decodeWith = [](Spec s, double rate) {
+        std::vector<std::vector<float>> src;
+        for (int c = 0; c < s.channels; ++c)
+            src.push_back(libtest::noise(3000, static_cast<std::uint32_t>(c + 1)));
+        DecodeReport report;
+        auto r = decodeBytes(libtest::encode(s, src), rate, report);
+        REQUIRE(r.ok());
+        return r.value().buffer->format;
+    };
+    Spec s;
+    s.encoding = PcmEncoding::S24;
+    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Float32);
+    s.encoding = PcmEncoding::S32;
+    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Float32);
+    s.encoding = PcmEncoding::F32;
+    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Float32);
+    s.encoding = PcmEncoding::S16;
+    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Int16);
+    CHECK(decodeWith(s, 48000) == dsp::SampleFormat::Float32); // resampled
+    s.channels = 4;
+    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Float32); // mixed down
+}
+
+TEST_CASE("lib.decoder: a 16-bit FLAC stays int16, an MP3 float; both read as their float decode",
+          "[library][decoder][int16][compressed]")
+{
+    const auto kind = GENERATE(AudioContainer::Flac, AudioContainer::Mp3);
+    const auto bytes = kind == AudioContainer::Flac ? std::span(compressed_test::flac, sizeof compressed_test::flac)
+                                                    : std::span(compressed_test::mp3, sizeof compressed_test::mp3);
+    MemorySource a(bytes.data(), bytes.size()), b(bytes.data(), bytes.size());
+    DecodeReport report;
+    auto packed = Decoder::decode(a, 44100, report);
+    REQUIRE(packed);
+    DecodeOptions keep;
+    keep.keepFloat = true;
+    auto wide = Decoder::decode(b, 44100, report, keep);
+    REQUIRE(wide);
+    if (kind == AudioContainer::Flac && report.source.bitsPerSample <= 16)
+        CHECK(packed.value().buffer->format == dsp::SampleFormat::Int16);
+    if (kind == AudioContainer::Mp3)
+        CHECK(packed.value().buffer->format == dsp::SampleFormat::Float32);
+    CHECK(sameBits(allFloats(*packed.value().buffer), allFloats(*wide.value().buffer)));
 }

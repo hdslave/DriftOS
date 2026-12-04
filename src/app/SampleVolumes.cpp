@@ -61,6 +61,25 @@ fs::path internalRoot(const fs::path& mount)
 }
 } // namespace
 
+fs::path filesDriveRoot(const hal::Volume& volume)
+{
+    const fs::path mount(volume.mountPoint);
+    if (! mount.is_absolute() || mount == mount.root_path())
+        return {};
+    if (volume.removable)
+        return mount;
+    if (volume.id != "internal")
+        return {};
+    for (const auto& name : {kStockFolder, kStockFolderOld})
+    {
+        const auto path = mount.filename() == name ? mount : mount / name;
+        std::error_code ec;
+        if (fs::is_directory(fs::symlink_status(path, ec)))
+            return path;
+    }
+    return {};
+}
+
 std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes, const fs::path& dataDir)
 {
     std::vector<lib::Location> out;

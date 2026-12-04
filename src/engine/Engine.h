@@ -45,15 +45,19 @@
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/mix/PeakHold.h"
 #include "engine/mix/TrackSlot.h"
+#include "engine/mix/TrackLive.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/MotionPlayer.h"
+#include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/NoteRouter.h"
+#include "engine/notes/mfx/MidiFxStage.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
+#include "engine/seq/FollowPlayer.h"
 #include "engine/seq/PerfStage.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/seq/Sequencer.h"
@@ -130,9 +134,11 @@ struct UiFeed
     float peakHold[mix::kMeters][2] {};
     std::uint32_t clip = 0;
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
+    std::array<voice::ResynthMarks, kTracks> resynth {}; // each track's TIME STRETCH GRAIN / WAVE marks (the waveform's)
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
+    double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
@@ -148,6 +154,7 @@ struct UiFeed
     fxbank::AnalogFilterControls afsFx {};  // controller insert values, including modulation
     bool afsLooping = false;                // ACTIVE and the loop in use
     fxbank::FxMeterFeed fx {};              // the metered FX slot's peaks and telemetry (the effect panel's visual)
+    std::array<base::MidiActivity, kTracks> midiActivity {};
     midi_rt::ScalePadHits scalePads {};     // sequenced pitches visible on the current SCALE pads
     std::uint8_t syncSource = 0;            // midi_rt::SyncSource
     float syncBpm = 0.0f;                   // the followed tempo shown (0 = INTERNAL, or none yet)
@@ -158,6 +165,11 @@ struct UiFeed
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
     std::array<float, kTracks> xfadeGain {};
+    // The selected track's FX inserts as heard (the knobs' live markers and the effect pictures; FxInsertLive).
+    fxbank::FxInsertLive fxInserts {};
+    // Every track's VOLUME, PAN, SEND and PITCH as heard (the docks' and the MIXER strips' live marks; TrackLive).
+    mix::TrackLive trackLive {};
+    std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 
@@ -192,6 +204,7 @@ public:
     transport::TransportStage& transport() noexcept { return transport_; }
     seq::ScenePatternSwitcher& switcher() noexcept { return switcher_; }
     seq::ChainPlayer& chain() noexcept { return chain_; }
+    seq::FollowPlayer& followPlayer() noexcept { return follow_; } // FOLLOW ACTIONS
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
@@ -201,6 +214,8 @@ public:
     mod::LfoStage& lfos() noexcept { return lfos_; }
     mod::MotionPlayer& motion() noexcept { return motion_; }
     mod::Ribbon& ribbon() noexcept { return ribbon_; }
+    mod::PressureFollow& pressureFollow() noexcept { return pressure_; } // AT ATTACK / AT RELEASE
+    const mod::PressureFollow& pressureFollow() const noexcept { return pressure_; }
     afs::AnalogFilterSlot& analogFilter() noexcept { return afs_; }
     fxbank::FxSlotBank& fx() noexcept { return fx_; }
     const fxbank::FxSlotBank& fx() const noexcept { return fx_; }
@@ -214,6 +229,8 @@ public:
     voice::PreviewVoice& preview() noexcept { return preview_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
     const midi_rt::MidiStage& midi() const noexcept { return midi_; }
+    notes::mfx::MidiFxStage& midiFx() noexcept { return mfx_; } // MIDI FX (EngineMidiFx.cpp)
+    const notes::mfx::MidiFxStage& midiFx() const noexcept { return mfx_; }
     EventQueue& events() noexcept { return events_; }
     const BlockBuffers& buffers() const noexcept { return *b_; }
     const BlockContext& context() const noexcept { return ctx_; }
@@ -226,6 +243,11 @@ public:
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
     void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
+    void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
+    // One pattern's track mute (solo = false) or solo mask, as installScene sets it, without installing the scene again:
+    // a mute or solo of MUTE / SOLO MEMORY's PATTERN layer leaves the playing FX locks and voices as they are. The
+    // mixer hears an edit of the playing pattern at the next block start (ScenePatternSwitcher).
+    void setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept;
     int currentScene() const noexcept { return b_->timing.scene; }
     // Live edits of the mirror (scene s, track t): applied to the stage when s is current.
     // setSample adopts one reference of `buffer` (the poster retained it) and releases the one it held (RT-safe: the
@@ -247,6 +269,13 @@ public:
     void clearFxPlugins() noexcept; // message thread, the engine stopped (the bridge's teardown): nothing is called
     // The slice table of (scene s, track t) (null = the default grid; owned by the bridge, which retires it).
     void setSliceMap(int s, int t, const voice::SliceMap* map) noexcept;
+    // The TIME STRETCH WAVE table of (scene s, track t) (null = none: a WAVE note is silent; owned by the bridge, which
+    // retires it). The current scene's voice plays it at once.
+    void setWaveTable(int s, int t, const voice::wave::WaveTable* table) noexcept;
+    const voice::wave::WaveTable* waveTable(int s, int t) const noexcept
+    {
+        return waveTables_[static_cast<std::size_t>(s & (kScenes - 1))][static_cast<std::size_t>(t & (kTracks - 1))];
+    }
     // Tracks `a` and `b` of scene `s` exchange lanes (TRACK SETTING's swap; the bridge calls it just before it installs
     // the scene's new image, patterns and motion sets in the same block, bridge/TrackExchange.h): the samples, slice
     // maps and instruments the engine holds for the scene, and, when `s` is the current scene, everything that is
@@ -334,6 +363,10 @@ private:
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
     std::uint16_t stepProducers() noexcept;
+    void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
+    void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
+    void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    void midiFxEndPluginNotes(int track, int frame) noexcept; // −1 = every track
     void stepModulation() noexcept;
     void stepTracks() noexcept;
     void stepSend() noexcept;
@@ -351,6 +384,7 @@ private:
     seq::ScenePatternSwitcher switcher_;
     seq::ChainPlayer chain_;
     seq::Arranger arranger_;
+    seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
     sources::SourceBank sources_;
@@ -361,6 +395,7 @@ private:
     mod::TrackModSink modSink_;
     mod::MotionPlayer motion_;
     mod::Ribbon ribbon_;
+    mod::PressureFollow pressure_;
     fxbank::FxSlotBank fx_;
     fxbank::XyFx xyFx_; // XY FX (freesp16)
     mix::Xfader xfader_; // XFADER (freesp16)
@@ -375,6 +410,21 @@ private:
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     EventQueue events_;
     midi_rt::MidiStage midi_;
+    // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off
+    // at `at`; held: INT64_MAX until the chain's Off) and the sequencer notes whose own Off the chain replaces.
+    notes::mfx::MidiFxStage mfx_;
+    struct MidiFxPluginNote
+    {
+        std::int64_t at = 0;
+        std::uint32_t id = 0;
+        std::int8_t semitones = 0;
+        std::uint8_t track = 0;
+    };
+    static constexpr int kMidiFxPluginNotes = 256;
+    std::array<MidiFxPluginNote, kMidiFxPluginNotes> mfxNotes_ {};
+    int mfxNumNotes_ = 0;
+    std::array<std::int32_t, kMidiFxPluginNotes> mfxSwallow_ {};
+    int mfxNumSwallow_ = 0;
     std::int64_t framesOut_ = 0; // engine frames handed to the device (the MIDI anchor's frame)
     const seq::ChainPlan* chainPlan_ = nullptr;
     const seq::ArrangementPlan* arrangementPlan_ = nullptr;
@@ -384,6 +434,7 @@ private:
     std::array<std::array<mod::AmpEnvParams, kTracks>, kScenes> env_ {};
     std::array<std::array<const voice::SampleBuffer*, kTracks>, kScenes> samples_ {};
     std::array<std::array<const voice::SliceMap*, kTracks>, kScenes> sliceMaps_ {};
+    std::array<std::array<const voice::wave::WaveTable*, kTracks>, kScenes> waveTables_ {};
     std::array<std::array<sources::InstrumentSource*, kTracks>, kScenes> instruments_ {};
     std::array<std::array<fxbank::FxPlugin*, fxbank::kFxSlots>, kScenes> fxPlugins_{};
     voice::SlicePadLocks slicePads_;

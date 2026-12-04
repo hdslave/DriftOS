@@ -256,50 +256,51 @@ void FrozenNotes::advance(int frame) noexcept
     // Slower than the print: each gate ends after its recorded Off, so a held note loops its sustain until it comes.
     // (At the recorded tempo the rate differs from 1 by the print's rounding to whole frames, at most half a frame.)
     const bool sustain = rate_ < 1.0 - 1.0 / std::max(length_, 1);
-    const float* srcL = buffer_->ch[0];
-    const float* srcR = buffer_->ch[1];
-    for (int i = 0; i < count_;)
-    {
-        auto& v = voices_[static_cast<std::size_t>(i)];
-        bool done = false;
-        for (int f = cursor_; f < frame && ! done; ++f)
+    // The recordings are float (a print is written as 32-bit float); read either format, as every sample reader does.
+    dsp::visitChannels(*buffer_, [&](const auto* srcL, const auto* srcR) {
+        for (int i = 0; i < count_;)
         {
-            if (v.held && sustain && v.loop > 0 && v.fade == 0 && v.pos >= v.release - kFade && v.pos < v.release)
-                jump(v, v.pos - v.loop);
-            float l = srcL[v.start + v.pos];
-            float r = srcR[v.start + v.pos];
-            if (v.fade > 0)
+            auto& v = voices_[static_cast<std::size_t>(i)];
+            bool done = false;
+            for (int f = cursor_; f < frame && ! done; ++f)
             {
-                const float g = static_cast<float>(v.fade) / static_cast<float>(v.fadeLength);
-                l += (srcL[v.start + v.from] - l) * g;
-                r += (srcR[v.start + v.from] - r) * g;
-                ++v.from;
-                --v.fade;
-            }
-            if (v.in > 0)
-            {
-                const float g = 1.0f - static_cast<float>(v.in--) / static_cast<float>(kFade);
-                l *= g;
-                r *= g;
-            }
-            if (v.stop >= 0)
-            {
-                const float g = static_cast<float>(v.stop) / static_cast<float>(kFade);
-                l *= g;
-                r *= g;
-                if (--v.stop < 0)
+                if (v.held && sustain && v.loop > 0 && v.fade == 0 && v.pos >= v.release - kFade && v.pos < v.release)
+                    jump(v, v.pos - v.loop);
+                float l = dsp::toFloat(srcL[v.start + v.pos]);
+                float r = dsp::toFloat(srcR[v.start + v.pos]);
+                if (v.fade > 0)
+                {
+                    const float g = static_cast<float>(v.fade) / static_cast<float>(v.fadeLength);
+                    l += (dsp::toFloat(srcL[v.start + v.from]) - l) * g;
+                    r += (dsp::toFloat(srcR[v.start + v.from]) - r) * g;
+                    ++v.from;
+                    --v.fade;
+                }
+                if (v.in > 0)
+                {
+                    const float g = 1.0f - static_cast<float>(v.in--) / static_cast<float>(kFade);
+                    l *= g;
+                    r *= g;
+                }
+                if (v.stop >= 0)
+                {
+                    const float g = static_cast<float>(v.stop) / static_cast<float>(kFade);
+                    l *= g;
+                    r *= g;
+                    if (--v.stop < 0)
+                        done = true;
+                }
+                audio_.l[f] += l;
+                audio_.r[f] += r;
+                if (++v.pos >= v.length)
                     done = true;
             }
-            audio_.l[f] += l;
-            audio_.r[f] += r;
-            if (++v.pos >= v.length)
-                done = true;
+            if (done)
+                v = voices_[static_cast<std::size_t>(--count_)];
+            else
+                ++i;
         }
-        if (done)
-            v = voices_[static_cast<std::size_t>(--count_)];
-        else
-            ++i;
-    }
+    });
     cursor_ = frame;
 }
 

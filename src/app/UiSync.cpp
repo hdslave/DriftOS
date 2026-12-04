@@ -1,5 +1,6 @@
 #include "app/UiSync.h"
 
+#include "domain/MuteMemory.h"
 #include "dsp/GainLaw.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/UiState.h"
@@ -12,7 +13,7 @@ namespace app
 namespace
 {
 constexpr std::string_view kTypes[] = {"SMPL", "THRU", "MIDI", "AS-1", "PLUG"}; // model::TrackType order
-constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP"};
+constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP", "GRAIN", "WAVE"};
 constexpr std::string_view kLoop = "\xE2\x9F\xB2", kOneShot = "\xE2\x86\x92"; // ⟲ →
 
 std::string_view fileName(std::string_view path) noexcept
@@ -30,20 +31,24 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
     st.scene = current + 1;
     st.pattern = (feed != nullptr ? feed->pattern : (p.settings.currentPattern & (base::kPatterns - 1))) + 1;
     const auto& scene = p.scenes[static_cast<std::size_t>(current)];
-    bool anySolo = false;
-    for (const auto& x : scene.tracks)
-        anySolo |= x.solo;
+    // A track's mute and solo as the engine plays them: its own or the playing pattern's (MUTE / SOLO MEMORY).
+    const bool anySolo = domain::mutes::anySolo(p, current, st.pattern - 1);
     for (int t = 0; t < base::kTracks; ++t)
     {
         const auto& x = scene.tracks[static_cast<std::size_t>(t)];
         auto& s = st.tracks[static_cast<std::size_t>(t)];
         s.typeBadge = kTypes[static_cast<std::size_t>(x.type) % std::size(kTypes)];
-        s.muted = x.mute || (anySolo && ! x.solo);
-        s.soloed = x.solo;
+        const bool solo = domain::mutes::on(p, domain::mutes::Flag::Solo, current, st.pattern - 1, t);
+        s.muted = domain::mutes::on(p, domain::mutes::Flag::Mute, current, st.pattern - 1, t) || (anySolo && ! solo);
+        s.soloed = solo;
         s.missing = false;
         if (x.type == model::TrackType::Thru) // its SOURCE: the LINE IN / USB channel(s) it passes through
             s.missing = ! gui::popups::sourcePresent(inputs, x.inputSource);
         s.ownName = x.name; // TRACK NAME (freesp16): shown instead of the sample's
+        s.motion = 0; // MOTION RECORD's M badge: ON when a lane of the current pattern plays, OFF when all are off
+        for (const auto& lane : x.motion)
+            if (lane.pattern == st.pattern - 1 && ! lane.points.empty())
+                s.motion = lane.enabled ? 1 : (s.motion == 0 ? 2 : s.motion);
         if (x.type != model::TrackType::Sample)
         {
             s.hasContent = true;
@@ -84,6 +89,8 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
 {
     gui::MeterSnapshot m;
+    m.midi = feed.midiActivity;
+    m.playing = feed.playing;
     for (int t = 0; t < base::kTracks; ++t)
         for (int c = 0; c < 2; ++c)
         {
@@ -99,6 +106,18 @@ void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
     }
     gui::PlayheadSnapshot ph;
     ph.trackPosition = feed.position;
+    static_assert(gui::GrainMarks::kGrains == engine::voice::ResynthMarks::kGrains);
+    for (std::size_t t = 0; t < ph.grains.size(); ++t)
+    {
+        const auto& from = feed.resynth[t];
+        auto& to = ph.grains[t];
+        to.head = from.head;
+        to.count = from.count;
+        to.pos = from.pos;
+        to.level = from.level;
+        to.band0 = from.band0;
+        to.band1 = from.band1;
+    }
     feeds.supply(m, ph);
 }
 } // namespace app

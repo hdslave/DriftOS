@@ -12,7 +12,11 @@ enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin };
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps
-enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo };
+// GRAIN plays the sample as a cloud of short windowed grains (engine/voice/grain/GrainCloud.h); WAVE plays its region
+// as a wavetable (engine/voice/wave/WaveTable.h).
+enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo, Grain, Wave };
+inline constexpr int kGrainKnobs = 6; // TIME STRETCH GRAIN's knobs (PLAYBACK's SHIFT layer; Playback::grain)
+inline constexpr int kWaveKnobs = 6;  // TIME STRETCH WAVE's knobs (PLAYBACK's SHIFT layer; Playback::wave)
 enum class EnvelopeCurve : std::uint8_t { Linear, Curve };
 enum class EffectType : std::uint8_t
 {
@@ -41,13 +45,18 @@ enum class EffectType : std::uint8_t
     TapeEcho,
     ParametricEqFour,
     AnalogFilterControl,
+    PlateReverb, // tristantinus's SP-16 APP plate (no stock counterpart: the export writes Off)
 };
 enum class LfoShape : std::uint8_t { Sine, Triangle, SawUp, SawDown, Square, Random, Pulse25, Pulse12 };
 enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };
 enum class LfoTriggerOn : std::uint8_t { Pad, Step, Both };
 // A step's trigger (SEQ-011; stock flags 15 / 11 / 8): Param = a step that only carries locks.
 enum class Trig : std::uint8_t { Off, Full, Half, Param };
-enum class LockChange : std::uint8_t { Revert, Hold, Glide }; // value change to the next step (SEQ-021)
+// A lock's value change to the next step (SEQ-021), and its end mode in the UI (after tristantinus's SP-16 APP):
+// Revert = STEP (this step only), Hold = LATCH (until the next lock of the slot, a transport start or stop, or another
+// pattern or scene), Ring = RING (insert knobs only: the live input returns at the next note while the effect's tail
+// keeps ringing with the locked values; elsewhere it plays as STEP). Glide plays as Hold (no UI sets it).
+enum class LockChange : std::uint8_t { Revert, Hold, Glide, Ring };
 enum class QuantizeUnit : std::uint8_t { Off, Step, Beat, Bar, Pattern };
 enum class FxMode : std::uint8_t { Both, Send, Master };
 enum class AssignMode : std::uint8_t { MasterPlus6, EightChannel }; // M + 6CH / 8CH
@@ -134,6 +143,18 @@ enum class LockSlot : std::uint8_t
     Fx3P6,
     AmpDecay,
     AmpSustain,
+    GrainJitter, // the GRAIN knobs (playback.grain.*): slot 64 and up need LockSet's second mask word
+    GrainSpeed,
+    GrainSize,
+    GrainDensity,
+    GrainSpray,
+    GrainSpread,
+    WavePosition, // the WAVE knobs but FRAME SIZE (playback.wave.*; FRAME SIZE rebuilds the table: no lock)
+    WaveScan,
+    WaveMorph,
+    WaveDetune,
+    WaveTone,
+    Probability, // the step's chance to play, 0–100 % (a lock only; the track's default is seq.probability)
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
@@ -151,6 +172,16 @@ constexpr int fxLockUnit(LockSlot slot) noexcept
             return unit;
     return -1;
 }
+
+// POLYMETER (ported from tristantinus's SP-16 APP, its own design; model::Pattern::loops): the grid a track steps on
+// (RATE, 1/32 … 1/4 note) and when the tracks with a loop of their own start it again (RESET: never, at every pass of
+// the pattern, or every 1–16 bars of the pattern's run).
+enum class TrackRate : std::uint8_t { ThirtySecond, SixteenthTriplet, Sixteenth, EighthTriplet, Eighth, Quarter };
+enum class PhaseReset : std::uint8_t { Free, Pattern, Bar1, Bars2, Bars4, Bars8, Bars16 };
+
+// FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its own design; model/FollowRule.h): what a pattern, a track's
+// pattern or a scene does after it has played COUNT times.
+enum class FollowAction : std::uint8_t { Off, Next, Prev, First, Last, Random, Other, Goto, Stop };
 
 // Pad, track and scene colours index a palette of this many (RED … ROSE; the UI shows #01 … #16).
 inline constexpr int kPaletteColours = 16; // lint-ok: the palette's size, not the track count

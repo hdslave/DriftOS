@@ -5,7 +5,7 @@
 - `fx.setMode` — a = scene 0–15, b = FX mode (FxMode: 0 BOTH, 1 SEND, 2 MASTER): sets the scene's FX mode (SetFxMode, FX-008) — the bus page's MASTER | SEND segment in a parity mode, and the banner's USE SEND / USE MASTER.
 
 - `fx.plugin.page` — a = FX slot (FxSlot), b = scope (UiState::trackScope), c = pages to step (wraps): the PLUGIN slot's encoder page (its remote-control pages).
-- `fx.plugin.editor` — a = FX slot, b = scope, c = 1 open / 0 close: the PLUGIN slot's EDITOR (the plug-in's screen; one open at a time; the app closes it once no effect page shows it).
+- `fx.plugin.editor` — a = FX slot, b = scope, c = 1 open / 0 close: the PLUGIN slot's EDITOR uses the same 1:1 canvas as an instrument. Back leaves the effect slot in one press. One editor can be open at a time, and the app closes it when the effect page is left.
 - `fx.plugin.touch` — a = phase (0 down, 1 drag, 2 up), b / c = x / y in the open screen's pixels.
 - `fx.plugin.selector` — a = 0 turn by b detents / 1 push, c = scope: the selector on the open screen.
 
@@ -16,6 +16,8 @@ Popup ids opened:
 - `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: `track.fx2` → FX2, `track.fx3` → FX3, `mixer.busFx` → the bus page, else FX1); its choice is the domain's SelectFxType (FX-041).
 - An effect option opens its registered picker when it has one, such as the Ducker’s SOURCE track list. Other selectors build the list from the parameter’s labels and highlight its current value.
 
-A PLUGIN slot's knobs are parameter keys too: `<slot>.plugin.c1` … `c6` (the plug-in's current page, slots 1–6) and `<slot>.plugin.mix`.
+SELECT PLUGIN on an empty or external slot opens the CLAP and LV2 effect picker for that slot. Selecting a plug-in with a device screen opens its editor. Tap FX MENU on the encoder strip or press SHIFT + selector to change the effect, bypass it, adjust wet/dry mix, open presets or step its parameter page. Back from the editor returns to the previous screen. Effects without a device editor use parameter cards.
+
+External slots use `<slot>.plugin.c1` through `c8` for the current remote page. On the host panel K1–K5 control the first five parameters and K6 controls slot MIX. SHIFT + K6 reaches parameter 6. In the editor K6 controls parameter 6 directly and the FX menu provides slot MIX. SHIFT + K1 and K2 reach parameters 7 and 8 when assigned. While SHIFT has any of these, the other knobs keep their own parameter under SHIFT and turn it finely; with none, SHIFT turns every knob finely.
 
 Views read: `fx.plugin` (FxPluginView.h: per slot the plug-in's name, loaded, screen, editor, page, its PRESETS source; the open screen's pixels), `fx.slots` (FxView.h) and `fx.live` (FxLiveView: the metered slot's IN / OUT, telemetry and track triggers). `fx.slots` supplies per slot the effect id / name / icon, bypass, the six knob keys (the synced forms while the effect's SYNC is on), the option row (key, control, cell), the LO-FI bracket, the MIX hint, SYNC, the visual kind and the scene's FX mode.

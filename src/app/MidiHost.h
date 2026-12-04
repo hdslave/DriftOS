@@ -99,6 +99,7 @@ public:
         int dinPort = 0, usbPort = 1;           // MidiSyncPorts
         int clockLoss = 0;
         bool clockWhileStopped = false;
+        bool inToMidiTracks = true; // MIDI IN TO MIDI TRACKS
         midi::Routing routing {};
         midi::OwnOutput own {};
         std::array<bool, kSlots> portIn {};

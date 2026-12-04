@@ -24,6 +24,12 @@
 //              not move it, our choice). Pending Offs wait in a fixed min-heap of absolute frames; a refused push is
 //              retried at the next block start; a full heap sends its earliest Off at once (counted). When the
 //              transport stops or pauses every pending Off goes out at frame 0 of that block: no stuck notes.
+//   chance     (STEP PROBABILITY, after tristantinus's SP-16 APP) a step plays with its PROBABILITY lock's chance, else its
+//              track's (setTrackProbability, 0–100 %, 100 = always): a step that loses its roll emits nothing — no
+//              note, no locks, no Off, no ratchets. The roll is a hash of the seed, the transport starts since prepare(),
+//              the step's absolute grid position and the track: no state, the same for any block size, a repeat of
+//              the same start plays the same steps (an offline render is repeatable and its stems agree with its mix),
+//              and every new start of the live transport rolls anew (setChanceSeed varies the first one per session).
 //   recording  armed and playing: every live On pad / MIDI hit (the router's LiveHitSink, PAD-005, SEQ-041/048) — and
 //              every touch strip REPEAT hit of the running pass (origin kOriginRepeat, RIB-008) — is placed at its
 //              exact PPQ, quantised (engine/seq/Quantize.h, PAD QUANTIZE as a 1/24-step grid) and sent as
@@ -34,6 +40,24 @@
 //              Pre-count blocks play nothing; a hit late in the count-in that quantises onto step 1 is recorded there
 //              (SEQ-044, our choice). PAD STARTS SEQ (SEQ-047): the first hit while stopped and armed is recorded on
 //              step 1 and asks the transport to start (takeStartRequest).
+//   key length a MIDI IN key recorded on a note track (a gate: MIDI / AS-1 / PLUGIN; origin kOriginMidi) is remembered
+//              until its Off (onLiveRelease): EngineEvent::RecordedLength {track, step, scene, pattern; amount = the
+//              steps from where the key was heard to where its release was}. Stop and REC off forget held keys (their
+//              steps keep the track's LENGTH); a key recorded while stopped (PAD STARTS SEQ) counts from the start.
+//   polymeter  (ported from tristantinus's SP-16 APP, its own design; SequencerOwnGrid.cpp) a track whose loop or rate
+//              is its own (PatternData::ownGridMask, model/TrackLoop.h) steps on its own grid from the run's phase
+//              origin (Where::origin: the first pass of the run; a start edge on the same pattern keeps it, so a pause
+//              and CONTINUE keep the phase) or from each pass (RESET PATTERN): grid point k plays loop step
+//              start + k mod length, odd points swing by swing × the track's step (triplets straight), the step's
+//              offset still moves it in 1/24 of a 1/16 step. Recording on such a track places a hit on its own grid
+//              (PAD QUANTIZE OFF keeps the offset, any other value snaps to the track's step); PAD STARTS SEQ records
+//              on the loop's first step. The pattern's own passes, switches and playhead are unchanged.
+//   follow     (FOLLOW ACTIONS, engine/seq/FollowPlayer.h) setTrackSources: from a pass end on, a track plays another
+//              pattern's steps of the scene (that pattern's loop and RATE for the track, the playing pattern's RESET;
+//              FREE and N BARS count from the take-over), until another pattern plays or the transport stops. The block
+//              is split at the take-over as at a switch. A live hit on such a track is recorded into the playing
+//              pattern's own steps; ERASE leaves its source's steps alone. fenceAt: a follow STOP's pass end, nothing of
+//              this block sounds from it on (the transport stops at the next block start).
 //
 // Real-time: index arithmetic only, no search, no allocation, lock sets by pointer.
 #pragma once
@@ -109,6 +133,23 @@ public:
     void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset24) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
+    // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),
+    // and a track's negative SHIFT (−1…0 steps; the steps of the other patterns play that much early, as a negative
+    // OFF SET does: a step that would sound before PLAY waits for the next pass). Set every block by the MIDI FX stage.
+    void setMidiFxOff(int scene, int pattern, std::uint16_t tracks) noexcept
+    {
+        midiFxOff_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = tracks;
+    }
+    void setEarlyShift(int track, double steps) noexcept
+    {
+        const double ppq = (steps < -1.0 ? -1.0 : (steps > 0.0 ? 0.0 : steps)) * kStepPpq;
+        early_[static_cast<std::size_t>(track & kTrackMask)] = ppq;
+        anyEarly_ = false;
+        for (const double e : early_)
+            anyEarly_ = anyEarly_ || e < 0.0;
+    }
+    void setTrackProbability(int scene, int track, int percent) noexcept; // 0–100 (seq.probability)
+    void setChanceSeed(std::uint64_t seed) noexcept { seed_ = seed; }    // message thread, before the transport runs
     void setRecordArmed(bool armed) noexcept;
     void setRecordQuantize(model::QuantizeUnit q) noexcept { quantize_ = q; }
     void setPadStartsSequence(bool on) noexcept { padStarts_ = on; }
@@ -118,11 +159,13 @@ public:
     // before, new after). `timing` = BlockBuffers::timing (from the switcher and the transport).
     void collect(const BlockContext&, const BlockBuffers::Timing& timing, notes::NoteRouter&) noexcept;
     void onLiveHit(const notes::NoteEvent&, bool pitched) noexcept override; // record capture → EngineEvent
+    void onLiveRelease(const notes::NoteEvent&) noexcept override;           // a recorded key's length
     // The ratchet stage (engine/seq/PerfStage.h) pairs its repeats through these: a step event of this block's gate
     // in frames (0 = ungated), an Off for `noteId` at absolute frame `at`, and the step's own Off moved earlier (to
     // the first repeat: one key never overlaps itself).
     std::int64_t gateFrames(const notes::NoteEvent& step) const noexcept;
-    void scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router) noexcept;
+    // dry: the Off of a step whose pattern turns its MIDI FX OFF passes the chain by, as its On did.
+    void scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router, bool dry = false) noexcept;
     void clampOff(std::int32_t noteId, std::int64_t at) noexcept;
     bool takeStartRequest() noexcept // PAD STARTS SEQ: the engine posts Play to the transport
     {
@@ -136,6 +179,13 @@ public:
     bool armed() const noexcept { return armed_; }
     float swing() const noexcept { return static_cast<float>(swing_ / kStepPpq); } // 0–0.75 step
     model::QuantizeUnit recordQuantize() const noexcept { return quantize_; }
+    int trackProbability(int scene, int track) const noexcept
+    {
+        return prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+    }
+    std::uint64_t chanceSkipped() const noexcept { return chanceSkipped_; } // steps that lost their roll
+    // The roll of one step: true = it plays. `percent` 0–100; `grid` = its absolute step index since the start.
+    static bool chanceWins(std::uint64_t seed, std::uint64_t starts, long long grid, int track, int percent) noexcept;
     float gateSteps(int scene, int track) const noexcept
     {
         return gate_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
@@ -150,6 +200,17 @@ public:
     int pendingOffs() const noexcept { return numOffs_; }
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
+    double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
+    // FOLLOW ACTIONS (FollowPlayer.h, step 5 of this block): from `at`, track t of (scene, pattern) plays the steps of
+    // pattern sources[t] of the scene (−1 = its own); the next set replaces any set not yet taken over.
+    void setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources, double at) noexcept;
+    int trackSource(int track) const noexcept { return src_[static_cast<std::size_t>(track & kTrackMask)] - 1; }
+    void clearTrackSources() noexcept { clearSources(); } // every track back on its own steps now (song mode, restart)
+    void fenceAt(double ppq) noexcept // a follow STOP: nothing of this block from `ppq` on
+    {
+        fence_ = ppq;
+        fenced_ = true;
+    }
 
 private:
     static constexpr int kSceneMask = kScenes - 1, kPatternMask = base::kPatterns - 1, kTrackMask = kTracks - 1;
@@ -162,18 +223,22 @@ private:
         double start = 0.0;
         long long pass = 0;
         bool first = true;
+        double origin = 0.0; // POLYMETER: the run's phase origin (own-grid tracks start their loop there)
     };
     struct PendingOff
     {
         std::int64_t at = 0; // absolute frame
         std::int32_t noteId = notes::kNoNote;
         std::uint8_t track = 0;
+        bool dry = false; // NoteEvent::dry
     };
 
     Where follow(const BlockContext& ctx, const BlockBuffers::Timing& timing) const noexcept;
     void emit(const Where& w, double a, double b, bool current, notes::NoteRouter& router, int frameEnd) noexcept;
-    void record(int track, int velocity, double hitPpq, const Where& w, bool current,
-                std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}) noexcept;
+    // The step the hit was recorded on, −1 = none.
+    int record(int track, int velocity, double hitPpq, const Where& w, bool current,
+               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}) noexcept;
+    void holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept;
     void push(EngineEvent::Kind kind, int track, int step, int value, int offset24,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
               int pattern = -1) noexcept;
@@ -186,11 +251,38 @@ private:
     std::uint16_t arrivedTracks_ = 0;
     void clearSuppress() noexcept;
     void advancePass(long long pass) noexcept;
+    // POLYMETER (SequencerOwnGrid.cpp): the own-grid tracks of a segment, and a hit recorded on one.
+    void emitOwn(const Where& w, const PatternData& pd, double a, double b, bool current, notes::NoteRouter& router,
+                 int frameEnd) noexcept;
+    int recordOwn(int track, int velocity, double hitPpq, const Where& w, const PatternData& pd, bool current,
+                  std::uint8_t origin, RecordPitch pitch) noexcept; // the step recorded, or -1
+    bool ownGrid(const PatternData* pd, int track) const noexcept
+    {
+        return pd != nullptr && (pd->ownGridMask >> (track & kTrackMask) & 1u) != 0;
+    }
+    // One own-grid track: segments from `base` every `period` quarters (0 = one), none before `firstAt`; `live` = the
+    // run's recording state applies (ERASE, "recorded this pass", PAD STARTS SEQ).
+    void emitGrid(const Where& w, const PatternData& pd, int track, const model::trackloop::Grid& g, double base,
+                  double period, double firstAt, double a, double b, bool live, bool dry, notes::NoteRouter& router,
+                  int frameEnd) noexcept;
+    bool mfxOff(int scene, int pattern, int track) const noexcept // the pattern's MIDI FX OFF for the track (dry steps)
+    {
+        return (midiFxOff_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)]
+                    >> (track & kTrackMask) & 1u) != 0;
+    }
+    // FOLLOW ACTIONS: track t of segment w plays another pattern's steps; the take-over; back to every track's own.
+    bool sourced(const Where& w, int track) const noexcept
+    {
+        return (srcMask_ >> (track & kTrackMask) & 1u) != 0 && w.scene == srcScene_ && w.pattern == srcPattern_;
+    }
+    void applyCut() noexcept;
+    void clearSources() noexcept;
 
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
+    int chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
-    bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router) noexcept;
+    bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;
     void heapPush(const PendingOff&) noexcept;
     PendingOff heapPop() noexcept;
 
@@ -198,7 +290,12 @@ private:
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};
+    std::array<std::array<std::uint8_t, kTracks>, kScenes> prob_ {}; // seq.probability (filled with 100)
+    std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
+    std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
+    std::array<double, kTracks> early_ {}; // negative MIDI FX SHIFT per track, PPQ (≤ 0)
+    bool anyEarly_ = false;
     double sampleRate_ = base::kEngineRate;
     model::QuantizeUnit quantize_ = model::QuantizeUnit::Step; // PAD QUANTIZE default 1/16 (SEQ-042)
     bool armed_ = false, padStarts_ = false, startRequest_ = false;
@@ -207,6 +304,18 @@ private:
     // the one after it (suppressNext_: a hit quantised onto the next pass's step 1).
     std::array<std::uint64_t, kTracks> suppress_ {}, suppressNext_ {};
     long long supBase_ = 0;
+    // POLYMETER: an own-grid track's "recorded this pass" point (its grid time, bit t of ownSuppress_), and PAD STARTS
+    // SEQ's "the run's first point" (bit t of ownFirst_).
+    std::array<double, kTracks> ownSuppressAt_ {};
+    std::uint16_t ownSuppress_ = 0, ownFirst_ = 0;
+    // FOLLOW ACTIONS: per track its source pattern + 1 (0 = its own steps) for srcScene_ / srcPattern_, where it took
+    // over, the next set (from cutAt_), and a STOP's fence.
+    std::array<std::uint8_t, kTracks> src_ {}, srcNext_ {};
+    std::array<double, kTracks> srcOrigin_ {};
+    std::uint16_t srcMask_ = 0;
+    int srcScene_ = -1, srcPattern_ = -1;
+    double cutAt_ = 0.0, fence_ = 0.0;
+    bool cutPending_ = false, fenced_ = false;
 
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;
@@ -221,5 +330,16 @@ private:
 
     std::array<PendingOff, kMaxPendingOffs> offs_ {};
     int numOffs_ = 0;
+
+    // Recorded MIDI IN keys still held (key length), at most as many as the router pairs.
+    struct HeldKey
+    {
+        std::int32_t noteId = notes::kNoNote; // kNoNote = free
+        double onPpq = 0.0;
+        std::uint8_t track = 0, step = 0;
+        std::int8_t scene = 0, pattern = 0;
+        bool waitsForStart = false; // recorded while stopped: measured from the first played block
+    };
+    std::array<HeldKey, notes::NoteRouter::kMaxHeldMidi> heldKeys_ {};
 };
 } // namespace engine::seq

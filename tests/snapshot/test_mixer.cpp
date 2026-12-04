@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-TEST_CASE("snapshot.mixer: MIXER is v1's frame pixel for pixel", "[snapshot]")
+TEST_CASE("snapshot.mixer: the default MIXER matches the reference frame", "[snapshot]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("mixer"));

@@ -6,9 +6,13 @@
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
+#include "model/FollowRule.h"
+#include "model/TrackLoop.h"
+#include "params/MidiFx.h"
 #include "services/store/ModelCodec.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -201,19 +205,19 @@ private:
 class SetMotion final : public edit::Command
 {
 public:
-    SetMotion(int scene, int track, std::vector<model::MotionLane> lanes)
-        : Command(edit::CommandKind::Other), scene_(scene), track_(track), lanes_(std::move(lanes))
+    SetMotion(int scene, int track, std::vector<model::MotionLane> lanes, base::PatternIndex pattern = {})
+        : Command(edit::CommandKind::Other), scene_(scene), track_(track), lanes_(std::move(lanes)), pattern_(pattern)
     {
     }
     std::string_view label() const override { return "MOTION"; }
     void apply(Project& p) override { p.scenes[at(scene_)].tracks[at(track_)].motion = lanes_; }
     std::unique_ptr<edit::Command> inverse(const Project& before) const override
     {
-        return std::make_unique<SetMotion>(scene_, track_, before.scenes[at(scene_)].tracks[at(track_)].motion);
+        return std::make_unique<SetMotion>(scene_, track_, before.scenes[at(scene_)].tracks[at(track_)].motion, pattern_);
     }
     void collectChanges(edit::ChangeSet& c) const override
     {
-        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}), {}});
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}), pattern_});
     }
     std::size_t sizeBytes() const override
     {
@@ -226,6 +230,7 @@ public:
 private:
     int scene_, track_;
     std::vector<model::MotionLane> lanes_;
+    base::PatternIndex pattern_;
 };
 
 PatternPrints patternPrints(const Project& project, int scene, int pattern)
@@ -244,6 +249,180 @@ PatternPrints patternPrints(const Project& project, int scene, int pattern)
 }
 
 using Lanes = std::vector<model::MotionLane>;
+constexpr double kMotionSubsteps = 8.0;
+
+auto findLane(auto& lanes, int pattern, std::string_view key)
+{
+    return std::find_if(lanes.begin(), lanes.end(), [&](const auto& lane) { return lane.pattern == pattern && lane.param == key; });
+}
+
+auto findMotionPoint(auto& points, double bucket)
+{
+    return std::find_if(points.begin(), points.end(), [bucket](const auto& point) {
+        return point.position >= bucket && point.position < bucket + 1.0 / kMotionSubsteps;
+    });
+}
+
+class SetMotionPoint final : public edit::Command
+{
+public:
+    SetMotionPoint(int scene, int pattern, int track, std::string_view key, double bucket,
+                   std::optional<model::MotionPoint> point, std::optional<bool> enabled)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key),
+          bucket_(bucket), point_(std::move(point)), enabled_(enabled)
+    {
+    }
+
+    std::string_view label() const override { return "MOTION POINT"; }
+    void apply(Project& p) override
+    {
+        auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        const auto found = findLane(lanes, pattern_, key_);
+        if (! enabled_)
+        {
+            if (found != lanes.end())
+                lanes.erase(found);
+            return;
+        }
+        auto& lane = found == lanes.end() ? lanes.emplace_back() : *found;
+        lane.param = key_;
+        lane.pattern = pattern_;
+        lane.enabled = *enabled_;
+        const auto point = findMotionPoint(lane.points, bucket_);
+        if (point == lane.points.end())
+        {
+            if (point_)
+                lane.points.push_back(*point_);
+        }
+        else if (point_)
+            *point = *point_;
+        else
+            lane.points.erase(point);
+    }
+
+    std::unique_ptr<edit::Command> inverse(const Project& p) const override
+    {
+        const auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        std::optional<bool> enabled;
+        std::optional<model::MotionPoint> oldPoint;
+        const auto lane = findLane(lanes, pattern_, key_);
+        if (lane != lanes.end())
+        {
+            enabled = lane->enabled;
+            const auto found = findMotionPoint(lane->points, bucket_);
+            if (found != lane->points.end())
+                oldPoint = *found;
+        }
+        return std::make_unique<SetMotionPoint>(scene_, pattern_, track_, key_, bucket_, std::move(oldPoint), enabled);
+    }
+
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                      base::PatternIndex {pattern_}});
+    }
+
+    std::size_t sizeBytes() const override { return sizeof(*this) + key_.capacity(); }
+
+private:
+    int scene_, pattern_, track_;
+    std::string key_;
+    double bucket_;
+    std::optional<model::MotionPoint> point_;
+    std::optional<bool> enabled_;
+};
+
+// A lane's points with a position in [from, to), with their places in the list: what EraseMotionSpan took out and
+// PutMotionPoints puts back.
+using PlacedPoints = std::vector<std::pair<std::size_t, model::MotionPoint>>;
+
+bool inSpan(const model::MotionPoint& point, double from, double to) noexcept
+{
+    return point.position >= from && point.position < to;
+}
+
+class PutMotionPoints;
+
+// MOTION RECORD's move over old points: the lane's points in [from, to) go (one undo step with the pass).
+class EraseMotionSpan final : public edit::Command
+{
+public:
+    EraseMotionSpan(int scene, int pattern, int track, std::string_view key, double from, double to)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key), from_(from), to_(to)
+    {
+    }
+    std::string_view label() const override { return "MOTION POINT"; }
+    void apply(Project& p) override
+    {
+        auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        if (const auto lane = findLane(lanes, pattern_, key_); lane != lanes.end())
+            std::erase_if(lane->points, [this](const model::MotionPoint& point) { return inSpan(point, from_, to_); });
+    }
+    std::unique_ptr<edit::Command> inverse(const Project& before) const override;
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                      base::PatternIndex {pattern_}});
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this) + key_.capacity(); }
+
+private:
+    int scene_, pattern_, track_;
+    std::string key_;
+    double from_, to_;
+};
+
+// EraseMotionSpan's inverse: the points back at their places (the span holds none of them before).
+class PutMotionPoints final : public edit::Command
+{
+public:
+    PutMotionPoints(int scene, int pattern, int track, std::string_view key, double from, double to, PlacedPoints points)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key), from_(from),
+          to_(to), points_(std::move(points))
+    {
+    }
+    std::string_view label() const override { return "MOTION POINT"; }
+    void apply(Project& p) override
+    {
+        auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        const auto lane = findLane(lanes, pattern_, key_);
+        if (lane == lanes.end())
+            return;
+        for (const auto& [index, point] : points_) // ascending places: each lands where it was
+            lane->points.insert(lane->points.begin() + static_cast<std::ptrdiff_t>(std::min(index, lane->points.size())),
+                                point);
+    }
+    std::unique_ptr<edit::Command> inverse(const Project&) const override
+    {
+        return std::make_unique<EraseMotionSpan>(scene_, pattern_, track_, key_, from_, to_);
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                      base::PatternIndex {pattern_}});
+    }
+    std::size_t sizeBytes() const override
+    {
+        return sizeof(*this) + key_.capacity() + points_.capacity() * sizeof(PlacedPoints::value_type);
+    }
+
+private:
+    int scene_, pattern_, track_;
+    std::string key_;
+    double from_, to_;
+    PlacedPoints points_;
+};
+
+std::unique_ptr<edit::Command> EraseMotionSpan::inverse(const Project& before) const
+{
+    const auto& lanes = before.scenes[at(scene_)].tracks[at(track_)].motion;
+    PlacedPoints taken;
+    if (const auto lane = findLane(lanes, pattern_, key_); lane != lanes.end())
+        for (std::size_t i = 0; i < lane->points.size(); ++i)
+            if (inSpan(lane->points[i], from_, to_))
+                taken.emplace_back(i, lane->points[i]);
+    return std::make_unique<PutMotionPoints>(scene_, pattern_, track_, key_, from_, to_, std::move(taken));
+}
 
 // The lanes of `pattern` on a track.
 Lanes lanesOf(const Track& t, int pattern)
@@ -280,7 +459,7 @@ void addMotion(edit::CommandGroup& g, const Project& p, int scene, int track, La
 bool sameLanes(const Lanes& a, const Lanes& b)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const model::MotionLane& x, const model::MotionLane& y) {
-        return x.param == y.param && x.points == y.points && x.unknown == y.unknown;
+        return x.param == y.param && x.points == y.points && x.enabled == y.enabled && x.unknown == y.unknown;
     });
 }
 
@@ -412,6 +591,41 @@ bool hasContent(const Project& p, int scene) noexcept
     return std::any_of(s.patterns.begin(), s.patterns.end(), [](const Pattern& x) { return hasContent(x); });
 }
 
+namespace
+{
+bool ownGrid(const Pattern& p, const Column& c) noexcept
+{
+    namespace loops = model::trackloop;
+    return loops::ownGrid(p.length, loops::effectiveLoop(p.length, c.loopStart, c.loopLength), c.rate);
+}
+
+// When a column's steps play besides the steps themselves: its own loop and RATE with the pattern's RESET
+// (POLYMETER), its FOLLOW rule, and the pattern's MIDI FX OFF for it. Defaults add nothing but MIDI FX OFF.
+services::store::cbor::Array timingOf(const Pattern& p, const Column& c)
+{
+    namespace loops = model::trackloop;
+    services::store::cbor::Array out;
+    if (ownGrid(p, c))
+    {
+        const auto loop = loops::effectiveLoop(p.length, c.loopStart, c.loopLength);
+        out = {loop.start, loop.length, static_cast<int>(c.rate), static_cast<int>(p.loops.reset)};
+    }
+    if (const auto rule = model::normalisedRule(c.follow); rule.on())
+        out.push_back(services::store::cbor::Array{static_cast<int>(rule.action), static_cast<int>(rule.count),
+                                                   static_cast<int>(rule.chance), static_cast<int>(rule.target)});
+    out.push_back(c.midiFxOff);
+    return out;
+}
+
+// The chance a step of track `t` plays (Sequencer::chanceOf): its PROBABILITY lock, or the track's PROBABILITY.
+int chanceOf(const Pattern& p, const model::Track& tr, int step, int t)
+{
+    if (const auto* lock = p.lock(step, t, model::LockSlot::Probability))
+        return lock->value == lock->value ? std::clamp(static_cast<int>(std::lround(lock->value)), 0, 100) : 100;
+    return std::clamp(tr.seq.probability, 0, 100);
+}
+} // namespace
+
 std::string printSignature(const Scene& scene, const Pattern& p, int track, Lanes lanes)
 {
     using namespace services::store;
@@ -419,7 +633,7 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
     for (auto& lane : lanes)
         lane.pattern = 0;
     const auto column = columnOf(p, track);
-    cbor::Array inputs{p.length, encoded(column.cells), encoded(column.locks), encoded(lanes)};
+    cbor::Array inputs{p.length, encoded(column.cells), encoded(column.locks), encoded(lanes), timingOf(p, column)};
     const auto group = scene.tracks[at(track)].chokeGroup;
     if (group)
     {
@@ -434,7 +648,7 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
             const auto other = columnOf(p, t);
             inputs.emplace_back(cbor::Array{t, encoded(other.cells), encoded(other.locks), encoded(peer.seq), peer.mute,
                                             solo && ! peer.solo, peer.muteMode == model::MuteMode::Steps, other.mute,
-                                            patternSolo && ! other.solo});
+                                            patternSolo && ! other.solo, timingOf(p, other)});
         }
     }
     return base::Sha256::hex(base::Sha256::of(cbor::encode(cbor::Value(std::move(inputs)))));
@@ -443,6 +657,50 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
 std::string printSignature(const Scene& scene, int pattern, int track)
 {
     return printSignature(scene, scene.patterns[at(pattern)], track, lanesOf(scene.tracks[at(track)], pattern));
+}
+
+std::string_view freezeRefusal(const Scene& scene, int track)
+{
+    if (track < 0 || track >= base::kTracks)
+        return {};
+    const auto& self = scene.tracks[at(track)];
+    const bool midiFx = std::any_of(self.midiFx.begin(), self.midiFx.end(), [](const model::MidiFxSlot& slot)
+                                    { return params::midifx::def(slot.type) != nullptr && ! slot.bypass; });
+    for (const auto& p : scene.patterns)
+    {
+        const int length = std::clamp(p.length, 1, base::kStepsPerPattern);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const bool peer = t != track;
+            const auto& tr = scene.tracks[at(t)];
+            if (peer && (self.chokeGroup == 0 || tr.chokeGroup != self.chokeGroup))
+                continue;
+            const auto column = columnOf(p, t);
+            if (model::normalisedRule(column.follow).on()) // it would play another pattern's steps
+                return peer ? "Turn off the choke group's FOLLOW ACTIONS to freeze"
+                            : "Turn off the track's FOLLOW ACTIONS to freeze";
+            // A peer's notes choke the track; the track's own steps also carry its locks.
+            bool steps = false, notes = false, chance = false;
+            for (int s = 0; s < length; ++s)
+            {
+                const auto trig = column.cells[at(s)].trig;
+                const bool note = trig == model::Trig::Full || trig == model::Trig::Half;
+                if (trig == model::Trig::Off || (peer && ! note))
+                    continue;
+                steps = true;
+                notes = notes || note;
+                chance = chance || chanceOf(p, tr, s, t) < 100;
+            }
+            if (chance) // each pass rolls its steps anew
+                return peer ? "Set the choke group's PROBABILITY to 100 to freeze"
+                            : "Set the track's PROBABILITY to 100 to freeze";
+            if (steps && ownGrid(p, column)) // it wraps on its own loop, not on the pattern's
+                return peer ? "Clear the choke group's POLYMETER to freeze" : "Clear the track's POLYMETER to freeze";
+            if (! peer && notes && midiFx && ! column.midiFxOff) // the steps the recording plays from are not the notes
+                return "Bypass the track's MIDI FX to freeze";
+        }
+    }
+    return {};
 }
 
 Column columnOf(const Pattern& p, int track)
@@ -458,6 +716,11 @@ Column columnOf(const Pattern& p, int track)
     c.mute = p.trackMutes[at(track)];
     c.solo = p.trackSolos[at(track)];
     c.xfadeB = p.xfadeB[at(track)];
+    c.loopStart = p.loops.start[at(track)];
+    c.loopLength = p.loops.length[at(track)];
+    c.rate = p.loops.rate[at(track)];
+    c.follow = p.trackFollow[at(track)];
+    c.midiFxOff = p.midiFxOff[at(track)];
     return c;
 }
 
@@ -473,6 +736,11 @@ void putColumn(Pattern& p, int track, const Column& c)
     p.trackMutes[at(track)] = c.mute;
     p.trackSolos[at(track)] = c.solo;
     p.xfadeB[at(track)] = c.xfadeB;
+    p.loops.start[at(track)] = c.loopStart;
+    p.loops.length[at(track)] = c.loopLength;
+    p.loops.rate[at(track)] = c.rate;
+    p.trackFollow[at(track)] = c.follow;
+    p.midiFxOff[at(track)] = c.midiFxOff;
 }
 
 // ---- the clipboard
@@ -875,5 +1143,157 @@ std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int patte
         (p.settings.currentScene == scene && p.settings.currentPattern == pattern))
         return nullptr;
     return std::make_unique<SetCurrent>(scene, pattern, p.scenes[at(scene)].bpm);
+}
+std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, int pattern, int track,
+                                                std::string_view key, double step, double value)
+{
+    if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
+        track < 0 || track >= base::kTracks || ! std::isfinite(step) || ! std::isfinite(value))
+        return {};
+    const auto& s = p.scenes[at(scene)];
+    const auto& t = s.tracks[at(track)];
+    if (! t.motionRec)
+        return {};
+    const auto* spec = params::find(key);
+    if (spec == nullptr)
+        return {};
+    const double length = std::clamp(s.patterns[at(pattern)].length, 1, base::kStepsPerPattern);
+    const double position = std::floor(std::clamp(step, 0.0, length - 1.0 / kMotionSubsteps) * kMotionSubsteps) /
+                            kMotionSubsteps;
+    value = spec->clamp(value);
+    model::MotionPoint next {position, value};
+    if (const auto lane = findLane(t.motion, pattern, key); lane != t.motion.end())
+    {
+        const auto point = findMotionPoint(lane->points, position);
+        if (point != lane->points.end())
+        {
+            if (point->value == value && point->position == position && lane->enabled)
+                return {};
+            next.unknown = point->unknown;
+        }
+    }
+    return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), true);
+}
+
+std::unique_ptr<edit::Command> eraseMotionSpan(const Project& p, int scene, int pattern, int track, std::string_view key,
+                                              double from, double to)
+{
+    if (! sceneOk(scene) || ! patternOk(pattern) || ! trackOk(track) || ! (to > from))
+        return {};
+    const auto& t = p.scenes[at(scene)].tracks[at(track)];
+    if (! t.motionRec)
+        return {};
+    const auto lane = findLane(t.motion, pattern, key);
+    if (lane == t.motion.end() ||
+        std::none_of(lane->points.begin(), lane->points.end(), [&](const auto& point) { return inSpan(point, from, to); }))
+        return {}; // nothing there: no command
+    return std::make_unique<EraseMotionSpan>(scene, pattern, track, key, from, to);
+}
+
+std::unique_ptr<edit::Command> setMotionLane(const Project& p, int scene, int pattern, int track, std::string_view key,
+                                            bool clear)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    auto lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    const auto lane = findLane(lanes, pattern, key);
+    if (lane == lanes.end())
+        return {};
+    if (clear)
+        lanes.erase(lane);
+    else
+        lane->enabled = ! lane->enabled;
+    return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
+}
+
+// ---- FOLLOW ACTIONS ----
+namespace
+{
+// The rule a SetValue replaces. The engine reads the scene's rule from its scene image and a pattern's from its
+// pattern data, so every rule is reported as a pattern change of its scene (both are rebuilt; samples stay).
+edit::ExchangeSlot<model::FollowRule> followSlot(int scene, int pattern, int track) noexcept
+{
+    using W = edit::StructuralChange;
+    const auto scope = track >= 0 ? base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track})
+                                  : base::Scope::ofScene(sceneIx(scene));
+    const W where {edit::Structure::Pattern, scope, base::PatternIndex {pattern}};
+    if (track == kSceneRule)
+        return {[](Project& p, const W& w) noexcept -> model::FollowRule& {
+                    return p.scenes[at(w.scope.scene.value())].follow;
+                },
+                where};
+    if (track < 0)
+        return {[](Project& p, const W& w) noexcept -> model::FollowRule& {
+                    return p.scenes[at(w.scope.scene.value())].patterns[at(w.pattern.value())].follow;
+                },
+                where};
+    return {[](Project& p, const W& w) noexcept -> model::FollowRule& {
+                return p.scenes[at(w.scope.scene.value())].patterns[at(w.pattern.value())]
+                    .trackFollow[at(w.scope.track.value())];
+            },
+            where};
+}
+} // namespace
+
+std::unique_ptr<edit::Command> setFollow(const Project& p, int scene, int pattern, int track, FollowField field,
+                                         int value)
+{
+    if (! sceneOk(scene) || ! patternOk(pattern) || (track != kSceneRule && track != kPatternRule && ! trackOk(track)))
+        return nullptr;
+    const auto& sc = p.scenes[at(scene)];
+    const auto& pt = sc.patterns[at(pattern)];
+    const model::FollowRule& now = track == kSceneRule ? sc.follow : track < 0 ? pt.follow : pt.trackFollow[at(track)];
+    model::FollowRule next = now;
+    using A = model::FollowAction;
+    switch (field)
+    {
+    case FollowField::Action:
+        next.action = static_cast<A>(
+            std::clamp(value, 0, static_cast<int>(track >= 0 ? A::Goto : A::Stop))); // a track has no STOP
+        break;
+    case FollowField::Count: next.count = static_cast<std::uint8_t>(std::clamp(value, 1, model::kFollowMaxCount)); break;
+    case FollowField::Chance: next.chance = static_cast<std::uint8_t>(std::clamp(value, 1, 100)); break; // lint-ok: %
+    case FollowField::Target:
+        next.target = static_cast<std::uint8_t>(std::clamp(value, 0, model::kFollowTargets - 1));
+        break;
+    case FollowField::Unit:
+        if (track != kSceneRule)
+            return nullptr; // plays only: a pattern's or a track's COUNT is in plays
+        next.bars = value != 0;
+        break;
+    }
+    next = model::normalisedRule(next);
+    if (next == now)
+        return nullptr;
+    return edit::makeSetValue("FOLLOW", followSlot(scene, pattern, track), next, edit::Coalesce::Yes);
+}
+
+std::unique_ptr<edit::Command> clearMotionLanes(const Project& p, int scene, int pattern, int track)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    auto lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    const auto kept = std::remove_if(lanes.begin(), lanes.end(), [&](const auto& l) { return l.pattern == pattern; });
+    if (kept == lanes.end())
+        return {};
+    lanes.erase(kept, lanes.end());
+    return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
+}
+
+std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int track, double type, int& dropped)
+{
+    dropped = 0;
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    const auto& lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    if (lanes.empty())
+        return {};
+    dropped = static_cast<int>(lanes.size());
+    auto group = std::make_unique<edit::CommandGroup>("TRACK TYPE");
+    group->add(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
+                                                base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track}), type,
+                                                edit::Coalesce::No));
+    group->add(std::make_unique<SetMotion>(scene, track, Lanes {}));
+    return group;
 }
 } // namespace domain::scenes

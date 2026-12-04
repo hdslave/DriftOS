@@ -24,15 +24,55 @@ int wrapStep(int n, int len) noexcept
     return s < 0 ? s + len : s;
 }
 bool laterOff(const auto& a, const auto& b) noexcept { return a.at > b.at; } // min-heap on the frame
+constexpr int kAlways = 100; // seq.probability: every step plays
+
+// SplitMix64's finaliser: a stateless 64-bit mix, so a roll depends only on what it is given.
+std::uint64_t mix64(std::uint64_t z) noexcept
+{
+    z += 0x9E3779B97F4A7C15ull;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
 } // namespace
 
-Sequencer::Sequencer() noexcept = default;
+Sequencer::Sequencer() noexcept
+{
+    for (auto& scene : prob_)
+        scene.fill(kAlways);
+}
+
+bool Sequencer::chanceWins(std::uint64_t seed, std::uint64_t starts, long long grid, int track, int percent) noexcept
+{
+    if (percent >= kAlways)
+        return true;
+    if (percent <= 0)
+        return false;
+    const auto key = static_cast<std::uint64_t>(grid) * kTracks + static_cast<std::uint64_t>(track & kTrackMask);
+    const std::uint64_t h = mix64(seed ^ mix64(starts ^ mix64(key)));
+    return ((h >> 32) * kAlways >> 32) < static_cast<std::uint64_t>(percent); // a uniform 0–99 below the chance
+}
+
+int Sequencer::chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept
+{
+    float locked = 0.0f;
+    if (locks != nullptr && locks->values != nullptr && locks->get(static_cast<int>(model::LockSlot::Probability), locked))
+        return locked == locked ? std::clamp(static_cast<int>(std::lround(locked)), 0, kAlways) : kAlways;
+    return prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+}
+
+void Sequencer::setTrackProbability(int scene, int track, int percent) noexcept
+{
+    prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)] =
+        static_cast<std::uint8_t>(std::clamp(percent, 0, kAlways));
+}
 
 void Sequencer::clearSuppress() noexcept
 {
     suppress_.fill(0);
     suppressNext_.fill(0);
     supBase_ = 0;
+    ownSuppress_ = ownFirst_ = 0;
 }
 
 void Sequencer::advancePass(long long pass) noexcept
@@ -55,6 +95,8 @@ void Sequencer::prepare(double sampleRate) noexcept
     startRequest_ = false;
     numOffs_ = 0;
     blockStart_ = clock_ = 0;
+    heldKeys_ = {};
+    starts_ = 0;
 }
 
 void Sequencer::setSwing(int percent) noexcept
@@ -116,7 +158,10 @@ void Sequencer::clampOff(std::int32_t noteId, std::int64_t at) noexcept
 void Sequencer::setRecordArmed(bool armed) noexcept
 {
     if (armed_ != armed)
+    {
         clearSuppress();
+        heldKeys_ = {}; // REC off ends the take: a key released later records nothing
+    }
     armed_ = armed;
 }
 
@@ -159,7 +204,7 @@ Sequencer::PendingOff Sequencer::heapPop() noexcept
     return offs_[static_cast<std::size_t>(--numOffs_)];
 }
 
-bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router) noexcept
+bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept
 {
     notes::NoteEvent e {};
     e.track = static_cast<std::uint8_t>(track & kTrackMask);
@@ -167,6 +212,7 @@ bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRo
     e.source = notes::NoteSource::Sequencer;
     e.frame = static_cast<std::uint8_t>(std::clamp(frame, 0, kBlockFrames - 1));
     e.noteId = noteId;
+    e.dry = dry;
     if (router.push(e))
     {
         ++pushed_;
@@ -176,9 +222,9 @@ bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRo
     return false;
 }
 
-void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router) noexcept
+void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router, bool dry) noexcept
 {
-    if (at < clock_ && pushOff(track, noteId, static_cast<int>(at - blockStart_), router))
+    if (at < clock_ && pushOff(track, noteId, static_cast<int>(at - blockStart_), router, dry))
         return; // inside this block
     if (at < clock_)
         at = clock_; // refused: retried at the next block start
@@ -186,15 +232,15 @@ void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, not
     {
         const PendingOff first = heapPop(); // the earliest one goes now: never lose an Off
         ++offsForced_;
-        if (! pushOff(first.track, first.noteId, 0, router))
+        if (! pushOff(first.track, first.noteId, 0, router, first.dry))
             heapPush(first); // the router is full too: this one waits (the new one replaces nothing)
         if (numOffs_ == kMaxPendingOffs)
         {
-            pushOff(track, noteId, kBlockFrames - 1, router); // no room at all: end it with this block
+            pushOff(track, noteId, kBlockFrames - 1, router, dry); // no room at all: end it with this block
             return;
         }
     }
-    heapPush({at, noteId, static_cast<std::uint8_t>(track & kTrackMask)});
+    heapPush({at, noteId, static_cast<std::uint8_t>(track & kTrackMask), dry});
 }
 
 void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept
@@ -203,7 +249,7 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
     {
         const PendingOff& o = offs_[0];
         const int frame = all ? 0 : static_cast<int>(o.at > blockStart_ ? o.at - blockStart_ : 0);
-        if (! pushOff(o.track, o.noteId, frame, router))
+        if (! pushOff(o.track, o.noteId, frame, router, o.dry))
             return; // the router is full: the rest go at the next block start
         heapPop();
     }
@@ -254,6 +300,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
 {
     pushed_ = 0;
     numPrintStarts_ = 0;
+    if (ctx.startedThisBlock)
+        ++starts_; // a new start rolls its steps anew
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
     blockStart_ = clock_;
     clock_ += frames;
@@ -288,8 +336,18 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     p0_ = p0;
     ppf_ = playing_ ? (p1 - p0) / frames : ctx.bpm / (60.0 * sampleRate_);
     boundary_ = false;
+    for (auto& k : heldKeys_)
+        if (ctx.stoppedThisBlock)
+            k = HeldKey {}; // stop ends the take's held keys (the recorder's pass has closed)
+        else if (k.noteId != notes::kNoNote && k.waitsForStart && playing_)
+        {
+            k.onPpq = p0; // PAD STARTS SEQ: the key's step starts with the pass
+            k.waitsForStart = false;
+        }
     if (! playing_)
     {
+        clearSources(); // FOLLOW ACTIONS: stopped, every track is back on its own steps
+        fenced_ = false;
         flushOffs(router, 0, true); // stop / pause: every note the sequencer started ends now
         if (! ctx.playing && ! preCount_)
             clearSuppress(); // stop ends the pass (the count-in keeps a hit recorded onto step 1)
@@ -309,17 +367,76 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     if (preCount_)
         return; // the transport plays the count-in, no pattern (SEQ-044)
 
+    // FOLLOW ACTIONS: a STOP's pass end ends this block's events.
+    const double end = fenced_ && fence_ < p1 ? std::max(fence_, p0) : p1;
+    fenced_ = false;
     const auto& b = timing.boundary;
-    if (b.has && hadPrev && b.ppq > p0 && b.ppq < p1)
+    if (b.has && hadPrev && b.ppq > p0 && b.ppq < end)
     {
         // Old pattern: [p0, B) and frames [0, boundary.frame); new pattern: [B, p1), from boundary.frame on.
         boundary_ = true;
         boundaryFrame_ = b.frame;
         emit(prev_, p0, b.ppq, false, router, b.frame);
-        emit(cur_, b.ppq, p1, true, router, kBlockFrames);
+        emit(cur_, b.ppq, end, true, router, kBlockFrames);
+    }
+    else if (cutPending_ && cutAt_ > p0 && cutAt_ < end)
+    {
+        // FOLLOW ACTIONS: tracks take another pattern's steps at this pass end, split like a switch.
+        emit(cur_, p0, cutAt_, true, router, kBlockFrames);
+        applyCut();
+        emit(cur_, cutAt_, end, true, router, kBlockFrames);
     }
     else
-        emit(cur_, p0, p1, true, router, kBlockFrames);
+    {
+        if (cutPending_ && cutAt_ <= p0)
+            applyCut();
+        emit(cur_, p0, end, true, router, kBlockFrames);
+    }
+    if (srcMask_ != 0 && (cur_.scene != srcScene_ || cur_.pattern != srcPattern_))
+        clearSources(); // another pattern plays: every track is back on its own steps
+}
+
+void Sequencer::setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources,
+                                double at) noexcept
+{
+    if ((scene & kSceneMask) != srcScene_ || (pattern & kPatternMask) != srcPattern_)
+    {
+        clearSources();
+        srcScene_ = scene & kSceneMask;
+        srcPattern_ = pattern & kPatternMask;
+    }
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const int k = sources[static_cast<std::size_t>(t)];
+        srcNext_[static_cast<std::size_t>(t)] = static_cast<std::uint8_t>(k < 0 ? 0 : (k & kPatternMask) + 1);
+    }
+    cutAt_ = at;
+    cutPending_ = true;
+}
+
+void Sequencer::applyCut() noexcept
+{
+    cutPending_ = false;
+    std::uint16_t mask = 0;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        if (srcNext_[i] != src_[i])
+            srcOrigin_[i] = cutAt_; // FREE / N BARS count from the take-over
+        src_[i] = srcNext_[i];
+        if (src_[i] != 0)
+            mask = static_cast<std::uint16_t>(mask | (1u << t));
+    }
+    srcMask_ = mask;
+}
+
+void Sequencer::clearSources() noexcept
+{
+    src_.fill(0);
+    srcNext_.fill(0);
+    srcMask_ = 0;
+    srcScene_ = srcPattern_ = -1;
+    cutPending_ = false;
 }
 
 // The switcher's pass start moves forward by whole passes at every wrap (ScenePatternSwitcher.h, boundary contract):
@@ -328,12 +445,19 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
 Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::Timing& timing) const noexcept
 {
     Where w {timing.scene & kSceneMask, timing.pattern & kPatternMask, timing.patternStartPpq, 0, true};
+    w.origin = w.start;
+    // POLYMETER: a start edge on the same pattern (CONTINUE after a pause, play from the top) keeps the phase origin
+    // when it is not later than the pass it starts in.
+    if (hasPrev_ && ctx.startedThisBlock && w.scene == cur_.scene && w.pattern == cur_.pattern &&
+        cur_.origin <= w.start + kEpsPpq)
+        w.origin = cur_.origin;
     if (! hasPrev_ || w.scene != cur_.scene || w.pattern != cur_.pattern || ctx.startedThisBlock)
         return w;
     if (w.start == cur_.start)
     {
         w.pass = cur_.pass;
         w.first = cur_.first;
+        w.origin = cur_.origin;
         return w;
     }
     const PatternData* pd = installed(w.scene, w.pattern);
@@ -344,6 +468,7 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
     {
         w.pass = cur_.pass + static_cast<long long>(whole);
         w.first = false;
+        w.origin = cur_.origin;
     }
     return w;
 }
@@ -356,8 +481,9 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
     // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
+    const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
     int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq) / kStepPpq));
-    int nHi = static_cast<int>(std::ceil((hi - w.start + kStepPpq) / kStepPpq)); // exclusive
+    int nHi = static_cast<int>(std::ceil((hi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
     const int nMin = w.first ? 0 : -len; // nothing fires before the run's first pass; else the previous pass's tail
     if (nLo < nMin)
         nLo = nMin;
@@ -384,11 +510,12 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
         for (int t = 0; t < kTracks; ++t)
         {
-            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0)
+            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0 || ownGrid(pd, t) || sourced(w, t))
                 continue;
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
-            const double at = grid + off * offsetPpq;
+            const bool dry = (midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)] >> t & 1u) != 0;
+            const double at = grid + off * offsetPpq + (dry ? 0.0 : early_[static_cast<std::size_t>(t)]);
             if (at < lo || at >= hi)
                 continue;
             if (current)
@@ -411,6 +538,16 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const int frame = frameAt(at, p0, ppf); // the switcher's rounding (boundary contract)
             if (frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
+            const auto* locks = pd->lockOf(c);
+            if (const int chance = chanceOf(t, w.scene, locks); chance < kAlways)
+            {
+                const auto place = std::llround((w.start + n * kStepPpq) / kStepPpq); // the step's place since the start
+                if (! chanceWins(seed_, starts_, place, t, chance))
+                {
+                    ++chanceSkipped_;
+                    continue; // this pass the step stays silent: no note, no locks, no Off
+                }
+            }
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;
@@ -419,7 +556,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.source = notes::NoteSource::Sequencer;
             e.frame = static_cast<std::uint8_t>(frame);
             e.ducks = c.kind != notes::NoteKind::LockOnly;
-            e.locks = pd->lockOf(c);
+            e.locks = locks;
+            e.dry = dry;
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)
@@ -433,10 +571,12 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gate > 0.0f)
             {
                 const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router);
+                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
             }
         }
     }
+    if (pd->ownGridMask != 0 || (srcMask_ != 0 && w.scene == srcScene_ && w.pattern == srcPattern_))
+        emitOwn(w, *pd, a, b, current, router, frameEnd); // POLYMETER, FOLLOW ACTIONS' track sources
 }
 
 // ---- recording ----
@@ -455,14 +595,17 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     // recordFrames is 0, or (a quantised pad press played late) back to the grid line it belongs to.
     if (repeat && (! playing_ || preCount_))
         return;
-    const std::uint8_t origin = repeat ? EngineEvent::kOriginRepeat : EngineEvent::kOriginLive;
+    const bool midi = e.source == notes::NoteSource::Midi;
+    const std::uint8_t origin = repeat ? EngineEvent::kOriginRepeat
+                                : midi ? EngineEvent::kOriginMidi
+                                       : EngineEvent::kOriginLive;
     if (preCount_)
     {
         // SEQ-044 (our choice): a hit late in the count-in (closer to step 1 than to the count-in's last grid point) is
         // recorded onto step 1 of the first pass, which starts at PPQ 0.
         const Where first {cur_.scene, cur_.pattern, 0.0, 0, true};
         const double hit = p0_ + (e.frame + e.recordFrames) * ppf_; // where it was heard
-        record(track, e.velocity, hit, first, true, EngineEvent::kOriginLive, pitch);
+        holdKey(e, record(track, e.velocity, hit, first, true, origin, pitch), first, hit, false);
         return;
     }
     if (! playing_)
@@ -472,9 +615,17 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         // SEQ-047: the first hit while stopped starts the transport and is recorded on step 1 (it sounded now, so
         // step 1 must not sound again when the pass starts).
         startRequest_ = true;
+        if (const auto* pd = installed(cur_.scene, cur_.pattern); ownGrid(pd, track)) // POLYMETER: the loop's start
+        {
+            ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
+            const int first = pd->grids[static_cast<std::size_t>(track)].start;
+            push(EngineEvent::Kind::RecordedHit, track, first, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
+            holdKey(e, first, cur_, 0.0, true); // a MIDI key's length counts from the pass's start
+            return;
+        }
         suppress_[static_cast<std::size_t>(track)] |= 1u;
-        push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, EngineEvent::kOriginLive, pitch, cur_.scene,
-             cur_.pattern);
+        push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
+        holdKey(e, 0, cur_, 0.0, true);
         return;
     }
     // Where the hit was heard (a pad's recordFrames: the output latency back, Engine::heardOffset), not where the
@@ -484,16 +635,65 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     const bool before = boundary_ && at < boundaryFrame_; // recorded into the old pattern's grid
     if (! before && hasOlder_ && cur_.first && hit < cur_.start - kEpsPpq)
     {
-        record(track, e.velocity, hit, older_, false, origin, pitch); // heard before the switch
+        // heard before the switch
+        holdKey(e, record(track, e.velocity, hit, older_, false, origin, pitch), older_, hit, false);
         return;
     }
-    record(track, e.velocity, hit, before ? prev_ : cur_, ! before, origin, pitch);
+    const Where& w = before ? prev_ : cur_;
+    holdKey(e, record(track, e.velocity, hit, w, ! before, origin, pitch), w, hit, false);
 }
 
-void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bool current, std::uint8_t origin,
-                       RecordPitch pitch) noexcept
+void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept
+{
+    if (step < 0 || e.source != notes::NoteSource::Midi || e.noteId == notes::kNoNote ||
+        gate_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(e.track & kTrackMask)] <= 0.0f)
+        return; // not a note track's key (a sample track has no LENGTH)
+    for (auto& k : heldKeys_)
+        if (k.noteId == notes::kNoNote)
+        {
+            k = HeldKey {e.noteId,
+                         onPpq,
+                         static_cast<std::uint8_t>(e.track & kTrackMask),
+                         static_cast<std::uint8_t>(step),
+                         static_cast<std::int8_t>(w.scene),
+                         static_cast<std::int8_t>(w.pattern),
+                         waitsForStart};
+            return;
+        }
+}
+
+void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
+{
+    if (e.noteId == notes::kNoNote)
+        return;
+    for (auto& k : heldKeys_)
+    {
+        if (k.noteId != e.noteId)
+            continue;
+        if (armed_ && playing_ && events_ != nullptr && ! k.waitsForStart)
+        {
+            EngineEvent ev;
+            ev.kind = EngineEvent::Kind::RecordedLength;
+            ev.track = k.track;
+            ev.step = k.step;
+            ev.origin = EngineEvent::kOriginMidi;
+            ev.scene = k.scene;
+            ev.pattern = k.pattern;
+            const double released = p0_ + (e.frame + e.recordFrames) * ppf_;
+            ev.amount = static_cast<float>((released - k.onPpq) / kStepPpq);
+            events_->pushEvent(ev);
+        }
+        k = HeldKey {};
+        return;
+    }
+}
+
+int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bool current, std::uint8_t origin,
+                      RecordPitch pitch) noexcept
 {
     const PatternData* pd = installed(w.scene, w.pattern);
+    if (ownGrid(pd, track))
+        return recordOwn(track, velocity, hitPpq, w, *pd, current, origin, pitch); // POLYMETER
     const int len = pd != nullptr && pd->length > 0 ? pd->length : kDefaultLength;
     const double steps = (hitPpq - w.start) / kStepPpq;
     // Before the run's first step (the count-in's end, the sub-frame before a RESTART boundary): quantised as the end
@@ -501,13 +701,13 @@ void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, b
     // the pass start (heard before the wrap, taken after it) is the previous pass's: the grid continues.
     const bool early = steps < 0.0 && w.first;
     if (early && steps < -1.0)
-        return;
+        return -1;
     const double passBase = early ? -static_cast<double>(len) : std::floor(steps / len) * len;
     const double pos = steps - passBase; // 0 ≤ pos < len
     const double swingSteps = swing_ / kStepPpq;
     const auto q = quantizeHit(pos, len, gridIn24ths(quantize_, len), swingSteps);
     if (early && ! q.wrapped)
-        return; // closer to the count-in than to step 1: nothing to record into
+        return -1; // closer to the count-in than to step 1: nothing to record into
 
     // When does the stored trigger play? (in steps from this pass's start; a wrapped one in the next pass)
     const bool offsetLocked = q.offset24 != 0; // the recorder writes an OFF SET lock only for a non-zero offset
@@ -526,6 +726,7 @@ void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, b
             suppressNext_[static_cast<std::size_t>(track)] |= bit;
     }
     push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset24, origin, pitch, w.scene, w.pattern);
+    return q.step;
 }
 void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
 {
@@ -537,14 +738,28 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     std::swap(trackOffset_[s][i], trackOffset_[s][j]);
     std::swap(gate_[s][i], gate_[s][j]);
+    std::swap(prob_[s][i], prob_[s][j]);
     if (! live)
         return;
     std::swap(suppress_[i], suppress_[j]);
     std::swap(suppressNext_[i], suppressNext_[j]);
+    std::swap(ownSuppressAt_[i], ownSuppressAt_[j]);
+    ownSuppress_ = exchangeBits(ownSuppress_, a, b);
+    ownFirst_ = exchangeBits(ownFirst_, a, b);
+    if (srcScene_ == static_cast<int>(s)) // FOLLOW ACTIONS: the steps each track plays move with it
+    {
+        std::swap(src_[i], src_[j]);
+        std::swap(srcNext_[i], srcNext_[j]);
+        std::swap(srcOrigin_[i], srcOrigin_[j]);
+        srcMask_ = exchangeBits(srcMask_, a, b);
+    }
     for (int k = 0; k < numOffs_; ++k) // the heap orders by time only: renaming tracks keeps it valid
     {
         auto& o = offs_[static_cast<std::size_t>(k)];
         o.track = static_cast<std::uint8_t>(exchangedTrack(o.track, a, b));
     }
+    for (auto& k : heldKeys_)
+        if (k.noteId != notes::kNoNote && k.scene == scene)
+            k.track = static_cast<std::uint8_t>(exchangedTrack(k.track, a, b));
 }
 } // namespace engine::seq

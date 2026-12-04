@@ -43,6 +43,7 @@ void InputRouter::setOptions(const SurfaceOptions& o)
 {
     options_ = o;
     perf_.setFeel(o.feel);
+    perf_.setPressureFeel(o.pressureFeel);
     perf_.setPreCountBars(o.preCountBars);
     perf_.setStripApplyTo(o.stripApplyTo);
     pads_.setModeHoldMs(o.modeHoldMs);
@@ -93,7 +94,9 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     }
     case ChordAction::PatternLength:
         steps_.patternKey(true, true);
-        trace("SURFACE chord shift+pattern -> length mode %s", steps_.mode() == KeyMode::Length ? "on" : "off");
+        trace("SURFACE chord shift+pattern -> %s", steps_.mode() == KeyMode::Length        ? "length mode"
+                                                   : steps_.mode() == KeyMode::TrackLength ? "track length mode"
+                                                                                           : "off");
         return true;
     case ChordAction::ClearTriggers:
         if (padsCaptured)
@@ -189,9 +192,21 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (hal::isPad(c))
     {
-        if ((cap & kCapturePads) != 0)
+        const auto bit = static_cast<std::uint16_t>(1u << (hal::indexOf(c) - 1));
+        auto& captured = capturedPads_[e.source];
+        if (press && (cap & kCapturePads))
+            captured |= bit;
+        if ((captured & bit) != 0)
         {
-            if (release) // This pad may have started a note before the screen captured it.
+            if (release)
+                captured = static_cast<std::uint16_t>(captured & ~bit);
+            if (cap & kCapturePads)
+                shell_.forward(e, nowMs);
+            return;
+        }
+        if ((cap & kCapturePads) && ! press)
+        {
+            if (release) // End a note started before this editor opened.
                 perf_.padRelease(hal::indexOf(c) - 1);
             shell_.forward(e, nowMs);
             return;
@@ -225,7 +240,11 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         else
         {
             if ((shellStepKeys_ & key) == 0)
+            {
+                if (steps_.ownsStepKeys())
+                    steps_.stepKey(step, false); // a mode's own key (TRACK LENGTH's held step)
                 return;
+            }
             shellStepKeys_ &= ~key;
             steps_.stepKey(step, false);
         }
@@ -234,11 +253,16 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (isBar(c) && (press || release))
     {
-        if (steps_.mode() != KeyMode::Length && (cap & kCaptureBars) != 0)
+        if (! steps_.lengthMode() && (cap & kCaptureBars) != 0)
             shell_.forward(e, nowMs);
         else if (press)
             steps_.barKey(barOf(c));
         return;
+    }
+    if (c == Control::Back && press && steps_.back())
+    {
+        trace("SURFACE back -> length mode off");
+        return; // BACK leaves LENGTH / TRACK LENGTH (the screen stays)
     }
     switch (c)
     {

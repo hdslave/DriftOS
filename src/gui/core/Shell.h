@@ -11,6 +11,10 @@
 // non-performance event (pads, transport and unbound encoders reach the screen, UID-913); a popup with bindings
 // rebinds the knob strip (UID-125). Popups allocate when they open.
 //
+// Lock end modes (after tristantinus's SP-16 APP): while a step is held, a tap on a strip column that holds a lock on
+// the held step (a touch that does not turn it) cycles that lock's end mode (STEP → LATCH → RING on an insert knob,
+// STEP ↔ LATCH on the mixer's; ParamSource::cycleLockEnd), and the column shows LATCH or RING under its value.
+//
 // Message thread only. No allocation per frame after warm-up (fixed text buffers, reserved lists).
 #pragma once
 
@@ -94,6 +98,7 @@ public:
     void bindStrip(const StripSpec*) override;
     void showToast(std::string_view text) override;
     Toast* showToast(ToastRequest) override;
+    void requestRedraw() override { changedSinceFrame_ = true; }
     void showList(ListRequest) override;
     void showOptionList(std::string_view key) override;
     void showSetting(SettingRequest) override;
@@ -135,6 +140,7 @@ private:
     void updateStripModel(double nowMs);
     std::string_view muteModeSummary();
     void turnEncoder(int n0, int detents, double nowMs);
+    bool tapLockEnd(int n0); // a tap on a held step's locked column: its lock end mode cycles (true = changed)
     void activateRail(int index, float x = -1, float y = -1);
     bool railFocusable(int index) const noexcept;
     RectF railRect(int index) const noexcept;
@@ -186,9 +192,14 @@ private:
     const StripSpec* stripOverride_ = nullptr;
     const void* boundSource_ = nullptr;
     bool boundShiftPage_ = false;
+    std::uint8_t boundShiftFine_ = 0; // StripSpec::shiftFine of the bound SHIFT page
     std::array<const ColumnSpec*, base::kKnobs> bound_ {};
     std::array<std::string_view, base::kKnobs> boundKey_ {};
     std::array<std::array<char, 24>, base::kKnobs> envelopeTimeText_ {};
+    // The strip binds a column with a live value (ParamSource::liveOf), and the live serial it was built at: only
+    // then does a change of the engine's live values redraw.
+    bool stripLive_ = false;
+    std::uint32_t drawnLiveSerial_ = 0;
     std::array<double, base::kKnobs> touchedMs_ {};
     std::uint8_t groupMask_ = 0;
     FixedText<48> tab_{}, tabShown_{};
@@ -203,6 +214,7 @@ private:
     std::array<std::array<char, 32>, layout::railCompactMax> railText_{};
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
+    WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
 
     enum class TouchOwner : std::uint8_t
     {
@@ -213,6 +225,7 @@ private:
     } touchOwner_ = TouchOwner::None;
     int dragColumn_ = -1, touchDrags_ = 0;
     float dragY_ = 0, touchY_ = 0;
+    bool stripTurned_ = false; // the running strip touch turned its column (else its lift is a tap)
 
     std::vector<std::unique_ptr<PopupWidget>> stack_;   // bottom → top; the toast is kept apart
     std::vector<std::unique_ptr<PopupWidget>> closing_; // closed, still fading out (motion.base, UID-065)

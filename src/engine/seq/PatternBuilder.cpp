@@ -74,7 +74,7 @@ const PatternData* buildPattern(const model::Pattern& in, std::uint16_t frozenTr
     p->values.assign(sets * kLockSlots, 0.0f);                 // rt-ok: message-thread builder
     p->change.assign(sets * kLockSlots, 0);                    // rt-ok: message-thread builder
     for (std::size_t i = 0; i < sets; ++i)
-        p->sets[i] = notes::LockSet {0, p->values.data() + i * kLockSlots, p->change.data() + i * kLockSlots};
+        p->sets[i] = notes::LockSet {0, p->values.data() + i * kLockSlots, p->change.data() + i * kLockSlots, 0};
     for (const auto& l : in.locks)
     {
         if (l.step >= base::kStepsPerPattern || l.track >= base::kTracks || static_cast<int>(l.slot) >= kLockSlots)
@@ -82,9 +82,13 @@ const PatternData* buildPattern(const model::Pattern& in, std::uint16_t frozenTr
         const auto k = index[l.step][l.track];
         const int s = slot(l.slot);
         auto& set = p->sets[k];
-        set.mask |= std::uint64_t {1} << s;
+        set.set(s);
         p->values[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<float>(l.value);
-        p->change[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<std::uint8_t>(l.change);
+        // RING exists for the insert knobs only (the FX bank's tail); elsewhere it plays as STEP, since the other
+        // consumers read any non-zero change as held.
+        const auto change =
+            l.change == model::LockChange::Ring && model::fxLockUnit(l.slot) < 0 ? model::LockChange::Revert : l.change;
+        p->change[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<std::uint8_t>(change);
     }
     d.locks = std::span<const notes::LockSet>(p->sets.data(), p->sets.size());
 
@@ -120,6 +124,31 @@ const PatternData* buildPattern(const model::Pattern& in, std::uint16_t frozenTr
                                                     : notes::NoteKind::On;
             d.triggerMask[static_cast<std::size_t>(t)] |= std::uint64_t {1} << s;
         }
+
+    // POLYMETER: the tracks with a loop or rate of their own.
+    d.reset = in.loops.reset;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        namespace tl = model::trackloop;
+        auto& g = d.grids[i];
+        g = tl::gridOf(d.length, in.loops.start[i], in.loops.length[i], in.loops.rate[i], in.loops.reset);
+        if (tl::ownGrid(d.length, {g.start, g.length}, in.loops.rate[i]))
+            d.ownGridMask = static_cast<std::uint16_t>(d.ownGridMask | (1u << t));
+    }
+
+    // FOLLOW ACTIONS: the rules in range (a track has no STOP), and the tracks with steps.
+    d.follow = model::normalisedRule(in.follow);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        auto r = model::normalisedRule(in.trackFollow[i]);
+        if (r.action == model::FollowAction::Stop)
+            r.action = model::FollowAction::Off;
+        d.trackFollow[i] = r;
+        if (d.triggerMask[i] != 0)
+            d.tracksWithSteps = static_cast<std::uint16_t>(d.tracksWithSteps | (1u << t));
+    }
     return p;
 }
 

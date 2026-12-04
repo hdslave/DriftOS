@@ -42,8 +42,13 @@ void MidiStage::prepare(double sampleRate) noexcept
     startedOnce_ = false;
     blockStart_ = 0;
     scalePadHits_ = {};
-    noteMask_ = 0;
+    audibleNoteMask_ = 0;
+    mixerSent_ = {};
+    mixerActive_ = false;
+    nextMixerFrame_ = 0;
     padOutput_ = {};
+    keyOutput_ = {};
+    echo_.prepare(sampleRate_);
     padChannelPressure_ = {};
     remoteScene_ = -1;
     activityAt_.fill(-(1LL << 40));
@@ -63,7 +68,18 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
         resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
         master_ = Master::Unknown;
     }
+    if (output && which == Enable::NoteCc && ! on)
+        mixerSent_ = {};
     enables[static_cast<std::size_t>(which)] = on;
+}
+
+void MidiStage::setUnitOutPorts(std::uint32_t mask) noexcept
+{
+    if ((unitOut_ & ~mask) != 0)
+        for (auto& track : mixerSent_)
+            for (auto& control : track)
+                control.ports &= mask;
+    unitOut_ = mask;
 }
 
 void MidiStage::setInChannel(int track, int channel) noexcept
@@ -256,6 +272,7 @@ MidiStats MidiStage::stats() const noexcept
     s.sent = outSched_.sent();
     s.dropped = outSched_.dropped() + queue_.dropped() + hub_.inDropped() + hub_.outDropped();
     s.ignored = ignored_;
+    s.echoes = echoes_;
     return s;
 }
 void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
@@ -268,9 +285,17 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(sc[static_cast<std::size_t>(a)], sc[static_cast<std::size_t>(b)]);
     if (! live)
         return;
-    noteMask_ = exchangeBits(noteMask_, a, b);
+    audibleNoteMask_ = exchangeBits(audibleNoteMask_, a, b);
     for (auto& pad : padOutput_)
         pad.track = exchangedTrack(pad.track, a, b);
+    for (auto& key : keyOutput_)
+        if (key.track >= 0)
+            key.track = exchangedTrack(key.track, a, b);
+    for (int i = 0; i < numHeldFx_; ++i) // a MIDI FX chain's held notes: their Offs still find them
+    {
+        auto& h = heldFx_[static_cast<std::size_t>(i)];
+        h.track = static_cast<std::uint8_t>(exchangedTrack(h.track, a, b));
+    }
     outSched_.exchangeOwners(a, b);
 }
 

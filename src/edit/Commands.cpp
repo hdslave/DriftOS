@@ -236,6 +236,16 @@ void collectExchanged(const Command& cmd, ChangeSet& out)
         cmd.collectChanges(out); // an Exchange's change is its slot
 }
 
+std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits)
+{
+    if (edits.size() < 2)
+        return edits.empty() ? nullptr : std::move(edits.front());
+    auto g = std::make_unique<CommandGroup>(std::string(edits.front()->label()));
+    for (auto& c : edits)
+        g->add(std::move(c));
+    return g;
+}
+
 std::unique_ptr<Command> applyAndInvert(Command& cmd, model::Project& project)
 {
     if (cmd.kind() == CommandKind::Group)

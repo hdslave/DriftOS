@@ -552,7 +552,7 @@ std::span<const EffectParamSet* const> effectParamSets() noexcept
         &kCompressorInsertParamSet, &kDuckerParamSet, &kPhaserParamSet, &kVpitchParamSet, &kPluginParamSet,
         &kRingModParamSet,  &kTremoloParamSet,   &kAutoPanParamSet,    &kAutoWahParamSet,
         &kLimiterParamSet,  &kChannelEqParamSet, &kTransientParamSet,  &kTapeEchoParamSet, &kParamEqParamSet,
-        &kAnalogFilterControlParamSet};
+        &kAnalogFilterControlParamSet, &kPlateReverbParamSet};
     return kSets;
 }
 

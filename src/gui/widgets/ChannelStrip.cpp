@@ -2,7 +2,9 @@
 
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/Meter.h"
+#include "gui/widgets/MotionBadge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +16,13 @@ namespace
 {
 namespace tk = ::gui::tokens;
 constexpr float kPi = 3.14159265f;
+
+void midiReadout(DrawList& dl, float cx, float cy, std::uint32_t ink, MidiMeter activity)
+{
+    char values[24];
+    std::snprintf(values, sizeof(values), "%d/%d", activity.velocity, activity.notes);
+    dl.text(cx, cy, Align::Centre, TextStyleId::Caption, ink, values);
+}
 } // namespace
 
 void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
@@ -74,7 +83,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
             dl.fill({cx - 0.8f, cy - radius - 1, 1.6f, 4}, dialInk);
         dl.text(cx, cy, Align::Centre, TextStyleId::Label, label, letter);
     };
-    if (! m.midi)
+    if (! m.midi || m.showMidiSend)
         ring(193.6f, m.send01, false, "S");
     ring(235.2f, 0.5f + 0.5f * m.pan, true, "P");
     if (! m.outAssign.empty() && m.outAssign != "--")
@@ -89,9 +98,19 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     level.dim = m.mute || m.otherSolo;
     level.volume01 = m.volume01;
-    Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
+    if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
+    {
+        const auto area = layout.meter;
+        Meter::drawMidiActivity(dl, ctx, {cx - 12, area.y, 24, area.h}, m.activity, true);
+        const float inset = Meter::kClassicFaderInset;
+        dl.fill({cx - 19, area.bottom() - inset - m.volume01 * (area.h - 2 * inset) - 1, 38, 2}, label);
+    }
+    else
+        Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
 
-    if (m.showHold)
+    if (m.showHold && m.midi)
+        midiReadout(dl, cx, 272, label, m.activity);
+    else if (m.showHold)
         Meter::peakReadout(dl, ctx, cx, 272, r.w - 6, m.holdDb, level.dim);
 
     const RectF chip{cx - 16, 579.2f, 32, 32};
@@ -104,6 +123,9 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
     else
         draw::classicTrackNumber(dl, chip, numberInk, number);
+    live::channelStrip(dl, ctx, m, true);
+    if (m.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(m.track, true, m.showHold), static_cast<MotionMark>(m.motion));
 }
 void ChannelStrip::arc(DrawList& dl, float cx, float cy, float r, float a0, float a1, float width, std::uint32_t c)
 {
@@ -147,7 +169,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     else
         dl.text(cx, 162, Align::Centre, TextStyleId::Caption, assigned ? p.text2 : p.text3, m.outAssign);
     const bool dim = m.mute;
-    if (! output && ! m.midi)
+    if (! output && (! m.midi || m.showMidiSend))
         miniRing(dl, ctx, cx, 192, m.send01, false, m.colour, "S", dim);
     miniRing(dl, ctx, cx, 228, 0.5f + 0.5f * std::clamp(m.pan, -1.0f, 1.0f), true, m.colour, "P", dim);
     if (! output)
@@ -178,11 +200,21 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     mm.dim = dim || m.otherSolo;
     mm.markerOver = true;
     mm.topDb = kMeterTopDb;
-    Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, m.showHold ? kMeterTopHold : kMeterTop, kMeterBottom, 10, mm);
+    if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
+    {
+        const auto area = meterRect(m.track, m.showHold);
+        Meter::drawMidiActivity(dl, ctx, {cx - 10, area.y, 20, area.h}, m.activity, true);
+        dl.fill({cx - 15, area.bottom() - m.volume01 * (area.h - 2) - 2, 30, 2}, p.text2);
+    }
+    else
+        Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, m.showHold ? kMeterTopHold : kMeterTop, kMeterBottom, 10, mm);
     if (m.showHold)
     {
         const auto rr = readoutRect(m.track);
-        Meter::peakReadout(dl, ctx, cx, rr.y + rr.h / 2 - 1, kW - 12, m.holdDb, dim);
+        if (m.midi)
+            midiReadout(dl, cx, rr.y + rr.h / 2, p.text2, m.activity);
+        else
+            Meter::peakReadout(dl, ctx, cx, rr.y + rr.h / 2 - 1, kW - 12, m.holdDb, dim);
     }
 
     const auto chip = m.hasContent ? m.colour : m.colourDim;
@@ -196,7 +228,10 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
         glyph::line(dl, chipR - 10, 576, chipR - 2, 584, 1.5f, p.text1);
         glyph::line(dl, chipR - 2, 576, chipR - 10, 584, 1.5f, p.text1);
     }
+    if (m.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(m.track, false, m.showHold), static_cast<MotionMark>(m.motion));
     if (m.selected) // one thin outline inside the strip (1 device px at x0.625): no ring over the neighbours
         dl.stroke({x + 0.8f, r.y + 0.8f, kW - 1.6f, r.h - 1.6f}, m.colour, 1.6f, tk::radiusS);
+    live::channelStrip(dl, ctx, m, false);
 }
 } // namespace gui

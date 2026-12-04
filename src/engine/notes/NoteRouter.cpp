@@ -25,6 +25,7 @@ void NoteRouter::prepare()
 {
     heldPads_.fill(HeldPad {});
     heldMidi_.fill(HeldMidi {});
+    pressuredMidi_ = 0;
     latch_.fill(kNoNote);
     numEvents_ = numApplied_ = 0;
 }
@@ -82,6 +83,21 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
 {
     const int t = e.track;
     auto& latch = latch_[static_cast<std::size_t>(t)];
+    // A keyboard note (MIDI in on a note track) is held while its key is: gated, never latched, and refused when its
+    // Off could not be paired (a note track sends it until that Off).
+    if (pad < 0 && isNoteTrack(settings_[scene_][t].type))
+    {
+        const auto slot =
+            std::find_if(heldMidi_.begin(), heldMidi_.end(), [](const HeldMidi& h) { return h.noteId == kNoNote; });
+        if (slot == heldMidi_.end())
+            return false;
+        e.noteId = newNoteId();
+        e.gate = true;
+        if (! push(e))
+            return false;
+        *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
+        return true;
+    }
     if (settings_[scene_][t].triggerMode == TriggerMode::Toggle)
     {
         if (pad >= 0)
@@ -221,6 +237,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             e.track = h.track;
             e.semitones = h.semitones;
             e.noteId = h.noteId;
+            pressuredMidi_ &= ~(std::uint64_t {1} << (&h - heldMidi_.data()));
             h = HeldMidi {};
             return push(e);
         }
@@ -237,7 +254,59 @@ std::array<std::uint8_t, kTracks> NoteRouter::padPressure() const noexcept
             if (value < held.pressure)
                 value = held.pressure;
         }
+    for (auto mask = pressuredMidi_; mask != 0; mask &= mask - 1)
+    {
+        const auto& held = heldMidi_[static_cast<std::size_t>(__builtin_ctzll(mask))];
+        result[held.track] = std::max(result[held.track], held.pressure);
+    }
     return result;
+}
+
+void NoteRouter::forgetMidiChannel(std::uint8_t port, std::uint8_t channel) noexcept
+{
+    for (std::size_t i = 0; i < heldMidi_.size(); ++i)
+        if (heldMidi_[i].port == port && heldMidi_[i].channel == channel)
+        {
+            heldMidi_[i] = {};
+            pressuredMidi_ &= ~(std::uint64_t {1} << i);
+        }
+}
+
+void NoteRouter::releaseMidiChannel(int frame, std::uint8_t port, std::uint8_t channel) noexcept
+{
+    for (std::size_t i = 0; i < heldMidi_.size(); ++i)
+    {
+        auto& h = heldMidi_[i];
+        if (h.noteId == kNoNote || h.port != port || h.channel != channel ||
+            ! isNoteTrack(settings_[scene_][h.track].type))
+            continue;
+        NoteEvent e {};
+        e.track = h.track;
+        e.frame = static_cast<std::uint8_t>(frame < 0 ? 0 : (frame >= kBlockFrames ? kBlockFrames - 1 : frame));
+        e.kind = NoteKind::Off;
+        e.source = NoteSource::Midi;
+        e.key = h.key;
+        e.channel = channel;
+        e.port = port;
+        e.semitones = h.semitones;
+        e.noteId = h.noteId;
+        pressuredMidi_ &= ~(std::uint64_t {1} << i);
+        h = HeldMidi {};
+        push(e);
+    }
+}
+
+void NoteRouter::midiPressure(std::uint8_t port, std::uint8_t channel, int key, std::uint8_t value) noexcept
+{
+    for (std::size_t i = 0; i < heldMidi_.size(); ++i)
+    {
+        auto& held = heldMidi_[i];
+        if (! held.acceptsPressure || held.noteId == kNoNote || held.port != port || held.channel != channel || (key >= 0 && held.key != key))
+            continue;
+        held.pressure = std::min<std::uint8_t>(value, 127); // lint-ok: MIDI pressure range
+        const auto bit = std::uint64_t {1} << i;
+        pressuredMidi_ = value > 0 ? pressuredMidi_ | bit : pressuredMidi_ & ~bit;
+    }
 }
 
 bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port,
@@ -273,6 +342,7 @@ void NoteRouter::midiOff(int frame, std::uint8_t key, std::uint8_t channel, std:
             e.port = port;
             e.semitones = h.semitones;
             e.noteId = h.noteId;
+            pressuredMidi_ &= ~(std::uint64_t {1} << (&h - heldMidi_.data()));
             h = HeldMidi {};
             push(e);
         }
@@ -329,8 +399,13 @@ void NoteRouter::setDrumNote(int scene, int track, int pad, std::uint8_t note) n
 void NoteRouter::setScene(int scene) noexcept
 {
     if ((scene & (kScenes - 1)) != scene_)
+    {
+        pressuredMidi_ = 0;
+        for (auto& held : heldMidi_)
+            held.acceptsPressure = false; // still pair a late note-off with its original press
         for (int t = 0; t < kTracks; ++t)
             releaseLatch(t, 0); // a latch belongs to the scene it was played in
+    }
     scene_ = scene & (kScenes - 1);
     if (sinks_ == nullptr)
         return;
@@ -479,6 +554,8 @@ void NoteRouter::process() noexcept
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
                                             && pads_.mode == PadMode::Scale));
+        else if (liveHits_ != nullptr && e.kind == NoteKind::Off && e.source == NoteSource::Midi)
+            liveHits_->onLiveRelease(e);
     }
     numApplied_ = numEvents_;
     numEvents_ = 0;

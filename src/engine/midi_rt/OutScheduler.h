@@ -12,6 +12,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/MidiActivity.h"
 #include "engine/Block.h"
 #include "engine/midi_rt/MidiWire.h"
 
@@ -34,7 +35,7 @@ public:
     void reset() noexcept; // forget everything (prepare)
 
     // The block whose messages are collected: [blockStart, blockStart + 64).
-    void beginBlock(std::int64_t blockStart) noexcept { blockStart_ = blockStart; }
+    void beginBlock(std::int64_t blockStart) noexcept { blockStart_ = blockStart; failedPorts_ = 0; }
     // owner = the track that plays the note (its notes end with trackNotesOff), −1 = none.
     void note(int port, int ch, int note, int vel, std::int64_t frame, std::int64_t lengthFrames, int owner = -1) noexcept;
     void noteOff(int port, int ch, int note, std::int64_t frame) noexcept;
@@ -57,8 +58,11 @@ public:
     {
         return (sounding_[idx(port, ch)][static_cast<std::size_t>((note >> 5) & 3)] >> (note & 31) & 1u) != 0;
     }
+    const auto& activity() const noexcept { return activity_; }
+    void forgetPortActivity(int port) noexcept;
     int soundingCount() const noexcept;
     std::uint64_t dropped() const noexcept { return dropped_; } // block full / hub full
+    std::uint32_t failedPorts() const noexcept { return failedPorts_; }
     std::uint64_t sent() const noexcept { return sent_; }
     int pendingCount() const noexcept { return numEvents_; } // the block's messages before endBlock() (tests)
     const MidiOutEvent* pendingBegin() const noexcept { return events_.data(); }
@@ -72,6 +76,13 @@ private:
     void setSounding(int port, int ch, int note, bool on) noexcept;
     void removePendingOff(int port, int ch, int note) noexcept;
 
+    void forgetChannelActivity(int port, int channel) noexcept;
+    void meterMessage(const MidiOutEvent& event, int owner) noexcept;
+    std::array<base::MidiActivity, base::kTracks> activity_ {};
+    // An output can mirror the same pitch to multiple ports. Count it once per track.
+    std::array<std::array<std::uint8_t, 128>, kMaxPorts * kChannels> meterOwners_ {}; // track + 1
+    std::array<std::array<std::uint8_t, 128>, base::kTracks> meterRefs_ {};
+    std::array<std::int8_t, kMaxBlockEvents> eventOwners_ {};
     struct PendingOff
     {
         std::int64_t at;
@@ -84,6 +95,7 @@ private:
     std::array<PendingOff, kMaxPendingOffs> offs_;
     int numEvents_ = 0, numOffs_ = 0;
     std::array<std::array<std::uint32_t, 4>, kMaxPorts * kChannels> sounding_ {};
+    std::uint32_t failedPorts_ = 0;
     std::uint64_t dropped_ = 0, sent_ = 0;
 };
 } // namespace engine::midi_rt

@@ -15,6 +15,8 @@
 // Message thread only. Providers return pointers valid until the next call of the same provider.
 #pragma once
 
+#include "base/Types.h"
+
 #include "gui/core/ScreenHost.h"
 
 #include <filesystem>
@@ -81,6 +83,10 @@ struct AppContext
     std::function<std::string()> projectChangeBlocked;
     std::function<void()> exitToBootmenu;
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
+    std::function<bool(const std::filesystem::path&)> openChop;
+    std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MOTION RECORD: a move of (scene, pattern, track 0-based, lane key) records now (RECORDED MOTION's RECORDING).
+    std::function<bool(int, int, int, std::string_view)> motionMoving;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };
@@ -100,6 +106,7 @@ public:
     //   addValues(prefix, source)  every key starting with `prefix` (e.g. "afs."), longest prefix first;
     //   addValues(source)          the keys the layer's spec() knows (FX knobs and options, seq.triggerType, browse.*),
     //                              asked in registration order after the prefix layers.
+    //                              A layer whose spec() knows no key is asked for live values only (liveOf).
     void addValues(std::string_view prefix, gui::ParamSource* source);
     void addValues(gui::ParamSource* layer) { values_.owned.push_back(layer); }
     // The layers as one ParamSource whose unknown keys go to `fallback` (null: unknown).
@@ -124,7 +131,14 @@ private:
         void set(std::string_view key, std::uint16_t scope, float value) override;
         bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
         void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+        int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
+        unsigned lockEnds(std::string_view key) const override;
+        void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
+        void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode) override;
         bool columnDisabled(std::string_view key, std::uint16_t scope) const override;
+        bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+        std::uint32_t liveSerial() const override; // the sum of every layer's
+        std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
         gui::ParamSource* find(std::string_view key) const;
         std::vector<std::pair<std::string, gui::ParamSource*>> layers; // longest prefix first
         std::vector<gui::ParamSource*> owned;                          // by spec(), in registration order

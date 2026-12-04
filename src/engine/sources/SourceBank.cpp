@@ -74,6 +74,14 @@ void SourceBank::chaseThaws(bool playing) noexcept
 
 void SourceBank::push(const notes::NoteEvent& e) noexcept
 {
+    const bool note = e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::Off;
+    if (note && ! e.dry && ((divert_ >> e.track) & 1u) != 0)
+        return; // the MIDI FX stage plays it (Engine::stepMidiFx)
+    deliver(e);
+}
+
+void SourceBank::deliver(const notes::NoteEvent& e) noexcept
+{
     const int t = e.track;
     auto& h = heldPrints_[idx(t)];
     if (h.printed || types_[idx(t)] == notes::TrackType::Plugin)

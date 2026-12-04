@@ -100,10 +100,63 @@ void UiRouter::Values::setLock(std::string_view key, std::uint16_t scope, int st
         s->setLock(key, scope, step, value);
 }
 
+int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->lockEndOf(key, scope, step) : -1;
+}
+
+unsigned UiRouter::Values::lockEnds(std::string_view key) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->lockEnds(key) : 0;
+}
+
+void UiRouter::Values::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    if (auto* s = find(key))
+        s->setLockEnd(key, scope, step, mode);
+}
+
+void UiRouter::Values::setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+{
+    if (auto* s = find(key))
+        s->setLockEnds(key, scope, steps, mode);
+}
+
 bool UiRouter::Values::columnDisabled(std::string_view key, std::uint16_t scope) const
 {
     const auto* s = find(key);
     return s != nullptr && s->columnDisabled(key, scope);
+}
+
+bool UiRouter::Values::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    const auto* s = find(key);
+    if (s != nullptr && s->liveOf(key, scope, value))
+        return true;
+    // A layer with no keys of its own (spec() null) may still report live values of other keys: the catalogue's
+    // heard track values (app/views/track/TrackLive.cpp).
+    for (const auto* l : owned)
+        if (l != s && l->liveOf(key, scope, value))
+            return true;
+    return false;
+}
+
+std::uint32_t UiRouter::Values::liveSerial() const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerial();
+    for (const auto* l : owned)
+        sum += l->liveSerial();
+    return fallback != nullptr ? sum + fallback->liveSerial() : sum;
+}
+
+std::string_view UiRouter::Values::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->motionKey(key, scope) : std::string_view {};
 }
 
 void UiRouter::frame(double nowMs) const

@@ -24,6 +24,7 @@ struct BrowseView
     std::span<const BrowseRowInfo> info {}; // same length as rows
     std::string_view title {};              // the list title: empty = FOLDER; TEXT results: `TEXT: "kick"`
     std::string_view freeSpace {};          // "1.0 GB FREE" of the focused row's location (LIB-004)
+    std::function<std::string_view(int)> folderCount {};
     bool canTrash = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)
     bool previewing = false;                // the focused file plays (▶ PREVIEW)

@@ -2,6 +2,9 @@
 // grid, context bar trackContext, no rail: StepGrid + StepRuler of the selected track's shown bar, then TRIGGER TYPE
 // (seq.triggerType), BAR (follows the bar keys; bars past the pattern length disabled), CLEAR TRIGGERS and QUANTIZE;
 // knob strip OFF SET · RETRIGGER CNT · RETRIGGER SPD | SHIFT · SHIFT AREA · TRANSPOSE (separator after column 3).
+// With SHIFT held the strip's page SEQUENCE SHIFT puts PROBABILITY (seq.probability, the chance a step plays; after
+// tristantinus's SP-16 APP) in column 3: held step = that step's lock, targets = their locks, else the track's default;
+// and POLYMETER's RESET · RATE · LENGTH (seq.reset, seq.rate, seq.loopLength) in columns 4–6.
 //   - Step keys toggle target steps (UI-246; cleared on leaving: the targets live in the body). Holding a step key and
 //     turning a lockable column still locks (UID-759, the shell's hold + turn); a release after such a turn does not
 //     toggle the target. A tap on a cell toggles its target; a long-press (≥ 500 ms) holds the step.
@@ -13,6 +16,9 @@
 //     pattern) one step per detent (SEQ-036): command `seq.shift`.
 //   - CLEAR TRIGGERS asks first (the domain's destructive message, command `seq.confirmClear`); QUANTIZE zeroes the
 //     targets' offsets (all steps of the bar when none) without asking, with a toast (UID-758).
+//   - POLYMETER (ported from tristantinus's SP-16 APP): SHIFT held shows RESET · RATE · LENGTH on columns 4–6, the
+//     pattern's RESET and the selected track's RATE and loop length (commands `seq.reset`, `seq.rate`, `seq.loop`);
+//     the steps outside the track's loop are dimmed and the playhead walks the track's own loop.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
 #include "gui/screens/sequence/SequenceView.h"
@@ -47,6 +53,7 @@ constexpr RectF kTriggerType {16, 512, 472, 88}, kBar {504, 512, 488, 88}, kClea
 constexpr std::string_view kTypes[] = {"FULL", "HALF", "PARAM"};
 constexpr std::string_view kBars[] = {"BAR1", "BAR2", "BAR3", "BAR4"};
 constexpr std::string_view kColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed"};
+constexpr std::string_view kShiftColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.probability"};
 constexpr int kTargetColumns = 3, kColShift = 3, kBarsMax = base::kStepsPerPattern / kStepsPerBar;
 constexpr double kLongPressMs = 500;
 constexpr std::uint16_t kBarMask = 0xFFFFu; // lint-ok: one bar's step bits
@@ -65,6 +72,34 @@ const ColumnSpec kShiftColumn = [] {
     c.format = &formatShift;
     return c;
 }();
+
+// POLYMETER's SHIFT columns (screen-owned: the values live in the pattern, which has no parameter scope).
+constexpr const char* kResetNames[] = {"FREE", "PATTERN", "1 BAR", "2 BARS", "4 BARS", "8 BARS", "16 BARS"};
+constexpr const char* kRateNames[] = {"1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4"};
+constexpr int kResets = 7, kRates = 6;
+int formatReset(const void*, float v, char* buf, int n) noexcept
+{
+    const int i = std::clamp(static_cast<int>(std::lround(v)), 0, kResets - 1);
+    return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%s", kResetNames[i]);
+}
+int formatRate(const void*, float v, char* buf, int n) noexcept
+{
+    const int i = std::clamp(static_cast<int>(std::lround(v)), 0, kRates - 1);
+    return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%s", kRateNames[i]);
+}
+ColumnSpec ownColumn(std::string_view label, float maxValue, int (*format)(const void*, float, char*, int) noexcept)
+{
+    ColumnSpec c;
+    c.label = label;
+    c.kind = format != nullptr ? ColumnSpec::Kind::Enum : ColumnSpec::Kind::Integer;
+    c.minValue = format != nullptr ? 0.0f : 1.0f;
+    c.maxValue = maxValue;
+    c.format = format;
+    return c;
+}
+const ColumnSpec kResetColumn = ownColumn("RESET", kResets - 1, &formatReset);
+const ColumnSpec kRateColumn = ownColumn("RATE", kRates - 1, &formatRate);
+const ColumnSpec kLoopColumn = ownColumn("LENGTH", base::kStepsPerPattern, nullptr);
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
 {
@@ -135,10 +170,16 @@ public:
     // --- the knob strip (StripOwner): columns 1–3 on the targets, SHIFT ---
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
-        return key == "seq.shift" ? &kShiftColumn : nullptr;
+        return key == "seq.shift"        ? &kShiftColumn
+               : key == "seq.reset"      ? &kResetColumn
+               : key == "seq.rate"       ? &kRateColumn
+               : key == "seq.loopLength" ? &kLoopColumn
+                                         : nullptr;
     }
     void stripColumn(int column, ParamColumnModel& c) const override
     {
+        if (loopColumn(c))
+            return;
         if (column >= kTargetColumns || targets_ == 0 || host_ == nullptr || host_->state().stepHeld > 0)
             return;
         float first = 0;
@@ -163,12 +204,14 @@ public:
             c.valueText = std::string_view(text.data(), static_cast<std::size_t>(std::max(0, len)));
         }
     }
-    long long stripSteps(int column, const ColumnSpec&, bool) const override
+    long long stripSteps(int column, const ColumnSpec& spec, bool) const override
     {
-        return column == kColShift ? 0 : -1; // SHIFT moves the steps one place per detent
+        return column == kColShift && &spec == &kShiftColumn ? 0 : -1; // SHIFT moves the steps one place per detent
     }
     bool stripTurn(int column, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (loopTurn(spec, detents))
+            return true;
         if (host_ == nullptr || host_->state().stepHeld > 0)
             return false; // hold + turn: the shell writes the held step's lock
         const int track = host_->state().selectedTrack - 1;
@@ -181,7 +224,7 @@ public:
         if (column >= kTargetColumns || targets_ == 0)
             return false; // no target: the shell edits the track value
         // The targets' new values: OFF SET relative to each target's own, counts and speeds stepped from the first.
-        const std::string_view key = kColumnIds[static_cast<std::size_t>(column)];
+        const std::string_view key = columnKey(column);
         const auto scope = host_->state().trackScope();
         float first = 0;
         bool seen = false;
@@ -197,6 +240,43 @@ public:
     }
 
 private:
+    // POLYMETER's SHIFT columns: the value from the view; a turn sends the pattern's new RESET or the track's RATE /
+    // loop length.
+    bool loopColumn(ParamColumnModel& c) const
+    {
+        const auto& v = view();
+        if (c.spec == &kResetColumn)
+            c.value = static_cast<float>(v.reset);
+        else if (c.spec == &kRateColumn)
+            c.value = static_cast<float>(v.rate);
+        else if (c.spec == &kLoopColumn)
+        {
+            c.value = static_cast<float>(v.loopLength);
+            const int len = v.loopStart > 0 ? std::snprintf(loopText_.data(), loopText_.size(), "%d\xE2\x80\x93%d",
+                                                            v.loopStart + 1, v.loopStart + v.loopLength)
+                                            : std::snprintf(loopText_.data(), loopText_.size(), "%d", v.loopLength);
+            c.valueText = std::string_view(loopText_.data(), static_cast<std::size_t>(std::clamp(len, 0, 23)));
+        }
+        else
+            return false;
+        return true;
+    }
+    bool loopTurn(const ColumnSpec& spec, int detents)
+    {
+        if (host_ == nullptr || (&spec != &kResetColumn && &spec != &kRateColumn && &spec != &kLoopColumn))
+            return false;
+        const auto& v = view();
+        const int track = host_->state().selectedTrack - 1;
+        if (&spec == &kResetColumn)
+            host_->command({"seq.reset", track, std::clamp(v.reset + detents, 0, kResets - 1), 0});
+        else if (&spec == &kRateColumn)
+            host_->command({"seq.rate", track, std::clamp(v.rate + detents, 0, kRates - 1), 0});
+        else
+            host_->command({"seq.loop", track, v.loopStart,
+                            std::clamp(v.loopLength + detents, 1, std::max(1, v.length - v.loopStart))});
+        return true;
+    }
+
     const SequenceView& view() const noexcept
     {
         static const SequenceView kEmpty {}; // rt-ok: message-thread constant, the empty pattern
@@ -247,6 +327,11 @@ private:
         const bool phase = std::fmod(nowMs, 500.0) < 250.0; // target marks flash at 2 Hz (UID-755)
         m.flashing = phase ? m.targets : 0;
         m.heldSteps = static_cast<std::uint16_t>(st.heldPatternSteps() >> firstStep());
+        m.outside = 0; // POLYMETER: the steps outside a loop of the track's own are dimmed
+        if (v.loopStart > 0 || v.loopLength < v.length)
+            for (int n = 0; n < kStepsPerBar; ++n)
+                if (const int s = firstStep() + n; s < v.loopStart || s >= v.loopStart + v.loopLength)
+                    m.outside = static_cast<std::uint16_t>(m.outside | (1u << n));
         m.playStep = 0;
         m.playFraction = 0;
         if (st.playing && v.playStep > 0 && (v.playStep - 1) / kStepsPerBar == bar_ - 1)
@@ -257,10 +342,16 @@ private:
         return m;
     }
 
+    // Column k's key on the page the shell shows (the SHIFT page while SHIFT is held: the strip has a shift tab).
+    std::string_view columnKey(int k) const noexcept
+    {
+        const auto& ids = host_ != nullptr && host_->state().shift ? kShiftColumnIds : kColumnIds;
+        return ids[static_cast<std::size_t>(k)];
+    }
     // Step i's (0-based) value of column k: its lock, else the track value (SEQ-038).
     float targetValue(int k, int step) const
     {
-        const std::string_view key = kColumnIds[static_cast<std::size_t>(k)];
+        const std::string_view key = columnKey(k);
         const auto scope = host_->state().trackScope();
         float v = 0;
         if (host_->values().lockOf(key, scope, step + 1, v))
@@ -427,6 +518,7 @@ private:
     double touchAtMs_ = 0;
     bool heldByTouch_ = false;
     mutable std::array<std::array<char, 24>, kTargetColumns> columnText_ {};
+    mutable std::array<char, 24> loopText_ {};
 };
 
 std::unique_ptr<Widget> makeSequenceBody(const ScreenSpec&, const BodyArgs& a)
@@ -448,6 +540,9 @@ void registerSequence(ScreenRegistry& screens, BodyRegistry& bodies)
                             .strip = {"SEQUENCE",
                                       {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed", "seq.shift",
                                        "seq.shiftArea", "seq.transpose"},
-                                      1u << 3}}); // separator before column 4 (KnobStrip groupMask)
+                                      1u << 3, // separator before column 4 (KnobStrip groupMask)
+                                      {"seq.offset", "seq.retriggerCount", "seq.probability", "seq.reset", "seq.rate",
+                                       "seq.loopLength"},
+                                      "SEQUENCE SHIFT"}}); // SHIFT held: the step chance and the track's own loop
 }
 } // namespace gui::screens

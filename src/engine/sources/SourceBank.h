@@ -30,6 +30,10 @@ public:
 
     // ---- audio thread ----
     void push(const notes::NoteEvent&) noexcept override;
+    // MIDI FX (engine/notes/mfx): the PLUGIN tracks whose notes a chain plays this block. push() leaves their On, Half
+    // and Off to the stage (a pattern's dry steps excepted), which sends what the chain plays through pushGenerated().
+    void setNoteDivert(std::uint16_t tracks) noexcept { divert_ = tracks; }
+    void pushGenerated(const notes::NoteEvent& e) noexcept { deliver(e); }
     void setType(int track, notes::TrackType) noexcept override;
     void freezeState(int scene, int track, bool printed, bool plugin) noexcept;
     void chaseThaws(bool playing) noexcept;
@@ -58,6 +62,8 @@ public:
     static constexpr int kFading = 2; // instruments fading out per track (an older one is dropped: drop())
 
 private:
+    void deliver(const notes::NoteEvent&) noexcept;
+    std::uint16_t divert_ = 0;
     struct FadingInstrument
     {
         InstrumentSource* source = nullptr;

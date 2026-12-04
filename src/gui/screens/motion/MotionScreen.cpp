@@ -14,6 +14,8 @@
 //   - ADD PARAMETER: popup `motion.addParameter` (the lockable parameters without a lane); CLEAR STEP removes the
 //     cursor step's point, CLEAR PARAMETER the lane, CLEAR ALL (asks, the domain's message) every lane. Commands in
 //     motion/Commands.md; the lanes come from the "motion" view (MotionView.h).
+//   - RECORDED LANES opens RECORDED MOTION (track.motionLanes, MotionLanesScreen.cpp): the track's MOTION RECORD
+//     lanes in this pattern, each with its line, ON / OFF and CLEAR.
 #include "gui/screens/motion/MotionView.h"
 
 #include "gui/core/Layout.h"
@@ -42,18 +44,19 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
-constexpr int kSlots = 64; // lint-ok: the lock slot bits of MotionView (std::uint64_t), not a track count
+constexpr int kSlots = MotionView::kSlotBits; // the lock slots MotionView can name (two 64-bit words)
 constexpr int kSteps = base::kStepsPerPattern;
 constexpr int kVisibleLanes = 5;
 constexpr int kBeatSteps = 4, kBarSteps = base::kStepsPerPattern / 4;
 constexpr float kLaneY = 208, kLaneH = 64, kLaneGap = 0;
 constexpr float kNameX = 32, kPlotX = 264, kPlotR = 1240, kPlotPad = 8;
 constexpr RectF kRecToggle {1056, 152, 208, 48};
-constexpr int kButtons = 4;
-constexpr std::string_view kButtonLabels[kButtons] = {"ADD PARAMETER", "CLEAR STEP", "CLEAR PARAMETER", "CLEAR ALL"};
+constexpr int kButtons = 5, kRecorded = kButtons - 1;
+constexpr std::string_view kButtonLabels[kButtons] = {"ADD PARAMETER", "CLEAR STEP", "CLEAR PARAMETER", "CLEAR ALL",
+                                                      "RECORDED LANES"};
 constexpr RectF buttonRect(int i) noexcept
 {
-    return {16 + 316 * static_cast<float>(i), 544, 300, 64};
+    return {16 + 252 * static_cast<float>(i), 544, 240, 64};
 }
 constexpr RectF laneRect(int row) noexcept
 {
@@ -154,7 +157,7 @@ public:
         // Buttons.
         for (int i = 0; i < kButtons; ++i)
         {
-            const bool disabled = i > 0 && laneCount_ == 0;
+            const bool disabled = i > 0 && i != kRecorded && laneCount_ == 0;
             Button::draw(dl, ctx, buttonRect(i),
                          {kButtonLabels[i], i == 3 ? ButtonStyle::Destructive : ButtonStyle::Plain, disabled, false,
                           focus_ == buttonItem(i)});
@@ -336,15 +339,18 @@ private:
         const auto* v = view();
         length_ = std::clamp(v != nullptr ? v->length : MotionView {}.length, 1, kSteps);
         cursor_ = std::clamp(cursor_, 0, length_ - 1);
-        const std::uint64_t added = v != nullptr ? v->added : 0;
+        const std::uint64_t added = v != nullptr ? v->added : 0, addedHi = v != nullptr ? v->addedHi : 0;
         const std::uint64_t mask = v != nullptr ? (v->lanes | added) : 0;
-        const std::uint64_t fresh = added & ~added_; // just added (ADD PARAMETER): the selection moves to it
+        const std::uint64_t maskHi = v != nullptr ? (v->lanesHi | addedHi) : 0;
+        // just added (ADD PARAMETER): the selection moves to it
+        const std::uint64_t fresh = added & ~added_, freshHi = addedHi & ~addedHi_;
         added_ = added;
+        addedHi_ = addedHi;
         const int previous = selectedLane() >= 0 ? lane(selectedLane()).slot : -1;
         const int previousCount = laneCount_;
         laneCount_ = 0;
         for (int s = 0; s < kSlots && v != nullptr; ++s)
-            if ((mask >> s & 1u) != 0)
+            if (MotionView::bit(mask, maskHi, s))
                 for (const auto& ms : v->slots)
                     if (ms.slot == s)
                     {
@@ -368,8 +374,8 @@ private:
                 if (lane(i).slot == previous)
                     focus_ = i;
         }
-        for (int i = 0; fresh != 0 && i < laneCount_; ++i)
-            if ((fresh >> lane(i).slot & 1u) != 0)
+        for (int i = 0; (fresh | freshHi) != 0 && i < laneCount_; ++i)
+            if (MotionView::bit(fresh, freshHi, lane(i).slot))
                 focus_ = i;
         if (const int z = zoomLane(); z >= 0)
             focus_ = z; // the zoomed lane is the selected one (the strip writes it)
@@ -409,7 +415,7 @@ private:
         if (f == kRecItem || (f >= 0 && f < laneCount_))
             return true;
         const int b = f - laneCount_;
-        return b == 0 || (b > 0 && b < kButtons && laneCount_ > 0);
+        return b == 0 || b == kRecorded || (b > 0 && b < kButtons && laneCount_ > 0);
     }
     void moveFocus(int d)
     {
@@ -467,6 +473,9 @@ private:
             if (laneCount_ > 0) // the domain asks "Clear the motion of N parameter(s) on track T, this pattern?"
                 h.command({"motion.confirmClearAll", track_ - 1, laneCount_, 0});
             return;
+        case kRecorded:
+            h.command({"motion.recordedLanes", track_ - 1});
+            return;
         default:
             return;
         }
@@ -485,14 +494,15 @@ private:
     void addParameter()
     {
         const auto* v = view();
-        std::uint64_t present = 0;
+        std::array<bool, kSlots> present {};
         for (int i = 0; i < laneCount_; ++i)
-            present |= std::uint64_t {1} << lane(i).slot;
+            present[static_cast<std::size_t>(lane(i).slot)] = true;
         bool any = false;
         for (int i = 0; v != nullptr && i < static_cast<int>(v->slots.size()) && ! any; ++i)
         {
             const auto& ms = v->slots[static_cast<std::size_t>(i)];
-            any = (present >> ms.slot & 1u) == 0 && host_->values().spec(ms.key) != nullptr;
+            any = (ms.slot < 0 || ms.slot >= kSlots || ! present[static_cast<std::size_t>(ms.slot)]) &&
+                  host_->values().spec(ms.key) != nullptr;
         }
         if (! any)
         {
@@ -737,7 +747,7 @@ private:
     mutable int laneCount_ = 0;
     mutable bool fresh_ = true;
     mutable std::array<Lane, kSlots> lanes_ {};
-    mutable std::uint64_t added_ = 0; // the view's added lanes seen last
+    mutable std::uint64_t added_ = 0, addedHi_ = 0; // the view's added lanes seen last
     mutable std::string_view boundKey_ {};
     mutable bool bound_ = false;
     mutable std::array<StripSpec, 2> strips_ {};
@@ -759,8 +769,11 @@ std::unique_ptr<Widget> makeMotionBody(const ScreenSpec&, const BodyArgs& a)
 }
 } // namespace
 
+void registerMotionLanes(ScreenRegistry&, BodyRegistry&); // RECORDED MOTION (MotionLanesScreen.cpp)
+
 void registerMotion(ScreenRegistry& screens, BodyRegistry& bodies)
 {
+    registerMotionLanes(screens, bodies);
     bodies.add("MotionEditor", &makeMotionBody);
     screens.add(ScreenSpec {.id = "track.motion",
                             .title = "MOTION",

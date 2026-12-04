@@ -26,5 +26,8 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     track::registerPluginFreeze(router, *shared);
     track::registerPlugins(router, *shared);
     track::registerPluginPage(router, *shared);
+    track::registerMidiFx(router, *shared);
+    track::registerSendHint(router, *shared);
+    track::registerTrackLive(router, *shared);
 }
 } // namespace app

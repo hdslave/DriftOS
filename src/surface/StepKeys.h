@@ -10,6 +10,10 @@
 //                    pattern key commits scene + pattern; leaving without one sends nothing (SCN-027).
 //   SHIFT + PATTERN  pattern-length mode (A p.89): BAR key n = n bars; step key k = (bars − 1) × 16 + k in the last
 //                    bar of the current length, 4–64 (SCN-011; manual A p.83); PATTERN leaves.
+//   SHIFT + PATTERN  again: TRACK LENGTH mode (POLYMETER, ported from tristantinus's SP-16 APP): the step keys show the
+//                    selected track's loop in the shown bar (BAR keys choose the bar); step key k = a loop of steps
+//                    1…k, holding one step key and pressing another = a loop from the first to the second. A further
+//                    SHIFT + PATTERN returns to LENGTH; PATTERN or BACK leaves either mode.
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
@@ -29,7 +33,7 @@ namespace surface
 class ShellPort;
 struct LampFrame;
 
-enum class KeyMode : std::uint8_t { Off, Pattern, Scene, ScenePatterns, Length };
+enum class KeyMode : std::uint8_t { Off, Pattern, Scene, ScenePatterns, Length, TrackLength };
 
 class StepKeys
 {
@@ -47,6 +51,9 @@ public:
     // A BAR key (1–4) press; true = taken.
     bool barKey(int bar);
     void knobTurned() noexcept;
+    // BACK: leaves LENGTH / TRACK LENGTH (true = it was on, the key is taken).
+    bool back() noexcept;
+    bool lengthMode() const noexcept { return mode_ == KeyMode::Length || mode_ == KeyMode::TrackLength; }
 
     KeyMode mode() const noexcept { return mode_; }
     bool ownsStepKeys() const noexcept { return mode_ != KeyMode::Off; }
@@ -76,5 +83,6 @@ private:
     bool patternDown_ = false, patternUsed_ = false;
     std::array<StepPress, kKeys> presses_ {};
     int shownBar_ = 1;
+    int loopHeld_ = -1; // TRACK LENGTH: the pattern step whose key is held (−1 none)
 };
 } // namespace surface

@@ -35,6 +35,7 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kTransientEffect);
         r.add(effects::kTapeEchoEffect);
         r.add(effects::kAnalogFilterControlEffect);
+        r.add(effects::kPlateReverbEffect);
         return r;
     }();
     return registry;

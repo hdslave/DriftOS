@@ -25,6 +25,10 @@ struct Playback // PlaybackData
     StretchMode stretch = StretchMode::Off;
     std::string sample {}; // the pool id of the sample ("" = none)
     bool bypass = false;
+    // TIME STRETCH GRAIN's knobs: JITTER, SPEED (−64…63, 32 = real time), SIZE, DENSITY, SPRAY, SPREAD (0–127).
+    std::array<int, kGrainKnobs> grain {0, 32, 40, 80, 0, 0};
+    // TIME STRETCH WAVE's knobs: POSITION, SCAN (−64…63), FRAME SIZE (0 AUTO, 1–5 = 256…4096), MORPH, DETUNE, TONE.
+    std::array<int, kWaveKnobs> wave {0, 0, 0, 127, 0, 127};
     Unknown unknown {};
     friend bool operator== (const Playback&, const Playback&) = default;
 };
@@ -50,6 +54,7 @@ struct SequencerSettings // SequencerData
     int offset = 0;
     int stepShiftArea = 1;           // BAR, ALL*
     int transpose = 0; // −24…+24 (MIDI tracks: semitones added to NOTE, A p.50)
+    int probability = 100; // % chance that a step without its own PROBABILITY lock plays (100 = always)
     Unknown unknown {};
     friend bool operator== (const SequencerSettings&, const SequencerSettings&) = default;
 };
@@ -60,6 +65,7 @@ struct SliceSettings // SliceData
     int gridCount = 16;
     int windowOffset = 0;              // native AREA, in pages of 16 pads
     std::optional<int> padOffset {};   // stock AREA, in slices
+    std::int64_t gridStart = 0;        // grid origin after re-slicing from a moved first cut
     Unknown unknown {};
     friend bool operator== (const SliceSettings&, const SliceSettings&) = default;
 };
@@ -151,6 +157,7 @@ struct Send // SendData
 {
     int channel = 0;
     int amount = 0; // 0–127
+    bool postFader = false;
     Unknown unknown {};
     friend bool operator== (const Send&, const Send&) = default;
 };
@@ -218,6 +225,8 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     bool cc2Bypass = false;
     std::array<MidiControl, base::kKnobs> cc3 {}, cc4 {};
     bool cc3Bypass = false, cc4Bypass = false;
+    std::array<int, 3> mixValue {-1, -1, -1}; // 7-bit wire values; -1 means untouched
+    std::array<int, 3> mixCc {7, 10, 91};       // volume, pan, reverb send; -1 disables a control
     int bankMsb = 0, bankLsb = 0, program = 0; // 0–127, always sent (no OFF, as the firmware)
     Unknown unknown {};
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
@@ -291,7 +300,23 @@ struct MotionLane
     int pattern = 0;      // the pattern the lane belongs to
     std::vector<MotionPoint> points {};
     Unknown unknown {};
+    bool enabled = true;
     friend bool operator== (const MotionLane&, const MotionLane&) = default;
+};
+
+// One MIDI FX slot of a MIDI / AS-1 / PLUGIN track (ported from tristantinus's SP-16 APP, its own design): the effect
+// type (params/MidiFx.h numbers, 0 = none; stored as numbers, never renumbered), its twelve values (knobs 1–6, then
+// the SHIFT layer's six) and BYPASS. Three slots play in series, FX1 → FX2 → FX3, before the track's MIDI out or
+// instrument.
+inline constexpr int kMidiFxSlots = 3;
+inline constexpr int kMidiFxValues = 12;
+struct MidiFxSlot
+{
+    int type = 0;
+    std::array<int, kMidiFxValues> values {};
+    bool bypass = false;
+    Unknown unknown {};
+    friend bool operator== (const MidiFxSlot&, const MidiFxSlot&) = default;
 };
 
 struct Track
@@ -325,6 +350,7 @@ struct Track
     Unknown unknown {};
     bool isFrozen() const noexcept { return type == TrackType::Plugin && plugin.frozen.has_value(); }
     int masterKeyFollow = 0; // Auto, Follow, Off
+    std::array<MidiFxSlot, kMidiFxSlots> midiFx {}; // MIDI FX1–FX3 (empty: the notes play as they are)
     friend bool operator== (const Track&, const Track&) = default;
 };
 } // namespace model

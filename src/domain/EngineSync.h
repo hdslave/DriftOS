@@ -15,6 +15,7 @@
 //                                      the bundle cannot be posted, the scene is installed as for a Track change and
 //                                      the two tracks' samples load again.
 //   Sample                           → the sample hook for every track of the scope (the app's library loads it)
+//   Masks                            → the pattern's mute and solo masks alone (ControlId::PatternMasks)
 //   Name, Ribbon, MidiSettings, MidiLearn → nothing in the engine (the GUI, the surface and the MIDI layer read them)
 //
 // Message thread only. A full bridge queue drops nothing silently: failures are counted (stats()) and the next
@@ -71,11 +72,12 @@ public:
 
     void installScene(const model::Project& project, int scene);
     void installPattern(const model::Project& project, int scene, int pattern);
-    void installMotion(const model::Project& project, int scene);
+    void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
     bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);
     void sendParam(const model::Project& project, const edit::ParamChange& change);
+    void sendMasks(const model::Project& project, int scene, int pattern); // a pattern's mute and solo masks
 
     struct Stats
     {

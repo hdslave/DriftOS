@@ -9,8 +9,10 @@
 //            the current slice (SHIFT: vertical); a tap on the editor selects the slice under it; a tap on the
 //            overview moves the window; a pad hit in SLICE mode selects its slice (SliceView::lastPadSlice).
 //   strip    SLICE No. (1–N) · POSITION (moves the current slice's start, ‹ ›: coarse = frames / 128 per detent, SHIFT
-//            = 1 frame) · START · END (read-only frames, time sub-readout) · AREA (which 16 slices the pads play, ‹ ›).
-//            These are the screen's own columns (v1's UI-only slice.* view values), not parameters.
+//            = 1 frame) · START (the current slice's start frame, time sub-readout; turning it moves that start as
+//            POSITION does — slice 1's too, so its sound begins later and the frames before it are in no slice) · END
+//            (read-only frames, time sub-readout) · AREA (which 16 slices the pads play, ‹ ›). These are the
+//            screen's own columns (v1's UI-only slice.* view values), not parameters.
 // v2: the slices come from the "slices" view, the edits are UiCommands (setslice/Commands.md) — the domain applies
 // them as one undo step each, with the zero-crossing snap of coarse moves (SLC-006).
 #include "gui/screens/playback/SampleView.h"
@@ -199,7 +201,8 @@ public:
             c.value = static_cast<float>(f);
             c.valueText = text_[k].data();
             c.subReadout = timeText(f, v.rate, sub_[k - 2]);
-            c.readOnly = true;
+            c.readOnly = column == 3; // START turns: it moves the slice's start (slice 1's too)
+            c.stepped = column == 2;
             break;
         }
         default:
@@ -208,7 +211,7 @@ public:
     }
     long long stripSteps(int column, const ColumnSpec&, bool fine) const override
     {
-        if (column != 1 || fine)
+        if ((column != 1 && column != 2) || fine)
             return 0; // SLICE No. and AREA walk entry by entry
         const auto v = view();
         return v.frames > 0 ? v.frames / coarseStep(v.frames) : 0; // POSITION: frames / 128 a detent
@@ -225,6 +228,7 @@ public:
             selected_ = std::clamp(v.selected + detents, 0, std::max(0, count - 1));
             return true;
         case 1:
+        case 2: // POSITION and START move the current slice's start (slice 1's too: its sound then begins later)
         {
             if (v.frames <= 0 || count == 0)
                 return true;
@@ -246,7 +250,7 @@ public:
             return true;
         }
         default:
-            return true; // START / END are readouts
+            return true; // END is a readout
         }
     }
 

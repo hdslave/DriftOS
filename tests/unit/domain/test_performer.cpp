@@ -87,6 +87,48 @@ TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder
     CHECK(domain::padVelocity(0, {VelocityCurve::Linear, 100, false}) == 0);
 }
 
+TEST_CASE("aftertouch feel: the defaults pass pad pressure through; THRESHOLD, SENSITIVITY and CURVE shape it",
+          "[aftertouch]")
+{
+    using domain::PressureFeel;
+    using domain::VelocityCurve;
+    const PressureFeel plain {};
+    for (int v = 0; v <= 127; ++v)
+        CHECK(domain::shapePressure(v, plain) == v);
+    PressureFeel threshold {8, VelocityCurve::Linear, 20};
+    CHECK(domain::shapePressure(20, threshold) == 0);  // at or below the threshold: not pressed
+    CHECK(domain::shapePressure(21, threshold) == 1);  // just above: the bottom of the range
+    CHECK(domain::shapePressure(127, threshold) == 127);
+    CHECK(domain::shapePressure(74, threshold) == 64); // (74 − 20) · 127 / 107 = 64.1
+    PressureFeel hot {16, VelocityCurve::Linear, 0};
+    CHECK(domain::shapePressure(32, hot) == 64);
+    CHECK(domain::shapePressure(100, hot) == 127); // clamped
+    PressureFeel cool {4, VelocityCurve::Linear, 0};
+    CHECK(domain::shapePressure(100, cool) == 50);
+    CHECK(domain::shapePressure(1, cool) == 1); // a pressed pad stays pressed
+    PressureFeel hard {8, VelocityCurve::Hard2, 0};
+    CHECK(domain::shapePressure(64, hard) == domain::applyVelocityCurve(64, VelocityCurve::Hard2, 127));
+    CHECK(domain::shapePressure(64, hard) < 64);
+    PressureFeel fixed {8, VelocityCurve::Fixed, 0}; // FIXED is not a pressure curve: LINEAR
+    CHECK(domain::shapePressure(40, fixed) == 40);
+
+    // The Performer shapes what it posts; the engine's router holds the shaped value.
+    Rig r;
+    r.perf.setPadMode(PadMode::Play);
+    r.settle();
+    REQUIRE(r.perf.padPress(2, 100) > 0);
+    r.perf.setPressureFeel(threshold);
+    r.perf.padPressure(2, 74);
+    r.settle();
+    CHECK(r.engine->router().padPressure()[2] == 64);
+    r.perf.setPressureFeel(plain);
+    r.perf.padPressure(2, 74);
+    r.settle();
+    CHECK(r.engine->router().padPressure()[2] == 74);
+    r.perf.padRelease(2);
+    r.settle();
+}
+
 TEST_CASE("pad state and notes reach the engine's note router")
 {
     Rig r;

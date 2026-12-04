@@ -33,4 +33,5 @@ extern const EffectDescriptor kChannelEqEffect;
 extern const EffectDescriptor kParamEqEffect;
 extern const EffectDescriptor kTransientEffect;
 extern const EffectDescriptor kTapeEchoEffect;
+extern const EffectDescriptor kPlateReverbEffect; // every FX slot
 } // namespace fx::effects

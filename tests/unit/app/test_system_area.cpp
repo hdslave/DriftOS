@@ -3,10 +3,13 @@
 // channel mapping reset; the library locations preference (ADD LOCATION, REMOVE); AUDIO INTERFACE without an external
 // audio host refuses. Without platform, MIDI or audio hosts the view shows its empty state. The strip's live marker,
 // KEYBOARD MAP from the platform's bindings.
+#include "app/Document.h"
+#include "app/GuiHost.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
+#include "domain/LibraryFiles.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/controllers/ControllersView.h"
@@ -19,7 +22,10 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <filesystem>
+#include <fstream>
 
 namespace
 {
@@ -131,6 +137,24 @@ TEST_CASE("SystemArea: MIDI channel mapping reset, library locations, the empty 
     CHECK_FALSE(f.router.command({"library.removeLocation", 4}));
 }
 
+TEST_CASE("SystemArea: the current scene's MIDI / AS-1 tracks, for CHANNEL MAPPING (MIDI IN)'s warning")
+{
+    Fixture f;
+    CHECK(f.utility().noteTracks == 0); // the new project: SAMPLE tracks
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Midi;
+    p->scenes[0].tracks[3].type = model::TrackType::As1;
+    p->scenes[0].tracks[5].type = model::TrackType::Plugin; // its notes go to the plug-in, not to MIDI OUT
+    p->scenes[1].tracks[2].type = model::TrackType::Midi;
+    f.bus.replaceProject(std::move(p));
+    CHECK(f.utility().noteTracks == 0b1001);
+    auto q = model::newProject();
+    *q = f.bus.project();
+    q->settings.currentScene = 1;
+    f.bus.replaceProject(std::move(q));
+    CHECK(f.utility().noteTracks == 0b100);
+}
+
 namespace
 {
 // Two rows; capture binds "K" at once (the platform would wait for the key).
@@ -222,4 +246,116 @@ TEST_CASE("SystemArea: aftertouch mappings are independently editable and undoab
     CHECK(f.strip().user[bank][7].target.empty());
     f.bus.undo();
     CHECK(f.bus.project().ribbon.aftertouch[7].bottom == 0.5);
+}
+
+TEST_CASE("FILES protects System through the UI and BACK walks up to locations", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-protected-library");
+    fs::create_directories(root / "System");
+    const auto sample = root / "System" / "protected.wav";
+    std::ofstream(sample) << "fixture";
+    std::ofstream(sample.string() + ".dat") << "sidecar";
+    std::ofstream(root / "System" / ".hidden.wav") << "hidden";
+    fs::create_directories(root / "System" / "Hidden.sixteen");
+    app::Document document({.dataDir = root, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    auto& shell = app.shell();
+    shell.state().reduceMotion = true;
+    double now = 1000;
+    const auto hasText = [&](std::string_view text) {
+        gui::DrawList draw;
+        shell.frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    REQUIRE(app.router().command({"system.files"}));
+    REQUIRE(hasText("LIBRARY"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.textKey(gui::TextKey::End));
+    REQUIRE(hasText("System/"));
+    REQUIRE(hasText("SYSTEM"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (! hasText("SYSTEM  1") && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        app.router().frame(++now);
+    }
+    REQUIRE(hasText("SYSTEM  1"));
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // System
+    REQUIRE(hasText("PROTECTED: WHY?"));
+    CHECK_FALSE(hasText("NEW FOLDER"));
+    REQUIRE(shell.textKey(gui::TextKey::End));
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // protected.wav
+    REQUIRE(hasText("MARK FOR COPY"));
+    CHECK_FALSE(hasText("RENAME"));
+    CHECK_FALSE(hasText("MOVE TO TRASH"));
+    CHECK_FALSE(app.context().trashSample(sample, {})); // BROWSE shares the guard
+    REQUIRE(fs::exists(sample));
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    REQUIRE(hasText("protected.wav"));
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    REQUIRE(hasText("NEW FOLDER"));
+    shell.back();
+    REQUIRE(hasText("LIBRARY"));
+    shell.home();
+    CHECK(shell.topPopup() == nullptr);
+    fs::remove_all(root);
+}
+
+TEST_CASE("FILES: TRASH AUTO-EMPTY (UTILITY > SYSTEM) empties old Trash entries on the FILES worker", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    namespace files = domain::libraryFiles;
+    using namespace std::chrono;
+    const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-trash-auto-empty");
+    fs::remove_all(root);
+    fs::create_directories(root / "Samples");
+    for (const char* name : {"old.wav", "new.wav"})
+    {
+        std::ofstream(root / "Samples" / name) << "fixture";
+        REQUIRE(files::trash(root, root / "Samples" / name));
+    }
+    const auto clock = system_clock::now();
+    const auto items = files::trashed(root);
+    REQUIRE(items);
+    for (const auto& item : items.value())
+        fs::last_write_time(item.entry / "original-path",
+                            file_clock::from_sys(clock - hours {24 * (item.original.filename() == "old.wav" ? 10 : 3)}));
+    app::Document document({.dataDir = root, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    auto& settings = *app.context().settings;
+    REQUIRE(settings.spec("files.trashAutoEmpty") != nullptr);
+    CHECK(settings.get("files.trashAutoEmpty", 0) == 0); // OFF by default
+    double now = 1000;
+    const auto count = [&] { return files::trashed(root).value().size(); };
+    const auto settle = [&](std::size_t want) {
+        const auto deadline = steady_clock::now() + seconds(2);
+        while (count() != want && steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(milliseconds(1));
+            app.router().frame(++now);
+        }
+        for (int i = 0; i < 20; ++i) // let the pass finish and its completion run
+        {
+            std::this_thread::sleep_for(milliseconds(1));
+            app.router().frame(++now);
+        }
+        return count();
+    };
+    REQUIRE(app.router().command({"system.files"}));
+    CHECK(settle(2) == 2); // OFF: nothing goes
+    settings.set("files.trashAutoEmpty", 0, 1); // 7 DAYS
+    REQUIRE(app.router().command({"system.files"}));
+    CHECK(settle(1) == 1);
+    REQUIRE(files::trashed(root).value().size() == 1);
+    CHECK(files::trashed(root).value().front().original.filename() == "new.wav");
+    REQUIRE(app.router().command({"system.files"})); // a second pass keeps the recent one
+    CHECK(settle(1) == 1);
+    fs::remove_all(root);
 }

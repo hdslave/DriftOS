@@ -11,6 +11,8 @@ namespace
 {
 namespace tk = ::gui::tokens;
 namespace L = layout;
+
+double holdOf(const ToastRequest& r) noexcept { return r.holdMs > 0 ? r.holdMs : timing::toastMs; }
 } // namespace
 
 Toast::Toast(ToastRequest request) : PopupWidget(PopupSpec::Kind::Toast), req_(std::move(request)) {}
@@ -26,7 +28,7 @@ void Toast::tick(double nowMs, const TextMeasure& m)
         return; // a running job keeps its toast
     if (doneAtMs_ < 0)
         doneAtMs_ = req_.progress >= 1 ? nowMs : openedMs;
-    if (nowMs - doneAtMs_ >= timing::toastMs + tk::motionFastMs)
+    if (nowMs - doneAtMs_ >= holdOf(req_) + tk::motionFastMs)
         closed = true;
 }
 
@@ -34,13 +36,13 @@ float Toast::opacity(double nowMs) const noexcept
 {
     if (doneAtMs_ < 0)
         return 1.0f;
-    const double fadeStart = doneAtMs_ + timing::toastMs;
+    const double fadeStart = doneAtMs_ + holdOf(req_);
     return nowMs < fadeStart ? 1.0f : 1.0f - theme::progress(nowMs, fadeStart, tk::motionFastMs);
 }
 
 bool Toast::dirty(double nowMs) const
 {
-    return doneAtMs_ >= 0 && nowMs >= doneAtMs_ + timing::toastMs;
+    return doneAtMs_ >= 0 && nowMs >= doneAtMs_ + holdOf(req_);
 }
 
 bool Toast::handle(const hal::ControlEvent& e, UiContext&)

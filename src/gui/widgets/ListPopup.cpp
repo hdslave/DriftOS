@@ -92,6 +92,7 @@ void ListPopup::scrollToFocus()
 
 void ListPopup::moveFocus(int detents, bool byGroup)
 {
+    const int before = focus_;
     const int dir = detents > 0 ? 1 : -1;
     for (int d = std::abs(detents); d > 0; --d)
     {
@@ -128,6 +129,13 @@ void ListPopup::moveFocus(int detents, bool byGroup)
             focus_ = t; // no wrap
     }
     scrollToFocus();
+    notifyFocus(before);
+}
+
+void ListPopup::notifyFocus(int before)
+{
+    if (before != focus_ && focus_ >= 0 && req_.onFocus)
+        req_.onFocus(req_.items[static_cast<std::size_t>(focusedItem())]);
 }
 
 void ListPopup::choose()
@@ -139,6 +147,15 @@ void ListPopup::choose()
     closed = true;
     if (req_.onChoose)
         req_.onChoose(item, req_.items[static_cast<std::size_t>(item)]);
+}
+
+void ListPopup::back()
+{
+    if (closed)
+        return;
+    cancel();
+    if (req_.onBack)
+        req_.onBack();
 }
 
 void ListPopup::cancel()
@@ -172,7 +189,7 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
     }
     if (e.control == hal::Control::Back && e.kind == Kind::Press)
     {
-        cancel();
+        back();
         return true;
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
@@ -203,7 +220,11 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
             if (r == focus_)
                 choose();
             else
+            {
+                const int before = focus_;
                 focus_ = r;
+                notifyFocus(before);
+            }
         }
         return true;
     }
@@ -238,7 +259,7 @@ bool ListPopup::textKey(TextKey k)
         choose();
         return true;
     case TextKey::Escape:
-        cancel();
+        back();
         return true;
     default:
         return false;
@@ -256,8 +277,10 @@ bool ListPopup::text(std::string_view s)
         const auto label = rows_[static_cast<std::size_t>(r)].label;
         if (focusable(r) && ! label.empty() && std::toupper(static_cast<unsigned char>(label[0])) == want)
         {
+            const int before = focus_;
             focus_ = r;
             scrollToFocus();
+            notifyFocus(before);
             return true;
         }
     }
@@ -287,6 +310,9 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             m.focused = r == focus_;
             m.current = row.item == req_.current;
             m.disabled = ! it.enabled;
+            m.value = req_.rowDetail ? req_.rowDetail(row.item) : it.detail;
+            if (! m.value.empty())
+                m.valueX = b.w - 160.0f;
             m.indent = req_.grouped ? 16.0f : 0.0f;
             m.labelX = it.icon.empty() && ! hasChip(row.item) ? 24.0f : 72.0f;
         }

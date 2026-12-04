@@ -2,18 +2,24 @@
 
 #include "base/FxSlot.h"
 
+#include "app/EngineHost.h"
 #include "app/views/track/TrackShared.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "engine/Engine.h"
 #include "engine/fx/FxModel.h"
 #include "fx/EffectDescriptor.h"
+#include "fx/EffectRegistryOrder.h"
 #include "fx/Knobs.h"
+#include "model/LockEnds.h"
 #include "model/Project.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <vector>
 
 namespace app::track
 {
@@ -181,24 +187,51 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
     if (engine::fxbank::effectIdOf(s.type) != e->effect)
         return;
     if (e->def != nullptr)
-        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, static_cast<double>(e->spec.clamp(value)));
+    {
+        const double target = static_cast<double>(e->spec.clamp(value));
+        const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+        if (e->spec.lockable && unit >= 0 && shared_.ctx.motionGesture)
+            shared_.ctx.motionGesture(params::spec(params::fxParamId(unit, e->def->k)).key,
+                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
+        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, target);
+    }
     else
         domain::setFxOption(shared_.bus(), e->slot, scene, track, e->opt->key,
                             static_cast<int>(std::lround(e->spec.clamp(value))));
 }
 
+const model::StepLock* FxKeys::lockAt(const Entry& e, std::uint16_t scope, int step) const
+{
+    if (! e.spec.lockable || e.def == nullptr || step < 1 || step > base::kStepsPerPattern)
+        return nullptr;
+    const auto& pat = shared_.project().scenes[static_cast<std::size_t>(scope >> 4 & (base::kScenes - 1))]
+                          .patterns[static_cast<std::size_t>(shared_.pattern())];
+    return pat.lock(step - 1, scope & (base::kTracks - 1), lockSlotOf(e.slot, e.def->k));
+}
+
 bool FxKeys::lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
 {
     const auto* e = find(key);
-    if (e == nullptr || ! e->spec.lockable || step < 1 || step > base::kStepsPerPattern)
-        return false;
-    const auto& pat = shared_.project().scenes[static_cast<std::size_t>(scope >> 4 & (base::kScenes - 1))]
-                          .patterns[static_cast<std::size_t>(shared_.pattern())];
-    const auto* l = pat.lock(step - 1, scope & (base::kTracks - 1), lockSlotOf(e->slot, e->def->k));
+    const auto* l = e != nullptr ? lockAt(*e, scope, step) : nullptr;
     if (l == nullptr)
         return false;
     value = static_cast<float>(l->value);
     return true;
+}
+
+std::string_view FxKeys::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* e = find(key);
+    if (e == nullptr || e->def == nullptr || ! e->spec.lockable || e->def->k < 0 || e->def->k >= base::kKnobs)
+        return {};
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+    if (unit < 0)
+        return {};
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    const auto& s = domain::fxSlotOf(shared_.project(), e->slot, scene, track);
+    if (engine::fxbank::effectIdOf(s.type) != e->effect)
+        return {}; // another effect holds the slot
+    return params::spec(params::fxParamId(unit, e->def->k)).key;
 }
 
 void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float value)
@@ -210,7 +243,108 @@ void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float 
                            base::TrackIndex {scope & (base::kTracks - 1)}, step - 1};
     edit::SetStepLock::Lock lock {};
     lock.value = static_cast<double>(e->spec.clamp(value));
+    if (const auto* old = lockAt(*e, scope, step))
+        lock.change = old->change; // an edit keeps the lock's end mode
     shared_.bus().execute(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock));
+}
+
+int FxKeys::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* e = find(key);
+    const auto* l = e != nullptr ? lockAt(*e, scope, step) : nullptr;
+    return l != nullptr ? model::lockend::of(l->change) : -1;
+}
+
+unsigned FxKeys::lockEnds(std::string_view key) const
+{
+    const auto* e = find(key);
+    return e != nullptr && e->spec.lockable && e->def != nullptr ? model::lockend::modes(lockSlotOf(e->slot, e->def->k))
+                                                                 : 0;
+}
+
+void FxKeys::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    if (step >= 1 && step <= base::kStepsPerPattern)
+        setLockEnds(key, scope, std::uint64_t {1} << (step - 1), mode);
+}
+
+void FxKeys::setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+{
+    const auto* e = find(key);
+    if (e == nullptr || ((lockEnds(key) >> mode) & 1u) == 0)
+        return;
+    std::vector<std::unique_ptr<edit::Command>> edits;
+    for (; steps != 0; steps &= steps - 1)
+    {
+        const int step = std::countr_zero(steps) + 1;
+        const auto* l = lockAt(*e, scope, step);
+        if (l == nullptr || model::lockend::of(l->change) == mode)
+            continue;
+        const edit::StepAt at {base::SceneIndex {scope >> 4 & (base::kScenes - 1)},
+                               base::PatternIndex {shared_.pattern()}, base::TrackIndex {scope & (base::kTracks - 1)},
+                               step - 1};
+        edits.push_back(std::make_unique<edit::SetStepLock>(
+            at, lockSlotOf(e->slot, e->def->k), edit::SetStepLock::Lock {l->value, model::lockend::change(mode)},
+            edit::Coalesce::No));
+    }
+    shared_.bus().execute(edit::asOne(std::move(edits))); // one undo step for the tap
+}
+
+namespace
+{
+bool sameLive(const engine::fxbank::FxInsertLive& a, const engine::fxbank::FxInsertLive& b) noexcept
+{
+    return a.track == b.track && a.type == b.type && a.value == b.value && a.moved == b.moved;
+}
+} // namespace
+
+void FxKeys::pollLive() const
+{
+    if (shared_.ctx.engine == nullptr)
+        return;
+    if (polledMs_ >= 0.0 && frameMs_ >= polledMs_ && frameMs_ - polledMs_ < kLivePollMs)
+        return;
+    polledMs_ = frameMs_;
+    const auto feed = shared_.ctx.engine->feed();
+    if (! sameLive(feed.fxInserts, live_) || static_cast<int>(feed.scene) != liveScene_)
+    {
+        live_ = feed.fxInserts;
+        liveScene_ = feed.scene;
+        ++liveSerial_;
+    }
+}
+
+std::uint32_t FxKeys::liveSerial() const
+{
+    pollLive();
+    return liveSerial_;
+}
+
+bool FxKeys::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    const auto* e = find(key);
+    if (e == nullptr || e->def == nullptr || e->def->k < 0 || e->def->k >= base::kKnobs ||
+        shared_.ctx.engine == nullptr)
+        return false;
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+    if (unit < 0)
+        return false; // SEND and MASTER: no track's modulation or locks reach them
+    pollLive();
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    if (live_.track != track || liveScene_ != scene)
+        return false;
+    const auto& s = domain::fxSlotOf(shared_.project(), e->slot, scene, track);
+    if (engine::fxbank::effectIdOf(s.type) != e->effect)
+        return false;
+    const auto types = shared_.ctx.engine->engine().fx().types(::fx::SlotKind::Insert);
+    if (::fx::typeIndexOf(types, e->effect) != live_.type[static_cast<std::size_t>(unit)])
+        return false; // the engine has not taken the new effect yet
+    const auto u = static_cast<std::size_t>(unit);
+    const int k = e->def->k;
+    // Not moved (no lock, no modulation): the knob's own value, so a knob being turned shows no stale marker while
+    // the engine catches up.
+    value = ((live_.moved[u] >> k) & 1u) != 0 ? live_.value[u][static_cast<std::size_t>(k)] : get(key, scope);
+    return true;
 }
 
 std::string_view FxKeys::knobKey(int slot, const fx::EffectDescriptor& d, std::string_view param, bool sync) const

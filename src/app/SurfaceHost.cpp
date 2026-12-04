@@ -3,10 +3,15 @@
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
+#include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
+#include "model/AftertouchLaw.h"
 #include "model/RibbonLaw.h"
+#include "model/MusicTime.h"
+#include "model/MuteLayers.h"
+#include "params/Params.h"
 
 #include <cmath>
 #include <string>
@@ -76,6 +81,8 @@ public:
     void back() override { shell_.back(); }
     std::uint32_t captures() const override
     {
+        if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
+            return surface::kCapturePads;
         const auto id = shell_.current().id;
         for (const auto& c : kCaptures)
             if (c.screen == id)
@@ -154,6 +161,22 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
       router_(perf_, *port_)
 {
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
+    // A lane being recorded rests in the engine while its move goes on (the knob / strip is heard).
+    recorder_.onLive = [this](int track, std::string_view key, bool live)
+    {
+        if (engine_ == nullptr)
+            return;
+        if (const auto* spec = params::find(key))
+            engine_->bridge().control(engine::bridge::ControlId::MotionLive, static_cast<float>(spec->id), live, track);
+    };
+    // A lane taken over with REC off rests in the engine until the pass ends (or the message thread ends it first).
+    recorder_.onTakeOver = [this](int track, std::string_view key, bool on)
+    {
+        if (engine_ == nullptr)
+            return;
+        if (const auto* spec = params::find(key))
+            engine_->bridge().control(engine::bridge::ControlId::MotionTakeOver, static_cast<float>(spec->id), on, track);
+    };
     // The ANALOG FILTER section: ACTIVE toggles afs.active, DRIVE and HP CUTOFF set their afs.* values (0–1023; LP
     // CUTOFF / RESONANCE act on the analog board only).
     router_.analogFilter = [this](const hal::ControlEvent& e)
@@ -180,6 +203,7 @@ SurfaceHost::~SurfaceHost() = default;
 
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
+    nowMs_ = std::max(nowMs_, nowMs);
     router_.handle(e, nowMs);
     changed_ = true;
 }
@@ -198,13 +222,20 @@ void SurfaceHost::readSettings()
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
+    namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
+    o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
+    o.pressureFeel.curve = static_cast<domain::VelocityCurve>(
+        std::clamp(get("pads.atCurve"), 0, static_cast<int>(domain::VelocityCurve::Soft3)));
+    o.pressureFeel.threshold = std::clamp(get("pads.atThreshold"), 0, at::kThresholdMax);
     router_.setOptions(o);
+    perf_.setMuteMemory(model::mutes::memoryOf(get("seq.muteMemory"))); // MUTE / SOLO MEMORY
     if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
 }
 
 bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
 {
+    nowMs_ = std::max(nowMs_, nowMs);
     if (nowMs - settingsReadMs_ >= kSettingsEveryMs)
     {
         settingsReadMs_ = nowMs;
@@ -221,9 +252,23 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     {
         engine::EngineEvent ev;
         while (engine_->engine().events().pop(ev))
+        {
+            if (ev.kind == engine::EngineEvent::Kind::MidiParam && ev.value >= 0 && ev.value < params::kParamCount)
+                motionGesture(params::spec(static_cast<params::ParamId>(ev.value)).key,
+                              base::Scope::ofTrack(base::SceneIndex {ev.step}, base::TrackIndex {ev.track}), static_cast<double>(ev.amount));
             if (! recorder_.onEvent(ev, perf_.currentScene(), perf_.currentPattern()) && ! perf_.onEngineEvent(ev) &&
                 engineEvent)
                 engineEvent(ev);
+        }
+    }
+    {
+        const auto clock = feed != nullptr ? motionClock(*feed) : std::nullopt;
+        const domain::StripTake strip {perf_.stripMode(), perf_.stripPosition(),
+                                       feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}};
+        recorder_.stripFrame(clock ? &*clock : nullptr, strip, nowMs_);
+        recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
+        const auto playing = feed != nullptr ? playClock(*feed) : std::nullopt;
+        recorder_.takeOverFrame(playing ? &*playing : nullptr);
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
@@ -242,6 +287,32 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     const bool changed = changed_;
     changed_ = false;
     return changed;
+}
+
+void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double value)
+{
+    if (engine_ == nullptr || ! scope.isTrack())
+        return;
+    const auto clock = playClock(engine_->feed());
+    if (! clock || clock->scene != scope.scene.value())
+        return;
+    const int track = scope.track.value();
+    if (perf_.recArmed() && recorder_.motionRecordable(clock->scene, track, key) &&
+        recorder_.motionMove(*clock, track, key, value, nowMs_))
+        return;
+    recorder_.takeOver(*clock, track, key); // not recorded: a lane that plays is taken over until the pass ends
+}
+
+std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& feed) const
+{
+    if (engine_ == nullptr || ! feed.playing || feed.ppq < 0)
+        return std::nullopt;
+    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq};
+}
+
+std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed& feed) const
+{
+    return perf_.recArmed() ? playClock(feed) : std::nullopt;
 }
 
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)

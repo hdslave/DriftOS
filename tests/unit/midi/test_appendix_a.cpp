@@ -581,6 +581,53 @@ TEST_CASE("A.3 CC 46-51 / 63-68: FX1 knob 1-6 / FX2 knob 1-6")
     CHECK(off.events(engine::EngineEvent::Kind::MidiParam).empty());
 }
 
+TEST_CASE("MIDI channel and poly pressure follow held notes on their input port", "[midi]")
+{
+    Rig r;
+    noteIn(r, 0, 48);
+    noteIn(r, 0, 50);
+    r.blocks(2);
+    r.in(r.frame() + 1, {0xD0, 43}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    r.in(r.frame() + 1, {0xA0, 48, 92}, 1);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    r.in(r.frame() + 1, {0xA0, 48, 92}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 92);
+    noteIn(r, 0, 48, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    cc(r, 0, 123, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 0);
+    r.in(r.frame() + 1, {0xD0, 108}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 0);
+    noteIn(r, 0, 50);
+    r.blocks(2);
+    r.in(r.frame() + 1, {0xD0, 108}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 108);
+}
+
+TEST_CASE("MIDI CC 110–115 control the third insert only", "[midi]")
+{
+    Rig r;
+    const int slot = engine::fxbank::insertSlot(0, 2);
+    r.e->setFxType(0, slot, 0);
+    cc(r, 0, 109, 1);
+    cc(r, 0, 110, 127);
+    cc(r, 0, 115, 32);
+    cc(r, 0, 116, 1);
+    r.blocks(2);
+    CHECK(r.e->fxScene(0).slot[static_cast<std::size_t>(slot)].params[0] == 1.0f);
+    CHECK(r.e->fxScene(0).slot[static_cast<std::size_t>(slot)].params[base::kKnobs - 1] == 32.0f / 127.0f);
+    CHECK(paramEvents(r, params::ParamId::Fx3P1).size() == 1);
+    CHECK(paramEvents(r, params::ParamId::Fx3P6).size() == 1);
+}
+
 TEST_CASE("A.3 CC 54 / 55 / 56: Offset / Retrigger count / Retrigger speed")
 {
     using P = params::ParamId;
@@ -694,7 +741,7 @@ TEST_CASE("A.3 Pitch bend, mapped: strip PITCH mode only, R(v-8192)/8191 up, R(8
     CHECK(cents(0) == 0.0f); // not PITCH: ignored
 }
 
-TEST_CASE("A.3 Program change, aftertouch, SysEx: not received")
+TEST_CASE("A.3 Program change and SysEx are ignored, pressure without held notes is inert")
 {
     Rig r;
     r.in(r.frame() + 1, {0xC0, 5});
@@ -703,7 +750,8 @@ TEST_CASE("A.3 Program change, aftertouch, SysEx: not received")
     r.blocks(2);
     CHECK(r.notes.empty());
     CHECK(r.events(engine::EngineEvent::Kind::MidiParam).empty());
-    CHECK(r.midi().stats().ignored == 3);
+    CHECK(r.midi().stats().ignored == 1);
+    CHECK(r.e->router().padPressure()[0] == 0);
     // SysEx never reaches the engine: the hub carries 1–3 byte messages (midi::Parser hands SysEx to the merge only).
     STATIC_REQUIRE(sizeof(engine::midi_rt::MidiInEvent::bytes) == 3);
 }
@@ -1126,6 +1174,93 @@ TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift
         CHECK(message.bytes.back() == 0);
 }
 
+TEST_CASE("AT ATTACK and AT RELEASE ease the pad pressure sent, back to 0 after the lift",
+          "[pad-aftertouch][aftertouch]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 71;
+    const bool poly = GENERATE(false, true);
+    tx.padAftertouchMode = poly ? 2 : 1;
+    tx.length = 4.0f; // the note outlasts the release
+    midiTrack(r, 0, tx);
+    r.e->pressureFollow().setAttackMs(10.0f);
+    r.e->pressureFollow().setReleaseMs(25.0f);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    r.clear();
+    pad.pressure = true;
+    pad.velocity = 76;
+    REQUIRE(r.e->router().pushLive(pad));
+    const std::uint8_t status = poly ? 0xA0 : 0xD0;
+    r.blocks(1);
+    auto out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 0);
+    CHECK(out[0].bytes.back() < 76); // eased in
+    r.blocks(60); // ≈ 87 ms: the last half step snaps to the value
+    out = r.sent(status);
+    REQUIRE(! out.empty());
+    CHECK(out.back().bytes.back() == 76);
+    for (std::size_t i = 1; i < out.size(); ++i)
+        CHECK(out[i].bytes.back() > out[i - 1].bytes.back());
+    r.clear();
+    pad.pressure = false;
+    pad.velocity = 0;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 0); // gliding back, not at once
+    r.blocks(12);                   // ≈ 17 ms: 76 of 127 at full scale per 25 ms
+    out = r.sent(status);
+    REQUIRE(out.size() > 2);
+    CHECK(out.back().bytes.back() == 0);
+    r.clear();
+    r.blocks(4);
+    CHECK(r.sent(status).empty());
+}
+
+TEST_CASE("MIDI and AS-1 stop sounding notes on mute or solo exclusion", "[midi-mute]")
+{
+    Rig r;
+    const bool solo = GENERATE(false, true);
+    const bool as1 = GENERATE(false, true);
+    engine::midi_rt::TxTrack tx;
+    midiTrack(r, 0, tx, as1 ? TrackType::As1 : TrackType::Midi);
+    midiTrack(r, 1, tx);
+    r.press(0);
+    r.press(1);
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 2);
+    r.clear();
+    auto& mixer = r.e->mixer();
+    const int changedTrack = solo ? 1 : 0;
+    auto strip = mixer.strip(0, changedTrack);
+    strip.solo = solo;
+    strip.mute = ! solo;
+    mixer.setStrip(0, changedTrack, strip, 0);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
+    const auto off = r.sent(0x80);
+    REQUIRE(off.size() == 1);
+    CHECK(off.front().bytes[0] == 0x80);
+    r.clear();
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
+    CHECK(r.sent(0x80).empty());
+    strip.solo = strip.mute = false;
+    mixer.setStrip(0, changedTrack, strip, 0);
+    r.press(0);
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 1);
+}
+
 TEST_CASE("A.4 CC1 P3-6: CC 7 / 1 / 2 / 10 (MIDI); 70 / 71 / 78 / 79 (AS-1)")
 {
     Rig r;
@@ -1327,4 +1462,156 @@ TEST_CASE("MIDI controller groups are dropped whole when the destination queue f
     REQUIRE(hub->popOut(0, event));
     CHECK(event.bytes[1] == 53);
     CHECK_FALSE(hub->popOut(0, event));
+}
+
+TEST_CASE("MIDI mixer sends assigned controls once per destination and retries after reconnect", "[midi-mix]")
+{
+    using enum params::ParamId;
+    Rig r;
+    midiTrack(r, 0, {}, GENERATE(TrackType::Midi, TrackType::As1));
+    r.midi().setUnitOutPorts(1);
+    r.midi().setEnable(true, Enable::NoteCc, true);
+    r.blocks(10);
+    const auto heard = [&](int number, int value, int channel = 0, int port = 0) {
+        const auto events = r.sent(0xb0, port);
+        return std::count_if(events.begin(), events.end(), [&](const auto& event) {
+            return event.bytes[0] == (0xb0 | channel) && event.bytes[1] == number && event.bytes[2] == value;
+        });
+    };
+    CHECK(heard(7, 0) == 0);
+    r.clear();
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 0));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixPan, 64));
+    r.blocks(10);
+    CHECK(heard(7, 0) == 1);
+    CHECK(heard(10, 64) == 1);
+    r.clear();
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 20));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 78));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolumeCc, 11));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixPanCc, -1));
+    r.blocks(40);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 20) == 0);
+    CHECK(heard(10, 64) == 0);
+    r.clear();
+    r.midi().setUnitOutPorts(3);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 0);
+    CHECK(heard(11, 78, 0, 1) == 1);
+    r.clear();
+    // A route can be switched off and back on between two mixer ticks.
+    r.midi().setUnitOutPorts(2);
+    r.midi().setUnitOutPorts(3);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 78, 0, 1) == 0);
+    r.clear();
+    r.midi().hub().bumpGeneration(0);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 78, 0, 1) == 0);
+    r.clear();
+    r.midi().setOutChannel(0, 4);
+    r.blocks(10);
+    CHECK(heard(11, 78, 3) == 1);
+    CHECK(heard(11, 78, 3, 1) == 1);
+}
+
+TEST_CASE("MIDI mixer retries a full output queue without resending to the other port", "[midi-mix]")
+{
+    Rig r;
+    midiTrack(r, 0);
+    r.midi().setUnitOutPorts(3);
+    r.midi().setEnable(true, Enable::NoteCc, true);
+    r.blocks(10);
+    r.clear();
+    auto& hub = r.midi().hub();
+    engine::midi_rt::MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub.pushOut(filler)) {}
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiMixSend, 89));
+    // Keep port 0 full until at least one mixer tick has dropped there.
+    for (int i = 0; i < 7; ++i)
+        r.e->processBlock();
+    r.drain();
+    r.blocks(15);
+    for (int port = 0; port < 2; ++port)
+    {
+        const auto events = r.sent(0xb0, port);
+        CHECK(std::count_if(events.begin(), events.end(), [](const auto& e) {
+            return e.bytes[1] == 91 && e.bytes[2] == 89;
+        }) == 1);
+    }
+}
+
+TEST_CASE("MIDI activity follows queued attacks, mirrored chord pitches, releases and port loss", "[midi-mix]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    scheduler.beginBlock(0);
+    scheduler.note(0, 0, 60, 108, 0, 256, 0);
+    scheduler.note(1, 0, 60, 108, 0, 256, 0);
+    scheduler.note(1, 0, 67, 123, 1, 256, 0);
+    scheduler.note(2, 0, 72, 50, 2, 256, 0); // disconnected
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[0].velocity == 123);
+    CHECK(scheduler.activity()[0].notes == 2);
+    scheduler.beginBlock(64);
+    scheduler.note(1, 0, 67, 70, 64, 1, 1); // retrigger under another owner; gate ends in this block
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[1].notes == 0);
+    CHECK(scheduler.activity()[1].velocity == 70);
+    CHECK(scheduler.activity()[1].attacks > 0);
+    CHECK(scheduler.activity()[0].notes == 1);
+    scheduler.forgetPortActivity(1);
+    CHECK(scheduler.activity()[0].notes == 1);
+    scheduler.exchangeOwners(0, 3);
+    CHECK(scheduler.activity()[3].notes == 1);
+    scheduler.trackNotesOff(3);
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[3].notes == 0);
+
+    MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub->pushOut(filler)) {}
+    scheduler.note(0, 0, 70, 127, 128, 500, 4);
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[4].attacks == 0);
+}
+
+TEST_CASE("MIDI channel mode releases clear only the accepted port and channel", "[midi-mix]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler out;
+    out.attach(hub.get());
+    out.beginBlock(0);
+    out.note(0, 0, 60, 64, 0, 4000, 0);
+    out.note(1, 0, 60, 64, 0, 4000, 0);
+    out.note(0, 1, 62, 90, 0, 4000, 0);
+    out.endBlock();
+    REQUIRE(out.activity()[0].notes == 2);
+    const int release = GENERATE(120, 123, 124, 125, 126, 127);
+    out.beginBlock(64);
+    out.cc(0, 0, release, 0, 64);
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 2); // pitch 60 still has a second destination
+    out.beginBlock(128);
+    const std::array<OutScheduler::Controller, 2> controls {{{11, 100}, {release, 0}}};
+    REQUIRE(out.controllerGroup(1, 0, controls, 128));
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+    out.beginBlock(192);
+    out.cc(0, 1, 121, 0, 192); // Reset All Controllers leaves notes alone
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+    MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub->pushOut(filler)) {}
+    out.beginBlock(256);
+    out.cc(0, 1, release, 0, 256);
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
 }

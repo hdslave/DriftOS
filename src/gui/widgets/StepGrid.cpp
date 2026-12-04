@@ -67,6 +67,8 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             dl.text(cx, r.y + 18, Align::Centre, TextStyleId::Caption, c.kind == StepKind::Param ? p.text1 : p.onAccent,
                     buf);
         }
+        if ((m.outside >> (n - 1) & 1u) != 0) // POLYMETER: not in the track's loop
+            dl.fill(r, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
         if (p.hdslave && boxed)
             dl.fill({r.x - 3, r.y, 2, r.h}, p.text2);
         if (n == m.playStep)

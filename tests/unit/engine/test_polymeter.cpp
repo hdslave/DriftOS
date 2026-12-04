@@ -1,0 +1,302 @@
+// POLYMETER (engine/seq/SequencerOwnGrid.cpp, model/TrackLoop.h): a track's own loop, rate and RESET on the
+// switcher + sequencer + NoteRouter rig. The pattern still ends on its own LENGTH; each own-grid track wraps on its own.
+#include "SeqRig.h"
+
+#include "model/TrackLoop.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <vector>
+
+using namespace seqtest;
+using engine::EngineEvent;
+
+namespace
+{
+std::vector<std::int64_t> onFrames(const Rig& r, int track)
+{
+    std::vector<std::int64_t> out;
+    for (const auto& h : r.of(NoteKind::On, track))
+        out.push_back(h.frame);
+    return out;
+}
+std::vector<std::int64_t> framesAt(std::initializer_list<double> ppqs)
+{
+    std::vector<std::int64_t> out;
+    for (const double q : ppqs)
+        out.push_back(frameOf(q));
+    return out;
+}
+} // namespace
+
+TEST_CASE("poly: a 12-step loop in a 16-step pattern plays its step 1 again after 12 steps", "[seq][poly]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0}); // lint-ok: steps
+    p.loops.length[0] = 12;       // lint-ok: the loop's steps
+    auto q = pattern(16, 1, {0}); // the pattern's own track for comparison
+    p.cells[1] = q.cells[1];
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(9.01);
+    CHECK(onFrames(r, 0) == framesAt({0.0, 3.0, 6.0, 9.0}));
+    CHECK(onFrames(r, 1) == framesAt({0.0, 4.0, 8.0})); // the pattern still ends on its own LENGTH
+}
+
+TEST_CASE("poly: default loops play exactly as a pattern without them, whatever the RESET", "[seq][poly]")
+{
+    const auto run = [](model::PhaseReset reset) {
+        Rig r;
+        auto p = pattern(12, 2, {0, 3, 5, 11}); // lint-ok: steps
+        p.loops.reset = reset;
+        r.seq.setSwing(30);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(13.0);
+        return onFrames(r, 2);
+    };
+    const auto base = run(model::PhaseReset::Free);
+    REQUIRE(base.size() == 18); // 4 passes of 3 quarters (4 steps each), then steps 1 and 4 of the fifth
+    CHECK(run(model::PhaseReset::Bar1) == base);
+    CHECK(run(model::PhaseReset::Pattern) == base);
+    CHECK(run(model::PhaseReset::Bars16) == base);
+}
+
+TEST_CASE("poly: RATE 1/8 steps every eighth note and wraps after its own loop", "[seq][poly]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 1}); // lint-ok: steps
+    p.loops.rate[0] = model::TrackRate::Eighth;
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(8.6);
+    CHECK(onFrames(r, 0) == framesAt({0.0, 0.5, 8.0, 8.5})); // 16 steps × 1/8 = 8 quarters, the pattern's pass is 4
+}
+
+TEST_CASE("poly: RESET PATTERN starts the loop again at every pass; 1 BAR every 4 quarters of the run", "[seq][poly]")
+{
+    {
+        Rig r;
+        auto p = pattern(16, 0, {0}); // lint-ok: steps
+        p.loops.length[0] = 12;       // lint-ok: the loop's steps
+        p.loops.reset = model::PhaseReset::Pattern;
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(8.01);
+        CHECK(onFrames(r, 0) == framesAt({0.0, 3.0, 4.0, 7.0, 8.0}));
+    }
+    {
+        Rig r;
+        auto p = pattern(16, 0, {0}); // lint-ok: steps
+        p.loops.rate[0] = model::TrackRate::Eighth;
+        p.loops.reset = model::PhaseReset::Bar1;
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(8.01);
+        CHECK(onFrames(r, 0) == framesAt({0.0, 4.0, 8.0})); // FREE would play 0 and 8 only
+    }
+}
+
+TEST_CASE("poly: a loop of steps 5–8 plays only those steps; swing and triplets on the track's grid", "[seq][poly]")
+{
+    {
+        Rig r;
+        auto p = pattern(16, 0, {0, 4}); // lint-ok: steps
+        p.loops.start[0] = 4;
+        p.loops.length[0] = 4;
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(2.01);
+        CHECK(onFrames(r, 0) == framesAt({0.0, 1.0, 2.0})); // step 5 at every loop start; step 1 never
+    }
+    {
+        Rig r;
+        auto p = pattern(16, 0, {0, 1, 2}); // lint-ok: steps
+        p.loops.rate[0] = model::TrackRate::Eighth;
+        auto t = pattern(16, 1, {0, 1, 2}); // lint-ok: steps
+        p.cells[1] = t.cells[1];
+        p.loops.rate[1] = model::TrackRate::SixteenthTriplet;
+        r.seq.setSwing(50);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(1.2);
+        CHECK(onFrames(r, 0) == framesAt({0.0, 0.5 + 0.25, 1.0}));      // the odd eighth waits half an eighth
+        CHECK(onFrames(r, 1) == framesAt({0.0, 1.0 / 6.0, 2.0 / 6.0})); // triplets stay straight
+    }
+}
+
+TEST_CASE("poly: a PATTERN switch starts the new pattern's own loops at the boundary", "[seq][poly]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0})); // lint-ok: steps
+    auto p = pattern(16, 1, {0}); // lint-ok: steps
+    p.loops.length[1] = 6;        // lint-ok: the loop's steps
+    r.setPattern(0, 1, p);
+    r.clock.play();
+    r.runUntilPpq(1.0);
+    r.sw.request(0, 1);
+    r.runUntilPpq(7.1);
+    CHECK(onFrames(r, 1) == framesAt({4.0, 5.5, 7.0}));
+    CHECK(r.seq.phaseOrigin() == Catch::Approx(4.0));
+}
+
+TEST_CASE("poly: recording on an own-grid track uses its grid; the hit does not sound twice", "[seq][poly][record]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    p.loops.length[0] = 12;      // lint-ok: the loop's steps
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.clock.play();
+    // Just before PPQ 3.0: the loop's 13th point, its step 1 again (the pattern's grid would say step 12).
+    r.runUntilPpq(3.0 - 3 * engine::kBlockFrames * r.clock.ppqPerFrame());
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    r.step({{.pad = 0, .track = 0, .velocity = 0}});
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == 0);
+    CHECK(rec[0].offset24 == 0);
+    // The message thread writes it; at 3.0 it does not sound a second time, at 6.0 it plays.
+    auto written = p;
+    written.cells[0][0].trig = model::Trig::Full;
+    r.setPattern(0, 0, written);
+    r.runUntilPpq(6.1);
+    std::vector<std::int64_t> seqOns;
+    for (const auto& h : r.of(NoteKind::On, 0))
+        if (h.e.source == NoteSource::Sequencer)
+            seqOns.push_back(h.frame);
+    CHECK(seqOns == framesAt({6.0}));
+}
+
+TEST_CASE("poly: PAD STARTS SEQ records on the loop's first step", "[seq][poly][record]")
+{
+    Rig r;
+    auto p = pattern(16, 2, {}); // lint-ok: steps
+    p.loops.start[2] = 8;
+    p.loops.length[2] = 4;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.step({{.pad = 2, .track = 2, .velocity = 100}});
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == 8);
+    CHECK(r.seq.takeStartRequest());
+    auto written = p;
+    written.cells[2][8].trig = model::Trig::Full;
+    r.setPattern(0, 0, written);
+    r.clock.play();
+    const auto start = r.clock.block * engine::kBlockFrames;
+    r.runUntilPpq(2.1);
+    std::vector<std::int64_t> seqOns;
+    for (const auto& h : r.of(NoteKind::On, 2))
+        if (h.e.source == NoteSource::Sequencer)
+            seqOns.push_back(h.frame - start);
+    CHECK(seqOns == framesAt({1.0, 2.0})); // not at the start (the live hit sounded it), then every loop
+}
+
+TEST_CASE("poly: PAD STARTS SEQ keeps a MIDI key's origin and held length on an own-grid note track",
+          "[seq][poly][record]")
+{
+    Rig r;
+    auto p = pattern(16, 2, {}); // lint-ok: steps
+    p.loops.start[2] = 8;
+    p.loops.length[2] = 4;
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 2, 1.0f); // a note track (MIDI / AS-1 / PLUGIN)
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.step();
+    NoteEvent key {};
+    key.kind = NoteKind::On;
+    key.source = NoteSource::Midi;
+    key.track = 2;
+    key.velocity = 90;
+    key.semitones = 4;
+    key.noteId = 7;
+    r.seq.onLiveHit(key, true);
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == 8);
+    CHECK(rec[0].origin == EngineEvent::kOriginMidi); // the recorder writes its NOTE, not a pad hit
+    REQUIRE(r.seq.takeStartRequest());
+    r.clock.play();
+    r.runUntilPpq(0.75); // three 1/16 steps into the pass
+    key.kind = NoteKind::Off;
+    key.velocity = 0;
+    r.seq.onLiveRelease(key);
+    const auto len = r.events.of(EngineEvent::Kind::RecordedLength);
+    REQUIRE(len.size() == 1);
+    CHECK(len[0].step == 8);
+    CHECK(len[0].amount == Catch::Approx(3.0).margin(0.1));
+}
+
+TEST_CASE("poly: STEP PROBABILITY, MIDI FX OFF and MIDI FX SHIFT reach a track's own grid", "[seq][poly][chance]")
+{
+    const auto own = [] {
+        auto p = pattern(16, 0, {0, 1, 2, 3}); // lint-ok: steps
+        p.loops.length[0] = 4;
+        p.loops.rate[0] = model::TrackRate::Eighth;
+        return p;
+    };
+    {
+        Rig r;
+        r.setPattern(0, 0, own());
+        r.seq.setTrackProbability(0, 0, 0);
+        r.clock.play();
+        r.runUntilPpq(8.1);
+        CHECK(onFrames(r, 0).empty()); // 0 %: no point plays
+        CHECK(r.seq.chanceSkipped() >= 16);
+    }
+    {
+        Rig r;
+        r.setPattern(0, 0, own());
+        r.seq.setTrackProbability(0, 0, 50);
+        r.clock.play();
+        r.runUntilPpq(64.0 - 0.1); // 128 points at 1/8
+        const auto n = onFrames(r, 0).size();
+        CHECK(n + r.seq.chanceSkipped() == 128);
+        CHECK((n > 40 && n < 88)); // each point rolled on its own
+    }
+    for (const bool off : {false, true})
+    {
+        CAPTURE(off);
+        Rig r;
+        r.setPattern(0, 0, own());
+        r.seq.setMidiFxOff(0, 0, off ? 1u : 0u);
+        r.seq.setEarlyShift(0, -0.5); // a MIDI FX SHIFT of half a step early
+        r.clock.play();
+        r.runUntilPpq(2.1);
+        const auto ons = r.of(NoteKind::On, 0);
+        REQUIRE(ons.size() >= 4);
+        for (const auto& h : ons)
+            CHECK(h.e.dry == off); // MIDI FX OFF: the steps pass the chain by
+        // the point at 1/8 (PPQ 0.5) plays half a 1/16 step early unless the pattern's MIDI FX are OFF
+        const auto at = framesAt({off ? 0.5 : 0.5 - 0.125})[0];
+        const auto frames = onFrames(r, 0);
+        CHECK(std::find(frames.begin(), frames.end(), at) != frames.end());
+    }
+}
+
+TEST_CASE("poly: model::trackloop arithmetic", "[seq][poly]")
+{
+    namespace tl = model::trackloop;
+    CHECK(tl::effectiveLoop(16, 0, 0) == tl::Loop {0, 16});
+    CHECK(tl::effectiveLoop(16, 4, 8) == tl::Loop {4, 8});
+    CHECK(tl::effectiveLoop(8, 4, 8) == tl::Loop {0, 8}); // a loop past a shortened pattern plays the whole pattern
+    CHECK(tl::effectiveLoop(16, 0, 17) == tl::Loop {0, 16});
+    CHECK_FALSE(tl::ownGrid(16, tl::effectiveLoop(16, 0, 0), model::TrackRate::Sixteenth));
+    CHECK(tl::ownGrid(16, tl::effectiveLoop(16, 0, 12), model::TrackRate::Sixteenth));
+    CHECK(tl::ownGrid(16, tl::effectiveLoop(16, 0, 0), model::TrackRate::Quarter));
+    CHECK(tl::pointsIn(4.0, 1.0 / 3.0) == 12);
+    CHECK(tl::pointsIn(3.0, 0.5) == 6);
+    CHECK(tl::pointsIn(0.75, 0.5) == 2); // a partial last step still starts inside the segment
+    const auto g = tl::gridOf(16, 0, 12, model::TrackRate::Sixteenth, model::PhaseReset::Free);
+    CHECK(tl::stepAt(g, model::PhaseReset::Free, 3.1, 0.0, 0.0) == 0);
+    CHECK(tl::stepAt(g, model::PhaseReset::Free, 2.9, 0.0, 0.0) == 11);
+    const auto b = tl::gridOf(16, 0, 0, model::TrackRate::Eighth, model::PhaseReset::Bar1);
+    CHECK(tl::stepAt(b, model::PhaseReset::Bar1, 4.1, 0.0, 4.0) == 0);
+    CHECK(tl::stepAt(b, model::PhaseReset::Bar1, 3.9, 0.0, 0.0) == 7);
+}

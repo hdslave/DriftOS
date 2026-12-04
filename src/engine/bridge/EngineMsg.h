@@ -131,6 +131,13 @@ enum class ControlId : std::uint8_t
     LiveUnload,           // a = track: the take left the track (no more loop triggers)
     Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)
     Xfade,                // XFADER (freesp16): a = mix::XfField, value
+    MidiInToMidiTracks,   // flag = MIDI IN TO MIDI TRACKS (machine setting): MIDI IN keys play MIDI / AS-1 tracks
+    AftertouchAttack,     // AT ATTACK: value = ms (0 = OFF)
+    AftertouchRelease,    // AT RELEASE of the project: value = ms (−1 = AUTO, 0 = INSTANT)
+    AftertouchPlaceRelease, // an AFTERTOUCH SETTING place's RELEASE: b = place, value = ms (−1 = the project's)
+    MotionLive,           // a = track, value = the ParamId being recorded (its lane rests), flag = on
+    MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
+    PatternMasks,         // a = scene, b = pattern, flag = the solo mask (else the mute mask), value = the mask
     Count
 };
 
@@ -158,6 +165,8 @@ enum class InstallKind : std::uint8_t
     FxPlugin,    // fxbank::FxPlugin of (scene, index = FX slot): a PLUGIN slot's hosted effect (plan §10.2)
     TrackExchange, // bridge::TrackExchange: two tracks of a scene exchanged, with the scene's image, patterns and
                    // motion sets, all applied in one block (TRACK SETTING swap)
+    WaveTable,     // voice::wave::WaveTableRef of (scene, index = track): TIME STRETCH WAVE's table, null = none
+    FxSpare,       // fx::EffectBase prepared for (scene = insert FX slot, index = type): its RING spare
 };
 
 struct InstallMsg
@@ -172,6 +181,7 @@ struct InstallMsg
 struct MuteArmMsg
 {
     std::uint16_t changed = 0, mute = 0, unmute = 0;
+    bool toPattern = false; // MUTE / SOLO MEMORY = PATTERN: they land in the playing pattern's mutes (MuteLayers.h)
 };
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg>;

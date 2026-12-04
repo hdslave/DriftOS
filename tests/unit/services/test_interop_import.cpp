@@ -190,6 +190,10 @@ TEST_CASE("import: stock slice boundaries, pad offset and frame locks", "[servic
     CHECK(scene.tracks[3].slices.gridCount == 32);
     CHECK(scene.tracks[3].slices.grids.empty());
     CHECK(scene.tracks[3].slices.padOffset == 3);
+    // A table whose first boundary is after frame 0: slice 1 starts there (a moved start, kept in the grid).
+    CHECK(scene.tracks[4].slices.gridCount == 3);
+    CHECK(scene.tracks[4].slices.grids == std::vector<std::int64_t> {0, 1000, 1, 5000, 2, 9000});
+    CHECK_FALSE(reported(im.report, "Track 5 › SliceData.grids"));
     CHECK_FALSE(reported(im.report, "Track 1 › SliceData.grids"));
     CHECK(reported(im.report, "SliceData.grids", "invalid slice boundary table"));
 
@@ -206,6 +210,7 @@ TEST_CASE("import: stock slice boundaries, pad offset and frame locks", "[servic
     REQUIRE(again);
     CHECK(again.value().project->scenes[0].tracks[0].slices == scene.tracks[0].slices);
     CHECK(again.value().project->scenes[0].tracks[1].slices == scene.tracks[1].slices);
+    CHECK(again.value().project->scenes[0].tracks[4].slices == scene.tracks[4].slices);
 }
 
 TEST_CASE("import: a version 1 project's steps (112-byte records) import like version 3", "[services][interop]")

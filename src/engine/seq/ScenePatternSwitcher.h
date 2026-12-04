@@ -111,6 +111,7 @@ struct SwitchResult
     bool latched = false;       // mute latch: the armed mutes land this block (at `frame`, in the current scene)
     bool latchCanceled = false; // the transport stopped with tracks armed: they were dropped
     std::uint16_t latchedMute = 0, latchedUnmute = 0; // the tracks the latch mutes / unmutes
+    bool latchToPattern = false; // MUTE / SOLO MEMORY = PATTERN: into the playing pattern's mutes, else the tracks'
 };
 
 class ScenePatternSwitcher
@@ -136,7 +137,7 @@ public:
     void setPatternLength(int scene, int pattern, int steps) noexcept; // 1–64 (the UI enforces 4–64)
     void setPatternMuteSolo(int scene, int pattern, std::uint16_t mute, std::uint16_t solo) noexcept; // SCN-011/012
     void armMute(int track, int action) noexcept; // mute latch: a kMuteArm* action for track 0–15
-    void setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute) noexcept;
+    void setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute, bool toPattern = false) noexcept;
     void cancelMuteArm() noexcept;                // disarm every track (no event)
 
     // ---- step 5 ----
@@ -218,5 +219,6 @@ private:
     std::uint8_t length_[kScenes][kPatterns] {};
     std::uint16_t mute_[kScenes][kPatterns] {}, solo_[kScenes][kPatterns] {};
     std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: the armed tracks (disjoint)
+    bool latchToPattern_ = false;               // … and where they land (MUTE / SOLO MEMORY)
 };
 } // namespace engine::seq

@@ -494,3 +494,111 @@ TEST_CASE("seq.record: a hit heard before a PATTERN switch and taken after it go
     CHECK(rec[0].pattern == 1);
     CHECK(rec[0].step == 2);
 }
+
+// ── step chance (PROBABILITY) ────────────────────────────────────────────────────────────────────────────────────
+namespace
+{
+// The grid steps (0-based, counted from a start at frame `origin`) of the Ons on `track` in hits (120 BPM, 44.1 kHz).
+std::vector<long long> onSteps(const Rig& r, int track, std::int64_t origin = 0)
+{
+    std::vector<long long> out;
+    for (const auto& h : r.of(NoteKind::On, track))
+        out.push_back(std::llround(static_cast<double>(h.frame - origin) / 5512.5));
+    return out;
+}
+} // namespace
+
+TEST_CASE("seq.chance: a PROBABILITY lock of 0 silences its step (no On, no Off); 100 % and no lock always play",
+          "[seq][chance]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 4, 8, 12}); // lint-ok: steps
+    p.setLock({.step = 4, .track = 0, .slot = model::LockSlot::Probability, .value = 0.0});
+    p.setLock({.step = 8, .track = 0, .slot = model::LockSlot::Probability, .value = 100.0});
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 0, 1.0f); // gated: every On has its Off
+    r.clock.play();
+    r.runUntilPpq(16.0 + 0.01); // four passes and step 1 of the fifth
+    const auto ons = onSteps(r, 0);
+    REQUIRE(ons.size() == 13); // steps 1, 9 and 13 of four passes, and step 1 of the fifth
+    for (const auto s : ons)
+        CHECK(s % 16 != 4);
+    r.run(4 * 64); // the last gate ends
+    CHECK(r.of(NoteKind::Off, 0).size() == ons.size()); // a silent step leaves no Off behind
+    CHECK(r.seq.chanceSkipped() == 4);
+}
+
+TEST_CASE("seq.chance: the track's PROBABILITY applies to steps without a lock; a step's lock wins", "[seq][chance]")
+{
+    Rig r;
+    auto p = pattern(16, 2, {0, 4, 8, 12}); // lint-ok: steps
+    p.setLock({.step = 8, .track = 2, .slot = model::LockSlot::Probability, .value = 100.0});
+    r.setPattern(0, 0, p);
+    r.seq.setTrackProbability(0, 2, 0);
+    CHECK(r.seq.trackProbability(0, 2) == 0);
+    r.clock.play();
+    r.runUntilPpq(8.0 - 0.01); // two passes
+    const auto ons = onSteps(r, 2);
+    REQUIRE(ons.size() == 2);
+    CHECK(ons[0] == 8);
+    CHECK(ons[1] == 24); // lint-ok: step 9 of the second pass
+    r.seq.setTrackProbability(0, 2, -7); // clamped
+    CHECK(r.seq.trackProbability(0, 2) == 0);
+}
+
+TEST_CASE("seq.chance: 50 % repeats from a fresh start (a render), rolls anew on the next start and lands near half",
+          "[seq][chance]")
+{
+    const auto play = [](Rig& r) {
+        r.clock.play();
+        r.runUntilPpq(64.0 - 0.01); // 16 passes of 16 steps
+    };
+    std::initializer_list<int> all {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    Rig a, b;
+    for (Rig* r : {&a, &b})
+    {
+        r->setPattern(0, 0, pattern(16, 5, all)); // lint-ok: 16 steps
+        r->seq.setTrackProbability(0, 5, 50);
+        play(*r);
+    }
+    const auto first = onSteps(a, 5);
+    CHECK(first == onSteps(b, 5)); // two fresh engines: the same steps
+    CHECK(first.size() > 256 * 35 / 100);
+    CHECK(first.size() < 256 * 65 / 100);
+    CHECK(a.seq.chanceSkipped() == 256 - first.size());
+
+    // The same engine started again: a new roll.
+    a.clock.stop();
+    a.run(4);
+    a.hits.clear();
+    const std::int64_t origin = a.clock.block * engine::kBlockFrames;
+    play(a);
+    const auto again = onSteps(a, 5, origin);
+    REQUIRE_FALSE(again.empty());
+    CHECK(again.front() >= 0);
+    CHECK(again != first);
+
+    // Another seed: another roll.
+    Rig c;
+    c.setPattern(0, 0, pattern(16, 5, all)); // lint-ok: 16 steps
+    c.seq.setTrackProbability(0, 5, 50);
+    c.seq.setChanceSeed(0x5EEDu);
+    play(c);
+    CHECK(onSteps(c, 5) != first);
+}
+
+TEST_CASE("seq.chance: the roll is stateless: the same inputs always give the same answer; 0 and 100 are certain",
+          "[seq][chance]")
+{
+    using engine::seq::Sequencer;
+    int wins = 0;
+    for (long long g = 0; g < 1000; ++g) // lint-ok: a sample of steps
+    {
+        CHECK(Sequencer::chanceWins(1, 2, g, 3, 25) == Sequencer::chanceWins(1, 2, g, 3, 25));
+        CHECK(Sequencer::chanceWins(9, 9, g, 9, 100));
+        CHECK_FALSE(Sequencer::chanceWins(9, 9, g, 9, 0));
+        wins += Sequencer::chanceWins(1, 2, g, 3, 25) ? 1 : 0;
+    }
+    CHECK(wins > 180); // about a quarter
+    CHECK(wins < 320);
+}

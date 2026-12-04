@@ -7,6 +7,7 @@
 #include "engine/bridge/TrackExchange.h"
 #include "engine/mod/MotionPlayer.h"
 #include "engine/seq/PatternData.h"
+#include "engine/voice/wave/WaveTable.h"
 #include "engine/scene/SceneImage.h"
 
 namespace engine::bridge
@@ -82,8 +83,10 @@ EngineBridge::~EngineBridge() // rt-ok: message thread (the engine is stopped)
         {
             engine_.setSliceMap(s, t, nullptr);
             engine_.setInstrument(s, t, nullptr);
+            engine_.setWaveTable(s, t, nullptr);
             drop(slices_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
             drop(instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
+            drop(waves_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
         }
     engine_.clearFxPlugins();
     for (auto& scene : fxPlugins_)
@@ -178,14 +181,30 @@ int EngineBridge::prefetchFxScene(const fxbank::FxSlotState& scene) // rt-ok: me
     return sent;
 }
 
+bool EngineBridge::sendSpare(int slot, int type) // rt-ok: message thread (allocates and prepares the instance)
+{
+    auto& sent = spareSent_[static_cast<std::size_t>(slot)];
+    const std::uint64_t now = block_.load(std::memory_order_acquire);
+    if (sent.type == type && now < sent.block + kSpareResendBlocks)
+        return false; // one is on its way
+    auto e = engine_.fx().slot(slot).makeInstance(type);
+    if (! e)
+        return false;
+    sent = {type, now};
+    return install(InstallKind::FxSpare, slot, type, std::move(e));
+}
+
 int EngineBridge::serviceFx() // rt-ok: message thread
 {
     int posted = 0;
+    for (int s = 0; s < fxbank::kInsertSlots; ++s) // RING spares, whatever the instance policy
+        if (const int type = engine_.fx().slot(s).spareWanted(); type >= 0)
+            posted += sendSpare(s, type) ? 1 : 0;
     for (int s = 0; s < fxbank::kFxSlots; ++s)
     {
         const auto& p = engine_.fx().slot(s);
         if (p.instances() != ::fx::Instances::OnDemand)
-            return 0; // one policy for the whole bank
+            return posted; // one policy for the whole bank
         const int want = p.missing();
         if (want < 0)
             continue;
@@ -316,7 +335,7 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 return true;
             },
             [&](const MuteArmMsg& a) noexcept {
-                e.switcher().setMuteArm(a.changed, a.mute, a.unmute);
+                e.switcher().setMuteArm(a.changed, a.mute, a.unmute, a.toPattern);
                 return true;
             },
             [&](const InstallMsg& i) noexcept { return applyInstall(e, i); },
@@ -400,6 +419,19 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             e.setSliceMap(s, i, static_cast<const voice::SliceMap*>(m.object));
             return true;
         }
+        case InstallKind::WaveTable:
+        {
+            if (! validScene(s) || i < 0 || i >= kTracks)
+            {
+                retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
+                return true;
+            }
+            if (! swapHeld(waves_[static_cast<std::size_t>(s)][static_cast<std::size_t>(i)], m))
+                return false;
+            const auto* ref = static_cast<const voice::wave::WaveTableRef*>(m.object);
+            e.setWaveTable(s, i, ref != nullptr ? ref->table.get() : nullptr);
+            return true;
+        }
         case InstallKind::Instrument:
         {
             if (! validScene(s) || i < 0 || i >= kTracks)
@@ -456,6 +488,16 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
                 retired_.retire(rejected, m.destroy, block_.load(std::memory_order_relaxed));
             return true;
         }
+        case InstallKind::FxSpare:
+        {
+            if (! retired_.canRetire())
+                return false;
+            auto* inst = const_cast<::fx::EffectBase*>( // lint-ok: the slot runs the instance it adopts
+                static_cast<const ::fx::EffectBase*>(m.object));
+            if (auto* rejected = e.fx().adoptSpare(s, i, inst))
+                retired_.retire(rejected, m.destroy, block_.load(std::memory_order_relaxed));
+            return true;
+        }
     }
     return true;
 }
@@ -480,6 +522,7 @@ bool EngineBridge::applyTrackExchange(Engine& e, const InstallMsg& m) noexcept
     e.exchangeTracks(x->scene, x->a, x->b);
     std::swap(slices_[s][a], slices_[s][b]);
     std::swap(instruments_[s][a], instruments_[s][b]);
+    std::swap(waves_[s][a], waves_[s][b]);
     for (int u = 0; u < fxbank::kInsertUnits; ++u) // the PLUGIN inserts' hosted effects, as the engine's table
         std::swap(fxPlugins_[s][static_cast<std::size_t>(fxbank::insertSlot(x->a, u))],
                   fxPlugins_[s][static_cast<std::size_t>(fxbank::insertSlot(x->b, u))]);
@@ -587,6 +630,9 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             e.ribbon().setItem(m.a, m.b, item);
             break;
         }
+        case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
+        case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
+        case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;
         case ControlId::SamplingSource: smp.setSource(v); break;
         case ControlId::SamplingThreshold: smp.setThreshold(v); break;
         case ControlId::SamplingLength: smp.setLengthBars(v); break;
@@ -613,6 +659,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::MidiCcResend: e.midi().setCcResend(v != 0 ? midi_rt::CcResend::OnChange : midi_rt::CcResend::EveryTrigger); break;
         case ControlId::MidiNudgeReset: e.midi().resetNudge(); break;
         case ControlId::MidiBankProgram: e.midi().requestBankProgram(); break;
+        case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
         case ControlId::LiveMode: smp.live().setMode(m.flag); break;
         case ControlId::LiveArm: smp.live().arm(m.a, m.b); break;
@@ -630,6 +677,15 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (m.a < static_cast<int>(mix::XfField::Count))
                 e.xfader().onField(static_cast<mix::XfField>(m.a), m.value);
             break;
+        case ControlId::MotionLive:
+            if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
+                e.motion().setLive(m.a, static_cast<params::ParamId>(v), m.flag);
+            break;
+        case ControlId::MotionTakeOver:
+            if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
+                e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
+            break;
+        case ControlId::PatternMasks: e.setPatternMask(m.a, m.b, m.flag, static_cast<std::uint16_t>(v)); break;
         case ControlId::Count: break;
     }
     // Reassigning a held strip acts like lifting it from the ribbon. Its next release may go to another owner.

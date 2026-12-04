@@ -5,6 +5,7 @@
 #include "base/Limits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "model/AftertouchLaw.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -67,6 +68,7 @@ edit::StructuralChange ribbonChange() noexcept
 // kind Other: a command is recognised by the address of its label (these literals, owned by this file).
 constexpr std::string_view kMidiChannelLabel = "MIDI CHANNEL", kMidiSettingLabel = "MIDI SETTING";
 constexpr std::string_view kTopLabel = "TOP VALUE", kBottomLabel = "BOTTOM VALUE";
+constexpr std::string_view kReleaseLabel = "AT RELEASE";
 bool labelled(const Command& c, std::string_view a, std::string_view b) noexcept
 {
     return c.kind() == CommandKind::Other && (c.label().data() == a.data() || c.label().data() == b.data());
@@ -136,6 +138,35 @@ private:
     double value_;
 };
 
+// AT RELEASE of the project (place −1) or of an AFTERTOUCH SETTING place (coalescing on the same one).
+class SetAftertouchRelease final : public Command
+{
+public:
+    SetAftertouchRelease(int place, int value) noexcept : Command(CommandKind::Other), place_(place), value_(value) {}
+    std::string_view label() const override { return kReleaseLabel; }
+    void apply(model::Project& p) override
+    {
+        if (place_ < 0)
+            p.ribbon.aftertouchRelease = value_;
+        else
+            p.ribbon.aftertouch[static_cast<std::size_t>(place_)].release = value_;
+    }
+    std::unique_ptr<Command> inverse(const model::Project& before) const override
+    {
+        return std::make_unique<SetAftertouchRelease>(place_, aftertouchRelease(before, place_));
+    }
+    bool absorbs(const Command& newer) const override
+    {
+        return labelled(newer, kReleaseLabel, kReleaseLabel) &&
+               static_cast<const SetAftertouchRelease*>(&newer)->place_ == place_;
+    }
+    void collectChanges(edit::ChangeSet& c) const override { c.add(ribbonChange()); }
+    std::size_t sizeBytes() const override { return sizeof(*this); }
+
+private:
+    int place_, value_;
+};
+
 edit::ExchangeSlot<model::MidiSettings> midiSlot() noexcept
 {
     return {[](model::Project& p, const edit::StructuralChange&) noexcept -> model::MidiSettings& { return p.midi; },
@@ -160,6 +191,7 @@ constexpr KeyRow kMidiKeys[] = {
     {"midi.out.songPosition", true, MidiField::SongPosition}, {"midi.out.channel", true, MidiField::Channel},
 };
 constexpr std::string_view kRibbonBottom = "ribbon.userBottom", kRibbonTop = "ribbon.userTop";
+constexpr std::string_view kAtRelease = "ribbon.atRelease", kAtPlaceRelease = "ribbon.atPlaceRelease";
 
 const KeyRow* midiKey(std::string_view key) noexcept
 {
@@ -253,8 +285,11 @@ bool assignRibbonItem(edit::CommandBus& bus, int set, int place, const std::stri
     auto& item = next->mappings(set)[static_cast<std::size_t>(at)];
     if (item.target == target)
         return false;
+    const int release = item.release; // an AFTERTOUCH SETTING place keeps its own RELEASE for its new target
     item = model::RibbonItem {};
     item.target = target;
+    if (set == model::kAftertouchMappings)
+        item.release = release;
     bus.execute(edit::makeExchange("ASSIGN", ribbonValue(), std::move(next)));
     return true;
 }
@@ -292,9 +327,31 @@ bool setPitchRange(edit::CommandBus& bus, int bottomCents, int topCents)
     return true;
 }
 
+int aftertouchRelease(const model::Project& p, int place) noexcept
+{
+    if (place < 0)
+        return p.ribbon.aftertouchRelease;
+    if (place >= model::kRibbonItems)
+        return 0;
+    return p.ribbon.aftertouch[static_cast<std::size_t>(place)].release;
+}
+
+bool setAftertouchRelease(edit::CommandBus& bus, int place, int choice)
+{
+    if (place >= model::kRibbonItems)
+        return false;
+    const int v = model::aftertouch::clampIndex(choice, model::aftertouch::kReleaseChoices);
+    const int p = place < 0 ? -1 : place;
+    if (aftertouchRelease(bus.project(), p) == v)
+        return false;
+    bus.execute(std::make_unique<SetAftertouchRelease>(p, v));
+    return true;
+}
+
 bool isProjectSetting(std::string_view key) noexcept
 {
-    return midiKey(key) != nullptr || key == kRibbonBottom || key == kRibbonTop;
+    return midiKey(key) != nullptr || key == kRibbonBottom || key == kRibbonTop || key == kAtRelease ||
+           key == kAtPlaceRelease;
 }
 
 std::optional<float> projectSetting(const model::Project& p, std::string_view key, unsigned scope) noexcept
@@ -306,6 +363,10 @@ std::optional<float> projectSetting(const model::Project& p, std::string_view ke
         const int set = static_cast<int>(scope / model::kRibbonItems), place = static_cast<int>(scope % model::kRibbonItems);
         return static_cast<float>(ribbonRange(p, set, place, key == kRibbonTop));
     }
+    if (key == kAtRelease)
+        return static_cast<float>(aftertouchRelease(p, -1));
+    if (key == kAtPlaceRelease)
+        return static_cast<float>(aftertouchRelease(p, static_cast<int>(scope % model::kRibbonItems)));
     return std::nullopt;
 }
 
@@ -321,6 +382,12 @@ bool setProjectSetting(edit::CommandBus& bus, std::string_view key, unsigned sco
     {
         const int set = static_cast<int>(scope / model::kRibbonItems), place = static_cast<int>(scope % model::kRibbonItems);
         setRibbonRange(bus, set, place, key == kRibbonTop, static_cast<double>(value));
+        return true;
+    }
+    if (key == kAtRelease || key == kAtPlaceRelease)
+    {
+        setAftertouchRelease(bus, key == kAtRelease ? -1 : static_cast<int>(scope % model::kRibbonItems),
+                             static_cast<int>(std::lround(value)));
         return true;
     }
     return false;

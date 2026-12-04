@@ -10,6 +10,7 @@
 // (kCaptures below: the capture masks of plan §12.2, kept here until ScreenSpec carries them). UI thread only.
 #pragma once
 
+#include "base/Types.h"
 #include "domain/Performer.h"
 #include "domain/Recorder.h"
 #include "surface/InputRouter.h"
@@ -18,6 +19,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string_view>
 
 namespace edit
 {
@@ -57,6 +60,10 @@ public:
     domain::Performer& performer() noexcept { return perf_; }
     surface::InputRouter& router() noexcept { return router_; }
     domain::Recorder& recorder() noexcept { return recorder_; }
+    // MOTION RECORD: a parameter of a track was moved (a knob, a controller): with REC armed and the engine playing, a
+    // move of its lane (domain::Recorder::motionMove) when domain::motionRecordable; while playing and not recorded, the
+    // take-over of a lane that plays (domain::Recorder::takeOver).
+    void motionGesture(std::string_view key, base::Scope scope, double value);
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).
     std::function<void(const engine::EngineEvent&)> engineEvent;
@@ -66,6 +73,9 @@ public:
 private:
     class Port;
     void readSettings();
+    // MOTION RECORD's clock: REC armed and the engine playing (else none); playClock: the engine playing.
+    std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
+    std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
     void paintLamps(double nowMs, const engine::UiFeed* feed);
 
     gui::Shell& shell_;
@@ -78,6 +88,7 @@ private:
     surface::InputRouter router_;
     double settingsReadMs_ = -1e12, lampsMs_ = -1e12;
     double lampFeedAtMs_ = 0.0;
+    double nowMs_ = 0.0; // the latest input or frame time (MOTION RECORD's moves)
     std::uint64_t lampFeedBlock_ = 0;
     bool changed_ = true;
 };

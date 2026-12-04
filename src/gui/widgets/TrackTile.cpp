@@ -4,6 +4,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Meter.h"
+#include "gui/widgets/MotionBadge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -129,7 +130,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     homeLabel(s.typeBadge, strip);
     if (s.typeBadge == "SMPL")
     {
-        const bool stretchOn = s.stretchBadge == "M.TMP" || s.stretchBadge == "RSMPL";
+        const bool stretchOn = s.stretchBadge != "OFF" && ! s.stretchBadge.empty();
         const auto off = s.muted ? theme::withOpacity(p.borderStrong, 0.5f) : p.borderStrong;
         homeLabel(s.stretchBadge, stretchOn ? strip : off);
         playbackBadge(dl, {x, chip.y, r.right() - kHomeInset - x, chip.h}, strip, p.onAccent, s.loopGlyph);
@@ -142,6 +143,13 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
                  7 * kPanelPixel, 2 * kPanelPixel}, meterSegment(p, i, m.levelDb, s.muted));
 }
 } // namespace
+
+RectF TrackTile::motionBadge(RectF b, const tokens::Palette& p, const TrackSummary& s)
+{
+    const bool classic = p.classic && ! p.hdslave; // the Classic geometry: no mini level on the right
+    const float right = classic ? b.right() - kHomeInset - (s.missing ? 28.0f : 0.0f) : b.x + b.w - 20 - 8;
+    return MotionBadge::at(right, b.y + 72 - MotionBadge::kH / 2);
+}
 
 int TrackTile::levelSegments(float db) noexcept
 {
@@ -287,7 +295,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const float nameX = b.x + inset;
         const float right = stock ? b.right() - inset - (s.missing ? 28.0f : 0.0f)
                                   : (setting ? b.right() - 16 : meterX - 8);
-        float nameW = right - nameX;
+        float nameW = right - nameX - (s.motion != 0 && ! setting ? MotionBadge::kW + 8 : 0.0f); // the M badge's room
         if (s.unsavedTake)
         {
             constexpr std::string_view kUnsaved = "UNSAVED TAKE";
@@ -307,6 +315,9 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const float nameY = stockHome ? (sample ? 46 : 44) * kPanelPixel : (p.hdslave ? 73 : 72);
         drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, s.name, tracking);
     }
+
+    if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row
+        MotionBadge::draw(dl, ctx, motionBadge(b, p, s), static_cast<MotionMark>(s.motion));
 
     // One thin outline inside the tile (1 device px at x0.625, as on MIXER): the track colour when
     // selected, else the accent when the rotary's focus is on it — no second ring outside the tile. The Classic

@@ -60,6 +60,7 @@ public:
     bool dirty(double nowMs) const override;
 
     static constexpr float kClassicPadding = 3.2f, kClassicFaderInset = kClassicPadding + 5.6f;
+    static void drawMidiActivity(DrawList&, const UiContext&, RectF, MidiMeter, bool vertical);
     static void drawClassicMixerBars(DrawList&, const UiContext&, RectF, const MeterModel&, std::uint32_t washedColour = 0);
     static void drawClassicBusPair(DrawList&, const UiContext&, const MeterModel& send, const MeterModel& master);
 

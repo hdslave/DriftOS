@@ -15,6 +15,7 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/mixer/GainDb.h"
+#include "gui/screens/mixer/LiveStrip.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Meter.h"
@@ -74,6 +75,7 @@ public:
         // HP (as in HP CUE): HEADPHONES / PHONES do not fit the compact pair's 48 lpx pitch.
         Meter::drawBusPair(dl, ctx, "HP", bus(ctx, "project.headphoneVolume"), "MASTER",
                            bus(ctx, "project.masterVolume"));
+        drawnLiveSerial_ = host_->values().liveSerial();
     }
 
     bool dirty(double) const override
@@ -86,7 +88,7 @@ public:
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
-        return false;
+        return host_->values().liveSerial() != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -220,6 +222,8 @@ private:
             m.levelDb[ch] = lv.db[ch];
             m.peakDb[ch] = lv.peakDb[ch];
         }
+        liveStrip(h, t, m); // the heard VOLUME and PAN (gui/screens/mixer/LiveStrip.h)
+        m.motionLane = motionMark(h, t, {"track.volume", "track.pan"}, m.motion);
         return m;
     }
 
@@ -313,7 +317,11 @@ private:
             if (! contains({r.x - 2, r.y, ChannelStrip::kPitch, r.h}, x, y))
                 continue;
             host_->selectTrack(t);
-            if (contains(ChannelStrip::meterRect(t), x, y))
+            std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
+            if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan"}, mark);
+                lane >= 0 && contains(ChannelStrip::motionBadge(t, false, false), x, y))
+                host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
+            else if (contains(ChannelStrip::meterRect(t), x, y))
             {
                 dragTrack_ = t; // the fader follows the finger (UID-561)
                 setFaderFromY(t, y);
@@ -332,6 +340,7 @@ private:
     mutable bool thruBound_ = false, bound_ = false;
     mutable std::array<std::array<char, 24>, 2> railText_ {};
     mutable std::array<std::array<char, 16>, base::kTracks> outText_ {};
+    mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 
 std::unique_ptr<Widget> makeOutput(const ScreenSpec&, const BodyArgs& a)

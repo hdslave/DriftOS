@@ -9,6 +9,7 @@
 
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
@@ -372,10 +373,10 @@ TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effe
         return -1;
     };
     // hdslaveOS's order, each with its own icon and no EXT badge; also listed on the expanded SEND and MASTER pickers
-    constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",
-                                        "ringmod",   "tremolo",   "autopan",  "autowah", "parameq"};
-    constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",
-                                          "RING MOD",   "TREMOLO",   "AUTO PAN",  "AUTO WAH", "PARAM EQ"};
+    constexpr std::string_view ids[] = {"channeleq", "transient", "tapeecho", "limiter",    "ringmod",
+                                        "tremolo",   "autopan",   "autowah",  "parameq",    "platereverb"};
+    constexpr std::string_view names[] = {"CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "LIMITER",  "RING MOD",
+                                          "TREMOLO",    "AUTO PAN",  "AUTO WAH",  "PARAM EQ", "PLATE REVERB"};
     const int reverb = at(sel->insert, "reverb");
     REQUIRE(reverb > 0);
     for (std::size_t k = 0; k < std::size(ids); ++k)
@@ -458,6 +459,9 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     fs::create_directories(lib / "Samples" / "Drums");
     writeWav(lib / "Samples" / "Drums" / "kick.wav", 4410);
     writeWav(lib / "Samples" / "Drums" / "snare.wav", 2205);
+    std::ofstream(lib / "Samples/Drums/kick.wav.dat") << "sidecar";
+    std::ofstream(lib / "Samples/Drums/.hidden.wav") << "hidden";
+    std::ofstream(lib / "Samples/Drums/notes.txt") << "notes";
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
     Area a(&samples);
 
@@ -466,6 +470,10 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(v != nullptr);
     REQUIRE(v->rows.size() == 1); // the library location
     CHECK(v->assignedEmpty);
+    REQUIRE(v->folderCount);
+    CHECK(v->folderCount(0).empty());
+    samples.workers().drain();
+    CHECK(v->folderCount(0) == "3"); // Samples, Recordings and RenderedAudio
     auto rowOf = [&](std::string_view name) {
         const auto* b = a.view<gui::screens::BrowseView>("browse");
         for (std::size_t i = 0; i < b->rows.size(); ++i)
@@ -476,6 +484,9 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(a.cmd("browse.toggle", 0, 0));
     REQUIRE(rowOf("Samples") > 0);
     REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    REQUIRE(v->folderCount(rowOf("Drums")).empty());
+    samples.workers().drain();
+    REQUIRE(v->folderCount(rowOf("Drums")) == "2"); // exclude dotfiles, sidecars and non-audio files
     REQUIRE(a.cmd("browse.toggle", rowOf("Drums"), 0));
     const int kick = rowOf("kick.wav");
     REQUIRE(kick > 0);
@@ -868,6 +879,9 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     pb.start = 1000;
     pb.length = 2000;
     const auto before = pb.sample;
+    const auto* original = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    REQUIRE(original);
+    const float first = dsp::sampleAt(*original, 0, 1000), last = dsp::sampleAt(*original, 0, 2999);
 
     REQUIRE(a.cmd("sampling.normalize", 1, 0));
     samples.workers().drain();
@@ -881,16 +895,18 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     REQUIRE(buf != nullptr);
     float peak = 0;
     for (std::int64_t i = 1000; i < 3000; ++i)
-        peak = std::max(peak, std::abs(buf->ch[0][i]));
-    CHECK(peak == Catch::Approx(1.0f).margin(1e-3));
-    CHECK(std::abs(buf->ch[0][3100]) < 0.3f); // outside the selection: untouched (the tone peaks at 8000 / 32768)
+        peak = std::max(peak, std::abs(dsp::sampleAt(*buf, 0, i)));
+    CHECK(peak == Catch::Approx(0.988553f).margin(1e-3));
+    CHECK(dsp::sampleAt(*buf, 0, 1000) == Catch::Approx(first).margin(0.0001));
+    CHECK(dsp::sampleAt(*buf, 0, 2999) == Catch::Approx(last).margin(0.0001));
+    CHECK(std::abs(dsp::sampleAt(*buf, 0, 3100)) < 0.3f); // outside the selection: untouched (tone peak 8000 / 32768)
 
     REQUIRE(a.cmd("sampling.fadeIn", 1, 0));
     samples.workers().drain();
     samples.frame();
     buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
     REQUIRE(buf != nullptr);
-    CHECK(std::abs(buf->ch[0][1000]) < 1e-3f);
+    CHECK(std::abs(dsp::sampleAt(*buf, 0, 1000)) < 1e-3f);
 
     REQUIRE(a.cmd("sampling.saveSelection.my take", 1, 0, 1)); // SAVE & REPLACE
     samples.workers().drain();
@@ -1115,4 +1131,163 @@ TEST_CASE("track area: BROWSE dispatches Trash for the selected file and refresh
     view = a.view<gui::screens::BrowseView>("browse");
     REQUIRE(view->rows.size() == 1);
     CHECK(view->rows.front().kind == gui::TreeRowModel::Kind::Message);
+}
+
+TEST_CASE("MIXER binds MIDI track and SHIFT controller assignments on the first turn", "[app][midi-mix]")
+{
+    edit::CommandBus bus;
+    app::GuiHost guiHost {bus, nullptr, ""};
+    auto& shell = guiHost.shell();
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    shell.values().set("track.type", 0, static_cast<float>(type));
+    REQUIRE(shell.open("mixer"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto& tr = bus.project().scenes[0].tracks[0];
+    CHECK(tr.midi.mixValue[0] == -1);
+    shell.dispatch({Turn, Knob1, 1}, 1001);
+    CHECK(tr.midi.mixValue[0] == 101);
+    CHECK(tr.volume == 100);
+    shell.dispatch({Press, Shift}, 1002);
+    shell.dispatch({Turn, Knob2, 1}, 1003);
+    CHECK(tr.midi.mixCc[1] == 11);
+    CHECK(tr.midi.mixValue[1] == -1);
+    shell.dispatch({Release, Shift}, 1004);
+    shell.values().set("midi.mixCc.volume", 0, -1);
+    draw.clear();
+    shell.frame(draw, 1004);
+    CHECK(shell.strip().model().columns[0].valueText == "OFF");
+    CHECK(shell.strip().model().columns[1].subReadout == "CC 11");
+    shell.selectTrack(2);
+    shell.dispatch({Turn, Knob1, -1}, 1005);
+    CHECK(bus.project().scenes[0].tracks[1].volume == 99);
+    CHECK(tr.midi.mixValue[0] == 101);
+}
+
+TEST_CASE("MIDI meter holds a sounding note, warns while stopped and decays after release", "[midi-mix]")
+{
+    gui::EngineFeeds feeds;
+    gui::MeterSnapshot input;
+    input.midi[0] = {1, 120, 2};
+    input.playing = true;
+    auto poll = [&](double ms) { feeds.supply(input, {}); feeds.poll(ms, nullptr); return feeds.midi(1); };
+    CHECK(poll(0).velocity == 120);
+    CHECK_FALSE(poll(100).hanging); // the next poll comes after a long UI pause
+    input.playing = false;
+    CHECK_FALSE(poll(5050).hanging);
+    CHECK(poll(9100).hanging);
+    input.midi[0].notes = 0;
+    CHECK(poll(9150).notes == 0);
+    CHECK(poll(9300).velocity == 60);
+    CHECK(poll(9450).velocity == 0);
+    ++input.midi[0].attacks; // a gate entirely between two UI polls
+    CHECK(poll(9500).velocity == 120);
+}
+
+TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLICE keeps it", "[app][track][slice1]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-slice-start";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "loop.wav", 16000);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(a.cmd("browse.toggle", 0, 0));
+    const auto* b = a.view<gui::screens::BrowseView>("browse");
+    int row = -1;
+    for (std::size_t i = 0; i < b->rows.size(); ++i)
+        if (b->rows[i].name == "Samples")
+            row = static_cast<int>(i);
+    REQUIRE(a.cmd("browse.toggle", row, 0));
+    b = a.view<gui::screens::BrowseView>("browse");
+    row = -1;
+    for (std::size_t i = 0; i < b->rows.size(); ++i)
+        if (b->rows[i].name == "loop.wav")
+            row = static_cast<int>(i);
+    REQUIRE(a.cmd("browse.load", 0, row, 0));
+    samples.workers().drain();
+    samples.frame();
+    samples.workers().drain();
+    samples.frame();
+    const std::int64_t frames = a.view<gui::screens::SampleViews>("samples")->tracks[0].frames;
+    REQUIRE(frames > 0);
+    const auto firstStart = [&] { return a.view<gui::screens::SliceView>("slices")->starts[0]; };
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &a.router.values(),
+                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.playback.setSlice"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    REQUIRE(firstStart() == 0);
+    shell.dispatch({Press, Shift}, 1001); // fine: one frame a detent
+    shell.dispatch({Turn, Knob3, 5}, 1002);
+    shell.dispatch({Release, Shift}, 1003);
+    CHECK(firstStart() == 5);
+    draw.clear();
+    shell.frame(draw, 1004);
+    shell.dispatch({Turn, Knob3, 1}, 1005); // coarse: frames / 128, snapped to a zero crossing within ±5 ms
+    const std::int64_t coarse = firstStart();
+    CHECK(coarse > 5);
+    CHECK(std::abs(coarse - (5 + frames / 128)) <= static_cast<std::int64_t>(base::kEngineRate * 0.005) + 1);
+    CHECK(a.view<gui::screens::SliceView>("slices")->starts.size() == 16);
+
+    // GRID SLICE keeps it and makes its equal parts from there; the engine's table plays slice 1 from it.
+    REQUIRE(a.cmd("slice.setCount", 0, 8));
+    const auto* v = a.view<gui::screens::SliceView>("slices");
+    REQUIRE(v->starts.size() == 8);
+    CHECK(v->starts[0] == coarse);
+    CHECK(v->starts[1] == coarse + (frames - coarse) / 8);
+    CHECK(a.bus.project().scenes[0].tracks[0].slices.gridStart == coarse);
+}
+
+TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")
+{
+    Area a;
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    auto& values = a.router.values();
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values,
+                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto& loops = a.bus.project().scenes[0].patterns[0].loops;
+    shell.dispatch({Press, Shift}, 1001);
+    draw.clear();
+    shell.frame(draw, 1002);
+    CHECK(shell.strip().model().tab == "SEQUENCE SHIFT");
+    CHECK(shell.strip().model().columns[3].spec->label == "RESET");
+    CHECK(shell.strip().model().columns[5].valueText == "16");
+    shell.dispatch({Turn, Knob6, -4}, 1003); // LENGTH 16 → 12
+    CHECK(loops.length[0] == 12);
+    shell.dispatch({Turn, Knob5, 2}, 1004); // RATE 1/16 → 1/8
+    CHECK(loops.rate[0] == model::TrackRate::Eighth);
+    shell.dispatch({Turn, Knob4, 1}, 1005); // RESET FREE → PATTERN
+    CHECK(loops.reset == model::PhaseReset::Pattern);
+    draw.clear();
+    shell.frame(draw, 1006);
+    const auto* v = a.view<gui::screens::SequenceView>("sequence");
+    REQUIRE(v != nullptr);
+    CHECK(v->loopLength == 12);
+    CHECK(v->rate == 4);
+    CHECK(v->reset == 1);
+    shell.dispatch({Release, Shift}, 1007);
+    draw.clear();
+    shell.frame(draw, 1008);
+    CHECK(shell.strip().model().tab == "SEQUENCE");
+    CHECK(loops.rate[1] == model::TrackRate::Sixteenth); // only the selected track
 }

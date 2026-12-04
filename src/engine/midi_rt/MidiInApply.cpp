@@ -11,9 +11,11 @@ namespace
 {
 constexpr int kTrackNotes = base::kTracks; // notes 0–15 trigger tracks 1–16 (any channel)
 constexpr int kPitchedLow = 24, kPitchedHigh = 72, kPitchedRoot = 48;
+constexpr int kKeyboardRoot = 60;          // MIDI / AS-1 tracks: the key that plays the track's NOTE (as NoteRouter)
 constexpr int kMasterTempoRange = 12;      // M.TMP clamps ±12
 constexpr int kCcScene = 0, kCcPattern = 32, kCcAllNotesOff = 123, kCcAllSoundOff = 120;
-constexpr int kCcFx1 = 46, kCcFx2 = 63;    // FX1 / FX2 knobs 1–6
+constexpr int kFxCcFirst[] = {46, 63, 110}; // each insert's knobs 1–6
+static_assert(std::size(kFxCcFirst) == base::kInsertsPerTrack);
 inline int clampi(int v, int lo, int hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
 } // namespace
 
@@ -234,6 +236,15 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
         return;
     const int type = e.bytes[0] & 0xF0, ch = channelOf(e.bytes[0]);
     const int d1 = e.bytes[1] & 127, d2 = e.bytes[2] & 127;
+    // The feedback guard: a CC the stage itself sent on this channel just before is a synth echoing its input (soft
+    // THRU, merge); taking it would loop (a parameter that sends it again, a bank select read as scene select). ALL
+    // NOTES / SOUND OFF only end sound: they always pass.
+    if (type == 0xB0 && d1 != kCcAllNotesOff && d1 != kCcAllSoundOff &&
+        echo_.echo(EchoGuard::Kind::Cc, ch, d1, d2, blockStart_ + frame))
+    {
+        ++echoes_;
+        return;
+    }
     if (remoteScene_ >= 0 &&
         blockStart_ + frame - remoteSceneAt_ > static_cast<std::int64_t>(kRemoteSelectWaitS * sampleRate_))
         remoteScene_ = -1; // the CC32 never came
@@ -253,7 +264,22 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
     {
         case 0x80:
         case 0x90: note(e, frame); return;
-        case 0xB0: controlChange(ch, d1, d2, frame); return;
+        case 0xA0: // poly pressure applies only to the held key
+        case 0xD0: // channel pressure applies to every held key on the port and channel
+            if (engine_ != nullptr)
+                engine_->router().midiPressure(e.port, static_cast<std::uint8_t>(ch), type == 0xA0 ? d1 : -1,
+                                               static_cast<std::uint8_t>(type == 0xA0 ? d2 : d1));
+            return;
+        case 0xB0:
+            if (engine_ != nullptr && (d1 == kCcAllNotesOff || d1 == kCcAllSoundOff))
+            {
+                // The keys MIDI / AS-1 tracks hold from this port and channel end with an Off (their notes out end
+                // with it); the channel's other held notes are forgotten (the AllOff below silences them).
+                engine_->router().releaseMidiChannel(frame, e.port, static_cast<std::uint8_t>(ch));
+                engine_->router().forgetMidiChannel(e.port, static_cast<std::uint8_t>(ch));
+            }
+            controlChange(ch, d1, d2, frame);
+            return;
         case 0xE0: // pitch bend: the strip's PITCH mode, SAMPLE tracks of the channel (A.3)
         {
             if (engine_ == nullptr)
@@ -264,7 +290,7 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
                     engine_->ribbon().onPitchBend(t, v14);
             return;
         }
-        default: ++ignored_; return; // program change, aftertouch: not received
+        default: ++ignored_; return; // program change: not received
     }
 }
 
@@ -285,7 +311,10 @@ void MidiStage::note(const MidiInEvent& e, int frame) noexcept
                             static_cast<std::uint8_t>(vel), semis))
             ++notesIn_;
     };
-    if (key < kTrackNotes) // notes 0–15, any channel → track n + 1 (SAMPLE only)
+    // MIDI IN TO MIDI TRACKS: a channel a MIDI / AS-1 track listens on is a keyboard's; notes 0–15 there do not also
+    // trigger tracks 1–16.
+    const bool keyboard = keyboardNote(e, frame);
+    if (key < kTrackNotes && ! keyboard) // notes 0–15, any channel → track n + 1 (SAMPLE only)
     {
         if (trackIs(key, true))
             play(key, 0);
@@ -293,7 +322,8 @@ void MidiStage::note(const MidiInEvent& e, int frame) noexcept
     }
     if (key < kPitchedLow || key > kPitchedHigh)
     {
-        ++ignored_;
+        if (! keyboard)
+            ++ignored_;
         return;
     }
     const int scene = engine_->currentScene();
@@ -306,6 +336,39 @@ void MidiStage::note(const MidiInEvent& e, int frame) noexcept
             semis = clampi(semis, -kMasterTempoRange, kMasterTempoRange);
         play(t, semis);
     }
+}
+
+// MIDI IN TO MIDI TRACKS (the rule follows tristantinus's SP-16 APP, its own design): a Note On on the IN channel of a
+// MIDI / AS-1 track of the current scene plays through that track, every key 0–127, at the router's MIDI convention
+// (note 60 = no transpose: the track sends its NOTE + key − 60) and the key's velocity; the router pairs its Off by
+// (port, channel, key), so the Off reaches the same track whatever changes meanwhile. A key that repeats a Note On the
+// stage sent on this channel just before is an echo (EchoGuard): playing it would send it again, a loop.
+bool MidiStage::keyboardNote(const MidiInEvent& e, int frame) noexcept
+{
+    if (! inToNoteTracks_ || engine_ == nullptr)
+        return false;
+    auto& router = engine_->router();
+    const int scene = router.scene();
+    const int ch = channelOf(e.bytes[0]), key = e.bytes[1] & 127, vel = e.bytes[2] & 127;
+    bool mapped = false, echo = false;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto type = router.settings(scene, t).type;
+        if (inChannel_[static_cast<std::size_t>(t)] != ch + 1 ||
+            (type != model::TrackType::Midi && type != model::TrackType::As1))
+            continue;
+        if (! mapped)
+            echo = echo_.echo(EchoGuard::Kind::NoteOn, ch, key, vel, blockStart_ + frame);
+        mapped = true;
+        if (echo)
+            continue;
+        if (router.pushMidi(t, frame, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(ch), e.port,
+                            static_cast<std::uint8_t>(vel), key - kKeyboardRoot))
+            ++notesIn_;
+    }
+    if (echo)
+        ++echoes_;
+    return mapped;
 }
 
 void MidiStage::select(int scene, int pattern) noexcept
@@ -361,17 +424,18 @@ void MidiStage::controlChange(int ch, int cc, int value, int frame) noexcept
 void MidiStage::applyCc(int scene, int t, int cc, int value) noexcept
 {
     const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {t});
-    if ((cc >= kCcFx1 && cc < kCcFx1 + base::kKnobs) || (cc >= kCcFx2 && cc < kCcFx2 + base::kKnobs))
+    for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
     {
-        // FX1 / FX2 knob k of the track's current effect (an Off slot ignores it).
-        const int unit = cc >= kCcFx2 ? 1 : 0, k = cc - (unit == 0 ? kCcFx1 : kCcFx2);
+        const int k = cc - kFxCcFirst[unit];
+        if (k < 0 || k >= base::kKnobs)
+            continue;
         const int slot = fxbank::insertSlot(t, unit);
         const int type = engine_->fxScene(scene).slot[static_cast<std::size_t>(slot)].type;
         if (type < 0)
             return;
         const float v01 = static_cast<float>(value) / 127.0f;
         engine_->setFxKnob(scene, slot, type, k, v01);
-        const auto id = static_cast<int>(params::ParamId::Fx1P1) + unit * base::kKnobs + k;
+        const auto id = static_cast<int>(params::fxParamId(unit, k));
         event(static_cast<int>(EngineEvent::Kind::MidiParam), t, scene, id, v01);
         return;
     }

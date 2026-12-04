@@ -1,0 +1,446 @@
+// RECORDED MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
+// the selected track's MOTION RECORD lanes (names, the playback's own line, ON / OFF), its commands (toggle, clear one,
+// clear all; one undo step each), the badges' lane lookup (catalogue keys, an insert's knob keys) and their taps on a
+// knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge), the SEQUENCE
+// card's line under recorded steps, and a TRACK TYPE change dropping the track's lanes.
+#include "app/EngineHost.h"
+#include "app/GuiHost.h"
+#include "app/SurfaceHost.h"
+#include "app/UiRouter.h"
+#include "app/UiSync.h"
+#include "app/views/Areas.h"
+#include "base/Log.h"
+#include "base/rt/RealtimeContract.h"
+#include "domain/EngineSync.h"
+#include "engine/Engine.h"
+
+#include "base/FxSlot.h"
+#include "domain/FxEdits.h"
+#include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
+#include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
+#include "gui/core/UiState.h"
+#include "gui/screens/motion/MotionLanesView.h"
+#include "gui/screens/motion/MotionView.h"
+#include "gui/theme/Theme.h"
+#include "gui/widgets/ChannelStrip.h"
+#include "gui/widgets/Message.h"
+#include "gui/widgets/MotionBadge.h"
+#include "gui/widgets/ParamColumn.h"
+#include "gui/widgets/TrackTile.h"
+#include "model/Project.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+model::MotionLane lane(std::string key, int pattern, std::vector<model::MotionPoint> points, bool enabled = true)
+{
+    model::MotionLane l;
+    l.param = std::move(key);
+    l.pattern = pattern;
+    l.points = std::move(points);
+    l.enabled = enabled;
+    return l;
+}
+
+model::Project& doc(edit::CommandBus& bus) { return const_cast<model::Project&>(bus.project()); } // set-up only
+
+struct Area
+{
+    edit::CommandBus bus;
+    app::AppContext ctx;
+    app::UiRouter router;
+    Area()
+    {
+        ctx.bus = &bus;
+        app::registerTrackArea(router, ctx);
+    }
+    bool cmd(std::string_view id, int a = 0, int b = 0, int c = 0) { return router.command({id, a, b, c}); }
+    const gui::screens::MotionLanesView& view() const
+    {
+        const auto* v = static_cast<const gui::screens::MotionLanesView*>(router.view("motion.lanes"));
+        REQUIRE(v != nullptr);
+        return *v;
+    }
+};
+
+// A tap at canvas point (x, y), as the panel reports it.
+void tap(app::GuiHost& host, float x, float y, double& now)
+{
+    const auto px = static_cast<int>(x / gui::touch::kToCanvas), py = static_cast<int>(y / gui::touch::kToCanvas);
+    host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
+    host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
+}
+float midX(const gui::RectF& r) { return r.x + r.w / 2; }
+float midY(const gui::RectF& r) { return r.y + r.h / 2; }
+
+// The engine running blocks with silence in and the outputs discarded.
+struct Blocks
+{
+    app::EngineHost& host;
+    std::vector<std::vector<float>> bufs = std::vector<std::vector<float>>(engine::Engine::kOutputs,
+                                                                           std::vector<float>(engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+    std::vector<float> silence = std::vector<float>(engine::kBlockFrames);
+    std::array<const float*, engine::Engine::kInputs> in {};
+    explicit Blocks(app::EngineHost& h) : host(h)
+    {
+        for (int c = 0; c < engine::Engine::kOutputs; ++c)
+            out[static_cast<std::size_t>(c)] = bufs[static_cast<std::size_t>(c)].data();
+        for (auto& i : in)
+            i = silence.data();
+    }
+    void run(int n)
+    {
+        for (int k = 0; k < n; ++k)
+        {
+            engine::AudioIO io;
+            io.in = in.data();
+            io.numIn = engine::Engine::kInputs;
+            io.out = out.data();
+            io.numOut = engine::Engine::kOutputs;
+            io.frames = engine::kBlockFrames;
+            base::rt::ScopedRealtimeThread rt;
+            host.engine().process(io);
+        }
+        host.collect();
+    }
+};
+} // namespace
+
+TEST_CASE("RECORDED MOTION: the lanes of the track in the pattern with the line they play", "[app][motion-lanes]")
+{
+    Area a;
+    auto& lanes = doc(a.bus).scenes[0].tracks[0].motion;
+    lanes.push_back(lane("track.volume", 0, {{8, 127, {}}, {0, 0, {}}})); // unsorted, as MOTION RECORD appends
+    lanes.push_back(lane("track.pan", 1, {{0, 10, {}}}));                // another pattern: not listed
+    lanes.push_back(lane("fx1.p2", 0, {{4, 0.25, {}}}, false));
+    lanes.push_back(lane("midi.cc2.p1", 0, {{0, 64, {}}}));
+
+    const auto& v = a.view();
+    CHECK(v.track == 0);
+    CHECK(v.length == 16);
+    CHECK(v.playStep < 0);
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[0].lane == 0);
+    CHECK(v.rows[0].name == "VOLUME");
+    CHECK(v.rows[0].on);
+    CHECK_FALSE(v.rows[0].recording);
+    CHECK(v.rows[0].points == 2);
+    REQUIRE(v.rows[0].curve.size() == 16 * 8 + 1);
+    CHECK(v.rows[0].curve[0] == Catch::Approx(0.0f));
+    CHECK(v.rows[0].curve[4 * 8] == Catch::Approx(0.5f)); // step 4: half way, linear as the playback plays it
+    CHECK(v.rows[0].curve[8 * 8] == Catch::Approx(1.0f));
+    CHECK(v.rows[0].curve[16 * 8] == Catch::Approx(1.0f)); // held after the last point
+    CHECK(v.rows[1].lane == 2);
+    CHECK(v.rows[1].name == "FX1 KNOB 2");
+    CHECK_FALSE(v.rows[1].on);
+    CHECK(v.rows[1].curve[0] == Catch::Approx(0.25f)); // held before the first point
+    CHECK(v.rows[2].name == "CC2 P1");
+}
+
+TEST_CASE("RECORDED MOTION: ON / OFF, CLEAR and CLEAR ALL are undo steps", "[app][motion-lanes]")
+{
+    Area a;
+    auto& lanes = doc(a.bus).scenes[0].tracks[0].motion;
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}}));
+    lanes.push_back(lane("track.pan", 1, {{0, 10, {}}}));
+    lanes.push_back(lane("send.amount", 0, {{0, 10, {}}}));
+    const auto& track = a.bus.project().scenes[0].tracks[0];
+
+    CHECK(a.cmd("motion.lanes.toggle", 0, 0));
+    CHECK_FALSE(track.motion[0].enabled);
+    REQUIRE(a.bus.undo());
+    CHECK(track.motion[0].enabled);
+    CHECK_FALSE(a.cmd("motion.lanes.toggle", 0, 7)); // no such lane
+
+    CHECK(a.cmd("motion.lanes.clear", 0, 2)); // no shell: no question
+    REQUIRE(track.motion.size() == 2);
+    CHECK(track.motion[1].param == "track.pan");
+    REQUIRE(a.bus.undo());
+    CHECK(track.motion.size() == 3);
+
+    CHECK(a.cmd("motion.lanes.clear", 0, -1)); // every lane of the track in this pattern; pattern 2's stays
+    REQUIRE(track.motion.size() == 1);
+    CHECK(track.motion[0].pattern == 1);
+    CHECK(a.view().rows.empty());
+    CHECK_FALSE(a.cmd("motion.lanes.clear", 0, -1)); // nothing left to clear
+    REQUIRE(a.bus.undo());
+    CHECK(track.motion.size() == 3);
+
+    // A badge's tap: RECORDED MOTION asked to select the lane; SHIFT clears it.
+    const auto before = a.view().focusRequest;
+    CHECK(a.cmd("motion.open", 0, 2, 0));
+    CHECK(a.view().focusLane == 2);
+    CHECK(a.view().focusRequest == before + 1);
+    CHECK(a.cmd("motion.open", 0, 2, 1));
+    CHECK(track.motion.size() == 2);
+}
+
+TEST_CASE("RECORDED MOTION: HOME summaries mark a track with a lane in the current pattern", "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    auto& lanes = doc(bus).scenes[0].tracks[2].motion;
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}}, false));
+    lanes.push_back(lane("track.pan", 1, {{0, 10, {}}}));
+    gui::UiState st;
+    app::fillUiState(st, bus.project(), nullptr);
+    CHECK(st.tracks[0].motion == 0);
+    CHECK(st.tracks[2].motion == 2); // its only lane in pattern 1 is OFF
+    doc(bus).settings.currentPattern = 1;
+    app::fillUiState(st, bus.project(), nullptr);
+    CHECK(st.tracks[2].motion == 1);
+}
+
+TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED MOTION; SHIFT asks, then clears",
+          "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    shell.state().skin = gui::theme::Skin::Dark; // the token geometry
+    auto& lanes = doc(bus).scenes[0].tracks[0].motion;
+    lanes.push_back(lane("track.pan", 0, {{0, 10, {}}}));
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}, {4, 90, {}}}));
+    gui::DrawList draw;
+    double now = 1000;
+    shell.frame(draw, ++now);
+    REQUIRE(shell.current().id == "home");
+    const auto& palette = gui::theme::palette(shell.state().skin);
+    REQUIRE_FALSE(palette.classic);
+
+    // HOME's strip: VOLUME (column 1) and PAN (column 2) carry their lanes.
+    const auto& columns = shell.strip().model().columns;
+    CHECK(columns[0].motion == 1);
+    CHECK(columns[0].motionLane == 1);
+    CHECK(columns[1].motionLane == 0);
+    CHECK(columns[2].motion == 0); // PITCH: no lane
+    const auto badge = gui::ParamColumn::motionBadge(0, palette, columns[0].compactReadout);
+    tap(host, midX(badge), midY(badge), now);
+    CHECK(shell.current().id == "track.motionLanes");
+    const auto view = [&host] { // read again each time: the app fills it at each read
+        const auto* v = static_cast<const gui::screens::MotionLanesView*>(host.router().view("motion.lanes"));
+        REQUIRE(v != nullptr);
+        return *v;
+    };
+    CHECK(view().focusLane == 1);
+    CHECK(view().rows.size() == 2);
+
+    // A HOME tile (its summary marks the track) opens the page on the track's first lane.
+    shell.home();
+    shell.state().tracks[0].motion = 1;
+    shell.frame(draw, ++now);
+    const auto tile = gui::TrackTile::motionBadge(gui::layout::trackTile(1), palette, shell.state().tracks[0]);
+    tap(host, midX(tile), midY(tile), now);
+    CHECK(shell.current().id == "track.motionLanes");
+    CHECK(view().focusLane == -1);
+
+    // MIXER: the strip's badge over the meter's foot; SHIFT + tap asks first, CLEAR removes VOLUME's lane.
+    REQUIRE(shell.open("mixer"));
+    shell.frame(draw, ++now);
+    const auto strip = gui::ChannelStrip::motionBadge(1, false, true);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
+    tap(host, midX(strip), midY(strip), now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
+    CHECK(lanes.size() == 2);
+    auto* message = dynamic_cast<gui::Message*>(shell.topPopup());
+    REQUIRE(message != nullptr);
+    message->press(1); // CLEAR
+    REQUIRE(lanes.size() == 1);
+    CHECK(lanes[0].param == "track.pan");
+    shell.frame(draw, ++now);
+    shell.home();
+    shell.frame(draw, ++now);
+    CHECK(shell.strip().model().columns[0].motion == 0);
+    CHECK(shell.strip().model().columns[1].motion == 1);
+}
+
+TEST_CASE("M badges: an insert's knob column finds its fxN.pK lane while that effect holds the slot",
+          "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx1), 0, 0, model::EffectType::InsertDelay));
+    auto& lanes = doc(bus).scenes[0].tracks[0].motion;
+    for (int k = 1; k <= 6; ++k)
+        lanes.push_back(lane("fx1.p" + std::to_string(k), 0, {{0, 0.5, {}}}));
+    gui::DrawList draw;
+    REQUIRE(shell.open("track.fx1"));
+    shell.frame(draw, 1000);
+    int marked = 0;
+    for (const auto& c : shell.strip().model().columns)
+        if (c.motion == 1)
+        {
+            ++marked;
+            REQUIRE(c.motionLane >= 0);
+            CHECK(lanes[static_cast<std::size_t>(c.motionLane)].param.starts_with("fx1.p"));
+        }
+    CHECK(marked > 0);
+}
+
+TEST_CASE("Take-over: REC off, a knob moved while its lane plays takes the lane over until the pass ends",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motion.push_back(lane("track.volume", 0, {{0, 10, {}}, {8, 120, {}}}));
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    auto& values = shell.values();
+    const auto scope = shell.state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    blocks.run(64);
+    frame();
+    const double pass = engine.feed().patternStartPpq;
+    REQUIRE(engine.feed().playing);
+    int mark = 0;
+    REQUIRE(values.motionLane("track.volume", scope, mark) == 0);
+    CHECK(mark == 1);
+
+    values.set("track.volume", scope, 64); // REC off: heard, not recorded
+    blocks.run(2);
+    CHECK(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    CHECK(gui.surface().recorder().takenOver(0, 0, 0, "track.volume"));
+    REQUIRE(values.motionLane("track.volume", scope, mark) == 0);
+    CHECK(mark == 4); // the dim badge
+    const auto& track = bus.project().scenes[0].tracks[0];
+    CHECK(values.get("track.volume", scope) == Catch::Approx(64));
+    REQUIRE(track.motion.size() == 1);
+    CHECK(track.motion[0].points.size() == 2); // nothing recorded
+
+    // A pass is 16 steps (2 s at 120 BPM): the next one plays the lane again, engine and badge.
+    for (int i = 0; i < 200 && engine.feed().patternStartPpq == pass; ++i)
+    {
+        blocks.run(16);
+        frame();
+    }
+    REQUIRE(engine.feed().patternStartPpq != pass);
+    blocks.run(2);
+    frame();
+    CHECK_FALSE(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, "track.volume"));
+    values.motionLane("track.volume", scope, mark);
+    CHECK(mark == 1);
+
+    // A parameter without a lane is not taken over; STOP ends a take-over.
+    values.set("track.pan", scope, 10);
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+    values.set("track.volume", scope, 70);
+    CHECK(gui.surface().recorder().takenOver(0, 0, 0, {}));
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Stop));
+    blocks.run(4);
+    frame();
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+}
+
+TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill under a light M", "[app][motion-lanes]")
+{
+    gui::DrawList dl;
+    gui::FocusState focus;
+    const gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(gui::theme::Skin::Dark), measure, 0, focus};
+    const auto& p = ctx.palette;
+    gui::MotionBadge::draw(dl, ctx, gui::MotionBadge::at(100, 0), gui::MotionMark::TakenOver);
+    REQUIRE(dl.commands().size() == 2);
+    CHECK(dl.commands()[0].argb == p.accentWeak); // the weak fill
+    CHECK(dl.commands()[1].argb == p.accent);     // a light M
+    dl.clear();
+    gui::MotionBadge::draw(dl, ctx, gui::MotionBadge::at(100, 0), gui::MotionMark::On);
+    CHECK(dl.commands()[0].argb == p.accent);
+}
+
+TEST_CASE("RECORDED MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps with recorded movement",
+          "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    shell.state().skin = gui::theme::Skin::Dark;
+    doc(bus).scenes[0].patterns[0].length = 32;
+    auto& lanes = doc(bus).scenes[0].tracks[0].motion;
+    lanes.push_back(lane("track.volume", 0, {{0.5, 10, {}}, {3.0, 20, {}}, {17.25, 30, {}}}));
+    lanes.push_back(lane("track.pan", 0, {{5, 10, {}}}, false)); // OFF: not underlined
+    lanes.push_back(lane("send.amount", 1, {{6, 10, {}}}));      // another pattern
+    const auto* v = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
+    REQUIRE(v != nullptr);
+    CHECK(v->recordedSteps == ((std::uint64_t {1} << 0) | (std::uint64_t {1} << 3) | (std::uint64_t {1} << 17)));
+
+    const auto& palette = gui::theme::palette(shell.state().skin);
+    double now = 1000;
+    const auto lines = [&] {
+        gui::DrawList draw;
+        shell.frame(draw, now += 1000); // past the screen's push transition (a fade and a slide)
+        draw.clear();
+        shell.frame(draw, now += 1000);
+        std::vector<float> xs;
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Fill && c.argb == palette.accent && c.rect.h == 2 && c.rect.y == 448 + 75)
+                xs.push_back(c.rect.x);
+        return xs;
+    };
+    REQUIRE(shell.open("track.menu"));
+    const float ix = 48 + 32, iw = 1184 - 64;
+    auto xs = lines();
+    REQUIRE(xs.size() == 2); // steps 1 and 4 of bar 1
+    CHECK(xs[0] == Catch::Approx(ix + 2));
+    CHECK(xs[1] == Catch::Approx(ix + iw * 3 / 16 + 2));
+    shell.state().shownBar = 1;
+    xs = lines();
+    REQUIRE(xs.size() == 1); // step 18 = step 2 of bar 2
+    CHECK(xs[0] == Catch::Approx(ix + iw / 16 + 2));
+}
+
+TEST_CASE("TRACK TYPE: a new type drops the track's recordings in the scene, one undo step, logged",
+          "[app][motion-lanes]")
+{
+    const std::string logPath = std::string(APP_ARTIFACT_DIR) + "/motion-track-type.log";
+    std::remove(logPath.c_str());
+    REQUIRE(base::Log::instance().openFile(logPath));
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& values = host.shell().values();
+    auto& lanes = doc(bus).scenes[0].tracks[1].motion;
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}}));
+    lanes.push_back(lane("track.pan", 3, {{0, 10, {}}}));
+    doc(bus).scenes[1].tracks[1].motion.push_back(lane("track.volume", 0, {{0, 10, {}}})); // another scene keeps its own
+    const auto scope = host.shell().state().trackScope(2);
+    const auto& track = bus.project().scenes[0].tracks[1];
+
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    CHECK(track.type == model::TrackType::Midi);
+    CHECK(track.motion.empty());
+    CHECK(bus.project().scenes[1].tracks[1].motion.size() == 1);
+    REQUIRE(bus.undo()); // one step: the type and its lanes
+    CHECK(track.type == model::TrackType::Sample);
+    CHECK(track.motion.size() == 2);
+    REQUIRE(bus.redo());
+    CHECK(track.motion.empty());
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Thru)); // no lanes left: a plain change
+    CHECK(track.type == model::TrackType::Thru);
+
+    std::ifstream in(logPath);
+    std::stringstream text;
+    text << in.rdbuf();
+    CHECK(text.str().find("TRACK TYPE change: 2 motion lane(s) of track 2 dropped") != std::string::npos);
+}

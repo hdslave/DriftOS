@@ -1,10 +1,12 @@
 #include "domain/SampleEdits.h"
 
 #include "domain/ModelSlots.h"
+#include "domain/SliceEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 namespace domain
@@ -16,14 +18,8 @@ const model::Track& trackOf(const model::Project& p, int scene, int track) noexc
     return p.scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
         .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
 }
-} // namespace
-
-bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load)
+model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
 {
-    if (load.ref.id.empty())
-        return false;
-    const auto& p = bus.project();
-    const auto& now = trackOf(p, scene, track);
     model::Playback next = now.playback;
     next.sample = load.ref.id;
     const std::int64_t frames = std::max<std::int64_t>(0, load.frames);
@@ -39,22 +35,148 @@ bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad&
         next.length = frames;
         next.loopStart = load.loopStart ? std::clamp<std::int64_t>(*load.loopStart, 0, next.length) : 0;
     }
-    const bool known = p.sample(load.ref.id) != nullptr;
-    const bool slicesDefault = now.slices == model::SliceSettings {};
-    if (known && next == now.playback && (! load.resetSlices || slicesDefault))
+    return next;
+}
+} // namespace
+
+bool assignTrackSamples(edit::CommandBus& bus, int scene, std::span<const TrackSampleLoad> loads, std::string_view label)
+{
+    if (scene < 0 || scene >= base::kScenes || loads.empty())
         return false;
-    auto group = std::make_unique<edit::CommandGroup>("LOAD SAMPLE");
-    if (! known)
+    auto group = std::make_unique<edit::CommandGroup>(std::string(label));
+    const auto& project = bus.project();
+    std::vector<model::SampleRef> added;
+    std::array<bool, base::kTracks> used {};
+    for (const auto& item : loads)
+    {
+        const auto& ref = item.sample.ref;
+        if (item.track < 0 || item.track >= base::kTracks || ref.id.empty())
+            return false;
+        auto& seen = used[static_cast<std::size_t>(item.track)];
+        if (seen)
+            return false;
+        seen = true;
+        if (! project.sample(ref.id) && std::none_of(added.begin(), added.end(), [&](const auto& r) { return r.id == ref.id; }))
+            added.push_back(ref);
+    }
+    if (! added.empty())
+    {
+        auto pool = project.samples;
+        pool.insert(pool.end(), added.begin(), added.end());
+        group->add(edit::makeSetValue(label, samplePoolValue(), std::move(pool), edit::Coalesce::No));
+    }
+    for (const auto& item : loads)
+    {
+        const auto& load = item.sample;
+        const int t = item.track;
+        const auto& now = trackOf(project, scene, t);
+        if (item.slices || load.resetSlices)
+        {
+            auto slices = item.slices.value_or(model::SliceSettings {});
+            if (slices != now.slices)
+                group->add(edit::makeSetValue(label, sliceValue(scene, t), std::move(slices), edit::Coalesce::No));
+        }
+        auto next = loadedPlayback(now, load);
+        if (next != now.playback || project.sample(load.ref.id) == nullptr)
+            group->add(edit::makeSetValue(label, playbackValue(scene, t), std::move(next), edit::Coalesce::No));
+    }
+    return ! group->empty() && bus.execute(std::move(group));
+}
+
+bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load)
+{
+    const TrackSampleLoad item {track & (base::kTracks - 1), load, {}};
+    return assignTrackSamples(bus, scene & (base::kScenes - 1), {&item, 1}, "LOAD SAMPLE");
+}
+
+bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,
+                         std::int64_t sourceFrames)
+{
+    if (load.ref.id.empty() || start < 0 || sourceFrames <= start || load.frames <= 0 ||
+        load.frames > sourceFrames - start)
+        return false;
+    scene &= base::kScenes - 1;
+    track &= base::kTracks - 1;
+    const auto& p = bus.project();
+    const auto& now = trackOf(p, scene, track);
+    const auto end = start + load.frames;
+    auto group = std::make_unique<edit::CommandGroup>("TRIM SAMPLE");
+    if (p.sample(load.ref.id) == nullptr)
     {
         auto pool = p.samples;
         pool.push_back(load.ref);
-        group->add(edit::makeSetValue("LOAD SAMPLE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
+        group->add(edit::makeSetValue("TRIM SAMPLE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
     }
-    if (load.resetSlices && ! slicesDefault)
-        group->add(edit::makeSetValue("LOAD SAMPLE", sliceValue(scene, track), model::SliceSettings {}, edit::Coalesce::No));
-    group->add(edit::makeSetValue("LOAD SAMPLE", playbackValue(scene, track), std::move(next), edit::Coalesce::No));
-    bus.execute(std::move(group));
-    return true;
+    auto playback = now.playback;
+    playback.sample = load.ref.id;
+    playback.start = 0;
+    playback.length = load.frames;
+    playback.loopStart = std::clamp<std::int64_t>(now.playback.loopStart - start, 0, load.frames - 1);
+    group->add(edit::makeSetValue("TRIM SAMPLE", playbackValue(scene, track), std::move(playback), edit::Coalesce::No));
+
+    auto slices = now.slices;
+    const auto points = slice::slicePoints(slices, sourceFrames);
+    slices.gridCount = 1;
+    slices.gridStart = 0;
+    slices.grids.clear();
+    int first = -1, count = 0;
+    for (int i = 0; i < points.count; ++i)
+    {
+        if (points.end(i) <= start || points.start(i) >= end)
+            continue;
+        const auto offset = std::max<std::int64_t>(points.start(i) - start, 0);
+        if (count++ == 0)
+        {
+            first = i;
+            slices.gridStart = offset;
+        }
+        else
+            slices.grids.insert(slices.grids.end(), {slice::kAddedTag, offset});
+    }
+    if (slices.padOffset)
+        *slices.padOffset = std::clamp(*slices.padOffset - std::max(first, 0), 0, std::max(count - base::kPads, 0));
+    else if (count > 0)
+        slices.windowOffset = slice::clampArea(std::max(slices.windowOffset * base::kPads - first, 0) / base::kPads, count);
+    else
+        slices.windowOffset = 0;
+    group->add(edit::makeSetValue("TRIM SAMPLE", sliceValue(scene, track), std::move(slices), edit::Coalesce::No));
+
+    const auto& patterns = p.scenes[static_cast<std::size_t>(scene)].patterns;
+    for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+    {
+        for (const auto& lock : patterns[static_cast<std::size_t>(pattern)].locks)
+        {
+            if (lock.track != track || ! std::isfinite(lock.value))
+                continue;
+            double value = lock.value;
+            bool remove = false;
+            switch (lock.slot)
+            {
+                case model::LockSlot::Start:
+                case model::LockSlot::LoopStart:
+                    remove = value >= static_cast<double>(end);
+                    value = std::max(value - static_cast<double>(start), 0.0);
+                    break;
+                case model::LockSlot::Length:
+                    value = std::clamp(value, 0.0, static_cast<double>(load.frames));
+                    break;
+                case model::LockSlot::Slice:
+                    if (first >= 0 && value >= 0.0)
+                        value = std::clamp(value - first, 0.0, static_cast<double>(count - 1));
+                    break;
+                default: continue;
+            }
+            if (remove || value != lock.value)
+            {
+                const edit::StepAt at {base::SceneIndex {scene}, base::PatternIndex {pattern}, base::TrackIndex {track}, lock.step};
+                std::optional<edit::SetStepLock::Lock> replacement;
+                if (! remove)
+                    replacement = edit::SetStepLock::Lock {value, lock.change};
+                group->add(std::make_unique<edit::SetStepLock>(at, lock.slot, replacement, edit::Coalesce::No));
+            }
+        }
+    }
+    return bus.execute(std::move(group));
 }
 
 bool unloadSample(edit::CommandBus& bus, int scene, int track)

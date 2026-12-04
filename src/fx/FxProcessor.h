@@ -36,8 +36,18 @@
 // reset() keeps across activations — the Filter's cutoff glide, ring contents a reset leaves — does not carry over
 // from its previous use; our choice, the price of D7).
 //
-// Threads: build()/prepare()/makeInstance() on the message thread (allocate); missing()/presentMask() on any thread;
-// everything else on the audio thread (noexcept).
+// RING (an Insert slot's lock end mode, after tristantinus's SP-16 APP; engine/fx/FxSlotBank.h): a RING lock that
+// plays asks for one spare instance of the slot's type (spareWanted(); the message thread makes it, adoptSpare() takes
+// it). When the lock ends, ringOut() turns the running instance, with every value it has, into the tail: its own copy
+// of the shell, whose input fades to zero over kRingFadeMs while the spare takes the live input at the slot's values,
+// fading in over the same time. The tail's output is added after the bypass crossfade (BYPASS does not cut it). It rings
+// until it has stayed under kRingSilent for kRingQuietMs (at most kRingMaxMs, then it fades out over kRingFadeMs) and
+// becomes the spare again. killTail() fades it out over kRingFadeMs (a new RING throw). No spare = ringOut() is false
+// (the lock ends as STEP). A type change drops the spare and fades the tail out; both then leave through the outbox.
+// Cost only where RING is used: one more instance, and a second shell's process() while a tail rings.
+//
+// Threads: build()/prepare()/makeInstance() on the message thread (allocate); missing()/presentMask()/spareWanted() on
+// any thread; everything else on the audio thread (noexcept).
 #pragma once
 
 #include "fx/EffectBase.h"
@@ -131,6 +141,22 @@ public:
     int instanceCount() const noexcept { return __builtin_popcountll(presentMask()); }
     bool hasInstance(int type) const noexcept { return valid(type) && effects_[static_cast<std::size_t>(type)]; }
 
+    // ---- RING (Insert slots) ----
+    static constexpr float kRingFadeMs = 5.0f, kRingQuietMs = 250.0f, kRingMaxMs = 10000.0f;
+    static constexpr float kRingSilent = 3.1622777e-5f; // −90 dBFS
+    // Any thread: the type a spare instance is wanted for (−1 = none).
+    int spareWanted() const noexcept { return spareWant_.load(std::memory_order_relaxed); }
+    // Audio thread: a RING lock plays. Asks for a spare unless one is held or a tail rings.
+    void requestSpare() noexcept;
+    // Audio thread: takes a prepared instance of `type` as the spare (null = taken), else returns `e` to be freed.
+    EffectBase* adoptSpare(int type, EffectBase* e) noexcept;
+    // Audio thread: the running instance becomes the tail and the spare runs on. False: no spare (nothing changes).
+    bool ringOut() noexcept;
+    void killTail() noexcept; // audio thread: the tail fades out over kRingFadeMs
+    bool ringing() const noexcept { return tailFx_ != nullptr; }
+    bool hasSpare() const noexcept { return spare_ != nullptr; }
+    const FxShell& tail() const noexcept { return tail_; } // meaningful only while ringing()
+
 private:
     bool valid(int t) const noexcept { return t >= 0 && t < static_cast<int>(effects_.size()); }
     void swap() noexcept;
@@ -138,6 +164,11 @@ private:
     void updateIdle() noexcept;
     void killStep() noexcept;
     void trim() noexcept; // OnDemand: release what is neither current, pending nor prefetched; publish missing/present
+    bool release(std::unique_ptr<EffectBase>& e) noexcept; // into the outbox; false = full (kept)
+    void dropRing() noexcept;                              // a type change: the spare leaves, the tail fades out
+    void ringSplit(float* l, float* r) noexcept;           // the input's tail share (fading out); l/r keep the rest
+    void ringTail(float* l, float* r, const ProcessContext& ctx) noexcept; // runs the tail, adds it to l/r
+    void endTail() noexcept;                               // rung out: the spare again, or into the outbox
 
     SlotKind kind_ = SlotKind::Insert;
     std::vector<const EffectDescriptor*> types_;
@@ -158,6 +189,19 @@ private:
     std::atomic<int> missing_{-1};
     std::atomic<std::uint64_t> present_{0};
     float inPeak_ = 0.0f, outPeak_ = 0.0f;
+    // RING: the spare (an idle instance of spareType_) and the tail (tailFx_ run by its own shell copy tail_).
+    std::unique_ptr<EffectBase> spare_, tailFx_;
+    int spareType_ = -1, tailType_ = -1;
+    bool spareUsed_ = false; // the spare rang before: its state is cleared before it runs again
+    std::atomic<int> spareWant_{-1};
+    FxShell tail_{};
+    float ringIn_ = 1.0f;    // the live share of the input (0 → 1 over kRingFadeMs after a hand-over)
+    float tailGain_ = 1.0f;  // the tail's output gain (falls to 0 once killed)
+    float ringStep_ = 1.0f;  // per sample: 1 / the kRingFadeMs fade
+    bool tailKill_ = false;
+    int tailQuiet_ = 0, tailAge_ = 0, ringQuietFrames_ = 0, ringMaxFrames_ = 0; // frames
+    alignas(16) float tailL_[base::kBlockFrames]{};
+    alignas(16) float tailR_[base::kBlockFrames]{};
     alignas(16) float copyL_[base::kBlockFrames]{};
     alignas(16) float copyR_[base::kBlockFrames]{};
     alignas(16) float dryL_[base::kBlockFrames]{};

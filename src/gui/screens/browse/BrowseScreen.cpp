@@ -147,6 +147,8 @@ public:
         m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
         m.loadingRow = v != nullptr ? v->loadingRow : -1;
+        if (v != nullptr)
+            m.folderCount = v->folderCount;
         ListTable::draw(dl, ctx, m);
     }
 
@@ -392,12 +394,16 @@ private:
             ListRequest request;
             request.title = "SAMPLE ACTIONS";
             request.items = {{"UNLOAD TRACK", {}, {}, 0, v != nullptr && ! v->assignedEmpty},
-                             {"MOVE TO TRASH", {}, {}, 1, canTrash(v)}};
+                             {"MOVE TO TRASH", {}, {}, 1, canTrash(v)},
+                             {"OPEN IN CHOP", {}, {}, 2, v != nullptr && focus_ >= 0 &&
+                                  focus_ < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(focus_)].loadable}};
             auto* host = host_;
             const int selected = focus_;
             request.onChoose = [host, t0, selected](int, const ListItem& item) {
                 if (item.value == 1)
                     host->command({"browse.trash", selected, 0, 0});
+                else if (item.value == 2)
+                    host->command({"browse.chop", selected, 0, 0});
                 else if (host->command({"browse.unload", t0, 0, 0}))
                     host->showToast("Unloaded");
             };

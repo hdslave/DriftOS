@@ -35,11 +35,12 @@ struct StripArgs
     float* r = nullptr;
     float* mainL = nullptr; // main bus (+=); null = not summed here (the caller sums the post-fader block later)
     float* mainR = nullptr;
-    float* sendL = nullptr; // send bus (+=), tapped post-mute and pre-fader; null = no send tap this block
+    float* sendL = nullptr; // send bus (+=), tapped post-mute; null = no send tap this block
     float* sendR = nullptr;
     const float* gains = nullptr; // rampGains: 4 × n planar per lane; else the 4 constant gains
     const float* mute = nullptr;  // n per-frame mute gains; null = open (gain 1, no multiply)
     bool rampGains = false;
+    bool sendPostFader = false;
 };
 
 // The four linear ramps of one strip over one block (track_mix.Smoother, state 2 → 1 → 0): lane k holds `cur` before

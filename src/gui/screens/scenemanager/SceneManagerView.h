@@ -15,17 +15,28 @@
 
 namespace gui::screens
 {
+// FOLLOW ACTIONS (ported from tristantinus's SP-16 APP): a rule as the screen shows it. action 0 OFF, 1 NEXT, 2 PREV,
+// 3 FIRST, 4 LAST, 5 RANDOM, 6 OTHER, 7 GOTO, 8 STOP; count 1–64 (plays, or bars when `bars`); chance 1–100 %; target
+// 0–15 (GOTO).
+struct FollowRuleView
+{
+    std::uint8_t action = 0, count = 1, chance = 100, target = 0;
+    bool bars = false;
+};
 struct ScenePattern
 {
     int length = 16;      // steps
     bool hasContent = false;
     std::array<std::uint64_t, base::kTracks> triggers {}; // bit s: step s of the track has a trigger (steps 0–63)
+    FollowRuleView follow {};                              // FOLLOW ACTIONS: the pattern's rule
+    std::array<FollowRuleView, base::kTracks> trackFollow {}; // … and each track's
 };
 struct SceneSlot
 {
     std::string_view name;
     bool hasContent = false;
     std::array<ScenePattern, base::kPatterns> patterns {};
+    FollowRuleView follow {}; // FOLLOW ACTIONS: the scene's rule
 };
 struct SceneManagerView
 {

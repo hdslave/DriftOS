@@ -109,6 +109,7 @@ constexpr RowSpec kSequence[] = {
     {kValue, "SCENE BPM", "scene.bpmPolicy"},
     {kValue, "SONG END", "arrangement.loop"},
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
+    {kValue, "MUTE / SOLO MEMORY", "seq.muteMemory"},
 };
 constexpr RowSpec kMetronome[] = {
     {kValue, "MONITOR", "transport.metronomeMonitor"},
@@ -152,10 +153,15 @@ constexpr RowSpec kMidiConnections[] = {
     {kAction, "MIDI PORTS", {}, "utility.midiPorts", "midi.count"},
     {kAction, "CONTROLLERS", {}, "utility.controllers", "controllers"},
 };
+// The machine's own MIDI IN behaviour (not saved with the project).
+constexpr RowSpec kMidiMachine[] = {
+    {kValue, "MIDI IN TO MIDI TRACKS", "midi.inToMidiTracks"},
+};
 constexpr SectionSpec kMidi[] = {
     {"PROJECT SETTING (MIDI IN)", kMidiIn},
     {"PROJECT SETTING (MIDI OUT)", kMidiOut},
     {"PORTS", kMidiConnections},
+    {"MACHINE SETTING", kMidiMachine},
 };
 
 constexpr RowSpec kPadRows[] = {
@@ -174,7 +180,16 @@ constexpr RowSpec kStripRows[] = {
     {kValue, "PITCH RANGE", "settings.pitchRange"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},
 };
-constexpr SectionSpec kPads[] = {{"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}};
+// Own design (model/AftertouchLaw.h): how pad pressure feels; RELEASE is the project's (saved with it).
+constexpr RowSpec kAftertouchFeelRows[] = {
+    {kValue, "AT SENSITIVITY", "pads.atSensitivity"},
+    {kValue, "AT CURVE", "pads.atCurve"},
+    {kValue, "AT THRESHOLD", "pads.atThreshold"},
+    {kValue, "AT ATTACK", "pads.atAttack"},
+    {kValue, "AT RELEASE (PROJECT)", "ribbon.atRelease"},
+};
+constexpr SectionSpec kPads[] = {
+    {"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}, {"AFTERTOUCH FEEL", kAftertouchFeelRows}};
 
 constexpr RowSpec kDisplayRows[] = {
     {kValue, "LCD BRIGHTNESS", "system.lcdBrightness", {}, "needs:backlight"},
@@ -184,6 +199,8 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "DSP USAGE", "ui.showDsp"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
+    {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
+    {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
@@ -194,6 +211,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "AUTOSAVE", "settings.autosave"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
+    {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
     {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
@@ -294,7 +312,8 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch");
+           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch") ||
+           startsWith(key, "ribbon.atRelease");
 }
 
 // ---- rows -----------------------------------------------------------------------------------------------------------
@@ -637,7 +656,8 @@ public:
     {
         const auto* v = view();
         // DISK SPACE arrives from a worker; the interface's LATENCY / DRIFT / DROPS change while it runs.
-        return v != nullptr && (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_);
+        return v != nullptr &&
+               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_);
     }
     static std::string liveText(const UtilityView& v)
     {
@@ -651,6 +671,7 @@ public:
         {
             drawnDisk_ = v->diskBytes;
             drawnLive_ = liveText(*v);
+            drawnNoteTracks_ = v->noteTracks;
         }
         // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The Classic
         // geometry sets the name and the values in Value, its title band in the accent wash (HDSLAVE: surface-2).
@@ -705,6 +726,13 @@ public:
                         m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value);
             if (! head && experimental(row, editingHere ? editValue_ : currentValue(row)))
                 dl.text(kX + kW - 24, y + h / 2, Align::Right, TextStyleId::Caption, p.warn, "EXPERIMENTAL");
+            if (const int sender = head ? 0 : sendsHere(row, editingHere ? editValue_ : currentValue(row)); sender > 0)
+            {
+                char* warn = warnText_[static_cast<std::size_t>(shown % kMaxShown)];
+                const int n = std::snprintf(warn, kWarnN, "TRACK %d SENDS HERE", sender);
+                dl.text(kX + kW - 24, y + h / 2, Align::Right, TextStyleId::Caption, p.warn,
+                        std::string_view(warn, static_cast<std::size_t>(std::clamp(n, 0, kWarnN - 1))));
+            }
             if (row.track > 0)
                 dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, row.track), 2);
             y += h;
@@ -773,7 +801,7 @@ public:
     }
 
 private:
-    static constexpr int kMaxShown = 12, kTextN = 96;
+    static constexpr int kMaxShown = 12, kTextN = 96, kWarnN = 24;
 
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }
     ParamSource& values() const { return host_->values(); }
@@ -792,6 +820,28 @@ private:
         case Binding::Store::Interface: return o != 0;
         default: return o != 0 && row.bind.key == "audio.hybrid";
         }
+    }
+    // CHANNEL MAPPING (MIDI IN), the rule follows tristantinus's SP-16 APP (its own design): a track listening on the
+    // channel another track sends MIDI / AS-1 notes on gets that track's number (1–16; 0 = none, OFF never warns).
+    // The track's own OUT channel does not count: what it sends and gets back is the feedback guard's (MidiStage).
+    int sendsHere(const SettingsRow& row, float v) const
+    {
+        const auto* view = this->view();
+        if (view == nullptr || view->noteTracks == 0 || row.kind != SettingsRow::Kind::Value ||
+            row.bind.key != "midi.in.channel")
+            return 0;
+        const int channel = static_cast<int>(std::lround(v));
+        if (channel <= 0)
+            return 0;
+        for (int m = 0; m < base::kTracks; ++m)
+        {
+            if (m == row.bind.scope || (view->noteTracks >> m & 1u) == 0)
+                continue;
+            const float out = values().get("midi.out.channel", static_cast<std::uint16_t>(m));
+            if (static_cast<int>(std::lround(out)) == channel)
+                return m + 1;
+        }
+        return 0;
     }
     // AUDIO IN SOURCE's code (L+R summed is not offered to an input tap: LINE IN).
     int audioInSource() const
@@ -1390,7 +1440,9 @@ private:
     float editValue_ = 0, savedValue_ = 0;
     mutable double drawnDisk_ = -1;
     mutable std::string drawnLive_;
+    mutable std::uint16_t drawnNoteTracks_ = 0;
     mutable char text_[kMaxShown][kTextN] {};
+    mutable char warnText_[kMaxShown][kWarnN] {}; // CHANNEL MAPPING (MIDI IN)'s "TRACK n SENDS HERE"
     mutable FixedText<48> note_;
 };
 

@@ -3,6 +3,7 @@
 #include "engine/midi_rt/MidiStage.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::midi_rt
@@ -12,10 +13,14 @@ namespace
 using model::LockSlot;
 constexpr int kCcPb = 128, kCcAt = 129; // the ON CHANGE cache's slots of pitch bend and aftertouch
 constexpr int kBendCentre = 8192;
+constexpr std::int64_t kHeldFrames = std::int64_t {1} << 40; // a MIDI IN key's note: ended by its Off, not by time
 constexpr std::uint8_t kChannelPressure = 1, kPolyPressure = 2;
 constexpr std::array<LockSlot, kCcSlots> kCcLocks {LockSlot::Cc1P3, LockSlot::Cc1P4, LockSlot::Cc1P5, LockSlot::Cc1P6,
                                                    LockSlot::Cc2P1, LockSlot::Cc2P2, LockSlot::Cc2P3, LockSlot::Cc2P4,
                                                    LockSlot::Cc2P5, LockSlot::Cc2P6};
+// The MOTION RECORD rows (engine::mod::midiMotionRow order): PITCH BEND, AFTER TOUCH, the CC slots, then CC3 / CC4.
+constexpr int kRowPb = 0, kRowAt = 1, kRowCc = 2, kRowExtra = kRowCc + kCcSlots;
+static_assert(kRowExtra + 2 * base::kKnobs == mod::kMidiMotionRows);
 constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteLocks {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3,
                                                                     LockSlot::Note4};
 
@@ -142,25 +147,81 @@ void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t por
     }
 }
 
+void MidiStage::sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept
+{
+    if (blockStart_ < nextMixerFrame_)
+        return;
+    nextMixerFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * kLiveCcIntervalS));
+    ports &= hub_.outputMask();
+    for (std::size_t t = 0; t < mixerSent_.size(); ++t)
+    {
+        const auto& tx = tracks_[static_cast<std::size_t>(scene)][t];
+        const int channel = outChannel_[t] - 1;
+        for (std::size_t i = 0; i < tx.mixCc.size(); ++i)
+        {
+            auto& sent = mixerSent_[t][i];
+            const int cc = tx.mixCc[i], value = tx.mixValue[i];
+            if (!(tracks & (1u << t)) || cc < 0 || value < 0)
+            {
+                sent = {};
+                continue;
+            }
+            if (cc != sent.number || value != sent.value || channel != sent.channel)
+                sent = {cc, value, channel, 0};
+            sent.ports &= ports;
+            for (std::uint32_t todo = ports & ~sent.ports, p = 0; todo != 0; ++p, todo >>= 1)
+            {
+                if (!(todo & 1u))
+                    continue;
+                const OutScheduler::Controller message {cc, value};
+                if (outSched_.controllerGroup(static_cast<int>(p), channel, {&message, 1}, blockStart_))
+                {
+                    sent.ports |= 1u << p;
+                    ccCache_[p][static_cast<std::size_t>(channel)][static_cast<std::size_t>(cc)] =
+                        static_cast<std::int16_t>(value);
+                }
+            }
+        }
+    }
+}
+
 void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
 {
     auto& router = engine_->router();
     const int scene = router.scene();
-    std::uint16_t mask = 0, mono = 0;
+    const auto& fx = engine_->midiFx();
+    std::uint16_t mask = 0;
     for (int t = 0; t < base::kTracks; ++t)
-    {
-        const auto type = router.settings(scene, t).type;
-        if (isNoteOut(type))
+        if (isNoteOut(router.settings(scene, t).type))
             mask = static_cast<std::uint16_t>(mask | (1u << t));
-        if (type == model::TrackType::As1)
-            mono = static_cast<std::uint16_t>(mono | (1u << t));
-    }
-    for (std::uint32_t left = static_cast<std::uint32_t>(noteMask_ & ~mask), t = 0; left != 0; ++t, left >>= 1)
+    // STOP SOUND and solo exclusions gate external instruments just as they gate the audio strips.
+    // STOP STEPS is handled by the note router and still allows live pads.
+    const auto audible = static_cast<std::uint16_t>(mask & engine_->mixer().audibleMask());
+    const auto ended = static_cast<std::uint16_t>(audibleNoteMask_ & ~audible);
+    for (std::uint32_t left = ended, t = 0; left != 0; ++t, left >>= 1)
         if (left & 1u)
-            outSched_.trackNotesOff(static_cast<int>(t)); // the track left MIDI / AS-1: its notes end
-    noteMask_ = mask;
+        {
+            outSched_.trackNotesOff(static_cast<int>(t)); // its MIDI IN keys too (they are the track's notes)
+            endKeyboardOut(static_cast<int>(t), false);
+        }
+    if (ended != 0) // their held MIDI FX notes ended with them
+        for (int i = numHeldFx_ - 1; i >= 0; --i)
+            if (((ended >> heldFx_[static_cast<std::size_t>(i)].track) & 1u) != 0)
+                heldFx_[static_cast<std::size_t>(i)] = heldFx_[static_cast<std::size_t>(--numHeldFx_)];
+    if (ended != 0)
+        for (auto& pad : padOutput_)
+            if (pad.track >= 0 && ((ended >> pad.track) & 1u) != 0)
+                pad = {};
+    audibleNoteMask_ = audible;
     if (ports == 0 || mask == 0)
+    {
+        if (mixerActive_)
+            mixerSent_ = {};
+        mixerActive_ = false;
+        endKeyboardOut(-1, true); // no output: a held key must not sound until its Off can no longer be sent
+        endAllHeldFx();           // nor what a MIDI FX chain holds for it
         return;
+    }
 
     // BANK / PROGRAM: on a scene change, the first Start, and on request (popup, type change, project load). Not
     // gated by OUT NOTE/CC (plan §9.5; to confirm on the unit, §17).
@@ -173,21 +234,34 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         setCcResend(ccResend_); // the ON CHANGE cache starts over
     if (sceneChanged || firstStart || bankPending_)
     {
+        if (bankPending_)
+            mixerSent_ = {}; // a project load or explicit program recall restores its external mix
+        nextMixerFrame_ = blockStart_;
         bankPending_ = false;
         sendBankProgram(scene, mask, ports);
     }
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
+    {
+        endKeyboardOut(-1, true);
+        endAllHeldFx();
         return;
+    }
 
-    const double framesPerStep = 0.25 * 60.0 / (ctx.bpm > 0.0 ? ctx.bpm : 120.0) * sampleRate_;
+    mixerActive_ = true;
+    sendMixer(scene, mask, ports);
     for (const auto& e : router.blockEvents())
     {
         const int t = e.track;
-        if (! (mask >> t & 1u))
+        if (! (audible >> t & 1u))
             continue;
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {
+            lockedRows_[static_cast<std::size_t>(t)] = 0;
             outSched_.trackNotesOff(t);
+            endKeyboardOut(t, false);
+            for (int i = numHeldFx_ - 1; i >= 0; --i)
+                if (heldFx_[static_cast<std::size_t>(i)].track == t)
+                    heldFx_[static_cast<std::size_t>(i)] = heldFx_[static_cast<std::size_t>(--numHeldFx_)];
             for (auto& pad : padOutput_)
                 if (pad.track == t)
                     pad = {};
@@ -196,16 +270,30 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         auto* pad = e.source == notes::NoteSource::Pad && e.pad >= 0 && e.pad < base::kPads
                         ? &padOutput_[static_cast<std::size_t>(e.pad)] : nullptr;
         const std::int64_t at = blockStart_ + e.frame;
+        if (e.source == notes::NoteSource::Midi) // a MIDI IN key (MIDI IN TO MIDI TRACKS)
+        {
+            // A track with MIDI FX plays the key through its chain (Engine::stepMidiFx, held; midiFxOut). A key's Off
+            // ends whatever was sent for it either way, so a chain added or removed while the key is down leaves no
+            // note hanging.
+            const bool off = e.kind == notes::NoteKind::Off;
+            if (off || ! fx.routes(t))
+                keyboardOut(e, scene, ports, at);
+            if (off && ! fx.routes(t))
+                endHeldFx(static_cast<std::uint32_t>(e.noteId), at);
+            continue;
+        }
         if (pad != nullptr && pad->noteId == e.noteId &&
             (e.kind == notes::NoteKind::Pressure || e.kind == notes::NoteKind::Off))
         {
             const auto pressure = e.kind == notes::NoteKind::Pressure ? e.velocity : std::uint8_t{0};
+            if (engine_->pressureFollow().eases() || pad->lifted || pad->level != static_cast<float>(pad->target))
+            {
+                pad->target = pressure; // AT ATTACK / RELEASE: easePadPressure sends the eased value
+                pad->lifted = pad->lifted || e.kind == notes::NoteKind::Off;
+                continue;
+            }
             if (pad->mode == kPolyPressure && pressure != pad->pressure)
-                for (int key : pad->keys)
-                    for (int port = 0; key >= 0 && port < kMaxPorts; ++port)
-                        if (((ports & pad->ports) >> port & 1u) != 0 && outSched_.sounding(port, pad->channel, key))
-                            outSched_.message(port, static_cast<std::uint8_t>(0xA0 | pad->channel),
-                                              static_cast<std::uint8_t>(key), pressure, 3, at);
+                sendPolyPressure(*pad, ports, pressure, at);
             pad->pressure = pressure;
             if (e.kind == notes::NoteKind::Off)
                 *pad = {};
@@ -217,34 +305,287 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
+        // A MOTION RECORD lane of the row (engine::mod::MotionPlayer) plays in the stored value's place; a step lock of
+        // the row wins on its note (laneOut leaves the row alone until the track's next note).
+        const auto ti = static_cast<std::size_t>(t);
+        const auto& motion = engine_->motion();
+        const std::uint32_t lanes = motion.midiRows(t);
+        std::uint32_t locked = 0;
+        const auto laneOr = [&](int row, int stored) noexcept {
+            if ((lanes >> row & 1u) == 0)
+                return stored;
+            const int lane = motion.midiRowValue(t, row);
+            laneSent_[ti][static_cast<std::size_t>(row)] = {static_cast<std::int16_t>(lane), motion.slot()};
+            laneValid_[ti] |= 1u << row;
+            return lane;
+        };
+        const auto value = [&](int row, LockSlot lock, int stored) noexcept {
+            float v = 0.0f;
+            if (e.locks == nullptr || e.locks->values == nullptr || ! e.locks->get(static_cast<int>(lock), v))
+                return laneOr(row, stored);
+            locked |= 1u << row;
+            return static_cast<int>(std::lround(v));
+        };
         if (! s.cc1Bypass && s.pitchBendActive)
-            sendCc(ports, ch, kCcPb, lockOr(e, LockSlot::PitchBend, static_cast<int>(s.pitchBend)) + kBendCentre, at);
+            sendCc(ports, ch, kCcPb, value(kRowPb, LockSlot::PitchBend, static_cast<int>(s.pitchBend)) + kBendCentre, at);
         if (! s.cc1Bypass && s.aftertouchActive && (pad == nullptr || s.padAftertouchMode != kChannelPressure))
-            sendCc(ports, ch, kCcAt, lockOr(e, LockSlot::Aftertouch, static_cast<int>(s.aftertouch)), at);
+            sendCc(ports, ch, kCcAt, value(kRowAt, LockSlot::Aftertouch, static_cast<int>(s.aftertouch)), at);
         for (int i = 0; i < kCcSlots; ++i)
         {
             const auto si = static_cast<std::size_t>(i);
             if (s.ccActive[si] && ! (i < 4 ? s.cc1Bypass : s.cc2Bypass))
-                sendCc(ports, ch, s.ccNumber[si], lockOr(e, kCcLocks[si], static_cast<int>(s.ccValue[si])), at);
+                sendCc(ports, ch, s.ccNumber[si], value(kRowCc + i, kCcLocks[si], static_cast<int>(s.ccValue[si])), at);
         }
         for (std::size_t page = 0; page < s.extraCc.size(); ++page)
             if (! s.extraCcBypass[page])
-                for (const auto& control : s.extraCc[page])
-                    if (control.active)
+                for (std::size_t k = 0; k < s.extraCc[page].size(); ++k)
+                    if (auto control = s.extraCc[page][k]; control.active)
+                    {
+                        const int row = kRowExtra + static_cast<int>(page * s.extraCc[page].size() + k);
+                        control.value = static_cast<std::uint16_t>(laneOr(row, control.value));
                         sendControl(ports, ch, control, at);
-        int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
-        vel = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
-        const float steps = lockOr(e, LockSlot::MidiLength, s.length);
-        const auto length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
-        const auto played = pitchesOf(e, s, (mono >> t & 1u) != 0);
-        for (const int note : played)
-            if (note >= 0)
-                for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
-                    if (m & 1u)
-                        outSched_.note(static_cast<int>(p), ch, note, vel, at, length, t);
+                    }
+        lockedRows_[ti] = locked;
+        const auto play = notePlay(e, scene, ctx.bpm);
+        const auto& played = play.keys;
+        if (! fx.routes(t) || e.dry) // a MIDI FX chain plays this track's notes (midiFxOut)
+            for (const int note : played)
+                if (note >= 0)
+                    for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+                        if (m & 1u)
+                            outSched_.note(static_cast<int>(p), ch, note, play.velocity, at, play.length, t);
         if (pad != nullptr)
+        {
+            if (pad->track >= 0 && pad->lifted && pad->pressure > 0 && pad->mode == kPolyPressure)
+                sendPolyPressure(*pad, ports, 0, at); // a press during the last one's RELEASE: its keys let go
             *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
+        }
     }
+    midiFxOut(ports, audible);
+    laneOut(scene, audible, ports);
+}
+
+MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
+{
+    const auto& s = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
+    const bool mono = engine_ != nullptr && engine_->router().settings(scene, e.track).type == model::TrackType::As1;
+    const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
+    NotePlay r;
+    const int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
+    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
+    const float steps = lockOr(e, LockSlot::MidiLength, s.length);
+    r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
+    r.keys = pitchesOf(e, s, mono);
+    return r;
+}
+
+// The MIDI FX stage's output for MIDI / AS-1 tracks (it ran in step 6): its notes on the track's channel and the unit's
+// ports, timed in this block; a held note (a live note's chain output) sounds until its Off. Muted (STOP SOUND) and
+// soloed-out tracks send nothing, echo tails included.
+void MidiStage::midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept
+{
+    const auto& fx = engine_->midiFx();
+    if (fx.routed() == 0 && numHeldFx_ == 0)
+        return;
+    const auto& router = engine_->router();
+    const int scene = router.scene();
+    constexpr std::int64_t kHeldFrames = std::int64_t {1} << 40; // until its Off
+    for (const auto& ev : fx.outputs())
+    {
+        const int t = ev.track;
+        if (! isNoteOut(router.settings(scene, t).type) || ! (audible >> t & 1u))
+            continue;
+        const std::int64_t at = blockStart_ + ev.off;
+        if (ev.kind == notes::mfx::Off)
+        {
+            for (int i = 0; i < numHeldFx_; ++i)
+                if (heldFx_[static_cast<std::size_t>(i)].id == ev.id)
+                {
+                    const auto h = heldFx_[static_cast<std::size_t>(i)];
+                    heldFx_[static_cast<std::size_t>(i)] = heldFx_[static_cast<std::size_t>(--numHeldFx_)];
+                    for (std::uint32_t m = h.ports, p = 0; m != 0; ++p, m >>= 1)
+                        if (m & 1u)
+                            outSched_.noteOff(static_cast<int>(p), h.channel, h.key, at);
+                    break;
+                }
+            continue;
+        }
+        const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
+        const bool held = ev.len < 0;
+        if (held && numHeldFx_ >= kMaxHeldFx)
+            continue; // no room to remember its release: not played (never stuck)
+        for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+            if (m & 1u)
+                outSched_.note(static_cast<int>(p), ch, ev.key, ev.vel, at, held ? kHeldFrames : ev.len, t);
+        if (held)
+            heldFx_[static_cast<std::size_t>(numHeldFx_++)] = {ev.id, ports, ev.key, static_cast<std::uint8_t>(ch),
+                                                               static_cast<std::uint8_t>(t)};
+    }
+}
+
+// A MIDI IN key on a MIDI / AS-1 track (MidiStage::keyboardNote): one note, the track's NOTE + the key's semitones
+// (key − 60), at the key's velocity on the track's OUT channel, held until the key's Off ends exactly what was sent.
+// The track's NOTE2–4, VELOCITY, LENGTH and CC values belong to its steps and pads; a key plays only what is played.
+void MidiStage::keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept
+{
+    // A track with MIDI FX sends no key's On from here: the chain takes the key as a held note (the same NOTE and
+    // velocity, Engine::stepMidiFx) and midiFxOut sends what it plays. Every key's Off still comes here (trackOut).
+    if (e.kind == notes::NoteKind::Off)
+    {
+        for (auto& k : keyOutput_)
+            if (k.track == e.track && k.noteId == e.noteId)
+            {
+                for (std::uint32_t m = k.ports, p = 0; m != 0; ++p, m >>= 1)
+                    if (m & 1u)
+                        outSched_.noteOff(static_cast<int>(p), k.channel, k.note, at);
+                k = {};
+            }
+        return;
+    }
+    if (e.kind != notes::NoteKind::On)
+        return;
+    const int t = e.track;
+    const auto& s = tracks_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(t)];
+    const int note = s.notes[0] + e.semitones;
+    if (note < 0 || note > 127) // lint-ok: the MIDI note range
+        return;
+    // Not sent when its Off could not be kept (the router's pairing limit rules a full table out): never a hung note.
+    const auto slot =
+        std::find_if(keyOutput_.begin(), keyOutput_.end(), [](const KeyOutput& k) { return k.track < 0; });
+    if (slot == keyOutput_.end())
+        return;
+    const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
+    for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+        if (m & 1u)
+            outSched_.note(static_cast<int>(p), ch, note, e.velocity, at, kHeldFrames, t);
+    *slot = {e.noteId, t, static_cast<std::uint8_t>(ch), static_cast<std::uint8_t>(note), ports};
+}
+
+void MidiStage::endKeyboardOut(int track, bool send) noexcept
+{
+    for (auto& k : keyOutput_)
+    {
+        if (k.track < 0 || (track >= 0 && k.track != track))
+            continue;
+        for (std::uint32_t m = send ? k.ports : 0u, p = 0; m != 0; ++p, m >>= 1)
+            if (m & 1u)
+                outSched_.noteOff(static_cast<int>(p), k.channel, k.note, blockStart_);
+        k = {};
+    }
+}
+
+// The feedback guard's marks: every Control Change and Note On queued in this block (tracks, pads, keys, mixer, bank).
+void MidiStage::markSent() noexcept
+{
+    const MidiOutEvent* m = outSched_.pendingBegin();
+    for (int i = 0, n = outSched_.pendingCount(); i < n; ++i, ++m)
+    {
+        const int type = m->bytes[0] & 0xF0, ch = channelOf(m->bytes[0]);
+        if (type == 0xB0)
+            echo_.mark(EchoGuard::Kind::Cc, ch, m->bytes[1], m->bytes[2], m->frame);
+        else if (type == 0x90 && m->bytes[2] != 0)
+            echo_.mark(EchoGuard::Kind::NoteOn, ch, m->bytes[1], m->bytes[2], m->frame);
+    }
+}
+
+// Ends every held MIDI FX note now (no output, OUT NOTE/CC off): midiFxOut no longer runs to pass their keys' Offs.
+void MidiStage::endAllHeldFx() noexcept
+{
+    for (int i = 0; i < numHeldFx_; ++i)
+    {
+        const auto& h = heldFx_[static_cast<std::size_t>(i)];
+        for (std::uint32_t m = h.ports, p = 0; m != 0; ++p, m >>= 1)
+            if (m & 1u)
+                outSched_.noteOff(static_cast<int>(p), h.channel, h.key, blockStart_);
+    }
+    numHeldFx_ = 0;
+}
+
+// Ends the held MIDI FX notes of a live note (its noteId) whose Off the chain will not see.
+void MidiStage::endHeldFx(std::uint32_t id, std::int64_t at) noexcept
+{
+    for (int i = numHeldFx_ - 1; i >= 0; --i)
+    {
+        const auto h = heldFx_[static_cast<std::size_t>(i)];
+        if (h.id != id)
+            continue;
+        for (std::uint32_t m = h.ports, p = 0; m != 0; ++p, m >>= 1)
+            if (m & 1u)
+                outSched_.noteOff(static_cast<int>(p), h.channel, h.key, at);
+        heldFx_[static_cast<std::size_t>(i)] = heldFx_[static_cast<std::size_t>(--numHeldFx_)];
+    }
+}
+
+// MOTION RECORD lanes of MIDI rows between triggers (ported from tristantinus's SP-16 APP, its own design: a recorded
+// controller move plays back by itself, a CC sweep over a held note is heard): a row's lane value is sent when it
+// changes, at most once per lane slot (1/8 step) and once per kLiveCcIntervalS (the pace of the MIDI mixer's live
+// values), only while the row is ACTIVE and its page not bypassed (as at a trigger), never over the step lock of the
+// track's sounding note, and nothing for a track without such lanes. Lanes OFF, taken over or being recorded are not
+// in MotionPlayer::midiRows; when a lane comes back its value is sent at once. Nothing is sent when a lane ends (the
+// synth keeps the last value; the next trigger sends the stored one).
+void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept
+{
+    const auto& motion = engine_->motion();
+    const int slot = motion.slot();
+    const bool due = blockStart_ >= nextLaneFrame_;
+    bool sent = false;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto ti = static_cast<std::size_t>(t);
+        const std::uint32_t rows = (tracks >> t & 1u) != 0 ? motion.midiRows(t) : 0u;
+        laneValid_[ti] &= rows;
+        if (rows == 0 || ! due)
+            continue;
+        const auto& s = tracks_[static_cast<std::size_t>(scene)][ti];
+        const int ch = (outChannel_[ti] - 1) & (kChannels - 1);
+        const bool padPressure = std::any_of(padOutput_.begin(), padOutput_.end(), [t](const PadOutput& pad) {
+            return pad.track == t && pad.mode == kChannelPressure;
+        });
+        for (std::uint32_t left = rows & ~lockedRows_[ti]; left != 0; left &= left - 1u)
+        {
+            const int r = std::countr_zero(left);
+            const int value = motion.midiRowValue(t, r);
+            auto& last = laneSent_[ti][static_cast<std::size_t>(r)];
+            if ((laneValid_[ti] >> r & 1u) != 0 && (last.value == value || last.slot == slot))
+                continue;
+            if (r == kRowPb)
+            {
+                if (s.cc1Bypass || ! s.pitchBendActive)
+                    continue;
+                sendCc(ports, ch, kCcPb, value + kBendCentre, blockStart_);
+            }
+            else if (r == kRowAt)
+            {
+                if (s.cc1Bypass || ! s.aftertouchActive || padPressure)
+                    continue;
+                sendCc(ports, ch, kCcAt, value, blockStart_);
+            }
+            else if (r < kRowExtra)
+            {
+                const int i = r - kRowCc;
+                const auto si = static_cast<std::size_t>(i);
+                if (! s.ccActive[si] || (i < 4 ? s.cc1Bypass : s.cc2Bypass))
+                    continue;
+                sendCc(ports, ch, s.ccNumber[si], value, blockStart_);
+            }
+            else
+            {
+                const auto page = static_cast<std::size_t>((r - kRowExtra) / base::kKnobs);
+                const auto k = static_cast<std::size_t>((r - kRowExtra) % base::kKnobs);
+                if (page >= s.extraCc.size() || k >= s.extraCc[page].size() || s.extraCcBypass[page] ||
+                    ! s.extraCc[page][k].active)
+                    continue;
+                auto control = s.extraCc[page][k];
+                control.value = static_cast<std::uint16_t>(value);
+                sendControl(ports, ch, control, blockStart_);
+            }
+            last = {static_cast<std::int16_t>(value), slot};
+            laneValid_[ti] |= 1u << r;
+            sent = true;
+        }
+    }
+    if (sent)
+        nextLaneFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * kLiveCcIntervalS));
 }
 
 void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept
@@ -301,6 +642,38 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
     }
 }
 
+void MidiStage::sendPolyPressure(const PadOutput& pad, std::uint32_t ports, std::uint8_t value,
+                                 std::int64_t at) noexcept
+{
+    for (int key : pad.keys)
+        for (int port = 0; key >= 0 && port < kMaxPorts; ++port)
+            if (((ports & pad.ports) >> port & 1u) != 0 && outSched_.sounding(port, pad.channel, key))
+                outSched_.message(port, static_cast<std::uint8_t>(0xA0 | pad.channel), static_cast<std::uint8_t>(key),
+                                  value, 3, at);
+}
+
+// AT ATTACK / AT RELEASE on the pad pressure sent (own design): each pad's value eases toward its pressure once per
+// block (PressureFollow::ease); a lifted pad eases back to 0 on its keys still sounding, then ends. Only pads that took
+// an event while the times were set ease: with both times OFF / AUTO every value is sent as it arrives (trackOut).
+void MidiStage::easePadPressure(std::uint32_t ports) noexcept
+{
+    const auto& follow = engine_->pressureFollow();
+    const bool eases = follow.eases();
+    for (auto& pad : padOutput_)
+    {
+        const auto target = static_cast<float>(pad.target);
+        if (pad.track < 0 || (! pad.lifted && pad.level == target))
+            continue;
+        pad.level = eases ? follow.ease(pad.level, target) : target;
+        const auto value = static_cast<std::uint8_t>(std::lround(pad.level));
+        if (value != pad.pressure && pad.mode == kPolyPressure)
+            sendPolyPressure(pad, ports, value, blockStart_);
+        pad.pressure = value;
+        if (pad.lifted && pad.level <= 0.0f)
+            pad = {};
+    }
+}
+
 void MidiStage::publishPadChannelPressure(std::uint32_t ports) noexcept
 {
     decltype(padChannelPressure_) next {};
@@ -341,9 +714,15 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         {
             generation_[static_cast<std::size_t>(p)] = g;
             outSched_.allNotesOff(p);
+            outSched_.forgetPortActivity(p);
             padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
             for (auto& pad : padOutput_)
                 pad.ports &= ~(1u << p);
+            for (auto& key : keyOutput_)
+                key.ports &= ~(1u << p);
+            for (auto& track : mixerSent_)
+                for (auto& control : track)
+                    control.ports &= ~(1u << p);
             for (auto& ch : ccCache_[static_cast<std::size_t>(p)])
                 ch.fill(-1);
         }
@@ -354,10 +733,14 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     {
         outSched_.allNotesOff(); // the hanging-note guard: stop (a restart stopped too)
         padOutput_ = {};
+        endKeyboardOut(-1, false);
+        numHeldFx_ = 0;
+        lockedRows_ = {};
     }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);
     recordScalePadHits(ctx, sampleScaleHits); // show sequenced notes even when external MIDI output is disabled
+    easePadPressure(ports);
     publishPadChannelPressure(ports);
     const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
                               out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
@@ -365,7 +748,12 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
     clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    markSent();
     outSched_.endBlock();
+    if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)
+        for (auto& track : mixerSent_)
+            for (auto& control : track)
+                control.ports &= ~failed;
     if (outSched_.dropped() != dropped && ccResend_ == CcResend::OnChange)
         setCcResend(ccResend_); // a later trigger must retry values whose messages could not be queued
 }

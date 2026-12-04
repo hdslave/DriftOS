@@ -6,6 +6,11 @@
 //                         notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
 //                         track of the channel at note − 48 (±12 under MASTER TEMPO); Note Off / On vel 0 releases
 //                         the notes the same (port, channel, key) started (NoteRouter::midiOff)
+//                         MIDI IN TO MIDI TRACKS (machine setting, default on): every key on the IN channel of a MIDI /
+//                         AS-1 track plays through that track (keyboardNote); such a channel's keys reach SAMPLE
+//                         tracks only in the pitched range 24–72 (notes 0–15 do not trigger tracks 1–16 there)
+//                         the feedback guard (EchoGuard.h): a CC, or a key on a MIDI / AS-1 track's channel, that
+//                         repeats what the stage sent on that channel in the last 200 ms is an echo and is dropped
 //                         CCs of the catalogue's fixed map (params::forMidiCc; 21–23 over the track's sample, 46–51 /
 //                         63–68 = FX1 / FX2 knob 1–6 of the current effect) → SAMPLE and THRU tracks of the channel;
 //                         CC0 + CC32 scene / pattern select (any channel, 1–16, ≥ 16 → 16, 0 ignored; at the CC32;
@@ -22,7 +27,10 @@
 //                       (a quarter's 1/16)
 //   step 8  processOut  (MidiOutGen.cpp) MIDI and AS-1 tracks — Appendix A.4: per On / Half of the router, the ACTIVE
 //                       PB / AT / CC values (EVERY TRIGGER, or ON CHANGE per port / channel / controller) then NOTE and
-//                       NOTE2–4 (AS-1: NOTE alone) with the LENGTH gate (locks of the step applied); BANK MSB / LSB /
+//                       NOTE2–4 (AS-1: NOTE alone) with the LENGTH gate (locks of the step applied); a MOTION RECORD
+//                       lane of one of those rows plays in its value's place and, between triggers, is sent when it
+//                       changes (laneOut: at most once per lane slot and kLiveCcIntervalS, the MIDI mixer's pace, only
+//                       for ACTIVE rows of unbypassed pages, never over the sounding note's step lock); BANK MSB / LSB /
 //                       PROGRAM (AS-1: after the NRPN preamble) on a scene change, the first Start and on request; the
 //                       hanging-note guard (stop, type change, port change); clock / S/S/C / SPP out (ClockOut)
 //
@@ -33,10 +41,13 @@
 #include "engine/BlockContext.h"
 #include "engine/midi_rt/ClockFollower.h"
 #include "engine/midi_rt/ClockOut.h"
+#include "engine/midi_rt/EchoGuard.h"
 #include "engine/midi_rt/InQueue.h"
 #include "engine/midi_rt/MidiWire.h"
 #include "engine/midi_rt/OutScheduler.h"
 #include "engine/midi_rt/TxTrack.h"
+#include "engine/notes/NoteEvent.h"
+#include "engine/mod/MotionPlayer.h"
 
 #include <array>
 #include <cstdint>
@@ -44,6 +55,10 @@
 namespace engine
 {
 class Engine;
+}
+namespace engine::notes
+{
+struct NoteEvent;
 }
 
 namespace engine::midi_rt
@@ -57,6 +72,7 @@ enum class ClockLoss : std::uint8_t { KeepTempo, Stop };                        
 struct MidiStats
 {
     std::uint64_t received = 0, late = 0, notesIn = 0, ccsIn = 0, ticksIn = 0, sent = 0, dropped = 0, ignored = 0;
+    std::uint64_t echoes = 0; // CCs and keys dropped by the feedback guard
 };
 
 // Last trigger block (1-based) for each pad in the selected SCALE layout. Zero means no hit.
@@ -74,6 +90,7 @@ public:
     static constexpr double kRemoteSelectWaitS = 1.0; // a CC0 waits ≤ 1 s for its CC32 (v2)
     static constexpr double kActivityS = 0.05;        // MidiActivity events at most every 50 ms per port
     static constexpr double kAudioJump = 1.0 / 16.0;  // the audio grid's phase error that jumps (quarters)
+    static constexpr double kLiveCcIntervalS = 0.006; // a value sent while it moves (MIDI mixer, motion lanes): at most this often
 
     MidiStage() noexcept;
     void attach(Engine* engine) noexcept { engine_ = engine; }
@@ -92,10 +109,14 @@ public:
     int outChannel(int track) const noexcept { return outChannel_[static_cast<std::size_t>(track & (kTracksMask))]; }
     void setSyncSource(SyncSource s) noexcept;
     void setSyncPorts(int dinPort, int usbPort) noexcept; // which hub slots are "DIN" and "USB" (§9.2)
-    void setUnitOutPorts(std::uint32_t mask) noexcept { unitOut_ = mask; }
+    void setUnitOutPorts(std::uint32_t mask) noexcept;
     void setClockLoss(ClockLoss l) noexcept { clockLoss_ = l; }
     void setClockWhileStopped(bool on) noexcept { clockWhileStopped_ = on; }
     void setCcResend(CcResend r) noexcept;
+    // MIDI IN TO MIDI TRACKS (machine setting, default on): keys on a MIDI / AS-1 track's IN channel play through it.
+    // Off: those keys are ignored (sample tracks keep the Appendix A rules). Held keys end with their Off either way.
+    void setInToNoteTracks(bool on) noexcept { inToNoteTracks_ = on; }
+    bool inToNoteTracks() const noexcept { return inToNoteTracks_; }
     void resetNudge() noexcept { nudgeOffset_ = 0.0; } // RESET (A p.72)
     void requestBankProgram() noexcept { bankPending_ = true; } // popup confirm, type change, project load
     void setBeatGrid(const BeatGrid& g) noexcept { grid_ = g; } // tests; the listener publishes through the hub
@@ -104,6 +125,16 @@ public:
     void setTrack(int scene, int track, const TxTrack& t) noexcept;
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
+    // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–4 (AS-1: NOTE
+    // alone; −1 = none), VELOCITY (its lock; OFF = the trigger's), LENGTH (its lock) in frames at `bpm`. trackOut sends
+    // them; the MIDI FX stage takes them as its input (engine/EngineMidiFx.cpp).
+    struct NotePlay
+    {
+        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
+        int velocity = 100;
+        std::int64_t length = 0;
+    };
+    NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
     // ---- audio thread ----
@@ -150,13 +181,22 @@ private:
     void realtime(const DueEvent& d) noexcept;
     void channelMessage(const MidiInEvent& e, int frame) noexcept;
     void note(const MidiInEvent& e, int frame) noexcept;
+    bool keyboardNote(const MidiInEvent& e, int frame) noexcept; // true: a MIDI / AS-1 track listens on the channel
     void controlChange(int ch, int cc, int value, int frame) noexcept;
     void applyCc(int scene, int track, int cc, int value) noexcept;
     void select(int scene, int pattern) noexcept;
     bool trackIs(int track, bool sampleOnly) const noexcept; // SAMPLE (and THRU unless sampleOnly)
     void event(int kind, int track, int scene, int value, float amount) noexcept;
     // MidiOutGen.cpp
+    void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
+    void keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept;
+    void endKeyboardOut(int track, bool send) noexcept; // track −1 = all; send = the Note Offs (else already ended)
+    void markSent() noexcept;                           // the feedback guard's marks of this block's output
+    void midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept; // the MIDI FX stage's notes of MIDI / AS-1 tracks
+    void endHeldFx(std::uint32_t id, std::int64_t at) noexcept;           // a live note's held MIDI FX notes, by noteId
+    void endAllHeldFx() noexcept;                                          // all of them (no output: OUT NOTE/CC off)
+    void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
@@ -200,7 +240,7 @@ private:
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;
     std::int64_t blockStart_ = 0;
     ScalePadHits scalePadHits_ {};
-    std::uint16_t noteMask_ = 0; // tracks that were MIDI / AS-1 last block
+    std::uint16_t audibleNoteMask_ = 0; // unmuted MIDI / AS-1 tracks in the previous block
     struct PadOutput
     {
         std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
@@ -208,19 +248,69 @@ private:
         std::int32_t noteId = 0;
         int track = -1;
         std::uint8_t channel = 0, mode = 0, pressure = 0;
+        // AT ATTACK / AT RELEASE (mod::PressureFollow::eases): the pad's pressure the value eases toward (0–127), the
+        // eased value, and the pad lifted (it eases back to 0, then the entry ends).
+        std::uint8_t target = 0;
+        float level = 0.0f;
+        bool lifted = false;
     };
     std::array<PadOutput, base::kPads> padOutput_ {};
+    // The MIDI IN keys a MIDI / AS-1 track is sending (keyboardOut): the router's note id, the note, the channel and
+    // the ports it went to, so the key's Off ends exactly that note whatever changed since (mapping, setting, type).
+    struct KeyOutput
+    {
+        std::int32_t noteId = 0;
+        int track = -1; // −1 = free
+        std::uint8_t channel = 0, note = 0;
+        std::uint32_t ports = 0;
+    };
+    static constexpr int kMaxKeyOutputs = 64; // = NoteRouter::kMaxHeldMidi (a key is played only when it can pair)
+    std::array<KeyOutput, kMaxKeyOutputs> keyOutput_ {};
+    bool inToNoteTracks_ = true;
+    EchoGuard echo_;
+    // Held MIDI FX notes (len < 0: a live note's chain output), until their Off: the key and channel they sound on.
+    struct HeldFxNote
+    {
+        std::uint32_t id = 0;
+        std::uint32_t ports = 0;
+        std::int16_t key = -1;
+        std::uint8_t channel = 0, track = 0;
+    };
+    static constexpr int kMaxHeldFx = 64;
+    std::array<HeldFxNote, kMaxHeldFx> heldFx_ {};
+    int numHeldFx_ = 0;
     std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
     void publishPadChannelPressure(std::uint32_t ports) noexcept;
+    void sendPolyPressure(const PadOutput& pad, std::uint32_t ports, std::uint8_t value, std::int64_t at) noexcept;
+    void easePadPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};
     int remoteScene_ = -1;
     std::int64_t remoteSceneAt_ = 0;
     float shownTempo_ = 0.0f;
+    struct MixerControlSent
+    {
+        int number = -1, value = -1, channel = -1;
+        std::uint32_t ports = 0;
+    };
+    bool mixerActive_ = false;
+    std::array<std::array<MixerControlSent, 3>, base::kTracks> mixerSent_ {};
+    std::int64_t nextMixerFrame_ = 0;
+    // MOTION RECORD lanes of MIDI rows (engine::mod::MotionPlayer::midiRows): what each track's rows last sent (bit r of
+    // laneValid_ = laneSent_ holds row r, cleared while the row has no lane), the rows the track's sounding note locks
+    // (its step lock wins until the next note), and when a moving lane value may next be sent.
+    struct LaneSent
+    {
+        std::int16_t value = 0;
+        std::int32_t slot = -1;
+    };
+    std::array<std::array<LaneSent, mod::kMidiMotionRows>, base::kTracks> laneSent_ {};
+    std::array<std::uint32_t, base::kTracks> laneValid_ {}, lockedRows_ {};
+    std::int64_t nextLaneFrame_ = 0;
     int lastScene_ = -1;
     std::array<std::int64_t, kMaxPorts> activityAt_ {};
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene
     // change, a Start and a reconnect). PB and AT use controllers 128 and 129.
     std::array<std::array<std::array<std::int16_t, 130>, kChannels>, kMaxPorts> ccCache_ {};
-    std::uint64_t notesIn_ = 0, ccsIn_ = 0, ticksIn_ = 0, ignored_ = 0;
+    std::uint64_t notesIn_ = 0, ccsIn_ = 0, ticksIn_ = 0, ignored_ = 0, echoes_ = 0;
 };
 } // namespace engine::midi_rt

@@ -146,9 +146,10 @@ TEST_CASE("fx.contract: every registered effect in every slot kind and sample ra
                 // VINTAGE PITCH likewise: its wet path is a ≥ 15 ms read delay, and its converters hiss, so the wet
                 // output is never digital silence (the first non-zero sample is noise, not the impulse). TAPE ECHO
                 // too: its wet path is the tape's read delay (its loop filters' denormal guard is not silence either).
+                // PLATE REVERB: its wet signal is the tank's output taps, each behind a delay line.
                 const auto law = static_cast<MixLaw>(d.shell.mixLaw);
                 if (law == MixLaw::DelayPiecewise || law == MixLaw::ReverbPiecewise || d.id == "vpitch" ||
-                    d.id == "tapeecho")
+                    d.id == "tapeecho" || d.id == "platereverb")
                     CHECK((first < 0 || first >= lat->latencySamples()));
                 else
                     CHECK(first == lat->latencySamples());

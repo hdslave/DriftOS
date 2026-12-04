@@ -404,3 +404,122 @@ TEST_CASE("Analog filter mixer encoders keep editing the manual settings under a
     CHECK(board.cutoff == 124);
     CHECK(values.get("afs.drive", 0) == 176);
 }
+
+TEST_CASE("Frame area: SCENE MANAGER's FOLLOW ACTIONS (follow.set and the view)", "[follow]")
+{
+    Rig r;
+    const auto set = [&r](int at, int rule, int field, int value) {
+        return r.cmd("follow.set", at, rule, field << 8 | value);
+    };
+    REQUIRE(set(3 * 16 + 4, -1, 0, 7));  // scene 4 pattern 5: GOTO
+    REQUIRE(set(3 * 16 + 4, -1, 3, 9));  // … pattern 10
+    REQUIRE(set(3 * 16 + 4, 6, 0, 5));   // track 7: RANDOM
+    REQUIRE(set(3 * 16 + 4, 6, 2, 40));  // … 40 %
+    REQUIRE(set(3 * 16, -2, 0, 8));      // scene 4: STOP
+    REQUIRE(set(3 * 16, -2, 4, 1));      // … COUNT in bars
+    REQUIRE(set(3 * 16, -2, 1, 2));      // … every 2 bars
+    CHECK_FALSE(set(3 * 16, -2, 5, 1));  // no such field
+    CHECK_FALSE(set(3 * 16 + 4, -1, 4, 1)); // a pattern counts plays
+    const auto& pat = r.p().scenes[3].patterns[4];
+    CHECK(pat.follow.action == model::FollowAction::Goto);
+    CHECK(pat.follow.target == 9);
+    CHECK(pat.trackFollow[6].action == model::FollowAction::Random);
+    CHECK(pat.trackFollow[6].chance == 40);
+    CHECK(r.p().scenes[3].follow.action == model::FollowAction::Stop);
+    CHECK(r.p().scenes[3].follow.bars);
+
+    const auto& v = r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK(v.scenes[3].follow.action == 8);
+    CHECK(v.scenes[3].follow.count == 2);
+    CHECK(v.scenes[3].follow.bars);
+    CHECK(v.scenes[3].patterns[4].follow.action == 7);
+    CHECK(v.scenes[3].patterns[4].follow.target == 9);
+    CHECK(v.scenes[3].patterns[4].trackFollow[6].chance == 40);
+    CHECK(v.scenes[0].patterns[0].follow.action == 0);
+    REQUIRE(r.cmd("edit.undo"));
+    CHECK(r.p().scenes[3].follow.count == 1);
+}
+
+TEST_CASE("Frame area: SCENE MANAGER's FOLLOW knobs (SHIFT on the PATTERN tab, the TRACK tab)", "[follow]")
+{
+    Rig r;
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    auto& values = r.router.values();
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values,
+                      .commands = [&](const gui::UiCommand& c) { return r.router.command(c); },
+                      .views = [&](std::string_view key) { return r.router.view(key); }});
+    REQUIRE(shell.open("sceneManager"));
+    gui::DrawList draw;
+    const auto frame = [&](double t) {
+        draw.clear();
+        shell.frame(draw, t);
+    };
+    frame(1000);
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto& columns = shell.strip().model().columns;
+    CHECK(columns[2].spec == nullptr); // the base page stays v1's
+    CHECK(columns[3].spec == nullptr);
+
+    // SHIFT held: the focused scene's rule.
+    shell.dispatch({Press, Shift}, 1001);
+    frame(1002);
+    CHECK(shell.strip().model().tab == "FOLLOW");
+    REQUIRE(columns[2].spec != nullptr);
+    CHECK(columns[2].spec->label == "FOLLOW");
+    CHECK(columns[2].valueText == "OFF");
+    CHECK(columns[3].disabled); // OFF: COUNT has nothing to count
+    const auto& scene = r.p().scenes[0];
+    shell.dispatch({Turn, Knob3, 8}, 1003); // OFF → STOP
+    CHECK(scene.follow.action == model::FollowAction::Stop);
+    shell.dispatch({Turn, Knob4, 65}, 1004); // 1 PLAY → on past 64 PLAYS → 2 BARS
+    CHECK(scene.follow.bars);
+    CHECK(scene.follow.count == 2);
+    frame(1005);
+    CHECK(columns[3].valueText == "2 BARS");
+    shell.dispatch({Turn, Knob4, -64}, 1006); // back to 2 PLAYS
+    CHECK_FALSE(scene.follow.bars);
+    CHECK(scene.follow.count == 2);
+    CHECK(scene.patterns[0].follow.action == model::FollowAction::Off);
+
+    // Pushed into the patterns: the focused pattern's rule.
+    shell.dispatch({Release, Shift}, 1007);
+    shell.dispatch({Press, SelectorPush}, 1008);
+    shell.dispatch({Release, SelectorPush}, 1009);
+    shell.dispatch({Press, Shift}, 1010);
+    frame(1011);
+    shell.dispatch({Turn, Knob3, 7}, 1012); // OFF → GOTO
+    shell.dispatch({Turn, Knob6, 4}, 1013); // GOTO 01 → 05
+    CHECK(scene.patterns[0].follow.action == model::FollowAction::Goto);
+    CHECK(scene.patterns[0].follow.target == 4);
+    frame(1014);
+    CHECK(columns[5].valueText == "05");
+    CHECK_FALSE(columns[5].disabled);
+    CHECK(scene.follow.action == model::FollowAction::Stop); // the scene's rule is untouched
+
+    // SHIFT + rotary → the TRACK tab: knobs 3–6 are the chosen track's rule in the playing pattern's number.
+    shell.dispatch({Turn, Selector, 1}, 1015);
+    shell.dispatch({Turn, Selector, 1}, 1016);
+    shell.dispatch({Release, Shift}, 1017);
+    frame(1018);
+    REQUIRE(columns[2].spec != nullptr);
+    CHECK(columns[2].spec->label == "TRACK FOLLOW");
+    CHECK(columns[2].valueText == "--"); // no track chosen yet
+    shell.dispatch({Turn, Knob3, 3}, 1019);
+    CHECK(scene.patterns[0].trackFollow[6].action == model::FollowAction::Off);
+    shell.dispatch({Press, Pad7}, 1020);
+    shell.dispatch({Release, Pad7}, 1021);
+    frame(1022);
+    shell.dispatch({Turn, Knob3, 9}, 1023); // a track's FOLLOW ends at GOTO (no STOP)
+    shell.dispatch({Turn, Knob3, -2}, 1024); // GOTO → RANDOM
+    shell.dispatch({Turn, Knob5, -60}, 1025); // CHANCE 100 → 40 %
+    const auto& track = scene.patterns[0].trackFollow[6];
+    CHECK(track.action == model::FollowAction::Random);
+    CHECK(track.chance == 40);
+    frame(1026);
+    CHECK(columns[2].valueText == "RANDOM");
+    CHECK(columns[4].valueText == "40%");
+    CHECK(columns[5].disabled); // GOTO only for GOTO
+}

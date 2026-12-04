@@ -6,6 +6,7 @@
 // cover it.
 #include "snapshot/Fixture.h"
 
+#include "gui/screens/utility/SettingsColumns.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/core/Touch.h"
@@ -188,24 +189,24 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
          {"PATTERN QUANTIZE", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
-          "RESTART FX LFOS ON PLAY", "MONITOR", "VOLUME", "COUNT IN"}},
+          "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "MONITOR", "VOLUME", "COUNT IN"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
         {"utility.midi",
          {"CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING", "CHANNEL MAPPING RESET", "SONG POSITION",
           "CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING RESET", "SONG POSITION", "CHANNEL MAPPING",
-          "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS"}},
+          "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS", "MIDI IN TO MIDI TRACKS"}},
         {"utility.pads",
          {"VELOCITY", "CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "PAD/BUTTON BRIGHTNESS",
           "MUTE LED BRIGHTNESS", "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE",
-          "STRIP ACTS ON"}},
+          "STRIP ACTS ON", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
           "HEADPHONES", "AFS SEND", "AFS RETURN"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "TOUCH PANEL CALIBRATION"}},
+          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
@@ -223,7 +224,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE"});
+          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS"});
 }
 
 namespace
@@ -290,7 +291,8 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     view.temperature = false; // no sensor: the row is not offered
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
-          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE"});
+          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
+                                    "ANIMATED FX ICONS"});
 }
 
 TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")
@@ -410,4 +412,59 @@ TEST_CASE("snapshot.utility: EXPERIMENTAL tags AUDIO IN sync, an external AUDIO 
     CHECK(tags(fx) == 1);
     fx.values.set("midi.syncSource", 0, 2); // PRO DJ LINK
     CHECK(tags(fx) == 0);
+}
+
+TEST_CASE("snapshot.utility: CHANNEL MAPPING (MIDI IN) names the MIDI / AS-1 track that sends on a row's channel",
+          "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    const auto warnings = [](snapshot::ShellFixture& fx) {
+        std::vector<std::string> v;
+        const auto& dl = fx.settle();
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).ends_with("SENDS HERE"))
+                v.emplace_back(dl.textOf(c));
+        return v;
+    };
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.noteTracks = 1u; // track 1 is a MIDI track: it sends on CH1 (the default map, track n ↔ CHn)
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.channelMapIn"));
+    CHECK(warnings(fx).empty()); // its own IN channel is not a warning (the feedback guard's case)
+    fx.values.set("midi.in.channel", 1, 1); // track 2 listens where track 1 sends
+    const auto one = warnings(fx);
+    REQUIRE(one.size() == 1);
+    CHECK(one[0] == "TRACK 1 SENDS HERE");
+    fx.values.set("midi.out.channel", 0, 0); // track 1's MIDI OUT off
+    CHECK(warnings(fx).empty());
+    fx.values.set("midi.out.channel", 0, 1);
+    view.noteTracks = 0; // track 1 a SAMPLE track: no notes go out
+    CHECK(warnings(fx).empty());
+    view.noteTracks = 1u;
+    CHECK(warnings(fx).size() == 1);
+    fx.values.set("midi.in.channel", 1, 0); // OFF listens nowhere
+    CHECK(warnings(fx).empty());
+}
+
+TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by default", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    snapshot::TableSource values;
+    u::UtilityView view;
+    view.backlight = view.standby = view.touchCalibration = view.temperature = true;
+    view.files = true;
+    CHECK(u::rowLabels("utility.system", values, &view) ==
+          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "FILES",
+                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"});
+    const auto* s = u::findSetting("files.trashAutoEmpty");
+    REQUIRE(s != nullptr);
+    CHECK(s->defaultValue == 0.0f);
+    char text[16];
+    for (const auto& [v, label] : {std::pair {0.0f, "OFF"}, {1.0f, "7 DAYS"}, {2.0f, "30 DAYS"}})
+    {
+        s->column.format(s->column.ctx, v, text, sizeof text);
+        CHECK(std::string(text) == label);
+    }
 }

@@ -3,6 +3,7 @@
 // a sample load adds the pool entry and sets the region in one undo step, unload clears the id.
 #include "domain/FxEdits.h"
 #include "domain/SampleEdits.h"
+#include "domain/SliceEdits.h"
 
 #include "base/FxSlot.h"
 #include "edit/CommandBus.h"
@@ -79,6 +80,48 @@ TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
     REQUIRE(bus.undo());
     CHECK(bus.project().samples.empty());
     CHECK(bus.project().scenes[0].tracks[1].slices.gridCount == 4);
+}
+
+TEST_CASE("domain: trimming rebases playback, slice starts and region locks together", "[domain][sample]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& tr = scene.tracks[0];
+    auto& pat = scene.patterns[0];
+    tr.playback.sample = "original";
+    tr.playback.start = 300;
+    tr.playback.length = 450;
+    tr.playback.loopStart = 410;
+    tr.slices.gridCount = 4;
+    pat.setLock({0, 0, model::LockSlot::Start, 420, model::LockChange::Hold});
+    pat.setLock({1, 0, model::LockSlot::Slice, 2});
+    pat.setLock({2, 0, model::LockSlot::Start, 750, model::LockChange::Hold});
+    pat.setLock({3, 0, model::LockSlot::LoopStart, 900});
+    pat.setLock({1, 1, model::LockSlot::Start, 420});
+    domain::SampleLoad load;
+    load.ref = {"trim", "$Lib/Recordings/trim.wav", "trim", {}};
+    load.frames = 450;
+    REQUIRE(domain::assignTrimmedSample(bus, 0, 0, load, 300, 1000));
+    CHECK(tr.playback.sample == "trim");
+    CHECK(tr.playback.start == 0);
+    CHECK(tr.playback.loopStart == 110);
+    const auto points = domain::slice::slicePoints(tr.slices, 450);
+    REQUIRE(points.count == 2);
+    CHECK(points.start(0) == 0);
+    CHECK(points.start(1) == 200);
+    CHECK(pat.lock(0, 0, model::LockSlot::Start)->value == 120);
+    CHECK(pat.lock(0, 0, model::LockSlot::Start)->change == model::LockChange::Hold);
+    CHECK(pat.lock(1, 0, model::LockSlot::Slice)->value == 1);
+    CHECK(pat.lock(1, 1, model::LockSlot::Start)->value == 420);
+    CHECK(pat.lock(2, 0, model::LockSlot::Start) == nullptr);
+    CHECK(pat.lock(3, 0, model::LockSlot::LoopStart) == nullptr);
+    REQUIRE(bus.undo());
+    CHECK(tr.playback.sample == "original");
+    CHECK(tr.slices.gridCount == 4);
+    REQUIRE(pat.lock(2, 0, model::LockSlot::Start));
+    CHECK(pat.lock(2, 0, model::LockSlot::Start)->value == 750);
+    CHECK(pat.lock(2, 0, model::LockSlot::Start)->change == model::LockChange::Hold);
+    CHECK(pat.lock(0, 0, model::LockSlot::Start)->value == 420);
 }
 
 TEST_CASE("domain: an edited sample keeps the region; DISCARD restores playback and slices", "[domain]")

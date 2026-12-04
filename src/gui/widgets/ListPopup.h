@@ -24,6 +24,7 @@ public:
     bool textKey(TextKey) override;
     bool text(std::string_view utf8) override;
     void cancel() override;
+    void back() override;
 
     int focusedItem() const noexcept; // index into the request's items, -1 = none
     int firstVisibleRow() const noexcept { return first_; }
@@ -44,6 +45,7 @@ private:
     }
     void moveFocus(int detents, bool byGroup);
     void scrollToFocus();
+    void notifyFocus(int before);
     int rowAt(float x, float y) const noexcept;
 
     ListRequest req_;
