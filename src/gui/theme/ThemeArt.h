@@ -14,8 +14,9 @@ namespace gui::theme
 {
 // The backdrop scaled into `bounds` (the canvas).
 void drawFlare(DrawList&, RectF bounds);
-// A crop of the selection print the size of `bounds` (in panel pixels), centred on the print's busiest row. Only
-// `ink`'s alpha is used: pass the palette's bg, so the print fades with the screen.
+// The selection print the size of `bounds` (in panel pixels), about the print's busiest row: a crop of the sheet for
+// an item up to one swoosh wide (185 pixels: a key, a pad), and for a wider one (a row) one broad swoosh across its
+// whole width. Only `ink`'s alpha is used: pass the palette's bg, so the print fades with the screen.
 void drawSelectionInk(DrawList&, RectF bounds, std::uint32_t ink);
 // The knob strip's wash scaled into `bounds` (the knob strip).
 void drawKnobWash(DrawList&, RectF bounds);
