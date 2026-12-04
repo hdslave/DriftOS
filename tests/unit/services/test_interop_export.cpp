@@ -481,6 +481,44 @@ TEST_CASE("stock project sidecar: a TIME STRETCH GRAIN track exports as OFF and 
     CHECK(project->scenes[0].tracks[2].playback.stretch == model::StretchMode::Off);
 }
 
+TEST_CASE("stock project sidecar: a TIME STRETCH WAVE track exports as OFF and comes back WAVE",
+          "[services][interop][sp16x][wave]")
+{
+    auto source = model::newProject();
+    auto& track = source->scenes[0].tracks[6];
+    track.playback.stretch = model::StretchMode::Wave;
+    track.playback.wave = {40, 10, 2, 64, 30, 90};
+    track.lfo.destination = "playback.wave.morph";
+    source->scenes[0].patterns[0].setLock({4, 6, model::LockSlot::WavePosition, 99});
+    source->scenes[0].patterns[0].setLock({4, 6, model::LockSlot::WaveDetune, 5});
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("TIME STRETCH WAVE") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto package = packTree(stock.tree, "WAVE", {});
+    REQUIRE(package);
+    package.value().projectSidecar = std::move(extra.value());
+    auto zip = writePackage(package.value());
+    REQUIRE(zip);
+    auto reread = readPackage(zip.value());
+    REQUIRE(reread);
+    auto& archived = reread.value();
+    auto project = importOf(archived.project);
+    // The stock file alone: OFF, the knobs at their defaults, no WAVE lock.
+    CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::Off);
+    CHECK(project->scenes[0].tracks[6].playback.wave == model::Track {}.playback.wave);
+    CHECK(project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WavePosition) == nullptr);
+    REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::Wave);
+    CHECK(project->scenes[0].tracks[6].playback.wave == track.playback.wave);
+    CHECK(project->scenes[0].tracks[6].lfo.destination == "playback.wave.morph");
+    const auto* position = project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WavePosition);
+    REQUIRE(position != nullptr);
+    CHECK(position->value == 99);
+    REQUIRE(project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::WaveDetune) != nullptr);
+    CHECK(project->scenes[0].tracks[5].playback.stretch == model::StretchMode::Off);
+}
+
 TEST_CASE("export: third inserts and incompatible bus effects are reported", "[services][interop][fx3]")
 {
     auto p = model::newProject();
@@ -712,6 +750,30 @@ TEST_CASE("Tristan inline GRAIN: the flag and the six knobs import; an LFO aimed
     const auto& t1 = project->scenes[0].tracks[1];
     CHECK(t1.playback.stretch == model::StretchMode::Off);
     CHECK(t1.playback.grain[2] == 7);
+}
+
+TEST_CASE("Tristan inline WAVE: the flag and the six knobs import; an LFO aimed at a WAVE knob keeps it",
+          "[tristan-sidecar][wave]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"SceneData0", {}, {
+            {"TrackData0", {}, {{"LfoData", {{"waveOn", Var::ofInt(3)}, {"wavePosition", Var::ofInt(70)},
+                                             {"waveScan", Var::ofInt(-90)}, {"waveFrameSize", Var::ofInt(9)},
+                                             {"waveDetune", Var::ofInt(20)}, {"waveTone", Var::ofInt(300)},
+                                             {"destination2", Var::ofInt(46)}}, {}}}},
+            {"TrackData1", {}, {{"LfoData", {{"waveOn", Var::ofInt(2)}, {"waveMorph", Var::ofInt(7)},
+                                             {"destination2", Var::ofInt(45)}}, {}}}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) >= 2);
+    const auto& t0 = project->scenes[0].tracks[0];
+    CHECK(t0.playback.stretch == model::StretchMode::Wave);
+    CHECK(t0.playback.wave == std::array<int, model::kWaveKnobs> {70, -64, 5, 127, 20, 127}); // clamped; MORPH default
+    CHECK(t0.lfo.destination2 == "playback.wave.morph");
+    // Bit 0 clear: the knobs import, the track keeps its stock TIME STRETCH; FRAME SIZE (45) is no LFO target.
+    const auto& t1 = project->scenes[0].tracks[1];
+    CHECK(t1.playback.stretch == model::StretchMode::Off);
+    CHECK(t1.playback.wave[3] == 7);
+    CHECK(t1.lfo.destination2.find("playback.wave.") == std::string::npos);
 }
 
 TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CCs", "[tristan-sidecar][midi-mix]")

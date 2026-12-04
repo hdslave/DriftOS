@@ -158,6 +158,7 @@ enum class InstallKind : std::uint8_t
     FxPlugin,    // fxbank::FxPlugin of (scene, index = FX slot): a PLUGIN slot's hosted effect (plan §10.2)
     TrackExchange, // bridge::TrackExchange: two tracks of a scene exchanged, with the scene's image, patterns and
                    // motion sets, all applied in one block (TRACK SETTING swap)
+    WaveTable,     // voice::wave::WaveTableRef of (scene, index = track): TIME STRETCH WAVE's table, null = none
 };
 
 struct InstallMsg

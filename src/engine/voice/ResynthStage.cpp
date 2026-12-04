@@ -15,7 +15,9 @@ void ResynthStage::prepare(double engineRate) noexcept
     mode_ = StretchMode::Off;
     tailLen_ = tailPos_ = 0;
     mod_.fill({});
-    modulated_ = false;
+    waveMod_.fill({});
+    modulated_ = waveModulated_ = false;
+    osc_.reset();
 }
 
 void ResynthStage::exchange(ResynthStage& o) noexcept
@@ -31,6 +33,8 @@ void ResynthStage::begin(StretchMode mode, const Head& head) noexcept
         const auto start = static_cast<std::uint32_t>(kernels::indexOf(head.dir > 0 ? head.d : -head.d));
         cloud_.reset((start * 2654435761u) ^ (++notes_ * 40503u));
     }
+    else if (mode_ == StretchMode::Wave)
+        osc_.reset();
 }
 
 void ResynthStage::setModulation(int knob, const mod::ModValue& v) noexcept
@@ -41,6 +45,34 @@ void ResynthStage::setModulation(int knob, const mod::ModValue& v) noexcept
     modulated_ = false;
     for (const auto& m : mod_)
         modulated_ = modulated_ || m.hasOverride || m.offset01 != 0.0f;
+}
+
+void ResynthStage::setWaveModulation(int knob, const mod::ModValue& v) noexcept
+{
+    if (knob < 0 || knob >= kWaveKnobs || ! wave::modulatable(knob))
+        return;
+    waveMod_[static_cast<std::size_t>(knob)] = v;
+    waveModulated_ = false;
+    for (const auto& m : waveMod_)
+        waveModulated_ = waveModulated_ || m.hasOverride || m.offset01 != 0.0f;
+}
+
+wave::Knobs ResynthStage::waveKnobs(const PlaybackParams& note) const noexcept
+{
+    wave::Knobs k {};
+    for (int i = 0; i < wave::kKnobs; ++i)
+    {
+        const float lo = static_cast<float>(wave::knobMin(i)), span = static_cast<float>(wave::knobMax(i)) - lo;
+        float v = note.wave[static_cast<std::size_t>(i)];
+        if (waveModulated_)
+        {
+            const auto& m = waveMod_[static_cast<std::size_t>(i)];
+            if (m.hasOverride || m.offset01 != 0.0f)
+                v = lo + m.apply(std::clamp((v - lo) / span, 0.0f, 1.0f)) * span;
+        }
+        k[static_cast<std::size_t>(i)] = wave::clampKnob(i, static_cast<int>(std::lround(v)));
+    }
+    return k;
 }
 
 grain::Knobs ResynthStage::grainKnobs(const PlaybackParams& note) const noexcept
@@ -65,6 +97,18 @@ bool ResynthStage::render(Head& head, const PlaybackParams& note, float* const o
 {
     if (n <= 0 || ! head.active)
         return head.finished;
+    if (mode_ == StretchMode::Wave) // the head stays; the oscillator at the note's rate (one 256-frame cycle = 1)
+    {
+        if (table_ == nullptr || table_->frames <= 0)
+        {
+            for (int c = 0; c < 2; ++c)
+                std::memset(out[c], 0, static_cast<std::size_t>(n) * sizeof(float));
+            return false;
+        }
+        const double cps = kernels::fromFixed(head.step) / wave::kRefCycle;
+        osc_.render(*table_, waveKnobs(note), static_cast<float>(std::min(cps, 0.5)), rate_, out[0], out[1], n);
+        return false;
+    }
     const double edge0 = kernels::fromFixed(head.stopD - head.d); // frames left to the region's edge (play direction)
     const int got = skipHead(head, n);
     const double edge1 = kernels::fromFixed(head.stopD - head.d);
@@ -155,10 +199,28 @@ int ResynthStage::markGrains(float* pos, float* alpha, int max) const noexcept
 void ResynthStage::marks(ResynthMarks& out, std::int64_t frames) const noexcept
 {
     out.count = 0;
-    out.head = -1.0f;
-    if (mode_ != StretchMode::Grain || frames <= 0)
+    out.head = out.band0 = out.band1 = -1.0f;
+    if (frames <= 0)
         return;
     const double scale = 1.0 / static_cast<double>(frames);
+    if (mode_ == StretchMode::Wave)
+    {
+        const float p = osc_.position();
+        if (table_ == nullptr || table_->frames <= 0 || p < 0.0f)
+            return;
+        // The table position across the frames' starts, and the frame nearest it (the one MORPH 0 plays).
+        const int n = table_->frames, a = std::min(static_cast<int>(p), n - 1), near = static_cast<int>(p + 0.5f) % n;
+        const double at = static_cast<double>(table_->frameStart(a)) +
+                          static_cast<double>(p - static_cast<float>(a)) *
+                              static_cast<double>((a + 1 < n ? table_->frameStart(a + 1) : table_->frameStart(a) + table_->frameLength) -
+                                                  table_->frameStart(a));
+        out.head = static_cast<float>(at * scale);
+        out.band0 = static_cast<float>(static_cast<double>(table_->frameStart(near)) * scale);
+        out.band1 = static_cast<float>(static_cast<double>(table_->frameStart(near) + table_->frameLength) * scale);
+        return;
+    }
+    if (mode_ != StretchMode::Grain)
+        return;
     out.head = static_cast<float>(cloud_.head() * scale);
     const int n = cloud_.grains(out.pos.data(), out.level.data(), ResynthMarks::kGrains);
     for (int i = 0; i < n; ++i)

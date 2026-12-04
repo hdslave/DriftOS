@@ -37,13 +37,15 @@ struct MeterSnapshot
     std::array<std::array<float, 2>, base::kTracks> trackHold {};
     std::array<float, 2> masterHold {}, sendHold {};
 };
-// TIME STRETCH GRAIN's marks of one track's sounding note (PLAYBACK draws them on the waveform): positions 0–1.
+// TIME STRETCH GRAIN's and WAVE's marks of one track's sounding note (PLAYBACK draws them on the waveform): positions
+// 0–1.
 struct GrainMarks
 {
     static constexpr int kGrains = 8; // the cloud's grains per note (engine voice::ResynthMarks)
-    float head = -1.0f;               // the cloud's position; < 0 = none
+    float head = -1.0f;               // the cloud's position (WAVE: the table position); < 0 = none
     int count = 0;                    // live grains
     std::array<float, kGrains> pos {}, level {}; // their read positions and windows (0–1)
+    float band0 = -1.0f, band1 = -1.0f;          // WAVE: the frame nearest the position; < 0 = none
 };
 struct PlayheadSnapshot
 {

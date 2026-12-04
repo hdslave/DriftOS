@@ -64,6 +64,9 @@ struct WaveformModel
     std::span<const std::int64_t> grainFrames{};
     std::span<const float> grainLevels{};
     std::int64_t cloudHead = -1;
+    // TIME STRETCH WAVE (PLAYBACK): the frame the note plays nearest its position (frames, < 0 = none); cloudHead is
+    // the table position.
+    std::int64_t waveFrom = -1, waveTo = -1;
 };
 
 class WaveformEditor

@@ -75,7 +75,7 @@ APP_PARAM(PlaybackPitch, APP_ON(Track, Playback, pitchCents, playback.pitchCents
     .lockSlot = model::LockSlot::Pitch, .modelScale = 100.0)
 APP_PARAM(PlaybackStretch, APP_ON(Track, Playback, stretch, playback.stretch),
     .key = "playback.stretch", .label = "TIME STRETCH", .shortLabel = "STRETCH", .group = "PLAYBACK",
-    .type = ParamType::Enum, .minValue = 0, .maxValue = 3, .enumLabels = kStretchLabels, .flags = kLockable,
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 4, .enumLabels = kStretchLabels, .flags = kLockable,
     .midiCc = 14, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Stretch)
 APP_PARAM(PlaybackLoop, APP_ON(Track, Playback, loop, playback.loop),
     .key = "playback.loop", .label = "LOOP", .shortLabel = "LOOP", .group = "PLAYBACK", .type = ParamType::Bool,
@@ -516,3 +516,29 @@ APP_PARAM(PlaybackGrainSpread, APP_ON(Track, Playback, grain, playback.grain[5])
     .key = "playback.grain.spread", .label = "SPREAD", .shortLabel = "SPREAD", .group = "GRAIN",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 0, .flags = kLockable | kLfoTarget,
     .scope = ParamScope::Track, .lockSlot = model::LockSlot::GrainSpread)
+// ---- TIME STRETCH WAVE (PLAYBACK's SHIFT layer; engine/voice/wave/WaveTable.h): the region as a wavetable. FRAME SIZE
+// rebuilds the table, so it is neither a lock nor a modulation target.
+APP_PARAM(PlaybackWavePosition, APP_ON(Track, Playback, wave, playback.wave[0]),
+    .key = "playback.wave.position", .label = "POSITION", .shortLabel = "POSITION", .group = "WAVE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 0, .flags = kLockable | kLfoTarget,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::WavePosition)
+APP_PARAM(PlaybackWaveScan, APP_ON(Track, Playback, wave, playback.wave[1]),
+    .key = "playback.wave.scan", .label = "SCAN", .shortLabel = "SCAN", .group = "WAVE",
+    .type = ParamType::Integer, .minValue = -64, .maxValue = 63, .defaultValue = 0, .flags = kLockable | kLfoTarget | kBipolar,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::WaveScan)
+APP_PARAM(PlaybackWaveFrameSize, APP_ON(Track, Playback, wave, playback.wave[2]),
+    .key = "playback.wave.frameSize", .label = "FRAME SIZE", .shortLabel = "FRAME", .group = "WAVE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 5, .defaultValue = 0, .enumLabels = kWaveFrameLabels,
+    .scope = ParamScope::Track)
+APP_PARAM(PlaybackWaveMorph, APP_ON(Track, Playback, wave, playback.wave[3]),
+    .key = "playback.wave.morph", .label = "MORPH", .shortLabel = "MORPH", .group = "WAVE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 127, .flags = kLockable | kLfoTarget,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::WaveMorph)
+APP_PARAM(PlaybackWaveDetune, APP_ON(Track, Playback, wave, playback.wave[4]),
+    .key = "playback.wave.detune", .label = "DETUNE", .shortLabel = "DETUNE", .group = "WAVE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 0, .flags = kLockable | kLfoTarget,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::WaveDetune)
+APP_PARAM(PlaybackWaveTone, APP_ON(Track, Playback, wave, playback.wave[5]),
+    .key = "playback.wave.tone", .label = "TONE", .shortLabel = "TONE", .group = "WAVE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 127, .flags = kLockable | kLfoTarget,
+    .scope = ParamScope::Track, .lockSlot = model::LockSlot::WaveTone)

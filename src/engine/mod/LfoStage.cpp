@@ -268,6 +268,9 @@ void TrackModSink::release(int track, params::ParamId dest) noexcept { apply(tra
 static_assert(static_cast<int>(ParamId::PlaybackGrainSpread) - static_cast<int>(ParamId::PlaybackGrainJitter) ==
                   voice::kGrainKnobs - 1,
               "the GRAIN knobs' ParamIds are consecutive, knob order");
+static_assert(static_cast<int>(ParamId::PlaybackWaveTone) - static_cast<int>(ParamId::PlaybackWavePosition) ==
+                  voice::kWaveKnobs - 1,
+              "the WAVE knobs' ParamIds are consecutive, knob order");
 
 bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noexcept
 {
@@ -286,6 +289,14 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
         case ParamId::PlaybackGrainSpread:
             sources_->sample(track).voice().setGrainModulation(
                 static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackGrainJitter), v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackWavePosition: // FRAME SIZE is no target (it rebuilds the table)
+        case ParamId::PlaybackWaveScan:
+        case ParamId::PlaybackWaveMorph:
+        case ParamId::PlaybackWaveDetune:
+        case ParamId::PlaybackWaveTone:
+            sources_->sample(track).voice().setWaveModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackWavePosition), v != nullptr ? *v : ModValue {});
             return true;
         case ParamId::EnvVelocity: sources_->envelopes().setModulation(track, AmpEnvField::Velocity, v); return true;
         case ParamId::EnvAttack: sources_->envelopes().setModulation(track, AmpEnvField::Attack, v); return true;

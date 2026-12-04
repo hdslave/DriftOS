@@ -25,6 +25,9 @@ PlaybackField fieldOfSlot(int slot) noexcept
         default:
             if (slot >= lockslot::GrainFirst && slot < lockslot::GrainFirst + kGrainKnobs)
                 return static_cast<PlaybackField>(static_cast<int>(PlaybackField::GrainJitter) + slot - lockslot::GrainFirst);
+            if (slot >= lockslot::WaveFirst && slot < lockslot::WaveFirst + lockslot::kWaveSlots)
+                return static_cast<PlaybackField>(static_cast<int>(PlaybackField::WavePosition) +
+                                                  lockslot::kWaveKnobOfSlot[slot - lockslot::WaveFirst]);
             return PlaybackField::Count;
     }
 }
@@ -51,6 +54,12 @@ PlaybackField playbackFieldOf(params::ParamId id) noexcept
         case ParamId::PlaybackGrainDensity: return PlaybackField::GrainDensity;
         case ParamId::PlaybackGrainSpray: return PlaybackField::GrainSpray;
         case ParamId::PlaybackGrainSpread: return PlaybackField::GrainSpread;
+        case ParamId::PlaybackWavePosition: return PlaybackField::WavePosition;
+        case ParamId::PlaybackWaveScan: return PlaybackField::WaveScan;
+        case ParamId::PlaybackWaveFrameSize: return PlaybackField::WaveFrameSize;
+        case ParamId::PlaybackWaveMorph: return PlaybackField::WaveMorph;
+        case ParamId::PlaybackWaveDetune: return PlaybackField::WaveDetune;
+        case ParamId::PlaybackWaveTone: return PlaybackField::WaveTone;
         default: return PlaybackField::Count;
     }
 }
@@ -77,7 +86,8 @@ void setField(PlaybackParams& p, PlaybackField field, float value) noexcept
             p.stretch = m <= 0 ? StretchMode::Off
                         : m == 1 ? StretchMode::Resample
                         : m == 2 ? StretchMode::MasterTempo
-                                 : StretchMode::Grain;
+                        : m == 3 ? StretchMode::Grain
+                                 : StretchMode::Wave;
             break;
         }
         case PlaybackField::GrainJitter:
@@ -90,6 +100,19 @@ void setField(PlaybackParams& p, PlaybackField field, float value) noexcept
             const int k = static_cast<int>(field) - static_cast<int>(PlaybackField::GrainJitter);
             const bool speed = field == PlaybackField::GrainSpeed; // −64…63, the others 0–127
             p.grain[static_cast<std::size_t>(k)] = clampf(value, speed ? -64.0f : 0.0f, speed ? 63.0f : 127.0f);
+            break;
+        }
+        case PlaybackField::WavePosition:
+        case PlaybackField::WaveScan:
+        case PlaybackField::WaveFrameSize:
+        case PlaybackField::WaveMorph:
+        case PlaybackField::WaveDetune:
+        case PlaybackField::WaveTone:
+        {
+            const int k = static_cast<int>(field) - static_cast<int>(PlaybackField::WavePosition);
+            const float lo = field == PlaybackField::WaveScan ? -64.0f : 0.0f; // SCAN −64…63, FRAME SIZE 0–5
+            const float hi = field == PlaybackField::WaveScan ? 63.0f : (field == PlaybackField::WaveFrameSize ? 5.0f : 127.0f);
+            p.wave[static_cast<std::size_t>(k)] = clampf(value, lo, hi);
             break;
         }
         case PlaybackField::Count: break;
@@ -133,12 +156,16 @@ PlaybackParams PlaybackLocks::resolve(const PlaybackParams& base, std::uint64_t 
     for (const int slot : lockslot::kPlaybackSlots)
         resolveSlot(p, slot, mask, held_, std::uint64_t {1} << slot, values, change);
     constexpr int kWord = 64; // the slots of one mask word (LockSet::mask, then maskHi)
-    for (int slot = lockslot::GrainFirst; slot < lockslot::GrainFirst + kGrainKnobs; ++slot) // the GRAIN knobs
-    {
-        const bool hi = slot >= kWord;
-        resolveSlot(p, slot, hi ? maskHi : mask, hi ? heldHi_ : held_, std::uint64_t {1} << (slot % kWord), values,
-                    change);
-    }
+    const auto knobs = [&](int first, int count) {
+        for (int slot = first; slot < first + count; ++slot)
+        {
+            const bool hi = slot >= kWord;
+            resolveSlot(p, slot, hi ? maskHi : mask, hi ? heldHi_ : held_, std::uint64_t {1} << (slot % kWord), values,
+                        change);
+        }
+    };
+    knobs(lockslot::GrainFirst, kGrainKnobs);        // the GRAIN knobs
+    knobs(lockslot::WaveFirst, lockslot::kWaveSlots); // the WAVE knobs (no FRAME SIZE)
     return p;
 }
 } // namespace engine::voice

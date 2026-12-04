@@ -360,3 +360,26 @@ TEST_CASE("model codec: a TIME STRETCH GRAIN track, its knobs and their locks ro
     CHECK(model::newProject()->scenes[0].tracks[0].playback.grain
           == std::array<int, model::kGrainKnobs> {0, 32, 40, 80, 0, 0});
 }
+
+TEST_CASE("model codec: a TIME STRETCH WAVE track, its knobs and their locks round trip", "[services][codec][wave]")
+{
+    auto project = model::newProject();
+    auto& playback = project->scenes[1].tracks[9].playback;
+    playback.stretch = model::StretchMode::Wave;
+    playback.wave = {64, -12, 3, 0, 90, 40};
+    auto& pattern = project->scenes[1].patterns[2];
+    pattern.setLock({1, 9, model::LockSlot::WavePosition, 120, model::LockChange::Hold});
+    pattern.setLock({5, 9, model::LockSlot::WaveTone, 30, model::LockChange::Revert});
+    DecodeReport report;
+    const auto restored = roundTrip(*project, report);
+    CHECK(report.warnings.empty());
+    CHECK(restored->scenes[1].tracks[9].playback.stretch == model::StretchMode::Wave);
+    CHECK(restored->scenes[1].tracks[9].playback.wave == playback.wave);
+    REQUIRE(restored->scenes[1].patterns[2].lock(1, 9, model::LockSlot::WavePosition) != nullptr);
+    CHECK(restored->scenes[1].patterns[2].lock(1, 9, model::LockSlot::WavePosition)->value == 120);
+    REQUIRE(restored->scenes[1].patterns[2].lock(5, 9, model::LockSlot::WaveTone) != nullptr);
+    CHECK(*restored == *project);
+    // A project without the field (written before WAVE) reads the knobs' defaults.
+    CHECK(model::newProject()->scenes[0].tracks[0].playback.wave
+          == std::array<int, model::kWaveKnobs> {0, 0, 0, 127, 0, 127});
+}

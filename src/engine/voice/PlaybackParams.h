@@ -40,14 +40,16 @@ struct Region // PLY-001: frame positions within the sample; end = start + lengt
 };
 
 inline constexpr int kGrainKnobs = model::kGrainKnobs; // JITTER SPEED SIZE DENSITY SPRAY SPREAD
+inline constexpr int kWaveKnobs = model::kWaveKnobs;   // POSITION SCAN FRAME SIZE MORPH DETUNE TONE
 
 struct PlaybackParams // [scene][track] block, ParamChange target
 {
     Region region {};
     float pitchCents = 0.0f;
     bool bypass = false;                       // PLY-044: silent, settings kept
-    StretchMode stretch = StretchMode::Off;    // TIME STRETCH: OFF / RESAMPLE / MASTER TEMPO / GRAIN
+    StretchMode stretch = StretchMode::Off;    // TIME STRETCH: OFF / RESAMPLE / MASTER TEMPO / GRAIN / WAVE
     std::array<float, kGrainKnobs> grain {0.0f, 32.0f, 40.0f, 80.0f, 0.0f, 0.0f}; // GRAIN knobs (model::Playback)
+    std::array<float, kWaveKnobs> wave {0.0f, 0.0f, 0.0f, 127.0f, 0.0f, 127.0f};   // WAVE knobs (model::Playback)
 };
 
 // The parameters the voice implements, as one enum for the engine's parameter switch.
@@ -67,6 +69,12 @@ enum class PlaybackField : std::uint8_t
     GrainDensity,
     GrainSpray,
     GrainSpread,
+    WavePosition, // … WaveTone: wave[0 … 5]
+    WaveScan,
+    WaveFrameSize,
+    WaveMorph,
+    WaveDetune,
+    WaveTone,
     Count // not a playback parameter
 };
 
@@ -102,6 +110,10 @@ constexpr int Start = of(model::LockSlot::Start), LoopStart = of(model::LockSlot
 constexpr int kPlaybackSlots[] = {Start, LoopStart, Length, Pitch, TimeStretch, Loop, Reverse};
 constexpr int GrainFirst = of(model::LockSlot::GrainJitter); // the GRAIN knobs' slots, knob order (61–66)
 static_assert(of(model::LockSlot::GrainSpread) == GrainFirst + kGrainKnobs - 1, "the GRAIN slots are consecutive");
+// The WAVE knobs' slots (FRAME SIZE has none): slot → knob index (model::Playback::wave).
+constexpr int WaveFirst = of(model::LockSlot::WavePosition), kWaveSlots = 5;
+constexpr int kWaveKnobOfSlot[kWaveSlots] = {0, 1, 3, 4, 5}; // POSITION SCAN · MORPH DETUNE TONE
+static_assert(of(model::LockSlot::WaveTone) == WaveFirst + kWaveSlots - 1, "the WAVE slots are consecutive");
 } // namespace lockslot
 
 enum class LockChange : std::uint8_t
@@ -116,7 +128,7 @@ enum class LockChange : std::uint8_t
 class PlaybackLocks
 {
 public:
-    // mask: bit s = slot s locked; maskHi: bit s − 64 = slot s ≥ 64 locked (GRAIN knobs); values / change
+    // mask: bit s = slot s locked; maskHi: bit s − 64 = slot s ≥ 64 locked (GRAIN, WAVE knobs); values / change
     // indexed by slot (LockSet layout); null pointers = no locks.
     PlaybackParams resolve(const PlaybackParams& base, std::uint64_t mask, const float* values,
                            const std::uint8_t* change, std::uint64_t maskHi = 0) noexcept;

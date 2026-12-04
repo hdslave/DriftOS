@@ -107,18 +107,21 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     to.midiScale.drumNotes = from.midiScale.drumNotes;
     if (from.midiScale.type == model::scales::kDrumMap)
         to.midiScale.type = from.midiScale.type;
-    // TIME STRETCH GRAIN: the stock file says Off; the mode and its knobs live here.
-    if (from.playback.stretch == model::StretchMode::Grain)
+    // TIME STRETCH GRAIN and WAVE: the stock file says Off; the mode and its knobs live here.
+    if (from.playback.stretch == model::StretchMode::Grain || from.playback.stretch == model::StretchMode::Wave)
         to.playback.stretch = from.playback.stretch;
     to.playback.grain = from.playback.grain;
-    if (from.lfo.destination.starts_with("playback.grain.")) // a GRAIN knob has no stock LFO destination id
+    to.playback.wave = from.playback.wave;
+    if (from.lfo.destination.starts_with("playback.grain.") || // a GRAIN or WAVE knob has no stock LFO destination id
+        from.lfo.destination.starts_with("playback.wave."))
         to.lfo.destination = from.lfo.destination;
 }
 
 bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
 {
     return (s >= model::LockSlot::Fx3P1 && s <= model::LockSlot::Fx3P6) ||
-           (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread);
+           (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread) ||
+           (s >= model::LockSlot::WavePosition && s <= model::LockSlot::WaveTone);
 }
 
 void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)

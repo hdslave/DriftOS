@@ -212,6 +212,7 @@ void TrackVoice::updateRate() noexcept
     {
         case StretchMode::Off:
         case StretchMode::Grain: // the note's rate moves the play position and sets the grains' speed
+        case StretchMode::Wave:  // … or the oscillator's pitch
             if (c != appliedCents_)
             {
                 appliedCents_ = c;
@@ -317,7 +318,7 @@ void TrackVoice::apply(const Event& e) noexcept
         step = stepForRate(appliedRate_);
     }
     beginHead(main_, sample_, note_.region, step, quality_);
-    if (playMode_ == StretchMode::Grain)
+    if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
         resynth_.begin(playMode_, main_);
 }
 
@@ -335,7 +336,7 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
         bool drained = false;
         if (stretched) // the head feeds the stretcher; the region ends when its output has played out
             drained = stretch_.render(main_, d, m, scratchB);
-        else if (resynth) // GRAIN: the head only moves; the cloud is the sound
+        else if (resynth) // GRAIN: the head only moves, the cloud is the sound; WAVE: the oscillator
             drained = resynth_.render(main_, note_, d, m);
         else
             renderHead(main_, d, m, scratchB); // a fade ending inside the range: applyGain zeroes the rest

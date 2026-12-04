@@ -243,6 +243,11 @@ std::string modulationTarget(int id)
         case 40: return "playback.grain.density";
         case 41: return "playback.grain.spray";
         case 42: return "playback.grain.spread";
+        case 43: return "playback.wave.position"; // 43–48: SP-16 APP's WAVE knobs (45, FRAME SIZE, is never a target)
+        case 44: return "playback.wave.scan";
+        case 46: return "playback.wave.morph";
+        case 47: return "playback.wave.detune";
+        case 48: return "playback.wave.tone";
         default: break;
     }
     const auto slot = id / 100;
@@ -467,6 +472,21 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                     }
                 if ((integer(lfo, "grainOn") & 1) != 0)
                     track.playback.stretch = model::StretchMode::Grain;
+                ++applied;
+            }
+            if (property(lfo, "waveOn") != nullptr) // TIME STRETCH WAVE: on LfoData too, GRAIN's way
+            {
+                // waveOn bit 0 = the track plays WAVE (SP-16 APP switches GRAIN off when WAVE goes on); the knobs in
+                // this port's order.
+                constexpr std::string_view kWaveProps[] = {"wavePosition", "waveScan",   "waveFrameSize",
+                                                           "waveMorph",    "waveDetune", "waveTone"};
+                static_assert(std::size(kWaveProps) == model::kWaveKnobs);
+                constexpr int kLo[] = {0, -64, 0, 0, 0, 0}, kHi[] = {127, 63, 5, 127, 127, 127};
+                for (std::size_t k = 0; k < std::size(kWaveProps); ++k)
+                    if (property(lfo, kWaveProps[k]) != nullptr)
+                        track.playback.wave[k] = std::clamp(integer(lfo, kWaveProps[k]), kLo[k], kHi[k]);
+                if ((integer(lfo, "waveOn") & 1) != 0)
+                    track.playback.stretch = model::StretchMode::Wave;
                 ++applied;
             }
             if (property(lfo, "destination2") != nullptr)

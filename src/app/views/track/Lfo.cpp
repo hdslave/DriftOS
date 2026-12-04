@@ -76,7 +76,8 @@ struct LfoPart
         k = k << 8 | static_cast<std::uint64_t>(t.type);
         for (const auto& fx : t.insertFx)
             k = k << 9 | (static_cast<std::uint64_t>(fx.type) << 1) | (fx.sync ? 1u : 0u);
-        return k << 1 | (t.playback.stretch == model::StretchMode::Grain ? 1u : 0u); // the GRAIN knobs' rows
+        k = k << 1 | (t.playback.stretch == model::StretchMode::Grain ? 1u : 0u); // the GRAIN knobs' rows
+        return k << 1 | (t.playback.stretch == model::StretchMode::Wave ? 1u : 0u);  // the WAVE knobs' rows
     }
 
     std::string_view fxKey(const model::Track& t, int unit, int k) const
@@ -103,6 +104,8 @@ struct LfoPart
                     continue;
                 if (p.group == "GRAIN" && t.playback.stretch != model::StretchMode::Grain)
                     continue; // the GRAIN knobs: on GRAIN tracks
+                if (p.group == "WAVE" && t.playback.stretch != model::StretchMode::Wave)
+                    continue; // the WAVE knobs: on WAVE tracks
                 int unit = 0, k = 0;
                 if (fxKnobOf(i, unit, k))
                     continue; // FX rows come by slot

@@ -12,9 +12,11 @@ enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin };
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps
-// GRAIN plays the sample as a cloud of short windowed grains (engine/voice/grain/GrainCloud.h).
-enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo, Grain };
+// GRAIN plays the sample as a cloud of short windowed grains (engine/voice/grain/GrainCloud.h); WAVE plays its region
+// as a wavetable (engine/voice/wave/WaveTable.h).
+enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo, Grain, Wave };
 inline constexpr int kGrainKnobs = 6; // TIME STRETCH GRAIN's knobs (PLAYBACK's SHIFT layer; Playback::grain)
+inline constexpr int kWaveKnobs = 6;  // TIME STRETCH WAVE's knobs (PLAYBACK's SHIFT layer; Playback::wave)
 enum class EnvelopeCurve : std::uint8_t { Linear, Curve };
 enum class EffectType : std::uint8_t
 {
@@ -142,6 +144,11 @@ enum class LockSlot : std::uint8_t
     GrainDensity,
     GrainSpray,
     GrainSpread,
+    WavePosition, // the WAVE knobs but FRAME SIZE (playback.wave.*; FRAME SIZE rebuilds the table: no lock)
+    WaveScan,
+    WaveMorph,
+    WaveDetune,
+    WaveTone,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);

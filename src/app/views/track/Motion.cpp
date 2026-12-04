@@ -72,6 +72,7 @@ struct MotionPart
         view.lanes = domain::lockedSlots(pat, t, &view.stepsMask, &view.lanesHi);
         const bool midi = midiType(track.type);
         const bool grain = track.playback.stretch == model::StretchMode::Grain;
+        const bool wave = track.playback.stretch == model::StretchMode::Wave;
         for (int s = 0; s < model::kLockSlotCount; ++s)
         {
             if (const int unit = model::fxLockUnit(static_cast<model::LockSlot>(s)); unit >= 0)
@@ -98,6 +99,8 @@ struct MotionPart
             if (midiKey != midi || (chordNote && track.type == model::TrackType::As1))
                 continue;
             if (spec->group == "GRAIN" && ! grain && ! view.lane(s)) // the GRAIN knobs: on GRAIN tracks (or recorded)
+                continue;
+            if (spec->group == "WAVE" && ! wave && ! view.lane(s)) // the WAVE knobs: on WAVE tracks (or recorded)
                 continue;
             slots.push_back({s, spec->key, spec->group});
         }
