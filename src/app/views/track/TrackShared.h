@@ -69,4 +69,5 @@ void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
 void registerMidiGuides(UiRouter&, Shared&);
 void registerSampling(UiRouter&, Shared&);
 void registerSendHint(UiRouter&, Shared&); // a toast when a SEND AMOUNT modulation cannot be heard (SendHint.cpp)
+void registerTrackLive(UiRouter&, Shared&); // the heard VOLUME, PAN, SEND and PITCH as live values (TrackLive.cpp)
 } // namespace app::track

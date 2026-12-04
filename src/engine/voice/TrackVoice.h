@@ -73,6 +73,7 @@ public:
     void stopPlayback(bool loopsOnly) noexcept;            // block start, before new triggers
     void setModCents(int source, float cents) noexcept;   // ModSource index
     void setPitchModulation(const mod::ModValue& modulation) noexcept { pitchModulation_ = modulation; }
+    const mod::ModValue& pitchModulation() const noexcept { return pitchModulation_; } // the UI's heard PITCH
     float modCents(int source) const noexcept;
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
     // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.

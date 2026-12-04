@@ -109,7 +109,14 @@ bool UiRouter::Values::columnDisabled(std::string_view key, std::uint16_t scope)
 bool UiRouter::Values::liveOf(std::string_view key, std::uint16_t scope, float& value) const
 {
     const auto* s = find(key);
-    return s != nullptr && s->liveOf(key, scope, value);
+    if (s != nullptr && s->liveOf(key, scope, value))
+        return true;
+    // A layer with no keys of its own (spec() null) may still report live values of other keys: the catalogue's
+    // heard track values (app/views/track/TrackLive.cpp).
+    for (const auto* l : owned)
+        if (l != s && l->liveOf(key, scope, value))
+            return true;
+    return false;
 }
 
 std::uint32_t UiRouter::Values::liveSerial() const

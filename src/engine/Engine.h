@@ -45,6 +45,7 @@
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/mix/PeakHold.h"
 #include "engine/mix/TrackSlot.h"
+#include "engine/mix/TrackLive.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/MotionPlayer.h"
@@ -162,6 +163,8 @@ struct UiFeed
     std::array<float, kTracks> xfadeGain {};
     // The selected track's FX inserts as heard (the knobs' live markers and the effect pictures; FxInsertLive).
     fxbank::FxInsertLive fxInserts {};
+    // Every track's VOLUME, PAN, SEND and PITCH as heard (the docks' and the MIXER strips' live marks; TrackLive).
+    mix::TrackLive trackLive {};
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 

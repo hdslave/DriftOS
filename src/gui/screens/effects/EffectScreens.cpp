@@ -44,6 +44,7 @@
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/EffectIcon.h"
+#include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/OptionSelector.h"
 #include "gui/widgets/PresetBrowser.h"
 #include "gui/widgets/Segmented.h"
@@ -137,17 +138,16 @@ void knobGlyph(DrawList& dl, const tk::Palette& p, float cx, float cy, float pos
     glyph::line(dl, cx + 8 * pc, cy + 8 * ps, cx + 22 * pc, cy + 22 * ps, 3, p.text1);
 }
 
-// The live marker (the value the effect hears now, moved by a modulation or a step lock off the set value): a mod-ink
-// dot on the value arc at `live`, in a soft halo; nothing while it sits on the set position `pos`.
+// The live marker (the value the effect hears now, moved by a modulation, a step lock or a motion lane off the set
+// value): the accent dot of gui/widgets/LiveMarks.h on the value arc at `live`; nothing while it sits on the set
+// position's arc step `pos`.
 void liveDot(DrawList& dl, const tk::Palette& p, float cx, float cy, float pos, float live)
 {
     const auto& t = arcTable();
     const int at = static_cast<int>(std::lround(std::clamp(live, 0.0f, 1.0f) * kArcSteps));
     if (at == static_cast<int>(std::lround(std::clamp(pos, 0.0f, 1.0f) * kArcSteps)))
         return;
-    const float x = cx + kArcR * t.c[static_cast<std::size_t>(at)], y = cy + kArcR * t.s[static_cast<std::size_t>(at)];
-    dl.fill({x - 7, y - 7, 14, 14}, theme::withOpacity(p.mod, 0.35f), 7);
-    dl.fill({x - 4, y - 4, 8, 8}, p.mod, 4);
+    live::dot(dl, p, cx + kArcR * t.c[static_cast<std::size_t>(at)], cy + kArcR * t.s[static_cast<std::size_t>(at)]);
 }
 
 // The bus page MASTER/SEND FX opens on: the page last shown (SEND first).

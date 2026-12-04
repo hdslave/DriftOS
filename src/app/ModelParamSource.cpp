@@ -103,7 +103,7 @@ bool ModelParamSource::lockOf(std::string_view key, std::uint16_t scope, int ste
 
 bool ModelParamSource::liveOf(std::string_view key, std::uint16_t scope, float& value) const
 {
-    return params::find(key) == nullptr && fallback_ != nullptr && fallback_->liveOf(key, scope, value);
+    return fallback_ != nullptr && fallback_->liveOf(key, scope, value);
 }
 
 void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int step, float value)

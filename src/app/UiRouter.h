@@ -104,6 +104,7 @@ public:
     //   addValues(prefix, source)  every key starting with `prefix` (e.g. "afs."), longest prefix first;
     //   addValues(source)          the keys the layer's spec() knows (FX knobs and options, seq.triggerType, browse.*),
     //                              asked in registration order after the prefix layers.
+    //                              A layer whose spec() knows no key is asked for live values only (liveOf).
     void addValues(std::string_view prefix, gui::ParamSource* source);
     void addValues(gui::ParamSource* layer) { values_.owned.push_back(layer); }
     // The layers as one ParamSource whose unknown keys go to `fallback` (null: unknown).

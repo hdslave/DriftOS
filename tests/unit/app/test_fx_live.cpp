@@ -18,6 +18,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace
@@ -35,7 +36,7 @@ struct Rig
     std::array<const float*, engine::Engine::kInputs> in {};
     double now = 0;
 
-    Rig()
+    explicit Rig(std::unique_ptr<model::Project> project = nullptr) : bus(std::move(project))
     {
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& pr) { host.sync().apply(c, pr); });
         host.sync().installProject(bus.project());
@@ -141,7 +142,7 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
     float v = -1.0f;
     REQUIRE(values.liveOf(key, scope, v)); // a live parameter, not moved: the knob's own value
     CHECK(v == values.get(key, scope));
-    CHECK_FALSE(values.liveOf("track.volume", scope, v)); // not an FX knob
+    CHECK_FALSE(values.liveOf("track.mute", scope, v)); // neither an FX knob nor a heard track value
     const auto serial = values.liveSerial();
 
     // A step lock on every knob of FX1 (as the sequencer applies one; the engine is not running here).
@@ -171,4 +172,57 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
         r.run(1);
     REQUIRE(values.liveOf(key, scope, v));
     CHECK(v == values.get(key, scope));
+}
+
+TEST_CASE("fx live: an FX knob's motion lane moves its live value while it plays", "[app][fx][fx-live][motion]")
+{
+    struct Case
+    {
+        int slot; // FxSlot order: FX1, FX2, SEND, MASTER, FX3
+        const char* key;
+    };
+    for (const auto& c : {Case {0, "fx1.p1"}, Case {1, "fx2.p1"}, Case {4, "fx3.p1"}})
+    {
+        CAPTURE(c.key);
+        auto project = model::newProject();
+        model::MotionLane lane; // the insert's first knob on track 1 at 0.9 throughout
+        lane.param = c.key;
+        lane.pattern = 0;
+        lane.points = {{0.0, 0.9, {}}};
+        project->scenes[0].tracks[0].motion.push_back(lane);
+        Rig r(std::move(project));
+        const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+        REQUIRE(sel != nullptr);
+        const int comp = choiceOf(*sel, "compressor");
+        REQUIRE(comp > 0);
+        REQUIRE(r.cmd("fx.select", c.slot, 0, comp)); // track 1 (scene 1): the selected track without a shell
+        r.run(4);
+        const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
+        REQUIRE(slots != nullptr);
+        auto& values = r.router.values();
+        constexpr std::uint16_t scope = 0;
+        // The knobs whose effect hears 0.9 while their own value is another.
+        const auto moved = [&] {
+            int n = 0;
+            for (const auto k : slots->slots[static_cast<std::size_t>(c.slot)].columns)
+                if (float v = 0; ! k.empty() && values.liveOf(k, scope, v))
+                    n += v == Catch::Approx(0.9f).margin(0.002) && values.get(k, scope) != Catch::Approx(0.9f) ? 1 : 0;
+            return n;
+        };
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(moved() == 0); // stopped: the lane does not play
+        const auto serial = values.liveSerial();
+
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(values.liveSerial() != serial);
+        CHECK(moved() == 1); // the lane's knob: its marker follows the recording
+
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(moved() == 0);
+    }
 }

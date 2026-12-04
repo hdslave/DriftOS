@@ -2,6 +2,7 @@
 
 #include "dsp/BlockOps.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -270,5 +271,16 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     else if (voice_.mainActive() && bank_->finished(lane_))
         voice_.stop(0, 0.1f); // the envelope ended (silent from here): free the voice next block
     return true;
+}
+
+float SampleInstrument::heardPitchCents() const noexcept
+{
+    const auto& m = voice_.pitchModulation();
+    if (! m.hasOverride && m.offset01 == 0.0f)
+        return basePitch_;
+    // The voice's law (TrackVoice::matrixPitchOffset) on the track's base rather than the sounding note's.
+    constexpr float span = 2.0f * voice::kMaxPitchCents;
+    const float position = std::clamp((basePitch_ + voice::kMaxPitchCents) / span, 0.0f, 1.0f);
+    return m.apply(position) * span - voice::kMaxPitchCents;
 }
 } // namespace engine::sources

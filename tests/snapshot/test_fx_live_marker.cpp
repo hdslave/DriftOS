@@ -1,8 +1,9 @@
 // The knobs' live markers (ParamSource::liveOf; in the app the engine's UiFeed::fxInserts through the FX key layer):
-// the effect panel's knob glyph gets a mod-ink dot on its arc at the value the effect hears now, and the strip
-// column (the FX page's and TRACK MENU's FX dock) a mod tick on its value track; the readout stays the set value. A
-// change of the live serial redraws; nothing is drawn while the live value sits on the knob's own or while a held
-// step shows its locks. No reference frame changes: without live values nothing is added.
+// the effect panel's knob glyph gets an accent dot on its arc at the value the effect hears now, and the strip
+// column (the FX page's and TRACK MENU's FX dock) an accent tick on its value track (gui/widgets/LiveMarks.h, as the
+// track values' marks); the readout stays the set value. A change of the live serial redraws; nothing is drawn while
+// the live value sits on the knob's own or while a held step shows its locks. No reference frame changes: without
+// live values nothing is added.
 #include "gui/screens/effects/FxView.h"
 #include "snapshot/Fixture.h"
 
@@ -38,19 +39,19 @@ struct Panel
     }
 };
 
-// Fills of the mod ink, w × h, with their top inside [y0, y1].
-int modFills(const gui::DrawList& dl, float w, float h, float y0, float y1)
+// Fills of the accent, w × h, with their top inside [y0, y1].
+int accentFills(const gui::DrawList& dl, float w, float h, float y0, float y1)
 {
     int n = 0;
     for (const auto& c : dl.commands())
-        n += c.op == gui::DrawCmd::Op::Fill && c.argb == gui::tokens::dark.mod && c.rect.w == w && c.rect.h == h &&
+        n += c.op == gui::DrawCmd::Op::Fill && c.argb == gui::tokens::dark.accent && c.rect.w == w && c.rect.h == h &&
                      c.rect.y >= y0 && c.rect.y <= y1
                  ? 1
                  : 0;
     return n;
 }
-int knobDots(const gui::DrawList& dl) { return modFills(dl, 8, 8, 500, 590); }  // on the knob arc (y 548 ± 33)
-int stripTicks(const gui::DrawList& dl) { return modFills(dl, 4, 12, 724, 744); } // on the strip's value track
+int knobDots(const gui::DrawList& dl) { return accentFills(dl, 8, 8, 500, 590); }  // on the knob arc (y 548 ± 33)
+int stripTicks(const gui::DrawList& dl) { return accentFills(dl, 4, 12, 724, 744); } // on the strip's value track
 } // namespace
 
 TEST_CASE("fx live marker: the knob and its strip column show the value the effect hears", "[snapshot][fx][fx-live]")
