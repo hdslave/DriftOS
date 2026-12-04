@@ -270,3 +270,48 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
     CHECK(instrument.calls == 128);
     CHECK(fj.forks() > 0);
 }
+
+TEST_CASE("forkjoin.tracks: a fixed partition still keeps a hosted instrument on the audio thread", "[engine][forkjoin]")
+{
+    struct ProbeInstrument final : engine::sources::InstrumentSource
+    {
+        void push(const engine::notes::NoteEvent&) noexcept override {}
+        void allNotesOff(int) noexcept override {}
+        bool sounding() const noexcept override { return true; }
+        bool render(const engine::BlockContext&, float*, float*) noexcept override
+        {
+            onCaller &= std::this_thread::get_id() == caller;
+            ++calls;
+            return false;
+        }
+        std::thread::id caller = std::this_thread::get_id();
+        bool onCaller = true;
+        unsigned calls = 0;
+    } instrument;
+    voicetest::TestBuffer buf(noise(32768, 5u), noise(32768, 11u));
+    Side one(buf), two(buf);
+    constexpr int kHostedTrack = engine::kTracks - 1; // in the default helper partition (tracks 9-16)
+    REQUIRE(((TrackSlots::kDefaultHelperTracks >> kHostedTrack) & 1u) != 0);
+    for (auto* side : {&one, &two})
+        side->rig->sources.setType(kHostedTrack, engine::notes::TrackType::Plugin);
+    two.rig->sources.setInstrument(kHostedTrack, &instrument, false);
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    two.slots.setForkJoin(&fj);
+    bool identical = true;
+    for (int block = 0; block < 64; ++block)
+    {
+        one.block(block);
+        two.block(block);
+        identical &= one.b->activeTracks == two.b->activeTracks;
+        identical &= same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus);
+    }
+    fj.stop();
+    helper.join();
+    CHECK(identical);
+    CHECK(instrument.onCaller);
+    CHECK(instrument.calls == 64);
+    CHECK(fj.forks() == 64); // the other helper tracks still went to the helper
+}

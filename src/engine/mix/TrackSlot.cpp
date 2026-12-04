@@ -45,6 +45,26 @@ void TrackSlots::wakeHelper() noexcept
         forkJoin_->wake();
 }
 
+bool TrackSlots::hostsPlugin(int track) noexcept
+{
+    if (sources_ != nullptr && (sources_->instrument(track) != nullptr || sources_->fadingInstruments(track) != 0 ||
+                                sources_->type(track) == notes::TrackType::Plugin))
+        return true;
+    if (fx_ != nullptr)
+        for (int slot = 0; slot < fxbank::kInsertUnits; ++slot)
+            if (fx_->plugin(fxbank::insertSlot(track, slot)) != nullptr)
+                return true;
+    return false;
+}
+
+std::uint32_t TrackSlots::hostedTracks() noexcept
+{
+    std::uint32_t mask = 0;
+    for (int track = 0; track < kTracks; ++track)
+        mask |= hostsPlugin(track) ? 1u << track : 0u;
+    return mask;
+}
+
 std::uint32_t TrackSlots::chooseHelperTracks() noexcept
 {
     constexpr unsigned kNewTrackUs = 20;
@@ -60,23 +80,18 @@ std::uint32_t TrackSlots::chooseHelperTracks() noexcept
     {
         const auto i = static_cast<std::size_t>(track);
         const auto bit = 1u << track;
-        const bool hosted = sources_ != nullptr &&
-                            (sources_->instrument(track) != nullptr || sources_->fadingInstruments(track) != 0 ||
-                             sources_->type(track) == notes::TrackType::Plugin);
-        bool hostedFx = false;
-        if (fx_ != nullptr)
-            for (int slot = 0; slot < fxbank::kInsertUnits; ++slot)
-                hostedFx |= fx_->plugin(fxbank::insertSlot(track, slot)) != nullptr;
-        const bool busy = hosted || hostedFx || (keepAlive_ & bit) != 0 ||
+        const bool hosted = hostsPlugin(track);
+        const bool busy = hosted || (keepAlive_ & bit) != 0 ||
                           (sources_ != nullptr && (sources_->sounding(track) ||
-                                                   sources_->sample(track).voice().hasPendingEvents())) ||
+                                                   sources_->sample(track).voice().hasPendingEvents() ||
+                                                   sources_->sample(track).hasPendingStarts())) ||
                           (fx_ != nullptr && ! fx_->insertIdle(track));
         if (! busy)
             continue;
         const auto weight = costUs_[i] == 0 ? kNewTrackUs : costUs_[i];
         total += weight;
         weights[i] = weight;
-        if ((serial_ & bit) != 0 || hosted || hostedFx)
+        if ((serial_ & bit) != 0 || hosted)
         {
             caller += weight;
             continue;
@@ -125,7 +140,7 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks) noexcept
         mixer_->beginTracks(b);
     if (forkJoin_ != nullptr)
     {
-        const auto mask = adaptive_ ? chooseHelperTracks() : helper_ & ~serial_;
+        const auto mask = adaptive_ ? chooseHelperTracks() : helper_ & ~serial_ & ~hostedTracks();
         previousHelper_ = mask;
         forkJoin_->run(&TrackSlots::job, this, kAllTracks & ~mask, mask);
     }

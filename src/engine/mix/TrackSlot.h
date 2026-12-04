@@ -8,7 +8,8 @@
 //                   (none = all here); then BlockBuffers::activeTracks from the per-track results and Mixer::endTracks
 //                   (main / send bus in track order). The output does not depend on the partition or the threads.
 //
-// Fixed partitions are used by the parity checks. The unit can opt into cost-based partitioning of native tracks.
+// Fixed partitions are used by the parity checks. The unit can opt into cost-based partitioning of native tracks. In
+// both, tracks that host a plug-in (hostsPlugin) and the serial tracks (the analog filter's) stay on the audio thread.
 #pragma once
 
 #include "engine/BlockBuffers.h"
@@ -73,6 +74,10 @@ public:
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
+    // A hosted instrument (or the tail of one), a PLUGIN track or a hosted insert: such a track renders on the audio
+    // thread in every partition, so a plug-in's process-wide state is never used from two cores at once.
+    bool hostsPlugin(int track) noexcept;
+    std::uint32_t hostedTracks() noexcept;
     std::uint32_t chooseHelperTracks() noexcept;
 
     sources::SourceBank* sources_ = nullptr;
