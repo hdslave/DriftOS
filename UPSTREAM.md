@@ -43,6 +43,22 @@ output bits as the code it replaces unless its row says otherwise. None has been
 | [Disk streaming](https://github.com/labestiaroot/livesp16/commit/dff38fb8) | Not taken. It is not connected to playback. |
 | [GLES2 VBO ring](https://github.com/labestiaroot/livesp16/commit/ccbc1a07), [split shaders](https://github.com/labestiaroot/livesp16/commit/459930c5), [`/dev/fb0` resize for flipping](https://github.com/labestiaroot/livesp16/commit/20c5ad87) and [`/dev/fb1` overlay](https://github.com/labestiaroot/livesp16/commit/ed1c5fda) | Not taken. No gain has been measured. Resizing `/dev/fb0` at run time and adding a second user of `/dev/fb1` both need a unit test first. |
 
+### Comparison document: hardware, real-time and storage changes
+
+labestia's comparison of freesp16 and LiveSP16 was checked against this tree with LiveSP16 main at
+[`21460690`](https://github.com/labestiaroot/livesp16/commit/21460690), which adds no performance code after
+`a4189766`. It names no further speed or memory change to port. What it lists beyond the table above is hardening:
+
+| Comparison item | Status in hdslaveOS-SP16 |
+| --- | --- |
+| Playback prefill, capture de-click fade, bounded wait on MAIN, display restore on exit, backlight path guard, write-only GPIO, boot-stick eject protection, EXIT TO BOOTMENU, glibc and float-ABI checks | Already here, some in another form. |
+| Skipping the core 3 wake for an empty track set | Covered by the adaptive split: the helper is woken only when it has tracks or had them in the last block. |
+| Checked directory sync in the bundle writer | Candidate. The two checks before the install can be taken. The check after the install must not report a failed save as written: a first save's failure path removes the new bundle, which by then is installed. |
+| Default-NaN mode beside flush-to-zero | Not taken. On the Cortex-A9 it changes NaN payloads in scalar code only, not speed. |
+| Standalone standby and the internal low-space guard | Not taken. Neither is called in LiveSP16, and here the guard would block deleting files when space is low. |
+| Strip SPI setup and the backlight device path | Not taken. Their values need an independent source. |
+| Touch and strip input filtering, selector acceleration, overcurrent and thermal alerts, telemetry file, optimization-level gate | Behaviour or tooling rather than optimization. Not reviewed for porting. |
+
 To review a later snapshot, add a local remote if needed and fetch only its v2 main branch:
 
 ```sh
