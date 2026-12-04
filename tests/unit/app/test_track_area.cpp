@@ -1185,3 +1185,66 @@ TEST_CASE("MIDI meter holds a sounding note, warns while stopped and decays afte
     ++input.midi[0].attacks; // a gate entirely between two UI polls
     CHECK(poll(9500).velocity == 120);
 }
+
+TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLICE keeps it", "[app][track][slice1]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-slice-start";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "loop.wav", 16000);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(a.cmd("browse.toggle", 0, 0));
+    const auto* b = a.view<gui::screens::BrowseView>("browse");
+    int row = -1;
+    for (std::size_t i = 0; i < b->rows.size(); ++i)
+        if (b->rows[i].name == "Samples")
+            row = static_cast<int>(i);
+    REQUIRE(a.cmd("browse.toggle", row, 0));
+    b = a.view<gui::screens::BrowseView>("browse");
+    row = -1;
+    for (std::size_t i = 0; i < b->rows.size(); ++i)
+        if (b->rows[i].name == "loop.wav")
+            row = static_cast<int>(i);
+    REQUIRE(a.cmd("browse.load", 0, row, 0));
+    samples.workers().drain();
+    samples.frame();
+    samples.workers().drain();
+    samples.frame();
+    const std::int64_t frames = a.view<gui::screens::SampleViews>("samples")->tracks[0].frames;
+    REQUIRE(frames > 0);
+    const auto firstStart = [&] { return a.view<gui::screens::SliceView>("slices")->starts[0]; };
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &a.router.values(),
+                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.playback.setSlice"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    REQUIRE(firstStart() == 0);
+    shell.dispatch({Press, Shift}, 1001); // fine: one frame a detent
+    shell.dispatch({Turn, Knob3, 5}, 1002);
+    shell.dispatch({Release, Shift}, 1003);
+    CHECK(firstStart() == 5);
+    draw.clear();
+    shell.frame(draw, 1004);
+    shell.dispatch({Turn, Knob3, 1}, 1005); // coarse: frames / 128, snapped to a zero crossing within ±5 ms
+    const std::int64_t coarse = firstStart();
+    CHECK(coarse > 5);
+    CHECK(std::abs(coarse - (5 + frames / 128)) <= static_cast<std::int64_t>(base::kEngineRate * 0.005) + 1);
+    CHECK(a.view<gui::screens::SliceView>("slices")->starts.size() == 16);
+
+    // GRID SLICE keeps it and makes its equal parts from there; the engine's table plays slice 1 from it.
+    REQUIRE(a.cmd("slice.setCount", 0, 8));
+    const auto* v = a.view<gui::screens::SliceView>("slices");
+    REQUIRE(v->starts.size() == 8);
+    CHECK(v->starts[0] == coarse);
+    CHECK(v->starts[1] == coarse + (frames - coarse) / 8);
+    CHECK(a.bus.project().scenes[0].tracks[0].slices.gridStart == coarse);
+}
