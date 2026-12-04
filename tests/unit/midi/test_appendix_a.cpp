@@ -1530,3 +1530,38 @@ TEST_CASE("MIDI activity follows queued attacks, mirrored chord pitches, release
     scheduler.endBlock();
     CHECK(scheduler.activity()[4].attacks == 0);
 }
+
+TEST_CASE("MIDI channel mode releases clear only the accepted port and channel", "[midi-mix]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler out;
+    out.attach(hub.get());
+    out.beginBlock(0);
+    out.note(0, 0, 60, 64, 0, 4000, 0);
+    out.note(1, 0, 60, 64, 0, 4000, 0);
+    out.note(0, 1, 62, 90, 0, 4000, 0);
+    out.endBlock();
+    REQUIRE(out.activity()[0].notes == 2);
+    const int release = GENERATE(120, 123, 124, 125, 126, 127);
+    out.beginBlock(64);
+    out.cc(0, 0, release, 0, 64);
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 2); // pitch 60 still has a second destination
+    out.beginBlock(128);
+    const std::array<OutScheduler::Controller, 2> controls {{{11, 100}, {release, 0}}};
+    REQUIRE(out.controllerGroup(1, 0, controls, 128));
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+    out.beginBlock(192);
+    out.cc(0, 1, 121, 0, 192); // Reset All Controllers leaves notes alone
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+    MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub->pushOut(filler)) {}
+    out.beginBlock(256);
+    out.cc(0, 1, release, 0, 256);
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+}

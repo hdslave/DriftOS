@@ -76,7 +76,8 @@ private:
     void setSounding(int port, int ch, int note, bool on) noexcept;
     void removePendingOff(int port, int ch, int note) noexcept;
 
-    void meterNote(const MidiOutEvent& event, int owner) noexcept;
+    void forgetChannelActivity(int port, int channel) noexcept;
+    void meterMessage(const MidiOutEvent& event, int owner) noexcept;
     std::array<base::MidiActivity, base::kTracks> activity_ {};
     // An output can mirror the same pitch to multiple ports. Count it once per track.
     std::array<std::array<std::uint8_t, 128>, kMaxPorts * kChannels> meterOwners_ {}; // track + 1

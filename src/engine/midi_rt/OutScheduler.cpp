@@ -226,8 +226,9 @@ void OutScheduler::endBlock() noexcept
         if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
         {
             sent_ += count;
-            if (count == 1 && (activePorts & (1u << first->port)))
-                meterNote(*first, eventOwners_[static_cast<std::size_t>(i)]);
+            if (activePorts & (1u << first->port))
+                for (int n = 0; n < count; ++n)
+                    meterMessage(first[n], eventOwners_[static_cast<std::size_t>(i + n)]);
         }
         else
         {
@@ -242,10 +243,20 @@ void OutScheduler::endBlock() noexcept
             if (m & 1u)
                 hub_->signalOut(static_cast<int>(p));
 }
-void OutScheduler::meterNote(const MidiOutEvent& e, int owner) noexcept
+
+void OutScheduler::meterMessage(const MidiOutEvent& e, int owner) noexcept
 {
     const int kind = e.bytes[0] & 0xf0;
-    if (e.size != 3 || (kind != 0x80 && kind != 0x90) || e.bytes[1] >= 128)
+    if (e.size != 3 || e.bytes[1] >= 128)
+        return;
+    constexpr int allSoundOff = 120, allNotesOff = 123;
+    if (kind == 0xb0 && (e.bytes[1] == allSoundOff || e.bytes[1] >= allNotesOff))
+    {
+        // Omni, mono and poly mode changes also release the notes of the addressed channel.
+        forgetChannelActivity(e.port, channelOf(e.bytes[0]));
+        return;
+    }
+    if (kind != 0x80 && kind != 0x90)
         return;
     const auto pitch = e.bytes[1];
     auto& previous = meterOwners_[idx(e.port, channelOf(e.bytes[0]))][pitch];
@@ -263,19 +274,22 @@ void OutScheduler::meterNote(const MidiOutEvent& e, int owner) noexcept
     }
 }
 
+void OutScheduler::forgetChannelActivity(int port, int channel) noexcept
+{
+    auto& owners = meterOwners_[idx(port, channel)];
+    for (std::size_t pitch = 0; pitch < owners.size(); ++pitch)
+    {
+        const auto old = owners[pitch];
+        if (old != 0 && --meterRefs_[old - 1u][pitch] == 0)
+            --activity_[old - 1u].notes;
+    }
+    owners = {};
+}
+
 void OutScheduler::forgetPortActivity(int port) noexcept
 {
     for (int ch = 0; ch < kChannels; ++ch)
-    {
-        auto& owners = meterOwners_[idx(port, ch)];
-        for (std::size_t pitch = 0; pitch < owners.size(); ++pitch)
-        {
-            const auto old = owners[pitch];
-            if (old != 0 && --meterRefs_[old - 1u][pitch] == 0)
-                --activity_[old - 1u].notes;
-        }
-        owners = {};
-    }
+        forgetChannelActivity(port, ch);
 }
 
 void OutScheduler::exchangeOwners(int a, int b) noexcept
