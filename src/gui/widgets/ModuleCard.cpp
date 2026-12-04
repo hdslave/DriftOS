@@ -88,7 +88,8 @@ void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::str
                            std::uint32_t ink)
 {
     const auto style = controlLabelStyle(ctx, title, r.w);
-    const float room = r.w - 2 * tk::space[3];
+    // A title is centred whenever it shows whole inside the card, an 8 lpx edge each side ("FX1 : TAPE ECHO").
+    const float room = r.w - 2 * tk::space[2];
     if (nameAt == 0 || nameAt >= title.size() || ! ctx.measure || ctx.measure(style, title) <= room)
     {
         dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, style, ink, title);
@@ -96,7 +97,7 @@ void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::str
     }
     // Too wide: the slot's caption stays at the left edge, the name after it is a track name's marquee (TrackTile).
     const auto lead = title.substr(0, nameAt);
-    const float x = r.x + tk::space[3], leadW = ctx.measure(style, lead);
+    const float x = r.x + tk::space[2], leadW = ctx.measure(style, lead);
     dl.text(x, r.y + 22, Align::Left, style, ink, lead);
     TrackTile::drawName(dl, ctx, x + leadW, r.y + 22, room - leadW, style, ink, title.substr(nameAt));
 }

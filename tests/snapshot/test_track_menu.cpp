@@ -351,18 +351,28 @@ TEST_CASE("snapshot.track_menu: a long FX name keeps FX1 in place and stays insi
         gui::ModuleCard::draw(dl, ctx, m);
         t = texts(dl);
         REQUIRE(t.size() == 2);
-        CHECK(t[0].cmd.rect.x == card.x + gui::tokens::space[3]);
+        CHECK(t[0].cmd.rect.x == card.x + gui::tokens::space[2]);
         CHECK(t[1].cmd.scrollPixels == 20);
     }
-    SECTION("a name that fits stays one centred title")
+    SECTION("a name that shows whole in the card stays one still, centred title")
     {
-        m.title = "FX1 : DELAY";
-        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Hdslave), measure, 0, focus};
-        gui::DrawList dl;
-        gui::ModuleCard::draw(dl, ctx, m);
-        const auto t = texts(dl);
-        REQUIRE(t.size() == 1);
-        CHECK(t[0].text == "FX1 : DELAY");
-        CHECK(t[0].cmd.align == gui::Align::Centre);
+        // TAPE ECHO is 131.25 lpx: inside the card's 139, though past a 12 lpx edge's 131.
+        for (const std::string_view fits : {"FX1 : DELAY", "FX1 : TAPE ECHO"})
+        {
+            CAPTURE(fits);
+            m.title = fits;
+            std::uint64_t wake = ~std::uint64_t {0};
+            gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Hdslave), measure, 0, focus, 40, 36, 0.625f,
+                               &wake};
+            ctx.scrollNames = true;
+            gui::DrawList dl;
+            gui::ModuleCard::draw(dl, ctx, m);
+            const auto t = texts(dl);
+            REQUIRE(t.size() == 1);
+            CHECK(t[0].text == fits);
+            CHECK(t[0].cmd.align == gui::Align::Centre);
+            CHECK_FALSE(t[0].cmd.marquee);
+            CHECK(measure(t[0].cmd.style, fits) <= card.w - 16); // whole inside the card
+        }
     }
 }
