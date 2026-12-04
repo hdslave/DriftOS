@@ -196,6 +196,42 @@ TEST_CASE("poly: PAD STARTS SEQ records on the loop's first step", "[seq][poly][
     CHECK(seqOns == framesAt({1.0, 2.0})); // not at the start (the live hit sounded it), then every loop
 }
 
+TEST_CASE("poly: PAD STARTS SEQ keeps a MIDI key's origin and held length on an own-grid note track",
+          "[seq][poly][record]")
+{
+    Rig r;
+    auto p = pattern(16, 2, {}); // lint-ok: steps
+    p.loops.start[2] = 8;
+    p.loops.length[2] = 4;
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 2, 1.0f); // a note track (MIDI / AS-1 / PLUGIN)
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.step();
+    NoteEvent key {};
+    key.kind = NoteKind::On;
+    key.source = NoteSource::Midi;
+    key.track = 2;
+    key.velocity = 90;
+    key.semitones = 4;
+    key.noteId = 7;
+    r.seq.onLiveHit(key, true);
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == 8);
+    CHECK(rec[0].origin == EngineEvent::kOriginMidi); // the recorder writes its NOTE, not a pad hit
+    REQUIRE(r.seq.takeStartRequest());
+    r.clock.play();
+    r.runUntilPpq(0.75); // three 1/16 steps into the pass
+    key.kind = NoteKind::Off;
+    key.velocity = 0;
+    r.seq.onLiveRelease(key);
+    const auto len = r.events.of(EngineEvent::Kind::RecordedLength);
+    REQUIRE(len.size() == 1);
+    CHECK(len[0].step == 8);
+    CHECK(len[0].amount == Catch::Approx(3.0).margin(0.1));
+}
+
 TEST_CASE("poly: model::trackloop arithmetic", "[seq][poly]")
 {
     namespace tl = model::trackloop;
