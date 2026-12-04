@@ -1,7 +1,8 @@
 // RECORDED MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
 // the selected track's MOTION RECORD lanes (names, the playback's own line, ON / OFF), its commands (toggle, clear one,
 // clear all; one undo step each), the badges' lane lookup (catalogue keys, an insert's knob keys) and their taps on a
-// knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge).
+// knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge) and the
+// SEQUENCE card's line under recorded steps.
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/SurfaceHost.h"
@@ -20,6 +21,7 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/motion/MotionLanesView.h"
+#include "gui/screens/motion/MotionView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Message.h"
@@ -362,4 +364,45 @@ TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill un
     dl.clear();
     gui::MotionBadge::draw(dl, ctx, gui::MotionBadge::at(100, 0), gui::MotionMark::On);
     CHECK(dl.commands()[0].argb == p.accent);
+}
+
+TEST_CASE("RECORDED MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps with recorded movement",
+          "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    shell.state().skin = gui::theme::Skin::Dark;
+    doc(bus).scenes[0].patterns[0].length = 32;
+    auto& lanes = doc(bus).scenes[0].tracks[0].motion;
+    lanes.push_back(lane("track.volume", 0, {{0.5, 10, {}}, {3.0, 20, {}}, {17.25, 30, {}}}));
+    lanes.push_back(lane("track.pan", 0, {{5, 10, {}}}, false)); // OFF: not underlined
+    lanes.push_back(lane("send.amount", 1, {{6, 10, {}}}));      // another pattern
+    const auto* v = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
+    REQUIRE(v != nullptr);
+    CHECK(v->recordedSteps == ((std::uint64_t {1} << 0) | (std::uint64_t {1} << 3) | (std::uint64_t {1} << 17)));
+
+    const auto& palette = gui::theme::palette(shell.state().skin);
+    double now = 1000;
+    const auto lines = [&] {
+        gui::DrawList draw;
+        shell.frame(draw, now += 1000); // past the screen's push transition (a fade and a slide)
+        draw.clear();
+        shell.frame(draw, now += 1000);
+        std::vector<float> xs;
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Fill && c.argb == palette.accent && c.rect.h == 2 && c.rect.y == 448 + 75)
+                xs.push_back(c.rect.x);
+        return xs;
+    };
+    REQUIRE(shell.open("track.menu"));
+    const float ix = 48 + 32, iw = 1184 - 64;
+    auto xs = lines();
+    REQUIRE(xs.size() == 2); // steps 1 and 4 of bar 1
+    CHECK(xs[0] == Catch::Approx(ix + 2));
+    CHECK(xs[1] == Catch::Approx(ix + iw * 3 / 16 + 2));
+    shell.state().shownBar = 1;
+    xs = lines();
+    REQUIRE(xs.size() == 1); // step 18 = step 2 of bar 2
+    CHECK(xs[0] == Catch::Approx(ix + iw / 16 + 2));
 }

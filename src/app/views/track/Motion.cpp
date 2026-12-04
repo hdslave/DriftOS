@@ -105,6 +105,12 @@ struct MotionPart
         view.added = added;
         view.slots = slots;
         view.playStep = sh.playStep(pat.length);
+        view.recordedSteps = 0;
+        for (const auto& lane : track.motion)
+            if (lane.pattern == sh.pattern() && lane.enabled)
+                for (const auto& point : lane.points)
+                    if (std::isfinite(point.position) && point.position >= 0.0 && point.position < base::kStepsPerPattern)
+                        view.recordedSteps |= std::uint64_t {1} << static_cast<int>(point.position);
         return &view;
     }
 
