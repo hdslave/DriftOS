@@ -1,4 +1,5 @@
-// MIDI IN TO MIDI TRACKS (MidiStage::keyboardNote / keyboardOut) and the feedback guard (EchoGuard).
+// MIDI IN TO MIDI TRACKS (MidiStage::keyboardNote / keyboardOut), the feedback guard (EchoGuard) and the recording of
+// MIDI IN keys on note tracks (Sequencer: RecordedHit with kOriginMidi, RecordedLength at the key's release).
 #include "MidiRig.h"
 #include "engine/midi_rt/EchoGuard.h"
 #include "params/Params.h"
@@ -319,4 +320,94 @@ TEST_CASE("EchoGuard: same kind, channel, number and value within the window; on
     CHECK_FALSE(g.echo(EchoGuard::Kind::NoteOn, 3, 60, 90, 1200));
     g.clear();
     CHECK_FALSE(g.echo(EchoGuard::Kind::Cc, 0, 1, 127, 1100));
+}
+
+TEST_CASE("recording: MIDI IN keys on a MIDI track are recorded with their pitch, velocity and held length",
+          "[midi-in-tracks][record]")
+{
+    const bool quantize = GENERATE(false, true);
+    CAPTURE(quantize);
+    Rig r;
+    midiTrack(r, 0);
+    auto& seq = r.e->sequencer();
+    seq.setRecordArmed(true);
+    seq.setRecordQuantize(quantize ? model::QuantizeUnit::Step : model::QuantizeUnit::Off);
+    r.play(120.0);
+    while (r.e->transport().ppq() < 4.3 * 0.25) // 0.3 step after step 5's line
+        r.blocks(1);
+    r.events(EngineEvent::Kind::RecordedHit);
+    r.all.clear();
+    noteIn(r, 0, 60, 80); // a chord: C, E, G
+    noteIn(r, 0, 64, 100);
+    noteIn(r, 0, 67, 90);
+    r.blocks(stepsAt120(2.0));
+    noteIn(r, 0, 60, 0);
+    noteIn(r, 0, 64, 0);
+    r.blocks(stepsAt120(1.0));
+    noteIn(r, 0, 67, 0);
+    r.blocks(2);
+    auto hits = r.events(EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 3);
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.semitones < b.semitones; });
+    const int semis[] = {0, 4, 7}, vels[] = {80, 100, 90};
+    for (std::size_t i = 0; i < hits.size(); ++i)
+    {
+        CHECK(hits[i].origin == EngineEvent::kOriginMidi);
+        CHECK(hits[i].pitched);
+        CHECK(hits[i].semitones == semis[i]);
+        CHECK(hits[i].value == vels[i]);
+        CHECK(hits[i].step == 4);
+        if (quantize)
+            CHECK(hits[i].offset24 == 0);
+        else
+            CHECK((hits[i].offset24 >= 6 && hits[i].offset24 <= 9)); // 0.3 step + the input's frame
+    }
+    auto lengths = r.events(EngineEvent::Kind::RecordedLength);
+    REQUIRE(lengths.size() == 3);
+    std::sort(lengths.begin(), lengths.end(), [](const auto& a, const auto& b) { return a.amount < b.amount; });
+    const double held[] = {2.0, 2.0, 3.0};
+    for (std::size_t i = 0; i < lengths.size(); ++i)
+    {
+        CHECK(lengths[i].origin == EngineEvent::kOriginMidi);
+        CHECK(lengths[i].track == 0);
+        CHECK(lengths[i].step == 4);
+        CHECK(lengths[i].scene == 0);
+        CHECK(lengths[i].pattern == 0);
+        CHECK(lengths[i].amount == Catch::Approx(held[i]).margin(0.05));
+    }
+}
+
+TEST_CASE("recording: a key still held at STOP or REC off records no length; sample tracks get none",
+          "[midi-in-tracks][record]")
+{
+    const bool stop = GENERATE(false, true);
+    CAPTURE(stop);
+    Rig r;
+    midiTrack(r, 0);
+    auto& seq = r.e->sequencer();
+    seq.setRecordArmed(true);
+    r.play(120.0);
+    r.blocks(stepsAt120(1.5));
+    noteIn(r, 0, 60); // track 1 (MIDI)
+    noteIn(r, 1, 60); // track 2 (SAMPLE): no LENGTH to record
+    r.blocks(stepsAt120(1.0));
+    if (stop) // STOP, then PLAY again: the key's step belonged to the pass that ended
+    {
+        r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+        r.blocks(4);
+        r.play(120.0);
+    }
+    else // REC off and on again: a new take
+    {
+        seq.setRecordArmed(false);
+        r.blocks(4);
+        seq.setRecordArmed(true);
+    }
+    r.blocks(4);
+    noteIn(r, 0, 60, 0);
+    noteIn(r, 1, 60, 0);
+    r.blocks(2);
+    CHECK(r.events(EngineEvent::Kind::RecordedHit).size() == 2);
+    CHECK(r.events(EngineEvent::Kind::RecordedLength).empty());
+    CHECK(r.midi().out().soundingCount() == 0);
 }

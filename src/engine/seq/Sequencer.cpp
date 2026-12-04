@@ -55,6 +55,7 @@ void Sequencer::prepare(double sampleRate) noexcept
     startRequest_ = false;
     numOffs_ = 0;
     blockStart_ = clock_ = 0;
+    heldKeys_ = {};
 }
 
 void Sequencer::setSwing(int percent) noexcept
@@ -116,7 +117,10 @@ void Sequencer::clampOff(std::int32_t noteId, std::int64_t at) noexcept
 void Sequencer::setRecordArmed(bool armed) noexcept
 {
     if (armed_ != armed)
+    {
         clearSuppress();
+        heldKeys_ = {}; // REC off ends the take: a key released later records nothing
+    }
     armed_ = armed;
 }
 
@@ -243,6 +247,14 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     p0_ = p0;
     ppf_ = playing_ ? (p1 - p0) / frames : ctx.bpm / (60.0 * sampleRate_);
     boundary_ = false;
+    for (auto& k : heldKeys_)
+        if (ctx.stoppedThisBlock)
+            k = HeldKey {}; // stop ends the take's held keys (the recorder's pass has closed)
+        else if (k.noteId != notes::kNoNote && k.waitsForStart && playing_)
+        {
+            k.onPpq = p0; // PAD STARTS SEQ: the key's step starts with the pass
+            k.waitsForStart = false;
+        }
     if (! playing_)
     {
         flushOffs(router, 0, true); // stop / pause: every note the sequencer started ends now
@@ -404,14 +416,17 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     // recordFrames is 0, or (a quantised pad press played late) back to the grid line it belongs to.
     if (repeat && (! playing_ || preCount_))
         return;
-    const std::uint8_t origin = repeat ? EngineEvent::kOriginRepeat : EngineEvent::kOriginLive;
+    const bool midi = e.source == notes::NoteSource::Midi;
+    const std::uint8_t origin = repeat ? EngineEvent::kOriginRepeat
+                                : midi ? EngineEvent::kOriginMidi
+                                       : EngineEvent::kOriginLive;
     if (preCount_)
     {
         // SEQ-044 (our choice): a hit late in the count-in (closer to step 1 than to the count-in's last grid point) is
         // recorded onto step 1 of the first pass, which starts at PPQ 0.
         const Where first {cur_.scene, cur_.pattern, 0.0, 0, true};
         const double hit = p0_ + (e.frame + e.recordFrames) * ppf_; // where it was heard
-        record(track, e.velocity, hit, first, true, EngineEvent::kOriginLive, pitch);
+        holdKey(e, record(track, e.velocity, hit, first, true, origin, pitch), first, hit, false);
         return;
     }
     if (! playing_)
@@ -422,8 +437,8 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         // step 1 must not sound again when the pass starts).
         startRequest_ = true;
         suppress_[static_cast<std::size_t>(track)] |= 1u;
-        push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, EngineEvent::kOriginLive, pitch, cur_.scene,
-             cur_.pattern);
+        push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
+        holdKey(e, 0, cur_, 0.0, true);
         return;
     }
     // Where the hit was heard (a pad's recordFrames: the output latency back, Engine::heardOffset), not where the
@@ -433,14 +448,61 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
     const bool before = boundary_ && at < boundaryFrame_; // recorded into the old pattern's grid
     if (! before && hasOlder_ && cur_.first && hit < cur_.start - kEpsPpq)
     {
-        record(track, e.velocity, hit, older_, false, origin, pitch); // heard before the switch
+        // heard before the switch
+        holdKey(e, record(track, e.velocity, hit, older_, false, origin, pitch), older_, hit, false);
         return;
     }
-    record(track, e.velocity, hit, before ? prev_ : cur_, ! before, origin, pitch);
+    const Where& w = before ? prev_ : cur_;
+    holdKey(e, record(track, e.velocity, hit, w, ! before, origin, pitch), w, hit, false);
 }
 
-void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bool current, std::uint8_t origin,
-                       RecordPitch pitch) noexcept
+void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept
+{
+    if (step < 0 || e.source != notes::NoteSource::Midi || e.noteId == notes::kNoNote ||
+        gate_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(e.track & kTrackMask)] <= 0.0f)
+        return; // not a note track's key (a sample track has no LENGTH)
+    for (auto& k : heldKeys_)
+        if (k.noteId == notes::kNoNote)
+        {
+            k = HeldKey {e.noteId,
+                         onPpq,
+                         static_cast<std::uint8_t>(e.track & kTrackMask),
+                         static_cast<std::uint8_t>(step),
+                         static_cast<std::int8_t>(w.scene),
+                         static_cast<std::int8_t>(w.pattern),
+                         waitsForStart};
+            return;
+        }
+}
+
+void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
+{
+    if (e.noteId == notes::kNoNote)
+        return;
+    for (auto& k : heldKeys_)
+    {
+        if (k.noteId != e.noteId)
+            continue;
+        if (armed_ && playing_ && events_ != nullptr && ! k.waitsForStart)
+        {
+            EngineEvent ev;
+            ev.kind = EngineEvent::Kind::RecordedLength;
+            ev.track = k.track;
+            ev.step = k.step;
+            ev.origin = EngineEvent::kOriginMidi;
+            ev.scene = k.scene;
+            ev.pattern = k.pattern;
+            const double released = p0_ + (e.frame + e.recordFrames) * ppf_;
+            ev.amount = static_cast<float>((released - k.onPpq) / kStepPpq);
+            events_->pushEvent(ev);
+        }
+        k = HeldKey {};
+        return;
+    }
+}
+
+int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bool current, std::uint8_t origin,
+                      RecordPitch pitch) noexcept
 {
     const PatternData* pd = installed(w.scene, w.pattern);
     const int len = pd != nullptr && pd->length > 0 ? pd->length : kDefaultLength;
@@ -450,13 +512,13 @@ void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, b
     // the pass start (heard before the wrap, taken after it) is the previous pass's: the grid continues.
     const bool early = steps < 0.0 && w.first;
     if (early && steps < -1.0)
-        return;
+        return -1;
     const double passBase = early ? -static_cast<double>(len) : std::floor(steps / len) * len;
     const double pos = steps - passBase; // 0 ≤ pos < len
     const double swingSteps = swing_ / kStepPpq;
     const auto q = quantizeHit(pos, len, gridIn24ths(quantize_, len), swingSteps);
     if (early && ! q.wrapped)
-        return; // closer to the count-in than to step 1: nothing to record into
+        return -1; // closer to the count-in than to step 1: nothing to record into
 
     // When does the stored trigger play? (in steps from this pass's start; a wrapped one in the next pass)
     const bool offsetLocked = q.offset24 != 0; // the recorder writes an OFF SET lock only for a non-zero offset
@@ -475,6 +537,7 @@ void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, b
             suppressNext_[static_cast<std::size_t>(track)] |= bit;
     }
     push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset24, origin, pitch, w.scene, w.pattern);
+    return q.step;
 }
 void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
 {
@@ -495,5 +558,8 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
         auto& o = offs_[static_cast<std::size_t>(k)];
         o.track = static_cast<std::uint8_t>(exchangedTrack(o.track, a, b));
     }
+    for (auto& k : heldKeys_)
+        if (k.noteId != notes::kNoNote && k.scene == scene)
+            k.track = static_cast<std::uint8_t>(exchangedTrack(k.track, a, b));
 }
 } // namespace engine::seq

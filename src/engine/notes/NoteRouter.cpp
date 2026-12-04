@@ -553,6 +553,8 @@ void NoteRouter::process() noexcept
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
                                             && pads_.mode == PadMode::Scale));
+        else if (liveHits_ != nullptr && e.kind == NoteKind::Off && e.source == NoteSource::Midi)
+            liveHits_->onLiveRelease(e);
     }
     numApplied_ = numEvents_;
     numEvents_ = 0;

@@ -21,7 +21,8 @@
 //   locks         the mixer's volume / pan / send / mute lock slots per note (Mixer::applyLocks, null = revert)
 //   ducks         On / Half from any source on an unmuted track (SEQ-027): duckMask() / duckFrame(t)
 //   live hits     On from pads, MIDI and REPEAT also go to the LiveHitSink (the sequencer records them, PAD-005);
-//                 MIDI notes, SCALE pads and the REPEAT hits of a held SCALE pad are "pitched"
+//                 MIDI notes, SCALE pads and the REPEAT hits of a held SCALE pad are "pitched"; a MIDI note's Off goes
+//                 to it too (onLiveRelease: a recorded key's length)
 //   keyboard      a MIDI note on a MIDI / AS-1 / PLUGIN track is a keyboard's: always gated (TOGGLE does not latch
 //                 it), and played only when its Off can be paired (a free held slot), so it never hangs
 //
@@ -79,6 +80,8 @@ public:
     // The sequencer records (PAD-005). `pitched`: a MIDI note, a SCALE pad or a REPEAT hit in SCALE pad mode, whose
     // semitones are the note played.
     virtual void onLiveHit(const NoteEvent&, bool pitched) noexcept = 0;
+    // The Off of a held MIDI note (its noteId is the On's): the sequencer records a MIDI / AS-1 key's length.
+    virtual void onLiveRelease(const NoteEvent&) noexcept {}
 };
 
 class NoteRouter
