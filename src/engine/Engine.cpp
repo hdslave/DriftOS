@@ -174,6 +174,34 @@ void Engine::activateScene(int s) noexcept
     }
     outputs_.setScene(s);
     router_.setScene(s); // the new scene's track types, triggers, scales (and the MIDI stage's per-scene values)
+    for (int t = 0; t < kTracks; ++t)
+        sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin);
+    selectFrozenRegions();
+}
+
+void Engine::selectFrozenRegions() noexcept
+{
+    const auto& timing = b_->timing;
+    const auto* pattern = sequencer_.installed(timing.scene, timing.pattern);
+    const std::uint16_t frozen = pattern ? pattern->frozenTracks : 0;
+    const auto changed = static_cast<std::uint16_t>(appliedFrozen_ | frozen);
+    appliedFrozen_ = frozen;
+    if (! changed)
+        return;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        if (! (changed & (1u << t)))
+            continue;
+        auto playback = playback_.at(timing.scene, t);
+        if (frozen & (1u << t))
+        {
+            const auto region = pattern->prints[t];
+            playback.region.start = region.start;
+            playback.region.length = region.length;
+            playback.bypass = region.length <= 0;
+        }
+        sources_.sample(t).setPlayback(playback);
+    }
 }
 
 void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer) noexcept
@@ -184,7 +212,11 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer) noexcept
     const voice::SampleBuffer* old = slot;
     slot = buffer;
     if (s == currentScene())
+    {
         sources_.sample(t).setSample(buffer); // the voice retains its own reference
+        if (old != buffer && buffer && transport_.playing())
+            sequencer_.sampleArrived(s, t);
+    }
     if (old != nullptr)
         dsp::release(old);
 }
@@ -562,6 +594,18 @@ void Engine::stepTransport() noexcept
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
         activateScene(b.timing.scene);
+    else if (r.switched)
+        selectFrozenRegions();
+    // As a PLUGIN track's instrument: the first STOP (or PAUSE) releases a frozen track's notes, the second cuts them.
+    if ((ctx_.stoppedThisBlock || ctx_.hardStopThisBlock) && appliedFrozen_)
+        for (int t = 0; t < kTracks; ++t)
+            if (appliedFrozen_ & (1u << t))
+            {
+                if (ctx_.hardStopThisBlock)
+                    sources_.sample(t).stop();
+                else
+                    sources_.sample(t).releasePrint();
+            }
     if (r.latched) // mute latch: the track mutes of the scene that plays from r.frame (the model follows the event)
         for (int t = 0; t < kTracks; ++t)
         {
@@ -578,10 +622,37 @@ std::uint16_t Engine::stepProducers() noexcept
 {
     auto& b = *b_;
     const auto& tm = b.timing;
-    ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
+    ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq,
+                    tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
+    sources_.chaseThaws(ctx_.playing);
+    if (ctx_.playing)
+        for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
+        {
+            const int t = __builtin_ctz(lanes);
+            if (sources_.sample(t).needsPrintStretch(ctx_.bpm))
+                sequencer_.sampleArrived(tm.scene, t);
+        }
     sequencer_.collect(ctx_, b.timing, router_);
+    for (const auto& print : sequencer_.printStarts())
+        if (sources_.type(print.track) == notes::TrackType::Sample)
+            sources_.sample(print.track)
+                .startPrint(print.start, print.length, print.offset, print.frame, mixer_.stepsMuted(print.track),
+                            print.tempo, ctx_.bpm, print.wrap);
+    if (appliedFrozen_ && ctx_.playing)
+        if (const auto* pd = sequencer_.installed(tm.scene, tm.pattern))
+            for (unsigned lanes = pd->frozenTracks; lanes; lanes &= lanes - 1)
+            {
+                const int t = __builtin_ctz(lanes);
+                auto& sample = sources_.sample(t);
+                const auto& region = pd->prints[t];
+                const double framesPerBeat = region.length / (0.25 * pd->length);
+                sample.frozenNotes().begin(pd->printHits[t], pd->printChokes[t], sample.voice().sample(), region.start,
+                                           region.length, (ctx_.ppqStart - tm.patternStartPpq) * framesPerBeat,
+                                           (ctx_.ppqEnd - ctx_.ppqStart) * framesPerBeat / kBlockFrames,
+                                           ctx_.locatedThisBlock || ctx_.startedThisBlock, mixer_.stepsMuted(t));
+            }
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
     const auto& pads = router_.padState();
@@ -648,7 +719,7 @@ void Engine::stepTracks() noexcept
     for (int t = 0; t < kTracks; ++t)
     {
         auto& src = sources_.sample(t);
-        src.voice().setTempo(ctx_.bpm, stretch_.sampleTempo(scene, t));
+        src.voice().setTempo(ctx_.bpm, src.playbackTempo(stretch_.sampleTempo(scene, t)));
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
     fx_.fillHooks(hooks_);

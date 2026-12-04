@@ -6,6 +6,7 @@
 
 #include "edit/ChangeSet.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -16,6 +17,7 @@
 namespace model
 {
 struct Project;
+struct PluginInstrument;
 }
 
 namespace edit
@@ -29,6 +31,18 @@ enum class CommandKind : std::uint8_t
     Group,
     SetValue, // edit/SetValue.h: one model value replaced (a field or a small sub-struct)
     Other, // a domain command of its own
+};
+
+struct InstrumentTracks
+{
+    std::array<std::uint16_t, base::kScenes> masks{};
+    std::array<std::array<const model::PluginInstrument*, base::kTracks>, base::kScenes> incoming{};
+    bool history = false; // undo or redo: the edit brings back a state the project had
+    void require(int s, int t, const model::PluginInstrument* source = nullptr)
+    {
+        masks[s] |= static_cast<std::uint16_t>(1u << t);
+        incoming[s][t] = source;
+    }
 };
 
 class Command
@@ -53,6 +67,8 @@ public:
         (void) newer;
         return false;
     }
+    // Instrument slots that must be restorable before this edit can remove their recording.
+    virtual void requiredInstruments(InstrumentTracks&) const {}
     virtual void collectChanges(ChangeSet&) const = 0;
     // Bytes this command keeps alive (for the UndoStack cap).
     virtual std::size_t sizeBytes() const = 0;

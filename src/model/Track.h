@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -222,6 +223,44 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
 };
 
+// An immutable WAV. A project, its undo history and an offline render may share the
+// working file. Native bundles store their own copy by content id.
+struct FreezeAudio
+{
+    std::string id;
+    std::shared_ptr<const std::string> file;
+    friend bool operator==(const FreezeAudio& a, const FreezeAudio& b) { return a.id == b.id; }
+};
+
+inline constexpr int kFrozenFadeFrames = 128; // a frozen note's loop, release and cut crossfades (2.9 ms)
+
+struct FrozenHit
+{
+    int offset = 0, start = 0, length = 0, release = 0;
+    int loop = 0;      // sustain loop ending at `release`, in frames (0 = none), for a gate held past its recording
+    bool cuts = false; // a monophonic onset: it silences the voices sounding before it
+    friend bool operator==(const FrozenHit&, const FrozenHit&) = default;
+};
+
+struct FrozenPhrase
+{
+    std::string signature;
+    int start = 0, length = 0;
+    std::vector<FrozenHit> hits{};
+    std::vector<int> chokes{};
+    friend bool operator==(const FrozenPhrase&, const FrozenPhrase&) = default;
+};
+
+struct FrozenLoop
+{
+    FreezeAudio audio;
+    std::array<int, base::kPatterns> start{}, length{};
+    int padPattern = 0;
+    double tempo = 0;                  // legacy prints derive their tempo from the original region length
+    std::vector<FrozenPhrase> phrases; // capture-time identities, independent of subsequent pattern edits
+    friend bool operator==(const FrozenLoop&, const FrozenLoop&) = default;
+};
+
 struct PluginInstrument // PLUGIN tracks (plan §10.2)
 {
     std::string id {};    // the CLAP plugin id ("" = none)
@@ -233,6 +272,7 @@ struct PluginInstrument // PLUGIN tracks (plan §10.2)
     std::string preset {};
     PresetMark mark {}; // the preset the state came from, for the screens (any origin, user presets too)
     Unknown unknown {};
+    std::optional<FrozenLoop> frozen{};
     friend bool operator== (const PluginInstrument&, const PluginInstrument&) = default;
 };
 
@@ -283,6 +323,7 @@ struct Track
     PluginInstrument plugin {};
     std::vector<MotionLane> motion {};
     Unknown unknown {};
+    bool isFrozen() const noexcept { return type == TrackType::Plugin && plugin.frozen.has_value(); }
     int masterKeyFollow = 0; // Auto, Follow, Off
     friend bool operator== (const Track&, const Track&) = default;
 };

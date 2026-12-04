@@ -225,6 +225,7 @@ public:
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
+    void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     int currentScene() const noexcept { return b_->timing.scene; }
     // Live edits of the mirror (scene s, track t): applied to the stage when s is current.
     // setSample adopts one reference of `buffer` (the poster retained it) and releases the one it held (RT-safe: the
@@ -390,6 +391,7 @@ private:
     std::unique_ptr<std::array<fxbank::FxSlotState, kScenes>> fxScenesStore_;
     std::array<fxbank::FxSlotState, kScenes>& fxScenes_;
     std::uint16_t installedScenes_ = 0;
+    std::uint16_t appliedFrozen_ = 0;
     int ribbonBottom_ = -200, ribbonTop_ = 200; // model::RibbonSettings defaults
 
     std::unique_ptr<BlockBuffers> b_;

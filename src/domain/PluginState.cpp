@@ -13,6 +13,41 @@ namespace domain::plugins
 {
 namespace
 {
+class SetFrozenLoop final : public edit::Command
+{
+public:
+    SetFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip, bool detach)
+        : Command(edit::CommandKind::Other), scene_(scene), track_(track), clip_(std::move(clip)), detach_(detach)
+    {
+    }
+    std::string_view label() const override
+    {
+        if (detach_)
+            return "DETACH MISSING RECORDING";
+        return clip_ ? "FREEZE PLUGIN" : "UNFREEZE PLUGIN";
+    }
+    void requiredInstruments(edit::InstrumentTracks& slots) const override
+    {
+        if (! clip_ && ! detach_)
+            slots.require(scene_, track_);
+    }
+    void apply(model::Project& p) override { p.scenes[scene_].tracks[track_].plugin.frozen = clip_; }
+    std::unique_ptr<edit::Command> inverse(const model::Project& p) const override
+    {
+        return std::make_unique<SetFrozenLoop>(scene_, track_, p.scenes[scene_].tracks[track_].plugin.frozen, detach_);
+    }
+    void collectChanges(edit::ChangeSet& changes) const override
+    {
+        changes.add(slots::trackChange(edit::Structure::Scene, scene_, track_));
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this) + edit::heapBytes(clip_); }
+
+private:
+    int scene_, track_;
+    std::optional<model::FrozenLoop> clip_;
+    bool detach_;
+};
+
 class RecordState final : public edit::Command
 {
 public:
@@ -39,6 +74,23 @@ private:
 };
 } // namespace
 
+std::unique_ptr<edit::Command> setFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    return std::make_unique<SetFrozenLoop>(scene, track, std::move(clip), false);
+}
+
+std::unique_ptr<edit::Command> detachMissingLoop(const model::Project& p, int scene, int track)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    const auto& t = p.scenes[scene].tracks[track];
+    if (! t.isFrozen() || t.plugin.frozen->audio.file)
+        return {};
+    return std::make_unique<SetFrozenLoop>(scene, track, std::nullopt, true);
+}
+
 bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::string& stateId)
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
@@ -57,7 +109,7 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
         return false;
     const auto& now =
         bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].plugin;
-    if (now.id == id)
+    if (now.frozen || now.id == id)
         return false;
     model::PluginInstrument next;
     next.id = id;
@@ -76,7 +128,8 @@ bool setTrackPreset(edit::CommandBus& bus, int scene, int track, const std::stri
         return false;
     const auto& now =
         bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].plugin;
-    if (now.id.empty() || (now.state == stateId && now.preset == presetRef && (mark == nullptr || now.mark == *mark)))
+    if (now.frozen || now.id.empty() ||
+        (now.state == stateId && now.preset == presetRef && (mark == nullptr || now.mark == *mark)))
         return false;
     model::PluginInstrument next = now;
     next.state = stateId;

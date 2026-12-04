@@ -71,6 +71,8 @@ struct Job
     Remainder remainder = Remainder::Cut;
     int bitDepth = 24;                     // 16 / 24 / 32 (= 32-bit float)
     bool normalize = false;                // REN-010: peak to −1 dBFS
+    int isolatedOnset = -1;                // absolute frame of a single dry note to record through release
+    bool instrumentOnly = false;           // print the selected instrument before the channel strip
 };
 
 struct Rendered
@@ -80,6 +82,8 @@ struct Rendered
     std::int64_t nominalFrames = 0;
     double sixteenths = 0; // the musical length (bars = sixteenths / 16)
     double bpm = 0;        // REN-021: from the bars and the nominal length
+    std::vector<int> onsets, chokes; // routed note frames in a dry instrument print
+    int releaseFrame = -1;
     bool cancelled = false;
     std::vector<std::string> missing; // plug-ins rendered as missing: "<where> <plug-in id>: <why>"
 };

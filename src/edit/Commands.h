@@ -139,8 +139,8 @@ template <typename T>
 class Exchange final : public Command
 {
 public:
-    Exchange(std::string_view label, ExchangeSlot<T> slot, std::unique_ptr<T> value)
-        : Exchange(label, slot, std::shared_ptr<T>(std::move(value)))
+    Exchange(std::string_view label, ExchangeSlot<T> slot, std::unique_ptr<T> value, bool checkInstrument = false)
+        : Exchange(label, slot, std::shared_ptr<T>(std::move(value)), checkInstrument)
     {
     }
 
@@ -153,20 +153,29 @@ public:
     // Shares the holder: after apply() it holds what the model had, and applying the inverse swaps it back.
     std::unique_ptr<Command> inverse(const model::Project&) const override
     {
-        return std::unique_ptr<Command>(new Exchange(label_, slot_, held_));
+        return std::unique_ptr<Command>(new Exchange(label_, slot_, held_, checkInstrument_));
     }
     void collectChanges(ChangeSet& changes) const override { changes.add(slot_.where); }
     std::size_t sizeBytes() const override { return sizeof(*this) + deepSize(*held_); }
     const T& held() const noexcept { return *held_; }
+    void requiredInstruments(InstrumentTracks& slots) const override
+    {
+        if constexpr (std::is_same_v<T, model::Track>)
+            if (checkInstrument_ && held_->type == model::TrackType::Plugin && ! held_->isFrozen() &&
+                ! held_->plugin.id.empty())
+                slots.require(slot_.where.scope.scene.value(), slot_.where.scope.track.value(), &held_->plugin);
+    }
 
 private:
-    Exchange(std::string_view label, ExchangeSlot<T> slot, std::shared_ptr<T> held)
-        : Command(CommandKind::Exchange), label_(label), slot_(slot), held_(std::move(held))
+    Exchange(std::string_view label, ExchangeSlot<T> slot, std::shared_ptr<T> held, bool checkInstrument)
+        : Command(CommandKind::Exchange), label_(label), slot_(slot), held_(std::move(held)),
+          checkInstrument_(checkInstrument)
     {
     }
     std::string_view label_; // a literal (outlives the command)
     ExchangeSlot<T> slot_;
     std::shared_ptr<T> held_;
+    bool checkInstrument_;
 };
 
 template <typename T>
@@ -187,6 +196,12 @@ public:
     bool addOrMerge(std::unique_ptr<Command> child);
     // The bus records a pass's inverses in execution order and reverses them when the pass ends.
     void reverse() noexcept;
+
+    void requiredInstruments(InstrumentTracks& slots) const override
+    {
+        for (const auto& child : children_)
+            child->requiredInstruments(slots);
+    }
 
     bool empty() const noexcept { return children_.empty(); }
     std::size_t size() const noexcept { return children_.size(); }

@@ -41,6 +41,7 @@ app_module(engine
         notes/NoteRouter.cpp
         parallel/ForkJoin.cpp
         notes/TrackSettings.cpp
+        sources/FrozenNotes.cpp
         sources/SampleInstrument.cpp
         sources/SourceBank.cpp
         seq/ArrangementPlan.cpp

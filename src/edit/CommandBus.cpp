@@ -70,9 +70,21 @@ void CommandBus::record(std::unique_ptr<Command> inverse)
     history_.pushOrMerge(std::move(inverse), clock_());
 }
 
+bool CommandBus::refused(const Command& cmd, bool history) const
+{
+    if (guard_ && guard_(cmd))
+        return true;
+    InstrumentTracks required{};
+    required.history = history;
+    cmd.requiredInstruments(required);
+    if (std::none_of(required.masks.begin(), required.masks.end(), [](auto mask) { return mask != 0; }))
+        return false;
+    return ! instruments_ || ! instruments_(required);
+}
+
 bool CommandBus::execute(std::unique_ptr<Command> cmd)
 {
-    if (! cmd || (guard_ && guard_(*cmd)))
+    if (! cmd || refused(*cmd, false))
         return false;
     record(run(*cmd));
     return true;
@@ -81,7 +93,7 @@ bool CommandBus::execute(std::unique_ptr<Command> cmd)
 bool CommandBus::undo()
 {
     closeGroup(); // undo ends an open pass, then undoes it as one step
-    if (const auto* next = history_.nextUndo(); next != nullptr && guard_ && guard_(*next))
+    if (const auto* next = history_.nextUndo(); next != nullptr && refused(*next, true))
         return false;
     return history_.undo([this](Command& c) { return run(c); });
 }
@@ -89,7 +101,7 @@ bool CommandBus::undo()
 bool CommandBus::redo()
 {
     closeGroup();
-    if (const auto* next = history_.nextRedo(); next != nullptr && guard_ && guard_(*next))
+    if (const auto* next = history_.nextRedo(); next != nullptr && refused(*next, true))
         return false;
     return history_.redo([this](Command& c) { return run(c); });
 }

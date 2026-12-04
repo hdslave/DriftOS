@@ -121,6 +121,15 @@ public:
     // the turns since the last autosave, recorded in the project without an undo step, so the step that replaces it
     // brings them back. (A TRACK TYPE or FX type change does the same by itself: the slot keeps its plug-in.)
     void keepTrackState(int scene, int track);
+    // Whether (scene, track)'s instrument (or `incoming`) can be brought back. A new edit also checks the DSP and
+    // active plug-in limits (checkSelection); undo and redo (`history`) only that the instrument loads, as recall does.
+    base::Result<void> canThaw(int scene, int track, int requested, const model::PluginInstrument* incoming,
+                               bool history = false);
+    // What the last check of instruments to bring back (Unfreeze, its undo or redo) could not restore ("" = none).
+    const std::string& thawWarning() const noexcept { return thawWarning_; }
+    // +1 each time the bus checks instruments to bring back: whether lastError() / thawWarning() are about the last edit.
+    std::uint32_t instrumentChecks() const noexcept { return instrumentChecks_; }
+    base::Result<std::string> freezeState(int scene, int track, domain::render::Plugins* print = nullptr);
     void keepFxState(int scene, int slot, int track); // FxSlot order: FX1, FX2, SEND, MASTER
     // Tracks `a` and `b` of `scene` exchanged lanes (EngineSync's exchange hook): their mounted plug-ins, instrument and
     // FX1 / FX2 effects, move with them (PluginTracks::exchange, PluginFxSlots::exchange), so the next reconcile finds
@@ -128,7 +137,7 @@ public:
     void exchange(int scene, int a, int b);
 
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
-    base::Result<void> checkSelection(int scene, bool replacing) const;
+    base::Result<void> checkSelection(int scene, bool replacing, int requested = 1) const;
     void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
@@ -199,6 +208,8 @@ private:
     std::atomic<bool> scanDone_{false};
     std::uint32_t savedMs_ = 0;
     std::string lastError_;
+    std::string thawWarning_;
+    std::uint32_t instrumentChecks_ = 0;
     std::uint64_t project_; // the bus's generation the slots were reconciled with
 };
 } // namespace app

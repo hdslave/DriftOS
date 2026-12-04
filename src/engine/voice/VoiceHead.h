@@ -38,6 +38,7 @@ struct Head
     Fixed loopLen = 0;        // loop length (Q32.32)
     Fixed xfade = 0;          // seam crossfade length in source frames (Q32.32), 0 = hard loop
     bool loop = false, xfadeSilent = false, mirroredLoop = false;
+    bool padLastFrame = false;
     bool active = false;
     bool finished = false;    // a non-looping region reached its end
     InterpolatorKind interp = InterpolatorKind::Hermite4;

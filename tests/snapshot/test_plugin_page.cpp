@@ -6,6 +6,7 @@
 // menu and the TRACK MENU's BYPASS mode (the parameter plugin.bypass); PRESETS (gui/screens/plugin/PluginPresets.cpp)
 // from the page, the menu and the TRACK MENU over a demo plugin.presets source: the list, a load, SAVE PLUGIN PRESET
 // and REPLACE PRESET.
+#include "gui/screens/plugin/PluginFreezeView.h"
 #include "snapshot/Fixture.h"
 
 #include "gui/popups/PluginSelectView.h"
@@ -692,4 +693,41 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     b.select(2);
     CHECK(b.rowRect(rowOf(b, 2) - 1).y == Catch::Approx(top));
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
+}
+
+TEST_CASE("Track Menu Freeze is a one-tap toggle on instrument tracks", "[pluginfreeze][snapshot]")
+{
+    PageFixture fx;
+    using State = gui::screens::PluginFreezeState;
+    gui::screens::PluginFreezeView clip{State::Ready};
+    auto& state = clip.state;
+    fx.views["plugin.freeze"] = &clip;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    REQUIRE(fx.drew("FREEZE"));
+    fx.tap(355, 183);
+    CHECK(fx.sentLast("plugin.freeze 0 0 0"));
+    state = State::Printing;
+    fx.settle();
+    CHECK(fx.drew("CANCEL"));
+    state = State::Frozen;
+    fx.settle();
+    CHECK(fx.drew("UNFREEZE"));
+    fx.tap(355, 183);
+    CHECK(fx.sentLast("plugin.freeze 0 0 0"));
+    state = State::Missing;
+    fx.settle();
+    CHECK(fx.drew("DETACH"));
+    fx.tap(355, 183);
+    CHECK(fx.sentLast("plugin.freeze 0 0 0"));
+    for (int type = 0; type < 4; ++type)
+    {
+        fx.values.set("track.type", fx.shell->state().trackScope(), static_cast<float>(type));
+        fx.shell->home();
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle();
+        CHECK_FALSE(fx.drew("FREEZE"));
+        CHECK_FALSE(fx.drew("UNFREEZE"));
+        CHECK_FALSE(fx.drew("DETACH"));
+    }
 }

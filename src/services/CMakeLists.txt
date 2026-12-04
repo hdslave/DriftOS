@@ -8,6 +8,7 @@ app_module(services
         store/AtomicWriter.cpp
         store/Autosave.cpp
         store/Bundle.cpp
+        store/FreezeFiles.cpp
         store/Cbor.cpp
         store/JsonDump.cpp
         store/Resume.cpp

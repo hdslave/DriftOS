@@ -27,13 +27,16 @@ struct Region // PLY-001: frame positions within the sample; end = start + lengt
 {
     std::int64_t start = 0, loopStart = 0, length = kWholeSample;
     bool loop = false, reverse = false;
+    bool printedPhrase = false; // allow one rounding frame before the next printed downbeat
+
+    int initialOffset = 0; // seek into a printed region without shortening its loop
 
     std::int64_t end() const noexcept { return start + length; }
     // PLY-001 invariants against a sample of `frames` frames (model::playback::clampRegion).
     Region clamp(std::int64_t frames) const noexcept
     {
         const auto r = model::playback::clampRegion({start, loopStart, length}, frames);
-        return {r.start, r.loopStart, r.length, loop, reverse};
+        return {r.start, r.loopStart, r.length, loop, reverse, printedPhrase, initialOffset};
     }
 };
 
@@ -43,6 +46,7 @@ struct PlaybackParams // [scene][track] block, ParamChange target
     float pitchCents = 0.0f;
     bool bypass = false;                       // PLY-044: silent, settings kept
     StretchMode stretch = StretchMode::Off;    // TIME STRETCH: OFF / RESAMPLE / MASTER TEMPO (stretch/StretchMode.h)
+    bool printed = false;
 };
 
 // The parameters the voice implements, as one enum for the engine's parameter switch.

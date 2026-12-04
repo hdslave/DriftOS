@@ -31,6 +31,8 @@ struct Randomizer
             v = static_cast<T>(number(std::is_signed_v<T> ? -100 : 0, 120));
         else if constexpr (std::is_floating_point_v<T>)
             v = static_cast<T>(number(-1000, 1000)) / static_cast<T>(number(1, 64));
+        else if constexpr (std::is_same_v<T, model::FreezeAudio>)
+            fill(v.id); // the bundle resolves the runtime file from this persisted ID
         else if constexpr (std::is_same_v<T, std::string>)
             v = "s" + std::to_string(number(0, 99999));
         else if constexpr (codec::IsOptional<T>::value)

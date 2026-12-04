@@ -6,6 +6,7 @@
 #include "app/AnalogFilterCv.h"
 #include "app/EngineHost.h"
 #include "app/MidiHost.h"
+#include "app/PluginHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -17,6 +18,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/scene/SceneImage.h"
+#include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
@@ -209,6 +211,17 @@ struct FrameState
 
     const model::Project& project() const { return ctx.bus->project(); }
     bool run(std::unique_ptr<edit::Command> c) { return ctx.bus->execute(std::move(c)); } // false: none, or refused
+    // UNDO / REDO. A step that brings a frozen track's instrument back says why it cannot, or what it did not restore.
+    bool replay(bool (edit::CommandBus::*step)())
+    {
+        auto* plugins = ctx.plugins;
+        const auto checks = plugins != nullptr ? plugins->instrumentChecks() : 0u;
+        const bool done = (ctx.bus->*step)();
+        if (plugins != nullptr && ctx.host != nullptr && plugins->instrumentChecks() != checks)
+            if (const auto& note = done ? plugins->thawWarning() : plugins->lastError(); ! note.empty())
+                ctx.host->showToast(note);
+        return done;
+    }
     // The current scene / pattern (0-based): the UI's (which follows the engine), else the model's.
     std::pair<int, int> current() const
     {
@@ -426,8 +439,8 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
         m.value = static_cast<float>(c.a);
         return s->ctx.engine->bridge().post(m); // UI-305: the engine cues the row (PLAY starts there)
     });
-    r.addCommand("edit.undo", [s](const UiCommand&) { return s->ctx.bus->undo(); });
-    r.addCommand("edit.redo", [s](const UiCommand&) { return s->ctx.bus->redo(); });
+    r.addCommand("edit.undo", [s](const UiCommand&) { return s->replay(&edit::CommandBus::undo); });
+    r.addCommand("edit.redo", [s](const UiCommand&) { return s->replay(&edit::CommandBus::redo); });
 }
 
 void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)

@@ -8,6 +8,7 @@
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
+#include "plugin/clap/Presets.h"
 #include "plugin/clap/StateFiles.h"
 #include "plugin/host/PluginRef.h"
 
@@ -40,6 +41,29 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
       tracks_(registry, bridge, sampleRate), presets_(opt_.presetsFolder), fx_(registry, bridge, sampleRate),
       project_(bus.generation())
 {
+    bus_.setInstrumentCheck(
+        [this](const edit::InstrumentTracks& thaws)
+        {
+            thawWarning_.clear();
+            ++instrumentChecks_;
+            for (int s = 0; s < base::kScenes; ++s)
+            {
+                int pending = 0;
+                for (auto mask = thaws.masks[s]; mask; mask &= mask - 1)
+                {
+                    const int t = __builtin_ctz(mask);
+                    const auto& track = bus_.project().scenes[s].tracks[t];
+                    if (track.type != model::TrackType::Plugin || track.isFrozen() || track.plugin.id.empty())
+                        ++pending;
+                    if (auto result = canThaw(s, t, pending, thaws.incoming[s][t], thaws.history); ! result)
+                    {
+                        lastError_ = result.error().message;
+                        return false;
+                    }
+                }
+            }
+            return true;
+        });
 }
 
 bool PluginHost::sameProject()
@@ -52,6 +76,7 @@ bool PluginHost::sameProject()
 
 PluginHost::~PluginHost()
 {
+    bus_.setInstrumentCheck({});
     if (worker_.joinable())
         worker_.join();
 }
@@ -62,7 +87,7 @@ std::filesystem::path PluginHost::storeDir() const
     return b.empty() ? b : b / "plugins";
 }
 
-base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
+base::Result<void> PluginHost::checkSelection(int scene, bool replacing, int requested) const
 {
     using R = base::Result<void>;
     if (opt_.dspCeiling > 0.0f && opt_.audioLoad)
@@ -85,7 +110,8 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
             if (s == scene)
             {
                 const auto& track = project.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
-                assigned += track.type == model::TrackType::Plugin && ! track.plugin.id.empty() ? 1 : 0;
+                assigned +=
+                    track.type == model::TrackType::Plugin && ! track.isFrozen() && ! track.plugin.id.empty() ? 1 : 0;
             }
         }
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
@@ -98,7 +124,9 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
         const auto& effect = domain::fxSlotOf(project, slot, scene, track);
         assigned += effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
     }
-    return active >= opt_.maxActive || assigned >= opt_.maxActive ? R::failure("Active plug-in limit reached") : R{};
+    return active + requested > opt_.maxActive || assigned + requested > opt_.maxActive
+               ? R::failure("Active plug-in limit reached")
+               : R{};
 }
 
 void PluginHost::startScan()
@@ -152,13 +180,15 @@ void PluginHost::reconcile()
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto& track = project.scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
-            const bool wanted = track.type == model::TrackType::Plugin && ! track.plugin.id.empty();
+            const bool wanted =
+                track.type == model::TrackType::Plugin && ! track.isFrozen() && ! track.plugin.id.empty();
             auto& m = mounted_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
             if (! wanted)
             {
                 if (! m.id.empty())
                 {
-                    if (m.id == track.plugin.id) // TRACK TYPE changed: it keeps the plug-in, with its state of now
+                    if (! track.isFrozen() &&
+                        m.id == track.plugin.id) // TRACK TYPE changed: it keeps the plug-in, with its state of now
                         keepTrackState(s, t);
                     tracks_.unmount(s, t);
                     m = {};
@@ -307,6 +337,79 @@ void PluginHost::keepFxState(int scene, int slot, int track)
         keepFxState(scene, e, slot, track);
 }
 
+base::Result<void> PluginHost::canThaw(int scene, int track, int requested, const model::PluginInstrument* incoming,
+                                       bool history)
+{
+    const auto& old = bus_.project().scenes[scene].tracks[track];
+    if (! history)
+        if (auto r = checkSelection(scene, false, requested); ! r)
+            return r;
+    if (! scanner_)
+        requestScan();
+    if (! scanner_)
+        return base::Result<void>::failure("Scanning instruments; try again");
+    const auto& p = incoming ? *incoming : old.plugin;
+    plugin::host::PluginRef ref;
+    ref.pluginId = p.id;
+    auto path = plugin::host::resolveBinary(ref, *scanner_);
+    if (! path)
+        return path.error();
+    auto made = plugin::clap::Instance::create(registry_, path.value(), p.id, plugin::clap::Role::Instrument);
+    if (! made)
+        return made.error();
+    // As a mount (PluginTracks::mount, bringUp): a state or preset that is missing or refused leaves the instrument at
+    // its defaults, said once, rather than keeping the track frozen for good.
+    if (! p.state.empty())
+    {
+        const auto held = held_.find(p.state);
+        const auto state = held != held_.end() ? base::Result<std::vector<std::byte>>(held->second)
+                                               : plugin::clap::StateStore(storeDir().string()).get(p.state);
+        if (! state || ! made.value()->loadState(state.value()))
+            thawWarning_ = "Instrument state not restored: defaults";
+    }
+    else if (! p.preset.empty())
+    {
+        std::uint32_t kind = 0;
+        std::string location, key;
+        if (plugin::clap::parsePresetRef(p.preset, kind, location, key))
+            if (! made.value()->loadPreset(kind, location, key))
+                thawWarning_ = "Instrument preset not loaded: defaults";
+    }
+    return made.value()->activate(base::kEngineRate);
+}
+
+base::Result<std::string> PluginHost::freezeState(int scene, int track, domain::render::Plugins* print)
+{
+    const auto& target = bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    auto& mounted = mounted_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
+    // Not only a live slot: one whose scene left the window keeps the state it went down with (PluginTracks::state).
+    if (! sameProject() || ! tracks_.mounted(scene, track) || mounted.id != target.plugin.id ||
+        mounted.state != target.plugin.state || mounted.preset != target.plugin.preset)
+        return base::Result<std::string>::failure("Wait for the instrument to load");
+    auto state = tracks_.state(scene, track);
+    if (! state)
+        return state.error();
+    const auto id = keep(state.value());
+    if (id != target.plugin.state)
+    {
+        domain::plugins::recordPluginState(bus_, scene, track, id);
+        if (target.plugin.state != id)
+            return base::Result<std::string>::failure("Could not save the instrument state");
+        mounted.state = id;
+    }
+    if (print)
+    {
+        const auto ref = tracks_.ref(scene, track);
+        if (! ref)
+            return base::Result<std::string>::failure("The instrument is unavailable");
+        print->registry = &registry_;
+        print->binary = [path = ref->pathHint](const auto&) -> base::Result<std::string> { return path; };
+        print->state = [bytes = std::move(state.value())](const auto&) -> base::Result<std::vector<std::byte>>
+        { return bytes; };
+    }
+    return id;
+}
+
 void PluginHost::keepTrackState(int scene, int track)
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || ! tracks_.live(scene, track))
@@ -415,7 +518,7 @@ base::Result<int> PluginHost::saveInto(const std::filesystem::path& dir, bool se
                 continue;
             const auto& track = bus_.project().scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
             // The project changed since the last frame (a save right after CREATE NEW / OPEN): not this slot's now.
-            if (track.type != model::TrackType::Plugin || track.plugin.id != m.id)
+            if (track.type != model::TrackType::Plugin || track.isFrozen() || track.plugin.id != m.id)
                 continue;
             m.state = ref->stateFile; // before the project changes: not a reason to mount again
             domain::plugins::recordPluginState(bus_, s, t, ref->stateFile);

@@ -31,6 +31,7 @@
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
 #include "plugin/lv2/Metadata.h"
+#include "services/store/FreezeFiles.h"
 
 #include <charconv>
 #include <cmath>
@@ -159,6 +160,16 @@ int run(hal::PlatformSettings settings)
     APP_LOG_INFO("app", "hdslaveOS-SP16 %s on %s: %s", APP_VERSION, base::os::osName(), platform.describe().c_str());
     APP_LOG_INFO("app", "cpu: %s, %d cores, simd %s", base::os::cpuModel().c_str(), base::os::coreCount(),
                  base::simd::backendName());
+
+    // Frozen plug-in tracks' working recordings: on the data volume, beside the projects (on the unit /tmp is a RAM
+    // disk); the folders of earlier runs that no process holds are removed.
+    {
+        const auto freezeRoot =
+            paths.cache.empty() ? std::filesystem::path{} : std::filesystem::path(paths.cache) / "freeze";
+        const int stale = services::store::freeze::setWorkingRoot(freezeRoot);
+        APP_LOG_INFO("app", "freeze recordings: %s (%d earlier folders removed)",
+                     freezeRoot.empty() ? "system temp folder" : freezeRoot.c_str(), stale);
+    }
 
     if (settings.contains("list_audio"))
     {

@@ -64,7 +64,10 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& tr = scene.tracks[at(t)];
-            tr.solo = false;
+            if (job.instrumentOnly && t != keep)
+                continue; // peers still send their programmed chokes; only the target has a dry capture tap
+            tr.solo = job.instrumentOnly &&
+                      std::any_of(scene.tracks.begin(), scene.tracks.end(), [](const auto& peer) { return peer.solo; });
             tr.mute = t != keep;
             if (t == keep)
                 tr.send.amount = 0; // no send FX on a direct output
@@ -72,7 +75,10 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
         for (auto& pat : scene.patterns)
             for (int t = 0; t < base::kTracks; ++t)
             {
-                pat.trackSolos[at(t)] = false;
+                if (job.instrumentOnly && t != keep)
+                    continue;
+                pat.trackSolos[at(t)] = job.instrumentOnly && std::any_of(pat.trackSolos.begin(), pat.trackSolos.end(),
+                                                                          [](bool solo) { return solo; });
                 pat.trackMutes[at(t)] = t != keep;
             }
         scene.sendFx.type = model::EffectType::Off;
@@ -123,6 +129,8 @@ std::string placeOf(int scene, int track, int fxSlot)
 
 struct OfflineRender::Rig
 {
+    plugin::host::PrintCapture instrument{};
+    int quietFrames = 0;
     std::unique_ptr<Engine> engine;
     std::unique_ptr<eb::EngineBridge> bridge;
     std::unique_ptr<EngineSync> sync;
@@ -180,6 +188,7 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     if (samples)
         r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) { r.bridge->installSample(s, t, samples(s, t)); });
     r.sync->installProject(*r.project);
+    r.instrument.isolate = job.isolatedOnset;
     hostPlugins(plugins);
 
     const auto& p = *r.project;
@@ -251,17 +260,23 @@ void OfflineRender::hostPlugins(const Plugins& with)
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto& tr = p.scenes[at(s)].tracks[at(t)];
-            if (tr.type != model::TrackType::Plugin || tr.plugin.id.empty() || (keep >= 0 && t != keep))
+            if (tr.type != model::TrackType::Plugin || tr.isFrozen() || tr.plugin.id.empty() ||
+                (keep >= 0 && t != keep))
                 continue;
             plugin::host::PluginRef ref;
             ref.pluginId = tr.plugin.id;
             ref.stateFile = tr.plugin.state;
             ref.presetRef = tr.plugin.preset;
             ref.bypass = tr.plugin.bypass;
-            host(ref, placeOf(s, t, -1), [&](const std::string& path, const std::vector<std::byte>& state) {
-                return r.plugins->addInstrument(s, t, path, ref.pluginId, state, ref.bypass, ref.presetRef);
-            });
+            host(ref, placeOf(s, t, -1),
+                 [&](const std::string& path, const std::vector<std::byte>& state)
+                 {
+                     return r.plugins->addInstrument(s, t, path, ref.pluginId, state, ref.bypass, ref.presetRef,
+                                                     job_.instrumentOnly ? &r.instrument : nullptr);
+                 });
         }
+        if (job_.instrumentOnly)
+            continue;
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
         {
             int slot = 0, track = 0;
@@ -308,15 +323,54 @@ bool OfflineRender::step(int blocks)
             r.bridge->transport(engine::TransportCmd::Pause); // nothing new starts in the block holding the end
             tail_ = true;
         }
+        if (job_.instrumentOnly)
+        {
+            r.instrument.audio.clear();
+            r.instrument.blockStart = static_cast<int>(frames_);
+            r.instrument.count = r.instrument.chokeCount = 0;
+        }
         r.block();
         if ((frames_ / engine::kBlockFrames) % 16 == 0) // lint-ok: collect every 16 blocks, not a count
             r.bridge->collect();
         const auto& l = r.bufs[at(2 * static_cast<int>(engine::OutPort::Main))];
         const auto& rr = r.bufs[at(2 * static_cast<int>(engine::OutPort::Main) + 1)];
-        out_.left.insert(out_.left.end(), l.begin(), l.end());
-        out_.right.insert(out_.right.end(), rr.begin(), rr.end());
+        const auto* left = job_.instrumentOnly ? r.instrument.audio.l : l.data();
+        const auto* right = job_.instrumentOnly ? r.instrument.audio.r : rr.data();
+        const auto first = job_.isolatedOnset < 0
+                               ? 0
+                               : std::clamp<std::int64_t>(job_.isolatedOnset - frames_, 0, engine::kBlockFrames);
+        out_.left.insert(out_.left.end(), left + first, left + engine::kBlockFrames);
+        out_.right.insert(out_.right.end(), right + first, right + engine::kBlockFrames);
         frames_ += engine::kBlockFrames;
         started_ = true;
+        if (r.instrument.chokeCount)
+            out_.chokes.insert(out_.chokes.end(), r.instrument.chokes.begin(),
+                               r.instrument.chokes.begin() + r.instrument.chokeCount);
+        if (r.instrument.count)
+            out_.onsets.insert(out_.onsets.end(), r.instrument.onsets.begin(),
+                               r.instrument.onsets.begin() + r.instrument.count);
+        if (job_.isolatedOnset >= 0)
+        {
+            const auto off = r.instrument.off;
+            if (off >= 0 && frames_ > off)
+            {
+                for (int i = 0; i < engine::kBlockFrames; ++i)
+                    r.quietFrames =
+                        std::abs(left[i]) < kSilence && std::abs(right[i]) < kSilence ? r.quietFrames + 1 : 0;
+            }
+            const double limit =
+                off >= 0 ? off + kMaxTailSeconds * out_.sampleRate
+                         : job_.isolatedOnset +
+                               (base::kStepsPerPattern * 15.0 / r.project->settings.tempo + kMaxTailSeconds) *
+                                   out_.sampleRate;
+            if (r.quietFrames >= static_cast<int>(out_.sampleRate * 0.05) || static_cast<double>(frames_) >= limit)
+            {
+                out_.releaseFrame = off;
+                nominal_ = static_cast<std::int64_t>(out_.left.size());
+                finish();
+            }
+            continue;
+        }
 
         if (job_.source == Source::Arrangement && nominal_ == 0)
         {

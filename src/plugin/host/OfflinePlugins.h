@@ -36,6 +36,16 @@ class EngineBridge;
 
 namespace plugin::host
 {
+// The dry tap records exact routed onset frames. For an isolated hit it accepts just
+// that onset and its paired release while the private engine continues to run automation.
+struct PrintCapture
+{
+    engine::StereoBlock audio{};
+    int blockStart = 0, isolate = -1, held = 0, off = -1;
+    std::array<int, engine::kBlockFrames> onsets{}, chokes{};
+    int count = 0, chokeCount = 0;
+};
+
 class OfflinePlugins
 {
 public:
@@ -44,14 +54,15 @@ public:
                    clap::HostInfo info = {});
     ~OfflinePlugins(); // the host's references (the engine's go with its bridge)
     OfflinePlugins(const OfflinePlugins&) = delete;
-    OfflinePlugins& operator= (const OfflinePlugins&) = delete;
+    OfflinePlugins& operator=(const OfflinePlugins&) = delete;
 
     // (scene, track)'s instrument, (scene, FX slot)'s effect (engine::fxbank order): plug-in `pluginId` of `path`,
     // `state` restored (empty = its defaults, or the preset `presetRef` names when it has one, as the live host loads a
     // plug-in that cannot save its state; a state or preset it rejects leaves its defaults and is logged), installed.
     // Fails with the reason the render reports (not loadable, not an effect, cannot start its audio, the engine busy).
     base::Result<void> addInstrument(int scene, int track, const std::string& path, const std::string& pluginId,
-                                     std::span<const std::byte> state, bool bypass, const std::string& presetRef = {});
+                                     std::span<const std::byte> state, bool bypass, const std::string& presetRef = {},
+                                     PrintCapture* capture = nullptr);
     base::Result<void> addEffect(int scene, int slot, const std::string& path, const std::string& pluginId,
                                  std::span<const std::byte> state, const std::string& presetRef = {});
     // Between blocks: every instance's main-thread pump; `nowMs` is the render's clock (the audio rendered so far).
@@ -63,7 +74,7 @@ public:
 private:
     base::Result<std::unique_ptr<clap::Instance>> make(const std::string& path, const std::string& pluginId,
                                                        clap::Role role, std::span<const std::byte> state,
-                                                       const std::string& presetRef);
+                                                       const std::string& presetRef, bool strictState = false);
 
     clap::DsoRegistry& registry_;
     engine::bridge::EngineBridge& bridge_;

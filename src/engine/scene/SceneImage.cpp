@@ -105,6 +105,18 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.gateSteps = notes::isNoteTrack(t.type) ? static_cast<float>(t.midi.length) : 0.0f;
     im.midi = midi_rt::txTrackOf(t.midi);
     im.offset24 = clampTo<std::int16_t>(t.seq.offset, -24, 24); // lint-ok: ±1 step in 1/24 (SEQ-005)
+    if (t.isFrozen())
+    {
+        const auto& loop = *t.plugin.frozen;
+        const auto pad = static_cast<std::size_t>(std::clamp(loop.padPattern, 0, base::kPatterns - 1));
+        im.type = model::TrackType::Sample;
+        im.triggerMode = model::TriggerMode::OneShot;
+        im.playback = {};
+        im.playback.region.start = loop.start[pad];
+        im.playback.region.length = loop.length[pad];
+        im.env.bypass = true;
+        im.playback.printed = true;
+    }
     return im;
 }
 

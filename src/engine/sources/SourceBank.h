@@ -31,6 +31,8 @@ public:
     // ---- audio thread ----
     void push(const notes::NoteEvent&) noexcept override;
     void setType(int track, notes::TrackType) noexcept override;
+    void freezeState(int scene, int track, bool printed, bool plugin) noexcept;
+    void chaseThaws(bool playing) noexcept;
     void setInput(int track, int inputCode) noexcept override;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
@@ -63,6 +65,15 @@ private:
     };
     static std::size_t idx(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }
 
+    // Only note data is retained. Lock pointers belong to one installed pattern.
+    struct HeldPrint
+    {
+        std::array<notes::NoteEvent, base::kStepsPerPattern> notes{};
+        int count = 0, scene = -1;
+        bool printed = false, thawing = false;
+        void observe(const notes::NoteEvent&) noexcept;
+    };
+    std::array<HeldPrint, kTracks> heldPrints_{};
     mod::AmpEnvelopeBank envelopes_;
     std::array<SampleInstrument, kTracks> sample_;
     std::array<ThruSource, kTracks> thru_ {};

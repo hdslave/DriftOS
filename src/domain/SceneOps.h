@@ -34,8 +34,19 @@ struct Column
     std::vector<model::StepLock> locks {}; // track = 0 (re-targeted on paste)
     bool mute = false, solo = false, xfadeB = false;
 };
+// Identifies the sequenced inputs recorded into a phrase, including choke-group peers.
+std::string printSignature(const model::Scene&, const model::Pattern&, int track, std::vector<model::MotionLane> lanes);
+std::string printSignature(const model::Scene&, int pattern, int track);
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);
+
+// A pattern clipboard carries coordinates into the frozen track's immutable recording.
+struct PatternPrint
+{
+    std::string audioId;
+    int start = 0, length = 0;
+};
+using PatternPrints = std::array<PatternPrint, base::kTracks>;
 
 class Clipboard
 {
@@ -69,6 +80,7 @@ private:
     Kind kind_ = Kind::None;
     std::unique_ptr<model::Scene> scene_;
     std::unique_ptr<model::Pattern> pattern_;
+    PatternPrints prints_{};
     std::unique_ptr<model::Track> track_;
     std::vector<Column> columns_; // Steps: per copied track (one, or kTracks); Track with sequence: per pattern
     std::vector<std::vector<model::MotionLane>> motion_; // Pattern: each track's lanes of the copied pattern

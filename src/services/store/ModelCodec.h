@@ -112,6 +112,8 @@ cbor::Value encodeValue(const T& v, const T& def)
         return cbor::Value(static_cast<long long>(v));
     else if constexpr (std::is_floating_point_v<T>)
         return cbor::Value(static_cast<double>(v));
+    else if constexpr (std::is_same_v<T, model::FreezeAudio>)
+        return cbor::Value(v.id);
     else if constexpr (std::is_same_v<T, std::string>)
         return cbor::Value(v);
     else if constexpr (IsOptional<T>::value)
@@ -253,6 +255,8 @@ void decodeValue(const cbor::Value& in, T& out, Path& path, DecodeReport& report
         else
             report.warn(path.text, "not a number");
     }
+    else if constexpr (std::is_same_v<T, model::FreezeAudio>)
+        decodeValue(in, out.id, path, report);
     else if constexpr (std::is_same_v<T, std::string>)
     {
         if (in.isText())

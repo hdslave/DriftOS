@@ -81,6 +81,9 @@ public:
 
     void setApplyHook(ApplyHook hook) { hook_ = std::move(hook); }
     void setGuard(Guard guard) { guard_ = std::move(guard); } // null: everything runs
+    // Resource checks also run on grouped edits and history replay, before any model mutation.
+    using InstrumentCheck = std::function<bool(const InstrumentTracks&)>;
+    void setInstrumentCheck(InstrumentCheck check) { instruments_ = std::move(check); }
     void setClock(Clock clock);
     // Observers hear the normalised batch of everything applied since the last flush(); ones added during a delivery
     // hear the next batch, ones removed during it are skipped at once.
@@ -110,7 +113,9 @@ private:
     UndoStack history_;
     Clock clock_;
     ApplyHook hook_;
+    bool refused(const Command&, bool history) const;
     Guard guard_;
+    InstrumentCheck instruments_;
     ChangeSet scratch_, batch_, delivering_;
     DirtyChunks chunks_ {};
     std::unique_ptr<CommandGroup> group_;

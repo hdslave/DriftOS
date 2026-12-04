@@ -1,4 +1,5 @@
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
@@ -10,6 +11,7 @@
 #include <atomic>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <system_error>
 
 namespace services::store
@@ -169,6 +171,29 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     }
 
     AtomicWriter writer(bundle);
+    std::set<std::filesystem::path> unresolved;
+    for (const auto& scene : project.scenes)
+        for (const auto& track : scene.tracks)
+            if (const auto& clip = track.plugin.frozen)
+            {
+                std::error_code ec;
+                if (clip->audio.file && fs::exists(*clip->audio.file, ec))
+                {
+                    if (auto r = freeze::stage(clip->audio, writer.stagingFolder()); ! r)
+                        return r;
+                    continue;
+                }
+                // No recording at hand: a missing one, or a working copy that went with a cleaned temp folder.
+                // Preserve the reference and any recoverable file. Other project edits can still be saved.
+                const auto relative = fs::path("frozen") / (clip->audio.id + ".wav");
+                if (freeze::owned(relative))
+                    unresolved.insert(relative);
+            }
+    if (options.copyAssetsFrom && ! unresolved.empty() && *options.copyAssetsFrom != bundle)
+        if (auto r = writer.carryOver(*options.copyAssetsFrom,
+                                      [&](const fs::path& rel) { return ! unresolved.contains(rel); });
+            ! r)
+            return r;
     if (options.copyAssetsFrom && ! options.copyAssetsFrom->empty())
         for (const auto* folder : kAssetFolders)
             if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
@@ -196,7 +221,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                                   [&](const fs::path& rel)
                                   {
                                       const auto name = rel.generic_string();
-                                      if (name == kManifest)
+                                      if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel)))
                                           return true;
                                       if (options.copyAssetsFrom &&
                                           std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
@@ -302,6 +327,25 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     work();
     for (auto& h : helpers)
         h.join();
+
+    std::map<std::string, model::FreezeAudio> audio;
+    for (auto& scene : out.project->scenes)
+        for (auto& track : scene.tracks)
+            if (auto& clip = track.plugin.frozen; clip)
+            {
+                auto it = audio.find(clip->audio.id);
+                if (it == audio.end())
+                {
+                    auto file = freeze::open(bundle, clip->audio.id);
+                    if (! file)
+                    {
+                        out.report.warn("frozen", file.error().message);
+                        continue;
+                    }
+                    it = audio.emplace(clip->audio.id, std::move(file.value())).first;
+                }
+                clip->audio = it->second;
+            }
 
     for (auto& part : parts)
     {

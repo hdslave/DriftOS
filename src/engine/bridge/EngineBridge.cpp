@@ -362,7 +362,11 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             if (! swapHeld(slot, m))
                 return false;
             if (pattern)
+            {
                 e.sequencer().install(s, i, static_cast<const seq::PatternData*>(m.object));
+                if (s == e.currentScene() && i == e.switcher().state().pattern)
+                    e.selectFrozenRegions();
+            }
             else
                 e.motion().install(s, i, static_cast<const mod::MotionSet*>(m.object));
             return true;

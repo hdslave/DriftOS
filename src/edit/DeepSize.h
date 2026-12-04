@@ -73,6 +73,8 @@ std::size_t heapBytes(const T& v) noexcept
         const auto* self = reinterpret_cast<const unsigned char*>(&v);
         return p >= self && p < self + sizeof v ? 0 : v.capacity() + 1;
     }
+    else if constexpr (std::is_same_v<T, model::FreezeAudio>)
+        return heapBytes(v.id);
     else if constexpr (detail::IsVector<T>::value)
     {
         std::size_t n = v.capacity() * sizeof(typename T::value_type);

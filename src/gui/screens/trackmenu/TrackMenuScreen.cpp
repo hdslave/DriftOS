@@ -29,6 +29,7 @@
 
 #include "gui/popups/InputSourcesView.h"
 #include "gui/popups/PluginSelectView.h"
+#include "gui/screens/plugin/PluginFreezeView.h"
 #include "gui/screens/plugin/PluginKnobs.h"
 #include "gui/screens/plugin/PluginView.h"
 
@@ -69,6 +70,7 @@ constexpr int kCards = base::kKnobs + 1; // the longest module chain
 constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
+constexpr RectF kFreeze{288, 162, 148, 42};
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
 // the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
@@ -214,8 +216,10 @@ constexpr int kAs1Programs = 99;
 
 // Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, the MUTE MODE button and the name row. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
-constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1, kLastItem = kNameItem;
-constexpr int kFocusOrder[] = {kMuteItem, kNameItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem, kMotionItem};
+constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
+              kNameItem = kMuteItem + 1, kFreezeItem = kNameItem + 1, kLastItem = kFreezeItem;
+constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, 0, 1, 2,  3,        4,
+                               5,           6,         7,         8, 9, 10, kSeqItem, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
@@ -276,7 +280,8 @@ public:
             mixerLevel() != drawnMixerLevel_)
             return true;
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
-        return v != nullptr && v->changes != pluginChanges_; // the plug-in's values on the strip
+        return (mode_ == kPluginMode && drawnFreeze_ != freezeState()) ||
+               (v != nullptr && v->changes != pluginChanges_); // the plug-in's values on the strip
     }
 
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
@@ -309,8 +314,8 @@ public:
             if (focusable(i) && contains(itemRect(i), x, y))
             {
                 // The MOTION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem;
-                if (toggleBypass(i))
+                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kFreezeItem;
+                if (! (mode_ == kPluginMode && i == kCard0 && hasFrozenClip()) && toggleBypass(i))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
                 {
@@ -349,10 +354,11 @@ private:
 
     RectF itemRect(int i) const noexcept
     {
-        return i < kCard0          ? actionRect(i)
+        return i < kCard0         ? actionRect(i)
                : i == kSeqItem    ? kSequence
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
+               : i == kFreezeItem ? kFreeze
                : i == kNameItem   ? kNameHit
                                   : ModuleCard::rect(i - kCard0, compactCards());
     }
@@ -361,6 +367,8 @@ private:
         const auto& c = chain();
         if (i < 0 || i > kLastItem)
             return false;
+        if (i == kFreezeItem)
+            return mode_ == kPluginMode && freezeState() != PluginFreezeState::Empty;
         if (i == kMuteItem || i == kNameItem)
             return true;
         if (i < kCard0)
@@ -411,6 +419,8 @@ private:
             return &kMotionStrip;
         if (i == kMuteItem)
             return &kMuteModeStrip;
+        if (i == kFreezeItem)
+            return nullptr;
         if (i == kNameItem)
             return &kNameStrip;
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
@@ -520,6 +530,20 @@ private:
     {
         if (! focusable(i))
             return;
+        if (i == kFreezeItem)
+        {
+            host_->command({"plugin.freeze", state().scene - 1, state().selectedTrack - 1, state().pattern - 1});
+            return;
+        }
+        if (mode_ == kPluginMode && hasFrozenClip() &&
+            ((i < kCard0 && (chain().actions[static_cast<std::size_t>(i)].strip == &kPluginStrip ||
+                             chain().actions[static_cast<std::size_t>(i)].strip == &kSelectPluginStrip ||
+                             chain().actions[static_cast<std::size_t>(i)].strip == &kPresetsStrip)) ||
+             i == kCard0))
+        {
+            host_->showToast("Unfreeze to edit the instrument");
+            return;
+        }
         if (toggleBypass(i))
             return; // BYPASS mode: the push toggles the module's bypass (UI-221)
         focus_ = i;
@@ -558,6 +582,18 @@ private:
     }
 
     // The selected track holds a plug-in in this scene (installed or not).
+    PluginFreezeState freezeState() const
+    {
+        const auto* value = host_->viewAs<PluginFreezeView>("plugin.freeze");
+        return value ? value->state : PluginFreezeState::Empty;
+    }
+
+    bool hasFrozenClip() const
+    {
+        const auto state = freezeState();
+        return state == PluginFreezeState::Frozen || state == PluginFreezeState::Missing;
+    }
+
     bool holdsPlugin() const
     {
         const auto* v = host_->viewAs<popups::PluginSelectView>("plugin.select");
@@ -655,18 +691,22 @@ private:
         {
             const auto* v = host_->viewAs<popups::PluginSelectView>("plugin.select");
             const auto name = v == nullptr || v->currentName.empty() ? std::string_view("NONE") : v->currentName;
-            std::snprintf(pluginTitle_.data(), pluginTitle_.size(), "PLUGIN : %.*s", static_cast<int>(name.size()),
+            const char* status = drawnFreeze_ == PluginFreezeState::Missing  ? "MISSING WAV"
+                                 : drawnFreeze_ == PluginFreezeState::Frozen ? "FROZEN"
+                                                                             : "PLUGIN";
+            std::snprintf(pluginTitle_.data(), pluginTitle_.size(), "%s : %.*s", status, static_cast<int>(name.size()),
                           name.data());
             m.title = pluginTitle_.data();
         }
-        m.thumb = cd.thumb;
+        const bool frozenWave = cd.id == "plugin" && drawnFreeze_ == PluginFreezeState::Frozen;
+        m.thumb = frozenWave ? Thumb::Wave : cd.thumb;
         m.port = cd.port;
         m.state = cd.disabled                                   ? ModuleCardModel::State::Disabled
                   : focus_ == kCard0 + s && st.stepHeld == 0 ? ModuleCardModel::State::Focused
                                                                : ModuleCardModel::State::Rest;
         m.locked = (lockMask >> s & 1u) != 0;
         const int t = st.selectedTrack;
-        if (cd.thumb == Thumb::Wave)
+        if (m.thumb == Thumb::Wave)
         {
             view_ = sampleOf(*host_, t);
             if (! view_.empty())
@@ -679,6 +719,12 @@ private:
                     static_cast<double>(trackParam(*host_, "playback.length", t, static_cast<float>(frames)));
                 m.waveFrom = start; // START is in frames (GRID SNAP only snaps the PLAYBACK flags)
                 m.waveTo = std::min(frames, m.waveFrom + (len > 0 ? len : frames));
+                if (frozenWave)
+                {
+                    const auto* clip = host_->viewAs<PluginFreezeView>("plugin.freeze");
+                    m.waveFrom = clip->start;
+                    m.waveTo = m.waveFrom + clip->length;
+                }
                 const float pos = host_->feeds().position(t);
                 if (pos >= 0)
                     m.playhead = static_cast<float>((static_cast<double>(pos) * frames - m.waveFrom) /
@@ -736,6 +782,17 @@ private:
             for (int k = 0; k < 2; ++k)
                 dl.fill({x, 174 + 12.0f * static_cast<float>(k), w, 6}, p.surface3, 3);
             dl.text(x + w + 8, 183, Align::Left, TextStyleId::Caption, p.text3, "IN");
+        }
+        if (mode_ == kPluginMode)
+        {
+            drawnFreeze_ = freezeState();
+            const auto label = drawnFreeze_ == PluginFreezeState::Missing    ? "DETACH"
+                               : drawnFreeze_ == PluginFreezeState::Frozen   ? "UNFREEZE"
+                               : drawnFreeze_ == PluginFreezeState::Printing ? "CANCEL"
+                                                                             : "FREEZE";
+            Button::draw(
+                dl, ctx, kFreeze,
+                {label, ButtonStyle::Plain, drawnFreeze_ == PluginFreezeState::Empty, false, focus_ == kFreezeItem});
         }
         muteModeButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
@@ -1009,6 +1066,7 @@ private:
 
     ScreenHost* host_;
     PluginKnobs knobs_;
+    mutable PluginFreezeState drawnFreeze_ = PluginFreezeState::Empty;
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
     mutable std::uint32_t boundFx_ = 0;
     mutable const StripSpec* boundPlugin_ = nullptr;

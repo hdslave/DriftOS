@@ -179,6 +179,8 @@ float TrackVoice::matrixPitchOffset() const noexcept
 
 float TrackVoice::totalCents() const noexcept
 {
+    if (note_.region.printedPhrase)
+        return 0.0f; // transport plays the printed pitch at the recording rate
     float c = note_.pitchCents;
     for (const float m : mod_)
         c += m;
@@ -258,6 +260,7 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
     const int left = main_.fadeLeft;
     tail_ = main_; // the buffer reference moves with the head
     main_ = Head {};
+    tail_.padLastFrame = false; // a printed phrase's end pad bridges to its next start, which this one is
     tail_.gain *= gainScale > 0.0f ? gainScale : 0.0f;
     tail_.fadeLeft = 0;
     if (tail_.gain <= 0.0f)

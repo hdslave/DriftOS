@@ -20,6 +20,7 @@
 #include "engine/Block.h"
 #include "engine/mod/AmpEnvelopeBank.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/sources/FrozenNotes.h"
 #include "engine/voice/PlaybackParams.h"
 #include "engine/voice/SliceMap.h"
 #include "engine/voice/TrackVoice.h"
@@ -48,7 +49,17 @@ public:
     void exchange(SampleInstrument& o) noexcept;
 
     // ---- audio thread ----
-    void setSample(const voice::SampleBuffer* b) noexcept { voice_.setSample(b); }
+    void setSample(const voice::SampleBuffer* b) noexcept
+    {
+        if (b != voice_.sample())
+            frozenNotes_.reset();
+        voice_.setSample(b);
+    }
+    bool needsPrintStretch(double bpm) const noexcept;
+    FrozenNotes& frozenNotes() noexcept { return frozenNotes_; }
+    void startPrint(int start, int length, int offset, int frame, bool stepsMuted, float recordedBpm,
+                    double transportBpm, bool wrap) noexcept;
+    float playbackTempo(float sampleBpm) const noexcept { return playingPrint_ ? printTempo_ : sampleBpm; }
     void setPlayback(const voice::PlaybackParams& p) noexcept; // the track's current playback parameters
     // The track's installed slice table (null = the default grid). An On with a slice lock (SLICE pad mode, a
     // sequencer step) plays [start, next start) of that slice with the track's envelope, pitch, loop and FX
@@ -63,6 +74,7 @@ public:
     void stopPlayback(bool loopsOnly) noexcept { voice_.stopPlayback(loopsOnly); }
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
     void stop() noexcept;           // TRK-002 (type change): the sounding note fades out over 2 ms
+    void releasePrint() noexcept;   // a soft STOP or PAUSE of a frozen track: its notes' recordings ring out
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
     bool render(float* l, float* r) noexcept;
 
@@ -86,6 +98,7 @@ private:
         float cents;
         voice::PlaybackParams params;
         std::int8_t slice; // −1 = the track's region
+        bool rejoin = false; // a printed phrase started off its own loop (a locate, a switch): the old one fades
     };
 
     int resolveSlice(const notes::NoteEvent& e, std::uint64_t mask, const float* values,
@@ -102,6 +115,15 @@ private:
     float basePitch_ = 0.0f;
     std::array<Start, kMaxStarts> starts_; // written before read
     int numStarts_ = 0;
+    // Sequenced chokes gate the playing print while its read head follows the transport.
+    // The next real hit opens the gate at its exact frame, including a ratchet.
+    std::uint64_t printMuteFrames_ = 0;
+    FrozenNotes frozenNotes_;
+    int printStart_ = -1, printLength_ = 0;
+    bool stretchedPrint_ = false;
+    float printTempo_ = 0;
+    bool playingPrint_ = false;
+    void mutePrint(int frame, bool mute) noexcept;
     std::span<const std::int8_t> scalePads_ {};
     std::uint16_t scalePadHits_ = 0;
     const voice::SliceMap* sliceMap_ = nullptr;

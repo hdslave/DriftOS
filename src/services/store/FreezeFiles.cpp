@@ -1,0 +1,216 @@
+#include "services/store/FreezeFiles.h"
+
+#include "base/Sha256.h"
+#include "base/os/File.h"
+#include "base/os/Paths.h"
+#include "base/os/Process.h"
+#include "services/library/Locations.h"
+
+#include <algorithm>
+#include <mutex>
+#include <string_view>
+#include <vector>
+
+namespace services::store::freeze
+{
+namespace fs = std::filesystem;
+namespace
+{
+bool valid(const std::string& id)
+{
+    return id.size() == 64 &&
+           std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+constexpr std::string_view kRunPrefix = "sp16-freeze-";
+constexpr int kAttempts = 1000;
+
+// This process's working folder and the lock that marks it in use. Folders of earlier roots stay held while the
+// process runs: recordings made there may still be alive.
+struct Working
+{
+    std::mutex mutex;
+    fs::path root; // empty: the system's temp folder
+    fs::path run;  // this process's folder under root, once made
+    base::os::FolderLock held;
+    std::vector<base::os::FolderLock> retired;
+    unsigned next = 0;
+};
+
+Working& state()
+{
+    static Working w;
+    return w;
+}
+
+fs::path rootOf(const Working& w)
+{
+    return w.root.empty() ? fs::path(base::os::tempDirectory()) : w.root;
+}
+
+// Removes the run folders under `root` that no process holds. Where the file system has no locks nothing is removed:
+// a folder in use could not be told apart.
+int sweep(const fs::path& root)
+{
+    std::vector<fs::path> found;
+    std::error_code ec;
+    for (fs::directory_iterator it(root, ec), end; ! ec && it != end; it.increment(ec))
+    {
+        std::error_code kind;
+        if (it->path().filename().string().starts_with(kRunPrefix) && it->is_directory(kind))
+            found.push_back(it->path());
+    }
+    int removed = 0;
+    for (const auto& dir : found)
+    {
+        auto lock = base::os::FolderLock::acquire(dir.string());
+        if (! lock || ! lock.value().held())
+            continue;
+        std::error_code ignored;
+        if (fs::remove_all(dir, ignored) != static_cast<std::uintmax_t>(-1) && ! fs::exists(dir, ignored))
+            ++removed;
+    }
+    return removed;
+}
+
+base::Result<fs::path> runFolder(Working& w)
+{
+    std::error_code ec;
+    if (! w.run.empty() && fs::is_directory(w.run, ec))
+        return w.run;
+    w.run.clear(); // never made, or removed under us (a cleaned temp folder): a new one
+    const auto root = rootOf(w);
+    fs::create_directories(root, ec);
+    if (ec)
+        return base::Result<fs::path>::failure("Cannot create freeze recording", ec.message());
+    for (int i = 0; i < kAttempts; ++i)
+    {
+        const auto dir =
+            root / (std::string(kRunPrefix) + std::to_string(base::os::processId()) + "-" + std::to_string(w.next++));
+        if (! fs::create_directory(dir, ec))
+        {
+            if (ec)
+                return base::Result<fs::path>::failure("Cannot create freeze recording", ec.message());
+            continue;
+        }
+        auto lock = base::os::FolderLock::acquire(dir.string());
+        // Another process's sweep may hold it, or have removed it already, between our create and our lock: take
+        // another. Any other failure is final.
+        if (! lock && lock.error().message != "The folder is in use" && fs::is_directory(dir, ec))
+        {
+            std::error_code ignored;
+            fs::remove(dir, ignored);
+            return base::Result<fs::path>::failure("Cannot create freeze recording", lock.error().message);
+        }
+        if (! lock || ! fs::is_directory(dir, ec))
+            continue;
+        if (w.held.held())
+            w.retired.push_back(std::move(w.held));
+        w.held = std::move(lock.value());
+        w.run = dir;
+        return dir;
+    }
+    return base::Result<fs::path>::failure("Cannot create freeze recording", root.string());
+}
+
+base::Result<model::FreezeAudio> working(const std::string& id)
+{
+    auto& w = state();
+    std::lock_guard<std::mutex> guard(w.mutex);
+    auto run = runFolder(w);
+    if (! run)
+        return run.error();
+    std::error_code ec;
+    for (int i = 0; i < kAttempts; ++i)
+    {
+        const auto dir = run.value() / std::to_string(w.next++);
+        if (! fs::create_directory(dir, ec))
+        {
+            if (ec)
+                return base::Result<model::FreezeAudio>::failure("Cannot create freeze recording", ec.message());
+            continue;
+        }
+        return model::FreezeAudio{
+            id, std::shared_ptr<const std::string>(new std::string((dir / (id + ".wav")).string()),
+                                                   [](const std::string* path)
+                                                   {
+                                                       std::error_code ignored;
+                                                       fs::remove(*path, ignored);
+                                                       fs::remove(fs::path(*path).parent_path(), ignored);
+                                                       delete path;
+                                                   })};
+    }
+    return base::Result<model::FreezeAudio>::failure("Cannot create freeze recording", run.value().string());
+}
+
+base::Result<void> linkOrCopy(const fs::path& from, const fs::path& to)
+{
+    std::error_code ec;
+    fs::create_hard_link(from, to, ec);
+    if (ec && ! fs::copy_file(from, to, fs::copy_options::none, ec))
+        return base::Result<void>::failure("Cannot copy freeze recording", ec.message());
+    return {};
+}
+} // namespace
+
+bool owned(const fs::path& relative)
+{
+    return relative.parent_path() == "frozen" && relative.extension() == ".wav" && valid(relative.stem().string());
+}
+
+int setWorkingRoot(const fs::path& root)
+{
+    auto& w = state();
+    std::lock_guard<std::mutex> guard(w.mutex);
+    if (root != w.root)
+    {
+        if (w.held.held())
+            w.retired.push_back(std::move(w.held));
+        w.held = {};
+        w.run.clear();
+        w.root = root;
+    }
+    return sweep(rootOf(w));
+}
+
+base::Result<model::FreezeAudio> create(std::span<const std::byte> wav)
+{
+    auto audio = working(base::Sha256::hex(base::Sha256::of(wav)));
+    if (! audio)
+        return audio.error();
+    if (auto r = base::os::writeFileSynced(*audio.value().file, wav); ! r)
+        return r.error();
+    return audio;
+}
+
+base::Result<model::FreezeAudio> open(const fs::path& bundle, const std::string& id)
+{
+    if (! valid(id))
+        return base::Result<model::FreezeAudio>::failure("Invalid freeze recording id");
+    const auto source = bundle / "frozen" / (id + ".wav");
+    auto digest = library::contentIdOfFile(source);
+    if (! digest || digest.value() != "sha256:" + id)
+        return base::Result<model::FreezeAudio>::failure("Freeze recording missing or damaged", source.string());
+    auto audio = working(id);
+    if (! audio)
+        return audio.error();
+    if (auto r = linkOrCopy(source, *audio.value().file); ! r)
+        return r.error();
+    return audio;
+}
+
+base::Result<void> stage(const model::FreezeAudio& audio, const fs::path& staging)
+{
+    if (! valid(audio.id) || ! audio.file)
+        return base::Result<void>::failure("Freeze recording unavailable");
+    const auto folder = staging / "frozen";
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec)
+        return base::Result<void>::failure("Cannot save freeze recording", ec.message());
+    const auto dest = folder / (audio.id + ".wav");
+    if (fs::exists(dest, ec))
+        return {};
+    return linkOrCopy(*audio.file, dest);
+}
+} // namespace services::store::freeze

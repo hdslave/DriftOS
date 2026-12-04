@@ -2,6 +2,7 @@
 #include "engine/seq/PatternData.h"
 
 #include "model/Pattern.h"
+#include "model/Track.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,8 @@ namespace
 // The owner: PatternData first (what the slot points at), then the storage its LockSets point into.
 struct PatternObject final : PatternData
 {
+    std::array<std::vector<int>, base::kTracks> chokes;            // rt-ok: message-thread builder storage
+    std::array<std::vector<model::FrozenHit>, base::kTracks> hits; // rt-ok: message-thread builder storage
     std::vector<notes::LockSet> sets;  // rt-ok: message-thread builder storage
     std::vector<float> values;         // rt-ok: message-thread builder storage
     std::vector<std::uint8_t> change;  // rt-ok: message-thread builder storage
@@ -31,16 +34,31 @@ std::uint16_t trackMask(std::span<const bool, base::kTracks> flags) noexcept
     return m;
 }
 
-const PatternData* buildPattern(const model::Pattern& in)
+const PatternData* buildPattern(const model::Pattern& in, std::uint16_t frozenTracks, const PrintRegions& prints,
+                                const PrintHits& hits, const PrintChokes& chokes)
 {
     auto* p = new PatternObject; // rt-ok: message-thread builder (the swap's object)
     PatternData& d = *p;
     d.length = static_cast<std::uint8_t>(std::clamp(in.length, 1, base::kStepsPerPattern));
+    d.frozenTracks = frozenTracks;
+    d.prints = prints;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        for (const auto& hit : hits[t])
+            if (hit.offset >= 0 && hit.offset < prints[t].length && hit.start >= 0 && hit.length >= 0 &&
+                hit.release >= 0 && (p->hits[t].empty() || hit.offset > p->hits[t].back().offset))
+                p->hits[t].push_back(hit); // rt-ok: message-thread builder storage
+        d.printHits[t] = p->hits[t];
+        for (const int offset : chokes[t])
+            if (offset >= 0 && offset < prints[t].length && (p->chokes[t].empty() || offset > p->chokes[t].back()))
+                p->chokes[t].push_back(offset); // rt-ok: message-thread builder storage
+        d.printChokes[t] = p->chokes[t];
+    }
     d.trackMutes = trackMask(in.trackMutes);
     d.trackSolos = trackMask(in.trackSolos);
 
     // One LockSet per locked (step, track): the model keeps its locks sorted by (step, track, slot).
-    std::array<std::array<std::uint16_t, base::kTracks>, base::kStepsPerPattern> index {};
+    std::array<std::array<std::uint16_t, base::kTracks>, base::kStepsPerPattern> index{};
     for (auto& row : index)
         row.fill(kNoLockIndex);
     std::size_t sets = 0;

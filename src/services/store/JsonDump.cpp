@@ -18,7 +18,9 @@ public:
     template <typename T>
     void value(const T& v, const T& def)
     {
-        if constexpr (std::is_same_v<T, bool>)
+        if constexpr (std::is_same_v<T, model::FreezeAudio>)
+            text(v.id);
+        else if constexpr (std::is_same_v<T, bool>)
             out_ += v ? "true" : "false";
         else if constexpr (std::is_enum_v<T> || std::is_integral_v<T>)
             out_ += std::to_string(static_cast<long long>(v));

@@ -11,11 +11,19 @@
 
 namespace edit
 {
+class Command;
 class CommandBus;
+}
+namespace model
+{
+struct Project;
 }
 
 namespace domain::plugins
 {
+// Removing a playable print requires the host to wake the original instrument, including during undo/redo.
+std::unique_ptr<edit::Command> setFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip);
+std::unique_ptr<edit::Command> detachMissingLoop(const model::Project&, int scene, int track);
 // False when (scene, track) is out of range or already holds `stateId`.
 bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::string& stateId);
 // SELECT PLUGIN: the track's plug-in in that scene (id "" = none), starting from the plug-in's defaults; one undo step.
