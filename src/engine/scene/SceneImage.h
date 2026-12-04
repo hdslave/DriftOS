@@ -25,6 +25,7 @@
 #include "engine/seq/Retrigger.h"
 #include "engine/voice/PlaybackParams.h"
 #include "model/Enums.h"
+#include "model/FollowRule.h"
 
 #include <array>
 #include <cstdint>
@@ -79,6 +80,7 @@ struct SceneImage
     std::uint8_t headphoneCue = 0;
     afs::AfsConfig afs {}; // the analog filter's ACTIVE / INSERT TRACK / INSERT ORDER (the scene's or the project's)
     fxbank::FxSlotState fx {};
+    model::FollowRule follow {}; // FOLLOW ACTIONS: the scene's rule (engine/seq/FollowPlayer.h)
 };
 static_assert(std::is_trivially_copyable_v<SceneImage>);
 

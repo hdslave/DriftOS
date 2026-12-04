@@ -246,6 +246,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     boundary_ = false;
     if (! playing_)
     {
+        clearSources(); // FOLLOW ACTIONS: stopped, every track is back on its own steps
+        fenced_ = false;
         flushOffs(router, 0, true); // stop / pause: every note the sequencer started ends now
         if (! ctx.playing && ! preCount_)
             clearSuppress(); // stop ends the pass (the count-in keeps a hit recorded onto step 1)
@@ -265,17 +267,76 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     if (preCount_)
         return; // the transport plays the count-in, no pattern (SEQ-044)
 
+    // FOLLOW ACTIONS: a STOP's pass end ends this block's events.
+    const double end = fenced_ && fence_ < p1 ? std::max(fence_, p0) : p1;
+    fenced_ = false;
     const auto& b = timing.boundary;
-    if (b.has && hadPrev && b.ppq > p0 && b.ppq < p1)
+    if (b.has && hadPrev && b.ppq > p0 && b.ppq < end)
     {
         // Old pattern: [p0, B) and frames [0, boundary.frame); new pattern: [B, p1), from boundary.frame on.
         boundary_ = true;
         boundaryFrame_ = b.frame;
         emit(prev_, p0, b.ppq, false, router, b.frame);
-        emit(cur_, b.ppq, p1, true, router, kBlockFrames);
+        emit(cur_, b.ppq, end, true, router, kBlockFrames);
+    }
+    else if (cutPending_ && cutAt_ > p0 && cutAt_ < end)
+    {
+        // FOLLOW ACTIONS: tracks take another pattern's steps at this pass end, split like a switch.
+        emit(cur_, p0, cutAt_, true, router, kBlockFrames);
+        applyCut();
+        emit(cur_, cutAt_, end, true, router, kBlockFrames);
     }
     else
-        emit(cur_, p0, p1, true, router, kBlockFrames);
+    {
+        if (cutPending_ && cutAt_ <= p0)
+            applyCut();
+        emit(cur_, p0, end, true, router, kBlockFrames);
+    }
+    if (srcMask_ != 0 && (cur_.scene != srcScene_ || cur_.pattern != srcPattern_))
+        clearSources(); // another pattern plays: every track is back on its own steps
+}
+
+void Sequencer::setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources,
+                                double at) noexcept
+{
+    if ((scene & kSceneMask) != srcScene_ || (pattern & kPatternMask) != srcPattern_)
+    {
+        clearSources();
+        srcScene_ = scene & kSceneMask;
+        srcPattern_ = pattern & kPatternMask;
+    }
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const int k = sources[static_cast<std::size_t>(t)];
+        srcNext_[static_cast<std::size_t>(t)] = static_cast<std::uint8_t>(k < 0 ? 0 : (k & kPatternMask) + 1);
+    }
+    cutAt_ = at;
+    cutPending_ = true;
+}
+
+void Sequencer::applyCut() noexcept
+{
+    cutPending_ = false;
+    std::uint16_t mask = 0;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        if (srcNext_[i] != src_[i])
+            srcOrigin_[i] = cutAt_; // FREE / N BARS count from the take-over
+        src_[i] = srcNext_[i];
+        if (src_[i] != 0)
+            mask = static_cast<std::uint16_t>(mask | (1u << t));
+    }
+    srcMask_ = mask;
+}
+
+void Sequencer::clearSources() noexcept
+{
+    src_.fill(0);
+    srcNext_.fill(0);
+    srcMask_ = 0;
+    srcScene_ = srcPattern_ = -1;
+    cutPending_ = false;
 }
 
 // The switcher's pass start moves forward by whole passes at every wrap (ScenePatternSwitcher.h, boundary contract):
@@ -342,7 +403,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
         for (int t = 0; t < kTracks; ++t)
         {
-            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0 || ownGrid(pd, t))
+            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0 || ownGrid(pd, t) || sourced(w, t))
                 continue;
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
@@ -395,8 +456,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             }
         }
     }
-    if (pd->ownGridMask != 0)
-        emitOwn(w, *pd, a, b, current, router, frameEnd); // POLYMETER
+    if (pd->ownGridMask != 0 || (srcMask_ != 0 && w.scene == srcScene_ && w.pattern == srcPattern_))
+        emitOwn(w, *pd, a, b, current, router, frameEnd); // POLYMETER, FOLLOW ACTIONS' track sources
 }
 
 // ---- recording ----
@@ -516,6 +577,13 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(ownSuppressAt_[i], ownSuppressAt_[j]);
     ownSuppress_ = exchangeBits(ownSuppress_, a, b);
     ownFirst_ = exchangeBits(ownFirst_, a, b);
+    if (srcScene_ == static_cast<int>(s)) // FOLLOW ACTIONS: the steps each track plays move with it
+    {
+        std::swap(src_[i], src_[j]);
+        std::swap(srcNext_[i], srcNext_[j]);
+        std::swap(srcOrigin_[i], srcOrigin_[j]);
+        srcMask_ = exchangeBits(srcMask_, a, b);
+    }
     for (int k = 0; k < numOffs_; ++k) // the heap orders by time only: renaming tracks keeps it valid
     {
         auto& o = offs_[static_cast<std::size_t>(k)];

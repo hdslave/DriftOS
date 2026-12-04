@@ -136,6 +136,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         xfader_.setGroups(s, p, im.patternXfadeB[static_cast<std::size_t>(p)]);
     }
     switcher_.setSceneBpm(s, im.bpm);
+    follow_.setSceneRule(s, im.follow);
     outputs_.set(mix::RoutingParam::AssignMode, sceneScope, static_cast<float>(im.assignMode));
     outputs_.set(mix::RoutingParam::HeadphoneCue, sceneScope, im.headphoneCue);
     afsScenes_[static_cast<std::size_t>(s)] = im.afs;
@@ -556,6 +557,8 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
+        transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());
     chain_.process(ctx_, b.timing, switcher_, chainPlan_);
     arranger_.process(ctx_, b.timing, switcher_, transport_, arrangementPlan_);

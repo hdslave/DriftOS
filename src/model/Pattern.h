@@ -4,6 +4,7 @@
 
 #include "base/Limits.h"
 #include "model/Enums.h"
+#include "model/FollowRule.h"
 #include "model/Unknown.h"
 
 #include <array>
@@ -67,6 +68,8 @@ struct Pattern
     std::array<bool, base::kTracks> xfadeB {false, false, false, false, false, false, false, false,
                                             true,  true,  true,  true,  true,  true,  true,  true};
     TrackLoops loops {}; // POLYMETER: each track's own loop and rate
+    FollowRule follow {};                                  // FOLLOW ACTIONS: after COUNT plays of the pattern
+    std::array<FollowRule, base::kTracks> trackFollow {}; // … and per track: it plays another pattern's steps
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 

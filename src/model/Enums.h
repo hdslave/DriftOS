@@ -158,6 +158,10 @@ constexpr int fxLockUnit(LockSlot slot) noexcept
 enum class TrackRate : std::uint8_t { ThirtySecond, SixteenthTriplet, Sixteenth, EighthTriplet, Eighth, Quarter };
 enum class PhaseReset : std::uint8_t { Free, Pattern, Bar1, Bars2, Bars4, Bars8, Bars16 };
 
+// FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its own design; model/FollowRule.h): what a pattern, a track's
+// pattern or a scene does after it has played COUNT times.
+enum class FollowAction : std::uint8_t { Off, Next, Prev, First, Last, Random, Other, Goto, Stop };
+
 // Pad, track and scene colours index a palette of this many (RED … ROSE; the UI shows #01 … #16).
 inline constexpr int kPaletteColours = 16; // lint-ok: the palette's size, not the track count
 } // namespace model

@@ -2,6 +2,7 @@
 
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -450,6 +451,7 @@ Column columnOf(const Pattern& p, int track)
     c.loopStart = p.loops.start[at(track)];
     c.loopLength = p.loops.length[at(track)];
     c.rate = p.loops.rate[at(track)];
+    c.follow = p.trackFollow[at(track)];
     return c;
 }
 
@@ -468,6 +470,7 @@ void putColumn(Pattern& p, int track, const Column& c)
     p.loops.start[at(track)] = c.loopStart;
     p.loops.length[at(track)] = c.loopLength;
     p.loops.rate[at(track)] = c.rate;
+    p.trackFollow[at(track)] = c.follow;
 }
 
 // ---- the clipboard
@@ -879,5 +882,67 @@ std::unique_ptr<edit::Command> setMotionLane(const Project& p, int scene, int pa
     else
         lane->enabled = ! lane->enabled;
     return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
+}
+
+// ---- FOLLOW ACTIONS ----
+namespace
+{
+// The rule a SetValue replaces. The engine reads the scene's rule from its scene image and a pattern's from its
+// pattern data, so every rule is reported as a pattern change of its scene (both are rebuilt; samples stay).
+edit::ExchangeSlot<model::FollowRule> followSlot(int scene, int pattern, int track) noexcept
+{
+    using W = edit::StructuralChange;
+    const auto scope = track >= 0 ? base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track})
+                                  : base::Scope::ofScene(sceneIx(scene));
+    const W where {edit::Structure::Pattern, scope, base::PatternIndex {pattern}};
+    if (track == kSceneRule)
+        return {[](Project& p, const W& w) noexcept -> model::FollowRule& {
+                    return p.scenes[at(w.scope.scene.value())].follow;
+                },
+                where};
+    if (track < 0)
+        return {[](Project& p, const W& w) noexcept -> model::FollowRule& {
+                    return p.scenes[at(w.scope.scene.value())].patterns[at(w.pattern.value())].follow;
+                },
+                where};
+    return {[](Project& p, const W& w) noexcept -> model::FollowRule& {
+                return p.scenes[at(w.scope.scene.value())].patterns[at(w.pattern.value())]
+                    .trackFollow[at(w.scope.track.value())];
+            },
+            where};
+}
+} // namespace
+
+std::unique_ptr<edit::Command> setFollow(const Project& p, int scene, int pattern, int track, FollowField field,
+                                         int value)
+{
+    if (! sceneOk(scene) || ! patternOk(pattern) || (track != kSceneRule && track != kPatternRule && ! trackOk(track)))
+        return nullptr;
+    const auto& sc = p.scenes[at(scene)];
+    const auto& pt = sc.patterns[at(pattern)];
+    const model::FollowRule& now = track == kSceneRule ? sc.follow : track < 0 ? pt.follow : pt.trackFollow[at(track)];
+    model::FollowRule next = now;
+    using A = model::FollowAction;
+    switch (field)
+    {
+    case FollowField::Action:
+        next.action = static_cast<A>(
+            std::clamp(value, 0, static_cast<int>(track >= 0 ? A::Goto : A::Stop))); // a track has no STOP
+        break;
+    case FollowField::Count: next.count = static_cast<std::uint8_t>(std::clamp(value, 1, model::kFollowMaxCount)); break;
+    case FollowField::Chance: next.chance = static_cast<std::uint8_t>(std::clamp(value, 1, 100)); break; // lint-ok: %
+    case FollowField::Target:
+        next.target = static_cast<std::uint8_t>(std::clamp(value, 0, model::kFollowTargets - 1));
+        break;
+    case FollowField::Unit:
+        if (track != kSceneRule)
+            return nullptr; // plays only: a pattern's or a track's COUNT is in plays
+        next.bars = value != 0;
+        break;
+    }
+    next = model::normalisedRule(next);
+    if (next == now)
+        return nullptr;
+    return edit::makeSetValue("FOLLOW", followSlot(scene, pattern, track), next, edit::Coalesce::Yes);
 }
 } // namespace domain::scenes

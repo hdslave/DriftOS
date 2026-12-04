@@ -52,6 +52,7 @@ app_module(engine
         seq/ScenePatternSwitcher.cpp
         seq/Sequencer.cpp
         seq/SequencerOwnGrid.cpp
+        seq/FollowPlayer.cpp
         sources/ThruSource.cpp
         taps/InputStage.cpp
         taps/LiveSampler.cpp

@@ -703,3 +703,41 @@ TEST_CASE("POLYMETER: Tristan track loops import; the stock sidecar carries them
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
     CHECK(restored->scenes[0].patterns[2].loops == loops);
 }
+
+TEST_CASE("FOLLOW ACTIONS: Tristan rules import; the stock sidecar carries them", "[tristan-sidecar][follow]")
+{
+    const auto packed = [](const model::FollowRule& r) { return Var::ofInt(model::packFollow(r)); };
+    model::FollowRule sceneRule {model::FollowAction::Next, 8, 100, 0, true};
+    model::FollowRule patternRule {model::FollowAction::Goto, 2, 75, 5, false};
+    model::FollowRule bank {model::FollowAction::Goto, 1, 100, 20, false}; // GOTO pattern B5: not here
+    std::vector<std::byte> tracks(64);
+    const auto putRule = [&tracks](int t, const model::FollowRule& r) {
+        const auto u = static_cast<std::uint32_t>(model::packFollow(r));
+        for (int b = 0; b < 4; ++b)
+            tracks[static_cast<std::size_t>(t * 4 + b)] = static_cast<std::byte>((u >> (8 * b)) & 0xFFu);
+    };
+    putRule(3, {model::FollowAction::Random, 4, 50, 0, false});
+    putRule(4, {model::FollowAction::Stop, 1, 100, 0, false}); // a track has no STOP
+    Node stock {"ProjectData", {}, {{"SceneData1", {{"sp16xFollow", packed(sceneRule)}}, {
+        {"PatternData2", {{"sp16xFollow", packed(patternRule)}, {"sp16xFollowTracks", Var::ofBinary(tracks)}}, {}},
+        {"PatternData3", {{"sp16xFollow", packed(bank)}}, {}}
+    }}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 4);
+    const auto& scene = project->scenes[1];
+    CHECK(scene.follow == sceneRule);
+    CHECK(scene.patterns[2].follow == patternRule);
+    CHECK(scene.patterns[2].trackFollow[3] == model::FollowRule {model::FollowAction::Random, 4, 50, 0, false});
+    CHECK_FALSE(scene.patterns[2].trackFollow[4].on());
+    CHECK_FALSE(scene.patterns[3].follow.on());
+    CHECK_FALSE(project->scenes[0].follow.on());
+
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    CHECK_FALSE(restored->scenes[1].patterns[2].follow.on()); // the stock export drops them
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[1].follow == sceneRule);
+    CHECK(restored->scenes[1].patterns[2].follow == patternRule);
+    CHECK(restored->scenes[1].patterns[2].trackFollow == scene.patterns[2].trackFollow);
+}

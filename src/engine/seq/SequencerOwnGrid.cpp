@@ -5,6 +5,8 @@
 // Segments: RESET FREE has one, from the run's phase origin; N BARS one every N × 4 quarters from it; PATTERN one per
 // pass of the pattern (from the pass start; the previous pass's tail and the next pass's head are segments −1 / +1).
 // A segment never starts before the run's origin: nothing fires before the run, as for the pattern's tracks.
+// FOLLOW ACTIONS: a track that plays another pattern's steps (Sequencer::setTrackSources) is played here too, on that
+// pattern's grid for the track, from its take-over.
 //
 // Real-time: index arithmetic only.
 #include "engine/seq/Sequencer.h"
@@ -42,97 +44,120 @@ Segments segmentsOf(const model::trackloop::Grid& g, model::PhaseReset reset, do
 void Sequencer::emitOwn(const Where& w, const PatternData& pd, double a, double b, bool current,
                         notes::NoteRouter& router, int frameEnd) noexcept
 {
+    namespace tl = model::trackloop;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto ti = static_cast<std::size_t>(t);
+        if (sourced(w, t))
+        {
+            // FOLLOW ACTIONS: the source pattern's steps and loop for this track, the playing pattern's RESET.
+            const PatternData* sp = installed(w.scene, src_[ti] - 1);
+            if (sp == nullptr || sp->triggerMask[ti] == 0)
+                continue;
+            auto g = sp->grids[ti];
+            g.period = tl::resetQuarters(pd.reset, pd.length);
+            g.points = tl::pointsIn(g.period, g.step);
+            const double from = srcOrigin_[ti];
+            emitGrid(w, *sp, t, g, pd.reset == model::PhaseReset::Pattern ? w.start : from, g.period, from, a, b,
+                     false, router, frameEnd);
+            continue;
+        }
+        if ((pd.ownGridMask >> t & 1u) == 0 || pd.triggerMask[ti] == 0)
+            continue;
+        const auto& g = pd.grids[ti];
+        const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
+        emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, router, frameEnd);
+    }
+}
+
+void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const model::trackloop::Grid& g, double base,
+                         double period, double firstAt, double a, double b, bool live, notes::NoteRouter& router,
+                         int frameEnd) noexcept
+{
+    const auto ti = static_cast<std::size_t>(t);
+    if (g.step <= 0.0 || g.length < 1)
+        return;
     const double lo = a - kEps, hi = b - kEps;
     const double swingFraction = swing_ / kStepPpq; // 0–0.75 of a step
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
     const double p0 = p0_, ppf = ppf_;
-    for (int t = 0; t < kTracks; ++t)
+    // A grid point can fire up to one 1/16 step early (OFF SET −24) and swing + one 1/16 step late.
+    const double early = kStepPpq, late = swingFraction * g.step + kStepPpq;
+    long long jLo = 0, jHi = 0;
+    if (period > 0.0)
     {
-        const auto ti = static_cast<std::size_t>(t);
-        if ((pd.ownGridMask >> t & 1u) == 0 || pd.triggerMask[ti] == 0)
-            continue;
-        const auto& g = pd.grids[ti];
-        if (g.step <= 0.0 || g.length < 1)
-            continue;
-        // A grid point can fire up to one 1/16 step early (OFF SET −24) and swing + one 1/16 step late.
-        const double early = kStepPpq, late = swingFraction * g.step + kStepPpq;
-        const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
-        long long jLo = 0, jHi = 0;
-        if (seg.period > 0.0)
+        jLo = floorToLong((lo - late - base) / period);
+        jHi = floorToLong((hi + early - base) / period);
+        // Never a segment before the run's origin (or the take-over).
+        const long long jMin = ceilToLong((firstAt - base) / period - 1e-6);
+        jLo = std::max(jLo, jMin);
+        jHi = std::min(jHi, jLo + kMaxOwnSegments - 1);
+    }
+    for (long long j = jLo; j <= jHi; ++j)
+    {
+        const double origin = base + static_cast<double>(j) * period;
+        long long kLo = std::max(0LL, ceilToLong((lo - late - origin) / g.step - 1e-9));
+        long long kHi = ceilToLong((hi + early - origin) / g.step); // exclusive
+        if (g.points > 0)
+            kHi = std::min(kHi, g.points);
+        kHi = std::min(kHi, kLo + kMaxOwnPoints);
+        for (long long k = kLo; k < kHi; ++k)
         {
-            jLo = floorToLong((lo - late - seg.base) / seg.period);
-            jHi = floorToLong((hi + early - seg.base) / seg.period);
-            // Never a segment before the run's origin.
-            const long long jMin = ceilToLong((w.origin - seg.base) / seg.period - 1e-6);
-            jLo = std::max(jLo, jMin);
-            jHi = std::min(jHi, jLo + kMaxOwnSegments - 1);
-        }
-        for (long long j = jLo; j <= jHi; ++j)
-        {
-            const double origin = seg.base + static_cast<double>(j) * seg.period;
-            long long kLo = std::max(0LL, ceilToLong((lo - late - origin) / g.step - 1e-9));
-            long long kHi = ceilToLong((hi + early - origin) / g.step); // exclusive
-            if (g.points > 0)
-                kHi = std::min(kHi, g.points);
-            kHi = std::min(kHi, kLo + kMaxOwnPoints);
-            for (long long k = kLo; k < kHi; ++k)
+            const int s = g.stepOf(k);
+            if ((pd.triggerMask[ti] >> s & 1u) == 0)
+                continue;
+            const double gridAt = origin + static_cast<double>(k) * g.step;
+            const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
+            const StepCell& c = pd.cells[static_cast<std::size_t>(s)][ti];
+            const int off = c.ownOffset() ? c.offset24 : offsets[ti];
+            const double at = swung + off * kOffsetPpq;
+            if (at < lo || at >= hi)
+                continue;
+            if (live)
             {
-                const int s = g.stepOf(k);
-                if ((pd.triggerMask[ti] >> s & 1u) == 0)
-                    continue;
-                const double gridAt = origin + static_cast<double>(k) * g.step;
-                const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
-                const StepCell& c = pd.cells[static_cast<std::size_t>(s)][ti];
-                const int off = c.ownOffset() ? c.offset24 : offsets[ti];
-                const double at = swung + off * kOffsetPpq;
-                if (at < lo || at >= hi)
-                    continue;
-                if (current)
+                const auto bit = static_cast<std::uint16_t>(1u << t);
+                if ((ownFirst_ & bit) != 0 && k == 0 && std::fabs(origin - w.origin) < 1e-7)
                 {
-                    const auto bit = static_cast<std::uint16_t>(1u << t);
-                    if ((ownFirst_ & bit) != 0 && k == 0 && std::fabs(origin - w.origin) < 1e-7)
-                    {
-                        ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~bit); // PAD STARTS SEQ sounded it
-                        continue;
-                    }
-                    if ((ownSuppress_ & bit) != 0 && std::fabs(gridAt - ownSuppressAt_[ti]) < 1e-7)
-                    {
-                        ownSuppress_ = static_cast<std::uint16_t>(ownSuppress_ & ~bit); // the live hit sounded it
-                        continue;
-                    }
-                    if ((erase_ >> t & 1u) != 0)
-                    {
-                        push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
-                        continue;
-                    }
-                }
-                const int frame = frameAt(at, p0, ppf);
-                if (frame >= frameEnd)
-                    continue; // the old pattern's events stop before the boundary frame
-                notes::NoteEvent e {};
-                e.track = static_cast<std::uint8_t>(t);
-                e.velocity = c.velocity;
-                e.semitones = 0;
-                e.kind = c.kind;
-                e.source = notes::NoteSource::Sequencer;
-                e.frame = static_cast<std::uint8_t>(frame);
-                e.ducks = c.kind != notes::NoteKind::LockOnly;
-                e.locks = pd.lockOf(c);
-                const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
-                if (gate > 0.0f)
-                    e.noteId = router.newNoteId();
-                if (! router.push(e))
-                {
-                    ++routerDropped_;
+                    ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~bit); // PAD STARTS SEQ sounded it
                     continue;
                 }
-                ++pushed_;
-                if (gate > 0.0f)
+                if ((ownSuppress_ & bit) != 0 && std::fabs(gridAt - ownSuppressAt_[ti]) < 1e-7)
                 {
-                    const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                    scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router);
+                    ownSuppress_ = static_cast<std::uint16_t>(ownSuppress_ & ~bit); // the live hit sounded it
+                    continue;
                 }
+                if ((erase_ >> t & 1u) != 0)
+                {
+                    push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
+                    continue;
+                }
+            }
+            const int frame = frameAt(at, p0, ppf);
+            if (frame >= frameEnd)
+                continue; // the old pattern's events stop before the boundary frame
+            notes::NoteEvent e {};
+            e.track = static_cast<std::uint8_t>(t);
+            e.velocity = c.velocity;
+            e.semitones = 0;
+            e.kind = c.kind;
+            e.source = notes::NoteSource::Sequencer;
+            e.frame = static_cast<std::uint8_t>(frame);
+            e.ducks = c.kind != notes::NoteKind::LockOnly;
+            e.locks = pd.lockOf(c);
+            const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
+            if (gate > 0.0f)
+                e.noteId = router.newNoteId();
+            if (! router.push(e))
+            {
+                ++routerDropped_;
+                continue;
+            }
+            ++pushed_;
+            if (gate > 0.0f)
+            {
+                const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
+                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router);
             }
         }
     }

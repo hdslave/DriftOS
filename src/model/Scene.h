@@ -42,6 +42,7 @@ struct Scene
     SceneRouting routing {};
     std::optional<AfsSettings> afs {}; // none = the project's
     std::optional<bool> stockEnvelopeTiming {}; // none = use the project origin
+    FollowRule follow {}; // FOLLOW ACTIONS: after COUNT plays (or bars) of the scene
     Unknown unknown {};
     friend bool operator== (const Scene&, const Scene&) = default;
 };

@@ -308,3 +308,50 @@ TEST_CASE("scenes: POLYMETER's track loop and RATE travel with the track's colum
     CHECK(pattern(bus, 0, 0).loops.length[2] == 0);
     CHECK(pattern(bus, 0, 0).loops.rate[2] == model::TrackRate::Sixteenth);
 }
+
+TEST_CASE("scenes: FOLLOW ACTIONS' fields, clamps, undo, and a track's rule with its column", "[follow]")
+{
+    edit::CommandBus bus(sample());
+    const auto original = bus.project();
+    using F = FollowField;
+    using A = model::FollowAction;
+    // The scene's rule: STOP, COUNT 4 BARS.
+    REQUIRE(run(bus, setFollow(bus.project(), 2, 5, kSceneRule, F::Action, static_cast<int>(A::Stop))));
+    REQUIRE(run(bus, setFollow(bus.project(), 2, 5, kSceneRule, F::Count, 4)));
+    REQUIRE(run(bus, setFollow(bus.project(), 2, 5, kSceneRule, F::Unit, 1)));
+    const auto& sr = bus.project().scenes[2].follow;
+    CHECK(sr.action == A::Stop);
+    CHECK(sr.count == 4);
+    CHECK(sr.bars);
+    // A pattern's rule: GOTO 12, CHANCE clamped to 100; COUNT clamped to 64; a pattern's COUNT is in plays only.
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, kPatternRule, F::Action, static_cast<int>(A::Goto))));
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, kPatternRule, F::Target, 11)));
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, kPatternRule, F::Count, 200)));
+    CHECK_FALSE(setFollow(bus.project(), 0, 0, kPatternRule, F::Chance, 300)); // already 100
+    CHECK_FALSE(setFollow(bus.project(), 0, 0, kPatternRule, F::Unit, 1));
+    const auto& pr = bus.project().scenes[0].patterns[0].follow;
+    CHECK(pr.action == A::Goto);
+    CHECK(pr.target == 11);
+    CHECK(pr.count == 64);
+    // A track has no STOP (the action stops at GOTO).
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, 2, F::Action, static_cast<int>(A::Stop))));
+    CHECK(bus.project().scenes[0].patterns[0].trackFollow[2].action == A::Goto);
+    REQUIRE(run(bus, setFollow(bus.project(), 0, 0, 2, F::Chance, 25)));
+    CHECK_FALSE(setFollow(bus.project(), 0, 0, 16, F::Chance, 25)); // no track 17
+    CHECK_FALSE(setFollow(bus.project(), 16, 0, kSceneRule, F::Count, 2)); // no scene 17
+
+    // The track's rule travels with its column.
+    Clipboard clip;
+    REQUIRE(clip.copyTrack(bus.project(), 0, 2, true));
+    REQUIRE(run(bus, clip.pasteTrack(bus.project(), 1, 9, true)));
+    CHECK(pattern(bus, 1, 0).trackFollow[9].chance == 25);
+    REQUIRE(bus.undo());
+    REQUIRE(run(bus, exchangeTracks(bus.project(), 0, 2, 5)));
+    CHECK(pattern(bus, 0, 0).trackFollow[5].action == A::Goto);
+    CHECK_FALSE(pattern(bus, 0, 0).trackFollow[2].on());
+    REQUIRE(bus.undo());
+    while (bus.undo())
+    {
+    }
+    CHECK(bus.project() == original);
+}

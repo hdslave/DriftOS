@@ -114,6 +114,19 @@ const PatternData* buildPattern(const model::Pattern& in)
         if (tl::ownGrid(d.length, {g.start, g.length}, in.loops.rate[i]))
             d.ownGridMask = static_cast<std::uint16_t>(d.ownGridMask | (1u << t));
     }
+
+    // FOLLOW ACTIONS: the rules in range (a track has no STOP), and the tracks with steps.
+    d.follow = model::normalisedRule(in.follow);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        auto r = model::normalisedRule(in.trackFollow[i]);
+        if (r.action == model::FollowAction::Stop)
+            r.action = model::FollowAction::Off;
+        d.trackFollow[i] = r;
+        if (d.triggerMask[i] != 0)
+            d.tracksWithSteps = static_cast<std::uint16_t>(d.tracksWithSteps | (1u << t));
+    }
     return p;
 }
 

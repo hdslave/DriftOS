@@ -11,6 +11,7 @@
 #include "base/Limits.h"
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
+#include "model/FollowRule.h"
 #include "model/TrackLoop.h"
 
 #include <array>
@@ -52,6 +53,10 @@ struct PatternData
     std::uint16_t ownGridMask = 0;
     model::PhaseReset reset = model::PhaseReset::Free;
     std::array<model::trackloop::Grid, base::kTracks> grids {};
+    // FOLLOW ACTIONS (engine/seq/FollowPlayer.h): the pattern's rule, each track's, and bit t = track t has a trigger.
+    model::FollowRule follow {};
+    std::array<model::FollowRule, base::kTracks> trackFollow {};
+    std::uint16_t tracksWithSteps = 0;
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept
     {

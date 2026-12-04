@@ -54,6 +54,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
+#include "engine/seq/FollowPlayer.h"
 #include "engine/seq/PerfStage.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/seq/Sequencer.h"
@@ -194,6 +195,7 @@ public:
     transport::TransportStage& transport() noexcept { return transport_; }
     seq::ScenePatternSwitcher& switcher() noexcept { return switcher_; }
     seq::ChainPlayer& chain() noexcept { return chain_; }
+    seq::FollowPlayer& followPlayer() noexcept { return follow_; } // FOLLOW ACTIONS
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
@@ -352,6 +354,7 @@ private:
     seq::ScenePatternSwitcher switcher_;
     seq::ChainPlayer chain_;
     seq::Arranger arranger_;
+    seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
     sources::SourceBank sources_;
