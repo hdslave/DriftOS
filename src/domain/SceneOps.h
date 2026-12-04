@@ -33,6 +33,10 @@ struct Column
     model::TrackSteps cells {};
     std::vector<model::StepLock> locks {}; // track = 0 (re-targeted on paste)
     bool mute = false, solo = false, xfadeB = false;
+    // POLYMETER: the track's own loop and RATE (model::TrackLoops) travel with its column.
+    std::uint8_t loopStart = 0, loopLength = 0;
+    model::TrackRate rate = model::TrackRate::Sixteenth;
+    model::FollowRule follow {}; // FOLLOW ACTIONS: the track's rule in the pattern
 };
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);
@@ -106,4 +110,12 @@ std::unique_ptr<edit::Command> setMotionLane(const model::Project&, int scene, i
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
 std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);
+// FOLLOW ACTIONS (ported from tristantinus's SP-16 APP; one undo step, turns of one field coalesce): one field of the
+// scene's rule (`track` kSceneRule), the pattern's (kPatternRule) or a track's of the pattern. Values are clamped
+// (COUNT 1–64, CHANCE 1–100, GOTO 0–15); a track has no STOP and only the scene's COUNT may be in bars (UNIT 1).
+// Null = nothing changes.
+inline constexpr int kSceneRule = -2, kPatternRule = -1;
+enum class FollowField : std::uint8_t { Action, Count, Chance, Target, Unit };
+std::unique_ptr<edit::Command> setFollow(const model::Project&, int scene, int pattern, int track, FollowField field,
+                                         int value);
 } // namespace domain::scenes

@@ -47,6 +47,7 @@ struct StepGridModel
     int playStep = 0;           // 1–16 in the shown bar while playing, 0 = none (UID-761)
     float playFraction = 0;     // position inside the playing step 0–1 (the ruler's playhead line)
     std::uint16_t heldSteps = 0; // bit n−1: step n has a focus ring while held
+    std::uint16_t outside = 0;   // bit n−1: step n is outside the track's own loop (POLYMETER): drawn dimmed
     std::uint32_t colour = 0;   // track colour
     bool muted = false;
 };

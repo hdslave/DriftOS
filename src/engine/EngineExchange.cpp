@@ -28,6 +28,7 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     lfos_.exchangeTracks(s, a, b, live);
     perf_.exchangeTracks(s, a, b, live);
     sequencer_.exchangeTracks(s, a, b, live);
+    follow_.exchangeTracks(s, a, b); // FOLLOW ACTIONS: a track's source and count move with it
     outputs_.exchangeTracks(s, a, b, live);
     midi_.exchangeTracks(s, a, b, live);
     stretch_.exchangeSampleTempo(s, a, b);

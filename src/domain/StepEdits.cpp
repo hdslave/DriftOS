@@ -209,4 +209,49 @@ bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig en
     commit(bus, at, std::move(next), "STEP", edit::Coalesce::No);
     return set;
 }
+
+// ---- POLYMETER
+void storeLoop(model::Pattern& p, int track, int start, int length) noexcept
+{
+    const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
+    const int first = std::clamp(start, 0, base::kStepsPerPattern - 1);
+    const int len = std::clamp(length, 1, base::kStepsPerPattern - first);
+    const bool whole = first == 0 && len == std::clamp(p.length, 1, base::kStepsPerPattern);
+    p.loops.start[t] = static_cast<std::uint8_t>(whole ? 0 : first);
+    p.loops.length[t] = static_cast<std::uint8_t>(whole ? 0 : len);
+}
+
+bool setTrackLoop(edit::CommandBus& bus, TrackPattern at, int start, int length)
+{
+    const auto& now = patternOf(bus.project(), at);
+    model::Pattern next = now;
+    storeLoop(next, at.track, start, length);
+    if (next == now)
+        return false;
+    commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes);
+    return true;
+}
+
+bool setTrackRate(edit::CommandBus& bus, TrackPattern at, model::TrackRate rate)
+{
+    const auto& now = patternOf(bus.project(), at);
+    const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    if (now.loops.rate[t] == rate)
+        return false;
+    model::Pattern next = now;
+    next.loops.rate[t] = rate;
+    commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes);
+    return true;
+}
+
+bool setLoopReset(edit::CommandBus& bus, TrackPattern at, model::PhaseReset reset)
+{
+    const auto& now = patternOf(bus.project(), at);
+    if (now.loops.reset == reset)
+        return false;
+    model::Pattern next = now;
+    next.loops.reset = reset;
+    commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes);
+    return true;
+}
 } // namespace domain

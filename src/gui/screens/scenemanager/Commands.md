@@ -18,6 +18,14 @@ undo step on the session's one clipboard (EDT-010); a command returns false when
 - `track.copy` a = scene, b = track, c = 1 with its sequence: copy a track (TRACK tab)
 - `track.paste` a = scene, b = track, c = 1 with its sequence: paste the copied track onto it
 - `track.delete` a = scene, b = track, c = 1 with its sequence: reset the track to defaults
+- `follow.set` a = `at`, b = the rule (−2 the scene's, −1 the pattern's, 0–15 a track's in the pattern), c = field << 8 | value: set one field of a FOLLOW ACTION (ported from tristantinus's SP-16 APP). Fields: 0 FOLLOW (0 OFF, 1 NEXT, 2 PREV, 3 FIRST, 4 LAST, 5 RANDOM, 6 OTHER, 7 GOTO, 8 STOP; a track has no STOP), 1 COUNT 1–64, 2 CHANCE 1–100 %, 3 GOTO 0–15, 4 COUNT IN (the scene's only: 0 PLAYS, 1 BARS). Turns of one field coalesce into one undo step; values are clamped
+
+The view carries each scene's, pattern's and track's rule (`SceneSlot::follow`, `ScenePattern::follow` /
+`trackFollow`, as `FollowRuleView`). The screen sends `follow.set` from two strips: SHIFT held on the PATTERN tab shows
+`FOLLOW` (knobs 3–6 FOLLOW, COUNT, CHANCE, GOTO of the focused scene, or of the focused pattern once you push into the
+patterns; the scene's COUNT runs 1–64 PLAYS, then on to 1–64 BARS, sending field 4 when it crosses), and the TRACK tab's
+knobs 3–6 edit the chosen track's rule in the focused scene's pattern of the playing pattern's number ("--" until a track
+is chosen).
 
 Not a command: SCENE NAME is text, so the `"sceneManager"` view carries `setName(scene, name)`. Scene colour and scene
 BPM are the scene.colour / scene.bpm parameters (scope = the scene's bits).

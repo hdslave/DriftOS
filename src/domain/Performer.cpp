@@ -1,5 +1,7 @@
 #include "domain/Performer.h"
 
+#include "domain/StepEdits.h"
+
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/EngineEvent.h"
@@ -9,6 +11,7 @@
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
 #include "model/Scales.h"
+#include "model/TrackLoop.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -576,6 +579,19 @@ bool Performer::sceneHasContent(int scene) const noexcept
 int Performer::patternLength(int scene, int pattern) const noexcept
 {
     return patternAt(bus_.project(), scene, pattern).length;
+}
+
+bool Performer::setTrackLoop(int scene, int pattern, int track, int start, int steps)
+{
+    return domain::setTrackLoop(bus_, {scene, pattern, wrap(track, base::kTracks)}, start, steps);
+}
+
+std::pair<int, int> Performer::trackLoop(int scene, int pattern, int track) const noexcept
+{
+    const auto& p = patternAt(bus_.project(), scene, pattern);
+    const auto t = static_cast<std::size_t>(wrap(track, base::kTracks));
+    const auto l = model::trackloop::effectiveLoop(p.length, p.loops.start[t], p.loops.length[t]);
+    return {l.start, l.length};
 }
 
 int Performer::stepTrig(int scene, int pattern, int track, int step) const noexcept

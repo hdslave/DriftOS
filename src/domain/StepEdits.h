@@ -64,6 +64,16 @@ int clearAllLocks(edit::CommandBus&, TrackPattern);
 // Bit s = lock slot s holds a lock of the track on a step < length; steps: bit n = step n holds one.
 std::uint64_t lockedSlots(const model::Pattern&, int track, std::uint64_t* steps = nullptr) noexcept;
 
+// POLYMETER (model::TrackLoops; ported from tristantinus's SP-16 APP): the track's loop [start, start + length) in the
+// pattern (0-based; the whole pattern is stored as length 0, so it keeps following the pattern's LENGTH), its RATE,
+// and the pattern's RESET. Knob turns of one pattern coalesce into one undo step. False when nothing changed.
+bool setTrackLoop(edit::CommandBus&, TrackPattern, int start, int length);
+bool setTrackRate(edit::CommandBus&, TrackPattern, model::TrackRate);
+bool setLoopReset(edit::CommandBus&, TrackPattern, model::PhaseReset);
+// The stored loop a request becomes (the pure rule of setTrackLoop): start 0–63, length 1–64 within 64 steps; the
+// whole pattern → {0, 0}.
+void storeLoop(model::Pattern&, int track, int start, int length) noexcept;
+
 // The pure rewrites the commands apply (tests, previews).
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;
 int clearSteps(model::Pattern&, int track, std::uint64_t steps);

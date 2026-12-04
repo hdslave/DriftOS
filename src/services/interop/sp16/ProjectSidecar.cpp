@@ -109,6 +109,24 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
         to.midiScale.type = from.midiScale.type;
 }
 
+// POLYMETER: every pattern's track loops, RATE and RESET (not in the stock format).
+void copyPatternLoops(const model::Scene& from, model::Scene& to)
+{
+    for (std::size_t i = 0; i < from.patterns.size(); ++i)
+        to.patterns[i].loops = from.patterns[i].loops;
+}
+
+// FOLLOW ACTIONS: the scene's, every pattern's and every track's rule (not in the stock format).
+void copyFollow(const model::Scene& from, model::Scene& to)
+{
+    to.follow = from.follow;
+    for (std::size_t i = 0; i < from.patterns.size(); ++i)
+    {
+        to.patterns[i].follow = from.patterns[i].follow;
+        to.patterns[i].trackFollow = from.patterns[i].trackFollow;
+    }
+}
+
 void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)
 {
     copyEffectExtras(from.sendFx, to.sendFx, true);
@@ -135,7 +153,11 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     const bool oneScene = sourceScene >= 0 && sourceScene < base::kScenes;
     const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.stockEnvelopeTiming();
     if (oneScene)
+    {
         copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), true, true);
+        copyPatternLoops(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
+        copyFollow(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
+    }
     else
     {
         extras->settings.masterKey = project.settings.masterKey;
@@ -143,6 +165,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
             copySceneExtras(project.scenes[i], extras->scenes[i], true, true);
+            copyPatternLoops(project.scenes[i], extras->scenes[i]);
+            copyFollow(project.scenes[i], extras->scenes[i]);
             extras->scenes[i].stockEnvelopeTiming = project.scenes[i].stockEnvelopeTiming;
         }
     }
@@ -160,6 +184,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("midiMixer", cbor::Value(true));
     value.set("envelopeAndPressure", cbor::Value(true));
     value.set("stockEnvelopeTiming", cbor::Value(stockTiming));
+    value.set("polymeter", cbor::Value(true));
+    value.set("follow", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
@@ -216,9 +242,17 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
         project.ribbon.aftertouch = extras->ribbon.aftertouch;
     // Older hdslaveOS sidecars were written when every project used native timing.
     project.origin.nativeEnvelopeTiming = timing == nullptr || ! timing->asBool();
+    const auto* poly = decoded.value().find("polymeter"); // older sidecars leave the Tristan fields read
+    const bool polymeter = poly != nullptr && poly->asBool();
+    const auto* follow = decoded.value().find("follow");
+    const bool follows = follow != nullptr && follow->asBool();
     for (std::size_t i = 0; i < project.scenes.size(); ++i)
     {
         copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure, midiMixer);
+        if (polymeter)
+            copyPatternLoops(extras->scenes[i], project.scenes[i]);
+        if (follows)
+            copyFollow(extras->scenes[i], project.scenes[i]);
         project.scenes[i].stockEnvelopeTiming = extras->scenes[i].stockEnvelopeTiming;
     }
     return {};

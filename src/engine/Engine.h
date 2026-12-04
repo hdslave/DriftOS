@@ -54,6 +54,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
+#include "engine/seq/FollowPlayer.h"
 #include "engine/seq/PerfStage.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/seq/Sequencer.h"
@@ -133,6 +134,7 @@ struct UiFeed
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
+    double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
@@ -193,6 +195,7 @@ public:
     transport::TransportStage& transport() noexcept { return transport_; }
     seq::ScenePatternSwitcher& switcher() noexcept { return switcher_; }
     seq::ChainPlayer& chain() noexcept { return chain_; }
+    seq::FollowPlayer& followPlayer() noexcept { return follow_; } // FOLLOW ACTIONS
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
@@ -351,6 +354,7 @@ private:
     seq::ScenePatternSwitcher switcher_;
     seq::ChainPlayer chain_;
     seq::Arranger arranger_;
+    seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
     sources::SourceBank sources_;

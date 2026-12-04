@@ -4,6 +4,7 @@
 
 #include "base/Limits.h"
 #include "model/Enums.h"
+#include "model/FollowRule.h"
 #include "model/Unknown.h"
 
 #include <array>
@@ -40,6 +41,23 @@ struct StepLock
 
 using TrackSteps = std::array<StepCell, base::kStepsPerPattern>;
 
+// POLYMETER (ported from tristantinus's SP-16 APP, its own design; model/TrackLoop.h): each track may loop a range of
+// the pattern's steps at a rate of its own. The pattern still ends on its own LENGTH; such a track wraps on its own
+// loop. The defaults (every loop the whole pattern at 1/16) play exactly as a pattern without them.
+inline constexpr std::array<TrackRate, base::kTracks> kSixteenthRates = [] {
+    std::array<TrackRate, base::kTracks> r {};
+    r.fill(TrackRate::Sixteenth);
+    return r;
+}();
+struct TrackLoops
+{
+    std::array<std::uint8_t, base::kTracks> length {}; // steps in the track's loop, 1–64; 0 = the pattern's LENGTH
+    std::array<std::uint8_t, base::kTracks> start {};  // the loop's first step, 0-based
+    std::array<TrackRate, base::kTracks> rate = kSixteenthRates;
+    PhaseReset reset = PhaseReset::Free; // when the tracks with their own loop start it again
+    friend bool operator== (const TrackLoops&, const TrackLoops&) = default;
+};
+
 struct Pattern
 {
     int length = 16; // 4–64 (A p.83); files may hold 1–64
@@ -49,6 +67,9 @@ struct Pattern
     // XFADER (freesp16): the tracks in the crossfader's group B (the others are in A); a pattern never set: 9–16 in B.
     std::array<bool, base::kTracks> xfadeB {false, false, false, false, false, false, false, false,
                                             true,  true,  true,  true,  true,  true,  true,  true};
+    TrackLoops loops {}; // POLYMETER: each track's own loop and rate
+    FollowRule follow {};                                  // FOLLOW ACTIONS: after COUNT plays of the pattern
+    std::array<FollowRule, base::kTracks> trackFollow {}; // … and per track: it plays another pattern's steps
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 
