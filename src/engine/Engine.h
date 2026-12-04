@@ -169,6 +169,7 @@ struct UiFeed
     fxbank::FxInsertLive fxInserts {};
     // Every track's VOLUME, PAN, SEND and PITCH as heard (the docks' and the MIXER strips' live marks; TrackLive).
     mix::TrackLive trackLive {};
+    std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 

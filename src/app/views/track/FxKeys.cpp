@@ -217,6 +217,21 @@ bool FxKeys::lockOf(std::string_view key, std::uint16_t scope, int step, float& 
     return true;
 }
 
+std::string_view FxKeys::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* e = find(key);
+    if (e == nullptr || e->def == nullptr || ! e->spec.lockable || e->def->k < 0 || e->def->k >= base::kKnobs)
+        return {};
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+    if (unit < 0)
+        return {};
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    const auto& s = domain::fxSlotOf(shared_.project(), e->slot, scene, track);
+    if (engine::fxbank::effectIdOf(s.type) != e->effect)
+        return {}; // another effect holds the slot
+    return params::spec(params::fxParamId(unit, e->def->k)).key;
+}
+
 void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float value)
 {
     const auto* e = find(key);

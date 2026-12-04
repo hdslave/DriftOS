@@ -3,6 +3,7 @@
 #include "engine/midi_rt/MidiStage.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::midi_rt
@@ -17,6 +18,9 @@ constexpr std::uint8_t kChannelPressure = 1, kPolyPressure = 2;
 constexpr std::array<LockSlot, kCcSlots> kCcLocks {LockSlot::Cc1P3, LockSlot::Cc1P4, LockSlot::Cc1P5, LockSlot::Cc1P6,
                                                    LockSlot::Cc2P1, LockSlot::Cc2P2, LockSlot::Cc2P3, LockSlot::Cc2P4,
                                                    LockSlot::Cc2P5, LockSlot::Cc2P6};
+// The MOTION RECORD rows (engine::mod::midiMotionRow order): PITCH BEND, AFTER TOUCH, the CC slots, then CC3 / CC4.
+constexpr int kRowPb = 0, kRowAt = 1, kRowCc = 2, kRowExtra = kRowCc + kCcSlots;
+static_assert(kRowExtra + 2 * base::kKnobs == mod::kMidiMotionRows);
 constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteLocks {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3,
                                                                     LockSlot::Note4};
 
@@ -147,7 +151,7 @@ void MidiStage::sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) 
 {
     if (blockStart_ < nextMixerFrame_)
         return;
-    nextMixerFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * 0.006));
+    nextMixerFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * kLiveCcIntervalS));
     ports &= hub_.outputMask();
     for (std::size_t t = 0; t < mixerSent_.size(); ++t)
     {
@@ -250,6 +254,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             continue;
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {
+            lockedRows_[static_cast<std::size_t>(t)] = 0;
             outSched_.trackNotesOff(t);
             endKeyboardOut(t, false);
             for (int i = numHeldFx_ - 1; i >= 0; --i)
@@ -298,21 +303,47 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
+        // A MOTION RECORD lane of the row (engine::mod::MotionPlayer) plays in the stored value's place; a step lock of
+        // the row wins on its note (laneOut leaves the row alone until the track's next note).
+        const auto ti = static_cast<std::size_t>(t);
+        const auto& motion = engine_->motion();
+        const std::uint32_t lanes = motion.midiRows(t);
+        std::uint32_t locked = 0;
+        const auto laneOr = [&](int row, int stored) noexcept {
+            if ((lanes >> row & 1u) == 0)
+                return stored;
+            const int lane = motion.midiRowValue(t, row);
+            laneSent_[ti][static_cast<std::size_t>(row)] = {static_cast<std::int16_t>(lane), motion.slot()};
+            laneValid_[ti] |= 1u << row;
+            return lane;
+        };
+        const auto value = [&](int row, LockSlot lock, int stored) noexcept {
+            float v = 0.0f;
+            if (e.locks == nullptr || e.locks->values == nullptr || ! e.locks->get(static_cast<int>(lock), v))
+                return laneOr(row, stored);
+            locked |= 1u << row;
+            return static_cast<int>(std::lround(v));
+        };
         if (! s.cc1Bypass && s.pitchBendActive)
-            sendCc(ports, ch, kCcPb, lockOr(e, LockSlot::PitchBend, static_cast<int>(s.pitchBend)) + kBendCentre, at);
+            sendCc(ports, ch, kCcPb, value(kRowPb, LockSlot::PitchBend, static_cast<int>(s.pitchBend)) + kBendCentre, at);
         if (! s.cc1Bypass && s.aftertouchActive && (pad == nullptr || s.padAftertouchMode != kChannelPressure))
-            sendCc(ports, ch, kCcAt, lockOr(e, LockSlot::Aftertouch, static_cast<int>(s.aftertouch)), at);
+            sendCc(ports, ch, kCcAt, value(kRowAt, LockSlot::Aftertouch, static_cast<int>(s.aftertouch)), at);
         for (int i = 0; i < kCcSlots; ++i)
         {
             const auto si = static_cast<std::size_t>(i);
             if (s.ccActive[si] && ! (i < 4 ? s.cc1Bypass : s.cc2Bypass))
-                sendCc(ports, ch, s.ccNumber[si], lockOr(e, kCcLocks[si], static_cast<int>(s.ccValue[si])), at);
+                sendCc(ports, ch, s.ccNumber[si], value(kRowCc + i, kCcLocks[si], static_cast<int>(s.ccValue[si])), at);
         }
         for (std::size_t page = 0; page < s.extraCc.size(); ++page)
             if (! s.extraCcBypass[page])
-                for (const auto& control : s.extraCc[page])
-                    if (control.active)
+                for (std::size_t k = 0; k < s.extraCc[page].size(); ++k)
+                    if (auto control = s.extraCc[page][k]; control.active)
+                    {
+                        const int row = kRowExtra + static_cast<int>(page * s.extraCc[page].size() + k);
+                        control.value = static_cast<std::uint16_t>(laneOr(row, control.value));
                         sendControl(ports, ch, control, at);
+                    }
+        lockedRows_[ti] = locked;
         const auto play = notePlay(e, scene, ctx.bpm);
         const auto& played = play.keys;
         if (! fx.routes(t) || e.dry) // a MIDI FX chain plays this track's notes (midiFxOut)
@@ -329,6 +360,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         }
     }
     midiFxOut(ports, audible);
+    laneOut(scene, audible, ports);
 }
 
 MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
@@ -467,6 +499,78 @@ void MidiStage::endHeldFx(std::uint32_t id, std::int64_t at) noexcept
                 outSched_.noteOff(static_cast<int>(p), h.channel, h.key, at);
         heldFx_[static_cast<std::size_t>(i)] = heldFx_[static_cast<std::size_t>(--numHeldFx_)];
     }
+}
+
+// MOTION RECORD lanes of MIDI rows between triggers (ported from tristantinus's SP-16 APP, its own design: a recorded
+// controller move plays back by itself, a CC sweep over a held note is heard): a row's lane value is sent when it
+// changes, at most once per lane slot (1/8 step) and once per kLiveCcIntervalS (the pace of the MIDI mixer's live
+// values), only while the row is ACTIVE and its page not bypassed (as at a trigger), never over the step lock of the
+// track's sounding note, and nothing for a track without such lanes. Lanes OFF, taken over or being recorded are not
+// in MotionPlayer::midiRows; when a lane comes back its value is sent at once. Nothing is sent when a lane ends (the
+// synth keeps the last value; the next trigger sends the stored one).
+void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept
+{
+    const auto& motion = engine_->motion();
+    const int slot = motion.slot();
+    const bool due = blockStart_ >= nextLaneFrame_;
+    bool sent = false;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto ti = static_cast<std::size_t>(t);
+        const std::uint32_t rows = (tracks >> t & 1u) != 0 ? motion.midiRows(t) : 0u;
+        laneValid_[ti] &= rows;
+        if (rows == 0 || ! due)
+            continue;
+        const auto& s = tracks_[static_cast<std::size_t>(scene)][ti];
+        const int ch = (outChannel_[ti] - 1) & (kChannels - 1);
+        const bool padPressure = std::any_of(padOutput_.begin(), padOutput_.end(), [t](const PadOutput& pad) {
+            return pad.track == t && pad.mode == kChannelPressure;
+        });
+        for (std::uint32_t left = rows & ~lockedRows_[ti]; left != 0; left &= left - 1u)
+        {
+            const int r = std::countr_zero(left);
+            const int value = motion.midiRowValue(t, r);
+            auto& last = laneSent_[ti][static_cast<std::size_t>(r)];
+            if ((laneValid_[ti] >> r & 1u) != 0 && (last.value == value || last.slot == slot))
+                continue;
+            if (r == kRowPb)
+            {
+                if (s.cc1Bypass || ! s.pitchBendActive)
+                    continue;
+                sendCc(ports, ch, kCcPb, value + kBendCentre, blockStart_);
+            }
+            else if (r == kRowAt)
+            {
+                if (s.cc1Bypass || ! s.aftertouchActive || padPressure)
+                    continue;
+                sendCc(ports, ch, kCcAt, value, blockStart_);
+            }
+            else if (r < kRowExtra)
+            {
+                const int i = r - kRowCc;
+                const auto si = static_cast<std::size_t>(i);
+                if (! s.ccActive[si] || (i < 4 ? s.cc1Bypass : s.cc2Bypass))
+                    continue;
+                sendCc(ports, ch, s.ccNumber[si], value, blockStart_);
+            }
+            else
+            {
+                const auto page = static_cast<std::size_t>((r - kRowExtra) / base::kKnobs);
+                const auto k = static_cast<std::size_t>((r - kRowExtra) % base::kKnobs);
+                if (page >= s.extraCc.size() || k >= s.extraCc[page].size() || s.extraCcBypass[page] ||
+                    ! s.extraCc[page][k].active)
+                    continue;
+                auto control = s.extraCc[page][k];
+                control.value = static_cast<std::uint16_t>(value);
+                sendControl(ports, ch, control, blockStart_);
+            }
+            last = {static_cast<std::int16_t>(value), slot};
+            laneValid_[ti] |= 1u << r;
+            sent = true;
+        }
+    }
+    if (sent)
+        nextLaneFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * kLiveCcIntervalS));
 }
 
 void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept
@@ -616,6 +720,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         padOutput_ = {};
         endKeyboardOut(-1, false);
         numHeldFx_ = 0;
+        lockedRows_ = {};
     }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);

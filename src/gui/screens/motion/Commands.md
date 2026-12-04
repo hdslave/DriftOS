@@ -10,3 +10,16 @@ Points are written with `ParamSource::setLock(key, trackScope, step 1–64, valu
 Popup ids opened: `motion.addParameter` (grouped list of `MotionView::slots` without a lane, track groups then FX1 / FX2; title ADD PARAMETER).
 
 View read: `motion` (MotionView.h).
+
+## RECORDED MOTION (`track.motionLanes`) and the M badges
+
+MOTION RECORD lanes (`model::Track::motion`), not step locks; a = track 0–15, b = the lane's index in the track's lanes.
+
+- `motion.recordedLanes` — a = track: opens RECORDED MOTION (the RECORDED LANES button).
+- `motion.lanes.toggle` — a, b: the lane ON / OFF (kept, not played while OFF; one undo step).
+- `motion.lanes.clear` — a, b (−1 = every lane of the track in the current pattern): asks the destructive message "CLEAR RECORDED MOTION" (CANCEL default / CLEAR) and, on CLEAR, removes them (one undo step).
+- `motion.open` — a, b (−1 = the first row), c = SHIFT: an M badge's tap (a knob column, a HOME tile, a MIXER / OUTPUT SETTING strip). Without SHIFT it selects the track and opens RECORDED MOTION on lane b; with SHIFT it is `motion.lanes.clear`.
+
+MOTION RECORD writes `track.motionRec`. The badges read `ParamSource::motionLane` (columns, strips) and `TrackSummary::motion` (tiles).
+
+View read: `motion.lanes` (MotionLanesView.h).

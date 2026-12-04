@@ -135,6 +135,8 @@ enum class ControlId : std::uint8_t
     AftertouchAttack,     // AT ATTACK: value = ms (0 = OFF)
     AftertouchRelease,    // AT RELEASE of the project: value = ms (−1 = AUTO, 0 = INSTANT)
     AftertouchPlaceRelease, // an AFTERTOUCH SETTING place's RELEASE: b = place, value = ms (−1 = the project's)
+    MotionLive,           // a = track, value = the ParamId being recorded (its lane rests), flag = on
+    MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
     Count
 };
 

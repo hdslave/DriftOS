@@ -85,6 +85,8 @@ struct AppContext
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
     std::function<bool(const std::filesystem::path&)> openChop;
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MOTION RECORD: a move of (scene, pattern, track 0-based, lane key) records now (RECORDED MOTION's RECORDING).
+    std::function<bool(int, int, int, std::string_view)> motionMoving;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };
@@ -135,6 +137,7 @@ private:
         bool columnDisabled(std::string_view key, std::uint16_t scope) const override;
         bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
         std::uint32_t liveSerial() const override; // the sum of every layer's
+        std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
         gui::ParamSource* find(std::string_view key) const;
         std::vector<std::pair<std::string, gui::ParamSource*>> layers; // longest prefix first
         std::vector<gui::ParamSource*> owned;                          // by spec(), in registration order

@@ -14,6 +14,8 @@
 //   - ADD PARAMETER: popup `motion.addParameter` (the lockable parameters without a lane); CLEAR STEP removes the
 //     cursor step's point, CLEAR PARAMETER the lane, CLEAR ALL (asks, the domain's message) every lane. Commands in
 //     motion/Commands.md; the lanes come from the "motion" view (MotionView.h).
+//   - RECORDED LANES opens RECORDED MOTION (track.motionLanes, MotionLanesScreen.cpp): the track's MOTION RECORD
+//     lanes in this pattern, each with its line, ON / OFF and CLEAR.
 #include "gui/screens/motion/MotionView.h"
 
 #include "gui/core/Layout.h"
@@ -767,8 +769,11 @@ std::unique_ptr<Widget> makeMotionBody(const ScreenSpec&, const BodyArgs& a)
 }
 } // namespace
 
+void registerMotionLanes(ScreenRegistry&, BodyRegistry&); // RECORDED MOTION (MotionLanesScreen.cpp)
+
 void registerMotion(ScreenRegistry& screens, BodyRegistry& bodies)
 {
+    registerMotionLanes(screens, bodies);
     bodies.add("MotionEditor", &makeMotionBody);
     screens.add(ScreenSpec {.id = "track.motion",
                             .title = "MOTION",

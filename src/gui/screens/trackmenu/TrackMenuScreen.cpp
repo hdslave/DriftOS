@@ -2,7 +2,9 @@
 // Template full, context bar TRACK TYPE + BYPASS. The TrackPanel: identity block (chip, type / stretch / loop badges,
 // name — the HOME tile header; at its right end the small MUTE button toggling track.muteMode between SOUND = STOP
 // SOUND and STEPS = STOP STEPS), four header action slots, six fixed ModuleCard slots per track type with connectors
-// only between chain neighbours, the wide SEQUENCE card and under it the MOTION bar (a tap opens the MOTION page).
+// only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
+// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the MOTION bar (a tap
+// opens the MOTION page).
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
@@ -1070,7 +1072,16 @@ private:
             draw::vline(dl, ix + iw * static_cast<float>(k) / kTicks, r.y + (tall ? 56 : 62), r.y + 72,
                         tall ? p.borderStrong : p.border);
         }
-        // The triggers of the shown bar come from the pattern; none are drawn here.
+        // The triggers of the shown bar come from the pattern; none are drawn here. MOTION RECORD's recorded movement
+        // (ported from tristantinus's SP-16 APP, its own design): a 2 lpx accent line under each step of the shown bar
+        // that holds a point of an ON lane.
+        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps != 0)
+        {
+            const int bar = state().shownBar & 3;
+            for (int i = 0; i < kSteps; ++i)
+                if ((mv->recordedSteps >> (bar * kSteps + i) & 1u) != 0)
+                    dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
+        }
         if (focus_ == kSeqItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
