@@ -1,0 +1,113 @@
+// The codec conversions' vector steps (platform/imx6/io/CodecMap), one source per architecture (NEON on ARM, SSE2 on
+// x86-64, plain lanes elsewhere or with APP_SIMD_SCALAR). Each step gives the bits of the per-sample scalar form
+// (platform::shared::toS16 / toS24 / fromS24 with a gain); tests/unit/platform_imx6/test_codec_simd.cpp compares the
+// conversions built from them with those forms, and scripts/armel-check.sh runs it on the unit's ABI (NEON).
+//
+//   quantize            round(clamp(x·gain, ±1)·fullScale) half away from zero: the same operations in the same order
+//                       as the scalar form (no fused step: -ffp-contract=off). On ARMv7 NEON a subnormal flushes to
+//                       zero, which changes nothing: such values quantize to 0 either way
+//   storeInterleaved    a0 b0 a1 b1 a2 b2 a3 b3 (vst2q)
+//   loadDeinterleaved   the inverse (vld2q)
+//   signExtend24        bit 23 copied into the top byte (S24_LE's padding is never trusted)
+//   storeS16Transposed  eight columns of four 32-bit samples (each within ±32767) → four rows of eight int16
+#pragma once
+
+#include "base/simd/F32x4.h" // the backend selection (APP_SIMD_NEON / APP_SIMD_SSE2 / APP_SIMD_PLAIN)
+
+#include <cstddef>
+#include <cstdint>
+
+namespace base::simd
+{
+APP_ALWAYS_INLINE I32x4 quantize(F32x4 x, F32x4 gain, F32x4 fullScale) noexcept
+{
+    const F32x4 s = clamp(x * gain, F32x4::splat(-1.0f), F32x4::splat(1.0f)) * fullScale;
+    return truncToInt(s + select(greaterEqual(s, F32x4::zero()), F32x4::splat(0.5f), F32x4::splat(-0.5f)));
+}
+
+APP_ALWAYS_INLINE void storeInterleaved(int* p, I32x4 a, I32x4 b) noexcept
+{
+#if APP_SIMD_NEON
+    int32x4x2_t pair;
+    pair.val[0] = a.v;
+    pair.val[1] = b.v;
+    vst2q_s32(p, pair);
+#elif APP_SIMD_SSE2
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm_unpacklo_epi32(a.v, b.v));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p + 4), _mm_unpackhi_epi32(a.v, b.v));
+#else
+    for (int k = 0; k < 4; ++k)
+    {
+        p[2 * k] = a.v[k];
+        p[2 * k + 1] = b.v[k];
+    }
+#endif
+}
+
+APP_ALWAYS_INLINE void loadDeinterleaved(const int* p, I32x4& a, I32x4& b) noexcept
+{
+#if APP_SIMD_NEON
+    const int32x4x2_t pair = vld2q_s32(p);
+    a.v = pair.val[0];
+    b.v = pair.val[1];
+#elif APP_SIMD_SSE2
+    // a0 b0 a1 b1 | a2 b2 a3 b3 → a0 a1 b0 b1 | a2 a3 b2 b3 → the low and high halves.
+    const __m128i lo = _mm_shuffle_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)), _MM_SHUFFLE(3, 1, 2, 0));
+    const __m128i hi =
+        _mm_shuffle_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 4)), _MM_SHUFFLE(3, 1, 2, 0));
+    a.v = _mm_unpacklo_epi64(lo, hi);
+    b.v = _mm_unpackhi_epi64(lo, hi);
+#else
+    for (int k = 0; k < 4; ++k)
+    {
+        a.v[k] = p[2 * k];
+        b.v[k] = p[2 * k + 1];
+    }
+#endif
+}
+
+APP_ALWAYS_INLINE I32x4 signExtend24(I32x4 x) noexcept
+{
+#if APP_SIMD_NEON
+    return {vshrq_n_s32(vshlq_n_s32(x.v, 8), 8)};
+#elif APP_SIMD_SSE2
+    return {_mm_srai_epi32(_mm_slli_epi32(x.v, 8), 8)};
+#else
+    I32x4 r;
+    for (int k = 0; k < 4; ++k)
+        r.v[k] = static_cast<int>(static_cast<unsigned>(x.v[k]) << 8) >> 8;
+    return r;
+#endif
+}
+
+// Row r (r = 0…3) at dst + r·stride holds lane r of cols[0…7] (eight columns). The narrowing saturates (vqmovn) on
+// NEON and casts elsewhere: the same values for the ±32767 this is given.
+APP_ALWAYS_INLINE void storeS16Transposed(const I32x4* cols, std::int16_t* dst, std::size_t stride) noexcept
+{
+#if APP_SIMD_NEON
+    int16x4_t c[8];
+    for (int k = 0; k < 8; ++k)
+        c[k] = vqmovn_s32(cols[k].v);
+    const int16x4x2_t p01 = vzip_s16(c[0], c[1]); // x0 y0 x1 y1 | x2 y2 x3 y3
+    const int16x4x2_t p23 = vzip_s16(c[2], c[3]);
+    const int16x4x2_t p45 = vzip_s16(c[4], c[5]);
+    const int16x4x2_t p67 = vzip_s16(c[6], c[7]);
+    const int32x2x2_t a0 = vzip_s32(vreinterpret_s32_s16(p01.val[0]), vreinterpret_s32_s16(p23.val[0])); // rows 0, 1
+    const int32x2x2_t a1 = vzip_s32(vreinterpret_s32_s16(p01.val[1]), vreinterpret_s32_s16(p23.val[1])); // rows 2, 3
+    const int32x2x2_t b0 = vzip_s32(vreinterpret_s32_s16(p45.val[0]), vreinterpret_s32_s16(p67.val[0]));
+    const int32x2x2_t b1 = vzip_s32(vreinterpret_s32_s16(p45.val[1]), vreinterpret_s32_s16(p67.val[1]));
+    vst1q_s16(dst, vcombine_s16(vreinterpret_s16_s32(a0.val[0]), vreinterpret_s16_s32(b0.val[0])));
+    vst1q_s16(dst + stride, vcombine_s16(vreinterpret_s16_s32(a0.val[1]), vreinterpret_s16_s32(b0.val[1])));
+    vst1q_s16(dst + 2 * stride, vcombine_s16(vreinterpret_s16_s32(a1.val[0]), vreinterpret_s16_s32(b1.val[0])));
+    vst1q_s16(dst + 3 * stride, vcombine_s16(vreinterpret_s16_s32(a1.val[1]), vreinterpret_s16_s32(b1.val[1])));
+#else
+    int lanes[8][4];
+    for (int k = 0; k < 8; ++k)
+        cols[k].store(lanes[k]);
+    for (int r = 0; r < 4; ++r)
+        for (int k = 0; k < 8; ++k)
+            dst[static_cast<std::size_t>(r) * stride + static_cast<std::size_t>(k)] =
+                static_cast<std::int16_t>(lanes[k][r]);
+#endif
+}
+} // namespace base::simd

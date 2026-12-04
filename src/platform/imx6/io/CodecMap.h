@@ -25,13 +25,18 @@ constexpr int kSendFirst = kPhonesFirst + 2;
 bool parseTdmMap(std::string_view text, boards::TdmMap& map) noexcept;
 
 // The logical pairs → the 16-channel interleaved S16 TDM frame (unused channels 0), × gain. `logical` holds
-// kTdmPairs·2 channel pointers (null = silent).
+// kTdmPairs·2 channel pointers (null = silent). The conversions are vector code (base/simd/Pcm.h) with the bits of the
+// per-sample forms in platform/shared/audio/PcmFormat.h.
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
              std::int16_t* interleaved) noexcept;
 // A stereo pair → interleaved S24_LE (low-aligned in 32 bits) × gain; null = silence.
 void packS24(const float* left, const float* right, int frames, float gain, std::int32_t* interleaved) noexcept;
-// Interleaved stereo S24_LE → a planar pair.
-void unpackS24(const std::int32_t* interleaved, int frames, float* left, float* right) noexcept;
+// Interleaved stereo S24_LE → a planar pair × gain (the FILTER RETURN's calibration; 1 elsewhere).
+void unpackS24(const std::int32_t* interleaved, int frames, float gain, float* left, float* right) noexcept;
+inline void unpackS24(const std::int32_t* interleaved, int frames, float* left, float* right) noexcept
+{
+    unpackS24(interleaved, frames, 1.0f, left, right);
+}
 
 // The HP CUTOFF control voltage: the 12-bit DAC code (DAC7811 on /dev/dac_spi4.0) of afs.hpCutoff 0…1023, kept in
 // the board's calibrated span 4…3276: 4 + 3272·(i/1023)³ (v1 AnalogBoard, an exponential-looking sweep in Hz).
