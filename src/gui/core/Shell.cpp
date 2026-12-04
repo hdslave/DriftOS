@@ -108,6 +108,36 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, std::
     }
 }
 
+bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps)
+{
+    const unsigned modes = lockEnds(key);
+    if ((modes & ~(1u << kLockStep)) == 0)
+        return false; // STEP only
+    int first = -1;
+    for (auto h = heldSteps; h != 0 && first < 0; h &= h - 1)
+        first = lockEndOf(key, scope, std::countr_zero(h) + 1);
+    if (first < 0)
+        return false; // no held step has a lock of the key
+    int next = first;
+    for (int i = 1; i <= 3; ++i)
+        if (const int m = (first + i) % 3; ((modes >> m) & 1u) != 0)
+        {
+            next = m;
+            break;
+        }
+    bool changed = false;
+    for (; heldSteps != 0; heldSteps &= heldSteps - 1)
+    {
+        const int step = std::countr_zero(heldSteps) + 1;
+        if (const int now = lockEndOf(key, scope, step); now >= 0 && now != next)
+        {
+            setLockEnd(key, scope, step, next);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 Shell::Shell(ShellConfig cfg)
     : screens_(required(cfg.screens)), bodies_(required(cfg.bodies)), popups_(cfg.popups), values_(cfg.values),
       measure_(std::move(cfg.measure)), log_(std::move(cfg.log)), commands_(std::move(cfg.commands)),
@@ -370,6 +400,28 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         state_.stepHeld > 0 ? " lock" : "");
 }
 
+bool Shell::tapLockEnd(int n0)
+{
+    if (state_.stepHeld <= 0 || popupStrip_ || values_ == nullptr || n0 < 0 || n0 >= base::kKnobs)
+        return false;
+    updateStripModel(nowMs_);
+    const auto n = static_cast<std::size_t>(n0);
+    const auto* spec = bound_[n];
+    if (spec == nullptr || ! spec->lockable)
+        return false;
+    const auto key = boundKey_[n];
+    const auto scope = state_.trackScope();
+    if (! values_->cycleLockEnd(key, scope, state_.heldPatternSteps()))
+        return false;
+    state_.markStepKeysEdited(); // the held step keys were edited: their release keeps the steps as they are
+    changedSinceFrame_ = true;
+    static constexpr const char* names[] = {"STEP", "LATCH", "RING"};
+    const int mode = values_->lockEndOf(key, scope, state_.heldPatternStep());
+    log("INPUT lock end %.*s = %s", static_cast<int>(key.size()), key.data(),
+        mode >= 0 && mode < 3 ? names[mode] : "?");
+    return true;
+}
+
 void Shell::updateStripModel(double nowMs)
 {
     resolveStrip();
@@ -407,6 +459,9 @@ void Shell::updateStripModel(double nowMs)
             {
                 c.locked = true;
                 c.value = lock;
+                // Its end mode under the value (STEP, the default, untagged); a tap on the column cycles it.
+                const int end = values_->lockEndOf(key, scope, state_.heldPatternStep());
+                c.subReadout = end == ParamSource::kLockLatch ? "LATCH" : end == ParamSource::kLockRing ? "RING" : "";
             }
             c.disabled = ! spec->lockable;
         }
@@ -928,6 +983,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
                 updateStripModel(nowMs_);
                 turnEncoder(dragColumn_, detents, nowMs_);
                 dragY_ -= static_cast<float>(detents) * 8 * touch::kToCanvas;
+                stripTurned_ = true;
             }
             return;
         }
@@ -941,6 +997,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         if (touchDrags_ > 0)
             log("INPUT touch up %.0f,%.0f (%s, %d drags%s)", static_cast<double>(x), static_cast<double>(y),
                 owners[static_cast<int>(touchOwner_)], touchDrags_, dragColumn_ >= 0 ? ", column" : "");
+        if (touchOwner_ == TouchOwner::Strip && dragColumn_ >= 0 && ! stripTurned_)
+            tapLockEnd(dragColumn_);
         touchDrags_ = 0;
         dragColumn_ = -1;
         touchOwner_ = TouchOwner::None;
@@ -967,6 +1025,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
             return;
         dragColumn_ = strip_.columnAt(x, y);
         dragY_ = y;
+        stripTurned_ = false;
         return;
     }
     if (y >= L::contextY && y < L::bodyY)

@@ -288,3 +288,29 @@ TEST_CASE("FREEZE TO PATTERN: ARP over passes takes the whole cycle; RANDOM take
     CHECK(bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)].length == 60);
 }
 
+
+TEST_CASE("FREEZE TO PATTERN: a POLYMETER track (its own loop and RATE) freezes onto the pattern's grid",
+          "[domain][midi-fx][freeze][polymeter]")
+{
+    auto p = midiProject(16);
+    auto& loops = p->scenes[0].patterns[0].loops;
+    loops.length[0] = 4; // a 4-step loop at 1/8: two loops a pass
+    loops.rate[0] = model::TrackRate::Eighth;
+    step(*p, 0, 110);
+    step(*p, 1, 90);
+    step(*p, 3, 70);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 2}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    const auto r = f.report;
+    bus.execute(std::move(f.command));
+    const auto& target = bus.project().scenes[0].patterns[static_cast<std::size_t>(r.target)];
+    CHECK(target.loops.length[0] == 0);
+    CHECK(target.loops.rate[0] == model::TrackRate::Sixteenth);
+    CHECK(bus.project().scenes[0].patterns[0].loops.rate[0] == model::TrackRate::Eighth); // the source keeps its own
+    CHECK(r.notes == 6); // steps 1, 2, 4 at 1/8: sixteenths 0, 2, 6, 8, 10, 14
+    const double period = static_cast<double>(r.length);
+    sameNotes(bus.project(), bus.project(), r.target, 4.0 * period, period);
+}

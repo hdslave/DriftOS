@@ -181,14 +181,30 @@ int EngineBridge::prefetchFxScene(const fxbank::FxSlotState& scene) // rt-ok: me
     return sent;
 }
 
+bool EngineBridge::sendSpare(int slot, int type) // rt-ok: message thread (allocates and prepares the instance)
+{
+    auto& sent = spareSent_[static_cast<std::size_t>(slot)];
+    const std::uint64_t now = block_.load(std::memory_order_acquire);
+    if (sent.type == type && now < sent.block + kSpareResendBlocks)
+        return false; // one is on its way
+    auto e = engine_.fx().slot(slot).makeInstance(type);
+    if (! e)
+        return false;
+    sent = {type, now};
+    return install(InstallKind::FxSpare, slot, type, std::move(e));
+}
+
 int EngineBridge::serviceFx() // rt-ok: message thread
 {
     int posted = 0;
+    for (int s = 0; s < fxbank::kInsertSlots; ++s) // RING spares, whatever the instance policy
+        if (const int type = engine_.fx().slot(s).spareWanted(); type >= 0)
+            posted += sendSpare(s, type) ? 1 : 0;
     for (int s = 0; s < fxbank::kFxSlots; ++s)
     {
         const auto& p = engine_.fx().slot(s);
         if (p.instances() != ::fx::Instances::OnDemand)
-            return 0; // one policy for the whole bank
+            return posted; // one policy for the whole bank
         const int want = p.missing();
         if (want < 0)
             continue;
@@ -319,7 +335,7 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 return true;
             },
             [&](const MuteArmMsg& a) noexcept {
-                e.switcher().setMuteArm(a.changed, a.mute, a.unmute);
+                e.switcher().setMuteArm(a.changed, a.mute, a.unmute, a.toPattern);
                 return true;
             },
             [&](const InstallMsg& i) noexcept { return applyInstall(e, i); },
@@ -465,6 +481,16 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             auto* inst = const_cast<::fx::EffectBase*>( // lint-ok: the slot runs the instance it adopts
                 static_cast<const ::fx::EffectBase*>(m.object));
             if (auto* rejected = e.fx().adopt(s, i, inst))
+                retired_.retire(rejected, m.destroy, block_.load(std::memory_order_relaxed));
+            return true;
+        }
+        case InstallKind::FxSpare:
+        {
+            if (! retired_.canRetire())
+                return false;
+            auto* inst = const_cast<::fx::EffectBase*>( // lint-ok: the slot runs the instance it adopts
+                static_cast<const ::fx::EffectBase*>(m.object));
+            if (auto* rejected = e.fx().adoptSpare(s, i, inst))
                 retired_.retire(rejected, m.destroy, block_.load(std::memory_order_relaxed));
             return true;
         }

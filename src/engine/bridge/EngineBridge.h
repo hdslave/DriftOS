@@ -94,7 +94,8 @@ public:
     bool prefetchFx(int slot, int type);
     // D7: prefetchFx for every slot of a scene's FX (before its install or a switch to it). Returns the number sent.
     int prefetchFxScene(const fxbank::FxSlotState& scene);
-    // D7: posts the instances the slots wait for. Returns the number posted (collect() calls it).
+    // D7: posts the instances the slots wait for, and the RING spares the insert slots ask for (fx/FxProcessor.h
+    // spareWanted). Returns the number posted (collect() calls it).
     int serviceFx();
 
     // ---- any thread ----
@@ -154,6 +155,10 @@ private:
     static constexpr std::uint64_t kFxResendBlocks = 2048; // ≈ 3 s: a lost instance (queue full) is sent again
     std::array<FxSent, fxbank::kFxSlots> fxSent_ {};
     bool sendFx(int slot, int type);
+    // RING spares, as for the instances; resent sooner (a spare that a type change made useless is not adopted).
+    static constexpr std::uint64_t kSpareResendBlocks = 64;
+    std::array<FxSent, fxbank::kInsertSlots> spareSent_ {};
+    bool sendSpare(int slot, int type);
 
     std::atomic<std::uint64_t> block_ {0};
     std::atomic<std::uint64_t> dropped_ {0}, applied_ {0}, deferred_ {0}, ignored_ {0};

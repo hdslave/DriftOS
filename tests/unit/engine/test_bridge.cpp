@@ -84,6 +84,11 @@ TEST_CASE("bridge.param: dispatch to the stages", "[engine][bridge]")
     CHECK(applyParam(*e, ParamId::SeqRetriggerSpeed, trackScope(1, 6), 3.0f));
     CHECK(e->perf().trackRetrig(1, 6).count == 4);
     CHECK(e->perf().trackRetrig(1, 6).speedIndex == 3);
+    CHECK(e->sequencer().trackProbability(1, 6) == 100);
+    CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 6), 35.4f));
+    CHECK(e->sequencer().trackProbability(1, 6) == 35);
+    CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 6), 140.0f)); // clamped to always
+    CHECK(e->sequencer().trackProbability(1, 6) == 100);
     CHECK(applyParam(*e, ParamId::SceneBpm, base::Scope::ofScene(base::SceneIndex {7}), 140.0f));
     CHECK(e->switcher().sceneBpm(7) == 140.0f);
     CHECK(applyParam(*e, ParamId::ProjectSwing, base::Scope::project(), 60.0f));

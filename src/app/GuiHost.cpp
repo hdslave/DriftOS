@@ -13,9 +13,11 @@
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/Screens.h"
 #include "hal/Platform.h"
+#include "model/MuteLayers.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -149,6 +151,9 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         surface_->motionGesture(key, scope, value);
     };
     values_.motionGesture = context_.motionGesture;
+    values_.muteMemory = [this] {
+        return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));
+    };
     registerAreas(router_, context_);
 }
 

@@ -20,7 +20,8 @@
 //           (the first pass after PLAY would not play it). A chord that still does not fit joins the nearest one
 //           (moved), or is lost when that one holds its key already or is full (dropped).
 //   Written the target is a copy of the source pattern (its motion lanes too) with the track's column replaced and
-//           its MIDI FX OFF set, so it sounds like the source and the source keeps its MIDI FX. Per step: the trigger
+//           its MIDI FX OFF set, so it sounds like the source and the source keeps its MIDI FX. A track with a loop or
+//           RATE of its own (POLYMETER) is back on the pattern's grid there: its frozen steps are 1/16 steps. Per step: the trigger
 //           with the chord's velocity and offset, and the locks NOTE (less the track's TRANSPOSE, which playback adds
 //           again), NOTE2–4 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
 //           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own

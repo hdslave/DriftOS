@@ -6,6 +6,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <vector>
 
 using namespace seqtest;
@@ -230,6 +231,53 @@ TEST_CASE("poly: PAD STARTS SEQ keeps a MIDI key's origin and held length on an 
     REQUIRE(len.size() == 1);
     CHECK(len[0].step == 8);
     CHECK(len[0].amount == Catch::Approx(3.0).margin(0.1));
+}
+
+TEST_CASE("poly: STEP PROBABILITY, MIDI FX OFF and MIDI FX SHIFT reach a track's own grid", "[seq][poly][chance]")
+{
+    const auto own = [] {
+        auto p = pattern(16, 0, {0, 1, 2, 3}); // lint-ok: steps
+        p.loops.length[0] = 4;
+        p.loops.rate[0] = model::TrackRate::Eighth;
+        return p;
+    };
+    {
+        Rig r;
+        r.setPattern(0, 0, own());
+        r.seq.setTrackProbability(0, 0, 0);
+        r.clock.play();
+        r.runUntilPpq(8.1);
+        CHECK(onFrames(r, 0).empty()); // 0 %: no point plays
+        CHECK(r.seq.chanceSkipped() >= 16);
+    }
+    {
+        Rig r;
+        r.setPattern(0, 0, own());
+        r.seq.setTrackProbability(0, 0, 50);
+        r.clock.play();
+        r.runUntilPpq(64.0 - 0.1); // 128 points at 1/8
+        const auto n = onFrames(r, 0).size();
+        CHECK(n + r.seq.chanceSkipped() == 128);
+        CHECK((n > 40 && n < 88)); // each point rolled on its own
+    }
+    for (const bool off : {false, true})
+    {
+        CAPTURE(off);
+        Rig r;
+        r.setPattern(0, 0, own());
+        r.seq.setMidiFxOff(0, 0, off ? 1u : 0u);
+        r.seq.setEarlyShift(0, -0.5); // a MIDI FX SHIFT of half a step early
+        r.clock.play();
+        r.runUntilPpq(2.1);
+        const auto ons = r.of(NoteKind::On, 0);
+        REQUIRE(ons.size() >= 4);
+        for (const auto& h : ons)
+            CHECK(h.e.dry == off); // MIDI FX OFF: the steps pass the chain by
+        // the point at 1/8 (PPQ 0.5) plays half a 1/16 step early unless the pattern's MIDI FX are OFF
+        const auto at = framesAt({off ? 0.5 : 0.5 - 0.125})[0];
+        const auto frames = onFrames(r, 0);
+        CHECK(std::find(frames.begin(), frames.end(), at) != frames.end());
+    }
 }
 
 TEST_CASE("poly: model::trackloop arithmetic", "[seq][poly]")

@@ -394,6 +394,23 @@ void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, con
     updateGates(frame);
 }
 
+void Mixer::releaseHolds(int frame) noexcept
+{
+    bool any = false;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        LockState& l = locks_[static_cast<std::size_t>(t)];
+        if (l.hold == 0)
+            continue;
+        l.mask = static_cast<std::uint8_t>(l.mask & ~l.hold);
+        l.hold = 0;
+        retarget(t, frame);
+        any = true;
+    }
+    if (any)
+        updateGates(frame);
+}
+
 void Mixer::hardMute(int track) noexcept
 {
     if (track < 0 || track >= kTracks)
