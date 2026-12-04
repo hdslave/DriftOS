@@ -105,6 +105,34 @@ struct WaveTableRef
 // allocates and runs FFTs). Null when there is nothing to build (no buffer, fewer than 2 frames).
 std::unique_ptr<WaveTable> build(const SampleBuffer* buf, std::int64_t start, std::int64_t length, int size);
 
+// The oscillator's sample loops. Each has a scalar reference (`scalar::`) and a base::simd version (`vector::`: NEON
+// on the unit, where the compiler keeps float loops scalar on its own), equal bit for bit
+// (tests/unit/engine/test_wave_voice.cpp). WaveOsc::render calls the vector ones.
+//
+//   tap      one oscillator over one frame pair, n ≤ 64 frames from phase `ph` (step `inc` per frame, the table index
+//            = phase >> sh): out[i] += w · lerp(A, B, blend) with 4-point Hermite reads of the level tables a and b
+//            (each with its guard samples); w and blend move by dw and dBlend a frame. a == b, or a blend held at 0,
+//            reads a alone
+//   spread   two oscillators to left and right: outL = nearGain · A + farGain · B,
+//            outR = farGain · A + nearGain · B
+namespace wavek
+{
+#define APP_WAVEK_DECLARE                                                                                             \
+    void tap(const float* a, const float* b, int sh, std::uint32_t ph, std::uint32_t inc, float blend, float dBlend, \
+             float w, float dw, float* out, int n) noexcept;                                                         \
+    void spread(const float* oscA, const float* oscB, float nearGain, float farGain, float* outL, float* outR,      \
+                int n) noexcept;
+namespace scalar
+{
+APP_WAVEK_DECLARE
+} // namespace scalar
+namespace vector
+{
+APP_WAVEK_DECLARE
+} // namespace vector
+#undef APP_WAVEK_DECLARE
+} // namespace wavek
+
 // The oscillator of one note (audio thread: noexcept, no allocation, plain values; libm only per block).
 class WaveOsc
 {
