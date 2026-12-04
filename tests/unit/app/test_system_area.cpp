@@ -136,6 +136,24 @@ TEST_CASE("SystemArea: MIDI channel mapping reset, library locations, the empty 
     CHECK_FALSE(f.router.command({"library.removeLocation", 4}));
 }
 
+TEST_CASE("SystemArea: the current scene's MIDI / AS-1 tracks, for CHANNEL MAPPING (MIDI IN)'s warning")
+{
+    Fixture f;
+    CHECK(f.utility().noteTracks == 0); // the new project: SAMPLE tracks
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Midi;
+    p->scenes[0].tracks[3].type = model::TrackType::As1;
+    p->scenes[0].tracks[5].type = model::TrackType::Plugin; // its notes go to the plug-in, not to MIDI OUT
+    p->scenes[1].tracks[2].type = model::TrackType::Midi;
+    f.bus.replaceProject(std::move(p));
+    CHECK(f.utility().noteTracks == 0b1001);
+    auto q = model::newProject();
+    *q = f.bus.project();
+    q->settings.currentScene = 1;
+    f.bus.replaceProject(std::move(q));
+    CHECK(f.utility().noteTracks == 0b100);
+}
+
 namespace
 {
 // Two rows; capture binds "K" at once (the platform would wait for the key).
