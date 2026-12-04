@@ -68,4 +68,5 @@ void registerLfo(UiRouter&, Shared&);
 void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
 void registerMidiGuides(UiRouter&, Shared&);
 void registerSampling(UiRouter&, Shared&);
+void registerSendHint(UiRouter&, Shared&); // a toast when a SEND AMOUNT modulation cannot be heard (SendHint.cpp)
 } // namespace app::track

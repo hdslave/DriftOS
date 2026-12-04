@@ -25,5 +25,6 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     track::registerSampling(router, *shared);
     track::registerPlugins(router, *shared);
     track::registerPluginPage(router, *shared);
+    track::registerSendHint(router, *shared);
 }
 } // namespace app
