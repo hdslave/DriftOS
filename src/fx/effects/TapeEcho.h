@@ -46,6 +46,9 @@ public:
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override; // kOptSync, kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
+    // The reference: the original's loop, one frame at a time. process() gives the same bits with the fresh
+    // per-frame values computed four frames at a time (tests/unit/fx/test_fx_tapeecho.cpp).
+    void processScalar(float* left, float* right, const ProcessContext&) noexcept;
 
     static double freeMs(float v) noexcept;     // FREE TIME: 10·295^v ms
     static float divisionBeats(int i) noexcept; // SYNC TIME: note value i (0 … 13) in beats
@@ -57,6 +60,17 @@ public:
     int tapeLength() const noexcept { return cap_; }
 
 private:
+    struct Run // the loop's running values (the members, while a block is processed)
+    {
+        float d, lpL, lpR, hpx, hpy, wph, fph, drift;
+        unsigned rng;
+        float wetPeak;
+        int since;
+    };
+    template <bool Vector> void run(float* left, float* right, const ProcessContext& ctx) noexcept;
+    void loopScalar(Run& s, float fb0, float dfb, float* left, float* right) noexcept;
+    void loopVector(Run& s, float fb0, float dfb, float* left, float* right) noexcept;
+    void frame(Run& s, float fbk, float dL, float dR, float& left, float& right) noexcept;
     void derive() noexcept;
     void clearTape() noexcept;
     float tap(int age) const noexcept { return age < filled_ ? tape_[index(age)] : 0.0f; }

@@ -1,10 +1,13 @@
-// TAPE ECHO — see TapeEcho.h. The per-sample loop is the original's, line for line, with the wet signal as the output.
+// TAPE ECHO — see TapeEcho.h. loopScalar() is the original's per-sample loop, line for line, with the wet signal as the
+// output: the reference. loopVector() gives the same bits with less work (see it).
 #include "fx/effects/TapeEcho.h"
 
+#include "base/simd/F32x4.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fx
@@ -53,6 +56,37 @@ inline float onePole(float fc, float fs) noexcept
 {
     const float w = 6.2831853f * fc / fs;
     return w / (1.0f + w);
+}
+
+using base::simd::F32x4;
+using base::simd::I32x4;
+
+// absf() on four values: x < 0 ? −x : x (a −0 stays −0, as there).
+APP_ALWAYS_INLINE F32x4 absf4(F32x4 x) noexcept
+{
+    return select(lessThan(x, F32x4::zero()), F32x4::zero() - x, x);
+}
+// sin2pi() on four phases, the same operations in the same order.
+APP_ALWAYS_INLINE F32x4 sin2pi4(F32x4 ph) noexcept
+{
+    const F32x4 x = select(lessThan(ph, F32x4::splat(0.5f)), ph, ph - F32x4::splat(1.0f));
+    const F32x4 y = x * 8.0f - x * 16.0f * absf4(x);
+    return y + (y * absf4(y) - y) * 0.225f;
+}
+// read() for four frames in a row: frame k's whole delay is di[k] and its fraction f's lane k; `head` is the record
+// head's place before the first of them. Each row holds a frame's taps from the oldest (di + 2 behind) to the newest
+// (di − 1); transposed, each variable holds one tap of the four frames. The caller has checked that every tap is
+// recorded tape that does not wrap.
+APP_ALWAYS_INLINE F32x4 readFour(const float* head, const int* di, F32x4 f) noexcept
+{
+    constexpr int kOldest = 2; // the tap furthest behind the read point
+    F32x4 x2 = F32x4::load(head - (di[0] + kOldest)), x1 = F32x4::load(head + 1 - (di[1] + kOldest));
+    F32x4 x0 = F32x4::load(head + 2 - (di[2] + kOldest)), xm1 = F32x4::load(head + 3 - (di[3] + kOldest));
+    base::simd::transpose4(x2, x1, x0, xm1);
+    const F32x4 c1 = (x1 - xm1) * 0.5f;
+    const F32x4 c2 = xm1 - x0 * 2.5f + x1 * 2.0f - x2 * 0.5f;
+    const F32x4 c3 = (x2 - xm1) * 0.5f + (x0 - x1) * 1.5f;
+    return ((c3 * f + c2) * f + c1) * f + x0;
 }
 } // namespace
 
@@ -173,7 +207,7 @@ float TapeEcho::read(float d) const noexcept // cubic Hermite at fractional dela
     return ((c3 * f + c2) * f + c1) * f + x0;
 }
 
-void TapeEcho::process(float* left, float* right, const ProcessContext& ctx) noexcept
+template <bool Vector> void TapeEcho::run(float* left, float* right, const ProcessContext& ctx) noexcept
 {
     constexpr int n = base::kBlockFrames;
     const auto bpm = static_cast<float>(ctx.bpm);
@@ -191,11 +225,25 @@ void TapeEcho::process(float* left, float* right, const ProcessContext& ctx) noe
 
     // idle gate: the input level
     float inPeak = 0.0f;
-    for (int i = 0; i < n; ++i)
+    if (Vector) // the largest of the same sums: four running peaks, then the largest of those
     {
-        const float a = absf(left[i]) + absf(right[i]);
-        inPeak = a > inPeak ? a : inPeak;
+        F32x4 peaks = F32x4::zero();
+        for (int i = 0; i < n; i += 4)
+        {
+            const F32x4 a = absf4(F32x4::load(left + i)) + absf4(F32x4::load(right + i));
+            peaks = select(greaterThan(a, peaks), a, peaks);
+        }
+        float lane[4];
+        peaks.store(lane);
+        for (const float a : lane)
+            inPeak = a > inPeak ? a : inPeak;
     }
+    else
+        for (int i = 0; i < n; ++i)
+        {
+            const float a = absf(left[i]) + absf(right[i]);
+            inPeak = a > inPeak ? a : inPeak;
+        }
     if (inPeak >= kSilentIn)
         asleep_ = false;
     if (asleep_)
@@ -207,16 +255,65 @@ void TapeEcho::process(float* left, float* right, const ProcessContext& ctx) noe
         return;
     }
 
-    float d = dCur_;
+    Run s {dCur_, lpL_, lpR_, hpX_, hpY_, wowPh_, flutPh_, drift_, rng_, 0.0f, sinceWrite_};
+    if (Vector)
+        loopVector(s, fb0, dfb, left, right);
+    else
+        loopScalar(s, fb0, dfb, left, right);
+
+    dCur_ = s.d;
+    snap_ = false;
+    lpL_ = s.lpL;
+    lpR_ = s.lpR;
+    hpX_ = s.hpx;
+    hpY_ = s.hpy;
+    wowPh_ = s.wph;
+    flutPh_ = s.fph;
+    drift_ = s.drift;
+    rng_ = s.rng;
+    fbCur_ = fbT;
+    sinceWrite_ = s.since;
+    if (s.wetPeak < kSilentTail)
+        lowTail_ += lowTail_ < kLowTail ? n : 0;
+    else
+        lowTail_ = 0;
+
+    // Sleep only when nothing audible has been written to the tape for longer than the longest read delay (+ 0.5 s):
+    // every echo on the tape has played out (feedback re-writes each repeat, which keeps it awake while it
+    // recirculates), and the output tail is gone too.
+    if (static_cast<float>(s.since) > 0.5f * fs_ + s.d + wowA_ * 2.0f + flutA_ * 2.0f + driftA_ * 4.0f &&
+        lowTail_ >= kLowTail)
+    {
+        clearTape();
+        asleep_ = true;
+        dCur_ = dTgt_;
+    }
+}
+
+void TapeEcho::process(float* left, float* right, const ProcessContext& ctx) noexcept
+{
+    run<true>(left, right, ctx);
+}
+
+void TapeEcho::processScalar(float* left, float* right, const ProcessContext& ctx) noexcept
+{
+    run<false>(left, right, ctx);
+}
+
+// The reference: the original's loop.
+void TapeEcho::loopScalar(Run& s, float fb0, float dfb, float* left, float* right) noexcept
+{
+    constexpr int n = base::kBlockFrames;
+    float d = s.d;
     const float dt = dTgt_, gl = glide_;
     const float lpa = lpA_, hpa = hpA_, g = drvG_, ig = drvIg_, mk = makeUp_;
-    float lpL = lpL_, lpR = lpR_, hpx = hpX_, hpy = hpY_;
-    float wph = wowPh_, fph = flutPh_;
+    float lpL = s.lpL, lpR = s.lpR, hpx = s.hpx, hpy = s.hpy;
+    float wph = s.wph, fph = s.fph;
     const float winc = wowInc_, finc = flutInc_, wa = wowA_, fa = flutA_, da = driftA_, dc = driftC_;
-    float drift = drift_;
-    unsigned rng = rng_;
-    float wetPeak = 0.0f;
-    int since = sinceWrite_;
+    float drift = s.drift;
+    unsigned rng = s.rng;
+    float wetPeak = s.wetPeak;
+    int since = s.since;
 
     for (int i = 0; i < n; ++i)
     {
@@ -268,32 +365,171 @@ void TapeEcho::process(float* left, float* right, const ProcessContext& ctx) noe
         right[i] = lpR * mk;
     }
 
-    dCur_ = d;
-    snap_ = false;
-    lpL_ = lpL;
-    lpR_ = lpR;
-    hpX_ = hpx;
-    hpY_ = hpy;
-    wowPh_ = wph;
-    flutPh_ = fph;
-    drift_ = drift;
-    rng_ = rng;
-    fbCur_ = fbT;
-    sinceWrite_ = since;
-    if (wetPeak < kSilentTail)
-        lowTail_ += lowTail_ < kLowTail ? n : 0;
-    else
-        lowTail_ = 0;
+    s = {d, lpL, lpR, hpx, hpy, wph, fph, drift, rng, wetPeak, since};
+}
 
-    // Sleep only when nothing audible has been written to the tape for longer than the longest read delay (+ 0.5 s):
-    // every echo on the tape has played out (feedback re-writes each repeat, which keeps it awake while it
-    // recirculates), and the output tail is gone too.
-    if (static_cast<float>(since) > 0.5f * fs_ + d + wowA_ * 2.0f + flutA_ * 2.0f + driftA_ * 4.0f &&
-        lowTail_ >= kLowTail)
+// One frame after its modulation, as the reference does it: the two reads at dL and dR behind the record head, the
+// TONE low-pass, the feedback's high-pass, and the record head.
+void TapeEcho::frame(Run& s, float fbk, float dL, float dR, float& left, float& right) noexcept
+{
+    const float lpa = lpA_, hpa = hpA_, g = drvG_, ig = drvIg_, mk = makeUp_;
+    const float inL = left, inR = right;
+    const float yL = read(dL), yR = read(dR);
+    s.lpL += (yL - s.lpL) * lpa + kDenorm;
+    s.lpR += (yR - s.lpR) * lpa + kDenorm;
+    s.hpy = (1.0f - hpa) * (s.hpy + s.lpL - s.hpx);
+    s.hpx = s.lpL;
+
+    const float rec = 0.5f * (inL + inR) + fbk * s.hpy;
+    if (++w_ == cap_)
+        w_ = 0;
+    const float wr = sat(rec * g) * ig;
+    tape_[static_cast<std::size_t>(w_)] = wr;
+    if (filled_ < cap_)
+        ++filled_;
+    if (absf(wr) > kSilentTail)
+        s.since = 0;
+    else if (s.since < 0x7fffffff)
+        ++s.since;
+
+    const float aL = absf(s.lpL);
+    s.wetPeak = aL > s.wetPeak ? aL : s.wetPeak;
+    left = s.lpL * mk;
+    right = s.lpR * mk;
+}
+
+// The same values with less work. What steps from frame to frame stays stepped frame by frame, in the reference's
+// order: the delay's glide, the wow and flutter phases, the drift, the two low-passes and the high-pass. What is
+// computed afresh for every frame runs four frames at a time with each value's operations in the reference's
+// order: the three sines, the two delays, the two cubic reads of the tape and the saturator.
+//
+// The reads of four frames can be taken together only when none of them reaches a sample the same four frames
+// record (every read at least 4 frames behind), every tap is recorded tape, and neither the reads nor the four
+// writes wrap round the ring. That holds for every delay the knobs give except at the ring's seam and on a tape
+// just cleared; any other four frames go through frame(), one at a time.
+void TapeEcho::loopVector(Run& s, float fb0, float dfb, float* left, float* right) noexcept
+{
+    constexpr int n = base::kBlockFrames;
+    static_assert(n % 4 == 0);
+    // 1. The modulation's running values (they never read the tape).
+    alignas(16) float delay[n], wow[n], flutter[n], drifts[n];
     {
-        clearTape();
-        asleep_ = true;
-        dCur_ = dTgt_;
+        const float dt = dTgt_, gl = glide_, winc = wowInc_, finc = flutInc_, dc = driftC_;
+        float d = s.d, wph = s.wph, fph = s.fph, drift = s.drift;
+        unsigned rng = s.rng;
+        for (int i = 0; i < n; ++i)
+        {
+            d += (dt - d) * gl;
+            wph += winc;
+            if (wph >= 1.0f)
+                wph -= 1.0f;
+            fph += finc;
+            if (fph >= 1.0f)
+                fph -= 1.0f;
+            rng = rng * 1664525u + 1013904223u;
+            const float noise = static_cast<float>(static_cast<int>(rng >> 9)) * (1.0f / 4194304.0f) - 1.0f; // [−1, 1)
+            drift += (noise - drift) * dc;
+            delay[i] = d;
+            wow[i] = wph;
+            flutter[i] = fph;
+            drifts[i] = drift;
+        }
+        s.d = d;
+        s.wph = wph;
+        s.fph = fph;
+        s.drift = drift;
+        s.rng = rng;
+    }
+    // 2. Both heads' delays, and each read's whole frames and fraction as read() takes them.
+    alignas(16) float dL[n], dR[n], fracL[n], fracR[n];
+    alignas(16) int wholeL[n], wholeR[n];
+    {
+        const F32x4 one = F32x4::splat(1.0f), wa = F32x4::splat(wowA_), fa = F32x4::splat(flutA_);
+        const F32x4 da = F32x4::splat(driftA_), longest = F32x4::splat(static_cast<float>(cap_ - 4));
+        const auto split = [&](F32x4 d, int* whole, float* frac) noexcept
+        {
+            d = select(lessThan(d, one), one, select(greaterThan(d, longest), longest, d));
+            const I32x4 di = truncToInt(d);
+            di.store(whole);
+            (d - toFloat(di)).store(frac);
+        };
+        for (int i = 0; i < n; i += 4)
+        {
+            const F32x4 wph = F32x4::load(wow + i);
+            const F32x4 sw = sin2pi4(wph), sf = sin2pi4(F32x4::load(flutter + i));
+            const F32x4 base = F32x4::load(delay + i) + da * F32x4::load(drifts + i) * 4.0f;
+            const F32x4 l = base + wa * (one + sw) + fa * (one + sf);
+            // R head: wow in quadrature, flutter inverted
+            F32x4 wph2 = wph + F32x4::splat(0.25f);
+            wph2 = select(greaterEqual(wph2, one), wph2 - one, wph2);
+            const F32x4 r = base + wa * (one + sin2pi4(wph2)) + fa * (one - sf);
+            l.store(dL + i);
+            r.store(dR + i);
+            split(l, wholeL + i, fracL + i);
+            split(r, wholeR + i, fracR + i);
+        }
+    }
+    // 3. Four frames at a time: the reads, the three filters frame by frame, then the record head.
+    const float lpa = lpA_, hpa = hpA_, ig = drvIg_, mk = makeUp_;
+    const F32x4 g = F32x4::splat(drvG_), limit = F32x4::splat(3.0f), lowLimit = F32x4::splat(-3.0f);
+    const F32x4 c27 = F32x4::splat(27.0f);
+    for (int i = 0; i < n; i += 4)
+    {
+        int nearest = wholeL[i], furthest = wholeL[i];
+        for (int k = 0; k < 4; ++k)
+        {
+            nearest = std::min(nearest, std::min(wholeL[i + k], wholeR[i + k]));
+            furthest = std::max(furthest, std::max(wholeL[i + k], wholeR[i + k]));
+        }
+        constexpr int kOldest = 2; // read()'s tap furthest behind the read point
+        const bool together = nearest >= 4 && furthest + kOldest < filled_ && w_ - (furthest + kOldest) >= 0 &&
+                              w_ + 4 < cap_;
+        if (! together)
+        {
+            for (int k = i; k < i + 4; ++k)
+                frame(s, fb0 + dfb * static_cast<float>(k), dL[k], dR[k], left[k], right[k]);
+            continue;
+        }
+        const float* head = tape_.get() + w_;
+        alignas(16) float yL[4], yR[4], hp[4];
+        readFour(head, wholeL + i, F32x4::load(fracL + i)).store(yL);
+        readFour(head, wholeR + i, F32x4::load(fracR + i)).store(yR);
+        const F32x4 in = F32x4::load(left + i) + F32x4::load(right + i);
+        for (int k = 0; k < 4; ++k)
+        {
+            s.lpL += (yL[k] - s.lpL) * lpa + kDenorm;
+            s.lpR += (yR[k] - s.lpR) * lpa + kDenorm;
+            // feedback path: the L playback, high-passed
+            s.hpy = (1.0f - hpa) * (s.hpy + s.lpL - s.hpx);
+            s.hpx = s.lpL;
+            hp[k] = s.hpy;
+            const float aL = absf(s.lpL);
+            s.wetPeak = aL > s.wetPeak ? aL : s.wetPeak;
+            left[i + k] = s.lpL * mk;
+            right[i + k] = s.lpR * mk;
+        }
+        const auto at = static_cast<float>(i);
+        const F32x4 fbk = F32x4::splat(fb0) + F32x4::splat(dfb) * F32x4::set(at, at + 1.0f, at + 2.0f, at + 3.0f);
+        const F32x4 rec = in * 0.5f + fbk * F32x4::load(hp);
+        // sat(rec · g): the clip, then x · (27 + x²) / (27 + 9 · x²), divided value by value
+        F32x4 x = rec * g;
+        x = select(greaterThan(x, limit), limit, select(lessThan(x, lowLimit), lowLimit, x));
+        const F32x4 x2 = x * x;
+        alignas(16) float above[4], below[4];
+        (x * (c27 + x2)).store(above);
+        (c27 + x2 * 9.0f).store(below);
+        float* record = tape_.get() + w_ + 1;
+        for (int k = 0; k < 4; ++k)
+        {
+            const float wr = above[k] / below[k] * ig;
+            record[k] = wr;
+            if (absf(wr) > kSilentTail)
+                s.since = 0;
+            else if (s.since < 0x7fffffff)
+                ++s.since;
+        }
+        w_ += 4;
+        filled_ = filled_ + 4 < cap_ ? filled_ + 4 : cap_;
     }
 }
 } // namespace fx
