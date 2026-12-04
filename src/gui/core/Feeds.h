@@ -37,9 +37,20 @@ struct MeterSnapshot
     std::array<std::array<float, 2>, base::kTracks> trackHold {};
     std::array<float, 2> masterHold {}, sendHold {};
 };
+// TIME STRETCH GRAIN's and WAVE's marks of one track's sounding note (PLAYBACK draws them on the waveform): positions
+// 0–1.
+struct GrainMarks
+{
+    static constexpr int kGrains = 8; // the cloud's grains per note (engine voice::ResynthMarks)
+    float head = -1.0f;               // the cloud's position (WAVE: the table position); < 0 = none
+    int count = 0;                    // live grains
+    std::array<float, kGrains> pos {}, level {}; // their read positions and windows (0–1)
+    float band0 = -1.0f, band1 = -1.0f;          // WAVE: the frame nearest the position; < 0 = none
+};
 struct PlayheadSnapshot
 {
     std::array<float, base::kTracks> trackPosition {}; // 0–1, negative = idle
+    std::array<GrainMarks, base::kTracks> grains {};
     PlayheadSnapshot() { trackPosition.fill(-1.0f); }
 };
 
@@ -82,6 +93,10 @@ public:
     float position(int track1Based) const noexcept
     {
         return playhead_.trackPosition[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
+    }
+    const GrainMarks& grains(int track1Based) const noexcept
+    {
+        return playhead_.grains[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
     }
     std::uint64_t frames() const noexcept { return polls_; }
 

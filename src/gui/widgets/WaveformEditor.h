@@ -67,6 +67,14 @@ struct WaveformModel
     std::uint64_t slicesEdited = 0;
     int firstBox = 0;
     std::uint32_t colour = 0;
+    // TIME STRETCH GRAIN (PLAYBACK): the sounding note's grains (frames; their window 0–1 sets the line's strength)
+    // and the cloud's position (frames, < 0 = none).
+    std::span<const std::int64_t> grainFrames{};
+    std::span<const float> grainLevels{};
+    std::int64_t cloudHead = -1;
+    // TIME STRETCH WAVE (PLAYBACK): the frame the note plays nearest its position (frames, < 0 = none); cloudHead is
+    // the table position.
+    std::int64_t waveFrom = -1, waveTo = -1;
 };
 
 class WaveformEditor

@@ -26,7 +26,7 @@ struct Pattern;
 namespace engine::seq
 {
 inline constexpr int kLockSlots = model::kLockSlotCount;
-static_assert(kLockSlots <= 64, "a LockSet mask is 64 bits");
+static_assert(kLockSlots <= 2 * notes::LockSet::kWordSlots, "a LockSet holds two 64-bit masks");
 inline constexpr std::uint16_t kNoLockIndex = 0xFFFF;
 
 struct StepCell // velocity 0 = empty step (SEQ-010)

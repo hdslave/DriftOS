@@ -163,6 +163,7 @@ void Engine::activateScene(int s) noexcept
         const voice::SliceMap* m = sliceMaps_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
         sources_.sample(t).setSliceMap(m);
         slicePads_.setMap(t, m);
+        sources_.sample(t).voice().setWaveTable(waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     }
     for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
         sources_.setInstrument(t, instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)], true);
@@ -308,6 +309,15 @@ void Engine::setSliceMap(int s, int t, const voice::SliceMap* map) noexcept
     }
 }
 
+void Engine::setWaveTable(int s, int t, const voice::wave::WaveTable* table) noexcept
+{
+    s &= kScenes - 1;
+    t &= kTracks - 1;
+    waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = table;
+    if (s == currentScene())
+        sources_.sample(t).voice().setWaveTable(table);
+}
+
 void Engine::exchangeTracks(int s, int a, int b) noexcept
 {
     s &= kScenes - 1;
@@ -321,6 +331,7 @@ void Engine::exchangeTracks(int s, int a, int b) noexcept
     // installed next carries the rest of the scene's per-track tables (playback, envelope, strips, routing, FX).
     std::swap(samples_[sc][ia], samples_[sc][ib]);
     std::swap(sliceMaps_[sc][ia], sliceMaps_[sc][ib]);
+    std::swap(waveTables_[sc][ia], waveTables_[sc][ib]); // the current scene's voices take theirs along
     std::swap(instruments_[sc][ia], instruments_[sc][ib]);
     for (int u = 0; u < fxbank::kInsertUnits; ++u) // the PLUGIN inserts' hosted effects
         std::swap(fxPlugins_[sc][static_cast<std::size_t>(fxbank::insertSlot(a, u))],
@@ -435,7 +446,15 @@ void Engine::accumulateFeed() noexcept
 void Engine::publishFeed() noexcept
 {
     for (int t = 0; t < kTracks; ++t)
+    {
+        const auto& v = sources_.sample(t).voice();
         feedAcc_.position[static_cast<std::size_t>(t)] = sources_.sample(t).playPosition();
+        auto& marks = feedAcc_.resynth[static_cast<std::size_t>(t)];
+        if ((v.playMode() == voice::StretchMode::Grain || v.playMode() == voice::StretchMode::Wave) && v.mainActive())
+            v.resynth().marks(marks, v.sample() != nullptr ? v.sample()->frames : 0);
+        else if (marks.head >= 0.0f || marks.count != 0)
+            marks = {};
+    }
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
     feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();

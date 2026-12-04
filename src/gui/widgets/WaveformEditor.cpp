@@ -384,6 +384,26 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             vline(dl, gx, y0, y1, 1, theme::withOpacity(p.mod, 0.8f));
             flag(dl, ctx, k == 2 ? gx - 24 : gx, k == 0 ? y0 : r.bottom() - 32, letters[k], p.mod, p.mod, k != 2, true);
         }
+    if (m.waveFrom >= 0 && m.waveTo > m.waveFrom) // WAVE: the frame being played, shaded
+    {
+        const float x0 = std::max(plot.x, xOf(m, plot, m.waveFrom));
+        const float x1 = std::min(plot.right(), xOf(m, plot, m.waveTo));
+        if (x1 > x0)
+            dl.fill({x0, y0, std::max(1.0f, x1 - x0), y1 - y0}, theme::withOpacity(p.mod, 0.18f));
+    }
+    for (std::size_t g = 0; g < m.grainFrames.size(); ++g) // GRAIN: each grain where it reads, by its window
+    {
+        const float gx = xOf(m, plot, m.grainFrames[g]);
+        const float level = g < m.grainLevels.size() ? std::clamp(m.grainLevels[g], 0.0f, 1.0f) : 1.0f;
+        if (inPlot(gx))
+            vline(dl, gx, y0 + 24, y1 - 24, 1, theme::withOpacity(p.warn, 0.25f + 0.75f * level));
+    }
+    if (m.cloudHead >= 0) // … and the cloud's position
+    {
+        const float hx = xOf(m, plot, m.cloudHead);
+        if (inPlot(hx))
+            vline(dl, hx, y0, y1, 1, p.mod);
+    }
     if (m.play >= 0)
     {
         const float px = xOf(m, plot, m.play);

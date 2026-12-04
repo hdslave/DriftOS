@@ -56,7 +56,7 @@ const PatternData* buildPattern(const model::Pattern& in)
     p->values.assign(sets * kLockSlots, 0.0f);                 // rt-ok: message-thread builder
     p->change.assign(sets * kLockSlots, 0);                    // rt-ok: message-thread builder
     for (std::size_t i = 0; i < sets; ++i)
-        p->sets[i] = notes::LockSet {0, p->values.data() + i * kLockSlots, p->change.data() + i * kLockSlots};
+        p->sets[i] = notes::LockSet {0, p->values.data() + i * kLockSlots, p->change.data() + i * kLockSlots, 0};
     for (const auto& l : in.locks)
     {
         if (l.step >= base::kStepsPerPattern || l.track >= base::kTracks || static_cast<int>(l.slot) >= kLockSlots)
@@ -64,7 +64,7 @@ const PatternData* buildPattern(const model::Pattern& in)
         const auto k = index[l.step][l.track];
         const int s = slot(l.slot);
         auto& set = p->sets[k];
-        set.mask |= std::uint64_t {1} << s;
+        set.set(s);
         p->values[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<float>(l.value);
         p->change[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<std::uint8_t>(l.change);
     }

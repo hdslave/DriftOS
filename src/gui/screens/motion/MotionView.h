@@ -17,7 +17,7 @@ namespace gui::screens
 {
 struct MotionSlot
 {
-    int slot = 0;           // the lock slot 0–63
+    int slot = 0;           // the lock slot 0–127
     std::string_view key{}; // the parameter it locks (catalogue key)
     std::string_view group{}; // the ADD PARAMETER list's group (the parameter's group, or FX1 / FX2)
 };
@@ -30,5 +30,15 @@ struct MotionView
     std::uint64_t added = 0;     // bit s = lane added with ADD PARAMETER, no point yet
     std::span<const MotionSlot> slots{};
     int playStep = 0; // 1–64 while the transport plays this pattern, 0 = none
+    std::uint64_t lanesHi = 0, addedHi = 0; // `lanes` / `added` of the slots 64–127 (bit s − 64; the GRAIN knobs)
+
+    static constexpr int kSlotBits = 128; // lint-ok: the slot bits of the two words, not a count
+    // Slot s (0–127) is a recorded lane / an added one.
+    bool lane(int s) const noexcept { return bit(lanes, lanesHi, s); }
+    bool isAdded(int s) const noexcept { return bit(added, addedHi, s); }
+    static bool bit(std::uint64_t lo, std::uint64_t hi, int s) noexcept
+    {
+        return s >= 0 && s < kSlotBits && ((s < kSlotBits / 2 ? lo : hi) >> (s % (kSlotBits / 2)) & 1u) != 0;
+    }
 };
 } // namespace gui::screens

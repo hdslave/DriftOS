@@ -63,11 +63,14 @@ app_module(engine
         voice/Interpolators.cpp
         voice/PlaybackParams.cpp
         voice/PreviewVoice.cpp
+        voice/ResynthStage.cpp
         voice/SliceMap.cpp
         voice/TrackVoice.cpp
         voice/VoiceHead.cpp
+        voice/grain/GrainCloud.cpp
         voice/stretch/StretcherBank.cpp
         voice/stretch/StretchGovernor.cpp
         voice/stretch/StretchMode.cpp
         voice/stretch/VoiceStretch.cpp
+        voice/wave/WaveTable.cpp
     DEPS app::fx app::params app::model app::dsp app::base)

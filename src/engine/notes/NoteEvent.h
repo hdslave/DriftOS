@@ -24,14 +24,31 @@ enum class NoteKind : std::uint8_t { On, Half, LockOnly, Off, Choke, AllOff, Ben
 enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat };
 
 // A step's locks: a view owned by the sender for the whole block (the sequencer's pattern image, the slice-pad bank).
+// The slots past 63 (the GRAIN knobs) are in the second word, so the senders and readers of slots 0–63 use `mask`
+// as before.
 struct LockSet
 {
-    std::uint64_t mask = 0;               // bit s = model::LockSlot s locked
+    static constexpr int kWordSlots = 64;
+    std::uint64_t mask = 0;               // bit s = model::LockSlot s locked (slots 0–63)
     const float* values = nullptr;        // indexed by slot, parameter units (frames, semitones, 0–127, enum index)
     const std::uint8_t* change = nullptr; // per slot: 0 Revert, 1 Hold, 2 Glide (SEQ-021); null = all Revert
+    std::uint64_t maskHi = 0;             // bit s − 64 = slot s locked (slots 64–127)
+
+    bool any() const noexcept { return (mask | maskHi) != 0; }
+    bool has(int slot) const noexcept
+    {
+        return slot < kWordSlots ? ((mask >> slot) & 1u) != 0 : ((maskHi >> (slot - kWordSlots)) & 1u) != 0;
+    }
+    void set(int slot) noexcept
+    {
+        if (slot < kWordSlots)
+            mask |= std::uint64_t {1} << slot;
+        else
+            maskHi |= std::uint64_t {1} << (slot - kWordSlots);
+    }
     bool get(int slot, float& v) const noexcept
     {
-        if (((mask >> slot) & 1u) == 0)
+        if (! has(slot))
             return false;
         v = values[slot];
         return true;

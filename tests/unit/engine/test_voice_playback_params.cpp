@@ -136,3 +136,74 @@ TEST_CASE("voice.grid: grid positions and frames (PLY-004), coarse steps (PLY-00
     CHECK(pb::clampGridCount(0) == 1);
     CHECK(pb::clampGridCount(100) == pb::kMaxGridCount);
 }
+
+TEST_CASE("voice.params: TIME STRETCH 3 is GRAIN; the GRAIN knobs map, clamp and resolve their lock slots",
+          "[voice][params][grain]")
+{
+    using params::ParamId;
+    const ParamId ids[] = {ParamId::PlaybackGrainJitter, ParamId::PlaybackGrainSpeed,   ParamId::PlaybackGrainSize,
+                           ParamId::PlaybackGrainDensity, ParamId::PlaybackGrainSpray, ParamId::PlaybackGrainSpread};
+    for (int k = 0; k < engine::voice::kGrainKnobs; ++k)
+    {
+        const auto field = engine::voice::playbackFieldOf(ids[k]);
+        CHECK(static_cast<int>(field) == static_cast<int>(PlaybackField::GrainJitter) + k);
+        REQUIRE(params::spec(ids[k]).lockSlot.has_value());
+        CHECK(static_cast<int>(*params::spec(ids[k]).lockSlot) == engine::voice::lockslot::GrainFirst + k);
+    }
+    auto block = std::make_unique<engine::voice::PlaybackParamBlock>();
+    const std::uint16_t scope = (1 << 4) | 2;
+    CHECK(block->set(PlaybackField::TimeStretch, scope, 3.0f));
+    CHECK(block->at(1, 2).stretch == model::StretchMode::Grain);
+    CHECK(block->set(PlaybackField::GrainSpeed, scope, -200.0f));
+    CHECK(block->set(PlaybackField::GrainSize, scope, 300.0f));
+    CHECK(block->set(PlaybackField::GrainSpray, scope, 33.0f));
+    const auto& p = block->at(1, 2);
+    CHECK(p.grain[1] == -64.0f);
+    CHECK(p.grain[2] == 127.0f);
+    CHECK(p.grain[4] == 33.0f);
+    CHECK(p.grain[0] == 0.0f);   // the defaults: model::Playback::grain
+    CHECK(p.grain[3] == 80.0f);
+    CHECK(block->at(0, 2).grain[4] == 0.0f); // other scenes untouched
+}
+
+TEST_CASE("voice.params: TIME STRETCH 4 is WAVE; the WAVE knobs map, clamp and resolve their lock slots; FRAME SIZE "
+          "is no lock",
+          "[voice][params][wave]")
+{
+    using params::ParamId;
+    const ParamId ids[] = {ParamId::PlaybackWavePosition, ParamId::PlaybackWaveScan,   ParamId::PlaybackWaveFrameSize,
+                           ParamId::PlaybackWaveMorph,    ParamId::PlaybackWaveDetune, ParamId::PlaybackWaveTone};
+    int slots = 0;
+    for (int k = 0; k < engine::voice::kWaveKnobs; ++k)
+    {
+        const auto field = engine::voice::playbackFieldOf(ids[k]);
+        CHECK(static_cast<int>(field) == static_cast<int>(PlaybackField::WavePosition) + k);
+        const auto& spec = params::spec(ids[k]);
+        CHECK(spec.lockSlot.has_value() == (k != 2));
+        CHECK(spec.has(params::kLfoTarget) == (k != 2));
+        if (! spec.lockSlot)
+            continue;
+        CHECK(static_cast<int>(*spec.lockSlot) == engine::voice::lockslot::WaveFirst + slots);
+        CHECK(engine::voice::lockslot::kWaveKnobOfSlot[static_cast<std::size_t>(slots)] == k);
+        ++slots;
+    }
+    CHECK(slots == engine::voice::lockslot::kWaveSlots);
+    auto block = std::make_unique<engine::voice::PlaybackParamBlock>();
+    const std::uint16_t scope = (1 << 4) | 2;
+    CHECK(block->set(PlaybackField::TimeStretch, scope, 4.0f));
+    CHECK(block->at(1, 2).stretch == model::StretchMode::Wave);
+    CHECK(block->set(PlaybackField::TimeStretch, scope, 9.0f)); // past the last mode: WAVE
+    CHECK(block->at(1, 2).stretch == model::StretchMode::Wave);
+    CHECK(block->set(PlaybackField::WaveScan, scope, -200.0f));
+    CHECK(block->set(PlaybackField::WaveFrameSize, scope, 9.0f));
+    CHECK(block->set(PlaybackField::WaveDetune, scope, 300.0f));
+    CHECK(block->set(PlaybackField::WavePosition, scope, 33.0f));
+    const auto& p = block->at(1, 2);
+    CHECK(p.wave[1] == -64.0f);
+    CHECK(p.wave[2] == 5.0f);
+    CHECK(p.wave[4] == 127.0f);
+    CHECK(p.wave[0] == 33.0f);
+    CHECK(p.wave[3] == 127.0f); // the defaults: model::Playback::wave
+    CHECK(p.wave[5] == 127.0f);
+    CHECK(block->at(0, 2).wave[0] == 0.0f); // other scenes untouched
+}

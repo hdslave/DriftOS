@@ -259,9 +259,15 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         const bool longForm = orig.playback && orig.playback->stretchMode &&
                               (*orig.playback->stretchMode == "MasterTempo" || *orig.playback->stretchMode == "Resample");
         const auto s = in.playback.stretch;
-        pb.stretchMode = s == model::StretchMode::Off            ? std::string("Off")
+        const bool native = s == model::StretchMode::Grain || s == model::StretchMode::Wave; // the sidecar's modes
+        pb.stretchMode = s == model::StretchMode::Off || native ? std::string("Off")
                          : s == model::StretchMode::MasterTempo ? std::string(longForm ? "MasterTempo" : "MT")
                                                                 : std::string(longForm ? "Resample" : "RS");
+        if (native)
+            c.lost(path + kArrow + "PlaybackData.stretchMode", s == model::StretchMode::Grain ? "GRAIN" : "WAVE", "Off",
+                   s == model::StretchMode::Grain ? "TIME STRETCH GRAIN uses the native sidecar"
+                                                  : "TIME STRETCH WAVE uses the native sidecar",
+                   As);
     }
     pb.bypass = in.playback.bypass;
     if (in.playback.sample.empty())
