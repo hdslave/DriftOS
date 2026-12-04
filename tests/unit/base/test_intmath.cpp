@@ -1,0 +1,146 @@
+// base/IntMath.h: each helper against the plain expression it stands for, for every input in a small range and for
+// random and extreme ones (the audio path relies on them giving exactly the plain value).
+#include "base/IntMath.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <cstdint>
+#include <limits>
+#include <random>
+
+TEST_CASE("intmath: modNear is a % n for every a and n", "[base][intmath]")
+{
+    int checked = 0;
+    for (int n = 1; n <= 40; ++n)
+        for (int a = -3 * n - 5; a <= 5 * n + 5; ++a)
+        {
+            REQUIRE(base::modNear(a, n) == a % n);
+            REQUIRE(base::modNear(static_cast<std::int64_t>(a), static_cast<std::int64_t>(n)) == a % n);
+            ++checked;
+        }
+    CHECK(checked > 6000);
+    std::mt19937_64 rng(1);
+    for (int i = 0; i < 200000; ++i)
+    {
+        const auto n = static_cast<std::int64_t>(rng() >> (3 + rng() % 60)) + 1; // 2n + 1 stays in range
+        const auto a = static_cast<std::int64_t>(rng() >> (rng() % 63)) * (i % 5 == 0 ? -1 : 1);
+        REQUIRE(base::modNear(a, n) == a % n);
+        // right at the edges of the range that takes no division
+        for (const std::int64_t e : {std::int64_t {0}, n - 1, n, n + 1, 2 * n - 1, 2 * n, 2 * n + 1, std::int64_t {-1}})
+            REQUIRE(base::modNear(e, n) == e % n);
+    }
+    constexpr int kMost = std::numeric_limits<int>::max();
+    CHECK(base::modNear(kMost, kMost) == 0);
+    CHECK(base::modNear(kMost, kMost - 1) == 1);
+    CHECK(base::modNear(kMost, 1) == 0);
+    CHECK(base::modNear(-kMost, 7) == -kMost % 7);
+}
+
+namespace
+{
+int plainSteps(std::int64_t d, std::int64_t boundary, std::int64_t step, int cap)
+{
+    if (d >= boundary)
+        return 0;
+    const std::int64_t q = (boundary - d + step - 1) / step;
+    return q > cap ? cap : static_cast<int>(q);
+}
+} // namespace
+
+TEST_CASE("intmath: stepsUntil is the capped quotient for every distance, step and cap", "[base][intmath]")
+{
+    // Every small case: the distance on both sides of each multiple of the step, caps below, at and above the count.
+    int checked = 0;
+    for (std::int64_t step = 1; step <= 9; ++step)
+        for (std::int64_t distance = -3; distance <= 80; ++distance)
+            for (int cap = -2; cap <= 70; ++cap)
+            {
+                REQUIRE(base::stepsUntil(100, 100 + distance, step, cap) == plainSteps(100, 100 + distance, step, cap));
+                ++checked;
+            }
+    CHECK(checked > 50000);
+    // Positions as the voices hold them: Q32.32 frames, steps from a fraction of a frame to many frames, a block's cap.
+    std::mt19937_64 rng(2);
+    constexpr std::int64_t kOne = std::int64_t {1} << 32;
+    int beyond = 0, within = 0;
+    for (int i = 0; i < 300000; ++i)
+    {
+        const auto step = static_cast<std::int64_t>(rng() % (16 * kOne)) + 1;
+        const int cap = static_cast<int>(rng() % 65);
+        const auto d = static_cast<std::int64_t>(rng() % (std::int64_t {1} << 50));
+        // near the place where exactly cap steps reach the boundary, and anywhere
+        const std::int64_t near = d + cap * step + static_cast<std::int64_t>(rng() % 7) - 3;
+        const std::int64_t far = d + static_cast<std::int64_t>(rng() % (std::int64_t {1} << 46));
+        const std::int64_t boundary = i % 3 == 0 ? far : near;
+        REQUIRE(base::stepsUntil(d, boundary, step, cap) == plainSteps(d, boundary, step, cap));
+        ++(boundary - d > cap * step ? beyond : within);
+    }
+    CHECK(beyond > 50000); // the boundary past the cap's reach (no division) and within it, both often
+    CHECK(within > 50000);
+}
+
+TEST_CASE("intmath: scaledIndex is count * index / of for every size of product", "[base][intmath]")
+{
+    for (std::int64_t of = 1; of <= 130; ++of)
+        for (std::int64_t count : {of, of + 1, 2 * of + 3, std::int64_t {1000}, std::int64_t {70000}})
+            for (std::int64_t index = 0; index <= of; ++index)
+                REQUIRE(base::scaledIndex(count, index, of) == count * index / of);
+    std::mt19937_64 rng(3);
+    for (int i = 0; i < 300000; ++i)
+    {
+        const auto of = static_cast<std::int64_t>(rng() % 4096) + 1;
+        const auto count = static_cast<std::int64_t>(rng() >> (20 + rng() % 40)) + of; // up to 2^44: past 32 bits too
+        const auto index =
+            static_cast<std::int64_t>(rng() % static_cast<std::uint64_t>(of + 1)) * (i % 11 == 0 ? -1 : 1);
+        REQUIRE(base::scaledIndex(count, index, of) == count * index / of);
+    }
+    CHECK(base::scaledIndex(0xffffffffLL, 1, 1) == 0xffffffffLL);
+    CHECK(base::scaledIndex(0x100000000LL, 1, 3) == 0x100000000LL / 3); // one past a 32-bit product
+    CHECK(base::scaledIndex(128, -5, 128) == -5);
+}
+
+TEST_CASE("intmath: SteppedRemainder is frame % size through steady steps, wraps, restarts and new sizes",
+          "[base][intmath]")
+{
+    std::mt19937_64 rng(4);
+    base::SteppedRemainder place;
+    std::int64_t frame = 0, size = 64 * 100, step = 64;
+    int steady = 0, wraps = 0, others = 0;
+    std::int64_t last = -1;
+    for (int i = 0; i < 400000; ++i)
+    {
+        const auto roll = rng() % 1000;
+        if (roll == 0)
+            frame = 0; // a restart
+        else if (roll == 1)
+            frame = static_cast<std::int64_t>(rng() % (std::int64_t {1} << 40)); // a jump, any frame
+        else if (roll == 2)
+            size = 64 * (1 + static_cast<std::int64_t>(rng() % 9000)); // another ring
+        else if (roll == 3)
+            size = 1 + static_cast<std::int64_t>(rng() % 500); // a ring that is not whole blocks, or under a block
+        else if (roll == 4)
+            step = 1 + static_cast<std::int64_t>(rng() % 200);
+        else if (roll == 5)
+            frame = -static_cast<std::int64_t>(rng() % 5000); // before zero: the plain remainder's sign
+        else if (roll == 6)
+            step = 64;
+        else
+            frame += step;
+        if (roll >= 2 && roll <= 4 && rng() % 2 == 0)
+            frame += step; // another ring or step on the very call the frame moves on by one step
+        const std::int64_t got = place.at(frame, size, step);
+        REQUIRE(got == frame % size);
+        if (roll > 6)
+            ++(got < last ? wraps : steady);
+        else
+            ++others;
+        last = got;
+    }
+    CHECK(steady > 300000);
+    CHECK(wraps > 1000); // the ring's end, many times
+    CHECK(others > 1000);
+    // The ring's last block and its first, exactly.
+    base::SteppedRemainder ring;
+    for (std::int64_t f = 0; f < 64 * 25; f += 64)
+        REQUIRE(ring.at(f, 64 * 10, 64) == f % (64 * 10));
+}

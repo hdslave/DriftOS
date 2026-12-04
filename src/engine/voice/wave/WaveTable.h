@@ -25,6 +25,7 @@
 //     note sounds until the AMP envelope or a stop ends it.
 #pragma once
 
+#include "base/IntMath.h"
 #include "engine/voice/VoiceHead.h"
 
 #include <array>
@@ -89,7 +90,7 @@ struct WaveTable
     // The source frame where table frame f starts (the waveform's marks).
     std::int64_t frameStart(int f) const noexcept
     {
-        return frames > 0 ? start + (available * f / frames) * frameLength : start;
+        return frames > 0 ? start + base::scaledIndex(available, f, frames) * frameLength : start;
     }
     std::size_t bytes() const noexcept { return data.size() * sizeof(float); }
 };

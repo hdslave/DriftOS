@@ -413,8 +413,10 @@ void XyFx::process(float* l, float* r) noexcept
     inPeak_ = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
     if (! ringL_.empty()) // LOOPER: the master's history, every block (a past beat is there when a touch comes)
     {
+        // frame_ % size (the ring is a whole number of blocks): a block on from the last one, without the 64-bit
+        // division (base/IntMath.h).
         const auto size = static_cast<std::int64_t>(ringL_.size());
-        const auto at = static_cast<std::size_t>(frame_ % size); // the ring is a whole number of blocks
+        const auto at = static_cast<std::size_t>(ringPlace_.at(frame_, size, kBlockFrames));
         std::memcpy(&ringL_[at], l, sizeof(float) * kBlockFrames);
         std::memcpy(&ringR_[at], r, sizeof(float) * kBlockFrames);
     }

@@ -19,6 +19,7 @@
 // reset() (the next note), so no grain is cut. Real-time: everything but prepare() is noexcept and allocation-free.
 #pragma once
 
+#include "base/IntMath.h"
 #include "dsp/stretch/TimeStretcher.h"
 
 #include <cstdint>
@@ -88,7 +89,7 @@ private:
     void emitGrain() noexcept;
     void resample() noexcept;
     int fifoLevel() const noexcept { return static_cast<int>(fifoWrite_ - fifoRead_); }
-    int ahead() const noexcept { return ahead_ % geo_.hop; }
+    int ahead() const noexcept { return base::modNear(ahead_, geo_.hop); } // ahead_ % hop
 
     double sampleRate_ = 44100.0;
     int channels_ = 2, maxBlock_ = 64, maxIn_ = 0;

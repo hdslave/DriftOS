@@ -1,6 +1,7 @@
 // TIME STRETCH WAVE's table builder and oscillator (WaveTable.h): ported from tristantinus's SP-16 APP, its own code.
 #include "engine/voice/wave/WaveTable.h"
 
+#include "base/IntMath.h"
 #include "base/simd/F32x4.h"
 #include "engine/Block.h"
 
@@ -375,9 +376,9 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
             p += fN;
         int a = static_cast<int>(p);
         x = p - static_cast<float>(a);
-        a %= frames;
+        a = base::modNear(a, frames); // a % frames (a < 2 · frames: no division)
         fa = a;
-        fb = (a + 1) % frames;
+        fb = base::modNear(a + 1, frames);
         if (! wrap && a == frames - 1)
         {
             fb = a;

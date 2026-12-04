@@ -1,5 +1,7 @@
 #include "engine/voice/VoiceHead.h"
 
+#include "base/IntMath.h"
+
 #include <cstring>
 
 namespace engine::voice
@@ -10,13 +12,11 @@ using kernels::kOne;
 
 int channelsOf(const Head& h) noexcept { return h.buf->channels >= 2 ? 2 : 1; }
 
-// Frames until d reaches B (d < B), at most cap; 0 when d >= B.
+// Frames until d reaches B (d < B), at most cap; 0 when d >= B. (boundary − d + step − 1) / step, held to cap: a
+// 64-bit division only in the block the range ends in (base/IntMath.h).
 int framesUntil(Fixed d, Fixed boundary, Fixed step, int cap) noexcept
 {
-    if (d >= boundary)
-        return 0;
-    const Fixed q = (boundary - d + step - 1) / step;
-    return q > cap ? cap : static_cast<int>(q);
+    return base::stepsUntil(d, boundary, step, cap);
 }
 
 void setGeometry(Head& h, const Region& r) noexcept

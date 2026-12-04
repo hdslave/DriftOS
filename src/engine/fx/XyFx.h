@@ -24,6 +24,7 @@
 // Real-time: process() and the setters allocate nothing; build() / prepare() run on the message thread.
 #pragma once
 
+#include "base/IntMath.h"
 #include "base/Limits.h"
 #include "engine/BlockContext.h"
 #include "engine/fx/XyOwn.h"
@@ -235,6 +236,7 @@ private:
     // LOOPER: the master's last kLooperSeconds (written every block), the anchor and the read head.
     std::vector<float> ringL_, ringR_; // rt-ok: sized in prepare()
     std::int64_t frame_ = 0, anchor_ = 0; // absolute frames: the block start, the loop's first frame
+    base::SteppedRemainder ringPlace_;    // frame_ % the ring's size, a block on from the last block written
     double head_ = 0.0;                    // frames into the loop
     int loopLen_ = 0;
     const BlockContext* block_ = nullptr;

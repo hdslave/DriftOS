@@ -1,5 +1,6 @@
 #include "engine/voice/ResynthStage.h"
 
+#include "base/IntMath.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -209,7 +210,7 @@ void ResynthStage::marks(ResynthMarks& out, std::int64_t frames) const noexcept
         if (table_ == nullptr || table_->frames <= 0 || p < 0.0f)
             return;
         // The table position across the frames' starts, and the frame nearest it (the one MORPH 0 plays).
-        const int n = table_->frames, a = std::min(static_cast<int>(p), n - 1), near = static_cast<int>(p + 0.5f) % n;
+        const int n = table_->frames, a = std::min(static_cast<int>(p), n - 1), near = base::modNear(static_cast<int>(p + 0.5f), n);
         const double at = static_cast<double>(table_->frameStart(a)) +
                           static_cast<double>(p - static_cast<float>(a)) *
                               static_cast<double>((a + 1 < n ? table_->frameStart(a + 1) : table_->frameStart(a) + table_->frameLength) -
