@@ -6,6 +6,7 @@
 // cover it.
 #include "snapshot/Fixture.h"
 
+#include "gui/screens/utility/SettingsColumns.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/core/Touch.h"
@@ -410,4 +411,25 @@ TEST_CASE("snapshot.utility: EXPERIMENTAL tags AUDIO IN sync, an external AUDIO 
     CHECK(tags(fx) == 1);
     fx.values.set("midi.syncSource", 0, 2); // PRO DJ LINK
     CHECK(tags(fx) == 0);
+}
+
+TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by default", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    snapshot::TableSource values;
+    u::UtilityView view;
+    view.backlight = view.standby = view.touchCalibration = view.temperature = true;
+    view.files = true;
+    CHECK(u::rowLabels("utility.system", values, &view) ==
+          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "FILES",
+                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"});
+    const auto* s = u::findSetting("files.trashAutoEmpty");
+    REQUIRE(s != nullptr);
+    CHECK(s->defaultValue == 0.0f);
+    char text[16];
+    for (const auto& [v, label] : {std::pair {0.0f, "OFF"}, {1.0f, "7 DAYS"}, {2.0f, "30 DAYS"}})
+    {
+        s->column.format(s->column.ctx, v, text, sizeof text);
+        CHECK(std::string(text) == label);
+    }
 }

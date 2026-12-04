@@ -194,6 +194,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "AUTOSAVE", "settings.autosave"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
+    {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
     {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},

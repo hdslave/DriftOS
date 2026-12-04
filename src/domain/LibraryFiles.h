@@ -3,6 +3,7 @@
 #include "base/Result.h"
 #include "services/library/Locations.h"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -73,5 +74,17 @@ base::Result<void> trash(const TrashSource&);
 base::Result<void> trash(const fs::path& root, const fs::path& file);
 base::Result<std::vector<TrashItem>> trashed(const fs::path& root);
 base::Result<void> restore(const fs::path& root, const TrashItem&);
+
+// TRASH AUTO-EMPTY (ported from tristantinus's SP-16 APP, its own rule): removes for good the entries of root's Trash
+// that were moved there more than `days` days before `now` (the time an entry's original-path record was written).
+// Nothing goes while `now` is before 2026 (a clock that was never set), and no entry stamped before 2026 or after `now`
+// goes (a clock that was unset or wrong when it was trashed). Only the entries trashed() lists, real folders directly
+// inside root's own Trash folder, are removed; a link is never followed. The caller passes writable roots only.
+struct EmptiedTrash
+{
+    std::vector<fs::path> removed; // the original paths of the entries removed
+    int failed = 0;                // due entries that could not be removed (kept)
+};
+base::Result<EmptiedTrash> emptyTrashOlderThan(const fs::path& root, int days, std::chrono::system_clock::time_point now);
 base::Result<std::vector<fs::path>> unused(const Catalog&, const fs::path& folder, std::span<const model::SampleRef> open);
 } // namespace domain::libraryFiles

@@ -7,6 +7,7 @@
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/UiRouter.h"
+#include "base/Log.h"
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
 #include "domain/MidiImport.h"
@@ -27,6 +28,7 @@
 #include "services/interop/sp16/StockDisk.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <charconv>
 #include <cstdio>
@@ -51,6 +53,8 @@ namespace libfiles = domain::libraryFiles;
 using services::library::FileOps;
 namespace lib = services::library;
 constexpr std::size_t kMaxMidiFileBytes = 16u << 20; // bounded Standard MIDI file input
+// TRASH AUTO-EMPTY (UTILITY > SYSTEM, "files.trashAutoEmpty"): OFF, 7 DAYS, 30 DAYS
+constexpr int kTrashAutoEmptyDays[] = {0, 7, 30};
 
 struct Entry
 {
@@ -92,6 +96,7 @@ public:
         if (ctx_.host == nullptr || ctx_.document == nullptr || ctx_.bus == nullptr)
             return false;
         const auto root = ctx_.document->projectsDir().parent_path();
+        emptyOldTrash();
         std::vector<Entry> entries {{"LIBRARY", [this, root] { folder(root, root, false); }}};
         if (ctx_.platform != nullptr)
             for (const auto& volume : ctx_.platform->storage().volumes())
@@ -171,6 +176,74 @@ private:
             }
         return available && libfiles::reachableDrivePath(root, path) &&
                libfiles::driveProtection(root, kind, path, source).lock == libfiles::WriteLock::None;
+    }
+
+    // A location whose Trash FILES may change: not on a read-only volume, reached without links, and not a protected
+    // tree (where FILES offers no TRASH either).
+    bool trashable(const fs::path& root) const
+    {
+        if (ctx_.platform != nullptr)
+            for (const auto& volume : ctx_.platform->storage().volumes())
+            {
+                const fs::path mount(volume.mountPoint);
+                if (! mount.empty() && volume.readOnly &&
+                    (root == mount || lib::safeRelativePath(root.lexically_relative(mount).generic_string())))
+                    return false;
+            }
+        return libfiles::reachableDrivePath(root, root) &&
+               libfiles::driveProtection(root, driveKind(root), root).lock != libfiles::WriteLock::Tree;
+    }
+
+    // TRASH AUTO-EMPTY (ported from tristantinus's SP-16 APP, its own rule): each time FILES opens, the Trash entries
+    // older than the setting go for good from every writable location's Trash, on the FILES worker (never the UI or
+    // audio thread); each removed file is logged.
+    void emptyOldTrash()
+    {
+        auto& values = ctx_.host->values();
+        constexpr std::string_view key = "files.trashAutoEmpty";
+        const int choice = values.spec(key) != nullptr ? static_cast<int>(std::lround(values.get(key, 0))) : 0;
+        const int days = choice > 0 && choice < static_cast<int>(std::size(kTrashAutoEmptyDays))
+                             ? kTrashAutoEmptyDays[static_cast<std::size_t>(choice)]
+                             : 0;
+        if (days <= 0 || emptying_)
+            return;
+        std::vector<fs::path> roots;
+        const auto add = [&](const fs::path& root) {
+            if (! root.empty() && std::find(roots.begin(), roots.end(), root) == roots.end() && trashable(root))
+                roots.push_back(root);
+        };
+        add(ctx_.document->projectsDir().parent_path());
+        if (ctx_.platform != nullptr)
+            for (const auto& volume : ctx_.platform->storage().volumes())
+                if (! volume.readOnly)
+                    add(filesDriveRoot(volume));
+        if (roots.empty())
+            return;
+        emptying_ = true;
+        workers().run([roots, days, now = std::chrono::system_clock::now()] {
+            int removed = 0;
+            for (const auto& root : roots)
+            {
+                const auto r = libfiles::emptyTrashOlderThan(root, days, now);
+                if (! r)
+                {
+                    APP_LOG_WARN("files", "trash auto-empty: %s: %s", root.string().c_str(), r.error().message.c_str());
+                    continue;
+                }
+                for (const auto& original : r.value().removed)
+                    APP_LOG_INFO("files", "trash auto-empty: removed %s (trashed over %d days ago)",
+                                 original.string().c_str(), days);
+                if (r.value().failed > 0)
+                    APP_LOG_WARN("files", "trash auto-empty: %d item(s) in %s could not be removed", r.value().failed,
+                                 root.string().c_str());
+                removed += static_cast<int>(r.value().removed.size());
+            }
+            if (removed > 0)
+                APP_LOG_INFO("files", "trash auto-empty: %d item(s) removed", removed);
+        }, [weak = weak_from_this()] {
+            if (const auto self = weak.lock())
+                self->emptying_ = false;
+        });
     }
 
     fs::path writableRoot(const fs::path& file) const
@@ -1225,6 +1298,7 @@ private:
     FolderCounts counts_;
     std::map<fs::path, bool> marked_;
     bool busy_ = false;
+    bool emptying_ = false; // a TRASH AUTO-EMPTY pass is queued or running
     std::shared_ptr<FileProgress> progress_;
     std::shared_ptr<chop::Progress> audition_;
     std::unique_ptr<services::library::Workers> worker_;

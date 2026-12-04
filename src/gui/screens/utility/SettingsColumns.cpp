@@ -100,6 +100,7 @@ constexpr std::string_view kApplyTo[] = {"HELD PADS", "SELECTED TRACK", "ALL TRA
 constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
+constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
@@ -125,6 +126,7 @@ APP_LABELS(lApplyTo, kApplyTo)
 APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
+APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 #undef APP_LABELS
 
 // An enum (v1 ParamType::Enum) or a switch (ParamType::Bool: OFF / ON) of `labels`, default `def`.
@@ -259,6 +261,8 @@ constexpr Setting kSettings[] = {
     // ---- TOUCH STRIP SETTING: the focused place's range, normalised (v1 ribbon.cpp; scope = set × 8 + place)
     normalised("ribbon.userBottom", "BOTTOM VALUE", 0),
     normalised("ribbon.userTop", "TOP VALUE", 1),
+    // ---- FILES: Trash entries older than this go when FILES opens (app/views/system/Files.cpp), OFF by default
+    choice("files.trashAutoEmpty", "TRASH AUTO-EMPTY", lTrashAutoEmpty, 0),
 };
 } // namespace
 

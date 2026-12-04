@@ -8,6 +8,9 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <chrono>
+
 namespace files = domain::libraryFiles;
 namespace fs = std::filesystem;
 
@@ -193,4 +196,76 @@ TEST_CASE("FILES distinguishes writable folder contents from protected trees and
     CHECK_FALSE(files::reachableDrivePath(stick, stick / "link/Samples/new.wav"));
     CHECK_FALSE(files::reachableDrivePath(root / "absent", root / "absent/new.wav"));
     fs::remove_all(root);
+}
+
+TEST_CASE("TRASH AUTO-EMPTY removes only entries trashed more than the setting's days ago", "[library-files]")
+{
+    using namespace std::chrono;
+    const auto root = fs::temp_directory_path() / ("hdslave-trash-age-" + std::to_string(base::os::processId()));
+    const auto outside = fs::temp_directory_path() / ("hdslave-trash-outside-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    fs::remove_all(outside);
+    fs::create_directories(root / "Samples");
+    constexpr std::string_view contents = "generated file";
+    const auto bytes = std::as_bytes(std::span(contents));
+    // 2026-06-15T00:00:00Z; each file's age when the pass runs (the time its Trash entry was made)
+    const system_clock::time_point now {seconds {1781481600}};
+    const std::pair<const char*, system_clock::time_point> files[] = {
+        {"old.wav", now - hours {24 * 10}},          // past 7 days: goes
+        {"recent.wav", now - hours {24 * 3}},        // kept
+        {"edge.wav", now - hours {24 * 7}},          // exactly 7 days: kept (more than the setting goes)
+        {"future.wav", now + hours {24 * 2}},        // a clock ahead when it was trashed: kept
+        {"unset.wav", system_clock::time_point {seconds {1748736000}}}, // 2025-06-01: an unset clock: kept
+    };
+    for (const auto& [name, when] : files)
+    {
+        const auto file = root / "Samples" / name;
+        REQUIRE(base::os::writeFileSynced(file.string(), bytes));
+        REQUIRE(files::trash(root, file));
+    }
+    auto listed = files::trashed(root);
+    REQUIRE(listed);
+    REQUIRE(listed.value().size() == std::size(files));
+    for (const auto& item : listed.value())
+        for (const auto& [name, when] : files)
+            if (item.original.filename() == name)
+                fs::last_write_time(item.entry / "original-path", file_clock::from_sys(when));
+    // a link in the Trash folder to an old-looking entry elsewhere is never followed
+    fs::create_directories(outside / "file");
+    REQUIRE(base::os::writeFileSynced((outside / "file" / "x.wav").string(), bytes));
+    const std::string_view origin = "Samples/x.wav";
+    REQUIRE(base::os::writeFileSynced((outside / "original-path").string(), std::as_bytes(std::span(origin))));
+    fs::last_write_time(outside / "original-path", file_clock::from_sys(now - hours {24 * 100}));
+    fs::create_directory_symlink(outside, root / ".hdslave-trash" / "Item 99");
+
+    // OFF, or a clock that reads before 2026 (never set): nothing goes
+    CHECK(files::emptyTrashOlderThan(root, 0, now).value().removed.empty());
+    CHECK(files::emptyTrashOlderThan(root, 7, system_clock::time_point {seconds {946684800}}).value().removed.empty());
+    CHECK(files::trashed(root).value().size() == std::size(files));
+
+    const auto emptied = files::emptyTrashOlderThan(root, 7, now);
+    REQUIRE(emptied);
+    CHECK(emptied.value().removed == std::vector<fs::path> {root / "Samples" / "old.wav"});
+    CHECK(emptied.value().failed == 0);
+    const auto left = files::trashed(root);
+    REQUIRE(left);
+    std::vector<std::string> kept;
+    for (const auto& item : left.value())
+        kept.push_back(item.original.filename().string());
+    std::sort(kept.begin(), kept.end());
+    CHECK(kept == std::vector<std::string> {"edge.wav", "future.wav", "recent.wav", "unset.wav"});
+    CHECK(fs::exists(outside / "file" / "x.wav"));
+    CHECK(fs::exists(outside / "original-path"));
+
+    // 30 DAYS a year later: all but the 2025 stamp go (the one stamped ahead is in the past by then)
+    const auto later = files::emptyTrashOlderThan(root, 30, now + hours {24 * 365});
+    REQUIRE(later);
+    CHECK(later.value().removed.size() == 3);
+    REQUIRE(files::trashed(root).value().size() == 1);
+    CHECK(files::trashed(root).value().front().original.filename() == "unset.wav");
+    // a relative or top-level root is refused without touching anything
+    CHECK(files::emptyTrashOlderThan("relative", 7, now).value().removed.empty());
+    CHECK(files::emptyTrashOlderThan(root.root_path(), 7, now).value().removed.empty());
+    fs::remove_all(root);
+    fs::remove_all(outside);
 }
