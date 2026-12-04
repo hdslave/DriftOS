@@ -511,8 +511,9 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         if (const auto* pd = installed(cur_.scene, cur_.pattern); ownGrid(pd, track)) // POLYMETER: the loop's start
         {
             ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
-            push(EngineEvent::Kind::RecordedHit, track, pd->grids[static_cast<std::size_t>(track)].start, e.velocity, 0,
-                 EngineEvent::kOriginLive, pitch, cur_.scene, cur_.pattern);
+            const int first = pd->grids[static_cast<std::size_t>(track)].start;
+            push(EngineEvent::Kind::RecordedHit, track, first, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
+            holdKey(e, first, cur_, 0.0, true); // a MIDI key's length counts from the pass's start
             return;
         }
         suppress_[static_cast<std::size_t>(track)] |= 1u;
