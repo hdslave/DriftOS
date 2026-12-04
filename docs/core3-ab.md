@@ -1,9 +1,9 @@
 # Core 3 DSP helper A/B
 
 The helper is experimental and off by default. The physical SP-16 comparison is pending.
-The prepared local kit is `deliverables/hdslaveos-sp16-core3-ab.zip`. It contains the ARM
-binary, the stick ZIP with all four bundled plug-ins, and both configurations. The kit was
-built against `ca00d8e2` plus this branch's DSP changes.
+Build the test kit from the commit under test: `scripts/unit-build.sh`, then `scripts/stick-package.sh`
+for the stick ZIP with all four bundled plug-ins. The two configurations are in [core3-ab/](core3-ab/).
+Note the commit in the run log, because a kit from an older commit lacks later engine and codec changes.
 
 ## Run the comparison
 
@@ -36,6 +36,3 @@ Confirm `helper active` and a positive `rendered_tracks` count in B on the busy 
   deadlines, use its timing to target that stage first.
 - Keep the first A/B focused on core 3 at the stock codec setting. Use a separate comparison
   for buffer changes or any extension to plug-in scheduling.
-
-To regenerate the kit's binary and stick package from this branch, use
-`scripts/unit-build.sh` and `scripts/stick-package.sh`.
