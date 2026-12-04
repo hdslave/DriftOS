@@ -33,6 +33,7 @@ void Sequencer::clearSuppress() noexcept
     suppress_.fill(0);
     suppressNext_.fill(0);
     supBase_ = 0;
+    ownSuppress_ = ownFirst_ = 0;
 }
 
 void Sequencer::advancePass(long long pass) noexcept
@@ -283,12 +284,19 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
 Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::Timing& timing) const noexcept
 {
     Where w {timing.scene & kSceneMask, timing.pattern & kPatternMask, timing.patternStartPpq, 0, true};
+    w.origin = w.start;
+    // POLYMETER: a start edge on the same pattern (CONTINUE after a pause, play from the top) keeps the phase origin
+    // when it is not later than the pass it starts in.
+    if (hasPrev_ && ctx.startedThisBlock && w.scene == cur_.scene && w.pattern == cur_.pattern &&
+        cur_.origin <= w.start + kEpsPpq)
+        w.origin = cur_.origin;
     if (! hasPrev_ || w.scene != cur_.scene || w.pattern != cur_.pattern || ctx.startedThisBlock)
         return w;
     if (w.start == cur_.start)
     {
         w.pass = cur_.pass;
         w.first = cur_.first;
+        w.origin = cur_.origin;
         return w;
     }
     const PatternData* pd = installed(w.scene, w.pattern);
@@ -299,6 +307,7 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
     {
         w.pass = cur_.pass + static_cast<long long>(whole);
         w.first = false;
+        w.origin = cur_.origin;
     }
     return w;
 }
@@ -333,7 +342,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
         for (int t = 0; t < kTracks; ++t)
         {
-            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0)
+            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0 || ownGrid(pd, t))
                 continue;
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
@@ -386,6 +395,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             }
         }
     }
+    if (pd->ownGridMask != 0)
+        emitOwn(w, *pd, a, b, current, router, frameEnd); // POLYMETER
 }
 
 // ---- recording ----
@@ -421,6 +432,13 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
         // SEQ-047: the first hit while stopped starts the transport and is recorded on step 1 (it sounded now, so
         // step 1 must not sound again when the pass starts).
         startRequest_ = true;
+        if (const auto* pd = installed(cur_.scene, cur_.pattern); ownGrid(pd, track)) // POLYMETER: the loop's start
+        {
+            ownFirst_ = static_cast<std::uint16_t>(ownFirst_ | (1u << track));
+            push(EngineEvent::Kind::RecordedHit, track, pd->grids[static_cast<std::size_t>(track)].start, e.velocity, 0,
+                 EngineEvent::kOriginLive, pitch, cur_.scene, cur_.pattern);
+            return;
+        }
         suppress_[static_cast<std::size_t>(track)] |= 1u;
         push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, EngineEvent::kOriginLive, pitch, cur_.scene,
              cur_.pattern);
@@ -443,6 +461,11 @@ void Sequencer::record(int track, int velocity, double hitPpq, const Where& w, b
                        RecordPitch pitch) noexcept
 {
     const PatternData* pd = installed(w.scene, w.pattern);
+    if (ownGrid(pd, track))
+    {
+        recordOwn(track, velocity, hitPpq, w, *pd, current, origin, pitch); // POLYMETER
+        return;
+    }
     const int len = pd != nullptr && pd->length > 0 ? pd->length : kDefaultLength;
     const double steps = (hitPpq - w.start) / kStepPpq;
     // Before the run's first step (the count-in's end, the sub-frame before a RESTART boundary): quantised as the end
@@ -490,6 +513,9 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
         return;
     std::swap(suppress_[i], suppress_[j]);
     std::swap(suppressNext_[i], suppressNext_[j]);
+    std::swap(ownSuppressAt_[i], ownSuppressAt_[j]);
+    ownSuppress_ = exchangeBits(ownSuppress_, a, b);
+    ownFirst_ = exchangeBits(ownFirst_, a, b);
     for (int k = 0; k < numOffs_; ++k) // the heap orders by time only: renaming tracks keeps it valid
     {
         auto& o = offs_[static_cast<std::size_t>(k)];

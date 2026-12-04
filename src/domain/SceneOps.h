@@ -33,6 +33,9 @@ struct Column
     model::TrackSteps cells {};
     std::vector<model::StepLock> locks {}; // track = 0 (re-targeted on paste)
     bool mute = false, solo = false, xfadeB = false;
+    // POLYMETER: the track's own loop and RATE (model::TrackLoops) travel with its column.
+    std::uint8_t loopStart = 0, loopLength = 0;
+    model::TrackRate rate = model::TrackRate::Sixteenth;
 };
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);

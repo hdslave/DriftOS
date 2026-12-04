@@ -102,6 +102,18 @@ const PatternData* buildPattern(const model::Pattern& in)
                                                     : notes::NoteKind::On;
             d.triggerMask[static_cast<std::size_t>(t)] |= std::uint64_t {1} << s;
         }
+
+    // POLYMETER: the tracks with a loop or rate of their own.
+    d.reset = in.loops.reset;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        namespace tl = model::trackloop;
+        auto& g = d.grids[i];
+        g = tl::gridOf(d.length, in.loops.start[i], in.loops.length[i], in.loops.rate[i], in.loops.reset);
+        if (tl::ownGrid(d.length, {g.start, g.length}, in.loops.rate[i]))
+            d.ownGridMask = static_cast<std::uint16_t>(d.ownGridMask | (1u << t));
+    }
     return p;
 }
 

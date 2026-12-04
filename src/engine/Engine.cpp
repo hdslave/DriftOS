@@ -437,6 +437,7 @@ void Engine::publishFeed() noexcept
         feedAcc_.position[static_cast<std::size_t>(t)] = sources_.sample(t).playPosition();
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
+    feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
         const auto& a = midi_.clock().anchor();

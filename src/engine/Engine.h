@@ -133,6 +133,7 @@ struct UiFeed
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
+    double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)

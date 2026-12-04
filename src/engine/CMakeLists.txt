@@ -51,6 +51,7 @@ app_module(engine
         seq/Retrigger.cpp
         seq/ScenePatternSwitcher.cpp
         seq/Sequencer.cpp
+        seq/SequencerOwnGrid.cpp
         sources/ThruSource.cpp
         taps/InputStage.cpp
         taps/LiveSampler.cpp

@@ -34,6 +34,14 @@
 //              Pre-count blocks play nothing; a hit late in the count-in that quantises onto step 1 is recorded there
 //              (SEQ-044, our choice). PAD STARTS SEQ (SEQ-047): the first hit while stopped and armed is recorded on
 //              step 1 and asks the transport to start (takeStartRequest).
+//   polymeter  (ported from tristantinus's SP-16 APP, its own design; SequencerOwnGrid.cpp) a track whose loop or rate
+//              is its own (PatternData::ownGridMask, model/TrackLoop.h) steps on its own grid from the run's phase
+//              origin (Where::origin: the first pass of the run; a start edge on the same pattern keeps it, so a pause
+//              and CONTINUE keep the phase) or from each pass (RESET PATTERN): grid point k plays loop step
+//              start + k mod length, odd points swing by swing × the track's step (triplets straight), the step's
+//              offset still moves it in 1/24 of a 1/16 step. Recording on such a track places a hit on its own grid
+//              (PAD QUANTIZE OFF keeps the offset, any other value snaps to the track's step); PAD STARTS SEQ records
+//              on the loop's first step. The pattern's own passes, switches and playhead are unchanged.
 //
 // Real-time: index arithmetic only, no search, no allocation, lock sets by pointer.
 #pragma once
@@ -129,6 +137,7 @@ public:
     int pendingOffs() const noexcept { return numOffs_; }
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
+    double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
 
 private:
     static constexpr int kSceneMask = kScenes - 1, kPatternMask = base::kPatterns - 1, kTrackMask = kTracks - 1;
@@ -141,6 +150,7 @@ private:
         double start = 0.0;
         long long pass = 0;
         bool first = true;
+        double origin = 0.0; // POLYMETER: the run's phase origin (own-grid tracks start their loop there)
     };
     struct PendingOff
     {
@@ -158,6 +168,15 @@ private:
               int pattern = -1) noexcept;
     void clearSuppress() noexcept;
     void advancePass(long long pass) noexcept;
+    // POLYMETER (SequencerOwnGrid.cpp): the own-grid tracks of a segment, and a hit recorded on one.
+    void emitOwn(const Where& w, const PatternData& pd, double a, double b, bool current, notes::NoteRouter& router,
+                 int frameEnd) noexcept;
+    void recordOwn(int track, int velocity, double hitPpq, const Where& w, const PatternData& pd, bool current,
+                   std::uint8_t origin, RecordPitch pitch) noexcept;
+    bool ownGrid(const PatternData* pd, int track) const noexcept
+    {
+        return pd != nullptr && (pd->ownGridMask >> (track & kTrackMask) & 1u) != 0;
+    }
 
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     // Pending Offs (min-heap on `at`).
@@ -179,6 +198,10 @@ private:
     // the one after it (suppressNext_: a hit quantised onto the next pass's step 1).
     std::array<std::uint64_t, kTracks> suppress_ {}, suppressNext_ {};
     long long supBase_ = 0;
+    // POLYMETER: an own-grid track's "recorded this pass" point (its grid time, bit t of ownSuppress_), and PAD STARTS
+    // SEQ's "the run's first point" (bit t of ownFirst_).
+    std::array<double, kTracks> ownSuppressAt_ {};
+    std::uint16_t ownSuppress_ = 0, ownFirst_ = 0;
 
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;

@@ -11,6 +11,7 @@
 #include "base/Limits.h"
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
+#include "model/TrackLoop.h"
 
 #include <array>
 #include <cstdint>
@@ -47,6 +48,10 @@ struct PatternData
     std::array<std::uint64_t, base::kTracks> triggerMask {}; // bit s = step s holds a trigger ("has content")
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
     std::span<const notes::LockSet> locks {};
+    // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.
+    std::uint16_t ownGridMask = 0;
+    model::PhaseReset reset = model::PhaseReset::Free;
+    std::array<model::trackloop::Grid, base::kTracks> grids {};
 
     const notes::LockSet* lockOf(const StepCell& c) const noexcept
     {

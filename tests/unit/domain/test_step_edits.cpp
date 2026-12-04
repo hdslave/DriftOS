@@ -137,3 +137,29 @@ TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the tra
     REQUIRE(bus.undo());
     CHECK(bus.project().scenes[1].patterns[2] == before);
 }
+
+TEST_CASE("domain: POLYMETER loop, RATE and RESET edits; the whole pattern is stored as no loop", "[domain][polymeter]")
+{
+    edit::CommandBus bus;
+    pat(bus).length = 16;
+    const auto before = pat(bus);
+    REQUIRE(domain::setTrackLoop(bus, kAt, 0, 12));
+    const auto& p = bus.project().scenes[1].patterns[2];
+    CHECK(p.loops.start[5] == 0);
+    CHECK(p.loops.length[5] == 12);
+    REQUIRE(domain::setTrackLoop(bus, kAt, 4, 70)); // clamped to the 64 steps after its start
+    CHECK(p.loops.start[5] == 4);
+    CHECK(p.loops.length[5] == 60);
+    REQUIRE(domain::setTrackLoop(bus, kAt, 0, 16)); // the whole pattern: it follows LENGTH again
+    CHECK(p.loops.length[5] == 0);
+    CHECK_FALSE(domain::setTrackLoop(bus, kAt, 0, 16));
+    REQUIRE(domain::setTrackRate(bus, kAt, model::TrackRate::EighthTriplet));
+    CHECK(p.loops.rate[5] == model::TrackRate::EighthTriplet);
+    CHECK_FALSE(domain::setTrackRate(bus, kAt, model::TrackRate::EighthTriplet));
+    REQUIRE(domain::setLoopReset(bus, kAt, model::PhaseReset::Pattern));
+    CHECK(p.loops.reset == model::PhaseReset::Pattern);
+    CHECK(p.loops.rate[4] == model::TrackRate::Sixteenth); // other tracks untouched
+    while (bus.undo())
+        ;
+    CHECK(pat(bus) == before);
+}

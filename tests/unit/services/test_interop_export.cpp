@@ -673,3 +673,33 @@ TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CC
     CHECK(restored->scenes[0].tracks[0].midi.mixValue == tracks[0].midi.mixValue);
     CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
 }
+
+TEST_CASE("POLYMETER: Tristan track loops import; the stock sidecar carries them", "[tristan-sidecar][polymeter]")
+{
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"PatternData2", {{"sp16appLength", Var::ofString("12,0,4")}, {"sp16appStart", Var::ofString("0,0,8")},
+                          {"sp16appRate", Var::ofString("2,4,1,2,2,2,2,2,2,2,2,2,2,2,2,5")},
+                          {"sp16appReset", Var::ofInt(3)}}, {}}
+    }}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 1);
+    const auto& loops = project->scenes[0].patterns[2].loops;
+    CHECK(loops.length[0] == 12);
+    CHECK(loops.length[1] == 0);
+    CHECK(loops.length[2] == 4);
+    CHECK(loops.start[2] == 8);
+    CHECK(loops.rate[1] == model::TrackRate::Eighth);
+    CHECK(loops.rate[2] == model::TrackRate::SixteenthTriplet);
+    CHECK(loops.rate[15] == model::TrackRate::Quarter);
+    CHECK(loops.reset == model::PhaseReset::Bars2);
+    CHECK(project->scenes[0].patterns[0].loops == model::TrackLoops {}); // untouched patterns keep the defaults
+
+    // The stock export drops them; the sidecar brings them back.
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    auto restored = importOf(stock);
+    CHECK(restored->scenes[0].patterns[2].loops == model::TrackLoops {});
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->scenes[0].patterns[2].loops == loops);
+}

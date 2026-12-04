@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 
 namespace surface
 {
@@ -54,10 +55,20 @@ void StepKeys::patternKey(bool pressed, bool shift)
     patternUsed_ = false;
     presses_.fill({});
     modeBeforePattern_ = mode_;
+    loopHeld_ = -1;
     if (shift)
-        mode_ = mode_ == KeyMode::Length ? KeyMode::Off : KeyMode::Length;
+        mode_ = mode_ == KeyMode::Length ? KeyMode::TrackLength : KeyMode::Length;
     else
-        mode_ = mode_ == KeyMode::Pattern || mode_ == KeyMode::Length ? KeyMode::Off : KeyMode::Pattern;
+        mode_ = mode_ == KeyMode::Pattern || lengthMode() ? KeyMode::Off : KeyMode::Pattern;
+}
+
+bool StepKeys::back() noexcept
+{
+    if (! lengthMode())
+        return false;
+    mode_ = KeyMode::Off;
+    loopHeld_ = -1;
+    return true;
 }
 
 void StepKeys::knobTurned() noexcept
@@ -117,6 +128,27 @@ bool StepKeys::stepKey(int key, bool pressed)
         if (pressed)
             perf_.setPatternLength(scene, pattern, (bars() - 1) * kKeys + key);
         return true;
+    case KeyMode::TrackLength:
+    {
+        const int step = (shownBar() - 1) * kKeys + key - 1;
+        if (! pressed)
+        {
+            if (step == loopHeld_)
+                loopHeld_ = -1;
+            return true;
+        }
+        if (step >= perf_.patternLength(scene, pattern))
+            return true;
+        const int track = shell_.selectedTrack();
+        if (loopHeld_ >= 0 && loopHeld_ != step) // held + pressed: the loop between the two
+            perf_.setTrackLoop(scene, pattern, track, std::min(loopHeld_, step), std::abs(step - loopHeld_) + 1);
+        else
+        {
+            perf_.setTrackLoop(scene, pattern, track, 0, step + 1); // steps 1 … k
+            loopHeld_ = step;
+        }
+        return true;
+    }
     }
     return false;
 }
@@ -127,7 +159,7 @@ bool StepKeys::barKey(int bar)
         return false;
     if (mode_ == KeyMode::Length)
         perf_.setPatternLength(perf_.currentScene(), perf_.currentPattern(), bar * kKeys);
-    else if (mode_ == KeyMode::Off)
+    else if (mode_ == KeyMode::Off || mode_ == KeyMode::TrackLength)
     {
         shownBar_ = std::min(bar, bars());
         shell_.setStepBar(shownBar_ - 1);
@@ -146,6 +178,24 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
     switch (mode_)
     {
     case KeyMode::Length: lengthModeLamps(bars(), f); return;
+    case KeyMode::TrackLength:
+    {
+        const int track = shell_.selectedTrack();
+        const auto [first, steps] = perf_.trackLoop(curScene, curPattern, track);
+        const int length = perf_.patternLength(curScene, curPattern), bar0 = shownBar() - 1;
+        std::uint16_t inLoop = 0, ends = 0;
+        for (int k = 0; k < kKeys; ++k)
+        {
+            const int step = bar0 * kKeys + k;
+            if (step >= length || step < first || step >= first + steps)
+                continue;
+            inLoop = static_cast<std::uint16_t>(inLoop | (1u << k));
+            if (step == first || step == first + steps - 1)
+                ends = static_cast<std::uint16_t>(ends | (1u << k));
+        }
+        trackLengthLamps(inLoop, ends, ledColour(perf_.track(curScene, track).colour), f);
+        return;
+    }
     case KeyMode::Scene:
         for (int s = 0; s < kKeys; ++s)
         {

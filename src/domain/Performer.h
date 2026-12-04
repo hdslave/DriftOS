@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace edit
 {
@@ -166,6 +167,8 @@ public:
     bool muteOthers(int scene, int track); // every other track muted already: unmute all
     bool clearTriggers(int scene, int pattern, int track);
     bool setPatternLength(int scene, int pattern, int steps);
+    // POLYMETER (TRACK LENGTH mode): the track's loop [start, start + steps) in the pattern (domain/StepEdits.h).
+    bool setTrackLoop(int scene, int pattern, int track, int start, int steps);
     bool toggleStep(int scene, int pattern, int track, int step);
     bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
     void setStepTrig(int trig) noexcept { stepTrig_ = trig; } // the TRIGGER TYPE step entry writes (1 FULL, 2 HALF)
@@ -179,6 +182,8 @@ public:
     std::uint16_t patternContent(int scene) const noexcept; // bit p = pattern p has a trigger
     bool sceneHasContent(int scene) const noexcept;
     int patternLength(int scene, int pattern) const noexcept;
+    // POLYMETER: the loop the track plays (first step 0-based, steps; the whole pattern when it has none of its own).
+    std::pair<int, int> trackLoop(int scene, int pattern, int track) const noexcept;
     int stepTrig(int scene, int pattern, int track, int step) const noexcept; // 0 off, 1 full, 2 half, 3 param
     bool hasLocks(int scene, int pattern, int track, int step) const noexcept;
     int sceneColour(int scene) const noexcept; // the scene colour 0–15

@@ -240,6 +240,13 @@ APP_FIELD(StepLock, value,  4, "")
 APP_FIELD(StepLock, change, 5, "")
 APP_MODEL_END(StepLock)
 
+APP_MODEL_STRUCT(TrackLoops) // POLYMETER (ported from tristantinus's SP-16 APP)
+APP_FIELD(TrackLoops, length, 1, "")
+APP_FIELD(TrackLoops, start,  2, "")
+APP_FIELD(TrackLoops, rate,   3, "")
+APP_FIELD(TrackLoops, reset,  4, "")
+APP_MODEL_END(TrackLoops)
+
 APP_MODEL_STRUCT(Pattern)
 APP_FIELD(Pattern, length,     1, "")
 APP_FIELD(Pattern, trackMutes, 2, "")
@@ -247,6 +254,7 @@ APP_FIELD(Pattern, trackSolos, 3, "")
 APP_FIELD(Pattern, cells,      4, "")
 APP_FIELD(Pattern, locks,      5, "")
 APP_FIELD(Pattern, xfadeB,     6, "") // XFADER (freesp16): the tracks in group B
+APP_FIELD(Pattern, loops,      7, "") // POLYMETER: each track's own loop and rate
 APP_MODEL_END(Pattern)
 
 APP_MODEL_STRUCT(SceneRouting)

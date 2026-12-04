@@ -447,6 +447,9 @@ Column columnOf(const Pattern& p, int track)
     c.mute = p.trackMutes[at(track)];
     c.solo = p.trackSolos[at(track)];
     c.xfadeB = p.xfadeB[at(track)];
+    c.loopStart = p.loops.start[at(track)];
+    c.loopLength = p.loops.length[at(track)];
+    c.rate = p.loops.rate[at(track)];
     return c;
 }
 
@@ -462,6 +465,9 @@ void putColumn(Pattern& p, int track, const Column& c)
     p.trackMutes[at(track)] = c.mute;
     p.trackSolos[at(track)] = c.solo;
     p.xfadeB[at(track)] = c.xfadeB;
+    p.loops.start[at(track)] = c.loopStart;
+    p.loops.length[at(track)] = c.loopLength;
+    p.loops.rate[at(track)] = c.rate;
 }
 
 // ---- the clipboard

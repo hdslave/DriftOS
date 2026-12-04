@@ -340,6 +340,52 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
     return static_cast<int>(decoded.size());
 }
 
+// A list property of up to 16 comma-separated integers ("1,0,12"), each clamped to [lo, hi]; false when absent.
+bool intList(const Node* node, std::string_view key, std::span<int, base::kTracks> out, int lo, int hi)
+{
+    auto text = string(node, key);
+    if (text.empty())
+        return false;
+    for (int& n : out)
+    {
+        while (text.starts_with(' '))
+            text.remove_prefix(1);
+        if (text.empty())
+            break;
+        int v = 0;
+        const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+        if (r.ec == std::errc {})
+            n = std::clamp(v, lo, hi);
+        const auto comma = text.find(',');
+        if (comma == std::string_view::npos)
+            break;
+        text.remove_prefix(comma + 1);
+    }
+    return true;
+}
+
+// POLYMETER: a PatternData's track loops, RATE and RESET (sp16appLength / sp16appStart / sp16appRate, 16 values each;
+// sp16appReset). Loops longer than our 64 steps are clamped; one that then no longer fits plays the whole pattern.
+int restoreTrackLoops(const Node& pattern, model::Pattern& to)
+{
+    std::array<int, base::kTracks> length {}, start {}, rate {};
+    rate.fill(static_cast<int>(model::TrackRate::Sixteenth));
+    const bool any = intList(&pattern, "sp16appLength", length, 0, base::kStepsPerPattern) |
+                     intList(&pattern, "sp16appStart", start, 0, base::kStepsPerPattern - 1) |
+                     intList(&pattern, "sp16appRate", rate, 0, 5); // lint-ok: the six RATE values
+    const bool reset = property(&pattern, "sp16appReset") != nullptr;
+    if (! any && ! reset)
+        return 0;
+    for (std::size_t t = 0; t < base::kTracks; ++t)
+    {
+        to.loops.length[t] = static_cast<std::uint8_t>(length[t]);
+        to.loops.start[t] = static_cast<std::uint8_t>(start[t]);
+        to.loops.rate[t] = static_cast<model::TrackRate>(rate[t]);
+    }
+    to.loops.reset = static_cast<model::PhaseReset>(std::clamp(integer(&pattern, "sp16appReset"), 0, 6)); // lint-ok: RESET values
+    return 1;
+}
+
 int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 {
     if (page == nullptr)
@@ -420,7 +466,9 @@ int restoreTristanInline(const Node& stock, model::Project& p)
         {
             if (indexed(t, "PatternData", base::kPatterns))
             {
-                applied += restoreMixMotion(t, scene, *splitSuffix(t.type).second);
+                const int index = *splitSuffix(t.type).second;
+                applied += restoreMixMotion(t, scene, index);
+                applied += restoreTrackLoops(t, scene.patterns[static_cast<std::size_t>(index)]);
                 continue;
             }
             if (! indexed(t, "TrackData", base::kTracks))

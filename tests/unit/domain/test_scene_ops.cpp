@@ -276,3 +276,35 @@ TEST_CASE("scenes: XFADER groups per pattern (freesp16)")
     REQUIRE(bus.undo());                                         // one step
     CHECK_FALSE(pat().xfadeB[0]);
 }
+
+TEST_CASE("scenes: POLYMETER's track loop and RATE travel with the track's column", "[polymeter]")
+{
+    auto p = sample();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.loops.length[2] = 12;
+    pat.loops.start[2] = 2;
+    pat.loops.rate[2] = model::TrackRate::Eighth;
+    pat.loops.reset = model::PhaseReset::Bar1;
+    edit::CommandBus bus(std::move(p));
+    const auto original = bus.project();
+    Clipboard clip;
+    REQUIRE(clip.copyTrack(bus.project(), 0, 2, true));
+    REQUIRE(run(bus, clip.pasteTrack(bus.project(), 1, 9, true)));
+    const auto& pasted = pattern(bus, 1, 0).loops;
+    CHECK(pasted.length[9] == 12);
+    CHECK(pasted.start[9] == 2);
+    CHECK(pasted.rate[9] == model::TrackRate::Eighth);
+    CHECK(pasted.reset == model::PhaseReset::Free); // RESET belongs to the pattern, not the track
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == original);
+
+    REQUIRE(run(bus, exchangeTracks(bus.project(), 0, 2, 5)));
+    CHECK(pattern(bus, 0, 0).loops.length[5] == 12);
+    CHECK(pattern(bus, 0, 0).loops.length[2] == 0);
+    CHECK(pattern(bus, 0, 0).loops.rate[5] == model::TrackRate::Eighth);
+    REQUIRE(bus.undo());
+
+    REQUIRE(run(bus, resetTrack(bus.project(), 0, 2, true)));
+    CHECK(pattern(bus, 0, 0).loops.length[2] == 0);
+    CHECK(pattern(bus, 0, 0).loops.rate[2] == model::TrackRate::Sixteenth);
+}
