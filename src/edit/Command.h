@@ -38,10 +38,17 @@ struct InstrumentTracks
     std::array<std::uint16_t, base::kScenes> masks{};
     std::array<std::array<const model::PluginInstrument*, base::kTracks>, base::kScenes> incoming{};
     bool history = false; // undo or redo: the edit brings back a state the project had
+    // `source`: the instrument the edit brings to the track; none keeps one an earlier edit in a group brought.
     void require(int s, int t, const model::PluginInstrument* source = nullptr)
     {
         masks[s] |= static_cast<std::uint16_t>(1u << t);
-        incoming[s][t] = source;
+        bring(s, t, source);
+    }
+    // An edit that brings an instrument it does not load (a frozen track): a later edit of the group may load it.
+    void bring(int s, int t, const model::PluginInstrument* source)
+    {
+        if (source != nullptr)
+            incoming[s][t] = source;
     }
 };
 

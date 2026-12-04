@@ -24,6 +24,10 @@ namespace domain::plugins
 // Removing a playable print requires the host to wake the original instrument, including during undo/redo.
 std::unique_ptr<edit::Command> setFrozenLoop(int scene, int track, std::optional<model::FrozenLoop> clip);
 std::unique_ptr<edit::Command> detachMissingLoop(const model::Project&, int scene, int track);
+// A frozen track whose recording had no working copy gets `audio` (the same recording, opened again from the bundle),
+// and so does every other track that names it without one. No undo step: the project names the same recording. Null
+// when the track has a working copy or names another one.
+std::unique_ptr<edit::Command> relinkMissingLoop(const model::Project&, int scene, int track, model::FreezeAudio audio);
 // False when (scene, track) is out of range or already holds `stateId`.
 bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::string& stateId);
 // SELECT PLUGIN: the track's plug-in in that scene (id "" = none), starting from the plug-in's defaults; one undo step.

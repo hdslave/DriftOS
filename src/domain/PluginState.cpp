@@ -8,6 +8,7 @@
 #include "model/Project.h"
 
 #include <memory>
+#include <vector>
 
 namespace domain::plugins
 {
@@ -46,6 +47,41 @@ private:
     int scene_, track_;
     std::optional<model::FrozenLoop> clip_;
     bool detach_;
+};
+
+class RelinkLoop final : public edit::Command
+{
+public:
+    struct Place
+    {
+        int scene, track;
+    };
+    RelinkLoop(std::vector<Place> places, model::FreezeAudio audio)
+        : Command(edit::CommandKind::Other), places_(std::move(places)), audio_(std::move(audio))
+    {
+    }
+    std::string_view label() const override { return "REOPEN RECORDING"; }
+    void apply(model::Project& p) override
+    {
+        for (const auto& [scene, track] : places_)
+            if (auto& clip = p.scenes[scene].tracks[track].plugin.frozen;
+                clip && ! clip->audio.file && clip->audio.id == audio_.id)
+                clip->audio = audio_;
+    }
+    std::unique_ptr<edit::Command> inverse(const model::Project&) const override { return nullptr; } // no undo step
+    void collectChanges(edit::ChangeSet& changes) const override
+    {
+        for (const auto& [scene, track] : places_)
+            changes.add(slots::trackChange(edit::Structure::Scene, scene, track));
+    }
+    std::size_t sizeBytes() const override
+    {
+        return sizeof(*this) + places_.capacity() * sizeof(Place) + edit::heapBytes(audio_);
+    }
+
+private:
+    std::vector<Place> places_;
+    model::FreezeAudio audio_;
 };
 
 class RecordState final : public edit::Command
@@ -89,6 +125,24 @@ std::unique_ptr<edit::Command> detachMissingLoop(const model::Project& p, int sc
     if (! t.isFrozen() || t.plugin.frozen->audio.file)
         return {};
     return std::make_unique<SetFrozenLoop>(scene, track, std::nullopt, true);
+}
+
+std::unique_ptr<edit::Command> relinkMissingLoop(const model::Project& p, int scene, int track,
+                                                 model::FreezeAudio audio)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || ! audio.file)
+        return {};
+    const auto lacks = [&](const model::Track& t)
+    { return t.isFrozen() && ! t.plugin.frozen->audio.file && t.plugin.frozen->audio.id == audio.id; };
+    if (! lacks(p.scenes[scene].tracks[track]))
+        return {};
+    // Every track that names the recording (a paste of a frozen track shares it) lacks the same working copy.
+    std::vector<RelinkLoop::Place> places;
+    for (int s = 0; s < base::kScenes; ++s)
+        for (int t = 0; t < base::kTracks; ++t)
+            if (lacks(p.scenes[s].tracks[t]))
+                places.push_back({s, t});
+    return std::make_unique<RelinkLoop>(std::move(places), std::move(audio));
 }
 
 bool recordPluginState(edit::CommandBus& bus, int scene, int track, const std::string& stateId)

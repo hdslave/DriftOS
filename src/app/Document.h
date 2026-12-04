@@ -71,6 +71,8 @@ public:
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
+    // Where this document's autosave copy is written (it may not exist): a restore of unsaved changes came from it.
+    std::filesystem::path autosaveCopy() const { return autosave_.file(); }
     const std::string& name() const noexcept { return name_; }
     bool readOnly() const noexcept { return readOnly_; }
     std::string describe() const;

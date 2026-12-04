@@ -238,6 +238,7 @@ struct FreezeAudio
 {
     std::string id;
     std::shared_ptr<const std::string> file;
+    std::uint64_t bytes = 0; // the working file's size
     friend bool operator==(const FreezeAudio& a, const FreezeAudio& b) { return a.id == b.id; }
 };
 

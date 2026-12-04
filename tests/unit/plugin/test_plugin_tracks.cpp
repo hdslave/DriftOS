@@ -355,6 +355,38 @@ TEST_CASE("plugin tracks: a project's reference resolves through the scanner; au
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("plugin tracks: a state mark names its instance; a plug-in mounted again in its place is not current",
+          "[plugin][engine][freeze]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+        REQUIRE(tracks.live(0, kTrack));
+        const auto mark = tracks.stateMark(0, kTrack);
+        REQUIRE(mark);
+        rig.block();
+        tracks.idle(0);
+        CHECK(tracks.stateCurrent(0, kTrack, *mark)); // the same instance, nothing changed
+
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap")); // the same plug-in and state, a new instance
+        for (std::uint32_t k = 1; k < 40 && ! tracks.live(0, kTrack); ++k)
+        {
+            rig.block();
+            tracks.idle(k * 10);
+        }
+        REQUIRE(tracks.live(0, kTrack));
+        REQUIRE(tracks.stateMark(0, kTrack));
+        CHECK(tracks.stateMark(0, kTrack)->instance != mark->instance);
+        CHECK_FALSE(tracks.stateCurrent(0, kTrack, *mark));
+    }
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
 TEST_CASE("plugin tracks: a plug-in mounted bypassed is never rendered un-bypassed", "[plugin][engine][bypass]")
 {
     DsoRegistry reg;

@@ -137,6 +137,78 @@ TEST_CASE("edit: a group is one undo step, inner inverses merge", "[edit]")
     CHECK(f.bus.history().undoDepth() == depth);
 }
 
+TEST_CASE("edit: a group's instrument check sees the instrument an earlier edit brings", "[edit]")
+{
+    // A later edit that only needs the track's instrument (an unfreeze) does not hide the one a paste brings.
+    struct NeedsInstrument final : edit::Command
+    {
+        NeedsInstrument() : Command(edit::CommandKind::Other) {}
+        std::string_view label() const override { return "NEEDS"; }
+        void apply(model::Project&) override {}
+        std::unique_ptr<edit::Command> inverse(const model::Project&) const override { return nullptr; }
+        void collectChanges(edit::ChangeSet&) const override {}
+        std::size_t sizeBytes() const override { return sizeof(*this); }
+        void requiredInstruments(edit::InstrumentTracks& slots) const override { slots.require(0, 3); }
+    };
+    Fixture f;
+    auto pasted = std::make_unique<model::Track>();
+    pasted->type = model::TrackType::Plugin;
+    pasted->plugin.id = "org.example.synth";
+    std::string seen = "(none)";
+    f.bus.setInstrumentCheck(
+        [&](const edit::InstrumentTracks& slots)
+        {
+            const auto* incoming = slots.incoming[0][3];
+            seen = incoming != nullptr ? incoming->id : "(none)";
+            return true;
+        });
+    for (const bool pasteFirst : {true, false})
+    {
+        auto g = std::make_unique<edit::CommandGroup>("PASTE TRACK");
+        auto paste = std::make_unique<edit::Exchange<model::Track>>(
+            "PASTE TRACK", edit::trackSlot(base::SceneIndex{0}, base::TrackIndex{3}),
+            std::make_unique<model::Track>(*pasted), true);
+        if (pasteFirst)
+            g->add(std::move(paste));
+        g->add(std::make_unique<NeedsInstrument>());
+        if (! pasteFirst)
+            g->add(std::move(paste));
+        seen = "(not checked)";
+        REQUIRE(f.bus.execute(std::move(g)));
+        CHECK(seen == "org.example.synth");
+        REQUIRE(f.bus.undo());
+    }
+    const auto paste = [](std::string id, bool frozen)
+    {
+        auto t = std::make_unique<model::Track>();
+        t->type = model::TrackType::Plugin;
+        t->plugin.id = std::move(id);
+        if (frozen)
+            t->plugin.frozen.emplace();
+        return std::make_unique<edit::Exchange<model::Track>>(
+            "PASTE TRACK", edit::trackSlot(base::SceneIndex{0}, base::TrackIndex{3}), std::move(t), true);
+    };
+    // The last instrument brought is the track's.
+    for (const bool aLast : {false, true})
+    {
+        auto g = std::make_unique<edit::CommandGroup>("PASTE TRACK");
+        g->add(paste(aLast ? "org.example.b" : "org.example.a", false));
+        g->add(paste(aLast ? "org.example.a" : "org.example.b", false));
+        g->add(std::make_unique<NeedsInstrument>());
+        seen = "(not checked)";
+        REQUIRE(f.bus.execute(std::move(g)));
+        CHECK(seen == (aLast ? "org.example.a" : "org.example.b"));
+        REQUIRE(f.bus.undo());
+    }
+    // A frozen track brings its instrument without loading it: a later unfreeze in the group loads that one.
+    auto g = std::make_unique<edit::CommandGroup>("PASTE TRACK");
+    g->add(paste("org.example.frozen", true));
+    g->add(std::make_unique<NeedsInstrument>());
+    seen = "(not checked)";
+    REQUIRE(f.bus.execute(std::move(g)));
+    CHECK(seen == "org.example.frozen");
+}
+
 TEST_CASE("edit: step locks set, change and clear, all undoable", "[edit]")
 {
     Fixture f;

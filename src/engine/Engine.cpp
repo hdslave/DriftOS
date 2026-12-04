@@ -710,17 +710,35 @@ std::uint16_t Engine::stepProducers() noexcept
                             print.tempo, ctx_.bpm, print.wrap);
     if (appliedFrozen_ && ctx_.playing)
         if (const auto* pd = sequencer_.installed(tm.scene, tm.pattern))
+        {
+            // A switch inside this block (same scene): the frames before it still play the outgoing pattern.
+            const auto& was = switcher_.previous();
+            const auto* old = tm.boundary.has && tm.boundary.frame > 0 && ! tm.sceneChanged && was.scene == tm.scene
+                                  ? sequencer_.installed(was.scene, was.pattern)
+                                  : nullptr;
             for (unsigned lanes = pd->frozenTracks; lanes; lanes &= lanes - 1)
             {
                 const int t = __builtin_ctz(lanes);
                 auto& sample = sources_.sample(t);
                 const auto& region = pd->prints[t];
                 const double framesPerBeat = region.length / (0.25 * pd->length);
+                sources::FrozenNotes::Outgoing out;
+                if (old != nullptr && (old->frozenTracks >> t & 1u) != 0 && old->prints[t].length > 0)
+                {
+                    const double oldPerBeat = old->prints[t].length / (0.25 * old->length);
+                    out = {old->printHits[t],
+                           old->printChokes[t],
+                           old->prints[t].length,
+                           (ctx_.ppqStart - was.patternStartPpq) * oldPerBeat,
+                           (ctx_.ppqEnd - ctx_.ppqStart) * oldPerBeat / kBlockFrames,
+                           tm.boundary.frame};
+                }
                 sample.frozenNotes().begin(pd->printHits[t], pd->printChokes[t], sample.voice().sample(), region.start,
                                            region.length, (ctx_.ppqStart - tm.patternStartPpq) * framesPerBeat,
                                            (ctx_.ppqEnd - ctx_.ppqStart) * framesPerBeat / kBlockFrames,
-                                           ctx_.locatedThisBlock || ctx_.startedThisBlock, mixer_.stepsMuted(t));
+                                           ctx_.locatedThisBlock || ctx_.startedThisBlock, mixer_.stepsMuted(t), out);
             }
+        }
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
     const auto& pads = router_.padState();

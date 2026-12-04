@@ -199,6 +199,9 @@ public:
     bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
     bool stateDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
     void clearDirty() noexcept { dirty_.store(false, std::memory_order_release); }
+    // Changes to what a save would hold (an edit, a preset, a loaded state, the plug-in's mark_dirty or a parameter it
+    // changed itself), counted whether or not a save has cleared the dirty flag since.
+    std::uint64_t stateChanges() const noexcept { return edits_.load(std::memory_order_acquire); }
 
     // The render extension (false: the plug-in has none). Set before activate(): an instance in offline mode may
     // allocate in its audio-thread calls (CLAP's offline render), which APP_RT_CHECKS then allows for those calls.
@@ -342,6 +345,12 @@ private:
     std::atomic<bool> rescanParams_ {false}, rescanNotePorts_ {false}, latencyChanged_ {false},
         tailChanged_ {true}, dirty_ {false}, remoteChanged_ {false}, redraw_ {false}, presetLoaded_ {false};
     std::atomic<bool> pluginEdited_ = false; // the plug-in's output events changed a value (audio → main)
+    std::atomic<std::uint64_t> edits_ {0};    // stateChanges()
+    void noteStateChange() noexcept
+    {
+        edits_.fetch_add(1, std::memory_order_acq_rel);
+        dirty_.store(true, std::memory_order_release);
+    }
     std::atomic<bool> startFailed_ = false;  // start_processing failed since the last activate (audio → main)
     bool startFailLogged_ = false;
     std::atomic<clap_id> suggestedPage_ {CLAP_INVALID_ID};

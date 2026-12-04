@@ -180,22 +180,38 @@ base::Result<model::FreezeAudio> create(std::span<const std::byte> wav)
         return audio.error();
     if (auto r = base::os::writeFileSynced(*audio.value().file, wav); ! r)
         return r.error();
+    audio.value().bytes = wav.size();
     return audio;
 }
 
 base::Result<model::FreezeAudio> open(const fs::path& bundle, const std::string& id)
 {
     if (! valid(id))
-        return base::Result<model::FreezeAudio>::failure("Invalid freeze recording id");
+        return base::Result<model::FreezeAudio>::failure(std::string(kRecordingLost), "invalid id " + id);
     const auto source = bundle / "frozen" / (id + ".wav");
+    const auto lost = [&]
+    { return base::Result<model::FreezeAudio>::failure(std::string(kRecordingLost), source.string()); };
+    // Lost: absent from a bundle that is there, or damaged. A bundle out of reach (its stick pulled) or a read error
+    // is not: the recording may still be whole.
+    const auto absent = [&]
+    {
+        std::error_code ec;
+        return fs::is_directory(bundle, ec) && fs::status(source, ec).type() == fs::file_type::not_found;
+    };
     auto digest = library::contentIdOfFile(source);
-    if (! digest || digest.value() != "sha256:" + id)
-        return base::Result<model::FreezeAudio>::failure("Freeze recording missing or damaged", source.string());
+    if (! digest)
+        return absent() ? lost()
+                        : base::Result<model::FreezeAudio>::failure("Cannot read freeze recording", source.string());
+    if (digest.value() != "sha256:" + id)
+        return lost();
     auto audio = working(id);
     if (! audio)
         return audio.error();
     if (auto r = linkOrCopy(source, *audio.value().file); ! r)
         return r.error();
+    std::error_code ec;
+    const auto size = fs::file_size(*audio.value().file, ec);
+    audio.value().bytes = ec ? 0 : size;
     return audio;
 }
 

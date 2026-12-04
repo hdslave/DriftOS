@@ -245,7 +245,13 @@ bool stateSave(const clap_plugin_t* p, const clap_ostream_t* os)
     expectMain(self(p));
     const double g = self(p).gain;
     const char magic[4] = {'T', 'S', 'Y', '1'};
-    return os->write(os, magic, 4) == 4 && os->write(os, &g, sizeof g) == sizeof g;
+    if (os->write(os, magic, 4) != 4 || os->write(os, &g, sizeof g) != sizeof g)
+        return false;
+    if (! gInfo.stampState)
+        return true;
+    static std::uint32_t saves = 0; // (main thread) the load reads the gain alone
+    ++saves;
+    return os->write(os, &saves, sizeof saves) == sizeof saves;
 }
 bool stateLoad(const clap_plugin_t* p, const clap_istream_t* is)
 {
@@ -355,6 +361,18 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     ++gInfo.processes;
     gInfo.lastFrames = pr->frames_count;
     gInfo.lastSteadyTime = pr->steady_time;
+    // An edit of its own (as from its own screen), in a live instance (an offline render's leaves it).
+    if (const double g = s.offline ? -1.0 : gInfo.selfGain.exchange(-1.0); g >= 0.0)
+    {
+        s.gain = g;
+        clap_event_param_value_t v {};
+        v.header = {sizeof(v), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+        v.param_id = kGain;
+        v.note_id = -1;
+        v.port_index = v.channel = v.key = -1;
+        v.value = g;
+        pr->out_events->try_push(pr->out_events, &v.header);
+    }
     const bool playing = pr->transport != nullptr && (pr->transport->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
     if (pr->transport != nullptr)
     {

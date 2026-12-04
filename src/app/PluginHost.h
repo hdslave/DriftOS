@@ -86,6 +86,9 @@ public:
         std::uint32_t autosaveMs = 2000;                                     // how often changed states are written
         std::string installFolder;                                           // shown where to put .clap files
         std::string presetsFolder; // the user presets' root (<shared>/Presets/Plugins; "" = none can be saved)
+        // The open project's autosave copy (null or empty: none). It holds the recordings of frozen tracks that the
+        // project's own bundle may lack (frozen since its last SAVE, then restored from the copy).
+        std::function<std::filesystem::path()> autosaveCopy;
     };
     using BundleDir = std::function<std::filesystem::path()>; // the open project's bundle (empty = none yet)
 
@@ -130,6 +133,12 @@ public:
     // +1 each time the bus checks instruments to bring back: whether lastError() / thawWarning() are about the last edit.
     std::uint32_t instrumentChecks() const noexcept { return instrumentChecks_; }
     base::Result<std::string> freezeState(int scene, int track, domain::render::Plugins* print = nullptr);
+    // The open project's bundle (empty: never saved), and its autosave copy (empty: none; it may not exist).
+    std::filesystem::path bundle() const { return bundle_ ? bundle_() : std::filesystem::path{}; }
+    std::filesystem::path autosaveCopy() const
+    {
+        return opt_.autosaveCopy ? opt_.autosaveCopy() : std::filesystem::path{};
+    }
     void keepFxState(int scene, int slot, int track); // FxSlot order: FX1, FX2, SEND, MASTER
     // Tracks `a` and `b` of `scene` exchanged lanes (EngineSync's exchange hook): their mounted plug-ins, instrument and
     // FX1 / FX2 effects, move with them (PluginTracks::exchange, PluginFxSlots::exchange), so the next reconcile finds

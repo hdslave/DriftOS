@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -28,6 +30,8 @@ struct Take
     rd::Plugins plugins;
     int scene = 0, track = 0, pattern = 0;
     std::uint64_t generation = 0;
+    std::uint64_t history = 0;                                       // the undo history's mark() at the start
+    std::optional<plugin::host::PluginTracks::StateMark> instrument; // the live instrument, its state just saved
     model::FrozenLoop clip;
     std::vector<std::string> signatures;
     std::unique_ptr<rd::OfflineRender> render;
@@ -271,7 +275,7 @@ struct Part : std::enable_shared_from_this<Part>
         }
         auto* host = sh.ctx.plugins;
         if (t.isFrozen() && ! t.plugin.frozen->audio.file)
-            return sh.bus().execute(domain::plugins::detachMissingLoop(sh.project(), c.a, c.b));
+            return relink(c.a, c.b);
         if (! host || ! sh.ctx.samples || t.plugin.id.empty())
             return refuse("No instrument available");
         if (t.isFrozen())
@@ -290,6 +294,7 @@ struct Part : std::enable_shared_from_this<Part>
         auto state = host->freezeState(c.a, c.b, &job->plugins);
         if (! state)
             return refuse(state.error().message);
+        job->instrument = host->tracks().stateMark(c.a, c.b);
         job->project = std::make_unique<model::Project>(sh.project());
         job->scene = c.a;
         job->track = c.b;
@@ -298,6 +303,7 @@ struct Part : std::enable_shared_from_this<Part>
             scene.bpm && *scene.bpm >= domain::arrangement::kMinBpm ? *scene.bpm : job->project->settings.tempo;
         job->clip.padPattern = c.c;
         job->generation = sh.bus().generation();
+        job->history = sh.bus().history().mark();
         take = std::move(job);
         sh.toast("Recording instrument loops");
         return true;
@@ -307,6 +313,40 @@ struct Part : std::enable_shared_from_this<Part>
     {
         take.reset();
         sh.toast(why);
+    }
+
+    // MISSING WAV: the recording has no working copy. The bundle may still hold it (no room for the working copy at
+    // OPEN, or the copy went with a cleaned folder), or the autosave copy a restore of unsaved changes came from: it is
+    // opened again. A recording neither holds intact is detached (so is one of a project never saved that has no
+    // autosave copy); any other failure leaves the reference, so a SAVE keeps the bundle's.
+    bool relink(int scene, int track)
+    {
+        namespace freeze = services::store::freeze;
+        const auto id = sh.project().scenes[scene].tracks[track].plugin.frozen->audio.id;
+        const auto* host = sh.ctx.plugins;
+        const std::filesystem::path from[] = {host != nullptr ? host->bundle() : std::filesystem::path{},
+                                              host != nullptr ? host->autosaveCopy() : std::filesystem::path{}};
+        std::string kept; // a failure that leaves the reference: the recording may still be whole
+        for (std::size_t i = 0; i < std::size(from); ++i)
+        {
+            std::error_code ec;
+            if (from[i].empty() || (i > 0 && ! std::filesystem::is_directory(from[i], ec)))
+                continue; // no bundle; no autosave copy now
+            auto audio = freeze::open(from[i], id);
+            if (audio)
+            {
+                if (! sh.bus().execute(
+                        domain::plugins::relinkMissingLoop(sh.project(), scene, track, std::move(audio.value()))))
+                    return false;
+                sh.toast("Recording reopened");
+                return true;
+            }
+            if (kept.empty() && audio.error().message != freeze::kRecordingLost)
+                kept = audio.error().message;
+        }
+        if (! kept.empty())
+            return refuse(kept);
+        return sh.bus().execute(domain::plugins::detachMissingLoop(sh.project(), scene, track));
     }
 
     bool sourceMatches(const Take& j)
@@ -325,6 +365,10 @@ struct Part : std::enable_shared_from_this<Part>
         for (int i = 0; i < base::kPatterns; ++i)
             if (domain::scenes::printSignature(now, i, j.track) != j.signatures[i])
                 return false;
+        // The instrument as recorded: nothing changed its state since the start saved it (a plug-in may save other
+        // bytes every time), else the same state saved again.
+        if (j.instrument && sh.ctx.plugins->tracks().stateCurrent(j.scene, j.track, *j.instrument))
+            return true;
         auto state = sh.ctx.plugins->freezeState(j.scene, j.track);
         return state && state.value() == saved.plugin.state;
     }
@@ -358,6 +402,11 @@ struct Part : std::enable_shared_from_this<Part>
         if (! sourceMatches(*j))
         {
             fail("Track changed during freeze");
+            return;
+        }
+        if (sh.bus().history().redoSince(j->history)) // a new edit now would drop what that undo can redo
+        {
+            fail("Freeze cancelled by undo");
             return;
         }
         const bool ok = sh.bus().execute(domain::plugins::setFrozenLoop(j->scene, j->track, j->clip));

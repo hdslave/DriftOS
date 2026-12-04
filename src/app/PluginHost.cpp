@@ -187,8 +187,11 @@ void PluginHost::reconcile()
             {
                 if (! m.id.empty())
                 {
-                    if (! track.isFrozen() &&
-                        m.id == track.plugin.id) // TRACK TYPE changed: it keeps the plug-in, with its state of now
+                    // TRACK TYPE changed, or the track's own instrument froze (Freeze, an Unfreeze's undo or a
+                    // Freeze's redo): it keeps the plug-in, with its state of now. A frozen track pasted over it
+                    // with another state does not; one with this same state counts as its own, as a live track
+                    // pasted with the same plug-in and state keeps the running instance and its unsaved edits.
+                    if (m.id == track.plugin.id && (! track.isFrozen() || m.state == track.plugin.state))
                         keepTrackState(s, t);
                     tracks_.unmount(s, t);
                     m = {};

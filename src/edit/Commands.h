@@ -161,9 +161,14 @@ public:
     void requiredInstruments(InstrumentTracks& slots) const override
     {
         if constexpr (std::is_same_v<T, model::Track>)
-            if (checkInstrument_ && held_->type == model::TrackType::Plugin && ! held_->isFrozen() &&
-                ! held_->plugin.id.empty())
-                slots.require(slot_.where.scope.scene.value(), slot_.where.scope.track.value(), &held_->plugin);
+            if (checkInstrument_ && held_->type == model::TrackType::Plugin && ! held_->plugin.id.empty())
+            {
+                const int s = slot_.where.scope.scene.value(), t = slot_.where.scope.track.value();
+                if (held_->isFrozen())
+                    slots.bring(s, t, &held_->plugin); // an Unfreeze later in the group loads this one
+                else
+                    slots.require(s, t, &held_->plugin);
+            }
     }
 
 private:

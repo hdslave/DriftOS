@@ -31,6 +31,7 @@
 #include "plugin/clap/Presets.h"
 #include "plugin/host/PluginRef.h"
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 #include "unit/plugin/PluginTestUtil.h"
 
 #include "fixtures/clap/FixtureProbe.h"
@@ -97,6 +98,7 @@ struct Rig
 {
     fs::path dir = fs::path(base::os::tempDirectory()) / ("render-plugins-" + std::to_string(base::os::processId()));
     fs::path clapDir = dir / "clap", bundle = dir / "Song.sixteen";
+    fs::path autosave;                   // the open project's autosave copy, as the document's ("" = none)
     plugin::clap::DsoRegistry libraries; // outlives the engines
     app::EngineHost engine {2, 0, 44100.0};
     edit::CommandBus bus;
@@ -143,6 +145,7 @@ struct Rig
             o.autosaveMs = 1u << 30; // save() by hand
             o.dspCeiling = ceiling;
             o.audioLoad = [this] { return load; };
+            o.autosaveCopy = [this] { return autosave; };
             host = std::make_unique<app::PluginHost>(
                 libraries, engine.bridge(), 44100.0, bus, [this] { return bundle; }, std::move(o));
         }
@@ -634,6 +637,21 @@ TEST_CASE("Freeze prints the selected instrument and restores its live state", "
     router.frame(0);
     REQUIRE(router.command(toggle));
     CHECK_FALSE(track.isFrozen());
+    // An edit while the take records (here a MIDI FX chain) drops the take: nothing is frozen.
+    REQUIRE(router.command(toggle));
+    router.frame(0);
+    REQUIRE(rig.bus.execute(
+        domain::midifx::setType(rig.bus.project(), 0, kSynth, 0, static_cast<int>(params::midifx::Type::Echo))));
+    for (int i = 0; i < 5000; ++i)
+    {
+        router.frame(rig.now);
+        samples.workers().drain();
+        samples.frame();
+        rig.block();
+    }
+    CHECK_FALSE(track.isFrozen());
+    CHECK(plugins.live(0, kSynth));
+    REQUIRE(rig.bus.undo());
     for (int i = 0; i < 16; ++i)
         rig.block();
     REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play));
@@ -754,6 +772,7 @@ TEST_CASE("Freeze prints the selected instrument and restores its live state", "
     auto missing = services::store::openBundle(recovery);
     REQUIRE(missing);
     CHECK(missing->project->scenes[1].name == "Recovered");
+    rig.bundle = recovery; // the open project's, as the document's is in the app
     rig.open(std::move(missing->project));
     fs::rename(rig.clapDir / "synth.clap", rig.dir / "synth.off");
     rig.host->rescan();
@@ -770,6 +789,323 @@ TEST_CASE("Freeze prints the selected instrument and restores its live state", "
     auto relinked = services::store::openBundle(recovery);
     REQUIRE(relinked);
     CHECK(relinked->project->scenes[0].tracks[kSynth].plugin.frozen->audio.file);
+}
+
+TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, a recording not opened here",
+          "[pluginfreeze]")
+{
+    base::threads::ThreadMap threads;
+    app::SampleHost samples(threads, fs::path(base::os::tempDirectory()), [] { return fs::path{}; });
+    Rig rig;
+    samples.attach(rig.engine);
+    struct Detach
+    {
+        app::SampleHost& h;
+        ~Detach() { h.detach(); }
+    } detach{samples};
+    rig.open(song("test.synth.clap", "", ""));
+    auto& plugins = rig.host->tracks();
+    REQUIRE(plugins.live(0, kSynth));
+    REQUIRE(plugins.node(0, kSynth)->instance().setValue(kSynthGain, 0.7));
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.samples = &samples;
+    ctx.plugins = rig.host.get();
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    const gui::UiCommand toggle{"plugin.freeze", 0, kSynth, 0};
+    // The project open now (an OPEN replaces it).
+    const auto track = [&]() -> const model::Track& { return rig.bus.project().scenes[0].tracks[kSynth]; };
+    const auto pump = [&]
+    {
+        router.frame(rig.now);
+        samples.workers().drain();
+        samples.frame();
+        rig.block();
+    };
+    // Until the take lands (or `limit` frames): the frames it took.
+    const auto settle = [&](int limit = 5000)
+    {
+        int n = 0;
+        while (n < limit && ! track().isFrozen())
+        {
+            pump();
+            ++n;
+        }
+        return n;
+    };
+    const auto live = [&]
+    {
+        for (int i = 0; i < 200 && ! plugins.live(0, kSynth); ++i)
+            pump();
+        return plugins.live(0, kSynth);
+    };
+    // An edit on another track (its MIDI FX): it changes nothing the take records.
+    const auto elsewhere = [&](params::midifx::Type type)
+    { return rig.bus.execute(domain::midifx::setType(rig.bus.project(), 0, 0, 0, static_cast<int>(type))); };
+
+    SECTION("an Undo during the take cancels it: landing would drop what Redo brings back")
+    {
+        // Undo before the take: the Freeze is the next edit, which drops the redo as any edit does.
+        REQUIRE(elsewhere(params::midifx::Type::Echo));
+        REQUIRE(rig.bus.undo());
+        REQUIRE(router.command(toggle));
+        const int took = settle();
+        REQUIRE(track().isFrozen());
+        CHECK_FALSE(rig.bus.canRedo());
+        REQUIRE(router.command(toggle)); // Unfreeze
+        REQUIRE(live());
+        // Undo during the take.
+        REQUIRE(elsewhere(params::midifx::Type::Echo));
+        REQUIRE(router.command(toggle));
+        pump();
+        REQUIRE(rig.bus.undo());
+        settle(3 * took);
+        CHECK_FALSE(track().isFrozen());
+        CHECK(rig.bus.canRedo());
+        CHECK(plugins.live(0, kSynth));
+        // Undo and Redo during the take: nothing is left to redo that landing would drop, so it lands.
+        REQUIRE(rig.bus.redo());
+        REQUIRE(router.command(toggle));
+        pump();
+        REQUIRE(rig.bus.undo());
+        REQUIRE(rig.bus.redo());
+        settle(3 * took);
+        CHECK(track().isFrozen());
+    }
+    SECTION("Undo and Redo of an Unfreeze keep the instrument's changes; the history counts the recording it keeps")
+    {
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        const std::string wav = *track().plugin.frozen->audio.file;
+        const auto size = fs::file_size(wav);
+        REQUIRE(size > 100000);
+        const auto before = rig.bus.history().bytes();
+        REQUIRE(router.command(toggle)); // Unfreeze: its undo step alone keeps the recording
+        CHECK(rig.bus.history().bytes() >= before + size);
+        REQUIRE(live());
+        CHECK(plugins.node(0, kSynth)->instance().value(kSynthGain) == Catch::Approx(0.7));
+        REQUIRE(plugins.node(0, kSynth)->instance().setValue(kSynthGain, 0.3));
+        REQUIRE(rig.bus.undo()); // frozen again
+        for (int i = 0; i < 50; ++i)
+            pump();
+        REQUIRE(track().isFrozen());
+        CHECK_FALSE(plugins.hasInstance(0, kSynth));
+        REQUIRE(rig.bus.redo());
+        REQUIRE(live());
+        CHECK(plugins.node(0, kSynth)->instance().value(kSynthGain) == Catch::Approx(0.3));
+    }
+    SECTION("the history counts a recording once, from when nothing else holds it")
+    {
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        const auto size = fs::file_size(*track().plugin.frozen->audio.file);
+        domain::scenes::Clipboard cb; // the frozen track, on track 1 too
+        REQUIRE(cb.copyTrack(rig.bus.project(), 0, kSynth, true));
+        REQUIRE(rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, 1, true)));
+        REQUIRE(rig.bus.project().scenes[0].tracks[1].isFrozen());
+        const auto before = rig.bus.history().bytes();
+        REQUIRE(router.command(toggle)); // Unfreeze both: their undo steps hold the recording, and the clipboard
+        REQUIRE(router.command({"plugin.freeze", 0, 1, 0}));
+        REQUIRE_FALSE(rig.bus.project().scenes[0].tracks[1].isFrozen());
+        CHECK(rig.bus.history().bytes() < before + size);
+        cb.clear();
+        CHECK(rig.bus.history().bytes() >= before + size);
+        CHECK(rig.bus.history().bytes() < before + 2 * size);
+        REQUIRE(rig.bus.undo()); // track 1 is frozen again: the project holds the recording, so nothing is charged
+        REQUIRE(rig.bus.project().scenes[0].tracks[1].isFrozen());
+        CHECK(rig.bus.history().bytes() < before + size);
+    }
+    SECTION("a frozen track pasted over a live one of the same plug-in keeps its own state")
+    {
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        const auto state = track().plugin.state;
+        // A step that holds the recording while the project does too (a scene swap) is not charged for it.
+        const auto size = fs::file_size(*track().plugin.frozen->audio.file);
+        const auto edits = rig.bus.history().bytes();
+        REQUIRE(rig.bus.execute(domain::scenes::swapScenes(rig.bus.project(), 0, 1)));
+        CHECK(rig.bus.history().bytes() < edits + size);
+        REQUIRE(rig.bus.undo());
+        // Track 1: the same plug-in, live, at its defaults.
+        auto other = std::make_unique<model::Track>(rig.bus.project().scenes[0].tracks[1]);
+        other->type = model::TrackType::Plugin;
+        other->plugin.id = "test.synth.clap";
+        REQUIRE(rig.bus.execute(
+            edit::makeExchange("TRACK", edit::trackSlot(base::SceneIndex{0}, base::TrackIndex{1}), std::move(other))));
+        for (int i = 0; i < 200 && ! plugins.live(0, 1); ++i)
+            pump();
+        REQUIRE(plugins.live(0, 1));
+        domain::scenes::Clipboard cb;
+        REQUIRE(cb.copyTrack(rig.bus.project(), 0, kSynth, true));
+        REQUIRE(rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, 1, true)));
+        for (int i = 0; i < 20; ++i)
+            pump();
+        const auto& pasted = rig.bus.project().scenes[0].tracks[1];
+        REQUIRE(pasted.isFrozen());
+        CHECK(pasted.plugin.state == state);
+        CHECK_FALSE(plugins.hasInstance(0, 1));
+    }
+    SECTION("a plug-in that saves other bytes each time freezes; an edit during the take still drops it")
+    {
+        auto probe = plugin::clap::Instance::create(rig.libraries, (rig.clapDir / "synth.clap").string(),
+                                                    "test.synth.clap", plugin::clap::Role::Instrument);
+        REQUIRE(probe);
+        auto& fx = plugintest::introspect(*probe.value());
+        struct Restore
+        {
+            FixtureIntrospect& fx;
+            ~Restore() { fx.stampState = false; }
+        } restore{fx};
+        fx.stampState = true;
+        for (int i = 0; i < 4; ++i)
+            pump(); // the gain set above reaches the plug-in (the take's start saves the state with it, then clean)
+        REQUIRE(router.command(toggle));
+        const int took = settle();
+        CHECK(track().isFrozen());
+        REQUIRE(took > 8);               // the takes below change the instrument while they run
+        REQUIRE(router.command(toggle)); // Unfreeze
+        REQUIRE(live());
+        auto& instrument = plugins.node(0, kSynth)->instance();
+        REQUIRE(router.command(toggle));
+        pump();
+        REQUIRE(instrument.setValue(kSynthGain, 0.4));
+        settle();
+        CHECK_FALSE(track().isFrozen());
+        // A save that clears the edit's dirty flag before the take lands (RENDER AUDIO's copy of the state) does not
+        // hide it.
+        REQUIRE(router.command(toggle));
+        pump();
+        REQUIRE(instrument.setValue(kSynthGain, 0.5));
+        for (int i = 0; i < 3; ++i)
+            pump();
+        REQUIRE(plugins.stateNow(0, kSynth));
+        REQUIRE_FALSE(instrument.stateDirty());
+        settle();
+        CHECK_FALSE(track().isFrozen());
+        // Nor does a parameter the plug-in changed itself, playing (one with its own state marks nothing dirty for it).
+        REQUIRE(router.command(toggle));
+        pump();
+        REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play, 0.0));
+        fx.selfGain = 0.25;
+        for (int i = 0; i < 3; ++i)
+            pump();
+        REQUIRE(instrument.value(kSynthGain) == Catch::Approx(0.25));
+        REQUIRE_FALSE(instrument.stateDirty());
+        settle();
+        CHECK_FALSE(track().isFrozen());
+        REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::HardStop, 0.0));
+    }
+    SECTION("a recording the bundle holds that could not be opened here is opened again, not detached")
+    {
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        REQUIRE(rig.host->saveFor(rig.bundle));
+        REQUIRE(services::store::saveBundle(rig.bus.project(), rig.bundle));
+        const auto file = rig.bundle / "frozen" / (track().plugin.frozen->audio.id + ".wav");
+        REQUIRE(fs::is_regular_file(file));
+        // No room for working copies: the working folder's root is a file.
+        struct Root
+        {
+            ~Root() { services::store::freeze::setWorkingRoot({}); }
+        } root;
+        const auto blocked = rig.dir / "blocked";
+        std::ofstream(blocked) << "x";
+        services::store::freeze::setWorkingRoot(blocked);
+        auto reopened = services::store::openBundle(rig.bundle);
+        REQUIRE(reopened);
+        CHECK_FALSE(reopened->report.warnings.empty());
+        // A paste of the frozen track in scene 2 names the same recording.
+        reopened->project->scenes[1].tracks[kSynth] = reopened->project->scenes[0].tracks[kSynth];
+        rig.open(std::move(reopened->project));
+        const auto copy = [&]() -> const model::Track& { return rig.bus.project().scenes[1].tracks[kSynth]; };
+        REQUIRE(track().isFrozen());
+        REQUIRE_FALSE(track().plugin.frozen->audio.file); // MISSING WAV
+        REQUIRE(copy().isFrozen());
+        REQUIRE_FALSE(copy().plugin.frozen->audio.file);
+        CHECK_FALSE(router.command(toggle)); // says why, keeps the reference
+        CHECK(track().isFrozen());
+        REQUIRE(services::store::saveBundle(rig.bus.project(), rig.bundle));
+        CHECK(fs::is_regular_file(file)); // and a SAVE keeps the recording
+        services::store::freeze::setWorkingRoot({});
+        REQUIRE(router.command(toggle)); // opened again
+        REQUIRE(track().isFrozen());
+        REQUIRE(track().plugin.frozen->audio.file);
+        CHECK(fs::is_regular_file(*track().plugin.frozen->audio.file));
+        CHECK(track().plugin.frozen->audio.bytes == fs::file_size(file)); // what an Unfreeze's undo step keeps
+        CHECK(copy().plugin.frozen->audio.file == track().plugin.frozen->audio.file); // the paste too
+        CHECK_FALSE(rig.bus.canUndo()); // the same recording: no undo step
+        for (int i = 0; i < 20; ++i)
+            pump();
+        CHECK(samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth}) != nullptr);
+    }
+    SECTION("a recording frozen since the last SAVE reopens from the autosave copy a restore came from")
+    {
+        REQUIRE(rig.host->saveFor(rig.bundle));
+        REQUIRE(services::store::saveBundle(rig.bus.project(), rig.bundle)); // before the Freeze
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        const auto copy = rig.dir / "autosave" / "Song.sixteen";
+        REQUIRE(rig.host->saveFor(copy));
+        REQUIRE(services::store::saveBundle(rig.bus.project(), copy));
+        struct Root
+        {
+            ~Root() { services::store::freeze::setWorkingRoot({}); }
+        } root;
+        const auto blocked = rig.dir / "blocked";
+        std::ofstream(blocked) << "x";
+        services::store::freeze::setWorkingRoot(blocked);
+        auto restored = services::store::openBundle(copy);
+        REQUIRE(restored);
+        rig.open(std::move(restored->project)); // the document's bundle stays Song.sixteen, which lacks it
+        rig.autosave = copy;
+        REQUIRE_FALSE(track().plugin.frozen->audio.file); // MISSING WAV
+        services::store::freeze::setWorkingRoot({});
+        REQUIRE(router.command(toggle));
+        REQUIRE(track().isFrozen());
+        CHECK(track().plugin.frozen->audio.file);
+        CHECK_FALSE(rig.bus.canUndo());
+    }
+    SECTION("a recording the bundle holds damaged is detached; one in a bundle out of reach is not")
+    {
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        REQUIRE(rig.host->saveFor(rig.bundle));
+        REQUIRE(services::store::saveBundle(rig.bus.project(), rig.bundle));
+        const auto file = rig.bundle / "frozen" / (track().plugin.frozen->audio.id + ".wav");
+        REQUIRE(fs::is_regular_file(file));
+        struct Root
+        {
+            ~Root() { services::store::freeze::setWorkingRoot({}); }
+        } root;
+        const auto blocked = rig.dir / "blocked";
+        std::ofstream(blocked) << "x";
+        services::store::freeze::setWorkingRoot(blocked);
+        auto reopened = services::store::openBundle(rig.bundle);
+        REQUIRE(reopened);
+        rig.open(std::move(reopened->project));
+        REQUIRE_FALSE(track().plugin.frozen->audio.file); // MISSING WAV
+        services::store::freeze::setWorkingRoot({});
+        rig.autosave = rig.dir / "autosave" / "Song.sixteen"; // as the app's: where a copy would be, none there
+        // The bundle out of reach (its stick pulled): the reference stays.
+        const auto away = rig.dir / "away.sixteen";
+        fs::rename(rig.bundle, away);
+        CHECK_FALSE(router.command(toggle));
+        CHECK(track().isFrozen());
+        CHECK_FALSE(rig.bus.canUndo());
+        fs::rename(away, rig.bundle);
+        // Damaged in the bundle: detached, as one step Undo takes back.
+        std::ofstream(file, std::ios::binary | std::ios::app) << "x";
+        REQUIRE(router.command(toggle));
+        CHECK_FALSE(track().isFrozen());
+        CHECK(rig.bus.canUndo());
+    }
 }
 
 TEST_CASE("Freeze finishes across a scene change and a recording pass; Unfreeze without the saved state",
@@ -1637,7 +1973,7 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
     {
         check = Case::LongRelease;
     }
-    SECTION("back at its recorded tempo, a stretched print plays exactly again from the next downbeat")
+    SECTION("back at its recorded tempo, a stretched print plays exactly again from the next downbeat, without a click")
     {
         check = Case::TempoReturn;
     }
@@ -2009,9 +2345,11 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
     }
     case Case::TempoReturn:
     {
-        // Started at 100 BPM (the print stretched), back to the recorded 120 BPM after 600 blocks: 38,400 frames of
-        // the 105,840 a pass takes at 100 BPM, so the next downbeat is 56,200 frames after the return. From it the
+        // Started at 100 BPM (the print stretched), back to the recorded 120 BPM after `before` blocks: the next
+        // downbeat comes (1 - before × 64 / 105,840) of a 120 BPM pass (88,200 frames) after the return. From it the
         // print plays as from the top at 120 BPM, on the grid: a stretcher kept running plays the same audio late.
+        // The stretched head, somewhere inside its looped stretch there, fades out as the raw loop fades in: no step
+        // steeper than the waveform's own (the raw loop's first frame is loud: started at full level, it would be).
         freeze();
         const auto from = [&](double bpm, int before, int blocks)
         {
@@ -2032,22 +2370,31 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
             return out;
         };
         const auto exact = from(120, 0, 3'450);
-        const auto back = from(100, 600, 2'950);
-        for (const std::size_t pass : {1u, 2u})
+        for (const int before : {600, 611, 640})
         {
-            CAPTURE(pass);
-            const std::size_t n = 40'000, ref = pass * 88'200 + 2'000, at = 56'200 + (pass - 1) * 88'200 + 2'000;
-            double err = 0;
-            for (std::size_t i = 0; i < n; ++i)
+            CAPTURE(before);
+            const auto back = from(100, before, 2'950);
+            const auto downbeat = // on the frame its PPQ falls in (seq::frameAt)
+                static_cast<std::size_t>(std::floor((1.0 - before * 64.0 / 105'840.0) * 88'200.0 + 1e-6));
+            for (const std::size_t pass : {1u, 2u})
             {
-                const double e = static_cast<double>(back.at(at + i)) - static_cast<double>(exact.at(ref + i));
-                err += e * e;
+                CAPTURE(pass);
+                const std::size_t n = 40'000, ref = pass * 88'200 + 2'000, at = downbeat + (pass - 1) * 88'200 + 2'000;
+                double err = 0;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    const double e = static_cast<double>(back.at(at + i)) - static_cast<double>(exact.at(ref + i));
+                    err += e * e;
+                }
+                const double signal = rms(exact, ref, n);
+                REQUIRE(signal > 0.01);
+                CHECK(std::sqrt(err / static_cast<double>(n)) < 0.001 * signal);
             }
-            const double signal = rms(exact, ref, n);
-            REQUIRE(signal > 0.01);
-            CHECK(std::sqrt(err / static_cast<double>(n)) < 0.001 * signal);
+            // The raw loop's first frame is louder than the steepest step the waveform takes: started at full level,
+            // the step there would exceed the limit unless the stretched head's own slope happened to cancel it.
+            REQUIRE(std::abs(exact.at(88'200)) > 1.25f * steepest(exact, 0, exact.size()));
+            CHECK(steepest(back, 0, back.size()) <= 1.25f * steepest(exact, 0, exact.size()));
         }
-        CHECK(steepest(back, 0, back.size()) <= 1.25f * steepest(exact, 0, exact.size()));
         break;
     }
     }
@@ -2075,6 +2422,10 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         Choke,
         ShortChoke,
         OneShot,
+        PadFade,
+        SceneFade,
+        Follow,
+        Repeat,
         History
     };
     auto check = Case::Switch;
@@ -2098,6 +2449,38 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
     {
         check = Case::OneShot;
     }
+    SECTION("after a soft STOP, the track's own pad fades out the release playing from its recording")
+    {
+        check = Case::PadFade;
+    }
+    SECTION("after a soft STOP, a switch to another scene fades out the release playing from its recording")
+    {
+        check = Case::SceneFade;
+    }
+    SECTION("a pattern's FOLLOW ACTIONS: each print is its own pattern's, and plays on into the next as live")
+    {
+        check = Case::Follow;
+    }
+    int repeat = 0; // Case::Repeat: which repeat set-up (see below)
+    SECTION("a RESTART switch to another print a frame after a repeat of the outgoing pattern: the note plays on")
+    {
+        check = Case::Repeat;
+    }
+    SECTION("a RESTART switch to another print a frame before a repeat of the outgoing pattern: the repeat sounds")
+    {
+        check = Case::Repeat;
+        repeat = 1;
+    }
+    SECTION("a RESTART switch to another print in a run of repeats: the rest sound until the track's next step")
+    {
+        check = Case::Repeat;
+        repeat = 2;
+    }
+    SECTION("a switch at the pass end on the frame of the last step's repeat: the repeat sounds")
+    {
+        check = Case::Repeat;
+        repeat = 3;
+    }
     SECTION("undo and redo bring the instrument back past the DSP budget a new Unfreeze respects")
     {
         check = Case::History;
@@ -2116,6 +2499,33 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         other.cells[kSynth] = scene.patterns[0].cells[kSynth];
         other.cells[0][5].trig = model::Trig::Full;
     }
+    if (check == Case::Follow)
+    {
+        // Pattern 1 goes on to pattern 2 after one play; pattern 2 plays the synth on its first step only.
+        auto& rule = scene.patterns[0].follow;
+        rule.action = model::FollowAction::Goto;
+        rule.target = 1;
+        rule.count = 1;
+        scene.patterns[1].length = 16;
+        scene.patterns[1].cells[kSynth][0].trig = model::Trig::Full;
+    }
+    if (check == Case::Repeat)
+    {
+        // At 130 BPM a step is 5088.46 frames and a repeat one step on is 5088 frames after its step: step 5 starts
+        // at frame 25442 and step 4's repeat sounds at 25441, in the block of a STEP switch to step 5. At 120 BPM a
+        // step is 5512.5 frames: step 5 starts at 27562 and step 4's repeats one step on at 27563 (rounded up), so
+        // they sound after the switch; at half a step, three of them at 24806, 27563 and 30319, the first before
+        // it. Live, a repeat stops only at its track's next step, which the new pattern has on step 2. With repeat
+        // 3 pattern 1 also plays step 15, whose repeat lands at 88200, on the switch at the pass end.
+        project->settings.tempo = repeat == 0 ? 130.0 : 120.0;
+        scene.tracks[kSynth].seq.retriggerCount = repeat == 2 ? 4 : 2;
+        scene.tracks[kSynth].seq.retriggerSpeed = repeat == 2 ? 4 : 5; // 1/2 step, 1 step
+        if (repeat == 3)
+            scene.patterns[0].cells[kSynth][15].trig = model::Trig::Full;
+        auto& other = scene.patterns[1];
+        other.length = 16;
+        other.cells[kSynth][2].trig = model::Trig::Full; // another print
+    }
     if (check == Case::Choke || check == Case::ShortChoke)
     {
         scene.tracks[kSynth].chokeGroup = 1;
@@ -2124,10 +2534,11 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
     rig.open(std::move(project));
     REQUIRE(rig.host->tracks().live(0, kSynth));
     auto& synth = rig.host->tracks().node(0, kSynth)->instance();
-    const bool shortNotes = check == Case::OneShot || check == Case::ShortChoke;
+    const bool triangle = check == Case::OneShot || check == Case::PadFade || check == Case::SceneFade;
+    const bool shortNotes = triangle || check == Case::ShortChoke;
     REQUIRE(synth.setValue(3, shortNotes ? 200.0 : 1500.0)); // Release, ms (1500: tails into the next pass)
     REQUIRE(synth.setValue(4, 0.0));                         // Detune
-    if (check == Case::OneShot)
+    if (triangle)
         REQUIRE(synth.setValue(0, 2.0)); // Wave: a triangle, whose steepest step is small
     app::AppContext ctx;
     ctx.bus = &rig.bus;
@@ -2297,6 +2708,139 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         };
         const std::size_t downbeat = static_cast<std::size_t>(88200 - 1301 * engine::kBlockFrames);
         CHECK(steepest(downbeat - 400, 800) <= steepest(200, 4000) * 2.0f);
+    }
+    else if (check == Case::Follow)
+    {
+        // The offline print of each pattern loops that pattern (its FOLLOW rule would leave it after one play).
+        const auto listen = [&]
+        {
+            fromStop();
+            post(engine::bridge::SwitchOp::Request, 0);
+            run(16);
+            transport(TC::Play);
+            std::vector<float> x;
+            capture(88200 * 2 / engine::kBlockFrames, x); // pattern 1, then pattern 2
+            fromStop();
+            return x;
+        };
+        const auto live = listen();
+        freeze();
+        const auto& printed = *frozenTrack().plugin.frozen;
+        const auto hits = [&](int p)
+        {
+            for (const auto& phrase : printed.phrases)
+                if (phrase.start == printed.start[static_cast<std::size_t>(p)] &&
+                    phrase.length == printed.length[static_cast<std::size_t>(p)])
+                    return phrase.hits.size();
+            return std::size_t{0};
+        };
+        CHECK(hits(0) == 4);
+        CHECK(hits(1) == 1);
+        CHECK(peakDiff(listen(), live) < kSame);
+    }
+    else if (check == Case::Repeat)
+    {
+        // The repeat is the outgoing pattern's note: the new print does not hold it, so it plays from its recording.
+        const auto unit = repeat == 3 ? model::QuantizeUnit::Pattern : model::QuantizeUnit::Step;
+        const int before = repeat == 0 ? 340 : (repeat == 3 ? 100 : 350); // past step 4 (20353 / 22050), before 5
+        const int after = repeat == 3 ? 1980 : 700;
+        const auto listen = [&]
+        {
+            post(engine::bridge::SwitchOp::Unit, 0, static_cast<float>(unit));
+            post(engine::bridge::SwitchOp::Continue); // off: RESTART, the new pattern from its first step
+            fromStop();
+            post(engine::bridge::SwitchOp::Request, 0);
+            run(16);
+            transport(TC::Play);
+            std::vector<float> x;
+            capture(before, x);
+            post(engine::bridge::SwitchOp::Request, 1);
+            capture(after, x);
+            fromStop();
+            return x;
+        };
+        const auto live = listen();
+        freeze();
+        const auto& printed = *frozenTrack().plugin.frozen;
+        REQUIRE(printed.start[0] != printed.start[1]);
+        const auto frozen = listen();
+        if (repeat == 0)
+            CHECK(peakDiff(frozen, live) < kSame);
+        // A repeat after the switch plays the recording of its run's last note (the same note: no recording of the
+        // repeat itself need exist), exactly until that recording's Off. The run's last repeat holds for the whole
+        // gate (two steps, 11025 frames) where the borrowed note held for one interval: it releases that much early,
+        // and its 1500 ms release (66150 frames) is lower by that share of its level from then on.
+        const std::size_t last = repeat == 1 ? 27563 : (repeat == 2 ? 30319 : 88200); // the run's last repeat
+        const int interval = repeat == 2 ? 2756 : 5513;                               // the borrowed note's gate
+        if (repeat != 0)
+            CHECK(peakDiff(frozen, live, 0, last + static_cast<std::size_t>(interval)) < kSame);
+        const double early = (11025.0 - interval) / 66150.0;
+        for (std::size_t from = last; repeat != 0 && from + 1024 <= live.size(); from += 512)
+        {
+            double a = 0, b = 0;
+            for (std::size_t i = from; i < from + 1024; ++i)
+            {
+                a += static_cast<double>(live[i]) * static_cast<double>(live[i]);
+                b += static_cast<double>(frozen[i]) * static_cast<double>(frozen[i]);
+            }
+            a = std::sqrt(a / 1024);
+            b = std::sqrt(b / 1024);
+            CAPTURE(from, a, b);
+            if (a > 0.003)
+                CHECK(std::abs(a - b) <= (early + 0.02) * a);
+        }
+    }
+    else if (check == Case::PadFade || check == Case::SceneFade)
+    {
+        // A soft STOP inside beat 1's note: its release plays from the recording (the print stops at once). The
+        // frozen track's own pad (a one-shot of the print), or a switch to an empty scene, then ends the recording:
+        // it fades out over the cut fade, as the live instrument's notes fade, rather than stopping at once.
+        freeze();
+        fromStop();
+        transport(TC::Play);
+        run(100); // 6400 frames into the note (its gate: two steps, 11025 frames)
+        transport(TC::Stop, 1.0);
+        std::vector<float> x;
+        capture(40, x); // the release, from its recording
+        if (check == Case::PadFade)
+        {
+            engine::notes::LiveNote n;
+            n.pad = static_cast<std::int8_t>(kSynth);
+            n.velocity = 127;
+            REQUIRE(bridge.postNote(n));
+            capture(1, x);
+            n.velocity = 0;
+            REQUIRE(bridge.postNote(n));
+        }
+        else
+        {
+            engine::bridge::SwitchMsg m;
+            m.op = engine::bridge::SwitchOp::Request;
+            m.scene = 1; // stopped: at once, from the next block
+            REQUIRE(bridge.post(m));
+            capture(1, x);
+        }
+        capture(40, x);
+        const auto steepest = [&](std::size_t from, std::size_t to)
+        {
+            float m = 0.0f;
+            for (std::size_t i = from + 1; i < to; ++i)
+                m = std::max(m, std::abs(x[i] - x[i - 1]));
+            return m;
+        };
+        const auto peak = [&](std::size_t from, std::size_t to)
+        {
+            float m = 0.0f;
+            for (std::size_t i = from; i < to; ++i)
+                m = std::max(m, std::abs(x[i]));
+            return m;
+        };
+        const std::size_t at = 40 * engine::kBlockFrames; // the block the pad or the switch lands in
+        CAPTURE(peak(at - 64, at), steepest(0, at - 64), steepest(at - 64, at + 256));
+        REQUIRE(peak(at - 64, at) > 0.05f); // the release is sounding
+        CHECK(steepest(at - 64, at + 256) <= 2.0f * steepest(0, at - 64));
+        if (check == Case::SceneFade)
+            CHECK(peak(at + 256, x.size()) == 0.0f); // and is over
     }
     else
     {

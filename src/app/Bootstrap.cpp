@@ -397,6 +397,7 @@ int run(hal::PlatformSettings settings)
             o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
             o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
         }
+        o.autosaveCopy = [&document] { return document ? document->autosaveCopy() : std::filesystem::path{}; };
         if (! settingsFile.empty())
             o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
         plugins = std::make_unique<PluginHost>(

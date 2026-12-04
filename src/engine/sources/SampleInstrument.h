@@ -51,8 +51,10 @@ public:
     // ---- audio thread ----
     void setSample(const voice::SampleBuffer* b) noexcept
     {
-        if (b != voice_.sample())
-            frozenNotes_.reset();
+        // A frozen track's recordings being heard fade out from the old buffer (still valid here). The print they
+        // replaced held nothing to hear, so it stops at once instead of fading out with the sounding note.
+        if (b != voice_.sample() && frozenNotes_.fadeOut(0))
+            voice_.stop(0, 0.0f);
         voice_.setSample(b);
     }
     bool needsPrintStretch(double bpm) const noexcept;
@@ -103,6 +105,7 @@ private:
         voice::PlaybackParams params;
         std::int8_t slice; // −1 = the track's region
         bool rejoin = false; // a printed phrase started off its own loop (a locate, a switch): the old one fades
+        bool rise = false;   // the raw loop taking over from its stretched head on its downbeat: it fades in
     };
 
     int resolveSlice(const notes::NoteEvent& e, std::uint64_t mask, const float* values,
@@ -127,7 +130,9 @@ private:
     bool stretchedPrint_ = false;
     float printTempo_ = 0;
     bool playingPrint_ = false;
+    int rising_ = 0; // frames of the raw loop's fade-in still to play (Start::rise)
     void mutePrint(int frame, bool mute) noexcept;
+    void fadeIn(float* l, float* r, int from, int to) noexcept;
     std::span<const std::int8_t> scalePads_ {};
     std::uint16_t scalePadHits_ = 0;
     const voice::SliceMap* sliceMap_ = nullptr;

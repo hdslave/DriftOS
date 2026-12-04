@@ -372,6 +372,7 @@ void PluginTracks::bringUp(int scene, int track)
     }
     s.busyTries = 0;
     s.node = node;
+    s.instance = ++instances_;
     s.phase = Phase::Live;
 }
 
@@ -461,6 +462,23 @@ base::Result<std::vector<std::byte>> PluginTracks::stateNow(int scene, int track
             }
     }
     return s.state;
+}
+
+std::optional<PluginTracks::StateMark> PluginTracks::stateMark(int scene, int track) const noexcept
+{
+    if (! live(scene, track) || at(scene, track).node == nullptr)
+        return std::nullopt;
+    const Slot& s = at(scene, track);
+    return StateMark {s.instance, s.node->instance().stateChanges()};
+}
+
+bool PluginTracks::stateCurrent(int scene, int track, const StateMark& mark) const noexcept
+{
+    const auto now = stateMark(scene, track);
+    if (! now || now->instance != mark.instance || now->changes != mark.changes)
+        return false;
+    const auto& inst = at(scene, track).node->instance();
+    return ! inst.stateDirty() && ! inst.snapshotStateOnDemand();
 }
 
 base::Result<std::vector<std::byte>> PluginTracks::state(int scene, int track)
