@@ -116,6 +116,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     if (from.lfo.destination.starts_with("playback.grain.") || // a GRAIN or WAVE knob has no stock LFO destination id
         from.lfo.destination.starts_with("playback.wave."))
         to.lfo.destination = from.lfo.destination;
+    to.seq.probability = from.seq.probability; // step chance: no stock field
 }
 
 bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
@@ -143,7 +144,29 @@ void copyFollow(const model::Scene& from, model::Scene& to)
     }
 }
 
-void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)
+// Lock end modes (LATCH, RING) have no stock field: the sidecar keeps the mode of every other lock that has one, and a
+// restore gives it back to the lock the stock file holds at the same place (a lock removed or added outside hdslaveOS
+// stays as the stock file has it).
+void copyLockEnds(const model::Pattern& from, model::Pattern& to, bool restore)
+{
+    for (const auto& lock : from.locks)
+    {
+        if (lock.change == model::LockChange::Revert)
+            continue;
+        const auto* there = to.lock(lock.step, lock.track, lock.slot);
+        if (! restore && there == nullptr)
+            to.setLock(lock); // into the sidecar (a lock copied whole above is there already)
+        else if (restore && there != nullptr)
+        {
+            auto kept = *there;
+            kept.change = lock.change;
+            to.setLock(kept);
+        }
+    }
+}
+
+void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer,
+                     bool restore = false)
 {
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
@@ -157,8 +180,10 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
         for (const auto& lock : from.patterns[i].locks)
             if (nativeLock(lock.slot) ||
                 (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||
-                (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)))
+                (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
+                lock.slot == model::LockSlot::Probability)
                 pattern.setLock(lock);
+        copyLockEnds(from.patterns[i], pattern, restore);
     }
 }
 } // namespace
@@ -265,7 +290,7 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     const bool follows = follow != nullptr && follow->asBool();
     for (std::size_t i = 0; i < project.scenes.size(); ++i)
     {
-        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure, midiMixer);
+        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure, midiMixer, true);
         if (polymeter)
             copyPatternLoops(extras->scenes[i], project.scenes[i]);
         if (follows)

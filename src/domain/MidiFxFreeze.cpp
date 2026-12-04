@@ -505,6 +505,11 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
     np->cells[at(track)] = {};
     std::erase_if(np->locks, [track](const model::StepLock& l) { return l.track == track; });
     np->midiFxOff[at(track)] = true;
+    // POLYMETER: the render played the track's own loop and RATE; the frozen steps sit on the pattern's 1/16 grid, so
+    // the track plays them there.
+    np->loops.length[at(track)] = 0;
+    np->loops.start[at(track)] = 0;
+    np->loops.rate[at(track)] = model::TrackRate::Sixteenth;
     constexpr std::array kNoteLocks {model::LockSlot::MidiNote, model::LockSlot::Note2, model::LockSlot::Note3,
                                      model::LockSlot::Note4};
     for (auto& c : chords)

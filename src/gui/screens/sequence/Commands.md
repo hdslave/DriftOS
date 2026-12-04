@@ -14,4 +14,4 @@ Target locks (columns 1–3 while targets exist) are written with `ParamSource::
 
 View read: `sequence` (SequenceView.h): pattern length, the selected track's cells, the playing step (on the track's own loop when it has one), the track's loop, RATE and the pattern's RESET.
 
-SHIFT page (POLYMETER): while SHIFT is held the strip shows RESET · RATE · LENGTH on columns 4–6 (screen columns `seq.reset`, `seq.rate`, `seq.loopLength`); LENGTH runs 1 to the steps left after the loop's first step. The grid dims the steps outside the selected track's loop.
+SHIFT page (SEQUENCE SHIFT): while SHIFT is held the strip shows PROBABILITY on column 3 (`seq.probability`) and POLYMETER's RESET · RATE · LENGTH on columns 4–6 (screen columns `seq.reset`, `seq.rate`, `seq.loopLength`); LENGTH runs 1 to the steps left after the loop's first step. The grid dims the steps outside the selected track's loop.

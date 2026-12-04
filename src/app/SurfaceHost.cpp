@@ -8,6 +8,7 @@
 #include "hal/Platform.h"
 #include "model/RibbonLaw.h"
 #include "model/MusicTime.h"
+#include "model/MuteLayers.h"
 #include "params/Params.h"
 
 #include <cmath>
@@ -203,6 +204,7 @@ void SurfaceHost::readSettings()
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     router_.setOptions(o);
+    perf_.setMuteMemory(model::mutes::memoryOf(get("seq.muteMemory"))); // MUTE / SOLO MEMORY
     if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
 }

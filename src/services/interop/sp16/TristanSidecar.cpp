@@ -2,9 +2,11 @@
 
 #include "base/Limits.h"
 #include "model/FollowRule.h"
+#include "model/LockEnds.h"
 #include "model/Scales.h"
 #include "params/MidiFx.h"
 #include "params/Params.h"
+#include "services/interop/sp16/Importer.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +14,7 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -458,6 +461,56 @@ int midiFx(const Node* node, model::Track& track)
     return applied;
 }
 
+// The lock a word of the stock step record holds as this importer reads it (sampleLockRules / midiLockRules; words
+// 26–37 = FX1 and FX2 knobs 1–6), or none.
+std::optional<model::LockSlot> lockSlotOfWord(model::TrackType type, int word)
+{
+    constexpr int kFxWords = 26, kRecordStart = 3;
+    if (word >= kFxWords && word < kFxWords + 2 * base::kKnobs)
+        return static_cast<model::LockSlot>(static_cast<int>(model::LockSlot::Fx1P1) + word - kFxWords);
+    const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1;
+    for (const auto& rule : midi ? midiLockRules() : sampleLockRules())
+        if (rule.slot == word - kRecordStart)
+            return rule.target;
+    return std::nullopt;
+}
+
+// SP-16 APP's lock end modes (PatternData property sp16appLockModes): 4 bytes per entry, little endian, step << 12 |
+// track << 8 | word << 2 | mode (1 LATCH, 2 RING), word = the lock's word in the stock step record. A mode goes to the
+// lock this importer read from that word, when that lock exists and its slot has the mode here (model/LockEnds.h; RING
+// on the insert knobs only).
+int restoreLockEnds(const Node& pattern, model::Scene& scene, int index)
+{
+    const auto* raw = property(&pattern, "sp16appLockModes");
+    if (raw == nullptr || raw->t != Var::T::Binary || raw->bin.size() % 4 != 0)
+        return 0;
+    auto& pat = scene.patterns[static_cast<std::size_t>(index)];
+    int applied = 0;
+    for (std::size_t at = 0; at + 4 <= raw->bin.size(); at += 4)
+    {
+        std::uint32_t e = 0;
+        for (std::size_t i = 0; i < 4; ++i)
+            e |= std::to_integer<std::uint32_t>(raw->bin[at + i]) << (8 * i);
+        const int mode = static_cast<int>(e & 3u), word = static_cast<int>(e >> 2 & 63u);
+        const int track = static_cast<int>(e >> 8 & 15u), step = static_cast<int>(e >> 12 & 0xffu);
+        if ((mode != model::lockend::kLatch && mode != model::lockend::kRing) || step >= base::kStepsPerPattern)
+            continue;
+        const auto slot = lockSlotOfWord(scene.tracks[static_cast<std::size_t>(track)].type, word);
+        if (! slot)
+            continue;
+        const bool allowed = mode == model::lockend::kRing ? model::fxLockUnit(*slot) >= 0
+                                                           : ((model::lockend::modes(*slot) >> mode) & 1u) != 0;
+        const auto* lock = pat.lock(step, track, *slot);
+        if (! allowed || lock == nullptr)
+            continue;
+        auto changed = *lock;
+        changed.change = model::lockend::change(mode);
+        pat.setLock(changed);
+        ++applied;
+    }
+    return applied;
+}
+
 // SP-16 APP's per-pattern MIDI FX OFF: PatternData's sp16appMfxOff, one bit per track.
 int midiFxOff(const Node& pattern, model::Pattern& p)
 {
@@ -557,6 +610,7 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                 applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow);
                 applied += restoreTrackFollow(t, scene.patterns[static_cast<std::size_t>(index)]);
                 applied += midiFxOff(t, scene.patterns[static_cast<std::size_t>(index)]);
+                applied += restoreLockEnds(t, scene, index);
                 continue;
             }
             if (! indexed(t, "TrackData", base::kTracks))

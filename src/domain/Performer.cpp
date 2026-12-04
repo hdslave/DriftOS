@@ -1,5 +1,6 @@
 #include "domain/Performer.h"
 
+#include "domain/MuteMemory.h"
 #include "domain/StepEdits.h"
 
 #include "edit/CommandBus.h"
@@ -40,7 +41,6 @@ int wrap(int v, int n) noexcept { return ((v % n) + n) % n; }
 base::SceneIndex sceneOf(int s) noexcept { return base::SceneIndex {wrap(s, base::kScenes)}; }
 base::TrackIndex trackOf(int t) noexcept { return base::TrackIndex {wrap(t, base::kTracks)}; }
 base::PatternIndex patternOf(int p) noexcept { return base::PatternIndex {wrap(p, base::kPatterns)}; }
-base::Scope scopeOf(int s, int t) noexcept { return base::Scope::ofTrack(sceneOf(s), trackOf(t)); }
 
 const model::Track& trackAt(const model::Project& p, int s, int t) noexcept
 {
@@ -51,10 +51,6 @@ const model::Pattern& patternAt(const model::Project& p, int s, int q) noexcept
     return p.scenes[static_cast<std::size_t>(wrap(s, base::kScenes))].patterns[static_cast<std::size_t>(wrap(q, base::kPatterns))];
 }
 
-std::unique_ptr<edit::Command> setBool(ParamId id, int s, int t, bool on)
-{
-    return std::make_unique<edit::SetParam>(id, scopeOf(s, t), on ? 1.0 : 0.0, edit::Coalesce::No);
-}
 } // namespace
 
 Performer::Performer(edit::CommandBus& bus, engine::bridge::EngineBridge* bridge)
@@ -345,21 +341,33 @@ void Performer::requestPattern(int scene, int pattern)
 
 bool Performer::toggleMute(int scene, int track)
 {
-    const bool on = trackAt(bus_.project(), scene, track).mute;
-    bus_.execute(setBool(ParamId::TrackMute, scene, track, ! on));
+    const auto& p = bus_.project();
+    const int pattern = currentPattern();
+    auto edit = mutes::set(p, memory_, mutes::Flag::Mute, scene, pattern, track,
+                           ! mutes::on(p, mutes::Flag::Mute, scene, pattern, track));
+    if (! edit)
+        return false;
+    bus_.execute(std::move(edit));
     return true;
 }
 
 bool Performer::toggleSolo(int scene, int track)
 {
-    const bool on = trackAt(bus_.project(), scene, track).solo;
-    bus_.execute(setBool(ParamId::TrackSolo, scene, track, ! on));
+    const auto& p = bus_.project();
+    const int pattern = currentPattern();
+    auto edit = mutes::set(p, memory_, mutes::Flag::Solo, scene, pattern, track,
+                           ! mutes::on(p, mutes::Flag::Solo, scene, pattern, track));
+    if (! edit)
+        return false;
+    bus_.execute(std::move(edit));
     return true;
 }
 
 bool Performer::armMutes(int scene, std::uint16_t picked)
 {
     const auto& p = bus_.project();
+    const int pattern = currentPattern();
+    const auto muted = [&](int t) { return mutes::on(p, mutes::Flag::Mute, scene, pattern, t); };
     const bool running = state_ == TransportState::Playing || state_ == TransportState::PreCount;
     const bool hadArmed = muteArmed();
     if (bridge_ == nullptr || ! running)
@@ -369,13 +377,14 @@ bool Performer::armMutes(int scene, std::uint16_t picked)
         if (hadArmed && bridge_ != nullptr && ! bridge_->post(engine::bridge::MuteArmMsg {allTracks, 0, 0}))
             return false;
         armMute_ = armUnmute_ = 0;
-        auto group = std::make_unique<edit::CommandGroup>("MUTE");
+        std::uint16_t set = 0, clear = 0;
         for (int t = 0; t < base::kTracks; ++t)
             if ((picked >> t) & 1u)
-                group->add(setBool(ParamId::TrackMute, scene, t, ! trackAt(p, scene, t).mute));
-        if (group->empty())
+                (muted(t) ? clear : set) |= static_cast<std::uint16_t>(1u << t);
+        auto edit = mutes::change(p, memory_, mutes::Flag::Mute, scene, pattern, set, clear, "MUTE");
+        if (! edit)
             return hadArmed;
-        bus_.execute(std::move(group));
+        bus_.execute(std::move(edit));
         return true;
     }
     std::uint16_t mute = 0, unmute = 0;
@@ -384,13 +393,15 @@ bool Performer::armMutes(int scene, std::uint16_t picked)
         {
             const auto bit = static_cast<std::uint16_t>(1u << t);
             // A track armed before keeps its action; a new one flips what it is now.
-            const bool toUnmute =
-                ((armMute_ | armUnmute_) & bit) != 0 ? (armUnmute_ & bit) != 0 : trackAt(p, scene, t).mute;
+            const bool toUnmute = ((armMute_ | armUnmute_) & bit) != 0 ? (armUnmute_ & bit) != 0 : muted(t);
             (toUnmute ? unmute : mute) |= bit;
         }
     const auto changed = static_cast<std::uint16_t>((mute ^ armMute_) | (unmute ^ armUnmute_));
-    if (changed != 0 && ! bridge_->post(engine::bridge::MuteArmMsg {changed, mute, unmute}))
+    const bool toPattern = memory_ == model::mutes::Memory::Pattern;
+    if (changed != 0 && ! bridge_->post(engine::bridge::MuteArmMsg {changed, mute, unmute, toPattern}))
         return false;
+    if (changed != 0)
+        latchMemory_ = memory_; // the engine lands every armed track with it
     armMute_ = mute;
     armUnmute_ = unmute;
     if (hadArmed && ! muteArmed())
@@ -414,18 +425,10 @@ bool Performer::onEngineEvent(const engine::EngineEvent& e)
     armMute_ = static_cast<std::uint16_t>(armMute_ & ~(muted | unmuted)); // these landed
     armUnmute_ = static_cast<std::uint16_t>(armUnmute_ & ~(muted | unmuted));
     const int scene = e.scene >= 0 ? e.scene : currentScene();
-    const auto& p = bus_.project();
-    auto group = std::make_unique<edit::CommandGroup>("MUTE");
-    for (int t = 0; t < base::kTracks; ++t)
-    {
-        const auto bit = 1u << t;
-        if ((muted & bit) != 0 && ! trackAt(p, scene, t).mute)
-            group->add(setBool(ParamId::TrackMute, scene, t, true));
-        else if ((unmuted & bit) != 0 && trackAt(p, scene, t).mute)
-            group->add(setBool(ParamId::TrackMute, scene, t, false));
-    }
-    if (! group->empty())
-        bus_.execute(std::move(group));
+    const int pattern = e.pattern >= 0 ? e.pattern : currentPattern();
+    // The engine applied the same rule to its own layers (Engine::landMutes): one undo step.
+    if (auto edit = mutes::change(bus_.project(), latchMemory_, mutes::Flag::Mute, scene, pattern, muted, unmuted, "MUTE"))
+        bus_.execute(std::move(edit));
     return true;
 }
 
@@ -433,22 +436,25 @@ bool Performer::muteOthers(int scene, int track)
 {
     const auto& p = bus_.project();
     const int me = wrap(track, base::kTracks);
+    const int pattern = currentPattern();
+    const auto muted = [&](int t) { return mutes::on(p, mutes::Flag::Mute, scene, pattern, t); };
     bool othersMuted = true;
     for (int t = 0; t < base::kTracks; ++t)
-        if (t != me && ! trackAt(p, scene, t).mute)
+        if (t != me && ! muted(t))
             othersMuted = false;
     // The others all muted (and this one playing): the same gesture again unmutes every track (A p.89).
-    const bool unmuteAll = othersMuted && ! trackAt(p, scene, me).mute;
-    auto group = std::make_unique<edit::CommandGroup>("MUTE");
+    const bool unmuteAll = othersMuted && ! muted(me);
+    std::uint16_t set = 0, clear = 0;
     for (int t = 0; t < base::kTracks; ++t)
     {
         const bool want = unmuteAll ? false : t != me;
-        if (trackAt(p, scene, t).mute != want)
-            group->add(setBool(ParamId::TrackMute, scene, t, want));
+        if (muted(t) != want)
+            (want ? set : clear) |= static_cast<std::uint16_t>(1u << t);
     }
-    if (group->empty())
+    auto edit = mutes::change(p, memory_, mutes::Flag::Mute, scene, pattern, set, clear, "MUTE");
+    if (! edit)
         return false;
-    bus_.execute(std::move(group));
+    bus_.execute(std::move(edit));
     return true;
 }
 
@@ -537,8 +543,8 @@ TrackLook Performer::track(int scene, int track) const noexcept
     const auto& t = trackAt(bus_.project(), scene, track);
     TrackLook l;
     l.colour = wrap(t.colour, base::kTracks);
-    l.muted = t.mute;
-    l.soloed = t.solo;
+    l.muted = mutes::on(bus_.project(), mutes::Flag::Mute, scene, currentPattern(), track);
+    l.soloed = mutes::on(bus_.project(), mutes::Flag::Solo, scene, currentPattern(), track);
     l.hasContent = t.type != model::TrackType::Sample || ! t.playback.sample.empty();
     l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
     return l;
@@ -546,8 +552,7 @@ TrackLook Performer::track(int scene, int track) const noexcept
 
 bool Performer::anySolo(int scene) const noexcept
 {
-    const auto& tracks = bus_.project().scenes[static_cast<std::size_t>(wrap(scene, base::kScenes))].tracks;
-    return std::any_of(tracks.begin(), tracks.end(), [](const model::Track& t) { return t.solo; });
+    return mutes::anySolo(bus_.project(), scene, currentPattern());
 }
 
 std::uint16_t Performer::patternContent(int scene) const noexcept

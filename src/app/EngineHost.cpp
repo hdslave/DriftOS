@@ -5,7 +5,9 @@
 #include "model/InputCodes.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 
 namespace app
 {
@@ -44,6 +46,9 @@ EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, Chann
     config.topology.analogLoopLatencyFrames = unit ? 0 : externalLoopLatency;
     engine_ = std::make_unique<engine::Engine>();
     engine_->prepare(config);
+    // Step chance: each session rolls its own sequence. A render engine keeps the fixed default seed, so it repeats.
+    engine_->sequencer().setChanceSeed(
+        static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
     bridge_ = std::make_unique<engine::bridge::EngineBridge>(*engine_);
     sync_ = std::make_unique<domain::EngineSync>(*bridge_, engine_->fx());
     triggers_ = std::make_unique<domain::PadTriggers>(*bridge_);

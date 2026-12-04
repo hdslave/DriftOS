@@ -274,6 +274,20 @@ void FxShell::attach(EffectBase* effect) noexcept
     updateMix();
 }
 
+void FxShell::handOver(EffectBase* effect, bool clear) noexcept
+{
+    effect_ = effect;
+    if (effect_ == nullptr)
+        return;
+    effect_->setQuirkProfile(pendingQuirks_);
+    if (clear)
+        effect_->setOption(kClearState, 1);
+    sendState();
+    effect_->reset();
+    hpf_.zero(); // the previous instance's wet left in the filter belongs to the tail now
+    updateMix();
+}
+
 void FxShell::buildRecords() noexcept // slot 31 0x105d78 (effectbase.py _records)
 {
     const float one = 1.0f, zero = 0.0f;

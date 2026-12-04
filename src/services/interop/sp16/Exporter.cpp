@@ -850,7 +850,7 @@ void reportTally(Ctx& c, const Tally& t)
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
                Fw);
     if (t.changes > 0)
-        c.approx("Step locks", std::to_string(t.changes) + " HOLD / GLIDE", "REVERT",
+        c.approx("Step locks", std::to_string(t.changes) + " LATCH / RING / GLIDE", "REVERT (STEP)",
                  "the stock's value-change field is not understood", As);
     if (t.sampleVelocity > 0)
         c.lost("Steps", std::to_string(t.sampleVelocity) + " step velocities on sample tracks", "",

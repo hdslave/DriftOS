@@ -102,6 +102,11 @@ public:
     // Audio thread, the shell not running: a prepared instance (or null to detach). The stored parameters, options
     // and quirk profile reach it at the next activate() (FX-056), as with any re-activation.
     void attach(EffectBase* effect) noexcept;
+    // Audio thread, the shell running (the processor's RING hand-over, FxProcessor::ringOut): `effect`, a prepared
+    // instance of the same type, replaces the running one without a fade. It gets the stored parameters, options and
+    // quirk profile (and a state clear first when `clear`, as activate() sends a pending one) and is reset; the wet
+    // high-pass starts from rest. The gate (dry / wet and their ramps) carries on.
+    void handOver(EffectBase* effect, bool clear) noexcept;
 
     // Reference slot 5 + slot 7 (FX-024/032/056): send the full parameter set, reset() the effect, read its dry/wet,
     // zero the high-pass, then fade in over N_shell. honourSkip = false for the Send processor (reference).

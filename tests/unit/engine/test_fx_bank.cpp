@@ -465,6 +465,9 @@ TEST_CASE("fx.bank: step locks, edits during a lock, type-tagged locks, LFO amou
     CHECK(bank.effective(s, 0) == 0.75f);
     bank.applyStepLocks(2, FxStepLocks{}); // next trigger without a lock: back to the stored value (FX-079)
     CHECK(bank.effective(s, 0) == 0.5f);
+    CHECK(bank.slot(s).shell(gt)->param(0) == 0.75f); // gliding back from the lock (lock end modes)
+    for (int b = 0; b < FxSlotBank::kGlideBlocks; ++b)
+        bank.beginBlock(banktest::context(), false);
     CHECK(bank.slot(s).shell(gt)->param(0) == 0.5f);
     FxStepLocks other = lk;
     other.type[1] = static_cast<std::int8_t>(none); // FX-080: a lock of another type does nothing

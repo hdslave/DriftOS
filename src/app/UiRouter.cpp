@@ -100,6 +100,24 @@ void UiRouter::Values::setLock(std::string_view key, std::uint16_t scope, int st
         s->setLock(key, scope, step, value);
 }
 
+int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->lockEndOf(key, scope, step) : -1;
+}
+
+unsigned UiRouter::Values::lockEnds(std::string_view key) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->lockEnds(key) : 0;
+}
+
+void UiRouter::Values::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    if (auto* s = find(key))
+        s->setLockEnd(key, scope, step, mode);
+}
+
 bool UiRouter::Values::columnDisabled(std::string_view key, std::uint16_t scope) const
 {
     const auto* s = find(key);

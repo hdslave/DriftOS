@@ -1269,7 +1269,7 @@ TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LE
     shell.dispatch({Press, Shift}, 1001);
     draw.clear();
     shell.frame(draw, 1002);
-    CHECK(shell.strip().model().tab == "POLYMETER");
+    CHECK(shell.strip().model().tab == "SEQUENCE SHIFT");
     CHECK(shell.strip().model().columns[3].spec->label == "RESET");
     CHECK(shell.strip().model().columns[5].valueText == "16");
     shell.dispatch({Turn, Knob6, -4}, 1003); // LENGTH 16 → 12

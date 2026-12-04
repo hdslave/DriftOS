@@ -7,6 +7,16 @@
 // (stored, or a step lock until the next trigger, FX-079…081), plus an LFO amount per k (FX-084:
 // clamp(effective + amount, 0, 1)). Every write reaches the effect at the block start it is applied in (FX-056/076).
 //
+// Lock end modes (after tristantinus's SP-16 APP): a STEP lock ends at the track's next step without a lock of that
+// knob; a LATCH lock (FxStepLocks::hold) stays through unlocked steps until the next lock of the knob or
+// releaseLatches() (the engine: transport start or stop, another pattern or scene). A lock that ends glides back to
+// the stored value over kGlideBlocks blocks on a continuous knob (a free grid of more than 8 steps and no SYNC form,
+// read from the knob sets at build()) and jumps on the others; a new lock jumps. The glide steps once per block.
+// A RING lock (FxStepLocks::ring) ends like a STEP lock on the live path, but the effect's tail keeps ringing with the
+// locked values: the processor hands its running instance to the tail and runs on with a spare (fx/FxProcessor.h
+// "RING"). A RING lock that plays asks for the spare (the bridge makes it, adoptSpare() hands it over); without one
+// the lock ends as STEP. PLUGIN and the analog filter controller have no RING (their locks end as STEP).
+//
 // v2: the bank takes typed controls (slot, type index, internal knob k) instead of v1's ParamSpec route table; the
 // model → slot translation is engine/fx/FxModel.h (EffectType ↔ effect id, knob page order → k, the options).
 //
@@ -67,7 +77,8 @@ public:
     void setKnob(int slot, int type, int k, float v01) noexcept;   // the stored value (FX-006/081)
     void setOption(int slot, int type, int which, int v) noexcept; // the descriptor's options[which]
     void applyScene(const FxSlotState& scene) noexcept;            // FX-004/045, at the switch block
-    void applyStepLocks(int track, const FxStepLocks&) noexcept;   // FX-079: locked or stored value, every k
+    void applyStepLocks(int track, const FxStepLocks&) noexcept;   // FX-079: locked, latched or stored value, every k
+    void releaseLatches() noexcept;                                // every LATCH lock ends (gliding back)
     void setModulation(int track, int unit, int type, int k, float amount) noexcept; // FX-084
     void setFxMode(::fx::FxMode) noexcept;                                           // FX-008/009
     void setQuirkProfile(std::uint32_t mask) noexcept;                               // FX-052/053
@@ -93,6 +104,12 @@ public:
     }
     // Audio thread: one released instance of any slot (null when none), to be freed off the audio thread.
     ::fx::EffectBase* takeReleased() noexcept;
+    // Audio thread: a prepared instance of `type` as slot `slot`'s RING spare (its spareWanted()); null when taken, else
+    // `e` to be freed off the audio thread.
+    ::fx::EffectBase* adoptSpare(int slot, int type, ::fx::EffectBase* e) noexcept
+    {
+        return validSlot(slot) && slot < kInsertSlots ? this->slot(slot).adoptSpare(type, e) : e;
+    }
 
     // ---- PLUGIN slots (fx/effects/Plugin.h, engine/fx/FxPlugin.h) ----
     // Audio thread: the hosted effect slot `s` runs while it holds PLUGIN (null = none: inserts and MASTER pass, SEND
@@ -169,6 +186,9 @@ public:
     float stored(int s, int type, int k) const noexcept;
     float effective(int s, int k) const noexcept { return state_[static_cast<std::size_t>(s)].effective[k]; }
     std::uint8_t lockMask(int s) const noexcept { return state_[static_cast<std::size_t>(s)].lockMask; }
+    std::uint8_t latchMask(int s) const noexcept { return state_[static_cast<std::size_t>(s)].latchMask; }
+    std::uint8_t glideMask(int s) const noexcept { return state_[static_cast<std::size_t>(s)].glideMask; }
+    static constexpr int kGlideBlocks = 8; // a lock's return glide: 512 frames, about 11 ms at 48 kHz (our choice)
     ::fx::FxMode fxMode() const noexcept { return mode_; }
     static ::fx::SlotKind kindOf(int s) noexcept
     {
@@ -184,13 +204,21 @@ private:
         float amount[base::kKnobs]{};      // LFO
         std::uint8_t lockMask = 0, modMask = 0;
         std::int8_t modType = -1;
+        std::uint8_t latchMask = 0, glideMask = 0;  // knobs held by a LATCH lock / gliding back to effective
+        std::uint8_t ringMask = 0;                  // knobs locked by a RING lock on the last step
+        std::uint8_t glideLeft[base::kKnobs]{};     // blocks of the glide left
+        float glideFrom[base::kKnobs]{};            // the value the glide started from
     };
-    void push(int s, int type, int k) noexcept; // effective (+ modulation) of k → the effect
+    void push(int s, int type, int k) noexcept; // effective (or the glide's value) + modulation of k → the effect
+    void endLocks(int s, int type, std::uint8_t ended) noexcept; // those knobs back to stored, gliding where they may
+    void stopGlides(int s) noexcept;
+    void tickGlides() noexcept;                 // one block of every running glide
     ::fx::effects::Plugin* pluginEffect(int s) const noexcept; // the slot's PLUGIN instance (null: none held)
     void selectAnalogController() noexcept;
     void attachPlugin(int s) noexcept;                         // gives it plugins_[s]
     void retype(int s, int type) noexcept;      // a type change: effective := stored of the new type, locks off
     static bool validSlot(int s) noexcept { return s >= 0 && s < kFxSlots; }
+    bool ringable(int type) const noexcept { return type != pluginType_[0] && type != analogControlType_; }
 
     class Hook final : public mix::BusInsert
     {
@@ -208,6 +236,8 @@ private:
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};
     std::array<std::int8_t, 3> pluginType_{-1, -1, -1}; // PLUGIN's type index per slot kind (Insert, Send, Master)
     std::vector<const ::fx::EffectDescriptor*> insertTypes_, sendTypes_, masterTypes_;
+    std::vector<std::uint8_t> insertGlide_;     // per insert type: the knobs whose lock ends glide (build())
+    std::uint64_t gliding_ = 0;                 // bit s = slot s has a glide running
     int analogControlType_ = -1;
     const ::fx::FxShell* analogController_ = nullptr;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;

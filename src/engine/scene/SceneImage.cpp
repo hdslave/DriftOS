@@ -124,6 +124,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
             dst.values[static_cast<std::size_t>(v)] =
                 params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
     }
+    im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
     return im;
 }
 

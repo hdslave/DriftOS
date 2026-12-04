@@ -68,6 +68,7 @@ struct TrackImage
     midi_rt::TxTrack midi {}; // what a MIDI / AS-1 track transmits (A.4)
     std::int16_t offset24 = 0;
     notes::mfx::TrackImage midiFx {}; // MIDI FX1–FX3 (types params::midifx::Type, values clamped to their ranges)
+    std::uint8_t probability = 100; // seq.probability: the chance of a step without its own lock (%)
 };
 
 struct SceneImage

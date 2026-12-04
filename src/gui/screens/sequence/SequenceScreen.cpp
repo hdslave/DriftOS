@@ -2,6 +2,9 @@
 // grid, context bar trackContext, no rail: StepGrid + StepRuler of the selected track's shown bar, then TRIGGER TYPE
 // (seq.triggerType), BAR (follows the bar keys; bars past the pattern length disabled), CLEAR TRIGGERS and QUANTIZE;
 // knob strip OFF SET · RETRIGGER CNT · RETRIGGER SPD | SHIFT · SHIFT AREA · TRANSPOSE (separator after column 3).
+// With SHIFT held the strip's page SEQUENCE SHIFT puts PROBABILITY (seq.probability, the chance a step plays; after
+// tristantinus's SP-16 APP) in column 3: held step = that step's lock, targets = their locks, else the track's default;
+// and POLYMETER's RESET · RATE · LENGTH (seq.reset, seq.rate, seq.loopLength) in columns 4–6.
 //   - Step keys toggle target steps (UI-246; cleared on leaving: the targets live in the body). Holding a step key and
 //     turning a lockable column still locks (UID-759, the shell's hold + turn); a release after such a turn does not
 //     toggle the target. A tap on a cell toggles its target; a long-press (≥ 500 ms) holds the step.
@@ -50,6 +53,7 @@ constexpr RectF kTriggerType {16, 512, 472, 88}, kBar {504, 512, 488, 88}, kClea
 constexpr std::string_view kTypes[] = {"FULL", "HALF", "PARAM"};
 constexpr std::string_view kBars[] = {"BAR1", "BAR2", "BAR3", "BAR4"};
 constexpr std::string_view kColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed"};
+constexpr std::string_view kShiftColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.probability"};
 constexpr int kTargetColumns = 3, kColShift = 3, kBarsMax = base::kStepsPerPattern / kStepsPerBar;
 constexpr double kLongPressMs = 500;
 constexpr std::uint16_t kBarMask = 0xFFFFu; // lint-ok: one bar's step bits
@@ -220,7 +224,7 @@ public:
         if (column >= kTargetColumns || targets_ == 0)
             return false; // no target: the shell edits the track value
         // The targets' new values: OFF SET relative to each target's own, counts and speeds stepped from the first.
-        const std::string_view key = kColumnIds[static_cast<std::size_t>(column)];
+        const std::string_view key = columnKey(column);
         const auto scope = host_->state().trackScope();
         float first = 0;
         bool seen = false;
@@ -338,10 +342,16 @@ private:
         return m;
     }
 
+    // Column k's key on the page the shell shows (the SHIFT page while SHIFT is held: the strip has a shift tab).
+    std::string_view columnKey(int k) const noexcept
+    {
+        const auto& ids = host_ != nullptr && host_->state().shift ? kShiftColumnIds : kColumnIds;
+        return ids[static_cast<std::size_t>(k)];
+    }
     // Step i's (0-based) value of column k: its lock, else the track value (SEQ-038).
     float targetValue(int k, int step) const
     {
-        const std::string_view key = kColumnIds[static_cast<std::size_t>(k)];
+        const std::string_view key = columnKey(k);
         const auto scope = host_->state().trackScope();
         float v = 0;
         if (host_->values().lockOf(key, scope, step + 1, v))
@@ -531,7 +541,8 @@ void registerSequence(ScreenRegistry& screens, BodyRegistry& bodies)
                                       {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed", "seq.shift",
                                        "seq.shiftArea", "seq.transpose"},
                                       1u << 3, // separator before column 4 (KnobStrip groupMask)
-                                      {"", "", "", "seq.reset", "seq.rate", "seq.loopLength"},
-                                      "POLYMETER"}}); // SHIFT held: the track's own loop
+                                      {"seq.offset", "seq.retriggerCount", "seq.probability", "seq.reset", "seq.rate",
+                                       "seq.loopLength"},
+                                      "SEQUENCE SHIFT"}}); // SHIFT held: the step chance and the track's own loop
 }
 } // namespace gui::screens

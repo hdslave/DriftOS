@@ -160,6 +160,7 @@ enum class InstallKind : std::uint8_t
     TrackExchange, // bridge::TrackExchange: two tracks of a scene exchanged, with the scene's image, patterns and
                    // motion sets, all applied in one block (TRACK SETTING swap)
     WaveTable,     // voice::wave::WaveTableRef of (scene, index = track): TIME STRETCH WAVE's table, null = none
+    FxSpare,       // fx::EffectBase prepared for (scene = insert FX slot, index = type): its RING spare
 };
 
 struct InstallMsg
@@ -174,6 +175,7 @@ struct InstallMsg
 struct MuteArmMsg
 {
     std::uint16_t changed = 0, mute = 0, unmute = 0;
+    bool toPattern = false; // MUTE / SOLO MEMORY = PATTERN: they land in the playing pattern's mutes (MuteLayers.h)
 };
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg>;

@@ -46,6 +46,7 @@ APP_FIELD(SequencerSettings, retriggerSpeed, 2, "seq.retriggerSpeed")
 APP_FIELD(SequencerSettings, offset,         3, "seq.offset")
 APP_FIELD(SequencerSettings, stepShiftArea,  4, "seq.shiftArea")
 APP_FIELD(SequencerSettings, transpose,      5, "seq.transpose")
+APP_FIELD(SequencerSettings, probability,    6, "seq.probability")
 APP_MODEL_END(SequencerSettings)
 
 APP_MODEL_STRUCT(SliceSettings)

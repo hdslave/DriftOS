@@ -9,6 +9,7 @@
 
 #include "base/Types.h"
 #include "gui/core/ScreenHost.h"
+#include "model/MuteLayers.h"
 
 #include <functional>
 #include <utility>
@@ -16,6 +17,14 @@
 namespace edit
 {
 class CommandBus;
+}
+namespace model
+{
+struct StepLock;
+}
+namespace params
+{
+struct ParamSpec;
 }
 
 namespace app
@@ -30,15 +39,24 @@ public:
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MUTE / SOLO MEMORY: where track.mute / track.solo edits go (unset: the tracks' own flags). Either way they read
+    // as the engine plays them in the current pattern: the track's flag or the pattern's.
+    std::function<model::mutes::Memory()> muteMemory;
 
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;
     bool stockEnvelopeTiming(std::uint16_t scope) const noexcept override;
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
-    void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+    void setLock(std::string_view key, std::uint16_t scope, int step, float value) override; // keeps the end mode
+    // Lock end modes (model/LockEnds.h): VOLUME, PAN, SEND AMOUNT and MUTE locks are STEP or LATCH.
+    int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
+    unsigned lockEnds(std::string_view key) const override;
+    void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
 
 private:
+    // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).
+    const model::StepLock* lockAt(const params::ParamSpec&, std::uint16_t scope, int step) const;
     edit::CommandBus& bus_;
     const int* pattern_;
     std::function<bool(int, int)> trackTypeGuard_;

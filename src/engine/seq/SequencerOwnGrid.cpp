@@ -59,20 +59,21 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, double a, double 
             g.points = tl::pointsIn(g.period, g.step);
             const double from = srcOrigin_[ti];
             emitGrid(w, *sp, t, g, pd.reset == model::PhaseReset::Pattern ? w.start : from, g.period, from, a, b,
-                     false, router, frameEnd);
+                     false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
             continue;
         }
         if ((pd.ownGridMask >> t & 1u) == 0 || pd.triggerMask[ti] == 0)
             continue;
         const auto& g = pd.grids[ti];
         const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
-        emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, router, frameEnd);
+        emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t), router,
+                 frameEnd);
     }
 }
 
 void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const model::trackloop::Grid& g, double base,
-                         double period, double firstAt, double a, double b, bool live, notes::NoteRouter& router,
-                         int frameEnd) noexcept
+                         double period, double firstAt, double a, double b, bool live, bool dry,
+                         notes::NoteRouter& router, int frameEnd) noexcept
 {
     const auto ti = static_cast<std::size_t>(t);
     if (g.step <= 0.0 || g.length < 1)
@@ -82,8 +83,10 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
     const double p0 = p0_, ppf = ppf_;
-    // A grid point can fire up to one 1/16 step early (OFF SET −24) and swing + one 1/16 step late.
-    const double early = kStepPpq, late = swingFraction * g.step + kStepPpq;
+    // A grid point can fire up to one 1/16 step early (OFF SET −24; a MIDI FX SHIFT up to one more) and swing + one
+    // 1/16 step late.
+    const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
+    const double early = kStepPpq - shift, late = swingFraction * g.step + kStepPpq;
     long long jLo = 0, jHi = 0;
     if (period > 0.0)
     {
@@ -111,7 +114,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             const StepCell& c = pd.cells[static_cast<std::size_t>(s)][ti];
             const int off = c.ownOffset() ? c.offset24 : offsets[ti];
-            const double at = swung + off * kOffsetPpq;
+            const double at = swung + off * kOffsetPpq + shift;
             if (at < lo || at >= hi)
                 continue;
             if (live)
@@ -136,6 +139,14 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const int frame = frameAt(at, p0, ppf);
             if (frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
+            const auto* locks = pd.lockOf(c);
+            // STEP PROBABILITY: rolled on the grid point's place since the start, in 1/24 steps (every RATE's points
+            // fall on whole ones), so each point of the track's own grid has its own roll.
+            if (! chanceWins(seed_, starts_, std::llround(gridAt / kOffsetPpq), t, chanceOf(t, w.scene, locks)))
+            {
+                ++chanceSkipped_;
+                continue; // this pass the step stays silent: no note, no locks, no Off
+            }
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;
@@ -144,7 +155,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             e.source = notes::NoteSource::Sequencer;
             e.frame = static_cast<std::uint8_t>(frame);
             e.ducks = c.kind != notes::NoteKind::LockOnly;
-            e.locks = pd.lockOf(c);
+            e.locks = locks;
+            e.dry = dry;
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             if (gate > 0.0f)
                 e.noteId = router.newNoteId();

@@ -124,6 +124,9 @@ public:
     // slot overrides the strip's value from `frame`; an unlocked slot reverts to it unless the previous lock said Hold
     // (or Glide: held, not ramped). null = no locks (pads).
     template <class LockSet> void applyLocks(int track, const LockSet* locks, int frame) noexcept;
+    // Every held lock (Hold / Glide: LATCH in the UI) ends from `frame`: the strips return to their own values, ramping
+    // as any change does (transport start or stop, another pattern or scene).
+    void releaseHolds(int frame) noexcept;
     // per-block modulation of a strip value (engine::modulation::ModMatrix track destinations), an offset in
     // the value's index units added to the stored or locked value and clamped to its range (FX-084 law); ramps from
     // frame 0 over MIX-002's lengths. 0 = unmodulated. With `hasOverride`, `override` (index units) replaces the stored
