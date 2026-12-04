@@ -49,7 +49,7 @@ void EngineFeeds::pollMidi(double nowMs) noexcept
         auto& meter = midi_[t];
         if (src.notes > 0 || attacks_[t] != src.attacks || meter.notes > 0)
             velocityAt_[t] = nowMs;
-        if (m.playing || src.notes == 0 || meter.notes == 0 || attacks_[t] != src.attacks)
+        if (m.playing || wasPlaying_ || src.notes == 0 || meter.notes == 0 || attacks_[t] != src.attacks)
             stoppedSince_[t] = nowMs;
         attacks_[t] = src.attacks;
         meter.notes = src.notes;
@@ -57,6 +57,7 @@ void EngineFeeds::pollMidi(double nowMs) noexcept
         const double remaining = std::clamp(1.0 - (nowMs - velocityAt_[t]) / 300.0, 0.0, 1.0);
         meter.velocity = static_cast<int>(std::lround(src.velocity * remaining));
     }
+    wasPlaying_ = m.playing;
 }
 
 void EngineFeeds::poll(double nowMs, const UiState* state) noexcept

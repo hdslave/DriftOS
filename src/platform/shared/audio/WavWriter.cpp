@@ -91,6 +91,12 @@ bool WavWriter::write(std::span<const std::int16_t> samples)
     return ! failed_;
 }
 
+std::int32_t wavPcmCode(float sample, int scale) noexcept
+{
+    const double x = std::isfinite(sample) ? std::clamp(static_cast<double>(sample), -1.0, 1.0) : 0.0;
+    return static_cast<std::int32_t>(std::min<long>(std::lround(x * scale), scale - 1));
+}
+
 bool WavWriter::write(std::span<const float> samples)
 {
     if (file_ == nullptr || failed_)
@@ -106,8 +112,7 @@ bool WavWriter::write(std::span<const float> samples)
             auto* out = packed.data();
             for (float sample : block)
             {
-                const double x = std::isfinite(sample) ? std::clamp(static_cast<double>(sample), -1.0, 1.0) : 0.0;
-                const auto value = static_cast<std::uint32_t>(std::min<long>(std::lround(x * scale), scale - 1));
+                const auto value = static_cast<std::uint32_t>(wavPcmCode(sample, scale));
                 for (int i = 0; i < bytes; ++i)
                     *out++ = static_cast<unsigned char>(value >> (8 * i));
             }

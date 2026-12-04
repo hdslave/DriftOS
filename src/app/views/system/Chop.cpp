@@ -661,6 +661,8 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
     Reader reader(*source.value(), info.value());
     if (auto opened = reader.open(); ! opened)
         return opened.error();
+    const auto format = sliceFormat(info.value());
+    const int scale = format == Format::Pcm16 ? 32768 : format == Format::Pcm24 ? 8388608 : 0;
     auto result = processRegion(reader, info.value(), begin, end, frames, edit, gain, progress, 0.5f, 1,
         [&](Frame offset, std::span<float> samples) {
             const auto stride = static_cast<std::size_t>(channels);
@@ -668,7 +670,8 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
             {
                 auto* dst = dsp::writableChannel(buffer.get(), ch) + offset;
                 for (auto j = static_cast<std::size_t>(ch); j < samples.size(); j += stride)
-                    *dst++ = samples[j];
+                    *dst++ = scale ? static_cast<float>(platform::shared::wavPcmCode(samples[j], scale)) /
+                                         static_cast<float>(scale) : samples[j];
             }
             return true;
         });

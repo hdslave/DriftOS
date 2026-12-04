@@ -624,3 +624,31 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
         CHECK(std::equal(expected.value()->ch[0], expected.value()->ch[0] + expected.value()->frames, saved->buffer->ch[0]));
     }
 }
+
+TEST_CASE("CHOP audition matches boosted samples in the exported bit depth", "[chop]")
+{
+    Recording recording;
+    using Format = platform::shared::WavSampleFormat;
+    const auto format = GENERATE(Format::Pcm16, Format::Pcm24, Format::Float32);
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 1, format));
+    const std::array<float, 4> signal {-0.9f, -0.101f, 0.235f, 0.9f};
+    REQUIRE(wav.write(signal));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.parts = 1;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(plan);
+    plan->slices[0].gainDb = 6;
+    options.edited = std::make_shared<app::chop::SlicePlan>(plan.value());
+    auto output = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(output);
+    auto preview = app::chop::auditionSlice(plan.value(), 0, false, progress);
+    REQUIRE(preview);
+    services::library::DecodeReport report;
+    auto saved = services::library::Decoder::decode(output->folder / "Take 001.wav", 8000, report);
+    REQUIRE(saved);
+    REQUIRE(saved->buffer->frames == 4);
+    CHECK(std::equal(saved->buffer->ch[0], saved->buffer->ch[0] + 4, preview.value()->ch[0]));
+}

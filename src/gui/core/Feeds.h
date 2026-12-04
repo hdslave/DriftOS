@@ -96,6 +96,7 @@ private:
     std::array<MidiMeter, base::kTracks> midi_ {};
     std::array<std::uint16_t, base::kTracks> attacks_ {};
     std::array<double, base::kTracks> velocityAt_ {}, stoppedSince_ {};
+    bool wasPlaying_ = false;
     double nextMidiPoll_ = -1;
     Level master_ {}, send_ {};
 };

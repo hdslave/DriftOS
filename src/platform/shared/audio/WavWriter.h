@@ -18,6 +18,9 @@ enum class WavSampleFormat : std::uint8_t
     Pcm24,
 };
 
+// PCM code used both on disk and for bit-depth-matched audition (scale is 32768 or 8388608).
+std::int32_t wavPcmCode(float sample, int scale) noexcept;
+
 class WavWriter
 {
 public:
