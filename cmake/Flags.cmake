@@ -48,3 +48,16 @@ endfunction()
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_link_options(-Wl,--gc-sections)
 endif()
+
+# APP_LTO: link-time optimization of Release builds through CMake's own support (which also picks gcc-ar and
+# gcc-ranlib). Off by default until a unit A/B (load p95, frame time, binary size) shows it helps. The link repeats the
+# floating-point and architecture flags so the link-time code generation follows the same rules.
+if(APP_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT app_lto_supported OUTPUT app_lto_output LANGUAGES C CXX)
+    if(NOT app_lto_supported)
+        message(FATAL_ERROR "APP_LTO: the compiler cannot do link-time optimization: ${app_lto_output}")
+    endif()
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+    add_link_options(${APP_FP_FLAGS} ${APP_ARCH_FLAGS})
+endif()
