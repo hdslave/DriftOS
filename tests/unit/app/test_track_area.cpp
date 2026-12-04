@@ -1248,3 +1248,46 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     CHECK(v->starts[1] == coarse + (frames - coarse) / 8);
     CHECK(a.bus.project().scenes[0].tracks[0].slices.gridStart == coarse);
 }
+
+TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")
+{
+    Area a;
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    auto& values = a.router.values();
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &values,
+                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto& loops = a.bus.project().scenes[0].patterns[0].loops;
+    shell.dispatch({Press, Shift}, 1001);
+    draw.clear();
+    shell.frame(draw, 1002);
+    CHECK(shell.strip().model().tab == "POLYMETER");
+    CHECK(shell.strip().model().columns[3].spec->label == "RESET");
+    CHECK(shell.strip().model().columns[5].valueText == "16");
+    shell.dispatch({Turn, Knob6, -4}, 1003); // LENGTH 16 → 12
+    CHECK(loops.length[0] == 12);
+    shell.dispatch({Turn, Knob5, 2}, 1004); // RATE 1/16 → 1/8
+    CHECK(loops.rate[0] == model::TrackRate::Eighth);
+    shell.dispatch({Turn, Knob4, 1}, 1005); // RESET FREE → PATTERN
+    CHECK(loops.reset == model::PhaseReset::Pattern);
+    draw.clear();
+    shell.frame(draw, 1006);
+    const auto* v = a.view<gui::screens::SequenceView>("sequence");
+    REQUIRE(v != nullptr);
+    CHECK(v->loopLength == 12);
+    CHECK(v->rate == 4);
+    CHECK(v->reset == 1);
+    shell.dispatch({Release, Shift}, 1007);
+    draw.clear();
+    shell.frame(draw, 1008);
+    CHECK(shell.strip().model().tab == "SEQUENCE");
+    CHECK(loops.rate[1] == model::TrackRate::Sixteenth); // only the selected track
+}

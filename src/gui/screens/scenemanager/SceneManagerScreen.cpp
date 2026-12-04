@@ -12,12 +12,16 @@
 //     (UI-287); results are toasts (UID-611). SCENE BPM (its own popup through ScreenHost::showPopup: set, OFF, USE
 //     CURRENT) and FILE (EXPORT / IMPORT SCENE, P2: disabled).
 //     Strip `SCENE nn`: NAME (turning opens the name dialog) and COLOR of the focused scene (UID-609).
+//     FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its layout): SHIFT held shows `FOLLOW`, knobs 3–6 FOLLOW ·
+//     COUNT · CHANCE · GOTO of the focused scene while the scene row is focused (COUNT 1–64 PLAYS, then on to 1–64
+//     BARS) and of the focused pattern once you push into the patterns (command `follow.set`).
 //   SEQ.: a read-only four-bar overview of one pattern for all 16 tracks (cached geometry, rebuilt on change), a
 //     selection rectangle (track row or ALL × BAR LENGTH from the start bar; a tap on a ruler bar or a drag over the
 //     rows moves the start) that COPY / PASTE / DELETE use; strip SCENE No., PATTERN No., TRACK, TRACK No., BAR LENGTH
 //     (UI state).
 //   TRACK: 2 × 8 scene keys and a 4 × 4 track map in pad order; a tap (or a pad) chooses the track; COPY / PASTE /
-//     DELETE disabled until one is chosen; INCLUDE SEQUENCE toggle; strip TRACK (CURRENT / ALL).
+//     DELETE disabled until one is chosen; INCLUDE SEQUENCE toggle; strip TRACK (CURRENT / ALL), then knobs 3–6 the
+//     chosen track's FOLLOW ACTION in the focused scene's pattern of the playing pattern's number.
 // v2: the project data (names, content, pattern lengths, trigger steps, the queued switch) comes from the
 // "sceneManager" view (SceneManagerView.h); scene colour and scene BPM are the scene.colour / scene.bpm parameters of
 // the focused scene; the switch, COPY / PASTE / DELETE (and SHIFT + PASTE = swap) are UiCommands (Commands.md) the
@@ -51,6 +55,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gui::screens
@@ -70,8 +75,43 @@ constexpr std::string_view kSceneTabs[] = {"SCENE 01", "SCENE 02", "SCENE 03", "
                                              "SCENE 13", "SCENE 14", "SCENE 15", "SCENE 16"};
 constexpr StripSpec patternStrip(int i) noexcept
 {
-    return {kSceneTabs[i], {"", "", "", "", "scene.name", "scene.colour"}, 0};
+    return {kSceneTabs[i],
+            {"", "", "", "", "scene.name", "scene.colour"},
+            0,
+            {"", "", "follow.action", "follow.count", "follow.chance", "follow.goto"},
+            "FOLLOW"};
 }
+
+// FOLLOW ACTIONS' columns (screen-owned: the rules live in the scenes and patterns, which have no parameter scope).
+// `field` = the domain's FollowField (Commands.md `follow.set`).
+constexpr const char* kFollowNames[] = {"OFF", "NEXT", "PREV", "FIRST", "LAST", "RANDOM", "OTHER", "GOTO", "STOP"};
+constexpr int kFollowActions = 9, kFollowGoto = 7, kFollowMaxCount = 64, kFollowTargets = 16;
+enum FollowField : int { kFieldAction, kFieldCount, kFieldChance, kFieldTarget, kFieldUnit };
+constexpr int kFieldShift = 8; // follow.set packs field << 8 | value
+ColumnSpec followColumn(std::string_view label, ColumnSpec::Kind kind, float minValue, float maxValue)
+{
+    ColumnSpec c;
+    c.label = label;
+    c.kind = kind;
+    c.minValue = minValue;
+    c.maxValue = maxValue;
+    return c;
+}
+const ColumnSpec kFollowColumns[] = {
+    followColumn("FOLLOW", ColumnSpec::Kind::Enum, 0, kFollowActions - 1),
+    followColumn("COUNT", ColumnSpec::Kind::Integer, 1, kFollowMaxCount),
+    followColumn("CHANCE", ColumnSpec::Kind::Integer, 1, 100), // lint-ok: %
+    followColumn("GOTO", ColumnSpec::Kind::Integer, 1, kFollowTargets),
+};
+const ColumnSpec kTrackFollowColumns[] = {
+    followColumn("TRACK FOLLOW", ColumnSpec::Kind::Enum, 0, kFollowGoto), // a track has no STOP
+    followColumn("COUNT", ColumnSpec::Kind::Integer, 1, kFollowMaxCount),
+    followColumn("CHANCE", ColumnSpec::Kind::Integer, 1, 100), // lint-ok: %
+    followColumn("GOTO", ColumnSpec::Kind::Integer, 1, kFollowTargets),
+};
+constexpr std::string_view kFollowKeys[] = {"follow.action", "follow.count", "follow.chance", "follow.goto"};
+constexpr std::string_view kTrackFollowKeys[] = {"follow.trackAction", "follow.trackCount", "follow.trackChance",
+                                                 "follow.trackGoto"};
 constexpr StripSpec kPatternStrips[] = {patternStrip(0),  patternStrip(1),  patternStrip(2),  patternStrip(3),
                                           patternStrip(4),  patternStrip(5),  patternStrip(6),  patternStrip(7),
                                           patternStrip(8),  patternStrip(9),  patternStrip(10), patternStrip(11),
@@ -80,7 +120,10 @@ constexpr StripSpec kSeqStrip{"SEQ.",
                               {"sceneManager.seq.scene", "sceneManager.seq.pattern", "sceneManager.seq.trackMode",
                                "sceneManager.seq.track", "sceneManager.seq.barLength", ""},
                               0};
-constexpr StripSpec kTrackStrip{"TRACK", {"sceneManager.track.mode", "", "", "", "", ""}, 0};
+constexpr StripSpec kTrackStrip{"TRACK",
+                                {"sceneManager.track.mode", "", "follow.trackAction", "follow.trackCount",
+                                 "follow.trackChance", "follow.trackGoto"},
+                                0};
 
 // --- geometry (scene-manager.md "Layout") --------------------------------------------------------------------------
 constexpr RectF kTab(int i) noexcept
@@ -553,10 +596,136 @@ private:
             trackContent();
     }
 
+    // --- StripOwner: FOLLOW ACTIONS of the focused scene / pattern, the chosen track ------------------------------
+    const ColumnSpec* stripSpec(std::string_view key) const override
+    {
+        for (std::size_t i = 0; i < std::size(kFollowKeys); ++i)
+        {
+            if (key == kFollowKeys[i])
+                return &kFollowColumns[i];
+            if (key == kTrackFollowKeys[i])
+                return &kTrackFollowColumns[i];
+        }
+        return nullptr;
+    }
+    // What a FOLLOW column edits: the rule (−2 the focused scene's, −1 the focused pattern's, 0–15 the chosen track's,
+    // −3 none: no track chosen), the field (−1 = not a FOLLOW column) and the pattern (`at`) of the command.
+    struct FollowTarget
+    {
+        int rule = -3, field = -1, at = 0;
+    };
+    FollowTarget followTarget(const ColumnSpec* spec) const
+    {
+        FollowTarget f;
+        if (state_ == nullptr)
+            return f;
+        for (int i = 0; i < static_cast<int>(std::size(kFollowColumns)); ++i)
+            if (spec == &kFollowColumns[i])
+            {
+                f.field = i;
+                f.rule = level_ == 0 ? -2 : -1;
+                f.at = at(focusScene_ - 1, focusPattern_ - 1);
+            }
+            else if (spec == &kTrackFollowColumns[i])
+            {
+                f.field = i;
+                f.rule = chosenTrack_ > 0 ? chosenTrack_ - 1 : -3;
+                f.at = at(focusScene_ - 1, (state_->pattern - 1) & kLastPattern);
+            }
+        return f;
+    }
+    FollowRuleView followRule(const FollowTarget& f) const
+    {
+        if (f.rule == -2)
+        {
+            const auto* sc = slot(focusScene_ - 1);
+            return sc != nullptr ? sc->follow : FollowRuleView {};
+        }
+        const auto* pt = patternOf(f.at / base::kPatterns, f.at & kLastPattern);
+        if (pt == nullptr || f.rule < -2)
+            return {};
+        return f.rule < 0 ? pt->follow : pt->trackFollow[static_cast<std::size_t>(f.rule)];
+    }
+    bool followColumnModel(ParamColumnModel& c) const
+    {
+        const auto f = followTarget(c.spec);
+        if (f.field < 0)
+            return false;
+        auto& text = followText_[static_cast<std::size_t>(f.field)];
+        if (f.rule < -2)
+        {
+            text.set("--"); // no track chosen
+            c.valueText = text.view();
+            c.disabled = true;
+            return true;
+        }
+        const auto r = followRule(f);
+        switch (f.field)
+        {
+        case kFieldAction:
+            text.set(kFollowNames[std::clamp(static_cast<int>(r.action), 0, kFollowActions - 1)]);
+            c.value = r.action;
+            break;
+        case kFieldCount:
+            if (f.rule == -2) // a scene counts plays or bars
+                text.format("%d %s%s", r.count, r.bars ? "BAR" : "PLAY", r.count == 1 ? "" : "S");
+            else
+                text.format("x%d", r.count);
+            c.value = r.count;
+            break;
+        case kFieldChance:
+            text.format("%d%%", r.chance);
+            c.value = r.chance;
+            break;
+        default:
+            text.format("%02d", r.target + 1);
+            c.value = static_cast<float>(r.target + 1);
+            break;
+        }
+        c.valueText = text.view();
+        c.stepped = true;
+        c.disabled = f.field != kFieldAction && (r.action == 0 || (f.field == kFieldTarget && r.action != kFollowGoto));
+        return true;
+    }
+    bool followTurn(const ColumnSpec& spec, int detents)
+    {
+        const auto f = followTarget(&spec);
+        if (f.field < 0)
+            return false;
+        if (f.rule < -2)
+            return true; // no track chosen
+        const auto r = followRule(f);
+        const auto send = [&](int field, int value) {
+            shell_->command({"follow.set", f.at, f.rule, field << kFieldShift | value});
+        };
+        switch (f.field)
+        {
+        case kFieldAction:
+            send(kFieldAction, static_cast<int>(spec.clamp(static_cast<float>(r.action + detents))));
+            break;
+        case kFieldCount:
+            if (f.rule == -2)
+            {
+                // One knob: 1–64 PLAYS, then on to 1–64 BARS.
+                const int v = std::clamp((r.bars ? kFollowMaxCount : 0) + r.count - 1 + detents, 0,
+                                         2 * kFollowMaxCount - 1);
+                if ((v >= kFollowMaxCount) != r.bars)
+                    send(kFieldUnit, v >= kFollowMaxCount ? 1 : 0);
+                send(kFieldCount, v % kFollowMaxCount + 1);
+            }
+            else
+                send(kFieldCount, std::clamp(r.count + detents, 1, kFollowMaxCount));
+            break;
+        case kFieldChance: send(kFieldChance, std::clamp(r.chance + detents, 1, 100)); break; // lint-ok: %
+        default: send(kFieldTarget, std::clamp(r.target + detents, 0, kFollowTargets - 1)); break;
+        }
+        return true;
+    }
+
     // --- StripOwner: NAME / COLOR of the focused scene (UID-609) -------------------------------------------------
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
-        if (memory().tab != 0 || c.spec == nullptr || shell_ == nullptr)
+        if (c.spec == nullptr || shell_ == nullptr || followColumnModel(c) || memory().tab != 0)
             return;
         if (column0 == kNameColumn)
         {
@@ -573,9 +742,13 @@ private:
             c.stepped = true;
         }
     }
-    bool stripTurn(int column0, const ColumnSpec&, int detents, bool) override
+    bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool) override
     {
-        if (memory().tab != 0 || shell_ == nullptr)
+        if (shell_ == nullptr)
+            return false;
+        if (followTurn(spec, detents))
+            return true;
+        if (memory().tab != 0)
             return false;
         if (column0 == kNameColumn)
         {
@@ -1212,6 +1385,7 @@ private:
     mutable std::vector<Hit> hits_;
     mutable FixedText<96> info1_, info2_, line_;
     mutable FixedText<12> bpm_, colourText_;
+    mutable std::array<FixedText<12>, 4> followText_ {}; // FOLLOW ACTIONS' value texts, per field ("64 PLAYS")
 };
 
 std::unique_ptr<Widget> makeSceneManager(const ScreenSpec&, const BodyArgs& a)

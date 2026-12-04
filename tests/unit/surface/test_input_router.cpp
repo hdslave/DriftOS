@@ -723,3 +723,32 @@ TEST_CASE("mute latch: MUTE released first ends the gesture with TRACK; playing,
     r.release(Control::PadModeMute);
     CHECK(r.perf.armedToMute() == (1u << 8));
 }
+
+TEST_CASE("SHIFT + PATTERN twice: TRACK LENGTH sets the selected track's loop; BACK leaves", "[polymeter]")
+{
+    Rig r;
+    r.shell.selected = 3;
+    r.press(Control::Shift);
+    r.tap(Control::Pattern);
+    CHECK(r.router.steps().mode() == surface::KeyMode::Length);
+    r.tap(Control::Pattern);
+    r.release(Control::Shift);
+    CHECK(r.router.steps().mode() == surface::KeyMode::TrackLength);
+    r.tap(Control::Step12); // a loop of steps 1–12
+    CHECK(r.perf.trackLoop(0, 0, 3) == std::pair {0, 12});
+    CHECK(r.perf.patternLength(0, 0) == 16); // the pattern keeps its length
+    r.press(Control::Step5); // held + pressed: steps 5–8
+    r.tap(Control::Step8);
+    r.release(Control::Step5);
+    CHECK(r.perf.trackLoop(0, 0, 3) == std::pair {4, 4});
+    CHECK(r.perf.trackLoop(0, 0, 2) == std::pair {0, 16}); // other tracks untouched
+    r.tap(Control::Step16); // the whole pattern again: stored as "no loop of its own"
+    CHECK(r.bus.project().scenes[0].patterns[0].loops.length[3] == 0);
+    const auto forwarded = r.shell.forwarded.size();
+    r.tap(Control::Back);
+    CHECK(r.router.steps().mode() == surface::KeyMode::Off);
+    CHECK(r.shell.backs == 0);
+    CHECK(r.shell.forwarded.size() == forwarded + 1); // the release only: the press left the mode
+    r.tap(Control::Back);
+    CHECK(r.shell.forwardedControl(Control::Back));
+}

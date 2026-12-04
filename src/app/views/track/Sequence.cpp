@@ -1,13 +1,15 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
-// step) and the commands seq.showBar, seq.triggerType, seq.shift, seq.confirmClear, seq.quantize over
-// domain/StepEdits.
+// step) and the commands seq.showBar, seq.triggerType, seq.shift, seq.confirmClear, seq.quantize, and POLYMETER's
+// seq.loop, seq.rate, seq.reset over domain/StepEdits.
 #include "app/views/track/TrackShared.h"
 
+#include "app/EngineHost.h"
 #include "domain/StepEdits.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "model/Project.h"
+#include "model/TrackLoop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,7 +78,28 @@ struct SequencePart
                 v.retrigSpeed = value;
         }
         view.playStep = sh.playStep(view.length, &view.playFraction);
+        fillLoop(pat, t);
         return &view;
+    }
+
+    // POLYMETER: the track's loop, RATE and RESET; an own-grid track's playhead walks its own loop.
+    void fillLoop(const model::Pattern& pat, int t)
+    {
+        namespace tl = model::trackloop;
+        const auto i = static_cast<std::size_t>(t);
+        const auto loop = tl::effectiveLoop(view.length, pat.loops.start[i], pat.loops.length[i]);
+        view.loopStart = loop.start;
+        view.loopLength = loop.length;
+        view.rate = static_cast<int>(pat.loops.rate[i]);
+        view.reset = static_cast<int>(pat.loops.reset);
+        if (view.playStep <= 0 || sh.ctx.engine == nullptr || ! tl::ownGrid(view.length, loop, pat.loops.rate[i]))
+            return;
+        const auto feed = sh.ctx.engine->feed();
+        const auto g = tl::gridOf(view.length, loop.start, loop.length, pat.loops.rate[i], pat.loops.reset);
+        double fraction = 0;
+        view.playStep = tl::stepAt(g, pat.loops.reset, feed.heardPpq, feed.phaseOriginPpq, feed.patternStartPpq,
+                                   &fraction) + 1;
+        view.playFraction = static_cast<float>(fraction);
     }
 
     domain::TrackPattern at(int track) const noexcept
@@ -137,6 +160,18 @@ void registerSequence(UiRouter& r, Shared& sh)
     });
     r.addCommand("seq.shift", [part](const gui::UiCommand& c) {
         domain::shiftSteps(part->sh.bus(), part->at(c.a), c.b < 0 ? -1 : std::clamp(c.b, 0, 3), c.c);
+        return true;
+    });
+    r.addCommand("seq.loop", [part](const gui::UiCommand& c) { // POLYMETER
+        domain::setTrackLoop(part->sh.bus(), part->at(c.a), c.b, c.c);
+        return true;
+    });
+    r.addCommand("seq.rate", [part](const gui::UiCommand& c) {
+        domain::setTrackRate(part->sh.bus(), part->at(c.a), model::trackloop::rateOf(c.b));
+        return true;
+    });
+    r.addCommand("seq.reset", [part](const gui::UiCommand& c) {
+        domain::setLoopReset(part->sh.bus(), part->at(0), model::trackloop::resetOf(c.b));
         return true;
     });
     r.addCommand("seq.confirmClear", [part](const gui::UiCommand& c) { return part->confirmClear(c); });

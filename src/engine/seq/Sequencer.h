@@ -38,6 +38,20 @@
 //              until its Off (onLiveRelease): EngineEvent::RecordedLength {track, step, scene, pattern; amount = the
 //              steps from where the key was heard to where its release was}. Stop and REC off forget held keys (their
 //              steps keep the track's LENGTH); a key recorded while stopped (PAD STARTS SEQ) counts from the start.
+//   polymeter  (ported from tristantinus's SP-16 APP, its own design; SequencerOwnGrid.cpp) a track whose loop or rate
+//              is its own (PatternData::ownGridMask, model/TrackLoop.h) steps on its own grid from the run's phase
+//              origin (Where::origin: the first pass of the run; a start edge on the same pattern keeps it, so a pause
+//              and CONTINUE keep the phase) or from each pass (RESET PATTERN): grid point k plays loop step
+//              start + k mod length, odd points swing by swing × the track's step (triplets straight), the step's
+//              offset still moves it in 1/24 of a 1/16 step. Recording on such a track places a hit on its own grid
+//              (PAD QUANTIZE OFF keeps the offset, any other value snaps to the track's step); PAD STARTS SEQ records
+//              on the loop's first step. The pattern's own passes, switches and playhead are unchanged.
+//   follow     (FOLLOW ACTIONS, engine/seq/FollowPlayer.h) setTrackSources: from a pass end on, a track plays another
+//              pattern's steps of the scene (that pattern's loop and RATE for the track, the playing pattern's RESET;
+//              FREE and N BARS count from the take-over), until another pattern plays or the transport stops. The block
+//              is split at the take-over as at a switch. A live hit on such a track is recorded into the playing
+//              pattern's own steps; ERASE leaves its source's steps alone. fenceAt: a follow STOP's pass end, nothing of
+//              this block sounds from it on (the transport stops at the next block start).
 //
 // Real-time: index arithmetic only, no search, no allocation, lock sets by pointer.
 #pragma once
@@ -134,6 +148,16 @@ public:
     int pendingOffs() const noexcept { return numOffs_; }
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
+    double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
+    // FOLLOW ACTIONS (FollowPlayer.h, step 5 of this block): from `at`, track t of (scene, pattern) plays the steps of
+    // pattern sources[t] of the scene (−1 = its own); the next set replaces any set not yet taken over.
+    void setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources, double at) noexcept;
+    int trackSource(int track) const noexcept { return src_[static_cast<std::size_t>(track & kTrackMask)] - 1; }
+    void fenceAt(double ppq) noexcept // a follow STOP: nothing of this block from `ppq` on
+    {
+        fence_ = ppq;
+        fenced_ = true;
+    }
 
 private:
     static constexpr int kSceneMask = kScenes - 1, kPatternMask = base::kPatterns - 1, kTrackMask = kTracks - 1;
@@ -146,6 +170,7 @@ private:
         double start = 0.0;
         long long pass = 0;
         bool first = true;
+        double origin = 0.0; // POLYMETER: the run's phase origin (own-grid tracks start their loop there)
     };
     struct PendingOff
     {
@@ -165,6 +190,27 @@ private:
               int pattern = -1) noexcept;
     void clearSuppress() noexcept;
     void advancePass(long long pass) noexcept;
+    // POLYMETER (SequencerOwnGrid.cpp): the own-grid tracks of a segment, and a hit recorded on one.
+    void emitOwn(const Where& w, const PatternData& pd, double a, double b, bool current, notes::NoteRouter& router,
+                 int frameEnd) noexcept;
+    int recordOwn(int track, int velocity, double hitPpq, const Where& w, const PatternData& pd, bool current,
+                  std::uint8_t origin, RecordPitch pitch) noexcept; // the step recorded, or -1
+    bool ownGrid(const PatternData* pd, int track) const noexcept
+    {
+        return pd != nullptr && (pd->ownGridMask >> (track & kTrackMask) & 1u) != 0;
+    }
+    // One own-grid track: segments from `base` every `period` quarters (0 = one), none before `firstAt`; `live` = the
+    // run's recording state applies (ERASE, "recorded this pass", PAD STARTS SEQ).
+    void emitGrid(const Where& w, const PatternData& pd, int track, const model::trackloop::Grid& g, double base,
+                  double period, double firstAt, double a, double b, bool live, notes::NoteRouter& router,
+                  int frameEnd) noexcept;
+    // FOLLOW ACTIONS: track t of segment w plays another pattern's steps; the take-over; back to every track's own.
+    bool sourced(const Where& w, int track) const noexcept
+    {
+        return (srcMask_ >> (track & kTrackMask) & 1u) != 0 && w.scene == srcScene_ && w.pattern == srcPattern_;
+    }
+    void applyCut() noexcept;
+    void clearSources() noexcept;
 
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     // Pending Offs (min-heap on `at`).
@@ -186,6 +232,18 @@ private:
     // the one after it (suppressNext_: a hit quantised onto the next pass's step 1).
     std::array<std::uint64_t, kTracks> suppress_ {}, suppressNext_ {};
     long long supBase_ = 0;
+    // POLYMETER: an own-grid track's "recorded this pass" point (its grid time, bit t of ownSuppress_), and PAD STARTS
+    // SEQ's "the run's first point" (bit t of ownFirst_).
+    std::array<double, kTracks> ownSuppressAt_ {};
+    std::uint16_t ownSuppress_ = 0, ownFirst_ = 0;
+    // FOLLOW ACTIONS: per track its source pattern + 1 (0 = its own steps) for srcScene_ / srcPattern_, where it took
+    // over, the next set (from cutAt_), and a STOP's fence.
+    std::array<std::uint8_t, kTracks> src_ {}, srcNext_ {};
+    std::array<double, kTracks> srcOrigin_ {};
+    std::uint16_t srcMask_ = 0;
+    int srcScene_ = -1, srcPattern_ = -1;
+    double cutAt_ = 0.0, fence_ = 0.0;
+    bool cutPending_ = false, fenced_ = false;
 
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;

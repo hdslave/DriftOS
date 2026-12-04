@@ -55,6 +55,8 @@ public:
     bool active() const noexcept { return active_ && plan_ != nullptr; }
     int index() const noexcept { return index_; } // the entry now playing, −1 = not entered yet
     std::uint32_t advances() const noexcept { return advances_; } // pattern ends handled (diagnostics, tests)
+    const ChainPlan* plan() const noexcept { return plan_; }     // the plan last installed
+    void end() noexcept { active_ = false; } // FOLLOW ACTIONS: a follow action took over (until a new plan arrives)
 
 private:
     void install(const ChainPlan* plan, const ScenePatternSwitcher& switcher) noexcept;

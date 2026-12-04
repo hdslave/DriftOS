@@ -1,6 +1,7 @@
 #include "services/interop/sp16/TristanSidecar.h"
 
 #include "base/Limits.h"
+#include "model/FollowRule.h"
 #include "model/Scales.h"
 #include "params/Params.h"
 
@@ -340,6 +341,82 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
     return static_cast<int>(decoded.size());
 }
 
+// A list property of up to 16 comma-separated integers ("1,0,12"), each clamped to [lo, hi]; false when absent.
+bool intList(const Node* node, std::string_view key, std::span<int, base::kTracks> out, int lo, int hi)
+{
+    auto text = string(node, key);
+    if (text.empty())
+        return false;
+    for (int& n : out)
+    {
+        while (text.starts_with(' '))
+            text.remove_prefix(1);
+        if (text.empty())
+            break;
+        int v = 0;
+        const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+        if (r.ec == std::errc {})
+            n = std::clamp(v, lo, hi);
+        const auto comma = text.find(',');
+        if (comma == std::string_view::npos)
+            break;
+        text.remove_prefix(comma + 1);
+    }
+    return true;
+}
+
+// POLYMETER: a PatternData's track loops, RATE and RESET (sp16appLength / sp16appStart / sp16appRate, 16 values each;
+// sp16appReset). Loops longer than our 64 steps are clamped; one that then no longer fits plays the whole pattern.
+int restoreTrackLoops(const Node& pattern, model::Pattern& to)
+{
+    std::array<int, base::kTracks> length {}, start {}, rate {};
+    rate.fill(static_cast<int>(model::TrackRate::Sixteenth));
+    const bool any = intList(&pattern, "sp16appLength", length, 0, base::kStepsPerPattern) |
+                     intList(&pattern, "sp16appStart", start, 0, base::kStepsPerPattern - 1) |
+                     intList(&pattern, "sp16appRate", rate, 0, 5); // lint-ok: the six RATE values
+    const bool reset = property(&pattern, "sp16appReset") != nullptr;
+    if (! any && ! reset)
+        return 0;
+    for (std::size_t t = 0; t < base::kTracks; ++t)
+    {
+        to.loops.length[t] = static_cast<std::uint8_t>(length[t]);
+        to.loops.start[t] = static_cast<std::uint8_t>(start[t]);
+        to.loops.rate[t] = static_cast<model::TrackRate>(rate[t]);
+    }
+    to.loops.reset = static_cast<model::PhaseReset>(std::clamp(integer(&pattern, "sp16appReset"), 0, 6)); // lint-ok: RESET values
+    return 1;
+}
+
+// FOLLOW ACTIONS: a packed rule (sp16xFollow on a SceneData or PatternData: action | bars << 7 | count << 8 |
+// chance << 16 | target << 24, model/FollowRule.h) and a PatternData's 16 track rules (sp16xFollowTracks: 64 bytes, each
+// rule little-endian). Another app's banks: a GOTO past pattern (scene) 16 is OFF; a track rule has no STOP.
+int restoreFollow(const Node& node, model::FollowRule& to)
+{
+    const auto* v = property(&node, "sp16xFollow");
+    if (v == nullptr || ! v->isNumber())
+        return 0;
+    to = model::unpackFollow(static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::int64_t>(v->number()))));
+    return 1;
+}
+int restoreTrackFollow(const Node& pattern, model::Pattern& to)
+{
+    constexpr std::size_t kRuleBytes = 4; // lint-ok: one packed 32-bit rule
+    const auto* v = property(&pattern, "sp16xFollowTracks");
+    if (v == nullptr || v->t != Var::T::Binary || v->bin.size() < base::kTracks * kRuleBytes)
+        return 0;
+    for (std::size_t t = 0; t < base::kTracks; ++t)
+    {
+        std::uint32_t u = 0;
+        for (std::size_t b = 0; b < kRuleBytes; ++b)
+            u |= static_cast<std::uint32_t>(std::to_integer<unsigned char>(v->bin[t * kRuleBytes + b])) << (8 * b);
+        auto r = model::unpackFollow(static_cast<std::int32_t>(u));
+        if (r.action == model::FollowAction::Stop)
+            r.action = model::FollowAction::Off;
+        to.trackFollow[t] = r;
+    }
+    return 1;
+}
+
 int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 {
     if (page == nullptr)
@@ -416,11 +493,16 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             scene.routing.fxMode = model::FxMode::Both;
         applied += effect(child(&source, "MasterFx"), scene.masterFx, false);
         applied += effect(child(&source, "SendFx"), scene.sendFx, false);
+        applied += restoreFollow(source, scene.follow);
         for (const auto& t : source.children)
         {
             if (indexed(t, "PatternData", base::kPatterns))
             {
-                applied += restoreMixMotion(t, scene, *splitSuffix(t.type).second);
+                const int index = *splitSuffix(t.type).second;
+                applied += restoreMixMotion(t, scene, index);
+                applied += restoreTrackLoops(t, scene.patterns[static_cast<std::size_t>(index)]);
+                applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow);
+                applied += restoreTrackFollow(t, scene.patterns[static_cast<std::size_t>(index)]);
                 continue;
             }
             if (! indexed(t, "TrackData", base::kTracks))
