@@ -2,6 +2,7 @@
 #include "engine/voice/wave/WaveTable.h"
 
 #include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "base/simd/F32x4.h"
 #include "engine/Block.h"
 
@@ -348,9 +349,11 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
     const float base = static_cast<float>(knobs[Position]) * (1.0f / 127.0f) * static_cast<float>(frames - 1);
     if (const int sc = knobs[Scan]; sc != 0)
     {
-        const float sweeps = 0.03f * std::exp2(static_cast<float>((sc < 0 ? -sc : sc) - 1) * (7.0f / 63.0f)) *
-                             (sc < 0 ? -1.0f : 1.0f);
-        scanOff_ = std::fmod(scanOff_ + sweeps * fN * static_cast<float>(n) / rate, fN);
+        const float sweeps = scanSweeps_.get(sc, [](int scan) noexcept { // one exp2 per SCAN value, not per block
+            return 0.03f * std::exp2(static_cast<float>((scan < 0 ? -scan : scan) - 1) * (7.0f / 63.0f)) *
+                   (scan < 0 ? -1.0f : 1.0f);
+        });
+        scanOff_ = base::fmodNear(scanOff_ + sweeps * fN * static_cast<float>(n) / rate, fN);
         if (scanOff_ < 0.0f)
             scanOff_ += fN;
     }
@@ -391,8 +394,10 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
     float c[2] = {cps, cps};
     if (dt > 0)
     {
-        const float cents = 25.0f * static_cast<float>(dt * dt) / (127.0f * 127.0f);
-        const float r = std::exp2(cents / 1200.0f);
+        const float r = detuneRatio_.get(dt, [](int detune) noexcept { // one exp2 per DETUNE value, not per block
+            const float cents = 25.0f * static_cast<float>(detune * detune) / (127.0f * 127.0f);
+            return std::exp2(cents / 1200.0f);
+        });
         c[0] = cps / r;
         c[1] = cps * r;
     }

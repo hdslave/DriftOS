@@ -26,6 +26,7 @@
 #pragma once
 
 #include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "engine/voice/VoiceHead.h"
 
 #include <array>
@@ -152,5 +153,6 @@ private:
     float lp_[2][2] {};
     int toneKey_ = -1, level_ = -1;
     float cut_ = 1.0f;
+    base::Memo<int, float> scanSweeps_, detuneRatio_; // SCAN's sweep rate and DETUNE's ratio for the knob's value
 };
 } // namespace engine::voice::wave

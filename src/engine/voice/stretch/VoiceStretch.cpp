@@ -47,7 +47,10 @@ double VoiceStretch::sampleBpm(const SampleBuffer* b) noexcept
 StretchPlan VoiceStretch::plan(StretchMode mode, float cents, const SampleBuffer* b) noexcept
 {
     const double bpm = mode == StretchMode::Off ? 0.0 : sampleBpm(b);
-    return planFor(mode, projectBpm_, bpm, cents);
+    // planFor() takes an exp2 for the pitch: once per change of what it is given, not once per block.
+    return plan_.get(PlanKey {mode, projectBpm_, bpm, cents}, [](const PlanKey& k) noexcept {
+        return planFor(k.mode, k.projectBpm, k.sampleBpm, k.cents);
+    });
 }
 
 VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p) noexcept

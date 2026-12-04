@@ -1,6 +1,7 @@
 #include "engine/voice/ResynthStage.h"
 
 #include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -71,7 +72,7 @@ wave::Knobs ResynthStage::waveKnobs(const PlaybackParams& note) const noexcept
             if (m.hasOverride || m.offset01 != 0.0f)
                 v = lo + m.apply(std::clamp((v - lo) / span, 0.0f, 1.0f)) * span;
         }
-        k[static_cast<std::size_t>(i)] = wave::clampKnob(i, static_cast<int>(std::lround(v)));
+        k[static_cast<std::size_t>(i)] = wave::clampKnob(i, static_cast<int>(base::lroundExact(v)));
     }
     return k;
 }
@@ -89,7 +90,7 @@ grain::Knobs ResynthStage::grainKnobs(const PlaybackParams& note) const noexcept
             if (m.hasOverride || m.offset01 != 0.0f)
                 v = lo + m.apply(std::clamp((v - lo) / span, 0.0f, 1.0f)) * span;
         }
-        k[static_cast<std::size_t>(i)] = grain::clampKnob(i, static_cast<int>(std::lround(v)));
+        k[static_cast<std::size_t>(i)] = grain::clampKnob(i, static_cast<int>(base::lroundExact(v)));
     }
     return k;
 }
