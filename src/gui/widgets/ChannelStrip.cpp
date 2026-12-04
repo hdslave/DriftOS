@@ -21,7 +21,7 @@ void midiReadout(DrawList& dl, float cx, float cy, std::uint32_t ink, MidiMeter 
 {
     char values[24];
     std::snprintf(values, sizeof(values), "%d/%d", activity.velocity, activity.notes);
-    dl.text(cx, cy, Align::Centre, TextStyleId::Caption, ink, values);
+    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, values);
 }
 } // namespace
 
@@ -30,7 +30,8 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     const auto& p = ctx.palette;
     const auto layout = ChannelStrip::mixerLayout(m.track, true, m.showHold);
     const auto& r = layout.strip;
-    const float cx = r.x + r.w / 2;
+    const auto well = classicWell(m.track, m.showHold);
+    const float cx = well.x + well.w / 2;
     const auto colour = (p.bg & 0xff000000u) | (m.colour & 0x00ffffffu);
     const auto mixInk = [](std::uint32_t base, std::uint32_t tint, float amount)
     { return (base & 0xff000000u) | (theme::mix(base, tint, amount) & 0x00ffffffu); };
@@ -81,7 +82,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
             ChannelStrip::arc(dl, cx, cy, radius, start, pos, 3.2f, dialInk);
         if (bipolar)
             dl.fill({cx - 0.8f, cy - radius - 1, 1.6f, 4}, dialInk);
-        dl.text(cx, cy, Align::Centre, TextStyleId::Label, label, letter);
+        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Label, label, letter);
     };
     if (! m.midi || m.showMidiSend)
         ring(193.6f, m.send01, false, "S");
@@ -100,27 +101,28 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     level.volume01 = m.volume01;
     if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
     {
+        // Sixteen and twenty-four panel pixels about the axis.
         const auto area = layout.meter;
-        Meter::drawMidiActivity(dl, ctx, {cx - 12, area.y, 24, area.h}, m.activity, true);
+        Meter::drawMidiActivity(dl, ctx, {cx - 12.8f, area.y, 25.6f, area.h}, m.activity, true);
         const float inset = Meter::kClassicFaderInset;
-        dl.fill({cx - 19, area.bottom() - inset - m.volume01 * (area.h - 2 * inset) - 1, 38, 2}, label);
+        dl.fill({cx - 19.2f, area.bottom() - inset - m.volume01 * (area.h - 2 * inset) - 1, 38.4f, 2}, label);
     }
     else
-        Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
+        Meter::drawClassicMixerBars(dl, ctx, well, level, washedColour);
 
     if (m.showHold && m.midi)
         midiReadout(dl, cx, 272, label, m.activity);
     else if (m.showHold)
         Meter::peakReadout(dl, ctx, cx, 272, r.w - 6, m.holdDb, level.dim);
 
-    const RectF chip{cx - 16, 579.2f, 32, 32};
+    const RectF chip{well.x, 579.2f, well.w, 32};
     dl.fill(chip, pad, 3);
     if (m.otherSolo && ! m.mute)
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
     if (p.hdslave)
-        dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
+        dl.text(cx, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::ValueS, numberInk, number);
     else
         draw::classicTrackNumber(dl, chip, numberInk, number);
     live::channelStrip(dl, ctx, m, true);
@@ -150,7 +152,7 @@ void ChannelStrip::miniRing(DrawList& dl, const UiContext& ctx, float cx, float 
     const float st = bipolar ? kPi * 1.5f : a0, en = a0 + (a1 - a0) * std::clamp(v, 0.0f, 1.0f);
     if (std::fabs(en - st) > 0.02f)
         arc(dl, cx, cy, r, st, en, 3, dim ? theme::withOpacity(colour, 0.4f) : colour);
-    dl.text(cx, cy + 1, Align::Centre, TextStyleId::Caption, dim ? p.text3 : p.text2, letter);
+    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, dim ? p.text3 : p.text2, letter);
 }
 
 void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
@@ -163,7 +165,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     if (output)
     {
         dl.fill({x, 152, kW, 28}, p.surface2, tk::radiusXs);
-        dl.text(cx, 167, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption,
+        dl.text(cx, CapMid{166}, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption,
                 assigned ? p.text1 : p.text3, m.outAssign);
     }
     else
@@ -222,7 +224,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     dl.fill({x + 4, 572, kW - 8, 32}, m.mute ? theme::withOpacity(chip, 0.45f) : chip, tk::radiusXs);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    dl.text(cx, 589, Align::Centre, TextStyleId::BodyStrong, m.hasContent ? p.onAccent : p.text1, number);
+    dl.text(cx, CapMid{588}, Align::Centre, TextStyleId::BodyStrong, m.hasContent ? p.onAccent : p.text1, number);
     if (m.mute) // 10 lpx ✕ mute glyph on the chip
     {
         glyph::line(dl, chipR - 10, 576, chipR - 2, 584, 1.5f, p.text1);

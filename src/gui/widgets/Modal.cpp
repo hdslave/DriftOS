@@ -39,7 +39,7 @@ void Modal::build(DrawList& dl, const UiContext& ctx) const
         dl.stroke(b, p.borderStrong, 2);
         draw::hline(dl, b.x + 2, b.right() - 2, b.y + L::modalTitleH, p.border);
         const float cy = b.y + L::modalTitleH / 2;
-        dl.text(b.x + 32, cy, Align::Left, TextStyleId::Value, p.text1, title_);
+        dl.text(b.x + 32, CapMid{cy}, Align::Left, TextStyleId::Value, p.text1, title_);
         glyph::draw(dl, glyph::Kind::Close, b.right() - 40, cy - 12, theme::tk::sizeIcon, p.text2);
     }
     else

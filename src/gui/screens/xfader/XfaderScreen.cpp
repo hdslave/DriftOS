@@ -213,10 +213,10 @@ private:
             dl.fill(num, theme::trackColour(t + 1), tk::radiusXs);
             char n[4];
             std::snprintf(n, sizeof n, "%d", t + 1);
-            dl.text(num.x + num.w / 2, num.y + num.h / 2, Align::Centre, TextStyleId::Label, p.onAccent, n);
+            dl.text(num.x + num.w / 2, CapMid{num.y + num.h / 2}, Align::Centre, TextStyleId::Label, p.onAccent, n);
             dl.fill(badge, theme::withOpacity(ink, 0.15f), tk::radiusXs);
             dl.stroke(badge, ink, 1, tk::radiusXs);
-            dl.text(badge.x + badge.w / 2, badge.y + badge.h / 2, Align::Centre, TextStyleId::Label, ink,
+            dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Label, ink,
                     b ? "B" : "A");
             const auto& s = host_->state().tracks[static_cast<std::size_t>(t)];
             const auto name = s.name.empty() ? std::string_view("--") : s.name;
@@ -299,13 +299,13 @@ private:
         drawnEnabled_ = enabled;
         dl.fill(kEnableButton, enabled ? theme::withOpacity(p.accent, 0.18f) : p.surface2, tk::radiusS);
         dl.stroke(kEnableButton, enabled ? p.accent : p.borderStrong, 1, tk::radiusS);
-        dl.text(kEnableButton.x + kEnableButton.w / 2, kEnableButton.y + kEnableButton.h / 2, Align::Centre,
+        dl.text(kEnableButton.x + kEnableButton.w / 2, CapMid{kEnableButton.y + kEnableButton.h / 2}, Align::Centre,
                 TextStyleId::Label, enabled ? p.accent : p.text2, enabled ? "XFADER ON" : "XFADER OFF");
         const bool strip = get("xf.strip") >= 0.5f;
         drawnStrip_ = strip;
         dl.fill(kStripButton, strip ? theme::withOpacity(p.accent, 0.18f) : p.surface2, tk::radiusS);
         dl.stroke(kStripButton, strip ? p.accent : p.borderStrong, 1, tk::radiusS);
-        dl.text(kStripButton.x + kStripButton.w / 2, kStripButton.y + kStripButton.h / 2, Align::Centre,
+        dl.text(kStripButton.x + kStripButton.w / 2, CapMid{kStripButton.y + kStripButton.h / 2}, Align::Centre,
                 TextStyleId::Label, strip ? p.accent : p.text2, strip ? "STRIP XFADE" : "STRIP OFF");
         dl.text(kStripButton.x - 16, 418, Align::Right, TextStyleId::Caption, p.text2,
                 "DRAG \xC2\xB7 TAP A / B \xC2\xB7 KNOB 1");

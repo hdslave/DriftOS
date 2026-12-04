@@ -558,11 +558,13 @@ void Shell::updateFrameModels(double nowMs)
                     showDsp && dspHigh_,
                     state_.padMuteView,
                     muteModeSummary(),
-                    state_.cpuTemp.view()});
+                    state_.cpuTemp.view(),
+                    s.classicLayout});
     drawnPadMuteView_ = state_.padMuteView;
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
+    cb.classicLayout = s.classicLayout;
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;

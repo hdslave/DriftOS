@@ -37,6 +37,8 @@ struct ContextBarModel
     std::string_view presetCaption{}, presetName{}, presetOrigin{};
     bool presetModified = false, presetNone = false;
     std::string_view presetChip{}; // "" = the selected track's chip; else a neutral chip with this text (SEND, MST)
+    // The screen's ScreenSpec::classicLayout: in the Classic header slot A starts at the body's left edge.
+    bool classicLayout = false;
 };
 
 class ContextBar final : public Widget
@@ -63,9 +65,9 @@ public:
         PresetPrev, // ‹ the previous preset
         PresetNext  // › the next preset
     };
-    // The PRESET card's parts in slot E.
-    static RectF presetPrevRect() noexcept;
-    static RectF presetNextRect() noexcept;
+    // The PRESET card's parts in slot E (`classic`: in the palette's SP-16 Classic header, as hit()).
+    static RectF presetPrevRect(bool classic = false) noexcept;
+    static RectF presetNextRect(bool classic = false) noexcept;
     void set(const ContextBarModel& m) noexcept { model_ = m; }
     const ContextBarModel& model() const noexcept { return model_; }
     RectF bounds() const noexcept override;

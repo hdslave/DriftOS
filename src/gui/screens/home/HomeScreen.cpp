@@ -222,6 +222,7 @@ void registerHome(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = {},
                             .bodyComponent = "TrackTile",
                             .strip = kHomeStrip,
-                            .meter = "master"});
+                            .meter = "master",
+                            .classicLayout = true});
 }
 } // namespace gui::screens

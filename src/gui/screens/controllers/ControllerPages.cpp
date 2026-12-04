@@ -61,8 +61,9 @@ public:
         dl.fill({kX, 152, kW, 48}, p.surface1, tk::radiusM);
         dl.fill({kX, 192, kW, 8}, p.surface1);
         draw::hline(dl, kX, kX + kW, 200, p.border);
-        dl.text(kX + 24, 176, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, title_);
-        dl.text(kX + kW - 24, 176, Align::Right, TextStyleId::Body, p.text2, subtitle_);
+        dl.text(kX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
+                title_);
+        dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, subtitle_);
         const int n = std::min(static_cast<int>(rows_.size()) - first_, kVisible);
         for (int i = 0; i < n; ++i)
         {

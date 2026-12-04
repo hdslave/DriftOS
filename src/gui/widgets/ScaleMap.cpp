@@ -107,18 +107,18 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
         if (degree == m.selectedDegree) // the selected key (the manual's 1.6), white
         {
             dl.fill(c, p.text1, tk::radiusM);
-            dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, lab);
         }
         else if (! drums && floorMod(degree, degrees) == 0)
         {
             dl.fill(c, m.colour, tk::radiusM);
-            dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, lab);
         }
         else
         {
             dl.fill(c, p.surface2, tk::radiusM);
             dl.fill(c, theme::withOpacity(m.colour, p.hdslave ? 0.18f : 0.35f), tk::radiusM);
-            dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.text1, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.text1, lab);
         }
         if (! drums && degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption
         {

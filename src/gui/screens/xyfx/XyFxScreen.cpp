@@ -554,10 +554,10 @@ private:
             dl.fill(r, sel ? p.surface3 : p.surface2, tk::radiusS);
             if (sel)
                 dl.fill({r.x, r.y + 8, 3, r.h - 16}, p.accent, 1.5f);
-            dl.text(r.x + 16, r.y + r.h / 2, Align::Left, TextStyleId::Label, sel ? p.text1 : p.text2,
+            dl.text(r.x + 16, CapMid{r.y + r.h / 2}, Align::Left, TextStyleId::Label, sel ? p.text1 : p.text2,
                     v->effects[static_cast<std::size_t>(i)].label);
             if (sel && active())
-                dl.text(r.x + r.w - 14, r.y + r.h / 2, Align::Right, TextStyleId::Caption, p.accent, "ON");
+                dl.text(r.x + r.w - 14, CapMid{r.y + r.h / 2}, Align::Right, TextStyleId::Caption, p.accent, "ON");
         }
     }
 
@@ -619,7 +619,7 @@ private:
             if (ty < kPad.y + 8)
                 ty = fy + 22;
             dl.fill({tx, ty, w, 30}, p.surface3, tk::radiusS);
-            dl.text(tx + w / 2, ty + 15, Align::Centre, TextStyleId::Label, p.text1, tag);
+            dl.text(tx + w / 2, CapMid{ty + 15}, Align::Centre, TextStyleId::Label, p.text1, tag);
         }
     }
 
@@ -640,7 +640,8 @@ private:
         const std::string_view state = reverse ? "REVERSE" : on ? "ACTIVE" : get("xy.hold") >= 0.5f ? "HOLD" : "READY";
         const float bw = ctx.measure ? ctx.measure(TextStyleId::Caption, state) + 20 : 84;
         dl.fill({1144 - bw, 165, bw, 22}, reverse ? p.warn : on ? p.accent : p.surface3, tk::radiusXs);
-        dl.text(1144 - bw / 2, 176, Align::Centre, TextStyleId::Caption, reverse || on ? p.onAccent : p.text2, state);
+        dl.text(1144 - bw / 2, CapMid{176}, Align::Centre, TextStyleId::Caption, reverse || on ? p.onAccent : p.text2,
+                state);
         dl.text(896, 206, Align::Left, TextStyleId::Title, p.text1, e != nullptr ? e->name : std::string_view("--"));
         draw::hline(dl, 896, 1144, 228, p.border);
         const struct
@@ -653,9 +654,9 @@ private:
         {
             const auto& a = axes[i];
             dl.fill({896, a.y - 12, 24, 24}, p.surface3, tk::radiusXs);
-            dl.text(908, a.y, Align::Centre, TextStyleId::Caption, p.accent, a.axis);
-            dl.text(930, a.y, Align::Left, TextStyleId::Caption, p.text2, knobLabel(a.k));
-            dl.text(1144, a.y, Align::Right, TextStyleId::Label, p.text1, knobText(a.k, a.v, i));
+            dl.text(908, CapMid{a.y}, Align::Centre, TextStyleId::Caption, p.accent, a.axis);
+            dl.text(930, CapMid{a.y}, Align::Left, TextStyleId::Caption, p.text2, knobLabel(a.k));
+            dl.text(1144, CapMid{a.y}, Align::Right, TextStyleId::Label, p.text1, knobText(a.k, a.v, i));
         }
         drawOptions(dl, ctx);
         draw::hline(dl, 896, 1144, kOptLineY, p.border);
@@ -748,14 +749,16 @@ private:
             dl.fill(rr, on ? theme::withOpacity(p.warn, 0.22f) : p.surface2, tk::radiusS);
             if (on)
                 dl.stroke(rr, p.warn, 1, tk::radiusS);
-            dl.text(rr.x + 16, rr.y + rr.h / 2, Align::Left, TextStyleId::Label, on ? p.warn : p.text1, "REVERSE");
-            dl.text(rr.x + rr.w - 16, rr.y + rr.h / 2, Align::Right, TextStyleId::Label, on ? p.warn : p.text2,
+            dl.text(rr.x + 16, CapMid{rr.y + rr.h / 2}, Align::Left, TextStyleId::Label, on ? p.warn : p.text1,
+                    "REVERSE");
+            dl.text(rr.x + rr.w - 16, CapMid{rr.y + rr.h / 2}, Align::Right, TextStyleId::Label, on ? p.warn : p.text2,
                     on ? "ON" : "OFF");
             return;
         }
         if (e == nullptr || v == nullptr || e->optionCount == 0 || ! v->option)
         {
-            dl.text(896, kOptRow[0].y + kOptRow[0].h / 2, Align::Left, TextStyleId::Caption, p.text3, "NO OPTIONS");
+            dl.text(896, CapMid{kOptRow[0].y + kOptRow[0].h / 2}, Align::Left, TextStyleId::Caption, p.text3,
+                    "NO OPTIONS");
             return;
         }
         for (int i = 0; i < e->optionCount && i < kOptRows; ++i)
@@ -763,7 +766,7 @@ private:
             const auto& o = e->options[static_cast<std::size_t>(i)];
             const auto r = kOptRow[i];
             const float cy = r.y + r.h / 2, w = r.x + r.w - kOptSegX;
-            dl.text(r.x, cy, Align::Left, TextStyleId::Caption, p.text2, o.label);
+            dl.text(r.x, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text2, o.label);
             const int n = static_cast<int>(o.values.size()), cur = v->option(effect(), i);
             if (n <= 0)
                 continue;
@@ -778,8 +781,8 @@ private:
                     if (k == cur)
                         dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.accent, tk::radiusXs);
                     const auto label = o.values[static_cast<std::size_t>(k)];
-                    dl.text(sx + sw / 2, cy, Align::Centre, TextStyleId::Caption, k == cur ? p.onAccent : p.text1,
-                            label);
+                    dl.text(sx + sw / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption,
+                            k == cur ? p.onAccent : p.text1, label);
                 }
             }
             else // ‹ [value] ›: the arrows step, the value opens the list
@@ -792,7 +795,7 @@ private:
                 dl.fill(mid, p.surface3, tk::radiusS);
                 dl.text(left.x + left.w / 2, cy, Align::Centre, TextStyleId::Title, p.text1, "\xE2\x80\xB9");
                 dl.text(right.x + right.w / 2, cy, Align::Centre, TextStyleId::Title, p.text1, "\xE2\x80\xBA");
-                dl.text(mid.x + mid.w / 2, cy, Align::Centre, TextStyleId::Caption, p.text1,
+                dl.text(mid.x + mid.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, p.text1,
                         o.values[static_cast<std::size_t>(std::clamp(cur, 0, n - 1))]);
             }
         }

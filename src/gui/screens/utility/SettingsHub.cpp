@@ -69,9 +69,9 @@ public:
         dl.fill({kX, 152, kTitleW, 48}, p.surface2, tk::radiusM);
         dl.fill({kX, 192, kTitleW, 8}, p.surface2);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, 176, Align::Left, TextStyleId::Title, p.text1, title_);
+        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Title, p.text1, title_);
         note_.format("%d categories", kCount);
-        dl.text(kX + kTitleW - 24, 176, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
         for (int i = 0; i < kCount; ++i)
         {
             const auto& c = kCategories[static_cast<std::size_t>(i)];

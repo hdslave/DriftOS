@@ -53,14 +53,14 @@ inline void drawSourceButton(DrawList& dl, const UiContext& ctx, const RectF& r,
     }
     float x = x0;
     dl.fill({x, cy - 8, tagW, 16}, usb ? p.accentWeak : p.surface3, tk::radiusXs);
-    dl.text(x + tagW / 2, cy, Align::Centre, TextStyleId::Caption, dim(usb ? p.accent : p.text2), tag);
+    dl.text(x + tagW / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, dim(usb ? p.accent : p.text2), tag);
     x += tagW + 8;
     if (! m.present)
     {
         glyph::draw(dl, glyph::Kind::Caution, x, cy - 8, tk::sizeIconS, dim(p.warn));
         x += 22;
     }
-    dl.text(x, cy, Align::Left, TextStyleId::BodyStrong, dim(m.present ? p.text1 : p.warn), text);
+    dl.text(x, CapMid{cy}, Align::Left, TextStyleId::BodyStrong, dim(m.present ? p.text1 : p.warn), text);
     if (! tall)
         glyph::draw(dl, glyph::Kind::ChevronDown, r.right() - 24, cy - 8, tk::sizeIconS, dim(p.text2));
     if (m.focused)

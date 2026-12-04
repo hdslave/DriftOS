@@ -25,6 +25,20 @@ struct HeaderLayout
     {
         return {menuLeft + menuPitch * static_cast<float>(i), project.y, L::menuButtonW, project.h};
     }
+    // Slot E's boxes (the track's, the PRESET card, TRACK TYPE and BYPASS) at the keys' top and height.
+    constexpr RectF wide() const { return {L::slotE.x, project.y, L::slotE.w, project.h}; }
+    constexpr RectF trackType() const { return {L::trackTypeBox.x, project.y, L::trackTypeBox.w, project.h}; }
+    constexpr RectF bypass() const { return {L::bypassBox.x, project.y, L::bypassBox.w, project.h}; }
+    constexpr RectF presetNext() const
+    {
+        const auto r = wide();
+        return {r.x + r.w - 8 - 48, r.y + 8, 48, r.h - 16};
+    }
+    constexpr RectF presetPrev() const
+    {
+        const auto r = presetNext();
+        return {r.x - 8 - 48, r.y, r.w, r.h};
+    }
 };
 
 constexpr HeaderLayout normalHeader {L::slotA, L::slotB, L::slotC, L::slotD, L::menuX0, L::menuPitch};
@@ -33,12 +47,23 @@ constexpr HeaderLayout classicHeader {
     {29, 58, 113, 78}, {152, 58, 236, 78}, {398, 58, 236, 78}, {644, 58, 161, 78}, 806, 114};
 constexpr HeaderLayout classicMenuHeader {
     {29, 58, 113, 78}, {152, 58, 228, 78}, {390, 58, 192, 78}, {592, 58, 151, 78}, 752, L::menuPitch};
+// The Classic header over a body that keeps the 16 lpx margin (every screen but ScreenSpec::classicLayout's): slot A
+// reaches that margin, so the header and the body share a left edge. Its right edge and the other keys stay.
+constexpr HeaderLayout atMargin(HeaderLayout h) noexcept
+{
+    h.project = {L::slotA.x, h.project.y, h.project.x + h.project.w - L::slotA.x, h.project.h};
+    return h;
+}
+constexpr HeaderLayout classicMarginHeader = atMargin(classicHeader),
+                       classicMarginMenuHeader = atMargin(classicMenuHeader);
 
 const HeaderLayout& headerLayout(const ContextBarModel& model, bool classic) noexcept
 {
     const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
-    if (classic)
+    if (classic && model.classicLayout)
         return menu ? classicMenuHeader : classicHeader;
+    if (classic)
+        return menu ? classicMarginMenuHeader : classicMarginHeader;
     return menu ? menuHeader : normalHeader;
 }
 
@@ -57,30 +82,84 @@ void selectedBar(DrawList& dl, const tk::Palette& p, const RectF& r)
     dl.fill({r.x + tk::space[4], r.y, r.w - 2 * tk::space[4], 3}, p.accent, 1); // 2–3 lpx accent top bar
 }
 
-void splitItem(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const RectF& r, std::string_view capA,
-               std::string_view valA, std::string_view capB, std::string_view valB, bool selected, bool dim,
-               int pressedHalf)
+// The smaller (later in TextStyleId's order of sizes) of two styles: several texts drawn in one size take the one
+// in which they all fit.
+TextStyleId smaller(TextStyleId a, TextStyleId b) noexcept
+{
+    return theme::textStyle(a).size <= theme::textStyle(b).size ? a : b;
+}
+
+// A header key's two lines in each geometry: the caption's and the value's middle below the key's top, and the
+// value's well (Classic geometry: w = 0 in the token one, which has none) inset from the half key.
+struct KeyRows
+{
+    float captionMid, valueMid;
+    float wellInset, wellTop, wellH;
+};
+constexpr KeyRows tokenRows{18.5f, 49.0f, 0, 0, 0};     // the mockups' two lines (y + 20, y + 52 by their x-height)
+constexpr KeyRows stockRows{17.0f, 49.5f, 6, 32, 35};   // the stock display's black well
+constexpr KeyRows hdslaveRows{18.0f, 51.5f, 8, 34, 35}; // a recessed well under the caption
+constexpr const KeyRows& keyRows(const tk::Palette& p) noexcept
+{
+    return p.hdslave ? hdslaveRows : (p.classic ? stockRows : tokenRows);
+}
+
+// The type of the header's captions and of its readouts: one size for all of them, the largest in which every one
+// fits its half key (the caption) or its well (the readout).
+struct HeaderType
+{
+    TextStyleId caption, value;
+};
+
+struct SplitText
+{
+    std::string_view capA, valA, capB, valB;
+};
+
+HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLayout& slots, const SplitText& tempo,
+                      const SplitText& scene)
+{
+    const bool stock = p.classic && ! p.hdslave;
+    const auto& rows = keyRows(p);
+    const auto caption = [&](std::string_view text, float room)
+    {
+        return p.classic ? fitStyle(m, {TextStyleId::BodyStrong, TextStyleId::Label}, text, room)
+                         : fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, text, room);
+    };
+    const auto value = [&](std::string_view text, float room)
+    {
+        return stock ? fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, text, room)
+                     : fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, text, room);
+    };
+    // A caption keeps 6 lpx to the key's edge and to the divider; a readout 6 lpx to its well's sides.
+    const float tempoHalf = slots.tempo.w / 2, sceneHalf = slots.scene.w / 2, wells = 2 * rows.wellInset + 12;
+    HeaderType t{caption(tempo.capA, tempoHalf - 12), value(tempo.valA, tempoHalf - wells)};
+    t.caption = smaller(t.caption, caption(tempo.capB, tempoHalf - 12));
+    t.value = smaller(t.value, value(tempo.valB, tempoHalf - wells));
+    for (const auto text : {scene.capA, scene.capB})
+        t.caption = smaller(t.caption, caption(text, sceneHalf - 12));
+    for (const auto text : {scene.valA, scene.valB})
+        t.value = smaller(t.value, value(text, sceneHalf - wells));
+    return t;
+}
+
+void splitItem(DrawList& dl, const tk::Palette& p, const RectF& r, const SplitText& text, HeaderType type,
+               bool selected, bool dim, int pressedHalf)
 {
     draw::controlFace(dl, p, r, itemFill(p, selected, pressedHalf >= 0), tk::radiusM, selected);
     if (selected)
         selectedBar(dl, p, r);
     draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.hdslave ? p.border : p.borderStrong);
     const auto cap = dim ? p.text3 : p.text2, val = dim ? p.text3 : p.text1;
-    const bool stock = p.classic && ! p.hdslave;
-    const auto captionStyle = p.hdslave ? TextStyleId::ValueS : (stock ? TextStyleId::BodyStrong : TextStyleId::Label);
+    const auto& rows = keyRows(p);
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
-        const auto v = i == 0 ? valA : valB;
-        if (p.hdslave) // the value in a recessed well under its caption
-            dl.fill({cx - r.w / 4 + 8, r.y + 34, r.w / 2 - 16, 35}, p.surface1);
-        else if (p.classic) // the stock display's black well
-            dl.fill({cx - r.w / 4 + 6, r.y + 32, r.w / 2 - 12, 35}, p.bg, 2);
-        // Keep the four Classic readouts on one type scale, centred inside their wells.
-        dl.text(cx, r.y + (stock ? 19.2f : 20.0f), Align::Centre, captionStyle, cap, i == 0 ? capA : capB);
-        const auto style = stock ? fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, v, r.w / 2 - 24)
-                                 : fitStyle(m, {TextStyleId::ValueL, TextStyleId::Value}, v, r.w / 2 - 12);
-        dl.text(cx, r.y + (stock ? 52.8f : 52.0f), Align::Centre, style, val, v);
+        if (rows.wellH > 0) // HDSLAVE: surface-1, square; the stock display's: bg
+            dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
+                    p.hdslave ? p.surface1 : p.bg, p.hdslave ? 0 : 2);
+        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, i == 0 ? text.capA : text.capB);
+        dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
     }
 }
 
@@ -91,7 +170,7 @@ float badgeLeft(DrawList& dl, const tk::Palette& p, const TextMeasure& m, float 
     const float w = glyph ? 28.0f : (m ? m(TextStyleId::Label, text) : 9.0f * static_cast<float>(text.size())) + 16;
     const float x = right - w;
     dl.fill({x, y, w, 26}, p.surface3, tk::radiusXs);
-    dl.text(x + w / 2, y + 13, Align::Centre, TextStyleId::Label, ink, text);
+    dl.text(x + w / 2, CapMid{y + 13}, Align::Centre, TextStyleId::Label, ink, text);
     return x;
 }
 // A ‹ or › step button of the PRESET card (surface-3, a 2.5 lpx chevron).
@@ -103,28 +182,30 @@ void stepButton(DrawList& dl, const tk::Palette& p, const RectF& r, bool next, b
     glyph::line(dl, cx + 5 * d, cy, cx - 4 * d, cy + 9, 3, p.text1);
 }
 
-void presetCard(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const ContextBarModel& c)
+void presetCard(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const ContextBarModel& c,
+                const HeaderLayout& slots)
 {
-    const auto& r = L::slotE;
+    const auto r = slots.wide();
+    const float mid = r.y + r.h / 2; // the chip stands centred; the caption and the name about the middle
     const bool trackChip = c.presetChip.empty();
     const auto colour = trackChip ? theme::trackColour(c.track) : p.borderStrong;
     dl.fill(r, c.pressed == ContextBar::PresetCard ? p.surface3 : p.surface2, tk::radiusM);
     dl.stroke(r, colour, tk::borderTrackFrame, tk::radiusM);
     // The chip 40 × 40 at x + 16: the track's, or the bus's (neutral).
-    dl.fill({r.x + 16, r.y + 16, 40, 40}, trackChip ? colour : p.surface3, tk::radiusXs);
+    dl.fill({r.x + 16, mid - 20, 40, 40}, trackChip ? colour : p.surface3, tk::radiusXs);
     char number[8];
     std::snprintf(number, sizeof number, "%d", c.track);
     if (trackChip)
-        dl.text(r.x + 36, r.y + 37, Align::Centre, TextStyleId::Title, p.onAccent, number);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, p.onAccent, number);
     else
-        dl.text(r.x + 36, r.y + 37, Align::Centre, TextStyleId::Caption, p.text1, c.presetChip);
-    const auto prev = ContextBar::presetPrevRect(), next = ContextBar::presetNextRect();
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Caption, p.text1, c.presetChip);
+    const auto prev = slots.presetPrev(), next = slots.presetNext();
     stepButton(dl, p, prev, false, c.pressed == ContextBar::PresetPrev);
     stepButton(dl, p, next, true, c.pressed == ContextBar::PresetNext);
     const float x = r.x + 72, right = prev.x - 12;
     float captionRight = right;
     if (! c.presetOrigin.empty() && ! c.presetNone)
-        captionRight = badgeLeft(dl, p, m, right, r.y + 8, c.presetOrigin, p.text2, false) - 8;
+        captionRight = badgeLeft(dl, p, m, right, mid - 28, c.presetOrigin, p.text2, false) - 8;
     // The caption stops before the badge: a long one drops its "PRESET · " (the target alone, "SH-1 TEMPLATE"), then
     // is cut in the middle, in the smaller style.
     std::string_view caption = c.presetCaption;
@@ -134,30 +215,30 @@ void presetCard(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const 
             caption.remove_prefix(dot + 3);
     const auto captionStyle = fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, caption, captionW);
     char captionBuf[160];
-    dl.text(x, r.y + 21, Align::Left, captionStyle, p.text2,
+    dl.text(x, mid - 15, Align::Left, captionStyle, p.text2,
             TrackTile::middleTruncate(caption, captionW, captionStyle, m, captionBuf, sizeof captionBuf));
     // The name, with the modified mark after it in warn.
     const float starW = c.presetModified ? 20.0f : 0.0f;
     char buf[160];
     const auto name =
         TrackTile::middleTruncate(c.presetName, right - x - starW, TextStyleId::Title, m, buf, sizeof buf);
-    dl.text(x, r.y + 50, Align::Left, TextStyleId::Title, c.presetNone ? p.text3 : p.text1, name);
+    dl.text(x, mid + 14, Align::Left, TextStyleId::Title, c.presetNone ? p.text3 : p.text1, name);
     if (c.presetModified)
     {
         const float w = m ? m(TextStyleId::Title, name) : 12.0f * static_cast<float>(name.size());
-        dl.text(x + w + 5, r.y + 50, Align::Left, TextStyleId::Title, p.warn, "*");
+        dl.text(x + w + 5, mid + 14, Align::Left, TextStyleId::Title, p.warn, "*");
     }
 }
 } // namespace
 
-RectF ContextBar::presetNextRect() noexcept
+RectF ContextBar::presetNextRect(bool classic) noexcept
 {
-    return {L::slotE.x + L::slotE.w - 8 - 48, L::slotE.y + 8, 48, 56};
+    return (classic ? classicHeader : normalHeader).presetNext();
 }
 
-RectF ContextBar::presetPrevRect() noexcept
+RectF ContextBar::presetPrevRect(bool classic) noexcept
 {
-    return {L::slotE.x + L::slotE.w - 8 - 48 - 8 - 48, L::slotE.y + 8, 48, 56};
+    return (classic ? classicHeader : normalHeader).presetPrev();
 }
 
 RectF ContextBar::bounds() const noexcept
@@ -186,27 +267,28 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     else
         glyph::draw(dl, glyph::Kind::Project, slots.project.x + 40, slots.project.y + 22, tk::sizeIcon, p.text1);
 
-    splitItem(dl, p, ctx.measure, slots.tempo, "BPM", m.bpm, "QUANTIZE", m.quantize, false, false,
-              m.pressed == Bpm || m.pressed == Quantize ? 0 : -1);
-    splitItem(dl, p, ctx.measure, slots.scene, "SCENE", m.scene, "PATTERN", m.pattern, m.sceneSelected, m.sceneDimmed,
+    const SplitText tempo{"BPM", m.bpm, "QUANTIZE", m.quantize}, scene{"SCENE", m.scene, "PATTERN", m.pattern};
+    const auto type = headerType(p, ctx.measure, slots, tempo, scene);
+    splitItem(dl, p, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize ? 0 : -1);
+    splitItem(dl, p, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
               m.pressed == Scene || m.pressed == Pattern ? 0 : -1);
-    const float readoutX = slots.position.x + (p.classic ? 5 : 8);
-    const float readoutW = slots.position.x + slots.position.w - readoutX;
-    dl.text(readoutX, p.classic ? 77 : L::captionY, Align::Left,
-            p.classic ? TextStyleId::Body
+    // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs.
+    const auto& rows = keyRows(p);
+    const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
+    dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
+            p.classic ? fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
+                                 "BAR:BEAT:STEP", readoutW)
                       : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP", readoutW),
             p.text2, "BAR:BEAT:STEP");
-    const bool classic = p.classic && ! p.hdslave;
     const auto positionStyle =
-        classic ? fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.position, readoutW)
-                : fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, m.position,
-                           readoutW);
-    dl.text(readoutX, p.classic ? 111 : L::valueY, Align::Left, positionStyle, m.playing ? p.play : p.text1,
-            m.position);
+        smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},
+                                     m.position, readoutW));
+    dl.text(readoutCx, CapMid{slots.position.y + rows.valueMid}, Align::Centre, positionStyle,
+            m.playing ? p.play : p.text1, m.position);
 
     if (m.preset)
     {
-        presetCard(dl, p, ctx.measure, m);
+        presetCard(dl, p, ctx.measure, m, slots);
         return;
     }
     switch (m.kind)
@@ -242,47 +324,51 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     }
     case ContextBarKind::TrackContext:
     {
-        const auto& r = L::slotE;
+        // One line about the box's middle: the chip, the name and the badges.
+        const auto r = slots.wide();
+        const float mid = r.y + r.h / 2;
         const auto colour = theme::trackIndicator(p, m.track);
         dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, tk::radiusM);
         dl.stroke(r, colour, tk::borderTrackFrame, tk::radiusM);
         // TrackChip 40 × 40 at x + 16.
-        dl.fill({r.x + 16, r.y + 16, 40, 40}, colour, tk::radiusXs);
+        dl.fill({r.x + 16, mid - 20, 40, 40}, colour, tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", m.track);
-        dl.text(r.x + 36, r.y + 37, Align::Centre, TextStyleId::Title, p.onAccent, number);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, p.onAccent, number);
         float nameX = r.x + 72;
         if (m.missing) // ⚠ before the name (popups-and-feedback.md "Missing-sample warning")
         {
-            glyph::draw(dl, glyph::Kind::Caution, nameX, r.y + 28, tk::sizeIconS, p.warn);
+            glyph::draw(dl, glyph::Kind::Caution, nameX, mid - 8, tk::sizeIconS, p.warn);
             nameX += 24;
         }
         float right = r.x + r.w - 16;
         if (! m.loopGlyph.empty())
-            right = badgeLeft(dl, p, ctx.measure, right, r.y + 23, m.loopGlyph, colour, true) - 6;
+            right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.loopGlyph, colour, true) - 6;
         if (! m.stretchBadge.empty())
-            right = badgeLeft(dl, p, ctx.measure, right, r.y + 23, m.stretchBadge, p.text2, false) - 6;
+            right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.stretchBadge, p.text2, false) - 6;
         if (! m.typeBadge.empty())
-            right = badgeLeft(dl, p, ctx.measure, right, r.y + 23, m.typeBadge, p.text2, false) - 6;
+            right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.typeBadge, p.text2, false) - 6;
         const auto name = m.trackName.empty() ? std::string_view("No sample") : m.trackName;
-        TrackTile::drawName(dl, ctx, nameX, r.y + 36, right - 8 - nameX, TextStyleId::Title,
+        TrackTile::drawName(dl, ctx, nameX, mid, right - 8 - nameX, TextStyleId::Title,
                             m.trackName.empty() ? p.text3 : p.text1, name);
         break;
     }
     case ContextBarKind::TrackTypeBypass:
     {
-        const auto& t = L::trackTypeBox;
-        const bool stock = p.classic && ! p.hdslave;
+        // TRACK TYPE: a key like the header's, its caption and its value on their rows (the Classic geometry's value
+        // in the same well).
+        const auto t = slots.trackType();
         draw::controlFace(dl, p, t, m.pressed == TrackType ? p.surface3 : p.surface2, tk::radiusM);
-        dl.text(t.x + t.w / 2, p.hdslave ? 77 : t.y + (stock ? 17 : 20), Align::Centre,
-                p.hdslave ? TextStyleId::Body : TextStyleId::Label, p.text2, "TRACK TYPE");
-        if (p.classic)
-            dl.fill({t.x + 6, t.y + 32, t.w - 12, 35}, p.hdslave ? p.surface1 : p.bg, 2);
-        dl.text(t.x + t.w / 2, p.hdslave ? 111 : t.y + (stock ? 50 : 52), Align::Centre,
-                fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType, t.w - 16), p.text1,
-                m.trackType);
+        if (rows.wellH > 0)
+            dl.fill({t.x + rows.wellInset, t.y + rows.wellTop, t.w - 2 * rows.wellInset, rows.wellH},
+                    p.hdslave ? p.surface1 : p.bg, p.hdslave ? 0 : 2);
+        dl.text(t.x + t.w / 2, CapMid{t.y + rows.captionMid}, Align::Centre, type.caption, p.text2, "TRACK TYPE");
+        dl.text(t.x + t.w / 2, CapMid{t.y + rows.valueMid}, Align::Centre,
+                smaller(type.value, fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType,
+                                             t.w - 2 * rows.wellInset - 12)),
+                p.text1, m.trackType);
         // BYPASS: a Toggle-styled item, warn LED bar when active (a bypassed track is a caution state).
-        const auto& b = L::bypassBox;
+        const auto b = slots.bypass();
         draw::controlFace(dl, p, b, m.pressed == Bypass ? p.surface3 : p.surface2, tk::radiusS);
         dl.fill({b.x + 16, b.y + 8, b.w - 32, 4}, m.bypass ? p.warn : p.borderStrong, 2);
         dl.text(b.x + b.w / 2, b.y + b.h / 2 + 4, Align::Centre, TextStyleId::Label, p.text1, "BYPASS");
@@ -306,11 +392,11 @@ ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
         return Position;
     if (model_.preset)
     {
-        if (in(presetPrevRect(), x, y))
+        if (in(slots.presetPrev(), x, y))
             return PresetPrev;
-        if (in(presetNextRect(), x, y))
+        if (in(slots.presetNext(), x, y))
             return PresetNext;
-        return in(L::slotE, x, y) ? PresetCard : None;
+        return in(slots.wide(), x, y) ? PresetCard : None;
     }
     switch (model_.kind)
     {
@@ -320,13 +406,13 @@ ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
                 return static_cast<Item>(Menu0 + i);
         break;
     case ContextBarKind::TrackContext:
-        if (in(L::slotE, x, y))
+        if (in(slots.wide(), x, y))
             return TrackBox;
         break;
     case ContextBarKind::TrackTypeBypass:
-        if (in(L::trackTypeBox, x, y))
+        if (in(slots.trackType(), x, y))
             return TrackType;
-        if (in(L::bypassBox, x, y))
+        if (in(slots.bypass(), x, y))
             return Bypass;
         break;
     case ContextBarKind::None:

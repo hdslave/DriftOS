@@ -839,13 +839,13 @@ private:
             if (w <= 0)
                 w = textW(text) + 16;
             dl.fill({x, 173, w, 22}, fill, tk::radiusXs);
-            dl.text(x + w / 2, 185, Align::Centre, TextStyleId::Caption, ink, text);
+            dl.text(x + w / 2, CapMid{184}, Align::Centre, TextStyleId::Caption, ink, text);
             return x + w + 6;
         };
         dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", t);
-        dl.text(48, 185, Align::Centre, TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
+        dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
         float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, p.onAccent, 0);
         if (mode_ == 0 && s.hasContent)
         {
@@ -917,11 +917,11 @@ private:
         const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
         if (w("MUTE") + w(mode) + 20 <= r.w)
         {
-            dl.text(r.x + 8, cy, Align::Left, TextStyleId::Caption, p.text3, "MUTE");
-            dl.text(r.x + r.w - 8, cy, Align::Right, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
+            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, "MUTE");
+            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         }
         else
-            dl.text(r.x + r.w / 2, cy, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
+            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         if (focus_ == kMuteItem)
             draw::focusRing(dl, p, r, tk::radiusS);
     }
@@ -947,7 +947,7 @@ private:
             {
                 dl.text(r.x + 80, 184, Align::Centre, TextStyleId::Caption, p.text2, a.label);
                 dl.fill({r.x + 12, 198, 136, 32}, p.surface1, tk::radiusS);
-                dl.text(r.x + 80, 214, Align::Centre, TextStyleId::ValueS, p.text1, valueOf(slot, a));
+                dl.text(r.x + 80, CapMid{214}, Align::Centre, TextStyleId::ValueS, p.text1, valueOf(slot, a));
             }
             if (focused)
             {
@@ -987,7 +987,8 @@ private:
         const std::string_view tag = usb ? "USB" : "INT";
         const float tw = (ctx.measure ? ctx.measure(TextStyleId::Caption, tag) : 24.0f) + 12;
         dl.fill({r.right() - 12 - tw, 173, tw, 16}, usb ? p.accentWeak : p.surface3, tk::radiusXs);
-        dl.text(r.right() - 12 - tw / 2, 181, Align::Centre, TextStyleId::Caption, usb ? p.accent : p.text2, tag);
+        dl.text(r.right() - 12 - tw / 2, CapMid{181}, Align::Centre, TextStyleId::Caption, usb ? p.accent : p.text2,
+                tag);
         const RectF box {r.x + 12, 192, 136, 42};
         dl.fill(box, p.surface1, tk::radiusS);
         std::string_view device = "LINE IN";
@@ -1102,7 +1103,7 @@ private:
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);
         const float cy = r.y + r.h / 2;
-        dl.text(r.x + 24, cy, Align::Left, TextStyleId::Label, p.text1, "MOTION");
+        dl.text(r.x + 24, CapMid{cy}, Align::Left, TextStyleId::Label, p.text1, "MOTION");
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
         const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) : 0;
@@ -1115,7 +1116,8 @@ private:
         else
             motionText_.format("%d PARAM%s \xC2\xB7 %d STEP%s", params, params == 1 ? "" : "S", steps,
                                steps == 1 ? "" : "S");
-        dl.text(r.x + 128, cy, Align::Left, TextStyleId::Caption, params == 0 ? p.text3 : p.text2, motionText_.view());
+        dl.text(r.x + 128, CapMid{cy}, Align::Left, TextStyleId::Caption, params == 0 ? p.text3 : p.text2,
+                motionText_.view());
         // The steps holding motion, across the pattern.
         const float x0 = r.x + 360, w = r.w - 360 - 200;
         dl.fill({x0, cy - 1, w, 2}, p.border);
@@ -1128,7 +1130,7 @@ private:
         }
         const bool rec = trackFlag(*host_, "track.motionRec", state().selectedTrack);
         dl.fill({r.right() - 176, cy - 4, 8, 8}, rec ? p.rec : p.borderStrong, 4);
-        dl.text(r.right() - 160, cy, Align::Left, TextStyleId::Caption, rec ? p.rec : p.text3,
+        dl.text(r.right() - 160, CapMid{cy}, Align::Left, TextStyleId::Caption, rec ? p.rec : p.text3,
                 rec ? "REC ENABLED" : "REC DISABLED");
         dl.text(r.right() - 24, cy, Align::Right, TextStyleId::Label, p.text2, "\xE2\x80\xBA"); // ›
         if (focus_ == kMotionItem)

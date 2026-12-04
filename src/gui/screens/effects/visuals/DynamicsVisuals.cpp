@@ -170,7 +170,7 @@ public:
         const auto src = model_.sourceColour != 0 ? model_.sourceColour : ink(model_, p);
         dl.text(120, zone_.y + 22, Align::Centre, TextStyleId::Caption, p.text2, "SOURCE TRIGGER");
         dl.fill({100, zone_.y + 48, 40, 40}, src, 6);
-        dl.text(120, zone_.y + 68, Align::Centre, TextStyleId::Label, p.bg, number_.view());
+        dl.text(120, CapMid{zone_.y + 68}, Align::Centre, TextStyleId::Label, p.bg, number_.view());
         const bool flash = ctx.nowMs - model_.lastTriggerMs < kFlashMs;
         dl.stroke({96, zone_.y + 44, 48, 48}, flash ? p.text1 : src, 2, 6);
         dl.text(120, zone_.y + 112, Align::Centre, TextStyleId::Caption, p.text3, "flashes on hit");
@@ -179,7 +179,7 @@ public:
         {
             const float y = gy0() + (gy1() - gy0()) * 0.5f * static_cast<float>(v);
             hline(dl, gx0(), gx1(), y, p.border);
-            dl.text(gx0() - 8, y, Align::Right, TextStyleId::Caption, p.text3, marks[v]);
+            dl.text(gx0() - 8, CapMid{y}, Align::Right, TextStyleId::Caption, p.text3, marks[v]);
         }
         shape_.emit(dl, ink(model_, p), 0);
         // The dot rides the live envelope along the release (idle: halfway down the release, as drawn in the spec).

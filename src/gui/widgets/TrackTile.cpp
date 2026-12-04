@@ -39,7 +39,7 @@ float badge(DrawList& dl, const UiContext& ctx, float x, float y, std::string_vi
     if (w <= 0)
         w = textW(ctx, style, text) + (ctx.palette.hdslave ? 12 : 16);
     dl.fill({x, y + 12, w, 28}, fill, tk::radiusXs);
-    dl.text(x + w / 2, y + 26, Align::Centre, style, ink, text);
+    dl.text(x + w / 2, CapMid{y + 26}, Align::Centre, style, ink, text);
     return x + w + 6;
 }
 
@@ -75,7 +75,7 @@ void playbackBadge(DrawList& dl, RectF r, std::uint32_t fill, std::uint32_t ink,
             dl.fill({cx - 10.0f - i, cy - 6.5f + i * 1.6f, 2.0f + 2 * i, 1.6f}, ink);
     }
     else if (! mode.empty())
-        dl.text(cx, cy, Align::Centre, TextStyleId::ValueS, ink, mode);
+        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::ValueS, ink, mode);
 }
 
 std::uint32_t meterSegment(const tk::Palette& p, int segment, float db, bool muted)
@@ -106,7 +106,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
             dl.fill({x, chip.y, width, chip.h}, fill, 1);
             const auto style = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption},
                                         label, width - 12);
-            dl.text(x + width / 2, chip.y + chip.h / 2, Align::Centre, style, p.onAccent, label);
+            dl.text(x + width / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, style, p.onAccent, label);
             x += width + 2;
         };
         segment(m.velBadge, 67, p.text2);
@@ -124,7 +124,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
         const auto style = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::BodyStrong, TextStyleId::Body},
                                     label, width - 6 * kPanelPixel - gaps * tracking);
         dl.fill({x, chip.y, width, chip.h}, fill, 1);
-        dl.text(x + width / 2, chip.y + chip.h / 2 + kPanelPixel, Align::Centre, style, p.onAccent, label, tracking);
+        dl.text(x + width / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, style, p.onAccent, label, tracking);
         x += width + kPanelPixel;
     };
     homeLabel(s.typeBadge, strip);
@@ -244,7 +244,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     if (! stock)
     {
         draw::labelPlate(dl, p, plate, s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true));
-        dl.text(plate.x + plate.w / 2, b.y + 26, Align::Centre,
+        dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre,
                 p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
     }
 

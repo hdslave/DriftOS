@@ -197,7 +197,10 @@ void handle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view letter
 {
     const auto& p = ctx.palette;
     dl.fill(r, p.surface3, tk::radiusXs);
-    dl.text(r.x + 14, r.y + (inf ? 11 : 15), Align::Centre, TextStyleId::Label, p.text1, letter);
+    if (inf)
+        dl.text(r.x + 14, r.y + 11, Align::Centre, TextStyleId::Label, p.text1, letter);
+    else
+        dl.text(r.x + 14, CapMid{r.y + 14}, Align::Centre, TextStyleId::Label, p.text1, letter);
     if (inf)
         dl.text(r.x + 14, r.y + 22, Align::Centre, TextStyleId::Caption, p.text2, "\xE2\x88\x9E");
     if (focused)

@@ -232,7 +232,7 @@ public:
             text_.format("%.1f", *value_);
         else
             text_.set("---");
-        dl.text(field.x + field.w / 2, field.y + field.h / 2, Align::Centre, TextStyleId::Display,
+        dl.text(field.x + field.w / 2, CapMid{field.y + field.h / 2}, Align::Centre, TextStyleId::Display,
                 value_ ? p.text1 : p.text2, text_.view());
         dl.text(field.x + field.w - 32, field.y + 24, Align::Centre, TextStyleId::Title, p.text2, "+");
         dl.text(field.x + field.w - 32, field.y + field.h - 24, Align::Centre, TextStyleId::Title, p.text2,
@@ -1220,7 +1220,7 @@ private:
             bpm_.format("%.1f", static_cast<double>(sceneBpmValue));
         else
             bpm_.set("---");
-        dl.text(kSlot4.x + 96, kSlot4.y + 50, Align::Centre, TextStyleId::BodyStrong, p.text2, bpm_.view());
+        dl.text(kSlot4.x + 96, CapMid{kSlot4.y + 50}, Align::Centre, TextStyleId::BodyStrong, p.text2, bpm_.view());
         Button::draw(dl, ctx, kSlot5, {"FILE"});
     }
 
@@ -1302,7 +1302,8 @@ private:
             const float ry = kRowY0 + static_cast<float>(t - 1) * kRowH;
             const bool has = state_->tracks[static_cast<std::size_t>(t - 1)].hasContent;
             dl.fill({232, ry + 2, 32, 14}, has ? theme::trackColour(p, t) : theme::trackColour(p, t, true), 3);
-            dl.text(248, ry + 9, Align::Centre, TextStyleId::Caption, has ? p.onAccent : p.text1, kNumbers[t - 1]);
+            dl.text(248, CapMid{ry + 9}, Align::Centre, TextStyleId::Caption, has ? p.onAccent : p.text1,
+                    kNumbers[t - 1]);
             if (t % 2 == 0)
                 dl.fill({kGx, ry, 960, kRowH}, theme::withOpacity(p.surface2, 0.35f));
         }

@@ -138,7 +138,8 @@ void drawScale(DrawList& dl, const UiContext& ctx, float right, float top, float
         const char* text;
     } labels[] = {{3, "3"}, {0, "0"}, {-10, "-10"}, {-20, "-20"}, {-30, "-30"}, {-40, "-40"}, {-50, "-50"}};
     for (const auto& l : labels)
-        dl.text(right, meterY(l.db, top, bottom), Align::Right, TextStyleId::Caption, ctx.palette.text3, l.text);
+        dl.text(right, CapMid{meterY(l.db, top, bottom)}, Align::Right, TextStyleId::Caption, ctx.palette.text3,
+                l.text);
     dl.text(right, bottom + 6, Align::Right, TextStyleId::Caption, ctx.palette.text3, "\xE2\x88\x92\xE2\x88\x9E");
 }
 } // namespace
@@ -241,7 +242,7 @@ void Meter::drawClassicBusPair(DrawList& dl, const UiContext& ctx, const MeterMo
         std::snprintf(text, sizeof text, "%d", db);
         const auto y = mixerLevelY(static_cast<float>(db), masterWell.y + kClassicPadding,
                                 masterWell.bottom() - kClassicPadding);
-        dl.text(masterWell.x - 8, y, Align::Right, TextStyleId::ValueS, ctx.palette.text2, text);
+        dl.text(masterWell.x - 8, CapMid{y + 0.8f}, Align::Right, TextStyleId::ValueS, ctx.palette.text2, text);
         dl.fill({masterWell.x - 6.4f, y, 3.2f, 1.6f}, ctx.palette.borderStrong);
     }
 }
@@ -301,7 +302,7 @@ void Meter::peakReadout(DrawList& dl, const UiContext& ctx, float cx, float cy, 
         if (holdDb > -3.0f && ! dim)
             ink = p.warn;
     }
-    dl.text(cx, cy, Align::Centre, TextStyleId::Caption, ink, text);
+    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, text);
 }
 
 MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const UiState* state, double nowMs) noexcept
@@ -339,7 +340,7 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
             char label[8];
             std::snprintf(label, sizeof label, "%d", db);
             const float y = meterY(static_cast<float>(db), top, bottom, m.topDb);
-            dl.text(x + 25, y, Align::Right, TextStyleId::Body, ctx.palette.text2, label);
+            dl.text(x + 25, CapMid{y + 0.5f}, Align::Right, TextStyleId::Body, ctx.palette.text2, label);
             dl.fill({x + 29, y, 5, 1}, ctx.palette.borderStrong);
         }
         drawBars(dl, ctx, x + 38, top, bottom, 16, m);

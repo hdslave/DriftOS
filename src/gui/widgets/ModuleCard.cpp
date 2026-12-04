@@ -182,7 +182,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     {
         dl.fill(t, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
         dl.fill({r.x + r.w - 80, r.y + kH - 30, 68, 22}, p.warn, tk::radiusXs);
-        dl.text(r.x + r.w - 46, r.y + kH - 18, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
+        dl.text(r.x + r.w - 46, CapMid{r.y + kH - 19}, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
     }
     if (m.bypassable)
         dashedRect(dl, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn);

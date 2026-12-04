@@ -647,7 +647,7 @@ void PresetBrowser::build(DrawList& dl, const UiContext& ctx) const
             const auto origin = originOf(info_.origin);
             const float w = (ctx.measure ? ctx.measure(TextStyleId::Label, origin) : 9.0f * 7) + 16;
             dl.fill({card.x + 20, card.y + 96, w, 26}, p.surface3, tk::radiusXs);
-            dl.text(card.x + 20 + w / 2, card.y + 109, Align::Centre, TextStyleId::Label,
+            dl.text(card.x + 20 + w / 2, CapMid{card.y + 109}, Align::Centre, TextStyleId::Label,
                     info_.origin == PresetKind::User ? p.accent : p.text2, origin);
         }
         if (info_.modified)
