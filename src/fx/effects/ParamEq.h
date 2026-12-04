@@ -26,6 +26,9 @@ public:
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override;
     void process(float* left, float* right, const ProcessContext&) noexcept override;
+    // The reference: every band one after the other with the scalar kernel. process() runs the bands two at a time
+    // with the vector ones and gives the same bits (tests/unit/fx/test_fx_channeleq.cpp).
+    void processScalar(float* left, float* right) noexcept;
 
 private:
     struct Band
@@ -36,6 +39,7 @@ private:
 
     void design(int index) noexcept;
     bool idleTail() noexcept;
+    template <bool Vector> void run(float* left, float* right) noexcept;
 
     double sampleRate_ = 44100.0;
     std::array<Band, kBands> bands_ {};

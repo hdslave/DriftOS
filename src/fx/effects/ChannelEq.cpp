@@ -193,8 +193,9 @@ bool ChannelEq::idleTail() noexcept
     return true;
 }
 
-void ChannelEq::process(float* left, float* right, const ProcessContext&) noexcept
+template <bool Vector> void ChannelEq::run(float* left, float* right) noexcept
 {
+    using dsp::strip::Svf;
     constexpr int n = base::kBlockFrames;
     if (dsp::strip::silent(left, right, n) && idleTail())
         return; // idle: zeros in, zeros out
@@ -208,11 +209,30 @@ void ChannelEq::process(float* left, float* right, const ProcessContext&) noexce
         changed = midQ_.step() || changed;
         if (changed || cutsChanged())
             design();
+        Svf* active[kStages]; // the stages that are on, in their order
+        int count = 0;
         for (auto& b : band_)
             if (b.on)
-                b.process(left + s, right + s, dsp::strip::kSub);
+                active[count++] = &b;
+        if (Vector)
+            Svf::cascade(active, count, left + s, right + s, dsp::strip::kSub);
+        else
+            Svf::cascadeScalar(active, count, left + s, right + s, dsp::strip::kSub);
     }
-    out_.apply(left, right, n);
+    if (Vector)
+        out_.apply(left, right, n);
+    else
+        out_.applyScalar(left, right, n);
+}
+
+void ChannelEq::process(float* left, float* right, const ProcessContext&) noexcept
+{
+    run<true>(left, right);
+}
+
+void ChannelEq::processScalar(float* left, float* right) noexcept
+{
+    run<false>(left, right);
 }
 } // namespace fx
 

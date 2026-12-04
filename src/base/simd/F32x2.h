@@ -77,6 +77,38 @@ APP_ALWAYS_INLINE F32x2 operator- (F32x2 a, F32x2 b) noexcept { return sub(a, b)
 APP_ALWAYS_INLINE F32x2 operator* (F32x2 a, F32x2 b) noexcept { return mul(a, b); }
 APP_ALWAYS_INLINE F32x2 operator* (F32x2 a, float s) noexcept { return mul(a, F32x2::splat(s)); }
 
+// Two F32x2 as the low (lanes 0, 1) and high (lanes 2, 3) halves of one F32x4, and back.
+APP_ALWAYS_INLINE F32x4 join(F32x2 low, F32x2 high) noexcept
+{
+#if APP_SIMD_NEON
+    return {vcombine_f32(low.v, high.v)};
+#elif APP_SIMD_SSE2
+    return {_mm_movelh_ps(low.v, high.v)};
+#else
+    return {{low.v[0], low.v[1], high.v[0], high.v[1]}};
+#endif
+}
+APP_ALWAYS_INLINE F32x2 lowHalf(F32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    return {vget_low_f32(a.v)};
+#elif APP_SIMD_SSE2
+    return {_mm_movelh_ps(a.v, _mm_setzero_ps())};
+#else
+    return {{a.v[0], a.v[1]}};
+#endif
+}
+APP_ALWAYS_INLINE F32x2 highHalf(F32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    return {vget_high_f32(a.v)};
+#elif APP_SIMD_SSE2
+    return {_mm_movehl_ps(_mm_setzero_ps(), a.v)};
+#else
+    return {{a.v[2], a.v[3]}};
+#endif
+}
+
 // x where |x| ≥ limit (limit > 0), else +0: a recursive filter's guard `if (fabs(y) < limit) y = 0`. A NaN stays.
 APP_ALWAYS_INLINE F32x2 zeroBelow(F32x2 x, F32x2 limit) noexcept
 {
