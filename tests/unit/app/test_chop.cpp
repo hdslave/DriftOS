@@ -880,3 +880,78 @@ TEST_CASE("CHOP confirms track replacement and loads a persistent chain or kit i
     CHECK(document.bus().project().scenes[1].tracks[kit ? 0 : 3].playback == playback);
     CHECK(document.bus().project().scenes[1].tracks[kit ? 0 : 3].slices == slices);
 }
+
+TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter than an engine frame", "[chop]")
+{
+    // 47999 and 48000 source frames both round up to engine frame 44100, and the last start rounds up to the end.
+    Recording recording;
+    constexpr int rate = 48000, part = 47999;
+    {
+        std::vector<float> audio(4 * part, 0.25f);
+        std::fill(audio.begin() + part, audio.begin() + 2 * part, 0.0f);
+        std::fill(audio.begin() + 3 * part, audio.end(), 0.0f);
+        platform::shared::WavWriter wav;
+        REQUIRE(wav.open(recording.input.string(), rate, 1, platform::shared::WavSampleFormat::Float32));
+        REQUIRE(wav.write(audio));
+        REQUIRE(wav.close());
+    }
+    app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [&] { return document.bundle(); });
+    app::AppContext context;
+    context.document = &document;
+    context.samples = &samples;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    shell.state().selectedTrack = 4;
+    double now = 0;
+    auto turn = [&](int n) {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(n)}, ++now);
+    };
+    auto push = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now); };
+    auto back = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now); };
+    auto visible = [&](std::string_view label) {
+        gui::DrawList draw;
+        host.router().frame(++now);
+        shell.frame(draw, now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        });
+    };
+    auto wait = [&](auto ready) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! ready() && std::chrono::steady_clock::now() < until)
+        {
+            samples.frame();
+            host.router().frame(++now);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return ready();
+    };
+    REQUIRE(host.context().openChop(recording.input));
+    turn(1); push(); turn(-12); push(); // four equal slices
+    turn(10); push(); turn(1); push();  // AFTER EXPORT: LOAD TO TRACK
+    turn(-1); push();                   // EDIT SLICES
+    REQUIRE(wait([&] { return visible("WAVEFORM"); }));
+    turn(2); push();                    // first slice
+    REQUIRE(visible("EDIT SLICE"));
+    turn(4); push();                    // PROCESS TARGET: ALL
+    turn(12); push();                   // TRIM SILENCE for every slice
+    turn(12);
+    REQUIRE(visible("TRIM SILENCE   ON"));
+    back();
+    turn(1); push();                    // EXPORT ALL
+    REQUIRE(visible("LOAD TO TRACK"));
+    turn(1); push();                    // confirm
+    REQUIRE(wait([&] { return ! document.bus().project().samples.empty(); }));
+    const auto& track = document.bus().project().scenes[0].tracks[3];
+    REQUIRE_FALSE(track.playback.sample.empty());
+    const auto grid = domain::slice::slicePoints(track.slices, track.playback.length);
+    REQUIRE(grid.count == 4);
+    CHECK(grid.start(0) == 0);
+    CHECK(grid.start(1) == 44100); // exact: the first slice keeps all of its audio
+    CHECK(grid.start(2) == 44101); // one frame after the silent slice's rounded start
+    CHECK(grid.start(3) < track.playback.length);
+    REQUIRE(document.bus().undo());
+    CHECK(document.bus().project().scenes[0].tracks[3].playback.sample.empty());
+}

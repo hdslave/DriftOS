@@ -773,17 +773,25 @@ private:
                 const auto& starts = batch->output.chainStarts;
                 if (! starts.empty())
                 {
-                    grid.emplace();
-                    grid->gridCount = static_cast<int>(starts.size());
-                    std::int64_t previous = -1;
+                    // Each start rounds up to the engine rate. A slice of one source frame (a silent slice after
+                    // TRIM SILENCE) can round onto its neighbour's frame or past the end: such boundaries move by one
+                    // engine frame so every slice keeps at least one. Only a chain with fewer frames than slices fails.
+                    const auto count = static_cast<std::int64_t>(starts.size());
+                    if (count > load.frames)
+                        return self->finishChopLoad(batch, "Slices exported. A slice is shorter than one engine frame.");
+                    std::vector<std::int64_t> at(starts.size());
                     for (std::size_t i = 0; i < starts.size(); ++i)
                     {
-                        const auto at = static_cast<std::int64_t>(std::ceil(static_cast<double>(starts[i]) * base::kEngineRate / batch->output.rate));
-                        if (at <= previous || at >= load.frames)
-                            return self->finishChopLoad(batch, "Slices exported. A slice is shorter than one engine frame.");
-                        grid->grids.insert(grid->grids.end(), {static_cast<std::int64_t>(i), at});
-                        previous = at;
+                        at[i] = static_cast<std::int64_t>(std::ceil(static_cast<double>(starts[i]) * base::kEngineRate / batch->output.rate));
+                        if (i > 0)
+                            at[i] = std::max(at[i], at[i - 1] + 1);
                     }
+                    for (std::size_t i = starts.size(); i-- > 0;)
+                        at[i] = std::min(at[i], i + 1 < starts.size() ? at[i + 1] - 1 : load.frames - 1);
+                    grid.emplace();
+                    grid->gridCount = static_cast<int>(count);
+                    for (std::size_t i = 0; i < starts.size(); ++i)
+                        grid->grids.insert(grid->grids.end(), {static_cast<std::int64_t>(i), at[i]});
                 }
                 const int offset = batch->output.trackFiles[batch->cursor++].offset;
                 batch->loads.push_back({batch->first + offset, std::move(load), std::move(grid)});
