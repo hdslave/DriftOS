@@ -182,6 +182,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
+- **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
+  track's sample name or the effect or plug-in on a TRACK MENU card, scrolls after a short hold, while the FX1, FX2,
+  FX3 or PLUGIN caption before it stays put. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
+  their start.
 - **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's SP-16 APP): choose 7 DAYS or 30 DAYS to
   delete older Trash entries for good each time FILES opens. This covers the library and every writable volume, skips
   read-only ones, and never runs while the clock is unset.

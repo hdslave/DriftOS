@@ -188,7 +188,7 @@ std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, Te
 void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, float width, TextStyleId style,
                          std::uint32_t ink, std::string_view name, float tracking)
 {
-    if (ctx.palette.classic && ! ctx.palette.hdslave)
+    if (ctx.scrollNames) // SCROLL NAMES: clipped to its room and scrolled, in every theme
     {
         if (width <= 0)
             return;

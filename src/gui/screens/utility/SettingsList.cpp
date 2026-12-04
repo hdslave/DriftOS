@@ -202,6 +202,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
+    {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};

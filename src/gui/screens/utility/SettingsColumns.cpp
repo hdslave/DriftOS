@@ -266,6 +266,9 @@ constexpr Setting kSettings[] = {
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
     // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
     choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
+    // Names wider than their room (track and sample names, TRACK MENU's FX and PLUGIN cards) scroll, in every theme:
+    // ON. OFF shortens them in the middle (gui::UiContext::scrollNames).
+    choice("ui.scrollNames", "SCROLL NAMES", lOffOn, 1),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),

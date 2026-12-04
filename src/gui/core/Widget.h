@@ -56,6 +56,9 @@ struct UiContext
     float textScale = 0.625f;
     std::uint64_t* trackTextWakeStep = nullptr; // next step requested by a visible marquee
     WaveStyle waveStyle = WaveStyle::Standard;   // the shell sets it from the setting ui.waveStyle every frame
+    // SCROLL NAMES (ui.scrollNames), in every theme: a name wider than its room is clipped there and scrolls
+    // (TrackTile::drawName; still while trackTextWakeStep is null); otherwise it is shortened in the middle.
+    bool scrollNames = false;
 };
 
 class Widget

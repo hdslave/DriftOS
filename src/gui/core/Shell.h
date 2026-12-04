@@ -216,6 +216,7 @@ private:
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
+    bool scrollNames_ = true;                    // SCROLL NAMES (ui.scrollNames), likewise
 
     enum class TouchOwner : std::uint8_t
     {
