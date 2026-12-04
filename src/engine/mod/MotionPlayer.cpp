@@ -138,6 +138,16 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
             steps += len;
         playhead_ = steps;
         slot_ = static_cast<int>(std::floor(steps * kSlotsPerStep));
+        // MIDI rows leave with the track's triggers (MidiStage): in a block that holds a pass start (the pattern's wrap,
+        // or a switch's boundary ahead of the block start) they take the value at that start, so the step-1 trigger
+        // sends the lane's first value, not the last one of the pass before.
+        double midiSteps = steps;
+        {
+            const double passQ = len * model::musictime::kQuartersPerStep;
+            const double rel = ctx.ppqStart - timing.patternStartPpq, relEnd = ctx.ppqEnd - timing.patternStartPpq;
+            if (rel < 0.0 || relEnd > (std::floor(rel / passQ) + 1.0) * passQ)
+                midiSteps = 0.0;
+        }
         for (const auto& lane : set->lanes)
         {
             if (live(lane.track, lane.dest) || taken(lane.track, lane.dest))
@@ -145,7 +155,7 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
             if (const int row = midiMotionRow(lane.dest); row >= 0)
             {
                 const auto t = static_cast<std::size_t>(lane.track & (kTracks - 1));
-                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, steps));
+                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, midiSteps));
                 midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
                 midiMask_[t] |= 1u << row;
                 continue; // sent by the MIDI stage with the track's triggers, never through the matrix

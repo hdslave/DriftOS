@@ -143,7 +143,8 @@ public:
     // in frames (0 = ungated), an Off for `noteId` at absolute frame `at`, and the step's own Off moved earlier (to
     // the first repeat: one key never overlaps itself).
     std::int64_t gateFrames(const notes::NoteEvent& step) const noexcept;
-    void scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router) noexcept;
+    // dry: the Off of a step whose pattern turns its MIDI FX OFF passes the chain by, as its On did.
+    void scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router, bool dry = false) noexcept;
     void clampOff(std::int32_t noteId, std::int64_t at) noexcept;
     bool takeStartRequest() noexcept // PAD STARTS SEQ: the engine posts Play to the transport
     {
@@ -183,6 +184,7 @@ public:
     // pattern sources[t] of the scene (−1 = its own); the next set replaces any set not yet taken over.
     void setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources, double at) noexcept;
     int trackSource(int track) const noexcept { return src_[static_cast<std::size_t>(track & kTrackMask)] - 1; }
+    void clearTrackSources() noexcept { clearSources(); } // every track back on its own steps now (song mode, restart)
     void fenceAt(double ppq) noexcept // a follow STOP: nothing of this block from `ppq` on
     {
         fence_ = ppq;
@@ -207,6 +209,7 @@ private:
         std::int64_t at = 0; // absolute frame
         std::int32_t noteId = notes::kNoNote;
         std::uint8_t track = 0;
+        bool dry = false; // NoteEvent::dry
     };
 
     Where follow(const BlockContext& ctx, const BlockBuffers::Timing& timing) const noexcept;
@@ -251,7 +254,7 @@ private:
     int chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
-    bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router) noexcept;
+    bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;
     void heapPush(const PendingOff&) noexcept;
     PendingOff heapPop() noexcept;
 

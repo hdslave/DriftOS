@@ -13,13 +13,16 @@
 //
 // Monitor::poll reports a track once, when its state changes into "modulated and not heard" (a target picked while
 // the send is off, or FX MODE / SEND FX / the return / VOLUME / SEND TAP changing while a target exists); never
-// again until it changes, never while the send is heard. reset() after a project opens makes the state it opens
+// again until it changes, never while the send is heard. Tracks that change into the same reason in one poll are
+// told together; one with another reason is told at the next poll. reset() after a project opens makes the state it opens
 // with a change. Pure: reads the model only. Message thread.
 #pragma once
 
 #include "base/Limits.h"
 
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -47,9 +50,10 @@ public:
     {
         int track = -1; // 0-based, −1 = nothing to report
         std::string_view reason {};
+        std::uint16_t tracks = 0; // every track told (bit t = track t); `track` is the first
     };
-    // The first track whose state just changed into "modulated and not heard". `selected` = the selected track
-    // (0-based), `applyTo` = STRIP ACTS ON (model/RibbonLaw.h ApplyTo).
+    // The tracks whose state just changed into "modulated and not heard" for the first one's reason. `selected` = the
+    // selected track (0-based), `applyTo` = STRIP ACTS ON (model/RibbonLaw.h ApplyTo).
     Hint poll(const model::Project&, int scene, int selected, int applyTo);
     void reset() noexcept { last_.fill({}); }
 
@@ -57,10 +61,12 @@ private:
     std::array<std::string_view, base::kTracks> last_ {};
 };
 
-// The hint as the toast and the log show it: "Track 3 SEND mod silent: FX MODE is MASTER" (inline: the GUI's
-// snapshot tests measure it).
+// The hint as the toast and the log show it: "Track 3 SEND mod silent: FX MODE is MASTER", or "4 tracks SEND mod
+// silent: …" for several (inline: the GUI's snapshot tests measure it).
 inline std::string message(const Monitor::Hint& h)
 {
-    return "Track " + std::to_string(h.track + 1) + " SEND mod silent: " + std::string(h.reason);
+    const int n = std::popcount(static_cast<unsigned>(h.tracks | (h.track >= 0 ? 1u << h.track : 0u)));
+    return (n > 1 ? std::to_string(n) + " tracks" : "Track " + std::to_string(h.track + 1)) + " SEND mod silent: " +
+           std::string(h.reason);
 }
 } // namespace domain::sendhint

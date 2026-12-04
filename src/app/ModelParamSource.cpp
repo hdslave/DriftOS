@@ -11,7 +11,9 @@
 #include "model/Project.h"
 #include "params/Params.h"
 
+#include <bit>
 #include <memory>
+#include <vector>
 
 namespace app
 {
@@ -157,22 +159,34 @@ unsigned ModelParamSource::lockEnds(std::string_view key) const
 
 void ModelParamSource::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
 {
+    if (step >= 1 && step <= base::kStepsPerPattern)
+        setLockEnds(key, scope, std::uint64_t {1} << (step - 1), mode);
+}
+
+void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+{
     const auto* p = params::find(key);
     if (p == nullptr)
     {
         if (fallback_ != nullptr)
-            fallback_->setLockEnd(key, scope, step, mode);
+            fallback_->setLockEnds(key, scope, steps, mode);
         return;
     }
-    const auto* l = lockAt(*p, scope, step);
-    if (l == nullptr || ((model::lockend::modes(*p->lockSlot) >> mode) & 1u) == 0 ||
-        model::lockend::of(l->change) == mode)
+    if (! p->lockSlot || ((model::lockend::modes(*p->lockSlot) >> mode) & 1u) == 0)
         return;
     const auto s = scopeOf(*p, scope);
-    edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
-    bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot,
-                                                     edit::SetStepLock::Lock {l->value, model::lockend::change(mode)},
-                                                     edit::Coalesce::No));
+    std::vector<std::unique_ptr<edit::Command>> edits;
+    for (; steps != 0; steps &= steps - 1)
+    {
+        const int step = std::countr_zero(steps) + 1;
+        const auto* l = lockAt(*p, scope, step);
+        if (l == nullptr || model::lockend::of(l->change) == mode)
+            continue;
+        const edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
+        edits.push_back(std::make_unique<edit::SetStepLock>(
+            at, *p->lockSlot, edit::SetStepLock::Lock {l->value, model::lockend::change(mode)}, edit::Coalesce::No));
+    }
+    bus_.execute(edit::asOne(std::move(edits))); // one undo step for the tap
 }
 
 bool ModelParamSource::liveOf(std::string_view key, std::uint16_t scope, float& value) const

@@ -37,12 +37,12 @@
 namespace engine::seq
 {
 // Where the scheduler sends its repeats: the router (push, newNoteId) and the sequencer's pending Offs (scheduleOff,
-// absolute frame).
+// absolute frame; dry = the step's NoteEvent::dry, which its repeats and their Offs keep).
 template <class S>
-concept RepeatSink = requires(S& s, const notes::NoteEvent& e, int track, std::int32_t id, std::int64_t at) {
+concept RepeatSink = requires(S& s, const notes::NoteEvent& e, int track, std::int32_t id, std::int64_t at, bool dry) {
     { s.push(e) } -> std::convertible_to<bool>;
     { s.newNoteId() } -> std::convertible_to<std::int32_t>;
-    s.scheduleOff(track, id, at);
+    s.scheduleOff(track, id, at, dry);
 };
 
 struct RetrigSpec
@@ -131,6 +131,7 @@ public:
             e.source = notes::NoteSource::Retrigger;
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
             e.ducks = true;
+            e.dry = p.dry;
             e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
             const std::int64_t at = p.nextAt;
             const bool last = p.next + 1 >= p.count;
@@ -143,7 +144,7 @@ public:
                 std::int64_t off = at + p.gate;
                 if (! last && off > following)
                     off = following;
-                sink.scheduleOff(t, e.noteId, off > at ? off : at + 1);
+                sink.scheduleOff(t, e.noteId, off > at ? off : at + 1, p.dry);
             }
             ++n;
             if (last)
@@ -195,6 +196,7 @@ private:
         std::uint8_t key = 60;
         notes::NoteKind kind = notes::NoteKind::On;
         bool hasLocks = false;
+        bool dry = false;      // NoteEvent::dry of the step
         std::int64_t gate = 0; // frames, 0 = ungated
     };
     struct Locks // the step's lock values, owned here while its repeats are pending

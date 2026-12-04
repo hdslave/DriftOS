@@ -1,5 +1,6 @@
 // TIME STRETCH WAVE's tables (engine/voice/wave/WaveTable.h), built off the audio thread and installed into the
-// engine per scene and track. Once per UI frame the host compares every WAVE track's sample, region (START, LENGTH)
+// engine per scene and track. A track plays WAVE when its TIME STRETCH is WAVE, or when a step lock or a recorded lane
+// of its scene sets TIME STRETCH to WAVE. Once per UI frame the host compares every WAVE track's sample, region (START, LENGTH)
 // and FRAME SIZE with the table it installed; a change starts a build on the library's workers (one at a time per
 // track: a knob turned on keeps the newest region for the next build), and the finished table is installed through
 // EngineBridge (InstallKind::WaveTable). Tables are shared: the tracks and scenes that play the same region of the

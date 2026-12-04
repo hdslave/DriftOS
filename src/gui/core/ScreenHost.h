@@ -13,6 +13,7 @@
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
 
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -62,6 +63,12 @@ public:
     virtual void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
     {
         (void) key, (void) scope, (void) step, (void) mode;
+    }
+    // The locks at the steps of `steps` (bit s − 1 = step s) take `mode` as one edit (one undo step).
+    virtual void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+    {
+        for (; steps != 0; steps &= steps - 1)
+            setLockEnd(key, scope, std::countr_zero(steps) + 1, mode);
     }
     // Every held step that has a lock of `key` takes the mode after the first one's: false = nothing changed.
     bool cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps);

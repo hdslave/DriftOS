@@ -9,9 +9,11 @@
 // envelope and stretcher, the thru source, the instrument and the ones still fading, the strip's ramps, locks and
 // mute, the FX inserts (processors and their state), held pads and MIDI notes, TOGGLE latches, pending Offs, ratchets
 // and "recorded this pass" steps, the LFOs, the matrix's contributions, the motion and touch-strip state, the MIDI
-// notes the tracks own, the output selectors, and the analog filter's INSERT TRACK. What belongs to a lane stays: the
-// surface's selection and ERASE, the MIDI IN / OUT channels (project settings), the metered FX slot, the note sinks.
+// notes the tracks own and their MIDI FX chains (queues, states, held notes), the output selectors, and the analog
+// filter's INSERT TRACK. What belongs to a lane stays: the surface's selection and ERASE, the MIDI IN / OUT channels
+// (project settings), the metered FX slot, the note sinks.
 #include "engine/Engine.h"
+#include "engine/ExchangeBits.h"
 
 #include <utility>
 
@@ -31,9 +33,15 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     follow_.exchangeTracks(s, a, b); // FOLLOW ACTIONS: a track's source and count move with it
     outputs_.exchangeTracks(s, a, b, live);
     midi_.exchangeTracks(s, a, b, live);
+    mfx_.exchangeTracks(s, a, b, live); // MIDI FX: the chains, their queues and states
     stretch_.exchangeSampleTempo(s, a, b);
     if (! live)
         return;
+    for (int i = 0; i < mfxNumNotes_; ++i) // the chains' PLUGIN notes still due an Off
+    {
+        auto& n = mfxNotes_[static_cast<std::size_t>(i)];
+        n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
+    }
     sources_.exchangeTracks(a, b);
     stretch_.exchangeLanes(a, b);
     fx_.exchangeInserts(a, b);

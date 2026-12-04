@@ -188,6 +188,9 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     const double heard = params::get(project, params::ParamId::MidiNote, scope).value_or(kDefaultNote) + e.semitones;
     const auto transpose = params::get(project, params::ParamId::SeqTranspose, scope).value_or(0.0);
     const int key = static_cast<int>(heard - transpose);
+    const auto& note = params::spec(params::ParamId::MidiNote);
+    if (key < note.minValue || key > note.maxValue)
+        return true; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
     const int velocity = std::clamp<int>(e.value, 1, 127); // lint-ok: the MIDI velocity range
 
     auto [it, fresh] = chords_.try_emplace(StepKey {scene, pattern, t.value(), step});
@@ -555,6 +558,14 @@ void Recorder::update(bool armed, bool running)
     }
     if (! armed || ! running)
     {
+        // The pass ends here, a frame before the feed says so: each move ends where it was, in the pass's undo step
+        // (a tail written at the next frame would open a RECORD of its own).
+        for (std::size_t i = moves_.size(); i-- > 0;)
+        {
+            if (! moves_[i].ended)
+                flushTail(moves_[i]);
+            forget(i);
+        }
         bus_.endGroup();
         open_ = false;
         chords_.clear();

@@ -195,6 +195,7 @@ private:
     void markSent() noexcept;                           // the feedback guard's marks of this block's output
     void midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept; // the MIDI FX stage's notes of MIDI / AS-1 tracks
     void endHeldFx(std::uint32_t id, std::int64_t at) noexcept;           // a live note's held MIDI FX notes, by noteId
+    void endAllHeldFx() noexcept;                                          // all of them (no output: OUT NOTE/CC off)
     void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;

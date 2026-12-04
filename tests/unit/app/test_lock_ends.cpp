@@ -1,6 +1,6 @@
 // Lock end modes in the app (model/LockEnds.h, after tristantinus's SP-16 APP): with a step held, a tap on a locked
 // column of the strip cycles its lock (the mixer's STEP ↔ LATCH, an insert knob's STEP → LATCH → RING; one undo step
-// each), the strip tags a LATCH lock, a knob edit keeps the mode; the other locks take no modes.
+// a tap), the strip tags a LATCH lock, a knob edit keeps the mode; the other locks take no modes.
 #include "app/GuiHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -167,4 +167,31 @@ TEST_CASE("lock ends in the app: an insert knob's lock cycles STEP, LATCH and RI
     CHECK(change(2) == model::LockChange::Revert);
     CHECK(change(4) == model::LockChange::Revert);
     CHECK_FALSE(values.cycleLockEnd(time, 0, 1u << 6)); // no lock on the held step
+    CHECK(values.cycleLockEnd(time, 0, held)); // STEP → LATCH for both: one undo step
+    CHECK(change(2) == model::LockChange::Hold);
+    CHECK(change(4) == model::LockChange::Hold);
+    REQUIRE(a.bus.undo());
+    CHECK(change(2) == model::LockChange::Revert);
+    CHECK(change(4) == model::LockChange::Revert);
+}
+
+TEST_CASE("lock ends in the app: a tap with several held steps is one undo step", "[app][lockend]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("home"));
+    auto& values = shell.values();
+    constexpr std::string_view volume = "track.volume";
+    values.setLock(volume, 0, 3, 50);
+    values.setLock(volume, 0, 5, 60);
+    const std::uint64_t held = 1u << 2 | 1u << 4;
+    CHECK(values.cycleLockEnd(volume, 0, held));
+    CHECK(r.change(2, model::LockSlot::Volume) == model::LockChange::Hold);
+    CHECK(r.change(4, model::LockSlot::Volume) == model::LockChange::Hold);
+    REQUIRE(r.bus.undo());
+    CHECK(r.change(2, model::LockSlot::Volume) == model::LockChange::Revert);
+    CHECK(r.change(4, model::LockSlot::Volume) == model::LockChange::Revert);
+    float v = 0;
+    REQUIRE(values.lockOf(volume, 0, 5, v)); // the locks themselves stay
+    CHECK(v == 60);
 }

@@ -243,6 +243,10 @@ public:
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
     void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
+    // One pattern's track mute (solo = false) or solo mask, as installScene sets it, without installing the scene again:
+    // a mute or solo of MUTE / SOLO MEMORY's PATTERN layer leaves the playing FX locks and voices as they are. The
+    // mixer hears an edit of the playing pattern at the next block start (ScenePatternSwitcher).
+    void setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept;
     int currentScene() const noexcept { return b_->timing.scene; }
     // Live edits of the mirror (scene s, track t): applied to the stage when s is current.
     // setSample adopts one reference of `buffer` (the poster retained it) and releases the one it held (RT-safe: the

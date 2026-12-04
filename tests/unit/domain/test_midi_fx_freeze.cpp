@@ -314,3 +314,33 @@ TEST_CASE("FREEZE TO PATTERN: a POLYMETER track (its own loop and RATE) freezes 
     const double period = static_cast<double>(r.length);
     sameNotes(bus.project(), bus.project(), r.target, 4.0 * period, period);
 }
+
+TEST_CASE("FREEZE TO PATTERN: the render rolled the track's PROBABILITY; the frozen steps always play",
+          "[domain][midi-fx][freeze][probability]")
+{
+    const int chance = GENERATE(100, 50);
+    CAPTURE(chance);
+    auto p = midiProject(16);
+    p->scenes[0].tracks[0].seq.probability = chance;
+    for (int s = 0; s < 16; ++s)
+        step(*p, s);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 2}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    const auto r = f.report;
+    bus.execute(std::move(f.command));
+    const auto& target = bus.project().scenes[0].patterns[static_cast<std::size_t>(r.target)];
+    REQUIRE(r.steps > 0);
+    int frozen = 0;
+    for (int s = 0; s < target.length; ++s)
+        if (target.cells[0][static_cast<std::size_t>(s)].trig == model::Trig::Full)
+        {
+            ++frozen;
+            CHECK(lockOf(target, s, model::LockSlot::Probability) == (chance < 100 ? 100.0 : -999.0));
+        }
+    CHECK(frozen == r.steps);
+    if (chance < 100)
+        CHECK(r.notes < 16 * r.passes); // the render did roll
+}

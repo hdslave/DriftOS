@@ -29,6 +29,7 @@ std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec
     p.semitones = step.semitones;
     p.key = step.key;
     p.kind = step.kind;
+    p.dry = step.dry;
     p.gate = gateFrames > 0 ? gateFrames : 0;
     p.nextAt = p.origin + offsetOf(p, 1);
 

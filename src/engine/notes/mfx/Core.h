@@ -105,11 +105,12 @@ struct Queue
         Ev e;
         double wait = 0.0;
         bool synced = false;
+        std::int64_t born = 0; // absolute sample at which it entered the slot
     };
     Q q[kQueue];
     int n = 0, drops = 0;
     void clear() noexcept { n = 0; }
-    void push(const Ev& e, double wait, bool synced) noexcept
+    void push(const Ev& e, double wait, bool synced, std::int64_t born = 0) noexcept
     {
         if (n >= kQueue)
         { // full: an Off always gets in (no stuck note), in place of the On that waits longest
@@ -128,10 +129,24 @@ struct Queue
                 }
             ++drops;
             if (w >= 0)
-                q[w] = {e, wait, synced};
+                q[w] = {e, wait, synced, born};
             return;
         }
-        q[n++] = {e, wait, synced};
+        q[n++] = {e, wait, synced, born};
+    }
+    // The release of held note `id` left the slot at `now` while its start still waits here (the slot's SHIFT or SWING
+    // changed, or the slot was bypassed or given another effect, in between): the start becomes a note as long as the
+    // key was held, and the release is spent. False when no such start waits.
+    bool adoptRelease(std::uint32_t id, std::int64_t now) noexcept
+    {
+        for (int i = 0; i < n; ++i)
+            if (q[i].e.kind == On && q[i].e.id == id && q[i].e.len < 0)
+            {
+                const std::int64_t held = now - q[i].born;
+                q[i].e.len = static_cast<std::int32_t>(held < 32 ? 32 : held > INT32_MAX ? INT32_MAX : held);
+                return true;
+            }
+        return false;
     }
     void elapse(double samples, double steps) noexcept
     {
@@ -153,7 +168,7 @@ public:
         if (x < c_.n - 1e-9)
             put(e, static_cast<int>(x + 1e-6 < c_.n ? x + 1e-6 : c_.n - 1));
         else
-            q_.push(e, x, false);
+            q_.push(e, x, false, c_.t0 + e.off);
     }
     // At `s` steps from the block start (beyond the block: queued in steps).
     void atSteps(const Ev& e, double s) noexcept
@@ -164,7 +179,7 @@ public:
         if (x < c_.n - 1e-9)
             put(e, static_cast<int>(x + 1e-6 < c_.n ? x + 1e-6 : c_.n - 1));
         else
-            q_.push(e, s, true);
+            q_.push(e, s, true, c_.t0 + e.off);
     }
     void now(const Ev& e) noexcept { put(e, e.off); }
     void put(const Ev& e, int off) noexcept
@@ -187,6 +202,7 @@ public:
         ++n_;
     }
     int count() const noexcept { return n_; }
+    void keep(int n) noexcept { n_ = n < n_ ? n : n_; } // the first n events stay
     Ev* events() const noexcept { return out_; }
     const Ctx& ctx() const noexcept { return c_; }
     int drops = 0;

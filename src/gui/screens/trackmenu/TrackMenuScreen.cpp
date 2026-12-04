@@ -1144,10 +1144,16 @@ private:
     // diff redraws the icons no more often) and each slot's phase advances by its effect's rate over the step (at most
     // 0.1 s, after a stall), so a rate change never jumps. Off, or with the TRACK MENU closed, nothing runs.
     static constexpr double kFxStepMs = 50, kFxSoundingMs = 500, kFxMaxStepS = 0.1;
+    // A track's last trigger: a pad press (the shell's) or a step or MIDI note (the engine's feed), as HOME flashes.
+    double fxLastHitMs(int track1Based) const noexcept
+    {
+        const auto& s = host_->state().tracks[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
+        return std::max(s.lastHitMs, host_->feeds().lastHitMs(track1Based));
+    }
     bool fxSounding(double nowMs) const noexcept
     {
         const auto& st = host_->state();
-        return st.playing || nowMs - st.selected().lastHitMs < kFxSoundingMs;
+        return st.playing || nowMs - fxLastHitMs(st.selectedTrack) < kFxSoundingMs;
     }
     bool fxAnyLive() const noexcept
     {
@@ -1220,7 +1226,7 @@ private:
         auto d = fxIconDrive(v.visual, model, in.bpm);
         d.level = std::clamp((st.selected().levelDb + 60) / 60, 0.0f, 1.0f);
         const int source = v.visual == "duckEnvelope" && in.options[1] >= 0 ? in.options[1] : st.selectedTrack - 1;
-        d.sinceHitMs = nowMs - st.tracks[static_cast<std::size_t>(source & (base::kTracks - 1))].lastHitMs;
+        d.sinceHitMs = nowMs - fxLastHitMs((source & (base::kTracks - 1)) + 1); // TRANSIENT, DUCKER: steps too
         return d;
     }
     bool fxDirty(double nowMs) const noexcept

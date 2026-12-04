@@ -70,6 +70,9 @@ public:
     void endBlock() noexcept;       // the next block's countdowns
     // A track's chain dropped (choke, ALL NOTES OFF, type change): queues cleared, effect states reset.
     void flushTrack(int track) noexcept;
+    // Track exchange (Engine::exchangeTracks): the settings of `scene`; live (the current scene): the two chains with
+    // their queues and effect states move with their tracks (each lane keeps its seed: a render stays repeatable).
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     // The negative SHIFT of a track's current slots (−1…0 steps; the sequencer plays its steps that much early).
     double earlySteps(int track) const noexcept;
     std::uint32_t newId() noexcept { return ++nextId_; }

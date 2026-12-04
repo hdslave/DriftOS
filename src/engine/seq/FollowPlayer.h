@@ -18,8 +18,10 @@
 //     "With steps": a pattern with a trigger on any track (on that track, for a track rule); a scene with such a pattern.
 //
 // Rules (our choices):
-//   - The counts start at PLAY (CONTINUE too) and when another pattern or scene starts to play; a new chain plan starts
-//     its cycle count again. Every track is back on its own steps when another pattern plays or the transport stops.
+//   - The counts start at PLAY (CONTINUE too) and when another pattern or scene starts to play, also one that plays
+//     shorter than a pass (P, Q, back to P: P counts from 1); a new chain plan starts its cycle count again. Every
+//     track is back on its own steps when another pattern plays, the transport stops or starts again, or song mode
+//     takes over.
 //   - Song mode (the arranger engaged) overrides: no follow action is decided and nothing is counted (the song is the
 //     plan); turning song mode off starts the counts again.
 //   - The user goes first: with a scene / pattern request pending at B, or while switching is blocked (SAMPLING /
@@ -82,7 +84,8 @@ public:
     std::uint32_t actions() const noexcept { return actions_; }  // follow actions taken (switches, track sets, stops)
 
 private:
-    void restart() noexcept; // the counts start again (PLAY, song mode)
+    void restart() noexcept;                     // the counts start again (PLAY, song mode)
+    void enter(int scene, int pattern) noexcept; // another pattern plays: its counts start again
     bool stop(ChainPlayer& chain, Sequencer& seq, double at) noexcept;
 
     std::array<model::FollowRule, kScenes> sceneRules_ {};

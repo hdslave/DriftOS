@@ -49,7 +49,7 @@ struct Recorder
         return true;
     }
     std::int32_t newNoteId() { return nextId++; }
-    void scheduleOff(int track, std::int32_t id, long long at) { offs.push_back({track, id, at}); }
+    void scheduleOff(int track, std::int32_t id, long long at, bool) { offs.push_back({track, id, at}); }
 };
 struct Counter
 {
@@ -60,7 +60,7 @@ struct Counter
         return true;
     }
     std::int32_t newNoteId() noexcept { return 1; }
-    void scheduleOff(int, std::int32_t, long long) noexcept {}
+    void scheduleOff(int, std::int32_t, long long, bool) noexcept {}
 };
 
 // Runs blocks until nothing is pending; the recorder gets absolute frames.

@@ -219,6 +219,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             mixerSent_ = {};
         mixerActive_ = false;
         endKeyboardOut(-1, true); // no output: a held key must not sound until its Off can no longer be sent
+        endAllHeldFx();           // nor what a MIDI FX chain holds for it
         return;
     }
 
@@ -242,6 +243,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
     {
         endKeyboardOut(-1, true);
+        endAllHeldFx();
         return;
     }
 
@@ -484,6 +486,19 @@ void MidiStage::markSent() noexcept
         else if (type == 0x90 && m->bytes[2] != 0)
             echo_.mark(EchoGuard::Kind::NoteOn, ch, m->bytes[1], m->bytes[2], m->frame);
     }
+}
+
+// Ends every held MIDI FX note now (no output, OUT NOTE/CC off): midiFxOut no longer runs to pass their keys' Offs.
+void MidiStage::endAllHeldFx() noexcept
+{
+    for (int i = 0; i < numHeldFx_; ++i)
+    {
+        const auto& h = heldFx_[static_cast<std::size_t>(i)];
+        for (std::uint32_t m = h.ports, p = 0; m != 0; ++p, m >>= 1)
+            if (m & 1u)
+                outSched_.noteOff(static_cast<int>(p), h.channel, h.key, blockStart_);
+    }
+    numHeldFx_ = 0;
 }
 
 // Ends the held MIDI FX notes of a live note (its noteId) whose Off the chain will not see.

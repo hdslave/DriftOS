@@ -5,6 +5,7 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
+#include "domain/MuteMemory.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
@@ -126,4 +127,29 @@ TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")
     r.settle();
     CHECK(r.engine->sequencer().installed(1, 4) != old);
     CHECK(r.engine->sequencer().installed(1, 4) != nullptr);
+}
+
+TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the pattern's masks, not a scene install",
+          "[domain][mutes]")
+{
+    namespace mutes = domain::mutes;
+    Rig r;
+    r.bus.replaceProject(model::newProject());
+    r.settle(16);
+    const auto before = r.sync.stats();
+    r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Mute, 0, 0, 5, true));
+    r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Solo, 0, 0, 2, true));
+    CHECK(r.sync.stats().scenes == before.scenes); // the playing scene's FX locks and voices go on
+    CHECK(r.sync.stats().failed == 0);
+    r.settle();
+    CHECK(r.engine->switcher().patternMute(0, 0) == 1u << 5);
+    CHECK(r.engine->switcher().patternSolo(0, 0) == 1u << 2);
+    CHECK(r.engine->mixer().audibleMask() == 1u << 2); // the playing pattern: track 2 soloed
+    REQUIRE(r.bus.undo());
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(r.engine->switcher().patternMute(0, 0) == 0);
+    CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
+    CHECK(r.engine->mixer().audibleMask() == 0xFFFF);
+    CHECK(r.sync.stats().scenes == before.scenes);
 }

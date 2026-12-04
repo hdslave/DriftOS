@@ -25,7 +25,8 @@
 //           with the chord's velocity and offset, and the locks NOTE (less the track's TRANSPOSE, which playback adds
 //           again), NOTE2–4 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
 //           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own
-//           would change the step. A frozen length longer than the source repeats the other tracks' columns.
+//           would change the step, and PROBABILITY 100 where the track's own is lower (the render rolled it already).
+//           A frozen length longer than the source repeats the other tracks' columns.
 //   Target  the next empty pattern of the scene after the source (wrapping): no trigger and no lock; `replace`: the
 //           source pattern itself (the track's MIDI FX OFF there then plays the frozen steps dry).
 //

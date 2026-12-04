@@ -11,6 +11,7 @@
 #include "InteropFixtures.h"
 #include "params/MidiFx.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/store/Cbor.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -961,6 +962,40 @@ TEST_CASE("Tristan MIDI FX and pattern MIDI FX OFF import, and the project sidec
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *plain));
     CHECK(plain->scenes[0].tracks[0].midiFx == fx);
     CHECK(plain->scenes[0].patterns[0].midiFxOff == off);
+}
+
+TEST_CASE("stock project sidecar: one written before MIDI FX and GRAIN/WAVE leaves SP-16 APP's fields as read",
+          "[tristan-sidecar][midi-fx][grain]")
+{
+    const bool older = GENERATE(false, true);
+    CAPTURE(older);
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"Sp16MidiFx", {}, {
+            {"Slot", {{"index", Var::ofInt(0)}, {"type", Var::ofString("Arp")}}, {}}}}}},
+        {"PatternData0", {{"sp16appMfxOff", Var::ofInt(0x0001)}}, {}}}}}};
+    auto exported = importOf(stock); // the sidecar's project: no MIDI FX, GRAIN knobs at their defaults
+    exported->scenes[0].tracks[1].seq.probability = 50; // something for the sidecar to carry
+    auto sidecar = makeProjectSidecar(*exported, stock);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    if (older)
+    {
+        auto decoded = services::store::cbor::decode(sidecar.value());
+        REQUIRE(decoded);
+        decoded.value().set("midiFx", services::store::cbor::Value(false)); // as before the parts existed
+        decoded.value().set("grainWave", services::store::cbor::Value(false));
+        sidecar = services::store::cbor::encode(decoded.value());
+    }
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 2);
+    project->scenes[0].tracks[0].playback.grain[0] = exported->scenes[0].tracks[0].playback.grain[0] + 7;
+    const auto read = *project;
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *project));
+    CHECK(project->scenes[0].tracks[1].seq.probability == 50);
+    const auto& t = project->scenes[0].tracks[0];
+    CHECK((t.midiFx == read.scenes[0].tracks[0].midiFx) == older);
+    CHECK((project->scenes[0].patterns[0].midiFxOff == read.scenes[0].patterns[0].midiFxOff) == older);
+    CHECK((t.playback.grain == read.scenes[0].tracks[0].playback.grain) == older);
 }
 
 TEST_CASE("lock ends: the stock file reverts LATCH and RING; the project sidecar keeps them on the stock's locks",

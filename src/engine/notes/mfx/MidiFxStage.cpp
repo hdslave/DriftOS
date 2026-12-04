@@ -1,7 +1,10 @@
 // The MIDI FX stage (ported from tristantinus's SP-16 APP, its own code): see MidiFxStage.h.
 #include "engine/notes/mfx/MidiFxStage.h"
 
+#include "engine/ExchangeBits.h"
 #include "engine/notes/mfx/effects/Shift.h"
+
+#include <utility>
 
 namespace engine::notes::mfx
 {
@@ -150,6 +153,15 @@ void MidiFxStage::run() noexcept
                 for (int i = 0; i < nc; ++i)
                     em.now(cur[i]);
             sortEvents(em.events(), em.count());
+            int kept = 0; // a held note's release that overtook its own waiting start ends it there (Queue::adoptRelease)
+            for (int i = 0; i < em.count(); ++i)
+            {
+                const Ev& e = em.events()[i];
+                if (e.kind == Off && sl.queue.adoptRelease(e.id, ctx_.t0 + e.off))
+                    continue;
+                em.events()[kept++] = e;
+            }
+            em.keep(kept);
             drops_ += static_cast<std::uint64_t>(em.drops + sl.queue.drops);
             sl.queue.drops = 0;
             cur = em.events();
@@ -180,6 +192,22 @@ void MidiFxStage::flushTrack(int track) noexcept
         sl.queue.clear();
         sl.setKernel(sl.kernel);
     }
+}
+
+void MidiFxStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    auto& sc = settings_[static_cast<std::size_t>(scene & (base::kScenes - 1))];
+    std::swap(sc[ti(a)], sc[ti(b)]);
+    dirty_ = true;
+    if (! live)
+        return;
+    auto& ca = chains_[ti(a)];
+    auto& cb = chains_[ti(b)];
+    std::swap(ca, cb);
+    for (int s = 0; s < kSlots; ++s)
+        std::swap(ca.slot[s].seed, cb.slot[s].seed);
+    active_ = exchangeBits(active_, a, b);
+    run_ = exchangeBits(run_, a, b);
 }
 
 double MidiFxStage::earlySteps(int track) const noexcept
