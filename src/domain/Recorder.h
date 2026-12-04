@@ -10,11 +10,32 @@
 //                 what was heard)
 //   ErasedStep    the step's trigger is removed (its locks stay)
 //
+// MOTION RECORD moves (ported from tristantinus's SP-16 APP, its own design): a parameter moved while REC + PLAY (a
+// knob, a controller, the touch strip) is one move of its track and parameter while it goes on: until kMotionHoldMs
+// after the last motionMove(), or for as long as its caller keeps reporting it (the touch strip reports what it
+// applies every frame). The move writes the lane's points (buckets of 1/8 step) at the position being heard, in the
+// pass's undo step, so that the lane plays back what was heard:
+//   - while the move goes on its value is held: each report and each frame samples it at the bucket being heard
+//   - a bucket keeps the first value the move gave it (the value at the bucket's start), so the playback's line runs
+//     from there to the next bucket's value and never runs ahead of the sweep; a later change inside the bucket lands
+//     on the next one
+//   - only a change writes: a value that stays is written once, at the last bucket it was seen at, when it changes or
+//     the move ends (the playback holds, then moves)
+//   - the old points of the buckets the move passed over go (a pass overwrites exactly where it moved; the rest of the
+//     lane stays)
+//   - the move ends kMotionHoldMs after its last report; a report within kMotionJoinMs of the last one continues it,
+//     joined by a straight line when it is at most kMotionJoinBuckets further on (a slow turn stays one move)
+//   - while a move goes on (until it is forgotten, kMotionJoinMs after its last report) its lane does not play: onLive
+//     tells the engine, so the knob, controller or strip is heard instead of the lane being replaced
+//
 // Message thread only.
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace edit
 {
@@ -27,14 +48,37 @@ struct EngineEvent;
 
 namespace domain
 {
+// Where the transport is, for MOTION RECORD: the engine's current scene / pattern, the position being heard and where
+// the current pass of the pattern began (engine::UiFeed's heardPpq / patternStartPpq).
+struct MotionClock
+{
+    int scene = 0, pattern = 0;
+    double heardPpq = 0.0, patternStartPpq = 0.0;
+};
+
 class Recorder
 {
 public:
+    static constexpr double kMotionHoldMs = 150.0;  // a move keeps its value this long after its last report
+    static constexpr double kMotionJoinMs = 500.0;  // a change this soon after the last report continues the move
+    static constexpr int kMotionBuckets = 8;        // lane buckets per step
+    static constexpr int kMotionJoinBuckets = 4 * kMotionBuckets; // a continued move joins at most this far on
+
     explicit Recorder(edit::CommandBus& bus) noexcept : bus_(bus) {}
 
     // True when the event was a recording event (written into scene / pattern, the engine's current ones).
     bool onEvent(const engine::EngineEvent& e, int scene, int pattern);
+    // One point of a lane at `step` (its bucket), no move: true when it was written.
     bool recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value);
+    // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
+    // nothing records (MOTION RECORD off on the track, an unknown key).
+    bool motionMove(const MotionClock&, int track, std::string_view key, double value, double nowMs);
+    // Once per UI frame: holds end, moves are forgotten. Null = not recording (stopped, REC off): every move ends
+    // where it is and its lane plays again.
+    void motionFrame(const MotionClock*, double nowMs);
+    int motionMoves() const noexcept { return static_cast<int>(moves_.size()); }
+    // A move began (true) or was forgotten (false): its lane is not played meanwhile.
+    std::function<void(int track, std::string_view key, bool live)> onLive;
     // Once per UI frame: the pass ends when REC is off or the transport is not running.
     void update(bool armed, bool running);
 
@@ -43,9 +87,36 @@ public:
     std::uint64_t erased() const noexcept { return erased_; }
 
 private:
+    struct Move
+    {
+        int scene = 0, pattern = 0, track = 0;
+        std::string key;
+        int buckets = 1;        // the pattern's buckets when the move began
+        long long lastAbs = 0;  // the last point's bucket, counted from the transport's start
+        int lastRel = 0;        // the same bucket in the pattern (0 … buckets − 1)
+        double written = 0.0;   // the last point's value
+        long long tailAbs = -1; // the last bucket the written value was seen still standing at, not written yet (−1 none)
+        int tailRel = 0;
+        double value = 0.0;     // the value standing now
+        double seenMs = 0.0;    // the last report
+        double sampleMs = 0.0;  // the last point or still sample
+        bool ended = false;     // the hold ended (the move may still be joined)
+    };
+    struct Where
+    {
+        long long abs = 0;
+        int rel = 0, buckets = 1; // the bucket in the pattern and the pattern's bucket count
+    };
     void begin();
+    bool where(const MotionClock&, Where&) const;
+    void sample(Move&, const Where&, double nowMs);
+    void put(Move&, long long abs, int rel, double value, double nowMs, bool still);
+    void flushTail(Move&);
+    void eraseBuckets(const Move&, int from, long long count);
+    void forget(std::size_t index);
 
     edit::CommandBus& bus_;
+    std::vector<Move> moves_;
     bool open_ = false;
     std::uint64_t recorded_ = 0, erased_ = 0;
 };

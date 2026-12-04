@@ -309,6 +309,98 @@ private:
     std::optional<bool> enabled_;
 };
 
+// A lane's points with a position in [from, to), with their places in the list: what EraseMotionSpan took out and
+// PutMotionPoints puts back.
+using PlacedPoints = std::vector<std::pair<std::size_t, model::MotionPoint>>;
+
+bool inSpan(const model::MotionPoint& point, double from, double to) noexcept
+{
+    return point.position >= from && point.position < to;
+}
+
+class PutMotionPoints;
+
+// MOTION RECORD's move over old points: the lane's points in [from, to) go (one undo step with the pass).
+class EraseMotionSpan final : public edit::Command
+{
+public:
+    EraseMotionSpan(int scene, int pattern, int track, std::string_view key, double from, double to)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key), from_(from), to_(to)
+    {
+    }
+    std::string_view label() const override { return "MOTION POINT"; }
+    void apply(Project& p) override
+    {
+        auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        if (const auto lane = findLane(lanes, pattern_, key_); lane != lanes.end())
+            std::erase_if(lane->points, [this](const model::MotionPoint& point) { return inSpan(point, from_, to_); });
+    }
+    std::unique_ptr<edit::Command> inverse(const Project& before) const override;
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                      base::PatternIndex {pattern_}});
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this) + key_.capacity(); }
+
+private:
+    int scene_, pattern_, track_;
+    std::string key_;
+    double from_, to_;
+};
+
+// EraseMotionSpan's inverse: the points back at their places (the span holds none of them before).
+class PutMotionPoints final : public edit::Command
+{
+public:
+    PutMotionPoints(int scene, int pattern, int track, std::string_view key, double from, double to, PlacedPoints points)
+        : Command(edit::CommandKind::Other), scene_(scene), pattern_(pattern), track_(track), key_(key), from_(from),
+          to_(to), points_(std::move(points))
+    {
+    }
+    std::string_view label() const override { return "MOTION POINT"; }
+    void apply(Project& p) override
+    {
+        auto& lanes = p.scenes[at(scene_)].tracks[at(track_)].motion;
+        const auto lane = findLane(lanes, pattern_, key_);
+        if (lane == lanes.end())
+            return;
+        for (const auto& [index, point] : points_) // ascending places: each lands where it was
+            lane->points.insert(lane->points.begin() + static_cast<std::ptrdiff_t>(std::min(index, lane->points.size())),
+                                point);
+    }
+    std::unique_ptr<edit::Command> inverse(const Project&) const override
+    {
+        return std::make_unique<EraseMotionSpan>(scene_, pattern_, track_, key_, from_, to_);
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        c.add(edit::StructuralChange {edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene_), base::TrackIndex {track_}),
+                                      base::PatternIndex {pattern_}});
+    }
+    std::size_t sizeBytes() const override
+    {
+        return sizeof(*this) + key_.capacity() + points_.capacity() * sizeof(PlacedPoints::value_type);
+    }
+
+private:
+    int scene_, pattern_, track_;
+    std::string key_;
+    double from_, to_;
+    PlacedPoints points_;
+};
+
+std::unique_ptr<edit::Command> EraseMotionSpan::inverse(const Project& before) const
+{
+    const auto& lanes = before.scenes[at(scene_)].tracks[at(track_)].motion;
+    PlacedPoints taken;
+    if (const auto lane = findLane(lanes, pattern_, key_); lane != lanes.end())
+        for (std::size_t i = 0; i < lane->points.size(); ++i)
+            if (inSpan(lane->points[i], from_, to_))
+                taken.emplace_back(i, lane->points[i]);
+    return std::make_unique<PutMotionPoints>(scene_, pattern_, track_, key_, from_, to_, std::move(taken));
+}
+
 // The lanes of `pattern` on a track.
 Lanes lanesOf(const Track& t, int pattern)
 {
@@ -857,6 +949,21 @@ std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, in
         }
     }
     return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), true);
+}
+
+std::unique_ptr<edit::Command> eraseMotionSpan(const Project& p, int scene, int pattern, int track, std::string_view key,
+                                              double from, double to)
+{
+    if (! sceneOk(scene) || ! patternOk(pattern) || ! trackOk(track) || ! (to > from))
+        return {};
+    const auto& t = p.scenes[at(scene)].tracks[at(track)];
+    if (! t.motionRec)
+        return {};
+    const auto lane = findLane(t.motion, pattern, key);
+    if (lane == t.motion.end() ||
+        std::none_of(lane->points.begin(), lane->points.end(), [&](const auto& point) { return inSpan(point, from, to); }))
+        return {}; // nothing there: no command
+    return std::make_unique<EraseMotionSpan>(scene, pattern, track, key, from, to);
 }
 
 std::unique_ptr<edit::Command> setMotionLane(const Project& p, int scene, int pattern, int track, std::string_view key,

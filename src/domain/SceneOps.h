@@ -103,6 +103,10 @@ std::unique_ptr<edit::Command> recordMotionPoint(const model::Project&, int scen
                                                 std::string_view key, double step, double value);
 std::unique_ptr<edit::Command> setMotionLane(const model::Project&, int scene, int pattern, int track, std::string_view key,
                                             bool clear);
+// MOTION RECORD (one undo step with the pass): the points of the lane (track, key, pattern) at positions in [from, to)
+// steps go, where a move passed over them. Null = MOTION RECORD is off on the track or nothing is there.
+std::unique_ptr<edit::Command> eraseMotionSpan(const model::Project&, int scene, int pattern, int track,
+                                              std::string_view key, double from, double to);
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
 std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);

@@ -13,6 +13,9 @@
 //   release    transport stopped or paused, another pattern or scene, a lane removed: its contribution is cleared
 //              and the destination returns to its stored or locked value (our choice: motion plays only while the
 //              pattern runs).
+//   live       a lane being recorded (MOTION RECORD's move, domain::Recorder; ported from tristantinus's SP-16 APP,
+//              its own design) does not play while the move goes on: the knob, controller or strip is heard
+//              (setLive, the bridge's ControlId::MotionLive). Released like a removed lane.
 //
 // Real-time: process() reads the installed set and a fixed table of what it published; nothing allocates.
 #pragma once
@@ -69,6 +72,11 @@ public:
     // Before ModMatrix::applyBlock.
     void process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ModMatrix& matrix) noexcept;
     void releaseAll(ModMatrix& matrix) noexcept;
+    // `dest` of `track` is being recorded (on) or not any more: its lane is not played meanwhile. At most kMaxLive per
+    // track (a further one plays on).
+    static constexpr int kMaxLive = 12;
+    void setLive(int track, params::ParamId dest, bool on) noexcept;
+    bool live(int track, params::ParamId dest) const noexcept;
 
     // ---- inspection ----
     int published() const noexcept { return count_; }
@@ -85,6 +93,12 @@ private:
         params::ParamId dest = kNoDest;
     };
     std::array<std::array<const MotionSet*, base::kPatterns>, kScenes> sets_ {};
+    std::array<std::array<params::ParamId, kMaxLive>, kTracks> live_ = [] {
+        std::array<std::array<params::ParamId, kMaxLive>, kTracks> a {};
+        for (auto& t : a)
+            t.fill(kNoDest);
+        return a;
+    }();
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};
     int count_ = 0;

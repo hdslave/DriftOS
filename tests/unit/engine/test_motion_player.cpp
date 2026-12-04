@@ -141,3 +141,34 @@ TEST_CASE("motion.player", "[engine][motion]")
     player.process(playingAt(9.0), timing, matrix);
     CHECK(player.published() == 0);
 }
+
+TEST_CASE("motion.live: a lane being recorded rests while the move goes on", "[engine][motion]")
+{
+    auto scene = sceneWithLanes();
+    SetPtr set {buildMotion(*scene, 0)};
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.0), timing, matrix); // step 4
+    }
+    CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
+
+    player.setLive(2, ParamId::TrackVolume, true);
+    CHECK(player.live(2, ParamId::TrackVolume));
+    CHECK_FALSE(player.live(3, ParamId::TrackVolume));
+    player.process(playingAt(1.0), timing, matrix);
+    CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume)); // released: the knob is heard
+    CHECK(player.published() == 1);                       // the other lane plays on
+    CHECK(matrix.modulated(5, ParamId::LfoShape));
+
+    player.setLive(2, ParamId::TrackVolume, true); // twice: one slot
+    player.setLive(2, ParamId::TrackVolume, false);
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume));
+    player.process(playingAt(1.0), timing, matrix);
+    CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
+    CHECK(player.published() == 2);
+}

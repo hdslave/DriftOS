@@ -110,6 +110,8 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
         {
             if (n == kMaxPublished)
                 break;
+            if (live(lane.track, lane.dest))
+                continue; // being recorded: released below, the knob is heard
             if (matrix.set(lane.track, lane.dest, ModSource::Motion, ModKind::Override, motionValueAt(lane, steps)))
                 next_[static_cast<std::size_t>(n++)] = {lane.track, lane.dest};
             else
@@ -129,6 +131,35 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
     std::copy_n(next_.begin(), n, pub_.begin());
     count_ = n;
 }
+void MotionPlayer::setLive(int track, params::ParamId dest, bool on) noexcept
+{
+    if (track < 0 || track >= kTracks || dest >= kNoDest)
+        return;
+    auto& slots = live_[static_cast<std::size_t>(track)];
+    for (auto& d : slots)
+        if (d == dest)
+        {
+            if (! on)
+                d = kNoDest;
+            return;
+        }
+    if (on)
+        for (auto& d : slots)
+            if (d == kNoDest)
+            {
+                d = dest;
+                return;
+            }
+}
+
+bool MotionPlayer::live(int track, params::ParamId dest) const noexcept
+{
+    if (dest >= kNoDest)
+        return false;
+    const auto& slots = live_[static_cast<std::size_t>(track & (kTracks - 1))];
+    return std::find(slots.begin(), slots.end(), dest) != slots.end();
+}
+
 void MotionPlayer::exchangeTracks(int a, int b) noexcept
 {
     for (int i = 0; i < count_; ++i)

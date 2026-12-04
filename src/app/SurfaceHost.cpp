@@ -3,6 +3,7 @@
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
+#include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
@@ -158,6 +159,14 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
       router_(perf_, *port_)
 {
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
+    // A lane being recorded rests in the engine while its move goes on (the knob / strip is heard).
+    recorder_.onLive = [this](int track, std::string_view key, bool live)
+    {
+        if (engine_ == nullptr)
+            return;
+        if (const auto* spec = params::find(key))
+            engine_->bridge().control(engine::bridge::ControlId::MotionLive, static_cast<float>(spec->id), live, track);
+    };
     // The ANALOG FILTER section: ACTIVE toggles afs.active, DRIVE and HP CUTOFF set their afs.* values (0–1023; LP
     // CUTOFF / RESONANCE act on the analog board only).
     router_.analogFilter = [this](const hal::ControlEvent& e)
@@ -184,6 +193,7 @@ SurfaceHost::~SurfaceHost() = default;
 
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
+    nowMs_ = std::max(nowMs_, nowMs);
     router_.handle(e, nowMs);
     changed_ = true;
 }
@@ -209,6 +219,7 @@ void SurfaceHost::readSettings()
 
 bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
 {
+    nowMs_ = std::max(nowMs_, nowMs);
     if (nowMs - settingsReadMs_ >= kSettingsEveryMs)
     {
         settingsReadMs_ = nowMs;
@@ -233,6 +244,10 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
                 engineEvent)
                 engineEvent(ev);
         }
+    }
+    {
+        const auto clock = feed != nullptr ? motionClock(*feed) : std::nullopt;
+        recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
@@ -264,11 +279,17 @@ void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double 
     if (spec->id != ParamId::TrackVolume && spec->id != ParamId::TrackPan && spec->id != ParamId::SendAmount &&
         spec->id != ParamId::PlaybackPitch && params::fxParamUnit(spec->id) < 0)
         return;
-    const auto feed = engine_->feed();
-    if (! feed.playing || feed.ppq < 0 || feed.scene != scope.scene.value())
+    const auto clock = motionClock(engine_->feed());
+    if (! clock || clock->scene != scope.scene.value())
         return;
-    const double step = (feed.heardPpq - feed.patternStartPpq) / model::musictime::kQuartersPerStep;
-    recorder_.recordMotion(feed.scene, feed.pattern, scope.track.value(), key, step, value);
+    recorder_.motionMove(*clock, scope.track.value(), key, value, nowMs_);
+}
+
+std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed& feed) const
+{
+    if (engine_ == nullptr || ! perf_.recArmed() || ! feed.playing || feed.ppq < 0)
+        return std::nullopt;
+    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq};
 }
 
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)

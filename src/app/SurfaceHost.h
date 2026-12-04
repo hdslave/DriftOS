@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 namespace edit
@@ -59,6 +60,8 @@ public:
     domain::Performer& performer() noexcept { return perf_; }
     surface::InputRouter& router() noexcept { return router_; }
     domain::Recorder& recorder() noexcept { return recorder_; }
+    // MOTION RECORD: a parameter of a track was moved (a knob, a controller): with REC armed and the engine playing, a
+    // move of its lane (domain::Recorder::motionMove). VOLUME, PAN, SEND, PITCH and the insert FX knobs record.
     void motionGesture(std::string_view key, base::Scope scope, double value);
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).
@@ -69,6 +72,8 @@ public:
 private:
     class Port;
     void readSettings();
+    // MOTION RECORD's clock: REC armed and the engine playing (else none).
+    std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
     void paintLamps(double nowMs, const engine::UiFeed* feed);
 
     gui::Shell& shell_;
@@ -81,6 +86,7 @@ private:
     surface::InputRouter router_;
     double settingsReadMs_ = -1e12, lampsMs_ = -1e12;
     double lampFeedAtMs_ = 0.0;
+    double nowMs_ = 0.0; // the latest input or frame time (MOTION RECORD's moves)
     std::uint64_t lampFeedBlock_ = 0;
     bool changed_ = true;
 };

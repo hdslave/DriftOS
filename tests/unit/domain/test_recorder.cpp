@@ -4,6 +4,7 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "domain/Performer.h"
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
@@ -13,8 +14,11 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -217,4 +221,157 @@ TEST_CASE("end to end: REC armed + PLAY, a pad hit is recorded into the current 
     run(1);
     CHECK_FALSE(rec.passOpen());
     CHECK(bus.undoLabel() == "RECORD");
+}
+
+// ---- MOTION RECORD moves (Recorder::motionMove / motionFrame) ----
+namespace
+{
+using Points = std::vector<std::pair<double, double>>; // (position in steps, value) in the lane's list order
+
+void armMotion(edit::CommandBus& bus, int track, bool on = true)
+{
+    REQUIRE(bus.execute(std::make_unique<edit::SetParam>(
+        params::ParamId::TrackMotionRec, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {track}), on ? 1.0 : 0.0)));
+}
+
+// Pattern 1 of scene 0 began at the transport's start; `step` is the position being heard.
+domain::MotionClock heard(double step)
+{
+    return domain::MotionClock {0, 1, step * 0.25, 0.0}; // lint-ok: quarters per step
+}
+
+Points points(const edit::CommandBus& bus, int track, std::string_view key, int pattern = 1)
+{
+    Points out;
+    for (const auto& lane : bus.project().scenes[0].tracks[static_cast<std::size_t>(track)].motion)
+        if (lane.param == key && lane.pattern == pattern)
+            for (const auto& p : lane.points)
+                out.emplace_back(p.position, p.value);
+    return out;
+}
+
+Points sorted(Points p)
+{
+    std::sort(p.begin(), p.end());
+    return p;
+}
+
+void frame(domain::Recorder& rec, double step, double ms)
+{
+    const auto c = heard(step);
+    rec.motionFrame(&c, ms);
+}
+
+void putPoint(edit::CommandBus& bus, int track, std::string_view key, double step, double value)
+{
+    REQUIRE(bus.execute(domain::scenes::recordMotionPoint(bus.project(), 0, 1, track, key, step, value)));
+}
+} // namespace
+
+TEST_CASE("MOTION RECORD: a bucket keeps the first value of a move", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    REQUIRE(rec.motionMove(heard(2.05), 3, "track.volume", 90, 10)); // still the bucket at step 2
+    CHECK(points(bus, 3, "track.volume") == Points {{2.0, 100}});    // a plain point would now read 90
+    frame(rec, 2.2, 20); // the next bucket: the change lands there
+    CHECK(points(bus, 3, "track.volume") == Points {{2.0, 100}, {2.125, 90}});
+}
+
+TEST_CASE("MOTION RECORD: a still value holds, then changes; a move overwrites only where it went", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    for (const auto& [step, value] : Points {{3.0, 10}, {4.0, 20}, {5.0, 30}, {6.0, 60}, {8.0, 40}})
+        putPoint(bus, 3, "track.volume", step, value);
+    const Points before = points(bus, 3, "track.volume");
+    std::vector<std::pair<int, bool>> live;
+    rec.onLive = [&live](int track, std::string_view key, bool on) {
+        CHECK(key == "track.volume");
+        live.emplace_back(track, on);
+    };
+
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    CHECK(live == std::vector<std::pair<int, bool>> {{3, true}});
+    frame(rec, 2.5, 30); // held: nothing written while the value stays
+    frame(rec, 3.0, 60);
+    frame(rec, 3.5, 90);
+    CHECK(sorted(points(bus, 3, "track.volume")) == Points {{2.0, 100}, {3.0, 10}, {4.0, 20}, {5.0, 30}, {6.0, 60}, {8.0, 40}});
+
+    // The change: the held value at the last bucket it stood at, then the new one; the old points in between go.
+    REQUIRE(rec.motionMove(heard(4.0), 3, "track.volume", 50, 100));
+    CHECK(sorted(points(bus, 3, "track.volume")) == Points {{2.0, 100}, {3.5, 100}, {4.0, 50}, {5.0, 30}, {6.0, 60}, {8.0, 40}});
+
+    // kMotionHoldMs after the last report the move ends with its value where it got to.
+    frame(rec, 4.5, 150);
+    frame(rec, 5.5, 260);
+    CHECK(sorted(points(bus, 3, "track.volume")) == Points {{2.0, 100}, {3.5, 100}, {4.0, 50}, {5.5, 50}, {6.0, 60}, {8.0, 40}});
+    CHECK(rec.motionMoves() == 1);
+    CHECK(live.size() == 1); // the lane still rests (a turn may go on)
+
+    // A report within kMotionJoinMs goes on: joined by a line from where the hold ended, no held value before it.
+    REQUIRE(rec.motionMove(heard(6.5), 3, "track.volume", 70, 400));
+    CHECK(sorted(points(bus, 3, "track.volume")) == Points {{2.0, 100}, {3.5, 100}, {4.0, 50}, {5.5, 50}, {6.5, 70}, {8.0, 40}});
+    frame(rec, 7.0, 950); // ends
+    frame(rec, 7.1, 960); // forgotten: the lane plays again
+    CHECK(sorted(points(bus, 3, "track.volume")) ==
+          Points {{2.0, 100}, {3.5, 100}, {4.0, 50}, {5.5, 50}, {6.5, 70}, {7.0, 70}, {8.0, 40}});
+    CHECK(rec.motionMoves() == 0);
+    CHECK(live == std::vector<std::pair<int, bool>> {{3, true}, {3, false}});
+
+    // One undo step: the lane exactly as it was, in its order.
+    rec.update(true, false);
+    CHECK(bus.undoLabel() == "RECORD");
+    REQUIRE(bus.undo());
+    CHECK(points(bus, 3, "track.volume") == before);
+    REQUIRE(bus.redo());
+    CHECK(sorted(points(bus, 3, "track.volume")) ==
+          Points {{2.0, 100}, {3.5, 100}, {4.0, 50}, {5.5, 50}, {6.5, 70}, {7.0, 70}, {8.0, 40}});
+}
+
+TEST_CASE("MOTION RECORD: a move resumed far on leaves what lies between; stopping ends a move where it was", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    putPoint(bus, 3, "track.pan", 6.0, 60);
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.pan", -20, 0));
+    frame(rec, 2.1, 160); // the hold ends
+    REQUIRE(rec.motionMove(heard(7.0), 3, "track.pan", 20, 300)); // 5 steps on: more than kMotionJoinBuckets
+    CHECK(sorted(points(bus, 3, "track.pan")) == Points {{2.0, -20}, {6.0, 60}, {7.0, 20}});
+
+    frame(rec, 7.5, 320); // held …
+    rec.motionFrame(nullptr, 330); // … and stopped: the held value is written where it was
+    CHECK(sorted(points(bus, 3, "track.pan")) == Points {{2.0, -20}, {6.0, 60}, {7.0, 20}, {7.5, 20}});
+    CHECK(rec.motionMoves() == 0);
+
+    // MOTION RECORD off on a track: nothing.
+    int lives = 0;
+    rec.onLive = [&lives](int, std::string_view, bool) { ++lives; };
+    CHECK_FALSE(rec.motionMove(heard(2.0), 4, "track.pan", 10, 400));
+    CHECK_FALSE(rec.motionMove(heard(2.0), 3, "no.such.key", 10, 400));
+    CHECK(lives == 0);
+    CHECK(points(bus, 4, "track.pan").empty());
+}
+
+TEST_CASE("eraseMotionSpan: the points in a span go and come back in their places", "[motion]")
+{
+    edit::CommandBus bus;
+    armMotion(bus, 2);
+    for (const auto& [step, value] : Points {{5.0, 1}, {1.0, 2}, {3.0, 3}, {2.0, 4}})
+        putPoint(bus, 2, "track.volume", step, value);
+    CHECK(domain::scenes::eraseMotionSpan(bus.project(), 0, 1, 2, "track.volume", 3.5, 4.5) == nullptr); // none there
+    CHECK(domain::scenes::eraseMotionSpan(bus.project(), 0, 1, 2, "track.volume", 3.0, 3.0) == nullptr);
+    CHECK(domain::scenes::eraseMotionSpan(bus.project(), 0, 1, 2, "track.pan", 0.0, 8.0) == nullptr); // no lane
+    REQUIRE(bus.execute(domain::scenes::eraseMotionSpan(bus.project(), 0, 1, 2, "track.volume", 1.0, 3.0)));
+    CHECK(points(bus, 2, "track.volume") == Points {{5.0, 1}, {3.0, 3}});
+    REQUIRE(bus.undo());
+    CHECK(points(bus, 2, "track.volume") == Points {{5.0, 1}, {1.0, 2}, {3.0, 3}, {2.0, 4}});
+    REQUIRE(bus.redo());
+    CHECK(points(bus, 2, "track.volume") == Points {{5.0, 1}, {3.0, 3}});
+    armMotion(bus, 2, false);
+    CHECK(domain::scenes::eraseMotionSpan(bus.project(), 0, 1, 2, "track.volume", 0.0, 8.0) == nullptr); // REC off
 }

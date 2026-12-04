@@ -4,10 +4,12 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/EngineEvent.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace domain
 {
@@ -77,6 +79,169 @@ bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view 
         return false;
     begin();
     return bus_.execute(std::move(command));
+}
+
+bool Recorder::where(const MotionClock& c, Where& w) const
+{
+    if (c.scene < 0 || c.scene >= base::kScenes || c.pattern < 0 || c.pattern >= base::kPatterns ||
+        ! std::isfinite(c.heardPpq) || ! std::isfinite(c.patternStartPpq) || c.heardPpq < 0.0)
+        return false;
+    const int length = std::clamp(bus_.project().scenes[static_cast<std::size_t>(c.scene)]
+                                      .patterns[static_cast<std::size_t>(c.pattern)].length,
+                                  1, base::kStepsPerPattern);
+    // The step being heard in the pass, wrapped (heard trails the render: just after a pass start it is still in the
+    // last pass's end).
+    double steps = std::fmod((c.heardPpq - c.patternStartPpq) / model::musictime::kQuartersPerStep, length);
+    if (steps < 0.0)
+        steps += length;
+    w.buckets = length * kMotionBuckets;
+    w.rel = std::clamp(static_cast<int>(std::floor(steps * kMotionBuckets)), 0, w.buckets - 1);
+    w.abs = static_cast<long long>(std::floor(c.heardPpq / model::musictime::kQuartersPerStep * kMotionBuckets));
+    return true;
+}
+
+void Recorder::eraseBuckets(const Move& m, int from, long long count)
+{
+    if (count <= 0)
+        return;
+    const auto erase = [&](int a, int b) { // buckets [a, b) of the pattern
+        if (auto command = scenes::eraseMotionSpan(bus_.project(), m.scene, m.pattern, m.track, m.key,
+                                                   static_cast<double>(a) / kMotionBuckets,
+                                                   static_cast<double>(b) / kMotionBuckets))
+        {
+            begin();
+            bus_.execute(std::move(command));
+        }
+    };
+    if (count >= m.buckets)
+    {
+        erase(0, m.buckets); // the move went round the whole pattern
+        return;
+    }
+    from = ((from % m.buckets) + m.buckets) % m.buckets;
+    const auto end = from + static_cast<int>(count);
+    erase(from, std::min(end, m.buckets));
+    if (end > m.buckets)
+        erase(0, end - m.buckets);
+}
+
+// A point of the move at bucket (abs, rel). The buckets between it and the last point lose their old points (the
+// playback's line joins the two) when the move went on in between: `still` = they were passed holding one value;
+// else when the last point is recent and near (kMotionJoinMs, kMotionJoinBuckets). A move that resumes further on
+// leaves what lies between.
+void Recorder::put(Move& m, long long abs, int rel, double value, double nowMs, bool still)
+{
+    const long long gap = abs - m.lastAbs;
+    if (gap > 1 && (still || (gap <= kMotionJoinBuckets && nowMs - m.sampleMs < kMotionJoinMs)))
+        eraseBuckets(m, m.lastRel + 1, gap - 1);
+    recordMotion(m.scene, m.pattern, m.track, m.key, static_cast<double>(rel) / kMotionBuckets, value);
+    m.lastAbs = abs;
+    m.lastRel = rel;
+    m.written = value;
+    m.sampleMs = nowMs;
+}
+
+// A still stretch ends: its value is written at the last bucket it was seen at (the playback holds, then moves).
+void Recorder::flushTail(Move& m)
+{
+    if (m.tailAbs > m.lastAbs)
+        put(m, m.tailAbs, m.tailRel, m.written, m.sampleMs, true);
+    m.tailAbs = -1;
+}
+
+// The move stands at m.value at bucket `w` (a report or a frame). A bucket keeps the first value it got; a value that
+// stays is not written until it changes or the move ends.
+void Recorder::sample(Move& m, const Where& w, double nowMs)
+{
+    if (w.abs <= std::max(m.lastAbs, m.tailAbs))
+        return;
+    if (m.value == m.written)
+    {
+        m.tailAbs = w.abs;
+        m.tailRel = w.rel;
+        m.sampleMs = nowMs;
+        return;
+    }
+    flushTail(m);
+    put(m, w.abs, w.rel, m.value, nowMs, false);
+}
+
+bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs)
+{
+    Where w;
+    if (track < 0 || track >= base::kTracks || ! std::isfinite(value) || ! where(c, w))
+        return false;
+    const auto* spec = params::find(key);
+    if (spec == nullptr || ! bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)].motionRec)
+        return false;
+    value = spec->clamp(value);
+    const auto it = std::find_if(moves_.begin(), moves_.end(), [&](const Move& m) {
+        return m.scene == c.scene && m.pattern == c.pattern && m.track == track && m.key == key;
+    });
+    if (it == moves_.end())
+    {
+        Move m;
+        m.scene = c.scene;
+        m.pattern = c.pattern;
+        m.track = track;
+        m.key = std::string(key);
+        m.buckets = w.buckets;
+        m.lastAbs = w.abs;
+        m.lastRel = w.rel;
+        m.value = m.written = value;
+        m.seenMs = m.sampleMs = nowMs;
+        moves_.push_back(std::move(m));
+        if (onLive)
+            onLive(track, key, true);
+        recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value);
+        return true;
+    }
+    Move& m = *it;
+    m.ended = false; // a move that had ended goes on: joined by a line from where its hold ended
+    m.seenMs = nowMs;
+    m.value = value;
+    sample(m, w, nowMs);
+    return true;
+}
+
+void Recorder::forget(std::size_t index)
+{
+    const Move m = std::move(moves_[index]);
+    moves_.erase(moves_.begin() + static_cast<std::ptrdiff_t>(index));
+    const bool still = std::any_of(moves_.begin(), moves_.end(), [&m](const Move& o) {
+        return o.track == m.track && o.key == m.key; // the same parameter moved in another pattern meanwhile
+    });
+    if (onLive && ! still)
+        onLive(m.track, m.key, false);
+}
+
+void Recorder::motionFrame(const MotionClock* c, double nowMs)
+{
+    for (std::size_t i = moves_.size(); i-- > 0;)
+    {
+        Move& m = moves_[i];
+        Where w;
+        const bool here = c != nullptr && m.scene == c->scene && m.pattern == c->pattern && where(*c, w) &&
+                          bus_.project().scenes[static_cast<std::size_t>(m.scene)].tracks[static_cast<std::size_t>(m.track)].motionRec;
+        if (! here)
+        {
+            if (! m.ended)
+                flushTail(m); // stopped, REC off, another pattern: the move ends where it was
+            forget(i);
+            continue;
+        }
+        if (! m.ended)
+        {
+            sample(m, w, nowMs); // the value held while the move goes on (a change inside a bucket lands on the next)
+            if (nowMs - m.seenMs >= kMotionHoldMs)
+            {
+                flushTail(m);
+                m.ended = true;
+            }
+        }
+        else if (nowMs - m.seenMs >= kMotionJoinMs)
+            forget(i);
+    }
 }
 
 void Recorder::update(bool armed, bool running)
