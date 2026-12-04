@@ -316,7 +316,7 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 return true;
             },
             [&](const MuteArmMsg& a) noexcept {
-                e.switcher().setMuteArm(a.changed, a.mute, a.unmute);
+                e.switcher().setMuteArm(a.changed, a.mute, a.unmute, a.toPattern);
                 return true;
             },
             [&](const InstallMsg& i) noexcept { return applyInstall(e, i); },

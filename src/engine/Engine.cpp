@@ -5,6 +5,7 @@
 
 #include "engine/seq/FxLocks.h"
 #include "fx/EffectRegistry.h"
+#include "model/MuteLayers.h"
 
 #include <algorithm>
 #include <cstring>
@@ -564,16 +565,38 @@ void Engine::stepTransport() noexcept
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
         activateScene(b.timing.scene);
-    if (r.latched) // mute latch: the track mutes of the scene that plays from r.frame (the model follows the event)
-        for (int t = 0; t < kTracks; ++t)
+    if (r.latched) // mute latch: the mutes of the scene that plays from r.frame (the model follows the event)
+        landMutes(r, b.timing.scene);
+}
+
+// The latched tracks change by the message thread's rule (model/MuteLayers.h), on the engine's own two layers: SCENE
+// memory changes the tracks' own mutes (an unmute also clears the track's pattern mutes in the scene), PATTERN memory
+// the playing pattern's (an unmute of a track held by its own mute moves that mute to the scene's other patterns).
+void Engine::landMutes(const seq::SwitchResult& r, int s) noexcept
+{
+    model::mutes::Layers was;
+    for (int t = 0; t < kTracks; ++t)
+        if (mixer_.strip(s, t).mute)
+            was.scene = static_cast<std::uint16_t>(was.scene | 1u << t);
+    for (int q = 0; q < seq::kPatterns; ++q)
+        was.patterns[static_cast<std::size_t>(q)] = switcher_.patternMute(s, q);
+    const int cur = switcher_.state().pattern;
+    const auto memory = r.latchToPattern ? model::mutes::Memory::Pattern : model::mutes::Memory::Scene;
+    const auto now = model::mutes::change(was, memory, cur, r.latchedMute, r.latchedUnmute);
+    for (int q = 0; q < seq::kPatterns; ++q)
+        if (const auto m = now.patterns[static_cast<std::size_t>(q)]; m != was.patterns[static_cast<std::size_t>(q)])
+            switcher_.setPatternMuteSolo(s, q, m, switcher_.patternSolo(s, q));
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto p = mixer_.strip(s, t);
+        if (const bool mute = (now.scene >> t & 1u) != 0; p.mute != mute)
         {
-            const auto bit = 1u << t;
-            if (((r.latchedMute | r.latchedUnmute) & bit) == 0)
-                continue;
-            auto p = mixer_.strip(b.timing.scene, t);
-            p.mute = (r.latchedMute & bit) != 0;
-            mixer_.setStrip(b.timing.scene, t, p, r.frame);
+            p.mute = mute;
+            mixer_.setStrip(s, t, p, r.frame);
         }
+    }
+    if (const auto m = now.patterns[static_cast<std::size_t>(cur)]; m != was.patterns[static_cast<std::size_t>(cur)])
+        mixer_.setPatternMuteSolo(m, switcher_.patternSolo(s, cur), r.frame); // the switcher's copy follows next block
 }
 
 std::uint16_t Engine::stepProducers() noexcept

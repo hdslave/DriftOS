@@ -4,6 +4,7 @@
 #include "app/GuiHost.h"
 #include "app/EngineHost.h"
 #include "app/SurfaceHost.h"
+#include "app/UiSync.h"
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
@@ -575,6 +576,39 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
     CHECK(gui.shell().current().id == "home");
 }
 
+TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCENE from UTILITY", "[mutes]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    const auto& sc = r.bus.project().scenes[0];
+    CHECK(values.get("seq.muteMemory", 0) == 0); // PATTERN
+    r.frame(); // the surface reads the settings
+    r.tap(Control::PadModeMute);
+    r.tap(Control::Pad2);
+    CHECK(sc.patterns[0].trackMutes[1]);
+    CHECK_FALSE(sc.tracks[1].mute);
+    CHECK(values.get("track.mute", 1) == 1); // read as it plays: the MIXER's chip shows it
+    CHECK(r.gui.surface().router().performer().track(0, 1).muted); // the pad lamps
+    gui::UiState shown;
+    app::fillUiState(shown, r.bus.project(), nullptr, nullptr); // the screens' track states
+    CHECK(shown.tracks[1].muted);
+    values.set("track.mute", 1, 0); // the MIXER's chip: back on in this pattern
+    CHECK_FALSE(sc.patterns[0].trackMutes[1]);
+    values.set("track.solo", 4, 1);
+    CHECK(sc.patterns[0].trackSolos[4]);
+    CHECK_FALSE(sc.tracks[4].solo);
+    values.set("track.solo", 4, 0);
+
+    values.set("seq.muteMemory", 0, 1); // SCENE: the tracks' own mutes, as before the setting
+    r.now += 2000;
+    r.frame();
+    r.tap(Control::Pad3);
+    CHECK(sc.tracks[2].mute);
+    CHECK_FALSE(sc.patterns[0].trackMutes[2]);
+    values.set("track.mute", 3, 1);
+    CHECK(sc.tracks[3].mute);
+}
+
 TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE LATCH in the status row")
 {
     Rig r;
@@ -587,7 +621,9 @@ TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE 
     r.ev(Kind::Release, Control::PadModeTrack, 0);
     r.ev(Kind::Release, Control::PadModeMute, 0);
     r.frame();
-    CHECK(r.bus.project().scenes[0].tracks[5].mute); // no engine: at once
+    // No engine: at once, in the playing pattern (the frame read UTILITY's MUTE / SOLO MEMORY, PATTERN by default).
+    CHECK(r.bus.project().scenes[0].patterns[0].trackMutes[5]);
+    CHECK_FALSE(r.bus.project().scenes[0].tracks[5].mute);
     CHECK(r.gui.shell().state().padMuteView == View::None);
 }
 

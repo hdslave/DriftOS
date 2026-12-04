@@ -1,6 +1,7 @@
 #include "app/ModelParamSource.h"
 
 #include "domain/FrameOps.h"
+#include "domain/MuteMemory.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Columns.h"
@@ -41,6 +42,12 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr ? fallback_->get(key, scope) : 0.0f;
+    if ((p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo) && pattern_ != nullptr)
+    {
+        const auto s = scopeOf(*p, scope);
+        const auto flag = p->id == params::ParamId::TrackMute ? domain::mutes::Flag::Mute : domain::mutes::Flag::Solo;
+        return domain::mutes::on(bus_.project(), flag, s.scene.value(), *pattern_, s.track.value()) ? 1.0f : 0.0f;
+    }
     const auto v = params::get(bus_.project(), p->id, scopeOf(*p, scope));
     return static_cast<float>(v ? *v : p->defaultValue);
 }
@@ -60,8 +67,18 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         return;
     }
     const auto s = scopeOf(*p, scope);
-    const auto now = params::get(bus_.project(), p->id, s);
     const double v = p->clamp(static_cast<double>(value));
+    if ((p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo) && pattern_ != nullptr)
+    {
+        // MUTE / SOLO MEMORY: to `v` as the track plays in the current pattern, in the layer the setting names.
+        const auto flag = p->id == params::ParamId::TrackMute ? domain::mutes::Flag::Mute : domain::mutes::Flag::Solo;
+        const auto memory = muteMemory ? muteMemory() : model::mutes::Memory::Scene;
+        if (auto edit = domain::mutes::set(bus_.project(), memory, flag, s.scene.value(), *pattern_, s.track.value(),
+                                           v >= 0.5))
+            bus_.execute(std::move(edit));
+        return;
+    }
+    const auto now = params::get(bus_.project(), p->id, s);
     if (now && *now == v)
         return; // no command for no change (an encoder at its end stop)
     if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&

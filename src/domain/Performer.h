@@ -36,6 +36,7 @@
 #pragma once
 
 #include "domain/VelocityCurve.h"
+#include "model/MuteLayers.h"
 
 #include <cstdint>
 #include <memory>
@@ -149,6 +150,10 @@ public:
     // ---- edits (true = the document changed) ----
     bool toggleMute(int scene, int track);
     bool toggleSolo(int scene, int track);
+    // MUTE / SOLO MEMORY (model/MuteLayers.h): the layer mute and solo edits write, the playing pattern's or the
+    // tracks' own. Without the UTILITY setting: SCENE, the tracks' own (what this class always did).
+    void setMuteMemory(model::mutes::Memory m) noexcept { memory_ = m; }
+    model::mutes::Memory muteMemory() const noexcept { return memory_; }
     // Mute latch: `picked` bit t = track t. True = something was armed, disarmed or changed.
     bool armMutes(int scene, std::uint16_t picked);
     std::uint16_t armedToMute() const noexcept { return armMute_; }
@@ -204,6 +209,8 @@ private:
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
     bool stripHold_ = false, stripContact_ = false;
     std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
+    model::mutes::Memory memory_ = model::mutes::Memory::Scene;
+    model::mutes::Memory latchMemory_ = model::mutes::Memory::Scene; // the memory the armed tracks land with
     bool armCanceled_ = false;
 };
 } // namespace domain

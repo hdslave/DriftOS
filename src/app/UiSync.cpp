@@ -1,5 +1,6 @@
 #include "app/UiSync.h"
 
+#include "domain/MuteMemory.h"
 #include "dsp/GainLaw.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/UiState.h"
@@ -30,16 +31,16 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
     st.scene = current + 1;
     st.pattern = (feed != nullptr ? feed->pattern : (p.settings.currentPattern & (base::kPatterns - 1))) + 1;
     const auto& scene = p.scenes[static_cast<std::size_t>(current)];
-    bool anySolo = false;
-    for (const auto& x : scene.tracks)
-        anySolo |= x.solo;
+    // A track's mute and solo as the engine plays them: its own or the playing pattern's (MUTE / SOLO MEMORY).
+    const bool anySolo = domain::mutes::anySolo(p, current, st.pattern - 1);
     for (int t = 0; t < base::kTracks; ++t)
     {
         const auto& x = scene.tracks[static_cast<std::size_t>(t)];
         auto& s = st.tracks[static_cast<std::size_t>(t)];
         s.typeBadge = kTypes[static_cast<std::size_t>(x.type) % std::size(kTypes)];
-        s.muted = x.mute || (anySolo && ! x.solo);
-        s.soloed = x.solo;
+        const bool solo = domain::mutes::on(p, domain::mutes::Flag::Solo, current, st.pattern - 1, t);
+        s.muted = domain::mutes::on(p, domain::mutes::Flag::Mute, current, st.pattern - 1, t) || (anySolo && ! solo);
+        s.soloed = solo;
         s.missing = false;
         if (x.type == model::TrackType::Thru) // its SOURCE: the LINE IN / USB channel(s) it passes through
             s.missing = ! gui::popups::sourcePresent(inputs, x.inputSource);

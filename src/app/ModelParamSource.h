@@ -9,6 +9,7 @@
 
 #include "base/Types.h"
 #include "gui/core/ScreenHost.h"
+#include "model/MuteLayers.h"
 
 #include <functional>
 #include <utility>
@@ -30,6 +31,9 @@ public:
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MUTE / SOLO MEMORY: where track.mute / track.solo edits go (unset: the tracks' own flags). Either way they read
+    // as the engine plays them in the current pattern: the track's flag or the pattern's.
+    std::function<model::mutes::Memory()> muteMemory;
 
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;

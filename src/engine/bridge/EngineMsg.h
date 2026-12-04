@@ -172,6 +172,7 @@ struct InstallMsg
 struct MuteArmMsg
 {
     std::uint16_t changed = 0, mute = 0, unmute = 0;
+    bool toPattern = false; // MUTE / SOLO MEMORY = PATTERN: they land in the playing pattern's mutes (MuteLayers.h)
 };
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg>;
