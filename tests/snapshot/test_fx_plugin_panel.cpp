@@ -2,7 +2,8 @@
 // panel): the header names the hosted plug-in, or says PLUGIN UNAVAILABLE; the PAGE cell names the encoders' page and
 // steps it. A plug-in with a screen opens in its editor on the instrument-sized canvas, which takes the selector and
 // touches; the strip tab FX MENU (or SHIFT + push) holds the slot's actions. BACK leaves the slot.
-// SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN, whose choice is the command fx.pluginSelect. PRESETS (touch, or its focus
+// SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN, whose choice is the command fx.pluginSelect; REMOVE PLUGIN (beside
+// SELECT PLUGIN, and last in the FX MENU) sends it with no choice. PRESETS (touch, or its focus
 // slot after BYPASS) opens the tracks' PRESETS list over the slot's source; a load from it reaches that source.
 #include "snapshot/Fixture.h"
 #include "snapshot/Snapshot.h"
@@ -572,4 +573,45 @@ TEST_CASE("fx plugin panel: PRESETS opens the plug-in's presets over the slot's 
     REQUIRE(r.shell->open("track.fx1"));
     r.settle();
     CHECK_FALSE(r.drew("PRESETS"));
+}
+
+TEST_CASE("fx plugin panel: REMOVE PLUGIN empties the slot from the parameter page and from the FX MENU",
+          "[snapshot][fx][plugin]")
+{
+    Panel p;
+    auto& v = p.plugin.slots[0];
+    v.name = "Stereo gain";
+    v.loaded = true;
+    p.changed();
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    const auto scope = p.shell->state().trackScope();
+    CHECK(p.drew("REMOVE PLUGIN"));
+    p.tap(888, 276); // beside SELECT PLUGIN
+    const auto* removed = p.last("fx.pluginSelect");
+    REQUIRE(removed != nullptr);
+    CHECK(removed->a == 0);
+    CHECK(removed->b == scope);
+    CHECK(removed->c == -1);
+    CHECK(p.shell->popupDepth() == 0); // no picker: the slot is emptied at once (one undo step)
+    // Rotary: SELECT FX → BYPASS → PRESETS → SELECT PLUGIN → REMOVE PLUGIN (no PAGE cell without pages).
+    p.send({Kind::Turn, Control::Selector, -20});
+    p.send({Kind::Turn, Control::Selector, 4});
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.count("fx.pluginSelect") == 2);
+    CHECK(p.last("fx.pluginSelect")->c == -1);
+
+    v.screen = true; // a plug-in with a screen: the FX MENU holds it, last
+    p.changed();
+    REQUIRE(p.shell->open("track.menu"));
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    CHECK_FALSE(p.drew("REMOVE PLUGIN"));
+    p.tap(60, 636); // the strip tab FX MENU
+    CHECK(p.drew("REMOVE PLUGIN"));
+    p.send({Kind::Turn, Control::Selector, 20});
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.count("fx.pluginSelect") == 3);
+    CHECK(p.last("fx.pluginSelect")->c == -1);
+    CHECK(p.count("fx.toggleBypass") == 0);
 }

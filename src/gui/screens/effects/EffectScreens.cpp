@@ -22,7 +22,7 @@
 // Rotary focus order: SELECT FX → BYPASS → MASTER | SEND → option cells left to right; push activates.
 //
 // External CLAP and LV2 effects use the slot header and a dedicated controls panel. SELECT PLUGIN opens the
-// effect-only picker. A plug-in with a device editor uses the instrument-sized canvas as its slot page. BACK leaves the slot.
+// effect-only picker; REMOVE PLUGIN (beside it, and in the editor's FX MENU) empties the slot. A plug-in with a device editor uses the instrument-sized canvas as its slot page. BACK leaves the slot.
 // Screenless effects use parameter cards. The app supplies each encoder binding in fx.slots.
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
@@ -72,7 +72,7 @@ constexpr RectF kSelectFx {1056, 160, 192, 56}, kBypass {896, 160, 144, 56}, kBu
 constexpr RectF kMixHint {400, 172, 224, 32};
 constexpr RectF kPresets{312, 160, 144, 56};
 constexpr RectF kAssignPlugin{496, 420, 288, 64};
-constexpr RectF kPluginPage{24, 240, 400, 80}, kSelectPlugin{1016, 248, 224, 56};
+constexpr RectF kPluginPage{24, 240, 400, 80}, kSelectPlugin{1016, 248, 224, 56}, kRemovePlugin{776, 248, 224, 56};
 constexpr RectF pluginCard(int column) noexcept
 {
     return {24.0f + 208.0f * static_cast<float>(column), 336, 192, 248};
@@ -162,6 +162,7 @@ public:
         Presets,   // PLUGIN: PRESETS
         PluginPage, // PLUGIN: the encoders' page
         SelectPlugin,
+        RemovePlugin, // PLUGIN: empties the slot (one undo step, as NONE in either picker)
         Mix
     };
 
@@ -271,6 +272,8 @@ public:
                 return activateTarget(Target::PluginPage), true;
             if (contains(hitArea(kSelectPlugin), x, y))
                 return host_->open("fx.pluginSelect"), true;
+            if (contains(hitArea(kRemovePlugin), x, y))
+                return removePlugin(), true;
             const auto& specs = shiftPage() ? shiftColumns_ : columns_;
             for (int n = 0; n < kKnobs; ++n)
                 if (specs[static_cast<std::size_t>(n)] != nullptr && contains(pluginCard(n), x, y))
@@ -351,6 +354,8 @@ private:
             ++n;
         if (canAssignPlugin() || (isPlugin() && fxActive(slot_, mode())))
             ++n;
+        if (isPlugin() && fxActive(slot_, mode()))
+            ++n; // REMOVE PLUGIN
         return n;
     }
     const FxSlotView& slot() const noexcept { return fxSlotOf(view(), slot_); }
@@ -497,6 +502,8 @@ private:
             return Target::PluginPage;
         if ((canAssignPlugin() || (isPlugin() && fxActive(slot_, mode()))) && i-- == 0)
             return Target::SelectPlugin;
+        if (isPlugin() && fxActive(slot_, mode()) && i-- == 0)
+            return Target::RemovePlugin;
         if (! fxIsInsert(slot_) && ! fxActive(slot_, mode()))
             return Target::Banner;
         return Target::OptionCell;
@@ -619,6 +626,10 @@ private:
             OptionSelector::draw(dl, ctx, kPluginPage, page);
         }
         paintSelectPlugin(dl, ctx, kSelectPlugin);
+        ButtonModel remove;
+        remove.label = "REMOVE PLUGIN";
+        remove.focused = focus_ >= 0 && focusTarget() == Target::RemovePlugin;
+        Button::draw(dl, ctx, kRemovePlugin, remove);
         const auto& sv = slot();
         const auto& keys = shiftPage() ? sv.shiftColumns : sv.columns;
         const auto& specs = shiftPage() ? shiftColumns_ : columns_;
@@ -870,6 +881,13 @@ private:
             focus_ = base + 1;
         activate(focus_);
     }
+    // REMOVE PLUGIN: the slot goes back to NONE, the plug-in's state kept for undo (fx.pluginSelect with no choice).
+    void removePlugin()
+    {
+        editorTouch_ = false;
+        focus_ = 0;
+        host_->command({"fx.pluginSelect", static_cast<int>(slot_), host_->state().trackScope(), -1});
+    }
     void editorMenu()
     {
         ListRequest menu;
@@ -890,6 +908,7 @@ private:
             item(slot_ == FxSlot::Send ? "USE SEND FX" : "USE MASTER FX", Target::Banner);
         if (! fxIsInsert(slot_))
             item(slot_ == FxSlot::Send ? "EDIT MASTER FX" : "EDIT SEND FX", Target::BusPage);
+        item("REMOVE PLUGIN", Target::RemovePlugin); // last: it empties the slot
         menu.onChoose = [this](int, const ListItem& entry) { runTarget(static_cast<Target>(entry.value)); };
         host_->showList(std::move(menu));
     }
@@ -964,6 +983,9 @@ private:
             return;
         case Target::SelectPlugin:
             host_->open("fx.pluginSelect");
+            return;
+        case Target::RemovePlugin:
+            removePlugin();
             return;
         case Target::SelectFx:
             host_->open("fx.select");
