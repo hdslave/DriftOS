@@ -555,6 +555,39 @@ Result<void> restore(const fs::path& root, const TrashItem& item)
     return {};
 }
 
+Result<EmptiedTrash> emptyTrashOlderThan(const fs::path& root, int days, std::chrono::system_clock::time_point now)
+{
+    using namespace std::chrono;
+    EmptiedTrash out;
+    const system_clock::time_point clockFloor {seconds {1767225600}}; // 2026-01-01T00:00:00Z
+    if (days <= 0 || now < clockFloor || root.empty() || ! root.is_absolute() || root == root.root_path())
+        return out;
+    const auto items = trashed(root);
+    if (! items)
+        return items.error();
+    const auto storage = root / kTrash;
+    const auto keep = hours {24} * days;
+    for (const auto& item : items.value())
+    {
+        std::error_code ec;
+        if (item.entry.parent_path() != storage || ! fs::is_directory(fs::symlink_status(item.entry, ec)) ||
+            ! fs::is_regular_file(fs::symlink_status(item.entry / kOrigin, ec)))
+            continue;
+        const auto written = fs::last_write_time(item.entry / kOrigin, ec);
+        if (ec)
+            continue;
+        const auto when = time_point_cast<system_clock::duration>(file_clock::to_sys(written));
+        if (when < clockFloor || when >= now || now - when <= keep)
+            continue;
+        fs::remove_all(item.entry, ec);
+        if (ec)
+            ++out.failed;
+        else
+            out.removed.push_back(item.original);
+    }
+    return out;
+}
+
 Result<std::vector<fs::path>> unused(const Catalog& catalog, const fs::path& folder,
                                      std::span<const model::SampleRef> open)
 {

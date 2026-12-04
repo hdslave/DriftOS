@@ -115,9 +115,11 @@ Overview Overview::build(const dsp::SampleBuffer& b)
     const std::int64_t bins = (b.frames + kFinestBin - 1) / kFinestBin;
     level.min.assign(static_cast<std::size_t>(bins), 0.0f);
     level.max.assign(static_cast<std::size_t>(bins), 0.0f);
+    level.power.assign(static_cast<std::size_t>(bins), 0.0f);
     for (std::int64_t bin = 0; bin < bins; ++bin)
     {
         float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
+        double sum = 0;
         const std::int64_t begin = bin * kFinestBin, end = std::min(b.frames, begin + kFinestBin);
         dsp::visitChannels(b, [&](const auto* left, const auto* right) {
             for (int c = 0; c < b.channels; ++c)
@@ -127,11 +129,14 @@ Overview Overview::build(const dsp::SampleBuffer& b)
                 {
                     const float v = dsp::toFloat(x[i]);
                     lo = std::min(lo, v), hi = std::max(hi, v);
+                    sum += static_cast<double>(v) * static_cast<double>(v);
                 }
             }
         });
         level.min[static_cast<std::size_t>(bin)] = lo;
         level.max[static_cast<std::size_t>(bin)] = hi;
+        level.power[static_cast<std::size_t>(bin)] =
+            static_cast<float>(sum / static_cast<double>((end - begin) * std::max(1, static_cast<int>(b.channels))));
     }
     o.levels.push_back(std::move(level));
     while (o.levels.back().min.size() > 1)
@@ -140,13 +145,22 @@ Overview Overview::build(const dsp::SampleBuffer& b)
         Level next;
         next.framesPerBin = prev.framesPerBin * 4;
         const std::size_t n = (prev.min.size() + 3) / 4;
-        next.min.resize(n), next.max.resize(n);
+        next.min.resize(n), next.max.resize(n), next.power.resize(n);
         for (std::size_t i = 0; i < n; ++i)
         {
             const auto a = static_cast<std::ptrdiff_t>(i * 4);
             const auto e = static_cast<std::ptrdiff_t>(std::min(prev.min.size(), i * 4 + 4));
             next.min[i] = *std::min_element(prev.min.begin() + a, prev.min.begin() + e);
             next.max[i] = *std::max_element(prev.max.begin() + a, prev.max.begin() + e);
+            double sum = 0, frames = 0; // the children's mean squares weighted by their frames (the last may be short)
+            for (auto k = a; k < e; ++k)
+            {
+                const auto first = static_cast<std::int64_t>(k) * prev.framesPerBin;
+                const auto count = static_cast<double>(std::min(prev.framesPerBin, b.frames - first));
+                sum += static_cast<double>(prev.power[static_cast<std::size_t>(k)]) * count;
+                frames += count;
+            }
+            next.power[i] = frames > 0 ? static_cast<float>(sum / frames) : 0.0f;
         }
         o.levels.push_back(std::move(next));
     }

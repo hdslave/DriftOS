@@ -11,12 +11,12 @@ namespace
 // FX-040 (effect-shell.md, research F016/F019): the processors' effect arrays, index = reference type index.
 // "reverb" (ours, not in the reference arrays) is appended after the reference types, so their indices stay put.
 // After it, in hdslaveOS's SELECT FX order, the effects from tristantinus's SP-16 APP: CHANNEL
-// EQ, TRANSIENT, TAPE ECHO, then LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH, PARAM EQ.
+// EQ, TRANSIENT, TAPE ECHO, then LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH, PARAM EQ, PLATE REVERB.
 constexpr std::string_view kInsertOrder[] = {"chorus",    "flanger",    "eq2",       "filter",   "delay",
                                              "lofi",      "distortion", "compressor", "phaser",   "ducker",
                                              "reverb",    "channeleq",  "transient",  "tapeecho", "limiter",
                                              "ringmod",   "tremolo",    "autopan",    "autowah",  "parameq",
-                                             "afsControl"};
+                                             "platereverb", "afsControl"};
 constexpr std::string_view kBusOrder[] = {"delayBus", "reverb", "chorus",     "flanger",    "eq2",
                                           "filter",   "lofi",   "compressor", "distortion", "phaser"};
 constexpr std::string_view kInsertPrefixes[] = {"fx1", "fx2", "fx3"};

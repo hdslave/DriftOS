@@ -16,7 +16,8 @@ TEST_CASE("domain: the SP-16 APP effects in all FX slots", "[domain][fx]")
 {
     for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
                    model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
-                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour})
+                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour,
+                   model::EffectType::PlateReverb})
     {
         INFO("type " << static_cast<int>(t));
         edit::CommandBus bus;

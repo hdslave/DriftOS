@@ -14,6 +14,7 @@
 
 #include "gui/core/Widget.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -51,12 +52,36 @@ std::string_view iconIdFor(std::string_view effectId) noexcept;
 // The published SVG of an icon (48 × 48, viewBox 0 0 24 24, stroke currentColor).
 std::string effectIconSvg(const IconDef&);
 
+// A pose of an animated icon (the TRACK MENU's FX cards, UTILITY › DISPLAY › ANIMATED FX ICONS): how the cached
+// primitives of one drawing are moved and lit for a frame, in 24-grid units. The default pose is the still icon, drawn
+// exactly as draw() without one. Applied per primitive (a few multiplies each): no parsing, no allocation.
+struct IconMotion
+{
+    static constexpr int kParts = 6; // the family's largest drawing; later parts move with the last
+    float gain = 1;   // every primitive's alpha ×
+    float squash = 1; // vertical scale about the centre line (y 12): dots move, a vertical stroke shortens
+    // A light across the icon: alpha × (floor + (1 − floor)·e^−((u − spot) / width)²), u = 0 at the left … 1 at the
+    // right of the grid; spot < 0 = none.
+    float spot = -1, spotWidth = 0.2f, spotFloor = 0.4f;
+    // A ring of light travelling out from (ringX, ringY), now at radius `ring` (< 0 = none), the same falloff over the
+    // distance from it.
+    float ring = -1, ringX = 12, ringY = 12, ringWidth = 2.5f, ringFloor = 0.45f;
+    float jitter = 0;       // per-primitive vertical jitter, ± grid units
+    std::uint32_t seed = 0; // the jitter's pattern
+    // Per drawing part (IconPart order): alpha ×, offset, and a turn in radians about (turnX, turnY).
+    std::array<float, kParts> partGain {1, 1, 1, 1, 1, 1}, partDx {}, partDy {}, partTurn {};
+    float turnX = 12, turnY = 12;
+};
+
 class EffectIcon
 {
 public:
     // Draws icon `id` (unknown → EXT) with its 24-grid origin at (x, y), `size` lpx wide (24, 40 or 48 are cached;
     // other sizes fall back to the nearest cached size, scaled), in `ink` (part opacity multiplies its alpha).
     static void draw(DrawList&, std::string_view id, float x, float y, float size, std::uint32_t ink);
+    // The same in pose `motion` (IconMotion).
+    static void draw(DrawList&, std::string_view id, float x, float y, float size, std::uint32_t ink,
+                     const IconMotion& motion);
     static void warm(); // builds the atlas (start-up; draw() also builds it on first use)
     static std::size_t primitives(std::string_view id, float size); // cached primitive count (tests, bench)
 };

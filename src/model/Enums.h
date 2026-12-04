@@ -45,6 +45,7 @@ enum class EffectType : std::uint8_t
     TapeEcho,
     ParametricEqFour,
     AnalogFilterControl,
+    PlateReverb, // tristantinus's SP-16 APP plate (no stock counterpart: the export writes Off)
 };
 enum class LfoShape : std::uint8_t { Sine, Triangle, SawUp, SawDown, Square, Random, Pulse25, Pulse12 };
 enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };

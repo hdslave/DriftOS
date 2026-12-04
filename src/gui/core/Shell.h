@@ -214,6 +214,7 @@ private:
     std::array<std::array<char, 32>, layout::railCompactMax> railText_{};
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
+    WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
 
     enum class TouchOwner : std::uint8_t
     {

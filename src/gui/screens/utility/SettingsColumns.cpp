@@ -112,6 +112,8 @@ constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
 constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes::Memory
+constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
+constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
@@ -138,6 +140,8 @@ APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
 APP_LABELS(lMuteMemory, kMuteMemory)
+APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
+APP_LABELS(lWaveStyle, kWaveStyle)
 #undef APP_LABELS
 // AFTERTOUCH FEEL (own design, model/AftertouchLaw.h): the curves without FIXED, the AT ATTACK / AT RELEASE choices.
 namespace at = params::display::aftertouch;
@@ -256,6 +260,10 @@ constexpr Setting kSettings[] = {
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
+    // How sample waveforms are drawn (gui::WaveStyle, gui/widgets/WaveformEditor.h WaveLook): STANDARD by default.
+    choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
+    // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
+    choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
@@ -292,6 +300,8 @@ constexpr Setting kSettings[] = {
     choice("pads.atAttack", "AT ATTACK", lAtAttack, 0),
     choice("ribbon.atRelease", "AT RELEASE", lAtRelease, 0),
     choice("ribbon.atPlaceRelease", "RELEASE", lAtPlaceRelease, 0),
+    // ---- FILES: Trash entries older than this go when FILES opens (app/views/system/Files.cpp), OFF by default
+    choice("files.trashAutoEmpty", "TRASH AUTO-EMPTY", lTrashAutoEmpty, 0),
 };
 } // namespace
 

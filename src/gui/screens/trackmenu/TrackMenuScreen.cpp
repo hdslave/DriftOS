@@ -31,6 +31,7 @@
 #include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/trackmenu/FxIconMotion.h"
 #include "gui/screens/trackmenu/TrackNameView.h"
 
 #include "gui/popups/InputSourcesView.h"
@@ -277,6 +278,7 @@ public:
         const auto lockMask = lockedCards();
         drawnMixerLevel_ = mixerLevel();
         drawnMidi_ = h.feeds().midi(t);
+        fxFrame(ctx.nowMs); // ANIMATED FX ICONS: this frame's poses of the FX cards' icons
         for (int s = 0; s < cardCount(); ++s)
             ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
         for (int s = 0; s < cardCount() - 1; ++s)
@@ -292,10 +294,12 @@ public:
         motionBar(dl, ctx, c.sequence, colour);
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         if (host_ == nullptr)
             return false;
+        if (fxDirty(nowMs))
+            return true;
         const auto& st = host_->state();
         if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
             mixerLevel() != drawnMixerLevel_ || host_->feeds().midi(st.selectedTrack) != drawnMidi_)
@@ -816,6 +820,8 @@ private:
             e.releaseS = e.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm, stockTiming);
         }
         m.bypassed = bypassedCard(kCard0 + s);
+        if (isFx(cd.id))
+            m.motion = fxPose(fxSlot(cd.id));
         m.bypassable = st.bypassMode && bypassable(kCard0 + s);
         return m;
     }
@@ -1120,6 +1126,105 @@ private:
             ModuleCard::cornerTriangle(dl, r, p.accent);
         }
     }
+
+    // --- ANIMATED FX ICONS (UTILITY › DISPLAY; FxIconMotion.h) ------------------------------------------------------
+    // The FX cards' icons move only with the setting on, while the transport plays or within half a second of the
+    // track sounding; a bypassed or empty slot stays still. The poses step every 50 ms (≤ 20 a second, so the frame
+    // diff redraws the icons no more often) and each slot's phase advances by its effect's rate over the step (at most
+    // 0.1 s, after a stall), so a rate change never jumps. Off, or with the TRACK MENU closed, nothing runs.
+    static constexpr double kFxStepMs = 50, kFxSoundingMs = 500, kFxMaxStepS = 0.1;
+    bool fxSounding(double nowMs) const noexcept
+    {
+        const auto& st = host_->state();
+        return st.playing || nowMs - st.selected().lastHitMs < kFxSoundingMs;
+    }
+    bool fxAnyLive() const noexcept
+    {
+        for (int u = 0; u < base::kInsertsPerTrack; ++u)
+            if (const auto& v = fxView(base::insertFxSlot(u)); ! fxIsNone(v.effect) && ! v.bypass)
+                return true;
+        return false;
+    }
+    void fxFrame(double nowMs) const
+    {
+        fxAnimOn_ = host_->values().get("ui.fxIconAnim", 0) >= 0.5f;
+        fxMoving_ = fxAnimOn_ && fxSounding(nowMs);
+        if (! fxMoving_)
+        {
+            fxStep_ = -1;
+            return;
+        }
+        const double step = std::floor(nowMs / kFxStepMs);
+        if (step == fxStep_)
+            return; // the poses of this step
+        const double dt = fxStep_ < 0 ? 0 : std::min(kFxMaxStepS, (nowMs - fxStepMs_) / 1000);
+        fxStep_ = step;
+        fxStepMs_ = nowMs;
+        for (int u = 0; u < base::kInsertsPerTrack; ++u)
+        {
+            const auto i = static_cast<std::size_t>(u);
+            const auto& v = fxView(base::insertFxSlot(u));
+            fxLive_[i] = ! fxIsNone(v.effect) && ! v.bypass;
+            if (! fxLive_[i])
+                continue;
+            const auto drive = fxDrive(v, nowMs);
+            // 12 whole cycles of every motion (the delay's sequence is 3), so the wrap is seamless
+            fxPhase_[i] = std::fmod(fxPhase_[i] + static_cast<double>(drive.hz) * dt, 12.0);
+            fxPose_[i] = fxIconMotion(iconIdFor(v.icon.empty() ? v.effect : v.icon), drive, fxPhase_[i], nowMs);
+        }
+    }
+    const IconMotion* fxPose(FxSlot slot) const noexcept
+    {
+        const auto i = static_cast<std::size_t>(base::insertFxUnit(slot));
+        return fxMoving_ && fxLive_[i] ? &fxPose_[i] : nullptr;
+    }
+    // A slot's drive: its page's visual model from the knob values (as the FX page reads them), the track's level and
+    // its last hit (the ducker's: its SOURCE track's).
+    FxIconDrive fxDrive(const FxSlotView& v, double nowMs) const
+    {
+        const auto& st = host_->state();
+        auto& values = host_->values();
+        const auto scope = st.trackScope();
+        auto knob = [&](std::string_view key)
+        {
+            const auto* spec = key.empty() ? nullptr : values.spec(key);
+            return spec == nullptr ? 0.0f : spec->normalised(values.get(key, scope));
+        };
+        fxvis::VisualInputs in;
+        for (std::size_t n = 0; n < v.columns.size(); ++n)
+        {
+            in.knob01[n] = knob(v.columns[n]);
+            in.knob01[n + base::kKnobs] = knob(v.shiftColumns[n]);
+        }
+        for (std::size_t n = 0; n < in.options.size() && n < v.options.size(); ++n)
+            if (const auto* spec = v.options[n].key.empty() ? nullptr : values.spec(v.options[n].key))
+                in.options[n] = static_cast<int>(std::lround(values.get(v.options[n].key, scope) - spec->minValue));
+        in.sync = v.sync;
+        in.bpm = std::strtod(st.bpm.text, nullptr);
+        if (in.bpm <= 0)
+            in.bpm = 120;
+        fxvis::VisualModel model;
+        fxvis::visualAdapter(v.visual, v.effect)(in, model);
+        model.sync = in.sync;
+        auto d = fxIconDrive(v.visual, model, in.bpm);
+        d.level = std::clamp((st.selected().levelDb + 60) / 60, 0.0f, 1.0f);
+        const int source = v.visual == "duckEnvelope" && in.options[1] >= 0 ? in.options[1] : st.selectedTrack - 1;
+        d.sinceHitMs = nowMs - st.tracks[static_cast<std::size_t>(source & (base::kTracks - 1))].lastHitMs;
+        return d;
+    }
+    bool fxDirty(double nowMs) const noexcept
+    {
+        if (! fxAnimOn_)
+            return false;
+        if (! fxSounding(nowMs))
+            return fxMoving_; // once more, to draw the icons still
+        return std::floor(nowMs / kFxStepMs) != fxStep_ && fxAnyLive();
+    }
+    mutable bool fxAnimOn_ = false, fxMoving_ = false;
+    mutable double fxStep_ = -1, fxStepMs_ = 0;
+    mutable std::array<bool, base::kInsertsPerTrack> fxLive_ {};
+    mutable std::array<double, base::kInsertsPerTrack> fxPhase_ {};
+    mutable std::array<IconMotion, base::kInsertsPerTrack> fxPose_ {};
 
     ScreenHost* host_;
     PluginKnobs knobs_;
