@@ -43,6 +43,7 @@
 #include "engine/midi_rt/MidiWire.h"
 #include "engine/midi_rt/OutScheduler.h"
 #include "engine/midi_rt/TxTrack.h"
+#include "engine/notes/NoteEvent.h"
 
 #include <array>
 #include <cstdint>
@@ -119,6 +120,16 @@ public:
     void setTrack(int scene, int track, const TxTrack& t) noexcept;
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
+    // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–4 (AS-1: NOTE
+    // alone; −1 = none), VELOCITY (its lock; OFF = the trigger's), LENGTH (its lock) in frames at `bpm`. trackOut sends
+    // them; the MIDI FX stage takes them as its input (engine/EngineMidiFx.cpp).
+    struct NotePlay
+    {
+        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
+        int velocity = 100;
+        std::int64_t length = 0;
+    };
+    NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
     // ---- audio thread ----
@@ -177,6 +188,8 @@ private:
     void keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept;
     void endKeyboardOut(int track, bool send) noexcept; // track −1 = all; send = the Note Offs (else already ended)
     void markSent() noexcept;                           // the feedback guard's marks of this block's output
+    void midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept; // the MIDI FX stage's notes of MIDI / AS-1 tracks
+    void endHeldFx(std::uint32_t id, std::int64_t at) noexcept;           // a live note's held MIDI FX notes, by noteId
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
@@ -243,6 +256,17 @@ private:
     std::array<KeyOutput, kMaxKeyOutputs> keyOutput_ {};
     bool inToNoteTracks_ = true;
     EchoGuard echo_;
+    // Held MIDI FX notes (len < 0: a live note's chain output), until their Off: the key and channel they sound on.
+    struct HeldFxNote
+    {
+        std::uint32_t id = 0;
+        std::uint32_t ports = 0;
+        std::int16_t key = -1;
+        std::uint8_t channel = 0, track = 0;
+    };
+    static constexpr int kMaxHeldFx = 64;
+    std::array<HeldFxNote, kMaxHeldFx> heldFx_ {};
+    int numHeldFx_ = 0;
     std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
     void publishPadChannelPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};

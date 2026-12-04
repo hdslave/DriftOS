@@ -383,3 +383,32 @@ TEST_CASE("model codec: a TIME STRETCH WAVE track, its knobs and their locks rou
     CHECK(model::newProject()->scenes[0].tracks[0].playback.wave
           == std::array<int, model::kWaveKnobs> {0, 0, 0, 127, 0, 127});
 }
+
+TEST_CASE("model codec: MIDI FX slots and per-pattern MIDI FX OFF round trip; empty ones are left out",
+          "[services][codec][midi-fx]")
+{
+    auto p = model::newProject();
+    const auto newSize = cbor::encode(toCbor(*p)).size();
+    auto& slot = p->scenes[2].tracks[5].midiFx[1];
+    slot.type = 5;
+    slot.values = {4, 0, 3, 120, 1, 0, 0, 0, 0, 0, 0, 0};
+    slot.bypass = true;
+    p->scenes[2].tracks[5].midiFx[2].type = 8;
+    p->scenes[2].tracks[5].midiFx[2].values[0] = -24;
+    p->scenes[2].patterns[7].midiFxOff[5] = true;
+    const auto bytes = cbor::encode(toCbor(*p));
+    CHECK(bytes.size() > newSize);
+    DecodeReport report;
+    auto back = roundTrip(*p, report);
+    CHECK(report.warnings.empty());
+    CHECK(*back == *p);
+    CHECK(back->scenes[2].tracks[5].midiFx[0] == model::MidiFxSlot {});
+    CHECK(back->scenes[2].tracks[5].midiFx[1].bypass);
+    CHECK(back->scenes[2].patterns[7].midiFxOff[5]);
+
+    // Older files (no MIDI FX fields) read empty slots and no MIDI FX OFF.
+    auto old = model::newProject();
+    auto fromOld = roundTrip(*old, report);
+    CHECK(fromOld->scenes[2].tracks[5].midiFx == std::array<model::MidiFxSlot, model::kMidiFxSlots> {});
+    CHECK(cbor::encode(toCbor(*old)).size() == newSize);
+}

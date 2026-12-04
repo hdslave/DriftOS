@@ -126,6 +126,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         outputs_.set(mix::RoutingParam::ThruBypass, ts, tr.thruBypass ? 1.0f : 0.0f);
         playback_.at(s, t) = tr.playback;
         midi_.setTrack(s, t, tr.midi);
+        mfx_.setTrack(s, t, tr.midiFx);
         env_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.env;
     }
     for (int p = 0; p < seq::kPatterns; ++p)
@@ -134,6 +135,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         switcher_.setPatternMuteSolo(s, p, im.patternMute[static_cast<std::size_t>(p)],
                                      im.patternSolo[static_cast<std::size_t>(p)]);
         xfader_.setGroups(s, p, im.patternXfadeB[static_cast<std::size_t>(p)]);
+        sequencer_.setMidiFxOff(s, p, im.patternMidiFxOff[static_cast<std::size_t>(p)]);
     }
     switcher_.setSceneBpm(s, im.bpm);
     follow_.setSceneRule(s, im.follow);
@@ -605,6 +607,7 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
+    stepMidiFxBegin();
     sequencer_.collect(ctx_, b.timing, router_);
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
@@ -615,6 +618,7 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     router_.process();
+    stepMidiFx();
     perf_.afterRouter(router_);
     ribbon_.observe(router_.blockEvents(), pads);
     return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;

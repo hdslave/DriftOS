@@ -452,6 +452,7 @@ Column columnOf(const Pattern& p, int track)
     c.loopLength = p.loops.length[at(track)];
     c.rate = p.loops.rate[at(track)];
     c.follow = p.trackFollow[at(track)];
+    c.midiFxOff = p.midiFxOff[at(track)];
     return c;
 }
 
@@ -471,6 +472,7 @@ void putColumn(Pattern& p, int track, const Column& c)
     p.loops.length[at(track)] = c.loopLength;
     p.loops.rate[at(track)] = c.rate;
     p.trackFollow[at(track)] = c.follow;
+    p.midiFxOff[at(track)] = c.midiFxOff;
 }
 
 // ---- the clipboard

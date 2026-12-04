@@ -1,0 +1,70 @@
+// FREEZE TO PATTERN (ported from tristantinus's SP-16 APP, its own design; written here for this sequencer's grid):
+// what a MIDI or AS-1 track's MIDI FX chain plays for a pattern, written into real steps.
+//
+//   Refused (Freeze::why): a PLUGIN or audio track, no MIDI FX on the track (empty or bypassed slots), the pattern's
+//   MIDI FX already OFF for the track, no steps on the track, or no empty pattern in the scene.
+//
+//   Render  a private Engine (as domain/Render: its own bridge and EngineSync, fed a copy of the project in which the
+//           scene's other tracks are silent) plays the pattern on loop at the scene's tempo with the project's SWING,
+//           TRANSPOSE and MASTER KEY, and the chain's output for the track is taken after a warm-up of 16 bars (at
+//           most 40 s), so tails of the previous pass are in it, as on loop playback.
+//   Length  the fewest whole passes after which the output repeats (each note has its twin one period later, within
+//           two samples), up to 64 steps. Output that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY,
+//           DRUNK) takes as many passes as 64 steps hold: one possible take (FreezeReport::repeats = false). The
+//           window is cut where no note is near, so a note on the pass boundary is taken once.
+//   Fit     notes at the same time (within half an OFFSET unit, 1/48 step) with velocities within 2 and lengths within
+//           a quarter step share a step as a chord (up to four; one on AS-1); the same key twice at the same time is
+//           one note, the louder (merged). The chords take steps in their order, as many as fit and then as near to
+//           their notes as possible, each step within its OFFSET range (±23/24 step) of the chord; the range is
+//           measured from the swung grid point, as the playback adds SWING again. Step 1 never takes a negative offset
+//           (the first pass after PLAY would not play it). A chord that still does not fit joins the nearest one
+//           (moved), or is lost when that one holds its key already or is full (dropped).
+//   Written the target is a copy of the source pattern (its motion lanes too) with the track's column replaced and
+//           its MIDI FX OFF set, so it sounds like the source and the source keeps its MIDI FX. Per step: the trigger
+//           with the chord's velocity and offset, and the locks NOTE (less the track's TRANSPOSE, which playback adds
+//           again), NOTE2–4 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
+//           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own
+//           would change the step. A frozen length longer than the source repeats the other tracks' columns.
+//   Target  the next empty pattern of the scene after the source (wrapping): no trigger and no lock; `replace`: the
+//           source pattern itself (the track's MIDI FX OFF there then plays the frozen steps dry).
+//
+// The command is one undo step (FREEZE TO PATTERN). Selecting the target is the caller's (the engine's switch).
+// Scenes, patterns and tracks 0-based. Message thread; deterministic for a given project.
+#pragma once
+
+#include <memory>
+#include <string>
+
+namespace edit
+{
+class Command;
+}
+
+namespace model
+{
+struct Project;
+}
+
+namespace domain::midifx
+{
+struct FreezeReport
+{
+    int target = -1;      // the pattern written
+    int length = 0;       // its length in steps
+    int passes = 0;       // the source's passes it holds
+    int notes = 0;        // MIDI notes written
+    int steps = 0;        // steps holding them
+    int moved = 0, merged = 0, dropped = 0, shortNotes = 0;
+    bool repeats = true;  // false: the output never repeated within 64 steps (one take)
+};
+
+struct Freeze
+{
+    std::unique_ptr<edit::Command> command; // null: refused, `why` says why
+    std::string why;
+    bool noEmptyPattern = false; // refused for want of an empty pattern (`replace` would take the source)
+    FreezeReport report;
+};
+
+Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track, bool replace = false);
+} // namespace domain::midifx
