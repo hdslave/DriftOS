@@ -6,6 +6,7 @@
 //             values, and the ADD PARAMETER list. A slot missing here has no lane.
 //   lanes     bit s = lock slot s holds a lock on one of the pattern's steps
 //   added     bit s = a lane added with ADD PARAMETER that holds no point yet (popup `motion.addParameter`)
+//   recordedSteps  bit s = step s holds a point of an ON MOTION RECORD lane (model::Track::motion)
 // The lock values themselves are read through ParamSource::lockOf(key, trackScope, step 1–64).
 #pragma once
 
@@ -40,5 +41,8 @@ struct MotionView
     {
         return s >= 0 && s < kSlotBits && ((s < kSlotBits / 2 ? lo : hi) >> (s % (kSlotBits / 2)) & 1u) != 0;
     }
+    // MOTION RECORD (ported from tristantinus's SP-16 APP, its own design): bit s = step s (0-based) holds a point of
+    // an ON recorded lane of the track in this pattern (TRACK MENU's SEQUENCE card underlines those steps).
+    std::uint64_t recordedSteps = 0;
 };
 } // namespace gui::screens

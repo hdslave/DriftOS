@@ -42,6 +42,9 @@ public:
     // MUTE / SOLO MEMORY: where track.mute / track.solo edits go (unset: the tracks' own flags). Either way they read
     // as the engine plays them in the current pattern: the track's flag or the pattern's.
     std::function<model::mutes::Memory()> muteMemory;
+    // MOTION RECORD: a move of (scene, pattern, track, lane key) records now (the M badges' REC mark), or a control
+    // took that lane over with REC off (their dim mark); null = never.
+    std::function<bool(int, int, int, std::string_view)> motionMoving, motionTaken;
 
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;
@@ -57,6 +60,8 @@ public:
     // not the model's (app/views/track/TrackLive.cpp).
     bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
     std::uint32_t liveSerial() const override { return fallback_ != nullptr ? fallback_->liveSerial() : 0; }
+    std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
+    int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 
 private:
     // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).

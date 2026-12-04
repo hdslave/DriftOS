@@ -51,6 +51,7 @@ public:
     std::uint32_t liveSerial() const override;
     void frame(double nowMs) noexcept { frameMs_ = nowMs; } // once per GUI frame (the router's frame hook)
     static constexpr double kLivePollMs = 33.0;             // ≈ 30 updates a second
+    std::string_view motionKey(std::string_view key, std::uint16_t scope) const override; // the insert knob's fxN.pK
 
     // The key slot `slot` (FxSlot order) binds for a descriptor knob "fx.<effect>.<key>" (its .div form while SYNC
     // is on); "" when there is none. Views into this layer's table (stable).

@@ -1,7 +1,9 @@
 #include "app/ModelParamSource.h"
 
+#include "base/Log.h"
 #include "domain/FrameOps.h"
 #include "domain/MuteMemory.h"
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Columns.h"
@@ -96,6 +98,18 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     }
     if (motionGesture && s.isTrack())
         motionGesture(key, s, v);
+    if (p->id == params::ParamId::TrackType && s.isTrack())
+    {
+        // A new TRACK TYPE drops the track's MOTION RECORD lanes in the scene (they hold the old type's parameters):
+        // one undo step with the type, logged.
+        int dropped = 0;
+        if (auto edit = domain::scenes::changeTrackType(bus_.project(), s.scene.value(), s.track.value(), v, dropped))
+        {
+            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, s.track.value() + 1);
+            bus_.execute(std::move(edit));
+            return;
+        }
+    }
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 
@@ -186,5 +200,36 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     if (const auto* old = lockAt(*p, scope, step))
         lock.change = old->change; // an edit keeps the lock's end mode
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
+}
+
+std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->motionKey(key, scope) : std::string_view {};
+    return scopeOf(*p, scope).isTrack() ? p->key : std::string_view {};
+}
+
+int ModelParamSource::motionLane(std::string_view key, std::uint16_t scope, int& mark) const
+{
+    const auto lane = motionKey(key, scope);
+    if (lane.empty() || pattern_ == nullptr)
+        return -1;
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    const int pattern = *pattern_ & (base::kPatterns - 1);
+    const auto& lanes =
+        bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].motion;
+    for (std::size_t i = 0; i < lanes.size(); ++i)
+    {
+        const auto& l = lanes[i];
+        if (l.pattern != pattern || l.param != lane || l.points.empty())
+            continue;
+        mark = motionMoving && motionMoving(scene, pattern, track, lane)  ? 3
+               : motionTaken && motionTaken(scene, pattern, track, lane) ? 4
+               : l.enabled                                               ? 1
+                                                                         : 2;
+        return static_cast<int>(i);
+    }
+    return -1;
 }
 } // namespace app

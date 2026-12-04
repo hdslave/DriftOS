@@ -147,6 +147,12 @@ std::uint32_t UiRouter::Values::liveSerial() const
     return fallback != nullptr ? sum + fallback->liveSerial() : sum;
 }
 
+std::string_view UiRouter::Values::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->motionKey(key, scope) : std::string_view {};
+}
+
 void UiRouter::frame(double nowMs) const
 {
     for (const auto& f : frames_)
