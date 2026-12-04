@@ -147,13 +147,20 @@ private:
     Held hub_ {}, chain_ {}, arrangement_ {};
 
     // Message-thread side (D7): the last instance posted per slot, so a waiting slot is not sent one every collect().
+    // The guard ends when the engine has handled the instance (adopted or refused it: fxHandled_ counts the slot's
+    // instance messages in queue order, seq numbers them), so a type released and chosen again is sent at once; an
+    // instance the queue refused is sent again after kFxResendBlocks.
     struct FxSent
     {
         int type = -1;
         std::uint64_t block = 0;
+        std::uint64_t seq = 0;
     };
     static constexpr std::uint64_t kFxResendBlocks = 2048; // ≈ 3 s: a lost instance (queue full) is sent again
+    static constexpr std::uint64_t kFxNeverHandled = ~std::uint64_t {0};
     std::array<FxSent, fxbank::kFxSlots> fxSent_ {};
+    std::array<std::uint64_t, fxbank::kFxSlots> fxPosted_ {};               // message thread
+    std::array<std::atomic<std::uint64_t>, fxbank::kFxSlots> fxHandled_ {}; // audio thread writes
     bool sendFx(int slot, int type);
     // RING spares, as for the instances; resent sooner (a spare that a type change made useless is not adopted).
     static constexpr std::uint64_t kSpareResendBlocks = 64;

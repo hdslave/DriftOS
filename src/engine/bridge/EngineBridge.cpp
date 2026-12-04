@@ -152,8 +152,13 @@ bool EngineBridge::sendFx(int slot, int type) // rt-ok: message thread (allocate
     auto e = engine_.fx().slot(slot).makeInstance(type);
     if (! e)
         return false;
-    fxSent_[static_cast<std::size_t>(slot)] = {type, block_.load(std::memory_order_acquire)};
-    return install(InstallKind::FxInstance, slot, type, std::move(e));
+    const auto i = static_cast<std::size_t>(slot);
+    const auto block = block_.load(std::memory_order_acquire);
+    const bool posted = install(InstallKind::FxInstance, slot, type, std::move(e));
+    if (posted)
+        ++fxPosted_[i];
+    fxSent_[i] = {type, block, posted ? fxPosted_[i] : kFxNeverHandled};
+    return posted;
 }
 
 bool EngineBridge::prefetchFx(int slot, int type) // rt-ok: message thread
@@ -164,7 +169,8 @@ bool EngineBridge::prefetchFx(int slot, int type) // rt-ok: message thread
     if (p.instances() != ::fx::Instances::OnDemand || type >= p.typeCount() || ((p.presentMask() >> type) & 1u) != 0)
         return false;
     const auto& sent = fxSent_[static_cast<std::size_t>(slot)];
-    if (sent.type == type && block_.load(std::memory_order_acquire) < sent.block + kFxResendBlocks)
+    const bool handled = fxHandled_[static_cast<std::size_t>(slot)].load(std::memory_order_acquire) >= sent.seq;
+    if (sent.type == type && ! handled && block_.load(std::memory_order_acquire) < sent.block + kFxResendBlocks)
         return false;
     return sendFx(slot, type);
 }
@@ -482,6 +488,8 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
                 static_cast<const ::fx::EffectBase*>(m.object));
             if (auto* rejected = e.fx().adopt(s, i, inst))
                 retired_.retire(rejected, m.destroy, block_.load(std::memory_order_relaxed));
+            if (s >= 0 && s < fxbank::kFxSlots)
+                fxHandled_[static_cast<std::size_t>(s)].fetch_add(1, std::memory_order_release);
             return true;
         }
         case InstallKind::FxSpare:
