@@ -149,3 +149,58 @@ TEST_CASE("domain: a coarse slice move lands on the nearest zero crossing within
     CHECK(sl::movePoint(bus, 0, 0, 1, 990, kFrames, buf.get()));
     CHECK(sl::slicePoints(slices(bus, 0, 0), kFrames).start(1) == 1010);
 }
+
+TEST_CASE("domain: slice 1's start moves; the table plays slice 1 from it and GRID SLICE keeps it", "[domain][slice][slice1]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 16000;
+    CHECK(sl::movePoint(bus, 0, 0, 0, 700, frames)); // SET SLICE START (or POSITION) on slice 1
+    auto points = sl::slicePoints(slices(bus, 0, 0), frames);
+    REQUIRE(points.count == 16);
+    CHECK(points.start(0) == 700);
+    CHECK(points.start(1) == 1000); // the other slices stay
+    CHECK_FALSE(sl::canDelete(slices(bus, 0, 0), 0, frames)); // slice 1 is never deleted
+    // The engine's table: pad 1 in SLICE mode and a step's slice-1 lock play [700, 1000).
+    auto table = sl::buildTable(slices(bus, 0, 0), frames);
+    CHECK(table.region(0) == model::slice::SliceRegion {700, 1000});
+    CHECK(sl::movePoint(bus, 0, 0, 0, 5000, frames)); // never past slice 2's start
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 999);
+
+    // GRID SLICE keeps the moved start and slices only what follows it.
+    CHECK(sl::movePoint(bus, 0, 0, 0, 800, frames));
+    CHECK(sl::setCount(bus, 0, 0, 4, frames));
+    points = sl::slicePoints(slices(bus, 0, 0), frames);
+    REQUIRE(points.count == 4);
+    CHECK(points.start(0) == 800);
+    CHECK(points.start(1) == 800 + (frames - 800) / 4);
+    CHECK(points.end(3) == frames);
+    CHECK(sl::buildTable(slices(bus, 0, 0), frames).region(0) == model::slice::SliceRegion {800, 4600});
+    // ADD SLICE and DELETE SLICE on later slices keep it.
+    CHECK(sl::addPoint(bus, 0, 0, 2000, frames));
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 800);
+    CHECK(sl::deletePoint(bus, 0, 0, 1, frames));
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 800);
+    // START back to 0, then GRID SLICE: whole-file equal slices again.
+    CHECK(sl::movePoint(bus, 0, 0, 0, 0, frames));
+    CHECK(sl::setCount(bus, 0, 0, 16, frames));
+    CHECK(slices(bus, 0, 0).gridStart == 0);
+    CHECK(slices(bus, 0, 0).grids.empty());
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 1000);
+}
+
+TEST_CASE("domain: a stock boundary table that starts after frame 0 is slice 1's start", "[domain][slice][slice1]")
+{
+    // What the stock importer stores for boundaries 1000 / 5000 / 9000 / end 12000 (nGrids 3): every grid point moved.
+    edit::CommandBus bus;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 3;
+    s.grids = {0, 1000, 1, 5000, 2, 9000};
+    constexpr std::int64_t frames = 12000;
+    const auto points = sl::slicePoints(s, frames);
+    REQUIRE(points.count == 3);
+    CHECK(points.start(0) == 1000);
+    CHECK(sl::buildTable(s, frames).region(0) == model::slice::SliceRegion {1000, 5000});
+    CHECK(sl::setCount(bus, 0, 0, 2, frames)); // GRID SLICE from the imported start
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 1000);
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 6500);
+}

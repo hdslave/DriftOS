@@ -80,7 +80,8 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
             {
                 using namespace services::library;
                 DecodeReport report;
-                auto decoded = Decoder::decode(it->second, base::kEngineRate, report, {.limitBytes = kStockDecodeBytes});
+                auto decoded = Decoder::decode(it->second, base::kEngineRate, report,
+                                               {.limitBytes = kStockDecodeBytes, .keepFloat = true});
                 if (! decoded)
                 {
                     readError = base::Error {"Could not convert " + it->second.filename().string(), decoded.error().message};
@@ -88,8 +89,9 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
                 }
                 const auto& b = *decoded.value().buffer;
                 const auto frames = static_cast<std::size_t>(b.frames);
-                const std::span<const float> left(b.ch[0], frames);
-                const auto right = b.channels == 2 ? std::span<const float>(b.ch[1], frames) : std::span<const float>{};
+                const std::span<const float> left(b.floats(0), frames);
+                const auto right =
+                    b.channels == 2 ? std::span<const float>(b.floats(1), frames) : std::span<const float> {};
                 double peakDb = 0;
                 ++out.samples;
                 return sp::PackSample {render::encodeWav(left, right, b.sampleRate, 16, false, peakDb), std::nullopt};

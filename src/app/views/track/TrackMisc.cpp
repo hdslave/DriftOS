@@ -99,7 +99,8 @@ struct MiscPart
             auto& w = overviews[i];
             w.levels = lv;
             w.frames = b->frames;
-            w.ch = b->ch;
+            w.data = b->data;
+            w.int16 = b->format == dsp::SampleFormat::Int16;
             w.channels = b->channels;
             v.overview = &w;
             v.frames = b->frames;

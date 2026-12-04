@@ -119,9 +119,17 @@ Overview Overview::build(const dsp::SampleBuffer& b)
     {
         float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
         const std::int64_t begin = bin * kFinestBin, end = std::min(b.frames, begin + kFinestBin);
-        for (int c = 0; c < b.channels; ++c)
-            for (std::int64_t i = begin; i < end; ++i)
-                lo = std::min(lo, b.ch[c][i]), hi = std::max(hi, b.ch[c][i]);
+        dsp::visitChannels(b, [&](const auto* left, const auto* right) {
+            for (int c = 0; c < b.channels; ++c)
+            {
+                const auto* x = c == 0 ? left : right;
+                for (std::int64_t i = begin; i < end; ++i)
+                {
+                    const float v = dsp::toFloat(x[i]);
+                    lo = std::min(lo, v), hi = std::max(hi, v);
+                }
+            }
+        });
         level.min[static_cast<std::size_t>(bin)] = lo;
         level.max[static_cast<std::size_t>(bin)] = hi;
     }

@@ -49,7 +49,7 @@ TEST_CASE("voice.hermite: weights sum to one and hit the taps at fraction 0 and 
 TEST_CASE("voice.hermite: a linear ramp is reproduced exactly at any fraction and rate", "[voice][interp]")
 {
     voicetest::TestBuffer b(voicetest::ramp(400, -1.0f, 0.005f));
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     for (const double rate : {1.0, 1.0594630943592953, 0.5, 2.0, -1.0, -0.73})
     {
         std::vector<float> out(64);
@@ -68,7 +68,7 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
 {
     const auto l = noise(5000, 7), r = noise(5000, 8);
     voicetest::TestBuffer b(l, r);
-    const float* src[2] = {b.get()->ch[0], b.get()->ch[1]};
+    const float* src[2] = {b.channel(0), b.channel(1)};
     std::mt19937 rng(42);
     std::uniform_real_distribution<double> rates(-4.0, 4.0);
     int mismatches = 0;
@@ -104,7 +104,7 @@ TEST_CASE("voice.hermite: the copy fast path equals the interpolated path at rat
 {
     const auto l = noise(300, 3);
     voicetest::TestBuffer b(l);
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     std::vector<float> a(64), c(64);
     float* da[1] = {a.data()};
     float* dc[1] = {c.data()};
@@ -152,7 +152,7 @@ TEST_CASE("voice.sinc16: transposition up keeps aliasing far below hermite4", "[
     // interpolator removes it; Hermite leaves a large alias.
     const int n = 8192;
     voicetest::TestBuffer b(voicetest::sine(n, 18000.0));
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     auto energy = [&](engine::voice::Interpolator& ip) {
         std::vector<float> out(2048);
         float* dst[1] = {out.data()};
@@ -174,7 +174,7 @@ TEST_CASE("voice.sinc16: a low tone is reproduced accurately at fractional posit
 {
     const int n = 4096;
     voicetest::TestBuffer b(voicetest::sine(n, 1000.0));
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     engine::voice::Sinc16 s;
     std::vector<float> out(1000);
     float* dst[1] = {out.data()};

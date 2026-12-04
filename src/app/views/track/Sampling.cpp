@@ -499,7 +499,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         float peak = 0;
         for (int channel = 0; channel < channels; ++channel)
             for (std::int64_t i = start; i < start + length; ++i)
-                peak = std::max(peak, std::abs(sample.ch[channel][i]));
+                peak = std::max(peak, std::abs(dsp::sampleAt(sample, channel, i)));
         return peak > 0 ? 1.0 / static_cast<double>(peak) : 0.0;
     }
 
@@ -541,8 +541,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     {
                         const auto frame = at + i;
                         const double scale = frame >= start && frame < end ? gain : 1.0;
-                        left[i] = static_cast<float>(static_cast<double>(buffer->ch[0][frame]) * scale);
-                        right[i] = static_cast<float>(static_cast<double>(buffer->ch[channels - 1][frame]) * scale);
+                        const auto& taken = *buffer.get();
+                        left[i] = static_cast<float>(static_cast<double>(dsp::sampleAt(taken, 0, frame)) * scale);
+                        right[i] =
+                            static_cast<float>(static_cast<double>(dsp::sampleAt(taken, channels - 1, frame)) * scale);
                     }
                     return true;
                 });
@@ -663,8 +665,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 return false;
             const auto file = freeFile(dir, wanted);
             const bool ok = writeWav(file, b->sampleRate, channels, length, [&](std::int64_t at, int n, float* l, float* r) {
-                std::copy_n(b->ch[0] + start + at, n, l);
-                std::copy_n(b->ch[channels > 1 ? 1 : 0] + start + at, n, r);
+                dsp::readFrames(*b, 0, start + at, n, l);
+                dsp::readFrames(*b, channels > 1 ? 1 : 0, start + at, n, r);
                 return true;
             });
             if (! ok)
@@ -710,8 +712,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             for (int i = 0; i < n; ++i)
             {
                 const double g = rampAt(at + i);
-                l[i] = static_cast<float>(static_cast<double>(b->ch[0][at + i]) * g);
-                r[i] = static_cast<float>(static_cast<double>(b->ch[channels - 1][at + i]) * g);
+                l[i] = static_cast<float>(static_cast<double>(dsp::sampleAt(*b, 0, at + i)) * g);
+                r[i] = static_cast<float>(static_cast<double>(dsp::sampleAt(*b, channels - 1, at + i)) * g);
             }
             return true;
         });
@@ -742,8 +744,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 const int channels = sample->channels > 1 ? 2 : 1;
                 *written = writeWav(file, sample->sampleRate, channels, length,
                                     [&](std::int64_t at, int n, float* l, float* r) {
-                    std::copy_n(sample->ch[0] + start + at, n, l);
-                    std::copy_n(sample->ch[channels - 1] + start + at, n, r);
+                    dsp::readFrames(*sample.get(), 0, start + at, n, l);
+                    dsp::readFrames(*sample.get(), channels - 1, start + at, n, r);
                     return true;
                 });
             },

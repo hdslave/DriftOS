@@ -51,6 +51,9 @@ struct Options
     double bpm = 120.0;
     double beats = 1.0;
     double firstSeconds = 0.0;
+    // AUTO SLICE in an edited plan: cut only [firstFrame, endFrame) (source frames; −1 = firstSeconds / the file end),
+    // so a moved slice 1 start and a moved end stay where they are.
+    std::int64_t firstFrame = -1, endFrame = -1;
     int sensitivity = 50;
     bool normalize = false;
     bool zeroSnap = false;

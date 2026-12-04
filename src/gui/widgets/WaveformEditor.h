@@ -1,6 +1,6 @@
 // WaveformEditor (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…710): the PLAYBACK / SET SLICE editor
 // 224, 152, 960 × 360 — min/max columns every 3 lpx (exact per column when the overview carries its samples, see
-// WaveOverview::ch; otherwise from the pyramid level whose bin is ≤ one column), the START / LOOP START / END flags
+// WaveOverview::data; otherwise from the pyramid level whose bin is ≤ one column), the START / LOOP START / END flags
 // (24 × 28 touch objects) with their lines, the loop band (track colour 12 %), the slice grid (play 18 %, with GRID
 // SNAP beats 35 % / bars 70 %), slice boxes (SET SLICE), the 2 lpx playhead, `mod` ghost flags for locked positions
 // while a step is held, and the accent ring on the active cursor. Plus the OverviewStrip (224, 528, 960 × 64: whole
@@ -36,8 +36,16 @@ struct WaveOverview
     // frames: whole bins inside it, the raw samples at its ragged edges and the straight line between samples where
     // it is narrower than a frame — not the bins it touches (a column narrower than the finest bin drew that bin's
     // block, and a transient bled into its neighbours).
-    const float* const* ch = nullptr;
+    // Planar channel storage as the sample buffer holds it: float, or int16 (value v reads as v / 32768, exactly).
+    const void* const* data = nullptr;
+    bool int16 = false;
     int channels = 0;
+
+    float sample(int c, std::int64_t i) const noexcept
+    {
+        return int16 ? static_cast<float>(static_cast<const std::int16_t*>(data[c])[i]) * (1.0f / 32768.0f)
+                     : static_cast<const float*>(data[c])[i];
+    }
 };
 
 struct WaveformModel

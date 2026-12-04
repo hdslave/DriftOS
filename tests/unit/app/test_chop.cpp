@@ -4,7 +4,9 @@
 #include "app/views/system/Chop.h"
 #include "app/views/system/ChopWaveform.h"
 #include "gui/core/Touch.h"
+#include "gui/core/UiState.h"
 #include "domain/SliceEdits.h"
+#include "dsp/SampleBuffer.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
 #include "services/library/Decoder.h"
@@ -17,16 +19,26 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace
 {
+// `count` frames of channel c from `from` (all of them by default) as floats, whatever the buffer's storage.
+std::vector<float> floatsOf(const dsp::SampleBuffer& b, int c, std::int64_t count = -1, std::int64_t from = 0)
+{
+    std::vector<float> out(static_cast<std::size_t>(count < 0 ? b.frames : count));
+    dsp::readFrames(b, c, from, static_cast<int>(out.size()), out.data());
+    return out;
+}
+
 struct Recording
 {
     fs::path directory = fs::path(APP_ARTIFACT_DIR) / "chop-fixture";
@@ -136,11 +148,11 @@ TEST_CASE("FILES normalizes a stereo copy to minus 0.1 dB and preserves neighbor
     CHECK(report.source.frames == 3);
     CHECK(report.source.channels == 2);
     const auto& result = *decoded->buffer;
-    CHECK(result.ch[1][0] == Catch::Approx(-0.988553).margin(1e-6));
-    CHECK(result.ch[0][2] == Catch::Approx(0.494277).margin(1e-6));
+    CHECK(dsp::sampleAt(result, 1, 0) == Catch::Approx(-0.988553).margin(1e-6));
+    CHECK(dsp::sampleAt(result, 0, 2) == Catch::Approx(0.494277).margin(1e-6));
     const auto original = services::library::Decoder::decode(recording.input, 44100, report);
     REQUIRE(original);
-    CHECK(original->buffer->ch[1][0] == -0.5f);
+    CHECK(dsp::sampleAt(*original->buffer, 1, 0) == -0.5f);
     progress.cancelled = true;
     CHECK_FALSE(app::chop::normalizeCopy(recording.input, progress));
     CHECK_FALSE(fs::exists(recording.directory / "Take NORM 3.wav"));
@@ -167,8 +179,8 @@ TEST_CASE("CHOP keeps 16 and 24 bit PCM and pads odd sized WAV data", "[chop]")
     REQUIRE(copy);
     CHECK(report.source.bitsPerSample == (format == Format::Pcm24 ? 24 : 16));
     CHECK(report.source.frames == 3);
-    CHECK(copy->buffer->ch[0][0] == -1.0f);
-    CHECK(copy->buffer->ch[0][1] == 0.25f);
+    CHECK(dsp::sampleAt(*copy->buffer, 0, 0) == -1.0f);
+    CHECK(dsp::sampleAt(*copy->buffer, 0, 1) == 0.25f);
     CHECK(fs::file_size(path) == (format == Format::Pcm24 ? 54 : 50));
 }
 
@@ -253,7 +265,7 @@ TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and dete
     auto audio = services::library::Decoder::decode(written->folder / "Take 002.wav", 8000, report);
     REQUIRE(audio);
     REQUIRE(report.source.frames == 6099);
-    const auto* samples = &audio->buffer->ch[0][0];
+    const auto samples = floatsOf(*audio->buffer, 0);
     CHECK(samples[0] == 0);
     CHECK(samples[8] == Catch::Approx(0.4988156).margin(0.00001));
     CHECK(samples[4] == Catch::Approx(samples[8] * 0.5f));
@@ -263,7 +275,7 @@ TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and dete
     REQUIRE(preview);
     REQUIRE(preview.value()->frames == report.source.frames);
     for (auto frame : {0, 4, 8, 4030, 6090, 6098})
-        CHECK(preview.value()->ch[0][frame] == samples[frame]);
+        CHECK(dsp::sampleAt(*preview.value(), 0, frame) == samples[frame]);
     options.markedOnly = false;
     options.onlySlice = 0;
     auto single = app::chop::exportSlices(recording.input, dest, options, progress);
@@ -336,13 +348,13 @@ TEST_CASE("CHOP mono normalization measures the stereo fold-down", "[chop]")
     auto mono = services::library::Decoder::decode(output->folder / "Take 001.wav", 8000, report);
     REQUIRE(mono);
     CHECK(report.source.channels == 1);
-    CHECK(mono->buffer->ch[0][0] == 0.0f);
-    CHECK(mono->buffer->ch[0][1] == Catch::Approx(0.988553).margin(1e-6));
-    CHECK(mono->buffer->ch[0][2] == Catch::Approx(-0.988553).margin(1e-6));
+    CHECK(dsp::sampleAt(*mono->buffer, 0, 0) == 0.0f);
+    CHECK(dsp::sampleAt(*mono->buffer, 0, 1) == Catch::Approx(0.988553).margin(1e-6));
+    CHECK(dsp::sampleAt(*mono->buffer, 0, 2) == Catch::Approx(-0.988553).margin(1e-6));
     auto preview = app::chop::auditionSlice(*plan, 0, true, progress);
     REQUIRE(preview);
     CHECK(preview.value()->channels == 1);
-    CHECK(preview.value()->ch[0][1] == Catch::Approx(mono->buffer->ch[0][1]).margin(1e-6));
+    CHECK(dsp::sampleAt(*preview.value(), 0, 1) == Catch::Approx(dsp::sampleAt(*mono->buffer, 0, 1)).margin(1e-6));
     progress.cancelled = true;
     CHECK_FALSE(app::chop::auditionSlice(*plan, 0, true, progress));
 }
@@ -468,8 +480,8 @@ TEST_CASE("CHOP reverse reads both compressed channels backwards across block bo
     REQUIRE(reverse);
     for (int ch = 0; ch < 2; ++ch)
     {
-        const auto* a = forward.value()->ch[ch];
-        const auto* b = reverse.value()->ch[ch];
+        const auto a = floatsOf(*forward.value(), ch);
+        const auto b = floatsOf(*reverse.value(), ch);
         float difference = 0;
         for (std::int64_t j = 0; j < reverse.value()->frames; ++j)
             difference = std::max(difference, std::abs(b[j] - a[reverse.value()->frames - 1 - j]));
@@ -509,8 +521,8 @@ TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration
     const auto lo = clip.frames / 4, hi = clip.frames * 3 / 4;
     for (std::int64_t i = 0; i < clip.frames; ++i)
     {
-        peak = std::max(peak, std::abs(clip.ch[0][i]));
-        if (i >= lo && i < hi && clip.ch[0][i - 1] < 0 && clip.ch[0][i] >= 0)
+        peak = std::max(peak, std::abs(dsp::sampleAt(clip, 0, i)));
+        if (i >= lo && i < hi && dsp::sampleAt(clip, 0, i - 1) < 0 && dsp::sampleAt(clip, 0, i) >= 0)
             ++crossings;
     }
     CHECK(peak == Catch::Approx(0.988553).margin(0.0001));
@@ -525,7 +537,7 @@ TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration
     REQUIRE(saved);
     REQUIRE(saved->buffer->frames == clip.frames);
     for (int ch = 0; ch < 2; ++ch)
-        CHECK(std::equal(clip.ch[ch], clip.ch[ch] + clip.frames, saved->buffer->ch[ch]));
+        CHECK(floatsOf(clip, ch) == floatsOf(*saved->buffer, ch));
 }
 
 TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past the end", "[chop]")
@@ -592,7 +604,7 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     turn(1); push(); turn(-30); push(); // source is 30 BPM slower than the project
     turn(8); push();
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
-    turn(2); push(); // first slice
+    turn(3); push(); // first slice (after WAVEFORM, EXPORT ALL, AUTO SLICE)
     REQUIRE(visible("EDIT SLICE"));
     turn(4); push(); // PROCESS TARGET: THIS SLICE -> ALL (nothing marked)
     turn(6); push(); // REVERSE
@@ -626,7 +638,7 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
         auto saved = services::library::Decoder::decode(dir / (i == 0 ? "Take 001.wav" : "Take 002.wav"), 8000, report);
         REQUIRE(saved);
         REQUIRE(expected.value()->frames == saved->buffer->frames);
-        CHECK(std::equal(expected.value()->ch[0], expected.value()->ch[0] + expected.value()->frames, saved->buffer->ch[0]));
+        CHECK(floatsOf(*expected.value(), 0) == floatsOf(*saved->buffer, 0));
     }
 }
 
@@ -655,7 +667,7 @@ TEST_CASE("CHOP audition matches boosted samples in the exported bit depth", "[c
     auto saved = services::library::Decoder::decode(output->folder / "Take 001.wav", 8000, report);
     REQUIRE(saved);
     REQUIRE(saved->buffer->frames == 4);
-    CHECK(std::equal(saved->buffer->ch[0], saved->buffer->ch[0] + 4, preview.value()->ch[0]));
+    CHECK(floatsOf(*saved->buffer, 0) == floatsOf(*preview.value(), 0, 4));
 }
 
 TEST_CASE("Trim silence uses both channels and joins the edited marked slices exactly", "[chop]")
@@ -701,18 +713,18 @@ TEST_CASE("Trim silence uses both channels and joins the edited marked slices ex
         const auto& part = *heard.value();
         REQUIRE(part.frames == (i == 0 ? 1001 : 1));
         for (int ch = 0; ch < 2; ++ch)
-            CHECK(std::equal(part.ch[std::min(ch, part.channels - 1)], part.ch[std::min(ch, part.channels - 1)] + part.frames,
-                             chain->buffer->ch[ch] + (i == 0 ? 0 : 1001)));
+            CHECK(floatsOf(part, std::min(ch, part.channels - 1)) ==
+                  floatsOf(*chain->buffer, ch, part.frames, i == 0 ? 0 : 1001));
     }
     auto quiet = app::chop::auditionSlice(plan.value(), 1, true, progress);
     REQUIRE(quiet);
     CHECK(quiet.value()->frames == 1);
-    CHECK(quiet.value()->ch[0][0] == 0);
+    CHECK(dsp::sampleAt(*quiet.value(), 0, 0) == 0);
     plan->slices[0].mono = true; // the opposite-polarity tail cancels after mixdown
     auto mono = app::chop::auditionSlice(plan.value(), 0, false, progress);
     REQUIRE(mono);
     CHECK(mono.value()->frames == 1);
-    CHECK(mono.value()->ch[0][0] == Catch::Approx(-0.2495));
+    CHECK(dsp::sampleAt(*mono.value(), 0, 0) == Catch::Approx(-0.2495));
 }
 
 TEST_CASE("CHOP retains the WAV exports when a chain exceeds its playback grid", "[chop]")
@@ -933,7 +945,7 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     turn(10); push(); turn(1); push();  // AFTER EXPORT: LOAD TO TRACK
     turn(-1); push();                   // EDIT SLICES
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
-    turn(2); push();                    // first slice
+    turn(3); push();                    // first slice (after WAVEFORM, EXPORT ALL, AUTO SLICE)
     REQUIRE(visible("EDIT SLICE"));
     turn(4); push();                    // PROCESS TARGET: ALL
     turn(12); push();                   // TRIM SILENCE for every slice
@@ -955,4 +967,167 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     CHECK(grid.start(3) == 88199); // rounded up to the end, then kept on the last frame
     REQUIRE(document.bus().undo());
     CHECK(document.bus().project().scenes[0].tracks[3].playback.sample.empty());
+}
+
+TEST_CASE("CHOP waveform knobs move slice 1's start and a touch on a line holds it without moving it", "[chop]")
+{
+    Recording recording; // 8000 frames at 8000 Hz
+    app::chop::Options options;
+    options.parts = 4;
+    app::chop::Progress progress;
+    auto generated = app::chop::planSlices(recording.input, options, progress, true);
+    REQUIRE(generated);
+    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+    REQUIRE(plan->boundary(1) == 2000);
+    auto view = app::chop::waveformPopup(plan, [] {}, [](std::size_t) {});
+    gui::UiState ui;
+    view->state = &ui;
+    gui::FocusState focus;
+    const gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
+    gui::DrawList draw;
+    view->build(draw, ctx);
+    const auto turn = [&](hal::Control knob, int detents) {
+        return view->handle({hal::ControlEvent::Kind::Turn, knob, static_cast<std::int16_t>(detents)}, ctx);
+    };
+    // Knob 3 START / 4 END move the selected slice's lines: a detent is the visible span / 128 (8000 / 128 = 62
+    // frames at 1x), SHIFT one frame, and a line stops at the file start or a frame short of its neighbour.
+    REQUIRE(turn(hal::Control::Knob3, 2));
+    CHECK(plan->boundary(0) == 124);
+    ui.shift = true;
+    REQUIRE(turn(hal::Control::Knob3, -7));
+    CHECK(plan->boundary(0) == 117);
+    ui.shift = false;
+    REQUIRE(turn(hal::Control::Knob3, -9));
+    CHECK(plan->boundary(0) == 0);
+    REQUIRE(turn(hal::Control::Knob3, 99));
+    CHECK(plan->boundary(0) == 1999);
+    REQUIRE(turn(hal::Control::Knob3, -99));
+    CHECK(plan->boundary(0) == 0);
+    REQUIRE(turn(hal::Control::Knob4, -3));
+    CHECK(plan->boundary(1) == 2000 - 3 * 62);
+    REQUIRE(turn(hal::Control::Knob1, 1)); // the second slice
+    REQUIRE(turn(hal::Control::Knob3, 1));
+    CHECK(plan->boundary(1) == 2000 - 2 * 62);
+    // The frames before a moved slice 1 start are in no slice: slice 1 exports from it.
+    ui.shift = true;
+    REQUIRE(turn(hal::Control::Knob1, -1));
+    REQUIRE(turn(hal::Control::Knob3, 300));
+    ui.shift = false;
+    REQUIRE(plan->boundary(0) == 300);
+    options.edited = plan;
+    options.onlySlice = 0;
+    auto written = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(written);
+    services::library::DecodeReport report;
+    REQUIRE(services::library::Decoder::decode(written->folder / "Take 001.wav", 8000, report));
+    CHECK(report.source.frames == plan->boundary(1) - 300);
+
+    // START: a touch within reach of the selected slice's start takes hold of the line where it is; only the drag
+    // moves it, by the finger's travel. A touch away from the line still places it there.
+    const auto touch = [&](std::int16_t phase, int x, int y = 200) {
+        return view->handle({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0,
+                             static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)}, ctx);
+    };
+    // The plot spans canvas x 88 … 1192 (the 800-pixel display × 1.6) over the whole file at 1x.
+    const auto displayX = [](std::int64_t frame) {
+        return static_cast<int>(std::lround((88.0 + static_cast<double>(frame) / 8000.0 * 1104.0) /
+                                            static_cast<double>(gui::touch::kToCanvas)));
+    };
+    REQUIRE(turn(hal::Control::Knob1, 1)); // the second slice again
+    REQUIRE(touch(gui::touch::kDown, 172, 365)); // START
+    REQUIRE(touch(gui::touch::kUp, 172, 365));
+    const auto line = plan->boundary(1);
+    REQUIRE(touch(gui::touch::kDown, displayX(line) + 3)); // ≈ 35 frames beside the line
+    CHECK(plan->boundary(1) == line);
+    REQUIRE(touch(gui::touch::kDrag, displayX(line) + 13)); // 10 display px further
+    CHECK(std::abs(plan->boundary(1) - (line + 116)) <= 2);
+    REQUIRE(touch(gui::touch::kUp, displayX(line) + 13));
+    REQUIRE(touch(gui::touch::kDown, displayX(2840)));
+    CHECK(std::abs(plan->boundary(1) - 2840) <= 4);
+    REQUIRE(touch(gui::touch::kUp, displayX(2840)));
+}
+
+TEST_CASE("CHOP AUTO SLICE cuts only between a kept first start and end", "[chop]")
+{
+    Recording recording; // 8000 frames of one level at 8000 Hz
+    app::chop::Progress progress;
+    const auto bounds = [&](const app::chop::Options& options) {
+        auto plan = app::chop::planSlices(recording.input, options, progress);
+        REQUIRE(plan);
+        std::vector<std::int64_t> out;
+        for (const auto& slice : plan->slices)
+            out.push_back(slice.start);
+        out.push_back(plan->end);
+        return out;
+    };
+    using Bounds = std::vector<std::int64_t>;
+    app::chop::Options options;
+    options.parts = 4;
+    CHECK(bounds(options) == Bounds {0, 2000, 4000, 6000, 8000});
+    options.firstFrame = 1000;
+    options.endFrame = 7000;
+    CHECK(bounds(options) == Bounds {1000, 2500, 4000, 5500, 7000});
+    options.zeroSnap = true; // snapping never moves the kept start or end
+    CHECK(bounds(options) == Bounds {1000, 2500, 4000, 5500, 7000});
+    options.zeroSnap = false;
+    options.mode = app::chop::Mode::BeatGrid; // 120 BPM, a beat: 4000 frames from the kept start
+    CHECK(bounds(options) == Bounds {1000, 5000, 7000});
+    options.mode = app::chop::Mode::Manual; // cuts outside the kept part are left out
+    options.cutsSeconds = {0.05, 0.5, 0.9};
+    CHECK(bounds(options) == Bounds {1000, 4000, 7000});
+    options.mode = app::chop::Mode::Transient; // one level: no onset after the kept start
+    CHECK(bounds(options) == Bounds {1000, 7000});
+}
+
+TEST_CASE("CHOP AUTO SLICE in the slice editor keeps a moved slice 1 start", "[chop]")
+{
+    Recording recording; // 8000 frames at 8000 Hz
+    app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    double now = 0;
+    auto turn = [&](int n) {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(n)}, ++now);
+    };
+    auto push = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now); };
+    auto visible = [&](std::string_view label) {
+        gui::DrawList draw;
+        host.router().frame(++now);
+        shell.frame(draw, now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        });
+    };
+    auto wait = [&](auto ready) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! ready() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return ready();
+    };
+    const auto first = [](std::int64_t start, std::int64_t end) {
+        char label[96];
+        std::snprintf(label, sizeof(label), "001   %.3f - %.3f s", static_cast<double>(start) / 8000.0,
+                      static_cast<double>(end) / 8000.0);
+        return std::string(label);
+    };
+    REQUIRE(host.context().openChop(recording.input));
+    turn(1); push(); turn(-12); push(); // four equal slices
+    turn(9); push(); // EDIT SLICES
+    REQUIRE(wait([&] { return visible("WAVEFORM"); }));
+    push(); // WAVEFORM
+    REQUIRE(visible("CHOP WAVEFORM"));
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
+    host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 37}, ++now); // slice 1 starts 37 frames in
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    REQUIRE(visible(first(37, 2000)));
+    turn(2); push(); // AUTO SLICE (after WAVEFORM, EXPORT ALL)
+    REQUIRE(visible("AUTO SLICE"));
+    turn(1); push(); // confirm
+    // EQUAL 4 again over [37, 8000): 7963 frames, the first cut at 37 + 1990.
+    REQUIRE(wait([&] { return visible(first(37, 2027)); }));
 }

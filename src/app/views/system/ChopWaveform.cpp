@@ -1,3 +1,10 @@
+// CHOP WAVEFORM: the slice plan's editor (Files › CHOP › EDIT SLICES › WAVEFORM).
+//   tools    SELECT (a tap selects the slice under it) · START / END (a tap or a drag places the selected slice's
+//            start / end; a touch within kGrab (16 px) of that line takes hold of it without moving it, so a tap on
+//            the line leaves it where it is and only a drag moves it) · SPLIT · MARK · ZOOM − / + · EDIT
+//   knobs    1 = the selected slice · 3 START / 4 END = move the selected slice's start / end (slice 1's start too:
+//            the audio before it is in no slice and is not exported), a detent = the visible span / 128, SHIFT = 1
+//            frame · 5 = the pads' 16-slice window · the selector walks slices (SELECT) or nudges a line by 1 frame
 #include "app/views/system/ChopWaveform.h"
 
 #include "app/views/system/Chop.h"
@@ -10,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 
 namespace app::chop
@@ -101,6 +109,18 @@ public:
                     audition_(slice);
             }
         }
+        else if (e.control == Knob1 && e.kind == Kind::Turn)
+        {
+            selected_ = static_cast<std::size_t>(std::clamp(static_cast<int>(selected_) + e.value, 0,
+                                                        static_cast<int>(plan_->slices.size()) - 1));
+            centreSelection();
+        }
+        else if ((e.control == Knob3 || e.control == Knob4) && e.kind == Kind::Turn)
+        {
+            const bool fine = state != nullptr && state->shift;
+            const auto step = fine ? std::int64_t {1} : coarseStep();
+            nudge(selected_ + (e.control == Knob4 ? 1u : 0u), step * e.value);
+        }
         else if (e.control == Knob5 && e.kind == Kind::Turn)
         {
             const auto last = std::max(0, static_cast<int>(plan_->slices.size()) - base::kPads);
@@ -140,11 +160,25 @@ public:
                 stop_();
             else if (contains(wave(), x, y) && (e.value == touch::kDown || dragging_))
             {
-                dragging_ = mode_ == Start || mode_ == End;
-                auto plot = wave();
-                plot.x += 8;
-                plot.w -= 16;
-                touchFrame(WaveformEditor::frameAt(model(), plot, x));
+                const auto m = model();
+                const auto plot = plotRect();
+                const std::int64_t at = WaveformEditor::frameAt(m, plot, x);
+                if (e.value == touch::kDown)
+                {
+                    dragging_ = mode_ == Start || mode_ == End;
+                    grab_ = 0;
+                    if (dragging_)
+                    {
+                        // On the line (within kGrab): hold it where it is; the drag moves it by the finger's travel.
+                        const auto line = plan_->boundary(selected_ + (mode_ == End ? 1u : 0u));
+                        if (std::abs(WaveformEditor::xOf(m, plot, line) - x) <= kGrab)
+                        {
+                            grab_ = line - at;
+                            return true;
+                        }
+                    }
+                }
+                touchFrame(at + grab_);
             }
             else if (e.value == touch::kDown)
             {
@@ -162,7 +196,31 @@ private:
     enum Tool : std::size_t { Select, Start, End, Split, Mark, ZoomOut, ZoomIn, Edit };
     static constexpr std::array<std::string_view, 8> kTools {
         "SELECT", "START", "END", "SPLIT", "MARK", "ZOOM -", "ZOOM +", "EDIT"};
+    static constexpr float kGrab = 16.0f; // canvas px either side of a line that take hold of it (our choice)
+    static constexpr std::int64_t kCoarseDetents = 128; // a knob detent = the visible span / 128 (as SET SLICE's)
     RectF wave() const noexcept { return place({80, 168, 1120, 340}); }
+    RectF plotRect() const noexcept
+    {
+        auto plot = wave();
+        plot.x += 8;
+        plot.w -= 16;
+        return plot;
+    }
+    std::int64_t coarseStep() const noexcept
+    {
+        const auto span = static_cast<std::int64_t>(WaveformEditor::windowLength(model()));
+        return std::max<std::int64_t>(1, span / kCoarseDetents);
+    }
+    // Moves line i (slice i's start; i = slices: the end) by `delta` frames, stopping a frame short of its neighbours.
+    void nudge(std::size_t i, std::int64_t delta)
+    {
+        if (delta == 0 || plan_->slices.empty() || i > plan_->slices.size())
+            return;
+        const std::int64_t lo = i > 0 ? plan_->boundary(i - 1) + 1 : 0;
+        const std::int64_t hi = i < plan_->slices.size() ? plan_->boundary(i + 1) - 1 : plan_->frames;
+        if (hi >= lo && plan_->move(i, std::clamp(plan_->boundary(i) + delta, lo, hi)))
+            syncPoints();
+    }
     RectF listenButton() const noexcept { return place({910, 516, 174, 39}); }
     RectF stopButton() const noexcept { return place({1090, 516, 110, 39}); }
     RectF button(std::size_t n) const noexcept { return place({80 + 140 * static_cast<float>(n), 558, 132, 64}); }
@@ -245,6 +303,7 @@ private:
     double centre_ = 0.5;
     int zoom_ = 1;
     bool dragging_ = false;
+    std::int64_t grab_ = 0; // a held line's offset from the finger (frames)
 };
 } // namespace
 

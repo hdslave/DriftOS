@@ -249,7 +249,7 @@ TEST_CASE("lib.pool: editing a file on disk reloads it on every track", "[librar
 TEST_CASE("lib.pool: the memory limit refuses a sample; unreferenced buffers are evicted first", "[library][pool]")
 {
     SamplePool::Config config;
-    config.limitBytes = 300 * 1024; // room for one 1.5 s mono sample (≈ 260 KB), not two
+    config.limitBytes = 150 * 1024; // room for one 1.5 s mono 16-bit sample (≈ 130 KB held as int16), not two
     config.cacheBytes = 0;
     Fixture f(config);
     const auto a = writeSample(f.samples() / "a.wav", 66150, 100);

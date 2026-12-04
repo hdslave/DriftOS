@@ -2,7 +2,7 @@
 
 - `slice.add` — a = track 0–15, b = current slice 0–63, c = play frame (−1 = not playing): adds a point inside the current slice (at the playhead when it is inside, else the slice's mid-point; v1 sc::addFrame).
 - `slice.delete` — a = track, b = point 1–63: deletes an added point (grid points and slice 1 are not deletable).
-- `slice.move` — a = track, b = point, c = target frame: moves the point's start (coarse: the domain snaps to a zero crossing within ±5 ms, SLC-006).
+- `slice.move` — a = track, b = point, c = target frame: moves the point's start (coarse: the domain snaps to a zero crossing within ±5 ms, SLC-006). POSITION and START send it; point 0 is slice 1's start (0 … slice 2's start − 1).
 - `slice.moveFine` — as `slice.move`, without the zero-crossing snap (SHIFT, 1 frame a detent).
 - `slice.area` — a = track, b = AREA 0–3: which 16 slices the pads play.
 - `slice.setCount` — a = track, b = 2 … 64: GRID SLICE's choice (the popup has asked before discarding edited points).
