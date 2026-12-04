@@ -103,6 +103,9 @@ public:
     // where it is and its lane plays again.
     void motionFrame(const MotionClock*, double nowMs);
     int motionMoves() const noexcept { return static_cast<int>(moves_.size()); }
+    // A move of (scene, pattern, track, key) records now (its hold has not ended; an empty key = any of the track's):
+    // RECORDED MOTION's and the M badges' RECORDING mark.
+    bool moving(int scene, int pattern, int track, std::string_view key) const noexcept;
     // A move began (true) or was forgotten (false): its lane is not played meanwhile.
     std::function<void(int track, std::string_view key, bool live)> onLive;
     // Once per UI frame: the pass ends when REC is off or the transport is not running.

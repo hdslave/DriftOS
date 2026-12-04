@@ -149,6 +149,9 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         surface_->motionGesture(key, scope, value);
     };
     values_.motionGesture = context_.motionGesture;
+    context_.motionMoving = [this](int scene, int pattern, int track, std::string_view key) {
+        return surface_->recorder().moving(scene, pattern, track, key);
+    };
     registerAreas(router_, context_);
 }
 

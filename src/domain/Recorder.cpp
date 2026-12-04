@@ -322,6 +322,13 @@ void Recorder::forget(std::size_t index)
         onLive(m.track, m.key, false);
 }
 
+bool Recorder::moving(int scene, int pattern, int track, std::string_view key) const noexcept
+{
+    return std::any_of(moves_.begin(), moves_.end(), [&](const Move& m) {
+        return ! m.ended && m.scene == scene && m.pattern == pattern && m.track == track && (key.empty() || m.key == key);
+    });
+}
+
 void Recorder::motionFrame(const MotionClock* c, double nowMs)
 {
     for (std::size_t i = moves_.size(); i-- > 0;)

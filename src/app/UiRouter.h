@@ -85,6 +85,8 @@ struct AppContext
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
     std::function<bool(const std::filesystem::path&)> openChop;
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MOTION RECORD: a move of (scene, pattern, track 0-based, lane key) records now (RECORDED MOTION's RECORDING).
+    std::function<bool(int, int, int, std::string_view)> motionMoving;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };

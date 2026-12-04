@@ -503,3 +503,32 @@ TEST_CASE("MOTION RECORD: the strip's PITCH on a MIDI track records its PITCH BE
     CHECK(points(bus, 2, "midi.cc2.p1") == Points {{9.0, 127}});
     CHECK(points(bus, 2, "track.volume").empty());
 }
+
+TEST_CASE("MOTION RECORD: a move records until its hold ends; CLEAR ALL takes the pattern's lanes", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    CHECK(rec.moving(0, 1, 3, "track.volume"));
+    CHECK(rec.moving(0, 1, 3, {})); // any lane of the track
+    CHECK_FALSE(rec.moving(0, 1, 3, "track.pan"));
+    CHECK_FALSE(rec.moving(0, 0, 3, "track.volume"));
+    CHECK_FALSE(rec.moving(0, 1, 2, {}));
+    frame(rec, 3.0, 1000); // the hold ended
+    CHECK_FALSE(rec.moving(0, 1, 3, {}));
+    rec.update(false, false); // the pass ends: what follows are undo steps of their own
+
+    putPoint(bus, 3, "track.pan", 1.0, 10);
+    REQUIRE(bus.execute(domain::scenes::recordMotionPoint(bus.project(), 0, 2, 3, "track.pan", 1.0, 20)));
+    const auto volume = points(bus, 3, "track.volume");
+    REQUIRE_FALSE(volume.empty());
+    REQUIRE(bus.execute(domain::scenes::clearMotionLanes(bus.project(), 0, 1, 3)));
+    CHECK(points(bus, 3, "track.volume").empty());
+    CHECK(points(bus, 3, "track.pan").empty());
+    CHECK(points(bus, 3, "track.pan", 2) == Points {{1.0, 20}}); // another pattern's lane stays
+    CHECK(domain::scenes::clearMotionLanes(bus.project(), 0, 1, 3) == nullptr); // none left
+    REQUIRE(bus.undo());
+    CHECK(points(bus, 3, "track.volume") == volume);
+    CHECK(points(bus, 3, "track.pan") == Points {{1.0, 10}});
+}

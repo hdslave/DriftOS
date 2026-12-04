@@ -981,4 +981,16 @@ std::unique_ptr<edit::Command> setMotionLane(const Project& p, int scene, int pa
         lane->enabled = ! lane->enabled;
     return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
 }
+
+std::unique_ptr<edit::Command> clearMotionLanes(const Project& p, int scene, int pattern, int track)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    auto lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    const auto kept = std::remove_if(lanes.begin(), lanes.end(), [&](const auto& l) { return l.pattern == pattern; });
+    if (kept == lanes.end())
+        return {};
+    lanes.erase(kept, lanes.end());
+    return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
+}
 } // namespace domain::scenes

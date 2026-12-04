@@ -3,6 +3,9 @@
 // locks in the current pattern, the lanes added with ADD PARAMETER — and the commands motion.clearStep, motion.clear,
 // motion.confirmClearAll, motion.addLane over domain/StepEdits. Points themselves are step locks written through the
 // ParamSource (the catalogue's and the FX key layer's setLock).
+// RECORDED MOTION (ported from tristantinus's SP-16 APP, its own design): view "motion.lanes" — the MOTION RECORD lanes
+// of the selected track in the current pattern with the line the playback plays — and motion.lanes.toggle,
+// motion.lanes.clear, motion.open (an M badge's tap) and motion.recordedLanes over domain/SceneOps.
 #include "app/views/track/FxKeys.h"
 #include "app/views/track/TrackShared.h"
 #include "base/FxSlot.h"
@@ -12,15 +15,20 @@
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "engine/fx/FxModel.h"
+#include "engine/mod/MotionPlayer.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace app::track
@@ -113,62 +121,171 @@ struct MotionPart
             added = 0;
     }
 
-    bool recordedLanes(int t)
+    // RECORDED MOTION: the rows of the selected track's lanes in the current pattern, rebuilt at each read (a few lanes
+    // of at most 64 steps; message thread).
+    static constexpr int kBuckets = 8; // curve samples per step
+    std::vector<std::array<char, 24>> laneNames;
+    std::vector<float> curves;
+    std::vector<engine::mod::MotionPoint> scratch;
+    std::vector<gui::screens::MotionLaneRow> laneRows;
+    gui::screens::MotionLanesView lanesView;
+    int focusLane = -1;
+    std::uint32_t focusRequest = 0;
+
+    static void laneName(std::string_view key, std::array<char, 24>& out)
     {
+        const auto* spec = params::find(key);
+        if (spec == nullptr)
+            std::snprintf(out.data(), out.size(), "%.*s", static_cast<int>(key.size()), key.data());
+        else if (const int unit = params::fxParamUnit(spec->id); unit >= 0)
+        {
+            const auto tab = base::effectSlotTab(base::insertFxSlot(unit));
+            std::snprintf(out.data(), out.size(), "%.*s KNOB %d", static_cast<int>(tab.size()), tab.data(),
+                          static_cast<int>(spec->id) - static_cast<int>(params::fxParamId(unit, 0)) + 1);
+        }
+        else if (key.size() == 11 && key.substr(0, 7) == "midi.cc") // midi.ccN.pM: its bank and row
+            std::snprintf(out.data(), out.size(), "CC%c P%c", key[7], key[10]);
+        else
+            std::snprintf(out.data(), out.size(), "%.*s", static_cast<int>(spec->label.size()), spec->label.data());
+    }
+
+    const gui::screens::MotionLanesView* fillLanes()
+    {
+        const auto& p = sh.project();
+        const int sceneIx = sh.scene(), patternIx = sh.pattern(), t = sh.track();
+        const auto& scene = p.scenes[static_cast<std::size_t>(sceneIx)];
+        const int length = std::clamp(scene.patterns[static_cast<std::size_t>(patternIx)].length,
+                                      base::kMinPatternSteps, base::kStepsPerPattern);
+        const auto& lanes = scene.tracks[static_cast<std::size_t>(t)].motion;
+        const std::size_t samples = static_cast<std::size_t>(length * kBuckets + 1);
+        laneRows.clear();
+        laneNames.resize(lanes.size());
+        curves.assign(lanes.size() * samples, 0.0f);
+        for (std::size_t i = 0; i < lanes.size(); ++i)
+        {
+            const auto& lane = lanes[i];
+            if (lane.pattern != patternIx)
+                continue;
+            laneName(lane.param, laneNames[i]);
+            gui::screens::MotionLaneRow row;
+            row.lane = static_cast<int>(i);
+            row.name = laneNames[i].data();
+            row.on = lane.enabled;
+            row.recording = sh.ctx.motionMoving && sh.ctx.motionMoving(sceneIx, patternIx, t, lane.param);
+            row.points = static_cast<int>(lane.points.size());
+            // The playback's own line (engine::mod::buildMotion's normalising and order, motionValueAt between points).
+            if (const auto* spec = params::find(lane.param); spec != nullptr && ! lane.points.empty())
+            {
+                scratch.clear();
+                for (const auto& point : lane.points)
+                    if (std::isfinite(point.position) && std::isfinite(point.value))
+                        scratch.push_back({static_cast<float>(point.position),
+                                           static_cast<float>(spec->normalised(spec->clamp(point.value)))});
+                std::stable_sort(scratch.begin(), scratch.end(),
+                                 [](const auto& a, const auto& b) { return a.step < b.step; });
+                engine::mod::MotionLaneData data;
+                data.stepped = spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool;
+                data.points = scratch;
+                float* curve = curves.data() + i * samples;
+                for (std::size_t k = 0; k < samples; ++k)
+                    curve[k] = engine::mod::motionValueAt(data, static_cast<double>(k) / kBuckets);
+                row.curve = {curve, samples};
+            }
+            laneRows.push_back(row);
+        }
+        lanesView.track = t;
+        lanesView.length = length;
+        lanesView.rows = laneRows;
+        float fraction = 0;
+        const int step = sh.playStep(length, &fraction);
+        lanesView.playStep = step > 0 ? static_cast<float>(step - 1) + fraction : -1.0f;
+        lanesView.focusLane = focusLane;
+        lanesView.focusRequest = focusRequest;
+        return &lanesView;
+    }
+
+    // The lane at `lane` of track `t` in the current scene (null: gone).
+    const std::vector<model::MotionLane>& lanesOf(int t) const noexcept
+    {
+        return sh.project().scenes[static_cast<std::size_t>(sh.scene())].tracks[static_cast<std::size_t>(t)].motion;
+    }
+    const model::MotionLane* laneAt(int t, int lane) const noexcept
+    {
+        const auto& lanes = lanesOf(t);
+        return lane >= 0 && lane < static_cast<int>(lanes.size()) ? &lanes[static_cast<std::size_t>(lane)] : nullptr;
+    }
+
+    bool toggleLane(int t, int lane)
+    {
+        const auto* l = laneAt(t, lane);
+        return l != nullptr && sh.bus().execute(domain::scenes::setMotionLane(sh.project(), sh.scene(), l->pattern, t,
+                                                                                l->param, false));
+    }
+
+    // CLEAR (lane >= 0) or CLEAR ALL (lane < 0: the track's every lane in the current pattern), after asking.
+    bool clearLanes(int t, int lane)
+    {
+        const int scene = sh.scene();
+        std::string key;
+        int pattern = sh.pattern();
+        char what[64];
+        if (lane >= 0)
+        {
+            const auto* l = laneAt(t, lane);
+            if (l == nullptr)
+                return false;
+            key = l->param;
+            pattern = l->pattern;
+            std::array<char, 24> name {};
+            laneName(key, name);
+            std::snprintf(what, sizeof what, "the recorded motion of %s", name.data());
+        }
+        else
+        {
+            const auto& lanes = lanesOf(t);
+            const auto n = std::count_if(lanes.begin(), lanes.end(), [&](const auto& l) { return l.pattern == pattern; });
+            if (n == 0)
+                return false;
+            std::snprintf(what, sizeof what, "%d recorded lane%s", static_cast<int>(n), n == 1 ? "" : "s");
+        }
+        auto run = [this, scene, pattern, t, key] {
+            sh.bus().execute(key.empty() ? domain::scenes::clearMotionLanes(sh.project(), scene, pattern, t)
+                                         : domain::scenes::setMotionLane(sh.project(), scene, pattern, t, key, true));
+        };
         auto* host = sh.ctx.host;
         if (host == nullptr)
-            return false;
-        const int scene = sh.scene(), pattern = sh.pattern();
-        const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t)];
-        struct Entry
         {
-            std::string key, label;
-            bool enabled;
-        };
-        auto entries = std::make_shared<std::vector<Entry>>();
-        for (const auto& lane : tr.motion)
-        {
-            if (lane.pattern != pattern)
-                continue;
-            std::string label = lane.param;
-            if (const auto* spec = params::find(lane.param))
-            {
-                const int unit = params::fxParamUnit(spec->id);
-                label = unit < 0 ? std::string(spec->label)
-                                 : std::string(base::effectSlotTab(base::insertFxSlot(unit))) + " KNOB " +
-                                       std::to_string(static_cast<int>(spec->id) - static_cast<int>(params::fxParamId(unit, 0)) + 1);
-            }
-            label += "  ·  " + std::to_string(lane.points.size()) + " points  ·  " + (lane.enabled ? "ON" : "OFF");
-            entries->push_back({lane.param, std::move(label), lane.enabled});
-        }
-        if (entries->empty())
-        {
-            sh.toast("No recorded lanes in this pattern");
+            run();
             return true;
         }
-        gui::ListRequest list;
-        list.title = "RECORDED MOTION";
-        for (std::size_t i = 0; i < entries->size(); ++i)
-        {
-            const auto& e = (*entries)[i];
-            list.items.push_back({e.label, {}, {}, static_cast<int>(i)});
-        }
+        gui::MessageRequest m;
+        m.icon = gui::glyph::Kind::Caution;
+        m.title = "CLEAR RECORDED MOTION";
+        char line[128];
+        std::snprintf(line, sizeof line, "Clear %s on track %d, this pattern?", what, t + 1);
+        m.lines.emplace_back(line);
+        m.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"CLEAR", gui::ButtonStyle::Destructive}};
+        m.defaultButton = 0;
         const auto generation = sh.bus().generation();
-        list.onChoose = [this, host, entries, scene, pattern, t, generation](int, const gui::ListItem& item) {
-            const auto& lane = (*entries)[static_cast<std::size_t>(item.value)];
-            gui::ListRequest options;
-            options.title = "MOTION LANE";
-            options.items = {{lane.enabled ? "DISABLE" : "ENABLE", {}, {}, 0}, {"CLEAR LANE", {}, {}, 1}};
-            options.onChoose = [this, scene, pattern, t, key = lane.key, generation](int, const gui::ListItem& action) {
-                if (sh.bus().generation() != generation)
-                    return;
-                sh.bus().execute(domain::scenes::setMotionLane(sh.project(), scene, pattern, t, key, action.value == 1));
-                recordedLanes(t);
-            };
-            host->showList(std::move(options));
+        m.onResult = [this, run, generation](int button) {
+            if (button == 1 && sh.bus().generation() == generation) // not another project meanwhile
+                run();
         };
-        host->showList(std::move(list));
+        host->showMessage(std::move(m));
         return true;
+    }
+
+    // An M badge's tap (or RECORDED LANES): RECORDED MOTION on track t with `lane` selected (-1 = the first row).
+    bool openLanes(int t, int lane)
+    {
+        focusLane = lane;
+        ++focusRequest;
+        auto* host = sh.ctx.host;
+        if (host == nullptr)
+            return true;
+        if (t != sh.track())
+            host->selectTrack(t + 1);
+        return host->open("track.motionLanes");
     }
 };
 } // namespace
@@ -177,8 +294,19 @@ void registerMotion(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<MotionPart>(sh);
     r.addView("motion", [part] { return static_cast<const void*>(part->fill()); });
+    r.addView("motion.lanes", [part] { return static_cast<const void*>(part->fillLanes()); });
     r.addCommand("motion.recordedLanes", [part](const gui::UiCommand& c) {
-        return part->recordedLanes(c.a & (base::kTracks - 1));
+        return part->openLanes(c.a & (base::kTracks - 1), -1);
+    });
+    r.addCommand("motion.lanes.toggle", [part](const gui::UiCommand& c) {
+        return part->toggleLane(c.a & (base::kTracks - 1), c.b);
+    });
+    r.addCommand("motion.lanes.clear", [part](const gui::UiCommand& c) {
+        return part->clearLanes(c.a & (base::kTracks - 1), c.b);
+    });
+    r.addCommand("motion.open", [part](const gui::UiCommand& c) {
+        const int t = c.a & (base::kTracks - 1);
+        return c.c != 0 ? part->clearLanes(t, c.b) : part->openLanes(t, c.b);
     });
     r.addCommand("motion.clearStep", [part](const gui::UiCommand& c) {
         return domain::clearLocks(part->sh.bus(), part->at(c.a), c.b, c.c) > 0;
