@@ -39,6 +39,8 @@ class TrackTile
 {
 public:
     static void draw(DrawList&, const UiContext&, RectF bounds, const TrackTileModel&);
+    // Where a HOME tile's M badge (TrackSummary::motion, MotionBadge.h) is: the right end of its name row.
+    static RectF motionBadge(RectF bounds, const tokens::Palette&, const TrackSummary&);
     static void drawName(DrawList&, const UiContext&, float x, float y, float width, TextStyleId, std::uint32_t ink,
                          std::string_view name, float tracking = 0);
     static constexpr int kLevelSegments = 10;

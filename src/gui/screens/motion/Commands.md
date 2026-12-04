@@ -20,6 +20,6 @@ MOTION RECORD lanes (`model::Track::motion`), not step locks; a = track 0–15, 
 - `motion.lanes.clear` — a, b (−1 = every lane of the track in the current pattern): asks the destructive message "CLEAR RECORDED MOTION" (CANCEL default / CLEAR) and, on CLEAR, removes them (one undo step).
 - `motion.open` — a, b (−1 = the first row), c = SHIFT: an M badge's tap (a knob column, a HOME tile, a MIXER / OUTPUT SETTING strip). Without SHIFT it selects the track and opens RECORDED MOTION on lane b; with SHIFT it is `motion.lanes.clear`.
 
-MOTION RECORD writes `track.motionRec`.
+MOTION RECORD writes `track.motionRec`. The badges read `ParamSource::motionLane` (columns, strips) and `TrackSummary::motion` (tiles).
 
 View read: `motion.lanes` (MotionLanesView.h).

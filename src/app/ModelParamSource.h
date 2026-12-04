@@ -30,6 +30,8 @@ public:
     void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MOTION RECORD: a move of (scene, pattern, track, lane key) records now (the M badges' REC mark); null = never.
+    std::function<bool(int, int, int, std::string_view)> motionMoving;
 
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;
@@ -37,6 +39,8 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+    std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
+    int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 
 private:
     edit::CommandBus& bus_;

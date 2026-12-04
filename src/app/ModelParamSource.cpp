@@ -120,4 +120,32 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     lock.value = p->clamp(static_cast<double>(value));
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
 }
+
+std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->motionKey(key, scope) : std::string_view {};
+    return scopeOf(*p, scope).isTrack() ? p->key : std::string_view {};
+}
+
+int ModelParamSource::motionLane(std::string_view key, std::uint16_t scope, int& mark) const
+{
+    const auto lane = motionKey(key, scope);
+    if (lane.empty() || pattern_ == nullptr)
+        return -1;
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    const int pattern = *pattern_ & (base::kPatterns - 1);
+    const auto& lanes =
+        bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].motion;
+    for (std::size_t i = 0; i < lanes.size(); ++i)
+    {
+        const auto& l = lanes[i];
+        if (l.pattern != pattern || l.param != lane || l.points.empty())
+            continue;
+        mark = motionMoving && motionMoving(scene, pattern, track, lane) ? 3 : l.enabled ? 1 : 2;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
 } // namespace app

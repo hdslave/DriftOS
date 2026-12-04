@@ -34,6 +34,7 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+    std::string_view motionKey(std::string_view key, std::uint16_t scope) const override; // the insert knob's fxN.pK
 
     // The key slot `slot` (FxSlot order) binds for a descriptor knob "fx.<effect>.<key>" (its .div form while SYNC
     // is on); "" when there is none. Views into this layer's table (stable).

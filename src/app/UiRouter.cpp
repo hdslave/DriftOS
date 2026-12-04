@@ -106,6 +106,12 @@ bool UiRouter::Values::columnDisabled(std::string_view key, std::uint16_t scope)
     return s != nullptr && s->columnDisabled(key, scope);
 }
 
+std::string_view UiRouter::Values::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->motionKey(key, scope) : std::string_view {};
+}
+
 void UiRouter::frame(double nowMs) const
 {
     for (const auto& f : frames_)

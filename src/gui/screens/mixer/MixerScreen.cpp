@@ -158,6 +158,7 @@ public:
         }
         m.showHold = true;
         m.holdDb = lv.holdDb;
+        m.motionLane = motionMark(h, t, {"track.volume", "track.pan", "send.amount"}, m.motion);
         drawnHold_[static_cast<std::size_t>((t - 1) & (kTracks - 1))] = lv.holdDb;
         return m;
     }
@@ -695,7 +696,11 @@ private:
             if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
                 continue;
             host_->selectTrack(t);
-            if (wide && contains(layout.mute, x, y))
+            std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
+            if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan", "send.amount"}, mark);
+                lane >= 0 && contains(ChannelStrip::motionBadge(t, wide, true), x, y))
+                host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
+            else if (wide && contains(layout.mute, x, y))
             {
                 pressedChip_ = t;
                 chipShift_ = host_->state().shift;

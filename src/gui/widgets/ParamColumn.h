@@ -2,12 +2,14 @@
 // knob-strip columns, x = 16 + 208·(n−1), 208 wide. Caption = ParamSpec.label (with the 6 lpx mod dot when lockable),
 // value = ParamSpec.format, value track 128 × 2 at y 740 (continuous fill / bipolar from the centre / enum ‹ ›).
 // States: recently touched (accent underline 600 ms), locked (1.5 lpx mod outline, lock glyph, value in mod), disabled,
-// read-only, inactive, sub-readout, FINE while SHIFT is held, empty (nothing drawn, UID-311).
+// read-only, inactive, sub-readout, FINE while SHIFT is held, empty (nothing drawn, UID-311), MOTION RECORD's M badge
+// (a recorded lane under the column in the current pattern; MotionBadge.h) at the right end of the value row.
 #pragma once
 
 #include "gui/core/ColumnSpec.h"
 #include "gui/core/Widget.h"
 
+#include <cstdint>
 #include <string_view>
 
 namespace gui
@@ -26,6 +28,8 @@ struct ParamColumnModel
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
     bool stepped = false;          // draw the enum ‹ › track (a list walked by its owner)
     bool compactReadout = false;   // Classic Home's smaller value between its caption and encoder scale
+    std::uint8_t motion = 0;       // MOTION RECORD's M badge (MotionMark: 0 none, 1 ON, 2 OFF, 3 recording)
+    int motionLane = -1;           // the badge's lane (UiCommand motion.open's b)
 };
 
 class ParamColumn final : public Widget
@@ -40,6 +44,8 @@ public:
     bool editable() const noexcept { return model_.spec != nullptr && ! model_.disabled && ! model_.readOnly; }
 
     static void draw(DrawList&, const UiContext&, int index0, const ParamColumnModel&);
+    // Where column index0's M badge is (the right end of its value row): drawn there and tapped there.
+    static RectF motionBadge(int index0, const tokens::Palette&, bool compactReadout) noexcept;
 
 private:
     int index_;

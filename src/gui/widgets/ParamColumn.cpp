@@ -3,6 +3,7 @@
 #include "gui/core/Layout.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/MotionBadge.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -27,6 +28,28 @@ void ParamColumn::build(DrawList& dl, const UiContext& ctx) const
     draw(dl, ctx, index_, model_);
 }
 
+namespace
+{
+// Spread the readouts toward the first and last hardware encoders.
+constexpr float firstReadout = 92, readoutPitch = 219;
+float readoutX(int index0, bool classic) noexcept
+{
+    return classic ? firstReadout + readoutPitch * static_cast<float>(index0) : L::columnX(index0) + L::columnW / 2;
+}
+float readoutHalf(float cx) noexcept
+{
+    return std::min({L::columnW / 2, cx, L::canvasW - cx});
+}
+} // namespace
+
+RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p, bool compactReadout) noexcept
+{
+    const bool classic = p.classic && ! p.hdslave;
+    const float cx = readoutX(index0, classic);
+    const float valueY = compactReadout || classic ? 711.0f : L::columnValueY;
+    return MotionBadge::at(cx + readoutHalf(cx) - 6, valueY - MotionBadge::kH / 2);
+}
+
 void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const ParamColumnModel& c)
 {
     if (c.spec == nullptr)
@@ -35,10 +58,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const auto& s = *c.spec;
     const bool classic = p.classic && ! p.hdslave;
     const float x = L::columnX(index0);
-    // Spread the readouts toward the first and last hardware encoders.
-    constexpr float firstReadout = 92, readoutPitch = 219;
-    const float cx = classic ? firstReadout + readoutPitch * static_cast<float>(index0) : x + L::columnW / 2;
-    const float halfRoom = std::min({L::columnW / 2, cx, L::canvasW - cx});
+    const float cx = readoutX(index0, classic);
+    const float halfRoom = readoutHalf(cx);
     const bool grey = c.disabled || c.inactive;
     if (c.locked) // 1.5 lpx mod outline inset 4 lpx
         dl.stroke({cx - halfRoom + 4, L::stripY + 28, 2 * halfRoom - 8, 108}, p.mod, 1.5f, tk::radiusS);
@@ -74,7 +95,9 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
                         ? std::clamp(s.formatValue(c.value, buf, sizeof buf), 0, static_cast<int>(sizeof buf) - 1)
                         : 0;
     const auto value = c.valueText.empty() ? std::string_view(buf, static_cast<std::size_t>(len)) : c.valueText;
-    const float room = 2 * halfRoom - (p.hdslave ? 2 * tk::space[3] : 16.0f);
+    // An M badge takes the value row's right end: the value keeps clear of it on both sides.
+    const float badgeRoom = c.motion != 0 ? 2 * (MotionBadge::kW + 6) : 0.0f;
+    const float room = 2 * halfRoom - (p.hdslave ? 2 * tk::space[3] : 16.0f) - badgeRoom;
     const bool compactValue = c.compactReadout || classic;
     const auto valueStyle =
         compactValue
@@ -85,6 +108,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         classic ? TrackTile::middleTruncate(value, room, valueStyle, ctx.measure, valueBuf, sizeof valueBuf) : value;
     dl.text(cx, compactValue ? 711.0f : L::columnValueY, Align::Centre, valueStyle,
             c.locked ? p.mod : (grey ? p.text3 : p.text1), readout);
+    if (c.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(index0, p, c.compactReadout), static_cast<MotionMark>(c.motion));
     if (c.touched)
         dl.fill({cx - 40, classic ? 724.0f : L::columnUnderlineY, 80, 2}, p.accent, 1);
     if (! c.subReadout.empty())

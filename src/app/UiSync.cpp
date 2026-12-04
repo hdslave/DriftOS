@@ -44,6 +44,10 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
         if (x.type == model::TrackType::Thru) // its SOURCE: the LINE IN / USB channel(s) it passes through
             s.missing = ! gui::popups::sourcePresent(inputs, x.inputSource);
         s.ownName = x.name; // TRACK NAME (freesp16): shown instead of the sample's
+        s.motion = 0; // MOTION RECORD's M badge: ON when a lane of the current pattern plays, OFF when all are off
+        for (const auto& lane : x.motion)
+            if (lane.pattern == st.pattern - 1 && ! lane.points.empty())
+                s.motion = lane.enabled ? 1 : (s.motion == 0 ? 2 : s.motion);
         if (x.type != model::TrackType::Sample)
         {
             s.hasContent = true;

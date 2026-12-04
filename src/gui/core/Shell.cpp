@@ -424,6 +424,9 @@ void Shell::updateStripModel(double nowMs)
             c.disabled = true;
         c.touched = nowMs - touchedMs_[n] < timing::recentlyTouchedMs;
         c.fine = state_.shift && ! boundShiftPage_;
+        int mark = 0; // MOTION RECORD's M badge: a recorded lane under the column in the current pattern
+        if (const int lane = values_->motionLane(key, scope, mark); lane >= 0)
+            c.motion = static_cast<std::uint8_t>(mark), c.motionLane = lane;
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
     }
@@ -963,6 +966,17 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         touchOwner_ = TouchOwner::Strip;
         dragColumn_ = strip_.columnAt(x, y);
         dragY_ = y;
+        if (dragColumn_ >= 0) // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
+        {
+            const auto& c = strip_.model().columns[static_cast<std::size_t>(dragColumn_)];
+            if (c.motion != 0 && c.motionLane >= 0 &&
+                contains(ParamColumn::motionBadge(dragColumn_, ctx.palette, c.compactReadout), x, y))
+            {
+                dragColumn_ = -1;
+                log("INPUT motion badge %d", c.motionLane);
+                command({"motion.open", state_.selectedTrack - 1, c.motionLane, state_.shift ? 1 : 0});
+            }
+        }
         return;
     }
     if (y >= L::contextY && y < L::bodyY)

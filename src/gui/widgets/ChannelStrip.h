@@ -6,7 +6,8 @@
 // the toggles and chip), and the track chip 44 × 32 at
 // y 572. States: selected (one 1.6 lpx track-colour outline inside the strip), muted (rings, meter, chip
 // 40 %, ✕ glyph on the chip), soloed, dimmed by another strip's solo, empty (chip dim), MIDI (no send ring).
-// MIXER adds a peak readout above the bars.
+// MIXER adds a peak readout above the bars. A recorded VOLUME / PAN / SEND lane in the current pattern puts MOTION
+// RECORD's M badge (MotionBadge.h) over the meter's foot.
 #pragma once
 
 #include "gui/core/Widget.h"
@@ -40,6 +41,8 @@ struct ChannelStripModel
     MidiMeter activity {};
     float holdDb = -120.0f;
     Variant variant = Variant::Mixer;
+    std::uint8_t motion = 0; // MOTION RECORD's M badge over the meter's foot (MotionMark) for VOLUME / PAN / SEND lanes
+    int motionLane = -1;     // the lane it opens (VOLUME's, else PAN's, else SEND's)
 };
 
 class ChannelStrip
@@ -77,6 +80,12 @@ public:
         constexpr float pitch = 57.6f, w = pitch - 1.6f;
         const float x = 219.2f + pitch * (t - 1);
         return {{x, 168, w, 452.8f}, {x, 574.4f, w, 46.4f}, {}, {x, hold ? 284.8f : 262.4f, w, hold ? 286.4f : 308.8f}};
+    }
+    // The M badge over the meter's foot (the lowest, almost always lit stretch), centred in the strip.
+    static constexpr RectF motionBadge(int t, bool classic, bool hold) noexcept
+    {
+        const auto meter = mixerLayout(t, classic, hold).meter;
+        return {meter.x + meter.w / 2 - 18, meter.y + meter.h - 32, 36, 28};
     }
     static void drawClassic(DrawList&, const UiContext&, const ChannelStripModel&);
     static void draw(DrawList&, const UiContext&, const ChannelStripModel&);

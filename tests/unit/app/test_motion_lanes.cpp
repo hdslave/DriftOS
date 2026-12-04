@@ -1,11 +1,25 @@
-// RECORDED MOTION (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of the selected
-// track's MOTION RECORD lanes (names, the playback's own line, ON / OFF) and its commands (toggle, clear one, clear all;
-// one undo step each).
+// RECORDED MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
+// the selected track's MOTION RECORD lanes (names, the playback's own line, ON / OFF), its commands (toggle, clear one,
+// clear all; one undo step each), the badges' lane lookup (catalogue keys, an insert's knob keys) and their taps on a
+// knob column, a HOME tile and a MIXER strip.
+#include "app/GuiHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/Areas.h"
 
+#include "base/FxSlot.h"
+#include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
+#include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
+#include "gui/core/UiState.h"
 #include "gui/screens/motion/MotionLanesView.h"
+#include "gui/theme/Theme.h"
+#include "gui/widgets/ChannelStrip.h"
+#include "gui/widgets/Message.h"
+#include "gui/widgets/ParamColumn.h"
+#include "gui/widgets/TrackTile.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -46,6 +60,15 @@ struct Area
     }
 };
 
+// A tap at canvas point (x, y), as the panel reports it.
+void tap(app::GuiHost& host, float x, float y, double& now)
+{
+    const auto px = static_cast<int>(x / gui::touch::kToCanvas), py = static_cast<int>(y / gui::touch::kToCanvas);
+    host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
+    host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
+}
+float midX(const gui::RectF& r) { return r.x + r.w / 2; }
+float midY(const gui::RectF& r) { return r.y + r.h / 2; }
 } // namespace
 
 TEST_CASE("RECORDED MOTION: the lanes of the track in the pattern with the line they play", "[app][motion-lanes]")
@@ -115,4 +138,106 @@ TEST_CASE("RECORDED MOTION: ON / OFF, CLEAR and CLEAR ALL are undo steps", "[app
     CHECK(a.view().focusRequest == before + 1);
     CHECK(a.cmd("motion.open", 0, 2, 1));
     CHECK(track.motion.size() == 2);
+}
+
+TEST_CASE("RECORDED MOTION: HOME summaries mark a track with a lane in the current pattern", "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    auto& lanes = doc(bus).scenes[0].tracks[2].motion;
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}}, false));
+    lanes.push_back(lane("track.pan", 1, {{0, 10, {}}}));
+    gui::UiState st;
+    app::fillUiState(st, bus.project(), nullptr);
+    CHECK(st.tracks[0].motion == 0);
+    CHECK(st.tracks[2].motion == 2); // its only lane in pattern 1 is OFF
+    doc(bus).settings.currentPattern = 1;
+    app::fillUiState(st, bus.project(), nullptr);
+    CHECK(st.tracks[2].motion == 1);
+}
+
+TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED MOTION; SHIFT asks, then clears",
+          "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    shell.state().skin = gui::theme::Skin::Dark; // the token geometry
+    auto& lanes = doc(bus).scenes[0].tracks[0].motion;
+    lanes.push_back(lane("track.pan", 0, {{0, 10, {}}}));
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}, {4, 90, {}}}));
+    gui::DrawList draw;
+    double now = 1000;
+    shell.frame(draw, ++now);
+    REQUIRE(shell.current().id == "home");
+    const auto& palette = gui::theme::palette(shell.state().skin);
+    REQUIRE_FALSE(palette.classic);
+
+    // HOME's strip: VOLUME (column 1) and PAN (column 2) carry their lanes.
+    const auto& columns = shell.strip().model().columns;
+    CHECK(columns[0].motion == 1);
+    CHECK(columns[0].motionLane == 1);
+    CHECK(columns[1].motionLane == 0);
+    CHECK(columns[2].motion == 0); // PITCH: no lane
+    const auto badge = gui::ParamColumn::motionBadge(0, palette, columns[0].compactReadout);
+    tap(host, midX(badge), midY(badge), now);
+    CHECK(shell.current().id == "track.motionLanes");
+    const auto view = [&host] { // read again each time: the app fills it at each read
+        const auto* v = static_cast<const gui::screens::MotionLanesView*>(host.router().view("motion.lanes"));
+        REQUIRE(v != nullptr);
+        return *v;
+    };
+    CHECK(view().focusLane == 1);
+    CHECK(view().rows.size() == 2);
+
+    // A HOME tile (its summary marks the track) opens the page on the track's first lane.
+    shell.home();
+    shell.state().tracks[0].motion = 1;
+    shell.frame(draw, ++now);
+    const auto tile = gui::TrackTile::motionBadge(gui::layout::trackTile(1), palette, shell.state().tracks[0]);
+    tap(host, midX(tile), midY(tile), now);
+    CHECK(shell.current().id == "track.motionLanes");
+    CHECK(view().focusLane == -1);
+
+    // MIXER: the strip's badge over the meter's foot; SHIFT + tap asks first, CLEAR removes VOLUME's lane.
+    REQUIRE(shell.open("mixer"));
+    shell.frame(draw, ++now);
+    const auto strip = gui::ChannelStrip::motionBadge(1, false, true);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
+    tap(host, midX(strip), midY(strip), now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
+    CHECK(lanes.size() == 2);
+    auto* message = dynamic_cast<gui::Message*>(shell.topPopup());
+    REQUIRE(message != nullptr);
+    message->press(1); // CLEAR
+    REQUIRE(lanes.size() == 1);
+    CHECK(lanes[0].param == "track.pan");
+    shell.frame(draw, ++now);
+    shell.home();
+    shell.frame(draw, ++now);
+    CHECK(shell.strip().model().columns[0].motion == 0);
+    CHECK(shell.strip().model().columns[1].motion == 1);
+}
+
+TEST_CASE("M badges: an insert's knob column finds its fxN.pK lane while that effect holds the slot",
+          "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx1), 0, 0, model::EffectType::InsertDelay));
+    auto& lanes = doc(bus).scenes[0].tracks[0].motion;
+    for (int k = 1; k <= 6; ++k)
+        lanes.push_back(lane("fx1.p" + std::to_string(k), 0, {{0, 0.5, {}}}));
+    gui::DrawList draw;
+    REQUIRE(shell.open("track.fx1"));
+    shell.frame(draw, 1000);
+    int marked = 0;
+    for (const auto& c : shell.strip().model().columns)
+        if (c.motion == 1)
+        {
+            ++marked;
+            REQUIRE(c.motionLane >= 0);
+            CHECK(lanes[static_cast<std::size_t>(c.motionLane)].param.starts_with("fx1.p"));
+        }
+    CHECK(marked > 0);
 }

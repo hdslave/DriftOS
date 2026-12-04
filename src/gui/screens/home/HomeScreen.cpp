@@ -188,9 +188,13 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= kTracks; ++t)
-            if (contains(padRect(t, ctx.palette, variant_), touch::x(e), touch::y(e)))
+            if (const auto pad = padRect(t, ctx.palette, variant_); contains(pad, touch::x(e), touch::y(e)))
             {
-                if (! home)
+                const auto& summary = state.tracks[static_cast<std::size_t>(t - 1)];
+                if (home && summary.motion != 0 && summary.loading < 0 &&
+                    contains(TrackTile::motionBadge(pad, ctx.palette, summary), touch::x(e), touch::y(e)))
+                    host_->command({"motion.open", t - 1, -1, state.shift ? 1 : 0}); // SHIFT: clear (the app asks)
+                else if (! home)
                     swapSelection(t);
                 else if (state.selectedTrack == t)
                     host_->open("track.menu");

@@ -3,6 +3,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Meter.h"
+#include "gui/widgets/MotionBadge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,8 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
     else
         draw::classicTrackNumber(dl, chip, numberInk, number);
+    if (m.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(m.track, true, m.showHold), static_cast<MotionMark>(m.motion));
 }
 void ChannelStrip::arc(DrawList& dl, float cx, float cy, float r, float a0, float a1, float width, std::uint32_t c)
 {
@@ -223,6 +226,8 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
         glyph::line(dl, chipR - 10, 576, chipR - 2, 584, 1.5f, p.text1);
         glyph::line(dl, chipR - 2, 576, chipR - 10, 584, 1.5f, p.text1);
     }
+    if (m.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(m.track, false, m.showHold), static_cast<MotionMark>(m.motion));
     if (m.selected) // one thin outline inside the strip (1 device px at x0.625): no ring over the neighbours
         dl.stroke({x + 0.8f, r.y + 0.8f, kW - 1.6f, r.h - 1.6f}, m.colour, 1.6f, tk::radiusS);
 }

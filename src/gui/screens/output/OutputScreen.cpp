@@ -220,6 +220,7 @@ private:
             m.levelDb[ch] = lv.db[ch];
             m.peakDb[ch] = lv.peakDb[ch];
         }
+        m.motionLane = motionMark(h, t, {"track.volume", "track.pan"}, m.motion);
         return m;
     }
 
@@ -313,7 +314,11 @@ private:
             if (! contains({r.x - 2, r.y, ChannelStrip::kPitch, r.h}, x, y))
                 continue;
             host_->selectTrack(t);
-            if (contains(ChannelStrip::meterRect(t), x, y))
+            std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
+            if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan"}, mark);
+                lane >= 0 && contains(ChannelStrip::motionBadge(t, false, false), x, y))
+                host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
+            else if (contains(ChannelStrip::meterRect(t), x, y))
             {
                 dragTrack_ = t; // the fader follows the finger (UID-561)
                 setFaderFromY(t, y);
