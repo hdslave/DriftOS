@@ -609,6 +609,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::MidiCcResend: e.midi().setCcResend(v != 0 ? midi_rt::CcResend::OnChange : midi_rt::CcResend::EveryTrigger); break;
         case ControlId::MidiNudgeReset: e.midi().resetNudge(); break;
         case ControlId::MidiBankProgram: e.midi().requestBankProgram(); break;
+        case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
         case ControlId::LiveMode: smp.live().setMode(m.flag); break;
         case ControlId::LiveArm: smp.live().arm(m.a, m.b); break;

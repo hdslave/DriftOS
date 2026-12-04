@@ -1,7 +1,7 @@
 // The feedback guard of the MIDI stage (the rule follows tristantinus's SP-16 APP, its own design): what the engine
 // itself sent comes back from a synth that echoes its input (a soft THRU, a merge) on the channel it was sent on. The
 // stage drops such an echo before anything uses it, so it cannot loop (a CC that moves a parameter which sends it
-// again, a bank select read as CC0 / CC32 scene select).
+// again, a bank select read as CC0 / CC32 scene select, a key played through a MIDI / AS-1 track and sent again).
 //
 //   mark    every Control Change and Note On (velocity > 0) the stage queued in a block (MidiStage::processOut, after
 //           the track and clock output, before OutScheduler::endBlock), at the engine frame it belongs to; one

@@ -47,6 +47,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     mixerActive_ = false;
     nextMixerFrame_ = 0;
     padOutput_ = {};
+    keyOutput_ = {};
     echo_.prepare(sampleRate_);
     padChannelPressure_ = {};
     remoteScene_ = -1;
@@ -287,6 +288,9 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     audibleNoteMask_ = exchangeBits(audibleNoteMask_, a, b);
     for (auto& pad : padOutput_)
         pad.track = exchangedTrack(pad.track, a, b);
+    for (auto& key : keyOutput_)
+        if (key.track >= 0)
+            key.track = exchangedTrack(key.track, a, b);
     outSched_.exchangeOwners(a, b);
 }
 

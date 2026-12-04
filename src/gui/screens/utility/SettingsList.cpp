@@ -152,10 +152,15 @@ constexpr RowSpec kMidiConnections[] = {
     {kAction, "MIDI PORTS", {}, "utility.midiPorts", "midi.count"},
     {kAction, "CONTROLLERS", {}, "utility.controllers", "controllers"},
 };
+// The machine's own MIDI IN behaviour (not saved with the project).
+constexpr RowSpec kMidiMachine[] = {
+    {kValue, "MIDI IN TO MIDI TRACKS", "midi.inToMidiTracks"},
+};
 constexpr SectionSpec kMidi[] = {
     {"PROJECT SETTING (MIDI IN)", kMidiIn},
     {"PROJECT SETTING (MIDI OUT)", kMidiOut},
     {"PORTS", kMidiConnections},
+    {"MACHINE SETTING", kMidiMachine},
 };
 
 constexpr RowSpec kPadRows[] = {

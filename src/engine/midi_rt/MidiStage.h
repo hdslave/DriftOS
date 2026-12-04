@@ -6,8 +6,11 @@
 //                         notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
 //                         track of the channel at note − 48 (±12 under MASTER TEMPO); Note Off / On vel 0 releases
 //                         the notes the same (port, channel, key) started (NoteRouter::midiOff)
-//                         the feedback guard (EchoGuard.h): a CC that repeats what the stage sent on that channel in
-//                         the last 200 ms is an echo and is dropped
+//                         MIDI IN TO MIDI TRACKS (machine setting, default on): every key on the IN channel of a MIDI /
+//                         AS-1 track plays through that track (keyboardNote); such a channel's keys reach SAMPLE
+//                         tracks only in the pitched range 24–72 (notes 0–15 do not trigger tracks 1–16 there)
+//                         the feedback guard (EchoGuard.h): a CC, or a key on a MIDI / AS-1 track's channel, that
+//                         repeats what the stage sent on that channel in the last 200 ms is an echo and is dropped
 //                         CCs of the catalogue's fixed map (params::forMidiCc; 21–23 over the track's sample, 46–51 /
 //                         63–68 = FX1 / FX2 knob 1–6 of the current effect) → SAMPLE and THRU tracks of the channel;
 //                         CC0 + CC32 scene / pattern select (any channel, 1–16, ≥ 16 → 16, 0 ignored; at the CC32;
@@ -48,6 +51,10 @@ namespace engine
 {
 class Engine;
 }
+namespace engine::notes
+{
+struct NoteEvent;
+}
 
 namespace engine::midi_rt
 {
@@ -60,7 +67,7 @@ enum class ClockLoss : std::uint8_t { KeepTempo, Stop };                        
 struct MidiStats
 {
     std::uint64_t received = 0, late = 0, notesIn = 0, ccsIn = 0, ticksIn = 0, sent = 0, dropped = 0, ignored = 0;
-    std::uint64_t echoes = 0; // CCs dropped by the feedback guard
+    std::uint64_t echoes = 0; // CCs and keys dropped by the feedback guard
 };
 
 // Last trigger block (1-based) for each pad in the selected SCALE layout. Zero means no hit.
@@ -100,6 +107,10 @@ public:
     void setClockLoss(ClockLoss l) noexcept { clockLoss_ = l; }
     void setClockWhileStopped(bool on) noexcept { clockWhileStopped_ = on; }
     void setCcResend(CcResend r) noexcept;
+    // MIDI IN TO MIDI TRACKS (machine setting, default on): keys on a MIDI / AS-1 track's IN channel play through it.
+    // Off: those keys are ignored (sample tracks keep the Appendix A rules). Held keys end with their Off either way.
+    void setInToNoteTracks(bool on) noexcept { inToNoteTracks_ = on; }
+    bool inToNoteTracks() const noexcept { return inToNoteTracks_; }
     void resetNudge() noexcept { nudgeOffset_ = 0.0; } // RESET (A p.72)
     void requestBankProgram() noexcept { bankPending_ = true; } // popup confirm, type change, project load
     void setBeatGrid(const BeatGrid& g) noexcept { grid_ = g; } // tests; the listener publishes through the hub
@@ -154,6 +165,7 @@ private:
     void realtime(const DueEvent& d) noexcept;
     void channelMessage(const MidiInEvent& e, int frame) noexcept;
     void note(const MidiInEvent& e, int frame) noexcept;
+    bool keyboardNote(const MidiInEvent& e, int frame) noexcept; // true: a MIDI / AS-1 track listens on the channel
     void controlChange(int ch, int cc, int value, int frame) noexcept;
     void applyCc(int scene, int track, int cc, int value) noexcept;
     void select(int scene, int pattern) noexcept;
@@ -162,7 +174,9 @@ private:
     // MidiOutGen.cpp
     void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
-    void markSent() noexcept; // the feedback guard's marks of this block's output
+    void keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept;
+    void endKeyboardOut(int track, bool send) noexcept; // track −1 = all; send = the Note Offs (else already ended)
+    void markSent() noexcept;                           // the feedback guard's marks of this block's output
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
@@ -216,6 +230,18 @@ private:
         std::uint8_t channel = 0, mode = 0, pressure = 0;
     };
     std::array<PadOutput, base::kPads> padOutput_ {};
+    // The MIDI IN keys a MIDI / AS-1 track is sending (keyboardOut): the router's note id, the note, the channel and
+    // the ports it went to, so the key's Off ends exactly that note whatever changed since (mapping, setting, type).
+    struct KeyOutput
+    {
+        std::int32_t noteId = 0;
+        int track = -1; // −1 = free
+        std::uint8_t channel = 0, note = 0;
+        std::uint32_t ports = 0;
+    };
+    static constexpr int kMaxKeyOutputs = 64; // = NoteRouter::kMaxHeldMidi (a key is played only when it can pair)
+    std::array<KeyOutput, kMaxKeyOutputs> keyOutput_ {};
+    bool inToNoteTracks_ = true;
     EchoGuard echo_;
     std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
     void publishPadChannelPressure(std::uint32_t ports) noexcept;
