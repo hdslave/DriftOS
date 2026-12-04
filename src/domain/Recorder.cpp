@@ -90,8 +90,8 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
         if (tr.type != model::TrackType::Sample)
             return;
         const auto& spec = params::spec(params::ParamId::PlaybackPitch);
-        const double cents =
-            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents);
+        const auto cents = static_cast<double>(
+            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents));
         fn(spec.key, spec.clamp(ownValue(p, scene, track, spec) + cents / kCentsPerSemitone));
         return;
     }
@@ -109,7 +109,7 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
         if (spec->key.starts_with("midi.") != noteOut(tr.type) || (noteOut(tr.type) && ! midiRowOn(p, scope, spec->key)))
             continue; // a MIDI row on a MIDI / AS-1 track (ACTIVE), the rest on the others
         const float v01 = model::ribbon::userValue(s.position, static_cast<float>(item.bottom), static_cast<float>(item.top));
-        fn(spec->key, spec->clamp(spec->fromNormalised(v01)));
+        fn(spec->key, spec->clamp(spec->fromNormalised(static_cast<double>(v01))));
     }
 }
 } // namespace

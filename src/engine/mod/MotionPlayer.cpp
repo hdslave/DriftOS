@@ -155,7 +155,8 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
             if (const int row = midiMotionRow(lane.dest); row >= 0)
             {
                 const auto t = static_cast<std::size_t>(lane.track & (kTracks - 1));
-                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, midiSteps));
+                const double v =
+                    params::spec(lane.dest).fromNormalised(static_cast<double>(motionValueAt(lane, midiSteps)));
                 midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
                 midiMask_[t] |= 1u << row;
                 continue; // sent by the MIDI stage with the track's triggers, never through the matrix

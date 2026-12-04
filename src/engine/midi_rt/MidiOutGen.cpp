@@ -389,7 +389,6 @@ void MidiStage::midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept
         return;
     const auto& router = engine_->router();
     const int scene = router.scene();
-    constexpr std::int64_t kHeldFrames = std::int64_t {1} << 40; // until its Off
     for (const auto& ev : fx.outputs())
     {
         const int t = ev.track;
