@@ -57,7 +57,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   AUDITION plays up to 30 seconds of the processed result. STOP or BACK ends the preview.
   In EDIT, choose THIS SLICE, MARKED or ALL to apply reverse, pitch (−24 to +24 semitones), gain, fades or mono.
   Set SOURCE / GRID BPM before opening the editor, then enable TIME STRETCH to match the project tempo.
-  Pitch preserves duration and tempo changes preserve pitch. Export one slice, the marked set or all slices.
+  Pitch preserves duration and tempo changes preserve pitch. TRIM SILENCE removes quiet ends below or at −60 dBFS
+  after mono conversion and before reverse, pitch or tempo processing. Export one slice, the marked set or all slices.
+  Set AFTER EXPORT to LOAD TO TRACK and choose a destination to join the exported slices with a playable SET SLICE grid
+  (up to 64 slices and 64 seconds). MAKE KIT maps the first 16 exported slices, in order, to tracks 1–16 of the
+  current scene. It skips non-sample tracks and slices longer than 64 seconds. Both actions ask before replacing
+  samples and support one-step undo. The individual WAV files stay in the Samples library.
   FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS.
   BACK cancels the operation. SAMPLING/EDIT blends gain across the edges of a normalized selection.
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of

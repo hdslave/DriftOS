@@ -19,7 +19,7 @@ struct Slice
 {
     std::int64_t start = 0;
     bool marked = false, mono = false;
-    bool reverse = false;
+    bool reverse = false, trimSilence = false;
     int semitones = 0;
     double durationRatio = 1.0; // source BPM / project BPM
     int gainDb = 0, fadeInMs = 0, fadeOutMs = 0;
@@ -42,6 +42,8 @@ struct SlicePlan
     bool mergePrevious(std::size_t slice);
 };
 
+enum class AfterExport { Files, LoadTrack, MakeKit };
+
 struct Options
 {
     Mode mode = Mode::Equal;
@@ -52,6 +54,8 @@ struct Options
     int sensitivity = 50;
     bool normalize = false;
     bool zeroSnap = false;
+    AfterExport after = AfterExport::Files;
+    int destinationTrack = 0;
     std::vector<double> cutsSeconds;
     std::shared_ptr<const SlicePlan> edited;
     bool markedOnly = false;
@@ -69,6 +73,11 @@ struct Output
     std::filesystem::path folder;
     int files = 0;
     int over64Seconds = 0;
+    struct TrackFile { int offset; std::filesystem::path path; };
+    std::vector<TrackFile> trackFiles; // prepared destination files, in kit order or a single chain
+    std::vector<std::int64_t> chainStarts; // source-rate frames
+    double rate = 0;
+    std::string notice;
 };
 
 base::Result<SlicePlan> planSlices(const std::filesystem::path&, const Options&, Progress&, bool overview = false);

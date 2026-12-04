@@ -12,6 +12,7 @@
 #include "domain/MidiImport.h"
 #include "domain/ModelSlots.h"
 #include "domain/Projects.h"
+#include "domain/SampleEdits.h"
 #include "edit/SetValue.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ColumnSpec.h"
@@ -368,7 +369,11 @@ private:
             .minValue = 0, .maxValue = 86400, .coarseStep = 1, .fineStep = 0.01f};
         static constexpr gui::ColumnSpec sensitivity {.label = "TRANSIENT SENSITIVITY", .kind = Kind::Integer,
             .minValue = 1, .maxValue = 100};
+        static constexpr gui::ColumnSpec track {.label = "DESTINATION TRACK", .kind = Kind::Integer,
+            .minValue = 1, .maxValue = base::kTracks};
         auto options = std::make_shared<chop::Options>();
+        if (const auto* state = ctx_.state())
+            options->destinationTrack = state->selectedTrack - 1;
         options->bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
         gui::SettingRequest request;
         request.title = "CHOP";
@@ -382,7 +387,9 @@ private:
                         {"ZERO SNAP", {"OFF", "ON"}},
                         {"NORMALIZE EACH SLICE", {"OFF", "ON"}},
                         {"EXPORT TO SAMPLES", {}, 0, nullptr, 0, false, true},
-                        {"EDIT SLICES", {}, 0, nullptr, 0, false, true}};
+                        {"EDIT SLICES", {}, 0, nullptr, 0, false, true},
+                        {"AFTER EXPORT", {"FILES ONLY", "LOAD TO TRACK", "MAKE KIT"}},
+                        {track.label, {}, 0, &track, static_cast<float>(options->destinationTrack + 1)}};
         request.onCommit = [this, file, options](int row, int selected, float value) {
             switch (row)
             {
@@ -397,6 +404,8 @@ private:
                 case 8: options->normalize = selected != 0; break;
                 case 9: exportChop(file, *options); break;
                 case 10: editChop(file, *options); break;
+                case 11: options->after = static_cast<chop::AfterExport>(selected); break;
+                case 12: options->destinationTrack = std::clamp(static_cast<int>(std::lround(value)) - 1, 0, base::kTracks - 1); break;
                 default: break;
             }
         };
@@ -605,6 +614,10 @@ private:
         number("FADE OUT (ms)", settings.fadeOutMs, 0, 10000, [session, i](auto v) {
             session->process(i, [v](auto& s) { s.fadeOutMs = static_cast<int>(v); });
         });
+        entries.push_back({settings.trimSilence ? "TRIM SILENCE   ON" : "TRIM SILENCE   OFF", [this, session, i, trim = ! settings.trimSilence] {
+            session->process(i, [trim](auto& s) { s.trimSilence = trim; });
+            sliceMenu(session, i);
+        }});
         entries.push_back({"EXPORT THIS SLICE", [this, session, i] { exportEdited(session, static_cast<int>(i)); }});
         list("EDIT SLICE", std::move(entries), false, [this, session] { sliceList(session); });
     }
@@ -627,20 +640,156 @@ private:
         ctx_.host->showDialog(std::move(request));
     }
 
+    struct ChopLoad
+    {
+        struct Original { model::TrackType type; model::Playback playback; model::SliceSettings slices; };
+        int scene = 0, first = 0;
+        std::uint64_t generation = 0;
+        std::vector<Original> original;
+        chop::Output output;
+        std::size_t cursor = 0;
+        std::vector<domain::TrackSampleLoad> loads;
+        std::vector<lib::SampleHandle> buffers; // pin prepared audio until the model edit reaches the engine
+        lib::SamplePool::RequestId request = 0;
+        gui::Progress* popup = nullptr;
+    };
+    using Load = std::shared_ptr<ChopLoad>;
+
     void exportChop(const fs::path& file, chop::Options options)
+    {
+        if (options.after == chop::AfterExport::Files)
+            return renderChop(file, std::move(options), {});
+        const auto* state = ctx_.state();
+        if (! state || ! ctx_.samples)
+            return ctx_.host->showToast("Sample loading is unavailable");
+        auto batch = std::make_shared<ChopLoad>();
+        batch->generation = ctx_.bus->generation();
+        batch->scene = state->scene - 1;
+        const bool kit = options.after == chop::AfterExport::MakeKit;
+        batch->first = kit ? 0 : options.destinationTrack;
+        const auto& scene = ctx_.bus->project().scenes[static_cast<std::size_t>(batch->scene)];
+        for (int i = batch->first; i < (kit ? base::kTracks : batch->first + 1); ++i)
+        {
+            const auto& t = scene.tracks[static_cast<std::size_t>(i)];
+            batch->original.push_back({t.type, t.playback, t.slices});
+        }
+        if (! kit && batch->original.front().type != model::TrackType::Sample)
+            return ctx_.host->showToast("Choose a SAMPLE track for the chain");
+        const auto title = kit ? "MAKE KIT" : "LOAD TO TRACK";
+        const auto detail = kit ? "First 16 exported slices to tracks 1-16. Non-sample tracks are skipped." :
+            "Join the exported slices and replace the sample on track " + std::to_string(batch->first + 1) + "?";
+        confirm(title, {"Scene " + std::to_string(batch->scene + 1), detail}, title, [this, batch, file, options] {
+            if (ctx_.bus->generation() != batch->generation)
+                return ctx_.host->showToast("Project changed. Reopen CHOP.");
+            renderChop(file, options, batch);
+        });
+    }
+
+    void renderChop(const fs::path& file, chop::Options options, const Load& batch)
     {
         const auto root = ctx_.document->projectsDir().parent_path();
         job<chop::Output>("EXPORT CHOPS", [directory = root / "Samples", file, options](chop::Progress& progress) {
             return chop::exportSlices(file, directory, options, progress);
-        }, [this, root](const auto& result) {
+        }, [this, root, batch](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
-            auto status = std::to_string(result->files) + " slices exported";
-            if (result->over64Seconds > 0)
-                status += ". " + std::to_string(result->over64Seconds) + " over 64 seconds.";
-            ctx_.host->showToast(status);
             folder(result->folder, root, false);
+            const auto status = std::to_string(result->files) + " slices exported";
+            if (! batch || result->trackFiles.empty())
+            {
+                const auto detail = ! result->notice.empty() ? result->notice :
+                    result->over64Seconds ? std::to_string(result->over64Seconds) + " over 64 seconds." : "";
+                return ctx_.host->showToast(status + (detail.empty() ? "" : ". " + detail));
+            }
+            batch->output = std::move(result.value());
+            busy_ = true;
+            gui::ProgressRequest loading {"LOAD CHOPS", {}, true, [weak = weak_from_this(), batch] {
+                if (auto self = weak.lock())
+                {
+                    batch->popup = nullptr;
+                    self->busy_ = false;
+                    if (batch->request)
+                        self->ctx_.samples->pool().cancel(batch->request);
+                }
+            }};
+            batch->popup = ctx_.host->showProgress(std::move(loading));
+            loadNextChop(batch);
         }, true);
+    }
+
+    void finishChopLoad(const Load& batch, const std::string& message)
+    {
+        if (batch->popup)
+            batch->popup->done();
+        batch->popup = nullptr;
+        busy_ = false;
+        ctx_.host->showToast(message);
+    }
+
+    void loadNextChop(const Load& batch)
+    {
+        if (ctx_.bus->generation() != batch->generation)
+            return finishChopLoad(batch, "Slices exported. Project changed before loading.");
+        const auto& files = batch->output.trackFiles;
+        while (batch->cursor < files.size() &&
+               batch->original[static_cast<std::size_t>(files[batch->cursor].offset)].type != model::TrackType::Sample)
+            ++batch->cursor;
+        if (batch->cursor == files.size())
+        {
+            for (const auto& item : batch->loads)
+            {
+                const auto& t = ctx_.bus->project().scenes[static_cast<std::size_t>(batch->scene)].tracks[static_cast<std::size_t>(item.track)];
+                const auto& old = batch->original[static_cast<std::size_t>(item.track - batch->first)];
+                if (t.type != old.type || t.playback != old.playback || t.slices != old.slices)
+                    return finishChopLoad(batch, "Slices exported. Destination changed before loading.");
+            }
+            if (batch->loads.empty())
+                return finishChopLoad(batch, "Slices exported. No eligible sample tracks.");
+            const bool kit = batch->output.chainStarts.empty();
+            if (! domain::assignTrackSamples(*ctx_.bus, batch->scene, batch->loads, kit ? "MAKE KIT" : "LOAD CHOP CHAIN"))
+                return finishChopLoad(batch, "Slices exported. No track changes applied.");
+            ctx_.bus->flush();
+            const auto skipped = std::min(batch->output.files, base::kTracks) - static_cast<int>(batch->loads.size());
+            const auto message = kit ? std::to_string(batch->loads.size()) + " kit tracks loaded" +
+                (skipped ? ", " + std::to_string(skipped) + " skipped" : "") :
+                std::to_string(batch->output.chainStarts.size()) + " slices loaded on track " + std::to_string(batch->first + 1);
+            return finishChopLoad(batch, message);
+        }
+        const auto& file = files[batch->cursor];
+        batch->popup->set(static_cast<float>(batch->cursor) / static_cast<float>(files.size()), file.path.filename().string());
+        batch->request = ctx_.samples->pool().request({file.path, base::kEngineRate, true},
+            [weak = weak_from_this(), batch](base::Result<lib::SampleHandle> audio, const lib::LoadInfo& info) {
+                const auto self = weak.lock();
+                if (! self || ! batch->popup)
+                    return;
+                batch->request = 0;
+                if (! audio || ! audio.value())
+                    return self->finishChopLoad(batch, audio ? "Empty sample" : audio.error().message);
+                domain::SampleLoad load;
+                load.ref = self->ctx_.samples->tracks().refFor(info.file, info);
+                load.frames = audio.value()->frames;
+                load.resetSlices = true;
+                std::optional<model::SliceSettings> grid;
+                const auto& starts = batch->output.chainStarts;
+                if (! starts.empty())
+                {
+                    grid.emplace();
+                    grid->gridCount = static_cast<int>(starts.size());
+                    std::int64_t previous = -1;
+                    for (std::size_t i = 0; i < starts.size(); ++i)
+                    {
+                        const auto at = static_cast<std::int64_t>(std::ceil(static_cast<double>(starts[i]) * base::kEngineRate / batch->output.rate));
+                        if (at <= previous || at >= load.frames)
+                            return self->finishChopLoad(batch, "Slices exported. A slice is shorter than one engine frame.");
+                        grid->grids.insert(grid->grids.end(), {static_cast<std::int64_t>(i), at});
+                        previous = at;
+                    }
+                }
+                const int offset = batch->output.trackFiles[batch->cursor++].offset;
+                batch->loads.push_back({batch->first + offset, std::move(load), std::move(grid)});
+                batch->buffers.push_back(std::move(audio.value()));
+                self->loadNextChop(batch);
+            });
     }
 
     void normalizeCopy(const fs::path& file, const fs::path& path, const fs::path& root)

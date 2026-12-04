@@ -4,6 +4,7 @@
 #include "app/views/system/Chop.h"
 #include "app/views/system/ChopWaveform.h"
 #include "gui/core/Touch.h"
+#include "domain/SliceEdits.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
 #include "services/library/Decoder.h"
@@ -600,6 +601,9 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     REQUIRE(shell.typeText("12"));
     REQUIRE(shell.textKey(gui::TextKey::Return));
     turn(8); push(); // TIME STRETCH
+    turn(12); push(); // TRIM SILENCE for both slices
+    turn(12); // the refreshed editor opens at its first row
+    REQUIRE(visible("TRIM SILENCE   ON"));
     back();
     turn(1); push(); // EXPORT ALL
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
@@ -615,6 +619,7 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
         edit.reverse = true;
         edit.semitones = 12;
         edit.durationRatio = (bpm - 30) / bpm;
+        edit.trimSilence = true;
         auto expected = app::chop::auditionSlice(plan.value(), i, false, progress);
         REQUIRE(expected);
         services::library::DecodeReport report;
@@ -651,4 +656,227 @@ TEST_CASE("CHOP audition matches boosted samples in the exported bit depth", "[c
     REQUIRE(saved);
     REQUIRE(saved->buffer->frames == 4);
     CHECK(std::equal(saved->buffer->ch[0], saved->buffer->ch[0] + 4, preview.value()->ch[0]));
+}
+
+TEST_CASE("Trim silence uses both channels and joins the edited marked slices exactly", "[chop]")
+{
+    Recording recording;
+    constexpr int rate = 48000, frames = 18000;
+    std::vector<float> audio(2 * frames, 0.001f); // exactly at the threshold is quiet
+    audio[2 * 4000 + 1] = -0.5f;
+    audio[2 * 5000] = 0.3f;
+    audio[2 * 5000 + 1] = -0.3f;
+    audio[2 * 12345] = audio[2 * 12345 + 1] = 0.75f;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), rate, 2, platform::shared::WavSampleFormat::Float32));
+    REQUIRE(wav.write(audio));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.parts = 3;
+    options.normalize = options.markedOnly = true;
+    options.after = app::chop::AfterExport::LoadTrack;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(plan);
+    for (auto& slice : plan->slices)
+        slice.trimSilence = true;
+    plan->slices[0].marked = plan->slices[2].marked = true;
+    plan->slices[0].reverse = true;
+    plan->slices[2].mono = true;
+    options.edited = std::make_shared<app::chop::SlicePlan>(plan.value());
+    auto exported = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(exported);
+    CHECK(exported->files == 2);
+    REQUIRE(exported->trackFiles.size() == 1);
+    CHECK(exported->chainStarts == std::vector<std::int64_t>{0, 1001});
+    services::library::DecodeReport report;
+    auto chain = services::library::Decoder::decode(exported->trackFiles[0].path, rate, report);
+    REQUIRE(chain);
+    REQUIRE(chain->buffer->frames == 1002);
+    REQUIRE(chain->buffer->channels == 2);
+    for (std::size_t i : {0u, 2u})
+    {
+        auto heard = app::chop::auditionSlice(plan.value(), i, true, progress);
+        REQUIRE(heard);
+        const auto& part = *heard.value();
+        REQUIRE(part.frames == (i == 0 ? 1001 : 1));
+        for (int ch = 0; ch < 2; ++ch)
+            CHECK(std::equal(part.ch[std::min(ch, part.channels - 1)], part.ch[std::min(ch, part.channels - 1)] + part.frames,
+                             chain->buffer->ch[ch] + (i == 0 ? 0 : 1001)));
+    }
+    auto quiet = app::chop::auditionSlice(plan.value(), 1, true, progress);
+    REQUIRE(quiet);
+    CHECK(quiet.value()->frames == 1);
+    CHECK(quiet.value()->ch[0][0] == 0);
+    plan->slices[0].mono = true; // the opposite-polarity tail cancels after mixdown
+    auto mono = app::chop::auditionSlice(plan.value(), 0, false, progress);
+    REQUIRE(mono);
+    CHECK(mono.value()->frames == 1);
+    CHECK(mono.value()->ch[0][0] == Catch::Approx(-0.2495));
+}
+
+TEST_CASE("CHOP retains the WAV exports when a chain exceeds its playback grid", "[chop]")
+{
+    Recording recording;
+    app::chop::Options options;
+    options.parts = model::slice::kTableSlices + 1;
+    options.after = app::chop::AfterExport::LoadTrack;
+    app::chop::Progress progress;
+    auto result = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
+    REQUIRE(result);
+    CHECK(result->files == options.parts);
+    CHECK(result->trackFiles.empty());
+    CHECK_FALSE(result->notice.empty());
+    CHECK(fs::exists(result->folder / "Take 065.wav"));
+    CHECK_FALSE(fs::exists(result->folder / "Take_chain.wav"));
+}
+
+TEST_CASE("CHOP keeps kit track numbers across overlong slices and caps the kit at sixteen", "[chop]")
+{
+    Recording recording;
+    constexpr int rate = 8000;
+    std::vector<float> signal(rate * 65 + 32, 0.25f);
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), rate, 1, platform::shared::WavSampleFormat::Pcm16));
+    REQUIRE(wav.write(signal));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.mode = app::chop::Mode::Manual;
+    for (int i = 0; i < base::kTracks; ++i)
+        options.cutsSeconds.push_back(65.0 + static_cast<double>(i) / rate);
+    app::chop::Progress progress;
+    options.after = app::chop::AfterExport::LoadTrack;
+    const auto folder = recording.directory / "Samples";
+    auto chain = app::chop::exportSlices(recording.input, folder, options, progress);
+    REQUIRE(chain);
+    CHECK(chain->trackFiles.empty());
+    CHECK_FALSE(chain->notice.empty());
+    options.after = app::chop::AfterExport::MakeKit;
+    auto kit = app::chop::exportSlices(recording.input, folder, options, progress);
+    REQUIRE(kit);
+    CHECK(kit->files == base::kTracks + 1);
+    CHECK(kit->over64Seconds == 1);
+    REQUIRE(kit->trackFiles.size() == base::kTracks - 1);
+    CHECK(kit->trackFiles.front().offset == 1);
+    CHECK(kit->trackFiles.front().path.filename() == "Take 002.wav");
+    CHECK(kit->trackFiles.back().offset == base::kTracks - 1);
+    CHECK(fs::exists(kit->folder / "Take 017.wav"));
+}
+
+TEST_CASE("CHOP confirms track replacement and loads a persistent chain or kit in one undo", "[chop]")
+{
+    enum class Trial { Chain, Kit, CancelLoading, ProjectChanged, MissingKitFile };
+    const auto trial = GENERATE(Trial::Chain, Trial::Kit, Trial::CancelLoading, Trial::ProjectChanged, Trial::MissingKitFile);
+    const bool kit = trial != Trial::Chain;
+    Recording recording;
+    app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    auto initial = std::make_unique<model::Project>(document.bus().project());
+    initial->scenes[1].tracks[1].type = model::TrackType::Midi;
+    document.bus().replaceProject(std::move(initial));
+    app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [&] { return document.bundle(); });
+    app::AppContext context;
+    context.document = &document;
+    context.samples = &samples;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    shell.state().scene = 2;
+    shell.state().selectedTrack = 4;
+    double now = 0;
+    auto turn = [&](std::int16_t v) { shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, v}, ++now); };
+    auto push = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now); };
+    auto visible = [&](std::string_view text) {
+        gui::DrawList draw;
+        shell.frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    const auto open = [&] {
+        REQUIRE(host.context().openChop(recording.input));
+        turn(1); push(); turn(-13); push(); // three slices
+        turn(10); push(); turn(kit ? 2 : 1); push(); // AFTER EXPORT
+        turn(-2); push(); // EXPORT TO SAMPLES
+        REQUIRE(visible(kit ? "MAKE KIT" : "LOAD TO TRACK"));
+    };
+    open();
+    push(); // default button cancels
+    CHECK_FALSE(fs::exists(recording.directory / "Samples" / "Take chops"));
+    CHECK(document.bus().project().samples.empty());
+    open();
+    turn(1); push();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    if (trial == Trial::CancelLoading || trial == Trial::ProjectChanged || trial == Trial::MissingKitFile)
+    {
+        while (samples.pool().pendingCount() == 0 && std::chrono::steady_clock::now() < deadline)
+        {
+            host.router().frame(++now);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        REQUIRE(samples.pool().pendingCount() == 1);
+        if (trial == Trial::CancelLoading)
+            shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+        else if (trial == Trial::ProjectChanged)
+            document.bus().replaceProject(std::make_unique<model::Project>());
+        else
+            REQUIRE(fs::remove(recording.directory / "Samples" / "Take chops" / "Take 003.wav"));
+        do
+        {
+            samples.frame();
+            host.router().frame(++now);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        while (samples.pool().pendingCount() && std::chrono::steady_clock::now() < deadline);
+        CHECK(samples.pool().pendingCount() == 0);
+        CHECK(document.bus().project().samples.empty());
+        CHECK_FALSE(document.bus().canUndo());
+        CHECK(fs::exists(recording.directory / "Samples" / "Take chops" / "Take 001.wav"));
+        return;
+    }
+    while (document.bus().project().samples.empty() && std::chrono::steady_clock::now() < deadline)
+    {
+        host.router().frame(++now);
+        samples.frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto& project = document.bus().project();
+    REQUIRE_FALSE(project.samples.empty());
+    const auto& scene = project.scenes[1];
+    const auto& track = scene.tracks[kit ? 0 : 3];
+    REQUIRE_FALSE(track.playback.sample.empty());
+    const auto* ref = project.sample(track.playback.sample);
+    REQUIRE(ref);
+    CHECK(ref->path.starts_with("$Lib/Samples/Take chops/"));
+    CHECK(scene.tracks[1].type == model::TrackType::Midi);
+    CHECK(scene.tracks[1].playback.sample.empty());
+    CHECK(project.scenes[0].tracks[0].playback.sample.empty());
+    if (kit)
+    {
+        CHECK_FALSE(scene.tracks[2].playback.sample.empty());
+        CHECK(scene.tracks[3].playback.sample.empty());
+    }
+    else
+    {
+        CHECK(track.playback.length == 44100);
+        auto grid = domain::slice::slicePoints(track.slices, track.playback.length);
+        REQUIRE(grid.count == 3);
+        app::chop::Progress progress;
+        app::chop::Options options;
+        options.parts = 3;
+        auto result = app::chop::planSlices(recording.input, options, progress);
+        REQUIRE(result);
+        for (int i = 0; i < 3; ++i)
+            CHECK(grid.start(i) == static_cast<std::int64_t>(std::ceil(static_cast<double>(result->boundary(static_cast<std::size_t>(i))) * 44100 / 8000)));
+    }
+    const auto playback = track.playback;
+    const auto slices = track.slices;
+    REQUIRE(document.bus().undo());
+    CHECK(document.bus().project().samples.empty());
+    CHECK(document.bus().project().scenes[1].tracks[kit ? 0 : 3].playback.sample.empty());
+    REQUIRE(document.bus().redo());
+    auto bundle = document.projectsDir() / "CHOP project.sp16proj";
+    REQUIRE(document.saveAs(bundle));
+    REQUIRE(document.open(bundle));
+    CHECK(document.bus().project().scenes[1].tracks[kit ? 0 : 3].playback == playback);
+    CHECK(document.bus().project().scenes[1].tracks[kit ? 0 : 3].slices == slices);
 }

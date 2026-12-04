@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace edit
 {
@@ -31,6 +32,15 @@ struct SampleLoad
 
 // False: nothing to do (an empty id, or the track already plays exactly this).
 bool assignSample(edit::CommandBus&, int scene, int track, const SampleLoad&);
+struct TrackSampleLoad
+{
+    int track;
+    SampleLoad sample;
+    std::optional<model::SliceSettings> slices; // an exact manual grid for a joined chain
+};
+
+// Prepared files onto sample tracks in one undoable project edit. No partial kit on a refused edit.
+bool assignTrackSamples(edit::CommandBus&, int scene, std::span<const TrackSampleLoad>, std::string_view label);
 // Replace a sample with a copy of [start, start + load.frames), rebasing its slices and region locks in one undo.
 bool assignTrimmedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
                          std::int64_t sourceFrames);

@@ -18,14 +18,8 @@ const model::Track& trackOf(const model::Project& p, int scene, int track) noexc
     return p.scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
         .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
 }
-} // namespace
-
-bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load)
+model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
 {
-    if (load.ref.id.empty())
-        return false;
-    const auto& p = bus.project();
-    const auto& now = trackOf(p, scene, track);
     model::Playback next = now.playback;
     next.sample = load.ref.id;
     const std::int64_t frames = std::max<std::int64_t>(0, load.frames);
@@ -41,22 +35,58 @@ bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad&
         next.length = frames;
         next.loopStart = load.loopStart ? std::clamp<std::int64_t>(*load.loopStart, 0, next.length) : 0;
     }
-    const bool known = p.sample(load.ref.id) != nullptr;
-    const bool slicesDefault = now.slices == model::SliceSettings {};
-    if (known && next == now.playback && (! load.resetSlices || slicesDefault))
+    return next;
+}
+} // namespace
+
+bool assignTrackSamples(edit::CommandBus& bus, int scene, std::span<const TrackSampleLoad> loads, std::string_view label)
+{
+    if (scene < 0 || scene >= base::kScenes || loads.empty())
         return false;
-    auto group = std::make_unique<edit::CommandGroup>("LOAD SAMPLE");
-    if (! known)
+    auto group = std::make_unique<edit::CommandGroup>(std::string(label));
+    const auto& project = bus.project();
+    std::vector<model::SampleRef> added;
+    std::array<bool, base::kTracks> used {};
+    for (const auto& item : loads)
     {
-        auto pool = p.samples;
-        pool.push_back(load.ref);
-        group->add(edit::makeSetValue("LOAD SAMPLE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
+        const auto& ref = item.sample.ref;
+        if (item.track < 0 || item.track >= base::kTracks || ref.id.empty())
+            return false;
+        auto& seen = used[static_cast<std::size_t>(item.track)];
+        if (seen)
+            return false;
+        seen = true;
+        if (! project.sample(ref.id) && std::none_of(added.begin(), added.end(), [&](const auto& r) { return r.id == ref.id; }))
+            added.push_back(ref);
     }
-    if (load.resetSlices && ! slicesDefault)
-        group->add(edit::makeSetValue("LOAD SAMPLE", sliceValue(scene, track), model::SliceSettings {}, edit::Coalesce::No));
-    group->add(edit::makeSetValue("LOAD SAMPLE", playbackValue(scene, track), std::move(next), edit::Coalesce::No));
-    bus.execute(std::move(group));
-    return true;
+    if (! added.empty())
+    {
+        auto pool = project.samples;
+        pool.insert(pool.end(), added.begin(), added.end());
+        group->add(edit::makeSetValue(label, samplePoolValue(), std::move(pool), edit::Coalesce::No));
+    }
+    for (const auto& item : loads)
+    {
+        const auto& load = item.sample;
+        const int t = item.track;
+        const auto& now = trackOf(project, scene, t);
+        if (item.slices || load.resetSlices)
+        {
+            auto slices = item.slices.value_or(model::SliceSettings {});
+            if (slices != now.slices)
+                group->add(edit::makeSetValue(label, sliceValue(scene, t), std::move(slices), edit::Coalesce::No));
+        }
+        auto next = loadedPlayback(now, load);
+        if (next != now.playback || project.sample(load.ref.id) == nullptr)
+            group->add(edit::makeSetValue(label, playbackValue(scene, t), std::move(next), edit::Coalesce::No));
+    }
+    return ! group->empty() && bus.execute(std::move(group));
+}
+
+bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load)
+{
+    const TrackSampleLoad item {track & (base::kTracks - 1), load, {}};
+    return assignTrackSamples(bus, scene & (base::kScenes - 1), {&item, 1}, "LOAD SAMPLE");
 }
 
 bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,

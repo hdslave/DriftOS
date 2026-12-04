@@ -2,6 +2,7 @@
 
 #include "app/views/system/ChopStretch.h"
 #include "base/os/File.h"
+#include "model/SliceTable.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
 #include "services/library/CompressedAudio.h"
@@ -336,50 +337,65 @@ base::Result<void> processRegion(Reader& reader, const lib::AudioFileInfo& info,
                        outputLimit, pull, emit, progress);
 }
 
-base::Result<std::vector<double>> gainsOf(lib::ByteSource& source, const lib::AudioFileInfo& info,
-                                        const std::vector<Frame>& cuts, Progress& progress, float from, float to,
-                                        const SlicePlan* plan = nullptr, std::size_t first = 0,
-                                        const Options* selection = nullptr)
+struct Region
 {
-    Reader scan(source, info);
-    if (auto opened = scan.open(); ! opened)
-        return opened.error();
-    std::vector<double> gains(cuts.size() - 1, 1.0);
-    const auto fractionAt = [&](Frame frame) {
-        const double part = static_cast<double>(frame - cuts.front()) / static_cast<double>(cuts.back() - cuts.front());
-        return from + (to - from) * static_cast<float>(part);
-    };
-    for (std::size_t i = 0; i < gains.size(); ++i)
-    {
-        Slice edit = plan ? plan->slices[first + i] : Slice {};
-        if (selection && ((selection->markedOnly && ! edit.marked) ||
-            (selection->onlySlice >= 0 && static_cast<std::size_t>(selection->onlySlice) != first + i)))
-            continue;
-        edit.gainDb = edit.fadeInMs = edit.fadeOutMs = 0;
-        // Reversing alone preserves the peak. Pitch and tempo edits need a peak scan of the transformed output.
-        if (edit.semitones == 0 && edit.durationRatio == 1.0)
-            edit.reverse = false;
-        const Frame frames = renderedFrames(cuts[i + 1] - cuts[i], edit);
-        if (frames < 1)
-            return base::Result<std::vector<double>>::failure("Invalid pitch or time stretch ratio");
-        float peak = 0;
-        auto measured = processRegion(scan, info, cuts[i], cuts[i + 1], frames, edit, 1.0, progress,
-            fractionAt(cuts[i]), fractionAt(cuts[i + 1]), [&](Frame, std::span<float> samples) {
-                for (float sample : samples)
-                    peak = std::max(peak, std::abs(sample));
-                return true;
-            });
-        if (! measured)
-            return measured.error();
-        if (peak > 0)
-            gains[i] = kSamplePeak / static_cast<double>(peak);
-    }
-    return gains;
+    Frame begin, end;
+    bool silent = false;
+};
+
+base::Result<Region> trimmedRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
+                                   const Slice& edit, Progress& progress, float from, float to)
+{
+    if (! edit.trimSilence)
+        return Region {begin, end};
+    Frame first = end, last = begin;
+    auto scanned = reader.visit(begin, end, progress, [&](Frame at, int n, const float* left, const float* right) {
+        for (int j = 0; j < n; ++j)
+        {
+            const float l = left[j], r = info.channels == 2 ? right[j] : l;
+            const float level = edit.mono ? std::abs(0.5f * (l + r)) : std::max(std::abs(l), std::abs(r));
+            if (level > 0.001f) // -60 dBFS, after channel conversion
+            {
+                first = std::min(first, at + j);
+                last = at + j + 1;
+            }
+        }
+        const double fraction = static_cast<double>(at + n - begin) / static_cast<double>(end - begin);
+        progress.fraction.store(from + (to - from) * static_cast<float>(fraction), std::memory_order_relaxed);
+        return true;
+    });
+    if (! scanned)
+        return scanned.error();
+    return first == end ? Region {begin, begin + 1, true} : Region {first, last};
+}
+
+base::Result<double> regionGain(Reader& reader, const lib::AudioFileInfo& info, Region region, Slice edit,
+                                bool normalize, Progress& progress, float from, float to)
+{
+    if (region.silent || ! normalize)
+        return region.silent ? 0.0 : 1.0;
+    edit.gainDb = edit.fadeInMs = edit.fadeOutMs = 0;
+    if (edit.semitones == 0 && edit.durationRatio == 1.0)
+        edit.reverse = false;
+    const Frame frames = renderedFrames(region.end - region.begin, edit);
+    if (frames < 1)
+        return base::Result<double>::failure("Invalid pitch or time stretch ratio");
+    float peak = 0;
+    auto measured = processRegion(reader, info, region.begin, region.end, frames, edit, 1.0, progress,
+        from, to, [&](Frame, std::span<float> samples) {
+            for (float sample : samples)
+                peak = std::max(peak, std::abs(sample));
+            return true;
+        });
+    if (! measured)
+        return measured.error();
+    return peak > 0 ? kSamplePeak / static_cast<double>(peak) : 1.0;
 }
 
 base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, Frame begin, Frame end,
                                const fs::path& file, Format format, double gain, Progress& progress,
-                               float from, float to, const Slice& edit = {})
+                               float from, float to, const Slice& edit = {},
+                               platform::shared::WavWriter* chain = nullptr, int chainChannels = 0)
 {
     const auto channels = static_cast<std::size_t>(edit.mono ? 1 : info.channels);
     const std::size_t bytes = format == Format::Pcm24 ? 3 : format == Format::Pcm16 ? 2 : 4;
@@ -392,8 +408,20 @@ base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, F
     platform::shared::WavWriter stream;
     if (auto opened = stream.open(file.string(), static_cast<int>(std::lround(info.sampleRate)), static_cast<int>(channels), format); ! opened)
         return opened;
+    std::vector<float> stereo;
     auto written = processRegion(reader, info, begin, end, frames, edit, gain, progress, from, to,
-        [&](Frame, std::span<float> samples) { return stream.write(samples); });
+        [&](Frame, std::span<float> samples) {
+            if (! stream.write(samples))
+                return false;
+            if (! chain)
+                return true;
+            if (static_cast<int>(channels) == chainChannels)
+                return chain->write(samples);
+            stereo.resize(2 * samples.size());
+            for (std::size_t i = 0; i < samples.size(); ++i)
+                stereo[i * 2] = stereo[i * 2 + 1] = samples[i];
+            return chain->write(stereo);
+        });
     return written ? stream.close() : written;
 }
 } // namespace
@@ -551,29 +579,42 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
         return (opts.onlySlice < 0 || static_cast<int>(i) == opts.onlySlice) &&
                (! opts.markedOnly || plan->slices[i].marked);
     };
-    std::vector<Frame> points;
-    bool any = false;
+    struct Part { std::size_t index; Region region; double gain; Frame frames; };
+    std::vector<Part> parts;
+    Reader reader(*source.value(), info.value());
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    const float start = opts.mode == Mode::Transient ? 0.45f : 0.0f;
+    const bool trim = std::any_of(plan->slices.begin(), plan->slices.end(), [](const auto& slice) { return slice.trimSilence; });
+    const float writeStart = (opts.normalize || trim) ? start + (1.0f - start) * 0.5f : start;
+    const auto fractionAt = [&](Frame frame) {
+        return static_cast<float>(static_cast<double>(frame - plan->boundary(0)) /
+                                  static_cast<double>(plan->end - plan->boundary(0)));
+    };
     for (std::size_t i = 0; i < plan->slices.size(); ++i)
     {
-        if (plan->boundary(i) < 0 || plan->boundary(i) >= plan->boundary(i + 1))
+        const Frame begin = plan->boundary(i), end = plan->boundary(i + 1);
+        if (begin < 0 || begin >= end || end > info->frames)
             return base::Result<Output>::failure("Invalid slice boundaries");
-        points.push_back(plan->boundary(i));
-        any |= include(i);
+        if (! include(i))
+            continue;
+        const auto& edit = plan->slices[i];
+        const float from = start + (writeStart - start) * fractionAt(begin);
+        const float to = start + (writeStart - start) * fractionAt(end);
+        const float trimmedAt = ! edit.trimSilence ? from : opts.normalize ? (from + to) * 0.5f : to;
+        auto region = trimmedRegion(reader, info.value(), begin, end, edit, progress, from, trimmedAt);
+        if (! region)
+            return region.error();
+        const auto frames = renderedFrames(region->end - region->begin, edit);
+        if (frames < 1)
+            return base::Result<Output>::failure("Invalid pitch or time stretch ratio");
+        auto gain = regionGain(reader, info.value(), region.value(), edit, opts.normalize, progress, trimmedAt, to);
+        if (! gain)
+            return gain.error();
+        parts.push_back({i, region.value(), gain.value(), frames});
     }
-    if (! any || plan->end > info->frames)
+    if (parts.empty())
         return base::Result<Output>::failure("No valid slices selected");
-    points.push_back(plan->end);
-    float writeStart = opts.mode == Mode::Transient ? 0.45f : 0.0f;
-    std::vector<double> gains(points.size() - 1, 1.0);
-    if (opts.normalize)
-    {
-        const float scanEnd = writeStart + (1.0f - writeStart) * 0.5f;
-        auto measured = gainsOf(*source.value(), info.value(), points, progress, writeStart, scanEnd, plan.get(), 0, &opts);
-        writeStart = scanEnd;
-        if (! measured)
-            return measured.error();
-        gains = std::move(measured.value());
-    }
     fs::create_directories(directory, ec);
     if (ec)
         return base::Result<Output>::failure("Could not open the Samples folder", ec.message());
@@ -589,30 +630,51 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     Output output;
     output.folder = lib::FileOps::uniqueChild(directory, lib::safeFileName(stem + " chops"));
     services::store::AtomicWriter writer(output.folder);
-    Reader reader(*source.value(), info.value());
-    if (auto opened = reader.open(); ! opened)
-        return opened.error();
-    const auto fractionAt = [&](Frame frame) {
-        const double fraction = static_cast<double>(frame - points.front()) /
-                                static_cast<double>(points.back() - points.front());
-        return writeStart + (0.98f - writeStart) * static_cast<float>(fraction);
-    };
+    const auto writeFraction = [&](Frame frame) { return writeStart + (0.98f - writeStart) * fractionAt(frame); };
     const auto format = sliceFormat(info.value());
-    for (std::size_t i = 0; i < gains.size(); ++i)
+    output.rate = info->sampleRate;
+    platform::shared::WavWriter chain;
+    int chainChannels = 1;
+    if (opts.after == AfterExport::LoadTrack)
     {
-        if (! include(i))
-            continue;
-        const auto length = renderedFrames(points[i + 1] - points[i], plan->slices[i]);
+        Frame total = 0;
+        for (const auto& part : parts)
+        {
+            output.chainStarts.push_back(total);
+            total += part.frames;
+            if (! plan->slices[part.index].mono)
+                chainChannels = info->channels;
+        }
+        if (parts.size() > model::slice::kTableSlices || static_cast<double>(total) > kMaxTrackSeconds * output.rate)
+            output.notice = "Chain exceeds 64 slices or 64 seconds. Select fewer slices.";
+        else
+        {
+            const auto name = lib::safeFileName(stem + "_chain.wav");
+            if (auto opened = chain.open(writer.stagingFile(name).string(), static_cast<int>(std::lround(output.rate)),
+                                         chainChannels, format); ! opened)
+                return opened.error();
+            output.trackFiles.push_back({0, output.folder / name});
+        }
+    }
+    for (const auto& part : parts)
+    {
+        const auto i = part.index;
         char number[20];
         std::snprintf(number, sizeof(number), " %03d.wav", static_cast<int>(i + 1));
         const auto path = writer.stagingFile(lib::safeFileName(stem + number));
-        if (auto written = writeRegion(reader, info.value(), points[i], points[i + 1], path, format, gains[i], progress,
-                                       fractionAt(points[i]), fractionAt(points[i + 1]), plan->slices[i]); ! written)
+        if (auto written = writeRegion(reader, info.value(), part.region.begin, part.region.end, path, format, part.gain, progress,
+                                       writeFraction(plan->boundary(i)), writeFraction(plan->boundary(i + 1)), plan->slices[i],
+                                       chain.isOpen() ? &chain : nullptr, chainChannels); ! written)
             return written.error();
-        ++output.files;
-        if (static_cast<double>(length) > kMaxTrackSeconds * info->sampleRate)
+        if (static_cast<double>(part.frames) > kMaxTrackSeconds * info->sampleRate)
             ++output.over64Seconds;
+        else if (opts.after == AfterExport::MakeKit && output.files < base::kTracks)
+            output.trackFiles.push_back({output.files, output.folder / path.filename()});
+        ++output.files;
     }
+    if (chain.isOpen())
+        if (auto closed = chain.close(); ! closed)
+            return closed.error();
     if (progress.cancelled.load(std::memory_order_relaxed))
         return base::Result<Output>::failure("Cancelled");
     if (fs::last_write_time(input, ec) != plan->modified || ec || fs::file_size(input, ec) != plan->bytes || ec)
@@ -641,29 +703,28 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
     const Frame begin = plan.boundary(i), end = plan.boundary(i + 1);
     if (begin < 0 || end <= begin || end > info->frames)
         return Result::failure("Invalid slice boundaries");
-    const Frame rendered = renderedFrames(end - begin, plan.slices[i]);
-    if (rendered == 0)
-        return Result::failure("Invalid pitch or time stretch ratio");
-    const Frame frames = std::min<Frame>(rendered, static_cast<Frame>(plan.rate * lib::PreviewService::kMaxSeconds));
-    const auto& edit = plan.slices[i];
-    const int channels = edit.mono ? 1 : info->channels;
-    double gain = 1.0;
-    if (normalize)
-    {
-        auto gains = gainsOf(*source.value(), info.value(), {begin, end}, progress, 0, 0.5f, &plan, i);
-        if (! gains)
-            return gains.error();
-        gain = gains->front();
-    }
-    lib::SampleBufferPtr buffer(dsp::allocateSampleBuffer(frames, channels, plan.rate));
-    if (! buffer)
-        return Result::failure(lib::Decoder::kNoMemory);
     Reader reader(*source.value(), info.value());
     if (auto opened = reader.open(); ! opened)
         return opened.error();
+    const auto& edit = plan.slices[i];
+    const float trimmedAt = edit.trimSilence ? 0.25f : 0.0f;
+    auto region = trimmedRegion(reader, info.value(), begin, end, edit, progress, 0, trimmedAt);
+    if (! region)
+        return region.error();
+    const Frame rendered = renderedFrames(region->end - region->begin, edit);
+    if (rendered == 0)
+        return Result::failure("Invalid pitch or time stretch ratio");
+    const Frame frames = std::min<Frame>(rendered, static_cast<Frame>(plan.rate * lib::PreviewService::kMaxSeconds));
+    const int channels = edit.mono ? 1 : info->channels;
+    auto gain = regionGain(reader, info.value(), region.value(), edit, normalize, progress, trimmedAt, 0.5f);
+    if (! gain)
+        return gain.error();
+    lib::SampleBufferPtr buffer(dsp::allocateSampleBuffer(frames, channels, plan.rate));
+    if (! buffer)
+        return Result::failure(lib::Decoder::kNoMemory);
     const auto format = sliceFormat(info.value());
     const int scale = format == Format::Pcm16 ? 32768 : format == Format::Pcm24 ? 8388608 : 0;
-    auto result = processRegion(reader, info.value(), begin, end, frames, edit, gain, progress, 0.5f, 1,
+    auto result = processRegion(reader, info.value(), region->begin, region->end, frames, edit, gain.value(), progress, 0.5f, 1,
         [&](Frame offset, std::span<float> samples) {
             const auto stride = static_cast<std::size_t>(channels);
             for (int ch = 0; ch < channels; ++ch)
@@ -692,20 +753,20 @@ base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress)
     auto info = audioInfo(*source.value());
     if (! info)
         return info.error();
-    auto gains = gainsOf(*source.value(), info.value(), {0, info->frames}, progress, 0, 0.5f);
-    if (! gains)
-        return gains.error();
+    Reader reader(*source.value(), info.value());
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    auto gain = regionGain(reader, info.value(), {0, info->frames}, {}, true, progress, 0, 0.5f);
+    if (! gain)
+        return gain.error();
     auto lock = base::os::FolderLock::acquire(input.parent_path().string());
     if (! lock)
         return lock.error();
     const auto target = lib::FileOps::uniqueChild(input.parent_path(), lib::safeFileName(input.stem().string() + " NORM.wav"));
     services::store::AtomicWriter writer(target);
-    Reader reader(*source.value(), info.value());
-    if (auto opened = reader.open(); ! opened)
-        return opened.error();
     constexpr auto name = "normalized.wav";
     if (auto written = writeRegion(reader, info.value(), 0, info->frames, writer.stagingFile(name), Format::Pcm24,
-                                   gains->front(), progress, 0.5f, 0.99f); ! written)
+                                   gain.value(), progress, 0.5f, 0.99f); ! written)
         return written.error();
     if (progress.cancelled.load(std::memory_order_relaxed))
         return base::Result<fs::path>::failure("Cancelled");
