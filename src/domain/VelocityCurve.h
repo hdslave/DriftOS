@@ -22,4 +22,19 @@ struct PadFeel
 
 int applyVelocityCurve(int raw, VelocityCurve curve, int fixed) noexcept;
 int padVelocity(int raw, const PadFeel& feel) noexcept;
+
+// The static stages of the aftertouch feel (UTILITY › PADS › AFTERTOUCH FEEL, model/AftertouchLaw.h), on the pad's
+// pressure 0–127 as the surface reports it: THRESHOLD (the bottom `threshold` units are ignored, the rest spread
+// over 0–127), SENSITIVITY (gain n / 8, clamped at 127), then CURVE (the velocity curves' law). A pressure that stays
+// above 0 stays at least 1 (the pad is still pressed); 0 stays 0. The defaults are the identity. MIDI pressure from a
+// keyboard is not shaped (the keyboard has its own feel). Pure; any thread.
+struct PressureFeel
+{
+    int sensitivity = 8;                         // 1–16, 8 = as played
+    VelocityCurve curve = VelocityCurve::Linear; // HARD 3 … SOFT 3 (FIXED is treated as LINEAR)
+    int threshold = 0;                           // 0–64 pressure units, 0 = OFF
+    friend bool operator== (const PressureFeel&, const PressureFeel&) = default;
+};
+
+int shapePressure(int raw, const PressureFeel& feel) noexcept;
 } // namespace domain

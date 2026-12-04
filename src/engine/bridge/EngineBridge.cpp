@@ -626,6 +626,9 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             e.ribbon().setItem(m.a, m.b, item);
             break;
         }
+        case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
+        case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
+        case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;
         case ControlId::SamplingSource: smp.setSource(v); break;
         case ControlId::SamplingThreshold: smp.setThreshold(v); break;
         case ControlId::SamplingLength: smp.setLengthBars(v); break;

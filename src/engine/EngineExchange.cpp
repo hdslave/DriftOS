@@ -40,6 +40,7 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     matrix_.exchangeTracks(a, b);
     motion_.exchangeTracks(a, b);
     ribbon_.exchangeTracks(a, b);
+    pressure_.exchangeTracks(a, b);
     afs_.exchangeTracks(a, b);
     slots_.exchangeTracks(a, b);
     slicePads_.setMap(a, sliceMaps_[sc][ia]); // the voices' maps moved with them (SampleInstrument::exchange)

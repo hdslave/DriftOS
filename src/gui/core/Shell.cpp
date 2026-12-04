@@ -441,6 +441,7 @@ void Shell::updateStripModel(double nowMs)
         m.tab = t;
     const auto scope = state_.trackScope();
     const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
+    bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
     {
         auto& c = m.columns[n];
@@ -465,6 +466,12 @@ void Shell::updateStripModel(double nowMs)
             }
             c.disabled = ! spec->lockable;
         }
+        if (float now = 0; values_->liveOf(key, scope, now)) // the moving value: not while a step shows its locks
+        {
+            live = true;
+            c.hasLive = state_.stepHeld == 0;
+            c.live = now;
+        }
         if ((key == "env.hold" || key == "env.release") && values_->stockEnvelopeTiming(scope))
         {
             namespace env = params::display::ampenv;
@@ -483,6 +490,9 @@ void Shell::updateStripModel(double nowMs)
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
     }
+    stripLive_ = live;
+    if (live)
+        drawnLiveSerial_ = values_->liveSerial();
 }
 
 // Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
@@ -802,6 +812,8 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         return true;
     if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
         return true; // the DSP readout turned on or off, or is due
+    if (stripLive_ && values_ != nullptr && values_->liveSerial() != drawnLiveSerial_)
+        return true; // a live value on the strip moved
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;
     for (const auto& p : stack_)

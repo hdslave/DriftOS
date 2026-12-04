@@ -275,6 +275,7 @@ void registerEffects(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<EffectsPart>(sh);
     r.addValues(&part->keys);
+    r.addFrame([part](double nowMs) { part->keys.frame(nowMs); }); // the live knob values' poll clock
     part->plugins.registerWith(r);
     sh.fx = &part->keys;
     r.addView("fx.slots", [part] { return static_cast<const void*>(part->fillSlots()); });

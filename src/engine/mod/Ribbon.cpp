@@ -2,6 +2,7 @@
 
 #include "engine/ExchangeBits.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -125,8 +126,8 @@ void Ribbon::prepare(double sampleRate) noexcept
     held_ = sticky_ = targets_ = stoppedRepeats_ = deferred_ = catchUp_ = sliceMask_ = 0;
     padMappingsPublished_ = 0;
     padMappingLevel_.fill(0.0f);
-    padMappingWeight_.fill(0.0f);
-    padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (0.06 * sampleRate_));
+    padMappingWeight_ = {};
+    padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (kAutoPlaceRelease * sampleRate_));
     changed();
 }
 
@@ -255,6 +256,17 @@ void Ribbon::setItem(int set, int item, const UserItem& it) noexcept
 void Ribbon::publishPadMappings(ModMatrix& matrix, std::span<const std::uint8_t> pressure,
                                std::uint16_t enabled) noexcept
 {
+    std::array<float, kTracks> p01 {};
+    for (std::size_t t = 0; t < kTracks && t < pressure.size(); ++t)
+        p01[t] = static_cast<float>(pressure[t]) / kMaxLevel;
+    PadMappingTimes times;
+    times.fall.fill(padMappingReleaseStep_);
+    publishPadMappings(matrix, p01, enabled, times);
+}
+
+void Ribbon::publishPadMappings(ModMatrix& matrix, std::span<const float> pressure, std::uint16_t enabled,
+                               const PadMappingTimes& times) noexcept
+{
     constexpr auto source = ModSource::AftertouchMappings;
     const auto& mappings = items_[model::kAftertouchMappings];
     std::uint16_t active = 0;
@@ -262,20 +274,35 @@ void Ribbon::publishPadMappings(ModMatrix& matrix, std::span<const std::uint8_t>
     {
         const auto bit = static_cast<std::uint16_t>(1u << t);
         const bool trackEnabled = (enabled & bit) != 0;
-        const float pressure01 = trackEnabled && t < pressure.size() ? static_cast<float>(pressure[t]) / kMaxLevel : 0.0f;
+        const float pressure01 = trackEnabled && t < pressure.size() ? pressure[t] : 0.0f;
         auto& level = padMappingLevel_[t];
-        auto& weight = padMappingWeight_[t];
-        if (pressure01 > 0.0f)
+        auto& weights = padMappingWeight_[t];
+        bool ended = false; // a place finished its fade this block (the others may still be fading)
+        float strongest = 0.0f;
+        for (std::size_t i = 0; i < weights.size(); ++i)
         {
-            level += (pressure01 - level) * 0.25f;
-            weight = 1.0f;
+            auto& w = weights[i];
+            if (pressure01 > 0.0f) // pressed: full weight; pressed again during a chosen fade: back at the rise rate
+            {
+                const bool rising = times.explicitRelease[i] && w > 0.0f && w < 1.0f;
+                w = rising ? w + (1.0f - w) * times.rise : 1.0f;
+                if (w > 0.999f)
+                    w = 1.0f;
+            }
+            else
+            {
+                const float was = w;
+                w = trackEnabled ? std::max(0.0f, w - times.fall[i]) : 0.0f;
+                ended = ended || (was > 0.0f && w == 0.0f);
+            }
+            strongest = std::max(strongest, w);
         }
-        else
-            weight = trackEnabled ? std::max(0.0f, weight - padMappingReleaseStep_) : 0.0f;
+        if (pressure01 > 0.0f)
+            level = times.attack ? pressure01 : level + (pressure01 - level) * 0.25f;
 
-        if ((padMappingsPublished_ & bit) != 0 && (weight == 0.0f || padMappingsChanged_))
+        if ((padMappingsPublished_ & bit) != 0 && (strongest == 0.0f || padMappingsChanged_ || ended))
             matrix.clear(static_cast<int>(t), source);
-        if (weight == 0.0f)
+        if (strongest == 0.0f)
         {
             level = 0.0f;
             continue;
@@ -283,26 +310,33 @@ void Ribbon::publishPadMappings(ModMatrix& matrix, std::span<const std::uint8_t>
         for (std::size_t i = 0; i < mappings.size(); ++i)
         {
             const auto& item = mappings[i];
-            if (item.target >= kNoDest)
+            if (item.target >= kNoDest || weights[i] == 0.0f)
                 continue;
             if (params::spec(item.target).group == "AMP ENV")
             {
-                // Combine relative routes to the same envelope parameter. An active strike uses its raw pressure.
+                // Combine relative routes to the same envelope parameter. An active strike uses its raw pressure; a
+                // lifted pad its held level times each place's own fading weight.
                 bool seen = false;
                 for (std::size_t j = 0; j < i && ! seen; ++j)
-                    seen = mappings[j].target == item.target;
+                    seen = mappings[j].target == item.target && weights[j] > 0.0f;
                 if (seen)
                     continue;
-                float range = 0.0f;
+                float range = 0.0f, sum = 0.0f;
+                bool uniform = true;
+                const float first = pressure01 > 0.0f ? pressure01 : level * weights[i];
                 for (std::size_t j = i; j < mappings.size(); ++j)
-                    if (mappings[j].target == item.target)
+                    if (mappings[j].target == item.target && weights[j] > 0.0f)
+                    {
+                        const float amount = pressure01 > 0.0f ? pressure01 : level * weights[j];
+                        uniform = uniform && amount == first;
                         range += mappings[j].top01 - mappings[j].bottom01;
-                const float amount = pressure01 > 0.0f ? pressure01 : level * weight;
-                matrix.set(static_cast<int>(t), item.target, source, ModKind::Offset, range * amount);
+                        sum += (mappings[j].top01 - mappings[j].bottom01) * amount;
+                    }
+                matrix.set(static_cast<int>(t), item.target, source, ModKind::Offset, uniform ? range * first : sum);
             }
             else
                 matrix.set(static_cast<int>(t), item.target, source, ModKind::Override,
-                           item.bottom01 + level * (item.top01 - item.bottom01), weight);
+                           item.bottom01 + level * (item.top01 - item.bottom01), weights[i]);
         }
         active = static_cast<std::uint16_t>(active | bit);
     }

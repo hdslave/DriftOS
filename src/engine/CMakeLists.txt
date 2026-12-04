@@ -39,6 +39,8 @@ app_module(engine
         mod/ModMatrix.cpp
         mod/MotionPlayer.cpp
         mod/Ribbon.cpp
+        mod/PressureFollow.cpp
+        mix/TrackLive.cpp
         notes/NoteRouter.cpp
         notes/mfx/Kernels.cpp
         notes/mfx/MidiFxStage.cpp

@@ -40,6 +40,10 @@ struct ChannelStripModel
     MidiMeter activity {};
     float holdDb = -120.0f;
     Variant variant = Variant::Mixer;
+    // The values heard now where the host has them (ParamSource::liveOf: a modulation, a step lock, a motion lane):
+    // accent marks on the fader and the S / P rings beside the set values (gui/widgets/LiveMarks.h).
+    bool hasLive = false;
+    float liveFaderDb = 0, liveVolume01 = 0, livePan = 0, liveSend01 = 0;
 };
 
 class ChannelStrip

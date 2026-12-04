@@ -6,6 +6,7 @@
 #include "gui/core/Shell.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
+#include "model/AftertouchLaw.h"
 #include "model/RibbonLaw.h"
 #include "model/MusicTime.h"
 #include "model/MuteLayers.h"
@@ -203,6 +204,11 @@ void SurfaceHost::readSettings()
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
+    namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
+    o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
+    o.pressureFeel.curve = static_cast<domain::VelocityCurve>(
+        std::clamp(get("pads.atCurve"), 0, static_cast<int>(domain::VelocityCurve::Soft3)));
+    o.pressureFeel.threshold = std::clamp(get("pads.atThreshold"), 0, at::kThresholdMax);
     router_.setOptions(o);
     perf_.setMuteMemory(model::mutes::memoryOf(get("seq.muteMemory"))); // MUTE / SOLO MEMORY
     if (engine_ != nullptr)

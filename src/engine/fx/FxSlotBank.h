@@ -163,6 +163,8 @@ public:
             m.process(l, r, ctx_);
     }
     void publish(FxMeterFeed&) const noexcept;
+    // Track `track`'s inserts as heard (FxInsertLive): once per period for the GUI's knob markers; −1 = none.
+    void publishInserts(int track, FxInsertLive&) const noexcept;
     AnalogFilterControls analogFilterControls() const noexcept;
 
     // ---- the mixer seams (engine/mix/Mixer.h Hooks) ----
@@ -209,6 +211,8 @@ private:
         std::uint8_t glideLeft[base::kKnobs]{};     // blocks of the glide left
         float glideFrom[base::kKnobs]{};            // the value the glide started from
     };
+    // What knob k of `type` gives the effect now: effective (or the glide's value) plus the modulation (FX-084).
+    static float heard(const SlotParams&, int type, int k) noexcept;
     void push(int s, int type, int k) noexcept; // effective (or the glide's value) + modulation of k → the effect
     void endLocks(int s, int type, std::uint8_t ended) noexcept; // those knobs back to stored, gliding where they may
     void stopGlides(int s) noexcept;

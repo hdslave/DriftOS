@@ -1174,6 +1174,56 @@ TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift
         CHECK(message.bytes.back() == 0);
 }
 
+TEST_CASE("AT ATTACK and AT RELEASE ease the pad pressure sent, back to 0 after the lift",
+          "[pad-aftertouch][aftertouch]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 71;
+    const bool poly = GENERATE(false, true);
+    tx.padAftertouchMode = poly ? 2 : 1;
+    tx.length = 4.0f; // the note outlasts the release
+    midiTrack(r, 0, tx);
+    r.e->pressureFollow().setAttackMs(10.0f);
+    r.e->pressureFollow().setReleaseMs(25.0f);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    r.clear();
+    pad.pressure = true;
+    pad.velocity = 76;
+    REQUIRE(r.e->router().pushLive(pad));
+    const std::uint8_t status = poly ? 0xA0 : 0xD0;
+    r.blocks(1);
+    auto out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 0);
+    CHECK(out[0].bytes.back() < 76); // eased in
+    r.blocks(60); // ≈ 87 ms: the last half step snaps to the value
+    out = r.sent(status);
+    REQUIRE(! out.empty());
+    CHECK(out.back().bytes.back() == 76);
+    for (std::size_t i = 1; i < out.size(); ++i)
+        CHECK(out[i].bytes.back() > out[i - 1].bytes.back());
+    r.clear();
+    pad.pressure = false;
+    pad.velocity = 0;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 0); // gliding back, not at once
+    r.blocks(12);                   // ≈ 17 ms: 76 of 127 at full scale per 25 ms
+    out = r.sent(status);
+    REQUIRE(out.size() > 2);
+    CHECK(out.back().bytes.back() == 0);
+    r.clear();
+    r.blocks(4);
+    CHECK(r.sent(status).empty());
+}
+
 TEST_CASE("MIDI and AS-1 stop sounding notes on mute or solo exclusion", "[midi-mute]")
 {
     Rig r;

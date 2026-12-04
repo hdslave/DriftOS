@@ -73,6 +73,16 @@ public:
     }
     // An enum's label (rail options, tile badges); empty when the value has none.
     std::string_view label(std::string_view key, std::uint16_t scope, char* buf, int size) const;
+    // The value the engine applies now to the parameter behind `key` (moved off the set value by a modulation, a step
+    // lock or a motion lane: the live marks of gui/widgets/LiveMarks.h): true = the engine reports it (it may equal
+    // get()), false = not a live parameter here.
+    // liveSerial() changes whenever a live value may have changed (a widget showing one redraws); 0 = none here.
+    virtual bool liveOf(std::string_view key, std::uint16_t scope, float& value) const
+    {
+        (void) key, (void) scope, (void) value;
+        return false;
+    }
+    virtual std::uint32_t liveSerial() const { return 0; }
 };
 
 // An edit a screen asks the application for that is not a parameter value (v1 called the model's commands directly):

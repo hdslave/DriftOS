@@ -90,6 +90,7 @@ public:
     }
     // The track's WAVE table in the current scene (null = none yet; the engine's, never freed while set here).
     void setWaveTable(const wave::WaveTable* table) noexcept { resynth_.setTable(table); }
+    const mod::ModValue& pitchModulation() const noexcept { return pitchModulation_; } // the UI's heard PITCH
     float modCents(int source) const noexcept;
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
     // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.

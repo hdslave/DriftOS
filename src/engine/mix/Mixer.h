@@ -174,6 +174,7 @@ public:
     const StripParams& strip(int scene, int track) const noexcept;
     // What the strip plays now: the stored value, the step's lock over it, then the modulation (tests, UI).
     StripParams applied(int track) const noexcept { return effective(track); }
+    int scene() const noexcept { return scene_; } // the scene whose stored strips play (setScene)
     int global(GlobalParam p) const noexcept { return globals_[static_cast<std::size_t>(p)]; }
     // Track t's MUTE MODE is STOP STEPS and it is muted (or not soloed): its sequencer steps do not trigger, its strip
     // sounds.

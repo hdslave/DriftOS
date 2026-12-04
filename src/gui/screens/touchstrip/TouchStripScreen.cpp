@@ -12,6 +12,9 @@
 //   - Encoders 1–2: BOTTOM / TOP in the target's steps (coarse / SHIFT fine) over its range, written as the
 //     ParamSource values ribbon.userBottom / ribbon.userTop (0–1) at scope set × 8 + place; BOTTOM may exceed TOP (an
 //     inverted strip).
+//   - AFTERTOUCH SETTING adds a RELEASE column (own design, model/AftertouchLaw.h): encoder 3 = the focused place's
+//     own RELEASE (ribbon.atPlaceRelease at its scope; PROJECT = the project's), encoder 4 = the project's AT RELEASE
+//     (ribbon.atRelease).
 #include "gui/screens/touchstrip/TouchStripView.h"
 
 #include "gui/core/Layout.h"
@@ -39,16 +42,31 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr float kListX = 224, kListW = 808, kRowsY = 236, kRowH = 44;
+constexpr const char* kAtPlaceRelease = "ribbon.atPlaceRelease";
+constexpr const char* kAtRelease = "ribbon.atRelease";
+// The value columns' x in a row: USER1 / USER2 (BOTTOM, TOP), AFTERTOUCH (BOTTOM, TOP, RELEASE).
+struct Columns
+{
+    float bottom, top, release;
+};
+constexpr Columns kUserColumns {520, 672, 0}, kAtColumns {440, 560, 680};
 
 #define APP_PLACE(SET, N) StripSpec{ #SET " \xC2\xB7 " #N, {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}
+// AFTERTOUCH SETTING: knob 3 = the place's own RELEASE, knob 4 = the project's AT RELEASE (model/AftertouchLaw.h).
+#define APP_AT_PLACE(N)                                                                                                \
+    StripSpec                                                                                                          \
+    {                                                                                                                  \
+        "PRESSURE \xC2\xB7 " #N, { "ribbon.userBottom", "ribbon.userTop", kAtPlaceRelease, kAtRelease, "", "" }      \
+    }
 constexpr StripSpec kPlaceStrips[kAftertouchMappingBank + 1][kPlaces] = {
     {APP_PLACE(USER1, 1), APP_PLACE(USER1, 2), APP_PLACE(USER1, 3), APP_PLACE(USER1, 4), APP_PLACE(USER1, 5), APP_PLACE(USER1, 6),
      APP_PLACE(USER1, 7), APP_PLACE(USER1, 8)},
     {APP_PLACE(USER2, 1), APP_PLACE(USER2, 2), APP_PLACE(USER2, 3), APP_PLACE(USER2, 4), APP_PLACE(USER2, 5), APP_PLACE(USER2, 6),
      APP_PLACE(USER2, 7), APP_PLACE(USER2, 8)},
-    {APP_PLACE(PRESSURE, 1), APP_PLACE(PRESSURE, 2), APP_PLACE(PRESSURE, 3), APP_PLACE(PRESSURE, 4),
-     APP_PLACE(PRESSURE, 5), APP_PLACE(PRESSURE, 6), APP_PLACE(PRESSURE, 7), APP_PLACE(PRESSURE, 8)}};
+    {APP_AT_PLACE(1), APP_AT_PLACE(2), APP_AT_PLACE(3), APP_AT_PLACE(4), APP_AT_PLACE(5), APP_AT_PLACE(6),
+     APP_AT_PLACE(7), APP_AT_PLACE(8)}};
 #undef APP_PLACE
+#undef APP_AT_PLACE
 
 class TouchStripBody final : public Widget, public RailOwner, public StripOwner
 {
@@ -74,9 +92,13 @@ public:
         dl.fill({kListX, 200, kListW, 36}, p.surface3);
         const auto caption = p.hdslave ? TextStyleId::Label : TextStyleId::Caption;
         dl.text(kListX + 24, 218, Align::Left, caption, p.text2, "#");
+        const bool at = set_ == kAftertouchMappingBank;
+        const Columns& cols = at ? kAtColumns : kUserColumns;
         dl.text(kListX + 72, 218, Align::Left, caption, p.text2, "PARAMETER");
-        dl.text(kListX + 520, 218, Align::Left, caption, p.text2, "BOTTOM VALUE");
-        dl.text(kListX + 672, 218, Align::Left, caption, p.text2, "TOP VALUE");
+        dl.text(kListX + cols.bottom, 218, Align::Left, caption, p.text2, "BOTTOM VALUE");
+        dl.text(kListX + cols.top, 218, Align::Left, caption, p.text2, "TOP VALUE");
+        if (at)
+            dl.text(kListX + cols.release, 218, Align::Left, caption, p.text2, "RELEASE");
         const bool bodyFocus = ctx.focus.focused < 0;
         for (int i = 0; i < kPlaces; ++i)
         {
@@ -97,9 +119,11 @@ public:
                 dl.text(row.x + 72, cy, Align::Left, focused ? TextStyleId::BodyStrong : TextStyleId::Body, p.text1,
                         place(i).path);
                 format(*spec, place(i).target, bottomOf(i), buf, sizeof buf);
-                dl.text(row.x + 520, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
+                dl.text(row.x + cols.bottom, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
                 format(*spec, place(i).target, topOf(i), buf, sizeof buf);
-                dl.text(row.x + 672, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
+                dl.text(row.x + cols.top, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
+                if (at && releaseText(i, buf, sizeof buf))
+                    dl.text(row.x + cols.release, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
             }
             else
                 dl.text(row.x + 72, cy, Align::Left, TextStyleId::Body, p.text3,
@@ -189,6 +213,17 @@ public:
     // --- strip: BOTTOM / TOP VALUE in the target's format ---
     void stripColumn(int column, ParamColumnModel& c) const override
     {
+        if (set_ == kAftertouchMappingBank && column == 2) // the place's RELEASE: its own scope, an empty place none
+        {
+            c.value = host_ != nullptr ? host_->values().get(kAtPlaceRelease, scope(place_)) : 0.0f;
+            c.disabled = targetOf(place_) == nullptr;
+            return;
+        }
+        if (set_ == kAftertouchMappingBank && column == 3) // the project's AT RELEASE (one value, scope 0)
+        {
+            c.value = host_ != nullptr ? host_->values().get(kAtRelease, 0) : 0.0f;
+            return;
+        }
         if (column > 1)
             return;
         const auto* spec = targetOf(place_);
@@ -215,8 +250,17 @@ public:
         const float step = fine ? spec->fineStep : spec->coarseStep; // BOTTOM / TOP step in the target's steps
         return step > 0 ? std::llround((spec->maxValue - spec->minValue) / step) : 0;
     }
-    bool stripTurn(int column, const ColumnSpec&, int detents, bool fine) override
+    bool stripTurn(int column, const ColumnSpec& columnSpec, int detents, bool fine) override
     {
+        if (set_ == kAftertouchMappingBank && (column == 2 || column == 3) && host_ != nullptr)
+        {
+            if (column == 2 && targetOf(place_) == nullptr)
+                return true; // disabled on an empty place
+            const auto key = column == 2 ? std::string_view(kAtPlaceRelease) : std::string_view(kAtRelease);
+            const std::uint16_t at = column == 2 ? scope(place_) : 0;
+            host_->values().set(key, at, columnSpec.clamp(host_->values().get(key, at) + static_cast<float>(detents)));
+            return true;
+        }
         if (column > 1)
             return false;
         const auto* spec = targetOf(place_);
@@ -246,6 +290,12 @@ private:
     std::uint16_t scope(int i) const noexcept { return static_cast<std::uint16_t>(set_ * kPlaces + i); }
     float bottomOf(int i) const { return host_->values().get("ribbon.userBottom", scope(i)); }
     float topOf(int i) const { return host_->values().get("ribbon.userTop", scope(i)); }
+    // An AFTERTOUCH SETTING place's RELEASE as the list shows it ("PROJECT", "250 ms").
+    bool releaseText(int i, char* buf, int n) const
+    {
+        const auto* spec = host_->values().spec(kAtPlaceRelease);
+        return spec != nullptr && spec->formatValue(host_->values().get(kAtPlaceRelease, scope(i)), buf, n) > 0;
+    }
     const ColumnSpec* targetOf(int i) const
     {
         if (host_ == nullptr || i < 0 || i >= kPlaces)
@@ -322,6 +372,7 @@ void registerTouchStrip(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = touchstrip::kStripRail,
                             .bodyComponent = "TouchStripSetting",
-                            .strip = {"AFTERTOUCH", {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}});
+                            .strip = {"AFTERTOUCH", {"ribbon.userBottom", "ribbon.userTop", touchstrip::kAtPlaceRelease,
+                                                     touchstrip::kAtRelease, "", ""}}});
 }
 } // namespace gui::screens
