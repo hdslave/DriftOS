@@ -22,7 +22,9 @@
 // Rotary focus order: SELECT FX → BYPASS → MASTER | SEND → option cells left to right; push activates.
 //
 // External CLAP and LV2 effects use the slot header and a dedicated controls panel. SELECT PLUGIN opens the
-// effect-only picker; REMOVE PLUGIN (beside it, and in the editor's FX MENU) empties the slot. A plug-in with a device editor uses the instrument-sized canvas as its slot page. BACK leaves the slot.
+// effect-only picker; REMOVE PLUGIN (beside it, and in the editor's FX MENU) empties the slot. A plug-in with a device
+// editor uses the instrument-sized canvas as its slot page, with an FX key (SELECT FX) on the context bar's PRESET
+// card (PresetOwner::presetKey) and the slot's other actions in its FX MENU. BACK leaves the slot.
 // Screenless effects use parameter cards. The app supplies each encoder binding in fx.slots.
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
@@ -333,6 +335,16 @@ public:
         if (v != nullptr)
             return v->slots[static_cast<std::size_t>(slot_)];
         return host_ != nullptr && isPlugin() ? plugin().presets.source : nullptr; // an app without "fx.presets"
+    }
+    // The card's FX key (SELECT FX) while the plug-in's own screen fills the page (the header's is not drawn then).
+    std::string_view presetKey() const override
+    {
+        return host_ != nullptr && editing() ? std::string_view{"FX"} : std::string_view{};
+    }
+    void presetKeyPressed() override
+    {
+        if (host_ != nullptr && editing())
+            runTarget(Target::SelectFx);
     }
 
 private:

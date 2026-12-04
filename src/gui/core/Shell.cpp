@@ -611,6 +611,7 @@ void Shell::updateFrameModels(double nowMs)
     // A body that shows a slot with presets puts its PRESET card in slot E (gui/core/Presets.h).
     auto* presets = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr;
     cb.preset = presets != nullptr && presets->info(presetInfo_);
+    cb.presetKey = {};
     if (cb.preset)
     {
         presetCaption_ = presetCaption(presetInfo_);
@@ -623,6 +624,7 @@ void Shell::updateFrameModels(double nowMs)
                           : presetInfo_.origin == PresetKind::Factory ? std::string_view("FACTORY")
                                                                       : std::string_view{}; // INIT says it
         cb.presetChip = presetInfo_.chip;
+        cb.presetKey = presetOwner_->presetKey();
         cb.back = true; // the card replaces the menu buttons: BACK leaves
     }
     if (nowMs - pressedAtMs_ > tk::motionFastMs)
@@ -992,6 +994,10 @@ void Shell::contextAction(ContextBar::Item item)
             else
                 stepPreset(*this, *src, item == ContextBar::PresetNext ? 1 : -1);
         }
+        break;
+    case ContextBar::PresetKey:
+        if (presetOwner_ != nullptr)
+            presetOwner_->presetKeyPressed();
         break;
     case ContextBar::Bypass: // UI-221: a mode toggle, not a parameter
         state_.bypassMode = ! state_.bypassMode;

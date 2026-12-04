@@ -95,6 +95,10 @@ public:
     virtual ~PresetOwner() = default;
     // The slot's source now (null: no card).
     virtual PresetSource* presetSource() const = 0;
+    // A key the card shows in its origin badge's place, left of ‹ › (static text; "" = none): FX (SELECT FX) while an FX
+    // slot's plug-in fills the page with its own screen. Its tap.
+    virtual std::string_view presetKey() const { return {}; }
+    virtual void presetKeyPressed() {}
 };
 
 class LeaveGuard

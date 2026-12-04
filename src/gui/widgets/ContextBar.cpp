@@ -39,6 +39,18 @@ struct HeaderLayout
         const auto r = presetNext();
         return {r.x - 8 - 48, r.y, r.w, r.h};
     }
+    // The card's key: 64 wide, as tall as ‹ ›, 8 lpx from ‹ as ‹ is from ›; touched over the card's height.
+    constexpr RectF presetKey() const
+    {
+        const auto r = presetPrev();
+        return {r.x - 8 - 64, r.y, 64, r.h};
+    }
+    constexpr RectF presetKeyHit() const
+    {
+        const auto k = presetKey();
+        const auto r = wide();
+        return {k.x - 6, r.y, k.w + 12, r.h}; // 6 lpx short of ‹
+    }
 };
 
 constexpr HeaderLayout normalHeader {L::slotA, L::slotB, L::slotC, L::slotD, L::menuX0, L::menuPitch};
@@ -182,9 +194,10 @@ void stepButton(DrawList& dl, const tk::Palette& p, const RectF& r, bool next, b
     glyph::line(dl, cx + 5 * d, cy, cx - 4 * d, cy + 9, 3, p.text1);
 }
 
-void presetCard(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const ContextBarModel& c,
-                const HeaderLayout& slots)
+void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, const HeaderLayout& slots)
 {
+    const auto& p = ctx.palette;
+    const auto& m = ctx.measure;
     const auto r = slots.wide();
     const float mid = r.y + r.h / 2; // the chip stands centred; the caption and the name about the middle
     const bool trackChip = c.presetChip.empty();
@@ -203,25 +216,34 @@ void presetCard(DrawList& dl, const tk::Palette& p, const TextMeasure& m, const 
     stepButton(dl, p, prev, false, c.pressed == ContextBar::PresetPrev);
     stepButton(dl, p, next, true, c.pressed == ContextBar::PresetNext);
     const float x = r.x + 72, right = prev.x - 12;
-    float captionRight = right;
-    if (! c.presetOrigin.empty() && ! c.presetNone)
+    // The key takes the origin badge's place, as tall as ‹ › and faced as they are; the caption and the name end
+    // before it.
+    float textRight = right;
+    if (! c.presetKey.empty())
+    {
+        const auto k = slots.presetKey();
+        dl.fill(k, c.pressed == ContextBar::PresetKey ? p.surface1 : p.surface3, tk::radiusS);
+        dl.text(k.x + k.w / 2, k.y + k.h / 2, Align::Centre,
+                fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, c.presetKey, k.w - 12), p.text1, c.presetKey);
+        textRight = k.x - 8;
+    }
+    float captionRight = textRight;
+    if (c.presetKey.empty() && ! c.presetOrigin.empty() && ! c.presetNone)
         captionRight = badgeLeft(dl, p, m, right, mid - 28, c.presetOrigin, p.text2, false) - 8;
-    // The caption stops before the badge: a long one drops its "PRESET · " (the target alone, "SH-1 TEMPLATE"), then
-    // is cut in the middle, in the smaller style.
+    // The caption stops before the badge or the key: a long one drops its "PRESET · " (the target alone, "SH-1
+    // TEMPLATE"), takes the smaller style, then scrolls in its room (SCROLL NAMES) or is cut in the middle.
     std::string_view caption = c.presetCaption;
     const float captionW = captionRight - x;
     if (m && m(TextStyleId::Caption, caption) > captionW)
         if (const auto dot = caption.find("\xC2\xB7 "); dot != std::string_view::npos)
             caption.remove_prefix(dot + 3);
     const auto captionStyle = fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, caption, captionW);
-    char captionBuf[160];
-    dl.text(x, mid - 15, Align::Left, captionStyle, p.text2,
-            TrackTile::middleTruncate(caption, captionW, captionStyle, m, captionBuf, sizeof captionBuf));
+    TrackTile::drawName(dl, ctx, x, mid - 15, captionW, captionStyle, p.text2, caption);
     // The name, with the modified mark after it in warn.
     const float starW = c.presetModified ? 20.0f : 0.0f;
     char buf[160];
     const auto name =
-        TrackTile::middleTruncate(c.presetName, right - x - starW, TextStyleId::Title, m, buf, sizeof buf);
+        TrackTile::middleTruncate(c.presetName, textRight - x - starW, TextStyleId::Title, m, buf, sizeof buf);
     dl.text(x, mid + 14, Align::Left, TextStyleId::Title, c.presetNone ? p.text3 : p.text1, name);
     if (c.presetModified)
     {
@@ -239,6 +261,16 @@ RectF ContextBar::presetNextRect(bool classic) noexcept
 RectF ContextBar::presetPrevRect(bool classic) noexcept
 {
     return (classic ? classicHeader : normalHeader).presetPrev();
+}
+
+RectF ContextBar::presetKeyRect(bool classic) noexcept
+{
+    return (classic ? classicHeader : normalHeader).presetKey();
+}
+
+RectF ContextBar::presetKeyHit(bool classic) noexcept
+{
+    return (classic ? classicHeader : normalHeader).presetKeyHit();
 }
 
 RectF ContextBar::bounds() const noexcept
@@ -288,7 +320,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 
     if (m.preset)
     {
-        presetCard(dl, p, ctx.measure, m, slots);
+        presetCard(dl, ctx, m, slots);
         return;
     }
     switch (m.kind)
@@ -396,6 +428,8 @@ ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
             return PresetPrev;
         if (in(slots.presetNext(), x, y))
             return PresetNext;
+        if (! model_.presetKey.empty() && in(slots.presetKeyHit(), x, y))
+            return PresetKey;
         return in(slots.wide(), x, y) ? PresetCard : None;
     }
     switch (model_.kind)
