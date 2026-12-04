@@ -49,6 +49,8 @@ struct Pattern
     // XFADER (freesp16): the tracks in the crossfader's group B (the others are in A); a pattern never set: 9–16 in B.
     std::array<bool, base::kTracks> xfadeB {false, false, false, false, false, false, false, false,
                                             true,  true,  true,  true,  true,  true,  true,  true};
+    // MIDI FX OFF (FREEZE TO PATTERN): this pattern's steps of these tracks pass their MIDI FX by (pads still use them).
+    std::array<bool, base::kTracks> midiFxOff {};
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 

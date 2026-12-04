@@ -212,6 +212,7 @@ endfunction()
 
 app_harness_bench(bench_fx DEPS app::engine app::fx app::dsp app::base)
 app_harness_bench(bench_engine DEPS app::engine app::fx app::dsp app::base)
+app_harness_bench(bench_midifx DEPS app::engine app::params app::model app::base)
 app_harness_bench(bench_decode DEPS app::services)
 app_harness_bench(bench_plugin DEPS app::plugin)
 add_dependencies(bench_plugin clap_behaviour_fixture sp16_example_synth)

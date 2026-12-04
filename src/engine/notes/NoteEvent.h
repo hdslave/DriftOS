@@ -59,6 +59,7 @@ struct NoteEvent
     std::int8_t pad = -1;            // physical pad for live notes and their pressure
     std::int8_t drumNote = -1;       // absolute MIDI note for a DRUM MAP pad
     bool padReleased = false;       // pressure reset on a TOGGLE lift, with the note still latched
+    bool dry = false;               // a step of a pattern whose MIDI FX are OFF for its track: the chain passes it by
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.

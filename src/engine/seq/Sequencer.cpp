@@ -311,7 +311,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
     // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
-    int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq) / kStepPpq));
+    const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
+    int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq - early) / kStepPpq));
     int nHi = static_cast<int>(std::ceil((hi - w.start + kStepPpq) / kStepPpq)); // exclusive
     const int nMin = w.first ? 0 : -len; // nothing fires before the run's first pass; else the previous pass's tail
     if (nLo < nMin)
@@ -337,7 +338,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
-            const double at = grid + off * offsetPpq;
+            const bool dry = (midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)] >> t & 1u) != 0;
+            const double at = grid + off * offsetPpq + (dry ? 0.0 : early_[static_cast<std::size_t>(t)]);
             if (at < lo || at >= hi)
                 continue;
             if (current)
@@ -369,6 +371,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.frame = static_cast<std::uint8_t>(frame);
             e.ducks = c.kind != notes::NoteKind::LockOnly;
             e.locks = pd->lockOf(c);
+            e.dry = dry;
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)

@@ -259,6 +259,21 @@ struct MotionLane
     friend bool operator== (const MotionLane&, const MotionLane&) = default;
 };
 
+// One MIDI FX slot of a MIDI / AS-1 / PLUGIN track (ported from tristantinus's SP-16 APP, its own design): the effect
+// type (params/MidiFx.h numbers, 0 = none; stored as numbers, never renumbered), its twelve values (knobs 1–6, then
+// the SHIFT layer's six) and BYPASS. Three slots play in series, FX1 → FX2 → FX3, before the track's MIDI out or
+// instrument.
+inline constexpr int kMidiFxSlots = 3;
+inline constexpr int kMidiFxValues = 12;
+struct MidiFxSlot
+{
+    int type = 0;
+    std::array<int, kMidiFxValues> values {};
+    bool bypass = false;
+    Unknown unknown {};
+    friend bool operator== (const MidiFxSlot&, const MidiFxSlot&) = default;
+};
+
 struct Track
 {
     TrackType type = TrackType::Sample;
@@ -289,6 +304,7 @@ struct Track
     std::vector<MotionLane> motion {};
     Unknown unknown {};
     int masterKeyFollow = 0; // Auto, Follow, Off
+    std::array<MidiFxSlot, kMidiFxSlots> midiFx {}; // MIDI FX1–FX3 (empty: the notes play as they are)
     friend bool operator== (const Track&, const Track&) = default;
 };
 } // namespace model

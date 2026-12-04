@@ -106,6 +106,18 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.gateSteps = notes::isNoteTrack(t.type) ? static_cast<float>(t.midi.length) : 0.0f;
     im.midi = midi_rt::txTrackOf(t.midi);
     im.offset24 = clampTo<std::int16_t>(t.seq.offset, -24, 24); // lint-ok: ±1 step in 1/24 (SEQ-005)
+    for (int k = 0; k < model::kMidiFxSlots; ++k)
+    {
+        const auto& src = t.midiFx[static_cast<std::size_t>(k)];
+        auto& dst = im.midiFx[static_cast<std::size_t>(k)];
+        const auto type = params::midifx::def(src.type) != nullptr ? static_cast<params::midifx::Type>(src.type)
+                                                                   : params::midifx::Type::None;
+        dst.type = static_cast<std::uint8_t>(type);
+        dst.bypass = src.bypass;
+        for (int v = 0; v < model::kMidiFxValues; ++v)
+            dst.values[static_cast<std::size_t>(v)] =
+                params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
+    }
     return im;
 }
 
@@ -125,16 +137,18 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];
         im->patternLength[static_cast<std::size_t>(p)] = clampTo<std::uint8_t>(pat.length, 1, base::kStepsPerPattern);
-        std::uint16_t mute = 0, solo = 0, xfB = 0;
+        std::uint16_t mute = 0, solo = 0, xfB = 0, mfxOff = 0;
         for (int t = 0; t < base::kTracks; ++t)
         {
             xfB = static_cast<std::uint16_t>(xfB | (pat.xfadeB[static_cast<std::size_t>(t)] ? 1u << t : 0u));
+            mfxOff = static_cast<std::uint16_t>(mfxOff | (pat.midiFxOff[static_cast<std::size_t>(t)] ? 1u << t : 0u));
             mute = static_cast<std::uint16_t>(mute | (pat.trackMutes[static_cast<std::size_t>(t)] ? 1u << t : 0u));
             solo = static_cast<std::uint16_t>(solo | (pat.trackSolos[static_cast<std::size_t>(t)] ? 1u << t : 0u));
         }
         im->patternMute[static_cast<std::size_t>(p)] = mute;
         im->patternSolo[static_cast<std::size_t>(p)] = solo;
         im->patternXfadeB[static_cast<std::size_t>(p)] = xfB;
+        im->patternMidiFxOff[static_cast<std::size_t>(p)] = mfxOff;
     }
     im->assignMode = sc.routing.assignMode;
     im->headphoneCue = clampTo<std::uint8_t>(sc.routing.headphoneSource, 0, UINT8_MAX);

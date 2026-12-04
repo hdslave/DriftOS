@@ -9,10 +9,12 @@
 
 #include "InteropCompare.h"
 #include "InteropFixtures.h"
+#include "params/MidiFx.h"
 #include "services/interop/sp16/StepMatrix.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <set>
 
@@ -672,4 +674,40 @@ TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CC
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
     CHECK(restored->scenes[0].tracks[0].midi.mixValue == tracks[0].midi.mixValue);
     CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
+}
+
+TEST_CASE("Tristan MIDI FX and pattern MIDI FX OFF import, and the project sidecar keeps them", "[tristan-sidecar][midi-fx]")
+{
+    namespace fxp = params::midifx;
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"Sp16MidiFx", {}, {
+            {"Slot", {{"index", Var::ofInt(1)}, {"type", Var::ofString("NoteEcho")}, {"p0", Var::ofInt(99)},
+                      {"p3", Var::ofInt(-5)}}, {}},
+            {"Slot", {{"index", Var::ofInt(0)}, {"type", Var::ofString("Arp")}, {"bBypass", Var::ofInt(1)}}, {}},
+            {"Slot", {{"index", Var::ofInt(2)}, {"type", Var::ofString("NoSuchEffect")}}, {}},
+            {"Slot", {{"index", Var::ofInt(3)}, {"type", Var::ofString("Gate")}}, {}}}}}},
+        {"PatternData0", {{"sp16appMfxOff", Var::ofInt(0x8001)}}, {}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    const auto& fx = project->scenes[0].tracks[0].midiFx;
+    CHECK(fx[0].type == static_cast<int>(fxp::Type::Arp));
+    CHECK(fx[0].bypass);
+    CHECK(fx[0].values == fxp::defaults(fxp::Type::Arp));
+    CHECK(fx[1].type == static_cast<int>(fxp::Type::Echo));
+    CHECK_FALSE(fx[1].bypass);
+    CHECK(fx[1].values[fxp::echo::Repeats] == 16); // clamped to its range
+    CHECK(fx[1].values[fxp::echo::Pitch] == -5);
+    CHECK(fx[1].values[fxp::echo::Time] == fxp::defaults(fxp::Type::Echo)[fxp::echo::Time]);
+    CHECK(fx[2].type == 0); // an unknown effect stays an empty slot
+    const auto& off = project->scenes[0].patterns[0].midiFxOff;
+    CHECK(off[0]);
+    CHECK(off[base::kTracks - 1]);
+    CHECK(std::count(off.begin(), off.end(), true) == 2);
+
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto plain = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *plain));
+    CHECK(plain->scenes[0].tracks[0].midiFx == fx);
+    CHECK(plain->scenes[0].patterns[0].midiFxOff == off);
 }

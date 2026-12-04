@@ -2,6 +2,7 @@
 
 #include "base/Limits.h"
 #include "model/Scales.h"
+#include "params/MidiFx.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -340,6 +341,47 @@ int restoreMixMotion(const Node& pattern, model::Scene& scene, int index)
     return static_cast<int>(decoded.size());
 }
 
+// SP-16 APP's MIDI FX: SceneDataN/TrackDataM/Sp16MidiFx holds one Slot per used slot (index, type = the effect's tree
+// name, p0..p11 = its values, bBypass); an absent slot is empty.
+int midiFx(const Node* node, model::Track& track)
+{
+    if (node == nullptr)
+        return 0;
+    namespace fxp = params::midifx;
+    int applied = 0;
+    for (const auto& slot : node->children)
+    {
+        const int s = integer(&slot, "index", -1);
+        const auto* d = slot.type == "Slot" ? fxp::byTreeName(string(&slot, "type")) : nullptr;
+        if (d == nullptr || s < 0 || s >= model::kMidiFxSlots)
+            continue;
+        auto& out = track.midiFx[static_cast<std::size_t>(s)];
+        out = {};
+        out.type = static_cast<int>(d->type);
+        const auto defaults = fxp::defaults(d->type);
+        for (int k = 0; k < d->count; ++k)
+        {
+            const auto i = static_cast<std::size_t>(k);
+            out.values[i] = fxp::clampValue(d->type, k, integer(&slot, "p" + std::to_string(k), defaults[i]));
+        }
+        out.bypass = integer(&slot, "bBypass") != 0;
+        ++applied;
+    }
+    return applied;
+}
+
+// SP-16 APP's per-pattern MIDI FX OFF: PatternData's sp16appMfxOff, one bit per track.
+int midiFxOff(const Node& pattern, model::Pattern& p)
+{
+    const auto* v = property(&pattern, "sp16appMfxOff");
+    if (v == nullptr || ! v->isNumber() || ! std::isfinite(v->number()) || v->number() < 0 || v->number() > 65535)
+        return 0;
+    const auto mask = static_cast<std::uint32_t>(v->number());
+    for (int t = 0; t < base::kTracks; ++t)
+        p.midiFxOff[static_cast<std::size_t>(t)] = ((mask >> t) & 1u) != 0;
+    return mask != 0 ? 1 : 0;
+}
+
 int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 {
     if (page == nullptr)
@@ -420,7 +462,9 @@ int restoreTristanInline(const Node& stock, model::Project& p)
         {
             if (indexed(t, "PatternData", base::kPatterns))
             {
-                applied += restoreMixMotion(t, scene, *splitSuffix(t.type).second);
+                const auto index = *splitSuffix(t.type).second;
+                applied += restoreMixMotion(t, scene, index);
+                applied += midiFxOff(t, scene.patterns[static_cast<std::size_t>(index)]);
                 continue;
             }
             if (! indexed(t, "TrackData", base::kTracks))
@@ -502,6 +546,7 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             const auto* midi = child(&t, "MidiTrackData");
             applied += controls(child(midi, "Sp16MidiCc3Data"), track.midi.cc3, track.midi.cc3Bypass);
             applied += controls(child(midi, "Sp16MidiCc4Data"), track.midi.cc4, track.midi.cc4Bypass);
+            applied += midiFx(child(&t, "Sp16MidiFx"), track);
         }
     }
     return applied;
