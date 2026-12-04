@@ -85,17 +85,15 @@ APP_ALWAYS_INLINE I32x4 signExtend24(I32x4 x) noexcept
 APP_ALWAYS_INLINE void storeS16Transposed(const I32x4* cols, std::int16_t* dst, std::size_t stride) noexcept
 {
 #if APP_SIMD_NEON
-    int16x4_t c[8];
-    for (int k = 0; k < 8; ++k)
-        c[k] = vqmovn_s32(cols[k].v);
-    const int16x4x2_t p01 = vzip_s16(c[0], c[1]); // x0 y0 x1 y1 | x2 y2 x3 y3
-    const int16x4x2_t p23 = vzip_s16(c[2], c[3]);
-    const int16x4x2_t p45 = vzip_s16(c[4], c[5]);
-    const int16x4x2_t p67 = vzip_s16(c[6], c[7]);
-    const int32x2x2_t a0 = vzip_s32(vreinterpret_s32_s16(p01.val[0]), vreinterpret_s32_s16(p23.val[0])); // rows 0, 1
-    const int32x2x2_t a1 = vzip_s32(vreinterpret_s32_s16(p01.val[1]), vreinterpret_s32_s16(p23.val[1])); // rows 2, 3
-    const int32x2x2_t b0 = vzip_s32(vreinterpret_s32_s16(p45.val[0]), vreinterpret_s32_s16(p67.val[0]));
-    const int32x2x2_t b1 = vzip_s32(vreinterpret_s32_s16(p45.val[1]), vreinterpret_s32_s16(p67.val[1]));
+    int16x4x2_t pair[4]; // columns 2k and 2k+1 interleaved: x0 y0 x1 y1 | x2 y2 x3 y3
+    for (int k = 0; k < 4; ++k)
+        pair[k] = vzip_s16(vqmovn_s32(cols[2 * k].v), vqmovn_s32(cols[2 * k + 1].v));
+    // Pairs of those, as 32-bit lanes: a0 holds rows 0 and 1 of columns 0-3, a1 rows 2 and 3; b0, b1 columns 4-7.
+    const auto zip = [&pair](int x, int y, int half) noexcept
+    {
+        return vzip_s32(vreinterpret_s32_s16(pair[x].val[half]), vreinterpret_s32_s16(pair[y].val[half]));
+    };
+    const int32x2x2_t a0 = zip(0, 1, 0), a1 = zip(0, 1, 1), b0 = zip(2, 3, 0), b1 = zip(2, 3, 1);
     vst1q_s16(dst, vcombine_s16(vreinterpret_s16_s32(a0.val[0]), vreinterpret_s16_s32(b0.val[0])));
     vst1q_s16(dst + stride, vcombine_s16(vreinterpret_s16_s32(a0.val[1]), vreinterpret_s16_s32(b0.val[1])));
     vst1q_s16(dst + 2 * stride, vcombine_s16(vreinterpret_s16_s32(a1.val[0]), vreinterpret_s16_s32(b1.val[0])));
