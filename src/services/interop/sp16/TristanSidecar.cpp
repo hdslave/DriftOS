@@ -193,7 +193,9 @@ template <typename Array> void fxValues(const Var* value, Array& slots)
     }
 }
 
-bool effect(const Node* n, model::EffectSlot& slot, bool extensionSlot)
+enum class Unit { Bus, Insert, Extension }; // Send/Master, FX1/FX2, FX3
+
+bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
 {
     using T = model::EffectType;
     auto name = string(n, "effectType");
@@ -208,10 +210,14 @@ bool effect(const Node* n, model::EffectSlot& slot, bool extensionSlot)
         {"Sp16ChannelEq", T::ChannelEq}, {"Sp16ParamEq", T::ParametricEqFour}, {"Sp16Transient", T::Transient}
     };
     const auto found = std::find_if(std::begin(names), std::end(names), [&](const auto& row) { return row.first == name; });
+    // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.
+    auto type = found == std::end(names) ? T::Off : found->second;
+    if (type == T::Reverb && unit != Unit::Bus)
+        type = T::PlateReverb;
     bool changed = false;
-    if (found != std::end(names) && (extensionSlot || (slot.type == T::Off && found->second >= T::RingMod)))
+    if (found != std::end(names) && (unit == Unit::Extension || (slot.type == T::Off && type >= T::RingMod)))
     {
-        slot.type = found->second;
+        slot.type = type;
         slot.bypass = integer(n, "bBypass") != 0;
         slot.sync = integer(n, "bSync") != 0;
         slot.type1 = integer(n, "bType1");
@@ -614,8 +620,8 @@ int restoreTristanInline(const Node& stock, model::Project& p)
         auto& scene = p.scenes[static_cast<std::size_t>(*splitSuffix(source.type).second)];
         if (bothBuses)
             scene.routing.fxMode = model::FxMode::Both;
-        applied += effect(child(&source, "MasterFx"), scene.masterFx, false);
-        applied += effect(child(&source, "SendFx"), scene.sendFx, false);
+        applied += effect(child(&source, "MasterFx"), scene.masterFx, Unit::Bus);
+        applied += effect(child(&source, "SendFx"), scene.sendFx, Unit::Bus);
         applied += restoreFollow(source, scene.follow);
         for (const auto& t : source.children)
         {
@@ -638,9 +644,9 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                 track.send.postFader = tap == "POST";
                 ++applied;
             }
-            applied += effect(child(&t, "InsertFx0"), track.insertFx[0], false);
-            applied += effect(child(&t, "InsertFx1"), track.insertFx[1], false);
-            applied += effect(child(&t, "InsertFx2"), track.insertFx[2], true);
+            applied += effect(child(&t, "InsertFx0"), track.insertFx[0], Unit::Insert);
+            applied += effect(child(&t, "InsertFx1"), track.insertFx[1], Unit::Insert);
+            applied += effect(child(&t, "InsertFx2"), track.insertFx[2], Unit::Extension);
             const auto* lfo = child(&t, "LfoData");
             if (property(lfo, "ampDecay") != nullptr || property(lfo, "ampSustain") != nullptr)
             {

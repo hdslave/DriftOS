@@ -232,6 +232,20 @@ void tapeecho(const VisualInputs& in, VisualModel& m) noexcept
     m.feedback = std::min(1.0f, 1.1f * in.knob01[1]);
     m.spread = 0;
 }
+// PLATE REVERB: PRE DELAY · ROOM SIZE · DECAY · DAMPING · TONE · MIX. PRE DELAY is 0 … 80 ms (decayCurve's REVERB
+// draws 100 ms as 0.2 of the zone). The tail's length is a display estimate of the plate's T60: the tank's two
+// branches loop through 0.725 s × (0.4 + 0.8·ROOM SIZE) of delay, losing the feedback 0.25 … 0.95 (DECAY) twice per
+// branch, drawn on a log scale from 0.3 to 30 s.
+void platereverb(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.preDelayFraction = std::clamp(in.knob01[0], 0.0f, 1.0f) * 0.16f;
+    const float loop = 0.7254f * (0.4f + 0.8f * std::clamp(in.knob01[1], 0.0f, 1.0f));
+    const float fb = 0.25f + 0.70f * std::clamp(in.knob01[2], 0.0f, 1.0f);
+    const float t60 = 3.0f * loop / (-4.0f * std::log10(fb));
+    m.lengthFraction = 0.1f + 0.9f * std::clamp(std::log10(t60 / 0.3f) / 2.0f, 0.0f, 1.0f);
+    m.damping = in.knob01[3];
+}
 } // namespace
 
 VisualAdapter visualAdapter(std::string_view kind) noexcept
@@ -265,7 +279,8 @@ VisualAdapter visualAdapter(std::string_view kind, std::string_view effect) noex
     static constexpr Own kOwn[] = {{"tremolo", "lfoCurve", &tremolo},   {"autopan", "lfoCurve", &autopan},
                                    {"ringmod", "lfoCurve", &ringmod},   {"autowah", "filterCurve", &autowah},
                                    {"limiter", "meters", &limiter},     {"channeleq", "eqCurve", &channeleq},
-                                   {"parameq", "eqCurve", &parameq},     {"tapeecho", "delayTaps", &tapeecho}};
+                                   {"parameq", "eqCurve", &parameq},     {"tapeecho", "delayTaps", &tapeecho},
+                                   {"platereverb", "decayCurve", &platereverb}};
     for (const auto& o : kOwn)
         if (o.effect == effect && o.kind == kind)
             return o.adapter;

@@ -9,6 +9,7 @@
 #include "app/StripLive.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
+#include "domain/LibraryFiles.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/controllers/ControllersView.h"
@@ -302,5 +303,59 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     REQUIRE(hasText("LIBRARY"));
     shell.home();
     CHECK(shell.topPopup() == nullptr);
+    fs::remove_all(root);
+}
+
+TEST_CASE("FILES: TRASH AUTO-EMPTY (UTILITY > SYSTEM) empties old Trash entries on the FILES worker", "[files-ui]")
+{
+    namespace fs = std::filesystem;
+    namespace files = domain::libraryFiles;
+    using namespace std::chrono;
+    const auto root = fs::absolute(fs::path(APP_ARTIFACT_DIR) / "app" / "files-trash-auto-empty");
+    fs::remove_all(root);
+    fs::create_directories(root / "Samples");
+    for (const char* name : {"old.wav", "new.wav"})
+    {
+        std::ofstream(root / "Samples" / name) << "fixture";
+        REQUIRE(files::trash(root, root / "Samples" / name));
+    }
+    const auto clock = system_clock::now();
+    const auto items = files::trashed(root);
+    REQUIRE(items);
+    for (const auto& item : items.value())
+        fs::last_write_time(item.entry / "original-path",
+                            file_clock::from_sys(clock - hours {24 * (item.original.filename() == "old.wav" ? 10 : 3)}));
+    app::Document document({.dataDir = root, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    app::GuiHost app(document.bus(), nullptr, "", {}, context);
+    auto& settings = *app.context().settings;
+    REQUIRE(settings.spec("files.trashAutoEmpty") != nullptr);
+    CHECK(settings.get("files.trashAutoEmpty", 0) == 0); // OFF by default
+    double now = 1000;
+    const auto count = [&] { return files::trashed(root).value().size(); };
+    const auto settle = [&](std::size_t want) {
+        const auto deadline = steady_clock::now() + seconds(2);
+        while (count() != want && steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(milliseconds(1));
+            app.router().frame(++now);
+        }
+        for (int i = 0; i < 20; ++i) // let the pass finish and its completion run
+        {
+            std::this_thread::sleep_for(milliseconds(1));
+            app.router().frame(++now);
+        }
+        return count();
+    };
+    REQUIRE(app.router().command({"system.files"}));
+    CHECK(settle(2) == 2); // OFF: nothing goes
+    settings.set("files.trashAutoEmpty", 0, 1); // 7 DAYS
+    REQUIRE(app.router().command({"system.files"}));
+    CHECK(settle(1) == 1);
+    REQUIRE(files::trashed(root).value().size() == 1);
+    CHECK(files::trashed(root).value().front().original.filename() == "new.wav");
+    REQUIRE(app.router().command({"system.files"})); // a second pass keeps the recent one
+    CHECK(settle(1) == 1);
     fs::remove_all(root);
 }

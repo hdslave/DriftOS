@@ -114,7 +114,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
                 const float cy = t.y + 6 + 38;
                 WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, 38 * 0.92f,
                                             static_cast<std::int64_t>(m.waveFrom), static_cast<std::int64_t>(m.waveTo),
-                                            m.colour);
+                                            m.colour, WaveLook::of(ctx, 0.04f));
                 draw::hline(dl, t.x + 6, t.right() - 6, cy, p.border);
                 if (m.playhead >= 0)
                     dl.fill({t.x + 6 + (t.w - 12) * std::min(1.0f, m.playhead) - 1, t.y + 4, 2, t.h - 8}, p.playhead);
@@ -132,7 +132,11 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             const float cx = t.x + t.w / 2, cy = t.y + 44;
             if (! m.effect.empty() && m.effect != "none") // hardware feedback: the card kept ⊘ whatever the slot held
             {
-                EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, m.bypassed ? p.text3 : p.text2);
+                const auto ink = m.bypassed ? p.text3 : p.text2;
+                if (m.motion != nullptr && ! m.bypassed) // a bypassed effect's icon stays still
+                    EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, ink, *m.motion);
+                else
+                    EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, ink);
                 break;
             }
             draw::arc(dl, cx, cy, 18, 0, 2 * kPi, 2, p.text2);

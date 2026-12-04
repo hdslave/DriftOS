@@ -62,6 +62,8 @@ private:
     {
         std::int64_t index = -1;
         float lo = 0, hi = 0;
+        float power = 0;      // the summed per-frame mean square (WAVEFORM STYLE TWO TONE's loudness band)
+        std::int32_t frames = 0; // the frames folded into the column
     };
     Column& column(std::int64_t index) noexcept { return cache_[static_cast<std::size_t>(index % kCache)]; }
     const Column* find(std::int64_t index) const noexcept;

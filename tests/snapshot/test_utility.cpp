@@ -6,6 +6,7 @@
 // cover it.
 #include "snapshot/Fixture.h"
 
+#include "gui/screens/utility/SettingsColumns.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/core/Touch.h"
@@ -205,7 +206,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "HEADPHONES", "AFS SEND", "AFS RETURN"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "TOUCH PANEL CALIBRATION"}},
+          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
@@ -223,7 +224,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE"});
+          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS"});
 }
 
 namespace
@@ -290,7 +291,8 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     view.temperature = false; // no sensor: the row is not offered
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
-          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE"});
+          std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
+                                    "ANIMATED FX ICONS"});
 }
 
 TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")
@@ -444,4 +446,25 @@ TEST_CASE("snapshot.utility: CHANNEL MAPPING (MIDI IN) names the MIDI / AS-1 tra
     CHECK(warnings(fx).size() == 1);
     fx.values.set("midi.in.channel", 1, 0); // OFF listens nowhere
     CHECK(warnings(fx).empty());
+}
+
+TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by default", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    snapshot::TableSource values;
+    u::UtilityView view;
+    view.backlight = view.standby = view.touchCalibration = view.temperature = true;
+    view.files = true;
+    CHECK(u::rowLabels("utility.system", values, &view) ==
+          std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "FILES",
+                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"});
+    const auto* s = u::findSetting("files.trashAutoEmpty");
+    REQUIRE(s != nullptr);
+    CHECK(s->defaultValue == 0.0f);
+    char text[16];
+    for (const auto& [v, label] : {std::pair {0.0f, "OFF"}, {1.0f, "7 DAYS"}, {2.0f, "30 DAYS"}})
+    {
+        s->column.format(s->column.ctx, v, text, sizeof text);
+        CHECK(std::string(text) == label);
+    }
 }

@@ -65,7 +65,8 @@ public:
         draw::panel(dl, p, b);
         draw::titleBand(dl, p, b, 48, "CHOP WAVEFORM", false, false, false);
         const WaveOverview::Level level {plan_->low.data(), plan_->high.data(),
-            static_cast<std::int64_t>(plan_->low.size()), static_cast<double>(plan_->framesPerBin)};
+            static_cast<std::int64_t>(plan_->low.size()), static_cast<double>(plan_->framesPerBin),
+            plan_->power.size() == plan_->low.size() ? plan_->power.data() : nullptr};
         const WaveOverview overview {{&level, 1}, plan_->frames};
         auto m = model();
         m.overview = &overview;
