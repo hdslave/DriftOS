@@ -22,7 +22,10 @@
 //                       (a quarter's 1/16)
 //   step 8  processOut  (MidiOutGen.cpp) MIDI and AS-1 tracks — Appendix A.4: per On / Half of the router, the ACTIVE
 //                       PB / AT / CC values (EVERY TRIGGER, or ON CHANGE per port / channel / controller) then NOTE and
-//                       NOTE2–4 (AS-1: NOTE alone) with the LENGTH gate (locks of the step applied); BANK MSB / LSB /
+//                       NOTE2–4 (AS-1: NOTE alone) with the LENGTH gate (locks of the step applied); a MOTION RECORD
+//                       lane of one of those rows plays in its value's place and, between triggers, is sent when it
+//                       changes (laneOut: at most once per lane slot and kLiveCcIntervalS, the MIDI mixer's pace, only
+//                       for ACTIVE rows of unbypassed pages, never over the sounding note's step lock); BANK MSB / LSB /
 //                       PROGRAM (AS-1: after the NRPN preamble) on a scene change, the first Start and on request; the
 //                       hanging-note guard (stop, type change, port change); clock / S/S/C / SPP out (ClockOut)
 //
@@ -37,6 +40,7 @@
 #include "engine/midi_rt/MidiWire.h"
 #include "engine/midi_rt/OutScheduler.h"
 #include "engine/midi_rt/TxTrack.h"
+#include "engine/mod/MotionPlayer.h"
 
 #include <array>
 #include <cstdint>
@@ -74,6 +78,7 @@ public:
     static constexpr double kRemoteSelectWaitS = 1.0; // a CC0 waits ≤ 1 s for its CC32 (v2)
     static constexpr double kActivityS = 0.05;        // MidiActivity events at most every 50 ms per port
     static constexpr double kAudioJump = 1.0 / 16.0;  // the audio grid's phase error that jumps (quarters)
+    static constexpr double kLiveCcIntervalS = 0.006; // a value sent while it moves (MIDI mixer, motion lanes): at most this often
 
     MidiStage() noexcept;
     void attach(Engine* engine) noexcept { engine_ = engine; }
@@ -158,6 +163,7 @@ private:
     // MidiOutGen.cpp
     void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
+    void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
@@ -225,6 +231,17 @@ private:
     bool mixerActive_ = false;
     std::array<std::array<MixerControlSent, 3>, base::kTracks> mixerSent_ {};
     std::int64_t nextMixerFrame_ = 0;
+    // MOTION RECORD lanes of MIDI rows (engine::mod::MotionPlayer::midiRows): what each track's rows last sent (bit r of
+    // laneValid_ = laneSent_ holds row r, cleared while the row has no lane), the rows the track's sounding note locks
+    // (its step lock wins until the next note), and when a moving lane value may next be sent.
+    struct LaneSent
+    {
+        std::int16_t value = 0;
+        std::int32_t slot = -1;
+    };
+    std::array<std::array<LaneSent, mod::kMidiMotionRows>, base::kTracks> laneSent_ {};
+    std::array<std::uint32_t, base::kTracks> laneValid_ {}, lockedRows_ {};
+    std::int64_t nextLaneFrame_ = 0;
     int lastScene_ = -1;
     std::array<std::int64_t, kMaxPorts> activityAt_ {};
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene

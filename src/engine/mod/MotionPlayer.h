@@ -17,9 +17,10 @@
 //              its own design) does not play while the move goes on: the knob, controller or strip is heard
 //              (setLive, the bridge's ControlId::MotionLive). Released like a removed lane.
 //   MIDI rows a lane of a MIDI / AS-1 track's PITCH BEND, AFTER TOUCH or CC1–CC4 value (MOTION RECORD records them while
-//              ACTIVE) is not a modulation destination: the MIDI stage sends those rows with each trigger, so the
-//              lane's value at the block is kept per track (midiValue) and sent instead of the stored or locked
-//              value. Only lanes do this (an LFO or the strip on those rows still changes nothing).
+//              ACTIVE) is not a modulation destination: the lane's value at the block is kept per track (midiValue,
+//              midiRows) for the MIDI stage, which sends it with each trigger in place of the stored value (a step
+//              lock wins on its note) and, while the pattern plays, whenever it changes (MidiStage::laneOut). Only
+//              lanes do this (an LFO or the strip on those rows still changes nothing).
 //
 // Real-time: process() reads the installed set and a fixed table of what it published; nothing allocates.
 #pragma once
@@ -88,6 +89,15 @@ public:
     bool live(int track, params::ParamId dest) const noexcept;
     // The value a lane gives MIDI row `dest` of `track` in this block (the parameter's units, rounded); false = none.
     bool midiValue(int track, params::ParamId dest, int& value) const noexcept;
+    // The MIDI rows (midiMotionRow order) of `track` with a lane value this block, and the value of one of them.
+    std::uint32_t midiRows(int track) const noexcept { return midiMask_[static_cast<std::size_t>(track & (kTracks - 1))]; }
+    int midiRowValue(int track, int row) const noexcept
+    {
+        return midi_[static_cast<std::size_t>(track & (kTracks - 1))][static_cast<std::size_t>(row % kMidiMotionRows)];
+    }
+    // The lane slot (1/8 step of the pattern, as MOTION RECORD writes them) the block starts in; −1 = none playing.
+    static constexpr int kSlotsPerStep = 8;
+    int slot() const noexcept { return slot_; }
 
     // ---- inspection ----
     int published() const noexcept { return count_; }
@@ -112,6 +122,7 @@ private:
     }();
     std::array<std::array<std::int16_t, kMidiMotionRows>, kTracks> midi_ {};
     std::array<std::uint32_t, kTracks> midiMask_ {}; // bit r = row r of the track has a lane value this block
+    int slot_ = -1;
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};
     int count_ = 0;

@@ -115,6 +115,7 @@ bool MotionPlayer::midiValue(int track, params::ParamId dest, int& value) const 
 void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 {
     midiMask_.fill(0);
+    slot_ = -1;
     for (int i = 0; i < count_; ++i)
         matrix.clear(pub_[static_cast<std::size_t>(i)].track, pub_[static_cast<std::size_t>(i)].dest, ModSource::Motion);
     count_ = 0;
@@ -125,6 +126,7 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
     const MotionSet* set = ctx.playing && ! timing.preCount ? installed(timing.scene, timing.pattern) : nullptr;
     int n = 0;
     midiMask_.fill(0);
+    slot_ = -1;
     if (set != nullptr)
     {
         const double len = set->length > 0 ? set->length : 1;
@@ -133,6 +135,7 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
         if (steps < 0.0)
             steps += len;
         playhead_ = steps;
+        slot_ = static_cast<int>(std::floor(steps * kSlotsPerStep));
         for (const auto& lane : set->lanes)
         {
             if (live(lane.track, lane.dest))
