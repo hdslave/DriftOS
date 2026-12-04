@@ -88,7 +88,8 @@ void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB)
     if (state_.load(std::memory_order_acquire) == 0)
         return;
     const auto started = timing_ ? base::os::monotonicNs() : 0;
-    for (int i = 0; i < kSpinLoads && state_.load(std::memory_order_acquire) != 0; ++i)
+    // Relaxed spin (no barrier per load on ARMv7); the acquire load below is the one that joins the helper's writes.
+    for (int i = 0; i < kSpinLoads && state_.load(std::memory_order_relaxed) != 0; ++i)
     {
     }
     if (state_.load(std::memory_order_acquire) != 0)
