@@ -247,6 +247,9 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     {
         const auto clock = feed != nullptr ? motionClock(*feed) : std::nullopt;
+        const domain::StripTake strip {perf_.stripMode(), perf_.stripPosition(),
+                                       feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}};
+        recorder_.stripFrame(clock ? &*clock : nullptr, strip, nowMs_);
         recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);

@@ -457,6 +457,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.xfadeProgress = xfader_.autoProgress();
     for (int t = 0; t < kTracks; ++t)
         feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
+    feedAcc_.ribbonTargets = ribbon_.targetTracks();
     feedAcc_.pendingScene = switcher_.state().pendingScene;
     feedAcc_.pendingPattern = switcher_.state().pendingPattern;
     const auto row = arranger_.playing();

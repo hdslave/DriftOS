@@ -6,9 +6,11 @@
 #include "engine/EngineEvent.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
+#include "model/RibbonLaw.h"
 #include "params/Params.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace domain
@@ -17,6 +19,54 @@ namespace
 {
 constexpr int kMaxOffset = 23; // StepCell::offset: −23…+23 of 1/24 step
 constexpr double kMaxPitch = 24.0;
+constexpr double kCentsPerSemitone = 100.0;
+
+bool noteOut(model::TrackType t) noexcept
+{
+    return t == model::TrackType::Midi || t == model::TrackType::As1;
+}
+
+// The parameter's own value on the track (what it returns to when nothing moves it).
+double ownValue(const model::Project& p, int scene, int track, const params::ParamSpec& spec)
+{
+    return params::get(p, spec.id, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}))
+        .value_or(spec.defaultValue);
+}
+
+// What the strip applies to `track` now, by our laws (model/RibbonLaw.h): fn(key, value in the parameter's units).
+template <class Fn>
+void stripValues(const model::Project& p, int scene, int track, const StripTake& s, Fn&& fn)
+{
+    using Mode = model::ribbon::Mode;
+    const auto& tr = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    const auto mode = static_cast<Mode>(s.mode);
+    if (mode == Mode::Pitch)
+    {
+        if (tr.type != model::TrackType::Sample)
+            return;
+        const auto& spec = params::spec(params::ParamId::PlaybackPitch);
+        const double cents =
+            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents);
+        fn(spec.key, spec.clamp(ownValue(p, scene, track, spec) + cents / kCentsPerSemitone));
+        return;
+    }
+    if (mode != Mode::User1 && mode != Mode::User2)
+        return;
+    const auto& items = p.ribbon.user[mode == Mode::User1 ? 0 : 1];
+    std::array<const params::ParamSpec*, model::kRibbonItems> seen {};
+    std::size_t n = 0;
+    for (const auto& item : items)
+    {
+        const auto* spec = item.target.empty() ? nullptr : params::find(item.target);
+        if (spec == nullptr || ! spec->has(params::kStripTarget) || std::find(seen.begin(), seen.begin() + n, spec) != seen.begin() + n)
+            continue; // none, or a second item on one parameter (the first one acts)
+        seen[n++] = spec;
+        if (spec->key.starts_with("midi.") || noteOut(tr.type))
+            continue;
+        const float v01 = model::ribbon::userValue(s.position, static_cast<float>(item.bottom), static_cast<float>(item.top));
+        fn(spec->key, spec->clamp(spec->fromNormalised(v01)));
+    }
+}
 } // namespace
 
 void Recorder::begin()
@@ -242,6 +292,34 @@ void Recorder::motionFrame(const MotionClock* c, double nowMs)
         else if (nowMs - m.seenMs >= kMotionJoinMs)
             forget(i);
     }
+}
+
+void Recorder::stripFrame(const MotionClock* c, const StripTake& s, double nowMs)
+{
+    stripNow_.clear();
+    const auto& p = bus_.project();
+    Where w;
+    if (c != nullptr && s.position >= 0 && s.targets != 0 && where(*c, w))
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            if ((s.targets >> t & 1u) == 0 || ! p.scenes[static_cast<std::size_t>(c->scene)].tracks[static_cast<std::size_t>(t)].motionRec)
+                continue;
+            stripValues(p, c->scene, t, s, [&](std::string_view key, double value) {
+                if (motionMove(*c, t, key, value, nowMs))
+                    stripNow_.push_back({c->scene, c->pattern, t, std::string(key)});
+            });
+        }
+    for (const auto& l : stripLanes_)
+    {
+        const bool still = std::any_of(stripNow_.begin(), stripNow_.end(), [&l](const StripLane& n) {
+            return n.scene == l.scene && n.pattern == l.pattern && n.track == l.track && n.key == l.key;
+        });
+        if (still || c == nullptr || c->scene != l.scene || c->pattern != l.pattern)
+            continue; // stopped or elsewhere: the move ends where it is
+        if (const auto* spec = params::find(l.key))
+            motionMove(*c, l.track, l.key, ownValue(p, l.scene, l.track, *spec), nowMs); // where the value returns
+    }
+    std::swap(stripLanes_, stripNow_);
 }
 
 void Recorder::update(bool armed, bool running)

@@ -5,6 +5,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "domain/Performer.h"
 #include "domain/SceneOps.h"
+#include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
@@ -374,4 +375,51 @@ TEST_CASE("eraseMotionSpan: the points in a span go and come back in their place
     CHECK(points(bus, 2, "track.volume") == Points {{5.0, 1}, {3.0, 3}});
     armMotion(bus, 2, false);
     CHECK(domain::scenes::eraseMotionSpan(bus.project(), 0, 1, 2, "track.volume", 0.0, 8.0) == nullptr); // REC off
+}
+
+TEST_CASE("MOTION RECORD: the touch strip records PITCH and USER items, HOLD included, and where they return", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    armMotion(bus, 5);
+    REQUIRE(domain::system::assignRibbonItem(bus, 0, 0, "track.volume"));
+    REQUIRE(domain::system::assignRibbonItem(bus, 0, 1, "track.pan"));
+    constexpr int kPitch = 0, kRepeat = 1, kUser1 = 2, kUser2 = 3;
+    const auto strip = [&rec](double step, double ms, int mode, int position, std::uint16_t targets) {
+        const auto c = heard(step);
+        rec.stripFrame(&c, {mode, position, targets}, ms);
+        rec.motionFrame(&c, ms);
+    };
+
+    // PITCH at the top on tracks 3 and 4 (4 records nothing: MOTION RECORD off): its PITCH + 200 cents.
+    strip(2.0, 0, kPitch, 127, (1u << 3) | (1u << 4));
+    CHECK(points(bus, 3, "playback.pitch") == Points {{2.0, 2.0}});
+    CHECK(points(bus, 4, "playback.pitch").empty());
+    strip(2.5, 30, kPitch, 127, 1u << 3); // held there (a finger, or HOLD): reported every frame, nothing new
+    strip(3.0, 60, kPitch, 127, 1u << 3);
+    CHECK(points(bus, 3, "playback.pitch") == Points {{2.0, 2.0}});
+    CHECK(rec.motionMoves() == 1);
+    strip(3.5, 90, kPitch, -1, 0); // let go: the held value up to here, then back to the track's PITCH
+    CHECK(sorted(points(bus, 3, "playback.pitch")) == Points {{2.0, 2.0}, {3.0, 2.0}, {3.5, 0.0}});
+    strip(4.0, 300, kPitch, -1, 0); // the move ends
+    CHECK(sorted(points(bus, 3, "playback.pitch")) == Points {{2.0, 2.0}, {3.0, 2.0}, {3.5, 0.0}, {4.0, 0.0}});
+
+    // USER1 at the bottom on track 5: VOLUME 0, PAN −64; a mode change ends it: back to VOLUME 100, PAN 0.
+    strip(8.0, 1000, kUser1, 0, 1u << 5);
+    strip(8.5, 1030, kUser1, 0, 1u << 5);
+    CHECK(points(bus, 5, "track.volume") == Points {{8.0, 0.0}});
+    CHECK(points(bus, 5, "track.pan") == Points {{8.0, -64.0}});
+    strip(9.0, 1060, kUser2, 0, 1u << 5); // USER2 holds no item
+    CHECK(sorted(points(bus, 5, "track.volume")) == Points {{8.0, 0.0}, {8.5, 0.0}, {9.0, 100.0}});
+    CHECK(sorted(points(bus, 5, "track.pan")) == Points {{8.0, -64.0}, {8.5, -64.0}, {9.0, 0.0}});
+    strip(9.5, 1300, kUser2, 0, 1u << 5);
+
+    // REPEAT, no target, or not recording: nothing.
+    strip(12.0, 3000, kRepeat, 100, 1u << 3);
+    strip(12.5, 3030, kUser1, 100, 0);
+    rec.stripFrame(nullptr, {kUser1, 100, 1u << 3}, 3060);
+    CHECK(points(bus, 3, "track.volume").empty());
+    CHECK(sorted(points(bus, 3, "playback.pitch")) == Points {{2.0, 2.0}, {3.0, 2.0}, {3.5, 0.0}, {4.0, 0.0}});
+    CHECK(sorted(points(bus, 5, "track.volume")) == Points {{8.0, 0.0}, {8.5, 0.0}, {9.0, 100.0}, {9.5, 100.0}});
 }

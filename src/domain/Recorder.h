@@ -56,6 +56,14 @@ struct MotionClock
     double heardPpq = 0.0, patternStartPpq = 0.0;
 };
 
+// The touch strip as the surface sees it in a UI frame (MOTION RECORD of PITCH / USER1 / USER2).
+struct StripTake
+{
+    int mode = 0;              // model::ribbon::Mode
+    int position = -1;         // touched, or latched under HOLD; −1 = none
+    std::uint16_t targets = 0; // bit t = the strip's PITCH / USER act on track t now (the engine's)
+};
+
 class Recorder
 {
 public:
@@ -73,6 +81,12 @@ public:
     // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
     // nothing records (MOTION RECORD off on the track, an unknown key).
     bool motionMove(const MotionClock&, int track, std::string_view key, double value, double nowMs);
+    // MOTION RECORD of the touch strip, once per UI frame before motionFrame() (null = not recording): what the strip
+    // applies to each target track with MOTION RECORD on is a move of that lane, reported every frame while the strip
+    // acts (HOLD included): PITCH = the track's PITCH (its value + the strip's cents) on a sample track, USER1 / USER2 =
+    // each item's parameter. When the strip stops acting on a lane (released without HOLD, HOLD off, another mode, the
+    // track no longer a target) the lane gets the value the parameter returns to: its own.
+    void stripFrame(const MotionClock*, const StripTake&, double nowMs);
     // Once per UI frame: holds end, moves are forgotten. Null = not recording (stopped, REC off): every move ends
     // where it is and its lane plays again.
     void motionFrame(const MotionClock*, double nowMs);
@@ -115,8 +129,15 @@ private:
     void eraseBuckets(const Move&, int from, long long count);
     void forget(std::size_t index);
 
+    struct StripLane
+    {
+        int scene = 0, pattern = 0, track = 0;
+        std::string key;
+    };
+
     edit::CommandBus& bus_;
     std::vector<Move> moves_;
+    std::vector<StripLane> stripLanes_, stripNow_; // the strip's lanes in the last frame / this one
     bool open_ = false;
     std::uint64_t recorded_ = 0, erased_ = 0;
 };

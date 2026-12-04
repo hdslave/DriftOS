@@ -159,6 +159,7 @@ struct UiFeed
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
     std::array<float, kTracks> xfadeGain {};
+    std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 
