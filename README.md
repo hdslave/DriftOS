@@ -41,6 +41,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in
   FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3 and 4.
   Both pages are saved in native projects.
+- **PLATE REVERB** from tristantinus's SP-16 APP, ported with the author's permission: a plate reverb beside REVERB
+  in FX1, FX2, FX3, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
+  glides, and the plate goes quiet on its own once its input and tail fall silent. An SP-16 APP project's track insert
+  REVERB opens as PLATE REVERB.
 - **ANALOG FILTER CTRL** in FX1, FX2 or FX3 controls the SP-16’s existing analog filter route. Its knobs are
   **HP CUTOFF**, **DRIVE** and **ACTIVE**. Select any of the three on that track’s LFO destination page, or hold
   steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
@@ -77,8 +81,105 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output pairs.
   In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
   insert delay adapted to the bus.
-- **Recorded motion**: enable MOTION RECORD on the track, arm REC and play. Mixer, pitch and insert knob moves create
-  continuous playback lanes. Open RECORDED LANES on the MOTION page to enable, disable or clear them.
+- **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for
+  a track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
+  AS-1 track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
+  writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
+  release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
+  rests while you move the control, so you hear what you play. An M badge in the theme's accent marks anything with a
+  lane in the current pattern: knob columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane
+  is OFF and red while recording. Tap a badge to open RECORDED MOTION on that lane, or SHIFT + tap to clear the lane
+  after a question. RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with ON / OFF, CLEAR
+  and CLEAR ALL, each one undo step. A new TRACK TYPE drops the track's lanes in that scene.
+- **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
+  at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
+  (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
+  PATTERN works the same on every page: the first press shows LENGTH, the second TRACK LENGTH, and BACK leaves. A
+  pattern still ends on its own length; each track wraps on its own. Saved in native projects.
+- **FOLLOW ACTIONS** from tristantinus's SP-16 APP, ported with the author's permission: after COUNT plays, with
+  CHANCE, a scene, a pattern or a single track moves on by NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO; scenes and
+  patterns can also STOP. In SCENE MANAGER, hold SHIFT on the PATTERN tab to edit the focused scene's or pattern's rule
+  on knobs 3–6. A scene counts plays or bars. On the TRACK tab, knobs 3–6 edit the chosen track's rule. Switches land
+  on the pass end. A pattern chain counts as one pattern, and the action ends it. Song mode and your own scene or
+  pattern choices go first. RENDER AUDIO repeats the same choices every time. Saved in native projects.
+- **STEP PROBABILITY** from tristantinus's SP-16 APP, ported with the author's permission: each step can have a chance
+  to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
+  With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
+  track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, AS-1
+  and PLUGIN tracks, and on a POLYMETER track's own steps. Every start rolls again. RENDER AUDIO rolls the same way on
+  every render, so stems match the mix. Both values are saved in native projects and in a stock package's sidecar.
+- **Lock end modes** from tristantinus's SP-16 APP, ported with the author's permission: hold a step and tap a locked
+  column in the knob strip to change how the lock ends. STEP ends at the next step without a lock of that parameter.
+  LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On an
+  FX1–FX3 knob a third tap gives RING: at the next step the effect's input goes back to the knob value while its tail
+  keeps ringing with the locked values, so a delay throw keeps echoing. The mode is shown under the value. VOLUME, PAN,
+  SEND AMOUNT and MUTE take STEP and LATCH; the FX1–FX3 knobs take all three (PLUGIN FX and ANALOG FILTER CTRL end as
+  STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
+  glides back over about 11 ms instead of jumping.
+- **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's SP-16 APP, ported with the author's permission: PATTERN, the
+  default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
+  the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track
+  also clears its pattern mutes in that scene. Mute and solo show what actually plays.
+- **MIDI IN to MIDI and AS-1 tracks** from tristantinus's SP-16 APP, ported with the author's permission. A keyboard
+  on a MIDI or AS-1 track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's
+  distance from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE
+  SETTING › MIDI IN TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the
+  loudest velocity and the length you held them, and they follow QUANTIZE. SHIFT + REC undoes the take. Mutes, STOP
+  SOUND and solo silence live keys too, and a key's note-off always reaches the note it started. A CC or key that a
+  synth echoes straight back is ignored, and CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens
+  where a MIDI track sends.
+- **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
+  and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
+  MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
+  SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
+  current pattern's steps dry. FREEZE TO PATTERN (MIDI and AS-1 tracks) writes what the effects play into the next
+  empty pattern as steps and locks, and queues it. UNDO in its report restores both. With no empty pattern, or with
+  SHIFT held, it asks before replacing the shown pattern. Live MIDI IN keys on a MIDI or AS-1 track play through its
+  effects too; REC records the keys as you played them. MIDI FX are saved in native projects and in the sidecar of
+  SP-16 projects, and SP-16 APP's MIDI FX load with its projects.
+- **TIME STRETCH GRAIN and WAVE** from tristantinus's SP-16 APP, ported with the author's permission. Set TIME STRETCH
+  on a sample track to GRAIN to play its sample as a cloud of short grains, or to WAVE to play its region as a
+  wavetable oscillator at the pad's pitch. Hold SHIFT on PLAYBACK for each mode's knobs: GRAIN has JITTER, SPEED,
+  SIZE, DENSITY, SPRAY and SPREAD; WAVE has POSITION, SCAN, FRAME SIZE, MORPH, DETUNE and TONE. Every knob except
+  FRAME SIZE can be step-locked and chosen as an LFO, envelope or aftertouch destination. The waveform shows the live
+  grains, or the frame WAVE is playing. Both modes are saved in native projects; a stock export plays them as TIME
+  STRETCH OFF.
+- **16-bit sample memory** (the idea from tristantinus's SP-16 APP): 8- and 16-bit WAV, AIFF and FLAC files at the
+  project's sample rate stay 16-bit in memory. They use half the RAM and sound bit for bit as before. Playback, GRAIN
+  and WAVE, CHOP, waveforms, render, preview and sample edits all read them. 24-bit, float, MP3 and resampled files
+  stay float. The memory meter shows the smaller size.
+- **Slice 1 can start later** (the idea from tristantinus's SP-16 APP): in SET SLICE, select slice 1 and turn knob 3
+  START to skip silence or a count-in. A detent moves 1/128 of the sample; SHIFT moves one frame. GRID SLICE keeps
+  the moved start and divides only what follows. Pads and slice step locks play from it. Native projects keep it, and
+  SP-16 exports keep it through the sidecar. In CHOP's **EDIT SLICES → WAVEFORM**, knob 1 selects a slice and knobs 3
+  START and 4 END move its lines (1/128 of the view a detent, SHIFT one frame). A touch on the selected line holds it
+  in place; drag to move it. **AUTO SLICE** in EDIT SLICES cuts again with the CHOP settings between slice 1's start
+  and the end.
+- **Aftertouch feel** from tristantinus's SP-16 APP, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
+  FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
+  UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a
+  pressed sound settles back after a lift. MIDI channel and poly pressure out follow the same times. The defaults
+  play as before.
+- **Live modulation on the knobs**: when an LFO, envelope, aftertouch, touch strip row, step lock or motion lane moves
+  an FX1–FX3 knob, the knob shows a dot at the value the effect hears now, a lock's return glide included. FX page and
+  TRACK MENU columns show a tick, and the effect pictures follow it. VOLUME, PAN, SEND and PITCH show their heard
+  values as a tick on the HOME dock, TRACK MENU's MIXER card, PLAYBACK and the MIXER dock, and the MIXER and OUTPUT
+  SETTING strips mark the heard volume on the meter and the heard send and pan on the S and P rings. The readout
+  stays the set value.
+- **Send hint**: when LFO DEST, DEST 2, ENV DEST, AT DEST, an aftertouch place or a touch strip USER row targets SEND
+  AMOUNT but the send cannot be heard, a caution toast names the reason for 3 s. The reasons are FX MODE MASTER, no
+  SEND FX, SEND return 0, or POST with VOLUME 0. It shows once per change and after a project opens, and the log
+  keeps it.
+- **WAVEFORM STYLE** (UTILITY › DISPLAY): STANDARD, the default, or TWO TONE from tristantinus's SP-16 APP. TWO TONE
+  draws the peaks in a muted tone and the loudness in a strong tone. It applies to every sample waveform in
+  PLAYBACK, SET SLICE, SAMPLING/EDIT, CHOP, the TRACK MENU thumbnail and LIVE SAMPLING, in every theme.
+- **ANIMATED FX ICONS** (UTILITY › DISPLAY, ON by default, from tristantinus's SP-16 APP): while a track plays or has
+  just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
+  Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
+  effects stay still; choose OFF for still icons.
+- **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's SP-16 APP): choose 7 DAYS or 30 DAYS to
+  delete older Trash entries for good each time FILES opens. This covers the library and every writable volume, skips
+  read-only ones, and never runs while the clock is unset.
 - **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
   DESTINATION 2 and DEPTH 2.
 - **Envelope and aftertouch routing** lives under LFO → SETTING. Audio tracks have ENV DEST and AT DEST
@@ -331,7 +432,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
 - [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for hdslaveOS-SP16. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
-- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed the nine SP-16 APP effects, including CHANNEL EQ, TRANSIENT, and TAPE ECHO, and gave permission for their port to hdslaveOS-SP16.
+- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed SP-16 APP and gave permission for its features to be ported to hdslaveOS-SP16: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN and WAVE time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
 - [hdslave](https://github.com/hdslave) created the HDSLAVE theme and app artwork.
 
 ## License
