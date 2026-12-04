@@ -121,6 +121,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         perf_.setRetrig(s, t, tr.retrig.count, tr.retrig.speedIndex);
         sequencer_.setGateSteps(s, t, tr.gateSteps);
         sequencer_.setTrackOffset(s, t, tr.offset24);
+        sequencer_.setTrackProbability(s, t, tr.probability);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
         outputs_.set(mix::RoutingParam::OutAssign, ts, tr.outAssign);
         outputs_.set(mix::RoutingParam::ThruBypass, ts, tr.thruBypass ? 1.0f : 0.0f);

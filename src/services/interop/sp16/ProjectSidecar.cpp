@@ -107,6 +107,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     to.midiScale.drumNotes = from.midiScale.drumNotes;
     if (from.midiScale.type == model::scales::kDrumMap)
         to.midiScale.type = from.midiScale.type;
+    to.seq.probability = from.seq.probability; // step chance: no stock field
 }
 
 void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)
@@ -122,7 +123,8 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
         for (const auto& lock : from.patterns[i].locks)
             if ((lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6) ||
                 (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||
-                (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)))
+                (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
+                lock.slot == model::LockSlot::Probability)
                 pattern.setLock(lock);
     }
 }

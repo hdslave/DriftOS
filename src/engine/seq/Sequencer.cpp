@@ -24,9 +24,48 @@ int wrapStep(int n, int len) noexcept
     return s < 0 ? s + len : s;
 }
 bool laterOff(const auto& a, const auto& b) noexcept { return a.at > b.at; } // min-heap on the frame
+constexpr int kAlways = 100; // seq.probability: every step plays
+
+// SplitMix64's finaliser: a stateless 64-bit mix, so a roll depends only on what it is given.
+std::uint64_t mix64(std::uint64_t z) noexcept
+{
+    z += 0x9E3779B97F4A7C15ull;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
 } // namespace
 
-Sequencer::Sequencer() noexcept = default;
+Sequencer::Sequencer() noexcept
+{
+    for (auto& scene : prob_)
+        scene.fill(kAlways);
+}
+
+bool Sequencer::chanceWins(std::uint64_t seed, std::uint64_t starts, long long grid, int track, int percent) noexcept
+{
+    if (percent >= kAlways)
+        return true;
+    if (percent <= 0)
+        return false;
+    const auto key = static_cast<std::uint64_t>(grid) * kTracks + static_cast<std::uint64_t>(track & kTrackMask);
+    const std::uint64_t h = mix64(seed ^ mix64(starts ^ mix64(key)));
+    return ((h >> 32) * kAlways >> 32) < static_cast<std::uint64_t>(percent); // a uniform 0–99 below the chance
+}
+
+int Sequencer::chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept
+{
+    float locked = 0.0f;
+    if (locks != nullptr && locks->values != nullptr && locks->get(static_cast<int>(model::LockSlot::Probability), locked))
+        return locked == locked ? std::clamp(static_cast<int>(std::lround(locked)), 0, kAlways) : kAlways;
+    return prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+}
+
+void Sequencer::setTrackProbability(int scene, int track, int percent) noexcept
+{
+    prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)] =
+        static_cast<std::uint8_t>(std::clamp(percent, 0, kAlways));
+}
 
 void Sequencer::clearSuppress() noexcept
 {
@@ -55,6 +94,7 @@ void Sequencer::prepare(double sampleRate) noexcept
     startRequest_ = false;
     numOffs_ = 0;
     blockStart_ = clock_ = 0;
+    starts_ = 0;
 }
 
 void Sequencer::setSwing(int percent) noexcept
@@ -214,6 +254,8 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
 void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept
 {
     pushed_ = 0;
+    if (ctx.startedThisBlock)
+        ++starts_; // a new start rolls its steps anew
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
     blockStart_ = clock_;
     clock_ += frames;
@@ -360,6 +402,16 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const int frame = frameAt(at, p0, ppf); // the switcher's rounding (boundary contract)
             if (frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
+            const auto* locks = pd->lockOf(c);
+            if (const int chance = chanceOf(t, w.scene, locks); chance < kAlways)
+            {
+                const auto place = std::llround((w.start + n * kStepPpq) / kStepPpq); // the step's place since the start
+                if (! chanceWins(seed_, starts_, place, t, chance))
+                {
+                    ++chanceSkipped_;
+                    continue; // this pass the step stays silent: no note, no locks, no Off
+                }
+            }
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;
@@ -368,7 +420,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.source = notes::NoteSource::Sequencer;
             e.frame = static_cast<std::uint8_t>(frame);
             e.ducks = c.kind != notes::NoteKind::LockOnly;
-            e.locks = pd->lockOf(c);
+            e.locks = locks;
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)
@@ -486,6 +538,7 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     std::swap(trackOffset_[s][i], trackOffset_[s][j]);
     std::swap(gate_[s][i], gate_[s][j]);
+    std::swap(prob_[s][i], prob_[s][j]);
     if (! live)
         return;
     std::swap(suppress_[i], suppress_[j]);

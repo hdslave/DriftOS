@@ -134,6 +134,7 @@ enum class LockSlot : std::uint8_t
     Fx3P6,
     AmpDecay,
     AmpSustain,
+    Probability, // the step's chance to play, 0–100 % (a lock only; the track's default is seq.probability)
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);

@@ -442,6 +442,29 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
 }
 
+TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY and its step locks",
+          "[services][interop][sp16x][chance]")
+{
+    auto source = model::newProject();
+    source->scenes[0].tracks[3].seq.probability = 40;
+    source->scenes[2].tracks[0].seq.probability = 0;
+    source->scenes[0].patterns[1].setLock({.step = 5, .track = 3, .slot = model::LockSlot::Probability, .value = 75});
+    auto stock = exportOf(*source, nullptr);
+    auto project = importOf(stock.tree);
+    CHECK(project->scenes[0].tracks[3].seq.probability == 100); // the stock file has no chance
+    CHECK(project->scenes[0].patterns[1].lock(5, 3, model::LockSlot::Probability) == nullptr);
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    CHECK(project->scenes[0].tracks[3].seq.probability == 40);
+    CHECK(project->scenes[2].tracks[0].seq.probability == 0);
+    CHECK(project->scenes[0].tracks[0].seq.probability == 100);
+    const auto* lock = project->scenes[0].patterns[1].lock(5, 3, model::LockSlot::Probability);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == 75);
+}
+
 TEST_CASE("export: third inserts and incompatible bus effects are reported", "[services][interop][fx3]")
 {
     auto p = model::newProject();

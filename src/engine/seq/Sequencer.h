@@ -24,6 +24,12 @@
 //              not move it, our choice). Pending Offs wait in a fixed min-heap of absolute frames; a refused push is
 //              retried at the next block start; a full heap sends its earliest Off at once (counted). When the
 //              transport stops or pauses every pending Off goes out at frame 0 of that block: no stuck notes.
+//   chance     (STEP PROBABILITY, after tristantinus's SP-16 APP) a step plays with its PROBABILITY lock's chance, else its
+//              track's (setTrackProbability, 0–100 %, 100 = always): a step that loses its roll emits nothing — no
+//              note, no locks, no Off, no ratchets. The roll is a hash of the seed, the transport starts since prepare(),
+//              the step's absolute grid position and the track: no state, the same for any block size, a repeat of
+//              the same start plays the same steps (an offline render is repeatable and its stems agree with its mix),
+//              and every new start of the live transport rolls anew (setChanceSeed varies the first one per session).
 //   recording  armed and playing: every live On pad / MIDI hit (the router's LiveHitSink, PAD-005, SEQ-041/048) — and
 //              every touch strip REPEAT hit of the running pass (origin kOriginRepeat, RIB-008) — is placed at its
 //              exact PPQ, quantised (engine/seq/Quantize.h, PAD QUANTIZE as a 1/24-step grid) and sent as
@@ -88,6 +94,8 @@ public:
     void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset24) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
+    void setTrackProbability(int scene, int track, int percent) noexcept; // 0–100 (seq.probability)
+    void setChanceSeed(std::uint64_t seed) noexcept { seed_ = seed; }    // message thread, before the transport runs
     void setRecordArmed(bool armed) noexcept;
     void setRecordQuantize(model::QuantizeUnit q) noexcept { quantize_ = q; }
     void setPadStartsSequence(bool on) noexcept { padStarts_ = on; }
@@ -115,6 +123,13 @@ public:
     bool armed() const noexcept { return armed_; }
     float swing() const noexcept { return static_cast<float>(swing_ / kStepPpq); } // 0–0.75 step
     model::QuantizeUnit recordQuantize() const noexcept { return quantize_; }
+    int trackProbability(int scene, int track) const noexcept
+    {
+        return prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+    }
+    std::uint64_t chanceSkipped() const noexcept { return chanceSkipped_; } // steps that lost their roll
+    // The roll of one step: true = it plays. `percent` 0–100; `grid` = its absolute step index since the start.
+    static bool chanceWins(std::uint64_t seed, std::uint64_t starts, long long grid, int track, int percent) noexcept;
     float gateSteps(int scene, int track) const noexcept
     {
         return gate_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
@@ -160,6 +175,7 @@ private:
     void advancePass(long long pass) noexcept;
 
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
+    int chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
     bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router) noexcept;
@@ -170,6 +186,8 @@ private:
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};
+    std::array<std::array<std::uint8_t, kTracks>, kScenes> prob_ {}; // seq.probability (filled with 100)
+    std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
     double sampleRate_ = base::kEngineRate;
     model::QuantizeUnit quantize_ = model::QuantizeUnit::Step; // PAD QUANTIZE default 1/16 (SEQ-042)

@@ -159,6 +159,11 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
                 return false;
             e.sequencer().setTrackOffset(t.scene, t.track, roundi(v));
             return true;
+        case ParamId::SeqProbability:
+            if (! t.ok)
+                return false;
+            e.sequencer().setTrackProbability(t.scene, t.track, roundi(v));
+            return true;
         case ParamId::SeqRetriggerCount:
         case ParamId::SeqRetriggerSpeed:
         {

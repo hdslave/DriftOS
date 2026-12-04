@@ -490,3 +490,10 @@ APP_PARAM(MidiMixSendCc, APP_ON(Track, MidiTrack, mixCc, midi.mixCc[2]),
     .key = "midi.mixCc.send", .label = "SEND CC", .shortLabel = "SEND CC", .group = "MIDI MIXER",
     .type = ParamType::Integer, .minValue = -1, .maxValue = 127, .defaultValue = 91,
     .specialValue = -1, .specialLabel = "OFF", .scope = ParamScope::Track)
+
+// Step probability (after tristantinus's SP-16 APP): the track's default chance; a step's PROBABILITY lock is
+// its own. 100 % = always (stock projects and new tracks).
+APP_PARAM(SeqProbability, APP_ON(Track, SequencerSettings, probability, seq.probability),
+    .key = "seq.probability", .label = "PROBABILITY", .shortLabel = "PROB", .group = "SEQUENCE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%",
+    .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Probability)

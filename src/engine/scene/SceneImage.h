@@ -65,6 +65,7 @@ struct TrackImage
     float gateSteps = 0.0f; // the note length of note tracks (steps); 0 = sample tracks (no Off)
     midi_rt::TxTrack midi {}; // what a MIDI / AS-1 track transmits (A.4)
     std::int16_t offset24 = 0;
+    std::uint8_t probability = 100; // seq.probability: the chance of a step without its own lock (%)
 };
 
 struct SceneImage

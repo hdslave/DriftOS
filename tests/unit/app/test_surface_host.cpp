@@ -251,6 +251,49 @@ TEST_CASE("surface in the app: SEQUENCE selects overlapping taps and holds steps
     CHECK(values.get(count, 0) == 2); // locking did not select either step as a target
 }
 
+TEST_CASE("surface in the app: SEQUENCE's SHIFT page turns PROBABILITY: the track's, a target's, a held step's",
+          "[chance]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("track.sequence"));
+    auto& values = r.gui.shell().values();
+    constexpr std::string_view prob = "seq.probability", speed = "seq.retriggerSpeed";
+    float value = 0;
+    CHECK(values.get(prob, 0) == 100);
+    const float speed0 = values.get(speed, 0);
+
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob3, -3); // no target, no held step: the track's default
+    CHECK(r.gui.shell().strip().model().tab == "SEQUENCE SHIFT");
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK(values.get(prob, 0) == 97);
+    CHECK(r.bus.project().scenes[0].tracks[0].seq.probability == 97);
+    CHECK(values.get(speed, 0) == speed0);
+    r.ev(Kind::Turn, Control::Knob3, 1); // without SHIFT: RETRIGGER SPD as before
+    CHECK(values.get(prob, 0) == 97);
+    CHECK(values.get(speed, 0) != speed0);
+
+    r.tap(Control::Step2); // a target
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob3, -10);
+    r.ev(Kind::Release, Control::Shift, 0);
+    REQUIRE(values.lockOf(prob, 0, 2, value));
+    CHECK(value == 87); // from the target's value (the track's 97)
+    CHECK(values.get(prob, 0) == 97);
+    r.tap(Control::Step2); // deselected
+
+    r.ev(Kind::Press, Control::Step6); // a held step
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob3, -50);
+    r.ev(Kind::Release, Control::Shift, 0);
+    r.ev(Kind::Release, Control::Step6, 0);
+    REQUIRE(values.lockOf(prob, 0, 6, value));
+    CHECK(value == 47);
+    const auto* lock = r.bus.project().scenes[0].patterns[0].lock(5, 0, model::LockSlot::Probability);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == 47);
+}
+
 TEST_CASE("surface in the app: PATTERN and SCENE keys work from a MIDI sequence in SCALE")
 {
     Rig r;
