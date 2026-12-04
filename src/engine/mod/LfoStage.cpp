@@ -168,6 +168,15 @@ void LfoStage::applyLocks(int track, const notes::LockSet* locks) noexcept
 void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
                        ModMatrix& matrix, sources::SourceBank* sources, std::span<const std::uint8_t> pressure) noexcept
 {
+    std::array<float, kTracks> p01 {};
+    for (std::size_t t = 0; t < kTracks && t < pressure.size(); ++t)
+        p01[t] = model::lfo::depth01(static_cast<float>(pressure[t]));
+    process(ctx, scene, events, matrix, sources, std::span<const float>(p01));
+}
+
+void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
+                       ModMatrix& matrix, sources::SourceBank* sources, std::span<const float> pressure) noexcept
+{
     scene &= kScenes - 1;
     if (scene != scene_)
     {
@@ -251,10 +260,10 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         publishRoute(matrix, t, ModSource::Envelope, env > 0.0f ? envDest : kNoDest,
                      appliedEnvelope_[i], env * depthAmount(p.envelopeDepth));
 
-        const auto at = i < pressure.size() ? pressure[i] : 0;
-        const auto atDest = at == 0 || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
+        const float at = i < pressure.size() ? clampF(pressure[i], 0.0f, 1.0f) : 0.0f;
+        const auto atDest = ! (at > 0.0f) || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
         publishRoute(matrix, t, ModSource::Aftertouch, atDest, appliedAftertouch_[i],
-                     model::lfo::depth01(static_cast<float>(at)) * depthAmount(p.aftertouchDepth));
+                     at * depthAmount(p.aftertouchDepth));
     }
     dirty_ = 0;
 }

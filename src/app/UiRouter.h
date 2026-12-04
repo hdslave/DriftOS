@@ -104,6 +104,7 @@ public:
     //   addValues(prefix, source)  every key starting with `prefix` (e.g. "afs."), longest prefix first;
     //   addValues(source)          the keys the layer's spec() knows (FX knobs and options, seq.triggerType, browse.*),
     //                              asked in registration order after the prefix layers.
+    //                              A layer whose spec() knows no key is asked for live values only (liveOf).
     void addValues(std::string_view prefix, gui::ParamSource* source);
     void addValues(gui::ParamSource* layer) { values_.owned.push_back(layer); }
     // The layers as one ParamSource whose unknown keys go to `fallback` (null: unknown).
@@ -132,6 +133,8 @@ private:
         unsigned lockEnds(std::string_view key) const override;
         void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
         bool columnDisabled(std::string_view key, std::uint16_t scope) const override;
+        bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+        std::uint32_t liveSerial() const override; // the sum of every layer's
         gui::ParamSource* find(std::string_view key) const;
         std::vector<std::pair<std::string, gui::ParamSource*>> layers; // longest prefix first
         std::vector<gui::ParamSource*> owned;                          // by spec(), in registration order

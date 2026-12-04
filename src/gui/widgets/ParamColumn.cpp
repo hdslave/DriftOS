@@ -2,7 +2,9 @@
 
 #include "gui/core/Layout.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -114,6 +116,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     }
     else
         dl.fill({tx, ty, std::max(2.0f, tw * t), 2}, ink, 1);
+    if (c.hasLive)
+        live::trackMark(dl, p, tx, tw, ty, t, s.normalised(c.live), grey); // gui/widgets/LiveMarks.h
 }
 float ColumnSpec::step(float v, int detents, bool fine) const noexcept
 {

@@ -21,6 +21,7 @@
 #include "gui/screens/mixer/MidiMix.h"
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/GainDb.h"
+#include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
@@ -159,6 +160,7 @@ public:
         m.showHold = true;
         m.holdDb = lv.holdDb;
         drawnHold_[static_cast<std::size_t>((t - 1) & (kTracks - 1))] = lv.holdDb;
+        liveStrip(h, t, m); // the heard VOLUME, PAN and SEND (gui/screens/mixer/LiveStrip.h)
         return m;
     }
 
@@ -180,6 +182,8 @@ public:
             Meter::drawClassicBusPair(dl, ctx, send, master);
         else
             Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
+        if (host_ != nullptr)
+            drawnLiveSerial_ = host_->values().liveSerial();
     }
 
     const StripSpec* contextualStrip() const override
@@ -222,7 +226,7 @@ public:
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
-        return false;
+        return host_->values().liveSerial() != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -741,6 +745,7 @@ private:
     mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
+    mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 
 std::unique_ptr<Widget> makeMixer(const ScreenSpec&, const BodyArgs& a)

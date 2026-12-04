@@ -3,6 +3,7 @@
 // engine plays. One source of truth: these are aliases, not copies.
 #pragma once
 
+#include "model/AftertouchLaw.h"
 #include "model/EnvTime.h"
 #include "model/LfoLaw.h"
 #include "model/Scales.h"
@@ -10,6 +11,7 @@
 
 namespace params::display
 {
+namespace aftertouch = ::model::aftertouch;
 namespace ampenv = ::model::ampenv;
 namespace lfo = ::model::lfo;
 namespace ribbon = ::model::ribbon;

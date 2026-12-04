@@ -1,6 +1,7 @@
 // The UTILITY settings the engine follows besides MIDI (app/MidiHost has those): the touch strip's USER sets (the
 // project's RibbonSettings: each place's target and BOTTOM / TOP VALUE, TOUCH STRIP SETTING), STRIP ACTS ON
-// (ribbon.applyTo), METRONOME VOLUME (transport.metronomeVolume) and RESTART FX LFOS ON PLAY (fx.restartLfoOnPlay).
+// (ribbon.applyTo), METRONOME VOLUME (transport.metronomeVolume), RESTART FX LFOS ON PLAY (fx.restartLfoOnPlay) and
+// the aftertouch's time stages (AT ATTACK pads.atAttack; the project's AT RELEASE and each place's).
 // Like MidiHost: every frame the wanted state is derived from the settings and the project and only the differences
 // are posted to the engine bridge (so undo and a project open take the same path). Message thread.
 #pragma once
@@ -44,6 +45,10 @@ public:
         std::array<std::array<Place, model::kRibbonItems>, model::kRibbonUserSets + 1> user {};
         int applyTo = 1, metronomeVolume = 100;
         bool restartLfos = true;
+        // AT ATTACK (machine) and AT RELEASE (the project's, each AFTERTOUCH SETTING place's) in ms: −1 = AUTO / the
+        // project's (model/AftertouchLaw.h).
+        int atAttackMs = 0, atReleaseMs = -1;
+        std::array<int, model::kRibbonItems> atPlaceReleaseMs {-1, -1, -1, -1, -1, -1, -1, -1};
         friend bool operator== (const Config&, const Config&) = default;
     };
     Config wanted() const;

@@ -26,6 +26,10 @@ struct ParamColumnModel
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
     bool stepped = false;          // draw the enum ‹ › track (a list walked by its owner)
     bool compactReadout = false;   // Classic Home's smaller value between its caption and encoder scale
+    // The value the engine applies now (ParamSource::liveOf: a modulation or a step lock moving the knob), drawn as a
+    // mod tick on the value track while it differs from `value`; the readout stays the set value.
+    bool hasLive = false;
+    float live = 0;
 };
 
 class ParamColumn final : public Widget

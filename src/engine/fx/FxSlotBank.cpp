@@ -6,6 +6,7 @@
 #include "fx/effects/Plugin.h"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 namespace engine::fxbank
@@ -214,15 +215,19 @@ float FxSlotBank::stored(int s, int type, int k) const noexcept
     return i < st.stored.size() ? st.stored[i] : 0.0f;
 }
 
-void FxSlotBank::push(int s, int type, int k) noexcept
+float FxSlotBank::heard(const SlotParams& st, int type, int k) noexcept
 {
-    const auto& st = state_[static_cast<std::size_t>(s)];
     float v = st.effective[k];
     if (k < base::kKnobs && ((st.glideMask >> k) & 1u) != 0) // a lock's return glide: from glideFrom to effective
         v += (st.glideFrom[k] - v) * static_cast<float>(st.glideLeft[k]) / static_cast<float>(kGlideBlocks);
     if (k < base::kKnobs && ((st.modMask >> k) & 1u) != 0 && st.modType == type)
         v = clamp01(v + st.amount[k]); // FX-084
-    slot(s).setParam(type, k, v);
+    return v;
+}
+
+void FxSlotBank::push(int s, int type, int k) noexcept
+{
+    slot(s).setParam(type, k, heard(state_[static_cast<std::size_t>(s)], type, k));
 }
 
 void FxSlotBank::stopGlides(int s) noexcept
@@ -594,5 +599,30 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
     }
     else
         f.inPeak = f.outPeak = f.telemetry[0] = f.telemetry[1] = 0.0f;
+}
+void FxSlotBank::publishInserts(int track, FxInsertLive& f) const noexcept
+{
+    if (track < 0 || track >= base::kTracks)
+    {
+        f = {};
+        return;
+    }
+    f.track = static_cast<std::int8_t>(track);
+    for (int u = 0; u < kInsertUnits; ++u)
+    {
+        const int s = insertSlot(track, u);
+        const int type = slot(s).pending();
+        const auto& st = state_[static_cast<std::size_t>(s)];
+        const auto unit = static_cast<std::size_t>(u);
+        f.type[unit] = static_cast<std::int8_t>(type);
+        f.moved[unit] = 0;
+        for (int k = 0; k < base::kKnobs; ++k)
+        {
+            const float v = type >= 0 ? heard(st, type, k) : st.effective[k]; // what push() gives the effect
+            f.value[unit][static_cast<std::size_t>(k)] = v;
+            if (type >= 0 && std::fabs(v - stored(s, type, k)) > 1.0e-4f)
+                f.moved[unit] = static_cast<std::uint8_t>(f.moved[unit] | 1u << k);
+        }
+    }
 }
 } // namespace engine::fxbank

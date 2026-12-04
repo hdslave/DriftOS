@@ -59,6 +59,11 @@ bool deleteRibbonItem(edit::CommandBus& bus, int set, int place);
 // TOUCH STRIP SETTING (PITCH RANGE): ±cents as one undo step.
 bool setPitchRange(edit::CommandBus& bus, int bottomCents, int topCents);
 
+// ---- AT RELEASE (model/AftertouchLaw.h choices): the project's (place −1, 0 = AUTO) or an AFTERTOUCH SETTING
+// place's own (0 = the project's). The UTILITY keys ribbon.atRelease and ribbon.atPlaceRelease (scope 2 × 8 + place).
+int aftertouchRelease(const model::Project& p, int place) noexcept;
+bool setAftertouchRelease(edit::CommandBus& bus, int place, int choice);
+
 // ---- the UTILITY keys stored in the project ----
 bool isProjectSetting(std::string_view key) noexcept;
 std::optional<float> projectSetting(const model::Project& p, std::string_view key, unsigned scope) noexcept;

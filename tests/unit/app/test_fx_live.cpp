@@ -7,7 +7,10 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
+#include "engine/Engine.h"
+#include "engine/fx/FxSlotBank.h"
 #include "engine/fx/FxSlotState.h"
+#include "fx/EffectRegistryOrder.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxView.h"
 #include "model/Project.h"
@@ -15,6 +18,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace
@@ -32,7 +36,7 @@ struct Rig
     std::array<const float*, engine::Engine::kInputs> in {};
     double now = 0;
 
-    Rig()
+    explicit Rig(std::unique_ptr<model::Project> project = nullptr) : bus(std::move(project))
     {
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& pr) { host.sync().apply(c, pr); });
         host.sync().installProject(bus.project());
@@ -117,4 +121,110 @@ TEST_CASE("fx live: no engine, no live view", "[app][fx]")
     app::registerTrackArea(router, ctx);
     CHECK_FALSE(router.command({"fx.meter", 0, 0, 0}));
     CHECK(router.view("fx.live") == nullptr);
+}
+
+TEST_CASE("fx live: an insert knob's live value is what its effect hears now, for the engine's selected track",
+          "[app][fx][fx-live]")
+{
+    Rig r;
+    const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+    REQUIRE(sel != nullptr);
+    const int comp = choiceOf(*sel, "compressor");
+    REQUIRE(comp > 0);
+    REQUIRE(r.cmd("fx.select", 0, 0, comp)); // FX1 of track 1 (scene 1): the selected track without a shell
+    r.run(4);
+    const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
+    REQUIRE(slots != nullptr);
+    const auto key = slots->slots[0].columns[0];
+    REQUIRE(! key.empty());
+    auto& values = r.router.values();
+    constexpr std::uint16_t scope = 0; // scene 1, track 1
+    float v = -1.0f;
+    REQUIRE(values.liveOf(key, scope, v)); // a live parameter, not moved: the knob's own value
+    CHECK(v == values.get(key, scope));
+    CHECK_FALSE(values.liveOf("track.mute", scope, v)); // neither an FX knob nor a heard track value
+    const auto serial = values.liveSerial();
+
+    // A step lock on every knob of FX1 (as the sequencer applies one; the engine is not running here).
+    auto& bank = r.host.engine().fx();
+    engine::fxbank::FxStepLocks lk;
+    lk.type[0] = static_cast<std::int8_t>(fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "compressor"));
+    lk.mask[0] = 0x3F;
+    for (auto& x : lk.value[0])
+        x = 0.9f;
+    bank.applyStepLocks(0, lk);
+    for (int i = 0; i < 3; ++i) // the live values are polled ≈ 30 times a second
+        r.run(1);
+    CHECK(values.liveSerial() != serial);
+    int moved = 0;
+    for (const auto k : slots->slots[0].columns)
+        if (! k.empty() && values.liveOf(k, scope, v))
+        {
+            CHECK(v == Catch::Approx(0.9f));
+            moved += values.get(k, scope) != Catch::Approx(0.9f) ? 1 : 0;
+        }
+    CHECK(moved > 0);
+    CHECK_FALSE(values.liveOf(key, 1, v));          // track 2: the engine reports the selected track only
+    CHECK_FALSE(values.liveOf(key, 1u << 4, v));    // scene 2: the engine plays scene 1
+
+    bank.applyStepLocks(0, engine::fxbank::FxStepLocks {}); // the next trigger without a lock
+    // A continuous knob glides back from its lock (lock end modes) and the live value follows it there.
+    for (int i = 0; i < 3 + engine::fxbank::FxSlotBank::kGlideBlocks; ++i)
+        r.run(1);
+    REQUIRE(bank.glideMask(0) == 0u);
+    REQUIRE(values.liveOf(key, scope, v));
+    CHECK(v == values.get(key, scope));
+}
+
+TEST_CASE("fx live: an FX knob's motion lane moves its live value while it plays", "[app][fx][fx-live][motion]")
+{
+    struct Case
+    {
+        int slot; // FxSlot order: FX1, FX2, SEND, MASTER, FX3
+        const char* key;
+    };
+    for (const auto& c : {Case {0, "fx1.p1"}, Case {1, "fx2.p1"}, Case {4, "fx3.p1"}})
+    {
+        CAPTURE(c.key);
+        auto project = model::newProject();
+        model::MotionLane lane; // the insert's first knob on track 1 at 0.9 throughout
+        lane.param = c.key;
+        lane.pattern = 0;
+        lane.points = {{0.0, 0.9, {}}};
+        project->scenes[0].tracks[0].motion.push_back(lane);
+        Rig r(std::move(project));
+        const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+        REQUIRE(sel != nullptr);
+        const int comp = choiceOf(*sel, "compressor");
+        REQUIRE(comp > 0);
+        REQUIRE(r.cmd("fx.select", c.slot, 0, comp)); // track 1 (scene 1): the selected track without a shell
+        r.run(4);
+        const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
+        REQUIRE(slots != nullptr);
+        auto& values = r.router.values();
+        constexpr std::uint16_t scope = 0;
+        // The knobs whose effect hears 0.9 while their own value is another.
+        const auto moved = [&] {
+            int n = 0;
+            for (const auto k : slots->slots[static_cast<std::size_t>(c.slot)].columns)
+                if (float v = 0; ! k.empty() && values.liveOf(k, scope, v))
+                    n += v == Catch::Approx(0.9f).margin(0.002) && values.get(k, scope) != Catch::Approx(0.9f) ? 1 : 0;
+            return n;
+        };
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(moved() == 0); // stopped: the lane does not play
+        const auto serial = values.liveSerial();
+
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(values.liveSerial() != serial);
+        CHECK(moved() == 1); // the lane's knob: its marker follows the recording
+
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(moved() == 0);
+    }
 }

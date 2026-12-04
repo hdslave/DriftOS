@@ -132,6 +132,9 @@ enum class ControlId : std::uint8_t
     Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)
     Xfade,                // XFADER (freesp16): a = mix::XfField, value
     MidiInToMidiTracks,   // flag = MIDI IN TO MIDI TRACKS (machine setting): MIDI IN keys play MIDI / AS-1 tracks
+    AftertouchAttack,     // AT ATTACK: value = ms (0 = OFF)
+    AftertouchRelease,    // AT RELEASE of the project: value = ms (−1 = AUTO, 0 = INSTANT)
+    AftertouchPlaceRelease, // an AFTERTOUCH SETTING place's RELEASE: b = place, value = ms (−1 = the project's)
     Count
 };
 

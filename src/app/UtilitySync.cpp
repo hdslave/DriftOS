@@ -3,8 +3,9 @@
 #include "app/SettingsValues.h"
 #include "edit/CommandBus.h"
 #include "engine/bridge/EngineBridge.h"
-#include "params/Params.h"
+#include "model/AftertouchLaw.h"
 #include "model/RibbonLaw.h"
+#include "params/Params.h"
 
 #include <cmath>
 
@@ -30,7 +31,11 @@ UtilitySync::Config UtilitySync::wanted() const
                 p.bottom = static_cast<float>(item.bottom);
                 p.top = static_cast<float>(item.top);
             }
+        c.atReleaseMs = model::aftertouch::releaseMs(r.aftertouchRelease);
+        for (std::size_t k = 0; k < c.atPlaceReleaseMs.size(); ++k)
+            c.atPlaceReleaseMs[k] = model::aftertouch::releaseMs(r.aftertouch[k].release);
     }
+    c.atAttackMs = model::aftertouch::attackMs(static_cast<int>(std::lround(settings_.get("pads.atAttack", 0))));
     c.applyTo = static_cast<int>(std::lround(settings_.get("ribbon.applyTo", model::ribbon::kDefaultApplyTo)));
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
@@ -67,6 +72,14 @@ void UtilitySync::frame()
         post(ControlId::MetronomeVolume, static_cast<float>(c.metronomeVolume));
     if (all || c.restartLfos != old.restartLfos)
         post(ControlId::FxRestartLfos, 0, c.restartLfos);
+    if (all || c.atAttackMs != old.atAttackMs)
+        post(ControlId::AftertouchAttack, static_cast<float>(c.atAttackMs));
+    if (all || c.atReleaseMs != old.atReleaseMs)
+        post(ControlId::AftertouchRelease, static_cast<float>(c.atReleaseMs));
+    for (std::size_t k = 0; k < c.atPlaceReleaseMs.size(); ++k)
+        if (all || c.atPlaceReleaseMs[k] != old.atPlaceReleaseMs[k])
+            post(ControlId::AftertouchPlaceRelease, static_cast<float>(c.atPlaceReleaseMs[k]), false, 0,
+                 static_cast<int>(k));
     if (ok)
         applied_ = c;
     else

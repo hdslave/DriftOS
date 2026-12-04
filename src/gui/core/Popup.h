@@ -194,5 +194,6 @@ struct ToastRequest
     glyph::Kind glyph = glyph::Kind::Check;
     float progress = -1;           // ≥ 0: inline bar; the toast stays until the job ends
     std::function<void()> onClick; // a toast with a target opens it
+    double holdMs = 0;             // > 0: its time on screen before it fades (ms); 0 = timing::toastMs
 };
 } // namespace gui

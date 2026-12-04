@@ -45,9 +45,11 @@
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/mix/PeakHold.h"
 #include "engine/mix/TrackSlot.h"
+#include "engine/mix/TrackLive.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/MotionPlayer.h"
+#include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/NoteRouter.h"
 #include "engine/notes/mfx/MidiFxStage.h"
@@ -163,6 +165,10 @@ struct UiFeed
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
     std::array<float, kTracks> xfadeGain {};
+    // The selected track's FX inserts as heard (the knobs' live markers and the effect pictures; FxInsertLive).
+    fxbank::FxInsertLive fxInserts {};
+    // Every track's VOLUME, PAN, SEND and PITCH as heard (the docks' and the MIXER strips' live marks; TrackLive).
+    mix::TrackLive trackLive {};
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 
@@ -207,6 +213,8 @@ public:
     mod::LfoStage& lfos() noexcept { return lfos_; }
     mod::MotionPlayer& motion() noexcept { return motion_; }
     mod::Ribbon& ribbon() noexcept { return ribbon_; }
+    mod::PressureFollow& pressureFollow() noexcept { return pressure_; } // AT ATTACK / AT RELEASE
+    const mod::PressureFollow& pressureFollow() const noexcept { return pressure_; }
     afs::AnalogFilterSlot& analogFilter() noexcept { return afs_; }
     fxbank::FxSlotBank& fx() noexcept { return fx_; }
     const fxbank::FxSlotBank& fx() const noexcept { return fx_; }
@@ -381,6 +389,7 @@ private:
     mod::TrackModSink modSink_;
     mod::MotionPlayer motion_;
     mod::Ribbon ribbon_;
+    mod::PressureFollow pressure_;
     fxbank::FxSlotBank fx_;
     fxbank::XyFx xyFx_; // XY FX (freesp16)
     mix::Xfader xfader_; // XFADER (freesp16)

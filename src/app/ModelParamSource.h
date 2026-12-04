@@ -53,6 +53,10 @@ public:
     int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
     unsigned lockEnds(std::string_view key) const override;
     void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
+    // The live values come from the layers behind (the fallback), the catalogue's too: the engine's heard values are
+    // not the model's (app/views/track/TrackLive.cpp).
+    bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+    std::uint32_t liveSerial() const override { return fallback_ != nullptr ? fallback_->liveSerial() : 0; }
 
 private:
     // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).

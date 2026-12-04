@@ -161,6 +161,11 @@ void ModelParamSource::setLockEnd(std::string_view key, std::uint16_t scope, int
                                                      edit::Coalesce::No));
 }
 
+bool ModelParamSource::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    return fallback_ != nullptr && fallback_->liveOf(key, scope, value);
+}
+
 void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int step, float value)
 {
     const auto* p = params::find(key);

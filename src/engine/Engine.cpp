@@ -67,6 +67,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     lfos_.prepare(fs);
     modSink_.attach(&sources_, &mixer_);
     ribbon_.prepare(fs);
+    pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.prepare(fs, kBlockFrames);
     xyFx_.build(::fx::EffectRegistry::builtin()); // XY FX (freesp16): its own Master processors
@@ -494,6 +495,8 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
     fx_.publish(feedAcc_.fx);
+    fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
+    mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
     feedAcc_.midiActivity = midi_.out().activity();
     feedAcc_.scalePads = midi_.scalePadHits();
     feedAcc_.syncSource = static_cast<std::uint8_t>(midi_.syncSource());
@@ -658,8 +661,8 @@ std::uint16_t Engine::stepProducers() noexcept
 void Engine::stepModulation() noexcept
 {
     auto& b = *b_;
-    const auto pressure = router_.padPressure();
-    lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure);
+    pressure_.process(router_.padPressure()); // AT ATTACK / AT RELEASE (identity by default)
+    lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure_.dest());
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
     std::uint16_t aftertouchTracks = 0;
@@ -667,7 +670,7 @@ void Engine::stepModulation() noexcept
         if (sources_.type(t) == notes::TrackType::Sample &&
             lfos_.params(b.timing.scene, t).useAftertouchMappings)
             aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks | (1u << t));
-    ribbon_.publishPadMappings(matrix_, pressure, aftertouchTracks);
+    ribbon_.publishPadMappings(matrix_, pressure_.held(), aftertouchTracks, pressure_.mappingTimes());
     seq::applyFxLocks(router_, fx_);
     matrix_.applyBlock(fx_, modSink_);
 }
