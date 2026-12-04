@@ -1,0 +1,160 @@
+// MIDI FX benches (engine/notes/mfx, ported from tristantinus's SP-16 APP). Budgets in A9 cycles per 64-frame block
+// (Bench.h: host runs rank and guard regressions; the unit measures them).
+//
+//   midifx_stage_off        the stage's block with 16 note tracks and every slot empty (what every block pays)
+//   midifx_stage_16x3       16 tracks × 3 slots (ARP 1/32 → NOTE ECHO 8 repeats → SWING), a 4-note chord per track
+//                           every step: the queues full of echoes, the worst case of the stage alone
+//   engine_midifx_16_tracks a whole engine block with 16 MIDI tracks playing a 16-step pattern each through RATCHET →
+//                           NOTE ECHO → PITCH, the MIDI out on (compare engine_empty in bench_engine)
+#include "bench/harness/Bench.h"
+
+#include "engine/Engine.h"
+#include "engine/notes/mfx/MidiFxStage.h"
+#include "engine/scene/SceneImage.h"
+#include "engine/seq/PatternData.h"
+#include "model/Project.h"
+#include "params/MidiFx.h"
+
+#include <array>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+using engine::Engine;
+namespace fxp = params::midifx;
+namespace mfx = engine::notes::mfx;
+
+namespace
+{
+constexpr int N = engine::kBlockFrames;
+
+mfx::SlotImage slotOf(fxp::Type t, std::initializer_list<std::pair<int, int>> v = {})
+{
+    mfx::SlotImage s;
+    s.type = static_cast<std::uint8_t>(t);
+    const auto d = fxp::defaults(t);
+    for (int k = 0; k < fxp::kValues; ++k)
+        s.values[static_cast<std::size_t>(k)] = d[static_cast<std::size_t>(k)];
+    for (const auto& [k, x] : v)
+        s.values[static_cast<std::size_t>(k)] = x;
+    return s;
+}
+
+struct StageRun
+{
+    std::unique_ptr<mfx::MidiFxStage> stage = std::make_unique<mfx::MidiFxStage>();
+    double ppq = 0.0;
+    std::int64_t frame = 0;
+    bool first = true;
+    bool notes = false;
+    void block()
+    {
+        mfx::StageClock c;
+        c.frames = N;
+        c.ppq = ppq;
+        c.playing = true;
+        c.started = first;
+        c.passSteps = ppq * 4.0;
+        first = false;
+        stage->beginBlock(c, 0, 0xFFFF);
+        const double sps = c.sampleRate * 15.0 / c.bpm;
+        const auto stepAt = static_cast<std::int64_t>(std::ceil(ppq * 4.0)) * sps;
+        if (notes && stepAt < static_cast<double>(frame + N) && stepAt >= static_cast<double>(frame))
+            for (int t = 0; t < base::kTracks; ++t)
+                for (int k = 0; k < 4; ++k) // a four-note chord
+                {
+                    mfx::Ev e;
+                    e.off = static_cast<std::int32_t>(stepAt - static_cast<double>(frame));
+                    e.len = static_cast<std::int32_t>(sps);
+                    e.id = stage->newId();
+                    e.key = static_cast<std::uint8_t>(48 + 4 * k);
+                    e.src = mfx::FromSeq;
+                    e.track = static_cast<std::uint8_t>(t);
+                    stage->input(e);
+                }
+        stage->run();
+        stage->endBlock();
+        frame += N;
+        ppq += N / sps / 4.0;
+    }
+};
+} // namespace
+
+BENCH(midifx_stage_off, 3000)
+{
+    StageRun r;
+    state.run([&] {
+        r.block();
+        bench::doNotOptimize(r.stage->outputs().size());
+    });
+}
+
+BENCH(midifx_stage_16x3, 120000)
+{
+    StageRun r;
+    r.notes = true;
+    for (int t = 0; t < base::kTracks; ++t)
+        r.stage->setTrack(0, t,
+                          {slotOf(fxp::Type::Arp, {{fxp::arp::Rate, 0}}),
+                           slotOf(fxp::Type::Echo, {{fxp::echo::Repeats, 8}, {fxp::echo::Time, 0}, {fxp::echo::Feedback, 5}}),
+                           slotOf(fxp::Type::Swing)});
+    for (int i = 0; i < 2000; ++i) // the queues filled
+        r.block();
+    state.run([&] {
+        r.block();
+        bench::doNotOptimize(r.stage->outputs().size());
+    });
+}
+
+BENCH(engine_midifx_16_tracks, 60000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto p = model::newProject();
+    auto& sc = p->scenes[0];
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        auto& tr = sc.tracks[static_cast<std::size_t>(t)];
+        tr.type = model::TrackType::Midi;
+        tr.midi.notes = {60, 4, 7, 0};
+        const auto set = [&](int s, fxp::Type type, std::initializer_list<std::pair<int, int>> v) {
+            const auto im = slotOf(type, v);
+            auto& sl = tr.midiFx[static_cast<std::size_t>(s)];
+            sl.type = im.type;
+            for (int k = 0; k < fxp::kValues; ++k)
+                sl.values[static_cast<std::size_t>(k)] = im.values[static_cast<std::size_t>(k)];
+        };
+        set(0, fxp::Type::Ratchet, {{fxp::ratchet::Repeats, 4}});
+        set(1, fxp::Type::Echo, {{fxp::echo::Repeats, 4}});
+        set(2, fxp::Type::Pitch, {{fxp::pitch::Random, 5}});
+        for (int s = 0; s < base::kStepsPerPattern; ++s)
+        {
+            auto& c = sc.patterns[0].cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(s)];
+            c.trig = model::Trig::Full;
+            c.velocity = 100;
+        }
+    }
+    e->installScene(*engine::scene::buildSceneImage(*p, 0, e->fx()));
+    const auto* pd = engine::seq::buildPattern(sc.patterns[0]);
+    e->sequencer().install(0, 0, pd);
+    e->midi().hub().setOutputMask(0xFF);
+    e->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    engine::midi_rt::MidiOutEvent drop;
+    auto drain = [&] {
+        for (int port = 0; port < engine::midi_rt::kMaxPorts; ++port)
+            while (e->midi().hub().popOut(port, drop))
+                bench::doNotOptimize(drop.size);
+    };
+    for (int i = 0; i < 2000; ++i)
+    {
+        e->processBlock();
+        drain();
+    }
+    state.run([&] {
+        e->processBlock();
+        drain();
+        bench::doNotOptimize(e->midiFx().outputs().size());
+    });
+    e->sequencer().install(0, 0, nullptr);
+    engine::seq::destroyPattern(pd);
+}

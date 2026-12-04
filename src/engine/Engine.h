@@ -50,6 +50,7 @@
 #include "engine/mod/MotionPlayer.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/NoteRouter.h"
+#include "engine/notes/mfx/MidiFxStage.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/Arranger.h"
@@ -219,6 +220,8 @@ public:
     voice::PreviewVoice& preview() noexcept { return preview_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
     const midi_rt::MidiStage& midi() const noexcept { return midi_; }
+    notes::mfx::MidiFxStage& midiFx() noexcept { return mfx_; } // MIDI FX (EngineMidiFx.cpp)
+    const notes::mfx::MidiFxStage& midiFx() const noexcept { return mfx_; }
     EventQueue& events() noexcept { return events_; }
     const BlockBuffers& buffers() const noexcept { return *b_; }
     const BlockContext& context() const noexcept { return ctx_; }
@@ -345,6 +348,10 @@ private:
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
     std::uint16_t stepProducers() noexcept;
+    void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
+    void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
+    void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
+    void midiFxEndPluginNotes(int track, int frame) noexcept; // −1 = every track
     void stepModulation() noexcept;
     void stepTracks() noexcept;
     void stepSend() noexcept;
@@ -387,6 +394,21 @@ private:
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     EventQueue events_;
     midi_rt::MidiStage midi_;
+    // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off
+    // at `at`; held: INT64_MAX until the chain's Off) and the sequencer notes whose own Off the chain replaces.
+    notes::mfx::MidiFxStage mfx_;
+    struct MidiFxPluginNote
+    {
+        std::int64_t at = 0;
+        std::uint32_t id = 0;
+        std::int8_t semitones = 0;
+        std::uint8_t track = 0;
+    };
+    static constexpr int kMidiFxPluginNotes = 256;
+    std::array<MidiFxPluginNote, kMidiFxPluginNotes> mfxNotes_ {};
+    int mfxNumNotes_ = 0;
+    std::array<std::int32_t, kMidiFxPluginNotes> mfxSwallow_ {};
+    int mfxNumSwallow_ = 0;
     std::int64_t framesOut_ = 0; // engine frames handed to the device (the MIDI anchor's frame)
     const seq::ChainPlan* chainPlan_ = nullptr;
     const seq::ArrangementPlan* arrangementPlan_ = nullptr;

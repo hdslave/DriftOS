@@ -106,6 +106,21 @@ public:
     void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset24) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
+    // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),
+    // and a track's negative SHIFT (−1…0 steps; the steps of the other patterns play that much early, as a negative
+    // OFF SET does: a step that would sound before PLAY waits for the next pass). Set every block by the MIDI FX stage.
+    void setMidiFxOff(int scene, int pattern, std::uint16_t tracks) noexcept
+    {
+        midiFxOff_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = tracks;
+    }
+    void setEarlyShift(int track, double steps) noexcept
+    {
+        const double ppq = (steps < -1.0 ? -1.0 : (steps > 0.0 ? 0.0 : steps)) * kStepPpq;
+        early_[static_cast<std::size_t>(track & kTrackMask)] = ppq;
+        anyEarly_ = false;
+        for (const double e : early_)
+            anyEarly_ = anyEarly_ || e < 0.0;
+    }
     void setRecordArmed(bool armed) noexcept;
     void setRecordQuantize(model::QuantizeUnit q) noexcept { quantize_ = q; }
     void setPadStartsSequence(bool on) noexcept { padStarts_ = on; }
@@ -224,6 +239,9 @@ private:
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};
     double swing_ = 0.0; // in PPQ
+    std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
+    std::array<double, kTracks> early_ {}; // negative MIDI FX SHIFT per track, PPQ (≤ 0)
+    bool anyEarly_ = false;
     double sampleRate_ = base::kEngineRate;
     model::QuantizeUnit quantize_ = model::QuantizeUnit::Step; // PAD QUANTIZE default 1/16 (SEQ-042)
     bool armed_ = false, padStarts_ = false, startRequest_ = false;

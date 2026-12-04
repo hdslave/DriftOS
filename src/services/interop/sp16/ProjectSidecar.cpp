@@ -79,6 +79,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     if (! from.motion.empty())
         to.motion = from.motion;
     to.masterKeyFollow = from.masterKeyFollow;
+    to.midiFx = from.midiFx; // MIDI FX1–FX3: the stock format has no place for them
     if (model::lfo::extendedSpeed(from.lfo.speed))
         to.lfo.speed = from.lfo.speed;
     to.lfo.destination2 = from.lfo.destination2;
@@ -152,6 +153,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
     {
         auto& pattern = to.patterns[i];
         pattern.xfadeB = from.patterns[i].xfadeB;
+        pattern.midiFxOff = from.patterns[i].midiFxOff;
         for (const auto& lock : from.patterns[i].locks)
             if (nativeLock(lock.slot) ||
                 (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||

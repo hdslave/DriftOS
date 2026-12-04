@@ -4,6 +4,7 @@ app_module(engine
     SOURCES
         Engine.cpp
         EngineExchange.cpp
+        EngineMidiFx.cpp
         afs/AnalogFilterSlot.cpp
         fx/FxModel.cpp
         scene/SceneImage.cpp
@@ -39,6 +40,8 @@ app_module(engine
         mod/MotionPlayer.cpp
         mod/Ribbon.cpp
         notes/NoteRouter.cpp
+        notes/mfx/Kernels.cpp
+        notes/mfx/MidiFxStage.cpp
         parallel/ForkJoin.cpp
         notes/TrackSettings.cpp
         sources/SampleInstrument.cpp

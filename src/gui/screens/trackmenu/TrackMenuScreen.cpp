@@ -20,9 +20,15 @@
 //     its own, the sample's name follows in text-3) ends in a pencil. A tap on the row, or the rotary on it (after the
 //     MUTE MODE button) and a push, opens the TRACK NAME dialog (≤ 16 characters, empty = the sample's name again;
 //     the view track.name, one undo step). Every track type has the row.
+//   - MIDI FX (MIDI, AS-1 and PLUGIN tracks, the view midiFx.slots): the SEQUENCE card leaves room for three tiles
+//     MIDI FX1–FX3 (the slot's effect and its values in short; BYPASS; OFF while the current pattern plays the steps
+//     dry). The first tap binds the strip to the slot's values (gui/screens/midifx/MidiFxKnobs.h), the second opens the
+//     MIDI FX page on that slot (midiFx.select, track.midiFx); BYPASS mode: a tap toggles the slot's bypass.
 // v2: the FX slots, the sample overview and the recorded motion come through views (fx.slots, samples, motion), FX
 // bypass through the fx.toggleBypass command; the popups (track.type, the MIDI pickers) are opened by id.
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/midifx/MidiFxKnobs.h"
+#include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/trackmenu/TrackNameView.h"
@@ -69,6 +75,13 @@ constexpr int kCards = base::kKnobs + 1; // the longest module chain
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
+// With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
+constexpr RectF kSequenceMidiFx {48, 448, 560, 88};
+constexpr int kMidiFxSlots = params::midifx::kSlots;
+constexpr RectF midiFxTile(int slot) noexcept
+{
+    return {616 + 208 * static_cast<float>(slot), 448, 200, 88};
+}
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
@@ -216,13 +229,15 @@ constexpr int kAs1Programs = 99;
 
 // Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, the MUTE MODE button and the name row. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
-constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1, kLastItem = kNameItem;
-constexpr int kFocusOrder[] = {kMuteItem, kNameItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem, kMotionItem};
+constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1;
+constexpr int kMidiFx0 = kNameItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
+constexpr int kFocusOrder[] = {kMuteItem, kNameItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
+                               kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
 public:
-    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host)
+    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host)
     {
         if (host_ != nullptr)
         {
@@ -268,6 +283,12 @@ public:
             if (c.links & (1u << s))
                 ModuleCard::connector(dl, ctx, s, compactCards());
         sequence(dl, ctx, c.sequence);
+        if (const auto* v = midiFx())
+        {
+            drawnMidiFx_ = v->changes + 1;
+            for (int s = 0; s < kMidiFxSlots; ++s)
+                midiFxTileDraw(dl, ctx, *v, s);
+        }
         motionBar(dl, ctx, c.sequence, colour);
     }
 
@@ -279,21 +300,30 @@ public:
         if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
             mixerLevel() != drawnMixerLevel_ || host_->feeds().midi(st.selectedTrack) != drawnMidi_)
             return true;
+        if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
+            return true; // the MIDI FX tiles
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
         return v != nullptr && v->changes != pluginChanges_; // the plug-in's values on the strip
     }
 
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
-    const ColumnSpec* stripSpec(std::string_view key) const override { return knobs_.stripSpec(key); }
+    const ColumnSpec* stripSpec(std::string_view key) const override
+    {
+        return MidiFxKnobs::isKey(key) ? midiFxKnobs_.stripSpec(key) : knobs_.stripSpec(key);
+    }
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
+        if (midiFxKnobs_.stripColumn(c))
+            return;
         if (boundStrip_ == &kMidiMixStrip)
             midiMixReadout(*host_, column0, c, mixLabels_);
         else
             knobs_.stripColumn(column0, c);
     }
-    bool stripTurn(int column0, const ColumnSpec&, int detents, bool fine) override
+    bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (midiFxKnobs_.stripTurn(spec, detents, fine))
+            return true;
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
     }
 
@@ -360,7 +390,8 @@ private:
     RectF itemRect(int i) const noexcept
     {
         return i < kCard0          ? actionRect(i)
-               : i == kSeqItem    ? kSequence
+               : i == kSeqItem    ? sequenceRect()
+               : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
                : i == kNameItem   ? kNameHit
@@ -373,6 +404,8 @@ private:
             return false;
         if (i == kMuteItem || i == kNameItem)
             return true;
+        if (i >= kMidiFx0)
+            return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
         if (i == kSeqItem || i == kMotionItem)
@@ -423,6 +456,8 @@ private:
             return &kMuteModeStrip;
         if (i == kNameItem)
             return &kNameStrip;
+        if (i >= kMidiFx0)
+            return midiFxKnobs_.strip(i - kMidiFx0);
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
         if (isFx(cd.id))
             return fxStrip(fxSlot(cd.id));
@@ -469,12 +504,15 @@ private:
     {
         const auto key = fxKey();
         const StripSpec* plugin = pluginFocused() ? knobs_.strip() : nullptr;
-        if (focus_ == boundFocus_ && key == boundFx_ && plugin == boundPlugin_)
+        // A MIDI FX tile follows its slot (a new effect, SYNC / MODE): a new strip object (MidiFxKnobs).
+        const StripSpec* midi = focus_ >= kMidiFx0 && midiFx() != nullptr ? midiFxKnobs_.strip(focus_ - kMidiFx0) : nullptr;
+        if (focus_ == boundFocus_ && key == boundFx_ && plugin == boundPlugin_ && midi == boundMidiFx_)
             return;
         boundFocus_ = focus_;
         boundFx_ = key;
         boundPlugin_ = plugin;
-        boundStrip_ = plugin != nullptr ? plugin : stripOf(focus_);
+        boundMidiFx_ = midi;
+        boundStrip_ = plugin != nullptr ? plugin : (midi != nullptr ? midi : stripOf(focus_));
         host_->bindStrip(boundStrip_);
     }
     // UI-221: the bypass of a card (a parameter or an FX slot); empty = not bypassable. A MIDI / AS-1 track bypasses
@@ -518,6 +556,14 @@ private:
     }
     bool toggleBypass(int i)
     {
+        if (state().bypassMode && i >= kMidiFx0)
+        {
+            const auto* v = midiFx();
+            if (v == nullptr || v->slots[static_cast<std::size_t>(i - kMidiFx0)].type == 0)
+                return false;
+            host_->command({"midiFx.toggleBypass", i - kMidiFx0});
+            return true;
+        }
         if (! state().bypassMode || ! bypassable(i))
             return false;
         const auto id = bypassId(i);
@@ -548,6 +594,13 @@ private:
             askName();
             return;
         }
+        if (i >= kMidiFx0) // the MIDI FX page on this slot
+        {
+            host_->command({"midiFx.select", i - kMidiFx0});
+            if (host_->open("track.midiFx"))
+                s_returnFocus = i;
+            return;
+        }
         if (i < kCard0)
         {
             const auto& a = c.actions[static_cast<std::size_t>(i)];
@@ -568,6 +621,50 @@ private:
             opens = "plugin.select"; // nothing to show yet: the list
         if (! opens.empty() && host_->open(opens))
             s_returnFocus = i; // BACK returns with the focus on this module
+    }
+
+    // The MIDI FX tiles' view: MIDI, AS-1 and PLUGIN tracks (null: another type, or no app behind the screen).
+    const MidiFxSlotsView* midiFx() const
+    {
+        if (host_ == nullptr || (mode_ != 1 && mode_ != 3 && mode_ != kPluginMode) || ! chain().sequence)
+            return nullptr;
+        const auto* v = host_->viewAs<MidiFxSlotsView>(kMidiFxView);
+        return v != nullptr && v->takes ? v : nullptr;
+    }
+    RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+
+    // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
+    // warn at the right (the name in text-3 then); BYPASS mode: the dashed warn outline on a slot that holds an effect.
+    void midiFxTileDraw(DrawList& dl, const UiContext& ctx, const MidiFxSlotsView& v, int s) const
+    {
+        const auto& p = ctx.palette;
+        const auto r = midiFxTile(s);
+        const auto& slot = v.slots[static_cast<std::size_t>(s)];
+        const bool focused = focus_ == kMidiFx0 + s && state().stepHeld == 0;
+        const auto* d = params::midifx::def(slot.type);
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focused);
+        dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text2,
+                kMidiFxTitles[static_cast<std::size_t>(s)]);
+        if (d != nullptr && (slot.bypass || v.patternOff))
+            dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, p.warn,
+                    slot.bypass ? std::string_view("BYPASS") : std::string_view("OFF"));
+        const bool dim = d == nullptr || slot.bypass || v.patternOff;
+        dl.text(r.x + 16, r.y + 46, Align::Left, TextStyleId::BodyStrong, dim ? p.text3 : p.text1,
+                d == nullptr ? std::string_view("NONE") : d->rowName);
+        if (d != nullptr)
+        {
+            auto& text = midiFxSummary_[static_cast<std::size_t>(s)];
+            const int n = params::midifx::summary(text.data(), static_cast<int>(text.size()), d->type, slot.values);
+            if (n > 0)
+                dl.text(r.x + 16, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
+        }
+        if (state().bypassMode && d != nullptr)
+            ModuleCard::dashedRect(dl, r, p.warn);
+        if (focused)
+        {
+            draw::focusRing(dl, p, r, tk::radiusM);
+            ModuleCard::cornerTriangle(dl, r, p.accent);
+        }
     }
 
     // The selected track holds a plug-in in this scene (installed or not).
@@ -944,7 +1041,7 @@ private:
     void sequence(DrawList& dl, const UiContext& ctx, bool present) const
     {
         const auto& p = ctx.palette;
-        const auto r = kSequence;
+        const auto r = sequenceRect();
         if (! present)
         {
             ModuleCard::dashedRect(dl, r, p.border);
@@ -1026,9 +1123,13 @@ private:
 
     ScreenHost* host_;
     PluginKnobs knobs_;
+    MidiFxKnobs midiFxKnobs_;
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
     mutable std::uint32_t boundFx_ = 0;
     mutable const StripSpec* boundPlugin_ = nullptr;
+    mutable const StripSpec* boundMidiFx_ = nullptr;
+    mutable std::uint32_t drawnMidiFx_ = 0;
+    mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
     mutable const StripSpec* boundStrip_ = nullptr;
     mutable std::uint64_t pluginChanges_ = 0;
     mutable std::array<StripSpec, 2> fxStrips_ {};

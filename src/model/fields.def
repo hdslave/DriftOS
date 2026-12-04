@@ -196,6 +196,12 @@ APP_FIELD(MotionLane, points,  3, "")
 APP_FIELD(MotionLane, enabled, 4, "")
 APP_MODEL_END(MotionLane)
 
+APP_MODEL_STRUCT(MidiFxSlot)
+APP_FIELD(MidiFxSlot, type,   1, "")
+APP_FIELD(MidiFxSlot, values, 2, "")
+APP_FIELD(MidiFxSlot, bypass, 3, "")
+APP_MODEL_END(MidiFxSlot)
+
 APP_MODEL_STRUCT(Track)
 APP_FIELD(Track, type,        1, "track.type")
 APP_FIELD(Track, triggerMode, 2, "track.triggerMode")
@@ -225,6 +231,7 @@ APP_FIELD(Track, midi,       25, "")
 APP_FIELD(Track, plugin,     26, "")
 APP_FIELD(Track, motion,     27, "")
 APP_FIELD(Track, masterKeyFollow, 28, "track.masterKeyFollow")
+APP_FIELD(Track, midiFx,     29, "") // MIDI FX1–FX3
 APP_MODEL_END(Track)
 
 APP_MODEL_STRUCT(StepCell)
@@ -267,6 +274,7 @@ APP_FIELD(Pattern, xfadeB,     6, "") // XFADER (freesp16): the tracks in group 
 APP_FIELD(Pattern, loops,      7, "") // POLYMETER: each track's own loop and rate
 APP_FIELD(Pattern, follow,     8, "") // FOLLOW ACTIONS: the pattern's rule
 APP_FIELD(Pattern, trackFollow, 9, "") // FOLLOW ACTIONS: each track's rule
+APP_FIELD(Pattern, midiFxOff, 10, "") // MIDI FX OFF per track (FREEZE TO PATTERN)
 APP_MODEL_END(Pattern)
 
 APP_MODEL_STRUCT(SceneRouting)

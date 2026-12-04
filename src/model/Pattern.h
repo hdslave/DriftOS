@@ -70,6 +70,8 @@ struct Pattern
     TrackLoops loops {}; // POLYMETER: each track's own loop and rate
     FollowRule follow {};                                  // FOLLOW ACTIONS: after COUNT plays of the pattern
     std::array<FollowRule, base::kTracks> trackFollow {}; // … and per track: it plays another pattern's steps
+    // MIDI FX OFF (FREEZE TO PATTERN): this pattern's steps of these tracks pass their MIDI FX by (pads still use them).
+    std::array<bool, base::kTracks> midiFxOff {};
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 

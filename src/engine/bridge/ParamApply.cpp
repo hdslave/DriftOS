@@ -1,6 +1,7 @@
 #include "engine/bridge/ParamApply.h"
 
 #include "engine/Engine.h"
+#include "params/MasterKey.h"
 
 #include <cmath>
 
@@ -221,6 +222,12 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             e.sampling().setLimiter(on(v));
             return true;
         case ParamId::ProjectSwing: e.sequencer().setSwing(roundi(v)); return true;
+        case ParamId::ProjectMasterKey: // MIDI FX: the scale of PITCH / NOTE ECHO with SCALE ON
+        {
+            const int key = clampTo<int>(v, 0, params::masterKey::kLast);
+            e.midiFx().setKey(key == 0 ? -1 : params::masterKey::pitchClass(key), params::masterKey::minor(key));
+            return true;
+        }
         case ParamId::ProjectTempo:
             if (! (v > 0.0f))
                 return false;
