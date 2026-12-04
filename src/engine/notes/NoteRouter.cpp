@@ -83,6 +83,21 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
 {
     const int t = e.track;
     auto& latch = latch_[static_cast<std::size_t>(t)];
+    // A keyboard note (MIDI in on a note track) is held while its key is: gated, never latched, and refused when its
+    // Off could not be paired (a note track sends it until that Off).
+    if (pad < 0 && isNoteTrack(settings_[scene_][t].type))
+    {
+        const auto slot =
+            std::find_if(heldMidi_.begin(), heldMidi_.end(), [](const HeldMidi& h) { return h.noteId == kNoNote; });
+        if (slot == heldMidi_.end())
+            return false;
+        e.noteId = newNoteId();
+        e.gate = true;
+        if (! push(e))
+            return false;
+        *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
+        return true;
+    }
     if (settings_[scene_][t].triggerMode == TriggerMode::Toggle)
     {
         if (pad >= 0)
@@ -255,6 +270,30 @@ void NoteRouter::forgetMidiChannel(std::uint8_t port, std::uint8_t channel) noex
             heldMidi_[i] = {};
             pressuredMidi_ &= ~(std::uint64_t {1} << i);
         }
+}
+
+void NoteRouter::releaseMidiChannel(int frame, std::uint8_t port, std::uint8_t channel) noexcept
+{
+    for (std::size_t i = 0; i < heldMidi_.size(); ++i)
+    {
+        auto& h = heldMidi_[i];
+        if (h.noteId == kNoNote || h.port != port || h.channel != channel ||
+            ! isNoteTrack(settings_[scene_][h.track].type))
+            continue;
+        NoteEvent e {};
+        e.track = h.track;
+        e.frame = static_cast<std::uint8_t>(frame < 0 ? 0 : (frame >= kBlockFrames ? kBlockFrames - 1 : frame));
+        e.kind = NoteKind::Off;
+        e.source = NoteSource::Midi;
+        e.key = h.key;
+        e.channel = channel;
+        e.port = port;
+        e.semitones = h.semitones;
+        e.noteId = h.noteId;
+        pressuredMidi_ &= ~(std::uint64_t {1} << i);
+        h = HeldMidi {};
+        push(e);
+    }
 }
 
 void NoteRouter::midiPressure(std::uint8_t port, std::uint8_t channel, int key, std::uint8_t value) noexcept
@@ -514,6 +553,8 @@ void NoteRouter::process() noexcept
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
                                             && pads_.mode == PadMode::Scale));
+        else if (liveHits_ != nullptr && e.kind == NoteKind::Off && e.source == NoteSource::Midi)
+            liveHits_->onLiveRelease(e);
     }
     numApplied_ = numEvents_;
     numEvents_ = 0;

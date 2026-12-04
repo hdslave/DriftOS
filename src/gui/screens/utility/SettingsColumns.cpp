@@ -198,6 +198,8 @@ constexpr Setting kSettings[] = {
     integer("midi.syncPort", "SYNC PORT", 1, 8, 1),
     choice("midi.clockLoss", "CLOCK LOSS", lClockLoss, 0),
     choice("midi.clockWhileStopped", "CLOCK WHILE STOPPED", lOffOn, 0, Kind::Bool),
+    // A machine setting (not "midi.in.": the project does not store it): MIDI IN keys play MIDI / AS-1 tracks.
+    choice("midi.inToMidiTracks", "MIDI IN TO MIDI TRACKS", lOffOn, 1, Kind::Bool),
     integer("midi.outLatency", "OUTPUT LATENCY", 0, 100, 12, &formatMs),
     choice("midi.portIn", "IN", lOffOn, 1),
     choice("midi.portMode", "PORT MODE", lPortMode, 0),

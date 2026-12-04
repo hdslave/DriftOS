@@ -246,3 +246,20 @@ TEST_CASE("MidiHost: MIDI OUT MODE of the further ports and the IN switch")
     CHECK(r.host->ports().attached(1));
     CHECK_FALSE(r.host->wanted().portIn[1]);
 }
+
+TEST_CASE("MidiHost: MIDI IN TO MIDI TRACKS, a machine setting, reaches the engine and stays out of the project")
+{
+    Rig r;
+    r.start();
+    r.step();
+    CHECK(r.host->wanted().inToMidiTracks); // on by default
+    CHECK(r.midi().inToNoteTracks());
+    r.settings.set("midi.inToMidiTracks", 0, 0);
+    CHECK_FALSE(r.host->wanted().inToMidiTracks);
+    r.step();
+    CHECK_FALSE(r.midi().inToNoteTracks());
+    CHECK_FALSE(r.bus.canUndo()); // not a project edit
+    r.settings.set("midi.inToMidiTracks", 0, 1);
+    r.step();
+    CHECK(r.midi().inToNoteTracks());
+}

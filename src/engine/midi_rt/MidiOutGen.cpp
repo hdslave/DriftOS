@@ -12,6 +12,7 @@ namespace
 using model::LockSlot;
 constexpr int kCcPb = 128, kCcAt = 129; // the ON CHANGE cache's slots of pitch bend and aftertouch
 constexpr int kBendCentre = 8192;
+constexpr std::int64_t kHeldFrames = std::int64_t {1} << 40; // a MIDI IN key's note: ended by its Off, not by time
 constexpr std::uint8_t kChannelPressure = 1, kPolyPressure = 2;
 constexpr std::array<LockSlot, kCcSlots> kCcLocks {LockSlot::Cc1P3, LockSlot::Cc1P4, LockSlot::Cc1P5, LockSlot::Cc1P6,
                                                    LockSlot::Cc2P1, LockSlot::Cc2P2, LockSlot::Cc2P3, LockSlot::Cc2P4,
@@ -199,7 +200,10 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     const auto ended = static_cast<std::uint16_t>(audibleNoteMask_ & ~audible);
     for (std::uint32_t left = ended, t = 0; left != 0; ++t, left >>= 1)
         if (left & 1u)
-            outSched_.trackNotesOff(static_cast<int>(t));
+        {
+            outSched_.trackNotesOff(static_cast<int>(t)); // its MIDI IN keys too (they are the track's notes)
+            endKeyboardOut(static_cast<int>(t), false);
+        }
     if (ended != 0)
         for (auto& pad : padOutput_)
             if (pad.track >= 0 && ((ended >> pad.track) & 1u) != 0)
@@ -210,6 +214,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         if (mixerActive_)
             mixerSent_ = {};
         mixerActive_ = false;
+        endKeyboardOut(-1, true); // no output: a held key must not sound until its Off can no longer be sent
         return;
     }
 
@@ -231,7 +236,10 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         sendBankProgram(scene, mask, ports);
     }
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
+    {
+        endKeyboardOut(-1, true);
         return;
+    }
 
     mixerActive_ = true;
     sendMixer(scene, mask, ports);
@@ -244,6 +252,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {
             outSched_.trackNotesOff(t);
+            endKeyboardOut(t, false);
             for (auto& pad : padOutput_)
                 if (pad.track == t)
                     pad = {};
@@ -252,6 +261,11 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         auto* pad = e.source == notes::NoteSource::Pad && e.pad >= 0 && e.pad < base::kPads
                         ? &padOutput_[static_cast<std::size_t>(e.pad)] : nullptr;
         const std::int64_t at = blockStart_ + e.frame;
+        if (e.source == notes::NoteSource::Midi) // a MIDI IN key (MIDI IN TO MIDI TRACKS)
+        {
+            keyboardOut(e, scene, ports, at);
+            continue;
+        }
         if (pad != nullptr && pad->noteId == e.noteId &&
             (e.kind == notes::NoteKind::Pressure || e.kind == notes::NoteKind::Off))
         {
@@ -300,6 +314,71 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                         outSched_.note(static_cast<int>(p), ch, note, vel, at, length, t);
         if (pad != nullptr)
             *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
+    }
+}
+
+// A MIDI IN key on a MIDI / AS-1 track (MidiStage::keyboardNote): one note, the track's NOTE + the key's semitones
+// (key − 60), at the key's velocity on the track's OUT channel, held until the key's Off ends exactly what was sent.
+// The track's NOTE2–4, VELOCITY, LENGTH and CC values belong to its steps and pads; a key plays only what is played.
+void MidiStage::keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept
+{
+    // MIDI FX hook: a key joins the track's note stream here, as an On (note, velocity, channel, ports) and an Off of
+    // the same noteId; effects that rewrite or add notes run between this point and outSched_.
+    if (e.kind == notes::NoteKind::Off)
+    {
+        for (auto& k : keyOutput_)
+            if (k.track == e.track && k.noteId == e.noteId)
+            {
+                for (std::uint32_t m = k.ports, p = 0; m != 0; ++p, m >>= 1)
+                    if (m & 1u)
+                        outSched_.noteOff(static_cast<int>(p), k.channel, k.note, at);
+                k = {};
+            }
+        return;
+    }
+    if (e.kind != notes::NoteKind::On)
+        return;
+    const int t = e.track;
+    const auto& s = tracks_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(t)];
+    const int note = s.notes[0] + e.semitones;
+    if (note < 0 || note > 127) // lint-ok: the MIDI note range
+        return;
+    // Not sent when its Off could not be kept (the router's pairing limit rules a full table out): never a hung note.
+    const auto slot =
+        std::find_if(keyOutput_.begin(), keyOutput_.end(), [](const KeyOutput& k) { return k.track < 0; });
+    if (slot == keyOutput_.end())
+        return;
+    const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
+    for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
+        if (m & 1u)
+            outSched_.note(static_cast<int>(p), ch, note, e.velocity, at, kHeldFrames, t);
+    *slot = {e.noteId, t, static_cast<std::uint8_t>(ch), static_cast<std::uint8_t>(note), ports};
+}
+
+void MidiStage::endKeyboardOut(int track, bool send) noexcept
+{
+    for (auto& k : keyOutput_)
+    {
+        if (k.track < 0 || (track >= 0 && k.track != track))
+            continue;
+        for (std::uint32_t m = send ? k.ports : 0u, p = 0; m != 0; ++p, m >>= 1)
+            if (m & 1u)
+                outSched_.noteOff(static_cast<int>(p), k.channel, k.note, blockStart_);
+        k = {};
+    }
+}
+
+// The feedback guard's marks: every Control Change and Note On queued in this block (tracks, pads, keys, mixer, bank).
+void MidiStage::markSent() noexcept
+{
+    const MidiOutEvent* m = outSched_.pendingBegin();
+    for (int i = 0, n = outSched_.pendingCount(); i < n; ++i, ++m)
+    {
+        const int type = m->bytes[0] & 0xF0, ch = channelOf(m->bytes[0]);
+        if (type == 0xB0)
+            echo_.mark(EchoGuard::Kind::Cc, ch, m->bytes[1], m->bytes[2], m->frame);
+        else if (type == 0x90 && m->bytes[2] != 0)
+            echo_.mark(EchoGuard::Kind::NoteOn, ch, m->bytes[1], m->bytes[2], m->frame);
     }
 }
 
@@ -401,6 +480,8 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
             padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
             for (auto& pad : padOutput_)
                 pad.ports &= ~(1u << p);
+            for (auto& key : keyOutput_)
+                key.ports &= ~(1u << p);
             for (auto& track : mixerSent_)
                 for (auto& control : track)
                     control.ports &= ~(1u << p);
@@ -414,6 +495,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     {
         outSched_.allNotesOff(); // the hanging-note guard: stop (a restart stopped too)
         padOutput_ = {};
+        endKeyboardOut(-1, false);
     }
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);
@@ -425,6 +507,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
     clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)
         for (auto& track : mixerSent_)

@@ -49,7 +49,7 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
            sameRouting(a.routing, b.routing, a.own, b.own) && a.portIn == b.portIn && a.offsetNs == b.offsetNs &&
            a.tap == b.tap && a.pdjl == b.pdjl && a.pdjlMaster == b.pdjlMaster && a.pdjlMode == b.pdjlMode &&
            a.audioSync == b.audioSync && a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource &&
-           a.linkStartStop == b.linkStartStop;
+           a.linkStartStop == b.linkStartStop && a.inToMidiTracks == b.inToMidiTracks;
 }
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
@@ -235,6 +235,7 @@ MidiHost::Config MidiHost::wanted() const
     c.usbPort = 1;
     c.clockLoss = intOf(settings_, "midi.clockLoss");
     c.clockWhileStopped = intOf(settings_, "midi.clockWhileStopped") != 0;
+    c.inToMidiTracks = intOf(settings_, "midi.inToMidiTracks") != 0;
     c.pdjlMaster = intOf(settings_, "pdjl.master");
     c.pdjlMode = intOf(settings_, "pdjl.syncMode");
 
@@ -310,6 +311,8 @@ void MidiHost::apply(const Config& c)
         post(ControlId::MidiClockLoss, static_cast<float>(c.clockLoss));
     if (all || c.clockWhileStopped != old.clockWhileStopped)
         post(ControlId::MidiClockWhileStopped, 0, c.clockWhileStopped);
+    if (all || c.inToMidiTracks != old.inToMidiTracks)
+        post(ControlId::MidiInToMidiTracks, 0, c.inToMidiTracks);
     if (all || c.routing.unitOut != old.routing.unitOut)
         post(ControlId::MidiUnitOutPorts, static_cast<float>(c.routing.unitOut));
     if (all || ! sameRouting(c.routing, old.routing, c.own, old.own))
