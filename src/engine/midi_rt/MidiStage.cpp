@@ -291,6 +291,11 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     for (auto& key : keyOutput_)
         if (key.track >= 0)
             key.track = exchangedTrack(key.track, a, b);
+    for (int i = 0; i < numHeldFx_; ++i) // a MIDI FX chain's held notes: their Offs still find them
+    {
+        auto& h = heldFx_[static_cast<std::size_t>(i)];
+        h.track = static_cast<std::uint8_t>(exchangedTrack(h.track, a, b));
+    }
     outSched_.exchangeOwners(a, b);
 }
 

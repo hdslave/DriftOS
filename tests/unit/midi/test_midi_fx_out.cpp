@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 using engine::notes::NoteKind;
@@ -243,6 +244,35 @@ TEST_CASE("MIDI FX out: a negative SHIFT plays the steps early, a pattern's MIDI
     CHECK(on[0].bytes[1] == 67); // a pad still goes through the MIDI FX
 }
 
+TEST_CASE("MIDI FX out: a PLUGIN track's PATTERN OFF step ends on time: a later SHIFT does not hold it longer",
+          "[midifx][midi][plugin]")
+{
+    // The step's On and Off as the instrument gets them, with SHIFT +12 ticks in the slot or with no MIDI FX at all.
+    const auto played = [](bool shift) {
+        Fx d;
+        d.track().type = model::TrackType::Plugin;
+        d.pattern().length = 4;
+        d.step(1);
+        d.pattern().midiFxOff[0] = true;
+        if (shift)
+            d.slot(0, fxp::Type::Shift, {{fxp::shift::Ticks, 12}}); // half a step later, for what goes through it
+        Recorder rec(*d.r.e);
+        d.install();
+        d.r.e->setInstrument(0, 0, &rec);
+        d.play();
+        d.r.blocks(static_cast<int>(std::ceil(3.5 * kSps / engine::kBlockFrames)));
+        const auto ons = rec.of(NoteKind::On), offs = rec.of(NoteKind::Off);
+        d.r.e->setInstrument(0, 0, nullptr);
+        REQUIRE(ons.size() == 1);
+        REQUIRE(offs.size() == 1);
+        CHECK(offs[0].e.noteId == ons[0].e.noteId);
+        return std::pair {ons[0].frame - d.start, offs[0].frame - d.start};
+    };
+    const auto plain = played(false), dry = played(true);
+    CHECK(dry.first == plain.first);   // the step, on the grid
+    CHECK(dry.second == plain.second); // and its Off, after its own gate
+}
+
 TEST_CASE("MIDI FX out: STOP drops the queued notes and ends what sounds", "[midifx][midi]")
 {
     Fx f;
@@ -393,4 +423,226 @@ TEST_CASE("MIDI FX out: a MIDI IN key on a MIDI track plays through its chain on
     REQUIRE(off.size() == 1);
     CHECK(off[0].bytes[1] == 64);
     CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("MIDI FX out: a PLUGIN track's PATTERN OFF steps and their repeats end on the instrument, past an ARP",
+          "[midifx][midi][plugin]")
+{
+    const int retrig = GENERATE(0, 2);
+    CAPTURE(retrig);
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.pattern().length = 4;
+    f.step(1);
+    if (retrig > 1)
+        f.track().seq.retriggerCount = retrig; // RETRIGGER: the step's repeats
+    f.pattern().midiFxOff[0] = true;
+    f.slot(0, fxp::Type::Arp); // it would hold the step and drop its Off
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(std::ceil(3.0 * kSps / engine::kBlockFrames)));
+    const auto ons = rec.of(NoteKind::On), offs = rec.of(NoteKind::Off);
+    REQUIRE(ons.size() == static_cast<std::size_t>(retrig > 1 ? retrig : 1)); // the step (and its repeat), dry
+    REQUIRE(offs.size() == ons.size());                                       // each with its own Off
+    for (const auto& n : ons)
+    {
+        bool paired = false;
+        for (const auto& o : offs)
+            paired = paired || (o.e.noteId == n.e.noteId && o.frame > n.frame);
+        CHECK(paired);
+    }
+    f.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+    f.r.blocks(2);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("MIDI FX out: a held key ends when let go after its slot became ARP", "[midifx][midi][midi-in-tracks]")
+{
+    Fx f;
+    f.slot(0, fxp::Type::Velocity);
+    f.install();
+    f.r.blocks(1);
+    f.r.clear();
+    f.r.in(f.r.frame() + 1, {0x90, 64, 90});
+    f.r.blocks(2);
+    REQUIRE(f.ons().size() == 1);
+    f.slot(0, fxp::Type::Arp); // a scene switch to a scene with ARP does the same
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.blocks(2);
+    f.r.in(f.r.frame() + 1, {0x80, 64, 0});
+    f.r.blocks(2);
+    CHECK(f.r.sent(0x80).size() == 1);
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("MIDI FX out: a key let go while its SHIFTed start waits plays once, as long as it was held, and ends",
+          "[midifx][midi][midi-in-tracks]")
+{
+    const int how = GENERATE(0, 1, 2); // SHIFT to 0, the slot bypassed, another effect in the slot
+    CAPTURE(how);
+    Fx f;
+    f.slot(0, fxp::Type::Shift, {{fxp::shift::Ticks, 24}}); // one step later
+    f.install();
+    f.r.blocks(1);
+    f.r.clear();
+    f.r.in(f.r.frame() + 1, {0x90, 64, 90});
+    f.r.blocks(2);
+    REQUIRE(f.ons().empty()); // it waits a step
+    if (how == 0)
+        f.slot(0, fxp::Type::Shift, {{fxp::shift::Ticks, 0}});
+    else if (how == 1)
+        f.track().midiFx[0].bypass = true;
+    else
+        f.slot(0, fxp::Type::Velocity);
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.blocks(2);
+    f.r.in(f.r.frame() + 1, {0x80, 64, 0});
+    f.r.blocks(static_cast<int>(std::ceil(2.0 * kSps / engine::kBlockFrames)));
+    const auto on = f.ons();
+    const auto off = f.r.sent(0x80);
+    REQUIRE(on.size() == 1);
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].frame - on[0].frame == Catch::Approx(4 * engine::kBlockFrames).margin(engine::kBlockFrames));
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("MIDI FX out: a negative SHIFT adds to a negative OFF SET; the step still plays, that much early",
+          "[midifx][midi]")
+{
+    Fx f;
+    f.pattern().length = 4;
+    f.step(2);
+    f.track().seq.offset = -12;                              // half a step early …
+    f.slot(0, fxp::Type::Shift, {{fxp::shift::Ticks, -24}}); // … and one more step
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(std::ceil(3.5 * kSps / engine::kBlockFrames)));
+    const auto on = f.ons();
+    REQUIRE(on.size() == 1);
+    CHECK(std::abs(on[0].frame - (f.start + static_cast<std::int64_t>(0.5 * kSps))) <= 1);
+}
+
+TEST_CASE("MIDI FX out: OUT NOTE/CC off or no output port ends a key's held chain note", "[midifx][midi][midi-in-tracks]")
+{
+    const bool noPort = GENERATE(false, true);
+    CAPTURE(noPort);
+    Fx f;
+    f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    f.install();
+    f.r.blocks(1);
+    f.r.clear();
+    f.r.in(f.r.frame() + 1, {0x90, 64, 90});
+    f.r.blocks(2);
+    REQUIRE(f.ons().size() == 1);
+    if (noPort)
+        f.r.e->midi().setUnitOutPorts(0);
+    else
+        f.r.e->midi().setEnable(true, engine::midi_rt::Enable::NoteCc, false);
+    f.r.blocks(2);
+    CHECK(f.r.sent(0x80).size() == 1);
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("MIDI FX out: a track exchange moves a chain's queued notes and a held key's chain with its track",
+          "[midifx][midi][track-exchange]")
+{
+    const bool held = GENERATE(false, true);
+    CAPTURE(held);
+    Fx f;
+    f.track(1).type = model::TrackType::Midi;
+    f.track(1).midi.length = 1.0;
+    if (held)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}}); // a MIDI IN key held through PITCH
+    else
+        f.slot(0, fxp::Type::Echo, {{fxp::echo::Time, 6}, {fxp::echo::Repeats, 3}}); // a pad's echoes still to come
+    f.install();
+    f.play();
+    f.r.blocks(2);
+    f.r.clear();
+    if (held)
+        f.r.in(f.r.frame() + 1, {0x90, 64, 90});
+    else
+        f.r.press(0, 0);
+    f.r.blocks(2);
+    REQUIRE(f.ons().size() == 1);
+    CHECK((f.ons()[0].bytes[0] & 0x0F) == 0); // track 1's channel
+    if (!held)
+        REQUIRE(f.r.e->midiFx().chain(0).pending());
+
+    // What the bridge applies (bridge/TrackExchange.h): the engine's exchange, then the scene's new image.
+    std::swap(f.track(0), f.track(1));
+    f.r.e->exchangeTracks(0, 0, 1);
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.blocks(1);
+    if (!held)
+    {
+        CHECK(f.r.e->midiFx().chain(1).pending()); // the echoes go on from where the track now is …
+        CHECK_FALSE(f.r.e->midiFx().chain(0).pending());
+    }
+    else
+    {
+        auto& mixer = f.r.e->mixer(); // the track now in the first place goes silent: the moved key is not its note
+        auto strip = mixer.strip(0, 0);
+        strip.mute = true;
+        mixer.setStrip(0, 0, strip, 0);
+        f.r.blocks(2);
+        CHECK(f.r.sent(0x80).empty());
+        f.r.in(f.r.frame() + 1, {0x80, 64, 0});
+    }
+    f.r.blocks(static_cast<int>(std::ceil(12.0 * kSps / engine::kBlockFrames)));
+    const auto on = f.ons();
+    if (held)
+    {
+        REQUIRE(f.r.sent(0x80).size() == 1); // … and the key's Off goes through the chain that started its note
+        CHECK(f.r.sent(0x80)[0].bytes[1] == on[0].bytes[1]);
+    }
+    else
+    {
+        REQUIRE(on.size() == 4);
+        for (std::size_t i = 1; i < on.size(); ++i)
+            CHECK((on[i].bytes[0] & 0x0F) == 1); // … on the channel of the place it moved to
+    }
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+    CHECK_FALSE(f.r.e->midiFx().chain(0).pending());
+    CHECK_FALSE(f.r.e->midiFx().chain(1).pending());
+}
+
+TEST_CASE("MIDI FX out: a track exchange ends a PLUGIN chain note on the instrument that moved with its track",
+          "[midifx][midi][plugin][track-exchange]")
+{
+    Fx f;
+    f.track(0).type = model::TrackType::Plugin;
+    f.track(1).type = model::TrackType::Plugin;
+    f.pattern().length = 4;
+    f.step(0);
+    f.slot(0, fxp::Type::Ratchet, {{fxp::ratchet::Repeats, 2}, {fxp::ratchet::Span, 1}});
+    Recorder a(*f.r.e), b(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &a);
+    f.r.e->setInstrument(0, 1, &b);
+    f.play();
+    f.r.blocks(2);
+    REQUIRE(a.of(NoteKind::On).size() == 1); // the first hit sounds; the chain ends it after its length
+    REQUIRE(a.of(NoteKind::Off).empty());
+
+    std::swap(f.track(0), f.track(1));
+    f.r.e->exchangeTracks(0, 0, 1);
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.blocks(static_cast<int>(0.9 * kSps / engine::kBlockFrames)); // up to the next step
+    const auto ons = a.of(NoteKind::On), offs = a.of(NoteKind::Off);
+    REQUIRE(ons.size() == 2); // the second hit, from the chain that moved
+    for (const auto& n : ons)
+    {
+        bool paired = false;
+        for (const auto& o : offs)
+            paired = paired || (o.e.noteId == n.e.noteId && o.frame > n.frame);
+        CHECK(paired);
+    }
+    CHECK(b.got.empty()); // the other track's instrument gets none of it
+    f.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+    f.r.blocks(2);
+    f.r.e->setInstrument(0, 0, nullptr);
+    f.r.e->setInstrument(0, 1, nullptr);
 }

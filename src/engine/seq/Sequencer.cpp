@@ -204,7 +204,7 @@ Sequencer::PendingOff Sequencer::heapPop() noexcept
     return offs_[static_cast<std::size_t>(--numOffs_)];
 }
 
-bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router) noexcept
+bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept
 {
     notes::NoteEvent e {};
     e.track = static_cast<std::uint8_t>(track & kTrackMask);
@@ -212,6 +212,7 @@ bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRo
     e.source = notes::NoteSource::Sequencer;
     e.frame = static_cast<std::uint8_t>(std::clamp(frame, 0, kBlockFrames - 1));
     e.noteId = noteId;
+    e.dry = dry;
     if (router.push(e))
     {
         ++pushed_;
@@ -221,9 +222,9 @@ bool Sequencer::pushOff(int track, std::int32_t noteId, int frame, notes::NoteRo
     return false;
 }
 
-void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router) noexcept
+void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, notes::NoteRouter& router, bool dry) noexcept
 {
-    if (at < clock_ && pushOff(track, noteId, static_cast<int>(at - blockStart_), router))
+    if (at < clock_ && pushOff(track, noteId, static_cast<int>(at - blockStart_), router, dry))
         return; // inside this block
     if (at < clock_)
         at = clock_; // refused: retried at the next block start
@@ -231,15 +232,15 @@ void Sequencer::scheduleOff(int track, std::int32_t noteId, std::int64_t at, not
     {
         const PendingOff first = heapPop(); // the earliest one goes now: never lose an Off
         ++offsForced_;
-        if (! pushOff(first.track, first.noteId, 0, router))
+        if (! pushOff(first.track, first.noteId, 0, router, first.dry))
             heapPush(first); // the router is full too: this one waits (the new one replaces nothing)
         if (numOffs_ == kMaxPendingOffs)
         {
-            pushOff(track, noteId, kBlockFrames - 1, router); // no room at all: end it with this block
+            pushOff(track, noteId, kBlockFrames - 1, router, dry); // no room at all: end it with this block
             return;
         }
     }
-    heapPush({at, noteId, static_cast<std::uint8_t>(track & kTrackMask)});
+    heapPush({at, noteId, static_cast<std::uint8_t>(track & kTrackMask), dry});
 }
 
 void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept
@@ -248,7 +249,7 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
     {
         const PendingOff& o = offs_[0];
         const int frame = all ? 0 : static_cast<int>(o.at > blockStart_ ? o.at - blockStart_ : 0);
-        if (! pushOff(o.track, o.noteId, frame, router))
+        if (! pushOff(o.track, o.noteId, frame, router, o.dry))
             return; // the router is full: the rest go at the next block start
         heapPop();
     }
@@ -436,8 +437,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
     // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
     const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
-    int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq - early) / kStepPpq));
-    int nHi = static_cast<int>(std::ceil((hi - w.start + kStepPpq) / kStepPpq)); // exclusive
+    int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq) / kStepPpq));
+    int nHi = static_cast<int>(std::ceil((hi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
     const int nMin = w.first ? 0 : -len; // nothing fires before the run's first pass; else the previous pass's tail
     if (nLo < nMin)
         nLo = nMin;
@@ -519,7 +520,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (gate > 0.0f)
             {
                 const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router);
+                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
             }
         }
     }

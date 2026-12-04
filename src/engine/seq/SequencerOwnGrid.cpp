@@ -169,7 +169,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             if (gate > 0.0f)
             {
                 const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);
-                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router);
+                scheduleOff(t, e.noteId, blockStart_ + frame + (frames < 1 ? 1 : frames), router, dry);
             }
         }
     }

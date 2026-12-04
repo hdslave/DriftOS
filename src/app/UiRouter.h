@@ -134,6 +134,7 @@ private:
         int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
         unsigned lockEnds(std::string_view key) const override;
         void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
+        void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode) override;
         bool columnDisabled(std::string_view key, std::uint16_t scope) const override;
         bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
         std::uint32_t liveSerial() const override; // the sum of every layer's

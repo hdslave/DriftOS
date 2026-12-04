@@ -322,6 +322,25 @@ TEST_CASE("MIDI IN keys on a MIDI track: the keys of one step are its chord, lou
     CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr);
 }
 
+TEST_CASE("MIDI IN keys outside NOTE's range (0–119) are not recorded", "[midi-in-tracks]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    project->scenes[0].tracks[2].type = model::TrackType::Midi;
+    project->scenes[0].tracks[2].midi.notes[0] = 60;
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(key(2, 4, 90, 65), 0, 0)); // key 125: NOTE 125
+    REQUIRE(rec.onEvent(key(2, 5, 90, -61), 0, 0)); // NOTE −1
+    CHECK(rec.recorded() == 0);
+    CHECK(cell(bus, 0, 0, 2, 4).trig == model::Trig::Off);
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiNote) == nullptr);
+    CHECK(lockOf(bus, 2, 5, LockSlot::MidiNote) == nullptr);
+    REQUIRE(rec.onEvent(key(2, 4, 90, 59), 0, 0)); // NOTE 119: the top one fits
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == 119.0);
+    CHECK(rec.recorded() == 1);
+}
+
 TEST_CASE("MIDI IN keys on an AS-1 track keep the latest key; on a sample track they stay a pitched hit",
           "[midi-in-tracks]")
 {
@@ -525,6 +544,25 @@ TEST_CASE("MOTION RECORD: a move resumed far on leaves what lies between; stoppi
     CHECK_FALSE(rec.motionMove(heard(2.0), 3, "no.such.key", 10, 400));
     CHECK(lives == 0);
     CHECK(points(bus, 4, "track.pan").empty());
+}
+
+TEST_CASE("MOTION RECORD: STOP before the feed stops keeps a held move's end in the pass's one undo step", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    putPoint(bus, 3, "track.pan", 6.0, 60);
+    const Points before = points(bus, 3, "track.pan");
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.pan", -20, 0));
+    frame(rec, 2.5, 30); // held
+    rec.update(true, false); // STOP: the transport state first …
+    rec.motionFrame(nullptr, 50); // … the feed a frame later
+    rec.update(true, false);
+    CHECK(sorted(points(bus, 3, "track.pan")) == Points {{2.0, -20}, {2.5, -20}, {6.0, 60}});
+    CHECK(rec.motionMoves() == 0);
+    CHECK(bus.undoLabel() == "RECORD");
+    REQUIRE(bus.undo()); // the whole pass, its held end included
+    CHECK(points(bus, 3, "track.pan") == before);
 }
 
 TEST_CASE("eraseMotionSpan: the points in a span go and come back in their places", "[motion]")

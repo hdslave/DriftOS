@@ -29,7 +29,7 @@ void write(model::Scene& sc, Flag flag, const Layers& l) noexcept
 }
 
 // Both layers of one flag of a scene, as one exact undo step. The tracks' own flags reach the engine as parameters, the
-// patterns' masks with the scene image.
+// patterns' masks as masks alone (Structure::Masks: the scene is not installed again, so its FX locks and voices go on).
 class SetLayers final : public edit::Command
 {
 public:
@@ -52,8 +52,8 @@ public:
             if ((tracks_ >> t & 1u) != 0)
                 c.add(edit::ParamChange {id, base::Scope::ofTrack(scene, base::TrackIndex {t})});
         for (int q = 0; q < base::kPatterns; ++q)
-            if ((patterns_ >> q & 1u) != 0) // the pattern's masks live in the scene image
-                c.add(edit::StructuralChange {edit::Structure::Pattern, base::Scope::ofScene(scene),
+            if ((patterns_ >> q & 1u) != 0)
+                c.add(edit::StructuralChange {edit::Structure::Masks, base::Scope::ofScene(scene),
                                               base::PatternIndex {q}});
     }
     std::size_t sizeBytes() const override { return sizeof(*this) + label_.capacity(); }

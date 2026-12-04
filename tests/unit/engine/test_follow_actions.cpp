@@ -1,7 +1,7 @@
 // FOLLOW ACTIONS (engine/seq/FollowCore.h, FollowPlayer.h): the rules' arithmetic, and the player on the switcher +
 // chain + sequencer rig — switches land on the pass end, STOP lets nothing of the next pass sound, CHANCE repeats with
-// the seed, chains count as one, song mode and the user's requests go first, scene rules, and track rules that play
-// another pattern's steps.
+// the seed, chains count as one, song mode and the user's requests go first, scene rules, track rules that play
+// another pattern's steps (back to its own in song mode), and counts that start again with every pattern change.
 #include "SeqRig.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -322,6 +322,64 @@ TEST_CASE("follow: a track's rule plays another pattern's steps until the patter
     REQUIRE(on.size() == 5);
     CHECK(on[3].frame == frameOf(13.0)); // still pattern 2's step 5 in pattern 1's last pass
     CHECK(on[4].frame == frameOf(18.0)); // pattern 3's own step 9
+}
+
+TEST_CASE("follow: song mode puts every track back on its own steps", "[follow][tracks]")
+{
+    FollowRig r;
+    auto a = pattern(16, 0, {0});
+    a.trackFollow[0] = rule(FollowAction::Next, 1);
+    auto b = pattern(16, 0, {4}); // lint-ok: steps
+    r.setPattern(0, 0, a);
+    r.setPattern(0, 1, b);
+    r.clock.play();
+    r.runTo(10.0);
+    REQUIRE(r.seq.trackSource(0) == 1); // pattern 2's steps since the pass end at 4
+    r.songMode = true;
+    r.runTo(15.0);
+    CHECK(r.seq.trackSource(0) == -1);
+    const auto on = r.of(NoteKind::On, 0);
+    REQUIRE(on.size() == 4);
+    CHECK(on[2].frame == frameOf(9.0));
+    CHECK(on[3].frame == frameOf(12.0)); // its own step 1, not pattern 2's step 5 at 13
+}
+
+TEST_CASE("follow: a START while running (MIDI clock) puts every track back on its own steps", "[follow][tracks]")
+{
+    FollowRig r;
+    auto a = pattern(16, 0, {0});
+    a.trackFollow[0] = rule(FollowAction::Next, 1);
+    auto b = pattern(16, 0, {4}); // lint-ok: steps
+    r.setPattern(0, 0, a);
+    r.setPattern(0, 1, b);
+    r.clock.play();
+    r.runTo(10.0);
+    REQUIRE(r.seq.trackSource(0) == 1); // pattern 2's steps since the pass end at 4
+    const auto before = r.of(NoteKind::On, 0).size();
+    const std::int64_t restart = r.clock.block * engine::kBlockFrames;
+    r.clock.play(); // from the top again, with no stop in between
+    r.runTo(0.5);
+    CHECK(r.seq.trackSource(0) == -1);
+    const auto on = r.of(NoteKind::On, 0);
+    REQUIRE(on.size() == before + 1);
+    CHECK(on.back().frame == restart); // its own step 1, not pattern 2's step 5 a quarter later
+}
+
+TEST_CASE("follow: a pattern that plays shorter than a pass still starts the counts again", "[follow]")
+{
+    FollowRig r;
+    r.patternsWithSteps(3, {rule(FollowAction::Next, 2)});
+    r.sw.setUnit(es::SwitchUnit::Beat);
+    r.clock.play();
+    r.runTo(4.5);
+    REQUIRE(r.follow.plays() == 1); // pattern 1's first pass ended at 4
+    r.sw.request(0, 1); // pattern 2 from 5 …
+    r.runTo(5.5);
+    r.sw.request(0, 0); // … and pattern 1 again from 6: it counts from 1
+    r.runTo(14.5);
+    // 6 → 10 is its first pass, 10 → 14 its second: NEXT at 14, not at 10.
+    CHECK(r.patterns() == std::vector<int> {0, 0, 1, 0, 0, 1});
+    CHECK(r.passes.back().start == Catch::Approx(14.0));
 }
 
 TEST_CASE("follow: the engine runs it in its transport step (NEXT, then STOP)", "[follow][engine]")

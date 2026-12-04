@@ -177,4 +177,25 @@ TEST_CASE("app: a WAVE track's table is built off the audio thread, installed, s
     settle();
     CHECK(e.waveTable(0, 0) == nullptr);
     CHECK(e.waveTable(0, 1) != nullptr);
+    // A step lock of TIME STRETCH = WAVE in any pattern of the scene plays WAVE: its track needs the table too.
+    auto& locks = project->scenes[0].patterns[3].locks;
+    locks.push_back({5, 0, model::LockSlot::Stretch, static_cast<double>(model::StretchMode::Grain)});
+    settle();
+    CHECK(e.waveTable(0, 0) == nullptr); // a GRAIN lock needs none
+    locks.back().value = static_cast<double>(model::StretchMode::Wave);
+    settle();
+    CHECK(e.waveTable(0, 0) != nullptr);
+    locks.clear();
+    settle();
+    CHECK(e.waveTable(0, 0) == nullptr);
+    // So does a recorded lane of TIME STRETCH that reaches WAVE.
+    model::MotionLane lane;
+    lane.param = "playback.stretch";
+    lane.points = {{0.0, 0.0, {}}, {8.0, static_cast<double>(model::StretchMode::Wave), {}}};
+    project->scenes[0].tracks[0].motion.push_back(lane);
+    settle();
+    CHECK(e.waveTable(0, 0) != nullptr);
+    project->scenes[0].tracks[0].motion.clear();
+    settle();
+    CHECK(e.waveTable(0, 0) == nullptr);
 }

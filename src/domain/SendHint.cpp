@@ -68,9 +68,15 @@ Monitor::Hint Monitor::poll(const model::Project& p, int scene, int selected, in
         auto& last = last_[static_cast<std::size_t>(t)];
         if (key == last)
             continue;
+        if (! key.empty())
+        {
+            if (hint.track < 0)
+                hint = {t, key, 0};
+            else if (key != hint.reason)
+                continue; // another reason: told at the next poll
+            hint.tracks = static_cast<std::uint16_t>(hint.tracks | 1u << t);
+        }
         last = key;
-        if (!key.empty() && hint.track < 0)
-            hint = {t, key};
     }
     return hint;
 }

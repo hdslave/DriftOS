@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace app::track
 {
@@ -50,7 +51,11 @@ struct SendHintPart
         if (hint.track < 0)
             return;
         auto text = domain::sendhint::message(hint);
-        APP_LOG_INFO("send", "track %d: SEND AMOUNT is modulated but the send is not heard (%.*s)", hint.track + 1,
+        std::string tracks;
+        for (int t = 0; t < base::kTracks; ++t)
+            if (((hint.tracks >> t) & 1u) != 0)
+                tracks += (tracks.empty() ? "" : ",") + std::to_string(t + 1);
+        APP_LOG_INFO("send", "track %s: SEND AMOUNT is modulated but the send is not heard (%.*s)", tracks.c_str(),
                      static_cast<int>(hint.reason.size()), hint.reason.data());
         if (sh.ctx.host == nullptr)
             return;

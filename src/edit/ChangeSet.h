@@ -41,6 +41,7 @@ enum class Structure : std::uint8_t
     Ribbon,       // touch strip user sets
     MidiSettings, // MIDI channels and filters
     MidiLearn,    // learnt controls
+    Masks,        // a pattern's track mute / solo masks only (MUTE / SOLO MEMORY): set without installing the scene
 };
 
 struct StructuralChange

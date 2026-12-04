@@ -256,3 +256,29 @@ TEST_CASE("motion.takeOver: a lane taken over with REC off rests until its pass 
     CHECK(player.midiRows(4) == 0u);
     player.install(0, 0, nullptr);
 }
+
+TEST_CASE("motion.midi: in the block of a pass start a MIDI row takes the lane's value at that start", "[engine][motion]")
+{
+    model::Scene scene;
+    scene.patterns[0].length = 16; // lint-ok: a 16-step pattern (4 quarters)
+    scene.tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 0.0, {}}, {16.0, 127.0, {}}}));
+    SetPtr set {buildMotion(scene, 0)};
+    REQUIRE(set != nullptr);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    const auto cc2At = [&](double ppq) {
+        {
+            base::rt::ScopedRealtimeThread rt;
+            player.process(playingAt(ppq), timing, matrix);
+        }
+        int v = -1;
+        REQUIRE(player.midiValue(4, ParamId::Cc2P1Value, v));
+        return v;
+    };
+    CHECK(cc2At(3.0) == 95);  // mid-pass: the lane where the block starts
+    CHECK(cc2At(3.995) == 0); // the wrap is inside the block: step 1's value, not the end's
+    timing.patternStartPpq = 8.0; // a switch's boundary ahead of the block start: the new pass's first value
+    CHECK(cc2At(7.995) == 0);
+}

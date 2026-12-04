@@ -144,13 +144,48 @@ TEST_CASE("send hint: the monitor tells each change once, and again after a proj
     h = m.poll(*p, 0, 11, kHeld);
     CHECK(h.track == 11);
     CHECK(m.poll(*p, 0, 11, kHeld).track < 0);
-    h = m.poll(*p, 0, 11, kAll); // every other track is new; the first is reported
+    h = m.poll(*p, 0, 11, kAll); // every other track is new: all told at once
     CHECK(h.track == 0);
-    CHECK(m.poll(*p, 0, 11, kAll).track < 0); // the rest changed in the same poll: not repeated
+    CHECK(h.tracks == (0xFFFFu & ~(1u << 11)));
+    CHECK(sh::message(h) == "15 tracks SEND mod silent: SEND RETURN is 0");
+    CHECK(m.poll(*p, 0, 11, kAll).track < 0); // not repeated
+}
+
+TEST_CASE("send hint: tracks that turn silent in one poll are told together", "[send-hint]")
+{
+    auto p = heard();
+    sh::Monitor m;
+    track(*p, 1).lfo.destination = "send.amount";
+    track(*p, 4).lfo.envelopeDestination = "send.amount";
+    track(*p, 6).lfo.destination2 = "send.amount";
+    track(*p, 6).send.postFader = true;
+    CHECK(m.poll(*p, 0, 0, kHeld).track < 0);
+    track(*p, 6).volume = 0;                              // track 7: POST tap, VOLUME 0 …
+    p->scenes[0].routing.fxMode = model::FxMode::Master; // … and FX MODE first for all three
+    auto h = m.poll(*p, 0, 0, kHeld);
+    CHECK(h.track == 1);
+    CHECK(h.tracks == (1u << 1 | 1u << 4 | 1u << 6));
+    CHECK(sh::message(h) == "3 tracks SEND mod silent: FX MODE is MASTER");
+    p->scenes[0].routing.fxMode = model::FxMode::Both;
+    h = m.poll(*p, 0, 0, kHeld); // FX MODE back: track 7 is still silent, for its own reason
+    CHECK(h.track == 6);
+    CHECK(h.tracks == 1u << 6);
+    CHECK(h.reason == sh::kPostVolumeZero);
+
+    p->scenes[0].routing.fxMode = model::FxMode::Master;
+    track(*p, 6).send.postFader = false;
+    track(*p, 6).volume = 100;
+    h = m.poll(*p, 0, 0, kHeld); // all three again (track 7 changes reason)
+    CHECK(h.tracks == (1u << 1 | 1u << 4 | 1u << 6));
+    CHECK(h.reason == sh::kFxModeMaster);
+    CHECK(m.poll(*p, 0, 0, kHeld).track < 0);
 }
 
 TEST_CASE("send hint: every message stays short", "[send-hint]")
 {
     for (const auto reason : sh::kReasons)
+    {
         CHECK(sh::message({15, reason}).size() <= 45); // the toast's width: the snapshot test measures it
+        CHECK(sh::message({0, reason, 0xFFFF}).size() <= 45);
+    }
 }

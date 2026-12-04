@@ -258,3 +258,30 @@ TEST_CASE("plate import: a sidecar hashed while an insert Reverb read as REVERB 
     CHECK(restored->scenes[0].tracks[0].name == "KEEP");
     CHECK(restored->scenes[0].tracks[0].insertFx[0].type == EffectType::PlateReverb);
 }
+
+TEST_CASE("plate import: a sidecar written before the plate gives a stock insert \"Reverb\" back as REVERB",
+          "[services][interop][plate-reverb]")
+{
+    namespace cbor = services::store::cbor;
+    const bool older = GENERATE(false, true);
+    CAPTURE(older);
+    const auto stock = stockTree(); // as hdslaveOS wrote its insert REVERB then: "Reverb" with its knobs
+    auto p = importOf(stock);
+    p->scenes[0].tracks[0].name = "KEEP";
+    auto made = makeProjectSidecar(*p, stock);
+    REQUIRE(made);
+    auto decoded = cbor::decode(made.value());
+    REQUIRE(decoded);
+    if (older)
+        decoded.value().set("plateReverb", cbor::Value(false)); // as before the plate was read
+    const auto sidecar = cbor::encode(decoded.value());
+
+    auto restored = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar, stock, *restored));
+    CHECK(restored->scenes[0].tracks[0].name == "KEEP");
+    const auto& fx1 = restored->scenes[0].tracks[0].insertFx[0];
+    CHECK(fx1.type == (older ? EffectType::Reverb : EffectType::PlateReverb));
+    CHECK(fx1.params == kFx1);
+    CHECK(restored->scenes[0].tracks[0].insertFx[1].type == EffectType::Chorus);
+    CHECK(restored->scenes[0].sendFx.type == EffectType::Reverb);
+}

@@ -209,6 +209,10 @@ private:
     std::vector<std::unique_ptr<Command>> children_;
 };
 
+// Edits made by one gesture as one undo step: null for none, the edit itself for one, else a group under the first
+// one's label.
+std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits);
+
 // What the bus does with every command: its inverse against the state before it, then apply (groups child by child).
 std::unique_ptr<Command> applyAndInvert(Command&, model::Project&);
 

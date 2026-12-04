@@ -1,8 +1,8 @@
 // ANIMATED FX ICONS (UTILITY › DISPLAY, ON by default; gui/screens/trackmenu/FxIconMotion.h, gui/widgets/EffectIcon.h
 // IconMotion): the still pose draws every icon exactly as before; a pose moves and lights the icon's own primitives;
 // the rate and depth follow the effect's page; the TRACK MENU's FX cards move while the track plays or within half a
-// second of it sounding, at most 20 poses a second, and stay still with the setting OFF, a bypassed effect or an idle
-// track.
+// second of it sounding (a pad press, or a step or note the engine's feed reports), at most 20 poses a second, and
+// stay still with the setting OFF, a bypassed effect or an idle track.
 #include "snapshot/Fixture.h"
 
 #include "gui/screens/effects/FxView.h"
@@ -296,6 +296,22 @@ TEST_CASE("fx icon motion: a hit moves the icon for half a second; the panel wak
     CHECK(menu.fx.shell->dirty(30600)); // half a second on: once more, to draw it still
     CHECK(sameFrame(menu.card(30600), still));
     CHECK_FALSE(menu.fx.shell->dirty(30700));
+}
+
+TEST_CASE("fx icon motion: a step or MIDI note the engine reports moves the icon as a pad press does",
+          "[snapshot][fxicons]")
+{
+    Menu menu;
+    const auto still = menu.card(30000);
+    gui::MeterSnapshot m;
+    m.trackPeak[0] = {1.0f, 1.0f}; // track 1 sounds with the transport stopped: no pad pressed
+    menu.fx.shell->feeds().supply(m, {});
+    menu.card(30020);
+    const auto hit = menu.card(30060);
+    CHECK_FALSE(sameFrame(hit, still));
+    CHECK_FALSE(sameFrame(menu.card(30300), hit));
+    menu.fx.shell->feeds().supply(gui::MeterSnapshot {}, {});
+    CHECK(sameFrame(menu.card(30700), still)); // half a second on: still again
 }
 
 TEST_CASE("fx icon motion: still with the setting OFF, a bypassed effect or no effect", "[snapshot][fxicons]")

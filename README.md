@@ -29,18 +29,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## Plug-in tracks, effects, and workflow
 
-- **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on
-  tracks and CLAP effects in FX1, FX2, FX3, SEND and MASTER, their parameters on the encoders, PRESETS with user presets,
-  and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
+- **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on tracks
+  and CLAP effects in FX1, FX2, FX3, SEND and MASTER, their parameters on the encoders, PRESETS with user presets, and
+  RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
-- **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's [LiveSP16](https://github.com/labestiaroot/livesp16).
-  LV2 instruments and effects appear in the existing PLUGIN selectors. On the SP-16, new assignments are checked
-  against the audio load and active plug-in limit.
+- **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
+  [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
+  selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
 - **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
-  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in
-  FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3 and 4.
-  Both pages are saved in native projects.
+  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in FX1,
+  FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3
+  and 4. Both pages are saved in native projects.
 - **PLATE REVERB** from tristantinus's SP-16 APP, ported with the author's permission: a plate reverb beside REVERB
   in FX1, FX2, FX3, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
   glides, and the plate goes quiet on its own once its input and tail fall silent. An SP-16 APP project's track insert
@@ -53,21 +53,20 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
   MIDI CC 110–115 control FX3. Incoming channel and poly pressure on held MIDI notes feed the track's aftertouch routes.
 - **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero
-  crossings, and trim to a new copy with rebased slices and region locks. Open CHOP from FILES or BROWSE to export equal,
-  BPM-grid, transient, or manually timed cuts to the Samples library. CHOP retains 16-bit and 24-bit PCM and exports
-  MP3 slices as 24-bit WAV. In **EDIT SLICES → WAVEFORM**, tap SELECT and touch a slice, or turn the selector.
+  crossings, and trim to a new copy with rebased slices and region locks. Open CHOP from FILES or BROWSE to export
+  equal, BPM-grid, transient, or manually timed cuts to the Samples library. CHOP retains 16-bit and 24-bit PCM and
+  exports MP3 slices as 24-bit WAV. In **EDIT SLICES → WAVEFORM**, tap SELECT and touch a slice, or turn the selector.
   START and END let you drag a boundary or nudge it one frame per detent. SPLIT inserts a cut in the selected slice.
   Pads 1–16 audition and select slices. Knob 5 moves the pad window one slice per detent. SHIFT + pad marks a slice.
-  AUDITION plays up to 30 seconds of the processed result. STOP or BACK ends the preview.
-  In EDIT, choose THIS SLICE, MARKED or ALL to apply reverse, pitch (−24 to +24 semitones), gain, fades or mono.
-  Set SOURCE / GRID BPM before opening the editor, then enable TIME STRETCH to match the project tempo.
-  Pitch preserves duration and tempo changes preserve pitch. TRIM SILENCE removes quiet ends below or at −60 dBFS
-  after mono conversion and before reverse, pitch or tempo processing. Export one slice, the marked set or all slices.
-  Set AFTER EXPORT to LOAD TO TRACK and choose a destination to join the exported slices with a playable SET SLICE grid
-  (up to 64 slices and 64 seconds). MAKE KIT maps the first 16 exported slices, in order, to tracks 1–16 of the
-  current scene. It skips non-sample tracks and slices longer than 64 seconds. Both actions ask before replacing
-  samples and support one-step undo. The individual WAV files stay in the Samples library.
-  FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS.
+  AUDITION plays up to 30 seconds of the processed result. STOP or BACK ends the preview. In EDIT, choose THIS SLICE,
+  MARKED or ALL to apply reverse, pitch (−24 to +24 semitones), gain, fades or mono. Set SOURCE / GRID BPM before
+  opening the editor, then enable TIME STRETCH to match the project tempo. Pitch preserves duration and tempo changes
+  preserve pitch. TRIM SILENCE removes quiet ends below or at −60 dBFS after mono conversion and before reverse, pitch
+  or tempo processing. Export one slice, the marked set or all slices. Set AFTER EXPORT to LOAD TO TRACK and choose a
+  destination to join the exported slices with a playable SET SLICE grid (up to 64 slices and 64 seconds). MAKE KIT maps
+  the first 16 exported slices, in order, to tracks 1–16 of the current scene. It skips non-sample tracks and slices
+  longer than 64 seconds. Both actions ask before replacing samples and support one-step undo. The individual WAV files
+  stay in the Samples library. FILES can normalize a long mono or stereo recording to a fresh 24-bit WAV at −0.1 dBFS.
   BACK cancels the operation. SAMPLING/EDIT blends gain across the edges of a normalized selection.
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
@@ -76,21 +75,25 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
   active pitches. Mirrored DIN and USB output counts once. The note bar turns red after four seconds held while stopped.
-- **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or solo.
-  Muting a MIDI or AS-1 track in STOP SOUND mode ends its external notes immediately, as does soloing another track.
-  The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output pairs.
-  In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
+- **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
+  solo. Muting a MIDI or AS-1 track in STOP SOUND mode ends its external notes immediately, as does soloing another
+  track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
+  pairs. In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
   insert delay adapted to the bus.
-- **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for
-  a track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
+- **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
+  track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
   AS-1 track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
   writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
-  rests while you move the control, so you hear what you play. An M badge in the theme's accent marks anything with a
-  lane in the current pattern: knob columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane
-  is OFF and red while recording. Tap a badge to open RECORDED MOTION on that lane, or SHIFT + tap to clear the lane
-  after a question. RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with ON / OFF, CLEAR
-  and CLEAR ALL, each one undo step. A new TRACK TYPE drops the track's lanes in that scene.
+  rests while you move the control, so you hear what you play. On a MIDI or AS-1 track a PITCH BEND, AFTER TOUCH or CC
+  row goes out with the track's triggers: a turn is heard at the next trigger, and the strip's moves on those rows only
+  when the lane plays back. An M badge in the theme's accent marks anything with a lane in the current pattern: knob
+  columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane is OFF and red while recording. Tap
+  a badge to open RECORDED MOTION on that lane, or SHIFT + tap to clear after a question: a knob column's lane, every
+  lane of a HOME tile's track in the pattern, a MIXER strip's VOLUME lane (else PAN, else SEND), an OUTPUT SETTING
+  strip's VOLUME lane (else PAN). RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with
+  ON / OFF, CLEAR and CLEAR ALL, each one undo step; during a recording pass they join the pass, which SHIFT + REC
+  undoes as one. A new TRACK TYPE drops the track's lanes in that scene.
 - **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
@@ -120,14 +123,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
   the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track
   also clears its pattern mutes in that scene. Mute and solo show what actually plays.
-- **MIDI IN to MIDI and AS-1 tracks** from tristantinus's SP-16 APP, ported with the author's permission. A keyboard
-  on a MIDI or AS-1 track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's
-  distance from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE
-  SETTING › MIDI IN TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the
-  loudest velocity and the length you held them, and they follow QUANTIZE. SHIFT + REC undoes the take. Mutes, STOP
-  SOUND and solo silence live keys too, and a key's note-off always reaches the note it started. A CC or key that a
-  synth echoes straight back is ignored, and CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens
-  where a MIDI track sends.
+- **MIDI IN to MIDI and AS-1 tracks** from tristantinus's SP-16 APP, ported with the author's permission. A keyboard on
+  a MIDI or AS-1 track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
+  from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
+  TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
+  length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
+  SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
+  note it started. A CC or key that a synth echoes straight back is ignored, and CHANNEL MAPPING (MIDI IN) shows "TRACK
+  n SENDS HERE" when a track listens where a MIDI track sends.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
@@ -144,10 +147,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   FRAME SIZE can be step-locked and chosen as an LFO, envelope or aftertouch destination. The waveform shows the live
   grains, or the frame WAVE is playing. Both modes are saved in native projects; a stock export plays them as TIME
   STRETCH OFF.
-- **16-bit sample memory** (the idea from tristantinus's SP-16 APP): 8- and 16-bit WAV, AIFF and FLAC files at the
-  project's sample rate stay 16-bit in memory. They use half the RAM and sound bit for bit as before. Playback, GRAIN
-  and WAVE, CHOP, waveforms, render, preview and sample edits all read them. 24-bit, float, MP3 and resampled files
-  stay float. The memory meter shows the smaller size.
+- **16-bit sample memory** (the idea from tristantinus's SP-16 APP): mono and stereo 8- and 16-bit WAV, AIFF and FLAC
+  files at the project's sample rate stay 16-bit in memory. They use half the RAM and sound bit for bit as before.
+  Playback, GRAIN and WAVE, CHOP, waveforms, render, preview and sample edits all read them. 24-bit, float, MP3,
+  resampled and multichannel files stay float. The memory meter shows the smaller size.
 - **Slice 1 can start later** (the idea from tristantinus's SP-16 APP): in SET SLICE, select slice 1 and turn knob 3
   START to skip silence or a count-in. A detent moves 1/128 of the sample; SHIFT moves one frame. GRID SLICE keeps
   the moved start and divides only what follows. Pads and slice step locks play from it. Native projects keep it, and
@@ -167,9 +170,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   SETTING strips mark the heard volume on the meter and the heard send and pan on the S and P rings. The readout
   stays the set value.
 - **Send hint**: when LFO DEST, DEST 2, ENV DEST, AT DEST, an aftertouch place or a touch strip USER row targets SEND
-  AMOUNT but the send cannot be heard, a caution toast names the reason for 3 s. The reasons are FX MODE MASTER, no
-  SEND FX, SEND return 0, or POST with VOLUME 0. It shows once per change and after a project opens, and the log
-  keeps it.
+  AMOUNT but the send cannot be heard, a caution toast names the reason for 3 s. The reasons are FX MODE MASTER, no SEND
+  FX, SEND return 0, or POST with VOLUME 0. It shows once per change and after a project opens; tracks that fall silent
+  together share one toast. The log keeps it.
 - **WAVEFORM STYLE** (UTILITY › DISPLAY): STANDARD, the default, or TWO TONE from tristantinus's SP-16 APP. TWO TONE
   draws the peaks in a muted tone and the loudness in a strong tone. It applies to every sample waveform in
   PLAYBACK, SET SLICE, SAMPLING/EDIT, CHOP, the TRACK MENU thumbnail and LIVE SAMPLING, in every theme.

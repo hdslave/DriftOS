@@ -149,6 +149,7 @@ inline void process(void* sv, const int* p, const Ctx& c, Rng& rng, const Ev* in
                 release(i);
                 return;
             }
+        em.now(e); // not one of its notes (a key held before ARP took the slot): its release passes, as in every effect
     };
     int ii = 0;
     auto group = [&](int lim) {

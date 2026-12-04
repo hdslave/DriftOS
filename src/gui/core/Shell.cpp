@@ -125,17 +125,17 @@ bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, std::u
             next = m;
             break;
         }
-    bool changed = false;
+    std::uint64_t change = 0;
     for (; heldSteps != 0; heldSteps &= heldSteps - 1)
     {
         const int step = std::countr_zero(heldSteps) + 1;
         if (const int now = lockEndOf(key, scope, step); now >= 0 && now != next)
-        {
-            setLockEnd(key, scope, step, next);
-            changed = true;
-        }
+            change |= std::uint64_t {1} << (step - 1);
     }
-    return changed;
+    if (change == 0)
+        return false;
+    setLockEnds(key, scope, change, next); // one undo step for the tap
+    return true;
 }
 
 Shell::Shell(ShellConfig cfg)

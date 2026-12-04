@@ -40,21 +40,38 @@ bool FollowPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
 {
     if (! ctx.playing || arrangerEngaged)
     {
-        running_ = false; // stopped / song mode: the next pass is counted from 1
+        if (running_ && arrangerEngaged)
+            seq.clearTrackSources(); // song mode: every track is back on its own steps
+        running_ = false;            // stopped / song mode: the next pass is counted from 1
         return false;
     }
     if (ctx.startedThisBlock || ! running_)
     {
         restart();
+        seq.clearTrackSources(); // a restart without a stop (MIDI clock START) too
         running_ = true;
     }
     if (sw.state().scene != scene_ || sw.state().pattern != pattern_)
-        src_.fill(-1); // another pattern plays: every track is back on its own steps (as in the sequencer)
+        enter(sw.state().scene, sw.state().pattern); // another pattern plays, even one that never ends a pass
     int frame = 0;
     double at = 0.0;
     if (! ChainPlayer::patternEndInBlock(ctx, timing.preCount, sw, frame, at))
         return false;
     return onPassEnd(sw, chain, seq, at);
+}
+
+void FollowPlayer::enter(int scene, int pattern) noexcept
+{
+    if (scene != scene_)
+    {
+        scenePlays_ = 0;
+        sceneBars_ = 0.0;
+    }
+    plays_ = 0;
+    trackPlays_.fill(0);
+    src_.fill(-1); // every track is back on its own steps (as in the sequencer)
+    scene_ = scene;
+    pattern_ = pattern;
 }
 
 bool FollowPlayer::stop(ChainPlayer& chain, Sequencer& seq, double at) noexcept
@@ -70,19 +87,8 @@ bool FollowPlayer::onPassEnd(ScenePatternSwitcher& sw, ChainPlayer& chain, Seque
     const SwitchState& st = sw.state();
     const int scene = st.scene, pattern = st.pattern;
     // The pass that ended: another pattern or scene than the last one counted starts its counts again.
-    if (scene != scene_)
-    {
-        scenePlays_ = 0;
-        sceneBars_ = 0.0;
-    }
     if (scene != scene_ || pattern != pattern_)
-    {
-        plays_ = 0;
-        trackPlays_.fill(0);
-        src_.fill(-1);
-    }
-    scene_ = scene;
-    pattern_ = pattern;
+        enter(scene, pattern);
     ++plays_;
     ++scenePlays_;
     for (auto& n : trackPlays_)

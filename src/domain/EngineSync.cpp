@@ -47,6 +47,25 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
         ++stats_.failed;
 }
 
+void EngineSync::sendMasks(const model::Project& project, int scene, int pattern)
+{
+    const auto& pat = project.scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(pattern)];
+    std::uint16_t mute = 0, solo = 0;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        mute = static_cast<std::uint16_t>(mute | (pat.trackMutes[static_cast<std::size_t>(t)] ? 1u << t : 0u));
+        solo = static_cast<std::uint16_t>(solo | (pat.trackSolos[static_cast<std::size_t>(t)] ? 1u << t : 0u));
+    }
+    using engine::bridge::ControlId;
+    for (const bool isSolo : {false, true})
+    {
+        if (bridge_.control(ControlId::PatternMasks, static_cast<float>(isSolo ? solo : mute), isSolo, scene, pattern))
+            ++stats_.params;
+        else
+            ++stats_.failed;
+    }
+}
+
 void EngineSync::sendAllParams(const model::Project& project)
 {
     for (const auto& spec : params::catalogue())
@@ -218,7 +237,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     }
     // Structural changes: each scene image / pattern once per set, however many changes name it.
     std::uint16_t scenes = 0, samplesAll = 0;
-    std::array<std::uint64_t, base::kScenes> patterns {}, motions {};
+    std::array<std::uint64_t, base::kScenes> patterns {}, motions {}, masks {};
     std::array<std::uint16_t, base::kScenes> sampleTracks {};
     static_assert(base::kPatterns <= 8 * sizeof(std::uint64_t) && base::kTracks <= 8 * sizeof(std::uint16_t) &&
                   base::kScenes <= 8 * sizeof(std::uint16_t));
@@ -272,6 +291,10 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             else
                 samplesAll |= sceneBit;
             break;
+        case Structure::Masks:
+            if (s >= 0 && c.pattern.valid())
+                masks[static_cast<std::size_t>(s)] |= 1ull << c.pattern.value();
+            break;
         case Structure::Name:
         case Structure::Ribbon:
         case Structure::MidiSettings:
@@ -279,6 +302,10 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             break;
         }
     }
+    for (int s = 0; s < base::kScenes; ++s) // a pattern's mute / solo masks alone: no scene install (a Pattern change
+        for (int p = 0; p < base::kPatterns; ++p) // of the same scene installs them with the image too)
+            if ((masks[static_cast<std::size_t>(s)] >> p & 1u) != 0)
+                sendMasks(project, s, p);
     for (int s = 0; s < base::kScenes; ++s)
     {
         const bool covered = (exchanged & (1u << s)) != 0 && reload[static_cast<std::size_t>(s)] == 0;

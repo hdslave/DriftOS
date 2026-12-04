@@ -152,6 +152,12 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         activateScene(s);
 }
 
+void Engine::setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept
+{
+    const int s = scene & (kScenes - 1), p = pattern & (seq::kPatterns - 1);
+    switcher_.setPatternMuteSolo(s, p, solo ? switcher_.patternMute(s, p) : mask, solo ? mask : switcher_.patternSolo(s, p));
+}
+
 void Engine::activateScene(int s) noexcept
 {
     s &= kScenes - 1;

@@ -15,9 +15,11 @@
 #include "model/LockEnds.h"
 #include "model/Project.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <vector>
 
 namespace app::track
 {
@@ -262,15 +264,30 @@ unsigned FxKeys::lockEnds(std::string_view key) const
 
 void FxKeys::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
 {
+    if (step >= 1 && step <= base::kStepsPerPattern)
+        setLockEnds(key, scope, std::uint64_t {1} << (step - 1), mode);
+}
+
+void FxKeys::setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+{
     const auto* e = find(key);
-    const auto* l = e != nullptr ? lockAt(*e, scope, step) : nullptr;
-    if (l == nullptr || ((lockEnds(key) >> mode) & 1u) == 0 || model::lockend::of(l->change) == mode)
+    if (e == nullptr || ((lockEnds(key) >> mode) & 1u) == 0)
         return;
-    const edit::StepAt at {base::SceneIndex {scope >> 4 & (base::kScenes - 1)}, base::PatternIndex {shared_.pattern()},
-                           base::TrackIndex {scope & (base::kTracks - 1)}, step - 1};
-    shared_.bus().execute(std::make_unique<edit::SetStepLock>(
-        at, lockSlotOf(e->slot, e->def->k), edit::SetStepLock::Lock {l->value, model::lockend::change(mode)},
-        edit::Coalesce::No));
+    std::vector<std::unique_ptr<edit::Command>> edits;
+    for (; steps != 0; steps &= steps - 1)
+    {
+        const int step = std::countr_zero(steps) + 1;
+        const auto* l = lockAt(*e, scope, step);
+        if (l == nullptr || model::lockend::of(l->change) == mode)
+            continue;
+        const edit::StepAt at {base::SceneIndex {scope >> 4 & (base::kScenes - 1)},
+                               base::PatternIndex {shared_.pattern()}, base::TrackIndex {scope & (base::kTracks - 1)},
+                               step - 1};
+        edits.push_back(std::make_unique<edit::SetStepLock>(
+            at, lockSlotOf(e->slot, e->def->k), edit::SetStepLock::Lock {l->value, model::lockend::change(mode)},
+            edit::Coalesce::No));
+    }
+    shared_.bus().execute(edit::asOne(std::move(edits))); // one undo step for the tap
 }
 
 namespace

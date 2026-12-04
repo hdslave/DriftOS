@@ -29,10 +29,10 @@ struct Sink
     Sequencer* seq;
     bool push(const notes::NoteEvent& e) noexcept { return router.push(e); }
     std::int32_t newNoteId() noexcept { return router.newNoteId(); }
-    void scheduleOff(int track, std::int32_t id, std::int64_t at) noexcept
+    void scheduleOff(int track, std::int32_t id, std::int64_t at, bool dry) noexcept
     {
         if (seq != nullptr)
-            seq->scheduleOff(track, id, at, router);
+            seq->scheduleOff(track, id, at, router, dry);
     }
 };
 static_assert(RepeatSink<Sink>);
