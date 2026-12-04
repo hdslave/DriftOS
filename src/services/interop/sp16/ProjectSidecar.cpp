@@ -110,7 +110,29 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     to.seq.probability = from.seq.probability; // step chance: no stock field
 }
 
-void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)
+// Lock end modes (LATCH, RING) have no stock field: the sidecar keeps the mode of every other lock that has one, and a
+// restore gives it back to the lock the stock file holds at the same place (a lock removed or added outside hdslaveOS
+// stays as the stock file has it).
+void copyLockEnds(const model::Pattern& from, model::Pattern& to, bool restore)
+{
+    for (const auto& lock : from.locks)
+    {
+        if (lock.change == model::LockChange::Revert)
+            continue;
+        const auto* there = to.lock(lock.step, lock.track, lock.slot);
+        if (! restore && there == nullptr)
+            to.setLock(lock); // into the sidecar (a lock copied whole above is there already)
+        else if (restore && there != nullptr)
+        {
+            auto kept = *there;
+            kept.change = lock.change;
+            to.setLock(kept);
+        }
+    }
+}
+
+void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer,
+                     bool restore = false)
 {
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
@@ -126,6 +148,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
                 (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
                 lock.slot == model::LockSlot::Probability)
                 pattern.setLock(lock);
+        copyLockEnds(from.patterns[i], pattern, restore);
     }
 }
 } // namespace
@@ -220,7 +243,7 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     project.origin.nativeEnvelopeTiming = timing == nullptr || ! timing->asBool();
     for (std::size_t i = 0; i < project.scenes.size(); ++i)
     {
-        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure, midiMixer);
+        copySceneExtras(extras->scenes[i], project.scenes[i], envelopeAndPressure, midiMixer, true);
         project.scenes[i].stockEnvelopeTiming = extras->scenes[i].stockEnvelopeTiming;
     }
     return {};

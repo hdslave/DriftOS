@@ -9,6 +9,7 @@
 #include "engine/fx/FxModel.h"
 #include "fx/EffectDescriptor.h"
 #include "fx/Knobs.h"
+#include "model/LockEnds.h"
 #include "model/Project.h"
 
 #include <cmath>
@@ -194,14 +195,19 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
                             static_cast<int>(std::lround(e->spec.clamp(value))));
 }
 
+const model::StepLock* FxKeys::lockAt(const Entry& e, std::uint16_t scope, int step) const
+{
+    if (! e.spec.lockable || e.def == nullptr || step < 1 || step > base::kStepsPerPattern)
+        return nullptr;
+    const auto& pat = shared_.project().scenes[static_cast<std::size_t>(scope >> 4 & (base::kScenes - 1))]
+                          .patterns[static_cast<std::size_t>(shared_.pattern())];
+    return pat.lock(step - 1, scope & (base::kTracks - 1), lockSlotOf(e.slot, e.def->k));
+}
+
 bool FxKeys::lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
 {
     const auto* e = find(key);
-    if (e == nullptr || ! e->spec.lockable || step < 1 || step > base::kStepsPerPattern)
-        return false;
-    const auto& pat = shared_.project().scenes[static_cast<std::size_t>(scope >> 4 & (base::kScenes - 1))]
-                          .patterns[static_cast<std::size_t>(shared_.pattern())];
-    const auto* l = pat.lock(step - 1, scope & (base::kTracks - 1), lockSlotOf(e->slot, e->def->k));
+    const auto* l = e != nullptr ? lockAt(*e, scope, step) : nullptr;
     if (l == nullptr)
         return false;
     value = static_cast<float>(l->value);
@@ -217,7 +223,36 @@ void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float 
                            base::TrackIndex {scope & (base::kTracks - 1)}, step - 1};
     edit::SetStepLock::Lock lock {};
     lock.value = static_cast<double>(e->spec.clamp(value));
+    if (const auto* old = lockAt(*e, scope, step))
+        lock.change = old->change; // an edit keeps the lock's end mode
     shared_.bus().execute(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock));
+}
+
+int FxKeys::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* e = find(key);
+    const auto* l = e != nullptr ? lockAt(*e, scope, step) : nullptr;
+    return l != nullptr ? model::lockend::of(l->change) : -1;
+}
+
+unsigned FxKeys::lockEnds(std::string_view key) const
+{
+    const auto* e = find(key);
+    return e != nullptr && e->spec.lockable && e->def != nullptr ? model::lockend::modes(lockSlotOf(e->slot, e->def->k))
+                                                                 : 0;
+}
+
+void FxKeys::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    const auto* e = find(key);
+    const auto* l = e != nullptr ? lockAt(*e, scope, step) : nullptr;
+    if (l == nullptr || ((lockEnds(key) >> mode) & 1u) == 0 || model::lockend::of(l->change) == mode)
+        return;
+    const edit::StepAt at {base::SceneIndex {scope >> 4 & (base::kScenes - 1)}, base::PatternIndex {shared_.pattern()},
+                           base::TrackIndex {scope & (base::kTracks - 1)}, step - 1};
+    shared_.bus().execute(std::make_unique<edit::SetStepLock>(
+        at, lockSlotOf(e->slot, e->def->k), edit::SetStepLock::Lock {l->value, model::lockend::change(mode)},
+        edit::Coalesce::No));
 }
 
 std::string_view FxKeys::knobKey(int slot, const fx::EffectDescriptor& d, std::string_view param, bool sync) const

@@ -18,6 +18,14 @@ namespace edit
 {
 class CommandBus;
 }
+namespace model
+{
+struct StepLock;
+}
+namespace params
+{
+struct ParamSpec;
+}
 
 namespace app
 {
@@ -40,9 +48,15 @@ public:
     bool stockEnvelopeTiming(std::uint16_t scope) const noexcept override;
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
-    void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+    void setLock(std::string_view key, std::uint16_t scope, int step, float value) override; // keeps the end mode
+    // Lock end modes (model/LockEnds.h): VOLUME, PAN, SEND AMOUNT and MUTE locks are STEP or LATCH.
+    int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
+    unsigned lockEnds(std::string_view key) const override;
+    void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
 
 private:
+    // The catalogue parameter's lock at a 1-based step of the current pattern (null: none, or not a track lock).
+    const model::StepLock* lockAt(const params::ParamSpec&, std::uint16_t scope, int step) const;
     edit::CommandBus& bus_;
     const int* pattern_;
     std::function<bool(int, int)> trackTypeGuard_;

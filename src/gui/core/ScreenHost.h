@@ -46,6 +46,25 @@ public:
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
     void turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps, const ColumnSpec&,
                        int detents, bool fine);
+    // Lock end modes (model/LockEnds.h: kLockStep, kLockLatch, kLockRing): the mode of the lock at `step` (−1 = no
+    // lock), the modes the key's locks can take (bit m = mode m; 0 = the key has none) and a change of one lock's mode.
+    static constexpr int kLockStep = 0, kLockLatch = 1, kLockRing = 2;
+    virtual int lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+    {
+        (void) key, (void) scope, (void) step;
+        return -1;
+    }
+    virtual unsigned lockEnds(std::string_view key) const
+    {
+        (void) key;
+        return 0;
+    }
+    virtual void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+    {
+        (void) key, (void) scope, (void) step, (void) mode;
+    }
+    // Every held step that has a lock of `key` takes the mode after the first one's: false = nothing changed.
+    bool cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps);
     // A column greyed by a rule of the current values (v1 ColumnRules: e.g. LOOP while TRIGGER MODE is GATE).
     virtual bool columnDisabled(std::string_view key, std::uint16_t scope) const
     {

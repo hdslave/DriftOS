@@ -47,7 +47,11 @@ enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };
 enum class LfoTriggerOn : std::uint8_t { Pad, Step, Both };
 // A step's trigger (SEQ-011; stock flags 15 / 11 / 8): Param = a step that only carries locks.
 enum class Trig : std::uint8_t { Off, Full, Half, Param };
-enum class LockChange : std::uint8_t { Revert, Hold, Glide }; // value change to the next step (SEQ-021)
+// A lock's value change to the next step (SEQ-021), and its end mode in the UI (after tristantinus's SP-16 APP):
+// Revert = STEP (this step only), Hold = LATCH (until the next lock of the slot, a transport start or stop, or another
+// pattern or scene), Ring = RING (the live input returns at the next note while the effect's tail keeps the locked
+// values; stored and shown, played as STEP until the engine has a tail unit). Glide plays as Hold (no UI sets it).
+enum class LockChange : std::uint8_t { Revert, Hold, Glide, Ring };
 enum class QuantizeUnit : std::uint8_t { Off, Step, Beat, Bar, Pattern };
 enum class FxMode : std::uint8_t { Both, Send, Master };
 enum class AssignMode : std::uint8_t { MasterPlus6, EightChannel }; // M + 6CH / 8CH

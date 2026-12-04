@@ -5,6 +5,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Columns.h"
+#include "model/LockEnds.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -98,24 +99,66 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 
+const model::StepLock* ModelParamSource::lockAt(const params::ParamSpec& p, std::uint16_t scope, int step) const
+{
+    if (! p.lockSlot || pattern_ == nullptr || step < 1 || step > base::kStepsPerPattern)
+        return nullptr;
+    const auto s = scopeOf(p, scope);
+    if (! s.isTrack())
+        return nullptr;
+    const auto& pat = bus_.project()
+                          .scenes[static_cast<std::size_t>(s.scene.value())]
+                          .patterns[static_cast<std::size_t>(*pattern_ & (base::kPatterns - 1))];
+    return pat.lock(step - 1, s.track.value(), *p.lockSlot);
+}
+
 bool ModelParamSource::lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
 {
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr && fallback_->lockOf(key, scope, step, value);
-    if (! p->lockSlot || pattern_ == nullptr || step < 1 || step > base::kStepsPerPattern)
-        return false;
-    const auto s = scopeOf(*p, scope);
-    if (! s.isTrack())
-        return false;
-    const auto& pat = bus_.project()
-                          .scenes[static_cast<std::size_t>(s.scene.value())]
-                          .patterns[static_cast<std::size_t>(*pattern_ & (base::kPatterns - 1))];
-    const auto* l = pat.lock(step - 1, s.track.value(), *p->lockSlot);
+    const auto* l = lockAt(*p, scope, step);
     if (l == nullptr)
         return false;
     value = static_cast<float>(l->value);
     return true;
+}
+
+int ModelParamSource::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->lockEndOf(key, scope, step) : -1;
+    const auto* l = lockAt(*p, scope, step);
+    return l != nullptr ? model::lockend::of(l->change) : -1;
+}
+
+unsigned ModelParamSource::lockEnds(std::string_view key) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->lockEnds(key) : 0;
+    return p->lockSlot ? model::lockend::modes(*p->lockSlot) : 0;
+}
+
+void ModelParamSource::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+    {
+        if (fallback_ != nullptr)
+            fallback_->setLockEnd(key, scope, step, mode);
+        return;
+    }
+    const auto* l = lockAt(*p, scope, step);
+    if (l == nullptr || ((model::lockend::modes(*p->lockSlot) >> mode) & 1u) == 0 ||
+        model::lockend::of(l->change) == mode)
+        return;
+    const auto s = scopeOf(*p, scope);
+    edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
+    bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot,
+                                                     edit::SetStepLock::Lock {l->value, model::lockend::change(mode)},
+                                                     edit::Coalesce::No));
 }
 
 void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int step, float value)
@@ -135,6 +178,8 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
     edit::SetStepLock::Lock lock;
     lock.value = p->clamp(static_cast<double>(value));
+    if (const auto* old = lockAt(*p, scope, step))
+        lock.change = old->change; // an edit keeps the lock's end mode
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
 }
 } // namespace app

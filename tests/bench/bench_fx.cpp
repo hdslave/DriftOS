@@ -9,6 +9,10 @@
 //   fx_reverb_16             16 Reverb instances (the worst case a scene can ask: not reachable, one Send slot), ref.
 //   fx_delay[Bus]_<mode>_sweep  the delays with TIME turning every block, DIGITAL or TAPE (v1's, tests/bench/fx/)
 //   fx_bank_idle             the engine's FX slot bank with every slot Off (the common case)
+//   fx_bank_lock_ends        every insert of every track ends a lock on each knob in one block: the locks, the return
+//                            glides they start and one glide step (lock end modes; the worst case, not a common one).
+//                            Its budget is an estimate with headroom (3–4 k on an arm64 host container), not a unit
+//                            measurement
 #include "bench/harness/Bench.h"
 
 #include "dsp/DelayLine.h"
@@ -19,10 +23,12 @@
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
+#include "fx/Knobs.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/SendDelay.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -329,6 +335,51 @@ BENCH(fx_bank_idle, 2000)
     state.run([&] {
         bank->beginBlock(ctx, false);
         bench::doNotOptimize(bank->insertIdle(0));
+    });
+}
+
+BENCH(fx_bank_lock_ends, 60000)
+{
+    auto bank = std::make_unique<engine::fxbank::FxSlotBank>();
+    bank->build(::fx::EffectRegistry::builtin(), {});
+    bank->prepare(44100.0, N);
+    // The insert type with the most knobs whose lock end glides, in every insert slot.
+    const auto types = bank->types(fx::SlotKind::Insert);
+    int best = -1, most = -1;
+    std::uint8_t mask = 0;
+    for (std::size_t i = 0; i < types.size(); ++i)
+        if (const auto* set = types[i] != nullptr ? ::fx::effectParams(types[i]->id, ::fx::kSlotInsert) : nullptr)
+        {
+            std::uint8_t m = 0;
+            for (const auto& def : set->params)
+                if (def.k >= 0 && def.k < base::kKnobs && ! ::fx::hasSync(def.family) && def.free.span() > 8)
+                    m = static_cast<std::uint8_t>(m | 1u << def.k);
+            if (std::popcount(m) > most)
+            {
+                most = std::popcount(m);
+                best = static_cast<int>(i);
+                mask = m;
+            }
+        }
+    engine::fxbank::FxStepLocks locked, none;
+    for (int u = 0; u < engine::fxbank::kInsertUnits; ++u)
+    {
+        locked.type[u] = none.type[u] = static_cast<std::int8_t>(best);
+        locked.mask[u] = mask;
+        for (int k = 0; k < base::kKnobs; ++k)
+            locked.value[u][k] = 0.9f;
+    }
+    for (int s = 0; s < engine::fxbank::kInsertSlots; ++s)
+        bank->setType(s, best);
+    const auto ctx = context();
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            bank->applyStepLocks(t, locked);
+            bank->applyStepLocks(t, none);
+        }
+        bank->beginBlock(ctx, false);
+        bench::doNotOptimize(bank->glideMask(0));
     });
 }
 

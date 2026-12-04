@@ -565,6 +565,13 @@ void Engine::stepTransport() noexcept
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
         activateScene(b.timing.scene);
+    // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes).
+    const bool otherPattern = r.switched && (r.sceneChanged || switcher_.previous().pattern != switcher_.state().pattern);
+    if (ctx_.startedThisBlock || ctx_.stoppedThisBlock || otherPattern)
+    {
+        mixer_.releaseHolds(ctx_.startedThisBlock || ctx_.stoppedThisBlock ? 0 : r.frame);
+        fx_.releaseLatches();
+    }
     if (r.latched) // mute latch: the mutes of the scene that plays from r.frame (the model follows the event)
         landMutes(r, b.timing.scene);
 }

@@ -696,3 +696,105 @@ TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CC
     CHECK(restored->scenes[0].tracks[0].midi.mixValue == tracks[0].midi.mixValue);
     CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
 }
+
+TEST_CASE("lock ends: the stock file reverts LATCH and RING; the project sidecar keeps them on the stock's locks",
+          "[services][interop][sp16x][lockend]")
+{
+    auto source = model::newProject();
+    auto& pattern = source->scenes[0].patterns[2];
+    pattern.cells[1][0].trig = model::Trig::Full;
+    pattern.cells[1][4].trig = model::Trig::Full;
+    pattern.setLock({.step = 0, .track = 1, .slot = LockSlot::Volume, .value = 60, .change = model::LockChange::Hold});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx1P2, .value = 0.5, .change = model::LockChange::Ring});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx2P1, .value = 0.25, .change = model::LockChange::Hold});
+    pattern.setLock({.step = 0, .track = 1, .slot = LockSlot::Pan, .value = 10});
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("3 LATCH / RING / GLIDE") != std::string::npos);
+    auto project = importOf(stock.tree);
+    auto& imported = project->scenes[0].patterns[2];
+    for (const auto& lock : imported.locks)
+        CHECK(lock.change == model::LockChange::Revert); // the stock file has no lock end mode
+    REQUIRE(imported.lock(4, 1, LockSlot::Fx2P1) != nullptr);
+    imported.clearLock(4, 1, LockSlot::Fx2P1); // a lock the stock file lost stays lost
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    const auto* volume = imported.lock(0, 1, LockSlot::Volume);
+    const auto* ring = imported.lock(4, 1, LockSlot::Fx1P2);
+    REQUIRE(volume != nullptr);
+    REQUIRE(ring != nullptr);
+    CHECK(volume->change == model::LockChange::Hold);
+    CHECK(volume->value == 60);
+    CHECK(ring->change == model::LockChange::Ring);
+    CHECK(imported.lock(0, 1, LockSlot::Pan)->change == model::LockChange::Revert);
+    CHECK(imported.lock(4, 1, LockSlot::Fx2P1) == nullptr);
+}
+
+TEST_CASE("lock ends: SP-16 APP's sp16appLockModes land on the locks read from their words", "[tristan-sidecar][lockend]")
+{
+    auto source = model::newProject();
+    auto& pattern = source->scenes[0].patterns[0];
+    pattern.cells[1][2].trig = model::Trig::Full;
+    pattern.cells[1][4].trig = model::Trig::Full;
+    pattern.setLock({.step = 2, .track = 1, .slot = LockSlot::SendAmount, .value = 90});
+    pattern.setLock({.step = 2, .track = 1, .slot = LockSlot::Pitch, .value = 3});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx1P3, .value = 0.5});
+    pattern.setLock({.step = 4, .track = 1, .slot = LockSlot::Fx2P1, .value = 0.75});
+    auto stock = exportOf(*source, nullptr).tree;
+    const auto wordOf = [](LockSlot slot) {
+        for (const auto& rule : sampleLockRules())
+            if (rule.target == slot)
+                return rule.slot + 3; // the record's words 0–2 are the step's own
+        return -1;
+    };
+    REQUIRE(wordOf(LockSlot::SendAmount) > 0);
+    REQUIRE(wordOf(LockSlot::Pitch) > 0);
+    const auto entry = [](int step, int track, int word, int mode) {
+        return static_cast<std::uint32_t>(step << 12 | track << 8 | word << 2 | mode);
+    };
+    const std::uint32_t entries[] = {
+        entry(2, 1, wordOf(LockSlot::SendAmount), 1), // LATCH
+        entry(4, 1, 28, 2),                            // FX1 knob 3: RING
+        entry(4, 1, 32, 1),                            // FX2 knob 1: LATCH
+        entry(2, 1, wordOf(LockSlot::Pitch), 1),       // PITCH has no modes here
+        entry(6, 1, 28, 1),                            // no lock on step 7
+        entry(2, 1, wordOf(LockSlot::SendAmount), 3),  // not a mode
+    };
+    std::vector<std::byte> bytes;
+    for (const auto e : entries)
+        for (int i = 0; i < 4; ++i)
+            bytes.push_back(static_cast<std::byte>(e >> (8 * i) & 0xffu));
+    auto with = stock;
+    Node* scene = nullptr;
+    for (auto& c : with.children)
+        if (c.type == "SceneData0")
+            scene = &c;
+    REQUIRE(scene != nullptr);
+    Node* target = nullptr;
+    for (auto& c : scene->children)
+        if (c.type == "PatternData0")
+            target = &c;
+    REQUIRE(target != nullptr);
+    target->props.emplace_back("sp16appLockModes", Var::ofBinary(bytes));
+
+    auto plain = importOf(stock);
+    auto project = importOf(with);
+    const int base = restoreTristanInline(stock, *plain);
+    CHECK(restoreTristanInline(with, *project) == base + 3);
+    const auto& p = project->scenes[0].patterns[0];
+    CHECK(p.lock(2, 1, LockSlot::SendAmount)->change == model::LockChange::Hold);
+    CHECK(p.lock(4, 1, LockSlot::Fx1P3)->change == model::LockChange::Ring);
+    CHECK(p.lock(4, 1, LockSlot::Fx2P1)->change == model::LockChange::Hold);
+    CHECK(p.lock(2, 1, LockSlot::Pitch)->change == model::LockChange::Revert);
+    CHECK(p.lock(6, 1, LockSlot::Fx1P3) == nullptr);
+
+    auto odd = with; // a length that is not whole entries: ignored
+    for (auto& c : odd.children)
+        if (c.type == "SceneData0")
+            for (auto& q : c.children)
+                if (q.type == "PatternData0")
+                    q.props.back().second.bin.pop_back();
+    auto other = importOf(odd);
+    CHECK(restoreTristanInline(odd, *other) == base);
+}
