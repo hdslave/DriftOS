@@ -9,6 +9,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -137,7 +138,8 @@ TEST_CASE("forkjoin.run: without a helper both parts run on the caller; an empty
 
 TEST_CASE("forkjoin.stop: waking an idle helper never publishes or replays a job", "[engine][forkjoin]")
 {
-    unsigned calls = 0;
+    // Both threads call the job (the caller with its empty part): only a call with a track counts, atomically.
+    std::atomic<unsigned> calls {0};
     for (const bool render : {false, true})
     {
         for (int i = 0; i < 100; ++i)
@@ -148,14 +150,17 @@ TEST_CASE("forkjoin.stop: waking an idle helper never publishes or replays a job
                 std::this_thread::yield();
             if (render)
                 fj.run([](void* ctx, std::uint32_t mask) noexcept
-                       { *static_cast<unsigned*>(ctx) += mask != 0; },
+                       {
+                           if (mask != 0)
+                               static_cast<std::atomic<unsigned>*>(ctx)->fetch_add(1);
+                       },
                        &calls, 0, 1u);
             fj.wake(); // Early bell, with no published work.
             fj.stop();
             helper.join();
         }
     }
-    CHECK(calls == 100);
+    CHECK(calls.load() == 100);
 }
 
 TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
