@@ -109,6 +109,10 @@ std::unique_ptr<edit::Command> eraseMotionSpan(const model::Project&, int scene,
                                               std::string_view key, double from, double to);
 // RECORDED MOTION's CLEAR ALL (one undo step): every lane of the track in the pattern goes. Null = none is there.
 std::unique_ptr<edit::Command> clearMotionLanes(const model::Project&, int scene, int pattern, int track);
+// TRACK TYPE (ported from tristantinus's SP-16 APP, its own design): the track's new type and, as one undo step, its
+// MOTION RECORD lanes dropped in every pattern of the scene (they hold the old type's parameters). `dropped` = how
+// many lanes went. Null when the track has no lanes (a plain TRACK TYPE edit then).
+std::unique_ptr<edit::Command> changeTrackType(const model::Project&, int scene, int track, double type, int& dropped);
 // The selection the project keeps (ProjectSettings::currentScene / currentPattern, saved with it and read when no
 // engine runs): not an undo step and not an edit the engine hears (the engine made the switch).
 std::unique_ptr<edit::Command> setCurrent(const model::Project&, int scene, int pattern);

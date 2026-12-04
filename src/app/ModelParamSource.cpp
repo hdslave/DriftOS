@@ -1,6 +1,8 @@
 #include "app/ModelParamSource.h"
 
+#include "base/Log.h"
 #include "domain/FrameOps.h"
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "gui/core/Columns.h"
@@ -78,6 +80,18 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     }
     if (motionGesture && s.isTrack())
         motionGesture(key, s, v);
+    if (p->id == params::ParamId::TrackType && s.isTrack())
+    {
+        // A new TRACK TYPE drops the track's MOTION RECORD lanes in the scene (they hold the old type's parameters):
+        // one undo step with the type, logged.
+        int dropped = 0;
+        if (auto edit = domain::scenes::changeTrackType(bus_.project(), s.scene.value(), s.track.value(), v, dropped))
+        {
+            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, s.track.value() + 1);
+            bus_.execute(std::move(edit));
+            return;
+        }
+    }
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 

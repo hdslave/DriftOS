@@ -993,4 +993,21 @@ std::unique_ptr<edit::Command> clearMotionLanes(const Project& p, int scene, int
     lanes.erase(kept, lanes.end());
     return std::make_unique<SetMotion>(scene, track, std::move(lanes), base::PatternIndex {pattern});
 }
+
+std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int track, double type, int& dropped)
+{
+    dropped = 0;
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return {};
+    const auto& lanes = p.scenes[at(scene)].tracks[at(track)].motion;
+    if (lanes.empty())
+        return {};
+    dropped = static_cast<int>(lanes.size());
+    auto group = std::make_unique<edit::CommandGroup>("TRACK TYPE");
+    group->add(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
+                                                base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track}), type,
+                                                edit::Coalesce::No));
+    group->add(std::make_unique<SetMotion>(scene, track, Lanes {}));
+    return group;
+}
 } // namespace domain::scenes

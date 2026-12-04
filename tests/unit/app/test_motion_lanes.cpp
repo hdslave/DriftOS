@@ -1,14 +1,15 @@
 // RECORDED MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
 // the selected track's MOTION RECORD lanes (names, the playback's own line, ON / OFF), its commands (toggle, clear one,
 // clear all; one undo step each), the badges' lane lookup (catalogue keys, an insert's knob keys) and their taps on a
-// knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge) and the
-// SEQUENCE card's line under recorded steps.
+// knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge), the SEQUENCE
+// card's line under recorded steps, and a TRACK TYPE change dropping the track's lanes.
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiRouter.h"
 #include "app/UiSync.h"
 #include "app/views/Areas.h"
+#include "base/Log.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/EngineSync.h"
 #include "engine/Engine.h"
@@ -33,6 +34,9 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -405,4 +409,38 @@ TEST_CASE("RECORDED MOTION: TRACK MENU's SEQUENCE card underlines the shown bar'
     xs = lines();
     REQUIRE(xs.size() == 1); // step 18 = step 2 of bar 2
     CHECK(xs[0] == Catch::Approx(ix + iw / 16 + 2));
+}
+
+TEST_CASE("TRACK TYPE: a new type drops the track's recordings in the scene, one undo step, logged",
+          "[app][motion-lanes]")
+{
+    const std::string logPath = std::string(APP_ARTIFACT_DIR) + "/motion-track-type.log";
+    std::remove(logPath.c_str());
+    REQUIRE(base::Log::instance().openFile(logPath));
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& values = host.shell().values();
+    auto& lanes = doc(bus).scenes[0].tracks[1].motion;
+    lanes.push_back(lane("track.volume", 0, {{0, 10, {}}}));
+    lanes.push_back(lane("track.pan", 3, {{0, 10, {}}}));
+    doc(bus).scenes[1].tracks[1].motion.push_back(lane("track.volume", 0, {{0, 10, {}}})); // another scene keeps its own
+    const auto scope = host.shell().state().trackScope(2);
+    const auto& track = bus.project().scenes[0].tracks[1];
+
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    CHECK(track.type == model::TrackType::Midi);
+    CHECK(track.motion.empty());
+    CHECK(bus.project().scenes[1].tracks[1].motion.size() == 1);
+    REQUIRE(bus.undo()); // one step: the type and its lanes
+    CHECK(track.type == model::TrackType::Sample);
+    CHECK(track.motion.size() == 2);
+    REQUIRE(bus.redo());
+    CHECK(track.motion.empty());
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Thru)); // no lanes left: a plain change
+    CHECK(track.type == model::TrackType::Thru);
+
+    std::ifstream in(logPath);
+    std::stringstream text;
+    text << in.rdbuf();
+    CHECK(text.str().find("TRACK TYPE change: 2 motion lane(s) of track 2 dropped") != std::string::npos);
 }
