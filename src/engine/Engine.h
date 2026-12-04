@@ -466,6 +466,7 @@ private:
     int inFill_ = 0;
     std::unique_ptr<std::array<Block, kOutputs>> outBlock_;
     std::array<bool, kOutputs> outValid_ {};
+    std::array<float*, kOutputs> directOut_ {}; // the device buffers stepTaps writes (process() only; else null)
     int outPos_ = kBlockFrames; // frames of outBlock_ already handed out (kBlockFrames = none left)
 };
 } // namespace engine

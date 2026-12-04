@@ -7,7 +7,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -184,4 +187,84 @@ TEST_CASE("engine.heard: a pad hit's heard frame is the device clock's frame les
     // A hit at the last callback's wake-up: one period earlier still.
     CHECK(std::abs(e->heardOffset(lastWake) - (-kLatency - kPeriod)) <= 1);
     CHECK(e->heardOffset(lastWake - 2'000'000'000) == -Engine::kMaxHeardLag); // 2 s back: clamped
+}
+
+TEST_CASE("engine.direct: whole aligned blocks written straight to the device equal the copied path, every output",
+          "[engine][skeleton]")
+{
+    // The same THRU set-up run in 64-frame periods (every block direct), in 37-frame periods (never direct) and in a
+    // mixed sequence that drops in and out of alignment; with some outputs absent (null) and fewer than kOutputs.
+    struct Outputs
+    {
+        std::vector<std::vector<float>> all = std::vector<std::vector<float>>(Engine::kOutputs);
+    };
+    auto runAll = [](const std::vector<int>& periods, int numOut, bool someNull)
+    {
+        auto e = makeEngine();
+        for (int t = 0; t < engine::kTracks; t += 2)
+            thru(*e, t, t % 4 == 0 ? model::input::kCodeLine : model::input::kCodeLineL);
+        Outputs got;
+        std::vector<std::vector<float>> buf(Engine::kOutputs, std::vector<float>(Engine::kMaxPeriod, 9.0f));
+        std::vector<float> inL(Engine::kMaxPeriod), inR(Engine::kMaxPeriod);
+        std::array<const float*, 2> in {inL.data(), inR.data()};
+        std::int64_t pos = 0;
+        std::size_t k = 0;
+        while (pos < 12000)
+        {
+            const int n = periods[k++ % periods.size()];
+            for (int i = 0; i < n; ++i)
+                inL[static_cast<std::size_t>(i)] = inR[static_cast<std::size_t>(i)] = inputAt(pos + i);
+            std::array<float*, Engine::kOutputs> out {};
+            for (int c = 0; c < Engine::kOutputs; ++c)
+            {
+                auto& b = buf[static_cast<std::size_t>(c)];
+                std::fill(b.begin(), b.end(), 9.0f); // every frame handed out must be written
+                out[static_cast<std::size_t>(c)] = someNull && c % 3 == 2 ? nullptr : b.data();
+            }
+            AudioIO io;
+            io.in = in.data();
+            io.numIn = 2;
+            io.out = out.data();
+            io.numOut = numOut;
+            io.frames = n;
+            {
+                base::rt::ScopedRealtimeThread rt;
+                e->process(io);
+            }
+            for (int c = 0; c < numOut; ++c)
+                if (out[static_cast<std::size_t>(c)] != nullptr)
+                {
+                    auto& b = buf[static_cast<std::size_t>(c)];
+                    got.all[static_cast<std::size_t>(c)].insert(got.all[static_cast<std::size_t>(c)].end(), b.begin(),
+                                                                b.begin() + n);
+                }
+            pos += n;
+        }
+        return got;
+    };
+    for (const bool someNull : {false, true})
+        for (const int numOut : {Engine::kOutputs, 2})
+        {
+            INFO("numOut " << numOut << " someNull " << someNull);
+            const auto direct = runAll({64}, numOut, someNull);
+            const auto copied = runAll({37}, numOut, someNull);
+            const auto mixed = runAll({64, 37, 27, 128, 100, 64, 192, 1}, numOut, someNull);
+            bool heard = false;
+            for (int c = 0; c < numOut; ++c)
+            {
+                if (someNull && c % 3 == 2)
+                    continue; // absent: nothing recorded
+                INFO("output " << c);
+                const auto& d = direct.all[static_cast<std::size_t>(c)];
+                const auto& p = copied.all[static_cast<std::size_t>(c)];
+                const auto& m = mixed.all[static_cast<std::size_t>(c)];
+                const auto len = std::min({d.size(), p.size(), m.size()});
+                REQUIRE(len >= 12000);
+                CHECK(std::memcmp(d.data(), p.data(), sizeof(float) * len) == 0);
+                CHECK(std::memcmp(d.data(), m.data(), sizeof(float) * len) == 0);
+                for (std::size_t i = 0; i < len; ++i)
+                    heard |= d[i] != 0.0f;
+            }
+            CHECK(heard);
+        }
 }
