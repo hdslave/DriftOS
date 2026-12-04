@@ -47,6 +47,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     mixerActive_ = false;
     nextMixerFrame_ = 0;
     padOutput_ = {};
+    echo_.prepare(sampleRate_);
     padChannelPressure_ = {};
     remoteScene_ = -1;
     activityAt_.fill(-(1LL << 40));
@@ -270,6 +271,7 @@ MidiStats MidiStage::stats() const noexcept
     s.sent = outSched_.sent();
     s.dropped = outSched_.dropped() + queue_.dropped() + hub_.inDropped() + hub_.outDropped();
     s.ignored = ignored_;
+    s.echoes = echoes_;
     return s;
 }
 void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept

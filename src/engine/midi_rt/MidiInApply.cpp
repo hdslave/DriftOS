@@ -235,6 +235,15 @@ void MidiStage::channelMessage(const MidiInEvent& e, int frame) noexcept
         return;
     const int type = e.bytes[0] & 0xF0, ch = channelOf(e.bytes[0]);
     const int d1 = e.bytes[1] & 127, d2 = e.bytes[2] & 127;
+    // The feedback guard: a CC the stage itself sent on this channel just before is a synth echoing its input (soft
+    // THRU, merge); taking it would loop (a parameter that sends it again, a bank select read as scene select). ALL
+    // NOTES / SOUND OFF only end sound: they always pass.
+    if (type == 0xB0 && d1 != kCcAllNotesOff && d1 != kCcAllSoundOff &&
+        echo_.echo(EchoGuard::Kind::Cc, ch, d1, d2, blockStart_ + frame))
+    {
+        ++echoes_;
+        return;
+    }
     if (remoteScene_ >= 0 &&
         blockStart_ + frame - remoteSceneAt_ > static_cast<std::int64_t>(kRemoteSelectWaitS * sampleRate_))
         remoteScene_ = -1; // the CC32 never came

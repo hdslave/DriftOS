@@ -6,6 +6,8 @@
 //                         notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
 //                         track of the channel at note − 48 (±12 under MASTER TEMPO); Note Off / On vel 0 releases
 //                         the notes the same (port, channel, key) started (NoteRouter::midiOff)
+//                         the feedback guard (EchoGuard.h): a CC that repeats what the stage sent on that channel in
+//                         the last 200 ms is an echo and is dropped
 //                         CCs of the catalogue's fixed map (params::forMidiCc; 21–23 over the track's sample, 46–51 /
 //                         63–68 = FX1 / FX2 knob 1–6 of the current effect) → SAMPLE and THRU tracks of the channel;
 //                         CC0 + CC32 scene / pattern select (any channel, 1–16, ≥ 16 → 16, 0 ignored; at the CC32;
@@ -33,6 +35,7 @@
 #include "engine/BlockContext.h"
 #include "engine/midi_rt/ClockFollower.h"
 #include "engine/midi_rt/ClockOut.h"
+#include "engine/midi_rt/EchoGuard.h"
 #include "engine/midi_rt/InQueue.h"
 #include "engine/midi_rt/MidiWire.h"
 #include "engine/midi_rt/OutScheduler.h"
@@ -57,6 +60,7 @@ enum class ClockLoss : std::uint8_t { KeepTempo, Stop };                        
 struct MidiStats
 {
     std::uint64_t received = 0, late = 0, notesIn = 0, ccsIn = 0, ticksIn = 0, sent = 0, dropped = 0, ignored = 0;
+    std::uint64_t echoes = 0; // CCs dropped by the feedback guard
 };
 
 // Last trigger block (1-based) for each pad in the selected SCALE layout. Zero means no hit.
@@ -158,6 +162,7 @@ private:
     // MidiOutGen.cpp
     void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
+    void markSent() noexcept; // the feedback guard's marks of this block's output
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
@@ -211,6 +216,7 @@ private:
         std::uint8_t channel = 0, mode = 0, pressure = 0;
     };
     std::array<PadOutput, base::kPads> padOutput_ {};
+    EchoGuard echo_;
     std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
     void publishPadChannelPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};
@@ -230,6 +236,6 @@ private:
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene
     // change, a Start and a reconnect). PB and AT use controllers 128 and 129.
     std::array<std::array<std::array<std::int16_t, 130>, kChannels>, kMaxPorts> ccCache_ {};
-    std::uint64_t notesIn_ = 0, ccsIn_ = 0, ticksIn_ = 0, ignored_ = 0;
+    std::uint64_t notesIn_ = 0, ccsIn_ = 0, ticksIn_ = 0, ignored_ = 0, echoes_ = 0;
 };
 } // namespace engine::midi_rt

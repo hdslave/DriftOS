@@ -303,6 +303,20 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     }
 }
 
+// The feedback guard's marks: every Control Change and Note On queued in this block (tracks, pads, mixer, bank).
+void MidiStage::markSent() noexcept
+{
+    const MidiOutEvent* m = outSched_.pendingBegin();
+    for (int i = 0, n = outSched_.pendingCount(); i < n; ++i, ++m)
+    {
+        const int type = m->bytes[0] & 0xF0, ch = channelOf(m->bytes[0]);
+        if (type == 0xB0)
+            echo_.mark(EchoGuard::Kind::Cc, ch, m->bytes[1], m->bytes[2], m->frame);
+        else if (type == 0x90 && m->bytes[2] != 0)
+            echo_.mark(EchoGuard::Kind::NoteOn, ch, m->bytes[1], m->bytes[2], m->frame);
+    }
+}
+
 void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept
 {
     const auto& router = engine_->router();
@@ -425,6 +439,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
     clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)
         for (auto& track : mixerSent_)
