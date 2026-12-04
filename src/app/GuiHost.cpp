@@ -153,6 +153,9 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         return surface_->recorder().moving(scene, pattern, track, key);
     };
     values_.motionMoving = context_.motionMoving;
+    values_.motionTaken = [this](int scene, int pattern, int track, std::string_view key) {
+        return surface_->recorder().takenOver(scene, pattern, track, key);
+    };
     registerAreas(router_, context_);
 }
 
@@ -272,10 +275,14 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     fillUiState(state, bus_.project(), live ? &feed : nullptr,
                 static_cast<const gui::popups::InputSourcesView*>(router_.view(gui::popups::kInputSourcesView)));
     pattern_ = state.pattern - 1;
-    for (int t = 0; t < base::kTracks; ++t) // a tile's M badge in the REC colour while a move records its track
-        if (auto& s = state.tracks[static_cast<std::size_t>(t)];
-            s.motion != 0 && surface_->recorder().moving(state.scene - 1, pattern_, t, {}))
-            s.motion = 3;
+    for (int t = 0; t < base::kTracks; ++t) // a tile's M badge: REC colour while a move records, dim while taken over
+        if (auto& s = state.tracks[static_cast<std::size_t>(t)]; s.motion != 0)
+        {
+            const auto& rec = surface_->recorder();
+            s.motion = rec.moving(state.scene - 1, pattern_, t, {})     ? 3
+                       : rec.takenOver(state.scene - 1, pattern_, t, {}) ? 4
+                                                                         : s.motion;
+        }
     const bool input = surface_->frame(nowMs, live ? &feed : nullptr);
     router_.frame(nowMs);
     if (context_.power != nullptr)

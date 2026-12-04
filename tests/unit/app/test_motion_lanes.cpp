@@ -1,11 +1,16 @@
 // RECORDED MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
 // the selected track's MOTION RECORD lanes (names, the playback's own line, ON / OFF), its commands (toggle, clear one,
 // clear all; one undo step each), the badges' lane lookup (catalogue keys, an insert's knob keys) and their taps on a
-// knob column, a HOME tile and a MIXER strip.
+// knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge).
+#include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "app/SurfaceHost.h"
 #include "app/UiRouter.h"
 #include "app/UiSync.h"
 #include "app/views/Areas.h"
+#include "base/rt/RealtimeContract.h"
+#include "domain/EngineSync.h"
+#include "engine/Engine.h"
 
 #include "base/FxSlot.h"
 #include "domain/FxEdits.h"
@@ -18,14 +23,17 @@
 #include "gui/theme/Theme.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/Message.h"
+#include "gui/widgets/MotionBadge.h"
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/TrackTile.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
@@ -69,6 +77,39 @@ void tap(app::GuiHost& host, float x, float y, double& now)
 }
 float midX(const gui::RectF& r) { return r.x + r.w / 2; }
 float midY(const gui::RectF& r) { return r.y + r.h / 2; }
+
+// The engine running blocks with silence in and the outputs discarded.
+struct Blocks
+{
+    app::EngineHost& host;
+    std::vector<std::vector<float>> bufs = std::vector<std::vector<float>>(engine::Engine::kOutputs,
+                                                                           std::vector<float>(engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+    std::vector<float> silence = std::vector<float>(engine::kBlockFrames);
+    std::array<const float*, engine::Engine::kInputs> in {};
+    explicit Blocks(app::EngineHost& h) : host(h)
+    {
+        for (int c = 0; c < engine::Engine::kOutputs; ++c)
+            out[static_cast<std::size_t>(c)] = bufs[static_cast<std::size_t>(c)].data();
+        for (auto& i : in)
+            i = silence.data();
+    }
+    void run(int n)
+    {
+        for (int k = 0; k < n; ++k)
+        {
+            engine::AudioIO io;
+            io.in = in.data();
+            io.numIn = engine::Engine::kInputs;
+            io.out = out.data();
+            io.numOut = engine::Engine::kOutputs;
+            io.frames = engine::kBlockFrames;
+            base::rt::ScopedRealtimeThread rt;
+            host.engine().process(io);
+        }
+        host.collect();
+    }
+};
 } // namespace
 
 TEST_CASE("RECORDED MOTION: the lanes of the track in the pattern with the line they play", "[app][motion-lanes]")
@@ -240,4 +281,85 @@ TEST_CASE("M badges: an insert's knob column finds its fxN.pK lane while that ef
             CHECK(lanes[static_cast<std::size_t>(c.motionLane)].param.starts_with("fx1.p"));
         }
     CHECK(marked > 0);
+}
+
+TEST_CASE("Take-over: REC off, a knob moved while its lane plays takes the lane over until the pass ends",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motion.push_back(lane("track.volume", 0, {{0, 10, {}}, {8, 120, {}}}));
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    auto& values = shell.values();
+    const auto scope = shell.state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    blocks.run(64);
+    frame();
+    const double pass = engine.feed().patternStartPpq;
+    REQUIRE(engine.feed().playing);
+    int mark = 0;
+    REQUIRE(values.motionLane("track.volume", scope, mark) == 0);
+    CHECK(mark == 1);
+
+    values.set("track.volume", scope, 64); // REC off: heard, not recorded
+    blocks.run(2);
+    CHECK(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    CHECK(gui.surface().recorder().takenOver(0, 0, 0, "track.volume"));
+    REQUIRE(values.motionLane("track.volume", scope, mark) == 0);
+    CHECK(mark == 4); // the dim badge
+    const auto& track = bus.project().scenes[0].tracks[0];
+    CHECK(values.get("track.volume", scope) == Catch::Approx(64));
+    REQUIRE(track.motion.size() == 1);
+    CHECK(track.motion[0].points.size() == 2); // nothing recorded
+
+    // A pass is 16 steps (2 s at 120 BPM): the next one plays the lane again, engine and badge.
+    for (int i = 0; i < 200 && engine.feed().patternStartPpq == pass; ++i)
+    {
+        blocks.run(16);
+        frame();
+    }
+    REQUIRE(engine.feed().patternStartPpq != pass);
+    blocks.run(2);
+    frame();
+    CHECK_FALSE(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, "track.volume"));
+    values.motionLane("track.volume", scope, mark);
+    CHECK(mark == 1);
+
+    // A parameter without a lane is not taken over; STOP ends a take-over.
+    values.set("track.pan", scope, 10);
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+    values.set("track.volume", scope, 70);
+    CHECK(gui.surface().recorder().takenOver(0, 0, 0, {}));
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Stop));
+    blocks.run(4);
+    frame();
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+}
+
+TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill under a light M", "[app][motion-lanes]")
+{
+    gui::DrawList dl;
+    gui::FocusState focus;
+    const gui::TextMeasure measure;
+    gui::UiContext ctx {gui::theme::palette(gui::theme::Skin::Dark), measure, 0, focus};
+    const auto& p = ctx.palette;
+    gui::MotionBadge::draw(dl, ctx, gui::MotionBadge::at(100, 0), gui::MotionMark::TakenOver);
+    REQUIRE(dl.commands().size() == 2);
+    CHECK(dl.commands()[0].argb == p.accentWeak); // the weak fill
+    CHECK(dl.commands()[1].argb == p.accent);     // a light M
+    dl.clear();
+    gui::MotionBadge::draw(dl, ctx, gui::MotionBadge::at(100, 0), gui::MotionMark::On);
+    CHECK(dl.commands()[0].argb == p.accent);
 }

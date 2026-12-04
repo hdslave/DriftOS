@@ -386,6 +386,54 @@ void Recorder::stripFrame(const MotionClock* c, const StripTake& s, double nowMs
     std::swap(stripLanes_, stripNow_);
 }
 
+bool Recorder::takeOver(const MotionClock& c, int track, std::string_view key)
+{
+    if (c.scene < 0 || c.scene >= base::kScenes || track < 0 || track >= base::kTracks || key.empty())
+        return false;
+    const auto& lanes = bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)].motion;
+    if (std::none_of(lanes.begin(), lanes.end(), [&](const model::MotionLane& l) {
+            return l.pattern == c.pattern && l.param == key && l.enabled && ! l.points.empty();
+        }))
+        return false;
+    const auto same = [&](const TakeOver& o) {
+        return o.scene == c.scene && o.pattern == c.pattern && o.track == track && o.key == key;
+    };
+    if (const auto it = std::find_if(takeOvers_.begin(), takeOvers_.end(), same); it != takeOvers_.end())
+    {
+        if (it->pass == c.patternStartPpq)
+            return true; // taken in this pass already
+        it->pass = c.patternStartPpq;
+    }
+    else
+        takeOvers_.push_back({c.scene, c.pattern, track, std::string(key), c.patternStartPpq});
+    if (onTakeOver)
+        onTakeOver(track, key, true);
+    return true;
+}
+
+void Recorder::takeOverFrame(const MotionClock* c)
+{
+    for (std::size_t i = 0; i < takeOvers_.size();)
+    {
+        const auto& o = takeOvers_[i];
+        if (c != nullptr && o.scene == c->scene && o.pattern == c->pattern && o.pass == c->patternStartPpq)
+        {
+            ++i;
+            continue;
+        }
+        if (onTakeOver)
+            onTakeOver(o.track, o.key, false);
+        takeOvers_.erase(takeOvers_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+bool Recorder::takenOver(int scene, int pattern, int track, std::string_view key) const noexcept
+{
+    return std::any_of(takeOvers_.begin(), takeOvers_.end(), [&](const TakeOver& o) {
+        return o.scene == scene && o.pattern == pattern && o.track == track && (key.empty() || o.key == key);
+    });
+}
+
 void Recorder::update(bool armed, bool running)
 {
     if (! open_)

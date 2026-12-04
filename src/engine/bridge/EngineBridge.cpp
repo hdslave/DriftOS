@@ -630,6 +630,10 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
                 e.motion().setLive(m.a, static_cast<params::ParamId>(v), m.flag);
             break;
+        case ControlId::MotionTakeOver:
+            if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
+                e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
+            break;
         case ControlId::Count: break;
     }
     // Reassigning a held strip acts like lifting it from the ribbon. Its next release may go to another owner.

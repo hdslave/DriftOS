@@ -56,7 +56,7 @@ public:
     std::string_view label(std::string_view key, std::uint16_t scope, char* buf, int size) const;
     // MOTION RECORD (the M badges): the lane key `key` records into on the scope's track (the catalogue key, an FX
     // knob's fx1.p3 …), empty = none; and the recorded lane under it in the current pattern: its index in the track's
-    // lanes (UiCommand motion.open's b), -1 = none, with `mark` = 1 ON, 2 OFF, 3 a move records it now.
+    // lanes (UiCommand motion.open's b), -1 = none, with `mark` = 1 ON, 2 OFF, 3 a move records it now, 4 taken over.
     virtual std::string_view motionKey(std::string_view key, std::uint16_t scope) const
     {
         (void) key, (void) scope;

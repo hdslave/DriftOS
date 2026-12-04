@@ -143,7 +143,10 @@ int ModelParamSource::motionLane(std::string_view key, std::uint16_t scope, int&
         const auto& l = lanes[i];
         if (l.pattern != pattern || l.param != lane || l.points.empty())
             continue;
-        mark = motionMoving && motionMoving(scene, pattern, track, lane) ? 3 : l.enabled ? 1 : 2;
+        mark = motionMoving && motionMoving(scene, pattern, track, lane)  ? 3
+               : motionTaken && motionTaken(scene, pattern, track, lane) ? 4
+               : l.enabled                                               ? 1
+                                                                         : 2;
         return static_cast<int>(i);
     }
     return -1;

@@ -73,7 +73,7 @@ inline int trackMode(ScreenHost& host, int track) noexcept
 
 // MOTION RECORD's M badge over several of a track's parameters (a mixer strip's VOLUME / PAN / SEND): the first
 // recorded lane among `keys` in the current pattern (-1 = none) and the mark of them all (MotionMark: recording beats
-// ON beats OFF).
+// taken over beats ON beats OFF).
 inline int motionMark(ScreenHost& host, int track, std::initializer_list<std::string_view> keys, std::uint8_t& mark)
 {
     int first = -1;
@@ -86,7 +86,7 @@ inline int motionMark(ScreenHost& host, int track, std::initializer_list<std::st
             continue;
         if (first < 0)
             first = lane;
-        const auto rank = [](int v) { return v == 3 ? 3 : v == 1 ? 2 : v == 2 ? 1 : 0; };
+        const auto rank = [](int v) { return v == 3 ? 4 : v == 4 ? 3 : v == 1 ? 2 : v == 2 ? 1 : 0; };
         if (rank(m) > rank(mark))
             mark = static_cast<std::uint8_t>(m);
     }

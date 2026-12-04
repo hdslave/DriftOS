@@ -30,6 +30,13 @@
 // The strip's PITCH on a MIDI / AS-1 track records its PITCH BEND row: centre 64 = 0, linear to 8191 at the top and to
 // −8192 at the bottom (the line of the strip's PITCH law; our choice).
 //
+// Take-over (ported from tristantinus's SP-16 APP, its own design): a parameter moved while the pattern plays and the
+// move is not recorded (REC off, or MOTION RECORD off on the track) while its lane plays takes the lane over until the
+// pass ends: the control is heard, nothing is recorded, then the lane plays again. onTakeOver tells the engine (which
+// ends it with the pass too); takenOver() is the M badges' dim mark. The touch strip does not take over: on a SAMPLE /
+// THRU track it already wins while touched (its USER items override the lane, PITCH bends on top of it), and on a
+// MIDI / AS-1 track it sends nothing to the synth that could replace the lane.
+//
 // Message thread only.
 #pragma once
 
@@ -108,6 +115,14 @@ public:
     bool moving(int scene, int pattern, int track, std::string_view key) const noexcept;
     // A move began (true) or was forgotten (false): its lane is not played meanwhile.
     std::function<void(int track, std::string_view key, bool live)> onLive;
+    // Take-over: `key` of `track` was moved and not recorded while the clock's pattern plays. True when a lane of it
+    // plays there (ON, with points), which is then taken over until the pass ends.
+    bool takeOver(const MotionClock&, int track, std::string_view key);
+    // Once per UI frame: a take-over ends when the pass it was taken in ended (the clock's patternStartPpq changed,
+    // another scene or pattern) or nothing plays (null).
+    void takeOverFrame(const MotionClock* playing);
+    bool takenOver(int scene, int pattern, int track, std::string_view key) const noexcept; // empty key = any of the track's
+    std::function<void(int track, std::string_view key, bool on)> onTakeOver;
     // Once per UI frame: the pass ends when REC is off or the transport is not running.
     void update(bool armed, bool running);
 
@@ -150,8 +165,16 @@ private:
         std::string key;
     };
 
+    struct TakeOver
+    {
+        int scene = 0, pattern = 0, track = 0;
+        std::string key;
+        double pass = 0.0; // the clock's patternStartPpq when it was taken
+    };
+
     edit::CommandBus& bus_;
     std::vector<Move> moves_;
+    std::vector<TakeOver> takeOvers_;
     std::vector<StripLane> stripLanes_, stripNow_; // the strip's lanes in the last frame / this one
     bool open_ = false;
     std::uint64_t recorded_ = 0, erased_ = 0;

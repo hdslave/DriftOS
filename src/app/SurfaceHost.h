@@ -61,7 +61,8 @@ public:
     surface::InputRouter& router() noexcept { return router_; }
     domain::Recorder& recorder() noexcept { return recorder_; }
     // MOTION RECORD: a parameter of a track was moved (a knob, a controller): with REC armed and the engine playing, a
-    // move of its lane (domain::Recorder::motionMove) when domain::motionRecordable.
+    // move of its lane (domain::Recorder::motionMove) when domain::motionRecordable; while playing and not recorded, the
+    // take-over of a lane that plays (domain::Recorder::takeOver).
     void motionGesture(std::string_view key, base::Scope scope, double value);
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).
@@ -72,8 +73,9 @@ public:
 private:
     class Port;
     void readSettings();
-    // MOTION RECORD's clock: REC armed and the engine playing (else none).
+    // MOTION RECORD's clock: REC armed and the engine playing (else none); playClock: the engine playing.
     std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
+    std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
     void paintLamps(double nowMs, const engine::UiFeed* feed);
 
     gui::Shell& shell_;

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -531,4 +532,45 @@ TEST_CASE("MOTION RECORD: a move records until its hold ends; CLEAR ALL takes th
     REQUIRE(bus.undo());
     CHECK(points(bus, 3, "track.volume") == volume);
     CHECK(points(bus, 3, "track.pan") == Points {{1.0, 10}});
+}
+
+TEST_CASE("Take-over: a move not recorded takes a playing lane over until the pass ends", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3); // to write the lanes; a take-over does not depend on it
+    std::vector<std::pair<std::string, bool>> told;
+    rec.onTakeOver = [&told](int track, std::string_view key, bool on) {
+        told.emplace_back(std::to_string(track) + " " + std::string(key), on);
+    };
+    putPoint(bus, 3, "track.volume", 0.0, 10);
+    putPoint(bus, 3, "track.pan", 0.0, 10);
+    REQUIRE(bus.execute(domain::scenes::setMotionLane(bus.project(), 0, 1, 3, "track.pan", false))); // OFF
+    auto clock = heard(2.0);
+
+    CHECK_FALSE(rec.takeOver(clock, 3, "send.amount")); // no lane
+    CHECK_FALSE(rec.takeOver(clock, 3, "track.pan"));   // its lane is OFF
+    CHECK_FALSE(rec.takeOver(clock, 2, "track.volume")); // another track
+    CHECK(told.empty());
+    REQUIRE(rec.takeOver(clock, 3, "track.volume"));
+    REQUIRE(rec.takeOver(heard(3.0), 3, "track.volume")); // turned on in the same pass: told once
+    REQUIRE(told.size() == 1);
+    CHECK(told[0] == std::pair<std::string, bool> {"3 track.volume", true});
+    CHECK(rec.takenOver(0, 1, 3, "track.volume"));
+    CHECK(rec.takenOver(0, 1, 3, {}));
+    CHECK_FALSE(rec.takenOver(0, 2, 3, {}));
+    CHECK(points(bus, 3, "track.volume") == Points {{0.0, 10}}); // nothing recorded
+
+    rec.takeOverFrame(&clock); // the same pass: it stays
+    CHECK(rec.takenOver(0, 1, 3, {}));
+    clock.patternStartPpq = 4.0; // the next pass
+    rec.takeOverFrame(&clock);
+    CHECK_FALSE(rec.takenOver(0, 1, 3, {}));
+    REQUIRE(told.size() == 2);
+    CHECK(told[1] == std::pair<std::string, bool> {"3 track.volume", false});
+
+    REQUIRE(rec.takeOver(clock, 3, "track.volume"));
+    rec.takeOverFrame(nullptr); // STOP
+    CHECK_FALSE(rec.takenOver(0, 1, 3, {}));
+    CHECK(told.size() == 4);
 }

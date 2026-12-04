@@ -37,7 +37,7 @@ struct TrackSummary
     float levelDb = -120.0f; // mini level
     float loading = -1.0f;   // 0–1 while the pool loads the track's sample (UI-410), < 0 = not loading
     // MOTION RECORD's M badge (MotionMark): 1 a recorded lane plays in the current pattern, 2 all its lanes there are
-    // OFF, 3 a move records one now; 0 none.
+    // OFF, 3 a move records one now, 4 a control took one over (REC off); 0 none.
     std::uint8_t motion = 0;
 };
 

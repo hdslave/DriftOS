@@ -21,6 +21,10 @@
 //              midiRows) for the MIDI stage, which sends it with each trigger in place of the stored value (a step
 //              lock wins on its note) and, while the pattern plays, whenever it changes (MidiStage::laneOut). Only
 //              lanes do this (an LFO or the strip on those rows still changes nothing).
+//   take-over  REC off, a parameter moved while its lane plays (domain::Recorder::takeOver; ported from
+//              tristantinus's SP-16 APP, its own design) takes the lane over until the pass ends: the lane rests,
+//              the control is heard, and from the next pass (or another pattern, or STOP) it plays again (setTaken,
+//              the bridge's ControlId::MotionTakeOver).
 //
 // Real-time: process() reads the installed set and a fixed table of what it published; nothing allocates.
 #pragma once
@@ -98,6 +102,11 @@ public:
     // The lane slot (1/8 step of the pattern, as MOTION RECORD writes them) the block starts in; −1 = none playing.
     static constexpr int kSlotsPerStep = 8;
     int slot() const noexcept { return slot_; }
+    // REC-off take-over: `dest` of `track` rests until the pass it was taken in ends (on), or at once (off). At most
+    // kMaxTaken at a time (a further one plays on).
+    static constexpr int kMaxTaken = 16;
+    void setTaken(int track, params::ParamId dest, bool on) noexcept;
+    bool taken(int track, params::ParamId dest) const noexcept;
 
     // ---- inspection ----
     int published() const noexcept { return count_; }
@@ -123,6 +132,15 @@ private:
     std::array<std::array<std::int16_t, kMidiMotionRows>, kTracks> midi_ {};
     std::array<std::uint32_t, kTracks> midiMask_ {}; // bit r = row r of the track has a lane value this block
     int slot_ = -1;
+    struct Taken
+    {
+        std::uint8_t track = 0, scene = 0, pattern = 0;
+        params::ParamId dest = kNoDest; // kNoDest = a free entry
+        bool placed = false;            // pass known (the first block after setTaken)
+        double pass = 0.0;              // the PPQ the pass it was taken in began at
+    };
+    std::array<Taken, kMaxTaken> taken_ {};
+    void endTakeOvers(const MotionSet* set, const BlockContext&, const BlockBuffers::Timing&) noexcept;
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};
     int count_ = 0;

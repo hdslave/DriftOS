@@ -339,7 +339,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
 // controller move plays back by itself, a CC sweep over a held note is heard): a row's lane value is sent when it
 // changes, at most once per lane slot (1/8 step) and once per kLiveCcIntervalS (the pace of the MIDI mixer's live
 // values), only while the row is ACTIVE and its page not bypassed (as at a trigger), never over the step lock of the
-// track's sounding note, and nothing for a track without such lanes. Lanes OFF or being recorded are not
+// track's sounding note, and nothing for a track without such lanes. Lanes OFF, taken over or being recorded are not
 // in MotionPlayer::midiRows; when a lane comes back its value is sent at once. Nothing is sent when a lane ends (the
 // synth keeps the last value; the next trigger sends the stored one).
 void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept

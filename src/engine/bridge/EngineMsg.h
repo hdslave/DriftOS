@@ -132,6 +132,7 @@ enum class ControlId : std::uint8_t
     Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)
     Xfade,                // XFADER (freesp16): a = mix::XfField, value
     MotionLive,           // a = track, value = the ParamId being recorded (its lane rests), flag = on
+    MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
     Count
 };
 

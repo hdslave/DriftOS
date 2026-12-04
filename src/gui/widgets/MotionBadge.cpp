@@ -14,8 +14,9 @@ void MotionBadge::draw(DrawList& dl, const UiContext& ctx, RectF r, MotionMark m
     if (mark == MotionMark::None)
         return;
     const auto& p = ctx.palette;
-    const auto ink = mark == MotionMark::Recording ? p.rec : mark == MotionMark::Off ? p.text3 : p.accent;
+    const bool taken = mark == MotionMark::TakenOver;
+    const auto ink = mark == MotionMark::Recording ? p.rec : mark == MotionMark::Off ? p.text3 : taken ? p.accentWeak : p.accent;
     dl.fill(r, ink, tk::radiusS);
-    dl.text(r.x + r.w / 2, r.y + r.h / 2, Align::Centre, TextStyleId::BodyStrong, p.onAccent, "M");
+    dl.text(r.x + r.w / 2, r.y + r.h / 2, Align::Centre, TextStyleId::BodyStrong, taken ? p.accent : p.onAccent, "M");
 }
 } // namespace gui

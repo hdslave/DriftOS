@@ -28,7 +28,7 @@ struct ParamColumnModel
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
     bool stepped = false;          // draw the enum ‹ › track (a list walked by its owner)
     bool compactReadout = false;   // Classic Home's smaller value between its caption and encoder scale
-    std::uint8_t motion = 0;       // MOTION RECORD's M badge (MotionMark: 0 none, 1 ON, 2 OFF, 3 recording)
+    std::uint8_t motion = 0;       // MOTION RECORD's M badge (MotionMark: 0 none, 1 ON, 2 OFF, 3 recording, 4 taken over)
     int motionLane = -1;           // the badge's lane (UiCommand motion.open's b)
 };
 

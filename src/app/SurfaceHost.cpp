@@ -167,6 +167,14 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
         if (const auto* spec = params::find(key))
             engine_->bridge().control(engine::bridge::ControlId::MotionLive, static_cast<float>(spec->id), live, track);
     };
+    // A lane taken over with REC off rests in the engine until the pass ends (or the message thread ends it first).
+    recorder_.onTakeOver = [this](int track, std::string_view key, bool on)
+    {
+        if (engine_ == nullptr)
+            return;
+        if (const auto* spec = params::find(key))
+            engine_->bridge().control(engine::bridge::ControlId::MotionTakeOver, static_cast<float>(spec->id), on, track);
+    };
     // The ANALOG FILTER section: ACTIVE toggles afs.active, DRIVE and HP CUTOFF set their afs.* values (0–1023; LP
     // CUTOFF / RESONANCE act on the analog board only).
     router_.analogFilter = [this](const hal::ControlEvent& e)
@@ -251,6 +259,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
                                        feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}};
         recorder_.stripFrame(clock ? &*clock : nullptr, strip, nowMs_);
         recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
+        const auto playing = feed != nullptr ? playClock(*feed) : std::nullopt;
+        recorder_.takeOverFrame(playing ? &*playing : nullptr);
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
@@ -273,19 +283,28 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
 
 void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double value)
 {
-    if (engine_ == nullptr || ! perf_.recArmed() || ! scope.isTrack())
+    if (engine_ == nullptr || ! scope.isTrack())
         return;
-    const auto clock = motionClock(engine_->feed());
-    if (! clock || clock->scene != scope.scene.value() || ! recorder_.motionRecordable(clock->scene, scope.track.value(), key))
+    const auto clock = playClock(engine_->feed());
+    if (! clock || clock->scene != scope.scene.value())
         return;
-    recorder_.motionMove(*clock, scope.track.value(), key, value, nowMs_);
+    const int track = scope.track.value();
+    if (perf_.recArmed() && recorder_.motionRecordable(clock->scene, track, key) &&
+        recorder_.motionMove(*clock, track, key, value, nowMs_))
+        return;
+    recorder_.takeOver(*clock, track, key); // not recorded: a lane that plays is taken over until the pass ends
+}
+
+std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& feed) const
+{
+    if (engine_ == nullptr || ! feed.playing || feed.ppq < 0)
+        return std::nullopt;
+    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq};
 }
 
 std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed& feed) const
 {
-    if (engine_ == nullptr || ! perf_.recArmed() || ! feed.playing || feed.ppq < 0)
-        return std::nullopt;
-    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq};
+    return perf_.recArmed() ? playClock(feed) : std::nullopt;
 }
 
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)

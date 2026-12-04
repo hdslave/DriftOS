@@ -208,3 +208,51 @@ TEST_CASE("motion.midi: a MIDI row's lane is kept for the MIDI stage, not put in
     CHECK(engine::mod::midiMotionRow(ParamId::TrackVolume) == -1);
     CHECK(engine::mod::midiMotionRow(ParamId::Cc4P6Value) == engine::mod::kMidiMotionRows - 1);
 }
+
+TEST_CASE("motion.takeOver: a lane taken over with REC off rests until its pass ends", "[engine][motion]")
+{
+    auto scene = sceneWithLanes(); // pattern 0: 16 steps = 4 quarters a pass
+    SetPtr set {buildMotion(*scene, 0)};
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    timing.patternStartPpq = 4.0; // the second pass: [4, 8)
+
+    player.setTaken(2, ParamId::TrackVolume, true);
+    CHECK(player.taken(2, ParamId::TrackVolume));
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(5.0), timing, matrix); // step 4 of the pass it was taken in
+    }
+    CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume)); // the knob is heard
+    CHECK(matrix.modulated(5, ParamId::LfoShape));          // the track's other lanes play on
+    player.setTaken(2, ParamId::TrackVolume, true);          // turned again in that pass: still until its end
+    player.process(playingAt(7.9), timing, matrix);
+    CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume));
+
+    timing.patternStartPpq = 8.0; // the next pass: the lane plays again
+    player.process(playingAt(9.0), timing, matrix);
+    CHECK_FALSE(player.taken(2, ParamId::TrackVolume));
+    CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
+
+    // STOP ends it too, and so does the message thread (the pass it saw ended first).
+    player.setTaken(2, ParamId::TrackVolume, true);
+    player.process(playingAt(9.0), timing, matrix);
+    player.process(engine::BlockContext {}, timing, matrix);
+    CHECK_FALSE(player.taken(2, ParamId::TrackVolume));
+    player.setTaken(2, ParamId::TrackVolume, true);
+    player.setTaken(2, ParamId::TrackVolume, false);
+    player.process(playingAt(9.0), timing, matrix);
+    CHECK(matrix.modulated(2, ParamId::TrackVolume));
+
+    // A MIDI row taken over sends nothing from its lane (the knob's value goes out with the next trigger).
+    model::Scene midi;
+    midi.tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 64.0, {}}}));
+    SetPtr midiSet {buildMotion(midi, 0)};
+    player.install(0, 0, midiSet.get());
+    player.setTaken(4, ParamId::Cc2P1Value, true);
+    player.process(playingAt(9.0), timing, matrix);
+    CHECK(player.midiRows(4) == 0u);
+    player.install(0, 0, nullptr);
+}
