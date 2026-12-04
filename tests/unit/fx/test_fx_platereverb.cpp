@@ -2,8 +2,11 @@
 // original's plate at 44.1 kHz (ROOM SIZE glide and DECAY ramp included), its lines sized for the rate (the original's
 // sizes at 44.1 kHz, the same tail at 48 and 96 kHz), the idle gate (zero in gives exact zeros out: fresh, after
 // kClearState and once the tail has died), DECAY and ROOM SIZE, a decorrelated stereo tail, and the knob set.
+// process() gives the bits of the original loop (processScalar) at every rate, through knob moves, the ROOM SIZE
+// glide, the DECAY ramp, the lines' wrap, clears, sleep and waking.
 #include "unit/fx/FxTestUtil.h"
 
+#include "base/os/Fpu.h"
 #include "fx/EffectRegistry.h"
 #include "fx/Knobs.h"
 #include "fx/effects/PlateReverb.h"
@@ -11,6 +14,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -289,4 +293,102 @@ TEST_CASE("fx.platereverb: the knob set, the descriptor and every FX slot", "[fx
     CHECK(std::string(b) == "50");
     fx::paramByK(set, 5)->format(0.3f, b, sizeof b);
     CHECK(std::string(b) == "30 %");
+}
+
+namespace
+{
+struct PlateParity
+{
+    bool same = true;
+    int firstDifference = -1, awake = 0, asleep = 0, gliding = 0;
+};
+// The same knobs and signal into two instances, one through process() and one through the reference.
+PlateParity comparePlates(double fs, int blocks, std::uint32_t seed)
+{
+    const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
+    PlateReverb vector, scalar;
+    vector.prepare(fs, N);
+    scalar.prepare(fs, N);
+    const auto ctx = fxtest::context(fs);
+    std::uint32_t s = seed;
+    auto rnd = [&s]()
+    {
+        s = s * 1664525u + 1013904223u;
+        return static_cast<float>(s >> 8) / 16777216.0f;
+    };
+    PlateParity out;
+    for (int b = 0; b < blocks; ++b)
+    {
+        // A knob now and then: PRE DELAY (0 and its ends included), DECAY (a ramp across the next block), DAMPING,
+        // TONE; ROOM SIZE more rarely (a glide of up to 1.5 s follows each move); a clear once in a while.
+        if (b % 53 == 9)
+        {
+            constexpr int kKnob[] = {0, 2, 3, 4};
+            const int index = kKnob[static_cast<int>(rnd() * 4.0f) & 3];
+            float value = rnd();
+            if (index == 0 && b % 3 == 0)
+                value = b % 2 == 0 ? 0.0f : 1.0f;
+            vector.setParam(index, value);
+            scalar.setParam(index, value);
+        }
+        if (b % 1500 == 400)
+        {
+            const float size = rnd();
+            vector.setParam(1, size);
+            scalar.setParam(1, size);
+        }
+        if (b % 2203 == 1900)
+        {
+            vector.setOption(fx::kClearState, 1);
+            scalar.setOption(fx::kClearState, 1);
+        }
+        // Bursts with gaps; one long silence (the tail dies and the plate sleeps), then sound again: first on the
+        // right channel alone (the idle gate must hear it), later left and right in antiphase for a long stretch
+        // (their sum is exactly zero, so only the cross-feed's denormal guard moves in the tank).
+        const int wake = blocks / 2 + blocks / 3;
+        const bool silence = (b >= blocks / 2 && b < wake) || b % 7 >= 5;
+        const bool rightOnly = b >= wake && b < wake + 40;
+        const bool antiphase = b >= blocks / 8 && b < blocks / 8 + blocks / 6;
+        float gl[N], gr[N], wl[N], wr[N];
+        for (int i = 0; i < N; ++i)
+        {
+            const float x = 0.7f * (2.0f * rnd() - 1.0f), y = 0.7f * (2.0f * rnd() - 1.0f);
+            gl[i] = wl[i] = silence || rightOnly ? 0.0f : x;
+            gr[i] = wr[i] = silence ? 0.0f : (antiphase ? -x : y);
+        }
+        const float before = scalar.roomScale();
+        vector.process(gl, gr, ctx);
+        scalar.processScalar(wl, wr);
+        bool same = vector.asleep() == scalar.asleep() &&
+                    std::bit_cast<std::uint32_t>(vector.roomScale()) == std::bit_cast<std::uint32_t>(scalar.roomScale());
+        for (int i = 0; i < N && same; ++i)
+            same = std::bit_cast<std::uint32_t>(gl[i]) == std::bit_cast<std::uint32_t>(wl[i]) &&
+                   std::bit_cast<std::uint32_t>(gr[i]) == std::bit_cast<std::uint32_t>(wr[i]);
+        if (! same && out.same)
+        {
+            out.same = false;
+            out.firstDifference = b;
+        }
+        ++(scalar.asleep() ? out.asleep : out.awake);
+        out.gliding += scalar.roomScale() != before ? 1 : 0;
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("fx.platereverb: process gives the original loop's bits at every rate", "[fx][platereverb][simd]")
+{
+    // The longest line wraps every 128 blocks at 44.1 kHz; 9,000 blocks pass every line's end many times, awake.
+    for (const double fs : {44100.0, 48000.0, 96000.0, 8000.0})
+    {
+        const auto p = comparePlates(fs, 9000, static_cast<std::uint32_t>(fs));
+        INFO("rate " << fs << " first difference at block " << p.firstDifference);
+        CHECK(p.same);
+        CHECK(p.awake > 3000);   // mostly four frames at a time
+        CHECK(p.asleep > 100);   // the idle path, and the guarded blocks after each waking
+        CHECK(p.gliding > 100);  // ROOM SIZE gliding: the reference's loop inside process()
+        CHECK(p.gliding < p.awake / 2);
+        INFO("awake " << p.awake << " asleep " << p.asleep << " gliding " << p.gliding);
+        CHECK(p.awake + p.asleep == 9000);
+    }
 }

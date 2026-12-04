@@ -1,7 +1,9 @@
-// PLATE REVERB — see PlateReverb.h. Ported from tristantinus's SP-16 APP, its own code: the per-sample loop is the
-// original's, line for line, with the wet signal as the output and every line read through one write position.
+// PLATE REVERB — see PlateReverb.h. Ported from tristantinus's SP-16 APP, its own code: runBlock()'s per-sample loop is
+// the original's, line for line, with the wet signal as the output and every line read through one write position:
+// the reference. runBlockVector() gives the same bits four frames at a time (see it).
 #include "fx/effects/PlateReverb.h"
 
+#include "base/simd/F32x4.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
@@ -92,6 +94,47 @@ template <bool Guard> inline float apf(const Ring& b, std::uint32_t t, float len
     const float v = in - g * bo;
     b.p[t & b.mask] = v;
     return bo + g * v;
+}
+
+using base::simd::F32x4;
+constexpr int kGroup = 4; // frames taken together by runBlockVector()
+
+// The four samples at ring positions first … first + 3 (one load unless they cross the ring's end).
+APP_ALWAYS_INLINE F32x4 take4(const Ring& b, std::uint32_t first) noexcept
+{
+    const std::uint32_t i = first & b.mask;
+    if (i + (kGroup - 1) <= b.mask)
+        return F32x4::load(b.p + i);
+    return F32x4::set(b.p[i], b.p[(first + 1) & b.mask], b.p[(first + 2) & b.mask], b.p[(first + 3) & b.mask]);
+}
+// Writes v's lanes at ring positions t … t + 3. t is a multiple of four (fourAtATime()), so in a ring of a power
+// of two they never cross its end.
+APP_ALWAYS_INLINE void put4(const Ring& b, std::uint32_t t, F32x4 v) noexcept
+{
+    v.store(b.p + (t & b.mask));
+}
+// ap() for the four frames from sample t on, each `len` behind its own frame (len ≥ 4: no frame reads what another
+// of the four writes).
+APP_ALWAYS_INLINE F32x4 ap4(const Ring& b, std::uint32_t t, int len, float g, F32x4 in) noexcept
+{
+    const F32x4 bo = take4(b, t - static_cast<std::uint32_t>(len));
+    const F32x4 v = in - bo * g;
+    put4(b, t, v);
+    return bo + v * g;
+}
+// The same with a length per frame (the modulated allpasses; the lengths differ only where the LFO steps).
+APP_ALWAYS_INLINE F32x4 ap4(const Ring& b, std::uint32_t t, const int* len, float g, F32x4 in) noexcept
+{
+    const auto at = [&](int k) noexcept
+    {
+        return b.p[(t + static_cast<std::uint32_t>(k) - static_cast<std::uint32_t>(len[k])) & b.mask];
+    };
+    const F32x4 bo = len[0] == len[1] && len[1] == len[2] && len[2] == len[3]
+                         ? take4(b, t - static_cast<std::uint32_t>(len[0]))
+                         : F32x4::set(at(0), at(1), at(2), at(3));
+    const F32x4 v = in - bo * g;
+    put4(b, t, v);
+    return bo + v * g;
 }
 } // namespace
 
@@ -377,18 +420,199 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
     return pwet;
 }
 
-void PlateReverb::process(float* left, float* right, const ProcessContext&) noexcept
+// Whether four frames can be taken together at the current lengths. A line read before the four frames write it
+// must be read at least four frames back (else a frame would need what an earlier one of the four writes). A line
+// read after they wrote it must not be read so far back that the ring brings it round to a later one of the four.
+// The write position must be a multiple of four. All three hold at every rate and setting prepare() and the knobs
+// give (blocks are 64 frames and a clear restarts the position at 0); this is the guard for that.
+bool PlateReverb::fourAtATime() const noexcept
+{
+    if ((w_ & static_cast<std::uint32_t>(kGroup - 1)) != 0) // the write position: put4() relies on it
+        return false;
+    for (const int len : inLen_)
+        if (len < kGroup)
+            return false;
+    for (int c = 0; c < 2; ++c)
+        if (mapLen_[c] - kExcursion < kGroup || d1Len_[c] < kGroup || ap2Len_[c] < kGroup || d2Len_[c] < kGroup)
+            return false;
+    const auto wraps = [](int age, std::uint32_t mask) noexcept
+    {
+        return static_cast<std::uint32_t>(age) + (kGroup - 1) > mask;
+    };
+    if (wraps(preLen_, line_[kPre].mask))
+        return false;
+    // taps 0, 1, 4 read the d1 lines, 2 and 5 the ap2 lines, 3 and 6 the d2 lines (each side's lines are one size)
+    constexpr int kOn[7] = {kD1Left, kD1Left, kAp2Left, kD2Left, kD1Left, kAp2Left, kD2Left};
+    for (int i = 0; i < 7; ++i) // lint-ok: the seven output taps
+        if (wraps(tapL_[i], line_[kOn[i]].mask) || wraps(tapR_[i], line_[kOn[i]].mask))
+            return false;
+    return true;
+}
+
+// runBlock<false> with ROOM SIZE at rest, four frames at a time. What steps from frame to frame is stepped frame by
+// frame, in the reference's order: the input low-pass, the LFO, the DECAY ramp, and each branch's damping low-pass
+// and 60 Hz follower. Everything between those is a delay line read far behind its write (fourAtATime()), so the
+// four frames' allpasses, delays, cross-feeds and output taps are computed together, each value by the reference's
+// operations in the reference's order.
+float PlateReverb::runBlockVector(const float* inL, const float* inR, float* outL, float* outR, float fb,
+                                  float dfb) noexcept
+{
+    constexpr int n = base::kBlockFrames;
+    static_assert(n % kGroup == 0);
+    const Ring pre{line_[kPre].p, line_[kPre].mask};
+    const Ring ina[4] = {{line_[kIn0].p, line_[kIn0].mask},
+                         {line_[kIn1].p, line_[kIn1].mask},
+                         {line_[kIn2].p, line_[kIn2].mask},
+                         {line_[kIn3].p, line_[kIn3].mask}};
+    const Ring mapL{line_[kMapLeft].p, line_[kMapLeft].mask}, d1L{line_[kD1Left].p, line_[kD1Left].mask},
+        ap2L{line_[kAp2Left].p, line_[kAp2Left].mask}, d2L{line_[kD2Left].p, line_[kD2Left].mask};
+    const Ring mapR{line_[kMapRight].p, line_[kMapRight].mask}, d1R{line_[kD1Right].p, line_[kD1Right].mask},
+        ap2R{line_[kAp2Right].p, line_[kAp2Right].mask}, d2R{line_[kD2Right].p, line_[kD2Right].mask};
+    const int mapCap = static_cast<int>(mapL.mask);
+    const float dampc = dampC_, bw = bw_, hpc = hpC_, lfoInc = lfoInc_;
+    const auto prel = static_cast<std::uint32_t>(preLen_);
+    const auto u = [](int v) noexcept { return static_cast<std::uint32_t>(v); };
+    float lfo = lfo_, band = band_, dampL = dampL_, hpL = hpL_, dampR = dampR_, hpR = hpR_, tankL = tankL_,
+          tankR = tankR_;
+    std::uint32_t t = w_;
+    float pwet = 0.0f;
+    const F32x4 denorm = F32x4::splat(kDenorm);
+
+    for (int s = 0; s < n; s += kGroup, t += kGroup)
+    {
+        // The DECAY ramp and the modulated allpasses' lengths, frame by frame.
+        alignas(16) float fbs[kGroup];
+        int lenL[kGroup], lenR[kGroup];
+        for (int k = 0; k < kGroup; ++k)
+        {
+            fbs[k] = fb;
+            fb += dfb;
+            lfo += lfoInc;
+            if (lfo >= 1.0f)
+                lfo -= 1.0f;
+            const float tri = lfo < 0.5f ? (4.0f * lfo - 1.0f) : (3.0f - 4.0f * lfo);
+            const int exc = static_cast<int>(static_cast<float>(kExcursion) * tri);
+            int len = mapLen_[0] + exc;
+            lenL[k] = len < 1 ? 1 : (len > mapCap ? mapCap : len);
+            len = mapLen_[1] + exc;
+            lenR[k] = len < 1 ? 1 : (len > mapCap ? mapCap : len);
+        }
+        const F32x4 vfb = F32x4::load(fbs);
+
+        // PRE DELAY, the input bandwidth low-pass (TONE) and the four series diffusers
+        put4(pre, t, (F32x4::load(inL + s) + F32x4::load(inR + s)) * 0.5f);
+        alignas(16) float fed[kGroup];
+        take4(pre, t - prel).store(fed);
+        for (float& v : fed)
+        {
+            band += bw * (v - band);
+            v = band;
+        }
+        F32x4 x = F32x4::load(fed);
+        for (int j = 0; j < 4; ++j)
+            x = ap4(ina[j], t, inLen_[j], kInGain[j], x);
+
+        // Each branch's read of its second delay: what the other branch is fed with a frame later.
+        alignas(16) float tl[kGroup], tr[kGroup];
+        (take4(d2L, t - u(d2Len_[0])) + denorm).store(tl);
+        (take4(d2R, t - u(d2Len_[1])) + denorm).store(tr);
+
+        // LEFT branch (fed by the input + the right branch × decay)
+        alignas(16) float e[kGroup], d[kGroup];
+        F32x4 lin = x + F32x4::set(tankR, tr[0], tr[1], tr[2]) * vfb;
+        lin = ap4(mapL, t, lenL, 0.7f, lin);
+        take4(d1L, t - u(d1Len_[0])).store(e);
+        put4(d1L, t, lin);
+        for (int k = 0; k < kGroup; ++k)
+        {
+            dampL += dampc * (e[k] - dampL);
+            hpL += hpc * (dampL - hpL); // a low-frequency follower: subtracting it is the 60 Hz high-pass
+            d[k] = (dampL - hpL) * fbs[k];
+        }
+        put4(d2L, t, ap4(ap2L, t, ap2Len_[0], 0.5f, F32x4::load(d)));
+
+        // RIGHT branch (fed by the input + the left branch × decay)
+        F32x4 rin = x + F32x4::set(tankL, tl[0], tl[1], tl[2]) * vfb;
+        rin = ap4(mapR, t, lenR, 0.7f, rin);
+        take4(d1R, t - u(d1Len_[1])).store(e);
+        put4(d1R, t, rin);
+        for (int k = 0; k < kGroup; ++k)
+        {
+            dampR += dampc * (e[k] - dampR);
+            hpR += hpc * (dampR - hpR);
+            d[k] = (dampR - hpR) * fbs[k];
+        }
+        put4(d2R, t, ap4(ap2R, t, ap2Len_[1], 0.5f, F32x4::load(d)));
+        tankL = tl[kGroup - 1];
+        tankR = tr[kGroup - 1];
+
+        // Dattorro's decorrelated output taps (the ap2 lines are read one sample on, as the original's advanced
+        // write index did)
+        const std::uint32_t t1 = t + 1;
+        F32x4 yl = take4(d1R, t - u(tapL_[0])) + take4(d1R, t - u(tapL_[1])) - take4(ap2R, t1 - u(tapL_[2])) +
+                   take4(d2R, t - u(tapL_[3])) - take4(d1L, t - u(tapL_[4])) - take4(ap2L, t1 - u(tapL_[5])) -
+                   take4(d2L, t - u(tapL_[6])); // lint-ok: the seventh output tap, not a knob count
+        F32x4 yr = take4(d1L, t - u(tapR_[0])) + take4(d1L, t - u(tapR_[1])) - take4(ap2L, t1 - u(tapR_[2])) +
+                   take4(d2L, t - u(tapR_[3])) - take4(d1R, t - u(tapR_[4])) - take4(ap2R, t1 - u(tapR_[5])) -
+                   take4(d2R, t - u(tapR_[6])); // lint-ok: the seventh output tap, not a knob count
+        yl = yl * 0.6f;
+        yr = yr * 0.6f;
+        alignas(16) float wl[kGroup], wr[kGroup];
+        yl.store(wl);
+        yr.store(wr);
+        for (int k = 0; k < kGroup; ++k)
+        {
+            const float a = absf(wl[k]), b = absf(wr[k]);
+            pwet = a > pwet ? a : pwet;
+            pwet = b > pwet ? b : pwet;
+        }
+        yl.store(outL + s);
+        yr.store(outR + s);
+    }
+
+    lfo_ = lfo;
+    band_ = band;
+    dampL_ = dampL;
+    hpL_ = hpL;
+    dampR_ = dampR;
+    hpR_ = hpR;
+    tankL_ = tankL;
+    tankR_ = tankR;
+    w_ = t;
+    return pwet;
+}
+
+template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
 {
     constexpr int n = base::kBlockFrames;
     constexpr float invN = 1.0f / static_cast<float>(n);
 
     float pin = 0.0f;
-    for (int s = 0; s < n; ++s)
+    if (Vector) // the largest of the same magnitudes: four running peaks, then the largest of those
     {
-        const float a = absf(left[s]), b = absf(right[s]);
-        pin = a > pin ? a : pin;
-        pin = b > pin ? b : pin;
+        const auto magnitude = [](F32x4 x) noexcept // absf(): x < 0 ? −x : x
+        {
+            return select(lessThan(x, F32x4::zero()), F32x4::zero() - x, x);
+        };
+        F32x4 peaks = F32x4::zero();
+        for (int s = 0; s < n; s += kGroup)
+        {
+            const F32x4 a = magnitude(F32x4::load(left + s)), b = magnitude(F32x4::load(right + s));
+            peaks = select(greaterThan(a, peaks), a, peaks);
+            peaks = select(greaterThan(b, peaks), b, peaks);
+        }
+        float lane[kGroup];
+        peaks.store(lane);
+        for (const float a : lane)
+            pin = a > pin ? a : pin;
     }
+    else
+        for (int s = 0; s < n; ++s)
+        {
+            const float a = absf(left[s]), b = absf(right[s]);
+            pin = a > pin ? a : pin;
+            pin = b > pin ? b : pin;
+        }
 
     // DECAY: the tank feedback, ramped across the block
     const float fb1 = feedbackOf(v_[2]);
@@ -428,8 +652,14 @@ void PlateReverb::process(float* left, float* right, const ProcessContext&) noex
     const float ds = (s1 - s0) * invN;
     sCur_ = s1;
 
-    const float pwet = primed_ ? runBlock<false>(left, right, left, right, fb0, dfb, mv, s0, ds)
-                               : runBlock<true>(left, right, left, right, fb0, dfb, mv, s0, ds);
+    // Four frames at a time once every line is written and ROOM SIZE rests; the reference's loop otherwise.
+    float pwet;
+    if (! primed_)
+        pwet = runBlock<true>(left, right, left, right, fb0, dfb, mv, s0, ds);
+    else if (Vector && ! mv && fourAtATime())
+        pwet = runBlockVector(left, right, left, right, fb0, dfb);
+    else
+        pwet = runBlock<false>(left, right, left, right, fb0, dfb, mv, s0, ds);
     if (! primed_ && w_ >= guardUntil_)
         primed_ = true;
     if (mv)
@@ -452,6 +682,16 @@ void PlateReverb::process(float* left, float* right, const ProcessContext&) noex
         clear();
         asleep_ = true;
     }
+}
+
+void PlateReverb::process(float* left, float* right, const ProcessContext&) noexcept
+{
+    run<true>(left, right);
+}
+
+void PlateReverb::processScalar(float* left, float* right) noexcept
+{
+    run<false>(left, right);
 }
 } // namespace fx
 
