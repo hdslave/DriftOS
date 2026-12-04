@@ -307,16 +307,14 @@ TEST_CASE("export: native effects are written as Off and reported by name", "[se
                                       model::EffectType::AutoPan,   model::EffectType::AutoWah,
                                       model::EffectType::Limiter,   model::EffectType::ChannelEq,
                                       model::EffectType::Transient, model::EffectType::TapeEcho,
-                                      model::EffectType::ParametricEqFour, model::EffectType::AnalogFilterControl,
-                                      model::EffectType::PlateReverb};
+                                      model::EffectType::ParametricEqFour, model::EffectType::AnalogFilterControl};
     for (std::size_t i = 0; i < std::size(ours); ++i)
         p->scenes[0].tracks[i].insertFx[i % 2].type = ours[i];
     const auto e = exportOf(*p, nullptr);
     const auto text = e.report.toText();
     INFO(text);
     for (const char* name :
-         {"RING MOD", "TREMOLO", "AUTO PAN", "AUTO WAH", "LIMITER", "CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "PARAMETRIC EQ", "ANALOG FILTER CTRL",
-          "PLATE REVERB"})
+         {"RING MOD", "TREMOLO", "AUTO PAN", "AUTO WAH", "LIMITER", "CHANNEL EQ", "TRANSIENT", "TAPE ECHO", "PARAMETRIC EQ", "ANALOG FILTER CTRL"})
     {
         INFO(name);
         CHECK(text.find(name) != std::string::npos);

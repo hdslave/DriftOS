@@ -94,6 +94,17 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
         c.lost(path + ".effectType", "ANALOG FILTER CTRL", "Off", "the stock sampler has no filter controller insert", As);
         out.type = "Off";
     }
+    else if (insert && in.type == model::EffectType::PlateReverb)
+    {
+        // A track insert's "Reverb" is the SP-16 APP plate (the importer reads it so): the plate keeps that name and
+        // its knobs, and the REVERB has no insert spelling left.
+        out.type = styled(*spelling(model::EffectType::Reverb, kEffects), "FxType_", orig.type, true);
+    }
+    else if (insert && in.type == model::EffectType::Reverb)
+    {
+        c.lost(path + ".effectType", "REVERB", "Off", "a track insert's Reverb is read as PLATE REVERB", Doc);
+        out.type = "Off";
+    }
     else if (const auto name = sp16AppEffectName(in.type); ! name.empty())
     {
         c.lost(path + ".effectType", std::string(name), "Off", "an SP-16 APP effect (no stock counterpart)", As);

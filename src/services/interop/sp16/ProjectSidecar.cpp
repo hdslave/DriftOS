@@ -27,6 +27,13 @@ Result<std::string> stockFingerprint(const Node& tree, bool legacySwing = false)
         return read.error();
     auto& project = *read.value().project;
     project.origin = {}; // importer version and the file name are not stock project fields
+    // The hash keeps the reading the earlier sidecars were written with: a track insert's "Reverb" as REVERB (the
+    // importer now reads it as PLATE REVERB, and nothing else in a stock project becomes a plate).
+    for (auto& scene : project.scenes)
+        for (auto& track : scene.tracks)
+            for (std::size_t i = 0; i < ir::kStockInserts; ++i)
+                if (track.insertFx[i].type == EffectType::PlateReverb)
+                    track.insertFx[i].type = EffectType::Reverb;
     if (legacySwing)
     {
         MigrationReport report;
@@ -45,7 +52,9 @@ Result<std::string> stockFingerprint(const Node& tree, bool legacySwing = false)
 
 bool needsNativeSlot(EffectType type, bool bus) noexcept
 {
-    return type >= EffectType::VintagePitch || (bus && (type == EffectType::InsertDelay || type == EffectType::Ducker));
+    // A track insert's REVERB is exported as Off: its stock name reads back as PLATE REVERB.
+    return type >= EffectType::VintagePitch ||
+           (bus ? type == EffectType::InsertDelay || type == EffectType::Ducker : type == EffectType::Reverb);
 }
 
 void copyEffectExtras(const EffectSlot& from, EffectSlot& to, bool bus)
