@@ -6,6 +6,7 @@
 // pattern. Scope = UiState::trackScope (scene << 4 | track). Message thread only.
 #pragma once
 
+#include "engine/fx/FxSlotState.h"
 #include "gui/core/ScreenHost.h"
 
 #include <cstdint>
@@ -34,6 +35,13 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+    // An insert knob of the track the engine reports (its selected one) in the current scene: the value its effect
+    // hears now (UiFeed::fxInserts). Read from the engine's feed at most every kLivePollMs, and only when asked (a knob
+    // or column on screen asks); liveSerial() counts the changes seen.
+    bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+    std::uint32_t liveSerial() const override;
+    void frame(double nowMs) noexcept { frameMs_ = nowMs; } // once per GUI frame (the router's frame hook)
+    static constexpr double kLivePollMs = 33.0;             // ≈ 30 updates a second
 
     // The key slot `slot` (FxSlot order) binds for a descriptor knob "fx.<effect>.<key>" (its .div form while SYNC
     // is on); "" when there is none. Views into this layer's table (stable).
@@ -61,7 +69,13 @@ public:
 
 private:
     const Entry* find(std::string_view key) const;
+    void pollLive() const;
     Shared& shared_;
     std::map<std::string, Entry, std::less<>> entries_;
+    double frameMs_ = 0.0;
+    mutable double polledMs_ = -1.0; // −1 = never
+    mutable engine::fxbank::FxInsertLive live_ {};
+    mutable int liveScene_ = -1;
+    mutable std::uint32_t liveSerial_ = 0;
 };
 } // namespace app::track

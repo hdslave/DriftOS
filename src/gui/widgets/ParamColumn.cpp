@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/TrackTile.h"
 
@@ -15,6 +16,18 @@ namespace
 {
 namespace tk = ::gui::tokens;
 namespace L = layout;
+
+// The live marker on a continuous value track (tx … tx + tw at ty): a mod-ink span from the set value t to the live
+// one and a 4 × 12 lpx tick at the live one; nothing while they are within a pixel.
+void liveMarker(DrawList& dl, const tk::Palette& p, float tx, float tw, float ty, float t, float live, bool grey)
+{
+    const float a = tx + tw * std::clamp(t, 0.0f, 1.0f), b = tx + tw * std::clamp(live, 0.0f, 1.0f);
+    if (std::fabs(b - a) < 1.0f)
+        return;
+    const auto ink = grey ? p.text3 : p.mod;
+    dl.fill({std::min(a, b), ty, std::fabs(b - a), 2}, theme::withOpacity(ink, 0.6f), 1);
+    dl.fill({b - 2, ty - 5, 4, 12}, ink, 2);
+}
 } // namespace
 
 RectF ParamColumn::bounds() const noexcept
@@ -114,6 +127,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     }
     else
         dl.fill({tx, ty, std::max(2.0f, tw * t), 2}, ink, 1);
+    if (c.hasLive)
+        liveMarker(dl, p, tx, tw, ty, t, s.normalised(c.live), grey);
 }
 float ColumnSpec::step(float v, int detents, bool fine) const noexcept
 {

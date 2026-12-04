@@ -146,6 +146,8 @@ public:
             m.process(l, r, ctx_);
     }
     void publish(FxMeterFeed&) const noexcept;
+    // Track `track`'s inserts as heard (FxInsertLive): once per period for the GUI's knob markers; −1 = none.
+    void publishInserts(int track, FxInsertLive&) const noexcept;
     AnalogFilterControls analogFilterControls() const noexcept;
 
     // ---- the mixer seams (engine/mix/Mixer.h Hooks) ----

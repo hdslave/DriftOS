@@ -106,6 +106,22 @@ bool UiRouter::Values::columnDisabled(std::string_view key, std::uint16_t scope)
     return s != nullptr && s->columnDisabled(key, scope);
 }
 
+bool UiRouter::Values::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    const auto* s = find(key);
+    return s != nullptr && s->liveOf(key, scope, value);
+}
+
+std::uint32_t UiRouter::Values::liveSerial() const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerial();
+    for (const auto* l : owned)
+        sum += l->liveSerial();
+    return fallback != nullptr ? sum + fallback->liveSerial() : sum;
+}
+
 void UiRouter::frame(double nowMs) const
 {
     for (const auto& f : frames_)

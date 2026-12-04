@@ -4,6 +4,7 @@
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Plugin.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace engine::fxbank
@@ -460,5 +461,32 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
     }
     else
         f.inPeak = f.outPeak = f.telemetry[0] = f.telemetry[1] = 0.0f;
+}
+void FxSlotBank::publishInserts(int track, FxInsertLive& f) const noexcept
+{
+    if (track < 0 || track >= base::kTracks)
+    {
+        f = {};
+        return;
+    }
+    f.track = static_cast<std::int8_t>(track);
+    for (int u = 0; u < kInsertUnits; ++u)
+    {
+        const int s = insertSlot(track, u);
+        const int type = slot(s).pending();
+        const auto& st = state_[static_cast<std::size_t>(s)];
+        const auto unit = static_cast<std::size_t>(u);
+        f.type[unit] = static_cast<std::int8_t>(type);
+        f.moved[unit] = 0;
+        for (int k = 0; k < base::kKnobs; ++k)
+        {
+            float v = st.effective[k];
+            if (type >= 0 && ((st.modMask >> k) & 1u) != 0 && st.modType == type)
+                v = clamp01(v + st.amount[k]); // what push() gives the effect
+            f.value[unit][static_cast<std::size_t>(k)] = v;
+            if (type >= 0 && std::fabs(v - stored(s, type, k)) > 1.0e-4f)
+                f.moved[unit] = static_cast<std::uint8_t>(f.moved[unit] | 1u << k);
+        }
+    }
 }
 } // namespace engine::fxbank

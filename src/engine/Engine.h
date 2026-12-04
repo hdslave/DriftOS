@@ -160,6 +160,8 @@ struct UiFeed
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
     std::array<float, kTracks> xfadeGain {};
+    // The selected track's FX inserts as heard (the knobs' live markers and the effect pictures; FxInsertLive).
+    fxbank::FxInsertLive fxInserts {};
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 

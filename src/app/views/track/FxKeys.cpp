@@ -2,12 +2,15 @@
 
 #include "base/FxSlot.h"
 
+#include "app/EngineHost.h"
 #include "app/views/track/TrackShared.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "engine/Engine.h"
 #include "engine/fx/FxModel.h"
 #include "fx/EffectDescriptor.h"
+#include "fx/EffectRegistryOrder.h"
 #include "fx/Knobs.h"
 #include "model/Project.h"
 
@@ -218,6 +221,63 @@ void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float 
     edit::SetStepLock::Lock lock {};
     lock.value = static_cast<double>(e->spec.clamp(value));
     shared_.bus().execute(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock));
+}
+
+namespace
+{
+bool sameLive(const engine::fxbank::FxInsertLive& a, const engine::fxbank::FxInsertLive& b) noexcept
+{
+    return a.track == b.track && a.type == b.type && a.value == b.value && a.moved == b.moved;
+}
+} // namespace
+
+void FxKeys::pollLive() const
+{
+    if (shared_.ctx.engine == nullptr)
+        return;
+    if (polledMs_ >= 0.0 && frameMs_ >= polledMs_ && frameMs_ - polledMs_ < kLivePollMs)
+        return;
+    polledMs_ = frameMs_;
+    const auto feed = shared_.ctx.engine->feed();
+    if (! sameLive(feed.fxInserts, live_) || static_cast<int>(feed.scene) != liveScene_)
+    {
+        live_ = feed.fxInserts;
+        liveScene_ = feed.scene;
+        ++liveSerial_;
+    }
+}
+
+std::uint32_t FxKeys::liveSerial() const
+{
+    pollLive();
+    return liveSerial_;
+}
+
+bool FxKeys::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    const auto* e = find(key);
+    if (e == nullptr || e->def == nullptr || e->def->k < 0 || e->def->k >= base::kKnobs ||
+        shared_.ctx.engine == nullptr)
+        return false;
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+    if (unit < 0)
+        return false; // SEND and MASTER: no track's modulation or locks reach them
+    pollLive();
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    if (live_.track != track || liveScene_ != scene)
+        return false;
+    const auto& s = domain::fxSlotOf(shared_.project(), e->slot, scene, track);
+    if (engine::fxbank::effectIdOf(s.type) != e->effect)
+        return false;
+    const auto types = shared_.ctx.engine->engine().fx().types(::fx::SlotKind::Insert);
+    if (::fx::typeIndexOf(types, e->effect) != live_.type[static_cast<std::size_t>(unit)])
+        return false; // the engine has not taken the new effect yet
+    const auto u = static_cast<std::size_t>(unit);
+    const int k = e->def->k;
+    // Not moved (no lock, no modulation): the knob's own value, so a knob being turned shows no stale marker while
+    // the engine catches up.
+    value = ((live_.moved[u] >> k) & 1u) != 0 ? live_.value[u][static_cast<std::size_t>(k)] : get(key, scope);
+    return true;
 }
 
 std::string_view FxKeys::knobKey(int slot, const fx::EffectDescriptor& d, std::string_view param, bool sync) const

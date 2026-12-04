@@ -137,6 +137,19 @@ void knobGlyph(DrawList& dl, const tk::Palette& p, float cx, float cy, float pos
     glyph::line(dl, cx + 8 * pc, cy + 8 * ps, cx + 22 * pc, cy + 22 * ps, 3, p.text1);
 }
 
+// The live marker (the value the effect hears now, moved by a modulation or a step lock off the set value): a mod-ink
+// dot on the value arc at `live`, in a soft halo; nothing while it sits on the set position `pos`.
+void liveDot(DrawList& dl, const tk::Palette& p, float cx, float cy, float pos, float live)
+{
+    const auto& t = arcTable();
+    const int at = static_cast<int>(std::lround(std::clamp(live, 0.0f, 1.0f) * kArcSteps));
+    if (at == static_cast<int>(std::lround(std::clamp(pos, 0.0f, 1.0f) * kArcSteps)))
+        return;
+    const float x = cx + kArcR * t.c[static_cast<std::size_t>(at)], y = cy + kArcR * t.s[static_cast<std::size_t>(at)];
+    dl.fill({x - 7, y - 7, 14, 14}, theme::withOpacity(p.mod, 0.35f), 7);
+    dl.fill({x - 4, y - 4, 8, 8}, p.mod, 4);
+}
+
 // The bus page MASTER/SEND FX opens on: the page last shown (SEND first).
 FxSlot& busPage() noexcept
 {
@@ -171,6 +184,7 @@ public:
         if (host_ == nullptr)
             return;
         refresh();
+        liveShown_ = false; // the knobs and the picture ask again
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kPanel, tk::radiusM);
         paintHeader(dl, ctx);
@@ -199,6 +213,8 @@ public:
         if (editing())
             if (const auto* pv = pluginView(); pv != nullptr && pv->pixels != nullptr && pv->serial != paintedSerial_)
                 return true;
+        if (! editing() && liveShown_ && host_->values().liveSerial() != paintedLive_)
+            return true; // a knob's live value moved (polled while this page is shown)
         const auto* v = view();
         const auto* pv = pluginView();
         return (v != nullptr ? v->changes : 0) != key_.changes ||
@@ -340,6 +356,15 @@ private:
     {
         const auto& st = host_->state();
         return st.stepHeld > 0 && s.lockable && host_->values().lockOf(key, st.trackScope(), st.heldPatternStep(), v);
+    }
+    // The value the effect hears now (ParamSource::liveOf); not while a held step shows its locks.
+    bool liveValue(std::string_view key, float& v) const
+    {
+        const auto& st = host_->state();
+        if (! host_->values().liveOf(key, st.trackScope(), v))
+            return false;
+        liveShown_ = true;
+        return st.stepHeld == 0;
     }
     std::uint32_t ink(const tk::Palette& p) const noexcept
     {
@@ -626,7 +651,8 @@ private:
             if (const auto* s = columns_[n])
             {
                 float v = value(sv.columns[n]);
-                lockedValue(*s, sv.columns[n], v);
+                if (float live = 0; ! lockedValue(*s, sv.columns[n], v) && liveValue(sv.columns[n], live))
+                    v = live; // the picture shows what the effect hears
                 in.knob01[n] = s->normalised(v);
             }
             if (const auto* spec = shiftColumns_[n])
@@ -710,7 +736,11 @@ private:
             const bool locked = lockedValue(*s, key, v);
             const auto arc = locked ? theme::withOpacity(p.mod, bypassed ? 0.4f : 1.0f) : baseInk; // UID-836
             knobGlyph(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->bipolar, arc);
+            if (float live = 0; ! locked && liveValue(key, live))
+                liveDot(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->normalised(live));
         }
+        if (liveShown_)
+            paintedLive_ = host_->values().liveSerial();
     }
 
     // --- input ---
@@ -857,6 +887,8 @@ private:
     mutable FixedText<40> caption_, mixText_, pageText_;
     mutable std::array<char, 128> titleText_{};
     mutable std::uint64_t paintedSerial_ = 0;
+    mutable bool liveShown_ = false;      // a knob of this page has a live value (the engine reports it)
+    mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
     bool editorTouch_ = false;
     mutable FixedText<64> bannerText_;
     mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_{};

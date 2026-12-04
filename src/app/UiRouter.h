@@ -129,6 +129,8 @@ private:
         bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
         void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
         bool columnDisabled(std::string_view key, std::uint16_t scope) const override;
+        bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+        std::uint32_t liveSerial() const override; // the sum of every layer's
         gui::ParamSource* find(std::string_view key) const;
         std::vector<std::pair<std::string, gui::ParamSource*>> layers; // longest prefix first
         std::vector<gui::ParamSource*> owned;                          // by spec(), in registration order

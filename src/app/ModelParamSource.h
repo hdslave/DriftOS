@@ -37,6 +37,9 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+    // The live values come from the layers behind (the fallback): the model's own parameters have none here.
+    bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+    std::uint32_t liveSerial() const override { return fallback_ != nullptr ? fallback_->liveSerial() : 0; }
 
 private:
     edit::CommandBus& bus_;

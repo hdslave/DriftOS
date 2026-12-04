@@ -190,6 +190,10 @@ private:
     std::array<const ColumnSpec*, base::kKnobs> bound_ {};
     std::array<std::string_view, base::kKnobs> boundKey_ {};
     std::array<std::array<char, 24>, base::kKnobs> envelopeTimeText_ {};
+    // The strip binds a column with a live value (ParamSource::liveOf), and the live serial it was built at: only
+    // then does a change of the engine's live values redraw.
+    bool stripLive_ = false;
+    std::uint32_t drawnLiveSerial_ = 0;
     std::array<double, base::kKnobs> touchedMs_ {};
     std::uint8_t groupMask_ = 0;
     FixedText<48> tab_{}, tabShown_{};

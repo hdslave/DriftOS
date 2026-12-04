@@ -7,7 +7,10 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
+#include "engine/Engine.h"
+#include "engine/fx/FxSlotBank.h"
 #include "engine/fx/FxSlotState.h"
+#include "fx/EffectRegistryOrder.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxView.h"
 #include "model/Project.h"
@@ -117,4 +120,55 @@ TEST_CASE("fx live: no engine, no live view", "[app][fx]")
     app::registerTrackArea(router, ctx);
     CHECK_FALSE(router.command({"fx.meter", 0, 0, 0}));
     CHECK(router.view("fx.live") == nullptr);
+}
+
+TEST_CASE("fx live: an insert knob's live value is what its effect hears now, for the engine's selected track",
+          "[app][fx][fx-live]")
+{
+    Rig r;
+    const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+    REQUIRE(sel != nullptr);
+    const int comp = choiceOf(*sel, "compressor");
+    REQUIRE(comp > 0);
+    REQUIRE(r.cmd("fx.select", 0, 0, comp)); // FX1 of track 1 (scene 1): the selected track without a shell
+    r.run(4);
+    const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
+    REQUIRE(slots != nullptr);
+    const auto key = slots->slots[0].columns[0];
+    REQUIRE(! key.empty());
+    auto& values = r.router.values();
+    constexpr std::uint16_t scope = 0; // scene 1, track 1
+    float v = -1.0f;
+    REQUIRE(values.liveOf(key, scope, v)); // a live parameter, not moved: the knob's own value
+    CHECK(v == values.get(key, scope));
+    CHECK_FALSE(values.liveOf("track.volume", scope, v)); // not an FX knob
+    const auto serial = values.liveSerial();
+
+    // A step lock on every knob of FX1 (as the sequencer applies one; the engine is not running here).
+    auto& bank = r.host.engine().fx();
+    engine::fxbank::FxStepLocks lk;
+    lk.type[0] = static_cast<std::int8_t>(fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "compressor"));
+    lk.mask[0] = 0x3F;
+    for (auto& x : lk.value[0])
+        x = 0.9f;
+    bank.applyStepLocks(0, lk);
+    for (int i = 0; i < 3; ++i) // the live values are polled ≈ 30 times a second
+        r.run(1);
+    CHECK(values.liveSerial() != serial);
+    int moved = 0;
+    for (const auto k : slots->slots[0].columns)
+        if (! k.empty() && values.liveOf(k, scope, v))
+        {
+            CHECK(v == Catch::Approx(0.9f));
+            moved += values.get(k, scope) != Catch::Approx(0.9f) ? 1 : 0;
+        }
+    CHECK(moved > 0);
+    CHECK_FALSE(values.liveOf(key, 1, v));          // track 2: the engine reports the selected track only
+    CHECK_FALSE(values.liveOf(key, 1u << 4, v));    // scene 2: the engine plays scene 1
+
+    bank.applyStepLocks(0, engine::fxbank::FxStepLocks {}); // the next trigger without a lock
+    for (int i = 0; i < 3; ++i)
+        r.run(1);
+    REQUIRE(values.liveOf(key, scope, v));
+    CHECK(v == values.get(key, scope));
 }

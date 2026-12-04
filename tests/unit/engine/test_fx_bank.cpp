@@ -704,3 +704,48 @@ TEST_CASE("fx.bank: FX3, SEND and MASTER run the new effects on their own signal
     CHECK(master.l[17] == Catch::Approx(expected));
     CHECK(equal(input, other));
 }
+
+TEST_CASE("fx.bank: publishInserts reports what a track's inserts hear: the knob, a step lock, the modulation",
+          "[fx][bank][fx-live]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const int gt = gainTestType(bank);
+    const int s = insertSlot(2, 1);
+    banktest::post(bank, "fx2.type", static_cast<float>(gt + 1), 2);
+    banktest::post(bank, "fx2.gainTest.gain", 0.25f, 2);
+    FxInsertLive live;
+    bank.publishInserts(2, live);
+    CHECK(live.track == 2);
+    CHECK(live.type[0] == -1); // FX1 Off
+    CHECK(live.type[1] == gt);
+    CHECK(live.value[1][0] == 0.25f);
+    CHECK(live.moved[1] == 0); // the knob as set
+
+    FxStepLocks lk;
+    lk.type[1] = static_cast<std::int8_t>(gt);
+    lk.mask[1] = 1u;
+    lk.value[1][0] = 0.75f;
+    bank.applyStepLocks(2, lk);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.75f); // the lock until the next trigger
+    CHECK(live.moved[1] == 1u);
+
+    bank.applyStepLocks(2, FxStepLocks {});
+    bank.setModulation(2, 1, gt, 0, 0.5f); // FX-084: clamp(effective + amount)
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.75f);
+    CHECK(live.value[1][0] == bank.slot(s).shell(gt)->param(0)); // exactly what the effect has
+    CHECK(live.moved[1] == 1u);
+    bank.setModulation(2, 1, gt, 0, 0.9f); // clamped
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 1.0f);
+
+    bank.setModulation(2, 1, gt, 0, 0.0f);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.25f);
+    CHECK(live.moved[1] == 0);
+    bank.publishInserts(-1, live); // no track: nothing
+    CHECK(live.track == -1);
+    CHECK(live.moved[1] == 0);
+}

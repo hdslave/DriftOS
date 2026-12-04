@@ -56,6 +56,18 @@ public:
         else if (const auto* s = gui::screens::utility::findSetting(key))
             values_[{std::string(key), scope}] = s->column.clamp(v);
     }
+    // The engine's live values a test sets (ParamSource::liveOf, by key and exact scope); none by default.
+    bool liveOf(std::string_view key, std::uint16_t scope, float& v) const override
+    {
+        const auto it = live.find({std::string(key), scope});
+        if (it == live.end())
+            return false;
+        v = it->second;
+        return true;
+    }
+    std::uint32_t liveSerial() const override { return liveChanges; }
+    std::map<std::pair<std::string, std::uint16_t>, float> live;
+    std::uint32_t liveChanges = 0;
 
 private:
     static std::uint16_t scopeOf(const params::ParamSpec& p, std::uint16_t scope) noexcept
