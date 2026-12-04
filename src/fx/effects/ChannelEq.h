@@ -10,6 +10,7 @@
 // Filter gains, frequencies, and Q glide every 16 frames. Inactive cuts and flat bands are skipped.
 #pragma once
 
+#include "base/NearMath.h"
 #include "base/Limits.h"
 #include "dsp/kernels/strip_kernels.h"
 #include "fx/EffectBase.h"
@@ -54,5 +55,6 @@ private:
     dsp::strip::Svf band_[kStages];
     dsp::strip::Glide gain_[3], frequency_[5], midQ_; // frequency in log2 Hz, Q in log2 Q
     dsp::strip::GainRamp out_;
+    mutable base::Memo<float, bool> loCutOn_, hiCutOn_; // LO CUT's and HI CUT's on / off for the knob's value
 };
 } // namespace fx

@@ -20,6 +20,30 @@ inline long lroundExact(float v) noexcept
     return part >= 0.5f ? whole + 1 : (part <= -0.5f ? whole - 1 : whole);
 }
 
+// std::floor(x): below 2^23 in size the truncated value is exact, and one less when it lies above x. A −0 and any
+// whole value come back as they are.
+inline float floorExact(float x) noexcept
+{
+    constexpr float kExact = 8388608.0f; // 2^23
+    if (! (x > -kExact && x < kExact))
+        return std::floor(x);
+    const float whole = static_cast<float>(static_cast<long>(x));
+    return whole == x ? x : (whole > x ? whole - 1.0f : whole);
+}
+
+// std::fmax(a, b) and std::fmin(a, b): a when it is at least (at most) b or b is a NaN, else b, so a NaN gives way
+// to a number. One pair is open: of two zeros of opposite sign the standard allows either, the library returns its
+// first argument, and the compiler may hand the library the two in either order. These return a, so use them only
+// where that pair cannot arise (magnitudes, a bound that is not zero, a value that is never −0).
+inline float fmaxExact(float a, float b) noexcept
+{
+    return a >= b || b != b ? a : b;
+}
+inline float fminExact(float a, float b) noexcept
+{
+    return a <= b || b != b ? a : b;
+}
+
 // std::fmod(x, y) for y > 0: x itself when |x| < y, one exact step of y when y ≤ |x| < 2y (a position that has just
 // moved past its range; the difference of two values within a factor of two is exact). The result keeps x's sign,
 // a zero's included (fmod(−y, y) is −0).

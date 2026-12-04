@@ -2,6 +2,8 @@
 // Tremolo.cpp and AutoPan.cpp.
 #include "fx/effects/LfoGain.h"
 
+#include "base/NearMath.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -77,7 +79,7 @@ void LfoGain::process(float* left, float* right, const ProcessContext& ctx) noex
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         ph_ += inc * static_cast<float>(kCtl);
-        ph_ -= std::floor(ph_);
+        ph_ -= base::floorExact(ph_);
         const float a = dsp::modlfo::wave(ph_, shape);
         const float b = pan_ ? -a : dsp::modlfo::wave(ph_ + spread, shape);
         if (pan_)

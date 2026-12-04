@@ -136,3 +136,98 @@ TEST_CASE("nearmath: Memo gives the function's value for every key and calls it 
     CHECK(sameBits(odd.get(-0.0f, g), -0.0f));
     CHECK(runs == 4);
 }
+
+TEST_CASE("nearmath: floorExact is std::floor, bit for bit", "[base][nearmath]")
+{
+    int checked = 0;
+    for (int i = -2000; i <= 2000; ++i)
+        for (const float off : {0.0f, 0.25f, 0.5f, 0.75f, 0.999f})
+        {
+            const float v = static_cast<float>(i) + off;
+            for (const float x : {v, std::nextafter(v, 1e9f), std::nextafter(v, -1e9f)})
+            {
+                REQUIRE(sameBits(base::floorExact(x), std::floor(x)));
+                ++checked;
+            }
+        }
+    CHECK(checked > 50000);
+    for (const float x : {0.0f, -0.0f, 0.3f, -0.3f, 1.0f, -1.0f, 8388607.5f, -8388607.5f, 8388608.0f, -8388608.0f,
+                          1.0e9f, -1.0e9f, 3.0e38f, std::numeric_limits<float>::denorm_min(),
+                          -std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::infinity()})
+        CHECK(sameBits(base::floorExact(x), std::floor(x))); // −0 stays −0; a tiny negative goes to −1
+    CHECK(std::isnan(base::floorExact(std::numeric_limits<float>::quiet_NaN())));
+    std::mt19937 rng(8);
+    for (int i = 0; i < 2000000; ++i)
+    {
+        const auto x = std::bit_cast<float>(static_cast<std::uint32_t>(rng()));
+        if (std::isnan(x))
+            continue;
+        REQUIRE(sameBits(base::floorExact(x), std::floor(x)));
+    }
+}
+
+TEST_CASE("nearmath: fmaxExact and fminExact are std::fmax and std::fmin", "[base][nearmath]")
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    // A NaN gives way to a number, either way round.
+    CHECK(base::fmaxExact(nan, 2.0f) == 2.0f);
+    CHECK(base::fmaxExact(2.0f, nan) == 2.0f);
+    CHECK(base::fminExact(nan, 2.0f) == 2.0f);
+    CHECK(base::fminExact(2.0f, nan) == 2.0f);
+    CHECK(std::isnan(base::fmaxExact(nan, nan)));
+    CHECK(std::isnan(base::fminExact(nan, nan)));
+    const float values[] = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, -0.5f, 32767.0f, -32768.0f, 1.0e-30f, -1.0e-30f, inf, -inf,
+                            std::numeric_limits<float>::denorm_min(), 3.0e38f, -3.0e38f, nan};
+    std::mt19937 rng(9);
+    int checked = 0;
+    const auto check = [&](float a, float b)
+    {
+        // Two zeros of opposite sign: the standard leaves the result open, hosts differ, and a compiler may swap the
+        // library call's arguments (GCC does on the unit's ABI), so there is nothing fixed to compare with.
+        if (a == 0.0f && b == 0.0f && std::signbit(a) != std::signbit(b))
+            return;
+        const float mx = std::fmax(a, b), mn = std::fmin(a, b);
+        if (std::isnan(mx)) // both NaN
+        {
+            REQUIRE(std::isnan(base::fmaxExact(a, b)));
+            REQUIRE(std::isnan(base::fminExact(a, b)));
+            return;
+        }
+        REQUIRE(sameBits(base::fmaxExact(a, b), mx));
+        REQUIRE(sameBits(base::fminExact(a, b), mn));
+        ++checked;
+    };
+    for (const float a : values)
+        for (const float b : values)
+            check(a, b);
+    // Any bit patterns; a NaN among them as the quiet NaN arithmetic gives (a signalling one, which no computation
+    // here produces, is answered differently by different hosts' std::fmax).
+    const auto any = [&]()
+    {
+        const auto x = std::bit_cast<float>(static_cast<std::uint32_t>(rng()));
+        return std::isnan(x) ? nan : x;
+    };
+    for (int i = 0; i < 2000000; ++i)
+        check(any(), any());
+    CHECK(checked > 1900000);
+    // The open pair gives the first argument (what the header says of it).
+    CHECK(sameBits(base::fmaxExact(-0.0f, 0.0f), -0.0f));
+    CHECK(sameBits(base::fmaxExact(0.0f, -0.0f), 0.0f));
+    CHECK(sameBits(base::fminExact(-0.0f, 0.0f), -0.0f));
+    CHECK(sameBits(base::fminExact(0.0f, -0.0f), 0.0f));
+    // What the call sites pass: two magnitudes, and a value against a bound that is not zero or against +0 when the
+    // value is never −0. Either order of the library's arguments gives the same bits there.
+    for (int i = 0; i < 500000; ++i)
+    {
+        const float x = any(), y = any();
+        if (std::isnan(x) || std::isnan(y))
+            continue;
+        const float ax = std::fabs(x), ay = std::fabs(y);
+        REQUIRE(sameBits(base::fmaxExact(ax, ay), std::fmax(ax, ay)));
+        REQUIRE(sameBits(base::fmaxExact(ax, ay), std::fmax(ay, ax)));
+        REQUIRE(sameBits(base::fmaxExact(x, -32768.0f), std::fmax(-32768.0f, x)));
+        REQUIRE(sameBits(base::fminExact(x, 32767.0f), std::fmin(32767.0f, x)));
+        if (! (x == 0.0f && std::signbit(x)))
+            REQUIRE(sameBits(base::fmaxExact(x, 0.0f), std::fmax(0.0f, x)));
+    }
+}

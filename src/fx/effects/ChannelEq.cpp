@@ -140,15 +140,16 @@ void ChannelEq::designCut(int stage, bool on, dsp::strip::Svf::Shape shape, floa
     cut.on = on;
 }
 
+// Asked every sub-block; each switch takes a library rounding, so it is kept per knob value.
 bool ChannelEq::cutsChanged() const noexcept
 {
-    return lowCutOn(v_[0]) != band_[0].on || highCutOn(v_[base::kKnobs]) != band_[4].on;
+    return loCutOn_.get(v_[0], lowCutOn) != band_[0].on || hiCutOn_.get(v_[base::kKnobs], highCutOn) != band_[4].on;
 }
 
 void ChannelEq::design() noexcept
 {
-    designCut(0, lowCutOn(v_[0]), dsp::strip::Svf::HighPass, frequency_[0].cur);
-    designCut(4, highCutOn(v_[base::kKnobs]), dsp::strip::Svf::LowPass, frequency_[4].cur);
+    designCut(0, loCutOn_.get(v_[0], lowCutOn), dsp::strip::Svf::HighPass, frequency_[0].cur);
+    designCut(4, hiCutOn_.get(v_[base::kKnobs], highCutOn), dsp::strip::Svf::LowPass, frequency_[4].cur);
     static constexpr dsp::strip::Svf::Shape kShape[3] = {dsp::strip::Svf::LowShelf, dsp::strip::Svf::Bell,
                                                          dsp::strip::Svf::HighShelf};
     for (int b = 0; b < 3; ++b)
