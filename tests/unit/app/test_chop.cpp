@@ -5,6 +5,7 @@
 #include "app/views/system/ChopWaveform.h"
 #include "gui/core/Touch.h"
 #include "domain/SliceEdits.h"
+#include "dsp/SampleBuffer.h"
 #include "platform/shared/audio/WavWriter.h"
 #include "services/library/AudioFile.h"
 #include "services/library/Decoder.h"
@@ -23,10 +24,19 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace
 {
+// `count` frames of channel c from `from` (all of them by default) as floats, whatever the buffer's storage.
+std::vector<float> floatsOf(const dsp::SampleBuffer& b, int c, std::int64_t count = -1, std::int64_t from = 0)
+{
+    std::vector<float> out(static_cast<std::size_t>(count < 0 ? b.frames : count));
+    dsp::readFrames(b, c, from, static_cast<int>(out.size()), out.data());
+    return out;
+}
+
 struct Recording
 {
     fs::path directory = fs::path(APP_ARTIFACT_DIR) / "chop-fixture";
@@ -136,11 +146,11 @@ TEST_CASE("FILES normalizes a stereo copy to minus 0.1 dB and preserves neighbor
     CHECK(report.source.frames == 3);
     CHECK(report.source.channels == 2);
     const auto& result = *decoded->buffer;
-    CHECK(result.ch[1][0] == Catch::Approx(-0.988553).margin(1e-6));
-    CHECK(result.ch[0][2] == Catch::Approx(0.494277).margin(1e-6));
+    CHECK(dsp::sampleAt(result, 1, 0) == Catch::Approx(-0.988553).margin(1e-6));
+    CHECK(dsp::sampleAt(result, 0, 2) == Catch::Approx(0.494277).margin(1e-6));
     const auto original = services::library::Decoder::decode(recording.input, 44100, report);
     REQUIRE(original);
-    CHECK(original->buffer->ch[1][0] == -0.5f);
+    CHECK(dsp::sampleAt(*original->buffer, 1, 0) == -0.5f);
     progress.cancelled = true;
     CHECK_FALSE(app::chop::normalizeCopy(recording.input, progress));
     CHECK_FALSE(fs::exists(recording.directory / "Take NORM 3.wav"));
@@ -167,8 +177,8 @@ TEST_CASE("CHOP keeps 16 and 24 bit PCM and pads odd sized WAV data", "[chop]")
     REQUIRE(copy);
     CHECK(report.source.bitsPerSample == (format == Format::Pcm24 ? 24 : 16));
     CHECK(report.source.frames == 3);
-    CHECK(copy->buffer->ch[0][0] == -1.0f);
-    CHECK(copy->buffer->ch[0][1] == 0.25f);
+    CHECK(dsp::sampleAt(*copy->buffer, 0, 0) == -1.0f);
+    CHECK(dsp::sampleAt(*copy->buffer, 0, 1) == 0.25f);
     CHECK(fs::file_size(path) == (format == Format::Pcm24 ? 54 : 50));
 }
 
@@ -253,7 +263,7 @@ TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and dete
     auto audio = services::library::Decoder::decode(written->folder / "Take 002.wav", 8000, report);
     REQUIRE(audio);
     REQUIRE(report.source.frames == 6099);
-    const auto* samples = &audio->buffer->ch[0][0];
+    const auto samples = floatsOf(*audio->buffer, 0);
     CHECK(samples[0] == 0);
     CHECK(samples[8] == Catch::Approx(0.4988156).margin(0.00001));
     CHECK(samples[4] == Catch::Approx(samples[8] * 0.5f));
@@ -263,7 +273,7 @@ TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and dete
     REQUIRE(preview);
     REQUIRE(preview.value()->frames == report.source.frames);
     for (auto frame : {0, 4, 8, 4030, 6090, 6098})
-        CHECK(preview.value()->ch[0][frame] == samples[frame]);
+        CHECK(dsp::sampleAt(*preview.value(), 0, frame) == samples[frame]);
     options.markedOnly = false;
     options.onlySlice = 0;
     auto single = app::chop::exportSlices(recording.input, dest, options, progress);
@@ -336,13 +346,13 @@ TEST_CASE("CHOP mono normalization measures the stereo fold-down", "[chop]")
     auto mono = services::library::Decoder::decode(output->folder / "Take 001.wav", 8000, report);
     REQUIRE(mono);
     CHECK(report.source.channels == 1);
-    CHECK(mono->buffer->ch[0][0] == 0.0f);
-    CHECK(mono->buffer->ch[0][1] == Catch::Approx(0.988553).margin(1e-6));
-    CHECK(mono->buffer->ch[0][2] == Catch::Approx(-0.988553).margin(1e-6));
+    CHECK(dsp::sampleAt(*mono->buffer, 0, 0) == 0.0f);
+    CHECK(dsp::sampleAt(*mono->buffer, 0, 1) == Catch::Approx(0.988553).margin(1e-6));
+    CHECK(dsp::sampleAt(*mono->buffer, 0, 2) == Catch::Approx(-0.988553).margin(1e-6));
     auto preview = app::chop::auditionSlice(*plan, 0, true, progress);
     REQUIRE(preview);
     CHECK(preview.value()->channels == 1);
-    CHECK(preview.value()->ch[0][1] == Catch::Approx(mono->buffer->ch[0][1]).margin(1e-6));
+    CHECK(dsp::sampleAt(*preview.value(), 0, 1) == Catch::Approx(dsp::sampleAt(*mono->buffer, 0, 1)).margin(1e-6));
     progress.cancelled = true;
     CHECK_FALSE(app::chop::auditionSlice(*plan, 0, true, progress));
 }
@@ -468,8 +478,8 @@ TEST_CASE("CHOP reverse reads both compressed channels backwards across block bo
     REQUIRE(reverse);
     for (int ch = 0; ch < 2; ++ch)
     {
-        const auto* a = forward.value()->ch[ch];
-        const auto* b = reverse.value()->ch[ch];
+        const auto a = floatsOf(*forward.value(), ch);
+        const auto b = floatsOf(*reverse.value(), ch);
         float difference = 0;
         for (std::int64_t j = 0; j < reverse.value()->frames; ++j)
             difference = std::max(difference, std::abs(b[j] - a[reverse.value()->frames - 1 - j]));
@@ -509,8 +519,8 @@ TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration
     const auto lo = clip.frames / 4, hi = clip.frames * 3 / 4;
     for (std::int64_t i = 0; i < clip.frames; ++i)
     {
-        peak = std::max(peak, std::abs(clip.ch[0][i]));
-        if (i >= lo && i < hi && clip.ch[0][i - 1] < 0 && clip.ch[0][i] >= 0)
+        peak = std::max(peak, std::abs(dsp::sampleAt(clip, 0, i)));
+        if (i >= lo && i < hi && dsp::sampleAt(clip, 0, i - 1) < 0 && dsp::sampleAt(clip, 0, i) >= 0)
             ++crossings;
     }
     CHECK(peak == Catch::Approx(0.988553).margin(0.0001));
@@ -525,7 +535,7 @@ TEST_CASE("CHOP pitch and tempo have independent measured frequency and duration
     REQUIRE(saved);
     REQUIRE(saved->buffer->frames == clip.frames);
     for (int ch = 0; ch < 2; ++ch)
-        CHECK(std::equal(clip.ch[ch], clip.ch[ch] + clip.frames, saved->buffer->ch[ch]));
+        CHECK(floatsOf(clip, ch) == floatsOf(*saved->buffer, ch));
 }
 
 TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past the end", "[chop]")
@@ -626,7 +636,7 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
         auto saved = services::library::Decoder::decode(dir / (i == 0 ? "Take 001.wav" : "Take 002.wav"), 8000, report);
         REQUIRE(saved);
         REQUIRE(expected.value()->frames == saved->buffer->frames);
-        CHECK(std::equal(expected.value()->ch[0], expected.value()->ch[0] + expected.value()->frames, saved->buffer->ch[0]));
+        CHECK(floatsOf(*expected.value(), 0) == floatsOf(*saved->buffer, 0));
     }
 }
 
@@ -655,7 +665,7 @@ TEST_CASE("CHOP audition matches boosted samples in the exported bit depth", "[c
     auto saved = services::library::Decoder::decode(output->folder / "Take 001.wav", 8000, report);
     REQUIRE(saved);
     REQUIRE(saved->buffer->frames == 4);
-    CHECK(std::equal(saved->buffer->ch[0], saved->buffer->ch[0] + 4, preview.value()->ch[0]));
+    CHECK(floatsOf(*saved->buffer, 0) == floatsOf(*preview.value(), 0, 4));
 }
 
 TEST_CASE("Trim silence uses both channels and joins the edited marked slices exactly", "[chop]")
@@ -701,18 +711,18 @@ TEST_CASE("Trim silence uses both channels and joins the edited marked slices ex
         const auto& part = *heard.value();
         REQUIRE(part.frames == (i == 0 ? 1001 : 1));
         for (int ch = 0; ch < 2; ++ch)
-            CHECK(std::equal(part.ch[std::min(ch, part.channels - 1)], part.ch[std::min(ch, part.channels - 1)] + part.frames,
-                             chain->buffer->ch[ch] + (i == 0 ? 0 : 1001)));
+            CHECK(floatsOf(part, std::min(ch, part.channels - 1)) ==
+                  floatsOf(*chain->buffer, ch, part.frames, i == 0 ? 0 : 1001));
     }
     auto quiet = app::chop::auditionSlice(plan.value(), 1, true, progress);
     REQUIRE(quiet);
     CHECK(quiet.value()->frames == 1);
-    CHECK(quiet.value()->ch[0][0] == 0);
+    CHECK(dsp::sampleAt(*quiet.value(), 0, 0) == 0);
     plan->slices[0].mono = true; // the opposite-polarity tail cancels after mixdown
     auto mono = app::chop::auditionSlice(plan.value(), 0, false, progress);
     REQUIRE(mono);
     CHECK(mono.value()->frames == 1);
-    CHECK(mono.value()->ch[0][0] == Catch::Approx(-0.2495));
+    CHECK(dsp::sampleAt(*mono.value(), 0, 0) == Catch::Approx(-0.2495));
 }
 
 TEST_CASE("CHOP retains the WAV exports when a chain exceeds its playback grid", "[chop]")

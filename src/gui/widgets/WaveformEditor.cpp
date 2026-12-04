@@ -6,19 +6,23 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <type_traits>
 
 namespace gui
 {
 namespace
 {
-// The min / max of n samples folded into mn / mx (v1 services::analysis::kernels::minMax, scalar form).
-void minMax(const float* x, int n, float& mn, float& mx) noexcept
+// The min / max of n samples folded into mn / mx (v1 services::analysis::kernels::minMax, scalar form; int16 values
+// convert exactly, so their extremes are the extremes of the floats they stand for).
+template <typename T> void minMax(const T* x, int n, float& mn, float& mx) noexcept
 {
     float a = mn, b = mx;
     for (int i = 0; i < n; ++i)
     {
-        a = x[i] < a ? x[i] : a;
-        b = x[i] > b ? x[i] : b;
+        const float v = std::is_same_v<T, float> ? static_cast<float>(x[i])
+                                                  : static_cast<float>(x[i]) * (1.0f / 32768.0f);
+        a = v < a ? v : a;
+        b = v > b ? v : b;
     }
     mn = a + 0.0f;
     mx = b + 0.0f;
@@ -46,7 +50,7 @@ const WaveOverview::Level* pickLevel(const WaveOverview& o, double framesPerColu
     return best;
 }
 
-// The overview as an exact min / max pyramid (WaveOverview::ch): level k + 1's bin = step[k] of level k's bins.
+// The overview as an exact min / max pyramid (WaveOverview::data): level k + 1's bin = step[k] of level k's bins.
 constexpr int kMaxLevels = 32;
 struct Pyramid
 {
@@ -59,7 +63,7 @@ struct Pyramid
 // bin count does not match) ends the pyramid there.
 bool pyramidOf(const WaveOverview& o, Pyramid& p) noexcept
 {
-    if (o.ch == nullptr || o.channels <= 0 || o.frames <= 0 || o.levels.empty())
+    if (o.data == nullptr || o.channels <= 0 || o.frames <= 0 || o.levels.empty())
         return false;
     p.o = &o;
     p.levels = 0;
@@ -95,7 +99,7 @@ void traceAt(const WaveOverview& o, double t, float& lo, float& hi) noexcept
     const auto fr = static_cast<float>(t - static_cast<double>(i));
     for (int c = 0; c < o.channels; ++c)
     {
-        const float v = o.ch[c][i] + (o.ch[c][j] - o.ch[c][i]) * fr;
+        const float a = o.sample(c, i), v = a + (o.sample(c, j) - a) * fr;
         lo = std::min(lo, v);
         hi = std::max(hi, v);
     }
@@ -105,7 +109,12 @@ void rawSpan(const WaveOverview& o, std::int64_t i0, std::int64_t i1, float& lo,
 {
     if (i1 > i0)
         for (int c = 0; c < o.channels; ++c)
-            minMax(o.ch[c] + i0, static_cast<int>(i1 - i0), lo, hi);
+        {
+            if (o.int16)
+                minMax(static_cast<const std::int16_t*>(o.data[c]) + i0, static_cast<int>(i1 - i0), lo, hi);
+            else
+                minMax(static_cast<const float*>(o.data[c]) + i0, static_cast<int>(i1 - i0), lo, hi);
+        }
 }
 
 // The exact min / max of the trace over frames [a, b]: its two ends, the samples between them — whole bins from the

@@ -4,6 +4,13 @@
 // format and both rates, computed while reading. Damaged or unsupported files are refused with a message, never a
 // crash (fuzzed). Above 10 minutes the load proceeds with a warning; above DecodeOptions::limitBytes it is refused.
 //
+// 16-bit sample memory: an 8- or 16-bit PCM source (WAV, AIFF, FLAC) at the engine rate with ≤ 2 channels is kept as
+// int16 (storageFor), half the bytes of float. 16-bit little-endian PCM is copied as it is (the values the float
+// decode scales by 1 / 32768); any other such source is converted to float and every chunk is checked to convert back
+// bit for bit (dsp::packInt16); a chunk that does not (never seen for such a source) moves the whole buffer to float,
+// so readers always see the floats a float decode gives. 24-bit, 32-bit, float and MP3 sources, resampled and
+// mixed-down ones stay float.
+//
 // Worker threads only (never the audio thread; the message thread only for tiny files in tests).
 // Budget on one A9 core: 16-bit stereo 44.1 kHz ≥ 100× real time, resampling ≥ 15× real time (bench_decode).
 #pragma once
@@ -31,6 +38,7 @@ struct DecodeOptions
     std::int64_t limitBytes = 0;                     // > 0: refuse when the buffer (+ scratch) would be larger
     const std::atomic<bool>* cancel = nullptr;       // set → the decode stops with kCancelled
     std::atomic<float>* progress = nullptr;          // 0…1 while decoding
+    bool keepFloat = false;                          // store float whatever the source (callers reading floats())
 };
 
 struct DecodeReport
@@ -59,6 +67,10 @@ public:
     static base::Result<DecodedAudio> decode(ByteSource&, double engineRate, DecodeReport&, const DecodeOptions& = {});
 
     // Bytes the decoded buffer of `info` takes at `engineRate` (limit checks before decoding).
-    static std::size_t decodedBytes(const AudioFileInfo& info, double engineRate, double maxSeconds = 0) noexcept;
+    static std::size_t decodedBytes(const AudioFileInfo& info, double engineRate, double maxSeconds = 0,
+                                    bool keepFloat = false) noexcept;
+    // The storage a decode of `info` at `engineRate` starts with: Int16 for 8- / 16-bit PCM at that rate with ≤ 2
+    // channels (unless keepFloat), else Float32.
+    static dsp::SampleFormat storageFor(const AudioFileInfo& info, double engineRate, bool keepFloat = false) noexcept;
 };
 } // namespace services::library
