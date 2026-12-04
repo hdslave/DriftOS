@@ -110,6 +110,7 @@ constexpr RowSpec kSequence[] = {
     {kValue, "SONG END", "arrangement.loop"},
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
     {kValue, "MUTE / SOLO MEMORY", "seq.muteMemory"},
+    {kValue, "REC INTO OFF LANE", "motion.recOffLane"},
 };
 constexpr RowSpec kMetronome[] = {
     {kValue, "MONITOR", "transport.metronomeMonitor"},

@@ -187,7 +187,7 @@ public:
         else
             Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
         if (host_ != nullptr)
-            drawnLiveSerial_ = host_->values().liveSerial();
+            drawnLiveSerial_ = liveStripSerial(host_->values());
     }
 
     const StripSpec* contextualStrip() const override
@@ -230,7 +230,7 @@ public:
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
-        return host_->values().liveSerial() != drawnLiveSerial_; // a heard value moved (the strips' live marks)
+        return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override

@@ -255,6 +255,35 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     return true;
 }
 
+void Recorder::exchangeTracks(int scene, int a, int b)
+{
+    if (a == b)
+        return;
+    const auto moved = [&](int& track) { track = track == a ? b : track == b ? a : track; };
+    for (auto& m : moves_)
+        if (m.scene == scene)
+            moved(m.track);
+    for (auto& o : takeOvers_)
+        if (o.scene == scene)
+            moved(o.track);
+    for (auto& w : waiting_)
+        if (w.scene == scene)
+            moved(w.track);
+    for (auto* lanes : {&stripLanes_, &stripNow_})
+        for (auto& l : *lanes)
+            if (l.scene == scene)
+                moved(l.track);
+    std::map<StepKey, Chord> chords;
+    for (auto& [k, c] : chords_)
+    {
+        auto [s, p, t, step] = k;
+        if (s == scene)
+            moved(t);
+        chords.emplace(StepKey {s, p, t, step}, c);
+    }
+    chords_ = std::move(chords);
+}
+
 bool Recorder::recordLength(const engine::EngineEvent& e)
 {
     // Only a step this pass recorded a key on (a length after the pass closed has no chord left: ignored).
@@ -293,7 +322,9 @@ bool Recorder::motionRecordable(int scene, int track, std::string_view key) cons
 
 bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)
 {
-    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value);
+    if (key.starts_with("midi.") && ! domain::motionRecordable(bus_.project(), scene, track, key))
+        return false; // a move or strip hold of a MIDI row that goes on after a new TRACK TYPE (or the row's ACTIVE off)
+    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value, offLaneOn_);
     if (! command)
         return false;
     begin();
@@ -303,7 +334,7 @@ bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view 
 bool Recorder::where(const MotionClock& c, Where& w) const
 {
     if (c.scene < 0 || c.scene >= base::kScenes || c.pattern < 0 || c.pattern >= base::kPatterns ||
-        ! std::isfinite(c.heardPpq) || ! std::isfinite(c.patternStartPpq) || c.heardPpq < 0.0)
+        ! std::isfinite(c.heardPpq) || ! std::isfinite(c.patternStartPpq) || c.heardPpq < 0.0 || c.beforeRun())
         return false;
     const int length = std::clamp(bus_.project().scenes[static_cast<std::size_t>(c.scene)]
                                       .patterns[static_cast<std::size_t>(c.pattern)].length,
@@ -321,8 +352,8 @@ bool Recorder::where(const MotionClock& c, Where& w) const
 
 void Recorder::eraseBuckets(const Move& m, int from, long long count)
 {
-    if (count <= 0)
-        return;
+    if (count <= 0 || (m.key.starts_with("midi.") && ! motionRecordable(m.scene, m.track, m.key)))
+        return; // a MIDI row that records nothing now (recordMotion) erases nothing either
     const auto erase = [&](int a, int b) { // buckets [a, b) of the pattern
         if (auto command = scenes::eraseMotionSpan(bus_.project(), m.scene, m.pattern, m.track, m.key,
                                                    static_cast<double>(a) / kMotionBuckets,
@@ -388,6 +419,28 @@ void Recorder::sample(Move& m, const Where& w, double nowMs)
 bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs)
 {
     Where w;
+    const auto same = [&](const Waiting& o) {
+        return o.scene == c.scene && o.pattern == c.pattern && o.track == track && o.key == key;
+    };
+    if (c.beforeRun() && c.scene >= 0 && c.scene < base::kScenes && track >= 0 && track < base::kTracks)
+    {
+        // Just after a switch the old pattern is still heard: the move begins once the new one is (startWaiting).
+        const bool rec =
+            bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)].motionRec;
+        if (rec && std::isfinite(value))
+        {
+            const auto it = std::find_if(waiting_.begin(), waiting_.end(), same);
+            if (it == waiting_.end())
+                waiting_.push_back({c.scene, c.pattern, track, std::string(key), value, nowMs});
+            else
+            {
+                it->value = value;
+                it->seenMs = nowMs;
+            }
+        }
+        return rec;
+    }
+    std::erase_if(waiting_, same); // a later report says where the move is
     if (track < 0 || track >= base::kTracks || ! std::isfinite(value) || ! where(c, w))
         return false;
     const auto* spec = params::find(key);
@@ -441,8 +494,27 @@ bool Recorder::moving(int scene, int pattern, int track, std::string_view key) c
     });
 }
 
+void Recorder::startWaiting(const MotionClock* c, double nowMs)
+{
+    auto pending = std::move(waiting_);
+    waiting_.clear();
+    for (auto& w : pending)
+    {
+        const bool here =
+            c != nullptr && w.scene == c->scene && w.pattern == c->pattern && nowMs - w.seenMs < kMotionHoldMs;
+        if (here && c->beforeRun())
+            waiting_.push_back(std::move(w)); // not heard yet
+        else if (here && motionMove(*c, w.track, w.key, w.value, nowMs)) // else another pattern, stopped, or held out
+            for (auto& m : moves_)
+                if (m.scene == w.scene && m.pattern == w.pattern && m.track == w.track && m.key == w.key)
+                    m.seenMs = w.seenMs; // its hold counts from the report
+    }
+}
+
 void Recorder::motionFrame(const MotionClock* c, double nowMs)
 {
+    if (! waiting_.empty())
+        startWaiting(c, nowMs);
     for (std::size_t i = moves_.size(); i-- > 0;)
     {
         Move& m = moves_[i];
@@ -554,6 +626,7 @@ void Recorder::update(bool armed, bool running)
     {
         open_ = false; // closed elsewhere (SHIFT + REC's undo ends it first)
         chords_.clear();
+        waiting_.clear();
         return;
     }
     if (! armed || ! running)
@@ -569,6 +642,7 @@ void Recorder::update(bool armed, bool running)
         bus_.endGroup();
         open_ = false;
         chords_.clear();
+        waiting_.clear();
     }
 }
 } // namespace domain

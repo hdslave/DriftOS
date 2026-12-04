@@ -320,6 +320,15 @@ std::uint32_t FxKeys::liveSerial() const
     return liveSerial_;
 }
 
+std::uint32_t FxKeys::liveSerialOf(std::string_view key) const
+{
+    const auto* e = find(key); // the keys liveOf can answer: an insert's knob
+    if (e == nullptr || e->def == nullptr || e->def->k < 0 || e->def->k >= base::kKnobs ||
+        base::insertFxUnit(static_cast<base::FxSlot>(e->slot)) < 0)
+        return 0;
+    return liveSerial();
+}
+
 bool FxKeys::liveOf(std::string_view key, std::uint16_t scope, float& value) const
 {
     const auto* e = find(key);
@@ -341,9 +350,10 @@ bool FxKeys::liveOf(std::string_view key, std::uint16_t scope, float& value) con
         return false; // the engine has not taken the new effect yet
     const auto u = static_cast<std::size_t>(unit);
     const int k = e->def->k;
-    // Not moved (no lock, no modulation): the knob's own value, so a knob being turned shows no stale marker while
-    // the engine catches up.
-    value = ((live_.moved[u] >> k) & 1u) != 0 ? live_.value[u][static_cast<std::size_t>(k)] : get(key, scope);
+    // Not moved (no lock, no modulation): the knob's own value (get's, for this knob 1–6 of this slot's effect), so a
+    // knob being turned shows no stale marker while the engine catches up.
+    value = ((live_.moved[u] >> k) & 1u) != 0 ? live_.value[u][static_cast<std::size_t>(k)]
+                                               : static_cast<float>(s.params[static_cast<std::size_t>(k)]);
     return true;
 }
 

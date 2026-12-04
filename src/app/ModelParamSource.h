@@ -61,6 +61,10 @@ public:
     // not the model's (app/views/track/TrackLive.cpp).
     bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
     std::uint32_t liveSerial() const override { return fallback_ != nullptr ? fallback_->liveSerial() : 0; }
+    std::uint32_t liveSerialOf(std::string_view key) const override
+    {
+        return fallback_ != nullptr ? fallback_->liveSerialOf(key) : 0;
+    }
     std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
     int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 

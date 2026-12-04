@@ -12,7 +12,7 @@ namespace
 namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
-constexpr int kMaxLines = 6;
+constexpr int kMaxLines = 9; // FREEZE TO PATTERN's longest report; 9 rows fit the canvas
 } // namespace
 
 Message::Message(MessageRequest request) : PopupWidget(PopupSpec::Kind::Message), req_(std::move(request))

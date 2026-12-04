@@ -496,7 +496,16 @@ void Shell::updateStripModel(double nowMs)
     }
     stripLive_ = live;
     if (live)
-        drawnLiveSerial_ = values_->liveSerial();
+        drawnLiveSerial_ = stripLiveSerial();
+}
+
+std::uint32_t Shell::stripLiveSerial() const // the bound columns' keys only (an FX knob's LFO leaves HOME's VOLUME)
+{
+    std::uint32_t serial = 0;
+    for (std::size_t n = 0; n < boundKey_.size(); ++n)
+        if (bound_[n] != nullptr)
+            serial += values_->liveSerialOf(boundKey_[n]);
+    return serial;
 }
 
 // Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
@@ -821,7 +830,7 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         return true;
     if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
         return true; // the DSP readout turned on or off, or is due
-    if (stripLive_ && values_ != nullptr && values_->liveSerial() != drawnLiveSerial_)
+    if (stripLive_ && values_ != nullptr && stripLiveSerial() != drawnLiveSerial_)
         return true; // a live value on the strip moved
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;

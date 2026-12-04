@@ -609,6 +609,23 @@ TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCEN
     CHECK(sc.tracks[3].mute);
 }
 
+TEST_CASE("surface in the app: REC INTO OFF LANE is TURN ON by default and LEAVE OFF from UTILITY", "[motion]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    CHECK(values.get("motion.recOffLane", 0) == 0); // TURN ON
+    r.frame();
+    CHECK(r.gui.surface().recorder().offLaneTurnsOn());
+    values.set("motion.recOffLane", 0, 1); // LEAVE OFF
+    r.now += 2000;
+    r.frame();
+    CHECK_FALSE(r.gui.surface().recorder().offLaneTurnsOn());
+    values.set("motion.recOffLane", 0, 0);
+    r.now += 2000;
+    r.frame();
+    CHECK(r.gui.surface().recorder().offLaneTurnsOn());
+}
+
 TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE LATCH in the status row")
 {
     Rig r;

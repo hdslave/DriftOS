@@ -104,11 +104,14 @@ TEST_CASE("track live: a playing motion lane is the live value of its key, on an
     CHECK(v == 0.0f);
     CHECK_FALSE(r.model.liveOf("track.mute", track5, v)); // not a heard value
     const auto serial = r.model.liveSerial();
+    const auto volumeSerial = r.model.liveSerialOf("track.volume"), muteSerial = r.model.liveSerialOf("track.mute");
 
     REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
     r.settle();
     REQUIRE(r.host.feed().playing);
     CHECK(r.model.liveSerial() != serial); // the GUI redraws
+    CHECK(r.model.liveSerialOf("track.volume") != volumeSerial);
+    CHECK(r.model.liveSerialOf("track.mute") == muteSerial); // not a heard value: an FX page does not redraw
     REQUIRE(r.model.liveOf("track.volume", track5, v));
     CHECK(v == 20.0f);
     REQUIRE(r.model.liveOf("track.pan", track5, v));

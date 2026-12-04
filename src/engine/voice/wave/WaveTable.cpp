@@ -225,11 +225,13 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
                      int n) noexcept
 {
     n = std::clamp(n, 0, kBlockFrames);
-    std::memset(outL, 0, sizeof(float) * static_cast<std::size_t>(n));
-    std::memset(outR, 0, sizeof(float) * static_cast<std::size_t>(n));
     const int frames = t.frames;
     if (frames <= 0 || n <= 0 || ! (rate > 0.0f))
+    {
+        std::memset(outL, 0, sizeof(float) * static_cast<std::size_t>(n));
+        std::memset(outR, 0, sizeof(float) * static_cast<std::size_t>(n));
         return;
+    } // else both are written whole below
     const auto fN = static_cast<float>(frames);
     // The position: POSITION plus the scan's offset, in frames; a scan wraps round, else the position is clamped.
     const float base = static_cast<float>(knobs[Position]) * (1.0f / 127.0f) * static_cast<float>(frames - 1);

@@ -12,6 +12,7 @@
 #include "base/Log.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/EngineSync.h"
+#include "domain/SceneOps.h"
 #include "engine/Engine.h"
 
 #include "base/FxSlot.h"
@@ -33,6 +34,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -351,6 +353,92 @@ TEST_CASE("Take-over: REC off, a knob moved while its lane plays takes the lane 
     REQUIRE(engine.bridge().transport(engine::TransportCmd::Stop));
     blocks.run(4);
     frame();
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+}
+
+TEST_CASE("MOTION RECORD in the app: a move just before the next pass is heard goes on at the pass's end",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    auto& values = shell.values();
+    const auto scope = shell.state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 3.8; ++i) // step 16 of the first pass (a pass is 4 quarters)
+    {
+        blocks.run(16);
+        frame();
+    }
+    REQUIRE(gui.surface().performer().recArmed());
+    REQUIRE(engine.feed().patternStartPpq == 0.0);
+    REQUIRE(engine.feed().heardPpq >= 3.8);
+    values.set("track.volume", scope, 64); // a move of track 1's VOLUME
+    const auto& lanes = bus.project().scenes[0].tracks[0].motion;
+    REQUIRE(lanes.size() == 1);
+    // The render has started the next pass; the output still plays the last one's end (heard trails it). The run
+    // began at 0, so this is not a switch: the move goes on there, up to the pass's end.
+    feed = engine.feed();
+    feed.ppq = 4.01;
+    feed.patternStartPpq = 4.0;
+    feed.heardPpq = 3.97;
+    REQUIRE(feed.runStartPpq == 0.0);
+    gui.surface().frame(now += 16, &feed);
+    gui.surface().frame(now += 200, &feed); // the hand rests: the move ends, its held value written up to there
+    double last = -1.0;
+    for (const auto& point : lanes[0].points)
+        last = std::max(last, point.position);
+    CHECK(last >= 15.75);
+}
+
+TEST_CASE("Take-over: a track exchange moves a taken-over lane with its track, in the engine and the recorder",
+          "[app][motion-lanes][track-exchange]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motion.push_back(lane("track.volume", 0, {{0, 10, {}}, {8, 120, {}}}));
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& values = gui.shell().values();
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    blocks.run(64);
+    frame();
+    values.set("track.volume", gui.shell().state().trackScope(1), 64); // REC off: taken over
+    blocks.run(2);
+    REQUIRE(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    REQUIRE(gui.surface().recorder().takenOver(0, 0, 0, "track.volume"));
+
+    auto swap = domain::scenes::exchangeTracks(bus.project(), 0, 0, 3);
+    REQUIRE(swap != nullptr);
+    bus.execute(std::move(swap));
+    blocks.run(2);
+    frame();
+    REQUIRE(bus.project().scenes[0].tracks[3].motion.size() == 1); // the lane moved with track 1's data
+    CHECK(engine.engine().motion().taken(3, params::ParamId::TrackVolume));
+    CHECK_FALSE(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    CHECK(gui.surface().recorder().takenOver(0, 0, 3, "track.volume"));
     CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
 }
 

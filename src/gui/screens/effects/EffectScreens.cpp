@@ -53,6 +53,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 
 namespace gui::screens
 {
@@ -214,7 +215,7 @@ public:
         if (editing())
             if (const auto* pv = pluginView(); pv != nullptr && pv->pixels != nullptr && pv->serial != paintedSerial_)
                 return true;
-        if (! editing() && liveShown_ && host_->values().liveSerial() != paintedLive_)
+        if (! editing() && liveShown_ && liveSerialShown() != paintedLive_)
             return true; // a knob's live value moved (polled while this page is shown)
         const auto* v = view();
         const auto* pv = pluginView();
@@ -353,6 +354,17 @@ private:
         return n;
     }
     const FxSlotView& slot() const noexcept { return fxSlotOf(view(), slot_); }
+    // What changes when a live value of this page's knobs (either page of the SHIFT tab) may have changed, not a
+    // track's heard VOLUME or PAN.
+    std::uint32_t liveSerialShown() const
+    {
+        std::uint32_t serial = 0;
+        for (const auto* keys : {&slot().columns, &slot().shiftColumns})
+            for (const auto key : *keys)
+                if (! key.empty())
+                    serial += host_->values().liveSerialOf(key);
+        return serial;
+    }
     bool shiftPage() const noexcept { return host_->state().shift && ! strips_[stripIndex_].shiftTab.empty(); }
     FxMode mode() const noexcept
     {
@@ -804,7 +816,7 @@ private:
                 liveDot(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->normalised(live));
         }
         if (liveShown_)
-            paintedLive_ = host_->values().liveSerial();
+            paintedLive_ = liveSerialShown();
     }
 
     // --- input ---

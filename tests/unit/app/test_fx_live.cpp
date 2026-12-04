@@ -144,6 +144,7 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
     CHECK(v == values.get(key, scope));
     CHECK_FALSE(values.liveOf("track.mute", scope, v)); // neither an FX knob nor a heard track value
     const auto serial = values.liveSerial();
+    const auto knobSerial = values.liveSerialOf(key), volumeSerial = values.liveSerialOf("track.volume");
 
     // A step lock on every knob of FX1 (as the sequencer applies one; the engine is not running here).
     auto& bank = r.host.engine().fx();
@@ -156,6 +157,8 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
     for (int i = 0; i < 3; ++i) // the live values are polled ≈ 30 times a second
         r.run(1);
     CHECK(values.liveSerial() != serial);
+    CHECK(values.liveSerialOf(key) != knobSerial);
+    CHECK(values.liveSerialOf("track.volume") == volumeSerial); // MIXER and HOME do not redraw for an FX knob
     int moved = 0;
     for (const auto k : slots->slots[0].columns)
         if (! k.empty() && values.liveOf(k, scope, v))

@@ -7,7 +7,7 @@
 //   Render  a private Engine (as domain/Render: its own bridge and EngineSync, fed a copy of the project in which the
 //           scene's other tracks are silent) plays the pattern on loop at the scene's tempo with the project's SWING,
 //           TRANSPOSE and MASTER KEY, and the chain's output for the track is taken after a warm-up of 16 bars (at
-//           most 40 s), so tails of the previous pass are in it, as on loop playback.
+//           most 40 s), so tails of the previous pass are in it, as on loop playback. FOLLOW ACTIONS are off there.
 //   Length  the fewest whole passes after which the output repeats (each note has its twin one period later, within
 //           two samples), up to 64 steps. Output that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY,
 //           DRUNK) takes as many passes as 64 steps hold: one possible take (FreezeReport::repeats = false). The
@@ -26,7 +26,21 @@
 //           again), NOTE2–4 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
 //           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own
 //           would change the step, and PROBABILITY 100 where the track's own is lower (the render rolled it already).
-//           A frozen length longer than the source repeats the other tracks' columns.
+//           A frozen length longer than the source repeats the other tracks' columns and every motion lane, and what
+//           counts the source's passes is kept where it can be (Longer).
+//   Longer  a frozen pattern of N passes is one pass of the target. Each motion lane gets its points in every pass,
+//           with the value a pass ends with and the next starts with at the pass end (repeatLane). RESET PATTERN, when
+//           another track has a loop or RATE of its own, becomes the BARS reset of the source's pass where there is one
+//           (1 BAR = 16 steps, 2 BARS = 32), so those loops still restart with every source pass; else they restart
+//           with the longer pass (FreezeReport::loopsLonger). A FOLLOW ACTIONS COUNT of the pattern or its tracks that
+//           N divides is divided by N (followScaled); one it does not, and the scene's own rule when it counts plays
+//           (or counts bars and now decides at other pass ends), now count the longer passes (followLonger). With SWING
+//           on an odd length, the other tracks' repeated steps of every second pass sit on steps of the other parity,
+//           so they swing where the source's did not (swingParity). Another track's MIDI FX SWING whose pair of grid
+//           units, or LAID BACK's 8 steps, the length is no multiple of swings their steps elsewhere in later passes
+//           (midiFxSwing). What the other tracks held past the source's length (locks of a pattern made shorter) is
+//           dropped where the source's steps repeat, and their loop that did not fit the source (so played it whole)
+//           plays the target whole.
 //   Target  the next empty pattern of the scene after the source (wrapping): no trigger and no lock; `replace`: the
 //           source pattern itself (the track's MIDI FX OFF there then plays the frozen steps dry).
 //
@@ -58,6 +72,13 @@ struct FreezeReport
     int steps = 0;        // steps holding them
     int moved = 0, merged = 0, dropped = 0, shortNotes = 0;
     bool repeats = true;  // false: the output never repeated within 64 steps (one take)
+    // A target of several passes (MidiFxFreeze.h "Longer"):
+    int resetBars = 0;    // RESET PATTERN became this many BARS
+    int loopsLonger = 0;  // other tracks whose own loop now restarts with the longer pass
+    int followScaled = 0; // FOLLOW ACTIONS rules whose COUNT was divided by the passes
+    int followLonger = 0; // rules that now count the longer passes
+    bool swingParity = false;
+    bool midiFxSwing = false; // another track's MIDI FX SWING falls elsewhere in later passes
 };
 
 struct Freeze

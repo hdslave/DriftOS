@@ -118,6 +118,37 @@ struct MidiFxPart
             std::snprintf(line, sizeof line, "%d SHORT NOTE%s PLAY 1/4 STEP", r.shortNotes, r.shortNotes == 1 ? "" : "S");
             add();
         }
+        // A target of several passes: what counts the source's passes (domain/MidiFxFreeze.h "Longer").
+        if (r.resetBars > 0)
+        {
+            std::snprintf(line, sizeof line, "RESET %d BAR%s: LOOPS RESTART AS BEFORE", r.resetBars,
+                          r.resetBars == 1 ? "" : "S");
+            add();
+        }
+        else if (r.loopsLonger > 0)
+        {
+            std::snprintf(line, sizeof line, "%d TRACK LOOP%s RESTART EVERY %d STEPS", r.loopsLonger,
+                          r.loopsLonger == 1 ? "" : "S", r.length);
+            add();
+        }
+        if (r.followScaled > 0 && r.followLonger > 0)
+            std::snprintf(line, sizeof line, "FOLLOW: %d DIVIDED BY %d, %d IN %d-STEP PASSES", r.followScaled, r.passes,
+                          r.followLonger, r.length);
+        else if (r.followScaled > 0)
+            std::snprintf(line, sizeof line, "FOLLOW COUNT%s DIVIDED BY %d", r.followScaled == 1 ? "" : "S", r.passes);
+        else if (r.followLonger > 0)
+            std::snprintf(line, sizeof line, "%d FOLLOW COUNT%s NOW IN %d-STEP PASSES", r.followLonger,
+                          r.followLonger == 1 ? "" : "S", r.length);
+        if (r.followScaled + r.followLonger > 0)
+            add();
+        if (r.swingParity || r.midiFxSwing)
+        {
+            std::snprintf(line, sizeof line, "%s",
+                          ! r.midiFxSwing ? "SWING: OTHER TRACKS DIFFER IN EVEN PASSES"
+                          : r.swingParity ? "SWING: OTHER TRACKS DIFFER IN LATER PASSES"
+                                          : "MIDI FX SWING DIFFERS IN LATER PASSES");
+            add();
+        }
         std::snprintf(line, sizeof line, "MIDI FX OFF IN PATTERN %d", r.target + 1);
         add();
         return true;

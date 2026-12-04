@@ -177,6 +177,11 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
         if (const auto* spec = params::find(key))
             engine_->bridge().control(engine::bridge::ControlId::MotionTakeOver, static_cast<float>(spec->id), on, track);
     };
+    // A track exchange: the engine moved the lanes' live and take-over state in the same block; the recorder's moves
+    // and take-overs go with their tracks too, so what it ends later ends on the right lane.
+    if (engine_ != nullptr)
+        exchangeHook_ = engine_->sync().addExchangeHook(
+            [this](int scene, int a, int b) { recorder_.exchangeTracks(scene, a, b); });
     // The ANALOG FILTER section: ACTIVE toggles afs.active, DRIVE and HP CUTOFF set their afs.* values (0–1023; LP
     // CUTOFF / RESONANCE act on the analog board only).
     router_.analogFilter = [this](const hal::ControlEvent& e)
@@ -199,7 +204,11 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
     };
 }
 
-SurfaceHost::~SurfaceHost() = default;
+SurfaceHost::~SurfaceHost()
+{
+    if (engine_ != nullptr && exchangeHook_ != 0)
+        engine_->sync().removeExchangeHook(exchangeHook_);
+}
 
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
@@ -229,6 +238,7 @@ void SurfaceHost::readSettings()
     o.pressureFeel.threshold = std::clamp(get("pads.atThreshold"), 0, at::kThresholdMax);
     router_.setOptions(o);
     perf_.setMuteMemory(model::mutes::memoryOf(get("seq.muteMemory"))); // MUTE / SOLO MEMORY
+    recorder_.setOffLaneTurnsOn(get("motion.recOffLane") == 0);          // REC INTO OFF LANE: TURN ON / LEAVE OFF
     if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
 }
@@ -307,7 +317,7 @@ std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& 
 {
     if (engine_ == nullptr || ! feed.playing || feed.ppq < 0)
         return std::nullopt;
-    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq};
+    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq, feed.runStartPpq};
 }
 
 std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed& feed) const

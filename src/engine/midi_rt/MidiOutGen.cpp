@@ -295,6 +295,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             if (pad->mode == kPolyPressure && pressure != pad->pressure)
                 sendPolyPressure(*pad, ports, pressure, at);
             pad->pressure = pressure;
+            pad->target = pressure; // AT ATTACK / RELEASE turned on mid-press eases on from the value sent, not from 0
+            pad->level = static_cast<float>(pressure);
             if (e.kind == notes::NoteKind::Off)
                 *pad = {};
             continue;

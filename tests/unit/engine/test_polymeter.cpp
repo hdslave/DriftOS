@@ -170,6 +170,96 @@ TEST_CASE("poly: recording on an own-grid track uses its grid; the hit does not 
     CHECK(seqOns == framesAt({6.0}));
 }
 
+TEST_CASE("poly: hits recorded before the points they land on play (OFF SET late) each sound once", "[seq][poly][record]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    p.loops.rate[0] = model::TrackRate::ThirtySecond;
+    r.setPattern(0, 0, p);
+    r.seq.setTrackOffset(0, 0, 24); // a 1/16 step late: each recorded point plays 0.25 quarter after its grid time
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.clock.play();
+    const double early = 3 * engine::kBlockFrames * r.clock.ppqPerFrame();
+    for (const double point : {1.0, 1.125, 1.25}) // a roll: each hit lands before the last one's point has played
+    {
+        r.runUntilPpq(point - early);
+        r.step({{.pad = 0, .track = 0, .velocity = 90}});
+        r.step({{.pad = 0, .track = 0, .velocity = 0}});
+    }
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 3);
+    auto written = p; // the message thread writes them before the first one plays
+    for (const auto& hit : rec)
+    {
+        CHECK(hit.offset24 == 0);
+        written.cells[0][static_cast<std::size_t>(hit.step)].trig = model::Trig::Full;
+    }
+    CHECK(rec[0].step == 8);
+    CHECK(rec[2].step == 10);
+    r.setPattern(0, 0, written);
+    r.runUntilPpq(3.6); // the loop (16 × 1/32 = 2 quarters) plays them from 3.0 + 0.25
+    std::vector<std::int64_t> seqOns;
+    for (const auto& h : r.of(NoteKind::On, 0))
+        if (h.e.source == NoteSource::Sequencer)
+            seqOns.push_back(h.frame);
+    CHECK(seqOns == framesAt({3.25, 3.375, 3.5}));
+}
+
+TEST_CASE("poly: two hits on one waiting point keep one place, so the earlier points still sound once",
+          "[seq][poly][record]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    p.loops.rate[0] = model::TrackRate::ThirtySecond;
+    r.setPattern(0, 0, p);
+    r.seq.setTrackOffset(0, 0, 24);
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.clock.play();
+    // Each point's hits end a block before it; the written pattern is in before the first point plays (at 1.25).
+    const double early = 5 * engine::kBlockFrames * r.clock.ppqPerFrame();
+    double last = -1.0;
+    for (const double point : {1.0, 1.125, 1.125, 1.25, 1.25}) // a flam on the 2nd and the 3rd point
+    {
+        if (point != last)
+            r.runUntilPpq(point - early);
+        last = point;
+        r.step({{.pad = 0, .track = 0, .velocity = 90}});
+        r.step({{.pad = 0, .track = 0, .velocity = 0}});
+    }
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 5);
+    auto written = p;
+    for (const auto& hit : rec)
+        written.cells[0][static_cast<std::size_t>(hit.step)].trig = model::Trig::Full;
+    CHECK(rec[0].step == 8);
+    CHECK(rec[2].step == 9);
+    CHECK(rec[4].step == 10);
+    r.setPattern(0, 0, written);
+    r.runUntilPpq(3.6);
+    std::vector<std::int64_t> seqOns;
+    for (const auto& h : r.of(NoteKind::On, 0))
+        if (h.e.source == NoteSource::Sequencer)
+            seqOns.push_back(h.frame);
+    CHECK(seqOns == framesAt({3.25, 3.375, 3.5}));
+}
+
+TEST_CASE("poly: a 1-step pattern with RESET PATTERN plays a 1/4 track at every pass, whatever the SWING", "[seq][poly]")
+{
+    const int swing = GENERATE(0, 60, 75);
+    CAPTURE(swing);
+    Rig r;
+    auto p = pattern(1, 0, {0}); // lint-ok: a pattern read from a file (the UI's shortest LENGTH is 4)
+    p.loops.rate[0] = model::TrackRate::Quarter;
+    p.loops.reset = model::PhaseReset::Pattern;
+    r.seq.setSwing(swing);
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(1.01);
+    CHECK(onFrames(r, 0) == framesAt({0.0, 0.25, 0.5, 0.75, 1.0})); // the loop starts again at every 1/16 pass
+}
+
 TEST_CASE("poly: PAD STARTS SEQ records on the loop's first step", "[seq][poly][record]")
 {
     Rig r;

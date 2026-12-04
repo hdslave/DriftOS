@@ -103,6 +103,10 @@ public:
         poll();
         return serial_;
     }
+    std::uint32_t liveSerialOf(std::string_view key) const override // only its four keys: an FX page does not redraw
+    {
+        return keyOf(key) != Key::None ? liveSerial() : 0;
+    }
 
     void frame(double nowMs) noexcept { frameMs_ = nowMs; } // once per GUI frame (the router's frame hook)
 

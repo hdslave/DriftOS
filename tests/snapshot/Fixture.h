@@ -71,9 +71,22 @@ public:
         v = it->second;
         return true;
     }
-    std::uint32_t liveSerial() const override { return liveChanges; }
+    // liveChanges moves every key's serial; liveChangesOf[key] that key's alone (and, as in the app, the whole one).
+    std::uint32_t liveSerial() const override
+    {
+        std::uint32_t sum = liveChanges;
+        for (const auto& [key, n] : liveChangesOf)
+            sum += n;
+        return sum;
+    }
+    std::uint32_t liveSerialOf(std::string_view key) const override
+    {
+        const auto it = liveChangesOf.find(key);
+        return liveChanges + (it != liveChangesOf.end() ? it->second : 0u);
+    }
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;
+    std::map<std::string, std::uint32_t, std::less<>> liveChangesOf;
 
 private:
     static std::uint16_t scopeOf(const params::ParamSpec& p, std::uint16_t scope) noexcept

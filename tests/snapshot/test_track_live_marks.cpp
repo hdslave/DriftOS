@@ -148,6 +148,29 @@ TEST_CASE("track live marks: the MIXER and OUTPUT SETTING strips mark the heard 
     CHECK(stripMarks(fx, 10, false).cap + stripMarks(fx, 10, false).dots == 0);
 }
 
+TEST_CASE("track live marks: HOME, MIXER and OUTPUT SETTING redraw for their own heard values, not an FX knob's",
+          "[snapshot][track-live]")
+{
+    snapshot::ShellFixture fx;
+    for (const char* screen : {"home", "mixer", "mixer.output"})
+    {
+        CAPTURE(screen);
+        REQUIRE(fx.shell->open(screen));
+        live(fx, "track.volume", 1, 40.0f); // a mark on the screen: its live values are watched
+        live(fx, "track.volume", 3, 60.0f);
+        fx.settle();
+        REQUIRE_FALSE(fx.shell->dirty(fx.now + 1000));
+        const bool home = std::string_view(screen) == "home";
+        ++fx.values.liveChangesOf["fx1.p1"]; // an LFO on an FX knob of the selected track
+        if (! home)
+            ++fx.values.liveChangesOf["playback.pitch"]; // on HOME's dock, not on the mixers' strips
+        CHECK_FALSE(fx.shell->dirty(fx.now + 1000)); // nothing here shows them: no redraw
+        ++fx.values.liveChangesOf[home ? "playback.pitch" : "track.pan"];
+        CHECK(fx.shell->dirty(fx.now + 1000));
+        fx.settle();
+    }
+}
+
 TEST_CASE("track live marks: the wide mixer's strips", "[snapshot][track-live][wide-mixer]")
 {
     for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})

@@ -51,20 +51,29 @@ inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks, int type0, i
     return l;
 }
 
-// Returns the number of steps applied.
-template <class Bank> int applyFxLocks(const notes::NoteRouter& router, Bank& bank) noexcept
+// Returns the number of steps applied. `releaseAt` ≥ 0: every LATCH lock ends at that frame of the block (another
+// pattern or scene plays from there): the bank's releaseLatches runs before the first step at or after it (the block's
+// events are in frame order), so the old pattern's last steps before it latch first and end with the rest.
+template <class Bank> int applyFxLocks(const notes::NoteRouter& router, Bank& bank, int releaseAt = -1) noexcept
 {
     int n = 0;
     for (const auto& e : router.blockEvents())
     {
         if (! appliesFxLocks(e))
             continue;
+        if (releaseAt >= 0 && e.frame >= releaseAt)
+        {
+            bank.releaseLatches();
+            releaseAt = -1;
+        }
         const int t = e.track & (kTracks - 1);
         bank.applyStepLocks(t, fxStepLocks(e.locks, bank.slot(fxbank::insertSlot(t, 0)).pending(),
                                            bank.slot(fxbank::insertSlot(t, 1)).pending(),
                                            bank.slot(fxbank::insertSlot(t, 2)).pending()));
         ++n;
     }
+    if (releaseAt >= 0)
+        bank.releaseLatches();
     return n;
 }
 } // namespace engine::seq

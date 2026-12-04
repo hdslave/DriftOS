@@ -200,6 +200,7 @@ private:
     // then does a change of the engine's live values redraw.
     bool stripLive_ = false;
     std::uint32_t drawnLiveSerial_ = 0;
+    std::uint32_t stripLiveSerial() const;
     std::array<double, base::kKnobs> touchedMs_ {};
     std::uint8_t groupMask_ = 0;
     FixedText<48> tab_{}, tabShown_{};

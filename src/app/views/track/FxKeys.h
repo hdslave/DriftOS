@@ -50,6 +50,7 @@ public:
     // or column on screen asks); liveSerial() counts the changes seen.
     bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
     std::uint32_t liveSerial() const override;
+    std::uint32_t liveSerialOf(std::string_view key) const override; // an insert knob's only: MIXER does not redraw
     void frame(double nowMs) noexcept { frameMs_ = nowMs; } // once per GUI frame (the router's frame hook)
     static constexpr double kLivePollMs = 33.0;             // ≈ 30 updates a second
     std::string_view motionKey(std::string_view key, std::uint16_t scope) const override; // the insert knob's fxN.pK

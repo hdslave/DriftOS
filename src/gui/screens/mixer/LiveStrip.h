@@ -39,4 +39,10 @@ inline bool liveStrip(ScreenHost& h, int t, ChannelStripModel& m) noexcept
     }
     return m.hasLive;
 }
+
+// What changes when a live value liveStrip reads may have changed (the strips redraw for those, not an FX knob's).
+inline std::uint32_t liveStripSerial(const ParamSource& values) noexcept
+{
+    return values.liveSerialOf("track.volume") + values.liveSerialOf("track.pan") + values.liveSerialOf("send.amount");
+}
 } // namespace gui::screens
