@@ -21,7 +21,10 @@
 //   locks         the mixer's volume / pan / send / mute lock slots per note (Mixer::applyLocks, null = revert)
 //   ducks         On / Half from any source on an unmuted track (SEQ-027): duckMask() / duckFrame(t)
 //   live hits     On from pads, MIDI and REPEAT also go to the LiveHitSink (the sequencer records them, PAD-005);
-//                 MIDI notes, SCALE pads and the REPEAT hits of a held SCALE pad are "pitched"
+//                 MIDI notes, SCALE pads and the REPEAT hits of a held SCALE pad are "pitched"; a MIDI note's Off goes
+//                 to it too (onLiveRelease: a recorded key's length)
+//   keyboard      a MIDI note on a MIDI / AS-1 / PLUGIN track is a keyboard's: always gated (TOGGLE does not latch
+//                 it), and played only when its Off can be paired (a free held slot), so it never hangs
 //
 // blockEvents() lists the block's applied events; hits(t) counts track t's On / Half for the pad flashes.
 // Real-time: fixed arrays, a counting sort, no allocation; one virtual call per applied event (the sinks).
@@ -77,6 +80,8 @@ public:
     // The sequencer records (PAD-005). `pitched`: a MIDI note, a SCALE pad or a REPEAT hit in SCALE pad mode, whose
     // semitones are the note played.
     virtual void onLiveHit(const NoteEvent&, bool pitched) noexcept = 0;
+    // The Off of a held MIDI note (its noteId is the On's): the sequencer records a MIDI / AS-1 key's length.
+    virtual void onLiveRelease(const NoteEvent&) noexcept {}
 };
 
 class NoteRouter
@@ -108,6 +113,9 @@ public:
                   int semitones) noexcept;
     void midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port) noexcept;
     void forgetMidiChannel(std::uint8_t port, std::uint8_t channel) noexcept;
+    // ALL NOTES / SOUND OFF of a port and channel: the MIDI notes it holds on MIDI / AS-1 / PLUGIN tracks get their Off
+    // now (a keyboard note on such a track sounds until its Off), the others stay for forgetMidiChannel.
+    void releaseMidiChannel(int frame, std::uint8_t port, std::uint8_t channel) noexcept;
     void midiPressure(std::uint8_t port, std::uint8_t channel, int key, std::uint8_t value) noexcept; // key −1: channel
     std::int32_t newNoteId() noexcept;       // for producers that pair their own On / Off
 

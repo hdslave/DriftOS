@@ -194,7 +194,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.midi",
          {"CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING", "CHANNEL MAPPING RESET", "SONG POSITION",
           "CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING RESET", "SONG POSITION", "CHANNEL MAPPING",
-          "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS"}},
+          "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS", "MIDI IN TO MIDI TRACKS"}},
         {"utility.pads",
          {"VELOCITY", "CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "PAD/BUTTON BRIGHTNESS",
           "MUTE LED BRIGHTNESS", "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE",
@@ -410,4 +410,38 @@ TEST_CASE("snapshot.utility: EXPERIMENTAL tags AUDIO IN sync, an external AUDIO 
     CHECK(tags(fx) == 1);
     fx.values.set("midi.syncSource", 0, 2); // PRO DJ LINK
     CHECK(tags(fx) == 0);
+}
+
+TEST_CASE("snapshot.utility: CHANNEL MAPPING (MIDI IN) names the MIDI / AS-1 track that sends on a row's channel",
+          "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    const auto warnings = [](snapshot::ShellFixture& fx) {
+        std::vector<std::string> v;
+        const auto& dl = fx.settle();
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).ends_with("SENDS HERE"))
+                v.emplace_back(dl.textOf(c));
+        return v;
+    };
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.noteTracks = 1u; // track 1 is a MIDI track: it sends on CH1 (the default map, track n ↔ CHn)
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.channelMapIn"));
+    CHECK(warnings(fx).empty()); // its own IN channel is not a warning (the feedback guard's case)
+    fx.values.set("midi.in.channel", 1, 1); // track 2 listens where track 1 sends
+    const auto one = warnings(fx);
+    REQUIRE(one.size() == 1);
+    CHECK(one[0] == "TRACK 1 SENDS HERE");
+    fx.values.set("midi.out.channel", 0, 0); // track 1's MIDI OUT off
+    CHECK(warnings(fx).empty());
+    fx.values.set("midi.out.channel", 0, 1);
+    view.noteTracks = 0; // track 1 a SAMPLE track: no notes go out
+    CHECK(warnings(fx).empty());
+    view.noteTracks = 1u;
+    CHECK(warnings(fx).size() == 1);
+    fx.values.set("midi.in.channel", 1, 0); // OFF listens nowhere
+    CHECK(warnings(fx).empty());
 }

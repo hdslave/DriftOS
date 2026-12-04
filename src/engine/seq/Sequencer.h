@@ -34,6 +34,10 @@
 //              Pre-count blocks play nothing; a hit late in the count-in that quantises onto step 1 is recorded there
 //              (SEQ-044, our choice). PAD STARTS SEQ (SEQ-047): the first hit while stopped and armed is recorded on
 //              step 1 and asks the transport to start (takeStartRequest).
+//   key length a MIDI IN key recorded on a note track (a gate: MIDI / AS-1 / PLUGIN; origin kOriginMidi) is remembered
+//              until its Off (onLiveRelease): EngineEvent::RecordedLength {track, step, scene, pattern; amount = the
+//              steps from where the key was heard to where its release was}. Stop and REC off forget held keys (their
+//              steps keep the track's LENGTH); a key recorded while stopped (PAD STARTS SEQ) counts from the start.
 //
 // Real-time: index arithmetic only, no search, no allocation, lock sets by pointer.
 #pragma once
@@ -97,6 +101,7 @@ public:
     // before, new after). `timing` = BlockBuffers::timing (from the switcher and the transport).
     void collect(const BlockContext&, const BlockBuffers::Timing& timing, notes::NoteRouter&) noexcept;
     void onLiveHit(const notes::NoteEvent&, bool pitched) noexcept override; // record capture → EngineEvent
+    void onLiveRelease(const notes::NoteEvent&) noexcept override;           // a recorded key's length
     // The ratchet stage (engine/seq/PerfStage.h) pairs its repeats through these: a step event of this block's gate
     // in frames (0 = ungated), an Off for `noteId` at absolute frame `at`, and the step's own Off moved earlier (to
     // the first repeat: one key never overlaps itself).
@@ -151,8 +156,10 @@ private:
 
     Where follow(const BlockContext& ctx, const BlockBuffers::Timing& timing) const noexcept;
     void emit(const Where& w, double a, double b, bool current, notes::NoteRouter& router, int frameEnd) noexcept;
-    void record(int track, int velocity, double hitPpq, const Where& w, bool current,
-                std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}) noexcept;
+    // The step the hit was recorded on, −1 = none.
+    int record(int track, int velocity, double hitPpq, const Where& w, bool current,
+               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}) noexcept;
+    void holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept;
     void push(EngineEvent::Kind kind, int track, int step, int value, int offset24,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
               int pattern = -1) noexcept;
@@ -193,5 +200,16 @@ private:
 
     std::array<PendingOff, kMaxPendingOffs> offs_ {};
     int numOffs_ = 0;
+
+    // Recorded MIDI IN keys still held (key length), at most as many as the router pairs.
+    struct HeldKey
+    {
+        std::int32_t noteId = notes::kNoNote; // kNoNote = free
+        double onPpq = 0.0;
+        std::uint8_t track = 0, step = 0;
+        std::int8_t scene = 0, pattern = 0;
+        bool waitsForStart = false; // recorded while stopped: measured from the first played block
+    };
+    std::array<HeldKey, notes::NoteRouter::kMaxHeldMidi> heldKeys_ {};
 };
 } // namespace engine::seq

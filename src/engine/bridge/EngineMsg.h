@@ -131,6 +131,7 @@ enum class ControlId : std::uint8_t
     LiveUnload,           // a = track: the take left the track (no more loop triggers)
     Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)
     Xfade,                // XFADER (freesp16): a = mix::XfField, value
+    MidiInToMidiTracks,   // flag = MIDI IN TO MIDI TRACKS (machine setting): MIDI IN keys play MIDI / AS-1 tracks
     Count
 };
 

@@ -28,6 +28,7 @@
 #include "base/os/Time.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
+#include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
 #include "gui/screens/touchcal/TouchCalibrationView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
@@ -112,6 +113,7 @@ public:
 
     const utility::UtilityView* utilityView()
     {
+        utility_.noteTracks = noteTracks(); // each time: cheap, and current as soon as a track's TYPE changes
         const auto now = base::os::monotonicNs();
         if (now - utilityAt_ < kRefreshNs && utilityAt_ != 0)
             return &utility_;
@@ -133,6 +135,22 @@ public:
         if (! v.addLocation && ctx_.settings != nullptr)
             v.addLocation = [this](std::string_view folder) { addLocation(folder); };
         return &v;
+    }
+
+    // The current scene's MIDI / AS-1 tracks (CHANNEL MAPPING (MIDI IN)'s warning).
+    std::uint16_t noteTracks() const
+    {
+        if (ctx_.bus == nullptr)
+            return 0;
+        const auto& project = ctx_.bus->project();
+        const auto* st = ctx_.state();
+        const int scene = st != nullptr ? (st->scene - 1) & (base::kScenes - 1) : project.settings.currentScene;
+        std::uint16_t bits = 0;
+        const auto& tracks = project.scenes[static_cast<std::size_t>(scene)].tracks;
+        for (std::size_t t = 0; t < tracks.size(); ++t)
+            if (tracks[t].type == model::TrackType::Midi || tracks[t].type == model::TrackType::As1)
+                bits = static_cast<std::uint16_t>(bits | 1u << t);
+        return bits;
     }
 
     // UTILITY › CPU TEMP (a preference: the settings layer's ui.showCpuTemp) into the status row, once per UI frame.
