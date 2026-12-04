@@ -405,7 +405,7 @@ void lock(model::Pattern& p, int step, int track, model::LockSlot slot, double v
 }
 } // namespace
 
-Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int track)
+Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int track, bool replace)
 {
     Freeze f;
     if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns || track < 0 ||
@@ -437,13 +437,14 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
         f.why = "NO STEPS ON THIS TRACK";
         return f;
     }
-    int target = -1;
+    int target = replace ? pattern : -1;
     for (int k = 1; k < base::kPatterns && target < 0; ++k)
         if (const int q = (pattern + k) % base::kPatterns; emptyPattern(sc.patterns[at(q)]))
             target = q;
     if (target < 0)
     {
         f.why = "NO EMPTY PATTERN IN THIS SCENE";
+        f.noEmptyPattern = true;
         return f;
     }
 
@@ -544,7 +545,7 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
     }
     auto g = std::make_unique<edit::CommandGroup>("FREEZE TO PATTERN");
     scenes::Clipboard clip;
-    if (clip.copyPattern(p, scene, pattern))
+    if (target != pattern && clip.copyPattern(p, scene, pattern))
         if (auto paste = clip.pastePattern(p, scene, target))
             g->add(std::move(paste)); // the source's motion lanes, as a pattern copy carries them
     g->add(edit::makeExchange("FREEZE TO PATTERN",

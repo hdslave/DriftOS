@@ -25,7 +25,8 @@
 //           again), NOTE2–4 (intervals; OFF where the track's own would add a note), VELOCITY and LENGTH (0.25–64
 //           steps: shorter notes play 0.25, counted as short), RETRIGGER CNT 1 and OFF SET where the track's own
 //           would change the step. A frozen length longer than the source repeats the other tracks' columns.
-//   Target  the next empty pattern of the scene after the source (wrapping): no trigger and no lock.
+//   Target  the next empty pattern of the scene after the source (wrapping): no trigger and no lock; `replace`: the
+//           source pattern itself (the track's MIDI FX OFF there then plays the frozen steps dry).
 //
 // The command is one undo step (FREEZE TO PATTERN). Selecting the target is the caller's (the engine's switch).
 // Scenes, patterns and tracks 0-based. Message thread; deterministic for a given project.
@@ -61,8 +62,9 @@ struct Freeze
 {
     std::unique_ptr<edit::Command> command; // null: refused, `why` says why
     std::string why;
+    bool noEmptyPattern = false; // refused for want of an empty pattern (`replace` would take the source)
     FreezeReport report;
 };
 
-Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track);
+Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track, bool replace = false);
 } // namespace domain::midifx

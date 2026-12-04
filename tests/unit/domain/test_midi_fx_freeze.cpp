@@ -154,7 +154,36 @@ TEST_CASE("FREEZE TO PATTERN: refusals", "[domain][midi-fx][freeze]")
     p->scenes[0].patterns[0].midiFxOff[0] = false;
     for (int q = 1; q < base::kPatterns; ++q)
         p->scenes[0].patterns[static_cast<std::size_t>(q)].cells[5][0].trig = model::Trig::Full;
-    CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "NO EMPTY PATTERN IN THIS SCENE");
+    const auto full = mfx::freezeToPattern(*p, 0, 0, 0);
+    CHECK(full.why == "NO EMPTY PATTERN IN THIS SCENE");
+    CHECK(full.noEmptyPattern);
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 0, true).command != nullptr); // replace: the source itself
+}
+
+TEST_CASE("FREEZE TO PATTERN: replace writes the source pattern itself, one undo step", "[domain][midi-fx][freeze]")
+{
+    auto p = midiProject();
+    step(*p, 0, 90);
+    step(*p, 8, 70);
+    p->scenes[0].patterns[0].cells[2][4].trig = model::Trig::Full; // another track's step stays
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, -12}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0, true);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.target == 0);
+    bus.execute(std::move(f.command));
+    const auto& out = bus.project().scenes[0].patterns[0];
+    CHECK(out.midiFxOff[0]);
+    CHECK(out.cells[2][4].trig == model::Trig::Full);
+    CHECK(lockOf(out, 0, model::LockSlot::MidiNote) == 48.0);
+    CHECK(lockOf(out, 8, model::LockSlot::MidiVelocity) == 70.0);
+    for (int q = 1; q < base::kPatterns; ++q)
+        CHECK(bus.project().scenes[0].patterns[static_cast<std::size_t>(q)] == p->scenes[0].patterns[static_cast<std::size_t>(q)]);
+    // Frozen once, the source's MIDI FX are OFF: nothing left to freeze there.
+    CHECK(mfx::freezeToPattern(bus.project(), 0, 0, 0, true).why == "THIS PATTERN'S MIDI FX ARE OFF");
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == *p);
 }
 
 TEST_CASE("FREEZE TO PATTERN: PITCH into the next empty pattern, MIDI FX OFF there, one undo step",

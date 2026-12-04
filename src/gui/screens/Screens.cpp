@@ -37,6 +37,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerRender(screens, bodies);
     registerSceneManager(screens, bodies);
     registerPluginPage(screens, bodies);
+    registerMidiFx(screens, bodies);
 }
 
 void registerPopups(PopupRegistry& popups)
