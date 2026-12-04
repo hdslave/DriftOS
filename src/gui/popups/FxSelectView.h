@@ -35,11 +35,11 @@ struct FxSelectView
     FxSlot busPage = FxSlot::Send;                  // the bus slot MASTER/SEND FX shows (the page last shown)
 };
 
-// What SELECT EFFECT PLUGIN lists (freesp16 PR #16's effect picker): the effect-capable CLAP plug-ins the scan found,
+// What SELECT EFFECT PLUGIN lists (freesp16 PR #16's effect picker): the effect-capable CLAP and LV2 plug-ins the scan found,
 // A→Z, and the plug-in each slot of the selected track hosts in the current scene. Null: no plug-in host.
 struct FxPluginChoice
 {
-    std::string_view id, name, vendor;
+    std::string_view id, name, vendor, format{};
 };
 struct FxPluginSelectView
 {

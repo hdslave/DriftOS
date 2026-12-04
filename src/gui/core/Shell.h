@@ -187,6 +187,7 @@ private:
     const StripSpec* stripOverride_ = nullptr;
     const void* boundSource_ = nullptr;
     bool boundShiftPage_ = false;
+    std::uint8_t boundShiftFine_ = 0; // StripSpec::shiftFine of the bound SHIFT page
     std::array<const ColumnSpec*, base::kKnobs> bound_ {};
     std::array<std::string_view, base::kKnobs> boundKey_ {};
     std::array<std::array<char, 24>, base::kKnobs> envelopeTimeText_ {};

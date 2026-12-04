@@ -90,9 +90,11 @@ struct FxSlotView
     bool bypass = false;
     // The strip's six knob keys (the synced forms while the effect's SYNC is on); empty = an empty column.
     std::array<std::string_view, base::kKnobs> columns {}, shiftColumns {};
+    std::uint8_t shiftFine = 0; // StripSpec::shiftFine: SHIFT columns that repeat their column, turned finely
     std::array<FxOptionView, base::kKnobs> options {}; // descriptor option order (≤ 6)
     int bracketOption = -1;         // UID-828: the option bracketed to knobs (LO-FI PRE | POST), -1 = none
     std::uint8_t bracketKnobs = 0;  // bit n = knob n + 1
+    std::string_view pluginMixKey{}; // host wet/dry control, also available while an external editor owns the encoders
     bool mixHint = false;           // UID-837: knob 6 (MIX) defaults to 0 and is 0 now
     bool sync = false;              // the effect's SYNC is on (the visual reads rates / times on the beat grid)
     std::string_view visual {};     // the visual kind (lfoCurve, eqCurve, meters …; effects/visuals/), "none" = none

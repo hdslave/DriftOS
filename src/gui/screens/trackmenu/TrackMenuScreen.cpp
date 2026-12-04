@@ -441,7 +441,10 @@ private:
             strip.columns = v.columns;
             strip.shiftColumns = v.shiftColumns;
             if (std::any_of(v.shiftColumns.begin(), v.shiftColumns.end(), [](auto key) { return ! key.empty(); }))
+            {
                 strip.shiftTab = fxShiftTab(slot);
+                strip.shiftFine = v.shiftFine;
+            }
         }
         return &strip;
     }

@@ -14,6 +14,7 @@
 #include "gui/popups/Popups.h"
 #include "gui/popups/ScanList.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/EffectIcon.h"
 #include "gui/widgets/GridPopup.h"
@@ -110,6 +111,9 @@ GridRequest request(ScreenHost& h, FxSlot slot)
 FxSlot shownSlot(ScreenHost& h)
 {
     const auto id = h.current().id;
+    if (id == "mixer.busFx")
+        if (const auto* mixer = h.viewAs<screens::MixerView>("mixer"))
+            return mixer->busPage != 0 ? FxSlot::Master : FxSlot::Send;
     const auto* view = h.viewAs<FxSelectView>("fx.select");
     return id == "track.fx3"     ? FxSlot::Fx3
            : id == "track.fx2"     ? FxSlot::Fx2
@@ -125,10 +129,9 @@ std::unique_ptr<PopupWidget> makeSelectFx(const PopupSpec&, ScreenHost& h)
 // SELECT EFFECT PLUGIN (v1 PluginScreen's effect picker): NONE, then the effect plug-ins ("name · vendor"); a row while
 // the scan runs (the list is built again when it has finished: ScanList) or finds none. The labels live as long as the
 // list (its onChoose owns them).
-ListRequest selectFxPluginList(ScreenHost& h)
+ListRequest selectFxPluginList(ScreenHost& h, FxSlot slot, int scope)
 {
     const auto* view = h.viewAs<FxPluginSelectView>("fx.pluginSelect");
-    const auto slot = shownSlot(h);
     auto labels = std::make_shared<std::vector<std::string>>();
     const std::size_t n = view != nullptr ? view->plugins.size() : 0;
     labels->reserve(n + 1);
@@ -144,7 +147,7 @@ ListRequest selectFxPluginList(ScreenHost& h)
     req.title = "SELECT EFFECT PLUGIN";
     req.items.push_back({"NONE", {}, {}, -1});
     for (std::size_t i = 0; i < n; ++i)
-        req.items.push_back({(*labels)[i], {}, {}, static_cast<int>(i)});
+        req.items.push_back({(*labels)[i], {}, {}, static_cast<int>(i), true, view->plugins[i].format});
     if (view == nullptr)
         req.items.push_back({"NO PLUG-IN HOST", {}, {}, -2, false});
     else if (view->scanning)
@@ -156,7 +159,6 @@ ListRequest selectFxPluginList(ScreenHost& h)
     }
     const int current = view != nullptr ? view->current[static_cast<std::size_t>(slot)] : -1;
     req.current = current >= 0 ? current + 1 : 0;
-    const auto scope = h.state().trackScope();
     req.onChoose = [&h, labels, slot, scope](int, const ListItem& it)
     {
         if (it.value >= -1)
@@ -172,9 +174,12 @@ std::unique_ptr<PopupWidget> makeSelectFxPlugin(const PopupSpec&, ScreenHost& h)
         const auto* v = h.viewAs<FxPluginSelectView>("fx.pluginSelect");
         return v != nullptr && v->scanning;
     };
+    const auto make = [&h, slot = shownSlot(h), scope = h.state().trackScope()] {
+        return selectFxPluginList(h, slot, scope);
+    };
     if (! scanning())
-        return std::make_unique<ListPopup>(selectFxPluginList(h));
-    return std::make_unique<ScanList>([&h] { return selectFxPluginList(h); }, scanning);
+        return std::make_unique<ListPopup>(make());
+    return std::make_unique<ScanList>(make, scanning);
 }
 
 std::unique_ptr<PopupWidget> makeDuckerSource(const PopupSpec& spec, ScreenHost& h)

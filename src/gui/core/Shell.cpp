@@ -298,6 +298,7 @@ void Shell::resolveStrip()
         return;
     boundSource_ = source;
     boundShiftPage_ = shiftPage;
+    boundShiftFine_ = shiftPage ? strip.shiftFine : 0;
     bound_.fill(nullptr);
     boundKey_.fill({});
     touchedMs_.fill(-1e9);
@@ -338,7 +339,7 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
     if (spec == nullptr || col.disabled || col.readOnly || detents == 0)
         return; // an empty or disabled column ignores its encoder (UI-002/003)
     const auto scope = state_.trackScope();
-    const bool fine = state_.shift && ! boundShiftPage_;
+    const bool fine = state_.shift && (! boundShiftPage_ || ((boundShiftFine_ >> n0) & 1u) != 0);
     if (state_.stepHeld > 0 && spec->lockable)
         state_.markStepKeysEdited();
     if (stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripTurn(n0, *spec, detents, fine))
@@ -423,7 +424,7 @@ void Shell::updateStripModel(double nowMs)
         if (values_->columnDisabled(key, scope))
             c.disabled = true;
         c.touched = nowMs - touchedMs_[n] < timing::recentlyTouchedMs;
-        c.fine = state_.shift && ! boundShiftPage_;
+        c.fine = state_.shift && (! boundShiftPage_ || ((boundShiftFine_ >> n) & 1u) != 0);
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
     }
@@ -961,6 +962,9 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     if (y >= L::stripY)
     {
         touchOwner_ = TouchOwner::Strip;
+        if (y < L::stripY + L::tabH && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
+            stripOwner_->activateStripTab())
+            return;
         dragColumn_ = strip_.columnAt(x, y);
         dragY_ = y;
         return;

@@ -54,8 +54,10 @@ public:
     void registerWith(UiRouter& r); // the views, commands, the frame hook and this key layer
 
     // The six knob keys of PLUGIN slot `slot` (FxSlot order) of the selected track: its page's slots 1–5 and `mixKey`,
-    // or slots 1–6 while its EDITOR is open.
-    void columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out) const;
+    // or slots 1–6 while its EDITOR is open. `shifted` = SHIFT's: page slots 7–8 on knobs 1–2 and, under `mixKey`,
+    // slot 6 on knob 6; the other knobs keep their key (shiftFallback). Returns StripSpec::shiftFine.
+    std::uint8_t columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out,
+                         std::array<std::string_view, 6>& shifted) const;
     std::uint32_t changes(int slot) const; // what columns() and the knobs' specs depend on (fx.slots' change hash)
     // The presets of PLUGIN slot `slot`'s plug-in (FxSlot order; null: no plug-in host).
     gui::PresetSource* presets(int slot);
@@ -110,7 +112,7 @@ private:
     gui::popups::FxPluginSelectView select_;
     // fx.plugin
     gui::screens::FxPluginView view_;
-    std::array<std::string, base::kFxSlotCount> names_, pages_;
+    std::array<std::string, base::kFxSlotCount> names_, pages_, ids_;
     std::array<std::unique_ptr<PresetSource>, base::kFxSlotCount> presets_; // per FxSlot, made with the host
     // The open EDITOR's image: a serial of its own, and the rectangles its last render changed.
     std::uint64_t imageSerial_ = 0;
@@ -123,4 +125,8 @@ private:
     };
     Editor editor_;
 };
+// When SHIFT has a column of its own, each empty SHIFT column takes the unshifted column's key, so SHIFT turns that
+// control finely instead of nothing (a plug-in instrument's page does the same). Returns the mask of those columns.
+std::uint8_t shiftFallback(const std::array<std::string_view, 6>& columns,
+                           std::array<std::string_view, 6>& shifted) noexcept;
 } // namespace app::track
