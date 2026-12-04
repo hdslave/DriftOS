@@ -653,6 +653,27 @@ TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "
     CHECK(restored->scenes[0].patterns[0].locks == pattern.locks);
 }
 
+TEST_CASE("Tristan inline AT RELEASE imports to the nearest choice and round-trips", "[tristan-sidecar][aftertouch]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"RibbonData", {{"modAtDest2", Var::ofInt(31)}, {"modAtRelease", Var::ofInt(240)},
+                         {"modAtRelease2", Var::ofInt(1400)}, {"modAtRelease5", Var::ofInt(0)}}, {}}}};
+    auto project = importOf(stock);
+    CHECK(project->ribbon.aftertouchRelease == 0); // a stock project alone: AUTO
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    CHECK(project->ribbon.aftertouchRelease == 6);    // 240 ms → 200 ms
+    CHECK(project->ribbon.aftertouch[2].release == 11); // 1400 ms → 1.5 s
+    CHECK(project->ribbon.aftertouch[5].release == 0);  // 0 = the project's
+    CHECK(project->ribbon.aftertouch[2].target == "track.pan");
+
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored));
+    CHECK(restored->ribbon.aftertouchRelease == 6);
+    CHECK(restored->ribbon.aftertouch == project->ribbon.aftertouch);
+}
+
 TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CCs", "[tristan-sidecar][midi-mix]")
 {
     Node stock {"ProjectData", {}, {{"SceneData0", {}, {

@@ -256,12 +256,14 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             (e.kind == notes::NoteKind::Pressure || e.kind == notes::NoteKind::Off))
         {
             const auto pressure = e.kind == notes::NoteKind::Pressure ? e.velocity : std::uint8_t{0};
+            if (engine_->pressureFollow().eases() || pad->lifted || pad->level != static_cast<float>(pad->target))
+            {
+                pad->target = pressure; // AT ATTACK / RELEASE: easePadPressure sends the eased value
+                pad->lifted = pad->lifted || e.kind == notes::NoteKind::Off;
+                continue;
+            }
             if (pad->mode == kPolyPressure && pressure != pad->pressure)
-                for (int key : pad->keys)
-                    for (int port = 0; key >= 0 && port < kMaxPorts; ++port)
-                        if (((ports & pad->ports) >> port & 1u) != 0 && outSched_.sounding(port, pad->channel, key))
-                            outSched_.message(port, static_cast<std::uint8_t>(0xA0 | pad->channel),
-                                              static_cast<std::uint8_t>(key), pressure, 3, at);
+                sendPolyPressure(*pad, ports, pressure, at);
             pad->pressure = pressure;
             if (e.kind == notes::NoteKind::Off)
                 *pad = {};
@@ -299,7 +301,11 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                     if (m & 1u)
                         outSched_.note(static_cast<int>(p), ch, note, vel, at, length, t);
         if (pad != nullptr)
+        {
+            if (pad->track >= 0 && pad->lifted && pad->pressure > 0 && pad->mode == kPolyPressure)
+                sendPolyPressure(*pad, ports, 0, at); // a press during the last one's RELEASE: its keys let go
             *pad = {played, ports, e.noteId, t, static_cast<std::uint8_t>(ch), s.padAftertouchMode, 0};
+        }
     }
 }
 
@@ -354,6 +360,38 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
             continue;
         if ((keys[static_cast<std::size_t>(note / kKeysPerWord)] >> (note % kKeysPerWord) & 1u) != 0)
             scalePadHits_.blocks[static_cast<std::size_t>(pad)] = ctx.blockIndex + 1;
+    }
+}
+
+void MidiStage::sendPolyPressure(const PadOutput& pad, std::uint32_t ports, std::uint8_t value,
+                                 std::int64_t at) noexcept
+{
+    for (int key : pad.keys)
+        for (int port = 0; key >= 0 && port < kMaxPorts; ++port)
+            if (((ports & pad.ports) >> port & 1u) != 0 && outSched_.sounding(port, pad.channel, key))
+                outSched_.message(port, static_cast<std::uint8_t>(0xA0 | pad.channel), static_cast<std::uint8_t>(key),
+                                  value, 3, at);
+}
+
+// AT ATTACK / AT RELEASE on the pad pressure sent (own design): each pad's value eases toward its pressure once per
+// block (PressureFollow::ease); a lifted pad eases back to 0 on its keys still sounding, then ends. Only pads that took
+// an event while the times were set ease: with both times OFF / AUTO every value is sent as it arrives (trackOut).
+void MidiStage::easePadPressure(std::uint32_t ports) noexcept
+{
+    const auto& follow = engine_->pressureFollow();
+    const bool eases = follow.eases();
+    for (auto& pad : padOutput_)
+    {
+        const auto target = static_cast<float>(pad.target);
+        if (pad.track < 0 || (! pad.lifted && pad.level == target))
+            continue;
+        pad.level = eases ? follow.ease(pad.level, target) : target;
+        const auto value = static_cast<std::uint8_t>(std::lround(pad.level));
+        if (value != pad.pressure && pad.mode == kPolyPressure)
+            sendPolyPressure(pad, ports, value, blockStart_);
+        pad.pressure = value;
+        if (pad.lifted && pad.level <= 0.0f)
+            pad = {};
     }
 }
 
@@ -418,6 +456,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const std::uint32_t ports = unitOut_ & (kMaxPorts < 32 ? (1u << kMaxPorts) - 1u : ~0u);
     trackOut(ctx, ports);
     recordScalePadHits(ctx, sampleScaleHits); // show sequenced notes even when external MIDI output is disabled
+    easePadPressure(ports);
     publishPadChannelPressure(ports);
     const ClockOutSettings s {out_[static_cast<std::size_t>(Enable::Clock)], out_[static_cast<std::size_t>(Enable::StartStop)],
                               out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};

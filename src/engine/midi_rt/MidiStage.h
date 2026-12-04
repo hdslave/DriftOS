@@ -209,10 +209,17 @@ private:
         std::int32_t noteId = 0;
         int track = -1;
         std::uint8_t channel = 0, mode = 0, pressure = 0;
+        // AT ATTACK / AT RELEASE (mod::PressureFollow::eases): the pad's pressure the value eases toward (0–127), the
+        // eased value, and the pad lifted (it eases back to 0, then the entry ends).
+        std::uint8_t target = 0;
+        float level = 0.0f;
+        bool lifted = false;
     };
     std::array<PadOutput, base::kPads> padOutput_ {};
     std::array<std::array<std::uint8_t, kChannels>, kMaxPorts> padChannelPressure_ {};
     void publishPadChannelPressure(std::uint32_t ports) noexcept;
+    void sendPolyPressure(const PadOutput& pad, std::uint32_t ports, std::uint8_t value, std::int64_t at) noexcept;
+    void easePadPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};
     int remoteScene_ = -1;
     std::int64_t remoteSceneAt_ = 0;

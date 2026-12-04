@@ -75,6 +75,9 @@ public:
     // Restarts, locks, one value per LFO → the matrix (see the file comment).
     void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
                  sources::SourceBank* sources = nullptr, std::span<const std::uint8_t> pressure = {}) noexcept;
+    // The same with AT DEST's pressure already followed (0–1 per track, PressureFollow::dest: ATTACK / RELEASE).
+    void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
+                 sources::SourceBank* sources, std::span<const float> pressure) noexcept;
 
     // ---- inspection (audio thread / tests) ----
     const Lfo& lfo(int track) const noexcept { return lfo_[ti(track)]; }

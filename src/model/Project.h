@@ -54,6 +54,7 @@ struct RibbonItem
 {
     std::string target {}; // parameter key ("" = none)
     double top = 1.0, bottom = 0.0;
+    int release = 0; // AFTERTOUCH SETTING places: AT RELEASE choice (model/AftertouchLaw.h), 0 = the project's
     Unknown unknown {};
     friend bool operator== (const RibbonItem&, const RibbonItem&) = default;
 };
@@ -75,6 +76,7 @@ struct RibbonSettings // RibbonData
         return bank == kAftertouchMappings ? aftertouch : user[static_cast<std::size_t>(bank)];
     }
     int pitchTopCents = 200, pitchBottomCents = -200; // TOUCH STRIP PITCH RANGE ±200 ct (M p.15; also PB receive)
+    int aftertouchRelease = 0; // AT RELEASE choice (model/AftertouchLaw.h), 0 = AUTO
     Unknown unknown {};
     friend bool operator== (const RibbonSettings&, const RibbonSettings&) = default;
 };

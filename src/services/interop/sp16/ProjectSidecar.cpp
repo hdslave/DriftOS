@@ -132,6 +132,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
 {
     auto extras = std::make_unique<model::Project>();
     extras->ribbon.aftertouch = project.ribbon.aftertouch;
+    extras->ribbon.aftertouchRelease = project.ribbon.aftertouchRelease;
     const bool oneScene = sourceScene >= 0 && sourceScene < base::kScenes;
     const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.stockEnvelopeTiming();
     if (oneScene)
@@ -213,7 +214,10 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     const auto* feature = decoded.value().find("envelopeAndPressure");
     const bool envelopeAndPressure = feature != nullptr && feature->asBool();
     if (envelopeAndPressure)
+    {
         project.ribbon.aftertouch = extras->ribbon.aftertouch;
+        project.ribbon.aftertouchRelease = extras->ribbon.aftertouchRelease;
+    }
     // Older hdslaveOS sidecars were written when every project used native timing.
     project.origin.nativeEnvelopeTiming = timing == nullptr || ! timing->asBool();
     for (std::size_t i = 0; i < project.scenes.size(); ++i)

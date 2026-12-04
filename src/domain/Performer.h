@@ -37,6 +37,7 @@
 
 #include "domain/VelocityCurve.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -90,6 +91,9 @@ public:
     // ---- pads ----
     void setFeel(const PadFeel& feel) noexcept { feel_ = feel; }
     const PadFeel& feel() const noexcept { return feel_; }
+    // AFTERTOUCH FEEL (SENSITIVITY, CURVE, THRESHOLD): shapes every pad pressure padPressure() posts.
+    void setPressureFeel(const PressureFeel& feel) noexcept;
+    const PressureFeel& pressureFeel() const noexcept { return pressureFeel_; }
     // The velocity posted (0 = nothing: no hit, or the queue was full). With direct pads the velocity the fast path
     // posted, nothing is posted here.
     int padPress(int pad, int rawVelocity) noexcept;
@@ -190,6 +194,9 @@ private:
     edit::CommandBus& bus_;
     engine::bridge::EngineBridge* bridge_;
     PadFeel feel_ {};
+    PressureFeel pressureFeel_ {};
+    std::array<std::uint8_t, 128> pressureTable_ = identityPressure(); // shapePressure of 0–127 under pressureFeel_
+    static std::array<std::uint8_t, 128> identityPressure() noexcept;
     PadMode mode_ = PadMode::Play;
     bool direct_ = false, silent_ = false;
     int selected_ = 0;

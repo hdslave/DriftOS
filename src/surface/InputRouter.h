@@ -53,6 +53,7 @@ struct SurfaceOptions
     std::uint8_t mutedPadLevel = 0;
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
+    domain::PressureFeel pressureFeel {}; // AFTERTOUCH FEEL: SENSITIVITY, CURVE, THRESHOLD of the pad pressure
 };
 
 // What the lamps need of the engine beyond the model (the app fills it from the engine feed).

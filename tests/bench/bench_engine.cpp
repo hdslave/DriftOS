@@ -15,11 +15,17 @@
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
 //   engine_16_voices_xfader    engine_16_voices with XFADER in the middle and both groups' HP on (a biquad and a
 //                              gain ramp per track)
+//   aftertouch_follow_16       the aftertouch's time stages with AT ATTACK and AT RELEASE set, 16 tracks pressing
+//                              and lifting, all 8 AT MAPPINGS places in use with their own RELEASE: the follower and
+//                              the places' weights (the stages the engine runs once per block before the LFOs)
 #include "bench/harness/Bench.h"
 
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/mod/ModMatrix.h"
+#include "engine/mod/PressureFollow.h"
+#include "engine/mod/Ribbon.h"
 #include "fx/EffectRegistryOrder.h"
 
 #include <array>
@@ -406,5 +412,38 @@ BENCH(engine_xyfx_looper, 19500)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(aftertouch_follow_16, 6000)
+{
+    engine::mod::PressureFollow follow;
+    follow.setAttackMs(20.0f);
+    follow.setReleaseMs(200.0f);
+    for (int i = 0; i < model::kRibbonItems; ++i)
+        follow.setPlaceReleaseMs(i, i % 2 == 0 ? -1.0f : 50.0f * static_cast<float>(i));
+    engine::mod::Ribbon ribbon;
+    ribbon.prepare(base::kEngineRate);
+    const std::array<ParamId, model::kRibbonItems> targets {ParamId::TrackPan,      ParamId::TrackVolume,
+                                                            ParamId::PlaybackStart, ParamId::PlaybackLength,
+                                                            ParamId::PlaybackPitch, ParamId::SendAmount,
+                                                            ParamId::EnvAttack,     ParamId::EnvRelease};
+    for (int i = 0; i < model::kRibbonItems; ++i)
+        ribbon.setItem(model::kAftertouchMappings, i, {targets[static_cast<std::size_t>(i)], 0.0f, 1.0f});
+    auto matrix = std::make_unique<engine::mod::ModMatrix>();
+    matrix->prepare();
+    std::array<std::uint8_t, base::kTracks> pressure {};
+    int block = 0;
+    state.run([&] {
+        // Every track presses for 48 blocks and lifts for 16, offset per track, the pressure moving while held.
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const int phase = (block + 4 * t) & 63;
+            pressure[static_cast<std::size_t>(t)] = phase < 48 ? static_cast<std::uint8_t>(40 + phase) : 0;
+        }
+        ++block;
+        follow.process(pressure);
+        ribbon.publishPadMappings(*matrix, follow.held(), 0xFFFF, follow.mappingTimes());
+        bench::doNotOptimize(follow.dest()[5]);
     });
 }

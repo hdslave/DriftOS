@@ -1,6 +1,7 @@
 #include "services/interop/sp16/TristanSidecar.h"
 
 #include "base/Limits.h"
+#include "model/AftertouchLaw.h"
 #include "model/Scales.h"
 #include "params/Params.h"
 
@@ -407,6 +408,22 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             p.ribbon.aftertouch[i] = {key, normalized("modAtTop", hi), normalized("modAtBottom", lo)};
             ++applied;
         }
+    // AT RELEASE in ms: the project's, a place's (0 = the project's).
+    if (const auto* ribbon = child(&stock, "RibbonData"))
+    {
+        namespace at = model::aftertouch;
+        if (property(ribbon, "modAtRelease") != nullptr)
+        {
+            p.ribbon.aftertouchRelease = at::releaseIndexNear(std::max(0, integer(ribbon, "modAtRelease")));
+            ++applied;
+        }
+        for (std::size_t i = 0; i < p.ribbon.aftertouch.size(); ++i)
+            if (const int ms = integer(ribbon, "modAtRelease" + std::to_string(i)); ms > 0)
+            {
+                p.ribbon.aftertouch[i].release = at::releaseIndexNear(ms);
+                ++applied;
+            }
+    }
     for (const auto& source : stock.children)
     {
         if (! indexed(source, "SceneData", base::kScenes))

@@ -75,6 +75,17 @@ int formatNormalised(const void*, float v, char* buf, int n) noexcept // ribbon.
 {
     return put(buf, n, "%.1f", static_cast<double>(v));
 }
+int formatAtSensitivity(const void*, float v, char* buf, int n) noexcept // AT SENSITIVITY "8 (Default)"
+{
+    const long i = std::lround(v);
+    return i == params::display::aftertouch::kSensitivityNeutral ? put(buf, n, "%ld (Default)", i)
+                                                                 : put(buf, n, "%ld", i);
+}
+int formatAtThreshold(const void*, float v, char* buf, int n) noexcept // AT THRESHOLD "OFF" / "12"
+{
+    const long i = std::lround(v);
+    return i <= 0 ? put(buf, n, "OFF") : put(buf, n, "%ld", i);
+}
 
 // ---- labels (v1 catalogue wording) ----
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
@@ -126,6 +137,12 @@ APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
 #undef APP_LABELS
+// AFTERTOUCH FEEL (own design, model/AftertouchLaw.h): the curves without FIXED, the AT ATTACK / AT RELEASE choices.
+namespace at = params::display::aftertouch;
+constexpr Labels lAtCurve {kCurve, static_cast<int>(std::size(kCurve)) - 1};
+constexpr Labels lAtAttack {at::kAttackLabels.data(), at::kAttackChoices};
+constexpr Labels lAtRelease {at::kReleaseLabels.data(), at::kReleaseChoices};
+constexpr Labels lAtPlaceRelease {at::kPlaceReleaseLabels.data(), at::kReleaseChoices};
 
 // An enum (v1 ParamType::Enum) or a switch (ParamType::Bool: OFF / ON) of `labels`, default `def`.
 constexpr Setting choice(std::string_view key, std::string_view label, const Labels& l, float def,
@@ -259,6 +276,15 @@ constexpr Setting kSettings[] = {
     // ---- TOUCH STRIP SETTING: the focused place's range, normalised (v1 ribbon.cpp; scope = set × 8 + place)
     normalised("ribbon.userBottom", "BOTTOM VALUE", 0),
     normalised("ribbon.userTop", "TOP VALUE", 1),
+    // ---- AFTERTOUCH FEEL (own design, model/AftertouchLaw.h): machine preferences, then the project's AT RELEASE and
+    // an AFTERTOUCH SETTING place's own (scope = 2 × 8 + place, domain/SystemSettings)
+    integer("pads.atSensitivity", "AT SENSITIVITY", at::kSensitivityMin, at::kSensitivityMax, at::kSensitivityNeutral,
+            &formatAtSensitivity),
+    choice("pads.atCurve", "AT CURVE", lAtCurve, at::kDefaultCurve),
+    integer("pads.atThreshold", "AT THRESHOLD", 0, at::kThresholdMax, 0, &formatAtThreshold, 4),
+    choice("pads.atAttack", "AT ATTACK", lAtAttack, 0),
+    choice("ribbon.atRelease", "AT RELEASE", lAtRelease, 0),
+    choice("ribbon.atPlaceRelease", "RELEASE", lAtPlaceRelease, 0),
 };
 } // namespace
 

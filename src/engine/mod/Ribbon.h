@@ -44,6 +44,7 @@
 
 #include "engine/BlockContext.h"
 #include "engine/mod/ModMatrix.h"
+#include "engine/mod/PressureFollow.h"
 #include "engine/notes/NoteEvent.h"
 #include "engine/notes/TrackSettings.h"
 #include "model/Enums.h"
@@ -88,7 +89,11 @@ public:
     void setApplyTo(ApplyTo) noexcept;
     void setPitchRange(int bottomCents, int topCents) noexcept;
     void setItem(int set, int item, const UserItem&) noexcept;
+    // The AT MAPPINGS of the enabled tracks (ModSource::AftertouchMappings): pressure 0–127 per track with the
+    // places' built-in fade, or the followed pressure 0–1 (PressureFollow::held) with the AT ATTACK / RELEASE times.
     void publishPadMappings(ModMatrix&, std::span<const std::uint8_t> pressure, std::uint16_t enabled) noexcept;
+    void publishPadMappings(ModMatrix&, std::span<const float> pressure, std::uint16_t enabled,
+                            const PadMappingTimes& times) noexcept;
 
     // Step 5's timing (BlockBuffers::timing; the current pattern's pass length in quarters): the grid REPEAT follows
     // while running. Never called (tests): the plain PPQ grid from 0.
@@ -177,8 +182,10 @@ private:
     int bottomCents_ = -200, topCents_ = 200;
     std::array<std::array<UserItem, model::ribbon::kUserItems>, model::ribbon::kUserSets + 1> items_ {};
     std::uint16_t padMappingsPublished_ = 0;
-    std::array<float, kTracks> padMappingLevel_ {}, padMappingWeight_ {};
-    float padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (0.06 * base::kEngineRate));
+    std::array<float, kTracks> padMappingLevel_ {};
+    // Per track and place (a place fades over its own RELEASE).
+    std::array<std::array<float, model::ribbon::kUserItems>, kTracks> padMappingWeight_ {};
+    float padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (kAutoPlaceRelease * base::kEngineRate));
     bool padMappingsChanged_ = false;
 
     // Pads (observe): presses minus releases per track, the hit velocity, the last pressure (−1 = none yet).

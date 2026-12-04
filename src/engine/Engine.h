@@ -48,6 +48,7 @@
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/MotionPlayer.h"
+#include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/NoteRouter.h"
 #include "engine/parallel/ForkJoin.h"
@@ -202,6 +203,8 @@ public:
     mod::LfoStage& lfos() noexcept { return lfos_; }
     mod::MotionPlayer& motion() noexcept { return motion_; }
     mod::Ribbon& ribbon() noexcept { return ribbon_; }
+    mod::PressureFollow& pressureFollow() noexcept { return pressure_; } // AT ATTACK / AT RELEASE
+    const mod::PressureFollow& pressureFollow() const noexcept { return pressure_; }
     afs::AnalogFilterSlot& analogFilter() noexcept { return afs_; }
     fxbank::FxSlotBank& fx() noexcept { return fx_; }
     const fxbank::FxSlotBank& fx() const noexcept { return fx_; }
@@ -361,6 +364,7 @@ private:
     mod::TrackModSink modSink_;
     mod::MotionPlayer motion_;
     mod::Ribbon ribbon_;
+    mod::PressureFollow pressure_;
     fxbank::FxSlotBank fx_;
     fxbank::XyFx xyFx_; // XY FX (freesp16)
     mix::Xfader xfader_; // XFADER (freesp16)

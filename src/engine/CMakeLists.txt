@@ -38,6 +38,7 @@ app_module(engine
         mod/ModMatrix.cpp
         mod/MotionPlayer.cpp
         mod/Ribbon.cpp
+        mod/PressureFollow.cpp
         notes/NoteRouter.cpp
         parallel/ForkJoin.cpp
         notes/TrackSettings.cpp

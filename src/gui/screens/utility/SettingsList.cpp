@@ -174,7 +174,16 @@ constexpr RowSpec kStripRows[] = {
     {kValue, "PITCH RANGE", "settings.pitchRange"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},
 };
-constexpr SectionSpec kPads[] = {{"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}};
+// Own design (model/AftertouchLaw.h): how pad pressure feels; RELEASE is the project's (saved with it).
+constexpr RowSpec kAftertouchFeelRows[] = {
+    {kValue, "AT SENSITIVITY", "pads.atSensitivity"},
+    {kValue, "AT CURVE", "pads.atCurve"},
+    {kValue, "AT THRESHOLD", "pads.atThreshold"},
+    {kValue, "AT ATTACK", "pads.atAttack"},
+    {kValue, "AT RELEASE (PROJECT)", "ribbon.atRelease"},
+};
+constexpr SectionSpec kPads[] = {
+    {"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}, {"AFTERTOUCH FEEL", kAftertouchFeelRows}};
 
 constexpr RowSpec kDisplayRows[] = {
     {kValue, "LCD BRIGHTNESS", "system.lcdBrightness", {}, "needs:backlight"},
@@ -294,7 +303,8 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch");
+           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch") ||
+           startsWith(key, "ribbon.atRelease");
 }
 
 // ---- rows -----------------------------------------------------------------------------------------------------------
