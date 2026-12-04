@@ -951,7 +951,8 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     CHECK(grid.start(0) == 0);
     CHECK(grid.start(1) == 44100); // exact: the first slice keeps all of its audio
     CHECK(grid.start(2) == 44101); // one frame after the silent slice's rounded start
-    CHECK(grid.start(3) < track.playback.length);
+    REQUIRE(track.playback.length == 88200); // 96000 joined frames at 48 kHz
+    CHECK(grid.start(3) == 88199); // rounded up to the end, then kept on the last frame
     REQUIRE(document.bus().undo());
     CHECK(document.bus().project().scenes[0].tracks[3].playback.sample.empty());
 }

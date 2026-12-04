@@ -651,7 +651,8 @@ private:
         std::vector<domain::TrackSampleLoad> loads;
         std::vector<lib::SampleHandle> buffers; // pin prepared audio until the model edit reaches the engine
         lib::SamplePool::RequestId request = 0;
-        gui::Progress* popup = nullptr;
+        gui::Progress* popup = nullptr; // null when the host shows no progress popup
+        bool cancelled = false;
     };
     using Load = std::shared_ptr<ChopLoad>;
 
@@ -706,6 +707,7 @@ private:
             gui::ProgressRequest loading {"LOAD CHOPS", {}, true, [weak = weak_from_this(), batch] {
                 if (auto self = weak.lock())
                 {
+                    batch->cancelled = true;
                     batch->popup = nullptr;
                     self->busy_ = false;
                     if (batch->request)
@@ -756,11 +758,12 @@ private:
             return finishChopLoad(batch, message);
         }
         const auto& file = files[batch->cursor];
-        batch->popup->set(static_cast<float>(batch->cursor) / static_cast<float>(files.size()), file.path.filename().string());
+        if (batch->popup)
+            batch->popup->set(static_cast<float>(batch->cursor) / static_cast<float>(files.size()), file.path.filename().string());
         batch->request = ctx_.samples->pool().request({file.path, base::kEngineRate, true},
             [weak = weak_from_this(), batch](base::Result<lib::SampleHandle> audio, const lib::LoadInfo& info) {
                 const auto self = weak.lock();
-                if (! self || ! batch->popup)
+                if (! self || batch->cancelled)
                     return;
                 batch->request = 0;
                 if (! audio || ! audio.value())

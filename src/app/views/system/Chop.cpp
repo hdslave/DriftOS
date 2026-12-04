@@ -632,7 +632,7 @@ base::Result<Output> exportSlices(const fs::path& input, const fs::path& directo
     services::store::AtomicWriter writer(output.folder);
     const auto writeFraction = [&](Frame frame) { return writeStart + (0.98f - writeStart) * fractionAt(frame); };
     const auto format = sliceFormat(info.value());
-    output.rate = info->sampleRate;
+    output.rate = static_cast<double>(std::lround(info->sampleRate)); // the rate in the chain's WAV header
     platform::shared::WavWriter chain;
     int chainChannels = 1;
     if (opts.after == AfterExport::LoadTrack)

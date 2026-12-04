@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace edit
 {
@@ -40,6 +41,7 @@ struct TrackSampleLoad
 };
 
 // Prepared files onto sample tracks in one undoable project edit. No partial kit on a refused edit.
+// The label must outlive the undo history (a string literal): the edits keep a view of it.
 bool assignTrackSamples(edit::CommandBus&, int scene, std::span<const TrackSampleLoad>, std::string_view label);
 // Replace a sample with a copy of [start, start + load.frames), rebasing its slices and region locks in one undo.
 bool assignTrimmedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
