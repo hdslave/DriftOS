@@ -1,6 +1,7 @@
 #include "gui/widgets/RingView.h"
 
 #include "gui/theme/Draw.h"
+#include "gui/widgets/WaveformEditor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -86,14 +87,18 @@ void RingView::fold(std::int64_t from, std::int64_t to) noexcept
             auto& c = column(index);
             if (c.index != index)
                 c = Column {index, 0, 0};
-            float lo = c.lo, hi = c.hi;
+            float lo = c.lo, hi = c.hi, power = 0;
             for (int k = i; k < end; ++k)
             {
-                lo = std::min({lo, l_[static_cast<std::size_t>(k)], r_[static_cast<std::size_t>(k)]});
-                hi = std::max({hi, l_[static_cast<std::size_t>(k)], r_[static_cast<std::size_t>(k)]});
+                const float l = l_[static_cast<std::size_t>(k)], r = r_[static_cast<std::size_t>(k)];
+                lo = std::min({lo, l, r});
+                hi = std::max({hi, l, r});
+                power += (l * l + r * r) * 0.5f;
             }
             c.lo = lo;
             c.hi = hi;
+            c.power += power;
+            c.frames += end - i;
             ++built_;
             i = end;
         }
@@ -156,6 +161,8 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
     const auto nowIndex = static_cast<std::int64_t>(std::floor(static_cast<double>(now_) / fpc_));
     const bool taking = feed_.state == static_cast<int>(LiveState::Recording) && feed_.takeStart >= 0;
     const std::int64_t t0 = feed_.takeStart, t1 = feed_.takeStart + feed_.takeLength;
+    const auto look = WaveLook::of(ctx, 0.012f);
+    const auto fade = static_cast<float>(std::clamp((fpc_ - 4.0) / 12.0, 0.0, 1.0));
     for (std::int64_t k = nowIndex - kPast; k < nowIndex; ++k)
     {
         const auto* c = find(k);
@@ -166,7 +173,27 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
             continue;
         const auto mid = static_cast<std::int64_t>((static_cast<double>(k) + 0.5) * fpc_);
         const auto ink = taking && mid >= t0 && mid < t1 ? feed_.colour : p.text2;
-        const float hi = std::min(1.0f, c->hi), lo = std::max(-1.0f, c->lo);
+        float hi = std::min(1.0f, c->hi), lo = std::max(-1.0f, c->lo);
+        if (look.style == WaveStyle::TwoTone) // WAVEFORM STYLE TWO TONE (WaveformEditor.h WaveLook)
+        {
+            if ((hi - lo) * 0.5f < look.minHalf)
+            {
+                const float m = (hi + lo) * 0.5f;
+                lo = m - look.minHalf;
+                hi = m + look.minHalf;
+            }
+            std::uint32_t muted = 0, strong = 0;
+            waveTones(ink, look.lightPlot, muted, strong);
+            const float rms = c->frames > 0 ? std::sqrt(c->power / static_cast<float>(c->frames)) * fade : 0.0f;
+            const float top = kWaveCy - hi * kWaveHalf, bottom = kWaveCy - lo * kWaveHalf;
+            const float cTop = std::max(top, kWaveCy - rms * kWaveHalf);
+            const float cBottom = std::min(bottom, kWaveCy + rms * kWaveHalf);
+            if (cTop > top || cBottom < bottom)
+                dl.fill({x - kPitch / 2, top, kPitch, bottom - top}, muted);
+            if (cBottom > cTop)
+                dl.fill({x - kPitch / 2, cTop, kPitch, cBottom - cTop}, strong);
+            continue;
+        }
         const float top = kWaveCy - hi * kWaveHalf, bottom = kWaveCy - lo * kWaveHalf;
         dl.fill({x - 0.9f, top, 1.8f, std::max(1.0f, bottom - top)}, ink);
     }

@@ -78,7 +78,8 @@ struct LoadInfo
 };
 
 // Min/max pyramid for waveform widgets: level 0 = kFinestBin frames per bin, each further level 4× coarser, down to one
-// bin; values are the min/max over all channels of the bin (≈ 1/6 byte per frame in all).
+// bin; values are the min/max over all channels of the bin, and its power: the mean square of the bin's samples over
+// all channels (WAVEFORM STYLE TWO TONE's loudness band; ≈ 1/4 byte per frame in all).
 struct Overview
 {
     static constexpr std::int64_t kFinestBin = 64;
@@ -86,6 +87,7 @@ struct Overview
     {
         std::int64_t framesPerBin = 0;
         std::vector<float> min, max;
+        std::vector<float> power;
     };
     std::vector<Level> levels;
     static Overview build(const dsp::SampleBuffer&);

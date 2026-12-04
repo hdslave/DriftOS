@@ -523,6 +523,7 @@ base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, P
         const auto bins = static_cast<std::size_t>(1 + (plan.frames - 1) / plan.framesPerBin);
         plan.low.assign(bins, 1.0f);
         plan.high.assign(bins, -1.0f);
+        plan.power.assign(bins, 0.0f);
         Reader scan(*source.value(), info.value());
         if (auto opened = scan.open(); ! opened)
             return opened.error();
@@ -537,6 +538,8 @@ base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, P
                     const auto [lo, hi] = std::minmax_element(ch + j, ch + j + n);
                     plan.low[bin] = std::min(plan.low[bin], *lo);
                     plan.high[bin] = std::max(plan.high[bin], *hi);
+                    for (int k = j; k < j + n; ++k) // summed here, the bin's mean below
+                        plan.power[bin] += ch[k] * ch[k];
                 };
                 add(l);
                 if (info->channels == 2)
@@ -549,6 +552,12 @@ base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, P
         });
         if (! scanned)
             return scanned.error();
+        for (std::size_t bin = 0; bin < bins; ++bin) // the mean square over the bin's samples (WAVEFORM STYLE TWO TONE)
+        {
+            const auto first = static_cast<Frame>(bin) * plan.framesPerBin;
+            const auto count = std::min<Frame>(plan.framesPerBin, plan.frames - first) * (info->channels == 2 ? 2 : 1);
+            plan.power[bin] = count > 0 ? plan.power[bin] / static_cast<float>(count) : 0.0f;
+        }
     }
     return plan;
 }

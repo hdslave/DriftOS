@@ -101,6 +101,7 @@ constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
+constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
@@ -127,6 +128,7 @@ APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
 APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
+APP_LABELS(lWaveStyle, kWaveStyle)
 #undef APP_LABELS
 
 // An enum (v1 ParamType::Enum) or a switch (ParamType::Bool: OFF / ON) of `labels`, default `def`.
@@ -237,6 +239,8 @@ constexpr Setting kSettings[] = {
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),
     // v2: the platform's CPU / SoC temperature in the status row (app/TemperatureReadout), where it has a sensor.
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
+    // How sample waveforms are drawn (gui::WaveStyle, gui/widgets/WaveformEditor.h WaveLook): STANDARD by default.
+    choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),

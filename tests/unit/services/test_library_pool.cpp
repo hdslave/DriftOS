@@ -623,3 +623,42 @@ TEST_CASE("lib.audiofile: the header probe reads a file; audio file names", "[li
     CHECK_FALSE(isAudioFileName("wav"));
     CHECK_FALSE(isAudioFileName(""));
 }
+
+TEST_CASE("lib.pool: the overview carries each bin's mean square, frame-weighted up the pyramid", "[library][pool]")
+{
+    // WAVEFORM STYLE TWO TONE's loudness band: a stereo buffer of 1,000 frames (the last finest bin is 40 frames
+    // short), left a ramp, right its negation halved, so every bin's power is known in closed form.
+    constexpr std::int64_t frames = 1000;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> b(dsp::allocateSampleBuffer(frames, 2, 44100));
+    REQUIRE(b != nullptr);
+    auto* l = dsp::writableChannel(b.get(), 0);
+    auto* r = dsp::writableChannel(b.get(), 1);
+    for (std::int64_t i = 0; i < frames; ++i)
+    {
+        l[i] = static_cast<float>(i) / frames;
+        r[i] = -0.5f * l[i];
+    }
+    const auto expected = [&](std::int64_t first, std::int64_t end)
+    {
+        double sum = 0;
+        for (auto i = first; i < end; ++i)
+        {
+            const auto a = static_cast<double>(l[i]), c = static_cast<double>(r[i]);
+            sum += a * a + c * c;
+        }
+        return sum / static_cast<double>(2 * (end - first));
+    };
+    const auto o = Overview::build(*b);
+    REQUIRE(o.levels.size() == 3); // 16, 4 and 1 bins of 64, 256 and 1,024 frames
+    for (const auto& level : o.levels)
+    {
+        INFO("frames per bin " << level.framesPerBin);
+        REQUIRE(level.power.size() == level.min.size());
+        for (std::size_t k = 0; k < level.power.size(); ++k)
+        {
+            const auto first = static_cast<std::int64_t>(k) * level.framesPerBin;
+            const auto end = std::min(frames, first + level.framesPerBin);
+            CHECK(level.power[k] == Catch::Approx(expected(first, end)).epsilon(1e-5));
+        }
+    }
+}

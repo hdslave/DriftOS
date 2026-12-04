@@ -158,7 +158,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      trackTextStep_,
                      trackTextHoldSteps_,
                      textScale_,
-                     animateTrackText_ ? &trackTextWakeStep_ : nullptr};
+                     animateTrackText_ ? &trackTextWakeStep_ : nullptr,
+                     waveStyle_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -582,6 +583,9 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
         return;
     feeds_.poll(nowMs, &state_);
     updateFrameModels(nowMs);
+    const bool twoTone =
+        values_ != nullptr && values_->spec("ui.waveStyle") != nullptr && values_->get("ui.waveStyle", 0) >= 0.5f;
+    waveStyle_ = twoTone ? WaveStyle::TwoTone : WaveStyle::Standard; // UTILITY › DISPLAY › WAVEFORM STYLE
 
     const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
                                                                                        : theme::palette(state_.skin);

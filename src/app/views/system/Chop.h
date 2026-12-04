@@ -35,6 +35,7 @@ struct SlicePlan
     std::vector<Slice> slices;
     std::int64_t framesPerBin = 1;
     std::vector<float> low, high; // bounded waveform overview for the on-device editor
+    std::vector<float> power;     // its bins' mean square (WAVEFORM STYLE TWO TONE's loudness band)
 
     std::int64_t boundary(std::size_t i) const { return i == slices.size() ? end : slices.at(i).start; }
     bool move(std::size_t boundaryIndex, std::int64_t frame);
