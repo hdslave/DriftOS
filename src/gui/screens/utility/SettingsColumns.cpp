@@ -241,6 +241,8 @@ constexpr Setting kSettings[] = {
     choice("ui.showCpuTemp", "CPU TEMP", lOffOn, 0),
     // How sample waveforms are drawn (gui::WaveStyle, gui/widgets/WaveformEditor.h WaveLook): STANDARD by default.
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
+    // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
+    choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),

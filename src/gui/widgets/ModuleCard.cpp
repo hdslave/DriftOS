@@ -132,7 +132,11 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             const float cx = t.x + t.w / 2, cy = t.y + 44;
             if (! m.effect.empty() && m.effect != "none") // hardware feedback: the card kept ⊘ whatever the slot held
             {
-                EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, m.bypassed ? p.text3 : p.text2);
+                const auto ink = m.bypassed ? p.text3 : p.text2;
+                if (m.motion != nullptr && ! m.bypassed) // a bypassed effect's icon stays still
+                    EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, ink, *m.motion);
+                else
+                    EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, ink);
                 break;
             }
             draw::arc(dl, cx, cy, 18, 0, 2 * kPi, 2, p.text2);

@@ -143,6 +143,7 @@ struct Atlas
 {
     static constexpr float sizes[] = {24, 40, 48};
     std::vector<Prim> prims;
+    std::vector<std::uint8_t> part; // per primitive: the drawing part it belongs to (IconMotion's per-part motion)
     // [icon][size] → [begin, end)
     std::vector<std::array<std::pair<std::uint32_t, std::uint32_t>, 3>> ranges;
 };
@@ -295,6 +296,7 @@ Atlas& atlas()
     {
         Atlas at;
         at.prims.reserve(8192);
+        at.part.reserve(8192);
         for (const auto& icon : kIcons)
         {
             std::array<std::pair<std::uint32_t, std::uint32_t>, 3> r{};
@@ -303,8 +305,12 @@ Atlas& atlas()
                 const float size = Atlas::sizes[s];
                 const auto begin = static_cast<std::uint32_t>(at.prims.size());
                 Flattener f{at.prims, size / 24.0f, strokeWidth(size), 1};
-                for (const auto& p : icon.parts)
-                    f.part(p);
+                for (std::size_t j = 0; j < icon.parts.size(); ++j)
+                {
+                    f.part(icon.parts[j]);
+                    const auto part = std::min<std::size_t>(j, IconMotion::kParts - 1);
+                    at.part.resize(at.prims.size(), static_cast<std::uint8_t>(part));
+                }
                 r[s] = {begin, static_cast<std::uint32_t>(at.prims.size())};
             }
             at.ranges.push_back(r);
@@ -436,6 +442,65 @@ void EffectIcon::draw(DrawList& dl, std::string_view id, float x, float y, float
             dl.stroke(r, c, p.width * (exact ? 1 : scale), p.radius * (exact ? 1 : scale));
         else
             dl.fill(r, c, p.radius * (exact ? 1 : scale));
+    }
+}
+
+void EffectIcon::draw(DrawList& dl, std::string_view id, float x, float y, float size, std::uint32_t ink,
+                      const IconMotion& m)
+{
+    const auto& a = atlas();
+    const auto si = sizeIndex(size);
+    const auto [begin, end] = a.ranges[indexOf(id)][si];
+    const float scale = size / Atlas::sizes[si], g = size / 24.0f; // lpx per cached lpx, lpx per grid unit
+    const float midY = 12 * g, turnX = m.turnX * g, turnY = m.turnY * g;
+    for (auto i = begin; i < end; ++i)
+    {
+        const auto& p = a.prims[i];
+        const auto part = static_cast<std::size_t>(a.part[i]);
+        const float w = p.r.w * scale, h0 = p.r.h * scale;
+        const float x0 = p.r.x * scale, y0 = p.r.y * scale, cx = x0 + w / 2, cy = y0 + h0 / 2; // from the origin
+        float alpha = p.alpha * m.gain * m.partGain[part];
+        if (m.spot >= 0)
+        {
+            const float u = (cx / size - m.spot) / m.spotWidth;
+            alpha *= m.spotFloor + (1 - m.spotFloor) * std::exp(-u * u);
+        }
+        if (m.ring >= 0)
+        {
+            const float v = (std::hypot(cx / g - m.ringX, cy / g - m.ringY) - m.ring) / m.ringWidth;
+            alpha *= m.ringFloor + (1 - m.ringFloor) * std::exp(-v * v);
+        }
+        // The centre's displacement (0 in the still pose, so the rectangle is the still one exactly).
+        float nx = cx, ny = cy, h = h0;
+        if (m.partTurn[part] != 0)
+        {
+            const float c = std::cos(m.partTurn[part]), s = std::sin(m.partTurn[part]);
+            nx = turnX + (cx - turnX) * c - (cy - turnY) * s;
+            ny = turnY + (cx - turnX) * s + (cy - turnY) * c;
+        }
+        nx += m.partDx[part] * g;
+        ny += m.partDy[part] * g;
+        if (m.squash != 1)
+        {
+            ny = midY + (ny - midY) * m.squash;
+            if (h0 > w * 1.5f) // a vertical stroke shortens with the squash, never below its width
+                h = std::max(w, h0 * m.squash);
+        }
+        if (m.jitter != 0)
+        {
+            auto v = (m.seed + 1u) * 2654435761u ^ (i + 1u) * 2246822519u; // a cheap hash per primitive and pattern
+            v ^= v >> 15;
+            v *= 2246822519u;
+            v ^= v >> 13;
+            ny += m.jitter * g * (static_cast<float>(v & 1023u) / 511.5f - 1);
+        }
+        alpha = std::clamp(alpha, 0.0f, 1.0f);
+        const auto c = alpha < 1 ? theme::withOpacity(ink, alpha) : ink;
+        const RectF r {x + x0 + (nx - cx), y + y0 + (ny - cy) - (h - h0) / 2, w, h};
+        if (p.stroke)
+            dl.stroke(r, c, p.width * scale, p.radius * scale);
+        else
+            dl.fill(r, c, p.radius * scale);
     }
 }
 } // namespace gui
