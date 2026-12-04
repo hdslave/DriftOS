@@ -27,6 +27,8 @@
 //     joined by a straight line when it is at most kMotionJoinBuckets further on (a slow turn stays one move)
 //   - while a move goes on (until it is forgotten, kMotionJoinMs after its last report) its lane does not play: onLive
 //     tells the engine, so the knob, controller or strip is heard instead of the lane being replaced
+// The strip's PITCH on a MIDI / AS-1 track records its PITCH BEND row: centre 64 = 0, linear to 8191 at the top and to
+// −8192 at the bottom (the line of the strip's PITCH law; our choice).
 //
 // Message thread only.
 #pragma once
@@ -44,6 +46,10 @@ class CommandBus;
 namespace engine
 {
 struct EngineEvent;
+}
+namespace model
+{
+struct Project;
 }
 
 namespace domain
@@ -64,6 +70,11 @@ struct StripTake
     std::uint16_t targets = 0; // bit t = the strip's PITCH / USER act on track t now (the engine's)
 };
 
+// What MOTION RECORD records on a track (its knobs, controllers and the strip): VOLUME, PAN, SEND, PITCH and the insert
+// FX knobs; on a MIDI / AS-1 track also its MIDI rows (PITCH BEND, AFTER TOUCH, the CC1–CC4 values), each only while
+// it is ACTIVE and its page is not bypassed (what is not sent is not recorded).
+bool motionRecordable(const model::Project&, int scene, int track, std::string_view key) noexcept;
+
 class Recorder
 {
 public:
@@ -78,6 +89,7 @@ public:
     bool onEvent(const engine::EngineEvent& e, int scene, int pattern);
     // One point of a lane at `step` (its bucket), no move: true when it was written.
     bool recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value);
+    bool motionRecordable(int scene, int track, std::string_view key) const noexcept; // in the current document
     // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
     // nothing records (MOTION RECORD off on the track, an unknown key).
     bool motionMove(const MotionClock&, int track, std::string_view key, double value, double nowMs);

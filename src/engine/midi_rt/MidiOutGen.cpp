@@ -16,6 +16,16 @@ constexpr std::uint8_t kChannelPressure = 1, kPolyPressure = 2;
 constexpr std::array<LockSlot, kCcSlots> kCcLocks {LockSlot::Cc1P3, LockSlot::Cc1P4, LockSlot::Cc1P5, LockSlot::Cc1P6,
                                                    LockSlot::Cc2P1, LockSlot::Cc2P2, LockSlot::Cc2P3, LockSlot::Cc2P4,
                                                    LockSlot::Cc2P5, LockSlot::Cc2P6};
+using params::ParamId;
+constexpr std::array<ParamId, kCcSlots> kCcValues {ParamId::Cc1P3Value, ParamId::Cc1P4Value, ParamId::Cc1P5Value,
+                                                   ParamId::Cc1P6Value, ParamId::Cc2P1Value, ParamId::Cc2P2Value,
+                                                   ParamId::Cc2P3Value, ParamId::Cc2P4Value, ParamId::Cc2P5Value,
+                                                   ParamId::Cc2P6Value};
+constexpr std::array<std::array<ParamId, base::kKnobs>, 2> kExtraValues {
+    {{ParamId::Cc3P1Value, ParamId::Cc3P2Value, ParamId::Cc3P3Value, ParamId::Cc3P4Value, ParamId::Cc3P5Value,
+      ParamId::Cc3P6Value},
+     {ParamId::Cc4P1Value, ParamId::Cc4P2Value, ParamId::Cc4P3Value, ParamId::Cc4P4Value, ParamId::Cc4P5Value,
+      ParamId::Cc4P6Value}}};
 constexpr std::array<LockSlot, base::kMidiNotesPerStep> kNoteLocks {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3,
                                                                     LockSlot::Note4};
 
@@ -273,21 +283,33 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
+        // A MOTION RECORD lane of the row (engine::mod::MotionPlayer) plays instead of its stored or locked value.
+        const auto moved = [&](params::ParamId id, int value) noexcept {
+            int lane = 0;
+            return engine_ != nullptr && engine_->motion().midiValue(t, id, lane) ? lane : value;
+        };
         if (! s.cc1Bypass && s.pitchBendActive)
-            sendCc(ports, ch, kCcPb, lockOr(e, LockSlot::PitchBend, static_cast<int>(s.pitchBend)) + kBendCentre, at);
+            sendCc(ports, ch, kCcPb,
+                   moved(ParamId::MidiPitchBend, lockOr(e, LockSlot::PitchBend, static_cast<int>(s.pitchBend))) + kBendCentre,
+                   at);
         if (! s.cc1Bypass && s.aftertouchActive && (pad == nullptr || s.padAftertouchMode != kChannelPressure))
-            sendCc(ports, ch, kCcAt, lockOr(e, LockSlot::Aftertouch, static_cast<int>(s.aftertouch)), at);
+            sendCc(ports, ch, kCcAt, moved(ParamId::MidiAftertouch, lockOr(e, LockSlot::Aftertouch, static_cast<int>(s.aftertouch))),
+                   at);
         for (int i = 0; i < kCcSlots; ++i)
         {
             const auto si = static_cast<std::size_t>(i);
             if (s.ccActive[si] && ! (i < 4 ? s.cc1Bypass : s.cc2Bypass))
-                sendCc(ports, ch, s.ccNumber[si], lockOr(e, kCcLocks[si], static_cast<int>(s.ccValue[si])), at);
+                sendCc(ports, ch, s.ccNumber[si],
+                       moved(kCcValues[si], lockOr(e, kCcLocks[si], static_cast<int>(s.ccValue[si]))), at);
         }
         for (std::size_t page = 0; page < s.extraCc.size(); ++page)
             if (! s.extraCcBypass[page])
-                for (const auto& control : s.extraCc[page])
-                    if (control.active)
+                for (std::size_t k = 0; k < s.extraCc[page].size(); ++k)
+                    if (auto control = s.extraCc[page][k]; control.active)
+                    {
+                        control.value = static_cast<std::uint16_t>(moved(kExtraValues[page][k], control.value));
                         sendControl(ports, ch, control, at);
+                    }
         int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
         vel = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
         const float steps = lockOr(e, LockSlot::MidiLength, s.length);

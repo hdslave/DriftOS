@@ -61,7 +61,7 @@ public:
     surface::InputRouter& router() noexcept { return router_; }
     domain::Recorder& recorder() noexcept { return recorder_; }
     // MOTION RECORD: a parameter of a track was moved (a knob, a controller): with REC armed and the engine playing, a
-    // move of its lane (domain::Recorder::motionMove). VOLUME, PAN, SEND, PITCH and the insert FX knobs record.
+    // move of its lane (domain::Recorder::motionMove) when domain::motionRecordable.
     void motionGesture(std::string_view key, base::Scope scope, double value);
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).

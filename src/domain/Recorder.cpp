@@ -26,6 +26,36 @@ bool noteOut(model::TrackType t) noexcept
     return t == model::TrackType::Midi || t == model::TrackType::As1;
 }
 
+bool flagOn(const model::Project& p, base::Scope scope, std::string_view key)
+{
+    const auto* spec = params::find(key);
+    return spec != nullptr && params::get(p, spec->id, scope).value_or(0.0) >= 0.5;
+}
+
+// A MIDI row (PITCH BEND, AFTER TOUCH, "midi.ccN.pM") that is ACTIVE on a page that is not bypassed.
+bool midiRowOn(const model::Project& p, base::Scope scope, std::string_view key)
+{
+    if (key == "midi.pitchBend")
+        return flagOn(p, scope, "midi.pitchBendActive") && ! flagOn(p, scope, "midi.cc1Bypass");
+    if (key == "midi.aftertouch")
+        return flagOn(p, scope, "midi.aftertouchActive") && ! flagOn(p, scope, "midi.cc1Bypass");
+    constexpr std::string_view kRow = "midi.ccN.pM";
+    if (key.size() != kRow.size() || ! key.starts_with("midi.cc") || key.substr(8, 2) != ".p" || key[7] < '1' || key[7] > '4')
+        return false;
+    const std::string page = "midi.cc" + std::string(1, key[7]) + "Bypass";
+    return params::find(key) != nullptr && flagOn(p, scope, std::string(key) + ".active") && ! flagOn(p, scope, page);
+}
+
+// The strip's PITCH as a MIDI / AS-1 track's pitch bend: centre 64 = 0, linear to +8191 at 127 and −8192 at 0.
+double bendOf(int position) noexcept
+{
+    constexpr int kTop = 8191, kBottom = 8192;
+    const int p = model::ribbon::clampPosition(position);
+    const int above = model::ribbon::kPositions - 1 - model::ribbon::kCentre;
+    return p >= model::ribbon::kCentre ? static_cast<double>(kTop * (p - model::ribbon::kCentre)) / above
+                                       : -static_cast<double>(kBottom * (model::ribbon::kCentre - p)) / model::ribbon::kCentre;
+}
+
 // The parameter's own value on the track (what it returns to when nothing moves it).
 double ownValue(const model::Project& p, int scene, int track, const params::ParamSpec& spec)
 {
@@ -40,8 +70,15 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
     using Mode = model::ribbon::Mode;
     const auto& tr = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
     const auto mode = static_cast<Mode>(s.mode);
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track});
     if (mode == Mode::Pitch)
     {
+        if (noteOut(tr.type))
+        {
+            if (midiRowOn(p, scope, "midi.pitchBend"))
+                fn("midi.pitchBend", params::spec(params::ParamId::MidiPitchBend).clamp(std::round(bendOf(s.position))));
+            return;
+        }
         if (tr.type != model::TrackType::Sample)
             return;
         const auto& spec = params::spec(params::ParamId::PlaybackPitch);
@@ -61,8 +98,8 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
         if (spec == nullptr || ! spec->has(params::kStripTarget) || std::find(seen.begin(), seen.begin() + n, spec) != seen.begin() + n)
             continue; // none, or a second item on one parameter (the first one acts)
         seen[n++] = spec;
-        if (spec->key.starts_with("midi.") || noteOut(tr.type))
-            continue;
+        if (spec->key.starts_with("midi.") != noteOut(tr.type) || (noteOut(tr.type) && ! midiRowOn(p, scope, spec->key)))
+            continue; // a MIDI row on a MIDI / AS-1 track (ACTIVE), the rest on the others
         const float v01 = model::ribbon::userValue(s.position, static_cast<float>(item.bottom), static_cast<float>(item.top));
         fn(spec->key, spec->clamp(spec->fromNormalised(v01)));
     }
@@ -120,6 +157,26 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     }
     ++recorded_;
     return true;
+}
+
+bool motionRecordable(const model::Project& p, int scene, int track, std::string_view key) noexcept
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
+        return false;
+    const auto* spec = params::find(key);
+    if (spec == nullptr)
+        return false;
+    using params::ParamId;
+    if (spec->id == ParamId::TrackVolume || spec->id == ParamId::TrackPan || spec->id == ParamId::SendAmount ||
+        spec->id == ParamId::PlaybackPitch || params::fxParamUnit(spec->id) >= 0)
+        return true;
+    const auto type = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].type;
+    return noteOut(type) && midiRowOn(p, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), key);
+}
+
+bool Recorder::motionRecordable(int scene, int track, std::string_view key) const noexcept
+{
+    return domain::motionRecordable(bus_.project(), scene, track, key);
 }
 
 bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)

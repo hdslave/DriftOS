@@ -16,10 +16,15 @@
 //   live       a lane being recorded (MOTION RECORD's move, domain::Recorder; ported from tristantinus's SP-16 APP,
 //              its own design) does not play while the move goes on: the knob, controller or strip is heard
 //              (setLive, the bridge's ControlId::MotionLive). Released like a removed lane.
+//   MIDI rows a lane of a MIDI / AS-1 track's PITCH BEND, AFTER TOUCH or CC1–CC4 value (MOTION RECORD records them while
+//              ACTIVE) is not a modulation destination: the MIDI stage sends those rows with each trigger, so the
+//              lane's value at the block is kept per track (midiValue) and sent instead of the stored or locked
+//              value. Only lanes do this (an LFO or the strip on those rows still changes nothing).
 //
 // Real-time: process() reads the installed set and a fixed table of what it published; nothing allocates.
 #pragma once
 
+#include "base/Limits.h"
 #include "engine/BlockBuffers.h"
 #include "engine/BlockContext.h"
 #include "engine/mod/ModMatrix.h"
@@ -54,6 +59,10 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern);
 void destroyMotion(const MotionSet* set) noexcept;
 // A lane's value at `step` (exposed for the tests and the MOTION screen's preview).
 float motionValueAt(const MotionLaneData& lane, double step) noexcept;
+// The MIDI rows a lane plays through the MIDI stage: PITCH BEND, AFTER TOUCH, CC1 P3–P6, CC2 P1–P6, CC3 / CC4 P1–P6
+// (in that order); −1 = not one.
+inline constexpr int kMidiMotionRows = 2 + 4 + 3 * base::kKnobs;
+int midiMotionRow(params::ParamId) noexcept;
 
 class MotionPlayer
 {
@@ -77,6 +86,8 @@ public:
     static constexpr int kMaxLive = 12;
     void setLive(int track, params::ParamId dest, bool on) noexcept;
     bool live(int track, params::ParamId dest) const noexcept;
+    // The value a lane gives MIDI row `dest` of `track` in this block (the parameter's units, rounded); false = none.
+    bool midiValue(int track, params::ParamId dest, int& value) const noexcept;
 
     // ---- inspection ----
     int published() const noexcept { return count_; }
@@ -99,6 +110,8 @@ private:
             t.fill(kNoDest);
         return a;
     }();
+    std::array<std::array<std::int16_t, kMidiMotionRows>, kTracks> midi_ {};
+    std::array<std::uint32_t, kTracks> midiMask_ {}; // bit r = row r of the track has a lane value this block
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};
     int count_ = 0;

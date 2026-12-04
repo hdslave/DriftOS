@@ -172,3 +172,39 @@ TEST_CASE("motion.live: a lane being recorded rests while the move goes on", "[e
     CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
     CHECK(player.published() == 2);
 }
+
+TEST_CASE("motion.midi: a MIDI row's lane is kept for the MIDI stage, not put in the matrix", "[engine][motion]")
+{
+    model::Scene scene;
+    scene.patterns[0].length = 16; // lint-ok: a 16-step pattern
+    scene.tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 0.0, {}}, {8.0, 100.0, {}}}));
+    scene.tracks[4].motion.push_back(lane("midi.pitchBend", 0, {{0.0, -8192.0, {}}}));
+    SetPtr set {buildMotion(scene, 0)};
+    REQUIRE(set != nullptr);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.0), timing, matrix); // step 4: halfway up the CC
+    }
+    int v = -1;
+    REQUIRE(player.midiValue(4, ParamId::Cc2P1Value, v));
+    CHECK(v == 50);
+    REQUIRE(player.midiValue(4, ParamId::MidiPitchBend, v));
+    CHECK(v == -8192);
+    CHECK_FALSE(player.midiValue(4, ParamId::Cc2P2Value, v));
+    CHECK_FALSE(player.midiValue(3, ParamId::Cc2P1Value, v));
+    CHECK_FALSE(matrix.modulated(4, ParamId::Cc2P1Value)); // no matrix slot spent
+    CHECK(player.published() == 0);
+
+    player.setLive(4, ParamId::Cc2P1Value, true); // being recorded: the knob's own value goes out
+    player.process(playingAt(1.0), timing, matrix);
+    CHECK_FALSE(player.midiValue(4, ParamId::Cc2P1Value, v));
+    player.setLive(4, ParamId::Cc2P1Value, false);
+    player.process(engine::BlockContext {}, timing, matrix); // stopped: none
+    CHECK_FALSE(player.midiValue(4, ParamId::MidiPitchBend, v));
+    CHECK(engine::mod::midiMotionRow(ParamId::TrackVolume) == -1);
+    CHECK(engine::mod::midiMotionRow(ParamId::Cc4P6Value) == engine::mod::kMidiMotionRows - 1);
+}

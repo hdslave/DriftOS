@@ -423,3 +423,83 @@ TEST_CASE("MOTION RECORD: the touch strip records PITCH and USER items, HOLD inc
     CHECK(sorted(points(bus, 3, "playback.pitch")) == Points {{2.0, 2.0}, {3.0, 2.0}, {3.5, 0.0}, {4.0, 0.0}});
     CHECK(sorted(points(bus, 5, "track.volume")) == Points {{8.0, 0.0}, {8.5, 0.0}, {9.0, 100.0}, {9.5, 100.0}});
 }
+
+namespace
+{
+void setKey(edit::CommandBus& bus, std::string_view key, int track, double value)
+{
+    const auto* spec = params::find(key);
+    REQUIRE(spec != nullptr);
+    REQUIRE(bus.execute(std::make_unique<edit::SetParam>(
+        spec->id, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {track}), value)));
+}
+} // namespace
+
+TEST_CASE("MOTION RECORD: a MIDI track's rows record while ACTIVE and not bypassed", "[motion]")
+{
+    edit::CommandBus bus;
+    const auto midi = static_cast<double>(model::TrackType::Midi);
+    setKey(bus, "track.type", 2, midi);
+    const auto& p = bus.project();
+    // The sample-track parameters record on any track, as before.
+    CHECK(domain::motionRecordable(p, 0, 0, "track.volume"));
+    CHECK(domain::motionRecordable(p, 0, 0, "fx1.p1"));
+    CHECK_FALSE(domain::motionRecordable(p, 0, 0, "track.mute"));
+    CHECK_FALSE(domain::motionRecordable(p, 0, 0, "midi.cc2.p1")); // a sample track has no MIDI rows
+    // A MIDI row: only while ACTIVE, and not while its page is bypassed.
+    for (const auto* key : {"midi.pitchBend", "midi.aftertouch", "midi.cc1.p3", "midi.cc2.p1", "midi.cc3.p6", "midi.cc4.p2"})
+    {
+        INFO(key);
+        CHECK_FALSE(domain::motionRecordable(p, 0, 2, key));
+    }
+    setKey(bus, "midi.pitchBendActive", 2, 1);
+    setKey(bus, "midi.aftertouchActive", 2, 1);
+    setKey(bus, "midi.cc1.p3.active", 2, 1);
+    setKey(bus, "midi.cc2.p1.active", 2, 1);
+    setKey(bus, "midi.cc3.p6.active", 2, 1);
+    setKey(bus, "midi.cc4.p2.active", 2, 1);
+    for (const auto* key : {"midi.pitchBend", "midi.aftertouch", "midi.cc1.p3", "midi.cc2.p1", "midi.cc3.p6", "midi.cc4.p2"})
+    {
+        INFO(key);
+        CHECK(domain::motionRecordable(p, 0, 2, key));
+    }
+    CHECK_FALSE(domain::motionRecordable(p, 0, 2, "midi.cc2.p2")); // not ACTIVE
+    CHECK_FALSE(domain::motionRecordable(p, 0, 2, "midi.cc2.p1.cc")); // its CC number is not a row
+    CHECK_FALSE(domain::motionRecordable(p, 0, 2, "midi.velocity"));
+    setKey(bus, "midi.cc1Bypass", 2, 1);
+    CHECK_FALSE(domain::motionRecordable(p, 0, 2, "midi.pitchBend"));
+    CHECK_FALSE(domain::motionRecordable(p, 0, 2, "midi.cc1.p3"));
+    CHECK(domain::motionRecordable(p, 0, 2, "midi.cc2.p1"));
+    setKey(bus, "midi.cc3Bypass", 2, 1);
+    CHECK_FALSE(domain::motionRecordable(p, 0, 2, "midi.cc3.p6"));
+    CHECK(domain::motionRecordable(p, 0, 2, "midi.cc4.p2"));
+}
+
+TEST_CASE("MOTION RECORD: the strip's PITCH on a MIDI track records its PITCH BEND row", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    setKey(bus, "track.type", 2, static_cast<double>(model::TrackType::Midi));
+    armMotion(bus, 2);
+    REQUIRE(domain::system::assignRibbonItem(bus, 0, 0, "midi.cc2.p1"));
+    REQUIRE(domain::system::assignRibbonItem(bus, 0, 1, "track.volume"));
+    const auto strip = [&rec](double step, double ms, int mode, int position) {
+        const auto c = heard(step);
+        rec.stripFrame(&c, {mode, position, 1u << 2}, ms);
+        rec.motionFrame(&c, ms);
+    };
+    strip(1.0, 0, 0, 127); // PITCH BEND not ACTIVE: nothing
+    CHECK(points(bus, 2, "midi.pitchBend").empty());
+    setKey(bus, "midi.pitchBendActive", 2, 1);
+    strip(2.0, 1000, 0, 127);
+    strip(3.0, 1100, 0, 0);
+    strip(4.0, 1200, 0, 64);
+    CHECK(sorted(points(bus, 2, "midi.pitchBend")) == Points {{2.0, 8191}, {3.0, -8192}, {4.0, 0}});
+    // USER1 on a MIDI track: its MIDI rows (ACTIVE) only, not VOLUME.
+    strip(8.0, 3000, 2, 127);
+    CHECK(points(bus, 2, "midi.cc2.p1").empty());
+    setKey(bus, "midi.cc2.p1.active", 2, 1);
+    strip(9.0, 4000, 2, 127);
+    CHECK(points(bus, 2, "midi.cc2.p1") == Points {{9.0, 127}});
+    CHECK(points(bus, 2, "track.volume").empty());
+}

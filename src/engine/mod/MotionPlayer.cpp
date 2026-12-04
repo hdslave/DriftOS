@@ -2,6 +2,7 @@
 
 #include "engine/ExchangeBits.h"
 #include "model/MusicTime.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,8 +88,33 @@ float motionValueAt(const MotionLaneData& lane, double step) noexcept
     return a.value01 + (b.value01 - a.value01) * f;
 }
 
+int midiMotionRow(params::ParamId id) noexcept
+{
+    using params::ParamId;
+    constexpr std::array<ParamId, kMidiMotionRows> kRows {
+        ParamId::MidiPitchBend, ParamId::MidiAftertouch, ParamId::Cc1P3Value, ParamId::Cc1P4Value, ParamId::Cc1P5Value,
+        ParamId::Cc1P6Value, ParamId::Cc2P1Value, ParamId::Cc2P2Value, ParamId::Cc2P3Value, ParamId::Cc2P4Value,
+        ParamId::Cc2P5Value, ParamId::Cc2P6Value, ParamId::Cc3P1Value, ParamId::Cc3P2Value, ParamId::Cc3P3Value,
+        ParamId::Cc3P4Value, ParamId::Cc3P5Value, ParamId::Cc3P6Value, ParamId::Cc4P1Value, ParamId::Cc4P2Value,
+        ParamId::Cc4P3Value, ParamId::Cc4P4Value, ParamId::Cc4P5Value, ParamId::Cc4P6Value};
+    for (int r = 0; r < kMidiMotionRows; ++r)
+        if (kRows[static_cast<std::size_t>(r)] == id)
+            return r;
+    return -1;
+}
+
+bool MotionPlayer::midiValue(int track, params::ParamId dest, int& value) const noexcept
+{
+    const int r = midiMotionRow(dest);
+    if (r < 0 || track < 0 || track >= kTracks || (midiMask_[static_cast<std::size_t>(track)] >> r & 1u) == 0)
+        return false;
+    value = midi_[static_cast<std::size_t>(track)][static_cast<std::size_t>(r)];
+    return true;
+}
+
 void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 {
+    midiMask_.fill(0);
     for (int i = 0; i < count_; ++i)
         matrix.clear(pub_[static_cast<std::size_t>(i)].track, pub_[static_cast<std::size_t>(i)].dest, ModSource::Motion);
     count_ = 0;
@@ -98,6 +124,7 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
 {
     const MotionSet* set = ctx.playing && ! timing.preCount ? installed(timing.scene, timing.pattern) : nullptr;
     int n = 0;
+    midiMask_.fill(0);
     if (set != nullptr)
     {
         const double len = set->length > 0 ? set->length : 1;
@@ -108,10 +135,18 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
         playhead_ = steps;
         for (const auto& lane : set->lanes)
         {
-            if (n == kMaxPublished)
-                break;
             if (live(lane.track, lane.dest))
                 continue; // being recorded: released below, the knob is heard
+            if (const int row = midiMotionRow(lane.dest); row >= 0)
+            {
+                const auto t = static_cast<std::size_t>(lane.track & (kTracks - 1));
+                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, steps));
+                midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
+                midiMask_[t] |= 1u << row;
+                continue; // sent by the MIDI stage with the track's triggers, never through the matrix
+            }
+            if (n == kMaxPublished)
+                break;
             if (matrix.set(lane.track, lane.dest, ModSource::Motion, ModKind::Override, motionValueAt(lane, steps)))
                 next_[static_cast<std::size_t>(n++)] = {lane.track, lane.dest};
             else

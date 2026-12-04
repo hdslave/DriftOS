@@ -275,15 +275,8 @@ void SurfaceHost::motionGesture(std::string_view key, base::Scope scope, double 
 {
     if (engine_ == nullptr || ! perf_.recArmed() || ! scope.isTrack())
         return;
-    const auto* spec = params::find(key);
-    if (spec == nullptr)
-        return;
-    using params::ParamId;
-    if (spec->id != ParamId::TrackVolume && spec->id != ParamId::TrackPan && spec->id != ParamId::SendAmount &&
-        spec->id != ParamId::PlaybackPitch && params::fxParamUnit(spec->id) < 0)
-        return;
     const auto clock = motionClock(engine_->feed());
-    if (! clock || clock->scene != scope.scene.value())
+    if (! clock || clock->scene != scope.scene.value() || ! recorder_.motionRecordable(clock->scene, scope.track.value(), key))
         return;
     recorder_.motionMove(*clock, scope.track.value(), key, value, nowMs_);
 }
