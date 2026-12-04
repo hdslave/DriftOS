@@ -89,7 +89,7 @@ void Ribbon::deferPress(const BlockContext& ctx, const notes::NoteEvent& e) noex
     if (e.locks != nullptr && e.locks->values != nullptr && e.locks->get(kSliceSlot, slice))
     {
         sliceValues_[t][static_cast<std::size_t>(kSliceSlot)] = slice;
-        sliceLock_[t] = notes::LockSet {std::uint64_t {1} << kSliceSlot, sliceValues_[t].data(), nullptr};
+        sliceLock_[t] = notes::LockSet {std::uint64_t {1} << kSliceSlot, sliceValues_[t].data(), nullptr, 0};
         sliceMask_ = static_cast<std::uint16_t>(sliceMask_ | bit);
     }
     else

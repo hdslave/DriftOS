@@ -51,6 +51,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     mod_.fill(0.0f);
     pitchModulation_ = {};
     stretch_.prepare();
+    resynth_.prepare(engineRate_);
     playMode_ = StretchMode::Off;
     deferred_ = false;
 }
@@ -86,6 +87,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(events_, o.events_);
     swap(numEvents_, o.numEvents_);
     stretch_.exchange(o.stretch_);
+    resynth_.exchange(o.resynth_);
     swap(playMode_, o.playMode_);
     swap(appliedRate_, o.appliedRate_);
     swap(deferred_, o.deferred_);
@@ -209,6 +211,8 @@ void TrackVoice::updateRate() noexcept
     switch (playMode_)
     {
         case StretchMode::Off:
+        case StretchMode::Grain: // the note's rate moves the play position and sets the grains' speed
+        case StretchMode::Wave:  // … or the oscillator's pitch
             if (c != appliedCents_)
             {
                 appliedCents_ = c;
@@ -248,6 +252,14 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
         endHead(main_);
         return;
     }
+    if (resynth_.active()) // GRAIN: the cloud's next 2 ms go to the stage's tail
+    {
+        const int left = main_.fadeLeft;
+        resynth_.handOff(main_, note_, main_.gain * (gainScale > 0.0f ? gainScale : 0.0f),
+                         left > 0 && left < fadeFrames_ ? left : fadeFrames_);
+        endHead(main_);
+        return;
+    }
     if (tail_.active) // a retrigger inside the previous tail's 2 ms: cut that tail with a 64-frame fade
     {
         endHead(cut_);
@@ -277,6 +289,7 @@ void TrackVoice::apply(const Event& e) noexcept
         return;
     }
     handOffToTail(e.tailGain);
+    resynth_.end();
     note_ = e.params;
     mod_[static_cast<std::size_t>(ModSource::Note)] = e.modCents;
     ended_ = false;
@@ -305,6 +318,8 @@ void TrackVoice::apply(const Event& e) noexcept
         step = stepForRate(appliedRate_);
     }
     beginHead(main_, sample_, note_.region, step, quality_);
+    if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
+        resynth_.begin(playMode_, main_);
 }
 
 void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from, int to) noexcept
@@ -317,20 +332,24 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
     if (main_.active)
     {
         const int m = main_.fadeLeft > 0 && main_.fadeLeft < n ? main_.fadeLeft : n;
-        const bool stretched = stretch_.active();
+        const bool stretched = stretch_.active(), resynth = resynth_.active();
         bool drained = false;
         if (stretched) // the head feeds the stretcher; the region ends when its output has played out
             drained = stretch_.render(main_, d, m, scratchB);
+        else if (resynth) // GRAIN: the head only moves, the cloud is the sound; WAVE: the oscillator
+            drained = resynth_.render(main_, note_, d, m);
         else
             renderHead(main_, d, m, scratchB); // a fade ending inside the range: applyGain zeroes the rest
         applyGain(main_, d, n);
-        if (main_.active && (stretched ? drained : main_.finished))
+        if (main_.active && (stretched || resynth ? drained : main_.finished))
         {
             ended_ = true;
             endHead(main_);
         }
         if (stretched && ! main_.active)
             stretch_.end();
+        if (resynth && ! main_.active)
+            resynth_.end();
     }
     else
         zero(d, n);
@@ -349,6 +368,7 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
             endHead(*h);
     }
     stretch_.addTail(t, n);
+    resynth_.addTail(t, n);
 }
 
 void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR) noexcept

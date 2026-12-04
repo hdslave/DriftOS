@@ -265,6 +265,13 @@ bool TrackModSink::modulate(int track, params::ParamId dest, const ModValue& v) 
 
 void TrackModSink::release(int track, params::ParamId dest) noexcept { apply(track, dest, nullptr); }
 
+static_assert(static_cast<int>(ParamId::PlaybackGrainSpread) - static_cast<int>(ParamId::PlaybackGrainJitter) ==
+                  voice::kGrainKnobs - 1,
+              "the GRAIN knobs' ParamIds are consecutive, knob order");
+static_assert(static_cast<int>(ParamId::PlaybackWaveTone) - static_cast<int>(ParamId::PlaybackWavePosition) ==
+                  voice::kWaveKnobs - 1,
+              "the WAVE knobs' ParamIds are consecutive, knob order");
+
 bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noexcept
 {
     if (sources_ == nullptr || track < 0 || track >= kTracks)
@@ -273,6 +280,23 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
     {
         case ParamId::PlaybackPitch:
             sources_->sample(track).voice().setPitchModulation(v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackGrainJitter:
+        case ParamId::PlaybackGrainSpeed:
+        case ParamId::PlaybackGrainSize:
+        case ParamId::PlaybackGrainDensity:
+        case ParamId::PlaybackGrainSpray:
+        case ParamId::PlaybackGrainSpread:
+            sources_->sample(track).voice().setGrainModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackGrainJitter), v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackWavePosition: // FRAME SIZE is no target (it rebuilds the table)
+        case ParamId::PlaybackWaveScan:
+        case ParamId::PlaybackWaveMorph:
+        case ParamId::PlaybackWaveDetune:
+        case ParamId::PlaybackWaveTone:
+            sources_->sample(track).voice().setWaveModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackWavePosition), v != nullptr ? *v : ModValue {});
             return true;
         case ParamId::EnvVelocity: sources_->envelopes().setModulation(track, AmpEnvField::Velocity, v); return true;
         case ParamId::EnvAttack: sources_->envelopes().setModulation(track, AmpEnvField::Attack, v); return true;

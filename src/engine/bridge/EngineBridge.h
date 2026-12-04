@@ -141,6 +141,7 @@ private:
     std::array<std::array<Held, base::kPatterns>, base::kScenes> motion_ {};
     std::array<std::array<Held, base::kTracks>, base::kScenes> slices_ {};
     std::array<std::array<Held, base::kTracks>, base::kScenes> instruments_ {};
+    std::array<std::array<Held, base::kTracks>, base::kScenes> waves_ {};
     std::array<std::array<Held, fxbank::kFxSlots>, base::kScenes> fxPlugins_{};
     Held hub_ {}, chain_ {}, arrangement_ {};
 

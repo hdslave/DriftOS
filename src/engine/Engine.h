@@ -131,6 +131,7 @@ struct UiFeed
     float peakHold[mix::kMeters][2] {};
     std::uint32_t clip = 0;
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
+    std::array<voice::ResynthMarks, kTracks> resynth {}; // each track's TIME STRETCH GRAIN / WAVE marks (the waveform's)
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
@@ -250,6 +251,13 @@ public:
     void clearFxPlugins() noexcept; // message thread, the engine stopped (the bridge's teardown): nothing is called
     // The slice table of (scene s, track t) (null = the default grid; owned by the bridge, which retires it).
     void setSliceMap(int s, int t, const voice::SliceMap* map) noexcept;
+    // The TIME STRETCH WAVE table of (scene s, track t) (null = none: a WAVE note is silent; owned by the bridge, which
+    // retires it). The current scene's voice plays it at once.
+    void setWaveTable(int s, int t, const voice::wave::WaveTable* table) noexcept;
+    const voice::wave::WaveTable* waveTable(int s, int t) const noexcept
+    {
+        return waveTables_[static_cast<std::size_t>(s & (kScenes - 1))][static_cast<std::size_t>(t & (kTracks - 1))];
+    }
     // Tracks `a` and `b` of scene `s` exchange lanes (TRACK SETTING's swap; the bridge calls it just before it installs
     // the scene's new image, patterns and motion sets in the same block, bridge/TrackExchange.h): the samples, slice
     // maps and instruments the engine holds for the scene, and, when `s` is the current scene, everything that is
@@ -388,6 +396,7 @@ private:
     std::array<std::array<mod::AmpEnvParams, kTracks>, kScenes> env_ {};
     std::array<std::array<const voice::SampleBuffer*, kTracks>, kScenes> samples_ {};
     std::array<std::array<const voice::SliceMap*, kTracks>, kScenes> sliceMaps_ {};
+    std::array<std::array<const voice::wave::WaveTable*, kTracks>, kScenes> waveTables_ {};
     std::array<std::array<sources::InstrumentSource*, kTracks>, kScenes> instruments_ {};
     std::array<std::array<fxbank::FxPlugin*, fxbank::kFxSlots>, kScenes> fxPlugins_{};
     voice::SlicePadLocks slicePads_;

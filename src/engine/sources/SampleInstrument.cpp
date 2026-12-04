@@ -138,13 +138,14 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
         return;
     const int frame = clampFrame(e.frame);
     const std::uint64_t mask = e.locks != nullptr ? e.locks->mask : 0;
+    const std::uint64_t maskHi = e.locks != nullptr ? e.locks->maskHi : 0; // the GRAIN knobs past slot 63
     const float* values = e.locks != nullptr ? e.locks->values : nullptr;
     const std::uint8_t* change = e.locks != nullptr ? e.locks->change : nullptr;
     switch (e.kind)
     {
         case NoteKind::On:
         {
-            voice::PlaybackParams params = locks_.resolve(base_, mask, values, change);
+            voice::PlaybackParams params = locks_.resolve(base_, mask, values, change, maskHi);
             basePitch_ = params.pitchCents;
             const int slice = resolveSlice(e, mask, values, change);
             if (! applySlice(params, slice))
@@ -164,9 +165,9 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             if (! voice_.mainActive() && numStarts_ == 0)
                 return;
             bank_->trigger(e, e.gate);
-            if (mask != 0)
+            if ((mask | maskHi) != 0)
             {
-                const auto resolved = locks_.resolve(base_, mask, values, change);
+                const auto resolved = locks_.resolve(base_, mask, values, change, maskHi);
                 basePitch_ = resolved.pitchCents;
                 voice_.update(withNoteSlice(resolved));
             }
@@ -179,9 +180,9 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             return;
         case NoteKind::LockOnly:
             bank_->trigger(e, false);
-            if (mask != 0)
+            if ((mask | maskHi) != 0)
             {
-                const auto resolved = locks_.resolve(base_, mask, values, change);
+                const auto resolved = locks_.resolve(base_, mask, values, change, maskHi);
                 basePitch_ = resolved.pitchCents;
                 voice_.update(withNoteSlice(resolved));
             }

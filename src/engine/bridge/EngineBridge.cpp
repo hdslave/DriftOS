@@ -7,6 +7,7 @@
 #include "engine/bridge/TrackExchange.h"
 #include "engine/mod/MotionPlayer.h"
 #include "engine/seq/PatternData.h"
+#include "engine/voice/wave/WaveTable.h"
 #include "engine/scene/SceneImage.h"
 
 namespace engine::bridge
@@ -82,8 +83,10 @@ EngineBridge::~EngineBridge() // rt-ok: message thread (the engine is stopped)
         {
             engine_.setSliceMap(s, t, nullptr);
             engine_.setInstrument(s, t, nullptr);
+            engine_.setWaveTable(s, t, nullptr);
             drop(slices_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
             drop(instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
+            drop(waves_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
         }
     engine_.clearFxPlugins();
     for (auto& scene : fxPlugins_)
@@ -396,6 +399,19 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             e.setSliceMap(s, i, static_cast<const voice::SliceMap*>(m.object));
             return true;
         }
+        case InstallKind::WaveTable:
+        {
+            if (! validScene(s) || i < 0 || i >= kTracks)
+            {
+                retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
+                return true;
+            }
+            if (! swapHeld(waves_[static_cast<std::size_t>(s)][static_cast<std::size_t>(i)], m))
+                return false;
+            const auto* ref = static_cast<const voice::wave::WaveTableRef*>(m.object);
+            e.setWaveTable(s, i, ref != nullptr ? ref->table.get() : nullptr);
+            return true;
+        }
         case InstallKind::Instrument:
         {
             if (! validScene(s) || i < 0 || i >= kTracks)
@@ -476,6 +492,7 @@ bool EngineBridge::applyTrackExchange(Engine& e, const InstallMsg& m) noexcept
     e.exchangeTracks(x->scene, x->a, x->b);
     std::swap(slices_[s][a], slices_[s][b]);
     std::swap(instruments_[s][a], instruments_[s][b]);
+    std::swap(waves_[s][a], waves_[s][b]);
     for (int u = 0; u < fxbank::kInsertUnits; ++u) // the PLUGIN inserts' hosted effects, as the engine's table
         std::swap(fxPlugins_[s][static_cast<std::size_t>(fxbank::insertSlot(x->a, u))],
                   fxPlugins_[s][static_cast<std::size_t>(fxbank::insertSlot(x->b, u))]);

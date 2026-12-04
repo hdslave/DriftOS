@@ -153,6 +153,43 @@ TEST_CASE("voice.int16: the read head at any step reads the window it needs", "[
             }
 }
 
+TEST_CASE("voice.int16: the voices' one sample reader (GRAIN, WAVE tables) reads int16 as its float copy",
+          "[voice][int16][grain]")
+{
+    // readFrames is what the GRAIN cloud and the WAVE table builder read through: signed steps from any position,
+    // whole frames at rate ±1 (the copy) included, every interpolator, mono and stereo.
+    namespace k = engine::voice::kernels;
+    for (const int channels : {1, 2})
+    {
+        const Pair pair(8000, channels, 7u + static_cast<std::uint32_t>(channels));
+        std::mt19937 rng(42);
+        std::uniform_real_distribution<double> at(800.0, 7000.0); // every tap inside the sample at these rates
+        for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Sinc16, InterpolatorKind::Linear})
+            for (const double rate : {1.0, -1.0, 0.5, -0.75, 2.25, -3.0, 11.0})
+                for (int trial = 0; trial < 8; ++trial)
+                {
+                    // half the trials on a whole frame (the unpitched copy at rate ±1)
+                    const double pos = (trial & 1) != 0 ? std::floor(at(rng)) : at(rng);
+                    INFO("channels " << channels << " kind " << static_cast<int>(kind) << " rate " << rate << " pos "
+                                     << pos);
+                    constexpr int m = 64; // lint-ok: the reader's block
+                    std::vector<float> out[2][2];
+                    for (int which = 0; which < 2; ++which)
+                    {
+                        alignas(16) float l[m] = {}, r[m] = {};
+                        float* o[2] = {l, r};
+                        engine::voice::readFrames(which == 0 ? pair.int16.get() : pair.float32.get(), k::toFixed(pos),
+                                                  k::toFixed(rate), kind, o, m);
+                        out[which][0].assign(l, l + m);
+                        out[which][1].assign(r, r + m);
+                    }
+                    CHECK(sameBits(out[0][0], out[1][0]));
+                    if (channels == 2)
+                        CHECK(sameBits(out[0][1], out[1][1]));
+                }
+    }
+}
+
 TEST_CASE("voice.int16: the BROWSE preview voice plays an int16 buffer as its float copy", "[voice][int16]")
 {
     const Pair pair(9000, 2, 5);

@@ -93,16 +93,16 @@ TapSpan tapsOf(InterpolatorKind kind, bool unpitched) noexcept
 // rates take several passes.
 constexpr int kWindow = 512;
 
-void readConverted(const Head& h, Fixed pos, Fixed step, bool unpitched, float* const o[2], int m) noexcept
+void readConverted(const SampleBuffer& b, int ch, InterpolatorKind interp, Fixed pos, Fixed step, bool unpitched,
+                   int dir, float* const o[2], int m) noexcept
 {
-    const int ch = channelsOf(h);
-    if (unpitched && h.dir > 0) // a forward copy converts straight into the output
+    if (unpitched && dir > 0) // a forward copy converts straight into the output
     {
         for (int c = 0; c < ch; ++c)
-            dsp::readFrames(*h.buf, c, kernels::indexOf(pos), m, o[c]);
+            dsp::readFrames(b, c, kernels::indexOf(pos), m, o[c]);
         return;
     }
-    const TapSpan taps = tapsOf(h.interp, unpitched);
+    const TapSpan taps = tapsOf(interp, unpitched);
     const Fixed magnitude = step < 0 ? -step : step;
     const std::int64_t room = kWindow - (taps.hi - taps.lo) - 2; // index span one pass may cover
     const Fixed perPass = 1 + room * kOne / magnitude;           // (k − 1)·|step| ≤ room frames
@@ -115,9 +115,9 @@ void readConverted(const Head& h, Fixed pos, Fixed step, bool unpitched, float* 
         const std::int64_t first = kernels::indexOf(step > 0 ? pos : last) + taps.lo;
         const int len = static_cast<int>(kernels::indexOf(step > 0 ? last : pos) + taps.hi - first + 1);
         for (int c = 0; c < ch; ++c)
-            dsp::readFrames(*h.buf, c, first, len, window[c]);
+            dsp::readFrames(b, c, first, len, window[c]);
         float* dst[2] = {o[0] + done, o[1] + done};
-        interpolate(h.interp, src, ch, len, 0, pos - first * kOne, step, unpitched, h.dir, dst, k);
+        interpolate(interp, src, ch, len, 0, pos - first * kOne, step, unpitched, dir, dst, k);
         pos += static_cast<Fixed>(k) * step;
         done += k;
     }
@@ -130,16 +130,8 @@ void readAt(const Head& h, Fixed d, float* const out[2], int offset, int m) noex
         return;
     const Fixed pos = h.dir > 0 ? d : -d;
     const Fixed step = h.dir > 0 ? h.step : -h.step;
-    const bool unpitched =
-        h.interp == InterpolatorKind::Hermite4 && h.step == kOne && static_cast<std::uint32_t>(pos) == 0;
     float* o[2] = {out[0] + offset, out[1] + offset};
-    if (h.buf->format == dsp::SampleFormat::Int16)
-    {
-        readConverted(h, pos, step, unpitched, o, m);
-        return;
-    }
-    const float* src[2] = {h.buf->floats(0), h.buf->floats(1)};
-    interpolate(h.interp, src, channelsOf(h), h.buf->frames, SampleBuffer::pad, pos, step, unpitched, h.dir, o, m);
+    readFrames(h.buf, pos, step, h.interp, o, m);
 }
 
 // The seam: outgoing at d, crossfaded into its continuation one loop length earlier (or into silence).
@@ -170,6 +162,22 @@ void readSeam(const Head& h, float* const out[2], float* const scratch[2], int o
     }
 }
 } // namespace
+
+void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind interp, float* const out[2],
+                int m) noexcept
+{
+    const int ch = buf->channels >= 2 ? 2 : 1;
+    const int dir = step < 0 ? -1 : 1;
+    const bool unpitched = interp == InterpolatorKind::Hermite4 && (step == kOne || step == -kOne)
+                           && static_cast<std::uint32_t>(pos) == 0; // a whole frame at rate ±1: the drum case
+    if (buf->format == dsp::SampleFormat::Int16)
+    {
+        readConverted(*buf, ch, interp, pos, step, unpitched, dir, out, m);
+        return;
+    }
+    const float* src[2] = {buf->floats(0), buf->floats(1)};
+    interpolate(interp, src, ch, buf->frames, SampleBuffer::pad, pos, step, unpitched, dir, out, m);
+}
 
 void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept
 {
@@ -273,6 +281,24 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
     }
     if (mono)
         std::memcpy(out[1], out[0], static_cast<std::size_t>(n) * sizeof(float));
+}
+
+int skipHead(Head& h, int n) noexcept
+{
+    if (! h.active || n <= 0)
+        return 0;
+    if (h.loop)
+    {
+        wrapLoop(h);
+        h.d += n * h.step;
+        wrapLoop(h);
+        return n;
+    }
+    const int m = framesUntil(h.d, h.stopD, h.step, n);
+    h.d += m * h.step;
+    if (h.d >= h.stopD)
+        h.finished = true;
+    return m;
 }
 
 void applyGain(Head& h, float* const out[2], int n) noexcept

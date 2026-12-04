@@ -29,7 +29,9 @@ constexpr std::string_view kOutputLabels[] = {"--", "OUT1-2", "OUT3-4", "OUT5-6"
                                               "3",  "4",      "5",      "6",      "7",      "8"};
 constexpr std::string_view kHeadphoneLabels[] = {"MASTER", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                                  "3",      "4",      "5",      "6",      "7",      "8"};
-constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO"};
+constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO", "GRAIN", "WAVE"};
+constexpr std::string_view kWaveFrameLabels[] = {"AUTO", "256", "512", "1024", "2048", "4096"};
+constexpr double kStretchCcModes = 2.0; // the last TIME STRETCH mode CC 14 reaches (MASTER TEMPO)
 constexpr std::string_view kCurveLabels[] = {"LINEAR", "CURVE"};
 constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16"};
 constexpr std::string_view kShiftAreaLabels[] = {"BAR", "ALL"};
@@ -381,6 +383,8 @@ double ParamSpec::fromMidi(int cc) const noexcept
     const double c = std::clamp(cc, 0, 127);
     if (id == ParamId::LfoSpeed)
         return c;
+    if (id == ParamId::PlaybackStretch) // CC 14 keeps its three modes (OFF, RESAMPLE, MASTER TEMPO); GRAIN has no CC
+        return clamp(c / 127.0 * kStretchCcModes);
     if (has(kBipolar) && minValue < 0 && maxValue > 0)
         return clamp(c >= 64 ? (c - 64) / 63.0 * maxValue : minValue * (64 - c) / 64.0);
     return clamp(minValue + c / 127.0 * (maxValue - minValue));
@@ -392,7 +396,9 @@ int ParamSpec::toMidi(double v) const noexcept
     if (id == ParamId::LfoSpeed)
         return static_cast<int>(std::lround(model::lfo::extendedSpeed(v) ? 0.0 : v));
     double c;
-    if (has(kBipolar) && minValue < 0 && maxValue > 0)
+    if (id == ParamId::PlaybackStretch)
+        c = std::min(v, kStretchCcModes) / kStretchCcModes * 127;
+    else if (has(kBipolar) && minValue < 0 && maxValue > 0)
         c = v >= 0 ? 64 + v / maxValue * 63 : 64 - v / minValue * 64;
     else
         c = (v - minValue) / (maxValue - minValue) * 127;
