@@ -12,7 +12,7 @@ namespace app
 namespace
 {
 constexpr std::string_view kTypes[] = {"SMPL", "THRU", "MIDI", "AS-1", "PLUG"}; // model::TrackType order
-constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP"};
+constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP", "GRAIN"};
 constexpr std::string_view kLoop = "\xE2\x9F\xB2", kOneShot = "\xE2\x86\x92"; // ⟲ →
 
 std::string_view fileName(std::string_view path) noexcept
@@ -101,6 +101,16 @@ void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
     }
     gui::PlayheadSnapshot ph;
     ph.trackPosition = feed.position;
+    static_assert(gui::GrainMarks::kGrains == engine::voice::ResynthMarks::kGrains);
+    for (std::size_t t = 0; t < ph.grains.size(); ++t)
+    {
+        const auto& from = feed.resynth[t];
+        auto& to = ph.grains[t];
+        to.head = from.head;
+        to.count = from.count;
+        to.pos = from.pos;
+        to.level = from.level;
+    }
     feeds.supply(m, ph);
 }
 } // namespace app

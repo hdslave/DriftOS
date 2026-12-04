@@ -230,3 +230,39 @@ TEST_CASE("labels and ranges are sane", "[params]")
             }
     }
 }
+
+TEST_CASE("TIME STRETCH GRAIN: the fourth mode, CC 14 unchanged, six lockable knobs", "[params][grain]")
+{
+    CHECK(text(ParamId::PlaybackStretch, 3) == "GRAIN");
+    const auto& stretch = params::spec(ParamId::PlaybackStretch);
+    CHECK(stretch.maxValue == 3);
+    // CC 14 keeps its three modes (OFF, RESAMPLE, MASTER TEMPO) over its whole range; GRAIN sends as MASTER TEMPO.
+    CHECK(stretch.fromMidi(0) == 0);
+    CHECK(stretch.fromMidi(32) == 1);
+    CHECK(stretch.fromMidi(64) == 1);
+    CHECK(stretch.fromMidi(127) == 2);
+    CHECK(stretch.toMidi(1) == 64);
+    CHECK(stretch.toMidi(2) == 127);
+    CHECK(stretch.toMidi(3) == 127);
+
+    const ParamId knobs[] = {ParamId::PlaybackGrainJitter, ParamId::PlaybackGrainSpeed,   ParamId::PlaybackGrainSize,
+                             ParamId::PlaybackGrainDensity, ParamId::PlaybackGrainSpray, ParamId::PlaybackGrainSpread};
+    model::Track t;
+    for (int k = 0; k < model::kGrainKnobs; ++k)
+    {
+        const auto& s = params::spec(knobs[k]);
+        INFO(s.key);
+        CHECK(s.group == "GRAIN");
+        CHECK(s.has(params::kLockable));
+        CHECK(s.has(params::kLfoTarget));
+        REQUIRE(s.lockSlot.has_value());
+        CHECK(static_cast<int>(*s.lockSlot) == static_cast<int>(model::LockSlot::GrainJitter) + k);
+        CHECK(s.defaultValue == t.playback.grain[static_cast<std::size_t>(k)]);
+    }
+    CHECK(params::set(t, ParamId::PlaybackGrainSpeed, -100));
+    CHECK(t.playback.grain[1] == -64);
+    CHECK(params::set(t, ParamId::PlaybackGrainDensity, 12.4));
+    CHECK(t.playback.grain[3] == 12);
+    CHECK(params::set(t, ParamId::PlaybackStretch, 3));
+    CHECK(t.playback.stretch == model::StretchMode::Grain);
+}

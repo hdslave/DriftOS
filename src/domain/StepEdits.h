@@ -61,8 +61,10 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 // in the pattern. The number of locks removed (0: no command).
 int clearLocks(edit::CommandBus&, TrackPattern, int slot, int step = -1);
 int clearAllLocks(edit::CommandBus&, TrackPattern);
-// Bit s = lock slot s holds a lock of the track on a step < length; steps: bit n = step n holds one.
-std::uint64_t lockedSlots(const model::Pattern&, int track, std::uint64_t* steps = nullptr) noexcept;
+// Bit s = lock slot s holds a lock of the track on a step < length; steps: bit n = step n holds one; high: bit s − 64
+// = slot s (64–127, the GRAIN knobs) holds one.
+std::uint64_t lockedSlots(const model::Pattern&, int track, std::uint64_t* steps = nullptr,
+                          std::uint64_t* high = nullptr) noexcept;
 
 // The pure rewrites the commands apply (tests, previews).
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;

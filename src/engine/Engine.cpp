@@ -434,7 +434,15 @@ void Engine::accumulateFeed() noexcept
 void Engine::publishFeed() noexcept
 {
     for (int t = 0; t < kTracks; ++t)
+    {
+        const auto& v = sources_.sample(t).voice();
         feedAcc_.position[static_cast<std::size_t>(t)] = sources_.sample(t).playPosition();
+        auto& marks = feedAcc_.resynth[static_cast<std::size_t>(t)];
+        if (v.playMode() == voice::StretchMode::Grain && v.mainActive())
+            v.resynth().marks(marks, v.sample() != nullptr ? v.sample()->frames : 0);
+        else if (marks.head >= 0.0f || marks.count != 0)
+            marks = {};
+    }
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
     {

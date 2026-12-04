@@ -24,6 +24,8 @@ struct Playback // PlaybackData
     StretchMode stretch = StretchMode::Off;
     std::string sample {}; // the pool id of the sample ("" = none)
     bool bypass = false;
+    // TIME STRETCH GRAIN's knobs: JITTER, SPEED (−64…63, 32 = real time), SIZE, DENSITY, SPRAY, SPREAD (0–127).
+    std::array<int, kGrainKnobs> grain {0, 32, 40, 80, 0, 0};
     Unknown unknown {};
     friend bool operator== (const Playback&, const Playback&) = default;
 };

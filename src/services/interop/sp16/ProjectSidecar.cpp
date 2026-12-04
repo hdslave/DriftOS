@@ -107,6 +107,18 @@ void copyTrackExtras(const model::Track& from, model::Track& to, bool envelopeAn
     to.midiScale.drumNotes = from.midiScale.drumNotes;
     if (from.midiScale.type == model::scales::kDrumMap)
         to.midiScale.type = from.midiScale.type;
+    // TIME STRETCH GRAIN: the stock file says Off; the mode and its knobs live here.
+    if (from.playback.stretch == model::StretchMode::Grain)
+        to.playback.stretch = from.playback.stretch;
+    to.playback.grain = from.playback.grain;
+    if (from.lfo.destination.starts_with("playback.grain.")) // a GRAIN knob has no stock LFO destination id
+        to.lfo.destination = from.lfo.destination;
+}
+
+bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
+{
+    return (s >= model::LockSlot::Fx3P1 && s <= model::LockSlot::Fx3P6) ||
+           (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread);
 }
 
 void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAndPressure, bool midiMixer)
@@ -120,7 +132,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, bool envelopeAn
         auto& pattern = to.patterns[i];
         pattern.xfadeB = from.patterns[i].xfadeB;
         for (const auto& lock : from.patterns[i].locks)
-            if ((lock.slot >= model::LockSlot::Fx3P1 && lock.slot <= model::LockSlot::Fx3P6) ||
+            if (nativeLock(lock.slot) ||
                 (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||
                 (envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)))
                 pattern.setLock(lock);

@@ -25,11 +25,14 @@
 // the voice's lane of the engine's StretcherBank (timeRatio = sampleBpm / projectBpm, pitch ±12 st). Without a lane
 // (no bank, backend "none") or while the governor holds new MASTER TEMPO notes, MASTER TEMPO plays as RESAMPLE; a
 // start beyond the block's priming budget waits for the next block. A stretched note's retrigger fade is rendered
-// ahead into the stretch tail (the stretcher cannot be shared with a tail head).
+// ahead into the stretch tail (the stretcher cannot be shared with a tail head). GRAIN (engine/voice/ResynthStage.h)
+// moves the main head at the note's rate (as OFF) without reading it and renders a grain cloud of the region; its
+// retrigger fade is rendered ahead into the stage's tail the same way.
 #pragma once
 
 #include "engine/Block.h"
 #include "engine/mod/ModValue.h"
+#include "engine/voice/ResynthStage.h"
 #include "engine/voice/VoiceHead.h"
 #include "engine/voice/stretch/VoiceStretch.h"
 
@@ -73,6 +76,11 @@ public:
     void stopPlayback(bool loopsOnly) noexcept;            // block start, before new triggers
     void setModCents(int source, float cents) noexcept;   // ModSource index
     void setPitchModulation(const mod::ModValue& modulation) noexcept { pitchModulation_ = modulation; }
+    // The mod matrix's value for GRAIN knob `knob` (0–5: JITTER … SPREAD), applied where the note reads it.
+    void setGrainModulation(int knob, const mod::ModValue& modulation) noexcept
+    {
+        resynth_.setModulation(knob, modulation);
+    }
     float modCents(int source) const noexcept;
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
     // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.
@@ -94,7 +102,7 @@ public:
     // ---- state ----
     bool active() const noexcept // anything sounding
     {
-        return main_.active || tail_.active || cut_.active || stretch_.tailActive();
+        return main_.active || tail_.active || cut_.active || stretch_.tailActive() || resynth_.tailActive();
     }
     bool mainActive() const noexcept { return main_.active; }
     bool deferred() const noexcept { return deferred_; } // a MASTER TEMPO start waits for this block's render
@@ -104,6 +112,7 @@ public:
     std::int64_t position() const noexcept;        // main voice frame, −1 when idle (PLY-045)
     float playPosition() const noexcept;           // position / sample frames (0–1), −1 when idle (PlayheadFeed)
     const SampleBuffer* sample() const noexcept { return sample_; }
+    const ResynthStage& resynth() const noexcept { return resynth_; } // the GRAIN note's state (waveform marks)
     int fadeFrames() const noexcept { return fadeFrames_; } // 2 ms at the engine rate
 
 private:
@@ -142,6 +151,7 @@ private:
     int numEvents_ = 0;
 
     stretch::VoiceStretch stretch_;
+    ResynthStage resynth_;                     // GRAIN
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget

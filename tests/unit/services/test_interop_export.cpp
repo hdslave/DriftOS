@@ -442,6 +442,45 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
 }
 
+TEST_CASE("stock project sidecar: a TIME STRETCH GRAIN track exports as OFF and comes back GRAIN",
+          "[services][interop][sp16x][grain]")
+{
+    auto source = model::newProject();
+    auto& track = source->scenes[0].tracks[3];
+    track.playback.stretch = model::StretchMode::Grain;
+    track.playback.grain = {5, -20, 90, 12, 70, 33};
+    track.lfo.destination = "playback.grain.density";
+    source->scenes[0].patterns[0].setLock({2, 3, model::LockSlot::GrainSize, 100});   // slot 63
+    source->scenes[0].patterns[0].setLock({2, 3, model::LockSlot::GrainSpray, 7});    // slot 65
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("TIME STRETCH GRAIN") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto package = packTree(stock.tree, "GRAIN", {});
+    REQUIRE(package);
+    package.value().projectSidecar = std::move(extra.value());
+    auto zip = writePackage(package.value());
+    REQUIRE(zip);
+    auto reread = readPackage(zip.value());
+    REQUIRE(reread);
+    auto& archived = reread.value();
+    auto project = importOf(archived.project);
+    // The stock file alone: OFF, the knobs at their defaults, no GRAIN lock.
+    CHECK(project->scenes[0].tracks[3].playback.stretch == model::StretchMode::Off);
+    CHECK(project->scenes[0].tracks[3].playback.grain == model::Track {}.playback.grain);
+    CHECK(project->scenes[0].patterns[0].lock(2, 3, model::LockSlot::GrainSize) == nullptr);
+    REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
+    CHECK(project->scenes[0].tracks[3].playback.stretch == model::StretchMode::Grain);
+    CHECK(project->scenes[0].tracks[3].playback.grain == track.playback.grain);
+    CHECK(project->scenes[0].tracks[3].lfo.destination == "playback.grain.density");
+    const auto* size = project->scenes[0].patterns[0].lock(2, 3, model::LockSlot::GrainSize);
+    REQUIRE(size != nullptr);
+    CHECK(size->value == 100);
+    REQUIRE(project->scenes[0].patterns[0].lock(2, 3, model::LockSlot::GrainSpray) != nullptr);
+    // Other tracks keep OFF.
+    CHECK(project->scenes[0].tracks[2].playback.stretch == model::StretchMode::Off);
+}
+
 TEST_CASE("export: third inserts and incompatible bus effects are reported", "[services][interop][fx3]")
 {
     auto p = model::newProject();
@@ -651,6 +690,28 @@ TEST_CASE("Tristan inline envelope and pressure ranges import and round-trip", "
     CHECK(restored->scenes[0].tracks[0].lfo.useAftertouchMappings);
     CHECK(restored->ribbon.aftertouch == project->ribbon.aftertouch);
     CHECK(restored->scenes[0].patterns[0].locks == pattern.locks);
+}
+
+TEST_CASE("Tristan inline GRAIN: the flag and the six knobs import; an LFO aimed at a GRAIN knob keeps it",
+          "[tristan-sidecar][grain]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+        {{"SceneData0", {}, {
+            {"TrackData0", {}, {{"LfoData", {{"grainOn", Var::ofInt(3)}, {"grainScatter", Var::ofInt(12)},
+                                             {"grainScan", Var::ofInt(-90)}, {"grainSize", Var::ofInt(100)},
+                                             {"grainDensity", Var::ofInt(64)}, {"grainSpray", Var::ofInt(300)},
+                                             {"destination2", Var::ofInt(39)}}, {}}}},
+            {"TrackData1", {}, {{"LfoData", {{"grainOn", Var::ofInt(2)}, {"grainSize", Var::ofInt(7)}}, {}}}}}}}};
+    auto project = importOf(stock);
+    REQUIRE(restoreTristanInline(stock, *project) == 3);
+    const auto& t0 = project->scenes[0].tracks[0];
+    CHECK(t0.playback.stretch == model::StretchMode::Grain);
+    CHECK(t0.playback.grain == std::array<int, model::kGrainKnobs> {12, -64, 100, 64, 127, 0}); // clamped; SPREAD default
+    CHECK(t0.lfo.destination2 == "playback.grain.size");
+    // Bit 0 clear: the knobs import, the track keeps its stock TIME STRETCH.
+    const auto& t1 = project->scenes[0].tracks[1];
+    CHECK(t1.playback.stretch == model::StretchMode::Off);
+    CHECK(t1.playback.grain[2] == 7);
 }
 
 TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CCs", "[tristan-sidecar][midi-mix]")

@@ -175,18 +175,26 @@ int clearAllLocks(edit::CommandBus& bus, TrackPattern at)
     return static_cast<int>(n);
 }
 
-std::uint64_t lockedSlots(const model::Pattern& p, int track, std::uint64_t* steps) noexcept
+std::uint64_t lockedSlots(const model::Pattern& p, int track, std::uint64_t* steps, std::uint64_t* high) noexcept
 {
+    constexpr int kWord = 64; // lint-ok: bits of one mask word, not a count
+    static_assert(model::kLockSlotCount <= 2 * kWord, "two words of slot bits");
     const auto t = static_cast<unsigned>(track & (base::kTracks - 1));
-    std::uint64_t slots = 0, at = 0;
+    std::uint64_t slots = 0, upper = 0, at = 0;
     for (const auto& l : p.locks)
         if (l.track == t && l.step < p.length)
         {
-            slots |= std::uint64_t {1} << static_cast<int>(l.slot);
+            const int s = static_cast<int>(l.slot);
+            if (s < kWord)
+                slots |= std::uint64_t {1} << s;
+            else if (s < 2 * kWord)
+                upper |= std::uint64_t {1} << (s - kWord);
             at |= std::uint64_t {1} << l.step;
         }
     if (steps != nullptr)
         *steps = at;
+    if (high != nullptr)
+        *high = upper;
     return slots;
 }
 

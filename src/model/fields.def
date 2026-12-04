@@ -21,6 +21,7 @@ APP_FIELD(Playback, pitchCents, 6, "playback.pitch")
 APP_FIELD(Playback, stretch,    7, "playback.stretch")
 APP_FIELD(Playback, sample,     8, "")
 APP_FIELD(Playback, bypass,     9, "playback.bypass")
+APP_FIELD(Playback, grain,     10, "playback.grain")
 APP_MODEL_END(Playback)
 
 APP_MODEL_STRUCT(AmpEnvelope)

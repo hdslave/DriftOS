@@ -5,7 +5,8 @@
 // Units on the wire (parameter changes and lock values: the ParamSpec units of params/catalogue.def):
 //   playback.start / loopStart / length   frames (exact as float below 2^24 frames)
 //   playback.pitch                        semitones (kPitchCentsPerUnit converts; the voice works in cents)
-//   playback.loop / reverse / bypass      0 / 1;  playback.stretch  0 OFF, 1 RESAMPLE, 2 MASTER TEMPO
+//   playback.loop / reverse / bypass      0 / 1;  playback.stretch  0 OFF, 1 RESAMPLE, 2 MASTER TEMPO, 3 GRAIN
+//   playback.grain.*                      the GRAIN knobs (catalogue units: SPEED −64…63, the others 0–127)
 #pragma once
 
 #include "base/Limits.h"
@@ -13,6 +14,7 @@
 #include "params/Params.h"
 #include "model/PlaybackGrid.h"
 
+#include <array>
 #include <cstdint>
 
 namespace engine::voice
@@ -37,12 +39,15 @@ struct Region // PLY-001: frame positions within the sample; end = start + lengt
     }
 };
 
+inline constexpr int kGrainKnobs = model::kGrainKnobs; // JITTER SPEED SIZE DENSITY SPRAY SPREAD
+
 struct PlaybackParams // [scene][track] block, ParamChange target
 {
     Region region {};
     float pitchCents = 0.0f;
     bool bypass = false;                       // PLY-044: silent, settings kept
-    StretchMode stretch = StretchMode::Off;    // TIME STRETCH: OFF / RESAMPLE / MASTER TEMPO (stretch/StretchMode.h)
+    StretchMode stretch = StretchMode::Off;    // TIME STRETCH: OFF / RESAMPLE / MASTER TEMPO / GRAIN
+    std::array<float, kGrainKnobs> grain {0.0f, 32.0f, 40.0f, 80.0f, 0.0f, 0.0f}; // GRAIN knobs (model::Playback)
 };
 
 // The parameters the voice implements, as one enum for the engine's parameter switch.
@@ -56,6 +61,12 @@ enum class PlaybackField : std::uint8_t
     TimeStretch,
     Reverse,
     Bypass,
+    GrainJitter, // … GrainSpread: grain[0 … 5]
+    GrainSpeed,
+    GrainSize,
+    GrainDensity,
+    GrainSpray,
+    GrainSpread,
     Count // not a playback parameter
 };
 
@@ -89,6 +100,8 @@ constexpr int Start = of(model::LockSlot::Start), LoopStart = of(model::LockSlot
               TimeStretch = of(model::LockSlot::Stretch), Loop = of(model::LockSlot::Loop),
               Reverse = of(model::LockSlot::Reverse);
 constexpr int kPlaybackSlots[] = {Start, LoopStart, Length, Pitch, TimeStretch, Loop, Reverse};
+constexpr int GrainFirst = of(model::LockSlot::GrainJitter); // the GRAIN knobs' slots, knob order (61–66)
+static_assert(of(model::LockSlot::GrainSpread) == GrainFirst + kGrainKnobs - 1, "the GRAIN slots are consecutive");
 } // namespace lockslot
 
 enum class LockChange : std::uint8_t
@@ -103,14 +116,19 @@ enum class LockChange : std::uint8_t
 class PlaybackLocks
 {
 public:
-    // mask: bit s = slot s locked; values / change indexed by slot (LockSet layout); null pointers = no locks.
+    // mask: bit s = slot s locked; maskHi: bit s − 64 = slot s ≥ 64 locked (GRAIN knobs); values / change
+    // indexed by slot (LockSet layout); null pointers = no locks.
     PlaybackParams resolve(const PlaybackParams& base, std::uint64_t mask, const float* values,
-                           const std::uint8_t* change) noexcept;
-    void reset() noexcept { held_ = 0; }
+                           const std::uint8_t* change, std::uint64_t maskHi = 0) noexcept;
+    void reset() noexcept { held_ = heldHi_ = 0; }
     std::uint64_t heldMask() const noexcept { return held_; }
+    std::uint64_t heldMaskHi() const noexcept { return heldHi_; }
 
 private:
-    std::uint64_t held_ = 0;
+    void resolveSlot(PlaybackParams& p, int slot, std::uint64_t locked, std::uint64_t& held, std::uint64_t bit,
+                     const float* values, const std::uint8_t* change) noexcept;
+
+    std::uint64_t held_ = 0, heldHi_ = 0;
     float heldValue_[model::kLockSlotCount] {};
 };
 } // namespace engine::voice

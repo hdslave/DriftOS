@@ -47,11 +47,19 @@ struct MotionPart
     std::array<const params::ParamSpec*, model::kLockSlotCount> bySlot {};
     std::vector<gui::screens::MotionSlot> slots;
     gui::screens::MotionView view;
-    // ADD PARAMETER lanes without a point yet, per (scene, pattern, track) they were added on.
-    std::uint64_t added = 0;
+    // ADD PARAMETER lanes without a point yet, per (scene, pattern, track) they were added on (slots 0–63, 64–127).
+    std::uint64_t added = 0, addedHi = 0;
     int addedAt = -1;
 
     int where() const noexcept { return (sh.scene() * base::kPatterns + sh.pattern()) * base::kTracks + sh.track(); }
+
+    void setAdded(int slot, bool on) noexcept
+    {
+        constexpr int kWord = gui::screens::MotionView::kSlotBits / 2;
+        auto& word = slot < kWord ? added : addedHi;
+        const auto bit = std::uint64_t {1} << (slot % kWord);
+        word = on ? (word | bit) : (word & ~bit);
+    }
 
     const gui::screens::MotionView* fill()
     {
@@ -61,7 +69,9 @@ struct MotionPart
         const int t = sh.track();
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         slots.clear();
+        view.lanes = domain::lockedSlots(pat, t, &view.stepsMask, &view.lanesHi);
         const bool midi = midiType(track.type);
+        const bool grain = track.playback.stretch == model::StretchMode::Grain;
         for (int s = 0; s < model::kLockSlotCount; ++s)
         {
             if (const int unit = model::fxLockUnit(static_cast<model::LockSlot>(s)); unit >= 0)
@@ -87,14 +97,17 @@ struct MotionPart
                                    s <= static_cast<int>(model::LockSlot::Note4);
             if (midiKey != midi || (chordNote && track.type == model::TrackType::As1))
                 continue;
+            if (spec->group == "GRAIN" && ! grain && ! view.lane(s)) // the GRAIN knobs: on GRAIN tracks (or recorded)
+                continue;
             slots.push_back({s, spec->key, spec->group});
         }
         view.length = pat.length;
-        view.lanes = domain::lockedSlots(pat, t, &view.stepsMask);
         if (addedAt != where())
-            added = 0, addedAt = where();
+            added = 0, addedHi = 0, addedAt = where();
         added &= ~view.lanes; // a lane with a point is a recorded lane
+        addedHi &= ~view.lanesHi;
         view.added = added;
+        view.addedHi = addedHi;
         view.slots = slots;
         view.playStep = sh.playStep(pat.length);
         return &view;
@@ -110,7 +123,7 @@ struct MotionPart
         const auto w = at(track);
         domain::clearAllLocks(sh.bus(), w);
         if (w.track == sh.track())
-            added = 0;
+            added = 0, addedHi = 0;
     }
 
     bool recordedLanes(int t)
@@ -186,14 +199,14 @@ void registerMotion(UiRouter& r, Shared& sh)
     r.addCommand("motion.clear", [part](const gui::UiCommand& c) {
         domain::clearLocks(part->sh.bus(), part->at(c.a), c.b);
         if (c.b >= 0 && c.b < model::kLockSlotCount)
-            part->added &= ~(std::uint64_t {1} << c.b);
+            part->setAdded(c.b, false);
         return true;
     });
     r.addCommand("motion.addLane", [part](const gui::UiCommand& c) {
         if (c.b < 0 || c.b >= model::kLockSlotCount)
             return false;
         part->fill(); // the lane list of the current selection
-        part->added |= std::uint64_t {1} << c.b;
+        part->setAdded(c.b, true);
         return true;
     });
     r.addCommand("motion.confirmClearAll", [part](const gui::UiCommand& c) {

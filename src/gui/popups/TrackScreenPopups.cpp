@@ -246,10 +246,9 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     ListRequest req;
     req.title = s.title;
     req.grouped = true;
-    const std::uint64_t taken = v->lanes | v->added;
     for (const auto& slot : v->slots)
     {
-        if ((taken >> slot.slot & 1u) != 0)
+        if (v->lane(slot.slot) || v->isAdded(slot.slot))
             continue;
         std::string_view label = slot.key;
         if (const auto* p = params::find(slot.key))

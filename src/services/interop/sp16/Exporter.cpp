@@ -259,9 +259,12 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         const bool longForm = orig.playback && orig.playback->stretchMode &&
                               (*orig.playback->stretchMode == "MasterTempo" || *orig.playback->stretchMode == "Resample");
         const auto s = in.playback.stretch;
-        pb.stretchMode = s == model::StretchMode::Off            ? std::string("Off")
+        pb.stretchMode = s == model::StretchMode::Off || s == model::StretchMode::Grain ? std::string("Off")
                          : s == model::StretchMode::MasterTempo ? std::string(longForm ? "MasterTempo" : "MT")
                                                                 : std::string(longForm ? "Resample" : "RS");
+        if (s == model::StretchMode::Grain)
+            c.lost(path + kArrow + "PlaybackData.stretchMode", "GRAIN", "Off", "TIME STRETCH GRAIN uses the native sidecar",
+                   As);
     }
     pb.bypass = in.playback.bypass;
     if (in.playback.sample.empty())

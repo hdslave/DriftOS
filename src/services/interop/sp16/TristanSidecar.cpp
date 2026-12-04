@@ -237,6 +237,12 @@ std::string modulationTarget(int id)
         case 32: return "send.amount";
         case 35: return "env.decay";
         case 36: return "env.sustain";
+        case 37: return "playback.grain.jitter"; // 37–42: SP-16 APP's GRAIN knobs, knob order
+        case 38: return "playback.grain.speed";
+        case 39: return "playback.grain.size";
+        case 40: return "playback.grain.density";
+        case 41: return "playback.grain.spray";
+        case 42: return "playback.grain.spread";
         default: break;
     }
     const auto slot = id / 100;
@@ -444,6 +450,23 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             if (track.type == model::TrackType::Sample && integer(lfo, "atDestination") != 0)
             {
                 track.lfo.useAftertouchMappings = true;
+                ++applied;
+            }
+            if (property(lfo, "grainOn") != nullptr) // TIME STRETCH GRAIN: SP-16 APP keeps it on LfoData
+            {
+                // grainOn bit 0 = the track plays GRAIN; the knobs in SP-16 APP's order (its SCATTER is JITTER, its
+                // SCAN is SPEED). The stock TIME STRETCH of such a track reads Off.
+                constexpr std::string_view kGrainProps[] = {"grainScatter", "grainScan",  "grainSize",
+                                                            "grainDensity", "grainSpray", "grainSpread"};
+                static_assert(std::size(kGrainProps) == model::kGrainKnobs);
+                for (std::size_t k = 0; k < std::size(kGrainProps); ++k)
+                    if (property(lfo, kGrainProps[k]) != nullptr)
+                    {
+                        const bool speed = k == 1; // −64 … 63, the others 0 … 127
+                        track.playback.grain[k] = std::clamp(integer(lfo, kGrainProps[k]), speed ? -64 : 0, speed ? 63 : 127);
+                    }
+                if ((integer(lfo, "grainOn") & 1) != 0)
+                    track.playback.stretch = model::StretchMode::Grain;
                 ++applied;
             }
             if (property(lfo, "destination2") != nullptr)

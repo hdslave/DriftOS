@@ -137,3 +137,23 @@ TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the tra
     REQUIRE(bus.undo());
     CHECK(bus.project().scenes[1].patterns[2] == before);
 }
+
+TEST_CASE("domain: MOTION lanes past slot 63 (the GRAIN knobs) go to the second word", "[domain][grain]")
+{
+    edit::CommandBus bus;
+    pat(bus).setLock({2, 5, model::LockSlot::GrainSize, 90.0, {}});   // slot 63: first word
+    pat(bus).setLock({4, 5, model::LockSlot::GrainSpread, 10.0, {}});  // slot 66: second word
+    pat(bus).setLock({4, 5, model::LockSlot::Volume, 1.0, {}});
+    std::uint64_t steps = 0, high = 0;
+    const auto lanes = domain::lockedSlots(pat(bus), 5, &steps, &high);
+    constexpr int kWord = 64; // the slots of one mask word
+    CHECK(lanes == ((std::uint64_t {1} << static_cast<int>(model::LockSlot::GrainSize))
+                    | (std::uint64_t {1} << static_cast<int>(model::LockSlot::Volume))));
+    CHECK(high == (std::uint64_t {1} << (static_cast<int>(model::LockSlot::GrainSpread) - kWord)));
+    CHECK(steps == ((std::uint64_t {1} << 2) | (std::uint64_t {1} << 4)));
+    // Without the out-parameter the first word is unchanged (a caller of slots 0–63 only).
+    CHECK(domain::lockedSlots(pat(bus), 5) == lanes);
+    const int spread = static_cast<int>(model::LockSlot::GrainSpread);
+    CHECK(domain::clearLocks(bus, kAt, spread) == 1);
+    CHECK(bus.project().scenes[1].patterns[2].lock(4, 5, model::LockSlot::GrainSpread) == nullptr);
+}

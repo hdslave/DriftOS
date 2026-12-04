@@ -7,6 +7,9 @@
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
+//   engine_16_grain            16 TIME STRETCH GRAIN voices at the default knobs (a voice = (this − empty) / 16)
+//   engine_16_grain_dense      the same with every grain busy: SIZE and DENSITY at 127, SPREAD 127 (no grain reads
+//                              at the sample's own rate, so none takes the copy path), SPRAY 64
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
@@ -259,6 +262,48 @@ BENCH(engine_16_master_tempo, 400000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+namespace
+{
+// TIME STRETCH GRAIN: the cloud renders up to 8 grains per voice through the voice's own reader.
+void grainVoices(bench::State& state, bool dense)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        if (dense)
+            for (int t = 0; t < base::kTracks; ++t)
+            {
+                b.setParam(ParamId::PlaybackGrainSize, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackGrainDensity, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackGrainSpread, trackScope(t), 127.0f);
+                b.setParam(ParamId::PlaybackGrainSpray, trackScope(t), 64.0f);
+            }
+        voices(*e, b, buf, 3, io);
+        for (int i = 0; i < 400; ++i) // past the first grains' start: the cloud at its steady overlap
+            e->process(io.io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+} // namespace
+
+BENCH(engine_16_grain, 400000)
+{
+    grainVoices(state, false);
+}
+
+BENCH(engine_16_grain_dense, 600000)
+{
+    grainVoices(state, true);
 }
 
 BENCH(bridge_drain_512, 60000)

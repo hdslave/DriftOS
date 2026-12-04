@@ -129,7 +129,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     homeLabel(s.typeBadge, strip);
     if (s.typeBadge == "SMPL")
     {
-        const bool stretchOn = s.stretchBadge == "M.TMP" || s.stretchBadge == "RSMPL";
+        const bool stretchOn = s.stretchBadge != "OFF" && ! s.stretchBadge.empty();
         const auto off = s.muted ? theme::withOpacity(p.borderStrong, 0.5f) : p.borderStrong;
         homeLabel(s.stretchBadge, stretchOn ? strip : off);
         playbackBadge(dl, {x, chip.y, r.right() - kHomeInset - x, chip.h}, strip, p.onAccent, s.loopGlyph);

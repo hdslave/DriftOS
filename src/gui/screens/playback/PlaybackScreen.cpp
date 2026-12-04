@@ -2,6 +2,9 @@
 // rail+content, context bar trackContext (BACK + track box). WaveformEditor + OverviewStrip + ZoomGauge of the
 // selected track's sample; rail SET SLICE · SET SCALE · REVERSE · GRID SNAP; strip PITCH, START, LOOP START, LENGTH,
 // LOOP, TRIGGER MODE (the voice parameters).
+//   - TIME STRETCH GRAIN: SHIFT shows the GRAIN page (JITTER, SPEED, SIZE, DENSITY, SPRAY, SPREAD; lockable while a
+//     step is held, like the other columns), and the waveform shows the sounding note's grains (amber, by their
+//     window) and the cloud's position.
 //   - START / LOOP START / LENGTH are always stored in sample frames (the engine's unit); END = START + LENGTH.
 //     GRID SNAP snaps a dragged START / LOOP START / END flag to the drawn slice grid (the equal grid of N =
 //     gridCount, or the moved / added points, SLC-011), PLY-004.
@@ -37,6 +40,16 @@ using Kind = hal::ControlEvent::Kind;
 constexpr std::string_view kCursorIds[] = {"playback.start", "playback.loopStart", "playback.length"};
 constexpr int kMaxSlices = base::kStepsPerPattern; // SET SLICE: up to 64 slices (SLC-001)
 constexpr float kV1FrameSpan = 16777215.0f;         // 2^24 − 1
+constexpr float kStretchGrain = 3.0f;                // playback.stretch: GRAIN
+// The strip of a GRAIN track: the screen's columns, and the GRAIN page under SHIFT.
+constexpr std::array<std::string_view, base::kKnobs> kPlaybackColumns {
+    "playback.pitch", "playback.start", "playback.loopStart", "playback.length", "playback.loop", "track.triggerMode"};
+constexpr StripSpec kGrainStrip {"PLAYBACK",
+                                 kPlaybackColumns,
+                                 0,
+                                 {"playback.grain.jitter", "playback.grain.speed", "playback.grain.size",
+                                  "playback.grain.density", "playback.grain.spray", "playback.grain.spread"},
+                                 "GRAIN"};
 
 class PlaybackBody final : public Widget, public RailOwner, public StripOwner
 {
@@ -45,7 +58,7 @@ public:
     // track's sample instead.
     long long stripSteps(int column0, const ColumnSpec& spec, bool fine) const override
     {
-        if (column0 < 1 || column0 > 3 || host_ == nullptr)
+        if (column0 < 1 || column0 > 3 || host_ == nullptr || grainPage())
             return -1;
         if (fine || ! (spec.coarseStep > 0))
             return 0;
@@ -57,13 +70,16 @@ public:
     // range) while v2 stores up to 2·10^9 frames: a display-only copy of the column's spec, turns keep the catalogue's.
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
-        if (column0 < 1 || column0 > 3 || c.spec == nullptr)
+        if (column0 < 1 || column0 > 3 || c.spec == nullptr || grainPage())
             return;
         auto& shown = shownSpecs_[static_cast<std::size_t>(column0 - 1)];
         shown = *c.spec;
         shown.maxValue = std::min(shown.maxValue, kV1FrameSpan);
         c.spec = &shown;
     }
+
+    // A GRAIN track's strip has the GRAIN page under SHIFT.
+    const StripSpec* contextualStrip() const override { return grainTrack() ? &kGrainStrip : nullptr; }
 
     // The rail (SET SLICE · SET SCALE · REVERSE · GRID SNAP) is the shell's; the rotary zooms the waveform (UI-237), so
     // the rail gets the focus with SHIFT + push (Shell) and turning past GRID SNAP returns it here.
@@ -110,6 +126,20 @@ public:
         m.loopStart = std::min(m.loopStart, std::max<std::int64_t>(m.start, m.end - 1));
         const float pos = h.feeds().position(t);
         m.play = pos >= 0 && m.frames > 0 ? static_cast<std::int64_t>(pos * static_cast<float>(m.frames)) : -1;
+        if (const auto& g = h.feeds().grains(t); g.head >= 0 && m.frames > 0) // the GRAIN note's cloud
+        {
+            const auto frames = static_cast<double>(m.frames);
+            const int n = std::clamp(g.count, 0, GrainMarks::kGrains);
+            for (int i = 0; i < n; ++i)
+            {
+                grainFrames_[static_cast<std::size_t>(i)] =
+                    static_cast<std::int64_t>(static_cast<double>(g.pos[static_cast<std::size_t>(i)]) * frames);
+                grainLevels_[static_cast<std::size_t>(i)] = g.level[static_cast<std::size_t>(i)];
+            }
+            m.grainFrames = {grainFrames_.data(), static_cast<std::size_t>(n)};
+            m.grainLevels = {grainLevels_.data(), static_cast<std::size_t>(n)};
+            m.cloudHead = static_cast<std::int64_t>(static_cast<double>(g.head) * frames);
+        }
         // Active cursor: the value that changed last (UID-704).
         const float now[3] = {vs, vl, vn};
         for (int k = 0; k < 3; ++k)
@@ -166,6 +196,13 @@ public:
     }
 
 private:
+    bool grainTrack() const noexcept
+    {
+        return host_ != nullptr &&
+               trackParam(*host_, "playback.stretch", host_->state().selectedTrack) == kStretchGrain;
+    }
+    bool grainPage() const noexcept { return host_ != nullptr && host_->state().shift && grainTrack(); }
+
     static std::int64_t toFrames(float v, const WaveformModel& m) noexcept
     {
         return std::clamp<std::int64_t>(static_cast<std::int64_t>(v), 0, m.frames);
@@ -274,6 +311,8 @@ private:
     mutable SampleView view_ {};
     mutable std::array<std::int64_t, kMaxSlices + 1> points_ {};
     mutable std::array<ColumnSpec, 3> shownSpecs_ {};
+    mutable std::array<std::int64_t, GrainMarks::kGrains> grainFrames_ {};
+    mutable std::array<float, GrainMarks::kGrains> grainLevels_ {};
     mutable float last_[3] = {0, 0, 0};
     mutable bool seen_ = false;
     mutable int active_ = 0;
@@ -299,8 +338,6 @@ void registerPlayback(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = kPlaybackRail,
                             .bodyComponent = "WaveformEditor",
-                            .strip = {"PLAYBACK",
-                                      {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
-                                       "playback.loop", "track.triggerMode"}}});
+                            .strip = {"PLAYBACK", kPlaybackColumns}});
 }
 } // namespace gui::screens

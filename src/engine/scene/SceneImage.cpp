@@ -56,6 +56,9 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     p.pitchCents = static_cast<float>(t.playback.pitchCents);
     p.bypass = t.playback.bypass;
     p.stretch = t.playback.stretch;
+    for (int k = 0; k < voice::kGrainKnobs; ++k) // through setField: the knob's range
+        voice::setField(p, static_cast<voice::PlaybackField>(static_cast<int>(voice::PlaybackField::GrainJitter) + k),
+                        static_cast<float>(t.playback.grain[static_cast<std::size_t>(k)]));
 
     auto& e = im.env;
     e.attack = clampTo<std::uint8_t>(t.ampEnv.attack * kEnvAttackMax, 0, kEnvAttackMax);

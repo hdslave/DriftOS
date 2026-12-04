@@ -226,6 +226,49 @@ TEST_CASE("perf.retrig: the step's locks are copied, so repeats outlive the patt
     }
 }
 
+TEST_CASE("perf.retrig: repeats keep the locks of slots past 63 (LockSet's second word: the GRAIN knobs)",
+          "[perf][retrig][grain]")
+{
+    RetriggerScheduler s;
+    std::vector<float> values(model::kLockSlotCount, 0.0f);
+    std::vector<std::uint8_t> change(model::kLockSlotCount, 0);
+    const int size = static_cast<int>(model::LockSlot::GrainSize), spread = static_cast<int>(model::LockSlot::GrainSpread);
+    REQUIRE(size < LockSet::kWordSlots);
+    REQUIRE(spread >= LockSet::kWordSlots);
+    values[static_cast<std::size_t>(size)] = 99.0f;
+    values[static_cast<std::size_t>(spread)] = 55.0f;
+    values[seq::kLockSlotRetrigCount] = 3.0f;
+    change[static_cast<std::size_t>(spread)] = 1; // Hold
+    LockSet set {0, values.data(), change.data(), 0};
+    set.set(size);
+    set.set(spread);
+    set.set(seq::kLockSlotRetrigCount);
+    NoteEvent e {};
+    e.track = 2;
+    e.velocity = 127;
+    e.kind = NoteKind::On;
+    e.source = NoteSource::Sequencer;
+    e.locks = &set;
+    s.onStep(e, {3, 0}, 2000.0, 0);
+    values.assign(values.size(), -1.0f);
+    change.assign(change.size(), 9);
+    Recorder r;
+    drain(s, r);
+    REQUIRE(r.events.size() == 2u);
+    for (const auto& ev : r.events)
+    {
+        REQUIRE(ev.locks != nullptr);
+        CHECK(ev.locks->maskHi == set.maskHi);
+        float v = 0.0f;
+        CHECK(ev.locks->get(size, v));
+        CHECK(v == 99.0f);
+        CHECK(ev.locks->get(spread, v));
+        CHECK(v == 55.0f);
+        CHECK(ev.locks->change[spread] == 1);
+        CHECK_FALSE(ev.locks->get(static_cast<int>(model::LockSlot::GrainJitter), v));
+    }
+}
+
 TEST_CASE("perf.retrig: emitUntil stops before a frame; 16 tracks x 15 repeats in one block, no allocation",
           "[perf][retrig]")
 {

@@ -988,7 +988,7 @@ private:
         dl.text(r.x + 24, cy, Align::Left, TextStyleId::Label, p.text1, "MOTION");
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
-        const int params = mv != nullptr ? std::popcount(mv->lanes) : 0;
+        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) : 0;
         const std::uint64_t stepMask = mv == nullptr ? 0
                                        : length >= base::kStepsPerPattern ? mv->stepsMask
                                                       : mv->stepsMask & ((std::uint64_t {1} << length) - 1);

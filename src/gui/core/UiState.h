@@ -24,7 +24,7 @@ struct TrackSummary
     std::string_view ownName{};                  // the track's own name (TRACK NAME, freesp16); empty = none
     std::string_view sampleName{};               // the sample / source name (shown after an own name)
     std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / AS-1
-    std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP
+    std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP / GRAIN
     std::string_view loopGlyph = "\xE2\x86\x92"; // → one shot (home.md "Tile status glyphs")
     bool hasContent = false;
     bool muted = false, soloed = false, missing = false;

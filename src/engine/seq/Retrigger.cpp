@@ -34,18 +34,21 @@ std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec
 
     // The step's locks, copied (its LockSet lives in a pattern object that may be retired before the last repeat).
     p.hasLocks = false;
-    if (step.locks != nullptr && step.locks->values != nullptr && step.locks->mask != 0)
+    if (step.locks != nullptr && step.locks->values != nullptr && step.locks->any())
     {
         Locks& l = locks_[static_cast<std::size_t>(t)];
-        const std::uint64_t mask = kRetrigLockSlots >= 64 ? step.locks->mask
-                                                          : step.locks->mask & ((std::uint64_t {1} << kRetrigLockSlots) - 1);
-        for (std::uint64_t m = mask; m != 0; m &= m - 1)
-        {
-            const int s = __builtin_ctzll(m);
-            l.values[static_cast<std::size_t>(s)] = step.locks->values[s];
-            l.change[static_cast<std::size_t>(s)] = step.locks->change != nullptr ? step.locks->change[s] : 0;
-        }
-        l.set = notes::LockSet {mask, l.values.data(), l.change.data()};
+        constexpr int kWord = notes::LockSet::kWordSlots;
+        static_assert(kRetrigLockSlots > kWord && kRetrigLockSlots < 2 * kWord, "the copy below takes both words");
+        const std::uint64_t mask = step.locks->mask;
+        const std::uint64_t maskHi = step.locks->maskHi & ((std::uint64_t {1} << (kRetrigLockSlots - kWord)) - 1);
+        for (int word = 0; word < 2; ++word)
+            for (std::uint64_t m = word == 0 ? mask : maskHi; m != 0; m &= m - 1)
+            {
+                const int s = __builtin_ctzll(m) + word * kWord;
+                l.values[static_cast<std::size_t>(s)] = step.locks->values[s];
+                l.change[static_cast<std::size_t>(s)] = step.locks->change != nullptr ? step.locks->change[s] : 0;
+            }
+        l.set = notes::LockSet {mask, l.values.data(), l.change.data(), maskHi};
         p.hasLocks = true;
     }
     active_ = static_cast<std::uint16_t>(active_ | (1u << t));
@@ -61,7 +64,7 @@ void RetriggerScheduler::exchangeTracks(int a, int b) noexcept
     std::swap(pending_[i], pending_[j]);
     std::swap(locks_[i], locks_[j]);
     for (auto* l : {&locks_[i], &locks_[j]}) // each set points into its own copy
-        l->set = notes::LockSet {l->set.mask, l->values.data(), l->change.data()};
+        l->set = notes::LockSet {l->set.mask, l->values.data(), l->change.data(), l->set.maskHi};
     active_ = exchangeBits(active_, a, b);
 }
 } // namespace engine::seq

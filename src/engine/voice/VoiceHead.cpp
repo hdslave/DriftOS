@@ -58,22 +58,8 @@ void readAt(const Head& h, Fixed d, float* const out[2], int offset, int m) noex
 {
     const Fixed pos = h.dir > 0 ? d : -d;
     const Fixed step = h.dir > 0 ? h.step : -h.step;
-    const int ch = channelsOf(h);
-    const float* const* src = h.buf->ch;
     float* o[2] = {out[0] + offset, out[1] + offset};
-    switch (h.interp)
-    {
-        case InterpolatorKind::Sinc16:
-            kernels::sinc16Checked(src, ch, h.buf->frames, SampleBuffer::pad, pos, step, o, m);
-            break;
-        case InterpolatorKind::Linear: kernels::scalar::linear(src, ch, pos, step, o, m); break;
-        case InterpolatorKind::Hermite4:
-            if (h.step == kOne && static_cast<std::uint32_t>(pos) == 0)
-                kernels::copy(src, ch, kernels::indexOf(pos), h.dir, o, m); // unpitched: the common drum case
-            else
-                kernels::hermite4(src, ch, pos, step, o, m);
-            break;
-    }
+    readFrames(h.buf, pos, step, h.interp, o, m);
 }
 
 // The seam: outgoing at d, crossfaded into its continuation one loop length earlier (or into silence).
@@ -104,6 +90,26 @@ void readSeam(const Head& h, float* const out[2], float* const scratch[2], int o
     }
 }
 } // namespace
+
+void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind interp, float* const out[2],
+                int m) noexcept
+{
+    const int ch = buf->channels >= 2 ? 2 : 1;
+    const float* const* src = buf->ch;
+    switch (interp)
+    {
+        case InterpolatorKind::Sinc16:
+            kernels::sinc16Checked(src, ch, buf->frames, SampleBuffer::pad, pos, step, out, m);
+            break;
+        case InterpolatorKind::Linear: kernels::scalar::linear(src, ch, pos, step, out, m); break;
+        case InterpolatorKind::Hermite4:
+            if ((step == kOne || step == -kOne) && static_cast<std::uint32_t>(pos) == 0)
+                kernels::copy(src, ch, kernels::indexOf(pos), step > 0 ? 1 : -1, out, m); // unpitched: the drum case
+            else
+                kernels::hermite4(src, ch, pos, step, out, m);
+            break;
+    }
+}
 
 void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept
 {
@@ -207,6 +213,24 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
     }
     if (mono)
         std::memcpy(out[1], out[0], static_cast<std::size_t>(n) * sizeof(float));
+}
+
+int skipHead(Head& h, int n) noexcept
+{
+    if (! h.active || n <= 0)
+        return 0;
+    if (h.loop)
+    {
+        wrapLoop(h);
+        h.d += n * h.step;
+        wrapLoop(h);
+        return n;
+    }
+    const int m = framesUntil(h.d, h.stopD, h.step, n);
+    h.d += m * h.step;
+    if (h.d >= h.stopD)
+        h.finished = true;
+    return m;
 }
 
 void applyGain(Head& h, float* const out[2], int n) noexcept
