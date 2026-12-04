@@ -17,13 +17,14 @@ TEST_CASE("lock ends: STEP / LATCH / RING are Revert / Hold / Ring; Glide reads 
     CHECK(le::of(LockChange::Glide) == le::kLatch);
 }
 
-TEST_CASE("lock ends: the mixer locks and the insert knobs take STEP and LATCH, the others none", "[model][lockend]")
+TEST_CASE("lock ends: the mixer locks take STEP and LATCH, the insert knobs also RING, the others none",
+          "[model][lockend]")
 {
     constexpr unsigned stepLatch = 1u << le::kStep | 1u << le::kLatch;
-    for (const auto s : {LockSlot::Volume, LockSlot::Pan, LockSlot::SendAmount, LockSlot::Mute, LockSlot::Fx1P1,
-                         LockSlot::Fx2P6, LockSlot::Fx3P3})
+    for (const auto s : {LockSlot::Volume, LockSlot::Pan, LockSlot::SendAmount, LockSlot::Mute})
         CHECK(le::modes(s) == stepLatch);
+    for (const auto s : {LockSlot::Fx1P1, LockSlot::Fx2P6, LockSlot::Fx3P3})
+        CHECK(le::modes(s) == (stepLatch | 1u << le::kRing));
     for (const auto s : {LockSlot::Pitch, LockSlot::Start, LockSlot::Slice, LockSlot::Probability, LockSlot::LfoSpeed})
         CHECK(le::modes(s) == 0u);
-    CHECK_FALSE(le::kRingPlays);
 }

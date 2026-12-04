@@ -5,7 +5,8 @@
 // Fx1P1…Fx1P6 / Fx2P1…Fx2P6, 0–1 knob fractions) or the stored value, so unlocked FX parameters snap back (FX-079).
 // The model does not record the effect type a lock was made for yet (FX-080): a lock applies to the type in the slot.
 // A lock whose change is Hold (LATCH in the UI; Glide plays as Hold) sets its hold bit: the bank keeps it through the
-// following unlocked steps (FxSlotBank::applyStepLocks).
+// following unlocked steps (FxSlotBank::applyStepLocks). A Ring lock (RING) sets its ring bit: the effect's tail rings
+// on with the locked values when it ends.
 //
 // Bank: engine::fxbank::FxSlotBank (slot(s).pending(), applyStepLocks); a template so the sequencer does not depend on
 // the bank's header and tests can pass a recorder.
@@ -41,7 +42,10 @@ inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks, int type0, i
             if (! locks->get(slot, l.value[u][k]))
                 continue;
             l.mask[u] = static_cast<std::uint8_t>(l.mask[u] | (1u << k));
-            if (locks->change != nullptr && locks->change[slot] != 0) // 1 Hold, 2 Glide (held)
+            const std::uint8_t change = locks->change != nullptr ? locks->change[slot] : 0;
+            if (change == static_cast<std::uint8_t>(model::LockChange::Ring))
+                l.ring[u] = static_cast<std::uint8_t>(l.ring[u] | (1u << k));
+            else if (change != 0) // 1 Hold, 2 Glide (held)
                 l.hold[u] = static_cast<std::uint8_t>(l.hold[u] | (1u << k));
         }
     return l;

@@ -1,6 +1,6 @@
 // Lock end modes in the app (model/LockEnds.h, after tristantinus's SP-16 APP): with a step held, a tap on a locked
-// column of the strip cycles its lock between STEP and LATCH (one undo step each), the strip tags a LATCH lock, a knob
-// edit keeps the mode; the catalogue's mixer locks and the insert knobs take modes, the other locks do not.
+// column of the strip cycles its lock (the mixer's STEP ↔ LATCH, an insert knob's STEP → LATCH → RING; one undo step
+// each), the strip tags a LATCH lock, a knob edit keeps the mode; the other locks take no modes.
 #include "app/GuiHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -25,6 +25,7 @@ namespace L = gui::layout;
 namespace
 {
 constexpr unsigned kStepLatch = 1u << gui::ParamSource::kLockStep | 1u << gui::ParamSource::kLockLatch;
+constexpr unsigned kStepLatchRing = kStepLatch | 1u << gui::ParamSource::kLockRing;
 
 struct Rig
 {
@@ -125,9 +126,11 @@ TEST_CASE("lock ends in the app: a held step's tap on a locked column cycles STE
     r.ev(Kind::Release, Control::Step3, 0);
     REQUIRE(r.bus.undo()); // the last tap
     CHECK(r.change(2, model::LockSlot::Volume) == model::LockChange::Hold);
+    values.setLockEnd(volume, 0, 3, gui::ParamSource::kLockRing); // the mixer's locks have no RING: refused
+    CHECK(r.change(2, model::LockSlot::Volume) == model::LockChange::Hold);
 }
 
-TEST_CASE("lock ends in the app: an insert knob's lock is STEP or LATCH; held steps follow the first one's",
+TEST_CASE("lock ends in the app: an insert knob's lock cycles STEP, LATCH and RING; held steps follow the first one's",
           "[app][lockend]")
 {
     Area a;
@@ -140,7 +143,7 @@ TEST_CASE("lock ends in the app: an insert knob's lock is STEP or LATCH; held st
     REQUIRE(a.router.command({"fx.select", 0, 0, delay}));
     auto& values = a.router.values();
     constexpr std::string_view time = "fx1.delay.time";
-    CHECK(values.lockEnds(time) == kStepLatch);
+    CHECK(values.lockEnds(time) == kStepLatchRing);
     const auto change = [&](int step0) {
         const auto* l = a.bus.project().scenes[0].patterns[0].lock(step0, 0, model::LockSlot::Fx1P1);
         REQUIRE(l != nullptr);
@@ -156,10 +159,12 @@ TEST_CASE("lock ends in the app: an insert knob's lock is STEP or LATCH; held st
     values.setLock(time, 0, 3, 0.6f); // a value edit keeps it
     CHECK(change(2) == model::LockChange::Hold);
     values.setLockEnd(time, 0, 5, gui::ParamSource::kLockStep);
-    CHECK(values.cycleLockEnd(time, 0, held)); // step 3 decides: LATCH → STEP for both
+    CHECK(values.cycleLockEnd(time, 0, held)); // step 3 decides: LATCH → RING for both
+    CHECK(change(2) == model::LockChange::Ring);
+    CHECK(change(4) == model::LockChange::Ring);
+    CHECK(values.lockEndOf(time, 0, 3) == gui::ParamSource::kLockRing);
+    CHECK(values.cycleLockEnd(time, 0, held)); // RING → STEP
     CHECK(change(2) == model::LockChange::Revert);
     CHECK(change(4) == model::LockChange::Revert);
-    values.setLockEnd(time, 0, 3, gui::ParamSource::kLockRing); // not offered yet: refused
-    CHECK(change(2) == model::LockChange::Revert);
     CHECK_FALSE(values.cycleLockEnd(time, 0, 1u << 6)); // no lock on the held step
 }

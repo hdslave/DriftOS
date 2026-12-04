@@ -13,6 +13,10 @@
 //                            glides they start and one glide step (lock end modes; the worst case, not a common one).
 //                            Its budget is an estimate with headroom (3–4 k on an arm64 host container), not a unit
 //                            measurement
+//   fx_bank_ring_{live,tail} one track's FX1 DELAY through the bank, without and with a RING tail ringing (FEEDBACK 1,
+//                            re-thrown when the tail reaches its limit): the tail's cost is the difference. Budgets:
+//                            the insert envelope (8 k) and two instances of it (16 k), estimates, not unit
+//                            measurements (about 170 and 390 on an arm64 host container)
 #include "bench/harness/Bench.h"
 
 #include "dsp/DelayLine.h"
@@ -381,6 +385,62 @@ BENCH(fx_bank_lock_ends, 60000)
         bank->beginBlock(ctx, false);
         bench::doNotOptimize(bank->glideMask(0));
     });
+}
+
+// One track's FX1 DELAY in a bank (FEEDBACK 1, MIX 0), and with `tail` a RING throw on MIX ringing out.
+void ringBench(bench::State& state, bool tail)
+{
+    auto bank = std::make_unique<engine::fxbank::FxSlotBank>();
+    bank->build(::fx::EffectRegistry::builtin(), {});
+    bank->prepare(44100.0, N);
+    const int delay = ::fx::typeIndexOf(bank->types(::fx::SlotKind::Insert), "delay");
+    constexpr int track = 0, kFeedback = 1, kMix = 5;
+    const int s = engine::fxbank::insertSlot(track, 0);
+    bank->setType(s, delay);
+    bank->setKnob(s, delay, kFeedback, 1.0f);
+    bank->setKnob(s, delay, kMix, 0.0f);
+    engine::fxbank::FxStepLocks lock, none;
+    lock.type[0] = none.type[0] = static_cast<std::int8_t>(delay);
+    lock.mask[0] = lock.ring[0] = 1u << kMix;
+    lock.value[0][kMix] = 1.0f;
+    const auto ctx = context();
+    Buffers in;
+    alignas(16) float l[N], r[N];
+    const auto block = [&] {
+        std::memcpy(l, in.l, sizeof l);
+        std::memcpy(r, in.r, sizeof r);
+        bank->beginBlock(ctx, false);
+        bank->processInsert(track, l, r);
+    };
+    for (int i = 0; i < 4; ++i)
+        block();
+    if (tail)
+    {
+        bank->applyStepLocks(track, lock);
+        if (auto e = bank->slot(s).makeInstance(delay)) // the message thread's part
+            delete bank->adoptSpare(s, delay, e.release());
+        block();
+        bank->applyStepLocks(track, none);
+    }
+    state.run([&] {
+        if (tail && ! bank->slot(s).ringing()) // the 10 s limit: the spare is back, throw again
+        {
+            bank->applyStepLocks(track, lock);
+            bank->applyStepLocks(track, none);
+        }
+        block();
+        bench::doNotOptimize(l[0]);
+    });
+}
+
+BENCH(fx_bank_ring_live, 8000)
+{
+    ringBench(state, false);
+}
+
+BENCH(fx_bank_ring_tail, 16000)
+{
+    ringBench(state, true);
 }
 
 BENCH(fx_analog_control_modulated, 2000)

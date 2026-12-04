@@ -12,6 +12,10 @@
 // releaseLatches() (the engine: transport start or stop, another pattern or scene). A lock that ends glides back to
 // the stored value over kGlideBlocks blocks on a continuous knob (a free grid of more than 8 steps and no SYNC form,
 // read from the knob sets at build()) and jumps on the others; a new lock jumps. The glide steps once per block.
+// A RING lock (FxStepLocks::ring) ends like a STEP lock on the live path, but the effect's tail keeps ringing with the
+// locked values: the processor hands its running instance to the tail and runs on with a spare (fx/FxProcessor.h
+// "RING"). A RING lock that plays asks for the spare (the bridge makes it, adoptSpare() hands it over); without one
+// the lock ends as STEP. PLUGIN and the analog filter controller have no RING (their locks end as STEP).
 //
 // v2: the bank takes typed controls (slot, type index, internal knob k) instead of v1's ParamSpec route table; the
 // model → slot translation is engine/fx/FxModel.h (EffectType ↔ effect id, knob page order → k, the options).
@@ -100,6 +104,12 @@ public:
     }
     // Audio thread: one released instance of any slot (null when none), to be freed off the audio thread.
     ::fx::EffectBase* takeReleased() noexcept;
+    // Audio thread: a prepared instance of `type` as slot `slot`'s RING spare (its spareWanted()); null when taken, else
+    // `e` to be freed off the audio thread.
+    ::fx::EffectBase* adoptSpare(int slot, int type, ::fx::EffectBase* e) noexcept
+    {
+        return validSlot(slot) && slot < kInsertSlots ? this->slot(slot).adoptSpare(type, e) : e;
+    }
 
     // ---- PLUGIN slots (fx/effects/Plugin.h, engine/fx/FxPlugin.h) ----
     // Audio thread: the hosted effect slot `s` runs while it holds PLUGIN (null = none: inserts and MASTER pass, SEND
@@ -195,6 +205,7 @@ private:
         std::uint8_t lockMask = 0, modMask = 0;
         std::int8_t modType = -1;
         std::uint8_t latchMask = 0, glideMask = 0;  // knobs held by a LATCH lock / gliding back to effective
+        std::uint8_t ringMask = 0;                  // knobs locked by a RING lock on the last step
         std::uint8_t glideLeft[base::kKnobs]{};     // blocks of the glide left
         float glideFrom[base::kKnobs]{};            // the value the glide started from
     };
@@ -207,6 +218,7 @@ private:
     void attachPlugin(int s) noexcept;                         // gives it plugins_[s]
     void retype(int s, int type) noexcept;      // a type change: effective := stored of the new type, locks off
     static bool validSlot(int s) noexcept { return s >= 0 && s < kFxSlots; }
+    bool ringable(int type) const noexcept { return type != pluginType_[0] && type != analogControlType_; }
 
     class Hook final : public mix::BusInsert
     {

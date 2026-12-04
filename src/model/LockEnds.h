@@ -3,10 +3,10 @@
 // while its value is edited and loses it when the lock is removed.
 //   STEP   this step only: the value returns at the track's next step without a lock of the slot (LockChange Revert)
 //   LATCH  until the next lock of the slot, a transport start or stop, or another pattern or scene (Hold)
-//   RING   the live input returns as for STEP while the effect's tail keeps the locked values (Ring; stored and shown,
-//          played as STEP until the engine has a tail unit, so the UI does not offer it yet)
-// Modes exist for the locks the mixer and the inserts play for the whole track (VOLUME, PAN, SEND AMOUNT, MUTE and
-// the insert knobs); every other lock acts at its own note and stays STEP. Header only.
+//   RING   the live input returns as for STEP while the effect's tail keeps ringing with the locked values (Ring; the
+//          insert knobs only: engine/fx/FxSlotBank.h)
+// Modes exist for the locks the mixer and the inserts play for the whole track (VOLUME, PAN, SEND AMOUNT, MUTE: STEP and
+// LATCH; the insert knobs: STEP, LATCH and RING); every other lock acts at its own note and stays STEP. Header only.
 #pragma once
 
 #include "model/Enums.h"
@@ -14,7 +14,6 @@
 namespace model::lockend
 {
 inline constexpr int kStep = 0, kLatch = 1, kRing = 2; // gui::ParamSource::kLockStep …
-inline constexpr bool kRingPlays = false; // the engine has no tail unit yet: RING is not offered
 
 constexpr int of(LockChange c) noexcept
 {
@@ -39,7 +38,7 @@ constexpr unsigned modes(LockSlot slot) noexcept
         default: break;
     }
     if (fxLockUnit(slot) >= 0)
-        return stepLatch | (kRingPlays ? 1u << kRing : 0u);
+        return stepLatch | 1u << kRing;
     return 0;
 }
 } // namespace model::lockend

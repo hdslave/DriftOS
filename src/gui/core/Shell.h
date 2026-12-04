@@ -12,8 +12,8 @@
 // rebinds the knob strip (UID-125). Popups allocate when they open.
 //
 // Lock end modes (after tristantinus's SP-16 APP): while a step is held, a tap on a strip column that holds a lock on
-// the held step (a touch that does not turn it) cycles that lock's end mode (STEP / LATCH; ParamSource::cycleLockEnd),
-// and the column shows LATCH or RING under its value.
+// the held step (a touch that does not turn it) cycles that lock's end mode (STEP → LATCH → RING on an insert knob,
+// STEP ↔ LATCH on the mixer's; ParamSource::cycleLockEnd), and the column shows LATCH or RING under its value.
 //
 // Message thread only. No allocation per frame after warm-up (fixed text buffers, reserved lists).
 #pragma once

@@ -290,6 +290,7 @@ void FxSlotBank::retype(int s, int type) noexcept
     auto& st = state_[static_cast<std::size_t>(s)];
     st.lockMask = 0;
     st.latchMask = 0;
+    st.ringMask = 0; // the processor drops the spare and fades the tail out (FxProcessor::requestType)
     stopGlides(s);
     if (type < 0)
         return;
@@ -359,7 +360,7 @@ void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
         const int t = proc.pending();
         if (t < 0)
         {
-            st.lockMask = st.latchMask = 0;
+            st.lockMask = st.latchMask = st.ringMask = 0;
             stopGlides(s);
             continue;
         }
@@ -386,14 +387,35 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
         auto& st = state_[static_cast<std::size_t>(s)];
         if (t < 0)
         {
-            st.lockMask = st.latchMask = 0;
+            st.lockMask = st.latchMask = st.ringMask = 0;
             stopGlides(s);
             continue;
         }
         const bool same = locks.type[u] == t; // FX-080
         const std::uint8_t mask = same ? locks.mask[u] : 0;
         const auto hold = static_cast<std::uint8_t>(same ? locks.hold[u] & mask : 0);
+        const auto ring = static_cast<std::uint8_t>(same && ringable(t) ? locks.ring[u] & mask & ~hold : 0);
         const auto latched = static_cast<std::uint8_t>(st.latchMask & ~mask); // earlier LATCH locks not locked again
+        // RING: when a RING lock ends, the running instance rings on as the tail with every value it has (the locks
+        // of this step reach the instance that takes over); those knobs jump to the stored value on the live path.
+        // No spare: they end as STEP below. A RING lock that plays fades out a tail of an earlier throw.
+        auto& proc = slot(s);
+        const bool tailBefore = proc.ringing();
+        if (const auto ringEnds = static_cast<std::uint8_t>(st.ringMask & ~mask); ringEnds != 0 && proc.ringOut())
+            for (auto m = ringEnds; m != 0; m &= static_cast<std::uint8_t>(m - 1))
+            {
+                const int k = std::countr_zero(m);
+                st.glideMask = static_cast<std::uint8_t>(st.glideMask & ~(1u << k));
+                st.effective[k] = st.stored[static_cast<std::size_t>(t * kK + k)];
+                push(s, t, k);
+            }
+        if (ring != 0)
+        {
+            proc.requestSpare();
+            if (tailBefore)
+                proc.killTail();
+        }
+        st.ringMask = ring;
         std::uint8_t ended = 0;
         for (int k = 0; k < base::kKnobs; ++k)
         {

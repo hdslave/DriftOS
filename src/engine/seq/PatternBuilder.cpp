@@ -66,8 +66,10 @@ const PatternData* buildPattern(const model::Pattern& in)
         auto& set = p->sets[k];
         set.mask |= std::uint64_t {1} << s;
         p->values[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<float>(l.value);
-        // RING plays as STEP: no consumer has a tail unit yet (model/Enums.h LockChange).
-        const auto change = l.change == model::LockChange::Ring ? model::LockChange::Revert : l.change;
+        // RING exists for the insert knobs only (the FX bank's tail); elsewhere it plays as STEP, since the other
+        // consumers read any non-zero change as held.
+        const auto change =
+            l.change == model::LockChange::Ring && model::fxLockUnit(l.slot) < 0 ? model::LockChange::Revert : l.change;
         p->change[k * kLockSlots + static_cast<std::size_t>(s)] = static_cast<std::uint8_t>(change);
     }
     d.locks = std::span<const notes::LockSet>(p->sets.data(), p->sets.size());

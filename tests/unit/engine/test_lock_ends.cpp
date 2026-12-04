@@ -61,8 +61,7 @@ FxStepLocks noLocks(int unit, int type)
 void block(FxSlotBank& bank) { bank.beginBlock(banktest::context(), false); }
 } // namespace
 
-TEST_CASE("lock ends: a lock's change becomes the hold bit (Hold and Glide hold, Revert and Ring do not)",
-          "[locks][lockend]")
+TEST_CASE("lock ends: a lock's change becomes the hold bit (Hold, Glide) or the ring bit (Ring)", "[locks][lockend]")
 {
     std::vector<float> values(model::kLockSlotCount, 0.5f);
     std::vector<std::uint8_t> change(model::kLockSlotCount, 0);
@@ -70,6 +69,7 @@ TEST_CASE("lock ends: a lock's change becomes the hold bit (Hold and Glide hold,
     const int c = static_cast<int>(model::LockSlot::Fx3P4), d = static_cast<int>(model::LockSlot::Fx1P5);
     change[static_cast<std::size_t>(a)] = static_cast<std::uint8_t>(model::LockChange::Hold);
     change[static_cast<std::size_t>(b)] = static_cast<std::uint8_t>(model::LockChange::Glide);
+    change[static_cast<std::size_t>(c)] = static_cast<std::uint8_t>(model::LockChange::Ring);
     const engine::notes::LockSet set {(1ull << a) | (1ull << b) | (1ull << c) | (1ull << d), values.data(),
                                       change.data()};
     const auto l = engine::seq::fxStepLocks(&set, 1, 1, 1);
@@ -78,19 +78,23 @@ TEST_CASE("lock ends: a lock's change becomes the hold bit (Hold and Glide hold,
     CHECK(l.hold[1] == 1u);
     CHECK(l.mask[2] == (1u << 3));
     CHECK(l.hold[2] == 0u);
+    CHECK(l.ring[2] == (1u << 3));
+    CHECK(l.ring[0] == 0u);
     const engine::notes::LockSet revert {set.mask, values.data(), nullptr};
     CHECK(engine::seq::fxStepLocks(&revert, 1, 1, 1).hold[0] == 0u);
 
-    // RING plays as STEP: the pattern image turns it into Revert.
+    // The pattern image keeps RING on an insert knob; elsewhere it plays as STEP (Revert).
     model::Pattern p;
     p.cells[0][0].trig = model::Trig::Full;
     p.setLock({0, 0, model::LockSlot::Fx1P1, 0.5, model::LockChange::Ring});
     p.setLock({0, 0, model::LockSlot::Fx1P2, 0.5, model::LockChange::Hold});
+    p.setLock({0, 0, model::LockSlot::Volume, 50, model::LockChange::Ring});
     const auto* pd = engine::seq::buildPattern(p);
     const auto* lk = pd->lockOf(pd->cells[0][0]);
     REQUIRE(lk != nullptr);
-    CHECK(lk->change[static_cast<int>(model::LockSlot::Fx1P1)] == 0);
+    CHECK(lk->change[static_cast<int>(model::LockSlot::Fx1P1)] == 3);
     CHECK(lk->change[static_cast<int>(model::LockSlot::Fx1P2)] == 1);
+    CHECK(lk->change[static_cast<int>(model::LockSlot::Volume)] == 0);
     engine::seq::destroyPattern(pd);
 }
 
