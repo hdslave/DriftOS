@@ -46,7 +46,7 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kList{16, L::contentTop, 232, L::contentH}, kPad{264, L::contentTop, 600, L::contentH},
     kInfo{880, L::contentTop, 280, L::contentH};
-constexpr RectF kHoldRow{896, 548, 120, 44}, kStripRow{1024, 548, 120, 44};
+constexpr RectF kHoldRow{896, 536, 120, 44}, kStripRow{1024, 536, 120, 44};
 // The info column's rows: X / Y (one line each), up to three options (segments, or ‹ value › past 4 values or when
 // the labels do not fit; the same three places for every effect, so nothing moves when the effect changes), the
 // DRY / WET and RELEASE bars (a tap or a drag sets them), HOLD and TOUCH STRIP side by side.
@@ -55,8 +55,10 @@ constexpr int kOptRows = 3;
 constexpr RectF kOptRow[kOptRows] = {{896, 312, 248, 40}, {896, 358, 248, 40}, {896, 404, 248, 40}};
 constexpr float kOptSegX = 972; // the segments / the list's arrows from here to 1144
 constexpr float kOptArrowW = 40; // a long list: ‹ [value] › — the arrows, the value between opens it
-constexpr float kOptLineY = 452, kHintY = L::contentBottom - 18;
-constexpr RectF kMixBar{896, 460, 248, 28}, kReleaseBar{896, 504, 248, 28}; // caption + bar, the hit area
+// Under the options: the two bars, the HOLD / STRIP keys and the hint, 9 to 10 lpx apart down to the box's foot (the
+// hint's capitals end 9 lpx above it).
+constexpr float kOptLineY = 452, kHintY = L::contentBottom - 14;
+constexpr RectF kMixBar{896, 460, 248, 28}, kReleaseBar{896, 500, 248, 28}; // caption + bar, the hit area
 // Fit whole rows above the box's bottom. A drag scrolls the list, the rotary keeps the current effect visible, and
 // ▲ / ▼ mark further rows.
 constexpr float kRowY0 = 184, kRowPitch = 48, kRowH = 44;
@@ -680,9 +682,10 @@ private:
         for (const auto& r : toggles)
         {
             dl.fill(r.r, r.lit ? theme::withOpacity(p.accent, 0.18f) : p.surface2, tk::radiusS);
-            dl.text(r.r.x + r.r.w / 2, r.r.y + 17, Align::Centre, TextStyleId::Caption, p.text2, r.name);
-            dl.text(r.r.x + r.r.w / 2, r.r.y + 36, Align::Centre, TextStyleId::Label, r.lit ? p.accent : p.text1,
-                    r.value);
+            // The name over the value, as far from the key's top as the value from its foot.
+            dl.text(r.r.x + r.r.w / 2, CapMid{r.r.y + 14}, Align::Centre, TextStyleId::Caption, p.text2, r.name);
+            dl.text(r.r.x + r.r.w / 2, CapMid{r.r.y + 31}, Align::Centre, TextStyleId::Label,
+                    r.lit ? p.accent : p.text1, r.value);
         }
         // The rotary's row in this box: a focus ring (an accent frame while its value is edited).
         if (infoFocus_)
@@ -699,7 +702,7 @@ private:
         const std::string_view hint = ! infoFocus_ ? "TURN = EFFECT \xC2\xB7 PUSH = HOLD"
                                       : editing_   ? "TURN = VALUE \xC2\xB7 PUSH = DONE"
                                                    : "TURN = SELECT \xC2\xB7 PUSH = SET";
-        dl.text(896, kHintY, Align::Left, TextStyleId::Caption, p.text3, hint);
+        dl.text(896, CapMid{kHintY}, Align::Left, TextStyleId::Caption, p.text3, hint);
     }
 
     // A caption, its value on the right, the bar under them (fraction f lit).

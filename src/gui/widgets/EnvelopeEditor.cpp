@@ -287,13 +287,14 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
             std::snprintf(lab, sizeof lab, "%d ms", static_cast<int>(std::lround(s * 1000)));
         else
             std::snprintf(lab, sizeof lab, "%g s", static_cast<double>(std::round(s * 10) / 10));
-        dl.text(xx, plot.bottom() + 24, Align::Centre, p.hdslave ? TextStyleId::Body : TextStyleId::Caption,
-                p.hdslave ? p.text2 : p.text3, lab);
+        // The last label ends at the plot's edge: centred on its tick it ran past the panel's.
+        dl.text(xx, plot.bottom() + 24, k == 5 ? Align::Right : Align::Centre, // lint-ok: the last of the six ticks
+                p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3, lab);
     }
     draw::hline(dl, plot.x, plot.right(), plot.bottom(), p.borderStrong);
     char vel[8];
     std::snprintf(vel, sizeof vel, "%d", m.velocity);
-    dl.text(plot.x - 8, plot.y + 4, Align::Right, TextStyleId::Caption, p.text3, vel);
+    dl.text(plot.x - 4, plot.y + 4, Align::Right, TextStyleId::Caption, p.text3, vel); // three figures in the gutter
 
     const auto poly = shape(m, plot);
     const auto fill = theme::withOpacity(m.colour, 0.12f);
