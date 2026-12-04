@@ -67,10 +67,14 @@ hal::TuningReport Imx6Tuning::apply(base::threads::ThreadMap& map)
                 continue;
             char mask[16];
             std::snprintf(mask, sizeof mask, "%x\n", 1u << core);
-            if (writeText(proc_ + "/irq/" + std::to_string(line.irq) + "/smp_affinity", mask))
+            const auto path = proc_ + "/irq/" + std::to_string(line.irq) + "/smp_affinity";
+            auto before = readText(path); // what restore() puts back (core 0 if it cannot be read)
+            if (before.empty())
+                before = "1\n";
+            if (writeText(path, mask))
             {
                 ++moved;
-                movedIrqs_.push_back(line.irq);
+                movedIrqs_.emplace_back(line.irq, std::move(before));
             }
             else
                 ++refused;
@@ -123,8 +127,8 @@ int Imx6Tuning::pinInputDriverThreads(std::uint64_t cores) noexcept
 
 void Imx6Tuning::restore() noexcept
 {
-    for (const int irq : movedIrqs_)
-        (void) writeText(proc_ + "/irq/" + std::to_string(irq) + "/smp_affinity", "1\n");
+    for (auto it = movedIrqs_.rbegin(); it != movedIrqs_.rend(); ++it)
+        (void) writeText(proc_ + "/irq/" + std::to_string(it->first) + "/smp_affinity", it->second);
     movedIrqs_.clear();
 }
 } // namespace platform::imx6
