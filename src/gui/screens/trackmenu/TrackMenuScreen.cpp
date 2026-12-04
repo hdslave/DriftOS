@@ -766,9 +766,12 @@ private:
             const bool none = fxIsNone(v.effect);
             auto& buf = fxTitle_[static_cast<std::size_t>(base::insertFxUnit(slot))];
             const auto name = none ? std::string_view("NONE") : (v.name.empty() ? v.effect : v.name);
-            std::snprintf(buf.data(), buf.size(), "%.*s : %.*s", static_cast<int>(fxTab(slot).size()),
-                          fxTab(slot).data(), static_cast<int>(name.size()), name.data());
+            const int lead = std::snprintf(buf.data(), buf.size(), "%.*s : ", static_cast<int>(fxTab(slot).size()),
+                                           fxTab(slot).data());
+            std::snprintf(buf.data() + lead, buf.size() - static_cast<std::size_t>(lead), "%.*s",
+                          static_cast<int>(name.size()), name.data());
             m.title = buf.data();
+            m.nameAt = static_cast<std::size_t>(lead);
             m.effect = none ? std::string_view {} : (v.icon.empty() ? v.effect : v.icon);
         }
         else if (cd.id == "plugin") // "PLUGIN : <name>" — the track's instrument in this scene
@@ -778,6 +781,7 @@ private:
             std::snprintf(pluginTitle_.data(), pluginTitle_.size(), "PLUGIN : %.*s", static_cast<int>(name.size()),
                           name.data());
             m.title = pluginTitle_.data();
+            m.nameAt = std::string_view("PLUGIN : ").size();
         }
         m.thumb = cd.thumb;
         m.port = cd.port;
@@ -1257,11 +1261,11 @@ private:
     mutable const StripSpec* boundStrip_ = nullptr;
     mutable std::uint64_t pluginChanges_ = 0;
     mutable std::array<StripSpec, 2> fxStrips_ {};
-    mutable std::array<char, 48> pluginTitle_ {};
+    mutable std::array<char, 96> pluginTitle_ {};
     mutable int fxStripIndex_ = 0;
     mutable MidiMeter drawnMidi_ {};
     mutable std::array<int, 2> drawnMixerLevel_ {-120, -120};
-    mutable std::array<std::array<char, 40>, base::kInsertsPerTrack> fxTitle_ {};
+    mutable std::array<std::array<char, 96>, base::kInsertsPerTrack> fxTitle_ {}; // "FX1 : <name>", the name whole
     mutable SampleView view_ {};
     mutable std::array<FixedText<16>, 4> values_ {}; // lint-ok: text size. BANK SELECT / PROG CHANGE texts
     mutable std::array<FixedText<12>, 3> mixLabels_ {};

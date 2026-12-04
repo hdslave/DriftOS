@@ -7,6 +7,7 @@
 #include "gui/theme/Arc.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/Meter.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,6 +84,23 @@ void ModuleCard::cornerTriangle(DrawList& dl, RectF r, std::uint32_t c)
                 c);
 }
 
+void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view title, std::size_t nameAt,
+                           std::uint32_t ink)
+{
+    const auto style = controlLabelStyle(ctx, title, r.w);
+    const float room = r.w - 2 * tk::space[3];
+    if (nameAt == 0 || nameAt >= title.size() || ! ctx.measure || ctx.measure(style, title) <= room)
+    {
+        dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, style, ink, title);
+        return;
+    }
+    // Too wide: the slot's caption stays at the left edge, the name after it is a track name's marquee (TrackTile).
+    const auto lead = title.substr(0, nameAt);
+    const float x = r.x + tk::space[3], leadW = ctx.measure(style, lead);
+    dl.text(x, r.y + 22, Align::Left, style, ink, lead);
+    TrackTile::drawName(dl, ctx, x + leadW, r.y + 22, room - leadW, style, ink, title.substr(nameAt));
+}
+
 void ModuleCard::connector(DrawList& dl, const UiContext& ctx, int slot, bool compact)
 {
     const auto r = rect(slot, compact);
@@ -100,8 +118,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     }
     const bool dis = m.state == ModuleCardModel::State::Disabled;
     draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
-    dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, controlLabelStyle(ctx, m.title, r.w), dis ? p.text3 : p.text1,
-            m.title);
+    drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
     // The thumbnail's well: bg in the Classic geometry (HDSLAVE keeps surface-1 on its darker panel).
     const RectF t{r.x + 16, r.y + 44, r.w - 32, 88};
     dl.fill(t, dis || (p.classic && ! p.hdslave) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);

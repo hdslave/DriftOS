@@ -431,7 +431,12 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.settle();
     CHECK(fx.drew("OPEN UI"));
     CHECK(fx.drew("SELECT PLUGIN"));
-    CHECK(fx.drew("PLUGIN : Bass Station"));
+    // The card's caption stays put; the plug-in's name, wider than the room after it, is shortened (ModuleCard).
+    CHECK(fx.drew("PLUGIN : "));
+    CHECK(std::any_of(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& c) {
+        const auto t = fx.dl.textOf(c);
+        return c.op == gui::DrawCmd::Op::Text && t.starts_with("Bas") && t.find("\xE2\x80\xA6") != t.npos;
+    }));
     CHECK(fx.drew("PRESETS"));
     // Still (the focus on SELECT PLUGIN, whose strip has no encoders): nothing to draw until the plug-in's values move.
     CHECK_FALSE(fx.shell->dirty(fx.now + 1));
