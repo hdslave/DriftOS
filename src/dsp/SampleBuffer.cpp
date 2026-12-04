@@ -1,6 +1,8 @@
 // dsp::retain / release, the buffer storage and the reader API (SampleBuffer.h).
 #include "dsp/SampleBuffer.h"
 
+#include "base/simd/Pcm.h"
+
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -64,8 +66,13 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
         return;
     if (b.format == SampleFormat::Int16)
     {
+        // Four at a time: v · 2^−15 is exact in both forms (the ARMv7 compiler keeps float loops scalar on its own).
         const std::int16_t* s = static_cast<const std::int16_t*>(b.data[c & 1]) + start;
-        for (std::int64_t i = lo; i < hi; ++i)
+        const auto scale = base::simd::F32x4::splat(kInt16Scale);
+        std::int64_t i = lo;
+        for (; i + 4 <= hi; i += 4)
+            (base::simd::loadS16(s + i) * scale).store(out + i);
+        for (; i < hi; ++i)
             out[i] = toFloat(s[i]);
     }
     else

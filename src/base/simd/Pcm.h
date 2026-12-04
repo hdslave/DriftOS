@@ -1,7 +1,8 @@
-// The codec conversions' vector steps (platform/imx6/io/CodecMap), one source per architecture (NEON on ARM, SSE2 on
-// x86-64, plain lanes elsewhere or with APP_SIMD_SCALAR). Each step gives the bits of the per-sample scalar form
-// (platform::shared::toS16 / toS24 / fromS24 with a gain); tests/unit/platform_imx6/test_codec_simd.cpp compares the
-// conversions built from them with those forms, and scripts/armel-check.sh runs it on the unit's ABI (NEON).
+// Integer PCM conversion steps for the codec (platform/imx6/io/CodecMap) and the int16 sample reader (dsp/SampleBuffer),
+// one source per architecture (NEON on ARM, SSE2 on x86-64, plain lanes elsewhere or with APP_SIMD_SCALAR). Each step
+// gives the bits of the per-sample scalar form (platform::shared::toS16 / toS24 / fromS24 with a gain, dsp::toFloat):
+// tests/unit/platform_imx6/test_codec_simd.cpp and tests/unit/dsp/test_sample_buffer.cpp compare them, and
+// scripts/armel-check.sh runs those on the unit's ABI (NEON).
 //
 //   quantize            round(clamp(x·gain, ±1)·fullScale) half away from zero: the same operations in the same order
 //                       as the scalar form (no fused step: -ffp-contract=off). On ARMv7 NEON a subnormal flushes to
@@ -10,6 +11,7 @@
 //   loadDeinterleaved   the inverse (vld2q)
 //   signExtend24        bit 23 copied into the top byte (S24_LE's padding is never trusted)
 //   storeS16Transposed  eight columns of four 32-bit samples (each within ±32767) → four rows of eight int16
+//   loadS16             four int16 as floats (exact)
 #pragma once
 
 #include "base/simd/F32x4.h" // the backend selection (APP_SIMD_NEON / APP_SIMD_SSE2 / APP_SIMD_PLAIN)
@@ -106,6 +108,17 @@ APP_ALWAYS_INLINE void storeS16Transposed(const I32x4* cols, std::int16_t* dst, 
         for (int k = 0; k < 8; ++k)
             dst[static_cast<std::size_t>(r) * stride + static_cast<std::size_t>(k)] =
                 static_cast<std::int16_t>(lanes[k][r]);
+#endif
+}
+APP_ALWAYS_INLINE F32x4 loadS16(const std::int16_t* p) noexcept
+{
+#if APP_SIMD_NEON
+    return {vcvtq_f32_s32(vmovl_s16(vld1_s16(p)))};
+#elif APP_SIMD_SSE2
+    const __m128i v = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
+    return {_mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(v, v), 16))}; // each sample twice, then sign-extended
+#else
+    return F32x4::set(p[0], p[1], p[2], p[3]);
 #endif
 }
 } // namespace base::simd
