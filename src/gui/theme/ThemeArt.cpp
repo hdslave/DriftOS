@@ -11,7 +11,6 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
-#include <iterator>
 #include <vector>
 
 // The labels are global and hidden, so the code addresses them directly (as local labels, reached through the GOT,
@@ -40,7 +39,6 @@ static_assert(std::endian::native == std::endian::little, "the backdrop's words 
 constexpr int kPanelW = 800, kPanelH = 480;     // the canvas at the unit's 0.625
 constexpr float kPanelScale = 800.0f / 1280.0f; // lint-ok: canvas lpx → panel pixels
 constexpr int kPrintW = 800, kPrintH = 160, kPrintMiddle = 43;
-constexpr int kSwooshW = 185; // one swoosh of the print's contour lines, as drawn
 constexpr int kWashW = 800, kWashH = 90;
 
 // A colour ramp: stops at positions 0..1, straight interpolation between them.
@@ -127,50 +125,32 @@ struct Canvas
     }
 };
 
-// The selection print: swooshes of seven contour lines on a violet paper, the lines' ink drifting from magenta to
-// blue across the sheet. These are its pixels for the sheet's rows [top, top + h) and columns [0, w), with one swoosh
-// every `period` pixels: the curves are drawn kSwooshW wide and stretched along x. `rise` scales how far a swoosh
-// climbs and dips about the print's middle row (1 as drawn: 25 rows each way); the lines keep their distance from
-// each other, so a low swoosh is still seven lines.
-std::vector<std::uint32_t> printPixels(int w, int top, int h, float period, float rise)
-{
-    Canvas c(w, h);
-    constexpr std::array<Stop, 3> paper {{{0, 0xFF210B38u}, {0.56f, 0xFF1D0B38u}, {1, 0xFF310E43u}}};
-    const float radius = std::hypot(176.0f - 15.0f, 0.0f - 63.0f); // the paper's radial ramp from (15, 63)
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x)
-            c.px[static_cast<std::size_t>(y * w + x)] =
-                ramp(paper, std::hypot(static_cast<float>(x) - 15, static_cast<float>(y + top) - 63) / radius);
-    // The swoosh's first line as drawn (x, y), and how far each further line stands from it there (x, y).
-    struct Point
-    {
-        float x, y, stepX, stepY;
-    };
-    static constexpr Point path[] = {{0, 52, 0, -2.3f},   {29, 49, 0, -2.3f},  {37, 3, 1, 1.8f},    {73, 18, 1, 1.5f},
-                                     {103, 32, 1, 1.5f},  {96, 80, -1, -2.0f}, {136, 67, 0, -2.0f}, {155, 61, 0, -2.0f},
-                                     {171, 54, 0, -2.3f}, {185, 52, 0, -2.3f}};
-    const float s = period / kSwooshW;
-    const int last = static_cast<int>(std::ceil(static_cast<float>(w) / period));
-    for (int band = -1; band <= last; ++band)
-        for (int line = 0; line < 7; ++line)
-        {
-            const float x0 = static_cast<float>(band) * period, n = static_cast<float>(line);
-            const auto x = [&](const Point& p) { return x0 + s * (p.x + p.stepX * n); };
-            const auto y = [&](const Point& p)
-            { return kPrintMiddle + rise * (p.y - kPrintMiddle) + p.stepY * n - static_cast<float>(top); };
-            for (int k = 0; k + 3 < static_cast<int>(std::size(path)); k += 3) // three cubics, end to end
-                c.cubic(x(path[k]), y(path[k]), x(path[k + 1]), y(path[k + 1]), x(path[k + 2]), y(path[k + 2]),
-                        x(path[k + 3]), y(path[k + 3]), 1.05f);
-        }
-    constexpr std::array<Stop, 3> lineInk {{{0, 0xFF51136Du}, {0.55f, 0xFF421C70u}, {1, 0xFF372175u}}};
-    c.lay([&](int at) { return ramp(lineInk, static_cast<float>(at) / kPrintW); });
-    return std::move(c.px);
-}
-
-// The sheet every item up to one swoosh wide shows a crop of.
+// The selection print: six bands of seven contour lines on a violet paper, the lines' ink drifting from magenta to
+// blue across the sheet. A selected item shows a crop of it at panel resolution, so a long row shows more of the curves
+// instead of a stretched copy of a pad's.
 std::vector<std::uint32_t> selectionPrint()
 {
-    return printPixels(kPrintW, 0, kPrintH, kSwooshW, 1);
+    Canvas c(kPrintW, kPrintH);
+    constexpr std::array<Stop, 3> paper {{{0, 0xFF210B38u}, {0.56f, 0xFF1D0B38u}, {1, 0xFF310E43u}}};
+    const float radius = std::hypot(176.0f - 15.0f, 0.0f - 63.0f); // the paper's radial ramp from (15, 63)
+    for (int y = 0; y < kPrintH; ++y)
+        for (int x = 0; x < kPrintW; ++x)
+            c.px[static_cast<std::size_t>(y * kPrintW + x)] =
+                ramp(paper, std::hypot(static_cast<float>(x) - 15, static_cast<float>(y) - 63) / radius);
+    for (int band = -1; band <= 4; ++band)
+        for (int line = 0; line < 7; ++line)
+        {
+            const float x = static_cast<float>(band * 185), n = static_cast<float>(line);
+            c.cubic(x, 52 - 2.3f * n, x + 29, 49 - 2.3f * n, x + 37 + n, 3 + 1.8f * n, x + 73 + n, 18 + 1.5f * n,
+                    1.05f);
+            c.cubic(x + 73 + n, 18 + 1.5f * n, x + 103 + n, 32 + 1.5f * n, x + 96 - n, 80 - 2.0f * n, x + 136,
+                    67 - 2.0f * n, 1.05f);
+            c.cubic(x + 136, 67 - 2.0f * n, x + 155, 61 - 2.0f * n, x + 171, 54 - 2.3f * n, x + 185, 52 - 2.3f * n,
+                    1.05f);
+        }
+    constexpr std::array<Stop, 3> lineInk {{{0, 0xFF51136Du}, {0.55f, 0xFF421C70u}, {1, 0xFF372175u}}};
+    c.lay([&](int x) { return ramp(lineInk, static_cast<float>(x) / kPrintW); });
+    return std::move(c.px);
 }
 
 // The knob strip's wash: the MPC encoder face's violets as one ramp behind the six readouts, ordered-dithered to the
@@ -225,15 +205,12 @@ std::vector<std::uint32_t> knobWash()
 
 // One crop of the selection print per size: the DrawList keeps a pointer to each image until the frame is drawn, so
 // the crops live here. A size not seen before takes the next free entry (or, with every entry used, the oldest, with
-// a new serial so the renderers see the change). An item up to one swoosh wide shows the sheet's corner. A wider one
-// (a list's row, a long key) has pixels of its own, with one swoosh across its whole width: a crop of the sheet
-// showed the curves again every kSwooshW pixels, four times along a row, each leaving it at the top and the foot.
+// a new serial so the renderers see the change).
 struct PrintCrops
 {
     static constexpr std::size_t kCrops = 48;
     std::vector<std::uint32_t> print = selectionPrint();
     std::array<Image, kCrops> crops {};
-    std::array<std::vector<std::uint32_t>, kCrops> own {}; // a wide item's pixels
     std::size_t next = 0;
     std::uint64_t serial = 0;
 
@@ -243,27 +220,12 @@ struct PrintCrops
             if (c.pixels != nullptr && c.width == w && c.height == h)
                 return c;
         auto& c = crops[next];
-        auto& pixels = own[next];
         next = (next + 1) % kCrops;
         const int top = std::max(0, kPrintMiddle - h / 2);
-        if (w <= kSwooshW)
-        {
-            pixels = {};
-            c = {print.data() + static_cast<std::ptrdiff_t>(top) * kPrintW,
-                 static_cast<std::uint16_t>(w),
-                 static_cast<std::uint16_t>(h),
-                 static_cast<std::uint16_t>(kPrintW),
-                 ++serial,
-                 {}};
-            return c;
-        }
-        // One swoosh from edge to edge, as high as the item: as drawn it climbs 25 rows and leaves a low row.
-        const float rise = std::min(1.0f, (static_cast<float>(h) / 2 - 2) / 25);
-        pixels = printPixels(w, top, h, static_cast<float>(w), std::max(0.0f, rise));
-        c = {pixels.data(),
+        c = {print.data() + static_cast<std::ptrdiff_t>(top) * kPrintW,
              static_cast<std::uint16_t>(w),
              static_cast<std::uint16_t>(h),
-             static_cast<std::uint16_t>(w),
+             static_cast<std::uint16_t>(kPrintW),
              ++serial,
              {}};
         return c;

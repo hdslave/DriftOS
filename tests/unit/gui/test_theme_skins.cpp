@@ -144,42 +144,6 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
         }
 }
 
-// A selected item wider than one swoosh of the print (a list's row) carries one swoosh from edge to edge, not a crop
-// that shows the curves again every 185 pixels. Each of its seven lines climbs over the item's middle at most once and
-// comes back at most once, so that row of pixels meets at most fourteen strokes; the crop met about four times as many.
-TEST_CASE("theme.skins: a wide selected item carries one broad swoosh", "[ui][theme]")
-{
-    gui::DrawList dl;
-    gui::theme::drawSelectionInk(dl, {16, 300, 1240, 44}, 0xFF020004u); // a list's row: 775 × 28 px
-    gui::theme::drawSelectionInk(dl, {16, 400, 1240, 44}, 0xFF020004u); // another row of that size
-    gui::theme::drawSelectionInk(dl, {320, 500, 640, 44}, 0xFF020004u); // a popup's row: 400 × 28 px
-    gui::theme::drawSelectionInk(dl, {29, 173, 272, 102}, 0xFF020004u); // a pad: up to one swoosh wide
-    const auto c = dl.commands();
-    REQUIRE(c.size() == 4);
-    CHECK(c[0].image->width == 775);
-    CHECK(c[0].image->stride == 775); // pixels of its own, drawn for its width
-    CHECK(c[1].image == c[0].image);
-    CHECK(c[2].image->width == 400);
-    CHECK(c[2].image->stride == 400);
-    CHECK(c[3].image->stride == 800); // a crop of the sheet, as before
-    for (const auto* image : {c[0].image, c[2].image})
-    {
-        // The lines' ink is far bluer than the paper (0x6D and up against 0x43 and down).
-        const auto* row = image->pixels + static_cast<std::ptrdiff_t>(image->height / 2) * image->stride;
-        int strokes = 0;
-        bool onStroke = false;
-        for (int x = 0; x < image->width; ++x)
-        {
-            const bool ink = (row[x] & 255u) >= 0x58u;
-            strokes += ink && ! onStroke ? 1 : 0;
-            onStroke = ink;
-        }
-        CAPTURE(image->width, strokes);
-        CHECK(strokes >= 2);
-        CHECK(strokes <= 14);
-    }
-}
-
 TEST_CASE("theme.skins: the Classic header's note on a staff and gear stay in their keys", "[ui][theme]")
 {
     for (const auto kind : {gui::glyph::Kind::Score, gui::glyph::Kind::Gear})
