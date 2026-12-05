@@ -61,6 +61,8 @@ public:
     base::Result<void> carryOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // Stages independent copies of the files under a relative bundle folder.
     base::Result<void> copyFolder(const Path& from, const Path& folder);
+    // One file into the staging folder at `relativePath`, hard-linked from `source` (copied where links are refused).
+    base::Result<void> linkIn(const Path& relativePath, const Path& source);
 
     base::Result<void> commit();
     // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.

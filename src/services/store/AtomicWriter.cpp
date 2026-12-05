@@ -387,6 +387,20 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
     return {};
 }
 
+Result<void> AtomicWriter::linkIn(const Path& relativePath, const Path& source)
+{
+    if (! initError_.empty())
+        return Result<void>::failure("Could not save: " + initError_);
+    if (relativePath.is_absolute() || relativePath.lexically_normal().string().starts_with(".."))
+        return Result<void>::failure("Could not save: " + relativePath.string() + " is outside the bundle");
+    const auto dst = stagingFile(relativePath);
+    std::error_code linkError;
+    fs::create_hard_link(source, dst, linkError);
+    if (linkError) // FAT has no hard links: an ordinary copy (synced with the rest at commit)
+        return copyFile(source, dst);
+    return {};
+}
+
 Result<void> AtomicWriter::syncTree(const Path& folder)
 {
     std::vector<Path> folders;

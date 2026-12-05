@@ -37,6 +37,8 @@
 
 #include "fixtures/clap/FixtureProbe.h"
 
+#include "plugin/clap/StateFiles.h"
+
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
@@ -87,6 +89,7 @@ struct Rig
         o.searchPaths = {clapDir.string()};
         o.background = background;
         o.autosaveMs = 1u << 30; // save() by hand
+        o.sessionFolder = (dir / "session").string();
         return o;
     }
     std::unique_ptr<app::PluginHost> host(bool background = false)
@@ -277,7 +280,8 @@ TEST_CASE("PluginHost: PLUGIN tracks are mounted from the project; states autosa
         CHECK(host->save() >= 1);
         saved = rig.slot(0, kTrack).state;
         CHECK(saved.rfind("sha256:", 0) == 0);
-        CHECK(fs::is_directory(rig.bundle / "plugins"));
+        CHECK(fs::is_regular_file(plugin::clap::StateStore((rig.dir / "session").string()).pathOf(saved)));
+        CHECK_FALSE(fs::exists(rig.bundle / "plugins")); // the bundle gets states from a SAVE only
         CHECK_FALSE(rig.bus.canUndo());
         CHECK(rig.bus.dirty());
         host->frame(now += 16, 0, 5);
@@ -1113,5 +1117,32 @@ TEST_CASE("PluginHost: a plug-in that leaves its track or FX slot keeps the turn
     REQUIRE(host->fx().live(0, 0));
     CHECK(host->tracks().node(0, 0)->instance().value(1) == Catch::Approx(0.3));
     CHECK(host->fx().node(0, 0)->instance().value(42) == 70.0);
+}
+TEST_CASE("PluginHost: the session store adopts the states a project names, from its bundle; a save takes them from "
+          "there")
+{
+    Rig rig;
+    const auto bytes = [](unsigned char c) { return std::vector<std::byte>(8, std::byte {c}); };
+    const plugin::clap::StateStore bundleStore((rig.bundle / "plugins").string());
+    const plugin::clap::StateStore session((rig.dir / "session").string());
+    const auto inBundle = bundleStore.put(bytes(1)).value();
+    const auto stale = session.put(bytes(2)).value(); // the project before's
+    // A plug-in that is not installed: nothing mounts, the states are only files here.
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "no.such.plugin", inBundle));
+    auto host = rig.host();
+    host->frame(0, 0, -1);
+    CHECK(fs::is_regular_file(session.pathOf(inBundle))); // copied in: SAVE AS, a move of the bundle need it not
+    CHECK_FALSE(fs::exists(session.pathOf(stale)));
+    fs::remove_all(rig.bundle / "plugins");
+    CHECK(host->store().get(inBundle)); // from the session now
+    const auto files = host->companions(rig.bus.project());
+    REQUIRE(files.files.size() == 1);
+    CHECK(files.files[0].first == plugin::clap::StateStore::fileNameOf(inBundle));
+    CHECK(files.files[0].second == fs::path(session.pathOf(inBundle)));
+
+    // OPEN of another project: the session follows it.
+    rig.bus.replaceProject(withPlugin(model::Project {}, 0, kTrack, "no.such.plugin"));
+    host->frame(16, 0, -1);
+    CHECK(session.ids().empty());
 }
 #endif

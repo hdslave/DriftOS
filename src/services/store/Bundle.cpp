@@ -191,6 +191,11 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             if (! rewritten && fs::exists(bundle / e.file))
                 entries.push_back(e); // unchanged, or a newer build's chunk: kept as it is
         }
+    // The folders a save rebuilds (plugins/: the states the project names) hold exactly their files.
+    for (const auto& folder : options.folders)
+        for (const auto& [file, source] : folder.files)
+            if (auto r = writer.linkIn(fs::path(folder.name) / file, source); ! r)
+                return r;
     // Ordinary saves keep the bundle's assets. SAVE AS takes samples and import files from the open project.
     if (auto r = writer.carryOver(bundle,
                                   [&](const fs::path& rel)
@@ -202,6 +207,9 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                                           std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
                                                       [&](const char* folder) { return *rel.begin() == folder; }))
                                           return true;
+                                      for (const auto& folder : options.folders) // rebuilt above
+                                          if (! rel.empty() && *rel.begin() == folder.name)
+                                              return true;
                                       for (const auto& extra : options.extraFiles)
                                           if (extra.first == name)
                                               return true;

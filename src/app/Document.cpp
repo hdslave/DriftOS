@@ -160,6 +160,8 @@ base::Result<void> Document::save()
     const auto chunks = bus_.takeDirtyChunks();
     store::SaveOptions options;
     options.dirty = {chunks.project, chunks.scenes};
+    if (companions_)
+        options.folders.push_back(companions_(bus_.project()));
     if (auto r = store::saveBundle(bus_.project(), path, options); ! r)
     {
         bus_.markModified(chunks); // still to write
@@ -190,6 +192,9 @@ base::Result<void> Document::saveAs(const fs::path& bundle)
     store::SaveOptions options;
     if (bundle_.lexically_normal() != bundle.lexically_normal())
         options.copyAssetsFrom = bundle_;
+    // The states the project names, each from where it is now (the session store, else the open bundle).
+    if (companions_)
+        options.folders.push_back(companions_(bus_.project()));
     if (auto r = store::saveBundle(bus_.project(), bundle, options); ! r) // every chunk: a new file
     {
         bus_.markModified(chunks);

@@ -11,13 +11,15 @@
 // project's chunks are taken: what lives beside the project (the PLUGIN tracks' plug-in states,
 // app/PluginHost::saveFor) is written and its ids recorded, so the chunks of this save name them. When the hook fails,
 // so does the save, with its reason, before the project is written. A failed save into a bundle that was not there
-// before removes what the hook wrote into it.
+// before removes what the hook wrote into it. Then the companions hook names the files a folder of the bundle holds for
+// this project (plugins/), which the save rebuilds from them.
 #pragma once
 
 #include "base/Result.h"
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
 #include "services/store/Autosave.h"
+#include "services/store/Bundle.h"
 #include "services/store/Resume.h"
 
 #include <filesystem>
@@ -68,6 +70,10 @@ public:
     base::Result<void> prepareStandby();
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
+    // The companions hook (empty: none): what lives in a folder of the bundle beside the chunks (app/PluginHost:
+    // plugins/, the states the project names), taken with the snapshot; the save rebuilds that folder from it.
+    using Companions = std::function<services::store::Folder(const model::Project& project)>;
+    void setCompanions(Companions hook) { companions_ = std::move(hook); }
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
@@ -91,6 +97,7 @@ private:
     bool readOnly_ = false;
     bool fileEditInProgress_ = false;
     BeforeSave beforeSave_;
+    Companions companions_;
     double startedMs_ = 0;
     bool settled_ = false;
 };

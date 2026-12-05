@@ -39,6 +39,14 @@ struct Dirty
     static Dirty none() { return {false, {}}; }
 };
 
+// A folder a save rebuilds (SaveOptions::folders): its files by name, each from `source` (any path; a file of the bundle
+// itself too).
+struct Folder
+{
+    std::string name;
+    std::vector<std::pair<std::string, std::filesystem::path>> files; // (file name, source)
+};
+
 struct SaveOptions
 {
     Dirty dirty = Dirty::all();
@@ -47,6 +55,9 @@ struct SaveOptions
     std::vector<std::pair<std::string, std::vector<std::byte>>> extraFiles {};
     // SAVE AS replaces samples and import files. An empty source means the project has never been saved.
     std::optional<std::filesystem::path> copyAssetsFrom {};
+    // Folders of the bundle a save rebuilds (plugins/: the states the project names, app/PluginHost): each one holds
+    // exactly its files afterwards, linked or copied from where they are; nothing else of it is carried over.
+    std::vector<Folder> folders {};
 };
 
 struct OpenedProject

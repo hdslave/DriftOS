@@ -388,13 +388,13 @@ int run(hal::PlatformSettings settings)
         }
         if (! settingsFile.empty())
             o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
+        if (document) // the states the session writes, beside the document's autosave and resume state
+            o.sessionFolder = (document->systemDir() / "plugin-session").string();
         plugins = std::make_unique<PluginHost>(
             clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
             [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
-        if (document) // a user SAVE writes the live plug-in states first (not up to the autosave interval later)
-            document->setBeforeSave(
-                [&plugins](const std::filesystem::path& bundle) // a state not written fails the SAVE, saying why
-                { return plugins ? plugins->saveFor(bundle) : base::Result<void> {}; });
+        if (document) // a user SAVE writes the live plug-in states first, then the bundle gets the ones it names
+            plugins->attach(*document);
     }
     // A track exchange moves the two tracks' plug-ins with them (the engine moves their instruments in the same block).
     int pluginExchange = 0;
@@ -554,9 +554,9 @@ int run(hal::PlatformSettings settings)
     if (consoleOn)
         if (auto r = console.start(map); ! r)
             APP_LOG_WARN("console", "%s", r.error().message.c_str());
-    // Everything a standby writes, each write checked: the plug-in states into the project (as a SAVE writes them:
-    // PluginHost::saveFor on the open bundle, with the knob turns still queued for the audio thread), the unsaved
-    // changes and the resume state (Document::prepareStandby), the preferences.
+    // Everything a standby writes, each write checked: the plug-in states (as a SAVE writes them: PluginHost::saveFor
+    // into the session store, with the knob turns still queued for the audio thread, their ids into the project), the
+    // unsaved changes and the resume state (Document::prepareStandby), the preferences.
     const auto saveForHandoff = [&]() -> base::Result<void>
     {
         if (plugins)
@@ -664,7 +664,8 @@ int run(hal::PlatformSettings settings)
     {
         if (! powerOff)
             document->shutdown();
-        document->setBeforeSave({}); // the plug-in host goes before the document
+        if (plugins)
+            plugins->detach(*document); // the plug-in host goes before the document
     }
 
     if (auto* s = platform.strip())
