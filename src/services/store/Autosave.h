@@ -64,6 +64,9 @@ public:
     void waitForWrite();                    // finish the current write, keeping pending edits
     void refreshBase();                     // a maintenance edit changed the saved bundle
     void onSaved();                        // the user saved the bundle: the copy is stale
+    // Another copy that may hold recordings the project names (the one a restore came from): each write takes from it
+    // what it finds nowhere else, as a SAVE does. "" = none.
+    void keepRecordingsFrom(std::filesystem::path copy) { recordingsFrom_ = std::move(copy); }
 
     bool busy() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
@@ -93,6 +96,7 @@ private:
     std::optional<double> pendingSinceMs_;
     std::string name_ = "untitled";
     std::filesystem::path bundle_;
+    std::filesystem::path recordingsFrom_;
     std::uint32_t base_ = 0;
     std::shared_ptr<Job> job_;
     bool enabled_ = true;

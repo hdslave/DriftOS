@@ -1499,7 +1499,8 @@ TEST_CASE("Frozen pattern playback follows the grid and keeps channel events liv
         REQUIRE(loudest(live) < 0.01f);
         CHECK(loudest(frozen) == Catch::Approx(loudest(live)).margin(0.001));
         CHECK(loudest(hear(1)) > 0.02f);
-        // A live pad choke ends the sounding WAV. It starts again at its next phrase trigger.
+        // A live pad choke silences the whole print, the loud note's tail included, until the synth's next step
+        // (step 5, frame 22,050), where it plays on from where its read head is.
         engine::bridge::SwitchMsg pattern;
         pattern.op = engine::bridge::SwitchOp::Request;
         pattern.pattern = 1;
@@ -1507,18 +1508,27 @@ TEST_CASE("Frozen pattern playback follows the grid and keeps channel events liv
         for (int i = 0; i < 16; ++i)
             pump();
         REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::Play));
+        const auto loudestNow = [&]
+        {
+            const auto& out = rig.bufs[2 * static_cast<int>(engine::OutPort::Main)];
+            float m = 0.0f;
+            for (const float v : out)
+                m = std::max(m, std::abs(v));
+            return m;
+        };
         for (int i = 0; i < 170; ++i)
             pump();
-        REQUIRE(rig.engine.engine().sources().sample(kSynth).voice().mainActive());
+        REQUIRE(loudestNow() > 0.1f);
         engine::notes::LiveNote pad;
         pad.pad = 1;
         pad.velocity = 127;
         REQUIRE(rig.engine.bridge().postNote(pad));
-        for (int i = 0; i < 250; ++i)
+        for (int i = 0; i < 20; ++i)
             pump();
-        CHECK_FALSE(rig.engine.engine().sources().sample(kSynth).voice().mainActive());
-        for (int i = 0; i < 1000; ++i)
+        CHECK(loudestNow() == 0.0f);
+        for (int i = 0; i < 230; ++i) // past step 5
             pump();
+        CHECK(loudestNow() > 0.02f);
         CHECK(rig.engine.engine().sources().sample(kSynth).voice().mainActive());
         return;
     }
@@ -1626,16 +1636,14 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         Pitch,
         Seam,
         Paste,
-        Thaw,
-        Choke,
-        RemoveChoke
+        Thaw
     };
     auto scenario = Scenario::StopSteps;
-    SECTION("STOP STEPS leaves the preceding gate sounding")
+    SECTION("STOP STEPS silences the print until the next note (live, the preceding gate sounds on)")
     {
         scenario = Scenario::StopSteps;
     }
-    SECTION("STOP STEPS preserves the held note after a running locate")
+    SECTION("STOP STEPS after a running locate silences the print too")
     {
         scenario = Scenario::LocatedStopSteps;
     }
@@ -1663,20 +1671,11 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     {
         scenario = Scenario::Thaw;
     }
-    SECTION("enabling a choke peer after Freeze clears old voices")
-    {
-        scenario = Scenario::Choke;
-    }
-    SECTION("muting a captured choke peer lets the earlier note ring")
-    {
-        scenario = Scenario::RemoveChoke;
-    }
     const bool mute = scenario == Scenario::StopSteps || scenario == Scenario::LocatedStopSteps;
     const bool locate = scenario == Scenario::Locate;
     const bool midi = scenario == Scenario::DinLocate, pitch = scenario == Scenario::Pitch;
-    const bool thaw = scenario == Scenario::Thaw,
-               choke = scenario == Scenario::Choke || scenario == Scenario::RemoveChoke;
-    const bool tonal = pitch || choke;
+    const bool thaw = scenario == Scenario::Thaw;
+    const bool tonal = pitch;
     if (tonal)
         fs::copy_file(fs::path(CLAP_FIXTURE_DIR) / "sp16_example_synth.clap", rig.clapDir / "example.clap");
     auto project = song(tonal ? "org.freesp16.example-synth" : "test.synth.clap", "", "");
@@ -1684,7 +1683,7 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     auto& tr = sc.tracks[kSynth];
     if (scenario == Scenario::Paste)
         sc.patterns[0].cells[1][3].trig = model::Trig::Full;
-    tr.midi.length = locate || midi ? 1 : mute || choke ? 8 : thaw ? 4 : 64;
+    tr.midi.length = locate || midi ? 1 : mute ? 8 : thaw ? 4 : 64;
     tr.midi.notes[0] = 60;
     if (mute)
         tr.muteMode = model::MuteMode::Steps;
@@ -1695,15 +1694,6 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     }
     if (locate || midi)
         sc.patterns[0].cells[kSynth][8].trig = model::Trig::Full;
-    if (choke)
-    {
-        tr.chokeGroup = 1;
-        sc.tracks[1].chokeGroup = 1;
-        sc.tracks[1].mute = scenario == Scenario::Choke;
-        sc.patterns[0].cells[kSynth][4].trig = model::Trig::Full;
-        sc.patterns[0].cells[kSynth][4].velocity = 4;
-        sc.patterns[0].cells[1][2].trig = model::Trig::Full;
-    }
     rig.open(std::move(project));
     app::AppContext ctx;
     ctx.bus = &rig.bus;
@@ -1735,11 +1725,10 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         REQUIRE(rig.bus.project().scenes[0].tracks[kSynth].isFrozen());
         run(48);
     };
-    const auto audio = [&](int repeats, double bpm, bool peerMuted)
+    const auto audio = [&](int repeats, double bpm)
     {
         auto p = std::make_unique<model::Project>(rig.bus.project());
         p->settings.tempo = bpm;
-        p->scenes[0].tracks[1].mute = peerMuted;
         auto host = rig.host->forRender(*p);
         rd::Job job;
         job.repeats = repeats;
@@ -1798,7 +1787,10 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         freeze();
         const float fr = listen();
         REQUIRE(live > 0.4f);
-        CHECK(fr == Catch::Approx(live).margin(0.001));
+        if (mute) // the print is one recording of the track: the gate cuts all of it, the held note too
+            CHECK(fr == 0.0f);
+        else
+            CHECK(fr == Catch::Approx(live).margin(0.001));
     }
     if (midi)
     {
@@ -1872,7 +1864,7 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         bool changed = rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, kSynth, false));
         run(25);
         bool frozen = rig.bus.project().scenes[0].tracks[kSynth].isFrozen();
-        float level = peak(audio(1, 120, false).left);
+        float level = peak(audio(1, 120).left);
         CHECK_FALSE(changed);
         CHECK(frozen);
         CHECK(level > 0.4f);
@@ -1897,9 +1889,9 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     }
     if (scenario == Scenario::Seam)
     {
-        const auto live = audio(3, 90, false);
+        const auto live = audio(3, 90);
         freeze();
-        const auto fr = audio(3, 90, false);
+        const auto fr = audio(3, 90);
         for (int boundary : {117600, 235200})
         {
             float maxDiff = 0;
@@ -1962,18 +1954,9 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         run(110);
         CHECK(sample() == Catch::Approx(0).margin(0.001));
     }
-    if (choke)
-    {
-        const bool peerMuted = scenario == Scenario::RemoveChoke;
-        const auto live = audio(1, 120, peerMuted);
-        freeze();
-        const auto fr = audio(1, 120, peerMuted);
-        double a = powerAt(live.left, 25000, 261.626), b = powerAt(fr.left, 25000, 261.626);
-        CHECK(b == Catch::Approx(a).margin(0.001));
-    }
 }
 
-TEST_CASE("Frozen notes hold, release and replace voices as the live instrument does", "[pluginfreeze]")
+TEST_CASE("A frozen print builds up, rings and stretches as the pattern does looping", "[pluginfreeze]")
 {
     base::threads::ThreadMap threads;
     app::SampleHost samples(threads, fs::path(base::os::tempDirectory()), [] { return fs::path{}; });
@@ -1986,49 +1969,24 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
     } detach{samples};
     enum class Case
     {
-        Slower,
-        Mono,
         BuildUp,
         LocatedThaw,
-        TonalSlower,
-        TonalFaster,
         StopTails,
-        FromTop,
         LongRelease,
         TempoReturn
     };
-    auto check = Case::Slower;
-    SECTION("a slower tempo holds a gate past its recorded Off")
-    {
-        check = Case::Slower;
-    }
-    SECTION("a monophonic instrument's next note replaces the held one")
-    {
-        check = Case::Mono;
-    }
+    auto check = Case::BuildUp;
     SECTION("a short pattern under a long gate prints its built-up voices")
     {
         check = Case::BuildUp;
     }
-    SECTION("CONTINUE inside a held note is silent until the next one, as live, and stays so after Unfreeze")
+    SECTION("CONTINUE inside a held note plays the loop there; after Unfreeze it is silent until the next one, as live")
     {
         check = Case::LocatedThaw;
     }
-    SECTION("a tonal sustain loops at a slower tempo without a click")
-    {
-        check = Case::TonalSlower;
-    }
-    SECTION("a tonal gate releases on time at a faster tempo without a click")
-    {
-        check = Case::TonalFaster;
-    }
-    SECTION("the first STOP and PAUSE let the notes ring out as live; the second STOP cuts them")
+    SECTION("a STOP or PAUSE fades the print out: the releases live rings with are not in it")
     {
         check = Case::StopTails;
-    }
-    SECTION("from the top, a long gate's notes of passes that never played are not heard")
-    {
-        check = Case::FromTop;
     }
     SECTION("a release longer than the pattern is printed as it builds up looping")
     {
@@ -2038,27 +1996,21 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
     {
         check = Case::TempoReturn;
     }
-    const bool tonal = check == Case::BuildUp || check == Case::TonalSlower || check == Case::TonalFaster ||
-                       check == Case::StopTails || check == Case::FromTop || check == Case::LongRelease ||
-                       check == Case::TempoReturn;
+    const bool tonal = check != Case::LocatedThaw;
     if (tonal)
         fs::copy_file(fs::path(CLAP_FIXTURE_DIR) / "sp16_example_synth.clap", rig.clapDir / "example.clap");
     auto project = song(tonal ? "org.freesp16.example-synth" : "test.synth.clap", "", "");
     auto& scene = project->scenes[0];
     auto& track = scene.tracks[kSynth];
-    track.midi.length = check == Case::BuildUp || check == Case::FromTop ? 16 // every gate overlaps the next note
-                        : check == Case::LongRelease                     ? 1
-                                                                         : 8;
+    track.midi.length = check == Case::BuildUp ? 16 : check == Case::LongRelease ? 1 : 8; // 16: overlaps the next note
     track.midi.notes[0] = 60;
-    if (check == Case::BuildUp || check == Case::FromTop || check == Case::LongRelease)
+    if (check == Case::BuildUp || check == Case::LongRelease)
         scene.patterns[0].length = 4; // one note a pass, four sounding at once once it has built up
     else if (check == Case::LocatedThaw)
     {
         scene.patterns[0].cells[kSynth] = {};
         scene.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
     }
-    else
-        track.muteMode = model::MuteMode::Steps;
     rig.open(std::move(project));
     if (tonal)
     {
@@ -2094,8 +2046,6 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
     using TC = engine::TransportCmd;
     const auto transport = [&](TC::Kind k, double x = 0.0) { REQUIRE(bridge.transport(k, x)); };
     const auto port = 2 * static_cast<int>(engine::OutPort::Main);
-    const auto scope = base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{kSynth});
-    const auto muteSteps = [&](bool on) { REQUIRE(bridge.setParam(params::ParamId::TrackMute, scope, on ? 1 : 0)); };
     const auto frozenTrack = [&]() -> const model::Track& { return rig.bus.project().scenes[0].tracks[kSynth]; };
     const auto freeze = [&]
     {
@@ -2104,39 +2054,6 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
             pump();
         REQUIRE(frozenTrack().isFrozen());
         run(48);
-    };
-    const auto hits = [&]
-    {
-        std::vector<model::FrozenHit> all;
-        for (const auto& phrase : frozenTrack().plugin.frozen->phrases)
-            all.insert(all.end(), phrase.hits.begin(), phrase.hits.end());
-        REQUIRE_FALSE(all.empty());
-        return all;
-    };
-    // From the top at `bpm`: STOP STEPS from block 200 suppresses beat 2's note while beat 1's is held. Returns the
-    // main output's left channel for `blocks` blocks; `unmuteAt` lifts the mute before that block.
-    const auto play = [&](double bpm, int blocks, int unmuteAt = -1)
-    {
-        transport(TC::HardStop);
-        muteSteps(false);
-        run(16);
-        transport(TC::SetTempo, bpm);
-        transport(TC::Play);
-        std::vector<float> out;
-        for (int b = 0; b < blocks; ++b)
-        {
-            if (b == 200)
-                muteSteps(true);
-            if (b == unmuteAt)
-                muteSteps(false);
-            pump();
-            out.insert(out.end(), rig.bufs[port].begin(), rig.bufs[port].end());
-        }
-        transport(TC::HardStop);
-        muteSteps(false);
-        transport(TC::SetTempo, 120);
-        run(32);
-        return out;
     };
     const auto rms = [](const std::vector<float>& x, std::size_t from, std::size_t n)
     {
@@ -2155,57 +2072,8 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
             most = std::max(most, std::abs(x.at(i) - x.at(i - 1)));
         return most;
     };
-    const auto pitch = [](const std::vector<float>& x, std::size_t first)
-    {
-        int best = 0;
-        double most = -1;
-        for (int hz = 200; hz < 330; ++hz)
-        {
-            double re = 0, im = 0;
-            for (int i = 0; i < 4096; ++i)
-            {
-                const double w = 0.5 - 0.5 * std::cos(2 * 3.141592653589793 * i / 4095);
-                const double a = 2 * 3.141592653589793 * hz * i / base::kEngineRate;
-                re += static_cast<double>(x.at(first + static_cast<std::size_t>(i))) * w * std::cos(a);
-                im += static_cast<double>(x.at(first + static_cast<std::size_t>(i))) * w * std::sin(a);
-            }
-            if (std::hypot(re, im) > most)
-            {
-                most = std::hypot(re, im);
-                best = hz;
-            }
-        }
-        return best;
-    };
     switch (check)
     {
-    case Case::Slower:
-    {
-        // At 90 BPM beat 1's gate ends at frame 58,800, after its 120 BPM recording's Off at 44,100.
-        const auto live = play(90, 785);
-        freeze();
-        const auto frozen = play(90, 785);
-        const auto at = static_cast<std::size_t>(784 * engine::kBlockFrames + 10); // frame 50,186
-        REQUIRE(live.at(at) > 0.4f);
-        CHECK(frozen.at(at) == Catch::Approx(live.at(at)).margin(0.001));
-        for (const auto& hit : hits())
-            CHECK(hit.loop >= model::kFrozenFadeFrames);
-        break;
-    }
-    case Case::Mono:
-    {
-        // The mute lifts during beat 2. In beat 4 the fixture's single voice plays one note, not two.
-        const auto live = play(120, 1075, 470);
-        freeze();
-        const auto frozen = play(120, 1075, 470);
-        const auto at = static_cast<std::size_t>(1074 * engine::kBlockFrames + 10);
-        REQUIRE(live.at(at) > 0.4f);
-        CHECK(frozen.at(at) == Catch::Approx(live.at(at)).margin(0.001));
-        CHECK(peak(frozen) <= peak(live) + 0.01f); // the replacing note crossfades: never both at full level
-        for (const auto& hit : hits())
-            CHECK(hit.cuts);
-        break;
-    }
     case Case::BuildUp:
     {
         const auto hear = [&]
@@ -2223,14 +2091,13 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
         const auto ninth = static_cast<std::size_t>(8 * 22050 + 2000); // four voices sound from the fourth pass
         REQUIRE(rms(live.left, ninth, 4096) > 0.001);
         CHECK(rms(frozen.left, ninth, 4096) == Catch::Approx(rms(live.left, ninth, 4096)).margin(0.001));
-        for (const auto& hit : hits())
-            CHECK_FALSE(hit.cuts); // eight voices
         break;
     }
     case Case::LocatedThaw:
     {
         // From a stop, CONTINUE inside the note held from beat 1 to beat 3: the live instrument plays nothing until
-        // the next pass's beat 1 (2 s on, about 1,206 blocks from 0.5).
+        // the next pass's beat 1 (2 s on, about 1,206 blocks from 0.5). The print is one recording of the pattern
+        // looping: it plays that note where the transport is. Unfrozen there, the instrument holds no note of it.
         const auto listen = [&](bool thaw)
         {
             transport(TC::HardStop);
@@ -2245,7 +2112,7 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
                 REQUIRE(router.command({"plugin.freeze", 0, kSynth, 0}));
                 run(70);
                 REQUIRE(rig.host->tracks().live(0, kSynth));
-                at[0] = std::max(at[0], rig.bufs[port][10]);
+                at[0] = rig.bufs[port][10];
                 run(1150);
             }
             else
@@ -2259,49 +2126,17 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
         const auto thawed = listen(true);
         REQUIRE(live[0] == Catch::Approx(0.0).margin(0.001));
         REQUIRE(live[1] > 0.4f);
-        CHECK(frozen[0] == Catch::Approx(live[0]).margin(0.001));
+        CHECK(frozen[0] > 0.4f);
         CHECK(frozen[1] == Catch::Approx(live[1]).margin(0.001));
         CHECK(thawed[0] == Catch::Approx(0.0).margin(0.001));
         CHECK(thawed[1] == Catch::Approx(live[1]).margin(0.001));
         break;
     }
-    case Case::TonalSlower:
-    {
-        // Beat 1's gate is held from its recording's Off (44,100) to 58,800: two loop jumps.
-        const auto live = play(90, 925);
-        freeze();
-        const auto frozen = play(90, 925);
-        for (const auto& hit : hits())
-        {
-            CHECK_FALSE(hit.cuts);
-            CHECK(hit.loop >= model::kFrozenFadeFrames);
-        }
-        for (const std::size_t at : {44'500u, 48'500u, 52'500u})
-        {
-            CAPTURE(at);
-            REQUIRE(pitch(live, at) >= 255);
-            CHECK(std::abs(pitch(frozen, at) - pitch(live, at)) <= 1);
-            CHECK(rms(frozen, at, 4096) == Catch::Approx(rms(live, at, 4096)).epsilon(0.05));
-        }
-        CHECK(steepest(frozen, 43'000, 58'600) <= 1.25f * steepest(live, 43'000, 58'600));
-        break;
-    }
-    case Case::TonalFaster:
-    {
-        // At 150 BPM beat 1's gate ends at 35,280, before its recording's Off: the voice moves to its release.
-        const auto live = play(150, 700);
-        freeze();
-        const auto frozen = play(150, 700);
-        CHECK(rms(frozen, 31'000, 4096) == Catch::Approx(rms(live, 31'000, 4096)).epsilon(0.05));
-        CHECK(rms(frozen, 35'400, 4096) == Catch::Approx(rms(live, 35'400, 4096)).epsilon(0.1));
-        CHECK(steepest(frozen, 34'000, 37'000) <= 1.25f * steepest(live, 34'000, 37'000));
-        break;
-    }
     case Case::StopTails:
     {
-        // Every beat, a 1.5 s release. Stopped mid-pattern, the releases sound on; then a cut: a second STOP once
-        // stopped (Transport: STOP while stopped is the hard one), HARD STOP after a PAUSE. (A Stop command's value
-        // says which: 0 PAUSE, 1 STOP, 2 the hard one.)
+        // Every beat, a 1.5 s release. Stopped mid-pattern, the live releases sound on; the print fades out over the
+        // choke fade (2 ms). Then a cut: a second STOP once stopped (Transport: STOP while stopped is the hard one),
+        // HARD STOP after a PAUSE. (A Stop command's value says which: 0 PAUSE, 1 STOP, 2 the hard one.)
         const auto listen = [&](TC::Kind kind)
         {
             transport(TC::HardStop);
@@ -2333,56 +2168,23 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
         for (const auto& [live, frozen] : {std::pair{&liveStop, &frozenStop}, std::pair{&livePause, &frozenPause}})
         {
             CAPTURE(live == &liveStop);
-            // The first window holds each held note's jump to its recorded release: a 128-frame crossfade between
-            // two phases of the waveform, where the live one turns to its release in phase.
-            for (const std::size_t at : {0u, 4'000u, 8'000u, 11'000u})
+            for (const std::size_t at : {4'000u, 8'000u, 11'000u})
             {
                 CAPTURE(at);
                 REQUIRE(rms(live->first, at, 1000) > 0.01);
-                CHECK(rms(frozen->first, at, 1000) ==
-                      Catch::Approx(rms(live->first, at, 1000)).epsilon(at == 0 ? 0.05 : 0.02));
             }
-            CHECK(steepest(frozen->first, 0, 2000) <= 1.25f * steepest(live->first, 0, 2000));
+            REQUIRE(rms(frozen->first, 0, 40) > 0.01); // the print, fading out over the stop's block
+            CHECK(rms(frozen->first, 200, live->first.size() - 200) == 0.0);
             CHECK(live->second == Catch::Approx(0.0).margin(0.001));
             CHECK(frozen->second == Catch::Approx(0.0).margin(0.001));
         }
         break;
     }
-    case Case::FromTop:
-    {
-        // A 16-step gate on a 4-step pattern: from the top the live instrument builds up one voice a pass. The
-        // print loops the fourth pass's four.
-        const auto listen = [&]
-        {
-            transport(TC::HardStop);
-            run(30);
-            transport(TC::Play);
-            std::vector<float> x;
-            for (int b = 0; b < 1400; ++b)
-            {
-                pump();
-                x.insert(x.end(), rig.bufs[port].begin(), rig.bufs[port].end());
-            }
-            transport(TC::HardStop);
-            run(30);
-            return x;
-        };
-        const auto live = listen();
-        freeze();
-        const auto frozen = listen();
-        for (std::size_t pass = 0; pass < 4; ++pass)
-        {
-            CAPTURE(pass);
-            const auto at = pass * 22'050 + 2'000;
-            REQUIRE(rms(live, at, 16'000) > 0.01);
-            CHECK(rms(frozen, at, 16'000) == Catch::Approx(rms(live, at, 16'000)).epsilon(0.01));
-        }
-        CHECK(steepest(frozen, 0, 88'000) <= 1.25f * steepest(live, 0, 88'000));
-        break;
-    }
     case Case::LongRelease:
     {
-        // One short note a pass, 4 s of release: eight passes overlap once it has built up.
+        // One short note a pass, 4 s of release: eight passes overlap once it has built up. The print is the pattern
+        // built up (it plays so from the top, where live builds up one release a pass): the render's tail after one
+        // more pass says how many passes that takes.
         const auto hear = [&]
         {
             auto doc = std::make_unique<model::Project>(rig.bus.project());
@@ -2395,7 +2197,7 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
         const auto live = hear();
         freeze();
         const auto frozen = hear();
-        for (const std::size_t pass : {0u, 1u, 4u, 8u, 11u})
+        for (const std::size_t pass : {8u, 9u, 11u})
         {
             CAPTURE(pass);
             const auto at = pass * 22'050 + 100;
@@ -2463,7 +2265,7 @@ TEST_CASE("Frozen notes hold, release and replace voices as the live instrument 
 
 #endif
 
-TEST_CASE("Frozen tracks sound as live through shared-print switches and live chokes and at inexact pass lengths",
+TEST_CASE("Frozen tracks through shared-print switches, FOLLOW ACTIONS, live chokes and inexact pass lengths",
           "[pluginfreeze]")
 {
     base::threads::ThreadMap threads;
@@ -2481,12 +2283,8 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         Switch,
         Tempo,
         Choke,
-        ShortChoke,
         OneShot,
-        PadFade,
-        SceneFade,
         Follow,
-        Repeat,
         History
     };
     auto check = Case::Switch;
@@ -2498,49 +2296,17 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
     {
         check = Case::Tempo;
     }
-    SECTION("a live choke: the notes until the next downbeat, then their tails at a soft STOP")
+    SECTION("a live choke in a pass of short notes: silent until the synth's next step, as live")
     {
         check = Case::Choke;
-    }
-    SECTION("a live choke early in a pass of short notes: the recordings play on until the print starts again")
-    {
-        check = Case::ShortChoke;
     }
     SECTION("a pad one-shot of the print still sounding at its next downbeat fades out rather than stops")
     {
         check = Case::OneShot;
     }
-    SECTION("after a soft STOP, the track's own pad fades out the release playing from its recording")
-    {
-        check = Case::PadFade;
-    }
-    SECTION("after a soft STOP, a switch to another scene fades out the release playing from its recording")
-    {
-        check = Case::SceneFade;
-    }
-    SECTION("a pattern's FOLLOW ACTIONS: each print is its own pattern's, and plays on into the next as live")
+    SECTION("a pattern's FOLLOW ACTIONS: each print is its own pattern's")
     {
         check = Case::Follow;
-    }
-    int repeat = 0; // Case::Repeat: which repeat set-up (see below)
-    SECTION("a RESTART switch to another print a frame after a repeat of the outgoing pattern: the note plays on")
-    {
-        check = Case::Repeat;
-    }
-    SECTION("a RESTART switch to another print a frame before a repeat of the outgoing pattern: the repeat sounds")
-    {
-        check = Case::Repeat;
-        repeat = 1;
-    }
-    SECTION("a RESTART switch to another print in a run of repeats: the rest sound until the track's next step")
-    {
-        check = Case::Repeat;
-        repeat = 2;
-    }
-    SECTION("a switch at the pass end on the frame of the last step's repeat: the repeat sounds")
-    {
-        check = Case::Repeat;
-        repeat = 3;
     }
     SECTION("undo and redo bring the instrument back past the DSP budget a new Unfreeze respects")
     {
@@ -2570,24 +2336,7 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         scene.patterns[1].length = 16;
         scene.patterns[1].cells[kSynth][0].trig = model::Trig::Full;
     }
-    if (check == Case::Repeat)
-    {
-        // At 130 BPM a step is 5088.46 frames and a repeat one step on is 5088 frames after its step: step 5 starts
-        // at frame 25442 and step 4's repeat sounds at 25441, in the block of a STEP switch to step 5. At 120 BPM a
-        // step is 5512.5 frames: step 5 starts at 27562 and step 4's repeats one step on at 27563 (rounded up), so
-        // they sound after the switch; at half a step, three of them at 24806, 27563 and 30319, the first before
-        // it. Live, a repeat stops only at its track's next step, which the new pattern has on step 2. With repeat
-        // 3 pattern 1 also plays step 15, whose repeat lands at 88200, on the switch at the pass end.
-        project->settings.tempo = repeat == 0 ? 130.0 : 120.0;
-        scene.tracks[kSynth].seq.retriggerCount = repeat == 2 ? 4 : 2;
-        scene.tracks[kSynth].seq.retriggerSpeed = repeat == 2 ? 4 : 5; // 1/2 step, 1 step
-        if (repeat == 3)
-            scene.patterns[0].cells[kSynth][15].trig = model::Trig::Full;
-        auto& other = scene.patterns[1];
-        other.length = 16;
-        other.cells[kSynth][2].trig = model::Trig::Full; // another print
-    }
-    if (check == Case::Choke || check == Case::ShortChoke)
+    if (check == Case::Choke)
     {
         scene.tracks[kSynth].chokeGroup = 1;
         scene.tracks[1].chokeGroup = 1;
@@ -2595,8 +2344,8 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
     rig.open(std::move(project));
     REQUIRE(rig.host->tracks().live(0, kSynth));
     auto& synth = rig.host->tracks().node(0, kSynth)->instance();
-    const bool triangle = check == Case::OneShot || check == Case::PadFade || check == Case::SceneFade;
-    const bool shortNotes = triangle || check == Case::ShortChoke;
+    const bool triangle = check == Case::OneShot;
+    const bool shortNotes = triangle || check == Case::Choke;
     REQUIRE(synth.setValue(3, shortNotes ? 200.0 : 1500.0)); // Release, ms (1500: tails into the next pass)
     REQUIRE(synth.setValue(4, 0.0));                         // Detune
     if (triangle)
@@ -2678,7 +2427,10 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
     if (check == Case::Switch)
     {
         // At STEP the switch lands mid-pass (the print restarts there); at PATTERN at the pass end, where the print
-        // runs on into its own start.
+        // runs on into its own start. From the top the print holds the 1.5 s tails of the pass before (the beat 4
+        // note's, to frame 55,125 of the first pass), which live has not played; after the mid-pass restart it holds
+        // them again in place of the notes live still sounds (the one from step 9, to frame 121,275). Everywhere else
+        // it is the same as live.
         const auto listen = [&](model::QuantizeUnit unit)
         {
             post(engine::bridge::SwitchOp::Unit, 0, static_cast<float>(unit));
@@ -2699,34 +2451,49 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         freeze();
         const auto& printed = *frozenTrack().plugin.frozen;
         REQUIRE(printed.start[0] == printed.start[1]);
-        CHECK(peakDiff(listen(model::QuantizeUnit::Step), step) < kSame);
-        CHECK(peakDiff(listen(model::QuantizeUnit::Pattern), pass) < kSame);
+        const auto frozenStep = listen(model::QuantizeUnit::Step);
+        const auto frozenPass = listen(model::QuantizeUnit::Pattern);
+        REQUIRE(peakDiff(frozenPass, pass, 0, 55'000) > 0.01f); // the tails from the top
+        CHECK(peakDiff(frozenStep, step, 121'400) < kSame);
+        CHECK(peakDiff(frozenPass, pass, 55'200) < kSame);
     }
     else if (check == Case::Tempo)
     {
-        // The print is a whole number of frames, so it plays a fraction of a frame faster than recorded: still its
-        // recorded tempo, at which a held note plays its recording through, not its sustain loop. From the top the
-        // recordings play until beat 4 (the mix holds the tails of a pass that never played). The mix after that
-        // may sound a note a frame off live: each pass of a fractional number of frames rounds its onsets apart.
+        // The print is a whole number of frames (81,415 of 81,415.4), cut from the render's second pass 0.6 of a frame
+        // after that pass began: its notes sit up to a frame early. From the top it holds the tails of the pass before
+        // (the beat 4 note's, to frame 61,062); from there to its seam it is live within a frame (no sample further
+        // from live's than live's own steepest step). The second downbeat falls on frame 81,415, 0.4 of a frame before
+        // that pass's own start: from there the print is live exactly, one frame early, up to its seam (its last ms).
         const auto listen = [&]
         {
             fromStop();
             transport(TC::Play);
             std::vector<float> x;
-            capture(61000 / engine::kBlockFrames, x);
+            capture(2 * 81'416 / engine::kBlockFrames, x);
             fromStop();
             return x;
         };
         const auto live = listen();
         freeze();
-        CHECK(peakDiff(listen(), live) < kSame);
+        REQUIRE(frozenTrack().plugin.frozen->length[0] == 81'415);
+        const auto frozen = listen();
+        REQUIRE(peakDiff(frozen, live, 0, 61'000) > 0.01f);
+        float steepest = 0.0f;
+        for (std::size_t i = 61'201; i < 81'371; ++i)
+            steepest = std::max(steepest, std::abs(live[i] - live[i - 1]));
+        REQUIRE(peakDiff(frozen, live, 61'200, 81'371) > kSame); // not live exactly: within a frame
+        CHECK(peakDiff(frozen, live, 61'200, 81'371) <= 1.25f * steepest);
+        std::vector<float> ahead(live.begin() + 1, live.end());
+        ahead.push_back(0.0f);
+        CHECK(peakDiff(frozen, ahead, 81'415, 81'415 + 81'371) < kSame);
     }
-    else if (check == Case::Choke || check == Case::ShortChoke)
+    else if (check == Case::Choke)
     {
-        // The peer's pad chokes the synth on beat 2: the print stops until the next downbeat; its notes on beats 3
-        // and 4 play from their recordings (short notes: long after the notes the choke ended are over); a soft STOP
-        // lets those ring out. This instrument's choke is instant; the recordings fade out over the cut fade
-        // (kFrozenFadeFrames), which ends in the block after the choke's: that block is left out.
+        // The peer's pad chokes the synth inside beat 2's note: live, that note ends; the print is silent until the
+        // synth's next step (beat 3), where it plays on as live does (short notes: the choked note would have been
+        // over by then). This instrument's choke is instant; the print fades out over the choke fade (2 ms), which
+        // ends in the block after the choke's: that block is left out. A STOP then fades the print out (that fade
+        // too ends in the block after the STOP's), where live the notes' releases ring (200 ms).
         const auto listen = [&]
         {
             fromStop();
@@ -2734,20 +2501,22 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
             std::vector<float> x;
             capture(450, x);
             pad(1); // its block is not captured
-            // Short notes: on through beat 4 into the next pass, past its first gate (a STOP inside a gate releases from
-            // the recorded Off: the same release, not the same samples).
-            capture(check == Case::ShortChoke ? 1150 : 500, x);
+            capture(1150, x); // through beat 4 into the next pass
             transport(TC::Stop, 1.0);
-            capture(1400, x);
+            capture(100, x);
             fromStop();
             return x;
         };
         const auto live = listen();
         freeze();
         const auto frozen = listen();
-        const std::size_t choked = 450 * engine::kBlockFrames;
+        const std::vector<float> silence(live.size());
+        const std::size_t choked = 450 * engine::kBlockFrames, stopped = 1600 * engine::kBlockFrames;
         CHECK(peakDiff(frozen, live, 0, choked) < kSame);
-        CHECK(peakDiff(frozen, live, choked + engine::kBlockFrames) < kSame);
+        REQUIRE(peakDiff(live, silence, choked + engine::kBlockFrames, 22'050) == 0.0f);
+        CHECK(peakDiff(frozen, live, choked + engine::kBlockFrames, stopped) < kSame);
+        REQUIRE(peakDiff(live, silence, stopped + engine::kBlockFrames) > 0.01f);
+        CHECK(peakDiff(frozen, silence, stopped + 2 * engine::kBlockFrames) == 0.0f);
     }
     else if (check == Case::OneShot)
     {
@@ -2772,7 +2541,9 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
     }
     else if (check == Case::Follow)
     {
-        // The offline print of each pattern loops that pattern (its FOLLOW rule would leave it after one play).
+        // The offline print of each pattern loops that pattern (its FOLLOW rule would leave it after one play). From
+        // the top, pattern 1's print holds the tails of its pass before (the beat 4 note's, to frame 55,125), and at
+        // the switch pattern 2's print lacks pattern 1's own (to frame 88,200 + 55,125): live is the same elsewhere.
         const auto listen = [&]
         {
             fromStop();
@@ -2787,121 +2558,10 @@ TEST_CASE("Frozen tracks sound as live through shared-print switches and live ch
         const auto live = listen();
         freeze();
         const auto& printed = *frozenTrack().plugin.frozen;
-        const auto hits = [&](int p)
-        {
-            for (const auto& phrase : printed.phrases)
-                if (phrase.start == printed.start[static_cast<std::size_t>(p)] &&
-                    phrase.length == printed.length[static_cast<std::size_t>(p)])
-                    return phrase.hits.size();
-            return std::size_t{0};
-        };
-        CHECK(hits(0) == 4);
-        CHECK(hits(1) == 1);
-        CHECK(peakDiff(listen(), live) < kSame);
-    }
-    else if (check == Case::Repeat)
-    {
-        // The repeat is the outgoing pattern's note: the new print does not hold it, so it plays from its recording.
-        const auto unit = repeat == 3 ? model::QuantizeUnit::Pattern : model::QuantizeUnit::Step;
-        const int before = repeat == 0 ? 340 : (repeat == 3 ? 100 : 350); // past step 4 (20353 / 22050), before 5
-        const int after = repeat == 3 ? 1980 : 700;
-        const auto listen = [&]
-        {
-            post(engine::bridge::SwitchOp::Unit, 0, static_cast<float>(unit));
-            post(engine::bridge::SwitchOp::Continue); // off: RESTART, the new pattern from its first step
-            fromStop();
-            post(engine::bridge::SwitchOp::Request, 0);
-            run(16);
-            transport(TC::Play);
-            std::vector<float> x;
-            capture(before, x);
-            post(engine::bridge::SwitchOp::Request, 1);
-            capture(after, x);
-            fromStop();
-            return x;
-        };
-        const auto live = listen();
-        freeze();
-        const auto& printed = *frozenTrack().plugin.frozen;
         REQUIRE(printed.start[0] != printed.start[1]);
         const auto frozen = listen();
-        if (repeat == 0)
-            CHECK(peakDiff(frozen, live) < kSame);
-        // A repeat after the switch plays the recording of its run's last note (the same note: no recording of the
-        // repeat itself need exist), exactly until that recording's Off. The run's last repeat holds for the whole
-        // gate (two steps, 11025 frames) where the borrowed note held for one interval: it releases that much early,
-        // and its 1500 ms release (66150 frames) is lower by that share of its level from then on.
-        const std::size_t last = repeat == 1 ? 27563 : (repeat == 2 ? 30319 : 88200); // the run's last repeat
-        const int interval = repeat == 2 ? 2756 : 5513;                               // the borrowed note's gate
-        if (repeat != 0)
-            CHECK(peakDiff(frozen, live, 0, last + static_cast<std::size_t>(interval)) < kSame);
-        const double early = (11025.0 - interval) / 66150.0;
-        for (std::size_t from = last; repeat != 0 && from + 1024 <= live.size(); from += 512)
-        {
-            double a = 0, b = 0;
-            for (std::size_t i = from; i < from + 1024; ++i)
-            {
-                a += static_cast<double>(live[i]) * static_cast<double>(live[i]);
-                b += static_cast<double>(frozen[i]) * static_cast<double>(frozen[i]);
-            }
-            a = std::sqrt(a / 1024);
-            b = std::sqrt(b / 1024);
-            CAPTURE(from, a, b);
-            if (a > 0.003)
-                CHECK(std::abs(a - b) <= (early + 0.02) * a);
-        }
-    }
-    else if (check == Case::PadFade || check == Case::SceneFade)
-    {
-        // A soft STOP inside beat 1's note: its release plays from the recording (the print stops at once). The
-        // frozen track's own pad (a one-shot of the print), or a switch to an empty scene, then ends the recording:
-        // it fades out over the cut fade, as the live instrument's notes fade, rather than stopping at once.
-        freeze();
-        fromStop();
-        transport(TC::Play);
-        run(100); // 6400 frames into the note (its gate: two steps, 11025 frames)
-        transport(TC::Stop, 1.0);
-        std::vector<float> x;
-        capture(40, x); // the release, from its recording
-        if (check == Case::PadFade)
-        {
-            engine::notes::LiveNote n;
-            n.pad = static_cast<std::int8_t>(kSynth);
-            n.velocity = 127;
-            REQUIRE(bridge.postNote(n));
-            capture(1, x);
-            n.velocity = 0;
-            REQUIRE(bridge.postNote(n));
-        }
-        else
-        {
-            engine::bridge::SwitchMsg m;
-            m.op = engine::bridge::SwitchOp::Request;
-            m.scene = 1; // stopped: at once, from the next block
-            REQUIRE(bridge.post(m));
-            capture(1, x);
-        }
-        capture(40, x);
-        const auto steepest = [&](std::size_t from, std::size_t to)
-        {
-            float m = 0.0f;
-            for (std::size_t i = from + 1; i < to; ++i)
-                m = std::max(m, std::abs(x[i] - x[i - 1]));
-            return m;
-        };
-        const auto peak = [&](std::size_t from, std::size_t to)
-        {
-            float m = 0.0f;
-            for (std::size_t i = from; i < to; ++i)
-                m = std::max(m, std::abs(x[i]));
-            return m;
-        };
-        const std::size_t at = 40 * engine::kBlockFrames; // the block the pad or the switch lands in
-        CAPTURE(peak(at - 64, at), steepest(0, at - 64), steepest(at - 64, at + 256));
-        REQUIRE(peak(at - 64, at) > 0.05f); // the release is sounding
-        CHECK(steepest(at - 64, at + 256) <= 2.0f * steepest(0, at - 64));
-        if (check == Case::SceneFade)
-            CHECK(peak(at + 256, x.size()) == 0.0f); // and is over
+        CHECK(peakDiff(frozen, live, 55'200, 88'200) < kSame);
+        CHECK(peakDiff(frozen, live, 88'200 + 55'200) < kSame);
     }
     else
     {

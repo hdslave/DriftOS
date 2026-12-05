@@ -20,7 +20,6 @@
 #include "engine/Block.h"
 #include "engine/mod/AmpEnvelopeBank.h"
 #include "engine/notes/NoteEvent.h"
-#include "engine/sources/FrozenNotes.h"
 #include "engine/voice/PlaybackParams.h"
 #include "engine/voice/SliceMap.h"
 #include "engine/voice/TrackVoice.h"
@@ -49,16 +48,8 @@ public:
     void exchange(SampleInstrument& o) noexcept;
 
     // ---- audio thread ----
-    void setSample(const voice::SampleBuffer* b) noexcept
-    {
-        // A frozen track's recordings being heard fade out from the old buffer (still valid here). The print they
-        // replaced held nothing to hear, so it stops at once instead of fading out with the sounding note.
-        if (b != voice_.sample() && frozenNotes_.fadeOut(0))
-            voice_.stop(0, 0.0f);
-        voice_.setSample(b);
-    }
+    void setSample(const voice::SampleBuffer* b) noexcept { voice_.setSample(b); }
     bool needsPrintStretch(double bpm) const noexcept;
-    FrozenNotes& frozenNotes() noexcept { return frozenNotes_; }
     void startPrint(int start, int length, int offset, int frame, bool stepsMuted, float recordedBpm,
                     double transportBpm, bool wrap) noexcept;
     float playbackTempo(float sampleBpm) const noexcept { return playingPrint_ ? printTempo_ : sampleBpm; }
@@ -75,8 +66,7 @@ public:
     std::uint16_t endScalePadHits() noexcept;
     void stopPlayback(bool loopsOnly) noexcept { voice_.stopPlayback(loopsOnly); }
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
-    void stop() noexcept;           // TRK-002 (type change): the sounding note fades out over 2 ms
-    void releasePrint() noexcept;   // a soft STOP or PAUSE of a frozen track: its notes' recordings ring out
+    void stop() noexcept;           // TRK-002 (type change), a frozen track's STOP: its sounding note fades out (2 ms)
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
     bool render(float* l, float* r) noexcept;
 
@@ -122,10 +112,11 @@ private:
     float basePitch_ = 0.0f;
     std::array<Start, kMaxStarts> starts_; // written before read
     int numStarts_ = 0;
-    // Sequenced chokes gate the playing print while its read head follows the transport.
-    // The next real hit opens the gate at its exact frame, including a ratchet.
+    // A STOP STEPS mute or a choke gates the playing print while its read head follows the transport: it fades out
+    // over the choke fade (printClosing_: its frames so far) and stays silent until the next real hit opens the gate
+    // at its exact frame, including a ratchet.
     std::uint64_t printMuteFrames_ = 0;
-    FrozenNotes frozenNotes_;
+    int printClosing_ = 0;
     int printStart_ = -1, printLength_ = 0;
     bool stretchedPrint_ = false;
     float printTempo_ = 0;
@@ -135,6 +126,7 @@ private:
     bool printFading_ = false;
     int rising_ = 0; // frames of the raw loop's fade-in still to play (Start::rise)
     void mutePrint(int frame, bool mute) noexcept;
+    void gatePrint(float* l, float* r, std::uint64_t muted) noexcept;
     void leavePrint() noexcept;
     void fadeIn(float* l, float* r, int from, int to) noexcept;
     std::span<const std::int8_t> scalePads_ {};

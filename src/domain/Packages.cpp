@@ -201,7 +201,8 @@ bool importScene(edit::CommandBus& bus, int scene, const model::Project& importe
     if (pool.size() != p.samples.size())
         group->add(edit::makeSetValue("IMPORT SCENE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
     if (*incoming != p.scenes[static_cast<std::size_t>(scene)])
-        group->add(edit::makeExchange("IMPORT SCENE", edit::sceneSlot(base::SceneIndex {scene}), std::move(incoming)));
+        group->add(edit::makeSceneExchange("IMPORT SCENE", edit::sceneSlot(base::SceneIndex {scene}),
+                                           p.scenes[static_cast<std::size_t>(scene)], std::move(incoming)));
     if (group->empty())
         return false;
     bus.execute(std::move(group));

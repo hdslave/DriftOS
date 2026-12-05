@@ -170,6 +170,13 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             (void) base::os::syncDirectory(p.parent_path().string());
     }
 
+    // A scene chunk carried as it is that the project was not read from whole may name recordings it does not.
+    bool keepRecordings = false;
+    for (int s = 0; s < base::kScenes; ++s)
+        if (options.unreadScenes.test(static_cast<std::size_t>(s)) &&
+            std::none_of(chunks.begin(), chunks.end(), [&](const Chunk& c) { return c.file == sceneChunkName(s); }))
+            keepRecordings = true;
+
     AtomicWriter writer(bundle);
     std::set<std::filesystem::path> unresolved;
     for (const auto& scene : project.scenes)
@@ -221,7 +228,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                                   [&](const fs::path& rel)
                                   {
                                       const auto name = rel.generic_string();
-                                      if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel)))
+                                      if (name == kManifest ||
+                                          (freeze::owned(rel) && ! unresolved.contains(rel) && ! keepRecordings))
                                           return true;
                                       if (options.copyAssetsFrom &&
                                           std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
@@ -354,6 +362,9 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
                 clip->audio = it->second;
             }
 
+    for (int s = 0; s < base::kScenes; ++s)
+        if (! parts[static_cast<std::size_t>(s) + 1].report.warnings.empty())
+            out.unreadScenes.set(static_cast<std::size_t>(s));
     for (auto& part : parts)
     {
         if (! part.newer.empty())

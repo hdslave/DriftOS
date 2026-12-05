@@ -39,8 +39,6 @@ static const engine::seq::PatternData* playbackPattern(const model::Scene& scene
     auto playback = original;
     std::uint16_t frozen = 0;
     engine::seq::PrintRegions prints{};
-    engine::seq::PrintHits hits{};
-    engine::seq::PrintChokes chokes{};
     for (std::size_t t = 0; t < scene.tracks.size(); ++t)
     {
         const auto& tr = scene.tracks[t];
@@ -48,13 +46,6 @@ static const engine::seq::PatternData* playbackPattern(const model::Scene& scene
             continue;
         const auto& clip = *tr.plugin.frozen;
         prints[t] = {clip.start[index], clip.length[index], static_cast<float>(clip.tempo)};
-        for (const auto& phrase : clip.phrases)
-            if (phrase.start == clip.start[index] && phrase.length == clip.length[index])
-            {
-                hits[t] = phrase.hits;
-                chokes[t] = phrase.chokes;
-                break;
-            }
         frozen |= static_cast<std::uint16_t>(1u << t);
     }
     // Keep every real trigger, including unlocked hits that end a Revert lock. The
@@ -71,7 +62,7 @@ static const engine::seq::PatternData* playbackPattern(const model::Scene& scene
                              model::fxLockUnit(s) < 0 && s != Slot::Offset && s != Slot::RetriggerCount &&
                              s != Slot::RetriggerSpeed && s != Slot::MidiLength;
                   });
-    return engine::seq::buildPattern(playback, frozen, prints, hits, chokes);
+    return engine::seq::buildPattern(playback, frozen, prints);
 }
 
 EngineSync::EngineSync(engine::bridge::EngineBridge& bridge, const engine::fxbank::FxSlotBank& fx) noexcept
@@ -87,6 +78,11 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
     const auto v = params::get(project, c.id, c.scope);
     if (! v)
         return; // a scope that does not fit the parameter
+    if (c.scope.isTrack() && engine::scene::frozenImageSets(c.id) &&
+        project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
+            .tracks[static_cast<std::size_t>(c.scope.track.value())]
+            .isFrozen())
+        return; // the track's scene image plays its print with its own value; the model keeps this one for a thaw
     if (bridge_.setParam(c.id, c.scope, static_cast<float>(*v)))
         ++stats_.params;
     else

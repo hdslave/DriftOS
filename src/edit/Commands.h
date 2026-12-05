@@ -139,8 +139,10 @@ template <typename T>
 class Exchange final : public Command
 {
 public:
-    Exchange(std::string_view label, ExchangeSlot<T> slot, std::unique_ptr<T> value, bool checkInstrument = false)
-        : Exchange(label, slot, std::shared_ptr<T>(std::move(value)), checkInstrument)
+    // `check`: the instrument check (requiredInstruments) of a track exchanged (non-zero) or of a scene's tracks (one
+    // bit each), for an edit that may thaw a frozen track there.
+    Exchange(std::string_view label, ExchangeSlot<T> slot, std::unique_ptr<T> value, std::uint16_t check = 0)
+        : Exchange(label, slot, std::shared_ptr<T>(std::move(value)), check)
     {
     }
 
@@ -153,40 +155,63 @@ public:
     // Shares the holder: after apply() it holds what the model had, and applying the inverse swaps it back.
     std::unique_ptr<Command> inverse(const model::Project&) const override
     {
-        return std::unique_ptr<Command>(new Exchange(label_, slot_, held_, checkInstrument_));
+        return std::unique_ptr<Command>(new Exchange(label_, slot_, held_, check_));
     }
     void collectChanges(ChangeSet& changes) const override { changes.add(slot_.where); }
     std::size_t sizeBytes() const override { return sizeof(*this) + deepSize(*held_); }
     const T& held() const noexcept { return *held_; }
     void requiredInstruments(InstrumentTracks& slots) const override
     {
+        const auto one = [&slots](int s, int t, const model::Track& incoming)
+        {
+            if (incoming.type != model::TrackType::Plugin || incoming.plugin.id.empty())
+                return;
+            if (incoming.isFrozen())
+                slots.bring(s, t, &incoming.plugin); // an Unfreeze later in the group loads this one
+            else
+                slots.require(s, t, &incoming.plugin);
+        };
         if constexpr (std::is_same_v<T, model::Track>)
-            if (checkInstrument_ && held_->type == model::TrackType::Plugin && ! held_->plugin.id.empty())
+        {
+            if (check_ != 0)
+                one(slot_.where.scope.scene.value(), slot_.where.scope.track.value(), *held_);
+        }
+        else if constexpr (std::is_same_v<T, model::Scene>)
+            for (auto mask = check_; mask != 0; mask &= static_cast<std::uint16_t>(mask - 1))
             {
-                const int s = slot_.where.scope.scene.value(), t = slot_.where.scope.track.value();
-                if (held_->isFrozen())
-                    slots.bring(s, t, &held_->plugin); // an Unfreeze later in the group loads this one
-                else
-                    slots.require(s, t, &held_->plugin);
+                const int t = __builtin_ctz(mask);
+                one(slot_.where.scope.scene.value(), t, held_->tracks[static_cast<std::size_t>(t)]);
             }
     }
 
 private:
-    Exchange(std::string_view label, ExchangeSlot<T> slot, std::shared_ptr<T> held, bool checkInstrument)
-        : Command(CommandKind::Exchange), label_(label), slot_(slot), held_(std::move(held)),
-          checkInstrument_(checkInstrument)
+    Exchange(std::string_view label, ExchangeSlot<T> slot, std::shared_ptr<T> held, std::uint16_t check)
+        : Command(CommandKind::Exchange), label_(label), slot_(slot), held_(std::move(held)), check_(check)
     {
     }
     std::string_view label_; // a literal (outlives the command)
     ExchangeSlot<T> slot_;
     std::shared_ptr<T> held_;
-    bool checkInstrument_;
+    std::uint16_t check_;
 };
 
 template <typename T>
 std::unique_ptr<Command> makeExchange(std::string_view label, ExchangeSlot<T> slot, std::unique_ptr<T> value)
 {
     return std::make_unique<Exchange<T>>(label, slot, std::move(value));
+}
+
+// A scene replaced whole (PASTE SCENE, IMPORT SCENE): a track frozen on either side is checked as PASTE TRACK's is,
+// so one the edit thaws must be restorable, under the DSP and active instrument limits, both ways in the history.
+inline std::unique_ptr<Command> makeSceneExchange(std::string_view label, ExchangeSlot<model::Scene> slot,
+                                                  const model::Scene& now, std::unique_ptr<model::Scene> value)
+{
+    static_assert(base::kTracks <= 8 * sizeof(std::uint16_t), "frozen holds one bit per track");
+    std::uint16_t frozen = 0;
+    for (std::size_t t = 0; t < now.tracks.size(); ++t)
+        if (now.tracks[t].isFrozen() || value->tracks[t].isFrozen())
+            frozen = static_cast<std::uint16_t>(frozen | 1u << t);
+    return std::make_unique<Exchange<model::Scene>>(label, slot, std::move(value), frozen);
 }
 
 // The only command of kind Group (applyAndInvert() relies on it).

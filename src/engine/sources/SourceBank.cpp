@@ -52,13 +52,6 @@ void SourceBank::freezeState(int scene, int track, bool printed, bool plugin) no
     if (scene != h.scene || (! printed && ! plugin))
         h.count = 0;
     h.thawing = scene == h.scene && plugin && ! printed && (h.printed || h.thawing);
-    // Frozen in its scene (a frozen track runs as a SAMPLE track): the print's mix holds what the live instrument was
-    // sounding. A switch to the scene, or a thaw, is no landing.
-    auto& notes = sample_[idx(track)].frozenNotes();
-    if (scene != h.scene || ! printed)
-        notes.land(false);
-    else if (! h.printed)
-        notes.land(true);
     h.printed = printed;
     h.scene = scene;
 }

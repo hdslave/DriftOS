@@ -242,22 +242,10 @@ struct FreezeAudio
     friend bool operator==(const FreezeAudio& a, const FreezeAudio& b) { return a.id == b.id; }
 };
 
-inline constexpr int kFrozenFadeFrames = 128; // a frozen note's loop, release and cut crossfades (2.9 ms)
-
-struct FrozenHit
-{
-    int offset = 0, start = 0, length = 0, release = 0;
-    int loop = 0;      // sustain loop ending at `release`, in frames (0 = none), for a gate held past its recording
-    bool cuts = false; // a monophonic onset: it silences the voices sounding before it
-    friend bool operator==(const FrozenHit&, const FrozenHit&) = default;
-};
-
 struct FrozenPhrase
 {
     std::string signature;
     int start = 0, length = 0;
-    std::vector<FrozenHit> hits{};
-    std::vector<int> chokes{};
     friend bool operator==(const FrozenPhrase&, const FrozenPhrase&) = default;
 };
 

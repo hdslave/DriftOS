@@ -97,4 +97,7 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;
 // One track's part (tests, the track copy / swap operations).
 TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false) noexcept;
+// A frozen track's image sets these itself (TRIG, every playback value, ENV BYPASS), whatever the model's track holds:
+// a message with one would make the engine's track differ from it.
+bool frozenImageSets(params::ParamId id) noexcept;
 } // namespace engine::scene

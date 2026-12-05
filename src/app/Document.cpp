@@ -50,6 +50,12 @@ Document::Document(Config config)
 
 Document::~Document() = default;
 
+void Document::restored(fs::path copy)
+{
+    restoredFrom_ = std::move(copy);
+    autosave_.keepRecordingsFrom(restoredFrom_); // its own copies too, should the session end before a SAVE
+}
+
 void Document::target(fs::path bundle)
 {
     bundle_ = std::move(bundle);
@@ -87,6 +93,7 @@ std::vector<std::string> Document::start(double nowMs)
         return log;
     }
     readOnly_ = opened.value().readOnly;
+    unread_ = opened.value().unreadScenes;
     target(d.identity); // the project change synchronously loads $Bundle samples
     bus_.replaceProject(std::move(opened.value().project));
     selection_ = d.selection;
@@ -100,6 +107,7 @@ std::vector<std::string> Document::start(double nowMs)
         {
             bus_.replaceProject(std::move(copy.value().project));
             bus_.markModified(edit::DirtyChunks::all());
+            restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
     return log;
@@ -120,6 +128,8 @@ void Document::frame(double nowMs, bool playing)
 void Document::newProject()
 {
     readOnly_ = false;
+    unread_ = {};
+    restored({});
     selection_ = {};
     target({});
     bus_.replaceProject(nullptr);
@@ -131,6 +141,8 @@ base::Result<void> Document::open(const fs::path& bundle)
     if (! opened)
         return base::Result<void>::failure(opened.error().message, opened.error().detail);
     readOnly_ = opened.value().readOnly;
+    unread_ = opened.value().unreadScenes;
+    restored({});
     target(bundle);
     bus_.replaceProject(std::move(opened.value().project));
     selection_ = {};
@@ -160,14 +172,17 @@ base::Result<void> Document::save()
     const auto chunks = bus_.takeDirtyChunks();
     store::SaveOptions options;
     options.dirty = {chunks.project, chunks.scenes};
+    options.unreadScenes = unread_;
     autosave_.waitForWrite(); // its copy may hold a recording the project has nowhere else, and is discarded after
-    options.recordingsFrom = {autosave_.file()};
+    options.recordingsFrom = {autosave_.file(), restoredFrom_};
     if (auto r = store::saveBundle(bus_.project(), path, options); ! r)
     {
         bus_.markModified(chunks); // still to write
         dropFresh(first, path);
         return r;
     }
+    unread_ &= ~chunks.scenes; // written from the project now
+    restored({});
     if (bundle_.empty())
         target(path);
     bus_.checkpoint();
@@ -193,13 +208,15 @@ base::Result<void> Document::saveAs(const fs::path& bundle)
     if (bundle_.lexically_normal() != bundle.lexically_normal())
         options.copyAssetsFrom = bundle_;
     autosave_.waitForWrite();
-    options.recordingsFrom = {autosave_.file()};
+    options.recordingsFrom = {autosave_.file(), restoredFrom_};
     if (auto r = store::saveBundle(bus_.project(), bundle, options); ! r) // every chunk: a new file
     {
         bus_.markModified(chunks);
         dropFresh(first, bundle);
         return r;
     }
+    unread_ = {};
+    restored({});
     target(bundle);
     bus_.checkpoint();
     autosave_.onSaved();

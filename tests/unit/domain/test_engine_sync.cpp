@@ -6,6 +6,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
 #include "domain/MuteMemory.h"
+#include "domain/PluginState.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
@@ -16,6 +17,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using engine::Engine;
@@ -152,4 +154,47 @@ TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the 
     CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
     CHECK(r.engine->mixer().audibleMask() == 0xFFFF);
     CHECK(r.sync.stats().scenes == before.scenes);
+}
+
+TEST_CASE("domain.sync: a frozen track's PITCH, TRIG and ENV BYPASS stay as its scene image plays the print",
+          "[domain][pluginfreeze]")
+{
+    // The image plays a frozen track as a one-shot of its print, without the sample's playback values or envelope.
+    // The model keeps the track's own for when it thaws; an edit of them reaches the engine only for a live track.
+    constexpr int kFrozen = 4, kLive = 5;
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[kFrozen];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "test.synth";
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    track.plugin.frozen = loop;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    REQUIRE(r.engine->playback(0, kFrozen).printed);
+    REQUIRE(r.engine->envelope(0, kFrozen).bypass);
+    for (const int t : {kFrozen, kLive})
+    {
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::PlaybackPitch, trackScope(0, t), 7.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackTriggerMode, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::EnvBypass, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::EnvBypass, trackScope(0, t), 0.0));
+    }
+    r.settle();
+    CHECK(r.bus.project().scenes[0].tracks[kFrozen].playback.pitchCents == 700); // the model has them
+    CHECK(r.engine->playback(0, kFrozen).pitchCents == 0.0f);
+    CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::OneShot);
+    CHECK(r.engine->envelope(0, kFrozen).bypass);
+    CHECK(r.engine->playback(0, kLive).pitchCents == Catch::Approx(700.0f));
+    CHECK(r.engine->router().settings(0, kLive).triggerMode == engine::notes::TriggerMode::Gate);
+    CHECK_FALSE(r.engine->envelope(0, kLive).bypass);
+    // Thawed, the track plays with the model's own values again (the host could bring its instrument back).
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, kFrozen, std::nullopt)));
+    r.settle();
+    CHECK(r.engine->playback(0, kFrozen).pitchCents == Catch::Approx(700.0f));
+    CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::Gate);
+    CHECK_FALSE(r.engine->envelope(0, kFrozen).bypass);
 }

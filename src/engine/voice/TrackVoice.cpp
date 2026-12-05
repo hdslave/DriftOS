@@ -97,12 +97,12 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
 
 void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain) noexcept
 {
-    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params});
+    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params, 0});
 }
 
 void TrackVoice::stop(int frame, float fadeMs) noexcept
 {
-    queue({Event::Stop, clampFrame(frame), msToFrames(fadeMs, engineRate_), 0.0f, 0.0f, {}});
+    queue({Event::Stop, clampFrame(frame), msToFrames(fadeMs, engineRate_), 0.0f, 0.0f, {}, 0});
 }
 
 void TrackVoice::stopPlayback(bool loopsOnly) noexcept
@@ -302,15 +302,21 @@ void TrackVoice::apply(const Event& e) noexcept
     Fixed step = stepFor(appliedCents_); // main_ is idle here: the step of the track's buffer
     playMode_ = note_.stretch;
     deferred_ = false;
+    double inPerOut = 1.0; // buffer frames the note moves through per output frame, before the buffer's rate
     if (playMode_ == StretchMode::MasterTempo)
     {
-        switch (stretch_.begin(stretch_.plan(StretchMode::MasterTempo, appliedCents_, sample_)))
+        const auto plan = stretch_.plan(StretchMode::MasterTempo, appliedCents_, sample_);
+        switch (stretch_.begin(plan))
         {
-            case stretch::VoiceStretch::Start::Stretched: step = stepForRate(1.0); break;
+            case stretch::VoiceStretch::Start::Stretched:
+                step = stepForRate(1.0);
+                inPerOut = plan.timeRatio > 0.0 ? 1.0 / plan.timeRatio : 1.0;
+                break;
             case stretch::VoiceStretch::Start::Deferred: // the priming budget is spent: frame 0 of the next block
                 deferred_ = true;
                 deferredEvent_ = e;
                 deferredEvent_.frame = 0;
+                deferredEvent_.late = e.late + (kBlockFrames - e.frame);
                 return;
             case stretch::VoiceStretch::Start::Resample: playMode_ = StretchMode::Resample; break;
         }
@@ -319,6 +325,16 @@ void TrackVoice::apply(const Event& e) noexcept
     {
         appliedRate_ = stretch_.plan(StretchMode::Resample, appliedCents_, sample_).rate;
         step = stepForRate(appliedRate_);
+        inPerOut = appliedRate_;
+    }
+    if (e.late > 0 && note_.region.printedPhrase && note_.region.length > 0)
+    {
+        // A printed phrase follows the transport: started late, it begins where its own frame would have put it by
+        // now (the region loops when stretched; beginHead clamps a raw one).
+        auto& r = note_.region;
+        const double ratio = sample_->sampleRate > 0.0 ? sample_->sampleRate / engineRate_ : 1.0;
+        const auto at = r.initialOffset + std::llround(static_cast<double>(e.late) * inPerOut * ratio);
+        r.initialOffset = static_cast<int>(r.loop ? at % r.length : std::min<std::int64_t>(at, r.length - 1));
     }
     beginHead(main_, sample_, note_.region, step, quality_);
     if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)

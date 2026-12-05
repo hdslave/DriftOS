@@ -498,7 +498,8 @@ void putPatternPrints(edit::CommandGroup& group, const Project& project, int sce
         {
             // A pattern copied from a different instrument brings its notes. Reuse a
             // matching phrase in this instrument's WAV, or wake it to play the new notes.
-            const auto signature = printSignature(project.scenes[at(scene)], *notes, t, motion[at(t)]);
+            const auto signature =
+                printSignature(project.scenes[at(scene)], *notes, t, motion[at(t)], project.settings.swing);
             const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
                                             [&](const auto& phrase) { return phrase.signature == signature; });
             if (match != clip.phrases.end())
@@ -626,37 +627,56 @@ int chanceOf(const Pattern& p, const model::Track& tr, int step, int t)
 }
 } // namespace
 
-std::string printSignature(const Scene& scene, const Pattern& p, int track, Lanes lanes)
+std::string printSignature(const Scene& scene, const Pattern& p, int track, Lanes lanes, int swing)
 {
     using namespace services::store;
     const auto encoded = []<typename T>(const T& value) { return codec::encodeValue(value, codec::defaultOf<T>()); };
     for (auto& lane : lanes)
         lane.pattern = 0;
     const auto column = columnOf(p, track);
-    cbor::Array inputs{p.length, encoded(column.cells), encoded(column.locks), encoded(lanes), timingOf(p, column)};
+    cbor::Array inputs{p.length, encoded(column.cells), encoded(column.locks), encoded(lanes), timingOf(p, column),
+                       std::clamp(swing, 0, 75)}; // lint-ok: SWING 0–75 % of a step, as the freeze plays it
     const auto group = scene.tracks[at(track)].chokeGroup;
     if (group)
     {
-        // Mute/solo decide whether a peer can send a choke, even when it has no sample loaded.
+        // Mute/solo decide whether a peer can send a choke, even when it has no sample loaded. Of a peer's place only
+        // its side counts: on a frame both play, the later track's note chokes the earlier one (NoteRouter). So the
+        // peers are sorted, and moving one to another track on the same side keeps the phrase.
         const bool solo = std::any_of(scene.tracks.begin(), scene.tracks.end(), [](const auto& t) { return t.solo; });
         const bool patternSolo = std::any_of(p.trackSolos.begin(), p.trackSolos.end(), [](bool v) { return v; });
+        std::vector<std::pair<cbor::Bytes, cbor::Array>> peers;
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto& peer = scene.tracks[at(t)];
             if (t == track || peer.chokeGroup != group)
                 continue;
             const auto other = columnOf(p, t);
-            inputs.emplace_back(cbor::Array{t, encoded(other.cells), encoded(other.locks), encoded(peer.seq), peer.mute,
-                                            solo && ! peer.solo, peer.muteMode == model::MuteMode::Steps, other.mute,
-                                            patternSolo && ! other.solo, timingOf(p, other)});
+            cbor::Array entry{t > track, encoded(other.cells), encoded(other.locks), encoded(peer.seq), peer.mute,
+                              solo && ! peer.solo, peer.muteMode == model::MuteMode::Steps, other.mute,
+                              patternSolo && ! other.solo, timingOf(p, other)};
+            auto bytes = cbor::encode(cbor::Value(entry));
+            peers.emplace_back(std::move(bytes), std::move(entry));
         }
+        // Bytewise, shorter first on a common prefix (vector's <). Not vector's <=>: GCC 13 -O3 on 32-bit targets sees
+        // an unbounded memcmp in it (-Wstringop-overread), as in Cbor.cpp.
+        std::sort(peers.begin(), peers.end(),
+                  [](const auto& a, const auto& b)
+                  {
+                      const std::size_t n = std::min(a.first.size(), b.first.size());
+                      for (std::size_t i = 0; i < n; ++i)
+                          if (a.first[i] != b.first[i])
+                              return a.first[i] < b.first[i];
+                      return a.first.size() < b.first.size();
+                  });
+        for (auto& [bytes, entry] : peers)
+            inputs.emplace_back(std::move(entry));
     }
     return base::Sha256::hex(base::Sha256::of(cbor::encode(cbor::Value(std::move(inputs)))));
 }
 
-std::string printSignature(const Scene& scene, int pattern, int track)
+std::string printSignature(const Scene& scene, int pattern, int track, int swing)
 {
-    return printSignature(scene, scene.patterns[at(pattern)], track, lanesOf(scene.tracks[at(track)], pattern));
+    return printSignature(scene, scene.patterns[at(pattern)], track, lanesOf(scene.tracks[at(track)], pattern), swing);
 }
 
 std::string_view freezeRefusal(const Scene& scene, int track)
@@ -817,7 +837,8 @@ std::unique_ptr<edit::Command> Clipboard::pasteScene(const Project& p, int scene
     for (const auto& t : scene_->tracks)
         if (! samplesKnown(p, t))
             return nullptr;
-    return edit::makeExchange("PASTE SCENE", edit::sceneSlot(sceneIx(scene)), std::make_unique<Scene>(*scene_));
+    return edit::makeSceneExchange("PASTE SCENE", edit::sceneSlot(sceneIx(scene)), p.scenes[at(scene)],
+                                   std::make_unique<Scene>(*scene_));
 }
 
 std::unique_ptr<edit::Command> Clipboard::pastePattern(const Project& p, int scene, int pattern) const
@@ -888,7 +909,7 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
         auto& clip = *next->plugin.frozen;
         for (int pat = 0; pat < base::kPatterns; ++pat)
         {
-            const auto signature = printSignature(*sceneCopy, pat, track);
+            const auto signature = printSignature(*sceneCopy, pat, track, p.settings.swing);
             const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
                                             [&](const auto& phrase) { return phrase.signature == signature; });
             if (match == clip.phrases.end())

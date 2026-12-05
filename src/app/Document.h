@@ -20,6 +20,7 @@
 #include "services/store/Autosave.h"
 #include "services/store/Resume.h"
 
+#include <bitset>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -71,8 +72,10 @@ public:
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
-    // Where this document's autosave copy is written (it may not exist): a restore of unsaved changes came from it.
-    std::filesystem::path autosaveCopy() const { return autosave_.file(); }
+    // The autosave copy a restore of unsaved changes came from, until the next SAVE: a recording frozen since the
+    // last one may be there alone (a rename since moves where copies are written, not that copy). Otherwise where this
+    // document's copy is written (it may not exist).
+    std::filesystem::path autosaveCopy() const { return restoredFrom_.empty() ? autosave_.file() : restoredFrom_; }
     const std::string& name() const noexcept { return name_; }
     bool readOnly() const noexcept { return readOnly_; }
     std::string describe() const;
@@ -82,6 +85,7 @@ public:
 
 private:
     void target(std::filesystem::path bundle);
+    void restored(std::filesystem::path copy); // the autosave copy unsaved changes came from ("" = none)
 
     Config config_;
     edit::CommandBus bus_;
@@ -91,6 +95,8 @@ private:
     std::string name_ = "Untitled";
     services::store::Selection selection_ {};
     bool readOnly_ = false;
+    std::bitset<base::kScenes> unread_ {}; // scene chunks the bundle holds that the project was not read from whole
+    std::filesystem::path restoredFrom_;   // the autosave copy the unsaved changes were restored from
     bool fileEditInProgress_ = false;
     BeforeSave beforeSave_;
     double startedMs_ = 0;

@@ -140,6 +140,14 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     return im;
 }
 
+bool frozenImageSets(params::ParamId id) noexcept
+{
+    // The frozen branch above: TRIG, the whole playback (the print's region), the envelope bypassed. TRACK TYPE too,
+    // but a change of it makes the track no longer frozen, and EngineSync installs the scene's image again for it.
+    return id == params::ParamId::TrackTriggerMode || voice::playbackFieldOf(id) != voice::PlaybackField::Count ||
+           mod::ampEnvFieldOf(id) == mod::AmpEnvField::Bypass;
+}
+
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,
                                             std::uint32_t quirkMask) // rt-ok: message thread / worker
 {

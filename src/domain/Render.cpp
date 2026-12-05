@@ -140,7 +140,6 @@ std::string placeOf(int scene, int track, int fxSlot)
 struct OfflineRender::Rig
 {
     plugin::host::PrintCapture instrument{};
-    int quietFrames = 0;
     std::unique_ptr<Engine> engine;
     std::unique_ptr<eb::EngineBridge> bridge;
     std::unique_ptr<EngineSync> sync;
@@ -202,7 +201,6 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     if (samples)
         r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) { r.bridge->installSample(s, t, samples(s, t)); });
     r.sync->installProject(*r.project);
-    r.instrument.isolate = job.isolatedOnset;
     hostPlugins(plugins);
 
     const auto& p = *r.project;
@@ -338,11 +336,7 @@ bool OfflineRender::step(int blocks)
             tail_ = true;
         }
         if (job_.instrumentOnly)
-        {
-            r.instrument.audio.clear();
-            r.instrument.blockStart = static_cast<int>(frames_);
-            r.instrument.count = r.instrument.chokeCount = 0;
-        }
+            r.instrument.audio.clear(); // a block the instrument does not render is silence
         r.block();
         if ((frames_ / engine::kBlockFrames) % 16 == 0) // lint-ok: collect every 16 blocks, not a count
             r.bridge->collect();
@@ -351,41 +345,10 @@ bool OfflineRender::step(int blocks)
         const auto channel = static_cast<std::size_t>(kMixPorts[at(output)]) * 2;
         const auto* left = job_.instrumentOnly ? r.instrument.audio.l : r.bufs[channel].data();
         const auto* right = job_.instrumentOnly ? r.instrument.audio.r : r.bufs[channel + 1].data();
-        const auto first = job_.isolatedOnset < 0
-                               ? 0
-                               : std::clamp<std::int64_t>(job_.isolatedOnset - frames_, 0, engine::kBlockFrames);
-        out_.left.insert(out_.left.end(), left + first, left + engine::kBlockFrames);
-        out_.right.insert(out_.right.end(), right + first, right + engine::kBlockFrames);
+        out_.left.insert(out_.left.end(), left, left + engine::kBlockFrames);
+        out_.right.insert(out_.right.end(), right, right + engine::kBlockFrames);
         frames_ += engine::kBlockFrames;
         started_ = true;
-        if (r.instrument.chokeCount)
-            out_.chokes.insert(out_.chokes.end(), r.instrument.chokes.begin(),
-                               r.instrument.chokes.begin() + r.instrument.chokeCount);
-        if (r.instrument.count)
-            out_.onsets.insert(out_.onsets.end(), r.instrument.onsets.begin(),
-                               r.instrument.onsets.begin() + r.instrument.count);
-        if (job_.isolatedOnset >= 0)
-        {
-            const auto off = r.instrument.off;
-            if (off >= 0 && frames_ > off)
-            {
-                for (int i = 0; i < engine::kBlockFrames; ++i)
-                    r.quietFrames =
-                        std::abs(left[i]) < kSilence && std::abs(right[i]) < kSilence ? r.quietFrames + 1 : 0;
-            }
-            const double limit =
-                off >= 0 ? off + kMaxTailSeconds * out_.sampleRate
-                         : job_.isolatedOnset +
-                               (base::kStepsPerPattern * 15.0 / r.project->settings.tempo + kMaxTailSeconds) *
-                                   out_.sampleRate;
-            if (r.quietFrames >= static_cast<int>(out_.sampleRate * 0.05) || static_cast<double>(frames_) >= limit)
-            {
-                out_.releaseFrame = off;
-                nominal_ = static_cast<std::int64_t>(out_.left.size());
-                finish();
-            }
-            continue;
-        }
 
         if (job_.source == Source::Arrangement && nominal_ == 0)
         {

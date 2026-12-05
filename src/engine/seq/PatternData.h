@@ -21,7 +21,6 @@
 namespace model
 {
 struct Pattern;
-struct FrozenHit;
 }
 
 namespace engine::seq
@@ -49,8 +48,6 @@ struct PrintRegion
     float tempo = 0;
     friend bool operator==(const PrintRegion&, const PrintRegion&) = default;
 };
-using PrintHits = std::array<std::span<const model::FrozenHit>, base::kTracks>;
-using PrintChokes = std::array<std::span<const int>, base::kTracks>;
 using PrintRegions = std::array<PrintRegion, base::kTracks>;
 
 struct PatternData
@@ -58,8 +55,6 @@ struct PatternData
     std::uint8_t length = 16;          // lint-ok: model default; 1–64 steps (the UI enforces 4–64, A p.83)
     std::uint16_t frozenTracks = 0;    // printed loops that can join playback partway through a pass
     PrintRegions prints{};
-    PrintHits printHits{};
-    PrintChokes printChokes{};
     std::uint16_t trackMutes = 0, trackSolos = 0; // per-pattern (SCN-011/012), bit t = track t
     std::array<std::uint64_t, base::kTracks> triggerMask {}; // bit s = step s holds a trigger ("has content")
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
@@ -81,8 +76,7 @@ struct PatternData
 
 // Message thread (allocates). Lengths outside 1–64 are clamped; Off cells are empty; locks of an empty step are kept
 // (a PARAM step needs a trigger to carry them, so they do nothing until one is set).
-const PatternData* buildPattern(const model::Pattern&, std::uint16_t frozenTracks = 0, const PrintRegions& prints = {},
-                                const PrintHits& hits = {}, const PrintChokes& chokes = {});
+const PatternData* buildPattern(const model::Pattern&, std::uint16_t frozenTracks = 0, const PrintRegions& prints = {});
 // Frees an object buildPattern made (message thread; the retire queue calls it after the grace period).
 void destroyPattern(const void* object) noexcept;
 // The masks of a model pattern's per-track flags (bit t = track t).

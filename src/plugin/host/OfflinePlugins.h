@@ -36,14 +36,10 @@ class EngineBridge;
 
 namespace plugin::host
 {
-// The dry tap records exact routed onset frames. For an isolated hit it accepts just
-// that onset and its paired release while the private engine continues to run automation.
+// The dry tap: the instrument's own output of the last block it rendered (a freeze's print).
 struct PrintCapture
 {
     engine::StereoBlock audio{};
-    int blockStart = 0, isolate = -1, held = 0, off = -1;
-    std::array<int, engine::kBlockFrames> onsets{}, chokes{};
-    int count = 0, chokeCount = 0;
 };
 
 class OfflinePlugins

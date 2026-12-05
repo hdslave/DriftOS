@@ -19,39 +19,6 @@ public:
         : PluginInstrument(std::move(instance)), capture_(capture)
     {
     }
-    void push(const engine::notes::NoteEvent& e) noexcept override
-    {
-        using engine::notes::NoteKind;
-        const int at = capture_.blockStart + e.frame;
-        if (e.kind == NoteKind::Choke && capture_.isolate < 0 &&
-            capture_.chokeCount < static_cast<int>(capture_.chokes.size()))
-            capture_.chokes[capture_.chokeCount++] = at;
-        if (e.kind == NoteKind::On)
-        {
-            if (capture_.isolate < 0)
-            {
-                if (capture_.count < static_cast<int>(capture_.onsets.size()))
-                    capture_.onsets[capture_.count++] = at;
-            }
-            else if (at == capture_.isolate)
-                capture_.held = e.noteId;
-            else
-                return;
-        }
-        if (capture_.isolate >= 0)
-        {
-            if (e.kind == NoteKind::Choke || e.kind == NoteKind::AllOff)
-                return; // these are applied live to the individual recordings
-            if (e.kind == NoteKind::Off)
-            {
-                if (! capture_.held || e.noteId != capture_.held)
-                    return;
-                capture_.off = at;
-                capture_.held = 0;
-            }
-        }
-        PluginInstrument::push(e);
-    }
     bool render(const engine::BlockContext& ctx, float* l, float* r) noexcept override
     {
         if (! PluginInstrument::render(ctx, l, r))
