@@ -1,5 +1,7 @@
 #include "engine/seq/ScenePatternSwitcher.h"
 
+#include "base/IntMath.h"
+
 #include <cmath>
 
 namespace engine::seq
@@ -284,6 +286,6 @@ int ScenePatternSwitcher::stepAt(double ppq) const noexcept
     if (x < 0.0)
         return 0;
     const int step = static_cast<int>(x / kQuartersPerStep + kEps);
-    return step % currentLength();
+    return base::modNear(step, currentLength()); // step % length, asked every block
 }
 } // namespace engine::seq

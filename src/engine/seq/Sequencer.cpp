@@ -1,5 +1,7 @@
 #include "engine/seq/Sequencer.h"
 
+#include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "engine/ExchangeBits.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 
@@ -16,12 +18,14 @@ constexpr double kEpsPpq = 1e-9;
 constexpr int kMaxGridPerSegment = 16; // lint-ok: ≥ (block + early + late window) / step at any tempo up to 999 BPM
 constexpr float kMinGateSteps = 0.25f;
 
-int floorDiv(double x) noexcept { return static_cast<int>(std::floor(x)); }
-long long floorDiv(long long a, long long b) noexcept { return a >= 0 ? a / b : -((-a + b - 1) / b); }
-int wrapStep(int n, int len) noexcept
+// Asked every block while a pattern plays. Each is the plain expression's value without the library call it was on
+// the unit (a floor, a 64-bit division, a remainder): base/NearMath.h, base/IntMath.h.
+int floorDiv(double x) noexcept { return static_cast<int>(base::floorExact(x)); } // (int) std::floor(x)
+// a >= 0 ? a / b : −((−a + b − 1) / b)
+long long floorDiv(long long a, long long b) noexcept { return base::floorDivNear(a, b); }
+int wrapStep(int n, int len) noexcept // n % len, moved into 0 … len − 1
 {
-    const int s = n % len;
-    return s < 0 ? s + len : s;
+    return static_cast<int>(base::wrapNear(n, len));
 }
 bool laterOff(const auto& a, const auto& b) noexcept { return a.at > b.at; } // min-heap on the frame
 constexpr int kAlways = 100; // seq.probability: every step plays
@@ -314,7 +318,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     {
         const int len = pd->length > 0 ? pd->length : 1;
         const int n = floorDiv((p0 - cur_.start + kEpsPpq) / kStepPpq);
-        playStep_ = n >= 0 ? n % len : (cur_.first ? 0 : wrapStep(n, len));
+        playStep_ = n >= 0 ? base::modNear(n, len) : (cur_.first ? 0 : wrapStep(n, len));
     }
     else
         playStep_ = 0;
@@ -437,8 +441,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
     // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
     const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
-    int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq) / kStepPpq));
-    int nHi = static_cast<int>(std::ceil((hi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
+    int nLo = static_cast<int>(base::ceilExact((lo - w.start - swing_ - kStepPpq) / kStepPpq));
+    int nHi = static_cast<int>(base::ceilExact((hi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
     const int nMin = w.first ? 0 : -len; // nothing fires before the run's first pass; else the previous pass's tail
     if (nLo < nMin)
         nLo = nMin;

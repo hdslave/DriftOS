@@ -166,6 +166,48 @@ TEST_CASE("nearmath: floorExact is std::floor, bit for bit", "[base][nearmath]")
     }
 }
 
+TEST_CASE("nearmath: floorExact and ceilExact are std::floor and std::ceil for doubles, bit for bit", "[base][nearmath]")
+{
+    const auto same = [](double v)
+    {
+        volatile double opaque = v; // read at run time: the library's functions, not folded constants
+        const double x = opaque;
+        return std::bit_cast<std::uint64_t>(base::floorExact(x)) == std::bit_cast<std::uint64_t>(std::floor(x)) &&
+               std::bit_cast<std::uint64_t>(base::ceilExact(x)) == std::bit_cast<std::uint64_t>(std::ceil(x));
+    };
+    constexpr double kWord = 2147483648.0, kInf = std::numeric_limits<double>::infinity();
+    // Zeros of both signs, both sides of zero and of every whole number nearby, the 32-bit edges, values with no
+    // fraction left, the infinities and a NaN.
+    for (const double v : {0.0, -0.0, 0.25, -0.25, 0.5, -0.5, 0.999999, -0.999999, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0,
+                           5e-324, -5e-324, 1e-300, -1e-300, kWord - 1.0, kWord - 0.5, kWord, kWord + 0.5,
+                           -kWord + 0.5, -kWord, -kWord - 0.5, 4503599627370496.5, -4503599627370495.5, 1e300, -1e300,
+                           kInf, -kInf, std::numeric_limits<double>::quiet_NaN()})
+        CHECK(same(v));
+    for (int whole = -70; whole <= 70; ++whole)
+        for (const double part : {0.0, 1e-12, 0.3, 0.5, 0.7, 1.0 - 1e-12})
+        {
+            REQUIRE(same(whole + part));
+            REQUIRE(same(whole - part));
+        }
+    std::mt19937_64 rng(18);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    long narrow = 0, wide = 0, minusZeros = 0;
+    for (int i = 0; i < 2000000; ++i)
+    {
+        double v = std::ldexp(1.0 + unit(rng), static_cast<int>(rng() % 60) - 20); // 2^−20 … 2^40
+        if (i % 6 == 0)
+            v = std::floor(v) + (i % 12 == 0 ? 0.0 : 0.5);
+        if (i % 2 == 1)
+            v = -v;
+        REQUIRE(same(v));
+        ++(std::fabs(v) < kWord ? narrow : wide);
+        minusZeros += v > -1.0 && v < 0.0 ? 1 : 0; // ceil gives −0 here
+    }
+    CHECK(narrow > 1000000);
+    CHECK(wide > 100000);
+    CHECK(minusZeros > 100000);
+}
+
 TEST_CASE("nearmath: floorToInt64 is the 64-bit cast of std::floor for every size of position", "[base][nearmath]")
 {
     const auto same = [](double v)

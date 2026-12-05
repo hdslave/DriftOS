@@ -181,6 +181,64 @@ TEST_CASE("intmath: stepsWithin is min(cap, 1 + a / b) for every span, step and 
     CHECK(divided > 100000); // the quotient
 }
 
+TEST_CASE("intmath: stepsUntil finds a range's end inside a block by halving, the same quotient", "[base][intmath]")
+{
+    const auto plain = [](std::int64_t d, std::int64_t boundary, std::int64_t step, int cap)
+    {
+        if (d >= boundary)
+            return 0;
+        const std::int64_t q = (boundary - d + step - 1) / step;
+        return q > cap ? cap : static_cast<int>(q);
+    };
+    // A voice's block: 32.32 steps at any rate, the range's end anywhere from this frame to past the block, the
+    // exact multiples of the step and their neighbours included; caps to both sides of the halving's limit.
+    constexpr std::int64_t kOne = std::int64_t {1} << 32;
+    std::mt19937_64 rng(16);
+    int inside = 0, atCap = 0, exact = 0;
+    for (int k = 0; k < 600000; ++k)
+    {
+        const auto step = static_cast<std::int64_t>(rng() >> (rng() % 36 + 22)) + 1; // 2^-26 … 2^10 frames a frame
+        const int cap = k % 97 == 0 ? 4096 + static_cast<int>(rng() % 3) - 1 : 1 + static_cast<int>(rng() % 64);
+        const auto frames = static_cast<std::int64_t>(rng() % static_cast<std::uint64_t>(cap + 3));
+        std::int64_t left = frames * step + (k % 3 == 0 ? 0 : static_cast<std::int64_t>(rng() % static_cast<std::uint64_t>(step)));
+        if (k % 11 == 0)
+            left += k % 22 == 0 ? 1 : -1; // one side of a multiple of the step
+        const std::int64_t d = static_cast<std::int64_t>(rng() % (1000 * kOne)), boundary = d + left;
+        const int got = base::stepsUntil(d, boundary, step, cap);
+        REQUIRE(got == plain(d, boundary, step, cap));
+        ++(got == cap ? atCap : inside);
+        exact += left > 0 && left % step == 0 ? 1 : 0;
+    }
+    CHECK(inside > 300000); // the range ends inside the block: the halving
+    CHECK(atCap > 10000);
+    CHECK(exact > 50000); // on a whole number of steps
+    for (int cap = 0; cap <= 70; ++cap) // every small case
+        for (std::int64_t step = 1; step <= 9; ++step)
+            for (std::int64_t left = -3; left <= 80 * step; ++left)
+                REQUIRE(base::stepsUntil(100, 100 + left, step, cap) == plain(100, 100 + left, step, cap));
+}
+
+TEST_CASE("intmath: floorDivNear is the floor of a / b, a pass either side and beyond", "[base][intmath]")
+{
+    const auto plain = [](std::int64_t a, std::int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+    int near = 0, far = 0;
+    for (std::int64_t b = 1; b <= 70; ++b)
+        for (std::int64_t a = -5 * b - 2; a <= 5 * b + 2; ++a)
+        {
+            REQUIRE(base::floorDivNear(a, b) == plain(a, b));
+            ++((a >= -b && a < 2 * b) ? near : far);
+        }
+    std::mt19937_64 rng(17);
+    for (int k = 0; k < 200000; ++k)
+    {
+        const auto b = 1 + static_cast<std::int64_t>(rng() >> (30 + rng() % 33));
+        const auto a = static_cast<std::int64_t>(rng() >> (rng() % 40 + 1)) * (k % 2 == 0 ? 1 : -1);
+        REQUIRE(base::floorDivNear(a, b) == plain(a, b));
+    }
+    CHECK(near > 5000);
+    CHECK(far > 5000);
+}
+
 TEST_CASE("intmath: wrapNear is the index wrapped into the ring, near it and far from it", "[base][intmath]")
 {
     const auto plain = [](std::int64_t i, std::int64_t n) { return ((i % n) + n) % n; };

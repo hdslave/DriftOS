@@ -27,8 +27,29 @@ constexpr int stepsUntil(std::int64_t d, std::int64_t boundary, std::int64_t ste
 {
     if (d >= boundary)
         return 0;
-    if (step > 0 && cap >= 0 && boundary - d > static_cast<std::int64_t>(cap) * step)
-        return cap;
+    constexpr int kHalvingCap = 4096;
+    if (step > 0 && cap >= 0)
+    {
+        const std::int64_t left = boundary - d;
+        if (left > static_cast<std::int64_t>(cap) * step)
+            return cap;
+        // The range ends within cap steps: the quotient is the smallest q in 1 … cap with q · step ≥ left. For a
+        // block's worth of steps it is found by halving (a few multiplications) instead of the division: a loop
+        // shorter than a block ends a pass in every block.
+        if (cap <= kHalvingCap)
+        {
+            int lo = 1, hi = cap;
+            while (lo < hi)
+            {
+                const int mid = (lo + hi) >> 1;
+                if (static_cast<std::int64_t>(mid) * step >= left)
+                    hi = mid;
+                else
+                    lo = mid + 1;
+            }
+            return lo;
+        }
+    }
     const std::int64_t q = (boundary - d + step - 1) / step;
     return q > cap ? cap : static_cast<int>(q);
 }
@@ -43,6 +64,19 @@ constexpr std::int64_t stepsWithin(std::int64_t a, std::int64_t b, std::int64_t 
         return cap;
     const std::int64_t q = 1 + a / b;
     return q < cap ? q : cap;
+}
+
+// The floor of a / b for b > 0, a >= 0 ? a / b : −((−a + b − 1) / b): −1, 0 or 1 without a division when
+// −b ≤ a < 2b (a step counted from the start of its pass, a pass either side).
+constexpr std::int64_t floorDivNear(std::int64_t a, std::int64_t b) noexcept
+{
+    if (a >= 0 && a < b)
+        return 0;
+    if (a < 0 && a + b >= 0)
+        return -1;
+    if (a >= b && a - b < b)
+        return 1;
+    return a >= 0 ? a / b : -((-a + b - 1) / b);
 }
 
 // ((i % n) + n) % n, the index i wrapped into a ring of n places (n > 0): no division when −n ≤ i < 2n.

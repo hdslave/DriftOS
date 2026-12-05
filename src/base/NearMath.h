@@ -32,6 +32,29 @@ inline float floorExact(float x) noexcept
     return whole == x ? x : (whole > x ? whole - 1.0f : whole);
 }
 
+// std::floor(x) and std::ceil(x) for a double: within 32 bits either way the truncated value, moved one down
+// (floor) or up (ceil) when x lies on the far side of it. A whole value comes back as it is (a −0 too), and ceil of
+// a value between −1 and 0 is −0, as the library's.
+inline double floorExact(double x) noexcept
+{
+    constexpr double kWord = 2147483648.0; // 2^31
+    if (! (x > -kWord && x < kWord))
+        return std::floor(x);
+    const double whole = static_cast<double>(static_cast<std::int32_t>(x));
+    return whole == x ? x : (whole > x ? whole - 1.0 : whole);
+}
+inline double ceilExact(double x) noexcept
+{
+    constexpr double kWord = 2147483648.0; // 2^31
+    if (! (x > -kWord && x < kWord))
+        return std::ceil(x);
+    const double whole = static_cast<double>(static_cast<std::int32_t>(x));
+    if (whole == x)
+        return x;
+    const double up = whole < x ? whole + 1.0 : whole;
+    return up == 0.0 ? -0.0 : up; // only a value between −1 and 0 rounds up to zero
+}
+
 // static_cast<std::int64_t>(std::floor(x)) for a position in frames: on the unit std::floor is a call and so is the
 // conversion to 64 bits. Within 32 bits either way the truncated value is one instruction, and one less when it
 // lies above x. Up to 2^62 in size the same is done on the two 32-bit halves: x less its whole multiples of 2^32 is
