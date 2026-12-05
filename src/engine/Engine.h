@@ -153,6 +153,7 @@ struct UiFeed
     std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
     std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
+    std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
     std::uint64_t blocks = 0;               // engine blocks since prepare
     float afsOver = 0.0f;                   // the analog filter's drive output peak, held (OVER ≥ afs::kOverThreshold)
     std::int32_t afsLatency = 0;            // the loop's measured latency in frames (0 none, −1 failed)

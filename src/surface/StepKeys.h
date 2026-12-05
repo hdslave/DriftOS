@@ -7,7 +7,9 @@
 //                    (SCN-021). CHAIN (after tristantinus's SP-16 APP): holding a pattern key and pressing another
 //                    chains the patterns from the lower to the higher key — they play in turn and loop, starting on the
 //                    lower one (queued like a selection); the keys of the chain light dim white. A single pattern key
-//                    ends the chain. PATTERN held + a pad clears that track's triggers (A p.23, a KeyChords row): the
+//                    ends the chain; SHIFT + a pattern key keeps it: that pattern plays next (blinking until then) —
+//                    one of the chain goes on from there, one outside it plays once, then the chain resumes.
+//                    PATTERN held + a pad clears that track's triggers (A p.23, a KeyChords row): the
 //                    release then restores the mode the press found.
 //   SCENE            toggles SCENE mode: the keys show the 16 scenes; a scene key shows that scene's patterns, a
 //                    pattern key commits scene + pattern; leaving without one sends nothing (SCN-027).
@@ -50,7 +52,7 @@ public:
     void patternKey(bool pressed, bool shift);
     void padWhilePatternHeld() noexcept { patternUsed_ = true; }
     // A step key (1–16) press / release; true = the surface took it (a mode is on: nothing else may act on it).
-    bool stepKey(int key, bool pressed);
+    bool stepKey(int key, bool pressed, bool shift = false); // shift: SHIFT is held (PATTERN mode's chain)
     // A BAR key (1–4) press; true = taken.
     bool barKey(int bar);
     void knobTurned() noexcept;

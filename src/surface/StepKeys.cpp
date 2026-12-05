@@ -79,7 +79,7 @@ void StepKeys::knobTurned() noexcept
             press.lockWritten = true;
 }
 
-bool StepKeys::stepKey(int key, bool pressed)
+bool StepKeys::stepKey(int key, bool pressed, bool shift)
 {
     if (key < 1 || key > kKeys)
         return false;
@@ -121,8 +121,13 @@ bool StepKeys::stepKey(int key, bool pressed)
         else
         {
             patternHeld_ = key - 1;
-            perf_.clearChain(); // a single pattern ends the chain
-            select(scene, key - 1);
+            if (shift && perf_.hasChain() && perf_.chainScene() == scene)
+                perf_.chainNext(scene, key - 1); // SHIFT keeps the chain: that pattern next
+            else
+            {
+                perf_.clearChain(); // a single pattern ends the chain
+                select(scene, key - 1);
+            }
         }
         return true;
     case KeyMode::Scene:
@@ -231,6 +236,7 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
             rgb[i] = ledColour(perf_.sceneColour(shown));
             slots[i] = shown == curScene && q == curPattern   ? SlotState::Current
                        : shown == pendScene && q == pendPattern ? SlotState::Pending
+                       : perf_.chainNextIs(shown, q)            ? SlotState::Pending
                        : perf_.chained(shown, q)                ? SlotState::Chained
                        : (content >> q & 1u) != 0               ? SlotState::Recorded
                                                                 : SlotState::Empty;

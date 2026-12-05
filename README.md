@@ -103,9 +103,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   pattern still ends on its own length; each track wraps on its own. Saved in native projects.
 - **PATTERN CHAIN** after tristantinus's SP-16 APP: in PATTERN mode, hold a pattern key and press another. The
   patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
-  stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. A single pattern key, a switch from
-  SCENE MANAGER or MIDI, another scene or opening a project ends the chain, stopped or playing. Song mode does not
-  take a chain, as it takes no pattern switch.
+  stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. SHIFT + a pattern key keeps the
+  chain: that pattern plays next, at the end of the current one (at once when stopped), and its key blinks until
+  then. One of the chain goes on from there; one outside it plays once, then the chain resumes with the entry after
+  the one that was playing. A single pattern key, a switch from SCENE MANAGER or MIDI, another scene or opening a
+  project ends the chain, stopped or playing. Song mode does not take a chain, as it takes no pattern switch.
 - **FOLLOW ACTIONS** from tristantinus's SP-16 APP, ported with the author's permission: after COUNT plays, with
   CHANCE, a scene, a pattern or a single track moves on by NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO; scenes and
   patterns can also STOP. In SCENE MANAGER, hold SHIFT on the PATTERN tab to edit the focused scene's or pattern's rule

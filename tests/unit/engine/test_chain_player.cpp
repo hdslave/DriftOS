@@ -360,3 +360,112 @@ TEST_CASE("seq.chain: a way in on a later entry holds at the pattern end and goe
     CHECK(passPatterns(r) == std::vector<int> {0, 2, 3, 1, 2, 3});
     CHECK(r.player.active());
 }
+
+TEST_CASE("seq.chain: SHIFT's pattern plays next with the chain kept: inside it goes on from there, outside it plays "
+          "once and the chain resumes",
+          "[chain]")
+{
+    ChainRig r;
+    const auto p = plan(0, {1, 2, 3});
+    r.sw.request(0, 1);
+    r.installed = &p;
+    r.step();
+    r.step();
+    REQUIRE(r.player.index() == 0);
+    SECTION("playing, BAR quantize: inside, on the pattern end, not the bar")
+    {
+        r.sw.setUnit(es::SwitchUnit::Bar);
+        r.sw.setPatternLength(0, 1, 32); // 2 bars
+        r.clock.play();
+        r.runUntilPpq(1);
+        r.player.setNext(0, 3);
+        CHECK(r.player.next() == 3);
+        r.runUntilPpq(20.5);
+        CHECK(passPatterns(r) == std::vector<int> {1, 3, 1, 2});
+        REQUIRE(r.passes.size() >= 2);
+        CHECK(r.passes[1].startPpq == 8.0);
+        CHECK(r.player.next() == -1);
+        CHECK(r.player.active());
+    }
+    SECTION("playing: outside, once, then the entry after the one that was playing")
+    {
+        r.clock.play();
+        r.runUntilPpq(5); // pattern 2 plays (entry 1)
+        r.player.setNext(0, 9);
+        r.runUntilPpq(24.5);
+        CHECK(passPatterns(r) == std::vector<int> {1, 2, 9, 3, 1, 2, 3});
+        CHECK(r.player.active());
+    }
+    SECTION("playing: outside while the last entry plays, then the first")
+    {
+        r.clock.play();
+        r.runUntilPpq(9); // pattern 3 plays (entry 2)
+        r.player.setNext(0, 9);
+        r.player.setNext(0, 10); // the last press wins
+        r.runUntilPpq(20.5);
+        CHECK(passPatterns(r) == std::vector<int> {1, 2, 3, 10, 1, 2});
+    }
+    SECTION("stopped: at once, as a selection; PLAY starts from it")
+    {
+        r.player.setNext(0, 9);
+        r.step();
+        r.step();
+        CHECK(r.sw.state().pattern == 9);
+        CHECK(r.player.active());
+        r.clock.play();
+        r.runUntilPpq(12.5);
+        CHECK(passPatterns(r) == std::vector<int> {9, 2, 3, 1});
+    }
+    SECTION("stopped: a switch from elsewhere while the pattern from outside is selected ends the chain")
+    {
+        r.player.setNext(0, 9);
+        r.step();
+        r.step();
+        REQUIRE(r.sw.state().pattern == 9);
+        r.sw.request(0, 7);
+        r.sw.process(r.clock.next(), r.timing, r.transport, r.mixer, r.events); // lands unseen
+        REQUIRE(r.sw.state().pattern == 7);
+        r.step();
+        CHECK_FALSE(r.player.active());
+    }
+    SECTION("stopped, switching blocked (SAMPLING / EDIT): it waits, the chain kept")
+    {
+        r.sw.setSwitchable(false);
+        r.player.setNext(0, 3);
+        for (int k = 0; k < 20; ++k)
+            r.step();
+        CHECK(r.sw.state().pattern == 1);
+        CHECK(r.player.active());
+        CHECK(r.player.next() == 3);
+        r.sw.setSwitchable(true);
+        r.step();
+        r.step();
+        CHECK(r.sw.state().pattern == 3);
+        CHECK(r.player.next() == -1);
+        CHECK(r.player.active());
+    }
+    SECTION("a switch that lands unseen while the pattern from outside plays ends the chain")
+    {
+        r.clock.play();
+        r.runUntilPpq(1);
+        r.player.setNext(0, 9);
+        r.runUntilPpq(5); // 9 plays
+        REQUIRE(r.sw.state().pattern == 9);
+        r.sw.request(0, 7);
+        for (int k = 0; k < 4000 && r.sw.state().pattern != 7; ++k) // the switcher runs alone: it lands unseen
+            r.sw.process(r.clock.next(), r.timing, r.transport, r.mixer, r.events);
+        REQUIRE(r.sw.state().pattern == 7);
+        r.step();
+        CHECK_FALSE(r.player.active());
+    }
+    SECTION("another scene's, or with no chain: ignored")
+    {
+        r.player.setNext(1, 5);
+        CHECK(r.player.next() == -1);
+        const es::ChainPlan none {};
+        r.installed = &none;
+        r.step();
+        r.player.setNext(0, 5);
+        CHECK(r.player.next() == -1);
+    }
+}

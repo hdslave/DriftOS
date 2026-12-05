@@ -564,6 +564,10 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
         case SwitchOp::FollowSceneBpm: sw.setFollowSceneBpm(m.flag); break;
         case SwitchOp::SongMode: e.arranger().setSongMode(m.flag); break;
         case SwitchOp::ArrangerStart: e.arranger().startFrom(static_cast<int>(m.value)); break;
+        case SwitchOp::ChainNext:
+            if (! e.arranger().engaged())
+                e.chain().setNext(m.scene, m.pattern);
+            break;
     }
 }
 

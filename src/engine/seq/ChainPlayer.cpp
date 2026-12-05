@@ -21,7 +21,7 @@ int entryOf(const ChainPlan& plan, int pattern) noexcept // the pattern's first 
 void ChainPlayer::reset() noexcept
 {
     plan_ = nullptr;
-    index_ = waiting_ = -1;
+    index_ = waiting_ = next_ = resume_ = detour_ = -1;
     active_ = suspended_ = false;
     advances_ = 0;
 }
@@ -29,7 +29,7 @@ void ChainPlayer::reset() noexcept
 void ChainPlayer::install(const ChainPlan* plan, const ScenePatternSwitcher& switcher) noexcept
 {
     plan_ = plan;
-    index_ = waiting_ = -1;
+    index_ = waiting_ = next_ = resume_ = detour_ = -1;
     active_ = plan != nullptr && plan->length > 0 && plan->scene == switcher.state().scene;
     if (! active_)
         return;
@@ -84,10 +84,20 @@ void ChainPlayer::onPatternEnd(ScenePatternSwitcher& sw) noexcept
     const ChainPlan& plan = *plan_;
     const SwitchState& st = sw.state();
     const int n = plan.length > kMaxChain ? kMaxChain : plan.length;
-    const int next = index_ >= 0 && index_ + 1 < n ? index_ + 1 : 0;
-    index_ = next;
+    int target = next_;
+    if (target >= 0) // SHIFT + a pattern key: that pattern next, the chain kept
+    {
+        target = takeNext(plan);
+        index_ = entryOf(plan, target);
+        detour_ = index_ < 0 ? target : -1; // from outside the chain: once, then resume_
+    }
+    else
+    {
+        index_ = index_ >= 0 ? (index_ + 1 < n ? index_ + 1 : 0) : (resume_ >= 0 ? resume_ : 0);
+        resume_ = detour_ = -1;
+        target = plan.patterns[static_cast<std::size_t>(index_)] & (kPatterns - 1);
+    }
     ++advances_;
-    const int target = plan.patterns[static_cast<std::size_t>(next)] & (kPatterns - 1);
     if (target != st.pattern)
         sw.requestAtPassEnd(st.scene, target); // lands on this block's pass end (see the header)
 }
@@ -103,16 +113,38 @@ bool ChainPlayer::watch(const ScenePatternSwitcher& sw) noexcept
         if (st.scene == plan.scene && st.pendingPattern < 0 && st.pattern == waiting_)
         {
             index_ = entryOf(plan, st.pattern); // it plays now: continue from it
+            detour_ = index_ < 0 ? st.pattern : -1; // (SHIFT's pattern from outside, stopped: once, then resume_)
             waiting_ = -1;
             return true;
         }
         waiting_ = -1;
     }
-    else if (st.scene == plan.scene && st.pendingPattern < 0 &&
-             (index_ < 0 || plan.patterns[static_cast<std::size_t>(index_)] == st.pattern))
-        return true;
+    else
+    {
+        const int expected = index_ >= 0 ? plan.patterns[static_cast<std::size_t>(index_)] : detour_; // −1: any
+        if (st.scene == plan.scene && st.pendingPattern < 0 && (expected < 0 || expected == st.pattern))
+            return true;
+    }
     active_ = false; // another scene, a switch queued from elsewhere, or one that replaced the chain's (SCN-030)
     return false;
+}
+
+void ChainPlayer::setNext(int scene, int pattern) noexcept
+{
+    if (active() && scene == plan_->scene)
+        next_ = pattern & (kPatterns - 1);
+}
+
+int ChainPlayer::takeNext(const ChainPlan& plan) noexcept
+{
+    // Taken when it is requested, after watch has seen the chain's way in land, so index_ is the entry playing.
+    // One of the chain: index_ follows it. One from outside while another plays (index_ < 0) keeps that one's resume_.
+    const int n = plan.length > kMaxChain ? kMaxChain : plan.length;
+    const int target = next_;
+    next_ = -1;
+    if (index_ >= 0 && entryOf(plan, target) < 0)
+        resume_ = index_ + 1 < n ? index_ + 1 : 0; // from outside: then the entry after the one playing
+    return target;
 }
 
 void ChainPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& timing,
@@ -122,6 +154,15 @@ void ChainPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& t
         install(plan, sw);
     if (! active() || suspended_ || ! watch(sw))
         return;
+    if (next_ >= 0 && ! ctx.playing)
+    {
+        if (sw.switchable()) // stopped: SHIFT's pattern at once, as a selection; the chain waits for it to land
+        {
+            waiting_ = takeNext(*plan_);
+            sw.request(plan_->scene, waiting_);
+        }
+        return;
+    }
     int frame = 0;
     if (patternEndInBlock(ctx, timing.preCount, sw, frame))
         onPatternEnd(sw);

@@ -504,6 +504,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
     feedAcc_.chainActive = chain_.active();
+    feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
     feedAcc_.blocks = ctx_.blockIndex;
     feedAcc_.afsOver = afs_.overLevel();
     feedAcc_.afsLatency = afs_.measuredLatency();

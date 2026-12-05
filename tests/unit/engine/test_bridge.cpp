@@ -196,6 +196,24 @@ TEST_CASE("bridge.install: song mode refuses a new chain, as it refuses pattern 
     REQUIRE(b.install(engine::bridge::InstallKind::Chain, 0, 0, chain()));
     runBlocks(*e, 2);
     CHECK(e->chain().active());
+    SECTION("and SHIFT's next pattern while song mode holds the chain: none waits for song mode to end")
+    {
+        REQUIRE(b.post(SwitchMsg {SwitchOp::SongMode, 0, 0, true, 0.0f}));
+        runBlocks(*e, 1);
+        REQUIRE(e->arranger().engaged());
+        REQUIRE(e->chain().active());
+        const int before = e->uiFeed().pattern;
+        REQUIRE(b.post(SwitchMsg {SwitchOp::ChainNext, 0, 1, false, 0.0f}));
+        runBlocks(*e, 2);
+        CHECK(e->chain().next() == -1);
+        REQUIRE(b.post(SwitchMsg {SwitchOp::SongMode, 0, 0, false, 0.0f}));
+        runBlocks(*e, 2);
+        REQUIRE(e->chain().active());
+        CHECK(e->uiFeed().pattern == before); // nothing left over
+        REQUIRE(b.post(SwitchMsg {SwitchOp::ChainNext, 0, 1, false, 0.0f}));
+        runBlocks(*e, 2);
+        CHECK(e->uiFeed().pattern == 1); // song mode off: taken, stopped: at once
+    }
 }
 
 TEST_CASE("bridge.sample: the engine adopts the reference", "[engine][bridge]")

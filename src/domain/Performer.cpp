@@ -372,6 +372,20 @@ void Performer::setChain(int scene, int first, int last)
     chainScene_ = scene;
     chainFirst_ = first;
     chainLast_ = last;
+    chainNext_ = -1;
+}
+
+void Performer::chainNext(int scene, int pattern)
+{
+    if (! hasChain() || wrap(scene, base::kScenes) != chainScene_)
+        return;
+    pattern = wrap(pattern, base::kPatterns);
+    if (bridge_ != nullptr)
+        bridge_->post(engine::bridge::SwitchMsg {engine::bridge::SwitchOp::ChainNext,
+                                                 static_cast<std::uint8_t>(chainScene_),
+                                                 static_cast<std::uint8_t>(pattern), false, 0.0f});
+    postedAt_ = feedBlocks_;
+    chainNext_ = pattern;
 }
 
 void Performer::clearChain()
@@ -381,15 +395,16 @@ void Performer::clearChain()
     if (bridge_ != nullptr)
         bridge_->install(engine::bridge::InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>());
     postedAt_ = feedBlocks_;
-    chainScene_ = chainFirst_ = chainLast_ = -1;
+    chainScene_ = chainFirst_ = chainLast_ = chainNext_ = -1;
 }
 
-void Performer::observeChain(bool active) noexcept
+void Performer::observeChain(bool active, int next) noexcept
 {
     if (feedBlocks_ == 0 || feedBlocks_ < postedAt_ + kSettleBlocks)
         return; // our own plan may not be in the feed yet
     if (! active)
         chainScene_ = chainFirst_ = chainLast_ = -1;
+    chainNext_ = active && next >= 0 ? wrap(next, base::kPatterns) : -1;
 }
 
 // ---- edits --------------------------------------------------------------------------------------------------------

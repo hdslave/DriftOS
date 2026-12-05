@@ -352,7 +352,7 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
             const auto f = r.engine->uiFeed(); // followed as SurfaceHost does
             r.perf.observe(f.playing, f.scene, f.pattern, f.blocks);
             r.perf.observeQueued(f.pendingScene, f.pendingPattern);
-            r.perf.observeChain(f.chainActive);
+            r.perf.observeChain(f.chainActive, f.chainNext);
             if (f.playing && (heard.empty() || heard.back() != f.pattern))
                 heard.push_back(f.pattern);
         }
@@ -366,6 +366,11 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
         r.press(pressed);
         r.release(pressed);
         r.release(held);
+    };
+    auto shiftKey = [&](Control key) {
+        r.press(Control::Shift);
+        r.tap(key);
+        r.release(Control::Shift);
     };
     r.tap(Control::Pattern);
 
@@ -432,6 +437,53 @@ TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns b
         surface::LampFrame f;
         r.router.lamps(f, {}, r.now);
         CHECK(f[Control::Step3].mode == surface::LampMode::Off);
+    }
+    SECTION("playing, SHIFT + a key of the chain: that pattern next, and the chain goes on from it")
+    {
+        chainKeys(Control::Step2, Control::Step5); // 2…5
+        r.perf.play();
+        runUntil(1);
+        REQUIRE(heard == std::vector<int> {1});
+        shiftKey(Control::Step4);
+        CHECK(r.perf.hasChain());
+        surface::LampFrame f;
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step4].mode == surface::LampMode::BlinkSlow); // next
+        run(60); // the engine's feed says so too
+        REQUIRE(heard == std::vector<int> {1});
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step4].mode == surface::LampMode::BlinkSlow);
+        runUntil(5);
+        CHECK(heard == std::vector<int> {1, 3, 4, 1, 2});
+        CHECK(r.engine->chain().active());
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step4].mode == surface::LampMode::Dim); // played: one of the chain again
+    }
+    SECTION("playing, SHIFT + a key outside the chain: it plays once, then the chain resumes")
+    {
+        chainKeys(Control::Step2, Control::Step5); // 2…5
+        r.perf.play();
+        runUntil(1);
+        shiftKey(Control::Step10);
+        runUntil(6);
+        CHECK(heard == std::vector<int> {1, 9, 2, 3, 4, 1});
+        CHECK(r.perf.hasChain());
+    }
+    SECTION("stopped, SHIFT + a key: selected at once, the chain kept; one outside plays once from PLAY")
+    {
+        chainKeys(Control::Step3, Control::Step6); // 3…6
+        run(40);
+        shiftKey(Control::Step5);
+        run(40);
+        CHECK(r.perf.currentPattern() == 4);
+        CHECK(r.perf.hasChain());
+        shiftKey(Control::Step12);
+        run(40);
+        CHECK(r.perf.currentPattern() == 11);
+        CHECK(r.engine->chain().active());
+        r.perf.play();
+        runUntil(4);
+        CHECK(heard == std::vector<int> {11, 5, 2, 3}); // then the entry after 4, where the chain was
     }
 }
 

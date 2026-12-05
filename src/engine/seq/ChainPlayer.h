@@ -20,6 +20,10 @@
 // the chain when the plan arrives (the pattern keys' CHAIN starts on its first pattern: domain::Performer::setChain) is
 // the chain's way in: the chain waits for it to land, whatever PATTERN QUANTIZE, and continues from that pattern.
 //
+// SHIFT + a pattern key keeps the chain (setNext, after tristantinus's SP-16 APP): that pattern plays next — at the
+// current pattern's end while playing, at once while stopped. One of the chain goes on from there; one outside it plays
+// once, and the chain then resumes with the entry after the one that was playing.
+//
 // Real-time: noexcept, no allocation, O(1) per block — inactive ≈ 3 compares; active: one boundary computation (a few
 // double ops, one floor/ceil) per block, one request() per pattern end.
 #pragma once
@@ -54,6 +58,10 @@ public:
                                   int& frame, double& ppq) noexcept;
 
     bool active() const noexcept { return active_ && plan_ != nullptr; }
+    // SHIFT + a pattern key (scene, pattern 0–15): the pattern the chain plays next, the chain kept (see the header).
+    // Ignored unless the chain is active on that scene. Audio thread (the bridge's drain).
+    void setNext(int scene, int pattern) noexcept;
+    int next() const noexcept { return active() ? next_ : -1; } // setNext's pattern not yet playing, −1 none
     int index() const noexcept { return index_; } // the entry now playing, −1 = not entered yet
     std::uint32_t advances() const noexcept { return advances_; } // pattern ends handled (diagnostics, tests)
     const ChainPlan* plan() const noexcept { return plan_; }     // the plan last installed
@@ -63,6 +71,7 @@ private:
     void install(const ChainPlan* plan, const ScenePatternSwitcher& switcher) noexcept;
     // The current pattern ends at this block's boundary (after watch): queue the chain's next entry (SCN-031).
     void onPatternEnd(ScenePatternSwitcher& switcher) noexcept;
+    int takeNext(const ChainPlan& plan) noexcept; // next_ now plays: set resume_ from the entry playing
     // Every block before the pattern end (stopped too): the switch the chain waits for has landed (continue from it),
     // or a switch the chain did not ask for is queued or has happened, or another scene is current (the chain ends:
     // false). The chain's own requests land in the block that makes them (requestAtPassEnd).
@@ -71,6 +80,9 @@ private:
     const ChainPlan* plan_ = nullptr; // the installed plan last seen (owned by the swap table)
     int index_ = -1;
     int waiting_ = -1; // the queued pattern the chain waits for (install found it pending), −1 none
+    int next_ = -1;    // setNext: the pattern to play at the next pattern end (stopped: at once), −1 none
+    int resume_ = -1;  // the entry to resume at after a pattern from outside the chain, −1 none
+    int detour_ = -1;  // that pattern from outside while it plays (what watch expects), −1 none
     bool active_ = false, suspended_ = false;
     std::uint32_t advances_ = 0;
 };

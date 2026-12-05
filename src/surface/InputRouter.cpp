@@ -227,7 +227,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         {
             if (steps_.ownsStepKeys())
             {
-                steps_.stepKey(step, true);
+                steps_.stepKey(step, true, shift_);
                 return;
             }
             if ((cap & kCaptureSteps) == 0)
