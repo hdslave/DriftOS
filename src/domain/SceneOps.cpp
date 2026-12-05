@@ -2,7 +2,6 @@
 
 #include "base/Sha256.h"
 #include "domain/ModelSlots.h"
-#include "domain/PluginState.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
@@ -496,19 +495,16 @@ void putPatternPrints(edit::CommandGroup& group, const Project& project, int sce
         auto& incoming = source[at(t)];
         if (notes && incoming.audioId != clip.audio.id)
         {
-            // A pattern copied from a different instrument brings its notes. Reuse a
-            // matching phrase in this instrument's WAV, or wake it to play the new notes.
+            // A pattern copied from a different instrument brings its notes: the part of this instrument's WAV
+            // recorded from the same notes plays them, else the pattern keeps the part it plays (a frozen track
+            // stays as it is until UNFREEZE, whatever its notes do).
             const auto signature =
                 printSignature(project.scenes[at(scene)], *notes, t, motion[at(t)], project.settings.swing);
             const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
                                             [&](const auto& phrase) { return phrase.signature == signature; });
-            if (match != clip.phrases.end())
-                incoming = {clip.audio.id, match->start, match->length};
-            else
-            {
-                group.add(plugins::setFrozenLoop(scene, t, std::nullopt));
+            if (match == clip.phrases.end())
                 continue;
-            }
+            incoming = {clip.audio.id, match->start, match->length};
         }
         edit::StructuralChange where{edit::Structure::Pattern,
                                      base::Scope::ofTrack(sceneIx(scene), base::TrackIndex{t}),
@@ -900,7 +896,8 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
     if (next->isFrozen())
     {
         // Match the destination as the paste leaves it: its notes (the pasted ones, with the sequence), pattern
-        // lengths, motion and choke peers. A pattern the print does not hold thaws the track.
+        // lengths, motion and choke peers. A pattern the print holds no part for keeps the part the pasted track
+        // played there: a frozen track stays frozen until UNFREEZE.
         auto sceneCopy = std::make_unique<Scene>(p.scenes[at(scene)]);
         sceneCopy->tracks[at(track)] = *next;
         if (sequences)
@@ -913,10 +910,7 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
             const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
                                             [&](const auto& phrase) { return phrase.signature == signature; });
             if (match == clip.phrases.end())
-            {
-                next->plugin.frozen.reset();
-                break;
-            }
+                continue;
             clip.start[at(pat)] = match->start;
             clip.length[at(pat)] = match->length;
         }

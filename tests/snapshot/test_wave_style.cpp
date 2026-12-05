@@ -2,12 +2,14 @@
 // columns as before; TWO TONE (from tristantinus's SP-16 APP) draws the peak envelope in the muted tone and the ± RMS
 // loudness band in the strong tone, exact from the overview's power pyramid, with the band fading in from 4 to 16
 // frames a column, the curve itself below 4, a minimum line and the tones mirrored on a light plot; the shell hands the
-// setting to every waveform (PLAYBACK through UiContext), and LIVE SAMPLING's ring follows it too.
+// setting to every waveform (PLAYBACK through UiContext), and LIVE SAMPLING's ring follows it too. A disabled card
+// (a frozen track's PLUGIN card) keeps its waveform, in text-3.
 #include "snapshot/Fixture.h"
 
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
+#include "gui/widgets/ModuleCard.h"
 #include "gui/widgets/RingView.h"
 #include "gui/widgets/WaveformEditor.h"
 
@@ -446,4 +448,34 @@ TEST_CASE("wave style: LIVE SAMPLING's ring draws the input in TWO TONE too", "[
         CHECK(c->rect.w == 3);
         CHECK(c->rect.h == Catch::Approx(2 * 0.8f / std::sqrt(2.0f) * 140 * 0.92f).margin(0.05));
     }
+}
+
+TEST_CASE("wave style: a disabled card keeps its waveform, in text-3 (a frozen track's print)", "[snapshot][wavestyle]")
+{
+    const Sample sample(sine(48000, 0.8f, 480));
+    gui::FocusState focus;
+    const gui::TextMeasure measure = &snapshot::measure;
+    const auto& p = gui::theme::palette(gui::theme::Skin::Dark);
+    const gui::UiContext ctx{p, measure, 0, focus};
+    gui::ModuleCardModel m;
+    m.title = "FROZEN : Bass Station";
+    m.thumb = gui::ModuleCardModel::Thumb::Wave;
+    m.colour = kInk;
+    m.wave = &sample.o;
+    m.waveFrom = 0;
+    m.waveTo = 48000;
+    gui::DrawList rest, disabled;
+    gui::ModuleCard::draw(rest, ctx, m);
+    m.state = gui::ModuleCardModel::State::Disabled;
+    gui::ModuleCard::draw(disabled, ctx, m);
+    const auto columns = fills(rest, kInk).size();
+    REQUIRE(columns > 0);
+    CHECK(fills(rest, p.text3).empty());
+    CHECK(fills(disabled, kInk).empty());
+    CHECK(fills(disabled, p.text3).size() == columns);
+    // Other thumbnails stay blank on a disabled card.
+    m.thumb = gui::ModuleCardModel::Thumb::Lfo;
+    gui::DrawList lfo;
+    gui::ModuleCard::draw(lfo, ctx, m);
+    CHECK(fills(lfo, kInk).empty());
 }

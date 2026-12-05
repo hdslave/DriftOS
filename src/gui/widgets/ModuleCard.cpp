@@ -123,16 +123,17 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     // The thumbnail's well: bg in the Classic geometry (HDSLAVE keeps surface-1 on its darker panel).
     const RectF t{r.x + 16, r.y + 44, r.w - 32, 88};
     dl.fill(t, dis || (p.classic && ! p.hdslave) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
-    if (! dis)
+    if (! dis || m.thumb == ModuleCardModel::Thumb::Wave) // disabled, a waveform stays in text-3 (a frozen print)
         switch (m.thumb)
         {
         case ModuleCardModel::Thumb::Wave:
             if (m.wave != nullptr && m.waveTo > m.waveFrom)
             {
                 const float cy = t.y + 6 + 38;
-                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, 38 * 0.92f,
-                                            static_cast<std::int64_t>(m.waveFrom), static_cast<std::int64_t>(m.waveTo),
-                                            m.colour, WaveLook::of(ctx, 0.04f));
+                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2),
+                                            t.x + 6, 2, 1.2f, cy, 38 * 0.92f, static_cast<std::int64_t>(m.waveFrom),
+                                            static_cast<std::int64_t>(m.waveTo), dis ? p.text3 : m.colour,
+                                            WaveLook::of(ctx, 0.04f));
                 draw::hline(dl, t.x + 6, t.right() - 6, cy, p.border);
                 if (m.playhead >= 0)
                     dl.fill({t.x + 6 + (t.w - 12) * std::min(1.0f, m.playhead) - 1, t.y + 4, 2, t.h - 8}, p.playhead);

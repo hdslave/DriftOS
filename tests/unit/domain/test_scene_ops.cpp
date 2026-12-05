@@ -541,7 +541,8 @@ TEST_CASE("scenes: a scene pasted over a frozen track checks the instrument it b
     CHECK(checks.empty());
 }
 
-TEST_CASE("scenes: a frozen track pasted with its sequence keeps its print only where the destination plays it",
+TEST_CASE("scenes: a frozen track pasted with its sequence stays frozen: each pattern takes the part of the print its "
+          "notes were recorded from, else keeps the one the track played",
           "[pluginfreeze]")
 {
     auto p = model::newProject();
@@ -566,13 +567,12 @@ TEST_CASE("scenes: a frozen track pasted with its sequence keeps its print only 
     REQUIRE(clip.phrases.size() == 2); // pattern 1, and the empty ones
     s.tracks[kSynth].plugin.frozen = clip;
     p->scenes[2].patterns[0].length = 32; // where its pattern 1 is longer than the one recorded
+    p->scenes[3].patterns[2].cells[kSynth][0].trig = model::Trig::Full; // where pattern 3 plays pattern 1's notes
     edit::CommandBus bus(std::move(p));
-    edit::InstrumentTracks required {};
     int checks = 0;
     bus.setInstrumentCheck(
-        [&](const edit::InstrumentTracks& r)
+        [&](const edit::InstrumentTracks&)
         {
-            required = r;
             ++checks;
             return true;
         });
@@ -584,12 +584,22 @@ TEST_CASE("scenes: a frozen track pasted with its sequence keeps its print only 
     REQUIRE(same.isFrozen());
     CHECK(same.plugin.frozen->start == clip.start);
     CHECK(checks == 0);
-    // A longer pattern: the print does not hold it, so the instrument plays, once the host can bring it.
+    // A longer pattern: no part of the print was recorded from it, so it keeps the part the track played there; the
+    // track stays frozen until UNFREEZE, with no instrument to bring.
     REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 2, kSynth, true)));
     const auto& pasted = bus.project().scenes[2].tracks[kSynth];
-    CHECK(pasted.type == model::TrackType::Plugin);
-    CHECK_FALSE(pasted.isFrozen());
+    REQUIRE(pasted.isFrozen());
+    CHECK(pasted.plugin.frozen->start == clip.start);
+    CHECK(pasted.plugin.frozen->length == clip.length);
     CHECK(bus.project().scenes[2].patterns[0].cells[kSynth][0].trig == model::Trig::Full);
-    CHECK(checks == 1);
-    CHECK(required.masks[2] == (1u << kSynth));
+    CHECK(checks == 0);
+    // Without its sequence the destination's notes stay: its pattern 3 plays pattern 1's notes and takes the part
+    // recorded from them; its pattern 1, empty there, takes the empty patterns' part.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 3, kSynth, false)));
+    const auto& kept = bus.project().scenes[3].tracks[kSynth];
+    REQUIRE(kept.isFrozen());
+    CHECK(kept.plugin.frozen->start[2] == clip.start[0]);
+    CHECK(kept.plugin.frozen->start[0] == clip.start[1]);
+    CHECK(kept.plugin.frozen->start[0] != clip.start[0]);
+    CHECK(checks == 0);
 }

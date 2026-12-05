@@ -1589,28 +1589,23 @@ TEST_CASE("Frozen pattern playback follows the grid and keeps channel events liv
         CHECK(std::ranges::equal(hear(0).left, frozen.left));
         REQUIRE(rig.bus.redo());
         CHECK(peak(hear(0).left) == 0.0f);
-        // A different scene supplies notes for the destination instrument. Its old print
-        // cannot play that performance. The paste and its undo also restore the freeze state.
+        // A different scene supplies notes for the destination instrument: notes the print was recorded from take
+        // that part of it; others leave the pattern's part as it was (a frozen track stays as it is until UNFREEZE),
+        // with no instrument to bring back.
         REQUIRE(clipboard.copyPattern(rig.bus.project(), 1, 0));
         REQUIRE(rig.bus.execute(clipboard.pastePattern(rig.bus.project(), 0, 3)));
         REQUIRE(track.isFrozen());
         CHECK(std::ranges::equal(hear(3).left, frozen.left));
-        REQUIRE(clipboard.copyPattern(rig.bus.project(), 1, 1));
-        REQUIRE(rig.bus.execute(clipboard.pastePattern(rig.bus.project(), 0, 1)));
-        CHECK_FALSE(track.isFrozen());
-        REQUIRE(rig.bus.undo());
-        REQUIRE(track.isFrozen());
-        samples.workers().drain();
-        samples.frame();
-        CHECK(std::ranges::equal(hear(1).left, frozen.left));
+        const auto before = track.plugin.frozen->start[1];
         fs::rename(rig.clapDir / "synth.clap", rig.dir / "synth.off");
         rig.host->rescan();
-        CHECK_FALSE(rig.bus.redo());
-        REQUIRE(rig.bus.canRedo());
-        edit::CommandBus noHost(std::make_unique<model::Project>(rig.bus.project()));
-        CHECK_FALSE(noHost.execute(clipboard.pastePattern(noHost.project(), 0, 1)));
-        CHECK(noHost.project().scenes[0].tracks[kSynth].isFrozen());
-        CHECK_FALSE(rig.bus.execute(clipboard.pastePattern(rig.bus.project(), 0, 1)));
+        REQUIRE(clipboard.copyPattern(rig.bus.project(), 1, 1));
+        REQUIRE(rig.bus.execute(clipboard.pastePattern(rig.bus.project(), 0, 1)));
+        REQUIRE(track.isFrozen());
+        CHECK(track.plugin.frozen->start[1] == before);
+        CHECK(rig.bus.project().scenes[0].patterns[1] == rig.bus.project().scenes[1].patterns[1]);
+        CHECK(std::ranges::equal(hear(1).left, frozen.left));
+        REQUIRE(rig.bus.undo());
         REQUIRE(track.isFrozen());
         CHECK(std::ranges::equal(hear(1).left, frozen.left));
     }
@@ -1872,20 +1867,16 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         REQUIRE(rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, 0, false)));
         CHECK(rig.bus.project().scenes[0].tracks[0].isFrozen());
         REQUIRE(rig.bus.undo());
-        // This target contains different notes. Its incoming instrument has to be available.
-        REQUIRE_FALSE(rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, 1, false)));
-        CHECK(rig.bus.project().scenes[0].tracks[1].type == model::TrackType::Sample);
-        fs::rename(rig.dir / "synth.off", rig.clapDir / "synth.clap");
-        rig.host->rescan();
+        // This target holds different notes: the pasted track stays frozen (each pattern keeps the part the copied
+        // track played there), so neither the paste nor its redo needs the instrument.
         REQUIRE(rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, 1, false)));
         run(24);
-        CHECK_FALSE(rig.bus.project().scenes[0].tracks[1].isFrozen());
-        CHECK(rig.host->tracks().live(0, 1));
+        CHECK(rig.bus.project().scenes[0].tracks[1].isFrozen());
+        CHECK_FALSE(rig.host->tracks().live(0, 1));
         REQUIRE(rig.bus.undo());
-        fs::rename(rig.clapDir / "synth.clap", rig.dir / "synth.off");
-        rig.host->rescan();
-        CHECK_FALSE(rig.bus.redo());
-        CHECK(rig.bus.canRedo());
+        CHECK(rig.bus.project().scenes[0].tracks[1].type == model::TrackType::Sample);
+        REQUIRE(rig.bus.redo());
+        CHECK(rig.bus.project().scenes[0].tracks[1].isFrozen());
     }
     if (scenario == Scenario::Seam)
     {
