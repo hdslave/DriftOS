@@ -499,6 +499,35 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     CHECK(fx.list() != nullptr);
 }
 
+// A plug-in name too long for its card scrolls (SCROLL NAMES). The focused card's ring is drawn after the name and
+// around it: the GPU backend must still redraw only the name while it scrolls (snapshot::namesOnTop).
+TEST_CASE("track menu: a focused card's scrolling plug-in name is drawn over the stored screen",
+          "[snapshot][plugin][trackmenu]")
+{
+    const auto skin = GENERATE(gui::theme::Skin::Hdslave, gui::theme::Skin::Dark, gui::theme::Skin::Classic);
+    CAPTURE(static_cast<int>(skin));
+    PageFixture fx;
+    fx.shell->state().skin = skin;
+    constexpr std::string_view name = "Bass Station Deluxe Stereo Edition Mk II";
+    fx.select.currentName = name;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto card = gui::ModuleCard::rect(0);
+    fx.tap(card.x + card.w / 2, card.y + card.h / 2); // the first tap puts the focus on the card
+    REQUIRE(fx.shell->current().id == "track.menu");
+    fx.shell->state().skin = skin;
+    fx.settle();
+    const auto title = std::find_if(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == name;
+    });
+    REQUIRE(title != fx.dl.commands().end());
+    CHECK(title->marquee);
+    const auto names = snapshot::namesOnTop(fx.dl);
+    REQUIRE(names.names >= 1);
+    CHECK(names.outlined == (skin != gui::theme::Skin::Classic)); // the focus ring (Classic draws a cursor)
+    CHECK(names.onTop == names.names);
+}
+
 TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs lists the plug-ins once it has finished",
           "[snapshot][plugin][trackmenu][popup]")
 {

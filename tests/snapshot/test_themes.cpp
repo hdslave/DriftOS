@@ -666,3 +666,47 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
         }));
     }
 }
+
+// The GPU backend redraws only the names while they scroll, over a stored picture of the rest (gles2: the reused
+// backdrop). A static command drawn after a name and over it would switch that off for the whole screen; the selected
+// tile's outline is drawn after its name and around it, and must not.
+TEST_CASE("snapshot.theme: HOME's scrolling names, the selected track's too, are drawn over the stored screen",
+          "[snapshot][theme]")
+{
+    const auto skin = GENERATE(Skin::Hdslave, Skin::Dark, Skin::Classic);
+    CAPTURE(static_cast<int>(skin));
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = skin;
+    REQUIRE(state.selectedTrack == 1);
+    const gui::TextScrollCadence cadence(60.0);
+    const auto draw = [&](std::uint64_t opportunity)
+    {
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now + static_cast<double>(opportunity) * 1000.0 / 60.0, 0.625f,
+                        cadence.atFrame(opportunity));
+        return snapshot::namesOnTop(fx.dl);
+    };
+    auto& selected = state.tracks[0];
+    selected.hasContent = true;
+    selected.name = "Analog percussion overdub from the second rehearsal.wav";
+    auto names = draw(0);
+    const auto* name = textCmd(fx.dl, selected.name);
+    REQUIRE(name != nullptr);
+    CHECK(name->marquee);
+    REQUIRE(names.names >= 1);
+    CHECK(names.outlined == (skin != Skin::Classic)); // the outline this test is about (Classic draws a cursor)
+    CHECK(names.onTop == names.names);
+
+    // Every track's name too long for its tile: sixteen names, all on top, also while they move.
+    for (auto& t : state.tracks)
+    {
+        t.hasContent = true;
+        t.name = selected.name;
+    }
+    names = draw(200);
+    CHECK(names.names == base::kTracks);
+    CHECK(names.onTop == names.names);
+    REQUIRE(textCmd(fx.dl, selected.name) != nullptr);
+    CHECK(textCmd(fx.dl, selected.name)->scrollPixels > 0);
+}

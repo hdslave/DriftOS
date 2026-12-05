@@ -15,9 +15,11 @@
 // No allocation per frame after the first frames (vectors keep their capacity).
 #pragma once
 
+#include "base/Limits.h"
 #include "gui/render/DrawList.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -102,6 +104,20 @@ private:
     std::vector<Shown> prevImages_, nowImages_;
     bool valid_ = false, sceneUnchanged_ = false;
 };
+
+// The most scrolling names a backend keeps on top at once: HOME's tiles and two more.
+inline constexpr std::size_t kMaxMarqueesOnTop = static_cast<std::size_t>(base::kTracks) + 2;
+
+// The scrolling names a backend may draw last, over a stored picture of everything else: the indices of `list`'s
+// marquee commands, in list order, into `indices`, and their ink area in surface pixels into `pixels`. `bounds` are
+// the commands' canvas bounds (FrameDiff::commandBounds of this list), `scale` the canvas-to-surface scale (the
+// surface is the canvas at that scale, with no offset). Returns how many; 0 when the list has none, more than
+// `indices` holds, `bounds` has another length than the list, or a static command after a name can paint inside the
+// name's viewport (the stored picture would then carry it under the name instead of over it); `indices` and `pixels`
+// then hold nothing to use. An outline of some width paints only its ring on the GLES2 backend, so a name wholly
+// inside one (a selected tile's, a focused card's) stays on top.
+std::size_t marqueesOnTop(const DrawList& list, std::span<const RectF> bounds, float scale,
+                          std::span<std::size_t> indices, long& pixels) noexcept;
 
 // What a backend redraws this frame: FrameDiff + the list's explicit damage, in surface pixels. Full when damage
 // tracking is off, after forceFull() or a surface size change, or when the damage covers most of the surface.

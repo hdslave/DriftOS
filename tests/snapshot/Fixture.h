@@ -7,6 +7,8 @@
 
 #include "gui/core/Columns.h"
 #include "gui/core/Shell.h"
+#include "gui/render/Damage.h"
+#include "gui/render/GlyphAtlas.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/utility/SettingsColumns.h"
 #include "params/Params.h"
@@ -15,6 +17,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 
@@ -207,6 +210,45 @@ private:
     bool forced_ = false;
     gui::theme::Skin skin_ = gui::theme::Skin::Dark;
 };
+
+// The scrolling names of a frame built at ×0.625 (the unit's panel): how many it draws, how many the GPU backend may
+// keep on top of its stored screen (gui::marqueesOnTop, with the frame's own bounds: all of them or none), and whether
+// an outline drawn after a name surrounds it (a selected tile's, a focused card's).
+struct NamesOnTop
+{
+    std::size_t names = 0, onTop = 0;
+    bool outlined = false;
+};
+inline NamesOnTop namesOnTop(const gui::DrawList& dl)
+{
+    static const auto atlas = []
+    {
+        auto a = std::make_unique<gui::GlyphAtlas>();
+        std::string error;
+        REQUIRE(a->loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", 0.625f, error));
+        return a;
+    }();
+    gui::FrameDiff diff(atlas.get());
+    gui::DamageTracker damage;
+    diff.diff(dl, damage);
+    const auto bounds = diff.commandBounds();
+    const auto commands = dl.commands();
+    NamesOnTop out;
+    for (std::size_t i = 0; i < commands.size(); ++i)
+    {
+        if (! commands[i].marquee)
+            continue;
+        ++out.names;
+        for (std::size_t j = i + 1; j < commands.size(); ++j)
+            out.outlined |= commands[j].op == gui::DrawCmd::Op::Stroke && bounds[j].x <= bounds[i].x &&
+                            bounds[j].y <= bounds[i].y && bounds[j].right() >= bounds[i].right() &&
+                            bounds[j].bottom() >= bounds[i].bottom();
+    }
+    std::array<std::size_t, gui::kMaxMarqueesOnTop> indices{}; // the renderer's own room
+    long pixels = 0;
+    out.onTop = gui::marqueesOnTop(dl, bounds, 0.625f, indices, pixels);
+    return out;
+}
 
 struct ShellFixture
 {
