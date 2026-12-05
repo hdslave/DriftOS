@@ -3,7 +3,8 @@
 //
 //   ParamChange (id, scope)          → EngineBridge::setParam(id, scope, value now in the model)
 //   Structure::Project               → installProject: 16 SceneImages, every playable pattern and motion set, the
-//                                      arrangement, every project / scene / track parameter, the samples (hook)
+//                                      arrangement, no pattern chain, every project / scene / track parameter, the
+//                                      samples (hook)
 //   Scene / Track / Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
 //   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
 //   Motion                           → the scene's motion sets

@@ -290,6 +290,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     {
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
+        perf_.observeChain(feed->chainActive);
     }
     if (engine_ != nullptr)
     {

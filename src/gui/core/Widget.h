@@ -59,6 +59,10 @@ struct UiContext
     // SCROLL NAMES (ui.scrollNames), in every theme: a name wider than its room is clipped there and scrolls
     // (TrackTile::drawName; still while trackTextWakeStep is null); otherwise it is shortened in the middle.
     bool scrollNames = false;
+    // TOUCH BUTTON RESPONSE (ui.touchRelease; the setting after tristantinus's SP-16 APP): false = ON TOUCH, a button
+    // acts on the touch; true = ON RELEASE, it lights on the touch and acts on the lift inside it (the header, the rail
+    // and Message's buttons; screen bodies, lists, tiles and drags act on the touch either way).
+    bool touchOnRelease = false;
 };
 
 class Widget

@@ -2,20 +2,22 @@
 // this header and the planar channels, each with at least `pad` zero frames before 0 and after the end, every
 // data[c] 16-byte aligned (vector loads). A mono buffer sets data[1] = data[0], so a stereo reader needs no branch.
 //
-// Storage format (16-bit sample memory; the idea ported from tristantinus's SP-16 APP, its own code): a buffer holds
-// its frames as float, or as int16 when the source was 8- or 16-bit PCM at the engine rate (Decoder.h). An int16
-// sample v reads as v / 32768, which is exact in float, so a reader sees the very floats a float buffer of the same
-// file holds: every output is bit-identical, at half the memory. Readers never touch data[] directly unless they
-// handle both formats; they use the reader API below:
+// Storage format (16- and 24-bit sample memory; the idea ported from tristantinus's SP-16 APP, its own code): a buffer
+// holds its frames as float, as int16 when the source was 8- or 16-bit PCM at the engine rate, or as packed 24-bit
+// (three bytes, little-endian) when it was 24-bit PCM (Decoder.h). An int16 sample v reads as v / 32768 and a 24-bit
+// one as v / 8388608, both exact in float, so a reader sees the very floats a float buffer of the same file holds:
+// every output is bit-identical, at half (16-bit) or three quarters (24-bit) of the memory. Readers never touch
+// data[] directly unless they handle every format; they use the reader API below:
 //   sampleAt(b, c, i)              one frame of channel c as float (i in [−pad, frames + pad)); UI / worker code
 //   readFrames(b, c, at, n, out)   n frames from `at` as float into out; frames outside [0, frames) read as 0, so
 //                                  any window may be asked for (real-time safe: the voices convert a block's window)
-//   visitChannels(b, f)            f(const T* left, const T* right) with T = float or std::int16_t, for loops that
-//                                  should not branch per sample; toFloat(T) converts one value exactly
-//   b.floats(c) / b.int16s(c)      the typed channel, nullptr when the buffer holds the other format
+//   visitChannels(b, f)            f(const T* left, const T* right) with T = float, std::int16_t or Int24, for
+//                                  loops that should not branch per sample; toFloat(T) converts one value exactly
+//   b.floats(c) / b.int16s(c) / b.int24s(c)   the typed channel, nullptr when the buffer holds another format
 //
 // Life cycle (one immutable object shared by the library pool, the swap slots and the voices):
-//   worker          allocateSampleBuffer → fill writableChannel / writableInt16 → contentId → hand to the pool
+//   worker          allocateSampleBuffer → fill writableChannel / writableInt16 / writableInt24 → contentId → hand
+//                   to the pool
 //   any thread      retain / release (wait-free, RT-safe; the audio thread only decrements)
 //   owner (pool)    freeSampleBuffer once refs == 0 — never on the audio thread. A release that reaches 0 bumps
 //                   zeroReleaseCount(), so the owner's collector knows a sweep is worth it (the audio thread never
@@ -31,10 +33,21 @@ namespace dsp
 enum class SampleFormat : std::uint8_t
 {
     Float32, // float, nominally −1 … 1
-    Int16    // std::int16_t, value v reads as v / 32768
+    Int16,   // std::int16_t, value v reads as v / 32768
+    Int24    // Int24 (three bytes, little-endian, two's complement), value v reads as v / 8388608
 };
 
 inline constexpr float kInt16Scale = 1.0f / 32768.0f; // a power of two: v · 2^−15 is exact for every int16
+
+// One packed 24-bit value. Its 24 significant bits fit a float's mantissa, so it converts exactly; toFloat reads it the
+// way the WAV / AIFF decode converts 24-bit PCM (the value moved to the top of an int32, times 2^−31), so a packed
+// buffer and a float buffer of the same file hold the same floats bit for bit.
+struct Int24
+{
+    std::uint8_t b[3];
+};
+static_assert(sizeof(Int24) == 3 && alignof(Int24) == 1, "packed: three bytes a value, no padding");
+inline constexpr float kInt24Scale = 1.0f / 2147483648.0f; // 2^−31, applied to the value in the top 24 bits
 
 struct SampleBuffer
 {
@@ -55,16 +68,29 @@ struct SampleBuffer
     {
         return format == SampleFormat::Int16 ? static_cast<const std::int16_t*>(data[c & 1]) : nullptr;
     }
+    const Int24* int24s(int c) const noexcept
+    {
+        return format == SampleFormat::Int24 ? static_cast<const Int24*>(data[c & 1]) : nullptr;
+    }
 };
 
 inline float toFloat(float v) noexcept { return v; }
 inline float toFloat(std::int16_t v) noexcept { return static_cast<float>(v) * kInt16Scale; }
+inline float toFloat(Int24 v) noexcept
+{
+    const auto top = static_cast<std::int32_t>(static_cast<std::uint32_t>(v.b[2]) << 24 |
+                                               static_cast<std::uint32_t>(v.b[1]) << 16 |
+                                               static_cast<std::uint32_t>(v.b[0]) << 8);
+    return static_cast<float>(top) * kInt24Scale;
+}
 
 // One frame of channel c (0 or 1) as float. i in [−pad, frames + pad).
 inline float sampleAt(const SampleBuffer& b, int c, std::int64_t i) noexcept
 {
     if (b.format == SampleFormat::Int16)
         return toFloat(static_cast<const std::int16_t*>(b.data[c & 1])[i]);
+    if (b.format == SampleFormat::Int24)
+        return toFloat(static_cast<const Int24*>(b.data[c & 1])[i]);
     return static_cast<const float*>(b.data[c & 1])[i];
 }
 
@@ -73,6 +99,8 @@ template <typename F> decltype(auto) visitChannels(const SampleBuffer& b, F&& f)
 {
     if (b.format == SampleFormat::Int16)
         return f(static_cast<const std::int16_t*>(b.data[0]), static_cast<const std::int16_t*>(b.data[1]));
+    if (b.format == SampleFormat::Int24)
+        return f(static_cast<const Int24*>(b.data[0]), static_cast<const Int24*>(b.data[1]));
     return f(static_cast<const float*>(b.data[0]), static_cast<const float*>(b.data[1]));
 }
 
@@ -84,6 +112,8 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
 // excluded); false otherwise, with out[] written but meaningless. The loader keeps a source in int16 only after this
 // check.
 bool packInt16(const float* in, std::int16_t* out, std::int64_t count) noexcept;
+// The same for packed 24-bit values (toFloat(out[i]) == in[i] bit for bit).
+bool packInt24(const float* in, Int24* out, std::int64_t count) noexcept;
 
 void retain(const SampleBuffer*) noexcept;  // RT-safe
 void release(const SampleBuffer*) noexcept; // RT-safe; never frees
@@ -93,9 +123,10 @@ void release(const SampleBuffer*) noexcept; // RT-safe; never frees
 SampleBuffer* allocateSampleBuffer(std::int64_t frames, int channels, double sampleRate,
                                    SampleFormat format = SampleFormat::Float32) noexcept;
 // The writable channel c of a buffer this module allocated (before it is published); nullptr when the buffer holds
-// the other format or c is not one of its channels.
+// another format or c is not one of its channels.
 float* writableChannel(SampleBuffer* buffer, int c) noexcept;
 std::int16_t* writableInt16(SampleBuffer* buffer, int c) noexcept;
+Int24* writableInt24(SampleBuffer* buffer, int c) noexcept;
 // Frees a buffer from allocateSampleBuffer (nullptr is ignored). Precondition: refs == 0, no reader left.
 void freeSampleBuffer(const SampleBuffer* buffer) noexcept;
 // Bytes the allocation holds (the memory meter counts these).

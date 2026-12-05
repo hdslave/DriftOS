@@ -18,6 +18,10 @@ struct BlockBuffers
     std::uint32_t activeTracks = 0;            // bit t = track t produced audio this block
     StereoBlock mainBus {}, sendBus {}, aux {}, master {};
     bool sendActive = false, auxActive = false;
+    // What only the headphones play, at unity whatever their cue: the BROWSE preview with PREVIEW MONITOR = HEADPHONES
+    // (Engine::setPreviewPhonesOnly). Not in the master, so MAIN, the outputs and resampling never hear it.
+    StereoBlock phonesAux {};
+    bool phonesAuxActive = false;
     // Step 1: this block's engine input channels (model/InputCodes.h order, one block late; null = absent). The input
     // stage (engine/taps/InputStage) replaces a channel the soft limiter shapes with its post-limiter copy.
     std::array<const float*, model::input::kMaxInputs> inputs {};

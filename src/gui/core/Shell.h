@@ -149,6 +149,7 @@ private:
     bool jumpKey(hal::Control);
     void contextAction(ContextBar::Item);
     void handleTouch(const hal::ControlEvent&, UiContext&);
+    void releaseButton(float x, float y, const UiContext&);
     void interruptAnimations() noexcept;
     UiContext context(const tokens::Palette&, double nowMs);
 
@@ -217,6 +218,22 @@ private:
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
     bool scrollNames_ = true;                    // SCROLL NAMES (ui.scrollNames), likewise
+    bool touchOnRelease_ = false;                // TOUCH BUTTON RESPONSE ON RELEASE (ui.touchRelease), likewise
+    // A header or rail button held by a touch while TOUCH BUTTON RESPONSE is ON RELEASE (UiContext::touchOnRelease):
+    // it shows pressed and acts on the lift inside it. A lift elsewhere, a screen change or a popup taking a touch
+    // meanwhile cancels it.
+    struct HeldButton
+    {
+        enum class Kind : std::uint8_t
+        {
+            None,
+            Context,
+            Rail
+        } kind = Kind::None;
+        int index = -1;            // ContextBar::Item or the rail index
+        float x = 0, y = 0;        // where the touch landed (a rail owner's action reads it)
+        std::uint32_t changes = 0; // the navigator's change count at the touch
+    } heldButton_{};
 
     enum class TouchOwner : std::uint8_t
     {

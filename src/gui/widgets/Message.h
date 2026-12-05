@@ -25,6 +25,7 @@ public:
 private:
     MessageRequest req_;
     int focus_ = 0;
+    int held_ = -1;       // the button a touch holds (TOUCH BUTTON RESPONSE ON RELEASE), -1 none
     TextMeasure measure_; // cached from the first build for hit-testing
 };
 } // namespace gui

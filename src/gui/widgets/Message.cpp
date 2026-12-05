@@ -4,6 +4,7 @@
 #include "gui/theme/Draw.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace gui
 {
@@ -77,13 +78,27 @@ bool Message::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
     {
+        held_ = -1;
         for (int i = 0; i < n; ++i)
             if (contains(hitArea(buttonRect(i, ctx.measure)), touch::x(e), touch::y(e)))
             {
-                press(i);
+                if (ctx.touchOnRelease) // ON RELEASE: lit (focused) now, acts on the lift inside it
+                {
+                    held_ = i;
+                    focus_ = i;
+                }
+                else
+                    press(i);
                 break;
             }
         return true; // click outside: ignored
+    }
+    if (touch::isTouch(e) && e.value == touch::kUp)
+    {
+        const int i = std::exchange(held_, -1);
+        if (i >= 0 && i < n && contains(hitArea(buttonRect(i, ctx.measure)), touch::x(e), touch::y(e)))
+            press(i);
+        return true;
     }
     return false;
 }

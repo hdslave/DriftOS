@@ -86,11 +86,11 @@ TapSpan tapsOf(InterpolatorKind kind, bool unpitched) noexcept
     return unpitched ? TapSpan {0, 0} : TapSpan {-1, 2};
 }
 
-// An int16 buffer (16-bit sample memory): the frames the kernel reads are converted to float into a stack window
-// first, then the same kernel runs on the window with the position moved by whole frames (its fraction, and so every
-// weight, unchanged). int16 → float is exact and the window reads 0 outside the sample as the float buffer's padding
-// does, so the output is bit-identical to a float buffer's. A pass covers at most kWindow source frames: very fast
-// rates take several passes.
+// An int16 or packed 24-bit buffer (16- / 24-bit sample memory): the frames the kernel reads are converted to float
+// into a stack window first, then the same kernel runs on the window with the position moved by whole frames (its
+// fraction, and so every weight, unchanged). Either → float is exact and the window reads 0 outside the sample as the
+// float buffer's padding does, so the output is bit-identical to a float buffer's. A pass covers at most kWindow
+// source frames: very fast rates take several passes.
 constexpr int kWindow = 512;
 
 void readConverted(const SampleBuffer& b, int ch, InterpolatorKind interp, Fixed pos, Fixed step, bool unpitched,
@@ -170,7 +170,7 @@ void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind
     const int dir = step < 0 ? -1 : 1;
     const bool unpitched = interp == InterpolatorKind::Hermite4 && (step == kOne || step == -kOne)
                            && static_cast<std::uint32_t>(pos) == 0; // a whole frame at rate ±1: the drum case
-    if (buf->format == dsp::SampleFormat::Int16)
+    if (buf->format != dsp::SampleFormat::Float32)
     {
         readConverted(*buf, ch, interp, pos, step, unpitched, dir, out, m);
         return;

@@ -64,6 +64,7 @@ public:
     bool set(RoutingParam, base::Scope, float value) noexcept; // true = applied (a scene / track parameter needs its scope)
     void setScene(int scene) noexcept;              // the scene's mode, cue and assignments (block start)
     void setTopology(const AudioTopology&) noexcept; // the device's logical outputs (Main always)
+    bool hasPhones() const noexcept { return (present_ & bit(OutPort::Phones)) != 0; } // a headphone port
     void setHeadphoneVolume(float index) noexcept { phones_.setLevel(index); }
     void setOutputTrim(float index1023) noexcept;
     void setReferenceQuirk(bool on) noexcept // FX-052 reference profile: the F209 selector quirk (headphones, mode)

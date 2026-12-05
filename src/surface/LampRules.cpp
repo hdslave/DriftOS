@@ -217,6 +217,7 @@ void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const std::ui
         case SlotState::Recorded: s = dim(rgb[i]); break;
         case SlotState::Current: s = on(rgb[i]); break;
         case SlotState::Pending: s = {LampMode::BlinkSlow, rgb[i], 0}; break; // SCN-022: 2 Hz, the SCENE MANAGER's rate
+        case SlotState::Chained: s = dim(lampcolour::white); break;           // a pattern of the chain
         }
         f[hal::step(static_cast<int>(i) + 1)] = s;
     }

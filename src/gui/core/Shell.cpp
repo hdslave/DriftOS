@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace gui
 {
@@ -190,7 +191,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      textScale_,
                      animateTrackText_ ? &trackTextWakeStep_ : nullptr,
                      waveStyle_,
-                     scrollNames_};
+                     scrollNames_,
+                     touchOnRelease_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -630,7 +632,12 @@ void Shell::updateFrameModels(double nowMs)
         cb.presetKey = presetOwner_->presetKey();
         cb.back = true; // the card replaces the menu buttons: BACK leaves
     }
-    if (nowMs - pressedAtMs_ > tk::motionFastMs)
+    // ON RELEASE: a held button shows pressed while the finger is on it, its screen is shown and no popup covers it
+    // (a screen change cancels the button; a popup takes the lift).
+    const bool held = heldButton_.changes == nav_.changes() && ! popupOpen();
+    if (held && heldButton_.kind == HeldButton::Kind::Context)
+        cb.pressed = heldButton_.index;
+    else if (nowMs - pressedAtMs_ > tk::motionFastMs)
         cb.pressed = -1; // pressed state for motion.fast (UID-156)
     contextBar_.set(cb);
 
@@ -643,6 +650,7 @@ void Shell::updateFrameModels(double nowMs)
         if (isRailHole(*item.spec()))
             continue;
         st.focused = focus_.focused == static_cast<int>(i) && ! popupOpen();
+        st.pressed = held && heldButton_.kind == HeldButton::Kind::Rail && heldButton_.index == static_cast<int>(i);
         const auto key = item.spec()->binds;
         const auto* spec = key.empty() || values_ == nullptr ? nullptr : values_->spec(key);
         st.disabled = ! item.spec()->opens.empty() && nav_.resolve(item.spec()->opens) == nullptr &&
@@ -675,6 +683,9 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     // UTILITY › DISPLAY › SCROLL NAMES, in every theme (ON when the setting is not offered).
     scrollNames_ = values_ == nullptr || values_->spec("ui.scrollNames") == nullptr ||
                    values_->get("ui.scrollNames", 0) >= 0.5f;
+    // UTILITY › DISPLAY › TOUCH BUTTON RESPONSE (ON TOUCH when the setting is not offered).
+    touchOnRelease_ = values_ != nullptr && values_->spec("ui.touchRelease") != nullptr &&
+                      values_->get("ui.touchRelease", 0) >= 0.5f;
 
     const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
                                                                                        : theme::palette(state_.skin);
@@ -1011,6 +1022,22 @@ void Shell::contextAction(ContextBar::Item item)
     }
 }
 
+void Shell::releaseButton(float x, float y, const UiContext& ctx)
+{
+    const auto held = std::exchange(heldButton_, HeldButton{});
+    if (held.kind == HeldButton::Kind::None || held.changes != nav_.changes())
+        return; // nothing held, or the screen changed under the finger: the lift does nothing
+    if (held.kind == HeldButton::Kind::Context)
+    {
+        if (contextBar_.hit(x, y, ctx.palette.classic) == held.index)
+            contextAction(static_cast<ContextBar::Item>(held.index));
+        return;
+    }
+    if (held.index < static_cast<int>(rail_.size()) && railFocusable(held.index) &&
+        contains(railRect(held.index), x, y))
+        activateRail(held.index, held.x, held.y);
+}
+
 void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
 {
     const float x = touch::x(e), y = touch::y(e);
@@ -1047,10 +1074,12 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         touchOwner_ = TouchOwner::None;
         if (body_)
             body_->handle(e, ctx);
+        releaseButton(x, y, ctx);
         return;
     }
     if (e.value != touch::kDown)
         return;
+    heldButton_ = {};
     touchOwner_ = TouchOwner::Frame;
     touchY_ = y;
     touchDrags_ = 0;
@@ -1084,13 +1113,20 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (y >= L::contextY && y < L::bodyY)
     {
-        contextAction(contextBar_.hit(x, y, ctx.palette.classic)); // the Classic header's keys sit elsewhere
+        const auto item = contextBar_.hit(x, y, ctx.palette.classic); // the Classic header's keys sit elsewhere
+        if (! ctx.touchOnRelease)
+            contextAction(item);
+        else if (item != ContextBar::None)
+            heldButton_ = {HeldButton::Kind::Context, item, x, y, nav_.changes()};
         return;
     }
     for (int i = 0; i < static_cast<int>(rail_.size()); ++i)
         if (railFocusable(i) && contains(railRect(i), x, y))
         {
-            activateRail(i, x, y); // buttons, toggles and selectors act on the first tap (UID-155)
+            if (ctx.touchOnRelease)
+                heldButton_ = {HeldButton::Kind::Rail, i, x, y, nav_.changes()};
+            else
+                activateRail(i, x, y); // buttons, toggles and selectors act on the first tap (UID-155)
             return;
         }
     if (body_ && y >= L::bodyY)
@@ -1198,7 +1234,11 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         return; // SHIFT + TAP never taps
     }
     if (popupHandle(e, ctx))
+    {
+        if (touch::isTouch(e))
+            heldButton_ = {}; // a popup took the finger: the button held behind it does not act on a later lift
         return;
+    }
 
     switch (e.kind)
     {

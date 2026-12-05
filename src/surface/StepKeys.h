@@ -4,7 +4,10 @@
 //   PATTERN          toggles PATTERN mode: the step keys show the current scene's 16 patterns in the scene colour
 //                    (content dim, empty off, current full, pending blinking 2 Hz, SCN-022); a key selects that
 //                    pattern — queued to PATTERN QUANTIZE while playing (SCN-020), the current one again cancels
-//                    (SCN-021). PATTERN held + a pad clears that track's triggers (A p.23, a KeyChords row): the
+//                    (SCN-021). CHAIN (after tristantinus's SP-16 APP): holding a pattern key and pressing another
+//                    chains the patterns from the lower to the higher key — they play in turn and loop, starting on the
+//                    lower one (queued like a selection); the keys of the chain light dim white. A single pattern key
+//                    ends the chain. PATTERN held + a pad clears that track's triggers (A p.23, a KeyChords row): the
 //                    release then restores the mode the press found.
 //   SCENE            toggles SCENE mode: the keys show the 16 scenes; a scene key shows that scene's patterns, a
 //                    pattern key commits scene + pattern; leaving without one sends nothing (SCN-027).
@@ -84,5 +87,6 @@ private:
     std::array<StepPress, kKeys> presses_ {};
     int shownBar_ = 1;
     int loopHeld_ = -1; // TRACK LENGTH: the pattern step whose key is held (−1 none)
+    int patternHeld_ = -1; // PATTERN: the pattern whose key is held (−1 none)
 };
 } // namespace surface

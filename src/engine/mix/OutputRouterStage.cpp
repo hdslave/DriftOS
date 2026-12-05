@@ -151,6 +151,8 @@ void OutputRouterStage::process(BlockBuffers& b, const Mixer& m) noexcept
         return; // no headphone port: nothing to compute
     buses_.auxL = b.auxActive ? b.aux.l : nullptr;
     buses_.auxR = b.auxActive ? b.aux.r : nullptr;
+    buses_.phonesL = b.phonesAuxActive ? b.phonesAux.l : nullptr;
+    buses_.phonesR = b.phonesAuxActive ? b.phonesAux.r : nullptr;
     phones_.process(outputs_, master, buses_, phones_l_, phones_r_);
 }
 

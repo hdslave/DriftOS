@@ -5,6 +5,7 @@
 #include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/ArrangementPlan.h"
+#include "engine/seq/ChainPlan.h"
 #include "engine/seq/PatternData.h"
 #include "model/Project.h"
 #include "params/Params.h"
@@ -190,6 +191,9 @@ void EngineSync::installProject(const model::Project& project)
         installMotion(project, s);
     }
     installArrangement(project);
+    // A document starts with no pattern chain (the pattern keys' CHAIN belonged to the one that played before).
+    if (! bridge_.install(InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>()))
+        ++stats_.failed;
     if (! sampleHook_)
         return;
     // Workers begin with the visible scene and the arrangement's first uses. Every scene is still requested,

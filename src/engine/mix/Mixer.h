@@ -102,7 +102,8 @@ private:
     alignas(16) float table_[kTable + 1] {};
 };
 
-// MIX-060 output trim: 0 = mute, 1 = −60 dB, linear in dB to 1023 = 0 dB.
+// MIX-060 output trim (MAIN VOLUME on PHONES and OUT 3-8): 0 = mute, 1 = −44 dB, 20 = −40.7, 256 = −24.5, 512 = −14.2,
+// 768 = −6.7, 1023 = 0 dB, linear in dB between them (stock 1.60's curve, measured from outside).
 float outputTrimGain(int index1023) noexcept;
 
 class Mixer

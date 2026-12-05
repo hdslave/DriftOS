@@ -96,6 +96,34 @@ TEST_CASE("track popups: every id the Track screens open is registered and opens
     }
 }
 
+TEST_CASE("track popups: BROWSE's SETTING chooses PREVIEW MONITOR and VOLUME and writes both", "[popups][preview]")
+{
+    PopupFixture fx;
+    using Kind = hal::ControlEvent::Kind;
+    fx.values.set("browse.previewMonitor", 0, 0.0f);
+    fx.values.set("browse.previewVolume", 0, 50.0f);
+    REQUIRE(fx.shell->open("browse.setting"));
+    fx.settle();
+    fx.selector(Kind::Press); // PREVIEW MONITOR, the first row: edit
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press); // HEADPHONES
+    CHECK(fx.values.get("browse.previewMonitor", 0) == 1.0f);
+    fx.selector(Kind::Turn, 1); // PREVIEW VOLUME
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Turn, 3);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("browse.previewVolume", 0) == 53.0f);
+    CHECK(fx.values.get("browse.previewMonitor", 0) == 1.0f);
+    fx.shell->back();
+    fx.settle();
+    REQUIRE(fx.shell->open("browse.setting")); // opens on the saved choice
+    fx.settle();
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Turn, -1);
+    fx.selector(Kind::Press); // back to MASTER + HEADPHONES
+    CHECK(fx.values.get("browse.previewMonitor", 0) == 0.0f);
+}
+
 TEST_CASE("track popups: GRID SLICE asks before discarding edited points, then sends slice.setCount", "[popups]")
 {
     PopupFixture fx;
@@ -197,6 +225,26 @@ TEST_CASE("LFO SHIFT binds the second destination and depth while retaining fine
     CHECK(fx.sent[0] == "lfo.setDestination 0 7 1");
     CHECK(fx.values.get("lfo.depth2", scope) == -5.0f);
     CHECK(fx.values.get("lfo.speed", scope) == Catch::Approx(21.1f));
+}
+
+TEST_CASE("LFO SPEED with SYNC off: SYNC's longest values (128, 129) read and turn as the slow end, 127",
+          "[popups][lfo]")
+{
+    for (const float stored : {128.0f, 129.0f})
+    {
+        INFO("stored " << stored);
+        PopupFixture fx;
+        REQUIRE(fx.shell->open("track.lfo"));
+        fx.settle();
+        const auto scope = fx.shell->state().trackScope();
+        REQUIRE(fx.values.get("lfo.sync", scope) == 0.0f);
+        fx.values.set("lfo.speed", scope, stored);
+        fx.settle();
+        CHECK(fx.shell->strip().model().columns[0].value == 127.0f); // as it plays: 1/16 Hz
+        using Kind = hal::ControlEvent::Kind;
+        fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob1, .value = -1}, fx.now);
+        CHECK(fx.values.get("lfo.speed", scope) == 126.0f);
+    }
 }
 
 TEST_CASE("track popups: LFO settings opens ENV DEST and pad aftertouch controls", "[popups][mod-routes]")

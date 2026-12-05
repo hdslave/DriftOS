@@ -7,6 +7,7 @@
 #include "edit/Commands.h"
 #include "engine/EngineEvent.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/seq/ChainPlan.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
@@ -352,6 +353,43 @@ void Performer::requestPattern(int scene, int pattern)
         pendingScene_ = scene;
         pendingPattern_ = pattern;
     }
+}
+
+void Performer::setChain(int scene, int first, int last)
+{
+    scene = wrap(scene, base::kScenes);
+    first = std::clamp(first, 0, base::kPatterns - 1);
+    last = std::clamp(last, first, base::kPatterns - 1);
+    requestPattern(scene, first); // the chain starts on its first pattern (the engine waits for this switch)
+    auto plan = std::make_unique<engine::seq::ChainPlan>();
+    plan->scene = static_cast<std::uint8_t>(scene);
+    plan->length = static_cast<std::uint8_t>(last - first + 1);
+    for (int i = 0; i < plan->length; ++i)
+        plan->patterns[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(first + i);
+    if (bridge_ != nullptr)
+        bridge_->install(engine::bridge::InstallKind::Chain, 0, 0, std::move(plan));
+    postedAt_ = feedBlocks_;
+    chainScene_ = scene;
+    chainFirst_ = first;
+    chainLast_ = last;
+}
+
+void Performer::clearChain()
+{
+    if (! hasChain())
+        return;
+    if (bridge_ != nullptr)
+        bridge_->install(engine::bridge::InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>());
+    postedAt_ = feedBlocks_;
+    chainScene_ = chainFirst_ = chainLast_ = -1;
+}
+
+void Performer::observeChain(bool active) noexcept
+{
+    if (feedBlocks_ == 0 || feedBlocks_ < postedAt_ + kSettleBlocks)
+        return; // our own plan may not be in the feed yet
+    if (! active)
+        chainScene_ = chainFirst_ = chainLast_ = -1;
 }
 
 // ---- edits --------------------------------------------------------------------------------------------------------

@@ -110,7 +110,18 @@ void rawSpan(const WaveOverview& o, std::int64_t i0, std::int64_t i1, float& lo,
     if (i1 > i0)
         for (int c = 0; c < o.channels; ++c)
         {
-            if (o.int16)
+            if (o.int24) // as minMax, value by value
+            {
+                for (std::int64_t i = i0; i < i1; ++i)
+                {
+                    const float v = WaveOverview::int24At(o.data[c], i);
+                    lo = v < lo ? v : lo;
+                    hi = v > hi ? v : hi;
+                }
+                lo += 0.0f;
+                hi += 0.0f;
+            }
+            else if (o.int16)
                 minMax(static_cast<const std::int16_t*>(o.data[c]) + i0, static_cast<int>(i1 - i0), lo, hi);
             else
                 minMax(static_cast<const float*>(o.data[c]) + i0, static_cast<int>(i1 - i0), lo, hi);

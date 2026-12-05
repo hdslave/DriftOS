@@ -24,6 +24,7 @@ public:
     void install(const SampleBuffer*) noexcept;
     void stop() noexcept { fadeHead(head_, fadeFrames_); } // keep the installed identity until a new preview
     void setGain(float) noexcept; // linear, ramped over the next block
+    float gain() const noexcept { return target_; } // the gain setGain last asked for
     void render(float* auxL, float* auxR) noexcept; // adds 64 frames
     bool active() const noexcept { return head_.active || fading_.active; }
     const SampleBuffer* installed() const noexcept { return installed_; }

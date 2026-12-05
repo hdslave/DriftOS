@@ -203,6 +203,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
+    {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};

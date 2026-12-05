@@ -141,11 +141,26 @@ void SoftLimiter::process(float* l, float* r, int n) noexcept
 
 float outputTrimGain(int index) noexcept
 {
+    // The 1.60 curve, measured from outside on the stock PHONES (tristantinus's SP-16 APP notes: the emulator at
+    // 20 / 256 / 512 / 768 / 1023, the unit a hair above the end stop); linear in dB between the points.
+    struct Knot
+    {
+        int index;
+        double db;
+    };
+    static constexpr std::array<Knot, 6> kKnots {
+        {{1, -44.0}, {20, -40.7}, {256, -24.5}, {512, -14.2}, {768, -6.7}, {1023, 0.0}}};
     static const std::array<float, 1024> table = [] {
         std::array<float, 1024> t {};
+        std::size_t k = 1;
         for (int i = 1; i < 1024; ++i)
-            t[static_cast<std::size_t>(i)] =
-                static_cast<float>(std::pow(10.0, (-60.0 + (i - 1) * (60.0 / 1022.0)) / 20.0));
+        {
+            while (kKnots[k].index < i)
+                ++k;
+            const Knot a = kKnots[k - 1], b = kKnots[k];
+            const double db = a.db + (b.db - a.db) * (i - a.index) / (b.index - a.index);
+            t[static_cast<std::size_t>(i)] = static_cast<float>(std::pow(10.0, db / 20.0));
+        }
         return t;
     }();
     return table[static_cast<std::size_t>(clampi(index, 0, 1023))];

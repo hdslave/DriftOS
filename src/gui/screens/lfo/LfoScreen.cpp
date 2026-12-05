@@ -158,7 +158,7 @@ public:
                 freeSpeedColumn_ = *c.spec;
                 freeSpeedColumn_.maxValue = lfo::kKnobMax;
                 c.spec = &freeSpeedColumn_;
-                c.value = lfo::stockSpeed(c.value);
+                c.value = lfo::freeSpeed(c.value); // as it plays
                 c.fine = host_->state().shift;
             }
         }
@@ -186,7 +186,7 @@ public:
             const bool tempoSync = sync();
             const auto stepSpeed = [&](float value) {
                 if (! tempoSync)
-                    return std::clamp(spec.step(lfo::stockSpeed(value), detents, state.shift), 0.0f, lfo::kKnobMax);
+                    return std::clamp(spec.step(lfo::freeSpeed(value), detents, state.shift), 0.0f, lfo::kKnobMax);
                 const int count = static_cast<int>(lfo::divisions(kSyncTable).size());
                 const int index = lfo::syncDivisionIndex(value, kSyncTable);
                 return lfo::syncDivisionKnob(std::clamp(index + detents, 0, count - 1), kSyncTable);

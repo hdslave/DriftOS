@@ -101,6 +101,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
   PATTERN works the same on every page: the first press shows LENGTH, the second TRACK LENGTH, and BACK leaves. A
   pattern still ends on its own length; each track wraps on its own. Saved in native projects.
+- **PATTERN CHAIN** after tristantinus's SP-16 APP: in PATTERN mode, hold a pattern key and press another. The
+  patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
+  stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. A single pattern key, a switch from
+  SCENE MANAGER or MIDI, another scene or opening a project ends the chain, stopped or playing. Song mode does not
+  take a chain, as it takes no pattern switch.
 - **FOLLOW ACTIONS** from tristantinus's SP-16 APP, ported with the author's permission: after COUNT plays, with
   CHANCE, a scene, a pattern or a single track moves on by NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO; scenes and
   patterns can also STOP. In SCENE MANAGER, hold SHIFT on the PATTERN tab to edit the focused scene's or pattern's rule
@@ -151,10 +156,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   FRAME SIZE can be step-locked and chosen as an LFO, envelope or aftertouch destination. The waveform shows the live
   grains, or the frame WAVE is playing. Both modes are saved in native projects; a stock export plays them as TIME
   STRETCH OFF.
-- **16-bit sample memory** (the idea from tristantinus's SP-16 APP): mono and stereo 8- and 16-bit WAV, AIFF and FLAC
-  files at the project's sample rate stay 16-bit in memory. They use half the RAM and sound bit for bit as before.
-  Playback, GRAIN and WAVE, CHOP, waveforms, render, preview and sample edits all read them. 24-bit, float, MP3,
-  resampled and multichannel files stay float. The memory meter shows the smaller size.
+- **16- and 24-bit sample memory** (the idea from tristantinus's SP-16 APP): mono and stereo 8- and 16-bit WAV, AIFF
+  and FLAC files at the project's sample rate stay 16-bit in memory, and 24-bit ones stay 24-bit. They use half (16-bit)
+  or three quarters (24-bit) of the RAM and sound bit for bit as before. Playback, GRAIN and WAVE, CHOP, waveforms,
+  render, preview and sample edits all read them. 32-bit, float, MP3, resampled and multichannel files stay float. The
+  memory meter shows the smaller size.
 - **Slice 1 can start later** (the idea from tristantinus's SP-16 APP): in SET SLICE, select slice 1 and turn knob 3
   START to skip silence or a count-in. A detent moves 1/128 of the sample; SHIFT moves one frame. GRID SLICE keeps
   the moved start and divides only what follows. Pads and slice step locks play from it. Native projects keep it, and
@@ -188,6 +194,19 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   track's sample name or the effect or plug-in on a TRACK MENU card, scrolls after a short hold, while the FX1, FX2,
   FX3 or PLUGIN caption before it stays put. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
   their start.
+- **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's SP-16 APP): ON TOUCH, the default, makes the
+  header keys, the side buttons and a message's buttons act as soon as you touch them. ON RELEASE lights them on the
+  touch and acts when you lift your finger on the same button, as the stock firmware does; sliding off before lifting
+  cancels. Screens, lists, tiles and drags respond to the touch either way.
+- **PREVIEW MONITOR** (BROWSE › SETTING, from tristantinus's SP-16 APP): MASTER + HEADPHONES, the default, or
+  HEADPHONES to hear the preview only in the headphones, so it never reaches MAIN or a resample. Without a headphone
+  output (the desktop builds) the preview plays on MAIN either way. PREVIEW MONITOR and PREVIEW VOLUME are kept after a
+  power-off, and FILES uses the same choices (its PREVIEW SETTING).
+- **1.60 LFO speed and volume knob** (measured on the stock firmware by tristantinus for SP-16 APP): a free-running
+  LFO's SPEED runs as on 1.60, where a higher value is slower: 16 Hz at 0, about 2 Hz at 21 (the default) and one cycle
+  in 16 s at 127. Projects keep their SPEED values, so an LFO set earlier now plays at the 1.60 rate. The MAIN VOLUME
+  knob sets PHONES and OUT 3-8 on 1.60's curve: about −7 dB at three quarters, −14 dB at half, −25 dB at a quarter and
+  −44 dB just above the stop. MAIN itself only goes silent at the stop.
 - **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's SP-16 APP): choose 7 DAYS or 30 DAYS to
   delete older Trash entries for good each time FILES opens. This covers the library and every writable volume, skips
   read-only ones, and never runs while the clock is unset.

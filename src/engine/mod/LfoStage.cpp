@@ -125,7 +125,7 @@ void LfoStage::configure(int track, const LfoParams& p) noexcept
     {
         l.setSyncQuarters(0.0);
         auto& last = speedSet_[ti(track)];
-        if (last != speed) // exp2 on a change only (never per block)
+        if (last != speed) // the law on a change only (never per block)
         {
             l.setSpeedHz(model::lfo::speedHz(speed));
             last = speed;

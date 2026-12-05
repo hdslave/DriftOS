@@ -497,6 +497,7 @@ void Engine::publishFeed() noexcept
     const auto row = arranger_.playing();
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
+    feedAcc_.chainActive = chain_.active();
     feedAcc_.blocks = ctx_.blockIndex;
     feedAcc_.afsOver = afs_.overLevel();
     feedAcc_.afsLatency = afs_.measuredLatency();
@@ -724,6 +725,7 @@ void Engine::stepTracks() noexcept
 {
     auto& b = *b_;
     b.auxActive = false; // the aux writers of this block (preview, metronome) start from nothing
+    b.phonesAuxActive = false;
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
@@ -762,7 +764,14 @@ void Engine::stepMaster() noexcept
 {
     auto& b = *b_;
     outputs_.monitor(b, mixer_);
-    if (preview_.active()) // the preview clears aux: before the click, which adds to it
+    // PREVIEW MONITOR = HEADPHONES: the headphones' own bus; with no headphone port (the desktop), MAIN as MASTER.
+    if (preview_.active() && previewPhonesOnly_ && outputs_.hasPhones())
+    {
+        b.phonesAux.clear();
+        preview_.render(b.phonesAux.l, b.phonesAux.r);
+        b.phonesAuxActive = true;
+    }
+    else if (preview_.active()) // the preview clears aux: before the click, which adds to it
     {
         if (! b.auxActive)
             b.aux.clear();

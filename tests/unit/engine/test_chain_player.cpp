@@ -198,3 +198,165 @@ TEST_CASE("seq.chain: a manual switch, another scene, a cleared plan or song mod
     }
 }
 
+namespace
+{
+std::vector<int> passPatterns(const ChainRig& r)
+{
+    std::vector<int> out;
+    for (const auto& p : r.passes)
+        out.push_back(p.pattern);
+    return out;
+}
+} // namespace
+
+TEST_CASE("seq.chain: a switch queued into the chain with its plan is the chain's way in, whatever PATTERN QUANTIZE",
+          "[chain]")
+{
+    SECTION("stopped: it lands at once; PLAY continues from it without repeating it")
+    {
+        ChainRig r;
+        const auto p = plan(0, {2, 3, 4});
+        r.sw.request(0, 2);
+        r.installed = &p;
+        r.step();
+        REQUIRE(r.sw.state().pattern == 2);
+        r.clock.play();
+        r.runUntilPpq(16.5);
+        CHECK(passPatterns(r) == std::vector<int> {2, 3, 4, 2, 3});
+        CHECK(r.player.active());
+    }
+    SECTION("playing, PATTERN: from outside the chain it lands on the pass end and the chain goes on from it")
+    {
+        ChainRig r;
+        const auto p = plan(0, {2, 3, 4});
+        r.clock.play();
+        r.runUntilPpq(1);
+        r.sw.request(0, 2);
+        r.installed = &p;
+        r.runUntilPpq(20.5);
+        CHECK(passPatterns(r) == std::vector<int> {0, 2, 3, 4, 2, 3});
+        CHECK(r.player.active());
+    }
+    SECTION("playing, BAR, inside the chain: it lands on the bar and the chain goes on from it at its pass end")
+    {
+        ChainRig r;
+        r.sw.setUnit(es::SwitchUnit::Bar);
+        r.sw.setPatternLength(0, 2, 32); // 2 bars
+        r.sw.request(0, 2);
+        r.step();
+        r.clock.play();
+        r.runUntilPpq(1);
+        const auto p = plan(0, {1, 2, 3});
+        r.sw.request(0, 1);
+        r.installed = &p;
+        r.runUntilPpq(24.5);
+        CHECK(passPatterns(r) == std::vector<int> {2, 1, 2, 3, 1, 2});
+        REQUIRE(r.passes.size() >= 5);
+        CHECK(r.passes[1].startPpq == 4.0);
+        CHECK(r.passes[2].startPpq == 8.0);
+        CHECK(r.passes[3].startPpq == 16.0);
+        CHECK(r.player.active());
+    }
+    SECTION("another request replacing it before it lands ends the chain")
+    {
+        ChainRig r;
+        const auto p = plan(0, {2, 3});
+        r.clock.play();
+        r.runUntilPpq(1);
+        r.sw.request(0, 2);
+        r.installed = &p;
+        r.runUntilPpq(2);
+        r.sw.request(0, 9);
+        r.runUntilPpq(12.5);
+        CHECK(passPatterns(r) == std::vector<int> {0, 9, 9, 9});
+        CHECK_FALSE(r.player.active());
+    }
+    SECTION("stopped: another request before the chain saw its way in land ends it")
+    {
+        ChainRig r;
+        const auto p = plan(0, {2, 3});
+        r.sw.request(0, 2);
+        r.installed = &p;
+        r.step(); // the way in lands at the end of this block
+        r.sw.request(0, 9);
+        r.step();
+        r.step();
+        CHECK_FALSE(r.player.active());
+        r.clock.play();
+        r.runUntilPpq(8.5);
+        CHECK(passPatterns(r) == std::vector<int> {9, 9, 9});
+    }
+}
+
+TEST_CASE("seq.chain: a switch the chain did not ask for, or another scene, ends it at once, stopped or playing",
+          "[chain]")
+{
+    ChainRig r;
+    const auto p = plan(0, {2, 3, 4});
+    r.sw.request(0, 2);
+    r.installed = &p;
+    r.step(); // the request lands
+    r.step(); // the chain sees it: entry 1
+    REQUIRE(r.player.active());
+    REQUIRE(r.player.index() == 0);
+    SECTION("stopped: a request from elsewhere; the chain's first pattern again does not bring it back")
+    {
+        r.sw.request(0, 9);
+        r.step();
+        CHECK_FALSE(r.player.active());
+        r.sw.request(0, 2);
+        r.step();
+        r.clock.play();
+        r.runUntilPpq(12.5);
+        CHECK(passPatterns(r) == std::vector<int> {2, 2, 2, 2});
+        CHECK_FALSE(r.player.active());
+    }
+    SECTION("stopped: another scene")
+    {
+        r.sw.request(1, 0);
+        r.step();
+        CHECK_FALSE(r.player.active());
+    }
+    SECTION("playing, PATTERN: a request from elsewhere ends it while it waits for the pattern end")
+    {
+        r.clock.play();
+        r.runUntilPpq(5);
+        r.sw.request(0, 7);
+        r.step();
+        CHECK_FALSE(r.player.active());
+        r.runUntilPpq(16.5);
+        CHECK(passPatterns(r) == std::vector<int> {2, 3, 7, 7, 7});
+    }
+    SECTION("a switch that landed in a block the chain did not see")
+    {
+        r.sw.request(0, 9);
+        const engine::BlockContext ctx = r.clock.next(); // the switcher runs alone: the request lands unseen
+        r.sw.process(ctx, r.timing, r.transport, r.mixer, r.events);
+        REQUIRE(r.sw.state().pattern == 9);
+        r.step();
+        CHECK_FALSE(r.player.active());
+    }
+    SECTION("another scene that landed unseen on the chain's own pattern number")
+    {
+        r.sw.request(1, 2);
+        const engine::BlockContext ctx = r.clock.next();
+        r.sw.process(ctx, r.timing, r.transport, r.mixer, r.events);
+        REQUIRE(r.sw.state().scene == 1);
+        REQUIRE(r.sw.state().pattern == 2);
+        r.step();
+        CHECK_FALSE(r.player.active());
+    }
+}
+
+TEST_CASE("seq.chain: a way in on a later entry holds at the pattern end and goes on from that entry", "[chain]")
+{
+    ChainRig r; // PATTERN quantize
+    const auto p = plan(0, {1, 2, 3});
+    r.clock.play();
+    r.runUntilPpq(1);
+    r.sw.request(0, 2);
+    r.installed = &p;
+    r.runUntilPpq(20.5);
+    CHECK(passPatterns(r) == std::vector<int> {0, 2, 3, 1, 2, 3});
+    CHECK(r.player.active());
+}

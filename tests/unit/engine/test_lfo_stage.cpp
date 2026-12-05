@@ -183,7 +183,7 @@ TEST_CASE("lfo.stage: restarts per MODE / TRIGGER ON, bypass, destination change
     p.destination = pitch;
     p.shape = LfoShape::SawDown;
     p.depth = 127;
-    p.speed = 127.0f; // 40 Hz
+    p.speed = 0.0f; // 16 Hz, the fastest
     p.mode = model::LfoTriggerMode::Retrigger;
     p.triggerOn = model::LfoTriggerOn::Pad;
     stage->setParams(0, 0, p);
@@ -196,7 +196,7 @@ TEST_CASE("lfo.stage: restarts per MODE / TRIGGER ON, bypass, destination change
     REQUIRE(stage->appliedDestination(0) == pitch);
     CHECK(m.contribution(0, pitch, ModSource::Lfo) == stage->amount(0));
     const double before = stage->lfo(0).elapsed();
-    CHECK(before > 0.5);
+    CHECK(before > 0.15);
 
     // PAD: a sequencer step does not restart, a pad hit does.
     const NoteEvent step = event(NoteKind::On, NoteSource::Sequencer);
@@ -455,7 +455,7 @@ TEST_CASE("lfo: longer sync divisions preserve every original knob value", "[lfo
         CHECK(law::syncQuarters(static_cast<float>(i)) == legacy[i * 12 / 128]);
     CHECK(law::syncQuarters(law::syncDivisionKnob(0)) == 128.0);
     CHECK(law::syncQuarters(law::syncDivisionKnob(1)) == 64.0);
-    CHECK(law::speedHz(law::kSteps512) == law::speedHz(0));
+    CHECK(law::speedHz(law::kSteps512) == law::speedHz(127)); // the SYNC-only lengths are the free knob's slow end
     const auto& speed = params::spec(params::ParamId::LfoSpeed);
     CHECK(speed.fromMidi(127) == 127);
     CHECK(speed.fromMidi(21) == 21);

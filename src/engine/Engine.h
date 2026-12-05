@@ -152,6 +152,7 @@ struct UiFeed
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
     std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
     std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
+    bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
     std::uint64_t blocks = 0;               // engine blocks since prepare
     float afsOver = 0.0f;                   // the analog filter's drive output peak, held (OVER ≥ afs::kOverThreshold)
     std::int32_t afsLatency = 0;            // the loop's measured latency in frames (0 none, −1 failed)
@@ -233,6 +234,11 @@ public:
     mix::OutputRouterStage& outputs() noexcept { return outputs_; }
     taps::SamplingStage& sampling() noexcept { return sampling_; }
     voice::PreviewVoice& preview() noexcept { return preview_; }
+    // PREVIEW MONITOR (BROWSE / FILES SETTING): false = MASTER + HEADPHONES (into aux, after the master fader), true =
+    // HEADPHONES only (BlockBuffers::phonesAux; as MASTER where the device has no headphone port). Audio thread
+    // (ControlId::PreviewPhones), from the next block.
+    void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
+    bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
     const midi_rt::MidiStage& midi() const noexcept { return midi_; }
     notes::mfx::MidiFxStage& midiFx() noexcept { return mfx_; } // MIDI FX (EngineMidiFx.cpp)
@@ -413,6 +419,7 @@ private:
     mix::OutputRouterStage outputs_;
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
+    bool previewPhonesOnly_ = false;
     EventQueue events_;
     midi_rt::MidiStage midi_;
     // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off

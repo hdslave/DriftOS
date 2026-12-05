@@ -80,17 +80,19 @@ void notesFor(DecodeReport& report, const AudioFileInfo& info, std::int64_t fram
 dsp::SampleFormat Decoder::storageFor(const AudioFileInfo& info, double engineRate, bool keepFloat) noexcept
 {
     if (keepFloat || info.channels < 1 || info.channels > 2 || ! sameRate(info.sampleRate, engineRate))
-        return dsp::SampleFormat::Float32; // mixdowns and resampled audio are not 16-bit values any more
+        return dsp::SampleFormat::Float32; // mixdowns and resampled audio are not 16- or 24-bit values any more
     switch (info.container)
     {
     case AudioContainer::Wav:
     case AudioContainer::Aiff:
-        return info.encoding == PcmEncoding::U8 || info.encoding == PcmEncoding::S8 || info.encoding == PcmEncoding::S16
-                   ? dsp::SampleFormat::Int16
-                   : dsp::SampleFormat::Float32;
+        if (info.encoding == PcmEncoding::U8 || info.encoding == PcmEncoding::S8 || info.encoding == PcmEncoding::S16)
+            return dsp::SampleFormat::Int16;
+        return info.encoding == PcmEncoding::S24 ? dsp::SampleFormat::Int24 : dsp::SampleFormat::Float32;
     case AudioContainer::Flac:
-        return info.bitsPerSample > 0 && info.bitsPerSample <= 16 ? dsp::SampleFormat::Int16 // lint-ok: PCM bit depth
-                                                                  : dsp::SampleFormat::Float32;
+        if (info.bitsPerSample > 0 && info.bitsPerSample <= 16) // lint-ok: PCM bit depth
+            return dsp::SampleFormat::Int16;
+        return info.bitsPerSample > 16 && info.bitsPerSample <= 24 ? dsp::SampleFormat::Int24 // lint-ok: PCM bit depth
+                                                                   : dsp::SampleFormat::Float32;
     case AudioContainer::Mp3: break;
     }
     return dsp::SampleFormat::Float32;
@@ -157,8 +159,8 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
     if (buffer == nullptr)
         return Result<DecodedAudio>::failure(kNoMemory, "allocation failed");
     // int16 storage: 16-bit little-endian PCM is copied as it is (the values convertPcm reads as v / 32768); any
-    // other source is converted to float first, then packed (and checked) into the buffer.
-    bool packing = format == dsp::SampleFormat::Int16;
+    // other source, and every 24-bit one, is converted to float first, then packed (and checked) into the buffer.
+    bool packing = format != dsp::SampleFormat::Float32;
     const bool s16Direct = packing && info.container != AudioContainer::Flac && info.container != AudioContainer::Mp3 &&
                            info.encoding == PcmEncoding::S16 && ! info.bigEndian && srcChannels == channels;
 
@@ -236,8 +238,10 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
             float* out[2] = {staging[0].data(), channels > 1 ? staging[1].data() : nullptr};
             convertPcm(pcm, info.encoding, info.bigEndian, srcChannels, gotFrames, out, channels);
             for (int c = 0; c < channels && packing; ++c)
-                packing = dsp::packInt16(out[c], dsp::writableInt16(buffer.get(), c) + done, gotFrames);
-            if (! packing) // not 16-bit values after all: float from here on, the frames so far widened exactly
+                packing = format == dsp::SampleFormat::Int16
+                              ? dsp::packInt16(out[c], dsp::writableInt16(buffer.get(), c) + done, gotFrames)
+                              : dsp::packInt24(out[c], dsp::writableInt24(buffer.get(), c) + done, gotFrames);
+            if (! packing) // not 16- / 24-bit values after all: float from here on, the frames so far widened exactly
             {
                 if (options.limitBytes > 0 && dsp::sampleBufferBytesFor(outFrames, channels) + bytes >
                                                   static_cast<std::size_t>(options.limitBytes))
