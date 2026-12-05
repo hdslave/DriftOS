@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
 namespace base
 {
@@ -29,6 +30,30 @@ inline float floorExact(float x) noexcept
         return std::floor(x);
     const float whole = static_cast<float>(static_cast<long>(x));
     return whole == x ? x : (whole > x ? whole - 1.0f : whole);
+}
+
+// static_cast<std::int64_t>(std::floor(x)) for a position in frames: on the unit std::floor is a call and so is the
+// conversion to 64 bits. Within 32 bits either way the truncated value is one instruction, and one less when it
+// lies above x. Up to 2^62 in size the same is done on the two 32-bit halves: x less its whole multiples of 2^32 is
+// exact. Beyond that (and for a NaN) the plain expression.
+inline std::int64_t floorToInt64(double x) noexcept
+{
+    constexpr double kWord = 4294967296.0; // 2^32
+    if (x > -0.5 * kWord && x < 0.5 * kWord)
+    {
+        const auto whole = static_cast<std::int32_t>(x); // towards zero
+        return static_cast<double>(whole) > x ? static_cast<std::int64_t>(whole) - 1 : static_cast<std::int64_t>(whole);
+    }
+    constexpr double kMost = 4611686018427387904.0; // 2^62
+    if (! (x > -kMost && x < kMost))
+        return static_cast<std::int64_t>(std::floor(x));
+    const auto high = static_cast<std::int32_t>(x * (1.0 / kWord)); // towards zero
+    const double rest = x - static_cast<double>(high) * kWord;      // exact; x's sign or zero, under 2^32 in size
+    const std::int64_t base = static_cast<std::int64_t>(high) * 4294967296LL;
+    if (rest >= 0.0)
+        return base + static_cast<std::int64_t>(static_cast<std::uint32_t>(rest));
+    const auto under = static_cast<std::uint32_t>(-rest); // towards zero: one more when a fraction was cut
+    return base - static_cast<std::int64_t>(under) - (static_cast<double>(under) < -rest ? 1 : 0);
 }
 
 // std::fmax(a, b) and std::fmin(a, b): a when it is at least (at most) b or b is a NaN, else b, so a NaN gives way

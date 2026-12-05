@@ -33,6 +33,18 @@ constexpr int stepsUntil(std::int64_t d, std::int64_t boundary, std::int64_t ste
     return q > cap ? cap : static_cast<int>(q);
 }
 
+// ((i % n) + n) % n, the index i wrapped into a ring of n places (n > 0): no division when −n ≤ i < 2n.
+constexpr std::int64_t wrapNear(std::int64_t i, std::int64_t n) noexcept
+{
+    if (i >= 0 && i < n)
+        return i;
+    if (i >= n && i - n < n)
+        return i - n;
+    if (i < 0 && i + n >= 0)
+        return i + n;
+    return ((i % n) + n) % n;
+}
+
 // count · index / of (of > 0): `index` itself when count == of; a 32-bit division when the product fits one.
 constexpr std::int64_t scaledIndex(std::int64_t count, std::int64_t index, std::int64_t of) noexcept
 {
@@ -80,6 +92,16 @@ public:
         frame_ = frame;
         size_ = size;
         return at_;
+    }
+
+    // ((index % size) + size) % size for a read near the last frame given to at(): the frame that at()'s place 0
+    // stood at is a multiple of the size, so the index counted from it wraps to the same place, and a read out of
+    // the ring's last pass is within one size of it. Any other read, or another size, takes the plain expression.
+    constexpr std::int64_t wrap(std::int64_t index, std::int64_t size) const noexcept
+    {
+        if (frame_ >= 0 && size == size_ && size > 0 && index >= -size)
+            return wrapNear(index - (frame_ - at_), size);
+        return ((index % size) + size) % size;
     }
 
 private:

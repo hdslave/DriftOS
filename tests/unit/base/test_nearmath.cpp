@@ -166,6 +166,54 @@ TEST_CASE("nearmath: floorExact is std::floor, bit for bit", "[base][nearmath]")
     }
 }
 
+TEST_CASE("nearmath: floorToInt64 is the 64-bit cast of std::floor for every size of position", "[base][nearmath]")
+{
+    const auto same = [](double v)
+    {
+        volatile double opaque = v; // read at run time: the library's floor and the target's conversion
+        const double x = opaque;
+        return base::floorToInt64(x) == static_cast<std::int64_t>(std::floor(x));
+    };
+    constexpr double kHalf = 2147483648.0, kWord = 4294967296.0, kMost = 4611686018427387904.0; // 2^31, 2^32, 2^62
+    for (const double v : {0.0, -0.0, 0.25, -0.25, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 63.999, -63.999,
+                           kHalf - 1.0, kHalf - 0.5, kHalf, kHalf + 0.5, -kHalf + 0.5, -kHalf, -kHalf - 0.5,
+                           kWord - 0.5, kWord, kWord + 0.5, -kWord + 0.5, -kWord, -kWord - 0.5,
+                           4503599627370495.5, -4503599627370495.5, 9007199254740992.0, -9007199254740992.0,
+                           kMost - 1024.0, kMost, kMost + 2048.0, -kMost + 1024.0, -kMost, -kMost - 2048.0,
+                           9223372036854774784.0, -9223372036854775808.0})
+        CHECK(same(v));
+    // Whole multiples of 2^32 and just beside them, both signs: where the two halves meet.
+    for (const double k : {1.0, 2.0, 3.0, 1000.0, 65535.0, 1048576.0, 1073741823.0})
+        for (const double off : {0.0, 0.25, 0.5, 0.75, 1.0, 1.75, 2147483647.5, 2147483648.0, 4294967295.0, 4294967295.5})
+            for (const double sign : {1.0, -1.0})
+            {
+                REQUIRE(same(sign * (k * kWord + off)));
+                REQUIRE(same(sign * (k * kWord - off)));
+            }
+    std::mt19937_64 rng(14);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    long narrow = 0, wide = 0, beyond = 0, wholes = 0;
+    for (int i = 0; i < 3000000; ++i)
+    {
+        const int e = static_cast<int>(rng() % 70) - 6; // 2^−6 … 2^63
+        double v = std::ldexp(1.0 + unit(rng), e);
+        if (e >= 63)
+            v = std::ldexp(1.0 + unit(rng), 62); // stay inside 64 bits
+        if (i % 7 == 0)
+            v = std::floor(v) + (i % 14 == 0 ? 0.0 : 0.5); // whole values and halves
+        if (i % 2 == 1)
+            v = -v;
+        REQUIRE(same(v));
+        const double size = std::fabs(v);
+        ++(size < kHalf ? narrow : (size < kMost ? wide : beyond));
+        wholes += v == std::floor(v) ? 1 : 0;
+    }
+    CHECK(narrow > 1000000);
+    CHECK(wide > 1000000);
+    CHECK(beyond > 10000);
+    CHECK(wholes > 300000);
+}
+
 TEST_CASE("nearmath: fmaxExact and fminExact are std::fmax and std::fmin", "[base][nearmath]")
 {
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();

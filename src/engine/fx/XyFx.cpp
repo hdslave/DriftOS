@@ -1,5 +1,6 @@
 #include "engine/fx/XyFx.h"
 
+#include "base/NearMath.h"
 #include "dsp/BlockOps.h"
 #include "engine/fx/FxModel.h"
 #include "fx/EffectRegistryOrder.h"
@@ -322,17 +323,19 @@ void XyFx::tapeBlock(float* l, float* r) noexcept
     const double power = 1.0 + 2.0 * static_cast<double>(ownKnob(1)); // CURVE: 1 = linear … 3 = late and sudden
     for (int n = 0; n < kBlockFrames; ++n)
     {
-        const double t = static_cast<double>(tapeElapsed_++) / total;
+        const double t = base::toDouble(tapeElapsed_++) / total;
         if (t >= 1.0)
         {
             l[n] = r[n] = 0.0f; // stopped
             continue;
         }
         const double pos = base::toDouble(anchor_) + head_; // never ahead of now: the speed is ≤ 1
-        const auto i = static_cast<std::int64_t>(std::floor(pos));
+        // floor(pos) and its two places in the ring, without the library's floor, the 64-bit conversion and the
+        // four 64-bit remainders a frame they were (base/NearMath.h, base/IntMath.h): the values are the same.
+        const auto i = base::floorToInt64(pos);
         const float f = static_cast<float>(pos - base::toDouble(i));
-        const auto a = static_cast<std::size_t>(((i % size) + size) % size);
-        const auto b = static_cast<std::size_t>((((i + 1) % size) + size) % size);
+        const auto a = static_cast<std::size_t>(ringPlace_.wrap(i, size));
+        const auto b = static_cast<std::size_t>(ringPlace_.wrap(i + 1, size));
         l[n] = ringL_[a] + (ringL_[b] - ringL_[a]) * f;
         r[n] = ringR_[a] + (ringR_[b] - ringR_[a]) * f;
         head_ += std::pow(1.0 - t, power);
@@ -372,10 +375,10 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
     const int fade = std::min(256, loopLen_ / 4); // the crossfade at the wrap (from the frames before the anchor)
     const auto at = [&](const std::vector<float>& ring, double pos) // pos: absolute frames, linear interpolation
     {
-        const auto i = static_cast<std::int64_t>(std::floor(pos));
+        const auto i = base::floorToInt64(pos); // as in tapeBlock: no library call, no division
         const float f = static_cast<float>(pos - base::toDouble(i));
-        const float a = ring[static_cast<std::size_t>(((i % size) + size) % size)];
-        const float b = ring[static_cast<std::size_t>((((i + 1) % size) + size) % size)];
+        const float a = ring[static_cast<std::size_t>(ringPlace_.wrap(i, size))];
+        const float b = ring[static_cast<std::size_t>(ringPlace_.wrap(i + 1, size))];
         return a + (b - a) * f;
     };
     for (int n = 0; n < kBlockFrames; ++n)

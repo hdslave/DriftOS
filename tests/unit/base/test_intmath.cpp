@@ -146,6 +146,90 @@ TEST_CASE("intmath: SteppedRemainder is frame % size through steady steps, wraps
         REQUIRE(ring.at(f, 64 * 10, 64) == f % (64 * 10));
 }
 
+TEST_CASE("intmath: wrapNear is the index wrapped into the ring, near it and far from it", "[base][intmath]")
+{
+    const auto plain = [](std::int64_t i, std::int64_t n) { return ((i % n) + n) % n; };
+    int near = 0, far = 0;
+    for (std::int64_t n = 1; n <= 60; ++n)
+        for (std::int64_t i = -5 * n - 3; i <= 5 * n + 3; ++i) // every index around the ring, both edges of each case
+        {
+            REQUIRE(base::wrapNear(i, n) == plain(i, n));
+            ++((i >= -n && i < 2 * n) ? near : far);
+        }
+    std::mt19937_64 rng(12);
+    for (int k = 0; k < 400000; ++k)
+    {
+        const auto n = 1 + static_cast<std::int64_t>(rng() >> (24 + rng() % 39));
+        const auto spread = static_cast<std::int64_t>(rng() % 7) - 3; // −3 … 3 rings away
+        const auto i = spread * n + static_cast<std::int64_t>(rng() % 5) - 2 + (k % 3 == 0 ? static_cast<std::int64_t>(rng() % static_cast<std::uint64_t>(n)) : 0);
+        REQUIRE(base::wrapNear(i, n) == plain(i, n));
+        ++((i >= -n && i < 2 * n) ? near : far);
+    }
+    CHECK(near > 100000); // without a division
+    CHECK(far > 100000);  // the plain expression
+}
+
+TEST_CASE("intmath: SteppedRemainder::wrap is the index wrapped into the ring, whatever the walk before it",
+          "[base][intmath]")
+{
+    const auto plain = [](std::int64_t i, std::int64_t n) { return ((i % n) + n) % n; };
+    base::SteppedRemainder place;
+    for (const std::int64_t i : {std::int64_t {-70}, std::int64_t {0}, std::int64_t {5}, std::int64_t {6400}})
+        REQUIRE(place.wrap(i, 640) == plain(i, 640)); // before any frame was placed
+    std::mt19937_64 rng(13);
+    std::int64_t frame = 0, size = 64 * 100, step = 64;
+    int near = 0, far = 0, otherSize = 0, pastEnd = 0;
+    for (int k = 0; k < 150000; ++k)
+    {
+        const auto roll = rng() % 400;
+        if (roll == 0)
+            frame = 0;
+        else if (roll == 1)
+            frame = static_cast<std::int64_t>(rng() % (std::int64_t {1} << 40)); // any frame, far past 2^31
+        else if (roll == 2)
+            size = 64 * (1 + static_cast<std::int64_t>(rng() % 9000));
+        else if (roll == 3)
+            size = 1 + static_cast<std::int64_t>(rng() % 500);
+        else if (roll == 4)
+            frame = -static_cast<std::int64_t>(rng() % 5000);
+        else
+            frame += step;
+        const std::int64_t at = place.at(frame, size, step);
+        // Reads out of the ring's last pass (a looper's), at its edges, just outside it, and far away.
+        const std::int64_t reads[] = {frame,
+                                      frame + step - 1,
+                                      frame + step,
+                                      frame - size,
+                                      frame - size - 1,
+                                      frame - size + 1,
+                                      frame - static_cast<std::int64_t>(rng() % static_cast<std::uint64_t>(size)),
+                                      frame - at,           // the ring's first place
+                                      frame - at - 1,       // its last, a pass back
+                                      frame - at + size - 1, // its last, ahead
+                                      frame - 3 * size - 7,
+                                      frame + 2 * size + 9,
+                                      static_cast<std::int64_t>(rng() % (std::int64_t {1} << 41)) - (std::int64_t {1} << 40)};
+        for (const std::int64_t i : reads)
+        {
+            REQUIRE(place.wrap(i, size) == plain(i, size));
+            const bool inReach = frame >= 0 && i >= -size && i - (frame - at) >= -size && i - (frame - at) < 2 * size;
+            ++(inReach ? near : far);
+            pastEnd += inReach && i - (frame - at) >= size ? 1 : 0;
+        }
+        if (k % 50 == 0) // another ring than the one the frames were placed in
+        {
+            const std::int64_t other = size + 64;
+            for (const std::int64_t i : {frame, frame - 100, frame - other, std::int64_t {-3}})
+                REQUIRE(place.wrap(i, other) == plain(i, other));
+            ++otherSize;
+        }
+    }
+    CHECK(near > 1000000);
+    CHECK(far > 300000);
+    CHECK(pastEnd > 1000); // a read past the ring's end from the place counted
+    CHECK(otherSize == 3000);
+}
+
 TEST_CASE("intmath: toDouble is static_cast<double> for every 64-bit value", "[base][intmath]")
 {
     const auto same = [](std::int64_t v)
