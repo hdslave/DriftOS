@@ -242,8 +242,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **Shutdown through the boot menu**: rear POWER saves the open project for the next start, checks the writes, and
   lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
-- **VHS launch transition**: the optional VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
-  when the sampler's first frame is ready. [Install the VHS boot menu](#run-on-the-sp-16).
+- **VHS launch transition**: the VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
+  when the sampler's first frame is ready. The stick package installs it. [Set up a stick](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -264,16 +264,22 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Download the [0.0.2 stick ZIP with Slink 0.9.21 and Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-slink-0.9.21.zip).
-For the VHS transition, take `autoexec.bin` from the optional `hdslaveos-sp16-vhs-bootmenu.zip` when listed among
-the release assets. The regular menu with the power-off handoff is available from
-[Boot menu v1.3.0 and later](https://github.com/freesp16/bootmenu/releases).
-Put the chosen `autoexec.bin` at the root of a FAT32 USB stick, then unzip the stick package there. For an app-only
-install, use the release's `hdslaveos-sp16` executable in place of the stick ZIP.
+Download the [0.0.2 stick ZIP with Slink 0.9.21 and Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-slink-0.9.21.zip)
+and unzip it at the root of a FAT32 USB stick.
+
+Stick packages built from this revision, the next release included, also install the VHS boot menu as
+`autoexec.bin`. A blank stick then needs nothing else, and the launch transition plays with no setting. The 0.0.2
+stick ZIPs were built before that. With one of those, also copy `autoexec.bin` from
+[`hdslaveos-sp16-vhs-bootmenu.zip`](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-vhs-bootmenu.zip) to the stick root.
+
+To keep a boot menu that is already on a stick, skip `autoexec.bin` when unzipping. The transition plays only with
+the VHS boot menu, and rear POWER shutdown needs
+[Boot menu v1.3.0 or later](https://github.com/freesp16/bootmenu/releases). For an app-only update, use the
+release's `hdslaveos-sp16` executable in place of the stick ZIP.
 
 ```text
 USB stick/
-├── autoexec.bin
+├── autoexec.bin               the VHS boot menu
 ├── hdslaveos-sp16
 ├── hdslaveos-sp16.conf        optional boot-menu settings
 ├── hdslaveos-sp16-data/
@@ -392,7 +398,7 @@ debug info.
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 11, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
-the exact tagged source archive, and SHA-256 checksums.
+the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 
 ### Desktop settings
 

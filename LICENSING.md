@@ -12,8 +12,10 @@ Earlier upstream releases keep the licenses under which they were published. See
 source revision for an older release.
 
 - The plug-in SDK under [`sdk/sp16-clap`](sdk/sp16-clap) is [MIT](sdk/sp16-clap/LICENSE).
-- The [optional VHS boot-menu patch](tools/launch-transition/bootmenu-v1.1.0.patch) contains AGPL-3.0-only additions
-  and context from the [GPL-3.0-or-later boot menu](https://github.com/freesp16/bootmenu/blob/v1.1.0/LICENSE).
+- The [VHS boot-menu patch](tools/launch-transition/bootmenu-v1.3.0.patch) contains AGPL-3.0-only additions
+  and context from the [GPL-3.0-or-later boot menu](https://github.com/freesp16/bootmenu/blob/v1.3.0/LICENSE).
+  The stick package installs that patched menu as `autoexec.bin`, with the [GPL text](licenses/BOOTMENU-LICENSE.txt)
+  and a `BOOTMENU.txt` that links its corresponding source archive. Each release carries that archive.
 - Third-party components keep the licenses listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 - The four bundled CLAP plug-ins are separate programs under the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 

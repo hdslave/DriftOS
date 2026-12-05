@@ -10,14 +10,21 @@ fades over the live interface in 0.54 seconds.
 
 ## Install the prebuilt boot menu
 
-Open the [hdslaveOS-SP16 release](https://github.com/hdslave/hdslaveOS-SP16/releases) and download
-`hdslaveos-sp16-vhs-bootmenu.zip` when it appears in the assets. Back up the stick's existing `autoexec.bin`,
-then copy the ZIP's `autoexec.bin` to the root of the stick. The release also carries the corresponding
-`hdslaveos-sp16-vhs-bootmenu-source.tar.gz`.
+The stick package installs it: `scripts/stick-package.sh` puts the prebuilt menu's `autoexec.bin` at the root of
+the stick ZIP, so unzipping that ZIP on a FAT32 stick is the whole installation. The transition needs no setting. The
+menu plays it for an app whose app-info note carries the hdslaveOS-SP16 name and ID and the first-frame flag, and
+the packager refuses an app or a menu that would not match.
 
-The versioned release workflow copies these two files from the `release-input-vhs-bootmenu-v1.3.0` draft and checks
-them against [the pinned digests](release-assets.sha256). To update the menu, replace both staging assets and
-refresh their digests together.
+To change only the boot menu on an existing stick, download `hdslaveos-sp16-vhs-bootmenu.zip` from the
+[hdslaveOS-SP16 release](https://github.com/hdslave/hdslaveOS-SP16/releases). Back up the stick's existing
+`autoexec.bin`, then copy the ZIP's `autoexec.bin` to the root of the stick. The release also carries the
+corresponding `hdslaveos-sp16-vhs-bootmenu-source.tar.gz`.
+
+[The pin](../bundled-bootmenu.tsv) names the published release that holds both files, their SHA-256 digests, the
+digest of `autoexec.bin` and the app the menu was built for. The packager downloads the two files, checks all three
+digests, writes `BOOTMENU.txt` with the source link into the stick ZIP's documentation, and copies both files beside
+the stick ZIP so each release carries them. To update the menu, publish the new ZIP and its source archive in a
+release of this repository, then change every field of the pin together.
 
 ## Build the VHS boot menu
 

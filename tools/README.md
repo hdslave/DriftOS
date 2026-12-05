@@ -11,7 +11,7 @@ run everything from the repository root.
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
-| `stick-package.py`, `bundled-plugins.tsv` | build the app executable, stick ZIP with four pinned CLAP releases, and checksums through `scripts/stick-package.sh` |
+| `stick-package.py`, `bundled-plugins.tsv`, `bundled-bootmenu.tsv` | build the app executable, stick ZIP with the pinned VHS boot menu and four pinned CLAP releases, and checksums through `scripts/stick-package.sh` |
 
 
 The stick packager verifies the ZIP and CLAP SHA-256 pins, validates all paths against the sp16plugins stick rules,
@@ -22,3 +22,10 @@ readme and third-party notices and its `licenses/` tree there. Leave the column 
 support files need to stay beside their plug-in. The verified download cache is in `build/plugins/`.
 Set `PLUGINS_FROM` to a folder containing the named release ZIPs, or set `OFFLINE=1` to build from local ZIPs and
 the cache.
+
+The packager also installs the pinned VHS boot menu as `autoexec.bin` at the root of the stick ZIP
+(`bundled-bootmenu.tsv`, [how it is pinned](launch-transition/README.md#install-the-prebuilt-boot-menu)). It checks the
+menu's ZIP, its `autoexec.bin` and its source archive against their SHA-256 pins, and refuses an app without the
+first-frame flag or with another name or ID, for which the menu would show its plain splash. The menu's ZIP and
+source archive are written beside the stick ZIP and listed in the checksum file. Their verified download cache is
+in `build/bootmenu/`; `BOOTMENU_FROM` names a folder containing both files.
