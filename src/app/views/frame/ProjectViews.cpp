@@ -224,6 +224,8 @@ public:
 
     bool remove(const ProjectEntry& entry, std::string& error) override
     {
+        if (doc_.saving())
+            return fail(error, "Wait for SAVE to finish");
         const fs::path path = pathOf(entry);
         if (! doc_.bundle().empty() && path == doc_.bundle())
             return fail(error, "The open project cannot be deleted");
@@ -233,6 +235,8 @@ public:
     }
     bool rename(const ProjectEntry& entry, const std::string& name, std::string& error) override
     {
+        if (doc_.saving())
+            return fail(error, "Wait for SAVE to finish");
         const fs::path path = pathOf(entry);
         const auto r = pj::rename(path, name);
         if (! r)
@@ -244,6 +248,8 @@ public:
     }
     bool duplicate(const ProjectEntry& entry, std::string& error) override
     {
+        if (doc_.saving())
+            return fail(error, "Wait for SAVE to finish");
         const auto r = pj::duplicate(pathOf(entry));
         ++revision_;
         return r ? true : fail(error, r.error().message);

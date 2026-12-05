@@ -53,6 +53,7 @@ public:
     virtual void back() = 0;
     // The current screen's Capture bits.
     virtual std::uint32_t captures() const { return kCaptureNone; }
+    virtual bool blocksNavigation() const { return false; }
     // The coarse steps of the column encoder `knob0` turns (its span for the acceleration cap; 0 = never accelerate:
     // enums, ON/OFF, nothing bound).
     virtual long long knobSteps(int /*knob0*/) const { return 0; }

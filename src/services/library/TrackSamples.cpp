@@ -93,6 +93,20 @@ int TrackSamples::retryFailed(const model::Project& project, double engineRate, 
     return n;
 }
 
+void TrackSamples::retryBundleLoads(const model::Project& project, double engineRate)
+{
+    ++bundleEpoch_;
+    for (const auto s : base::all<SceneIndex>())
+        for (const auto t : base::all<TrackIndex>())
+        {
+            Slot& sl = slot(s, t);
+            if (sl.request != 0 || sl.error.empty() || ! sl.path.starts_with("$Bundle/"))
+                continue;
+            sl.path.clear();
+            sync(project, s, t, engineRate);
+        }
+}
+
 void TrackSamples::syncAll(const model::Project& project, double engineRate, Done done)
 {
     for (const auto s : base::all<SceneIndex>())
@@ -121,7 +135,8 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     // message thread like every other result.
     sl.request = pool_.request(
         {std::move(file), engineRate, needContentId},
-        [this, alive, at, generation, done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
+        [this, alive, at, generation, epoch = bundleEpoch_, needContentId,
+         done = std::move(done)](Result<SampleHandle> r, const LoadInfo& info)
         {
             if (alive.expired())
                 return;
@@ -133,6 +148,12 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
             if (x.generation != generation)
                 return; // superseded, cancelled or cleared
             x.request = 0;
+            if (! r && epoch != bundleEpoch_ && x.pending.starts_with("$Bundle/"))
+            {
+                auto retryFile = resolveSamplePath(x.pending, roots_).value_or(fs::path {});
+                start(scene, track, std::move(x.pending), std::move(retryFile), x.pendingRate, needContentId, done);
+                return;
+            }
             x.path = std::move(x.pending);
             x.file = std::move(x.pendingFile);
             x.rate = x.pendingRate;

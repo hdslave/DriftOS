@@ -77,6 +77,7 @@ public:
     EngineFeeds& feeds() noexcept { return feeds_; }
     int popupDepth() const noexcept; // modal popups open
     PopupWidget* topPopup() noexcept;
+    bool blocksNavigation() const noexcept;
     int closingPopups() const noexcept { return static_cast<int>(closing_.size()); } // close fades still running
     // A physical keyboard (host preview): text goes to a text popup (UI-122); false when nothing consumed it.
     bool typeText(std::string_view utf8);

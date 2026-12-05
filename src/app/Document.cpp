@@ -57,6 +57,8 @@ struct Document::SaveJob
 {
     std::unique_ptr<model::Project> snapshot;
     fs::path bundle; // the document's file once written (SAVE AS, the first SAVE): a failed save leaves it as it was
+    fs::path openBundle;
+    Companions companions;
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
     std::uint64_t state = 0;     // the bus's state in the snapshot: the clean one once written
@@ -69,6 +71,8 @@ struct Document::SaveJob
 
     void run(store::Resume& resume)
     {
+        if (companions)
+            options.folders.push_back(companions(*snapshot, openBundle));
         result = store::saveBundle(*snapshot, bundle, options);
         if (result)
             (void) resume.markLoaded(bundle, selection);
@@ -146,7 +150,7 @@ void Document::frame(double nowMs, bool playing)
     // name's copy is discarded when it finishes). The edits wait for the next tick after it.
     if (! fileEditInProgress_ && ! job_)
         autosave_.tick(nowMs, playing);
-    if (! settled_ && nowMs - startedMs_ >= store::Resume::kSettleMs)
+    if (! settled_ && ! job_ && nowMs - startedMs_ >= store::Resume::kSettleMs)
     {
         resume_.settle();
         settled_ = true;
@@ -179,6 +183,8 @@ base::Result<void> Document::open(const fs::path& bundle)
 base::Result<void> Document::prepareSave(const fs::path& bundle, bool as)
 {
     waitForSave();
+    if (fileEditInProgress_)
+        return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly_)
         return base::Result<void>::failure("This project is read-only (saved by a newer freesp16)");
     auto job = std::make_unique<SaveJob>();
@@ -204,8 +210,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as)
     else if (bundle_.lexically_normal() != bundle.lexically_normal())
         job->options.copyAssetsFrom = bundle_; // the open file's samples and source files come along
     // The states the project names, each from where it is now (the session store, else the open bundle).
-    if (companions_)
-        job->options.folders.push_back(companions_(bus_.project()));
+    job->companions = companions_;
+    job->openBundle = bundle_;
     job->state = bus_.beginCheckpoint();
     job->snapshot = std::make_unique<model::Project>(bus_.project());
     job->selection = selection_;
@@ -227,7 +233,7 @@ base::Result<void> Document::finishSave(bool notify)
     }
     else
     {
-        bus_.markModified(job->chunks); // still to write
+        bus_.restoreDirtyChunks(job->chunks);
         dropFresh(job->fresh, job->bundle);
     }
     if (notify && job->done)
@@ -278,8 +284,22 @@ void Document::saveInBackground(const fs::path& bundle, SaveDone done)
 
 base::Result<void> Document::create(const fs::path& bundle)
 {
-    newProject();
-    return saveAs(bundle);
+    waitForSave();
+    using R = base::Result<void>;
+    if (fileEditInProgress_)
+        return R::failure("A file operation is still in progress");
+    std::error_code ec;
+    if (fs::exists(bundle, ec) || ec)
+        return R::failure("Cannot create the project at this path", bundle.string());
+    auto project = model::newProject();
+    if (auto saved = store::saveBundle(*project, bundle); ! saved)
+        return saved;
+    readOnly_ = false;
+    selection_ = {};
+    target(bundle);
+    bus_.replaceProject(std::move(project));
+    (void) resume_.markLoaded(bundle_, selection_);
+    return {};
 }
 
 void Document::moved(const fs::path& bundle)
@@ -322,8 +342,7 @@ base::Result<void> Document::prepareStandby()
 {
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
-    if (job_)
-        (void) finishSave(false); // a failed save stays unsaved: written below
+    waitForSave(); // a failed save stays unsaved: written below
     bus_.flush();
     if (bus_.dirty())
         if (auto r = autosave_.writeBlocking(); ! r)

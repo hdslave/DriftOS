@@ -33,7 +33,7 @@ public:
     base::Result<std::string> put(std::span<const std::byte> state) const;
     base::Result<std::vector<std::byte>> get(const std::string& contentId) const;
     std::string pathOf(const std::string& contentId) const; // in `dir`; empty for a malformed id
-    // The first store that has the state's file (empty: none has it, or a malformed id).
+    // The first store whose file matches the content id (empty when there is no valid copy).
     std::string locate(const std::string& contentId) const;
     static std::string fileNameOf(const std::string& contentId); // "<hex>.clapstate"; empty for a malformed id
     std::vector<std::string> ids() const;                         // the content ids of every state in `dir`
@@ -42,6 +42,7 @@ public:
     base::Result<void> restore(Instance& instance, const std::string& contentId) const;
 
 private:
+    base::Result<std::vector<std::byte>> readVerified(const std::string& id, std::string* found) const;
     std::string dir_;
     std::vector<std::string> readAlso_;
 };

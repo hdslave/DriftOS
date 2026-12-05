@@ -135,6 +135,15 @@ void ChainPlayer::setNext(int scene, int pattern) noexcept
         next_ = pattern & (kPatterns - 1);
 }
 
+bool ChainPlayer::hasNextOverride(const ScenePatternSwitcher& sw) const noexcept
+{
+    if (next() < 0 || suspended_ || sw.state().scene != plan_->scene || sw.state().pendingPattern >= 0)
+        return false;
+    const int expected = waiting_ >= 0 ? waiting_ :
+                         index_ >= 0 ? plan_->patterns[static_cast<std::size_t>(index_)] : detour_;
+    return expected < 0 || expected == sw.state().pattern;
+}
+
 int ChainPlayer::takeNext(const ChainPlan& plan) noexcept
 {
     // Taken when it is requested, after watch has seen the chain's way in land, so index_ is the entry playing.

@@ -5,6 +5,7 @@
 // same way (a type change away keeps the plug-in in the slot with its state of then; an undoable state remounts it),
 // SELECT EFFECT PLUGIN and the effect panel's keys over the plug-in's page, and a slot's EDITOR (the fixture's /2
 // screen: opened, rendered by the frame hook, its input, closed once no effect page shows it).
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/PluginHost.h"
@@ -124,6 +125,34 @@ TEST_CASE("PluginHost: LV2 and CLAP select, mount and save through the same host
     REQUIRE(lv2.setValue(2, 0.7));
     REQUIRE(host.saveFor(rig.bundle));
     CHECK_FALSE(rig.slot(0, kTrack).state.empty());
+}
+
+TEST_CASE("PluginHost: background save preserves a valid bundle state when the session file is damaged",
+          "[plugin][state]")
+{
+    Rig rig;
+    app::Document document({.dataDir = rig.dir, .resume = false, .autosave = false});
+    auto options = rig.options();
+    const plugin::clap::StateStore session(options.sessionFolder);
+    const plugin::clap::StateStore saved((rig.bundle / "plugins").string());
+    const std::string_view good = "known good state";
+    const auto bytes = std::as_bytes(std::span(good.data(), good.size()));
+    const auto id = session.put(bytes);
+    REQUIRE(id);
+    document.bus().replaceProject(withPlugin(document.bus().project(), 2, kTrack, "test.synth.clap", id.value()));
+    REQUIRE(document.saveAs(rig.bundle));
+    REQUIRE(saved.put(bytes));
+    REQUIRE(plugin::clap::writeFileAtomically(session.pathOf(id.value()), {}));
+
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, document.bus(),
+                         [&] { return document.bundle(); }, std::move(options));
+    host.attach(document);
+    bool savedOk = false;
+    document.saveInBackground({}, [&](base::Result<void> r) { savedOk = r.ok(); });
+    document.waitForSave();
+    CHECK(savedOk);
+    CHECK(saved.get(id.value()).ok());
+    host.detach(document);
 }
 
 TEST_CASE("PluginHost: the shared documentation tree stays out of both plug-in scans", "[plugin][scan]")

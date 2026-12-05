@@ -116,7 +116,7 @@ void CommandBus::closeGroup()
     if (done->empty())
         return;
     done->reverse(); // recorded in execution order; the newest edit is undone first
-    history_.push(std::move(done), groupStart_);
+    history_.closeGroup(std::move(done), groupStart_);
 }
 
 bool CommandBus::openGroupHasEdits() const noexcept { return group_ && ! group_->empty(); }

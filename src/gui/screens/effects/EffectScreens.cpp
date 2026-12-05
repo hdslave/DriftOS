@@ -296,7 +296,7 @@ public:
             if (contains(hitArea(kSelectPlugin), x, y))
                 return host_->open("fx.pluginSelect"), true;
             if (contains(hitArea(kRemovePlugin), x, y))
-                return removePlugin(), true;
+                return removePlugin(host_->state().trackScope()), true;
             const auto& specs = shiftPage() ? shiftColumns_ : columns_;
             for (int n = 0; n < kKnobs; ++n)
                 if (specs[static_cast<std::size_t>(n)] != nullptr && contains(pluginCard(n), x, y))
@@ -383,7 +383,10 @@ public:
     // The card's FX key (SELECT FX) while the plug-in's own screen fills the page (the header's is not drawn then).
     std::string_view presetKey() const override
     {
-        return host_ != nullptr && editing() ? std::string_view{"FX"} : std::string_view{};
+        if (host_ == nullptr)
+            return {};
+        refresh();
+        return editing() ? std::string_view{"FX"} : std::string_view{};
     }
     void presetKeyPressed() override
     {
@@ -826,9 +829,13 @@ private:
         {
             if (const auto* s = columns_[n])
             {
-                float v = value(sv.columns[n]);
+                const auto key = sv.columns[n];
+                const bool draggingKey = suppressLive &&
+                                         (key == eqDrag_.freqKey.view() ||
+                                          (eqDrag_.hasGain && key == eqDrag_.gainKey.view()));
+                float v = value(key);
                 if (float live = 0;
-                    ! lockedValue(*s, sv.columns[n], v) && ! suppressLive && liveValue(sv.columns[n], live))
+                    ! lockedValue(*s, key, v) && ! draggingKey && liveValue(key, live))
                     v = live; // the picture shows what the effect hears
                 in.knob01[n] = s->normalised(v);
             }
@@ -1139,11 +1146,11 @@ private:
         activate(focus_);
     }
     // REMOVE PLUGIN: the slot goes back to NONE, the plug-in's state kept for undo (fx.pluginSelect with no choice).
-    void removePlugin()
+    void removePlugin(int scope)
     {
         editorTouch_ = false;
         focus_ = 0;
-        host_->command({"fx.pluginSelect", static_cast<int>(slot_), host_->state().trackScope(), -1});
+        host_->command({"fx.pluginSelect", static_cast<int>(slot_), scope, -1});
     }
     void editorMenu()
     {
@@ -1166,7 +1173,15 @@ private:
         if (! fxIsInsert(slot_))
             item(slot_ == FxSlot::Send ? "EDIT MASTER FX" : "EDIT SEND FX", Target::BusPage);
         item("REMOVE PLUGIN", Target::RemovePlugin); // last: it empties the slot
-        menu.onChoose = [this](int, const ListItem& entry) { runTarget(static_cast<Target>(entry.value)); };
+        menu.onChoose = [this, sceneAtOpen = scene(), trackAtOpen = track(),
+                         scope = host_->state().trackScope()](int, const ListItem& entry)
+        {
+            const auto target = static_cast<Target>(entry.value);
+            if (target == Target::RemovePlugin)
+                removePlugin(scope);
+            else if (scene() == sceneAtOpen && (! fxIsInsert(slot_) || track() == trackAtOpen))
+                runTarget(target);
+        };
         host_->showList(std::move(menu));
     }
 
@@ -1243,7 +1258,7 @@ private:
             host_->open("fx.pluginSelect");
             return;
         case Target::RemovePlugin:
-            removePlugin();
+            removePlugin(host_->state().trackScope());
             return;
         case Target::SelectFx:
             host_->open("fx.select");

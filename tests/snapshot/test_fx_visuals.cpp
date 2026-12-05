@@ -3,11 +3,13 @@
 // (their DrawLists are v1's command for command); this checks the panel feeds them.
 #include "gui/core/Touch.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/effects/visuals/VisualModel.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <limits>
 #include <string_view>
 
 namespace
@@ -54,6 +56,27 @@ struct Panel
     }
 };
 } // namespace
+
+TEST_CASE("fx visuals: channel EQ draws a flat response for invalid control values", "[snapshot][fx]")
+{
+    namespace fxvis = gui::screens::fxvis;
+    fxvis::VisualInputs in;
+    in.knob01.fill(std::numeric_limits<float>::quiet_NaN());
+    fxvis::VisualModel model;
+    fxvis::visualAdapter("eqCurve", "channeleq")(in, model);
+    REQUIRE(model.bandCount == 5);
+    CHECK(model.outputGainDb == 0.0f);
+    CHECK_FALSE(model.band[0].enabled);
+    CHECK_FALSE(model.band[4].enabled);
+    CHECK(model.band[4].freqNorm >= 1.0f);
+    for (const auto& band : model.band)
+    {
+        CHECK(std::isfinite(band.freqHz));
+        CHECK(std::isfinite(band.freqNorm));
+        CHECK(std::isfinite(band.q));
+        CHECK(band.gainDb == 0.0f);
+    }
+}
 
 TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[snapshot][fx]")
 {

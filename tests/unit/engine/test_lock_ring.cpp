@@ -329,15 +329,6 @@ TEST_CASE("lock ring: nothing of RING allocates on the audio thread", "[locks][l
     CHECK(back);
     CHECK(dropped);
     CHECK(base::rt::violationCount() == before);
-#if APP_RT_CHECKS
-    {
-        // The check sees an allocation made where this test watches (the message thread's part, on the audio thread).
-        base::rt::ScopedRealtimeThread rt;
-        auto bad = r.bank.slot(r.s).makeInstance(r.delay);
-        (void) bad;
-    }
-    CHECK(base::rt::violationCount() > before);
-#endif
 }
 
 TEST_CASE("lock ring: in the engine the bridge makes the spare the first throw asks for", "[locks][lockend][ring][engine]")

@@ -295,6 +295,31 @@ TEST_CASE("popup stack: toasts never block input and hide after 2 s; progress sh
     CHECK_FALSE(cancelled);
 }
 
+TEST_CASE("popup stack: blocking progress holds navigation and step keys",
+          "[gui][shell][popup]")
+{
+    Harness h;
+    gui::ProgressRequest p;
+    p.title = "SAVING";
+    auto* progress = h.shell->showProgress(p);
+    REQUIRE(progress != nullptr);
+    h.frame(400);
+    REQUIRE(h.shell->popupDepth() == 1);
+    REQUIRE(h.shell->current().id == "home");
+
+    h.press(Control::Shift);
+    h.press(Control::Home);
+    CHECK(h.shell->current().id == "home");
+    h.release(Control::Shift);
+    h.press(Control::ExtProject);
+    CHECK(h.shell->current().id == "home");
+    h.press(hal::step(1));
+    CHECK(h.shell->state().heldPatternSteps() == 0);
+    h.release(hal::step(1));
+    CHECK(h.shell->popupDepth() == 1);
+    progress->done();
+}
+
 TEST_CASE("popup stack: popup bindings rebind the strip, nesting stops at two (UID-125, UID-914)", "[gui][shell][popup]")
 {
     static constexpr gui::PopupBinding bindings[] = {{0, "playback.pitch"}, {2, "track.pan"}};

@@ -143,10 +143,11 @@ void PluginHost::adoptSession()
     }
 }
 
-services::store::Folder PluginHost::companions(const model::Project& project) const
+namespace
+{
+services::store::Folder collectCompanions(const model::Project& project, const plugin::clap::StateStore& all)
 {
     services::store::Folder out {"plugins", {}};
-    const auto all = store();
     std::set<std::string> seen;
     model::forEachPluginState(project,
                               [&](const std::string& id)
@@ -159,15 +160,28 @@ services::store::Folder PluginHost::companions(const model::Project& project) co
                                   if (auto path = all.locate(id); ! path.empty())
                                       out.files.emplace_back(file, std::move(path));
                                   else
-                                      APP_LOG_WARN("plugin", "state %s is nowhere: not saved (defaults)", id.c_str());
+                                      APP_LOG_WARN("plugin", "state %s has no valid copy: not saved (defaults)", id.c_str());
                               });
     return out;
+}
+} // namespace
+
+services::store::Folder PluginHost::companions(const model::Project& project) const
+{
+    return collectCompanions(project, store());
 }
 
 void PluginHost::attach(Document& document)
 {
     document.setBeforeSave([this](const std::filesystem::path& bundle) { return saveFor(bundle); });
-    document.setCompanions([this](const model::Project& project) { return companions(project); });
+    document.setCompanions(
+        [session = opt_.sessionFolder](const model::Project& project, const std::filesystem::path& bundle)
+        {
+            std::vector<std::string> below;
+            if (! bundle.empty())
+                below.push_back((bundle / "plugins").string());
+            return collectCompanions(project, plugin::clap::StateStore(session, std::move(below)));
+        });
 }
 
 void PluginHost::detach(Document& document)

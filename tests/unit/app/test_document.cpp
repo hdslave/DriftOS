@@ -274,6 +274,29 @@ TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[a
     CHECK(restored.value().project->settings.tempo == 149);
 }
 
+TEST_CASE("document: a failed save or create keeps the open project's contents and checkpoint", "[app][document]")
+{
+    app::Document d(config(scratch("failed-save-checkpoint"), false));
+    d.start(0);
+    setTempo(d, 123);
+    REQUIRE(d.save());
+    const auto old = d.bundle();
+    const auto unwritable = d.projectsDir() / (std::string(240, 'a') + ".sixteen");
+    CHECK_FALSE(d.saveAs(unwritable));
+    CHECK_FALSE(d.bus().dirty());
+    setTempo(d, 149);
+    CHECK_FALSE(d.create(unwritable));
+    CHECK(d.bundle() == old);
+    CHECK(d.bus().project().settings.tempo == 149);
+    REQUIRE(d.bus().undo());
+    CHECK_FALSE(d.bus().dirty());
+    const auto dest = d.projectsDir() / "New.sixteen";
+    REQUIRE(d.create(dest));
+    CHECK(d.bundle() == dest);
+    CHECK_FALSE(d.bus().dirty());
+    CHECK_FALSE(d.bus().canUndo());
+}
+
 TEST_CASE("document: a standby writes the unsaved changes and checks it; a failed write keeps them for the next try",
           "[app][document]")
 {
@@ -389,11 +412,14 @@ TEST_CASE("document: a save rebuilds the companions' folder from exactly the fil
         std::ofstream(session / f) << f;
     std::vector<std::string> named {"a.clapstate"};
     d.setCompanions(
-        [&](const model::Project&)
+        [&](const model::Project&, const fs::path& openBundle)
         {
             services::store::Folder f {"plugins", {}};
             for (const auto& n : named)
-                f.files.emplace_back(n, session / n);
+            {
+                const auto saved = openBundle / "plugins" / n;
+                f.files.emplace_back(n, ! openBundle.empty() && fs::exists(saved) ? saved : session / n);
+            }
             return f;
         });
     REQUIRE(d.saveAs(d.projectsDir() / "Song.sixteen").ok());

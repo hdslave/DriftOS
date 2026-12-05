@@ -62,6 +62,7 @@ public:
     // Ignored unless the chain is active on that scene. Audio thread (the bridge's drain).
     void setNext(int scene, int pattern) noexcept;
     int next() const noexcept { return active() ? next_ : -1; } // setNext's pattern not yet playing, −1 none
+    bool hasNextOverride(const ScenePatternSwitcher&) const noexcept;
     int index() const noexcept { return index_; } // the entry now playing, −1 = not entered yet
     std::uint32_t advances() const noexcept { return advances_; } // pattern ends handled (diagnostics, tests)
     const ChainPlan* plan() const noexcept { return plan_; }     // the plan last installed

@@ -592,8 +592,16 @@ int run(hal::PlatformSettings settings)
             }
             if (consoleOn)
                 console.poll();
+            const bool saving = document && document->saving();
             if (document)
                 document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, false);
+            if (saving && ! document->saving())
+            {
+                auto roots = samples.tracks().roots();
+                roots.bundle = document->bundle();
+                samples.tracks().setRoots(std::move(roots));
+                samples.tracks().retryBundleLoads(bus.project(), base::kEngineRate);
+            }
             const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
             const bool standbyRequested = standby.takeRequest();
             const bool menuRequested = std::exchange(exitToBootmenu, false);

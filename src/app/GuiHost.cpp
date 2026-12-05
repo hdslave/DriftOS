@@ -145,7 +145,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
                 shell_->showToast(allowed.error().message);
             return static_cast<bool>(allowed);
         });
-    surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform);
+    surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform, context_.document);
     surface_->exitToBootmenu = context_.exitToBootmenu;
     context_.motionGesture = [this](std::string_view key, base::Scope scope, double value) {
         surface_->motionGesture(key, scope, value);

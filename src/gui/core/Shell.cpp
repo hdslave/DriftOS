@@ -255,6 +255,8 @@ void Shell::enterScreen(double nowMs)
 
 bool Shell::open(std::string_view id)
 {
+    if (blocksNavigation())
+        return true;
     // A guarded body is asked before a screen change; popups and the current screen pass.
     if (leaveGuard_ != nullptr && nav_.hasCurrent() && id != nav_.current().id && nav_.resolve(id) != nullptr &&
         ! leaveGuard_->mayLeave(id))
@@ -279,7 +281,7 @@ void Shell::back()
 
 void Shell::home()
 {
-    if (const auto* top = topPopup(); top != nullptr && top->blocksHome())
+    if (blocksNavigation())
         return; // a blocking progress ignores HOME until done
     if (! popupOpen() && leaveGuard_ != nullptr && nav_.hasCurrent() && nav_.current().id != Navigator::kRoot &&
         ! leaveGuard_->mayLeave(Navigator::kRoot))
@@ -1200,6 +1202,16 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         state_.shift = e.kind == Kind::Press;
         return;
     }
+    if (blocksNavigation())
+    {
+        if (hal::isStep(e.control) && e.kind == Kind::Release)
+            state_.setStepKeyHeld(hal::indexOf(e.control), false);
+        if (auto* top = topPopup(); top != nullptr)
+            top->handle(e, ctx);
+        heldButton_ = {};
+        eraseClosedPopups();
+        return;
+    }
     if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
     {
         const int n = hal::indexOf(e.control);
@@ -1378,6 +1390,11 @@ PopupWidget* Shell::topPopup() noexcept
 bool Shell::popupOpen() const
 {
     return popupDepth() > 0;
+}
+
+bool Shell::blocksNavigation() const noexcept
+{
+    return std::any_of(stack_.begin(), stack_.end(), [](const auto& p) { return ! p->closed && p->blocksHome(); });
 }
 
 void Shell::dismissTop()

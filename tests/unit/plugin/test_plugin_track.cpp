@@ -5,6 +5,7 @@
 #include "PluginTestUtil.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "params/MidiFx.h"
 #include "plugin/adapters/PluginInstrument.h"
 #include "plugin/clap/DsoRegistry.h"
 
@@ -275,6 +276,51 @@ TEST_CASE("A sustain pedal held down is lifted on a PLUGIN track's instrument wh
         CHECK(seen.midiCcs == 2);
         CHECK(liftSeen());
     }
+    while (! inst.detach())
+        rig.block();
+    node->release();
+}
+
+TEST_CASE("plugin track: an idle HALF plays a note with or without MIDI FX",
+          "[plugin][engine]")
+{
+    const bool diverted = GENERATE(false, true);
+    CAPTURE(diverted);
+    DsoRegistry reg;
+    EngineRig rig;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.clap", Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& inst = node->instance();
+    auto& seen = plugintest::introspect(inst);
+    seen.reset();
+    rig.e->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    REQUIRE(node->installInto(*rig.bridge, 0, 2));
+    if (diverted)
+    {
+        namespace fxp = params::midifx;
+        auto image = rig.e->midiFx().trackSettings(0, 2);
+        image[0].type = static_cast<std::uint8_t>(fxp::Type::Velocity);
+        const auto values = fxp::defaults(fxp::Type::Velocity);
+        for (int k = 0; k < fxp::kValues; ++k)
+            image[0].values[static_cast<std::size_t>(k)] = values[static_cast<std::size_t>(k)];
+        rig.e->midiFx().setTrack(0, 2, image);
+    }
+    rig.block();
+    auto half = plugintest::note(engine::notes::NoteKind::Half, 7, 64, 100, 1);
+    half.track = 2;
+    half.channel = 2;
+    half.source = engine::notes::NoteSource::Sequencer;
+    REQUIRE(rig.e->router().push(half));
+    rig.block();
+    CHECK(seen.noteOns == 1);
+    CHECK(seen.lastEventTime == 7);
+    auto off = half;
+    off.kind = engine::notes::NoteKind::Off;
+    REQUIRE(rig.e->router().push(off));
+    rig.block();
+    CHECK(seen.noteOffs == 1);
     while (! inst.detach())
         rig.block();
     node->release();

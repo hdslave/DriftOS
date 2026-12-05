@@ -192,19 +192,23 @@ void limiter(const VisualInputs& in, VisualModel& m) noexcept
 void channeleq(const VisualInputs& in, VisualModel& m) noexcept
 {
     common(in, m);
-    const auto& k = in.knob01;
+    auto k = in.knob01;
+    constexpr float defaults[] = {0.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 0.5f, 0.5f, 0.75f};
+    for (std::size_t i = 0; i < std::size(defaults); ++i)
+        if (! std::isfinite(k[i]))
+            k[i] = defaults[i];
     m.bandCount = 5;
     m.outputGainDb = eqOutputGainDb("channeleq", k[5]);
-    const float kLo = std::isfinite(k[0]) ? std::clamp(k[0], 0.0f, 1.0f) : 0.0f;
-    const float kHi = std::isfinite(k[base::kKnobs]) ? std::clamp(k[base::kKnobs], 0.0f, 1.0f) : 1.0f;
+    const float kLo = std::clamp(k[0], 0.0f, 1.0f);
+    const float kHi = std::clamp(k[base::kKnobs], 0.0f, 1.0f);
     const int lowCut = static_cast<int>(std::nearbyint(kLo * 100.0f));
     const int highCut = static_cast<int>(std::nearbyint(kHi * 100.0f));
     const float loGain = eqGainDb("channeleq", 1, k[1]);
     const float midGain = eqGainDb("channeleq", 2, k[3]);
     const float hiGain = eqGainDb("channeleq", 3, k[4]);
 
-    m.band[0] = {4, lowCut > 0 ? expMap((100.0f * k[0] - 1.0f) / 99.0f, 20, 600) : 20.0f, 0.0f, 0.7071f,
-                 eqFreqToNorm("channeleq", 0, k[0]), lowCut > 0, false, lowCut > 0, eqBandTag("channeleq", 0)};
+    m.band[0] = {4, lowCut > 0 ? expMap((100.0f * kLo - 1.0f) / 99.0f, 20, 600) : 20.0f, 0.0f, 0.7071f,
+                 eqFreqToNorm("channeleq", 0, kLo), lowCut > 0, false, lowCut > 0, eqBandTag("channeleq", 0)};
     m.band[1] = {0, expMap(k[base::kKnobs + 1], 25, 400), loGain, 0.7071f,
                  eqFreqToNorm("channeleq", 1, k[base::kKnobs + 1]), loGain != 0.0f, true, true,
                  eqBandTag("channeleq", 1)};
@@ -213,8 +217,8 @@ void channeleq(const VisualInputs& in, VisualModel& m) noexcept
     m.band[3] = {1, expMap(k[base::kKnobs + 3], 1000, 16000), hiGain, 0.7071f,
                  eqFreqToNorm("channeleq", 3, k[base::kKnobs + 3]), hiGain != 0.0f, true, true,
                  eqBandTag("channeleq", 3)};
-    m.band[4] = {3, highCut < 100 ? expMap(100.0f * k[base::kKnobs] / 99.0f, 1000, 20000) : 20000.0f, 0.0f, 0.7071f,
-                 eqFreqToNorm("channeleq", 4, k[base::kKnobs]), highCut < 100, false, highCut < 100,
+    m.band[4] = {3, highCut < 100 ? expMap(100.0f * kHi / 99.0f, 1000, 20000) : 20000.0f, 0.0f, 0.7071f,
+                 eqFreqToNorm("channeleq", 4, kHi), highCut < 100, false, highCut < 100,
                  eqBandTag("channeleq", 4)};
 }
 

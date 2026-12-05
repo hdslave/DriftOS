@@ -35,8 +35,8 @@ public:
     // Records the inverse of a new edit: clears the redo stack, then evicts the oldest entries beyond the cap (the
     // newest entry is always kept, even when it alone exceeds the cap). It never coalesces with the next edit.
     void push(std::unique_ptr<Command> inverse);
-    // push() of an inverse that restores state id `restores` (a group recorded since that state; see touch()).
-    void push(std::unique_ptr<Command> inverse, std::uint64_t restores);
+    // Records an already-applied group's inverse. Its edits each called touch(), so the state id stays the same.
+    void closeGroup(std::unique_ptr<Command> inverse, std::uint64_t restores);
     // As push(), but first tries to coalesce: when the top entry is not sealed, was recorded or last merged at most
     // kCoalesceWindowMs ago and absorbs the new inverse, the new one is dropped (the older one already restores the
     // state before both edits). True when it merged.

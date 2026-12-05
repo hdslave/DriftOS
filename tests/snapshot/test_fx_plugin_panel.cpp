@@ -630,6 +630,54 @@ TEST_CASE("fx plugin panel: REMOVE PLUGIN empties the slot from the parameter pa
     CHECK(p.count("fx.toggleBypass") == 0);
 }
 
+TEST_CASE("fx plugin panel: FX MENU REMOVE keeps the track it was opened on",
+          "[snapshot][fx][plugin]")
+{
+    Panel p;
+    auto& v = p.plugin.slots[0];
+    v.name = "Screen fx";
+    v.loaded = true;
+    v.screen = true;
+    p.changed();
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    const auto openedScope = p.shell->state().trackScope();
+    p.tap(60, 636); // FX MENU
+    REQUIRE(p.drew("REMOVE PLUGIN"));
+    p.send({Kind::Press, hal::pad(7), 127});
+    REQUIRE(p.shell->state().selectedTrack == 7);
+    REQUIRE(p.drew("REMOVE PLUGIN")); // the same menu is still open
+    p.send({Kind::Turn, Control::Selector, 20});
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    const auto* removed = p.last("fx.pluginSelect");
+    REQUIRE(removed != nullptr);
+    CHECK(removed->c == -1);
+    CHECK(removed->b == openedScope);
+}
+
+TEST_CASE("fx plugin panel: the first editor frame already has the FX key",
+          "[snapshot][fx][plugin][presets]")
+{
+    Panel p;
+    FxDemoPresets fx1;
+    auto& v = p.plugin.slots[0];
+    v.name = "Screen fx";
+    v.loaded = true;
+    v.screen = true;
+    v.presets.source = &fx1;
+    p.changed();
+    REQUIRE(p.shell->open("track.menu"));
+    REQUIRE(p.shell->open("track.fx1"));
+    p.now += 1;
+    p.dl.clear();
+    p.shell->frame(p.dl, p.now); // no settle(): inspect the first frame
+    CHECK(p.texts("FX").size() == 1);
+    CHECK_FALSE(p.drew("FACTORY"));
+    p.settle();
+    CHECK(p.texts("FX").size() == 1);
+    CHECK_FALSE(p.drew("FACTORY"));
+}
+
 TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card carries an FX key in its origin "
           "badge's place; a long plug-in name scrolls (SCROLL NAMES)",
           "[snapshot][fx][plugin][presets]")

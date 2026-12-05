@@ -105,6 +105,8 @@ bool FollowPlayer::onPassEnd(ScenePatternSwitcher& sw, ChainPlayer& chain, Seque
     }
     if (st.pendingScene >= 0 || st.pendingPattern >= 0 || ! sw.switchable())
         return false; // the user's request goes first; switching is blocked
+    if (chain.hasNextOverride(sw))
+        return false; // SHIFT + pattern is handled by the chain at this boundary, even on a repeat.
 
     // 1. SCENE
     const auto& sr = sceneRules_[static_cast<std::size_t>(scene)];

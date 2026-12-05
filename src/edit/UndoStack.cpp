@@ -1,20 +1,23 @@
 #include "edit/UndoStack.h"
 
-#include <limits>
 #include <utility>
 
 namespace edit
 {
-void UndoStack::push(std::unique_ptr<Command> inverse) { push(std::move(inverse), state_); }
+void UndoStack::push(std::unique_ptr<Command> inverse)
+{
+    if (! inverse)
+        return;
+    closeGroup(std::move(inverse), state_);
+    touch();
+}
 
-void UndoStack::push(std::unique_ptr<Command> inverse, std::uint64_t restores)
+void UndoStack::closeGroup(std::unique_ptr<Command> inverse, std::uint64_t restores)
 {
     if (! inverse)
         return;
     clearRedo();
-    // A push without a time never coalesces with the next edit.
-    pushEntry(undo_, std::move(inverse), restores, -std::numeric_limits<double>::infinity(), false);
-    state_ = nextState_++;
+    pushEntry(undo_, std::move(inverse), restores, 0.0, true);
     enforceCap(true);
 }
 

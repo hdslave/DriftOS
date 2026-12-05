@@ -174,6 +174,12 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         shell_.forward(e, nowMs);
         return;
     }
+    if (shell_.blocksNavigation() && ! release && c != Control::Play && c != Control::Stop &&
+        c != Control::UsbStop && ! hal::isPad(c))
+    {
+        shell_.forward(e, nowMs); // progress can take CANCEL, but the screen and edit shortcuts are unavailable
+        return;
+    }
     if (hal::isKnob(c) && e.kind == Kind::Turn)
     {
         knob(e, nowMs); // The shell resolves SHIFT pages and fine adjust; SHIFT is never accelerated.

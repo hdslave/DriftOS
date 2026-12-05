@@ -12,6 +12,7 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
+#include "gui/widgets/Progress.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -659,6 +660,32 @@ TEST_CASE("surface in the app: the selected HALF and PARAM trigger types enter o
     CHECK(steps[1].trig == model::Trig::Param);
     r.ev(Kind::Release, Control::Step2, 0);
     CHECK(steps[1].trig == model::Trig::Param);
+}
+
+TEST_CASE("surface in the app: saving blocks step edits and undo while transport still responds")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto& steps = r.bus.project().scenes[0].patterns[0].cells[0];
+    r.tap(Control::Step1);
+    REQUIRE(steps[0].trig == model::Trig::Full);
+    gui::ProgressRequest saving;
+    saving.title = "SAVING";
+    auto* progress = shell.showProgress(std::move(saving));
+    REQUIRE(progress != nullptr);
+    r.shiftTap(Control::Scene);
+    CHECK(r.screen() == "home");
+    r.tap(Control::Step2);
+    r.tap(Control::ExtUndo);
+    CHECK(steps[0].trig == model::Trig::Full);
+    CHECK(steps[1].trig == model::Trig::Off);
+    r.tap(Control::Play);
+    CHECK(r.gui.surface().performer().transport() == domain::TransportState::Playing);
+    r.tap(Control::Stop);
+    CHECK(r.gui.surface().performer().transport() == domain::TransportState::Stopped);
+    progress->done();
+    r.tap(Control::ExtUndo);
+    CHECK(steps[0].trig == model::Trig::Off);
 }
 
 TEST_CASE("surface in the app: the feed's chain next pattern blinks its key until it plays", "[chain]")

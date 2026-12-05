@@ -474,3 +474,19 @@ TEST_CASE("edit: coalescing CommandGroup merges gesture lock batches across axes
     CHECK(pat.lock(4, 0, model::LockSlot::Fx1P1) == nullptr);
     CHECK(pat.lock(4, 0, model::LockSlot::Fx1P2) == nullptr);
 }
+
+TEST_CASE("edit: closing a recorded pass keeps its saved state", "[edit]")
+{
+    Fixture f;
+    f.bus.beginGroup("RECORD");
+    REQUIRE(f.bus.execute(std::make_unique<edit::SetStepLock>(step(0, 0, 0, 2), model::LockSlot::Fx1P1,
+                                                           edit::SetStepLock::Lock {0.40, {}}, edit::Coalesce::Yes)));
+    const auto savedState = f.bus.beginCheckpoint();
+    f.bus.endGroup();
+    f.bus.checkpointAt(savedState);
+    CHECK_FALSE(f.bus.dirty());
+    REQUIRE(f.bus.undo());
+    CHECK(f.bus.dirty());
+    REQUIRE(f.bus.redo());
+    CHECK_FALSE(f.bus.dirty());
+}

@@ -303,12 +303,10 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Download the [0.0.2 stick ZIP with Slink 0.9.21 and Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-slink-0.9.21.zip)
-and unzip it at the root of a FAT32 USB stick.
-
-Stick packages built from this revision, the next release included, also install the VHS boot menu as
-`autoexec.bin`. A blank stick then needs nothing else, and the launch transition plays with no setting. The 0.0.2
-stick ZIPs were built before that. With one of those, also copy `autoexec.bin` from
+Download the stick ZIP from the [latest release](https://github.com/hdslave/hdslaveOS-SP16/releases/latest)
+and unzip it at the root of a FAT32 USB stick. Starting with 0.0.3, the ZIP also installs the VHS boot menu as
+`autoexec.bin`. A blank stick then needs nothing else, and the launch transition plays with no setting. With a 0.0.2
+stick ZIP, also copy `autoexec.bin` from
 [`hdslaveos-sp16-vhs-bootmenu.zip`](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-vhs-bootmenu.zip) to the stick root.
 
 To keep a boot menu that is already on a stick, skip `autoexec.bin` when unzipping. The transition plays only with
@@ -362,10 +360,10 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.1](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.1) | Percussion synth |
-| Cortex Filter | [0.3.7](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.7) | Stereo filter effect |
-| Reverie | [0.4.4-sp16.23](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.23) | Pad and chord synth |
-| Slink | [0.9.21](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.21) | Acid bass synth and step sequencer |
+| Anvil | [0.11.4](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.4) | Percussion synth |
+| Cortex Filter | [0.3.9](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.9) | Stereo filter effect |
+| Reverie | [0.4.4-sp16.24](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.24) | Pad and chord synth |
+| Slink | [0.9.23](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.23) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
 in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.

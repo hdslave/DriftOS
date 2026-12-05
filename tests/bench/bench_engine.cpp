@@ -34,6 +34,7 @@
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
+#include "engine/sources/SourceBank.h"
 #include "fx/EffectRegistryOrder.h"
 
 #include <algorithm>
@@ -46,6 +47,32 @@
 
 using engine::Engine;
 using params::ParamId;
+
+BENCH(plugin_half_trigger, 6000)
+{
+    struct Instrument final : engine::sources::InstrumentSource
+    {
+        void push(const engine::notes::NoteEvent& e) noexcept override { last = e.kind; }
+        void allNotesOff(int) noexcept override {}
+        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+        bool sounding() const noexcept override { return false; }
+        engine::notes::NoteKind last = engine::notes::NoteKind::Off;
+    } instrument;
+    auto sources = std::make_unique<engine::sources::SourceBank>();
+    sources->prepare(44100.0, engine::kBlockFrames);
+    sources->setType(0, engine::notes::TrackType::Plugin);
+    sources->setInstrument(0, &instrument, false);
+    engine::notes::NoteEvent on {.velocity = 100, .kind = engine::notes::NoteKind::Half, .noteId = 1};
+    auto off = on;
+    off.kind = engine::notes::NoteKind::Off;
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        sources->push(on);
+        bench::doNotOptimize(instrument.last);
+        sources->push(off);
+        bench::doNotOptimize(instrument.last);
+    });
+}
 
 namespace
 {

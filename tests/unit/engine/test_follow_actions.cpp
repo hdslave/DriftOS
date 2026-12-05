@@ -259,6 +259,34 @@ TEST_CASE("follow: song mode and a waiting user request go first", "[follow]")
     }
 }
 
+TEST_CASE("follow: a waiting SHIFT+pattern goes before a scene follow",
+          "[follow][chain]")
+{
+    FollowRig r;
+    r.patternsWithSteps(3);
+    r.patternsWithSteps(1, {}, 1);
+    r.follow.setSceneRule(0, rule(FollowAction::Goto, 1, 100, 1));
+    es::ChainPlan plan {};
+    plan.scene = 0;
+    plan.length = 3;
+    plan.patterns[0] = 0;
+    plan.patterns[1] = 1;
+    plan.patterns[2] = 2;
+    r.plan = &plan;
+    r.clock.play();
+    r.runTo(1.0);
+    REQUIRE(r.chain.active());
+    r.chain.setNext(0, 2); // not the chain's natural next entry 1
+    REQUIRE(r.chain.next() == 2);
+    r.runTo(4.5);
+    REQUIRE(r.passes.size() >= 2);
+    CHECK(r.passes[1].scene == 0);
+    CHECK(r.passes[1].pattern == 2);
+    CHECK(r.chain.active());
+    CHECK(r.chain.next() == -1);
+    CHECK(r.follow.actions() == 0);
+}
+
 TEST_CASE("follow: a scene's rule in plays and in bars; it wins over the pattern's", "[follow]")
 {
     SECTION("plays: GOTO scene 2 on the same pattern number")

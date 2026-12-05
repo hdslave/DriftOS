@@ -85,8 +85,8 @@ public:
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
     // The companions hook (empty: none): what lives in a folder of the bundle beside the chunks (app/PluginHost:
-    // plugins/, the states the project names), taken with the snapshot; the save rebuilds that folder from it.
-    using Companions = std::function<services::store::Folder(const model::Project& project)>;
+    // plugins/, the states the project names). Runs with the snapshot and its open bundle on the save worker.
+    using Companions = std::function<services::store::Folder(const model::Project&, const std::filesystem::path&)>;
     void setCompanions(Companions hook) { companions_ = std::move(hook); }
 
     edit::CommandBus& bus() noexcept { return bus_; }

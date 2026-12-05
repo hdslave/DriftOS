@@ -217,6 +217,26 @@ TEST_CASE("state files: stored by content hash, verified on read", "[plugin][sta
     CHECK_FALSE(store.get("md5:abc"));
 }
 
+TEST_CASE("state files: a damaged primary falls back to the project and is healed",
+          "[plugin][state]")
+{
+    TempDir t("clap-state-fallback");
+    StateStore project(t.path + "/project");
+    const auto good = bytes("known good state");
+    const auto id = project.put(good);
+    REQUIRE(id);
+    StateStore session(t.path + "/session", {t.path + "/project"});
+    writeAll(session.pathOf(id.value()), "damaged");
+
+    CHECK(session.locate(id.value()) == project.pathOf(id.value()));
+    const auto loaded = session.get(id.value());
+    CHECK(loaded);
+    if (loaded)
+        CHECK(text(loaded.value()) == "known good state");
+    REQUIRE(session.put(good));
+    CHECK(readAll(session.pathOf(id.value())) == "known good state");
+}
+
 TEST_CASE("presets: a bundled preset's reference names it back", "[plugin][presets]")
 {
     Hosted h(plugintest::exampleSynth(), kSynth);

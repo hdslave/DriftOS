@@ -48,6 +48,7 @@ class Platform;
 
 namespace app
 {
+class Document;
 class EngineHost;
 class SettingsValues;
 
@@ -55,7 +56,7 @@ class SurfaceHost
 {
 public:
     SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
-                hal::Platform* platform);
+                hal::Platform* platform, const Document* document = nullptr);
     ~SurfaceHost();
 
     void control(const hal::ControlEvent& e, double nowMs);

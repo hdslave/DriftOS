@@ -1,5 +1,6 @@
 #include "app/SurfaceHost.h"
 
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
@@ -45,9 +46,9 @@ constexpr double kLampFrameMs = 1000.0 / 60.0; // lamp frames limited to 60 Hz (
 class SurfaceHost::Port final : public surface::ShellPort
 {
 public:
-    Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform,
+    Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform, const Document* document,
          const std::function<void()>& exitToBootmenu)
-        : shell_(shell), perf_(perf), platform_(platform), exitToBootmenu_(exitToBootmenu)
+        : shell_(shell), perf_(perf), platform_(platform), document_(document), exitToBootmenu_(exitToBootmenu)
     {
     }
 
@@ -84,6 +85,7 @@ public:
         shell_.open(target(d));
     }
     void back() override { shell_.back(); }
+    bool blocksNavigation() const override { return shell_.blocksNavigation(); }
     std::uint32_t captures() const override
     {
         if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
@@ -108,6 +110,12 @@ public:
     {
         if (platform_ == nullptr || ! platform_->caps().safeEject)
             return;
+        if (document_ != nullptr && document_->saving())
+        {
+            ejectPending_ = true;
+            return;
+        }
+        ejectPending_ = false;
         auto& storage = platform_->storage();
         storage.syncAll();
         int ejected = 0;
@@ -129,6 +137,11 @@ public:
             shell_.showToast("USB STOP: the media can be removed");
         else
             shell_.showToast("USB STOP: nothing to remove");
+    }
+    void finishPendingEject()
+    {
+        if (ejectPending_ && ! document_->saving())
+            safeEject();
     }
     void exitToBootmenu() override
     {
@@ -155,14 +168,16 @@ private:
     gui::Shell& shell_;
     const domain::Performer& perf_;
     hal::Platform* platform_;
+    const Document* document_;
     const std::function<void()>& exitToBootmenu_;
+    bool ejectPending_ = false;
 };
 
 SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
-                         hal::Platform* platform)
+                         hal::Platform* platform, const Document* document)
     : shell_(shell), engine_(engine), settings_(settings), platform_(platform),
       perf_(bus, engine != nullptr ? &engine->bridge() : nullptr), recorder_(bus),
-      port_(std::make_unique<Port>(shell, perf_, platform, exitToBootmenu)),
+      port_(std::make_unique<Port>(shell, perf_, platform, document, exitToBootmenu)),
       router_(perf_, *port_)
 {
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
@@ -321,6 +336,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
+    port_->finishPendingEject();
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     st.recArmed = perf_.recArmed();

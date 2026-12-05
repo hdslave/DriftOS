@@ -56,7 +56,7 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
     }
 }
 
-// A PLUGIN track's event from the router. An On plays what the trigger plays (PluginPlaySource): NOTE with the event's
+// A PLUGIN track's full and half triggers play the track's notes (PluginPlaySource): NOTE with the event's
 // own noteId, NOTE2–4 with ids of their own, each remembered with its pitch. The trigger's Off (or the choke of that
 // one note) then ends every note it started, each on the key it sounds: the Off itself names only the trigger. A
 // track-wide AllOff / Choke forgets the track's notes. The other kinds pass as they are.
@@ -64,7 +64,7 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst) n
 {
     using notes::NoteKind;
     const bool one = e.noteId != notes::kNoNote;
-    if (e.kind == NoteKind::On && one)
+    if ((e.kind == NoteKind::On || e.kind == NoteKind::Half) && one)
     {
         notes::PluginPlay play;
         if (pluginPlay_ != nullptr)
@@ -101,6 +101,7 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst) n
             if (key < 0)
                 continue;
             notes::NoteEvent on = e;
+            on.kind = NoteKind::On;
             on.semitones = static_cast<std::int8_t>(key - 60);
             on.velocity = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity range
             if (! first)
@@ -115,8 +116,7 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst) n
     }
     if ((e.kind == NoteKind::Off || e.kind == NoteKind::Choke) && one)
     {
-        // One that started nothing here is dropped (a Half's Off, the lift of a note already ended, or of one from
-        // before the track was a plug-in's): it names no sounding note, and its key is not the key one sounds on.
+        // Drop the lift of a note already ended or one from before the track hosted this plug-in.
         endPluginNotes(e.track, e.noteId, e, inst);
         return;
     }
