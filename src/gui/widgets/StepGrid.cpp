@@ -34,7 +34,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const bool boxed = (n - 1) % 4 == 0; // 1, 5, 9, 13 (UID-751)
         if (boxed)
             dl.stroke({cx - 14, 174, 28, 20}, p.text2, 1, tk::radiusXs);
-        dl.text(cx, 184, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
+        dl.text(cx, CapMid{184}, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
                 boxed ? p.text1 : p.text2, kNumbers[n - 1]);
         const bool target = (m.targets >> (n - 1) & 1u) != 0;
         if (target)

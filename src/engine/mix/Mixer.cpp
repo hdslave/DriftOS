@@ -371,6 +371,8 @@ void Mixer::setScene(int scene, int frame) noexcept
 
 void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, const float* values, int frame) noexcept
 {
+    if (releaseAt_ >= 0 && frame >= releaseAt_)
+        flushRelease(); // the switch comes first
     LockState& l = locks_[static_cast<std::size_t>(track)];
     for (int k = 0; k < 4; ++k)
     {
@@ -392,6 +394,15 @@ void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, con
     }
     retarget(track, frame);
     updateGates(frame);
+}
+
+void Mixer::flushRelease() noexcept
+{
+    if (releaseAt_ < 0)
+        return;
+    const int frame = releaseAt_;
+    releaseAt_ = -1;
+    releaseHolds(frame);
 }
 
 void Mixer::releaseHolds(int frame) noexcept

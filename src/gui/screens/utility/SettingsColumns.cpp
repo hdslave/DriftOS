@@ -114,6 +114,7 @@ constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10"
 constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes::Memory
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
+constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
@@ -142,6 +143,7 @@ APP_LABELS(lPairs, kPairs)
 APP_LABELS(lMuteMemory, kMuteMemory)
 APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 APP_LABELS(lWaveStyle, kWaveStyle)
+APP_LABELS(lRecOffLane, kRecOffLane)
 #undef APP_LABELS
 // AFTERTOUCH FEEL (own design, model/AftertouchLaw.h): the curves without FIXED, the AT ATTACK / AT RELEASE choices.
 namespace at = params::display::aftertouch;
@@ -264,6 +266,9 @@ constexpr Setting kSettings[] = {
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
     // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
     choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
+    // Names wider than their room (track and sample names, TRACK MENU's FX and PLUGIN cards) scroll, in every theme:
+    // ON. OFF shortens them in the middle (gui::UiContext::scrollNames).
+    choice("ui.scrollNames", "SCROLL NAMES", lOffOn, 1),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
@@ -271,6 +276,9 @@ constexpr Setting kSettings[] = {
     // MUTE / SOLO MEMORY (after tristantinus's SP-16 APP; model/MuteLayers.h): mutes and solos kept per pattern or per
     // scene. Saved projects play the same either way.
     choice("seq.muteMemory", "MUTE / SOLO MEMORY", lMuteMemory, 0),
+    // MOTION RECORD into a lane that is OFF (domain::Recorder): the recorded point turns the lane ON, as it always did,
+    // or the lane stays OFF and keeps the point for when it is turned ON.
+    choice("motion.recOffLane", "REC INTO OFF LANE", lRecOffLane, 0),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("audio.hybrid", "HYBRID", lOffOn, 0),

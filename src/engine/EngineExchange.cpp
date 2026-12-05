@@ -46,7 +46,7 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     stretch_.exchangeLanes(a, b);
     fx_.exchangeInserts(a, b);
     matrix_.exchangeTracks(a, b);
-    motion_.exchangeTracks(a, b);
+    motion_.exchangeTracks(s, a, b);
     ribbon_.exchangeTracks(a, b);
     pressure_.exchangeTracks(a, b);
     afs_.exchangeTracks(a, b);

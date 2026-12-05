@@ -372,7 +372,7 @@ void WaveformEditor::flag(DrawList& dl, const UiContext& ctx, float x, float y, 
             dl.fill({px, y + 21 - static_cast<float>(k), w, 1}, fill);
         }
     }
-    dl.text(x + 12, y + 15, Align::Centre, TextStyleId::Label, ink, letter);
+    dl.text(x + 12, CapMid{y + 14}, Align::Centre, TextStyleId::Label, ink, letter);
     (void)ctx;
 }
 
@@ -456,9 +456,9 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             }
             if (cur && edited)
                 dl.stroke({sx + 2, r.y + 6, 24, 20}, p.text1, 2, tk::radiusXs);
-            dl.text(sx + 14, r.y + 17, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : col, num);
+            dl.text(sx + 14, CapMid{r.y + 16}, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : col, num);
             dl.fill({sx + 2, r.bottom() - 26, 24, 20}, cur ? p.accent : col, tk::radiusXs);
-            dl.text(sx + 14, r.bottom() - 15, Align::Centre, TextStyleId::Caption, p.onAccent, num);
+            dl.text(sx + 14, CapMid{r.bottom() - 16}, Align::Centre, TextStyleId::Caption, p.onAccent, num);
         }
         if (m.play >= 0)
         {
@@ -485,9 +485,9 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
                 dl.fill({sx + 2, r.y + 6, 24, 20}, p.surface1, tk::radiusXs);
                 dl.stroke({sx + 2, r.y + 6, 24, 20}, col, 1, tk::radiusXs);
             }
-            dl.text(sx + 14, r.y + 17, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : col, num);
+            dl.text(sx + 14, CapMid{r.y + 16}, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : col, num);
             dl.fill({sx + 2, r.bottom() - 26, 24, 20}, cur ? p.accent : col, tk::radiusXs);
-            dl.text(sx + 14, r.bottom() - 15, Align::Centre, TextStyleId::Caption, p.onAccent, num);
+            dl.text(sx + 14, CapMid{r.bottom() - 16}, Align::Centre, TextStyleId::Caption, p.onAccent, num);
         }
         return;
     }

@@ -90,6 +90,13 @@ public:
         return false;
     }
     virtual std::uint32_t liveSerial() const { return 0; }
+    // The same for one key: it changes whenever that key's live value may have changed (a screen that shows a few keys
+    // redraws for those only). A source that cannot tell its keys apart counts every change (the default).
+    virtual std::uint32_t liveSerialOf(std::string_view key) const
+    {
+        (void) key;
+        return liveSerial();
+    }
     // MOTION RECORD (the M badges): the lane key `key` records into on the scope's track (the catalogue key, an FX
     // knob's fx1.p3 …), empty = none; and the recorded lane under it in the current pattern: its index in the track's
     // lanes (UiCommand motion.open's b), -1 = none, with `mark` = 1 ON, 2 OFF, 3 a move records it now, 4 taken over.

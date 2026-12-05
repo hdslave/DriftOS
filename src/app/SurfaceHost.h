@@ -90,6 +90,7 @@ private:
     double lampFeedAtMs_ = 0.0;
     double nowMs_ = 0.0; // the latest input or frame time (MOTION RECORD's moves)
     std::uint64_t lampFeedBlock_ = 0;
+    int exchangeHook_ = 0; // EngineSync's: a track exchange moves the recorder's moves with their tracks
     bool changed_ = true;
 };
 } // namespace app

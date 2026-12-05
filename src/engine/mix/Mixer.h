@@ -127,6 +127,20 @@ public:
     // Every held lock (Hold / Glide: LATCH in the UI) ends from `frame`: the strips return to their own values, ramping
     // as any change does (transport start or stop, another pattern or scene).
     void releaseHolds(int frame) noexcept;
+    // The same at `frame` of this block when another pattern or scene plays from there: the router's lock applications
+    // before `frame` (the old pattern's last steps) still come first, so their LATCH locks end with the rest. The
+    // release runs before the first application at or after `frame`, or at flushRelease (after the router's block).
+    void releaseHoldsAt(int frame) noexcept
+    {
+        flushRelease();
+        releaseAt_ = frame;
+    }
+    void flushRelease() noexcept;
+    // The LATCH locks (Hold / Glide) track `track` keeps in force: bit 0 volume, 1 pan, 2 send, 3 mute.
+    std::uint8_t heldLocks(int track) const noexcept
+    {
+        return track >= 0 && track < kTracks ? locks_[static_cast<std::size_t>(track)].hold : std::uint8_t {0};
+    }
     // per-block modulation of a strip value (engine::modulation::ModMatrix track destinations), an offset in
     // the value's index units added to the stored or locked value and clamped to its range (FX-084 law); ramps from
     // frame 0 over MIX-002's lengths. 0 = unmodulated. With `hasOverride`, `override` (index units) replaces the stored
@@ -205,6 +219,7 @@ private:
         float volume = 0, pan = 0, send = 0;
         bool mute = false;
     };
+    int releaseAt_ = -1; // releaseHoldsAt's frame, until it runs (−1 none)
     void applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, const float* values, int frame) noexcept;
     void retarget(int track, int frame) noexcept;
     void updateGates(int frame) noexcept;

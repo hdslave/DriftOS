@@ -93,7 +93,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   lane of a HOME tile's track in the pattern, a MIXER strip's VOLUME lane (else PAN, else SEND), an OUTPUT SETTING
   strip's VOLUME lane (else PAN). RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with
   ON / OFF, CLEAR and CLEAR ALL, each one undo step; during a recording pass they join the pass, which SHIFT + REC
-  undoes as one. A new TRACK TYPE drops the track's lanes in that scene.
+  undoes as one. Recording into a lane that is OFF turns it ON; with UTILITY › PLAYBACK › SEQUENCE › REC INTO OFF
+  LANE at LEAVE OFF it stays OFF and keeps what you recorded for when you turn it ON. A new TRACK TYPE drops the
+  track's lanes in that scene.
 - **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
@@ -129,8 +131,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
   length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
   SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
-  note it started. A CC or key that a synth echoes straight back is ignored, and CHANNEL MAPPING (MIDI IN) shows "TRACK
-  n SENDS HERE" when a track listens where a MIDI track sends.
+  note it started. A CC or key that a synth echoes straight back is ignored; a key you let go and play again is not taken
+  for an echo. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a MIDI track sends.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
@@ -180,6 +182,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
+- **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
+  track's sample name or the effect or plug-in on a TRACK MENU card, scrolls after a short hold, while the FX1, FX2,
+  FX3 or PLUGIN caption before it stays put. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
+  their start.
 - **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's SP-16 APP): choose 7 DAYS or 30 DAYS to
   delete older Trash entries for good each time FILES opens. This covers the library and every writable volume, skips
   read-only ones, and never runs while the clock is unset.

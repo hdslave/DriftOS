@@ -14,7 +14,7 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     if (m.header)
     {
         dl.fill(r, p.surface3);
-        dl.text(r.x + tk::space[4], cy, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Caption,
+        dl.text(r.x + tk::space[4], CapMid{cy}, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Caption,
                 p.classic ? p.text1 : p.text2, m.label);
         return;
     }
@@ -34,7 +34,7 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     }
     const auto ink = m.disabled ? p.text3 : (m.current ? p.accent : p.text1);
     const auto labelStyle = m.focused ? TextStyleId::BodyStrong : TextStyleId::Body;
-    dl.text(r.x + m.labelX + m.indent, cy, Align::Left, split ? TextStyleId::Value : labelStyle,
+    dl.text(r.x + m.labelX + m.indent, CapMid{cy}, Align::Left, split ? TextStyleId::Value : labelStyle,
             litLabel ? p.onAccent : ink, m.label);
     const float vx = r.x + (m.valueX >= 0 ? m.valueX : r.w / 2);
     if (m.editing)
@@ -43,11 +43,12 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
         dl.fill(cell, p.surface1, tk::radiusS);
         dl.stroke(cell, p.accent, 1.5f, tk::radiusS);
         dl.text(cell.x + 16, cy, Align::Centre, TextStyleId::Title, p.accent, "\xE2\x80\xB9");
-        dl.text(cell.x + 40, cy, Align::Left, split ? TextStyleId::Value : TextStyleId::BodyStrong, p.text1, m.value);
+        dl.text(cell.x + 40, CapMid{cy}, Align::Left, split ? TextStyleId::Value : TextStyleId::BodyStrong, p.text1,
+                m.value);
         dl.text(cell.x + cell.w - 16, cy, Align::Centre, TextStyleId::Title, p.accent, "\xE2\x80\xBA");
     }
     else if (! m.value.empty())
-        dl.text(vx, cy, Align::Left, TextStyleId::Body, m.disabled ? p.text3 : p.text2, m.value);
+        dl.text(vx, CapMid{cy}, Align::Left, TextStyleId::Body, m.disabled ? p.text3 : p.text2, m.value);
     if (m.current)
         glyph::draw(dl, glyph::Kind::Check, r.x + r.w - 32 - 10, cy - 10, 20, p.accent);
     else if (m.opens)

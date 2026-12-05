@@ -20,6 +20,8 @@
 //   pending    fixed per-track state (one start frame + an index per track): nothing
 //              allocates. A new step of the track (onStep), cancel(track) (choke, panic) and cancelAll() (STOP) drop
 //              what is pending.
+//   latches    a switch to another pattern ends LATCH there (Engine): endLatchesAt makes the repeats from that frame
+//              on, of steps before it, play the given slots' locks as STEP, so the old step does not latch them again.
 //   clock      a 64-bit frame counter advanced by endBlock(); emitUntil / emitBlock are relative to the current block.
 //
 // Real-time: every member is noexcept and allocation-free; no virtual call (the sink is a template: the perf stage's
@@ -83,6 +85,7 @@ public:
     {
         active_ = 0;
         blockStart_ = 0;
+        unlatchAt_ = kNever;
     }
 
     // A step of `track` at `offsetInBlock` of the current block: cancels the track's pending repeats and, with a
@@ -105,6 +108,13 @@ public:
 
     void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
     void cancelAll() noexcept { active_ = 0; }
+    // A switch to another pattern at `frame` of the current block: the pending repeats due from there on play their
+    // locks of `slots` (lock slots below 64) without their change (STEP instead of LATCH).
+    void endLatchesAt(int frame, std::uint64_t slots) noexcept
+    {
+        unlatchAt_ = blockStart_ + frame;
+        unlatchSlots_ = slots;
+    }
     // Track exchange (Engine::exchangeTracks, current scene): the pending repeats of tracks a and b, with their copied
     // locks, follow their tracks.
     void exchangeTracks(int a, int b) noexcept;
@@ -132,8 +142,11 @@ public:
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
             e.ducks = true;
             e.dry = p.dry;
-            e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
             const std::int64_t at = p.nextAt;
+            if (p.hasLocks && p.origin < unlatchAt_ && at >= unlatchAt_)
+                for (std::uint64_t m = unlatchSlots_; m != 0; m &= m - 1)
+                    locks_[static_cast<std::size_t>(t)].change[static_cast<std::size_t>(__builtin_ctzll(m))] = 0;
+            e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
             const bool last = p.next + 1 >= p.count;
             const std::int64_t following = last ? 0 : p.origin + offsetOf(p, p.next + 1);
             if (p.gate > 0)
@@ -186,6 +199,7 @@ public:
 
 private:
     static constexpr int kTrackMask = kTracks - 1;
+    static constexpr std::int64_t kNever = INT64_MAX;
     struct Pending
     {
         std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
@@ -214,6 +228,8 @@ private:
     std::array<Pending, kTracks> pending_;
     std::array<Locks, kTracks> locks_;
     std::int64_t blockStart_ = 0;
+    std::int64_t unlatchAt_ = kNever; // endLatchesAt's absolute frame
+    std::uint64_t unlatchSlots_ = 0;
     std::uint16_t active_ = 0;
     static_assert(kTracks <= 16, "active_ holds one bit per track"); // lint-ok: the mask width
 };

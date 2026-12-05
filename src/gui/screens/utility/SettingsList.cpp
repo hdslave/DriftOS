@@ -110,6 +110,7 @@ constexpr RowSpec kSequence[] = {
     {kValue, "SONG END", "arrangement.loop"},
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
     {kValue, "MUTE / SOLO MEMORY", "seq.muteMemory"},
+    {kValue, "REC INTO OFF LANE", "motion.recOffLane"},
 };
 constexpr RowSpec kMetronome[] = {
     {kValue, "MONITOR", "transport.metronomeMonitor"},
@@ -201,6 +202,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
+    {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
@@ -679,12 +681,13 @@ public:
         dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
         dl.fill({kX, 192, kTitleW, 8}, titleFill);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, 176, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Title, p.text1, title_);
+        dl.text(kX + 24, CapMid{176}, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Title, p.text1,
+                title_);
         if (isCategory(page_))
             note_.format("%d setting%s", settings_, settings_ == 1 ? "" : "s");
         else
             note_.set(pageNote(page_));
-        dl.text(kX + kTitleW - 24, 176, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
         float y = kListY;
         int shown = 0;
         for (int i = first_; i < static_cast<int>(rows_.size()); ++i)
@@ -722,15 +725,15 @@ public:
                 if (! editingHere)
                     draw::vline(dl, kDividerX, y + 8, y + h - 8, p.border);
             if (! editingHere && ! value.empty())
-                dl.text(kValueX, y + h / 2, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Body,
+                dl.text(kValueX, CapMid{y + h / 2}, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Body,
                         m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value);
             if (! head && experimental(row, editingHere ? editValue_ : currentValue(row)))
-                dl.text(kX + kW - 24, y + h / 2, Align::Right, TextStyleId::Caption, p.warn, "EXPERIMENTAL");
+                dl.text(kX + kW - 24, CapMid{y + h / 2}, Align::Right, TextStyleId::Caption, p.warn, "EXPERIMENTAL");
             if (const int sender = head ? 0 : sendsHere(row, editingHere ? editValue_ : currentValue(row)); sender > 0)
             {
                 char* warn = warnText_[static_cast<std::size_t>(shown % kMaxShown)];
                 const int n = std::snprintf(warn, kWarnN, "TRACK %d SENDS HERE", sender);
-                dl.text(kX + kW - 24, y + h / 2, Align::Right, TextStyleId::Caption, p.warn,
+                dl.text(kX + kW - 24, CapMid{y + h / 2}, Align::Right, TextStyleId::Caption, p.warn,
                         std::string_view(warn, static_cast<std::size_t>(std::clamp(n, 0, kWarnN - 1))));
             }
             if (row.track > 0)

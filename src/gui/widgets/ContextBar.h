@@ -32,11 +32,15 @@ struct ContextBarModel
     bool bypass = false;
     // PRESET card (gui/core/Presets.h): set by the shell when the screen's body shows a slot with presets; replaces
     // slot E's track box or menu buttons: the track chip, the caption ("PRESET · DELAY"), the preset's name ("Dub
-    // Echo *" while modified: the "*" in warn), its origin badge and the ‹ › step buttons.
+    // Echo *" while modified: the "*" in warn), its origin badge or a key in its place, and the ‹ › step buttons. A
+    // caption too long for its room scrolls there (SCROLL NAMES) or is cut in the middle.
     bool preset = false;
     std::string_view presetCaption{}, presetName{}, presetOrigin{};
     bool presetModified = false, presetNone = false;
     std::string_view presetChip{}; // "" = the selected track's chip; else a neutral chip with this text (SEND, MST)
+    std::string_view presetKey{};  // a key in the origin badge's place, left of ‹ › ("" = none; PresetOwner::presetKey)
+    // The screen's ScreenSpec::classicLayout: in the Classic header slot A starts at the body's left edge.
+    bool classicLayout = false;
 };
 
 class ContextBar final : public Widget
@@ -61,11 +65,15 @@ public:
         Bypass,
         PresetCard, // the PRESET card: opens the PRESETS browser
         PresetPrev, // ‹ the previous preset
-        PresetNext  // › the next preset
+        PresetNext, // › the next preset
+        PresetKey   // the card's key (ContextBarModel::presetKey)
     };
-    // The PRESET card's parts in slot E.
-    static RectF presetPrevRect() noexcept;
-    static RectF presetNextRect() noexcept;
+    // The PRESET card's parts in slot E (`classic`: in the palette's SP-16 Classic header, as hit()). Its key: the face
+    // (in the origin badge's place, which it takes, as tall as ‹ ›) and the touch area (the card's height, clear of ‹).
+    static RectF presetPrevRect(bool classic = false) noexcept;
+    static RectF presetNextRect(bool classic = false) noexcept;
+    static RectF presetKeyRect(bool classic = false) noexcept;
+    static RectF presetKeyHit(bool classic = false) noexcept;
     void set(const ContextBarModel& m) noexcept { model_ = m; }
     const ContextBarModel& model() const noexcept { return model_; }
     RectF bounds() const noexcept override;

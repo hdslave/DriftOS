@@ -143,10 +143,11 @@ public:
     void setEarlyShift(int track, double steps) noexcept
     {
         const double ppq = (steps < -1.0 ? -1.0 : (steps > 0.0 ? 0.0 : steps)) * kStepPpq;
-        early_[static_cast<std::size_t>(track & kTrackMask)] = ppq;
-        anyEarly_ = false;
-        for (const double e : early_)
-            anyEarly_ = anyEarly_ || e < 0.0;
+        const auto t = static_cast<std::size_t>(track & kTrackMask);
+        early_[t] = ppq;
+        const auto bit = 1u << t;
+        earlyTracks_ = ppq < 0.0 ? earlyTracks_ | bit : earlyTracks_ & ~bit;
+        anyEarly_ = earlyTracks_ != 0;
     }
     void setTrackProbability(int scene, int track, int percent) noexcept; // 0–100 (seq.probability)
     void setChanceSeed(std::uint64_t seed) noexcept { seed_ = seed; }    // message thread, before the transport runs
@@ -201,6 +202,7 @@ public:
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
     double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
+    double runStart() const noexcept { return cur_.runStart; }        // where the current run began to play (PPQ)
     // FOLLOW ACTIONS (FollowPlayer.h, step 5 of this block): from `at`, track t of (scene, pattern) plays the steps of
     // pattern sources[t] of the scene (−1 = its own); the next set replaces any set not yet taken over.
     void setTrackSources(int scene, int pattern, const std::array<std::int8_t, kTracks>& sources, double at) noexcept;
@@ -224,6 +226,7 @@ private:
         long long pass = 0;
         bool first = true;
         double origin = 0.0; // POLYMETER: the run's phase origin (own-grid tracks start their loop there)
+        double runStart = 0.0; // where the run began to play: a switch's boundary, a start, a locate (follow)
     };
     struct PendingOff
     {
@@ -275,6 +278,14 @@ private:
     {
         return (srcMask_ >> (track & kTrackMask) & 1u) != 0 && w.scene == srcScene_ && w.pattern == srcPattern_;
     }
+    // The MIDI FX SHIFT (PPQ, ≤ 0) of track t's steps in segment w: none when the pattern they come from has its MIDI FX
+    // OFF.
+    double shiftOf(const Where& w, int track) const noexcept
+    {
+        const auto t = static_cast<std::size_t>(track & kTrackMask);
+        const bool dry = sourced(w, track) ? mfxOff(w.scene, src_[t] - 1, track) : mfxOff(w.scene, w.pattern, track);
+        return dry ? 0.0 : early_[t];
+    }
     void applyCut() noexcept;
     void clearSources() noexcept;
 
@@ -295,7 +306,21 @@ private:
     double swing_ = 0.0; // in PPQ
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
     std::array<double, kTracks> early_ {}; // negative MIDI FX SHIFT per track, PPQ (≤ 0)
+    std::uint32_t earlyTracks_ = 0; // bit t: early_[t] < 0
     bool anyEarly_ = false;
+    // A SHIFT that moves while the track plays: per track, the time without SHIFT (grid + OFF SET) up to which its steps
+    // were sounded or passed over (decided_), carried from one segment to the next of the same run and pattern. A
+    // segment [a, b) takes the steps from there to b minus its SHIFT, so each step is taken once: a SHIFT moved toward 0
+    // waits for the steps it already sounded early, and one moved earlier sounds the steps it moved before a at a. A
+    // segment that does not continue the last one (a start, a locate, another pattern, another track source) begins at
+    // a minus its SHIFT, as a steady SHIFT always does. segFrom_ is the segment's own start, segMoved_ the tracks whose
+    // start is not that (emit → emitGrid; the others keep the exact [a, b) test of the shifted time).
+    std::array<double, kTracks> decided_ {}, segFrom_ {};
+    std::array<std::uint8_t, kTracks> decidedSrc_ {};
+    std::uint16_t segMoved_ = 0;
+    double decidedEnd_ = 0.0;
+    int decidedScene_ = -1, decidedPattern_ = -1;
+    bool decidedValid_ = false;
     double sampleRate_ = base::kEngineRate;
     model::QuantizeUnit quantize_ = model::QuantizeUnit::Step; // PAD QUANTIZE default 1/16 (SEQ-042)
     bool armed_ = false, padStarts_ = false, startRequest_ = false;
@@ -304,10 +329,18 @@ private:
     // the one after it (suppressNext_: a hit quantised onto the next pass's step 1).
     std::array<std::uint64_t, kTracks> suppress_ {}, suppressNext_ {};
     long long supBase_ = 0;
-    // POLYMETER: an own-grid track's "recorded this pass" point (its grid time, bit t of ownSuppress_), and PAD STARTS
-    // SEQ's "the run's first point" (bit t of ownFirst_).
-    std::array<double, kTracks> ownSuppressAt_ {};
-    std::uint16_t ownSuppress_ = 0, ownFirst_ = 0;
+    // POLYMETER: an own-grid track's "recorded this pass" points (their grid times; bit i of `used` = slot i holds one),
+    // and PAD STARTS SEQ's "the run's first point" (bit t of ownFirst_). A recorded point waits until it plays: at most
+    // its track's OFF SET (+1 step) and SWING (0.75 of a grid step) past the hit, plus half a grid step for the snap,
+    // so on the finest grid (1/32) up to (0.25 + 0.094 + 0.0625) / 0.125 → 4 recorded points can wait at once.
+    static constexpr int kOwnWaiting = 4; // lint-ok: see above
+    struct OwnSuppress
+    {
+        std::array<double, kOwnWaiting> at {};
+        std::uint8_t used = 0;
+    };
+    std::array<OwnSuppress, kTracks> ownSuppress_ {};
+    std::uint16_t ownFirst_ = 0;
     // FOLLOW ACTIONS: per track its source pattern + 1 (0 = its own steps) for srcScene_ / srcPattern_, where it took
     // over, the next set (from cutAt_), and a STOP's fence.
     std::array<std::uint8_t, kTracks> src_ {}, srcNext_ {};

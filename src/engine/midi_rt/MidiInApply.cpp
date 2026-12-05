@@ -65,6 +65,8 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         linkGridSeq_ = seq;
         linkGrid_ = hub_.linkGrid();
     }
+    const TimeAnchor& anchor = clock_.anchor(); // an echo of what we sent: due the output lead + input latency later
+    echo_.beginBlock(std::llround(static_cast<double>(anchor.leadNs) / anchor.nsPerFrame) + inputLatency());
     queue_.collect(hub_, clock_, blockStart_, inputLatency());
     for (const DueEvent* d = queue_.begin(); d != queue_.end(); ++d)
         handle(*d);
@@ -302,6 +304,7 @@ void MidiStage::note(const MidiInEvent& e, int frame) noexcept
     const int ch = channelOf(e.bytes[0]), key = e.bytes[1] & 127, vel = e.bytes[2] & 127;
     if ((e.bytes[0] & 0xF0) == 0x80 || vel == 0)
     {
+        echo_.release(ch, key, blockStart_ + frame); // the key's next press is a real one (EchoGuard)
         router.midiOff(frame, static_cast<std::uint8_t>(key), static_cast<std::uint8_t>(ch), e.port);
         return;
     }
@@ -342,7 +345,8 @@ void MidiStage::note(const MidiInEvent& e, int frame) noexcept
 // MIDI / AS-1 track of the current scene plays through that track, every key 0–127, at the router's MIDI convention
 // (note 60 = no transpose: the track sends its NOTE + key − 60) and the key's velocity; the router pairs its Off by
 // (port, channel, key), so the Off reaches the same track whatever changes meanwhile. A key that repeats a Note On the
-// stage sent on this channel just before is an echo (EchoGuard): playing it would send it again, a loop.
+// stage sent on this channel just before is an echo (EchoGuard): playing it would send it again, a loop. Once the key
+// was let go, its next press is not (EchoGuard::release).
 bool MidiStage::keyboardNote(const MidiInEvent& e, int frame) noexcept
 {
     if (! inToNoteTracks_ || engine_ == nullptr)

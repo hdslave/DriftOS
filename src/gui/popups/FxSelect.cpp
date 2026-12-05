@@ -76,7 +76,7 @@ GridRequest request(ScreenHost& h, FxSlot slot)
         if (state->list[static_cast<std::size_t>(c.item)].extension)
         {
             dl.fill({cx + 12, cy + 10, 40, 22}, p.surface3, 4);
-            dl.text(cx + 32, cy + 21, Align::Centre, TextStyleId::Caption, p.text2, "EXT");
+            dl.text(cx + 32, CapMid{cy + 21}, Align::Centre, TextStyleId::Caption, p.text2, "EXT");
         }
         if (c.slotOnPage != 0)
             return;

@@ -2,7 +2,9 @@
 // panel): the header names the hosted plug-in, or says PLUGIN UNAVAILABLE; the PAGE cell names the encoders' page and
 // steps it. A plug-in with a screen opens in its editor on the instrument-sized canvas, which takes the selector and
 // touches; the strip tab FX MENU (or SHIFT + push) holds the slot's actions. BACK leaves the slot.
-// SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN, whose choice is the command fx.pluginSelect. PRESETS (touch, or its focus
+// SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN, whose choice is the command fx.pluginSelect; REMOVE PLUGIN (beside
+// SELECT PLUGIN, and last in the FX MENU) sends it with no choice. While the plug-in's screen is open, the PRESET card
+// on the context bar carries an FX key (SELECT FX) in its origin badge's place. PRESETS (touch, or its focus
 // slot after BYPASS) opens the tracks' PRESETS list over the slot's source; a load from it reaches that source.
 #include "snapshot/Fixture.h"
 #include "snapshot/Snapshot.h"
@@ -12,6 +14,8 @@
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/mixer/MixerView.h"
+#include "gui/core/Layout.h"
+#include "gui/widgets/ContextBar.h"
 #include "gui/widgets/PresetBrowser.h"
 
 #include <catch_amalgamated.hpp>
@@ -125,6 +129,15 @@ struct Panel
                 return &c;
         return nullptr;
     }
+    std::vector<const gui::DrawCmd*> texts(std::string_view t) const
+    {
+        std::vector<const gui::DrawCmd*> out;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == t)
+                out.push_back(&c);
+        return out;
+    }
+    void tapIn(const gui::RectF& r) { tap(r.x + r.w / 2, r.y + r.h / 2); }
     bool drew(std::string_view t) const
     {
         for (const auto& c : dl.commands())
@@ -491,6 +504,8 @@ struct FxDemoPresets final : gui::screens::PluginPresetSource
         {"INIT (parameter defaults)", gui::screens::PluginPresetItem::Kind::Init, false}};
     std::uint64_t token = 7;
     std::vector<std::string> calls;
+    std::string name = "Soft Pad"; // the preset the slot names
+    std::string target = "DEMO";   // the slot's kind: the plug-in's name
     bool list(std::vector<gui::screens::PluginPresetItem>& out, std::uint64_t& t) override
     {
         out = items;
@@ -500,8 +515,8 @@ struct FxDemoPresets final : gui::screens::PluginPresetSource
     }
     bool info(gui::PresetInfo& out) const override
     {
-        out.target = "DEMO";
-        out.name = "Soft Pad";
+        out.target = target;
+        out.name = name;
         out.origin = gui::PresetKind::Factory;
         return true;
     }
@@ -572,4 +587,158 @@ TEST_CASE("fx plugin panel: PRESETS opens the plug-in's presets over the slot's 
     REQUIRE(r.shell->open("track.fx1"));
     r.settle();
     CHECK_FALSE(r.drew("PRESETS"));
+}
+
+TEST_CASE("fx plugin panel: REMOVE PLUGIN empties the slot from the parameter page and from the FX MENU",
+          "[snapshot][fx][plugin]")
+{
+    Panel p;
+    auto& v = p.plugin.slots[0];
+    v.name = "Stereo gain";
+    v.loaded = true;
+    p.changed();
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    const auto scope = p.shell->state().trackScope();
+    CHECK(p.drew("REMOVE PLUGIN"));
+    p.tap(888, 276); // beside SELECT PLUGIN
+    const auto* removed = p.last("fx.pluginSelect");
+    REQUIRE(removed != nullptr);
+    CHECK(removed->a == 0);
+    CHECK(removed->b == scope);
+    CHECK(removed->c == -1);
+    CHECK(p.shell->popupDepth() == 0); // no picker: the slot is emptied at once (one undo step)
+    // Rotary: SELECT FX → BYPASS → PRESETS → SELECT PLUGIN → REMOVE PLUGIN (no PAGE cell without pages).
+    p.send({Kind::Turn, Control::Selector, -20});
+    p.send({Kind::Turn, Control::Selector, 4});
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.count("fx.pluginSelect") == 2);
+    CHECK(p.last("fx.pluginSelect")->c == -1);
+
+    v.screen = true; // a plug-in with a screen: the FX MENU holds it, last
+    p.changed();
+    REQUIRE(p.shell->open("track.menu"));
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    CHECK_FALSE(p.drew("REMOVE PLUGIN"));
+    p.tap(60, 636); // the strip tab FX MENU
+    CHECK(p.drew("REMOVE PLUGIN"));
+    p.send({Kind::Turn, Control::Selector, 20});
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.count("fx.pluginSelect") == 3);
+    CHECK(p.last("fx.pluginSelect")->c == -1);
+    CHECK(p.count("fx.toggleBypass") == 0);
+}
+
+TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card carries an FX key in its origin "
+          "badge's place; a long plug-in name scrolls (SCROLL NAMES)",
+          "[snapshot][fx][plugin][presets]")
+{
+    Panel p;
+    FxDemoPresets fx1;
+    static constexpr gui::popups::FxChoice kInserts[] = {
+        {"NONE", "none"}, {"CHORUS", "chorus"}, {"PLUGIN", "ext", true, true}};
+    gui::popups::FxSelectView grid{kInserts, {}, {}, {0, 0, 0, 0}};
+    p.views["fx.select"] = &grid;
+    auto& v = p.plugin.slots[0];
+    v.name = "Screen fx";
+    v.loaded = true;
+    v.presets.source = &fx1;
+    p.changed();
+    REQUIRE(p.shell->open("track.menu"));
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    // The parameter page: the card has its origin badge and no key (SELECT FX is the panel header's).
+    CHECK(p.drew("Soft Pad"));
+    CHECK(p.drew("FACTORY"));
+    REQUIRE_FALSE(p.texts("SELECT FX").empty());
+    for (const auto* t : p.texts("SELECT FX"))
+        CHECK(t->rect.y > gui::layout::bodyY);
+    CHECK(p.texts("FX").empty());
+
+    v.screen = true; // the plug-in's screen fills the page
+    p.changed();
+    REQUIRE(p.shell->open("track.menu"));
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    REQUIRE(v.editor);
+    CHECK(p.drew("Soft Pad")); // the card stays
+    const auto key = gui::ContextBar::presetKeyRect(), prev = gui::ContextBar::presetPrevRect();
+    const auto label = p.texts("FX");
+    REQUIRE(label.size() == 1);
+    CHECK(label[0]->rect.x == key.x + key.w / 2);
+    CHECK(label[0]->rect.y == key.y + key.h / 2);
+    // In the FACTORY badge's place, which it takes: as tall as ‹ ›, as far from ‹ as ‹ is from ›.
+    CHECK_FALSE(p.drew("FACTORY"));
+    CHECK(key.y == prev.y);
+    CHECK(key.h == prev.h);
+    CHECK(key.x + key.w == prev.x - 8);
+    CHECK(gui::ContextBar::presetNextRect().x - (prev.x + prev.w) == 8);
+    CHECK(key.w == 64); // a short key: "FX"
+    CHECK(key.y + key.h <= gui::layout::slotE.y + gui::layout::slotE.h);
+    const auto hit = gui::ContextBar::presetKeyHit();
+    CHECK(hit.h >= 44);
+    CHECK(hit.x + hit.w <= prev.x);
+    // A long name is shortened before the key.
+    fx1.name = "Bell Ringer Through The Long Night Hall";
+    p.settle();
+    const gui::DrawCmd* name = nullptr;
+    for (const auto& c : p.dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && c.rect.x == gui::layout::slotE.x + 72 &&
+            c.rect.y == gui::layout::slotE.y + 50)
+            name = &c;
+    REQUIRE(name != nullptr);
+    const auto shown = p.dl.textOf(*name);
+    CHECK(shown != fx1.name);
+    CHECK(shown.find("\xE2\x80\xA6") != std::string_view::npos);
+    CHECK(name->rect.x + snapshot::measure(name->style, shown) <= key.x - 8);
+    fx1.name = "Soft Pad";
+    // A long plug-in name (the caption) scrolls in its room before the key (SCROLL NAMES, ON by default) ...
+    constexpr std::string_view longName = "HDSLAVE CORTEX FILTER DELUXE";
+    fx1.target = std::string(longName);
+    p.settle();
+    auto caption = p.texts(longName);
+    REQUIRE(caption.size() == 1);
+    CHECK(caption[0]->rect.x == gui::layout::slotE.x + 72);
+    CHECK(caption[0]->rect.y == gui::layout::slotE.y + 21);
+    CHECK(caption[0]->textClip.active());
+    CHECK(caption[0]->textClip.left == caption[0]->rect.x);
+    CHECK(caption[0]->textClip.right == key.x - 8);
+    CHECK(caption[0]->marquee);
+    CHECK(p.dl.scrollingText());
+    // ... and is shortened in the middle, still, when SCROLL NAMES is OFF.
+    p.values.set("ui.scrollNames", 0, 0);
+    p.settle();
+    CHECK(p.texts(longName).empty());
+    CHECK_FALSE(p.dl.scrollingText());
+    const gui::DrawCmd* cut = nullptr;
+    for (const auto& c : p.dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text && c.rect.x == gui::layout::slotE.x + 72 &&
+            c.rect.y == gui::layout::slotE.y + 21)
+            cut = &c;
+    REQUIRE(cut != nullptr);
+    const auto cutText = p.dl.textOf(*cut);
+    CHECK(cutText.starts_with("HD"));
+    CHECK(cutText.find("\xE2\x80\xA6") != std::string_view::npos);
+    CHECK(cut->rect.x + snapshot::measure(cut->style, cutText) <= key.x - 8);
+    p.values.set("ui.scrollNames", 0, 1);
+    fx1.target = "DEMO";
+    p.settle();
+
+    // FX opens the slot's SELECT FX grid: no preset is listed or loaded, no browser.
+    p.tapIn(key);
+    CHECK(p.drew("CHORUS"));
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK(dynamic_cast<gui::PresetBrowser*>(p.shell->topPopup()) == nullptr);
+    CHECK(fx1.calls.empty());
+    p.send({Kind::Press, Control::Back, 1});
+    CHECK(p.shell->popupDepth() == 0);
+    CHECK(p.shell->current().id == "track.fx1");
+
+    // The rest of the card works as before: \xE2\x80\xBA loads the next preset, a tap on its name opens the browser.
+    p.tapIn(gui::ContextBar::presetNextRect());
+    REQUIRE_FALSE(fx1.calls.empty());
+    CHECK(fx1.calls.back().rfind("load ", 0) == 0);
+    p.tap(gui::layout::slotE.x + 120, gui::layout::slotE.y + 20);
+    CHECK(dynamic_cast<gui::PresetBrowser*>(p.shell->topPopup()) != nullptr);
 }

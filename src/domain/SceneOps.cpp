@@ -1149,7 +1149,7 @@ std::unique_ptr<edit::Command> setCurrent(const Project& p, int scene, int patte
     return std::make_unique<SetCurrent>(scene, pattern, p.scenes[at(scene)].bpm);
 }
 std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, int pattern, int track,
-                                                std::string_view key, double step, double value)
+                                                std::string_view key, double step, double value, bool turnOn)
 {
     if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
         track < 0 || track >= base::kTracks || ! std::isfinite(step) || ! std::isfinite(value))
@@ -1166,17 +1166,19 @@ std::unique_ptr<edit::Command> recordMotionPoint(const Project& p, int scene, in
                             kMotionSubsteps;
     value = spec->clamp(value);
     model::MotionPoint next {position, value};
+    bool enabled = true; // a new lane is ON
     if (const auto lane = findLane(t.motion, pattern, key); lane != t.motion.end())
     {
+        enabled = lane->enabled || turnOn;
         const auto point = findMotionPoint(lane->points, position);
         if (point != lane->points.end())
         {
-            if (point->value == value && point->position == position && lane->enabled)
+            if (point->value == value && point->position == position && lane->enabled == enabled)
                 return {};
             next.unknown = point->unknown;
         }
     }
-    return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), true);
+    return std::make_unique<SetMotionPoint>(scene, pattern, track, key, position, std::move(next), enabled);
 }
 
 std::unique_ptr<edit::Command> eraseMotionSpan(const Project& p, int scene, int pattern, int track, std::string_view key,

@@ -71,7 +71,8 @@ public:
         {
             const auto panel = layout::modalPanel;
             dl.fill({panel.x + 12, panel.y + 8, 360, 40}, p.classic ? p.accentWeak : p.surface2); // the band's colour
-            dl.text(panel.x + panel.w / 2, panel.y + 28, Align::Centre, TextStyleId::Title, p.text1, "BPM/QUANTIZE");
+            dl.text(panel.x + panel.w / 2, CapMid{panel.y + 28}, Align::Centre, TextStyleId::Title, p.text1,
+                    "BPM/QUANTIZE");
         }
 
         const float tempoCaptionX = p.hdslave ? kBpm.x : kTap.x;
@@ -85,7 +86,7 @@ public:
         {
             const auto face = tapOff ? p.surface1 : (flash ? p.accent : p.surface3);
             draw::controlFace(dl, p, kTap, face, tk::radiusS);
-            dl.text(kTap.x + kTap.w / 2, kTap.y + kTap.h / 2, Align::Centre,
+            dl.text(kTap.x + kTap.w / 2, CapMid{kTap.y + kTap.h / 2}, Align::Centre,
                     fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value}, tapLabel, kTap.w - 16),
                     tapOff ? p.text3 : (flash ? p.onAccent : p.text1), tapLabel);
         }
@@ -95,7 +96,7 @@ public:
             if (flash)
             {
                 dl.fill(kTap, p.accentWeak, tk::radiusS);
-                dl.text(kTap.x + kTap.w / 2, kTap.y + kTap.h / 2 + 1, Align::Centre, TextStyleId::Label, p.text1,
+                dl.text(kTap.x + kTap.w / 2, CapMid{kTap.y + kTap.h / 2}, Align::Centre, TextStyleId::Label, p.text1,
                         tapLabel);
             }
         }

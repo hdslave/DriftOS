@@ -36,6 +36,8 @@
 //     joined by a straight line when it is at most kMotionJoinBuckets further on (a slow turn stays one move)
 //   - while a move goes on (until it is forgotten, kMotionJoinMs after its last report) its lane does not play: onLive
 //     tells the engine, so the knob, controller or strip is heard instead of the lane being replaced
+//   - a report made while the output still plays what came before the pattern's run (MotionClock::beforeRun: just
+//     after a switch) waits: its move begins once the run is heard, unless its hold has ended by then
 // The strip's PITCH on a MIDI / AS-1 track records its PITCH BEND row: centre 64 = 0, linear to 8191 at the top and to
 // −8192 at the bottom (the line of the strip's PITCH law; our choice).
 //
@@ -81,6 +83,11 @@ struct MotionClock
 {
     int scene = 0, pattern = 0;
     double heardPpq = 0.0, patternStartPpq = 0.0;
+    // Where the pattern's run began to play (the feed's runStartPpq: a switch's boundary, also under SWITCH MODE
+    // CONTINUE, whose first pass began before it; a start; a locate). Heard before it = still what played before (the
+    // output latency after a switch): no point of this pattern.
+    double runStartPpq = 0.0;
+    bool beforeRun() const noexcept { return heardPpq < runStartPpq - 1e-9; }
 };
 
 // The touch strip as the surface sees it in a UI frame (MOTION RECORD of PITCH / USER1 / USER2).
@@ -108,8 +115,14 @@ public:
 
     // True when the event was a recording event (written into scene / pattern, the engine's current ones).
     bool onEvent(const engine::EngineEvent& e, int scene, int pattern);
-    // One point of a lane at `step` (its bucket), no move: true when it was written.
+    // One point of a lane at `step` (its bucket), no move: true when it was written. Nothing is written for a MIDI row
+    // the track does not record now (motionRecordable: after a new TRACK TYPE, a row made inactive); the strip's USER
+    // items write their other parameters (AMP ENV VELOCITY …) as before.
     bool recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value);
+    // UTILITY's REC INTO OFF LANE: a point recorded into a lane that is OFF turns it ON (true, the default) or leaves it
+    // OFF with the point kept (scenes::recordMotionPoint).
+    void setOffLaneTurnsOn(bool on) noexcept { offLaneOn_ = on; }
+    bool offLaneTurnsOn() const noexcept { return offLaneOn_; }
     bool motionRecordable(int scene, int track, std::string_view key) const noexcept; // in the current document
     // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
     // nothing records (MOTION RECORD off on the track, an unknown key).
@@ -137,6 +150,9 @@ public:
     void takeOverFrame(const MotionClock* playing);
     bool takenOver(int scene, int pattern, int track, std::string_view key) const noexcept; // empty key = any of the track's
     std::function<void(int track, std::string_view key, bool on)> onTakeOver;
+    // Tracks a and b of `scene` exchanged lanes (TRACK SETTING's swap, after the engine moved them): a move still
+    // recording, a take-over, the strip's lanes and a step's MIDI IN chord go on with the track they belong to.
+    void exchangeTracks(int scene, int a, int b);
     // Once per UI frame: the pass ends when REC is off or the transport is not running.
     void update(bool armed, bool running);
 
@@ -178,6 +194,7 @@ private:
         float length = 0.0f; // steps, the longest key's hold so far (0 = none released yet)
     };
     std::map<StepKey, Chord> chords_;
+    bool offLaneOn_ = true; // REC INTO OFF LANE: TURN ON
 
     bool where(const MotionClock&, Where&) const;
     void sample(Move&, const Where&, double nowMs);
@@ -185,6 +202,15 @@ private:
     void flushTail(Move&);
     void eraseBuckets(const Move&, int from, long long count);
     void forget(std::size_t index);
+    void startWaiting(const MotionClock* c, double nowMs);
+
+    struct Waiting // a report made before the run was heard (motionMove)
+    {
+        int scene = 0, pattern = 0, track = 0;
+        std::string key;
+        double value = 0.0, seenMs = 0.0;
+    };
+    std::vector<Waiting> waiting_;
 
     struct StripLane
     {

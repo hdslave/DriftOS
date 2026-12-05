@@ -103,7 +103,7 @@ private:
 
 // Opens the PRESETS browser over `source` (null: "Nothing here has presets" toast).
 void openPresetBrowser(ScreenHost&, PresetSource* source);
-// The previous (dir < 0) or next preset of the slot's list into the slot (wrapping), with a toast of its name; what
-// the card's ‹ › do. False when nothing was loaded.
+// The previous (dir < 0) or next preset of the slot's list into the slot (wrapping); what the card's ‹ › do. The card
+// names the loaded preset, so only a failure shows a toast. False when nothing was loaded.
 bool stepPreset(ScreenHost&, PresetSource& source, int dir);
 } // namespace gui

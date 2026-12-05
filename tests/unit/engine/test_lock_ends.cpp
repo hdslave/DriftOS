@@ -15,6 +15,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -235,6 +236,33 @@ TEST_CASE("lock ends: the mixer's held locks end with releaseHolds", "[locks][lo
     CHECK(rig.b->mainBus.l[63] > 0.0f);
 }
 
+TEST_CASE("lock ends: a switch's release (releaseHoldsAt) comes after the mixer locks routed before its frame",
+          "[locks][lockend][mixer]")
+{
+    mixertest::Rig rig;
+    float values[35] {};
+    std::uint8_t change[35] {};
+    mixertest::FakeLockSet locks;
+    locks.values = values;
+    locks.change = change;
+    locks.mask = 1u << engine::mix::kLockVolume;
+    values[engine::mix::kLockVolume] = 0.0f;
+    change[engine::mix::kLockVolume] = 1; // Hold
+    rig.m().releaseHoldsAt(32);
+    rig.m().applyLocks(0, &locks, 10); // the old pattern's last step, before the switch: it ends there too
+    rig.m().flushRelease();
+    for (int i = 0; i < 8; ++i)
+        rig.dc(1u);
+    CHECK(rig.b->mainBus.l[63] > 0.0f);
+
+    rig.m().releaseHoldsAt(32);
+    rig.m().applyLocks(0, &locks, 40); // the new pattern's step, after the switch: it holds
+    rig.m().flushRelease();
+    for (int i = 0; i < 3; ++i)
+        rig.dc(1u);
+    CHECK(rig.b->mainBus.l[63] == 0.0f);
+}
+
 namespace
 {
 struct EngineRig
@@ -345,4 +373,180 @@ TEST_CASE("lock ends: the engine ends LATCH locks at a stop, a start and another
     REQUIRE(r.e->switcher().state().pattern == 1);
     CHECK(bank.latchMask(s) == 0u);
     CHECK(bank.effective(s, knob.k) == 0.2f);
+}
+
+TEST_CASE("lock ends: a LATCH lock of the old pattern's last step, in the switch's own block, ends at the switch",
+          "[locks][lockend][engine]")
+{
+    // 14 steps at 120 BPM / 44.1 kHz: the pass ends at frame 77175, 55 frames into its block. Step 14, swung 70 % and
+    // OFF SET +7, sounds at 13.9917 steps (frame 77128), in that block before the switch.
+    for (const bool switches : {false, true})
+    {
+        CAPTURE(switches); // false: the positive control, the step latches
+        EngineRig r;
+        auto& bank = r.e->fx();
+        const auto knob = knobOf(bank, true);
+        REQUIRE(knob.type >= 0);
+        const int track = 2, s = insertSlot(track, 0), bit = 1 << knob.k;
+        {
+            base::rt::ScopedRealtimeThread rt;
+            bank.setType(s, knob.type);
+            bank.setKnob(s, knob.type, knob.k, 0.2f);
+        }
+        model::Pattern p;
+        p.length = 14;
+        auto& cell = p.cells[static_cast<std::size_t>(track)][13];
+        cell.trig = model::Trig::Full;
+        cell.offset = 7;
+        p.setLock({13, static_cast<std::uint8_t>(track), model::fxLockSlot(0, knob.k), 0.9, model::LockChange::Hold});
+        p.setLock({13, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.5, model::LockChange::Hold});
+        r.pattern(0, p);
+        r.pattern(1, model::Pattern {});
+        r.run(2);
+        {
+            base::rt::ScopedRealtimeThread rt;
+            r.e->switcher().setPatternLength(0, 0, 14); // the scene image's length (not installed here)
+            r.e->sequencer().setSwing(70);
+        }
+        r.transport(engine::TransportCmd::Play);
+        r.run(1150); // step 12
+        REQUIRE(bank.latchMask(s) == 0u);
+        REQUIRE(r.e->mixer().heldLocks(track) == 0u);
+        if (switches)
+        {
+            base::rt::ScopedRealtimeThread rt;
+            r.e->switcher().request(0, 1);
+        }
+        r.run(70); // past the pass end (block 1206)
+        const auto held = r.e->mixer().heldLocks(track); // the VOLUME lock, in the mixer
+        if (! switches)
+        {
+            CHECK(bank.latchMask(s) == bit);
+            CHECK(bank.effective(s, knob.k) == 0.9f);
+            CHECK(held == 1u);
+            continue;
+        }
+        REQUIRE(r.e->switcher().state().pattern == 1);
+        CHECK(bank.latchMask(s) == 0u);
+        CHECK(bank.effective(s, knob.k) == 0.2f);
+        CHECK(held == 0u);
+    }
+}
+
+TEST_CASE("lock ends: a switch in the block that CONTINUE starts ends the old pattern's LATCH at the switch",
+          "[locks][lockend][engine]")
+{
+    // The same 14-step pattern: paused at the start of the block that holds step 14 (frame 8) and the pass end
+    // (frame 55); a switch asked for while paused and CONTINUE land in that block, the switch at the pass end.
+    for (const bool switches : {false, true})
+    {
+        CAPTURE(switches); // false: the positive control, the step latches
+        EngineRig r;
+        auto& bank = r.e->fx();
+        const auto knob = knobOf(bank, true);
+        REQUIRE(knob.type >= 0);
+        const int track = 2, s = insertSlot(track, 0), bit = 1 << knob.k;
+        {
+            base::rt::ScopedRealtimeThread rt;
+            bank.setType(s, knob.type);
+            bank.setKnob(s, knob.type, knob.k, 0.2f);
+        }
+        model::Pattern p;
+        p.length = 14;
+        auto& cell = p.cells[static_cast<std::size_t>(track)][13];
+        cell.trig = model::Trig::Full;
+        cell.offset = 7;
+        p.setLock({13, static_cast<std::uint8_t>(track), model::fxLockSlot(0, knob.k), 0.9, model::LockChange::Hold});
+        p.setLock({13, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.5, model::LockChange::Hold});
+        r.pattern(0, p);
+        r.pattern(1, model::Pattern {});
+        r.run(2);
+        {
+            base::rt::ScopedRealtimeThread rt;
+            r.e->switcher().setPatternLength(0, 0, 14);
+            r.e->sequencer().setSwing(70);
+        }
+        r.transport(engine::TransportCmd::Play);
+        r.run(1);
+        const double target = 1205.0 * engine::kBlockFrames * r.e->transport().transport().ppqPerFrame();
+        for (int i = 0; i < 2000 && r.e->transport().ppq() + 1e-9 < target; ++i)
+            r.run(1);
+        r.transport(engine::TransportCmd::Pause);
+        r.run(1);
+        REQUIRE(std::fabs(r.e->transport().ppq() - target) < 1e-9);
+        REQUIRE(bank.latchMask(s) == 0u);
+        REQUIRE(r.e->mixer().heldLocks(track) == 0u);
+        if (switches)
+        {
+            base::rt::ScopedRealtimeThread rt;
+            r.e->switcher().request(0, 1);
+        }
+        r.transport(engine::TransportCmd::Continue);
+        r.run(1);
+        r.run(4);
+        const auto held = r.e->mixer().heldLocks(track);
+        if (! switches)
+        {
+            CHECK(bank.latchMask(s) == bit);
+            CHECK(bank.effective(s, knob.k) == 0.9f);
+            CHECK(held == 1u);
+            continue;
+        }
+        REQUIRE(r.e->switcher().state().pattern == 1);
+        CHECK(bank.latchMask(s) == 0u);
+        CHECK(bank.effective(s, knob.k) == 0.2f);
+        CHECK(held == 0u);
+    }
+}
+
+TEST_CASE("lock ends: the old pattern's ratchet repeats after a switch do not latch the mixer again",
+          "[locks][lockend][engine]")
+{
+    // Step 14 of 14 (13.9917 steps, as above) with RETRIGGER CNT 4 at 1/4 step: its repeats at 14.24, 14.49 and 14.74
+    // steps fall after the pass end, in the new pattern when it switches there.
+    for (const bool switches : {false, true})
+    {
+        CAPTURE(switches); // false: the positive control, the repeats keep the LATCH
+        EngineRig r;
+        const int track = 2;
+        model::Pattern p;
+        p.length = 14;
+        auto& cell = p.cells[static_cast<std::size_t>(track)][13];
+        cell.trig = model::Trig::Full;
+        cell.offset = 7;
+        p.setLock({13, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.5, model::LockChange::Hold});
+        r.pattern(0, p);
+        model::Pattern next; // its own ratcheted LATCH at step 3, after the old repeats: its repeats keep it
+        next.cells[static_cast<std::size_t>(track)][2].trig = model::Trig::Full;
+        next.setLock({2, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.3, model::LockChange::Hold});
+        r.pattern(1, next);
+        r.run(2);
+        {
+            base::rt::ScopedRealtimeThread rt;
+            r.e->switcher().setPatternLength(0, 0, 14);
+            r.e->sequencer().setSwing(70);
+            r.e->perf().setRetrig(0, track, 4, engine::seq::kDefaultRetrigSpeed);
+        }
+        r.transport(engine::TransportCmd::Play);
+        r.run(1150);
+        REQUIRE(r.e->mixer().heldLocks(track) == 0u);
+        if (switches)
+        {
+            base::rt::ScopedRealtimeThread rt;
+            r.e->switcher().request(0, 1);
+        }
+        r.run(70);
+        CHECK(r.e->perf().retrig.pending(track));
+        r.run(80); // past the last repeat
+        CHECK_FALSE(r.e->perf().retrig.pending(track));
+        if (! switches)
+        {
+            CHECK(r.e->mixer().heldLocks(track) == 1u);
+            continue;
+        }
+        REQUIRE(r.e->switcher().state().pattern == 1);
+        CHECK(r.e->mixer().heldLocks(track) == 0u);
+        r.run(150); // the new pattern's step 3 (2 steps after the switch) and its repeats
+        CHECK(r.e->mixer().heldLocks(track) == 1u);
+    }
 }

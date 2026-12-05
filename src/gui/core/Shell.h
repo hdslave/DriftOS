@@ -200,6 +200,7 @@ private:
     // then does a change of the engine's live values redraw.
     bool stripLive_ = false;
     std::uint32_t drawnLiveSerial_ = 0;
+    std::uint32_t stripLiveSerial() const;
     std::array<double, base::kKnobs> touchedMs_ {};
     std::uint8_t groupMask_ = 0;
     FixedText<48> tab_{}, tabShown_{};
@@ -215,6 +216,7 @@ private:
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
+    bool scrollNames_ = true;                    // SCROLL NAMES (ui.scrollNames), likewise
 
     enum class TouchOwner : std::uint8_t
     {

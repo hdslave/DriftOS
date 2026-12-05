@@ -18,8 +18,11 @@ void OptionSelector::draw(DrawList& dl, const UiContext& ctx, RectF r, const Opt
     const auto captionStyle =
         classic ? fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, m.caption, box.w - 12)
                 : TextStyleId::Caption;
-    dl.text(classic ? centre : r.x + tk::space[4], classic ? (r.y + box.y) / 2 + 1.6f : r.y + 18,
-            classic ? Align::Centre : Align::Left, captionStyle, m.disabled ? p.text3 : p.text2, m.caption);
+    if (classic) // centred in the band above the value's box
+        dl.text(centre, CapMid{(r.y + box.y) / 2}, Align::Centre, captionStyle, m.disabled ? p.text3 : p.text2,
+                m.caption);
+    else
+        dl.text(r.x + tk::space[4], r.y + 18, Align::Left, captionStyle, m.disabled ? p.text3 : p.text2, m.caption);
     dl.fill(box, p.surface1, tk::radiusS);
     // A long value (JAPANESE MIYAKOBUSHI) steps down to the label style, then middle-truncates, before the chevron.
     const float left = r.x + tk::space[5], right = r.right() - 42;
@@ -33,7 +36,7 @@ void OptionSelector::draw(DrawList& dl, const UiContext& ctx, RectF r, const Opt
         if (ctx.measure(style, value) > room)
             value = TrackTile::middleTruncate(value, room, style, ctx.measure, fit, sizeof fit);
     }
-    dl.text(classic ? centre : left, box.y + (classic ? 19.6f : 18.0f), classic ? Align::Centre : Align::Left, style,
+    dl.text(classic ? centre : left, CapMid{box.y + 18}, classic ? Align::Centre : Align::Left, style,
             m.disabled ? p.text3 : p.text1, value);
     glyph::draw(dl, glyph::Kind::ChevronDown, r.x + r.w - 28 - 10, box.y + 18 - 10, 20, p.text3);
     if (m.focused)

@@ -189,7 +189,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      trackTextHoldSteps_,
                      textScale_,
                      animateTrackText_ ? &trackTextWakeStep_ : nullptr,
-                     waveStyle_};
+                     waveStyle_,
+                     scrollNames_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -496,7 +497,16 @@ void Shell::updateStripModel(double nowMs)
     }
     stripLive_ = live;
     if (live)
-        drawnLiveSerial_ = values_->liveSerial();
+        drawnLiveSerial_ = stripLiveSerial();
+}
+
+std::uint32_t Shell::stripLiveSerial() const // the bound columns' keys only (an FX knob's LFO leaves HOME's VOLUME)
+{
+    std::uint32_t serial = 0;
+    for (std::size_t n = 0; n < boundKey_.size(); ++n)
+        if (bound_[n] != nullptr)
+            serial += values_->liveSerialOf(boundKey_[n]);
+    return serial;
 }
 
 // Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
@@ -558,11 +568,13 @@ void Shell::updateFrameModels(double nowMs)
                     showDsp && dspHigh_,
                     state_.padMuteView,
                     muteModeSummary(),
-                    state_.cpuTemp.view()});
+                    state_.cpuTemp.view(),
+                    s.classicLayout});
     drawnPadMuteView_ = state_.padMuteView;
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
+    cb.classicLayout = s.classicLayout;
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
@@ -599,6 +611,7 @@ void Shell::updateFrameModels(double nowMs)
     // A body that shows a slot with presets puts its PRESET card in slot E (gui/core/Presets.h).
     auto* presets = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr;
     cb.preset = presets != nullptr && presets->info(presetInfo_);
+    cb.presetKey = {};
     if (cb.preset)
     {
         presetCaption_ = presetCaption(presetInfo_);
@@ -611,6 +624,7 @@ void Shell::updateFrameModels(double nowMs)
                           : presetInfo_.origin == PresetKind::Factory ? std::string_view("FACTORY")
                                                                       : std::string_view{}; // INIT says it
         cb.presetChip = presetInfo_.chip;
+        cb.presetKey = presetOwner_->presetKey();
         cb.back = true; // the card replaces the menu buttons: BACK leaves
     }
     if (nowMs - pressedAtMs_ > tk::motionFastMs)
@@ -655,6 +669,9 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     const bool twoTone =
         values_ != nullptr && values_->spec("ui.waveStyle") != nullptr && values_->get("ui.waveStyle", 0) >= 0.5f;
     waveStyle_ = twoTone ? WaveStyle::TwoTone : WaveStyle::Standard; // UTILITY › DISPLAY › WAVEFORM STYLE
+    // UTILITY › DISPLAY › SCROLL NAMES, in every theme (ON when the setting is not offered).
+    scrollNames_ = values_ == nullptr || values_->spec("ui.scrollNames") == nullptr ||
+                   values_->get("ui.scrollNames", 0) >= 0.5f;
 
     const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
                                                                                        : theme::palette(state_.skin);
@@ -665,7 +682,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                        std::any_of(closing_.begin(), closing_.end(),
                                    [nowMs](const auto& p) { return p->modal() && nowMs - p->closedMs < tk::motionBaseMs; });
     const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
-    const bool enabled = classic && ! state_.reduceMotion;
+    const bool enabled = scrollNames_ && ! state_.reduceMotion; // REDUCE MOTION holds names at their start
     const bool animate = enabled && ! modal;
     if (restartTrackText_ || ! enabled || tick.step < trackTextLastTick_ || tick.holdSteps != trackTextHoldSteps_ ||
         (animateTrackText_ && trackTextWakeStep_ == kNoTextWake))
@@ -819,7 +836,7 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         return true;
     if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
         return true; // the DSP readout turned on or off, or is due
-    if (stripLive_ && values_ != nullptr && values_->liveSerial() != drawnLiveSerial_)
+    if (stripLive_ && values_ != nullptr && stripLiveSerial() != drawnLiveSerial_)
         return true; // a live value on the strip moved
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;
@@ -977,6 +994,10 @@ void Shell::contextAction(ContextBar::Item item)
             else
                 stepPreset(*this, *src, item == ContextBar::PresetNext ? 1 : -1);
         }
+        break;
+    case ContextBar::PresetKey:
+        if (presetOwner_ != nullptr)
+            presetOwner_->presetKeyPressed();
         break;
     case ContextBar::Bypass: // UI-221: a mode toggle, not a parameter
         state_.bypassMode = ! state_.bypassMode;

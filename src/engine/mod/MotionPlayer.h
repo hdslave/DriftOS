@@ -51,6 +51,7 @@ struct MotionLaneData
     std::uint8_t track = 0;
     params::ParamId dest = kNoDest;
     bool stepped = false; // Enum / Bool destinations: no interpolation
+    std::int8_t midiRow = -1; // midiMotionRow(dest), set by buildMotion: a MIDI row the MIDI stage sends, or −1
     std::span<const MotionPoint> points;
 };
 struct MotionSet
@@ -112,9 +113,10 @@ public:
     int published() const noexcept { return count_; }
     double playheadSteps() const noexcept { return playhead_; }
     std::uint64_t refused() const noexcept { return refused_; }
-    // Track exchange (Engine::exchangeTracks, current scene): what was published for tracks a and b is theirs on the
-    // other lane (the matrix moves the contributions; the scene's new motion sets carry the lanes).
-    void exchangeTracks(int a, int b) noexcept;
+    // Track exchange (Engine::exchangeTracks, current scene): what was published for tracks a and b, their recorded
+    // (live) and taken-over lanes and their MIDI row values are theirs on the other lane (the matrix moves the
+    // contributions; the scene's new motion sets carry the lanes).
+    void exchangeTracks(int scene, int a, int b) noexcept;
 
 private:
     struct Published

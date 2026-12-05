@@ -501,6 +501,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
     feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
+    feedAcc_.runStartPpq = sequencer_.runStart();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
         const auto& a = midi_.clock().anchor();
@@ -644,12 +645,23 @@ void Engine::stepTransport() noexcept
                 else
                     sources_.sample(t).releasePrint();
             }
-    // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes).
+    // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes). At a
+    // switch the old pattern's steps before its frame are routed after this (stepProducers): the mixer and the FX
+    // locks (stepModulation) end their latches at the switch frame, after those steps, also in the block a start
+    // (CONTINUE) plays the old pattern's last steps in. Those steps' ratchet repeats after it do not latch the mixer
+    // again (the FX locks ignore repeats).
     const bool otherPattern = r.switched && (r.sceneChanged || switcher_.previous().pattern != switcher_.state().pattern);
-    if (ctx_.startedThisBlock || ctx_.stoppedThisBlock || otherPattern)
+    if (ctx_.startedThisBlock || ctx_.stoppedThisBlock)
     {
-        mixer_.releaseHolds(ctx_.startedThisBlock || ctx_.stoppedThisBlock ? 0 : r.frame);
+        mixer_.releaseHolds(0);
         fx_.releaseLatches();
+    }
+    if (otherPattern)
+    {
+        mixer_.releaseHoldsAt(r.frame);
+        fxReleaseAt_ = r.frame;
+        perf_.retrig.endLatchesAt(r.frame, std::uint64_t {1} << mix::kLockVolume | std::uint64_t {1} << mix::kLockPan |
+                                               std::uint64_t {1} << mix::kLockSend | std::uint64_t {1} << mix::kLockMute);
     }
     if (r.latched) // mute latch: the mutes of the scene that plays from r.frame (the model follows the event)
         landMutes(r, b.timing.scene);
@@ -748,6 +760,7 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     router_.process();
+    mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     stepMidiFx();
     perf_.afterRouter(router_);
     ribbon_.observe(router_.blockEvents(), pads);
@@ -767,7 +780,8 @@ void Engine::stepModulation() noexcept
             lfos_.params(b.timing.scene, t).useAftertouchMappings)
             aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks | (1u << t));
     ribbon_.publishPadMappings(matrix_, pressure_.held(), aftertouchTracks, pressure_.mappingTimes());
-    seq::applyFxLocks(router_, fx_);
+    seq::applyFxLocks(router_, fx_, fxReleaseAt_);
+    fxReleaseAt_ = -1;
     matrix_.applyBlock(fx_, modSink_);
 }
 

@@ -66,6 +66,8 @@ TEST_CASE("fx live marker: the knob and its strip column show the value the effe
     CHECK(stripTicks(still) == 0);
     CHECK_FALSE(p.fx.shell->dirty(p.fx.now + 1000));
 
+    ++p.fx.values.liveChangesOf["track.volume"]; // the track's heard VOLUME: not on this page
+    CHECK_FALSE(p.fx.shell->dirty(p.fx.now + 1000));
     p.live(100.0f); // moved by a modulation
     CHECK(p.fx.shell->dirty(p.fx.now + 1000)); // the serial changed: a redraw
     const auto& moved = p.fx.settle();

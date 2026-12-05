@@ -22,7 +22,9 @@
 // Rotary focus order: SELECT FX → BYPASS → MASTER | SEND → option cells left to right; push activates.
 //
 // External CLAP and LV2 effects use the slot header and a dedicated controls panel. SELECT PLUGIN opens the
-// effect-only picker. A plug-in with a device editor uses the instrument-sized canvas as its slot page. BACK leaves the slot.
+// effect-only picker; REMOVE PLUGIN (beside it, and in the editor's FX MENU) empties the slot. A plug-in with a device
+// editor uses the instrument-sized canvas as its slot page, with an FX key (SELECT FX) on the context bar's PRESET
+// card (PresetOwner::presetKey) and the slot's other actions in its FX MENU. BACK leaves the slot.
 // Screenless effects use parameter cards. The app supplies each encoder binding in fx.slots.
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
@@ -53,6 +55,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 
 namespace gui::screens
 {
@@ -71,7 +74,7 @@ constexpr RectF kSelectFx {1056, 160, 192, 56}, kBypass {896, 160, 144, 56}, kBu
 constexpr RectF kMixHint {400, 172, 224, 32};
 constexpr RectF kPresets{312, 160, 144, 56};
 constexpr RectF kAssignPlugin{496, 420, 288, 64};
-constexpr RectF kPluginPage{24, 240, 400, 80}, kSelectPlugin{1016, 248, 224, 56};
+constexpr RectF kPluginPage{24, 240, 400, 80}, kSelectPlugin{1016, 248, 224, 56}, kRemovePlugin{776, 248, 224, 56};
 constexpr RectF pluginCard(int column) noexcept
 {
     return {24.0f + 208.0f * static_cast<float>(column), 336, 192, 248};
@@ -161,6 +164,7 @@ public:
         Presets,   // PLUGIN: PRESETS
         PluginPage, // PLUGIN: the encoders' page
         SelectPlugin,
+        RemovePlugin, // PLUGIN: empties the slot (one undo step, as NONE in either picker)
         Mix
     };
 
@@ -214,7 +218,7 @@ public:
         if (editing())
             if (const auto* pv = pluginView(); pv != nullptr && pv->pixels != nullptr && pv->serial != paintedSerial_)
                 return true;
-        if (! editing() && liveShown_ && host_->values().liveSerial() != paintedLive_)
+        if (! editing() && liveShown_ && liveSerialShown() != paintedLive_)
             return true; // a knob's live value moved (polled while this page is shown)
         const auto* v = view();
         const auto* pv = pluginView();
@@ -270,6 +274,8 @@ public:
                 return activateTarget(Target::PluginPage), true;
             if (contains(hitArea(kSelectPlugin), x, y))
                 return host_->open("fx.pluginSelect"), true;
+            if (contains(hitArea(kRemovePlugin), x, y))
+                return removePlugin(), true;
             const auto& specs = shiftPage() ? shiftColumns_ : columns_;
             for (int n = 0; n < kKnobs; ++n)
                 if (specs[static_cast<std::size_t>(n)] != nullptr && contains(pluginCard(n), x, y))
@@ -330,6 +336,16 @@ public:
             return v->slots[static_cast<std::size_t>(slot_)];
         return host_ != nullptr && isPlugin() ? plugin().presets.source : nullptr; // an app without "fx.presets"
     }
+    // The card's FX key (SELECT FX) while the plug-in's own screen fills the page (the header's is not drawn then).
+    std::string_view presetKey() const override
+    {
+        return host_ != nullptr && editing() ? std::string_view{"FX"} : std::string_view{};
+    }
+    void presetKeyPressed() override
+    {
+        if (host_ != nullptr && editing())
+            runTarget(Target::SelectFx);
+    }
 
 private:
     const FxPluginView* pluginView() const noexcept { return host_->viewAs<FxPluginView>("fx.plugin"); }
@@ -350,9 +366,22 @@ private:
             ++n;
         if (canAssignPlugin() || (isPlugin() && fxActive(slot_, mode())))
             ++n;
+        if (isPlugin() && fxActive(slot_, mode()))
+            ++n; // REMOVE PLUGIN
         return n;
     }
     const FxSlotView& slot() const noexcept { return fxSlotOf(view(), slot_); }
+    // What changes when a live value of this page's knobs (either page of the SHIFT tab) may have changed, not a
+    // track's heard VOLUME or PAN.
+    std::uint32_t liveSerialShown() const
+    {
+        std::uint32_t serial = 0;
+        for (const auto* keys : {&slot().columns, &slot().shiftColumns})
+            for (const auto key : *keys)
+                if (! key.empty())
+                    serial += host_->values().liveSerialOf(key);
+        return serial;
+    }
     bool shiftPage() const noexcept { return host_->state().shift && ! strips_[stripIndex_].shiftTab.empty(); }
     FxMode mode() const noexcept
     {
@@ -485,6 +514,8 @@ private:
             return Target::PluginPage;
         if ((canAssignPlugin() || (isPlugin() && fxActive(slot_, mode()))) && i-- == 0)
             return Target::SelectPlugin;
+        if (isPlugin() && fxActive(slot_, mode()) && i-- == 0)
+            return Target::RemovePlugin;
         if (! fxIsInsert(slot_) && ! fxActive(slot_, mode()))
             return Target::Banner;
         return Target::OptionCell;
@@ -607,6 +638,10 @@ private:
             OptionSelector::draw(dl, ctx, kPluginPage, page);
         }
         paintSelectPlugin(dl, ctx, kSelectPlugin);
+        ButtonModel remove;
+        remove.label = "REMOVE PLUGIN";
+        remove.focused = focus_ >= 0 && focusTarget() == Target::RemovePlugin;
+        Button::draw(dl, ctx, kRemovePlugin, remove);
         const auto& sv = slot();
         const auto& keys = shiftPage() ? sv.shiftColumns : sv.columns;
         const auto& specs = shiftPage() ? shiftColumns_ : columns_;
@@ -804,7 +839,7 @@ private:
                 liveDot(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->normalised(live));
         }
         if (liveShown_)
-            paintedLive_ = host_->values().liveSerial();
+            paintedLive_ = liveSerialShown();
     }
 
     // --- input ---
@@ -858,6 +893,13 @@ private:
             focus_ = base + 1;
         activate(focus_);
     }
+    // REMOVE PLUGIN: the slot goes back to NONE, the plug-in's state kept for undo (fx.pluginSelect with no choice).
+    void removePlugin()
+    {
+        editorTouch_ = false;
+        focus_ = 0;
+        host_->command({"fx.pluginSelect", static_cast<int>(slot_), host_->state().trackScope(), -1});
+    }
     void editorMenu()
     {
         ListRequest menu;
@@ -878,6 +920,7 @@ private:
             item(slot_ == FxSlot::Send ? "USE SEND FX" : "USE MASTER FX", Target::Banner);
         if (! fxIsInsert(slot_))
             item(slot_ == FxSlot::Send ? "EDIT MASTER FX" : "EDIT SEND FX", Target::BusPage);
+        item("REMOVE PLUGIN", Target::RemovePlugin); // last: it empties the slot
         menu.onChoose = [this](int, const ListItem& entry) { runTarget(static_cast<Target>(entry.value)); };
         host_->showList(std::move(menu));
     }
@@ -952,6 +995,9 @@ private:
             return;
         case Target::SelectPlugin:
             host_->open("fx.pluginSelect");
+            return;
+        case Target::RemovePlugin:
+            removePlugin();
             return;
         case Target::SelectFx:
             host_->open("fx.select");

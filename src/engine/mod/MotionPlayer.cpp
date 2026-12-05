@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace engine::mod
@@ -47,6 +48,7 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern) // rt-ok: m
             d.track = static_cast<std::uint8_t>(t);
             d.dest = spec->id;
             d.stepped = spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool;
+            d.midiRow = static_cast<std::int8_t>(midiMotionRow(d.dest));
             set->pointStore.push_back(std::move(pts)); // rt-ok: message thread
             d.points = set->pointStore.back();
             set->laneStore.push_back(d); // rt-ok: message thread
@@ -152,10 +154,11 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
         {
             if (live(lane.track, lane.dest) || taken(lane.track, lane.dest))
                 continue; // being recorded or taken over: released below, the knob is heard
-            if (const int row = midiMotionRow(lane.dest); row >= 0)
+            if (const int row = lane.midiRow; row >= 0)
             {
                 const auto t = static_cast<std::size_t>(lane.track & (kTracks - 1));
-                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, midiSteps));
+                const double v =
+                    params::spec(lane.dest).fromNormalised(static_cast<double>(motionValueAt(lane, midiSteps)));
                 midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
                 midiMask_[t] |= 1u << row;
                 continue; // sent by the MIDI stage with the track's triggers, never through the matrix
@@ -261,13 +264,20 @@ bool MotionPlayer::live(int track, params::ParamId dest) const noexcept
     return std::find(slots.begin(), slots.end(), dest) != slots.end();
 }
 
-void MotionPlayer::exchangeTracks(int a, int b) noexcept
+void MotionPlayer::exchangeTracks(int scene, int a, int b) noexcept
 {
     for (int i = 0; i < count_; ++i)
     {
         auto& p = pub_[static_cast<std::size_t>(i)];
         p.track = static_cast<std::uint8_t>(exchangedTrack(p.track, a, b));
     }
+    const auto ia = static_cast<std::size_t>(a & (kTracks - 1)), ib = static_cast<std::size_t>(b & (kTracks - 1));
+    std::swap(live_[ia], live_[ib]); // a move being recorded rests on the track it moved with
+    std::swap(midi_[ia], midi_[ib]);
+    std::swap(midiMask_[ia], midiMask_[ib]);
+    for (auto& t : taken_) // a take-over lasts its pass on the track it moved with (one not yet placed: any scene's)
+        if (t.dest != kNoDest && (! t.placed || t.scene == (scene & (kScenes - 1))))
+            t.track = static_cast<std::uint8_t>(exchangedTrack(t.track, a, b));
 }
 
 } // namespace engine::mod

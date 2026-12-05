@@ -139,6 +139,7 @@ struct UiFeed
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
+    double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
@@ -425,6 +426,7 @@ private:
     int mfxNumNotes_ = 0;
     std::array<std::int32_t, kMidiFxPluginNotes> mfxSwallow_ {};
     int mfxNumSwallow_ = 0;
+    int fxReleaseAt_ = -1; // a pattern switch's frame: the FX LATCH locks end there (stepTransport → stepModulation)
     std::int64_t framesOut_ = 0; // engine frames handed to the device (the MIDI anchor's frame)
     const seq::ChainPlan* chainPlan_ = nullptr;
     const seq::ArrangementPlan* arrangementPlan_ = nullptr;

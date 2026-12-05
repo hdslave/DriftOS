@@ -49,7 +49,8 @@ struct Columns
 {
     float bottom, top, release;
 };
-constexpr Columns kUserColumns {520, 672, 0}, kAtColumns {440, 560, 680};
+// AFTERTOUCH's three value columns: BOTTOM VALUE's heading keeps 24 lpx to TOP VALUE's (at 440 / 560 it kept 8).
+constexpr Columns kUserColumns {520, 672, 0}, kAtColumns {420, 556, 680};
 
 #define APP_PLACE(SET, N) StripSpec{ #SET " \xC2\xB7 " #N, {"ribbon.userBottom", "ribbon.userTop", "", "", "", ""}}
 // AFTERTOUCH SETTING: knob 3 = the place's own RELEASE, knob 4 = the project's AT RELEASE (model/AftertouchLaw.h).
@@ -84,21 +85,25 @@ public:
         dl.fill({kListX, 152, kListW, 48}, p.surface1, tk::radiusM);
         dl.fill({kListX, 192, kListW, 8}, p.surface1);
         draw::hline(dl, kListX, kListX + kListW, 200, p.border);
-        dl.text(kListX + 24, 176, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
+        dl.text(kListX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
                 set_ == kAftertouchMappingBank ? "AFTERTOUCH" : (set_ == 0 ? "USER1" : "USER2"));
         char buf[32];
         std::snprintf(buf, sizeof buf, "%d of %d assigned", count, kPlaces);
-        dl.text(kListX + kListW - 24, 176, Align::Right, TextStyleId::Body, p.text2, buf);
+        dl.text(kListX + kListW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, buf);
         dl.fill({kListX, 200, kListW, 36}, p.surface3);
-        const auto caption = p.hdslave ? TextStyleId::Label : TextStyleId::Caption;
-        dl.text(kListX + 24, 218, Align::Left, caption, p.text2, "#");
         const bool at = set_ == kAftertouchMappingBank;
         const Columns& cols = at ? kAtColumns : kUserColumns;
-        dl.text(kListX + 72, 218, Align::Left, caption, p.text2, "PARAMETER");
-        dl.text(kListX + cols.bottom, 218, Align::Left, caption, p.text2, "BOTTOM VALUE");
-        dl.text(kListX + cols.top, 218, Align::Left, caption, p.text2, "TOP VALUE");
+        // One size for the row of headings: HDSLAVE's is a size up where the widest of them clears the next column
+        // (AFTERTOUCH's three value columns stand closer than USER's two).
+        const auto caption = p.hdslave ? fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption},
+                                                  "BOTTOM VALUE", cols.top - cols.bottom - 16)
+                                       : TextStyleId::Caption;
+        dl.text(kListX + 24, CapMid{218}, Align::Left, caption, p.text2, "#");
+        dl.text(kListX + 72, CapMid{218}, Align::Left, caption, p.text2, "PARAMETER");
+        dl.text(kListX + cols.bottom, CapMid{218}, Align::Left, caption, p.text2, "BOTTOM VALUE");
+        dl.text(kListX + cols.top, CapMid{218}, Align::Left, caption, p.text2, "TOP VALUE");
         if (at)
-            dl.text(kListX + cols.release, 218, Align::Left, caption, p.text2, "RELEASE");
+            dl.text(kListX + cols.release, CapMid{218}, Align::Left, caption, p.text2, "RELEASE");
         const bool bodyFocus = ctx.focus.focused < 0;
         for (int i = 0; i < kPlaces; ++i)
         {
@@ -113,20 +118,22 @@ public:
             }
             char n[4];
             std::snprintf(n, sizeof n, "%d", i + 1);
-            dl.text(row.x + 28, cy, Align::Centre, TextStyleId::Body, p.text2, n);
+            dl.text(row.x + 28, CapMid{cy}, Align::Centre, TextStyleId::Body, p.text2, n);
             if (const auto* spec = targetOf(i))
             {
-                dl.text(row.x + 72, cy, Align::Left, focused ? TextStyleId::BodyStrong : TextStyleId::Body, p.text1,
-                        place(i).path);
+                dl.text(row.x + 72, CapMid{cy}, Align::Left, focused ? TextStyleId::BodyStrong : TextStyleId::Body,
+                        p.text1, place(i).path);
                 format(*spec, place(i).target, bottomOf(i), buf, sizeof buf);
-                dl.text(row.x + cols.bottom, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
+                dl.text(row.x + cols.bottom, CapMid{cy}, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2,
+                        buf);
                 format(*spec, place(i).target, topOf(i), buf, sizeof buf);
-                dl.text(row.x + cols.top, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
+                dl.text(row.x + cols.top, CapMid{cy}, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
                 if (at && releaseText(i, buf, sizeof buf))
-                    dl.text(row.x + cols.release, cy, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
+                    dl.text(row.x + cols.release, CapMid{cy}, Align::Left, TextStyleId::Body,
+                            focused ? p.text1 : p.text2, buf);
             }
             else
-                dl.text(row.x + 72, cy, Align::Left, TextStyleId::Body, p.text3,
+                dl.text(row.x + 72, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3,
                         "\xE2\x80\x94 empty \xC2\xB7 push to assign");
             dl.text(row.x + kListW - 24, cy, Align::Centre, TextStyleId::Title, p.text3, "\xE2\x80\xBA");
         }

@@ -11,6 +11,12 @@
 #include "gui/screens/utility/SettingsColumns.h"
 #include "params/Params.h"
 #include "snapshot/Snapshot.h"
+#include "snapshot/TextAudit.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <cstdio>
+#include <cstdlib>
 
 #include <map>
 #include <memory>
@@ -65,9 +71,22 @@ public:
         v = it->second;
         return true;
     }
-    std::uint32_t liveSerial() const override { return liveChanges; }
+    // liveChanges moves every key's serial; liveChangesOf[key] that key's alone (and, as in the app, the whole one).
+    std::uint32_t liveSerial() const override
+    {
+        std::uint32_t sum = liveChanges;
+        for (const auto& [key, n] : liveChangesOf)
+            sum += n;
+        return sum;
+    }
+    std::uint32_t liveSerialOf(std::string_view key) const override
+    {
+        const auto it = liveChangesOf.find(key);
+        return liveChanges + (it != liveChangesOf.end() ? it->second : 0u);
+    }
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;
+    std::map<std::string, std::uint32_t, std::less<>> liveChangesOf;
 
 private:
     static std::uint16_t scopeOf(const params::ParamSpec& p, std::uint16_t scope) noexcept
@@ -111,6 +130,69 @@ inline void homeTracks(gui::UiState& s)
     }
 }
 
+// Layout work's wider measure (TextAudit.h): with SNAPSHOT_TEXT_AUDIT=<file> in the environment every frame a
+// ShellFixture settles is measured into <file>, each distinct text once, with the test that drew it, and the texts
+// that meet in a frame into <file>.pairs. And with
+// SNAPSHOT_TEXT_AUDIT_THEME=<THEME's value> (0 DARK … 3 SP-16 CLASSIC) those frames are drawn in that theme, whatever
+// the test set: against() then compares nothing and writes no frame, and checks of a test's own on a theme's look
+// may fail, which such a run does not look at.
+class SuiteTextAudit
+{
+public:
+    static SuiteTextAudit* get()
+    {
+        static SuiteTextAudit audit;
+        return audit.file_ != nullptr ? &audit : nullptr;
+    }
+    bool forcesSkin() const noexcept { return forced_; }
+    gui::theme::Skin skin() const noexcept { return skin_; }
+    void frame(std::string_view screen, const gui::DrawList& dl)
+    {
+        const auto test = Catch::getResultCapture().getCurrentTestName();
+        textaudit::rows(file_, atlas_, screen, dl, test, &seen_);
+        std::fflush(file_);
+        if (pairs_ != nullptr)
+        {
+            textaudit::pairs(pairs_, atlas_, screen, dl, test, &seen_);
+            std::fflush(pairs_);
+        }
+    }
+
+private:
+    SuiteTextAudit()
+    {
+        const char* path = std::getenv("SNAPSHOT_TEXT_AUDIT");
+        std::string error;
+        if (path == nullptr || ! atlas_.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", textaudit::kScale, error))
+            return;
+        if (const char* theme = std::getenv("SNAPSHOT_TEXT_AUDIT_THEME"))
+        {
+            forced_ = true;
+            skin_ = gui::theme::skinFromPreference(static_cast<float>(std::atoi(theme)));
+        }
+        file_ = std::fopen(path, "w");
+        if (file_ == nullptr)
+            return;
+        textaudit::header(file_);
+        pairs_ = std::fopen((std::string(path) + ".pairs").c_str(), "w"); // the texts that meet, beside it
+        if (pairs_ != nullptr)
+            textaudit::pairsHeader(pairs_);
+    }
+    ~SuiteTextAudit()
+    {
+        if (file_ != nullptr)
+            std::fclose(file_);
+        if (pairs_ != nullptr)
+            std::fclose(pairs_);
+    }
+    std::FILE* file_ = nullptr;
+    std::FILE* pairs_ = nullptr;
+    gui::GlyphAtlas atlas_;
+    std::unordered_set<std::string> seen_;
+    bool forced_ = false;
+    gui::theme::Skin skin_ = gui::theme::Skin::Dark;
+};
+
 struct ShellFixture
 {
     gui::ScreenRegistry screens;
@@ -150,12 +232,17 @@ struct ShellFixture
     ShellFixture& operator= (const ShellFixture&) = delete;
     gui::DrawList& settle(int frames = 2)
     {
+        auto* audit = SuiteTextAudit::get();
+        if (audit != nullptr && audit->forcesSkin())
+            shell->state().skin = audit->skin();
         for (int i = 0; i < frames; ++i)
         {
             now += 1000;
             dl.clear();
             shell->frame(dl, now);
         }
+        if (audit != nullptr)
+            audit->frame(shell->current().id, dl);
         return dl;
     }
     // Renders the settled frame and compares it with golden `name`; true = pixel-identical.
@@ -166,6 +253,8 @@ struct ShellFixture
         if (! loadGolden(name, golden, error))
             return Diff {-1, 0, 0, -1, -1};
         const auto& mine = settle();
+        if (const auto* audit = SuiteTextAudit::get(); audit != nullptr && audit->forcesSkin())
+            return Diff {}; // drawn in the audit's theme: there is no reference for it, and none is written
         const auto d = compare(render(golden), render(mine), name);
         if (! d.same())
             writeDl(mine, std::string(APP_ARTIFACT_DIR) + "/" + std::string(name) + "-v2.dl");

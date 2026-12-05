@@ -103,7 +103,8 @@ public:
             {
                 dl.fill(r, theme::withOpacity(p.bg, 0.55f));
                 dl.fill({kBody.right() - 144, kBody.y + 16, 128, 32}, p.warn, tk::radiusS);
-                dl.text(kBody.right() - 80, kBody.y + 32, Align::Centre, TextStyleId::Label, p.onAccent, "BYPASSED");
+                dl.text(kBody.right() - 80, CapMid{kBody.y + 32}, Align::Centre, TextStyleId::Label, p.onAccent,
+                        "BYPASSED");
             }
             return;
         }

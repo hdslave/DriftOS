@@ -69,9 +69,14 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     // Caption in Label, Caption when it would reach the mod dot / lock glyph room or the FINE flag. The Classic
     // geometry sets it in Body a little lower and marks a lockable parameter by the mod ink instead of the dot; HDSLAVE
     // sets it as large as the column allows (controlLabelStyle).
-    const float captionRoom = 2 * halfRoom - (c.fine && ! c.disabled ? 2 * 48.0f : 2 * 24.0f);
+    const bool fineFlag = c.fine && ! c.disabled;
+    const float captionRoom = 2 * halfRoom - (fineFlag ? 2 * 48.0f : 2 * 24.0f);
+    // HDSLAVE beside the FINE flag: the largest size that stays clear of it (TRIGGER MODE ran under the flag).
     const auto captionStyle =
-        p.hdslave ? controlLabelStyle(ctx, s.label, L::columnW - (c.locked ? 40.0f : 0.0f))
+        p.hdslave && fineFlag
+            ? fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
+                       s.label, captionRoom)
+        : p.hdslave ? controlLabelStyle(ctx, s.label, L::columnW - (c.locked ? 40.0f : 0.0f))
         : p.classic
             ? fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
             : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
@@ -88,9 +93,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     if (c.locked) // 12 lpx lock glyph after the caption
         glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, captionY - 5.5f,
                     12, p.mod);
-    if (c.fine && ! c.disabled)
-        dl.text(cx + halfRoom - 8, classic ? captionY : L::columnCaptionY, Align::Right, TextStyleId::Caption, p.accent,
-                "FINE");
+    if (fineFlag) // on the caption's line
+        dl.text(cx + halfRoom - 8, captionY, Align::Right, TextStyleId::Caption, p.accent, "FINE");
 
     char buf[32];
     const int len = c.valueText.empty()

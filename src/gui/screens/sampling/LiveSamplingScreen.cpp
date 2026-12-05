@@ -118,7 +118,8 @@ public:
         {
             constexpr RectF badge {1052, 164, 120, 24};
             dl.fill(badge, theme::withOpacity(p.warn, 0.16f), tk::radiusXs);
-            dl.text(badge.x + badge.w / 2, badge.y + 12, Align::Centre, TextStyleId::Caption, p.warn, "UNSAVED TAKE");
+            dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption, p.warn,
+                    "UNSAVED TAKE");
         }
         TakeStrip::draw(dl, ctx, takeModel(f));
         WaveformEditor::drawZoomGauge(dl, ctx, WaveformEditor::kGaugeX, WaveformEditor::kGaugeY, 0);

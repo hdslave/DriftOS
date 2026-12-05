@@ -623,3 +623,46 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
         cmds.begin(), cmds.end(), [&](const DrawCmd& d)
         { return d.op == DrawCmd::Op::Fill && d.argb == gui::theme::withOpacity(gui::tokens::elevation2Shadow, 1); }));
 }
+
+TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; OFF shortens long names",
+          "[snapshot][theme]")
+{
+    const auto* s = gui::screens::utility::findSetting("ui.scrollNames");
+    REQUIRE(s != nullptr);
+    CHECK(s->column.label == "SCROLL NAMES");
+    CHECK(s->defaultValue == 1.0f);
+    for (const auto skin : {Skin::Hdslave, Skin::Dark, Skin::Light, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = skin;
+        auto& sample = fx.shell->state().tracks[0];
+        sample.name = "Analog percussion overdub from the second rehearsal.wav";
+        const double start = fx.now;
+        const auto frame = [&](double elapsed) -> const gui::DrawList&
+        {
+            fx.dl.clear();
+            fx.shell->frame(fx.dl, start + elapsed);
+            return fx.dl;
+        };
+        const auto* title = textCmd(frame(0), sample.name);
+        REQUIRE(title != nullptr); // whole, clipped to the tile
+        CHECK(title->textClip.active());
+        CHECK(title->marquee);
+        CHECK(title->scrollPixels == 0); // the hold at the start
+        title = textCmd(frame(1801), sample.name);
+        REQUIRE(title != nullptr);
+        CHECK(title->scrollPixels > 0);
+        CHECK(fx.dl.scrollingText());
+
+        fx.values.set("ui.scrollNames", 0, 0); // OFF: shortened in the middle, still
+        const auto& off = frame(1900);
+        CHECK(textCmd(off, sample.name) == nullptr);
+        CHECK_FALSE(off.scrollingText());
+        CHECK(std::any_of(off.commands().begin(), off.commands().end(), [&](const DrawCmd& c) {
+            const auto t = off.textOf(c);
+            return c.op == DrawCmd::Op::Text && t.starts_with("An") && t.ends_with(".wav") &&
+                   t.find("\xE2\x80\xA6") != t.npos;
+        }));
+    }
+}

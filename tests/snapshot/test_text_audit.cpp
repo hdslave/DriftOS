@@ -1,0 +1,95 @@
+// A measuring aid for layout work (hidden: run it by its tag, `tests_snapshot '[text-audit]'`): every text of every
+// registered screen and popup, in each skin at the unit's 800 × 480, with the panel it stands on, how far its ink is
+// from that panel's centre and how much room it keeps, written as <artifacts>/text-audit-<skin>.tsv (TextAudit.h has
+// the columns). It checks only that the atlas loads; the numbers are for a person to read.
+//
+// The states this test does not open (a loaded effect, a long name, a dialog) are in the other tests: run the whole
+// suite with SNAPSHOT_TEXT_AUDIT set (Fixture.h) to measure every frame they settle.
+#include "snapshot/Fixture.h"
+#include "snapshot/TextAudit.h"
+
+#include "gui/render/GlyphAtlas.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <cstdio>
+#include <string>
+
+TEST_CASE("snapshot.text audit: where every text stands on its panel", "[.][text-audit]")
+{
+    using gui::theme::Skin;
+    gui::GlyphAtlas atlas;
+    std::string error;
+    REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", snapshot::textaudit::kScale, error));
+    const std::pair<Skin, std::string_view> skins[] = {
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::Hdslave, "hdslave"}, {Skin::Classic, "classic"}};
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::PopupRegistry popups;
+    gui::screens::registerAll(screens, bodies);
+    gui::screens::registerPopups(popups);
+    for (const auto& [skin, name] : skins)
+    {
+        const auto path = std::string(APP_ARTIFACT_DIR) + "/text-audit-" + std::string(name) + ".tsv";
+        std::FILE* f = std::fopen(path.c_str(), "w");
+        REQUIRE(f != nullptr);
+        snapshot::textaudit::header(f);
+        for (const auto& spec : screens.all())
+        {
+            snapshot::ShellFixture fx;
+            fx.shell->state().skin = skin;
+            if (spec.id != "home" && ! fx.shell->open(spec.id))
+                continue;
+            snapshot::textaudit::rows(f, atlas, spec.id, fx.settle());
+        }
+        for (const auto& spec : popups.all())
+        {
+            snapshot::ShellFixture fx;
+            fx.shell->state().skin = skin;
+            if (! fx.shell->open(spec.id))
+                continue;
+            const auto& dl = fx.settle();
+            snapshot::textaudit::rows(f, atlas, "popup-" + std::string(spec.id), dl);
+            snapshot::writePpm(snapshot::render(dl, 800, 480), std::string(APP_ARTIFACT_DIR) + "/theme-" +
+                                                                   std::string(name) + "-popup-" +
+                                                                   std::string(spec.id) + ".ppm");
+        }
+        std::fclose(f);
+    }
+}
+
+// No text may stand on another: every registered screen and popup as it opens, in each theme. (The states a screen
+// reaches later are measured by hand: SNAPSHOT_TEXT_AUDIT, Fixture.h.)
+TEST_CASE("snapshot.text: no two texts share pixels on any screen or popup", "[snapshot]")
+{
+    using gui::theme::Skin;
+    gui::GlyphAtlas atlas;
+    std::string error;
+    REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", snapshot::textaudit::kScale, error));
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::PopupRegistry popups;
+    gui::screens::registerAll(screens, bodies);
+    gui::screens::registerPopups(popups);
+    int frames = 0;
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic})
+    {
+        const auto check = [&](std::string_view id, bool popup)
+        {
+            snapshot::ShellFixture fx;
+            fx.shell->state().skin = skin;
+            if (id != "home" && ! fx.shell->open(id))
+                return; // a screen that needs a context the fixture lacks
+            std::string first;
+            const int overlapping = snapshot::textaudit::pairs(nullptr, atlas, id, fx.settle(), {}, nullptr, &first);
+            CAPTURE(static_cast<int>(skin), id, popup, first);
+            CHECK(overlapping == 0);
+            ++frames;
+        };
+        for (const auto& spec : screens.all())
+            check(spec.id, false);
+        for (const auto& spec : popups.all())
+            check(spec.id, true);
+    }
+    CHECK(frames > 300); // the check looked at the screens (about 110 a theme)
+}

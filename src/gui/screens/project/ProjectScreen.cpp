@@ -99,10 +99,11 @@ void panelTitle(DrawList& dl, const UiContext& ctx, std::string_view title, std:
     dl.fill(kTitle, p.surface2, tk::radiusM);
     dl.fill({kTitle.x, kTitle.y + kTitle.h - 8, kTitle.w, 8}, p.surface2);
     draw::hline(dl, kTitle.x, kTitle.x + kTitle.w, kTitle.y + kTitle.h, p.border);
-    dl.text(kTitle.x + 24, kTitle.y + kTitle.h / 2, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title,
-            p.text1, title);
+    dl.text(kTitle.x + 24, CapMid{kTitle.y + kTitle.h / 2}, Align::Left,
+            p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, title);
     if (! right.empty())
-        dl.text(kTitle.x + kTitle.w - 24, kTitle.y + kTitle.h / 2, Align::Right, TextStyleId::Body, p.text2, right);
+        dl.text(kTitle.x + kTitle.w - 24, CapMid{kTitle.y + kTitle.h / 2}, Align::Right, TextStyleId::Body, p.text2,
+                right);
 }
 
 // The name dialog of project.md "SAVE AS and name dialogs".
@@ -401,11 +402,12 @@ public:
                    summary_.view());
         dl.fill({16, 200, 1248, 48}, p.surface3);
         const auto caption = p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption;
-        dl.text(56, 224, Align::Left, caption, byName ? p.text1 : p.text2, byName ? "NAME \xE2\x8C\x84" : "NAME");
-        dl.text(716, 224, Align::Left, caption, byName ? p.text2 : p.text1,
+        dl.text(56, CapMid{224}, Align::Left, caption, byName ? p.text1 : p.text2,
+                byName ? "NAME \xE2\x8C\x84" : "NAME");
+        dl.text(716, CapMid{224}, Align::Left, caption, byName ? p.text2 : p.text1,
                 byName ? "MODIFIED" : "MODIFIED \xE2\x8C\x84");
-        dl.text(956, 224, Align::Left, caption, p.text2, "SCENES");
-        dl.text(1116, 224, Align::Left, caption, p.text2, "LOCATION");
+        dl.text(956, CapMid{224}, Align::Left, caption, p.text2, "SCENES");
+        dl.text(1116, CapMid{224}, Align::Left, caption, p.text2, "LOCATION");
         if (rows_.empty())
         {
             dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text3,
@@ -439,25 +441,26 @@ public:
                 const float openWidth = open ? ctx.measure(TextStyleId::Body, openLabel) + 16 : 0;
                 name = TrackTile::middleTruncate(name, 716 - 56 - 16 - openWidth, style, ctx.measure, fit, sizeof fit);
             }
-            dl.text(56, cy, Align::Left, style, disabled ? p.text3 : (open ? p.accent : p.text1), name);
+            dl.text(56, CapMid{cy}, Align::Left, style, disabled ? p.text3 : (open ? p.accent : p.text1), name);
             if (open)
             {
                 const float w = ctx.measure ? ctx.measure(style, name) : 9.0f * static_cast<float>(name.size());
-                dl.text(56 + w + 16, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent, openLabel);
+                dl.text(56 + w + 16, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent,
+                        openLabel);
             }
-            dl.text(716, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, r.modified);
+            dl.text(716, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, r.modified);
             scenes_.format("%d", r.scenes);
-            dl.text(956, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, scenes_.view());
+            dl.text(956, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, scenes_.view());
             if (r.external || r.v1)
             {
                 const std::string_view badge =
                     r.location.empty() ? std::string_view("USB") : std::string_view(r.location);
                 const float w = std::max(48.0f, (ctx.measure ? ctx.measure(TextStyleId::Caption, badge) : 24.0f) + 16);
                 dl.fill({1116, y + 11, w, 22}, p.surface3, tk::radiusXs);
-                dl.text(1116 + w / 2, y + 23, Align::Centre, TextStyleId::Caption, p.text1, badge);
+                dl.text(1116 + w / 2, CapMid{y + 22}, Align::Centre, TextStyleId::Caption, p.text1, badge);
             }
             else
-                dl.text(1116, cy, Align::Left, TextStyleId::Body, p.text3, "Internal");
+                dl.text(1116, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, "Internal");
         }
         // Scrollbar (UID-904): thumb over a 300 lpx track at x 1256.
         const float frac = std::min(1.0f, static_cast<float>(kVisible) / static_cast<float>(rows_.size()));

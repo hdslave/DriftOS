@@ -1,10 +1,11 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
 // default data — the SAMPLE chain with FX1 / FX2 / FX3 NONE, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
-// card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC.
+// card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC. A long FX name on its card.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Touch.h"
 #include "gui/widgets/Meter.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/ModuleCard.h"
 #include "params/Display.h"
 
@@ -13,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 TEST_CASE("snapshot.track_menu: TRACK MENU matches its reference frame", "[snapshot]")
 {
@@ -284,4 +287,92 @@ TEST_CASE("snapshot.track_menu: an own name with its sample's name after it, and
         }
     CHECK(own);
     CHECK(sample);
+}
+
+TEST_CASE("snapshot.track_menu: a long FX name keeps FX1 in place and stays inside its card", "[snapshot]")
+{
+    const gui::TextMeasure measure = &snapshot::measure;
+    gui::FocusState focus;
+    gui::ModuleCardModel m;
+    m.slot = 1;
+    m.compact = true;
+    m.thumb = gui::ModuleCardModel::Thumb::Effect;
+    const std::string_view title = "FX1 : hdslave Cortex Filter Deluxe";
+    m.title = title;
+    m.nameAt = 6;
+    const auto card = gui::ModuleCard::rect(m.slot, m.compact);
+    struct Drawn
+    {
+        std::string text;
+        gui::DrawCmd cmd;
+    };
+    const auto texts = [](const gui::DrawList& dl)
+    {
+        std::vector<Drawn> out;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text)
+                out.push_back({std::string(dl.textOf(c)), c});
+        return out;
+    };
+
+    SECTION("SCROLL NAMES OFF: the name is shortened in the room after FX1")
+    {
+        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Classic), measure, 0, focus};
+        gui::DrawList dl;
+        gui::ModuleCard::draw(dl, ctx, m);
+        const auto t = texts(dl);
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].text == "FX1 : ");
+        CHECK(t[0].cmd.align == gui::Align::Left);
+        CHECK(t[0].cmd.rect.x > card.x);
+        CHECK(t[1].text != "hdslave Cortex Filter Deluxe");
+        CHECK(t[1].text.find("\xE2\x80\xA6") != std::string::npos); // shortened in the middle
+        CHECK(t[1].cmd.rect.x == t[0].cmd.rect.x + measure(t[0].cmd.style, "FX1 : "));
+        CHECK(t[1].cmd.rect.x + measure(t[1].cmd.style, t[1].text) <= card.right());
+    }
+    SECTION("SCROLL NAMES ON: the name scrolls inside the card in HDSLAVE; FX1 stays put")
+    {
+        std::uint64_t wake = ~std::uint64_t {0};
+        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Hdslave), measure, 0, focus, 0, 36, 0.625f, &wake};
+        ctx.scrollNames = true;
+        gui::DrawList dl;
+        gui::ModuleCard::draw(dl, ctx, m);
+        auto t = texts(dl);
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].text == "FX1 : ");
+        CHECK_FALSE(t[0].cmd.marquee);
+        CHECK(t[1].text == "hdslave Cortex Filter Deluxe");
+        CHECK(t[1].cmd.marquee);
+        CHECK(t[1].cmd.textClip.left == t[1].cmd.rect.x);
+        CHECK(t[1].cmd.textClip.right <= card.right());
+        CHECK(t[1].cmd.scrollPixels == 0); // still at the start through the hold
+        ctx.trackTextStep = 36 + 20;
+        dl.clear();
+        gui::ModuleCard::draw(dl, ctx, m);
+        t = texts(dl);
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].cmd.rect.x == card.x + gui::tokens::space[2]);
+        CHECK(t[1].cmd.scrollPixels == 20);
+    }
+    SECTION("a name that shows whole in the card stays one still, centred title")
+    {
+        // TAPE ECHO is 131.25 lpx: inside the card's 139, though past a 12 lpx edge's 131.
+        for (const std::string_view fits : {"FX1 : DELAY", "FX1 : TAPE ECHO"})
+        {
+            CAPTURE(fits);
+            m.title = fits;
+            std::uint64_t wake = ~std::uint64_t {0};
+            gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Hdslave), measure, 0, focus, 40, 36, 0.625f,
+                               &wake};
+            ctx.scrollNames = true;
+            gui::DrawList dl;
+            gui::ModuleCard::draw(dl, ctx, m);
+            const auto t = texts(dl);
+            REQUIRE(t.size() == 1);
+            CHECK(t[0].text == fits);
+            CHECK(t[0].cmd.align == gui::Align::Centre);
+            CHECK_FALSE(t[0].cmd.marquee);
+            CHECK(measure(t[0].cmd.style, fits) <= card.w - 16); // whole inside the card
+        }
+    }
 }

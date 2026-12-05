@@ -1,6 +1,8 @@
 // Text placement (DrawList.h, the mockups' dominant-baseline="middle"): a text command's y is the centre of the
 // x-height — the alphabetic baseline sits half the x-height below it. Checked on the pixels of the soft backend for
 // every style: the ink of "x" is centred on y within a pixel. Ported from v1 tests/unit/render/test_text_baseline.cpp.
+// A text placed by CapMid has the middle of its capitals on y instead: the ink of "H" is centred on it, at both
+// atlas scales.
 #include "unit/gui/RenderFixtures.h"
 #include "gui/render/GlyphAtlas.h"
 #include "gui/render/Renderer.h"
@@ -48,6 +50,47 @@ TEST_CASE("render text: the soft backend centres the x-height on the command's y
             const double centre = (top + bottom) * 0.5;
             CHECK(std::abs(centre - 300.0) <= 1.0);
             CHECK(std::abs((bottom - top) - static_cast<double>(m.xHeight)) <= 1.5);
+        }
+    }
+}
+
+TEST_CASE("render text: CapMid centres the capitals on the command's y", "[render][text]")
+{
+    for (const float scale : gui::GlyphAtlas::kScales)
+    {
+        const auto& atlas = rendertest::atlas(scale);
+        const int w = static_cast<int>(1280 * scale), h = static_cast<int>(768 * scale);
+        for (int s = 0; s < static_cast<int>(gui::TextStyleId::Count); ++s)
+        {
+            const auto style = static_cast<gui::TextStyleId>(s);
+            CAPTURE(scale, s);
+            gui::DrawList dl;
+            dl.fill({0, 0, 1280, 768}, 0xFF000000u);
+            dl.text(640, gui::CapMid{300.0f}, gui::Align::Centre, style, 0xFFFFFFFFu, "HHHH");
+            auto r = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+            gui::FrameTiming t;
+            REQUIRE(r->render(dl, t));
+            std::vector<std::uint32_t> px;
+            REQUIRE(r->readPixels(px));
+            double top = -1, bottom = -1;
+            for (int y = 0; y < h; ++y)
+            {
+                int peak = 0;
+                for (int x = 0; x < w; ++x)
+                    peak = std::max(peak, static_cast<int>((px[static_cast<std::size_t>(y * w + x)] >> 8) & 255u));
+                if (peak > 0)
+                {
+                    if (top < 0)
+                        top = y + 1.0 - peak / 255.0;
+                    bottom = y + peak / 255.0;
+                }
+            }
+            REQUIRE(top >= 0);
+            // Glyphs snap to whole pixels: within one of them.
+            CHECK(std::abs((top + bottom) * 0.5 - 300.0 * static_cast<double>(scale)) <= 1.0);
+            // The plain y of the same style puts the same ink higher, by the offset CapMid adds.
+            CHECK(gui::capMidAboveCentre(style) > 0.08f * atlas.metrics(style).sizePx / scale);
+            CHECK(gui::capMidAboveCentre(style) < 0.10f * atlas.metrics(style).sizePx / scale);
         }
     }
 }

@@ -39,16 +39,16 @@ public:
         if (p.hdslave) // the page on a recessed panel, its captions one size up
             draw::plotPanel(dl, p, bounds_, tokens::radiusM);
         const auto caption = p.hdslave ? TextStyleId::ValueS : TextStyleId::Label;
-        dl.text(kCaptionX, kExternal.y + kExternal.h / 2, Align::Left, caption, p.text2, "PROCESSOR");
+        dl.text(kCaptionX, CapMid{kExternal.y + kExternal.h / 2}, Align::Left, caption, p.text2, "PROCESSOR");
         Button::draw(dl, ctx, kExternal, {"EXTERNAL", ButtonStyle::Primary});
-        dl.text(kCaptionX, kLoopState.y + kLoopState.h / 2, Align::Left, caption, p.text2, "SEND/RETURN");
-        dl.text(kLatencyX, kLoopState.y + kLoopState.h / 2, Align::Left, TextStyleId::Value, loop ? p.text1 : p.warn,
-                loop ? "CONNECTED" : "NOT CONNECTED");
+        dl.text(kCaptionX, CapMid{kLoopState.y + kLoopState.h / 2}, Align::Left, caption, p.text2, "SEND/RETURN");
+        dl.text(kLatencyX, CapMid{kLoopState.y + kLoopState.h / 2}, Align::Left, TextStyleId::Value,
+                loop ? p.text1 : p.warn, loop ? "CONNECTED" : "NOT CONNECTED");
 
-        dl.text(kCaptionX, kMeasure.y + kMeasure.h / 2, Align::Left, caption, p.text2, "LOOP");
+        dl.text(kCaptionX, CapMid{kMeasure.y + kMeasure.h / 2}, Align::Left, caption, p.text2, "LOOP");
         formatLatency();
-        dl.text(kLatencyX, kMeasure.y + kMeasure.h / 2, Align::Left, TextStyleId::Value, loop ? p.text1 : p.text3,
-                std::string_view(text_, static_cast<std::size_t>(textLen_)));
+        dl.text(kLatencyX, CapMid{kMeasure.y + kMeasure.h / 2}, Align::Left, TextStyleId::Value,
+                loop ? p.text1 : p.text3, std::string_view(text_, static_cast<std::size_t>(textLen_)));
         Button::draw(dl, ctx, kMeasure, {"MEASURE", ButtonStyle::Plain, ! loop});
         dl.text(kCaptionX, 520, Align::Left, TextStyleId::Body, p.text3,
                 loop ? "The send goes through the analog filter; its return replaces the signal."

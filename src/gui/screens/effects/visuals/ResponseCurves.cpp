@@ -108,7 +108,7 @@ public:
         zoneBox(dl, p, zone_);
         freqGrid(dl, p, x0(), x1(), zone_.y, zone_.bottom());
         hline(dl, x0(), x1(), zeroY(), p.borderStrong);
-        dl.text(x0() - 4, zeroY(), Align::Right, TextStyleId::Caption, p.text3, "0");
+        dl.text(x0() - 4, CapMid{zeroY()}, Align::Right, TextStyleId::Caption, p.text3, "0");
         curve_.emit(dl, ink(model_, p), ink(model_, p, 0.12f));
         static constexpr std::string_view numbers[VisualModel::kMaxBands] = {"1", "2", "3", "4", "5"};
         for (int b = 0; b < bands(model_); ++b)
@@ -117,7 +117,7 @@ public:
             const float hx = logX(band.freqHz, x0(), x1()), hy = zeroY() - clampDb(band.gainDb * 0.5f) * 3.2f;
             dl.fill({hx - 12, hy - 12, 24, 24}, theme::withOpacity(p.surface3, model_.opacity), 12);
             dl.stroke({hx - 12, hy - 12, 24, 24}, ink(model_, p), 2, 12);
-            dl.text(hx, hy + 1, Align::Centre, TextStyleId::Caption, p.text1, numbers[b]);
+            dl.text(hx, CapMid{hy}, Align::Centre, TextStyleId::Caption, p.text1, numbers[b]);
         }
     }
 

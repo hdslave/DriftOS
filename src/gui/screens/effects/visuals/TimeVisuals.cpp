@@ -6,6 +6,7 @@
 //     16 % fill.
 #include "gui/screens/effects/visuals/VisualDraw.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <cmath>
@@ -94,7 +95,10 @@ public:
         const float bright = 1 - 0.5f * std::clamp(model_.damping, 0.0f, 1.0f); // damping darkens the tail
         tail_.emit(dl, ink(model_, p, bright), ink(model_, p, 0.16f));
         dl.text(x0, zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3, "DRY");
-        dl.text(preX_ + 8, zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3, "PRE DELAY");
+        // After its mark, and clear of DRY while the pre-delay is short.
+        const float dryW = ctx.measure ? ctx.measure(TextStyleId::Caption, "DRY") : 30.0f;
+        dl.text(std::max(preX_ + 8, x0 + dryW + 12), zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3,
+                "PRE DELAY");
     }
 
 private:

@@ -12,6 +12,7 @@
 #include "gui/core/Feeds.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -42,6 +43,9 @@ struct ModuleCardModel
     int slot = 0;
     bool compact = false;
     std::string_view title{};
+    // title[nameAt…] is a name ("FX1 : <effect>", "PLUGIN : <plug-in>"); 0 = none. When the title is wider than the
+    // card, the part before it stays put and the name is shortened or scrolls in the room left, as a sample name does.
+    std::size_t nameAt = 0;
     Thumb thumb = Thumb::None;
     std::string_view effect{}; // Thumb::Effect: the slot's effect id ("" / "none" = the ⊘ NONE glyph)
     const IconMotion* motion = nullptr; // Thumb::Effect: the icon's pose (ANIMATED FX ICONS); null = still
@@ -68,6 +72,10 @@ public:
         return {48 + (w + 16) * static_cast<float>(slot), kY, w, kH};
     }
     static void draw(DrawList&, const UiContext&, const ModuleCardModel&);
+    // The card's title centred at y + 22; with `nameAt` (ModuleCardModel) a name too wide for it is shortened or
+    // scrolls after its fixed caption.
+    static void drawTitle(DrawList&, const UiContext&, RectF card, std::string_view title, std::size_t nameAt,
+                          std::uint32_t ink);
     static void connector(DrawList&, const UiContext&, int slotLeft, bool compact = false);
     // 1 lpx dashed outline of `r` (empty slots, BYPASS mode), dash 6 / gap 6.
     static void dashedRect(DrawList&, RectF r, std::uint32_t colour);

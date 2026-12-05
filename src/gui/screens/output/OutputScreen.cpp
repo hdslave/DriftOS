@@ -75,7 +75,7 @@ public:
         // HP (as in HP CUE): HEADPHONES / PHONES do not fit the compact pair's 48 lpx pitch.
         Meter::drawBusPair(dl, ctx, "HP", bus(ctx, "project.headphoneVolume"), "MASTER",
                            bus(ctx, "project.masterVolume"));
-        drawnLiveSerial_ = host_->values().liveSerial();
+        drawnLiveSerial_ = liveStripSerial(host_->values());
     }
 
     bool dirty(double) const override
@@ -88,7 +88,7 @@ public:
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
-        return host_->values().liveSerial() != drawnLiveSerial_; // a heard value moved (the strips' live marks)
+        return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override

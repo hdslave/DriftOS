@@ -72,7 +72,8 @@ void Sequencer::clearSuppress() noexcept
     suppress_.fill(0);
     suppressNext_.fill(0);
     supBase_ = 0;
-    ownSuppress_ = ownFirst_ = 0;
+    ownSuppress_.fill(OwnSuppress {});
+    ownFirst_ = 0;
 }
 
 void Sequencer::advancePass(long long pass) noexcept
@@ -311,6 +312,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         joinFrozen(ctx, timing, rejoin);
     ctxReset_ = rejoin || ctx.startedThisBlock || timing.scene != cur_.scene || timing.pattern != cur_.pattern;
     const Where now = follow(ctx, timing);
+    if (ctx.startedThisBlock)
+        decidedValid_ = false; // a start: SHIFT's steps are taken afresh (a locate breaks the chain at decidedEnd_)
     // The run before a pattern switch, for hits heard before it and taken after it (onLiveHit).
     if (ctx.startedThisBlock || ! ctx.playing)
         hasOlder_ = false;
@@ -346,6 +349,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         }
     if (! playing_)
     {
+        decidedValid_ = false;
         clearSources(); // FOLLOW ACTIONS: stopped, every track is back on its own steps
         fenced_ = false;
         flushOffs(router, 0, true); // stop / pause: every note the sequencer started ends now
@@ -446,6 +450,9 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
 {
     Where w {timing.scene & kSceneMask, timing.pattern & kPatternMask, timing.patternStartPpq, 0, true};
     w.origin = w.start;
+    // A new run plays from the switch's boundary (CONTINUE: a pass that began before it), else from this block's start
+    // (a start edge, a locate), never before its pass (the pre-count).
+    w.runStart = std::max(timing.boundary.has ? timing.boundary.ppq : ctx.ppqStart, w.start);
     // POLYMETER: a start edge on the same pattern (CONTINUE after a pause, play from the top) keeps the phase origin
     // when it is not later than the pass it starts in.
     if (hasPrev_ && ctx.startedThisBlock && w.scene == cur_.scene && w.pattern == cur_.pattern &&
@@ -458,6 +465,7 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
         w.pass = cur_.pass;
         w.first = cur_.first;
         w.origin = cur_.origin;
+        w.runStart = cur_.runStart;
         return w;
     }
     const PatternData* pd = installed(w.scene, w.pattern);
@@ -469,6 +477,7 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
         w.pass = cur_.pass + static_cast<long long>(whole);
         w.first = false;
         w.origin = cur_.origin;
+        w.runStart = cur_.runStart;
     }
     return w;
 }
@@ -477,9 +486,28 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
 {
     const PatternData* pd = installed(w.scene, w.pattern);
     if (pd == nullptr)
+    {
+        decidedValid_ = false;
         return;
+    }
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
+    // MIDI FX SHIFT: each track's steps from where the segment before took them to (decided_), when this one continues it.
+    const bool carry = decidedValid_ && w.scene == decidedScene_ && w.pattern == decidedPattern_ &&
+                       std::fabs(a - decidedEnd_) < kEpsPpq;
+    std::array<double, kTracks> shift {};
+    segMoved_ = 0;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        shift[i] = shiftOf(w, t);
+        segFrom_[i] = a - shift[i];
+        if (carry && decidedSrc_[i] == src_[i] && std::fabs(decided_[i] - segFrom_[i]) > kEpsPpq)
+        {
+            segFrom_[i] = decided_[i]; // the SHIFT moved since
+            segMoved_ = static_cast<std::uint16_t>(segMoved_ | 1u << t);
+        }
+    }
     // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
     const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
     int nLo = static_cast<int>(std::ceil((lo - w.start - swing_ - kStepPpq) / kStepPpq));
@@ -515,9 +543,17 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
             const bool dry = (midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)] >> t & 1u) != 0;
-            const double at = grid + off * offsetPpq + (dry ? 0.0 : early_[static_cast<std::size_t>(t)]);
-            if (at < lo || at >= hi)
+            const double u = grid + off * offsetPpq; // the step without SHIFT
+            double at = u + shift[static_cast<std::size_t>(t)];
+            if ((segMoved_ >> t & 1u) == 0)
+            {
+                if (at < lo || at >= hi)
+                    continue;
+            }
+            else if (u < segFrom_[static_cast<std::size_t>(t)] - kEpsPpq || at >= hi)
                 continue;
+            else
+                at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (current)
             {
                 const long long pass = w.pass + floorDiv(static_cast<long long>(n), len);
@@ -577,6 +613,16 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     }
     if (pd->ownGridMask != 0 || (srcMask_ != 0 && w.scene == srcScene_ && w.pattern == srcPattern_))
         emitOwn(w, *pd, a, b, current, router, frameEnd); // POLYMETER, FOLLOW ACTIONS' track sources
+    for (int t = 0; t < kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        decided_[i] = std::max(segFrom_[i], b - shift[i]);
+        decidedSrc_[i] = src_[i];
+    }
+    decidedEnd_ = b;
+    decidedScene_ = w.scene;
+    decidedPattern_ = w.pattern;
+    decidedValid_ = true;
 }
 
 // ---- recording ----
@@ -743,14 +789,15 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
         return;
     std::swap(suppress_[i], suppress_[j]);
     std::swap(suppressNext_[i], suppressNext_[j]);
-    std::swap(ownSuppressAt_[i], ownSuppressAt_[j]);
-    ownSuppress_ = exchangeBits(ownSuppress_, a, b);
+    std::swap(ownSuppress_[i], ownSuppress_[j]);
+    std::swap(decided_[i], decided_[j]); // what SHIFT took of the steps goes with them
     ownFirst_ = exchangeBits(ownFirst_, a, b);
     if (srcScene_ == static_cast<int>(s)) // FOLLOW ACTIONS: the steps each track plays move with it
     {
         std::swap(src_[i], src_[j]);
         std::swap(srcNext_[i], srcNext_[j]);
         std::swap(srcOrigin_[i], srcOrigin_[j]);
+        std::swap(decidedSrc_[i], decidedSrc_[j]);
         srcMask_ = exchangeBits(srcMask_, a, b);
     }
     for (int k = 0; k < numOffs_; ++k) // the heap orders by time only: renaming tracks keeps it valid

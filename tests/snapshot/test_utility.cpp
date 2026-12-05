@@ -189,7 +189,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
          {"PATTERN QUANTIZE", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
-          "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "MONITOR", "VOLUME", "COUNT IN"}},
+          "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "REC INTO OFF LANE", "MONITOR", "VOLUME", "COUNT IN"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
         {"utility.midi",
@@ -206,7 +206,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "HEADPHONES", "AFS SEND", "AFS RETURN"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TOUCH PANEL CALIBRATION"}},
+          "WAVEFORM STYLE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
@@ -224,7 +224,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS"});
+          List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
+                "SCROLL NAMES"});
 }
 
 namespace
@@ -292,7 +293,7 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
           std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
-                                    "ANIMATED FX ICONS"});
+                                    "ANIMATED FX ICONS", "SCROLL NAMES"});
 }
 
 TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")

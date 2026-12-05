@@ -35,14 +35,14 @@ void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel
                                 : (primary ? (p.hdslave ? p.text1 : p.onAccent)
                                            : (m.style == ButtonStyle::Destructive ? p.rec : p.text1));
     const bool classic = p.classic && ! p.hdslave;
-    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 + (classic ? 1.6f : 1.0f);
+    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
     const auto line = [&](float y, std::string_view text)
     {
         const auto style = controlLabelStyle(ctx, text, r.w);
         char clipped[96];
         if (classic)
             text = TrackTile::middleTruncate(text, r.w - 2 * tk::space[3], style, ctx.measure, clipped, sizeof clipped);
-        dl.text(cx, y, Align::Centre, style, ink, text);
+        dl.text(cx, CapMid{y}, Align::Centre, style, ink, text);
     };
     const float offset = m.line2.empty() ? 0.0f : (p.hdslave ? 11.0f : 9.0f);
     line(cy - offset, m.label);

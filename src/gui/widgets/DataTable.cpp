@@ -24,7 +24,7 @@ void DataTable::drawFrame(DrawList& dl, const UiContext& ctx, const DataTableMod
     {
         const float cx = r.x + c.x + c.w / 2;
         if (c.sub.empty())
-            dl.text(cx, r.y + m.headerH / 2, Align::Centre, caption, p.text2, c.header);
+            dl.text(cx, CapMid{r.y + m.headerH / 2}, Align::Centre, caption, p.text2, c.header);
         else
         {
             dl.text(cx, r.y + m.headerH / 2 - 6, Align::Centre, caption, p.text2, c.header);
@@ -70,8 +70,7 @@ void DataTable::drawTerminal(DrawList& dl, const UiContext& ctx, const DataTable
     const float gapX = half + 28; // the rules stop 28 lpx short of the label
     dl.fill({cx - gapX - 80, cy - 0.5f, 80, 1}, p.borderStrong);
     dl.fill({cx + gapX, cy - 0.5f, 80, 1}, p.borderStrong);
-    dl.text(cx, cy, Align::Centre, TextStyleId::Label, p.text2,
-            m.terminalText);
+    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Label, p.text2, m.terminalText);
 }
 
 void DataTable::cell(DrawList& dl, const DataTableModel& m, const tokens::Palette& p, RectF rr, int c,
@@ -81,8 +80,8 @@ void DataTable::cell(DrawList& dl, const DataTableModel& m, const tokens::Palett
         return;
     const auto& col = m.columns[static_cast<std::size_t>(c)];
     const float x = align == Align::Centre ? rr.x + col.x + col.w / 2 + dx : rr.x + col.x + dx;
-    dl.text(x, rr.y + rr.h / 2, align, strong ? TextStyleId::BodyStrong : TextStyleId::Body, ink != 0 ? ink : p.text1,
-            text);
+    dl.text(x, CapMid{rr.y + rr.h / 2}, align, strong ? TextStyleId::BodyStrong : TextStyleId::Body,
+            ink != 0 ? ink : p.text1, text);
 }
 
 int DataTable::scrollFor(int focused, int first, int n, int visible) noexcept
