@@ -347,7 +347,8 @@ TEST_CASE("intmath: toDouble is static_cast<double> for every 64-bit value", "[b
         {
             const std::int64_t unit = std::int64_t {1} << (shift > 55 ? shift - 55 : 0);
             const std::int64_t v = (std::int64_t {1} << shift) + off * unit;
-            const std::int64_t tie = (std::int64_t {1} << (shift - 53)) / 2; // half a step of the doubles there
+            // Half a step of the doubles there (none up to 2^53, where every integer has its double).
+            const std::int64_t tie = shift > 53 ? (std::int64_t {1} << (shift - 53)) / 2 : 0;
             REQUIRE(same(v));
             REQUIRE(same(-v));
             REQUIRE(same(v + tie));
