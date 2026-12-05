@@ -122,3 +122,160 @@ TEST_CASE("plugin track: the bridge's destructor releases an installed instrumen
     CHECK(node->refs() == 1);
     node->release();
 }
+
+TEST_CASE("Keyboard MIDI reaches the installed instrument in its supported note dialect", "[plugin][keyboard]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const char* id = "test.synth.both";
+    SECTION("CLAP notes and MIDI controllers") {}
+    SECTION("MIDI only") { id = "test.synth.midi"; }
+    SECTION("CLAP only") { id = "test.synth.clap"; }
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), id, Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& inst = node->instance();
+    auto& seen = plugintest::introspect(inst);
+    seen.reset();
+    const bool nativeNotes = inst.noteDialect() == plugin::clap::NoteDialect::Clap;
+    rig.e->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    REQUIRE(node->installInto(*rig.bridge, 0, 2));
+    rig.block();
+    const auto input = [&](std::uint8_t status, std::uint8_t d1, std::uint8_t d2, int frame) {
+        engine::midi_rt::MidiInEvent event;
+        event.size = (status & 0xf0) == 0xd0 ? 2 : 3;
+        event.bytes = {status, d1, d2};
+        rig.e->midi().injectAt(event, static_cast<double>(rig.e->blocks() * engine::kBlockFrames + frame));
+    };
+    std::array<std::int32_t, 8> ids {};
+    for (std::uint8_t i = 0; i < ids.size(); ++i)
+    {
+        input(0x92, 80 + i, 90 + i, i + 5);
+        rig.block();
+        CHECK(seen.lastChannel == 2);
+        CHECK(seen.lastKey == 80 + i);
+        CHECK(seen.lastEventTime == i + 5u);
+        ids[i] = seen.lastNoteId;
+    }
+    CHECK(seen.noteOns == (nativeNotes ? 8 : 0));
+    CHECK(seen.midiNoteOns == (nativeNotes ? 0 : 8));
+    input(0x82, 83, 19, 11);
+    rig.block();
+    if (nativeNotes)
+    {
+        CHECK(seen.lastOffKey == 83);
+        CHECK(seen.lastOffNoteId == ids[3]);
+        CHECK(seen.noteOffs == 1);
+    }
+    else
+        CHECK(seen.midiNoteOffs == 1);
+
+    input(0xe2, 19, 99, 17);
+    input(0xd2, 78, 0, 18);
+    input(0xa2, 85, 50, 19);
+    rig.block();
+    if (inst.acceptsMidi())
+    {
+        CHECK(seen.midiBends == 1);
+        CHECK(seen.lastMidiStatus == 0xa2);
+        input(0xb2, 64, 127, 31);
+        rig.block();
+        CHECK(seen.midiCcs == 1);
+        CHECK(seen.lastEventTime == 31);
+    }
+    else
+        CHECK(seen.expressions == 3);
+    input(0xb2, 120, 0, 40);
+    rig.block();
+    if (nativeNotes)
+        CHECK(seen.chokes == 1);
+    else
+        CHECK(seen.midiCcs == 2);
+    while (! inst.detach())
+        rig.block();
+    node->release();
+}
+
+TEST_CASE("A sustain pedal held down is lifted on a PLUGIN track's instrument when a scene switch leaves it",
+          "[plugin][keyboard]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.both", Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& inst = node->instance();
+    auto& seen = plugintest::introspect(inst);
+    seen.reset();
+    rig.e->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    REQUIRE(node->installInto(*rig.bridge, 0, 2));
+    rig.block();
+    const auto pedal = [&](std::uint8_t value) {
+        engine::midi_rt::MidiInEvent m;
+        m.size = 3;
+        m.bytes = {0xb2, 64, value};
+        rig.e->midi().injectAt(m, static_cast<double>(rig.e->blocks() * engine::kBlockFrames + 3));
+    };
+    const auto liftSeen = [&] {
+        return seen.lastMidiStatus == 0xb2 && seen.lastMidiData1 == 64 && seen.lastMidiData2 == 0;
+    };
+    SECTION("no pedal: nothing is sent")
+    {
+        rig.e->switcher().request(1, 0); // stopped: immediate
+        rig.block();
+        rig.block();
+        REQUIRE(rig.e->switcher().state().scene == 1);
+        CHECK(seen.midiCcs == 0);
+    }
+    SECTION("the pedal is down: lifted on the instrument left")
+    {
+        pedal(127);
+        rig.block();
+        REQUIRE(seen.midiCcs == 1);
+        rig.e->switcher().request(1, 0);
+        rig.block();
+        rig.block();
+        REQUIRE(rig.e->switcher().state().scene == 1);
+        CHECK(seen.midiCcs == 2);
+        CHECK(liftSeen());
+    }
+    SECTION("the pedal's own lift comes in the block of the switch: it still reaches the instrument left")
+    {
+        pedal(127);
+        rig.block();
+        pedal(0); // queued by the MIDI stage, applied after the scene's instruments changed
+        rig.e->switcher().request(1, 0);
+        rig.block();
+        rig.block();
+        REQUIRE(rig.e->switcher().state().scene == 1);
+        CHECK(seen.midiCcs == 2);
+        CHECK(liftSeen());
+    }
+    SECTION("the playing scene is installed again (an edit): the pedal stays down")
+    {
+        pedal(127);
+        rig.block();
+        rig.audio.run([&] { rig.e->activateScene(0); }); // what Engine::installScene does for the current scene
+        rig.block();
+        rig.block();
+        CHECK(seen.midiCcs == 1);
+        CHECK(seen.lastMidiData2 == 127);
+    }
+    SECTION("BYPASS on: the pedal's lift still reaches the plug-in")
+    {
+        pedal(127);
+        rig.block();
+        node->setBypass(true);
+        rig.block();
+        pedal(0);
+        rig.block();
+        rig.block();
+        CHECK(seen.midiCcs == 2);
+        CHECK(liftSeen());
+    }
+    while (! inst.detach())
+        rig.block();
+    node->release();
+}

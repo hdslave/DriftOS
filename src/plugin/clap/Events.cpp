@@ -252,6 +252,12 @@ bool pushNote(InputEvents& out, NoteDialect dialect, std::int16_t port, const en
                                       std::clamp(static_cast<double>(e.value), 0.0, 1.0));
             return out.midi(t, upPort, status(0xd0),
                             static_cast<std::uint8_t>(std::clamp(std::lround(e.value * 127.0f), 0L, 127L)), 0);
+        case NoteKind::PolyPressure:
+            if (dialect == NoteDialect::Clap)
+                return out.expression(CLAP_NOTE_EXPRESSION_PRESSURE, t, -1, port, ch, e.key, e.velocity / 127.0);
+            return out.midi(t, upPort, status(0xa0), e.key, e.velocity);
+        case NoteKind::Program:
+            return dialect == NoteDialect::Midi && out.midi(t, upPort, status(0xc0), e.key, 0);
         case NoteKind::Cc:
             if (dialect == NoteDialect::Clap)
                 return false; // no CLAP counterpart; a plug-in that wants CCs declares the MIDI dialect too

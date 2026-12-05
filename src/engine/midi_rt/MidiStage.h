@@ -3,6 +3,10 @@
 //
 //   step 3  processIn   (MidiInApply.cpp) drain the ports, schedule at arrival + the fixed latency (InQueue), then
 //                       per due event in time order — Appendix A.3:
+//                         a PLUGIN track's IN channel is a keyboard's (pluginInput): keys 0–127 with their
+//                         velocity, pitch bend, CCs (sustain and bank select included), channel / poly pressure and
+//                         program change reach its instrument, CC123 releases and CC120 chokes it; on such a channel
+//                         notes 0–15 trigger no track and CC0 / CC32 select no scene / pattern
 //                         notes 0–15 (any channel) → SAMPLE track n+1; notes 24–72 (mapped channel) → each SAMPLE
 //                         track of the channel at note − 48 (±12 under MASTER TEMPO); Note Off / On vel 0 releases
 //                         the notes the same (port, channel, key) started (NoteRouter::midiOff)
@@ -48,6 +52,7 @@
 #include "engine/midi_rt/OutScheduler.h"
 #include "engine/midi_rt/TxTrack.h"
 #include "engine/notes/NoteEvent.h"
+#include "engine/notes/PluginPlay.h"
 #include "engine/mod/MotionPlayer.h"
 
 #include <array>
@@ -60,6 +65,10 @@ class Engine;
 namespace engine::notes
 {
 struct NoteEvent;
+}
+namespace engine::sources
+{
+class InstrumentSource;
 }
 
 namespace engine::midi_rt
@@ -85,7 +94,7 @@ struct ScalePadHits
     model::TrackType trackType = model::TrackType::Sample;
 };
 
-class MidiStage
+class MidiStage final : public notes::PluginPlaySource
 {
 public:
     static constexpr double kRemoteSelectWaitS = 1.0; // a CC0 waits ≤ 1 s for its CC32 (v2)
@@ -136,6 +145,11 @@ public:
         std::int64_t length = 0;
     };
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
+    // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE4 with the
+    // step's locks, in the playing scene; a held MIDI IN key plays NOTE + its semitones alone, as on a MIDI track.
+    // The velocity is the trigger's own (a step's, a pad's, a key's): VELOCITY, the setting and its step lock, is what
+    // a MIDI track sends.
+    notes::PluginPlay pluginPlay(const notes::NoteEvent& on) const noexcept override;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
     // ---- audio thread ----
@@ -143,6 +157,9 @@ public:
     // (0 = synthetic), its frames and the frames until it is heard (0 = unknown).
     void beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames) noexcept;
     void processIn(const BlockContext& ctx) noexcept; // step 3 (before the transport advances)
+    // Steps 4–5, before a scene switch replaces the track's instrument by another: the sustain pedal a keyboard holds
+    // down on `old` is lifted on it (MidiInApply.cpp).
+    void leaveInstrument(int track, sources::InstrumentSource& old) noexcept;
     void processOut(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept; // step 8 (after the router and the modulation)
     // Tests: an event scheduled at an exact engine frame (as if it arrived with the fixed latency applied).
     void injectAt(const MidiInEvent& e, double frame) noexcept { queue_.schedule(e, frame); }
@@ -181,7 +198,12 @@ private:
     void handle(const DueEvent& d) noexcept;
     void realtime(const DueEvent& d) noexcept;
     void channelMessage(const MidiInEvent& e, int frame) noexcept;
-    void note(const MidiInEvent& e, int frame) noexcept;
+    bool pluginInput(const MidiInEvent& e, int frame) noexcept;
+    void liftPluginPedal(int track, int channel, int port = -1) noexcept;
+    bool pushPedalLift(int track, int channel, int port = 0) noexcept;
+    void retryOwed() noexcept;
+    void releasePluginInput(int track, int port = -1) noexcept;
+    void note(const MidiInEvent& e, int frame, bool instrument) noexcept;
     bool keyboardNote(const MidiInEvent& e, int frame) noexcept; // true: a MIDI / AS-1 track listens on the channel
     void controlChange(int ch, int cc, int value, int frame) noexcept;
     void applyCc(int scene, int track, int cc, int value) noexcept;
@@ -285,6 +307,10 @@ private:
     void sendPolyPressure(const PadOutput& pad, std::uint32_t ports, std::uint8_t value, std::int64_t at) noexcept;
     void easePadPressure(std::uint32_t ports) noexcept;
     std::array<std::uint32_t, kMaxPorts> generation_ {};
+    std::uint32_t changedPorts_ = 0;
+    std::array<std::int8_t, base::kTracks> sustainPort_ {}; // last pedal-down sender per plug-in lane, −1 = up
+    std::array<std::int8_t, base::kTracks> liftOwed_ {};    // a pedal lift a full block refused: its channel, −1 none
+    std::uint16_t allOffOwed_ = 0, chokeOwed_ = 0; // bit t: a PLUGIN track's CC123 / CC120 a full block refused
     int remoteScene_ = -1;
     std::int64_t remoteSceneAt_ = 0;
     float shownTempo_ = 0.0f;

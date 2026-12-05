@@ -140,6 +140,22 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
   that press back past its release. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a
   MIDI track sends.
+- **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127 at
+  their velocity, pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
+  transport stopped or playing. Enable the keyboard's input in **MIDI PORTS** and give it the **INSTRUMENT** role
+  under **CONTROLLERS**. In **UTILITY → MIDI → PROJECT SETTING (MIDI IN)** turn **NOTE/CC** on and set the track's
+  **CHANNEL MAPPING** to the keyboard's channel: track 1 defaults to channel 1, track 2 to channel 2, and so on, and
+  OFF stops it. The instrument decides how many voices sound. On such a channel notes 0–15 trigger no track and CC0 /
+  CC32 select no scene or pattern; a SAMPLE, MIDI or AS-1 track on the same channel still gets its own notes. A held
+  key keeps playing through a scene switch until you let go, and the sustain pedal is lifted on the instrument you
+  leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
+- **Notes on PLUGIN tracks.** A PLUGIN track's steps play notes the way a MIDI track's do: NOTE, up to three more
+  above it (NOTE2–4) and LENGTH. Set them for the track on the **NOTE** card of its TRACK MENU, and for one step by
+  holding the step and turning the knob. A step always plays at its own velocity, and the track's NOTE (60 by default)
+  is the root for its steps, pads and keys. With REC on, the keys you play on a step are recorded as its chord, with
+  the loudest velocity and the length you held them; a pad played in SCALE pad mode is recorded with its note. The
+  notes a MIDI file import writes on the track's steps play too. NOTE2–4 play on pads as well; a MIDI IN key plays
+  alone.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,

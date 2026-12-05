@@ -43,6 +43,11 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
         auto& n = mfxNotes_[static_cast<std::size_t>(i)];
         n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
     }
+    for (int i = 0; i < mfxNumChord_; ++i) // … and their held chord notes
+    {
+        auto& n = mfxChord_[static_cast<std::size_t>(i)];
+        n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
+    }
     sources_.exchangeTracks(a, b);
     stretch_.exchangeLanes(a, b);
     fx_.exchangeInserts(a, b);

@@ -20,6 +20,7 @@
 #include "engine/Engine.h"
 
 #include <algorithm>
+#include <bit>
 #include <climits>
 
 namespace engine
@@ -59,13 +60,23 @@ void Engine::stepMidiFxBegin() noexcept
     c.started = ctx_.startedThisBlock;
     c.stopped = ctx_.stoppedThisBlock || ctx_.hardStopThisBlock || transport_.transport().restartedThisBlock();
     const auto routed = mfx_.beginBlock(c, scene, noteTracks);
-    sources_.setNoteDivert(static_cast<std::uint16_t>(routed & plugins));
+    // A PLUGIN track that leaves its chain (the last MIDI FX removed or bypassed, another TYPE): what the chain still
+    // sounds on its instrument ends now, since the Offs the chain would have sent will not come.
+    const auto chained = static_cast<std::uint16_t>(routed & plugins);
+    for (unsigned left = mfxChained_ & ~static_cast<unsigned>(chained); left != 0; left &= left - 1)
+    {
+        const int t = std::countr_zero(left);
+        midiFxEndPluginNotes(t, 0, true); // the held ones: a note with a length still gets its Off when it is due
+        midiFxForgetChord(t);
+    }
+    mfxChained_ = chained;
+    sources_.setNoteDivert(chained);
     for (int t = 0; t < kTracks; ++t)
         sequencer_.setEarlyShift(t, mfx_.earlySteps(t));
     if (c.stopped)
     {
         midiFxEndPluginNotes(-1, 0);
-        mfxNumSwallow_ = 0;
+        mfxNumSwallow_ = 0; // (the chain keeps its held notes through STOP: mfxChord_ stays for their Offs)
     }
 }
 
@@ -94,7 +105,10 @@ void Engine::stepMidiFx() noexcept
             {
                 mfx_.flushTrack(t);
                 if (type == notes::TrackType::Plugin)
+                {
                     midiFxEndPluginNotes(t, e.frame);
+                    midiFxForgetChord(t); // the flushed chain holds nothing of the track
+                }
                 continue;
             }
             const bool on = e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half;
@@ -115,15 +129,62 @@ void Engine::stepMidiFx() noexcept
                         continue; // a sequencer note's gate: the chain ends its notes itself
                     x.kind = mfx::Off;
                     mfx_.input(x);
+                    int kept = 0; // … and the held chord notes its trigger entered with it (the list stays in order)
+                    for (int i = 0; i < mfxNumChord_; ++i)
+                    {
+                        const auto c = mfxChord_[static_cast<std::size_t>(i)];
+                        if (c.owner != e.noteId || c.track != t)
+                        {
+                            mfxChord_[static_cast<std::size_t>(kept++)] = c;
+                            continue;
+                        }
+                        x.id = c.id;
+                        mfx_.input(x);
+                    }
+                    mfxNumChord_ = kept;
                     continue;
                 }
+                // What the trigger plays, as the direct path does (MidiStage::pluginPlay): NOTE … NOTE4 with the
+                // step's locks. NOTE enters under the trigger's own id (its Off, or its gate, ends it); a further note
+                // gets an id of its own, and one that is held is ended with the trigger's Off (mfxChord_).
+                const auto play = midi_.pluginPlay(e);
                 x.kind = mfx::On;
-                x.vel = static_cast<std::uint8_t>(e.velocity > 0 ? e.velocity : 100);
+                x.vel = static_cast<std::uint8_t>(std::clamp(play.velocity, 1, 127)); // lint-ok: MIDI velocity
                 const std::int64_t gate = fromSeq ? sequencer_.gateFrames(e) : 0;
                 x.len = gate > 0 ? static_cast<std::int32_t>(std::min<std::int64_t>(gate, INT32_MAX)) : -1;
-                if (x.len > 0 && e.noteId != notes::kNoNote && mfxNumSwallow_ < kMidiFxPluginNotes)
-                    mfxSwallow_[static_cast<std::size_t>(mfxNumSwallow_++)] = e.noteId;
-                mfx_.input(x);
+                bool first = true;
+                for (const int key : play.keys)
+                {
+                    if (key < 0)
+                        continue;
+                    x.key = static_cast<std::uint8_t>(key);
+                    if (first)
+                    {
+                        x.id = static_cast<std::uint32_t>(e.noteId);
+                        if (x.len > 0 && e.noteId != notes::kNoNote && mfxNumSwallow_ < kMidiFxPluginNotes)
+                            mfxSwallow_[static_cast<std::size_t>(mfxNumSwallow_++)] = e.noteId;
+                    }
+                    else
+                    {
+                        if (x.len < 0 && mfxNumChord_ == kMidiFxChordNotes)
+                        {
+                            // No room: the oldest held chord note ends first (one whose trigger nothing ends, as the
+                            // touch strip's REPEAT plays).
+                            mfx::Ev old = x;
+                            old.kind = mfx::Off;
+                            old.id = mfxChord_[0].id;
+                            old.track = mfxChord_[0].track;
+                            mfx_.input(old);
+                            std::copy(mfxChord_.begin() + 1, mfxChord_.begin() + mfxNumChord_, mfxChord_.begin());
+                            --mfxNumChord_;
+                        }
+                        x.id = mfx_.newId();
+                        if (x.len < 0)
+                            mfxChord_[static_cast<std::size_t>(mfxNumChord_++)] = {e.noteId, x.id, x.track};
+                    }
+                    first = false;
+                    mfx_.input(x);
+                }
                 continue;
             }
             // MIDI / AS-1
@@ -199,15 +260,16 @@ void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
     if (ev.kind == mfx::Off)
     {
         e.kind = notes::NoteKind::Off;
-        e.semitones = semitonesOf(ev.key);
         for (int i = 0; i < mfxNumNotes_; ++i) // a held note ends on the key it sounds
             if (mfxNotes_[static_cast<std::size_t>(i)].id == ev.id && mfxNotes_[static_cast<std::size_t>(i)].track == ev.track)
             {
                 e.semitones = mfxNotes_[static_cast<std::size_t>(i)].semitones;
                 mfxNotes_[static_cast<std::size_t>(i)] = mfxNotes_[static_cast<std::size_t>(--mfxNumNotes_)];
+                sources_.pushGenerated(e);
                 break;
             }
-        sources_.pushGenerated(e);
+        // An Off for a note that sounds no more (it was played directly and ended when the chain came, or its length
+        // was over) is not sent: its key is not one a note of this trigger sounds on.
         return;
     }
     if (mfxNumNotes_ >= kMidiFxPluginNotes)
@@ -221,12 +283,21 @@ void Engine::midiFxPluginOut(const notes::mfx::Ev& ev) noexcept
                                                            e.semitones, ev.track};
 }
 
-void Engine::midiFxEndPluginNotes(int track, int frame) noexcept
+void Engine::midiFxForgetChord(int track) noexcept
+{
+    int kept = 0;
+    for (int i = 0; i < mfxNumChord_; ++i)
+        if (mfxChord_[static_cast<std::size_t>(i)].track != track)
+            mfxChord_[static_cast<std::size_t>(kept++)] = mfxChord_[static_cast<std::size_t>(i)];
+    mfxNumChord_ = kept;
+}
+
+void Engine::midiFxEndPluginNotes(int track, int frame, bool heldOnly) noexcept
 {
     for (int i = mfxNumNotes_ - 1; i >= 0; --i)
     {
         const auto n = mfxNotes_[static_cast<std::size_t>(i)];
-        if (track >= 0 && n.track != track)
+        if ((track >= 0 && n.track != track) || (heldOnly && n.at != INT64_MAX))
             continue;
         mfxNotes_[static_cast<std::size_t>(i)] = mfxNotes_[static_cast<std::size_t>(--mfxNumNotes_)];
         notes::NoteEvent off {};

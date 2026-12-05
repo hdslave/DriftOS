@@ -64,6 +64,10 @@ public:
     static constexpr int kMaxDue = 256;     // events handed out per block; the rest waits for the next block
 
     void prepare() noexcept { numPending_ = numDue_ = 0; }
+    // After collect(), for a port that changed (detached, re-attached): its Note Ons and sustain-pedal presses still
+    // scheduled or due are dropped. The keys it held on PLUGIN tracks are released at the change, and these would
+    // start what nothing ends. Everything else of the port stays (key-ups, other CCs, clock and transport).
+    void discardPort(int port) noexcept;
     static int latencyFor(int periodFrames) noexcept
     {
         const int p = periodFrames < kBlockFrames ? kBlockFrames : periodFrames;

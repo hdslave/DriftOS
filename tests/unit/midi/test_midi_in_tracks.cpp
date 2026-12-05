@@ -555,3 +555,78 @@ TEST_CASE("recording: a key still held at STOP or REC off records no length; sam
     CHECK(r.events(EngineEvent::Kind::RecordedLength).empty());
     CHECK(r.midi().out().soundingCount() == 0);
 }
+
+TEST_CASE("recording: MIDI IN keys on a PLUGIN track are reported with their pitch, velocity and held length",
+          "[midi-in-tracks][record][keyboard]")
+{
+    Rig r;
+    r.setType(0, TrackType::Plugin);
+    r.e->sequencer().setGateSteps(0, 0, engine::midi_rt::TxTrack {}.length); // what ParamApply gives a note track
+    auto& seq = r.e->sequencer();
+    seq.setRecordArmed(true);
+    seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.play(120.0);
+    while (r.e->transport().ppq() < 4.3 * 0.25) // 0.3 step after step 5's line
+        r.blocks(1);
+    r.events(EngineEvent::Kind::RecordedHit);
+    r.all.clear();
+    noteIn(r, 0, 55, 80);
+    noteIn(r, 0, 72, 100);
+    r.blocks(stepsAt120(2.0));
+    noteIn(r, 0, 55, 0);
+    r.blocks(stepsAt120(1.0));
+    noteIn(r, 0, 72, 0);
+    r.blocks(2);
+    auto hits = r.events(EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 2);
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.semitones < b.semitones; });
+    const int semis[] = {-5, 12}, vels[] = {80, 100};
+    for (std::size_t i = 0; i < hits.size(); ++i)
+    {
+        CHECK(hits[i].origin == EngineEvent::kOriginMidi);
+        CHECK(hits[i].pitched);
+        CHECK(hits[i].semitones == semis[i]);
+        CHECK(hits[i].value == vels[i]);
+        CHECK(hits[i].track == 0);
+        CHECK(hits[i].step == 4);
+    }
+    auto lengths = r.events(EngineEvent::Kind::RecordedLength);
+    REQUIRE(lengths.size() == 2);
+    std::sort(lengths.begin(), lengths.end(), [](const auto& a, const auto& b) { return a.amount < b.amount; });
+    CHECK(lengths[0].amount == Catch::Approx(2.0).margin(0.05));
+    CHECK(lengths[1].amount == Catch::Approx(3.0).margin(0.05));
+}
+
+TEST_CASE("feedback guard: a sustain pedal's lift the unit also sent still reaches a PLUGIN track; its press does not",
+          "[midi-echo][keyboard]")
+{
+    const int value = GENERATE(0, 127);
+    CAPTURE(value);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.ccActive[0] = true; // CC1 P3: CC 64 with each trigger, on CH2
+    tx.ccNumber[0] = 64;
+    tx.ccValue[0] = static_cast<std::uint8_t>(value);
+    midiTrack(r, 1, tx);
+    r.setType(5, TrackType::Plugin);
+    r.midi().setInChannel(5, 2); // a PLUGIN track listening where track 2 sends
+    r.press(1);
+    r.blocks(2);
+    const auto out = r.sent(0xB0); // with the track's bank select
+    const auto pedal = [&](const auto& m) { return m.bytes[1] == 64 && m.bytes[2] == value; };
+    REQUIRE(std::any_of(out.begin(), out.end(), pedal));
+    r.clear();
+    cc(r, 1, 64, value); // the same message comes back in (a synth's soft THRU), or the keyboard's pedal sends it
+    r.blocks(2);
+    CHECK(r.midi().stats().echoes == 1);
+    const auto got = r.heard(5);
+    if (value == 0) // a lift only ends sound: taken
+    {
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].e.kind == NoteKind::Cc);
+        CHECK(got[0].e.key == 64);
+        CHECK(got[0].e.value == 0);
+    }
+    else
+        CHECK(got.empty());
+}

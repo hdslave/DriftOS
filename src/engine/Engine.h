@@ -377,7 +377,8 @@ private:
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
     void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
-    void midiFxEndPluginNotes(int track, int frame) noexcept; // −1 = every track
+    void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
+    void midiFxForgetChord(int track) noexcept;
     void stepModulation() noexcept;
     void stepTracks() noexcept;
     void stepSend() noexcept;
@@ -437,6 +438,17 @@ private:
     int mfxNumNotes_ = 0;
     std::array<std::int32_t, kMidiFxPluginNotes> mfxSwallow_ {};
     int mfxNumSwallow_ = 0;
+    // A PLUGIN track's held chord note in its chain (NOTE2–4 of a pad's press): ended with its trigger's Off.
+    struct MidiFxChordNote
+    {
+        std::int32_t owner = 0;
+        std::uint32_t id = 0;
+        std::uint8_t track = 0;
+    };
+    static constexpr int kMidiFxChordNotes = 64;
+    std::array<MidiFxChordNote, kMidiFxChordNotes> mfxChord_ {}; // oldest first
+    int mfxNumChord_ = 0;
+    std::uint16_t mfxChained_ = 0; // the PLUGIN tracks whose notes their chain played in the last block
     int fxReleaseAt_ = -1; // a pattern switch's frame: the FX LATCH locks end there (stepTransport → stepModulation)
     std::int64_t framesOut_ = 0; // engine frames handed to the device (the MIDI anchor's frame)
     const seq::ChainPlan* chainPlan_ = nullptr;

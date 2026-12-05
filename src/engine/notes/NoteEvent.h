@@ -14,13 +14,18 @@
 //   Choke      stop the sounding note with the voice's 2 ms fade (choke group, panic, mode change)
 //   AllOff     every note of the track off (transport stop, MIDI all-notes-off)
 //   Bend / Pressure / Cc / Expr   per-note or per-channel expression in `value`, for the MIDI / plugin sinks
+//   PolyPressure / Program        MIDI in on a PLUGIN track's channel: a key's pressure (`key`, `velocity`) and a
+//                                 program change (`key` = the program), for the plugin sink
 #pragma once
 
 #include <cstdint>
 
 namespace engine::notes
 {
-enum class NoteKind : std::uint8_t { On, Half, LockOnly, Off, Choke, AllOff, Bend, Pressure, Cc, Expr };
+enum class NoteKind : std::uint8_t
+{
+    On, Half, LockOnly, Off, Choke, AllOff, Bend, Pressure, Cc, Expr, PolyPressure, Program
+};
 enum class NoteSource : std::uint8_t { Pad, Midi, Sequencer, Retrigger, Repeat };
 
 // A step's locks: a view owned by the sender for the whole block (the sequencer's pattern image, the slice-pad bank).

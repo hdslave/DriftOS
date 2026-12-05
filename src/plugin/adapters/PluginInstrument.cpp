@@ -34,7 +34,9 @@ bool PluginInstrument::installInto(engine::bridge::EngineBridge& bridge, int sce
 
 void PluginInstrument::push(const engine::notes::NoteEvent& e) noexcept
 {
-    if (! bypass_.load(std::memory_order_acquire))
+    // BYPASS: no notes. A sustain pedal's lift still reaches it, or it would sustain on when BYPASS ends.
+    const bool pedalLift = e.kind == engine::notes::NoteKind::Cc && e.key == 64 && e.value < 64.0f;
+    if (! bypass_.load(std::memory_order_acquire) || pedalLift)
         instance_->pushNote(e);
 }
 

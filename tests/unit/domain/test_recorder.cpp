@@ -1056,3 +1056,81 @@ TEST_CASE("MOTION RECORD: a move forgotten in one scene ends its lane there thou
     rec.motionFrame(nullptr, 30);
     CHECK(live.back() == std::pair<std::string, bool> {"1 3 track.volume", false});
 }
+
+// A PLUGIN track's steps play their NOTE … NOTE4 (as a MIDI track's): a take keeps its keys, velocity and length.
+TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loudest velocity and longest hold",
+          "[midi-in-tracks]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[2].seq.transpose = 2; // playback adds it to the step, so it is taken off
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    domain::Performer perf(bus, nullptr);
+    REQUIRE(rec.onEvent(key(2, 4, 80, 4, 2), 0, 0)); // E4, G4, C4 on step 5
+    REQUIRE(rec.onEvent(key(2, 4, 100, 7), 0, 0));
+    REQUIRE(rec.onEvent(key(2, 4, 90, 0), 0, 0));
+    REQUIRE(rec.onEvent(key(2, 6, 60, 12), 0, 0)); // C5 alone on step 7
+    const auto& c = cell(bus, 0, 0, 2, 4);
+    CHECK(c.trig == model::Trig::Full);
+    CHECK(c.velocity == 100);
+    CHECK(c.offset == 2); // the first key's timing
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == 58.0); // 60 + 0 − 2
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 4.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note3) == 7.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 0.0); // OFF
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr); // the step's own velocity is what plays
+    CHECK(lockValue(bus, 2, 6, LockSlot::MidiNote) == 70.0);
+    CHECK(rec.onEvent(released(2, 4, 1.9f), 0, 0));
+    CHECK(rec.onEvent(released(2, 4, 0.6f), 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 2.0); // the longest key, in quarter steps
+    CHECK(lockOf(bus, 2, 6, LockSlot::MidiLength) == nullptr); // still held: the track's LENGTH
+    CHECK(rec.recorded() == 4);
+    rec.update(true, false); // STOP: the pass closes
+    CHECK(bus.undoLabel() == "RECORD");
+    REQUIRE(perf.undoRecordingPass()); // SHIFT + REC: one step back
+    CHECK(cell(bus, 0, 0, 2, 4).trig == model::Trig::Off);
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiNote) == nullptr);
+}
+
+TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NOTE on a PLUGIN track only",
+          "[midi-in-tracks]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[2].midi.notes[0] = 48; // NOTE
+    scene.tracks[2].seq.transpose = 1;  // playback adds it to the step, so it is taken off
+    scene.tracks[3].type = model::TrackType::Midi;
+    scene.patterns[0].setLock({1, 2, LockSlot::Note2, 7.0});      // what step 2 held before the take: its own chord
+    scene.patterns[0].setLock({1, 2, LockSlot::MidiLength, 3.0}); // goes (the pad sounded the track's), LENGTH stays
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    const auto pad = [](int track, int step, int semitones) {
+        auto e = hit(track, step, 90);
+        e.pitched = true; // a SCALE pad's degree; origin: live
+        e.semitones = static_cast<std::int8_t>(semitones);
+        e.scene = 0;
+        e.pattern = 0;
+        return e;
+    };
+    REQUIRE(rec.onEvent(pad(2, 1, 5), 0, 0));
+    CHECK(cell(bus, 0, 0, 2, 1).trig == model::Trig::Full);
+    CHECK(cell(bus, 0, 0, 2, 1).velocity == 90);
+    CHECK(lockValue(bus, 2, 1, LockSlot::MidiNote) == 52.0); // 48 + 5 − 1
+    CHECK(lockOf(bus, 2, 1, LockSlot::Note2) == nullptr);    // the track's NOTE2–4 play, as the pad sounded them
+    CHECK(lockValue(bus, 2, 1, LockSlot::MidiLength) == 3.0);
+    REQUIRE(rec.onEvent(pad(2, 5, 100), 0, 0)); // 147: no step can hold it
+    CHECK(cell(bus, 0, 0, 2, 5).trig == model::Trig::Off);
+    REQUIRE(rec.onEvent(hit(2, 3, 70), 0, 0)); // a pad in PLAY mode: the step, with no NOTE of its own
+    CHECK(cell(bus, 0, 0, 2, 3).trig == model::Trig::Full);
+    CHECK(lockOf(bus, 2, 3, LockSlot::MidiNote) == nullptr);
+    REQUIRE(rec.onEvent(pad(3, 1, 5), 0, 0)); // a MIDI track: as before, the step alone
+    CHECK(cell(bus, 0, 0, 3, 1).trig == model::Trig::Full);
+    CHECK(lockOf(bus, 3, 1, LockSlot::MidiNote) == nullptr);
+    REQUIRE(rec.onEvent(pad(0, 1, 5), 0, 0)); // a SAMPLE track: its PITCH, as before
+    CHECK(lockValue(bus, 0, 1, LockSlot::Pitch) == 5.0);
+}

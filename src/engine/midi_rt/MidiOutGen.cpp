@@ -381,6 +381,19 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
     return r;
 }
 
+notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcept
+{
+    const int playing = engine_ != nullptr ? engine_->router().scene() : 0;
+    const auto& s = tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))]
+                           [static_cast<std::size_t>(e.track & kTracksMask)];
+    notes::PluginPlay r;
+    r.velocity = e.velocity > 0 ? e.velocity : 100;
+    r.keys = pitchesOf(e, s, false);
+    if (e.source == notes::NoteSource::Midi && e.gate) // a MIDI IN key: its own pitch, no chord
+        r.keys[1] = r.keys[2] = r.keys[3] = -1;
+    return r;
+}
+
 // The MIDI FX stage's output for MIDI / AS-1 tracks (it ran in step 6): its notes on the track's channel and the unit's
 // ports, timed in this block; a held note (a live note's chain output) sounds until its Off. Muted (STOP SOUND) and
 // soloed-out tracks send nothing, echo tails included.
@@ -708,26 +721,24 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         return;
     const auto dropped = outSched_.dropped();
     outSched_.beginBlock(blockStart_);
-    for (int p = 0; p < kMaxPorts; ++p) // a port change ends that port's sounding notes
+    for (auto ports = changedPorts_; ports != 0; ports &= ports - 1)
     {
-        const std::uint32_t g = hub_.generation(p);
-        if (g != generation_[static_cast<std::size_t>(p)])
-        {
-            generation_[static_cast<std::size_t>(p)] = g;
-            outSched_.allNotesOff(p);
-            outSched_.forgetPortActivity(p);
-            padChannelPressure_[static_cast<std::size_t>(p)].fill(0);
-            for (auto& pad : padOutput_)
-                pad.ports &= ~(1u << p);
-            for (auto& key : keyOutput_)
-                key.ports &= ~(1u << p);
-            for (auto& track : mixerSent_)
-                for (auto& control : track)
-                    control.ports &= ~(1u << p);
-            for (auto& ch : ccCache_[static_cast<std::size_t>(p)])
-                ch.fill(-1);
-        }
+        // A port change (found by processIn, which ends the port's keyboard notes) ends that port's sounding notes.
+        const auto p = static_cast<std::size_t>(std::countr_zero(ports));
+        outSched_.allNotesOff(static_cast<int>(p));
+        outSched_.forgetPortActivity(static_cast<int>(p));
+        padChannelPressure_[p].fill(0);
+        for (auto& pad : padOutput_)
+            pad.ports &= ~(1u << p);
+        for (auto& key : keyOutput_)
+            key.ports &= ~(1u << p);
+        for (auto& track : mixerSent_)
+            for (auto& control : track)
+                control.ports &= ~(1u << p);
+        for (auto& ch : ccCache_[p])
+            ch.fill(-1);
     }
+    changedPorts_ = 0;
     auto& ts = engine_->transport();
     const auto& tr = ts.transport();
     if (ctx.stoppedThisBlock || ts.hardStopThisBlock() || tr.restartedThisBlock())

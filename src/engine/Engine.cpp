@@ -49,6 +49,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     perf_.setSequencer(&sequencer_);
     sources_.prepare(fs, kBlockFrames);
     sources_.setContext(&ctx_);
+    sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE4, as the MIDI stage holds them
     stretch_.prepare(fs, kBlockFrames); // the selected backend's 16 stretchers (allocates)
     for (int t = 0; t < kTracks; ++t)
         sources_.sample(t).voice().attachStretch(&stretch_, t);
@@ -177,7 +178,12 @@ void Engine::activateScene(int s) noexcept
         sources_.sample(t).voice().setWaveTable(waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     }
     for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
-        sources_.setInstrument(t, instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)], true);
+    {
+        auto* next = instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
+        if (auto* old = sources_.instrument(t); old != nullptr && old != next)
+            midi_.leaveInstrument(t, *old); // a keyboard's sustain pedal is lifted on the one being left
+        sources_.setInstrument(t, next, true);
+    }
     for (int sl = 0; sl < fxbank::kFxSlots; ++sl) // PLUGIN slots: this scene's hosted effects (the others let go)
         fx_.setPlugin(sl, fxPlugins_[static_cast<std::size_t>(s)][static_cast<std::size_t>(sl)]);
     if (((installedScenes_ >> s) & 1u) != 0)

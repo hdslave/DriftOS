@@ -209,8 +209,9 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
     // Plugin (a CLAP instrument, PR #16): its sound runs through FX1 → FX2 → MIXER. PRESETS (PR #16's second slot)
-    // opens the plug-in's presets, OPEN UI its page.
-    {{kPlugin, kFx1, kFx2, kFx3, kMixer, kLfo},
+    // opens the plug-in's presets, OPEN UI its page. NOTE, the last card, opens the notes its steps play (NOTE,
+    // NOTE2–4, LENGTH: the MIDI NOTE screen); the cards before it keep their places.
+    {{kPlugin, kFx1, kFx2, kFx3, kMixer, kLfo, kNote},
      0b1111,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
