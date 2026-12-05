@@ -3,6 +3,7 @@
 #include "base/os/Time.h"
 #include "base/rt/TimingHistogram.h"
 #include "engine/fx/FxSlotBank.h"
+#include "engine/mix/Xfader.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/sources/SourceBank.h"
 
@@ -10,10 +11,9 @@
 
 namespace engine::mix
 {
-void TrackSlots::renderTrack(int track) noexcept
+// The track's source into its block; true = the block holds audio for the strip.
+bool TrackSlots::renderSource(std::size_t t) noexcept
 {
-    const auto t = static_cast<std::size_t>(track & (kTracks - 1));
-    const auto start = track == measureTrack_ ? base::os::monotonicNs() : 0;
     auto& blk = b_->track[t];
     bool on = sources_ != nullptr &&
               sources_->render(static_cast<int>(t), b_->inputs.data(), static_cast<int>(b_->inputs.size()), blk.l, blk.r);
@@ -23,6 +23,14 @@ void TrackSlots::renderTrack(int track) noexcept
         on = true;
     }
     active_[t] = on;
+    return on;
+}
+
+void TrackSlots::renderTrack(int track) noexcept
+{
+    const auto t = static_cast<std::size_t>(track & (kTracks - 1));
+    const auto start = track == measureTrack_ ? base::os::monotonicNs() : 0;
+    const bool on = renderSource(t);
     if (mixer_ != nullptr)
         mixer_->stripTrack(static_cast<int>(t), *b_, *hooks_, on);
     if (track == measureTrack_)
@@ -37,8 +45,56 @@ void TrackSlots::renderTrack(int track) noexcept
 void TrackSlots::job(void* self, std::uint32_t mask) noexcept
 {
     auto* s = static_cast<TrackSlots*>(self);
+    if (s->pairTracks_ && s->mixer_ != nullptr && s->hooks_->xfader != nullptr && s->hooks_->xfader->filters())
+    {
+        s->renderPaired(mask);
+        return;
+    }
     for (std::uint32_t m = mask; m != 0; m &= m - 1)
         s->renderTrack(__builtin_ctz(m));
+}
+
+// The crossfader's high-pass is a recursive filter, so its cost is one sample waiting for the last; two tracks'
+// filters side by side wait once for both (Xfader::processPair). A track whose high-pass runs is therefore held
+// after its insert until the next such track of this thread's set is there, and the two go through the crossfader
+// together. Each track still gets Mixer::stripTrack's steps in their order on its own block and state, so the
+// result is the same bits. The track being timed is rendered on its own, and so is every track of the core 3
+// helper, which takes its tracks one at a time (ForkJoin): pairs form among the calling thread's tracks.
+void TrackSlots::renderPaired(std::uint32_t mask) noexcept
+{
+    Xfader& xf = *hooks_->xfader;
+    Mixer::StripPass heldPass, pass;
+    int held = -1;
+    for (std::uint32_t m = mask; m != 0; m &= m - 1)
+    {
+        const int track = __builtin_ctz(m);
+        if (track == measureTrack_ || ! xf.filters(track))
+        {
+            renderTrack(track);
+            continue;
+        }
+        const auto t = static_cast<std::size_t>(track);
+        if (! mixer_->beginStrip(track, *b_, *hooks_, renderSource(t), pass))
+            continue;
+        if (held < 0)
+        {
+            held = track;
+            heldPass = pass;
+            continue;
+        }
+        auto& first = b_->track[static_cast<std::size_t>(held)];
+        auto& second = b_->track[t];
+        xf.processPair(held, first.l, first.r, track, second.l, second.r);
+        mixer_->endStrip(held, *b_, heldPass);
+        mixer_->endStrip(track, *b_, pass);
+        held = -1;
+    }
+    if (held >= 0)
+    {
+        auto& blk = b_->track[static_cast<std::size_t>(held)];
+        xf.process(held, blk.l, blk.r);
+        mixer_->endStrip(held, *b_, heldPass);
+    }
 }
 
 void TrackSlots::wakeHelper() noexcept

@@ -69,6 +69,16 @@ public:
     void beginBlock(int scene, int pattern, const BlockContext& ctx, double patternQuarters) noexcept;
     // One track's 64 frames, in place (after its insert FX).
     void process(int track, float* l, float* r) noexcept;
+    // Two tracks at once: what process() gives each of them, with their high-passes run together when both have
+    // one (xfk::highPassPair). The two tracks must be on the calling thread.
+    void processPair(int trackA, float* la, float* ra, int trackB, float* lb, float* rb) noexcept;
+    // A group's high-pass can run this block: taking the tracks in pairs is worth it.
+    bool filters() const noexcept { return active() && (hpHz_[0] > 0.0f || hpHz_[1] > 0.0f); }
+    // This track's group has its high-pass on this block.
+    bool filters(int track) const noexcept
+    {
+        return active() && hpHz_[(groupB_ >> (track & (kTracks - 1))) & 1u] > 0.0f;
+    }
 
     float position() const noexcept { return pos_; }
     bool autoRunning() const noexcept { return auto_; }
@@ -86,6 +96,13 @@ private:
     using Biquad = xfk::Biquad;
     using State = xfk::State;
     static Biquad highPass(float hz, float res, double sampleRate) noexcept;
+    struct Pass // how a track goes through this block: untouched, or its high-pass (when one runs) and its gain
+    {
+        bool touched = false;
+        const Biquad* hp = nullptr;
+    };
+    Pass begin(std::size_t t) noexcept;
+    void finish(std::size_t t, float* l, float* r) noexcept;
     void updateHp(int group) noexcept;
     void setPos(float p) noexcept;
     void advanceAuto(const BlockContext& ctx, double patternQuarters) noexcept;

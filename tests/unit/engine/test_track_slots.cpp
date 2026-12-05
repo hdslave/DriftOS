@@ -5,6 +5,7 @@
 #include "NoteRig.h"
 
 #include "engine/mix/TrackSlot.h"
+#include "engine/mix/Xfader.h"
 #include "engine/parallel/ForkJoin.h"
 
 #include <catch_amalgamated.hpp>
@@ -107,6 +108,94 @@ TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one threa
     two.block(200);
     CHECK(same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus));
     CHECK(fj.forks() == 200);
+}
+
+TEST_CASE("tracks: taken in pairs through the crossfader's high-pass, the output is the one-at-a-time bits",
+          "[engine][forkjoin][xfader]")
+{
+    // Three renders of the same notes with the crossfader's high-passes on: one track at a time (the reference), in
+    // pairs on one thread, and in pairs with a helper thread and the adaptive split (its timed track goes alone).
+    voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
+    Side alone(buf), paired(buf), split(buf);
+    engine::mix::Xfader xf[3];
+    Side* sides[3] = {&alone, &paired, &split};
+    for (int i = 0; i < 3; ++i)
+    {
+        xf[i].prepare(44100.0);
+        sides[i]->hooks.xfader = &xf[i];
+    }
+    alone.slots.setPairTracks(false);
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    split.slots.setForkJoin(&fj);
+    split.slots.setAdaptiveSplit(true);
+
+    engine::BlockContext ctx;
+    const auto field = [&](engine::mix::XfField f, float v)
+    {
+        for (auto& x : xf)
+            x.onField(f, v);
+    };
+    bool sounded = false;
+    for (int block = 0; block < 400; ++block)
+    {
+        using engine::mix::XfField;
+        if (block == 20)
+            field(XfField::Engage, 1.0f);
+        if (block == 40)
+            field(XfField::HpA, 55.0f); // group A filtered, B not: pairs form among tracks 1–8 only
+        if (block == 120)
+            field(XfField::HpB, 30.0f); // both
+        if (block == 200)
+            for (auto& x : xf)
+                x.setGroups(0, 0, 0b0110'1001'1100'0101u); // the groups interleaved
+        if (block == 260)
+            field(XfField::HpA, 0.0f); // B only
+        if (block == 320)
+            field(XfField::ResB, 80.0f);
+        if (block > 20 && block % 9 == 0)
+            field(XfField::Pos, static_cast<float>(block % 100) / 99.0f);
+        // Strips that move: a level, pan or send ramp on one track, a mute going on or off on another, so the two
+        // tracks of a pair differ in what they carry from their first half to their second (ramps, mute).
+        if (block % 2 == 0)
+        {
+            const int t = (block * 5 + 3) % engine::kTracks;
+            engine::mix::StripParams p;
+            p.volume = static_cast<std::uint8_t>(40 + (block * 7) % 80);
+            p.pan = static_cast<std::int8_t>((block * 13) % 120 - 60);
+            p.send = static_cast<std::uint8_t>(block % 3 == 0 ? 30 + block % 50 : 0);
+            p.mute = block % 8 == 4;
+            for (Side* side : sides)
+                side->rig->mixer.setStrip(0, t, p, (block * 11) % engine::kBlockFrames);
+        }
+        for (auto& x : xf)
+            x.beginBlock(0, 0, ctx, 4.0);
+        alone.block(block);
+        paired.block(block);
+        split.slots.wakeHelper();
+        split.block(block);
+        INFO("block " << block);
+        for (Side* side : {&paired, &split})
+        {
+            REQUIRE(alone.b->activeTracks == side->b->activeTracks);
+            REQUIRE(same(&alone.b->mainBus, &side->b->mainBus, sizeof alone.b->mainBus));
+            REQUIRE(alone.rig->mixer.sendBusUsed() == side->rig->mixer.sendBusUsed());
+            if (alone.rig->mixer.sendBusUsed())
+                REQUIRE(same(&alone.b->sendBus, &side->b->sendBus, sizeof alone.b->sendBus));
+            REQUIRE(alone.rig->mixer.stripOutputMask() == side->rig->mixer.stripOutputMask());
+            for (int t = 0; t < engine::kTracks; ++t)
+                if (((alone.b->activeTracks >> t) & 1u) != 0)
+                    REQUIRE(same(&alone.b->track[static_cast<std::size_t>(t)],
+                                 &side->b->track[static_cast<std::size_t>(t)], sizeof(engine::StereoBlock)));
+        }
+        sounded = sounded || (block > 40 && alone.b->activeTracks != 0);
+    }
+    fj.stop();
+    helper.join();
+    CHECK(sounded);
+    CHECK(fj.forks() > 0);
 }
 
 TEST_CASE("forkjoin.run: without a helper both parts run on the caller; an empty part does not fork",

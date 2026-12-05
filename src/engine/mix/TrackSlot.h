@@ -71,9 +71,13 @@ public:
     void process(BlockBuffers& b, const Hooks& hooks) noexcept;
     // One track (process() calls it; public for the benches).
     void renderTrack(int track) noexcept;
+    // false = every track goes through the crossfader on its own (the reference a test compares the pairs with).
+    void setPairTracks(bool on) noexcept { pairTracks_ = on; }
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
+    void renderPaired(std::uint32_t mask) noexcept;
+    bool renderSource(std::size_t track) noexcept;
     // A hosted instrument (or the tail of one), a PLUGIN track or a hosted insert: such a track renders on the audio
     // thread in every partition, so a plug-in's process-wide state is never used from two cores at once.
     bool hostsPlugin(int track) noexcept;
@@ -92,6 +96,6 @@ private:
     std::array<unsigned, kTracks> costUs_ {};
     std::uint32_t keepAlive_ = 0, serial_ = 0, previousHelper_ = 0;
     int nextMeasurement_ = 0, measureTrack_ = -1;
-    bool adaptive_ = false;
+    bool adaptive_ = false, pairTracks_ = true;
 };
 } // namespace engine::mix

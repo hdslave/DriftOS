@@ -5,6 +5,9 @@
 //   highPass   a group's high-pass over one track, in place: per channel
 //              y = b0·x + b1·x1 + b2·x2 − a1·y1 − a2·y2 (summed in that order), |y| < 1e-20 → 0. The vector version
 //              runs left and right as the two lanes of one F32x2
+//   highPassPair  two tracks' high-passes over the same frames, each with its own coefficients and state: what two
+//              highPass calls give. The vector version runs the four channels as the lanes of one F32x4, so the two
+//              filters' sample-to-sample dependence is paid once
 //   ramp       the group's gain: k += step, then l[i] *= k and r[i] *= k (k starts at `from`; one rounded add a frame)
 #pragma once
 
@@ -21,6 +24,8 @@ struct State // [0] left, [1] right
 
 #define APP_XFK_DECLARE                                                                                               \
     void highPass(const Biquad& q, State& s, float* l, float* r, int n) noexcept;                                    \
+    void highPassPair(const Biquad& qa, State& sa, float* la, float* ra, const Biquad& qb, State& sb, float* lb,     \
+                      float* rb, int n) noexcept;                                                                    \
     void ramp(float from, float step, float* l, float* r, int n) noexcept;
 namespace scalar
 {
