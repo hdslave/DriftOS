@@ -65,6 +65,10 @@ public:
     {
         return fallback_ != nullptr ? fallback_->liveSerialOf(key) : 0;
     }
+    std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override
+    {
+        return fallback_ != nullptr ? fallback_->liveSerialAt(key, scope) : 0;
+    }
     std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
     int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 

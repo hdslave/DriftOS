@@ -16,7 +16,8 @@
 //                         CC0 + CC32 scene / pattern select (any channel, 1–16, ≥ 16 → 16, 0 ignored; at the CC32;
 //                         not while SAMPLING / EDIT is open; other MIDI ignored while a CC0 waits, ≤ 1 s); CC123 /
 //                         CC120 ALL NOTE OFF of the channel's SAMPLE / THRU tracks; pitch bend → the strip (PITCH
-//                         mode, SAMPLE tracks); program change, aftertouch, SysEx are not received
+//                         mode, SAMPLE tracks); poly / channel pressure → the held keys of the port and channel
+//                         (NoteRouter::midiPressure); program change and SysEx are not received
 //                         F8 (sync port, IN CLOCK) → ClockFollower; FA / FB / FC (IN START/STOP/CONTINUE); F2 (IN SONG
 //                         POSITION)
 //   step 4  correction  (MidiStage.cpp) the transport's correction hook while following: the follower's tempo and the

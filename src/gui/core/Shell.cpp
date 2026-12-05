@@ -500,12 +500,15 @@ void Shell::updateStripModel(double nowMs)
         drawnLiveSerial_ = stripLiveSerial();
 }
 
-std::uint32_t Shell::stripLiveSerial() const // the bound columns' keys only (an FX knob's LFO leaves HOME's VOLUME)
+// The bound columns' keys at the strip's track only (an FX knob's LFO, or another track's VOLUME, leaves HOME's
+// VOLUME).
+std::uint32_t Shell::stripLiveSerial() const
 {
     std::uint32_t serial = 0;
+    const auto scope = state_.trackScope();
     for (std::size_t n = 0; n < boundKey_.size(); ++n)
         if (bound_[n] != nullptr)
-            serial += values_->liveSerialOf(boundKey_[n]);
+            serial += values_->liveSerialAt(boundKey_[n], scope);
     return serial;
 }
 

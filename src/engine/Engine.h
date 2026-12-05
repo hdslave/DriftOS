@@ -100,17 +100,22 @@ public:
     static constexpr std::size_t kCapacity = 1024;
     bool pushEvent(const EngineEvent& e) noexcept override
     {
-        if (queue_.push(e))
+        EngineEvent stamped = e;
+        stamped.exchanges = exchanges_;
+        if (queue_.push(stamped))
             return true;
         ++dropped_;
         return false;
     }
     bool pop(EngineEvent& e) noexcept { return queue_.pop(e); } // message thread
     std::uint64_t dropped() const noexcept { return dropped_; }
+    // A track exchange was applied (Engine::exchangeTracks): later events are stamped with one more.
+    void exchanged() noexcept { ++exchanges_; }
 
 private:
     base::rt::SpscQueue<EngineEvent, kCapacity> queue_;
     std::uint64_t dropped_ = 0;
+    std::uint32_t exchanges_ = 0;
 };
 
 struct EngineConfig

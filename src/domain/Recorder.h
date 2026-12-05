@@ -84,8 +84,8 @@ struct MotionClock
     int scene = 0, pattern = 0;
     double heardPpq = 0.0, patternStartPpq = 0.0;
     // Where the pattern's run began to play (the feed's runStartPpq: a switch's boundary, also under SWITCH MODE
-    // CONTINUE, whose first pass began before it; a start; a locate). Heard before it = still what played before (the
-    // output latency after a switch): no point of this pattern.
+    // CONTINUE, whose first pass began before it; a start; a locate off the run's passes). Heard before it = still
+    // what played before (the output latency after a switch): no point of this pattern.
     double runStartPpq = 0.0;
     bool beforeRun() const noexcept { return heardPpq < runStartPpq - 1e-9; }
 };
@@ -140,8 +140,8 @@ public:
     // A move of (scene, pattern, track, key) records now (its hold has not ended; an empty key = any of the track's):
     // RECORDED MOTION's and the M badges' RECORDING mark.
     bool moving(int scene, int pattern, int track, std::string_view key) const noexcept;
-    // A move began (true) or was forgotten (false): its lane is not played meanwhile.
-    std::function<void(int track, std::string_view key, bool live)> onLive;
+    // A move in `scene` began (true) or was forgotten (false): its lane is not played meanwhile.
+    std::function<void(int scene, int track, std::string_view key, bool live)> onLive;
     // Take-over: `key` of `track` was moved and not recorded while the clock's pattern plays. True when a lane of it
     // plays there (ON, with points), which is then taken over until the pass ends.
     bool takeOver(const MotionClock&, int track, std::string_view key);
@@ -149,10 +149,13 @@ public:
     // another scene or pattern) or nothing plays (null).
     void takeOverFrame(const MotionClock* playing);
     bool takenOver(int scene, int pattern, int track, std::string_view key) const noexcept; // empty key = any of the track's
-    std::function<void(int track, std::string_view key, bool on)> onTakeOver;
-    // Tracks a and b of `scene` exchanged lanes (TRACK SETTING's swap, after the engine moved them): a move still
-    // recording, a take-over, the strip's lanes and a step's MIDI IN chord go on with the track they belong to.
-    void exchangeTracks(int scene, int a, int b);
+    std::function<void(int scene, int track, std::string_view key, bool on)> onTakeOver;
+    // Tracks a and b of `scene` exchanged lanes (TRACK SETTING's swap, when the model swapped them; the engine moves
+    // its lanes' state in the block that applies the exchange): a move still recording, a take-over, the strip's lanes
+    // and a step's MIDI IN chord go on with the track they belong to. `engineMoved` false: the engine kept that state
+    // on the old lanes (the exchange could not be posted), so the moves and take-overs of the two tracks are sent
+    // again (onLive, onTakeOver: ended on the old lane, begun on the new one).
+    void exchangeTracks(int scene, int a, int b, bool engineMoved = true);
     // Once per UI frame: the pass ends when REC is off or the transport is not running.
     void update(bool armed, bool running);
 

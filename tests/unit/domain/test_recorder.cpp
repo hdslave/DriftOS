@@ -478,7 +478,8 @@ TEST_CASE("MOTION RECORD: a still value holds, then changes; a move overwrites o
         putPoint(bus, 3, "track.volume", step, value);
     const Points before = points(bus, 3, "track.volume");
     std::vector<std::pair<int, bool>> live;
-    rec.onLive = [&live](int track, std::string_view key, bool on) {
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        CHECK(scene == 0);
         CHECK(key == "track.volume");
         live.emplace_back(track, on);
     };
@@ -539,7 +540,7 @@ TEST_CASE("MOTION RECORD: a move resumed far on leaves what lies between; stoppi
 
     // MOTION RECORD off on a track: nothing.
     int lives = 0;
-    rec.onLive = [&lives](int, std::string_view, bool) { ++lives; };
+    rec.onLive = [&lives](int, int, std::string_view, bool) { ++lives; };
     CHECK_FALSE(rec.motionMove(heard(2.0), 4, "track.pan", 10, 400));
     CHECK_FALSE(rec.motionMove(heard(2.0), 3, "no.such.key", 10, 400));
     CHECK(lives == 0);
@@ -730,7 +731,7 @@ TEST_CASE("MOTION RECORD: a move whose last report comes just after a switch beg
     domain::Recorder rec(bus);
     armMotion(bus, 3);
     int live = 0;
-    rec.onLive = [&live](int, std::string_view, bool on) { live += on ? 1 : -1; };
+    rec.onLive = [&live](int, int, std::string_view, bool on) { live += on ? 1 : -1; };
     domain::MotionClock c {0, 1, 7.95, 8.0, 8.0}; // lint-ok: quarters (pattern 2 plays from quarter 8)
     CHECK(rec.motionMove(c, 3, "track.volume", 100, 0)); // its last report, the old pattern still heard
     rec.motionFrame(&c, 4);
@@ -929,7 +930,7 @@ TEST_CASE("Take-over: a move not recorded takes a playing lane over until the pa
     domain::Recorder rec(bus);
     armMotion(bus, 3); // to write the lanes; a take-over does not depend on it
     std::vector<std::pair<std::string, bool>> told;
-    rec.onTakeOver = [&told](int track, std::string_view key, bool on) {
+    rec.onTakeOver = [&told](int, int track, std::string_view key, bool on) {
         told.emplace_back(std::to_string(track) + " " + std::string(key), on);
     };
     putPoint(bus, 3, "track.volume", 0.0, 10);
@@ -972,10 +973,10 @@ TEST_CASE("MOTION RECORD: a track exchange moves a move still recording and a ta
     armMotion(bus, 3);
     armMotion(bus, 2);
     std::vector<std::pair<std::string, bool>> live, taken;
-    rec.onLive = [&live](int track, std::string_view key, bool on) {
-        live.emplace_back(std::to_string(track) + " " + std::string(key), on);
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(scene) + " " + std::to_string(track) + " " + std::string(key), on);
     };
-    rec.onTakeOver = [&taken](int track, std::string_view key, bool on) {
+    rec.onTakeOver = [&taken](int, int track, std::string_view key, bool on) {
         taken.emplace_back(std::to_string(track) + " " + std::string(key), on);
     };
     putPoint(bus, 2, "track.pan", 0.0, 10);
@@ -994,8 +995,64 @@ TEST_CASE("MOTION RECORD: a track exchange moves a move still recording and a ta
     rec.motionFrame(nullptr, 40);                                    // STOP: it ends there
     rec.takeOverFrame(nullptr);
     using Told = std::vector<std::pair<std::string, bool>>;
-    CHECK(live == Told {{"3 track.volume", true}, {"2 track.volume", false}});
+    CHECK(live == Told {{"0 3 track.volume", true}, {"0 2 track.volume", false}});
     CHECK(taken == Told {{"2 track.pan", true}, {"3 track.pan", false}});
     CHECK(points(bus, 3, "track.volume").empty());
     CHECK(sorted(points(bus, 2, "track.volume")) == Points {{2.0, 100}, {2.25, 80}});
+}
+
+TEST_CASE("MOTION RECORD: an exchange the engine did not get ends the moved lanes there and begins them again",
+          "[motion][track-exchange]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    armMotion(bus, 2);
+    std::vector<std::pair<std::string, bool>> live, taken;
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(scene) + " " + std::to_string(track) + " " + std::string(key), on);
+    };
+    rec.onTakeOver = [&taken](int, int track, std::string_view key, bool on) {
+        taken.emplace_back(std::to_string(track) + " " + std::string(key), on);
+    };
+    putPoint(bus, 2, "track.pan", 0.0, 10);
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    REQUIRE(rec.takeOver(heard(2.0), 2, "track.pan"));
+    REQUIRE(rec.motionMove(heard(2.0), 5, "track.volume", 100, 0) == false); // not armed: no move
+    live.clear();
+    taken.clear();
+
+    // The model swapped; the bundle could not be posted, so the engine keeps the lanes' state on the old tracks.
+    REQUIRE(bus.execute(domain::scenes::exchangeTracks(bus.project(), 0, 2, 3)));
+    rec.exchangeTracks(0, 2, 3, false);
+    using Told = std::vector<std::pair<std::string, bool>>;
+    CHECK(live == Told {{"0 3 track.volume", false}, {"0 2 track.volume", true}});
+    CHECK(taken == Told {{"2 track.pan", false}, {"3 track.pan", true}});
+    CHECK(rec.moving(0, 1, 2, "track.volume"));
+    CHECK(rec.takenOver(0, 1, 3, "track.pan"));
+    live.clear();
+    rec.exchangeTracks(1, 2, 3, false); // another scene's exchange: nothing of scene 1's is sent
+    CHECK(live.empty());
+}
+
+TEST_CASE("MOTION RECORD: a move forgotten in one scene ends its lane there though the parameter moves in another",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    REQUIRE(bus.execute(std::make_unique<edit::SetParam>(
+        params::ParamId::TrackMotionRec, base::Scope::ofTrack(base::SceneIndex {1}, base::TrackIndex {3}), 1.0)));
+    std::vector<std::pair<std::string, bool>> live;
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(scene) + " " + std::to_string(track) + " " + std::string(key), on);
+    };
+    const domain::MotionClock other {1, 1, 2.0 * 0.25, 0.0}; // lint-ok: quarters per step (scene 2 plays)
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    REQUIRE(rec.motionMove(other, 3, "track.volume", 90, 10)); // the scene switched: the same knob goes on there
+    rec.motionFrame(&other, 20);                               // scene 1's move ends
+    using Told = std::vector<std::pair<std::string, bool>>;
+    CHECK(live == Told {{"0 3 track.volume", true}, {"1 3 track.volume", true}, {"0 3 track.volume", false}});
+    rec.motionFrame(nullptr, 30);
+    CHECK(live.back() == std::pair<std::string, bool> {"1 3 track.volume", false});
 }

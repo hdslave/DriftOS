@@ -306,12 +306,16 @@ void FxKeys::pollLive() const
         return;
     polledMs_ = frameMs_;
     const auto feed = shared_.ctx.engine->feed();
-    if (! sameLive(feed.fxInserts, live_) || static_cast<int>(feed.scene) != liveScene_)
-    {
-        live_ = feed.fxInserts;
-        liveScene_ = feed.scene;
-        ++liveSerial_;
-    }
+    if (sameLive(feed.fxInserts, live_) && static_cast<int>(feed.scene) == liveScene_)
+        return;
+    const auto& n = feed.fxInserts;
+    const bool all = n.track != live_.track || static_cast<int>(feed.scene) != liveScene_;
+    for (std::size_t u = 0; u < unitSerial_.size(); ++u) // an LFO on FX2 leaves the FX1 page
+        if (all || n.type[u] != live_.type[u] || n.value[u] != live_.value[u] || n.moved[u] != live_.moved[u])
+            ++unitSerial_[u];
+    live_ = n;
+    liveScene_ = feed.scene;
+    ++liveSerial_;
 }
 
 std::uint32_t FxKeys::liveSerial() const
@@ -323,10 +327,13 @@ std::uint32_t FxKeys::liveSerial() const
 std::uint32_t FxKeys::liveSerialOf(std::string_view key) const
 {
     const auto* e = find(key); // the keys liveOf can answer: an insert's knob
-    if (e == nullptr || e->def == nullptr || e->def->k < 0 || e->def->k >= base::kKnobs ||
-        base::insertFxUnit(static_cast<base::FxSlot>(e->slot)) < 0)
+    if (e == nullptr || e->def == nullptr || e->def->k < 0 || e->def->k >= base::kKnobs)
         return 0;
-    return liveSerial();
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+    if (unit < 0)
+        return 0;
+    pollLive();
+    return unitSerial_[static_cast<std::size_t>(unit)]; // its unit's: another insert's LFO does not redraw it
 }
 
 bool FxKeys::liveOf(std::string_view key, std::uint16_t scope, float& value) const

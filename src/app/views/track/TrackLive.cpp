@@ -5,7 +5,7 @@
 // spec(): the catalogue keeps serving get and set); the router asks it for live values only. It answers for any track
 // of the scene the engine plays; a value nothing moves reads the model's own, so a knob being turned shows no stale
 // mark while the engine catches up. It reads the engine's feed at most every kPollMs, and only when asked;
-// liveSerial() counts the changes seen. Message thread.
+// liveSerial() counts the changes seen, liveSerialOf() a key's, liveSerialAt() a key's on one track. Message thread.
 #include "app/EngineHost.h"
 #include "app/UiRouter.h"
 #include "app/views/track/TrackShared.h"
@@ -16,6 +16,7 @@
 #include "model/Project.h"
 #include "params/Params.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -105,7 +106,19 @@ public:
     }
     std::uint32_t liveSerialOf(std::string_view key) const override // only its four keys: an FX page does not redraw
     {
-        return keyOf(key) != Key::None ? liveSerial() : 0;
+        const auto k = keyOf(key);
+        if (k == Key::None)
+            return 0;
+        poll();
+        return keySerial_[index(k)];
+    }
+    std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override // one track's: HOME's strip
+    {
+        const auto k = keyOf(key);
+        if (k == Key::None)
+            return 0;
+        poll();
+        return trackSerial_[index(k)][static_cast<std::size_t>(scope & (base::kTracks - 1))];
     }
 
     void frame(double nowMs) noexcept { frameMs_ = nowMs; } // once per GUI frame (the router's frame hook)
@@ -119,13 +132,32 @@ private:
             return;
         polledMs_ = frameMs_;
         const auto feed = sh_.ctx.engine->feed();
-        if (! (feed.trackLive == live_) || static_cast<int>(feed.scene) != scene_)
+        if (feed.trackLive == live_ && static_cast<int>(feed.scene) == scene_)
+            return;
+        const auto& n = feed.trackLive;
+        const bool all = static_cast<int>(feed.scene) != scene_; // another scene's values: every mark may change
+        for (int t = 0; t < base::kTracks; ++t)
         {
-            live_ = feed.trackLive;
-            scene_ = feed.scene;
-            ++serial_;
+            const auto i = static_cast<std::size_t>(t);
+            const auto bit = static_cast<std::uint16_t>(1u << t);
+            const std::array<bool, kKeys> changed {
+                all || ((n.movedVolume ^ live_.movedVolume) & bit) != 0 || n.volume[i] != live_.volume[i],
+                all || ((n.movedPan ^ live_.movedPan) & bit) != 0 || n.pan[i] != live_.pan[i],
+                all || ((n.movedSend ^ live_.movedSend) & bit) != 0 || n.send[i] != live_.send[i],
+                all || ((n.movedPitch ^ live_.movedPitch) & bit) != 0 || n.pitch[i] != live_.pitch[i]};
+            for (std::size_t k = 0; k < kKeys; ++k)
+                if (changed[k])
+                {
+                    ++trackSerial_[k][i];
+                    ++keySerial_[k];
+                }
         }
+        live_ = n;
+        scene_ = feed.scene;
+        ++serial_;
     }
+    static constexpr std::size_t kKeys = 4; // Volume … Pitch
+    static std::size_t index(Key k) noexcept { return static_cast<std::size_t>(k) - 1; }
 
     Shared& sh_;
     double frameMs_ = 0.0;
@@ -133,6 +165,8 @@ private:
     mutable engine::mix::TrackLive live_ {};
     mutable int scene_ = -1;
     mutable std::uint32_t serial_ = 0;
+    mutable std::array<std::uint32_t, kKeys> keySerial_ {};
+    mutable std::array<std::array<std::uint32_t, base::kTracks>, kKeys> trackSerial_ {};
 };
 } // namespace
 

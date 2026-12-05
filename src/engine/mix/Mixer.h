@@ -141,6 +141,11 @@ public:
     {
         return track >= 0 && track < kTracks ? locks_[static_cast<std::size_t>(track)].hold : std::uint8_t {0};
     }
+    // Every lock in force on the track, STEP or LATCH (the same bits): a STEP lock until the track's next step.
+    std::uint8_t lockedSlots(int track) const noexcept
+    {
+        return track >= 0 && track < kTracks ? locks_[static_cast<std::size_t>(track)].mask : std::uint8_t {0};
+    }
     // per-block modulation of a strip value (engine::modulation::ModMatrix track destinations), an offset in
     // the value's index units added to the stored or locked value and clamped to its range (FX-084 law); ramps from
     // frame 0 over MIX-002's lengths. 0 = unmodulated. With `hasOverride`, `override` (index units) replaces the stored

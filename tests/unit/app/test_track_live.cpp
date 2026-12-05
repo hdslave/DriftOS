@@ -105,6 +105,7 @@ TEST_CASE("track live: a playing motion lane is the live value of its key, on an
     CHECK_FALSE(r.model.liveOf("track.mute", track5, v)); // not a heard value
     const auto serial = r.model.liveSerial();
     const auto volumeSerial = r.model.liveSerialOf("track.volume"), muteSerial = r.model.liveSerialOf("track.mute");
+    const auto at5 = r.model.liveSerialAt("track.volume", track5), at1 = r.model.liveSerialAt("track.volume", track1);
 
     REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
     r.settle();
@@ -112,6 +113,8 @@ TEST_CASE("track live: a playing motion lane is the live value of its key, on an
     CHECK(r.model.liveSerial() != serial); // the GUI redraws
     CHECK(r.model.liveSerialOf("track.volume") != volumeSerial);
     CHECK(r.model.liveSerialOf("track.mute") == muteSerial); // not a heard value: an FX page does not redraw
+    CHECK(r.model.liveSerialAt("track.volume", track5) != at5);
+    CHECK(r.model.liveSerialAt("track.volume", track1) == at1); // HOME on track 1 does not redraw for track 5
     REQUIRE(r.model.liveOf("track.volume", track5, v));
     CHECK(v == 20.0f);
     REQUIRE(r.model.liveOf("track.pan", track5, v));
@@ -132,6 +135,27 @@ TEST_CASE("track live: a playing motion lane is the live value of its key, on an
     CHECK(v == 100.0f);
     REQUIRE(r.model.liveOf("playback.pitch", track5, v));
     CHECK(v == 0.0f);
+}
+
+TEST_CASE("track live: a key's serial changes with that key only", "[app][track-live]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[4].motion.push_back(flat("track.volume", 20.0)); // track 5's VOLUME only
+    Rig r(std::move(project));
+    constexpr std::uint16_t track5 = 4;
+    r.settle();
+    float v = -1.0f;
+    REQUIRE(r.model.liveOf("track.volume", track5, v)); // polled
+    const auto volume = r.model.liveSerialOf("track.volume"), pan = r.model.liveSerialOf("track.pan");
+    const auto send = r.model.liveSerialOf("send.amount"), pitch = r.model.liveSerialOf("playback.pitch");
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+    r.settle();
+    REQUIRE(r.model.liveOf("track.volume", track5, v));
+    REQUIRE(v == 20.0f);
+    CHECK(r.model.liveSerialOf("track.volume") != volume);
+    CHECK(r.model.liveSerialOf("track.pan") == pan); // MIXER's PAN marks: no redraw of their own
+    CHECK(r.model.liveSerialOf("send.amount") == send);
+    CHECK(r.model.liveSerialOf("playback.pitch") == pitch);
 }
 
 TEST_CASE("track live: no engine, no live values", "[app][track-live]")

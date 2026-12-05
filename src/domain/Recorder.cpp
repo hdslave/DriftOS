@@ -255,17 +255,29 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     return true;
 }
 
-void Recorder::exchangeTracks(int scene, int a, int b)
+void Recorder::exchangeTracks(int scene, int a, int b, bool engineMoved)
 {
     if (a == b)
         return;
     const auto moved = [&](int& track) { track = track == a ? b : track == b ? a : track; };
+    const auto resend = [&](bool on) {
+        if (engineMoved)
+            return;
+        for (const auto& m : moves_)
+            if (m.scene == scene && (m.track == a || m.track == b) && onLive)
+                onLive(m.scene, m.track, m.key, on);
+        for (const auto& o : takeOvers_)
+            if (o.scene == scene && (o.track == a || o.track == b) && onTakeOver)
+                onTakeOver(o.scene, o.track, o.key, on);
+    };
+    resend(false);
     for (auto& m : moves_)
         if (m.scene == scene)
             moved(m.track);
     for (auto& o : takeOvers_)
         if (o.scene == scene)
             moved(o.track);
+    resend(true);
     for (auto& w : waiting_)
         if (w.scene == scene)
             moved(w.track);
@@ -464,7 +476,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         m.seenMs = m.sampleMs = nowMs;
         moves_.push_back(std::move(m));
         if (onLive)
-            onLive(track, key, true);
+            onLive(c.scene, track, key, true);
         recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value);
         return true;
     }
@@ -481,10 +493,10 @@ void Recorder::forget(std::size_t index)
     const Move m = std::move(moves_[index]);
     moves_.erase(moves_.begin() + static_cast<std::ptrdiff_t>(index));
     const bool still = std::any_of(moves_.begin(), moves_.end(), [&m](const Move& o) {
-        return o.track == m.track && o.key == m.key; // the same parameter moved in another pattern meanwhile
+        return o.scene == m.scene && o.track == m.track && o.key == m.key; // moved in another pattern meanwhile
     });
     if (onLive && ! still)
-        onLive(m.track, m.key, false);
+        onLive(m.scene, m.track, m.key, false);
 }
 
 bool Recorder::moving(int scene, int pattern, int track, std::string_view key) const noexcept
@@ -591,7 +603,7 @@ bool Recorder::takeOver(const MotionClock& c, int track, std::string_view key)
     else
         takeOvers_.push_back({c.scene, c.pattern, track, std::string(key), c.patternStartPpq});
     if (onTakeOver)
-        onTakeOver(track, key, true);
+        onTakeOver(c.scene, track, key, true);
     return true;
 }
 
@@ -606,7 +618,7 @@ void Recorder::takeOverFrame(const MotionClock* c)
             continue;
         }
         if (onTakeOver)
-            onTakeOver(o.track, o.key, false);
+            onTakeOver(o.scene, o.track, o.key, false);
         takeOvers_.erase(takeOvers_.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }

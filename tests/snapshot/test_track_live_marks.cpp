@@ -171,6 +171,53 @@ TEST_CASE("track live marks: HOME, MIXER and OUTPUT SETTING redraw for their own
     }
 }
 
+TEST_CASE("track live marks: HOME redraws for the selected track's heard values, not another track's",
+          "[snapshot][track-live]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("home"));
+    live(fx, "track.volume", 1, 40.0f);
+    fx.settle();
+    REQUIRE_FALSE(fx.shell->dirty(fx.now + 1000));
+    const auto at = [&](int track) {
+        return std::pair {std::string("track.volume"), fx.shell->state().trackScope(track)};
+    };
+    ++fx.values.liveChangesAt[at(3)]; // track 3's VOLUME moves
+    CHECK_FALSE(fx.shell->dirty(fx.now + 1000));
+    ++fx.values.liveChangesAt[at(1)]; // the selected track's
+    CHECK(fx.shell->dirty(fx.now + 1000));
+    fx.settle();
+    REQUIRE(fx.shell->open("mixer")); // the mixer shows every track's
+    fx.settle();
+    REQUIRE_FALSE(fx.shell->dirty(fx.now + 1000));
+    ++fx.values.liveChangesAt[at(3)];
+    CHECK(fx.shell->dirty(fx.now + 1000));
+}
+
+TEST_CASE("track live marks: MIXER and OUTPUT SETTING redraw for each heard value their strips show",
+          "[snapshot][track-live]")
+{
+    snapshot::ShellFixture fx;
+    for (const char* screen : {"mixer", "mixer.output"})
+    {
+        CAPTURE(screen);
+        REQUIRE(fx.shell->open(screen));
+        live(fx, "track.volume", 3, 60.0f); // track 3's strip; the dock shows the selected track (1), which has none
+        fx.settle();
+        REQUIRE_FALSE(fx.shell->dirty(fx.now + 1000));
+        const bool output = std::string_view(screen) == "mixer.output";
+        for (const std::string_view key : {"track.volume", "track.pan", "send.amount"})
+        {
+            CAPTURE(key);
+            if (output && key == "send.amount")
+                continue; // OUTPUT SETTING has no SEND ring
+            ++fx.values.liveChangesOf[std::string(key)];
+            CHECK(fx.shell->dirty(fx.now + 1000));
+            fx.settle();
+        }
+    }
+}
+
 TEST_CASE("track live marks: the wide mixer's strips", "[snapshot][track-live][wide-mixer]")
 {
     for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})

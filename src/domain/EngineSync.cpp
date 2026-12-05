@@ -134,15 +134,15 @@ void EngineSync::installArrangement(const model::Project& project)
         ++stats_.failed;
 }
 
-int EngineSync::addExchangeHook(ExchangeHook hook)
+int EngineSync::addExchangeHook(ExchangeHook hook, bool unposted)
 {
-    exchangeHooks_.emplace_back(++nextHook_, std::move(hook));
+    exchangeHooks_.push_back({++nextHook_, unposted, std::move(hook)});
     return nextHook_;
 }
 
 void EngineSync::removeExchangeHook(int id)
 {
-    std::erase_if(exchangeHooks_, [id](const auto& h) { return h.first == id; });
+    std::erase_if(exchangeHooks_, [id](const Hook& h) { return h.id == id; });
 }
 
 bool EngineSync::installExchange(const model::Project& project, const edit::TrackExchange& x)
@@ -150,9 +150,15 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
     if (! x.scene.valid() || ! x.a.valid() || ! x.b.valid() || x.a == x.b)
         return false;
     const int s = x.scene.value();
+    const auto hooks = [&](bool posted) {
+        for (const auto& h : exchangeHooks_)
+            if (h.run && h.unposted != posted)
+                h.run(s, x.a.value(), x.b.value());
+        return posted;
+    };
     auto image = engine::scene::buildSceneImage(project, s, fx_, quirkMask_);
     if (! image)
-        return false;
+        return hooks(false);
     auto bundle = std::make_unique<engine::bridge::TrackExchange>();
     bundle->scene = static_cast<std::uint8_t>(s);
     bundle->a = static_cast<std::uint8_t>(x.a.value());
@@ -165,16 +171,12 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
         bundle->motion[static_cast<std::size_t>(p)] = engine::mod::buildMotion(sc, p);
     }
     bridge_.prefetchFxScene(image->fx); // D7, as for a scene image (the current scene's inserts move with their tracks)
-    if (! bridge_.installTrackExchange(std::move(bundle)))
-    {
+    const bool posted = bridge_.installTrackExchange(std::move(bundle));
+    if (posted)
+        ++stats_.exchanges;
+    else
         ++stats_.failed; // the bridge freed it
-        return false;
-    }
-    ++stats_.exchanges;
-    for (const auto& [id, hook] : exchangeHooks_)
-        if (hook)
-            hook(s, x.a.value(), x.b.value());
-    return true;
+    return hooks(posted);
 }
 
 void EngineSync::installProject(const model::Project& project)

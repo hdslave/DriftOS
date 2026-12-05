@@ -336,6 +336,7 @@ void Engine::exchangeTracks(int s, int a, int b) noexcept
     b &= kTracks - 1;
     if (a == b)
         return;
+    events_.exchanged(); // what the stages push from here on names the tracks as they are after it
     const auto sc = static_cast<std::size_t>(s);
     const auto ia = static_cast<std::size_t>(a), ib = static_cast<std::size_t>(b);
     // Pointers with their references: exchanged as they are (no retain / release, nothing retired). The image

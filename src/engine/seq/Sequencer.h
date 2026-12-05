@@ -7,11 +7,14 @@
 //              (PatternData: OFF SET lock or cell micro timing), else the track's OFF SET — moves it by offset24 / 24
 //              step (SEQ-005). collect() scans only the grid steps that can land in [p0, p1) (≤ 1 step early,
 //              ≤ swing + 1 step late) and emits those whose final time is in [p0, p1): half-open, so every step fires
-//              exactly once per pass, step 1 included on start (SEQ-014). A negative offset on step 1 fires at the end
-//              of the previous pass; nothing fires before the pattern's first pass. Frame = seq::frameAt(t).
+//              exactly once per pass, step 1 included on start (SEQ-014); a MIDI FX SHIFT moved earlier while the
+//              track plays sounds the steps it moved before p0 at p0 (decided_ below). A negative offset on step 1
+//              fires at the end of the previous pass; nothing fires before the pattern's first pass. Frame =
+//              seq::frameAt(t).
 //   passes     timing.patternStartPpq is the start of the pass that holds p0 (the switcher moves it at every wrap): the
 //              sequencer counts the passes of a run (Where::pass) so "recorded this pass" and a late offset across the
-//              wrap ("pass −1" of the block after it) stay exact; a new pattern, a start edge or a locate begins a run.
+//              wrap ("pass −1" of the block after it) stay exact; a new pattern, a start edge or a locate begins a run,
+//              except a locate within the pass or by whole passes, which goes on with it.
 //   switch     the boundary contract of engine/seq/ScenePatternSwitcher.h: with timing.boundary in the block the old
 //              pattern (the previous block's, kept here) plays [p0, B) and frames [0, boundary.frame), the new one
 //              (timing.*) [B, p1); stopped or counting in, the switch is immediate (no boundary).
@@ -99,7 +102,8 @@ public:
     // ---- audio thread ----
     // The object installed for (scene, pattern) (the engine's swap protocol retires the old one).
     // Track exchange (Engine::exchangeTracks): the scene's gate and offset of tracks a and b, and, when `live`, their
-    // pending Offs and "recorded this pass" steps (ERASE stays with the lane the surface holds it on).
+    // pending Offs, "recorded this pass" steps (ERASE stays with the lane the surface holds it on) and where their
+    // steps were taken to under a moving SHIFT (decided_).
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void install(int scene, int pattern, const PatternData* p) noexcept
     {
@@ -205,7 +209,7 @@ private:
         long long pass = 0;
         bool first = true;
         double origin = 0.0; // POLYMETER: the run's phase origin (own-grid tracks start their loop there)
-        double runStart = 0.0; // where the run began to play: a switch's boundary, a start, a locate (follow)
+        double runStart = 0.0; // where the run began to play: a switch's boundary, a start, a locate off its passes
     };
     struct PendingOff
     {
@@ -281,7 +285,7 @@ private:
     std::uint32_t earlyTracks_ = 0; // bit t: early_[t] < 0
     bool anyEarly_ = false;
     // A SHIFT that moves while the track plays: per track, the time without SHIFT (grid + OFF SET) up to which its steps
-    // were sounded or passed over (decided_), carried from one segment to the next of the same run and pattern. A
+    // were sounded or passed over (decided_), carried to the next segment of the same pattern that continues it. A
     // segment [a, b) takes the steps from there to b minus its SHIFT, so each step is taken once: a SHIFT moved toward 0
     // waits for the steps it already sounded early, and one moved earlier sounds the steps it moved before a at a. A
     // segment that does not continue the last one (a start, a locate, another pattern, another track source) begins at

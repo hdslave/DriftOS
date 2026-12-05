@@ -9,6 +9,7 @@
 #include "engine/fx/FxSlotState.h"
 #include "gui/core/ScreenHost.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -47,7 +48,7 @@ public:
     void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode) override;
     // An insert knob of the track the engine reports (its selected one) in the current scene: the value its effect
     // hears now (UiFeed::fxInserts). Read from the engine's feed at most every kLivePollMs, and only when asked (a knob
-    // or column on screen asks); liveSerial() counts the changes seen.
+    // or column on screen asks); liveSerial() counts the changes seen, liveSerialOf() those of a key's insert unit.
     bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
     std::uint32_t liveSerial() const override;
     std::uint32_t liveSerialOf(std::string_view key) const override; // an insert knob's only: MIXER does not redraw
@@ -90,5 +91,6 @@ private:
     mutable engine::fxbank::FxInsertLive live_ {};
     mutable int liveScene_ = -1;
     mutable std::uint32_t liveSerial_ = 0;
+    mutable std::array<std::uint32_t, engine::fxbank::kInsertUnits> unitSerial_ {}; // each insert unit's changes
 };
 } // namespace app::track

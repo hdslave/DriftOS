@@ -139,6 +139,7 @@ private:
         bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
         std::uint32_t liveSerial() const override; // the sum of every layer's
         std::uint32_t liveSerialOf(std::string_view key) const override; // the sum of every layer's for `key`
+        std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override; // ... at `scope`
         std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
         gui::ParamSource* find(std::string_view key) const;
         std::vector<std::pair<std::string, gui::ParamSource*>> layers; // longest prefix first

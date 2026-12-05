@@ -21,7 +21,8 @@
 //              allocates. A new step of the track (onStep), cancel(track) (choke, panic) and cancelAll() (STOP) drop
 //              what is pending.
 //   latches    a switch to another pattern ends LATCH there (Engine): endLatchesAt makes the repeats from that frame
-//              on, of steps before it, play the given slots' locks as STEP, so the old step does not latch them again.
+//              on, of steps before it, play without the given slots' LATCH (or GLIDE) locks, so those slots are back
+//              on their own values as after a step without the ratchet; each step keeps the first switch after it.
 //   clock      a 64-bit frame counter advanced by endBlock(); emitUntil / emitBlock are relative to the current block.
 //
 // Real-time: every member is noexcept and allocation-free; no virtual call (the sink is a template: the perf stage's
@@ -108,12 +109,19 @@ public:
 
     void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
     void cancelAll() noexcept { active_ = 0; }
-    // A switch to another pattern at `frame` of the current block: the pending repeats due from there on play their
-    // locks of `slots` (lock slots below 64) without their change (STEP instead of LATCH).
+    // A switch to another pattern at `frame` of the current block: the repeats due from there on, of the steps before
+    // it (those pending now and those the old pattern still steps in this block), play without their LATCH or GLIDE
+    // locks of `slots` (lock slots below 64). A later switch does not move a pending step's frame.
     void endLatchesAt(int frame, std::uint64_t slots) noexcept
     {
         unlatchAt_ = blockStart_ + frame;
         unlatchSlots_ = slots;
+        for (std::uint32_t m = active_; m != 0; m &= m - 1)
+        {
+            Pending& p = pending_[static_cast<std::size_t>(__builtin_ctz(m))];
+            if (p.origin < unlatchAt_ && unlatchAt_ < p.unlatchAt)
+                p.unlatchAt = unlatchAt_;
+        }
     }
     // Track exchange (Engine::exchangeTracks, current scene): the pending repeats of tracks a and b, with their copied
     // locks, follow their tracks.
@@ -143,9 +151,13 @@ public:
             e.ducks = true;
             e.dry = p.dry;
             const std::int64_t at = p.nextAt;
-            if (p.hasLocks && p.origin < unlatchAt_ && at >= unlatchAt_)
-                for (std::uint64_t m = unlatchSlots_; m != 0; m &= m - 1)
-                    locks_[static_cast<std::size_t>(t)].change[static_cast<std::size_t>(__builtin_ctzll(m))] = 0;
+            if (p.hasLocks && at >= p.unlatchAt)
+            {
+                Locks& l = locks_[static_cast<std::size_t>(t)];
+                for (std::uint64_t m = unlatchSlots_ & l.set.mask; m != 0; m &= m - 1)
+                    if (l.change[static_cast<std::size_t>(__builtin_ctzll(m))] != 0)
+                        l.set.mask &= ~(std::uint64_t {1} << __builtin_ctzll(m));
+            }
             e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
             const bool last = p.next + 1 >= p.count;
             const std::int64_t following = last ? 0 : p.origin + offsetOf(p, p.next + 1);
@@ -212,6 +224,7 @@ private:
         bool hasLocks = false;
         bool dry = false;      // NoteEvent::dry of the step
         std::int64_t gate = 0; // frames, 0 = ungated
+        std::int64_t unlatchAt = kNever; // the first switch after the step (endLatchesAt): its LATCH ends there
     };
     struct Locks // the step's lock values, owned here while its repeats are pending
     {

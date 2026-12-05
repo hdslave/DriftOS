@@ -678,3 +678,22 @@ TEST_CASE("seq.shift: a MIDI FX SHIFT turned while the pattern plays sounds each
         }
     }
 }
+
+TEST_CASE("seq.shift: a track exchange takes what a SHIFT already sounded with the track",
+          "[seq][midifx][track-exchange]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0, 4, 8, 12})); // lint-ok: steps, one per quarter
+    r.seq.setEarlyShift(0, -0.5);
+    r.clock.play();
+    r.runUntilPpq(0.95);
+    REQUIRE(r.of(NoteKind::On, 0).size() == 1); // the step at quarter 1, half a step early
+    // TRACK SETTING's swap of tracks 1 and 2: the steps and the MIDI FX SHIFT go to track 2, and so does what it took.
+    r.seq.exchangeTracks(0, 0, 1, true);
+    r.setPattern(0, 0, pattern(16, 1, {0, 4, 8, 12})); // lint-ok: steps
+    r.seq.setEarlyShift(0, 0.0);
+    r.seq.setEarlyShift(1, -0.5);
+    r.runUntilPpq(1.5);
+    CHECK(r.of(NoteKind::On, 1).empty()); // quarter 1's step sounded before the swap: not again
+    CHECK(r.of(NoteKind::On, 0).size() == 1);
+}

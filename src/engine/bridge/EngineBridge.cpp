@@ -675,7 +675,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         case ControlId::MotionLive:
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
-                e.motion().setLive(m.a, static_cast<params::ParamId>(v), m.flag);
+                e.motion().setLive(m.a, static_cast<params::ParamId>(v), m.flag, m.b);
             break;
         case ControlId::MotionTakeOver:
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))

@@ -71,22 +71,37 @@ public:
         v = it->second;
         return true;
     }
-    // liveChanges moves every key's serial; liveChangesOf[key] that key's alone (and, as in the app, the whole one).
+    // liveChanges moves every key's serial; liveChangesOf[key] that key's alone at every scope; liveChangesAt[{key,
+    // scope}] that key's at one scope (and, as in the app, the key's and the whole one).
     std::uint32_t liveSerial() const override
     {
         std::uint32_t sum = liveChanges;
         for (const auto& [key, n] : liveChangesOf)
+            sum += n;
+        for (const auto& [at, n] : liveChangesAt)
             sum += n;
         return sum;
     }
     std::uint32_t liveSerialOf(std::string_view key) const override
     {
         const auto it = liveChangesOf.find(key);
-        return liveChanges + (it != liveChangesOf.end() ? it->second : 0u);
+        std::uint32_t sum = liveChanges + (it != liveChangesOf.end() ? it->second : 0u);
+        for (const auto& [at, n] : liveChangesAt)
+            if (at.first == key)
+                sum += n;
+        return sum;
+    }
+    std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override
+    {
+        const auto of = liveChangesOf.find(key);
+        const auto at = liveChangesAt.find({std::string(key), scope});
+        return liveChanges + (of != liveChangesOf.end() ? of->second : 0u) +
+               (at != liveChangesAt.end() ? at->second : 0u);
     }
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;
     std::map<std::string, std::uint32_t, std::less<>> liveChangesOf;
+    std::map<std::pair<std::string, std::uint16_t>, std::uint32_t> liveChangesAt;
 
 private:
     static std::uint16_t scopeOf(const params::ParamSpec& p, std::uint16_t scope) noexcept

@@ -12,6 +12,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+
 #include <string_view>
 
 namespace fxp = params::midifx;
@@ -124,4 +126,24 @@ TEST_CASE("midi fx area: FREEZE TO PATTERN reports, refuses, and replaces the sh
     CHECK(a.view().freeze.target == 0);
     CHECK(a.view().freeze.lines.front() == "TRACK 1 TO PATTERN 1 (REPLACED)");
     CHECK(a.view().patternOff);
+}
+
+TEST_CASE("midi fx area: FREEZE TO PATTERN over several passes says a chain it starts follows sooner",
+          "[app][midi-fx][freeze][follow]")
+{
+    Area a;
+    auto& p = a.edit();
+    p.settings.tempo = 120.0;
+    auto& t = p.scenes[0].tracks[0];
+    t.type = model::TrackType::Midi;
+    for (int s = 0; s < 16; s += 4)
+        p.scenes[0].patterns[0].cells[0][static_cast<std::size_t>(s)].trig = model::Trig::Full;
+    p.scenes[0].patterns[0].follow = {model::FollowAction::Next, 8}; // 8 plays: 2 of the frozen pattern's
+    REQUIRE(a.cmd("midiFx.setType", 0, static_cast<int>(fxp::Type::Velocity)));
+    REQUIRE(a.cmd("midiFx.setValue", 0, fxp::velocity::Random, 40)); // a new velocity every pass
+    REQUIRE(a.cmd("midiFx.freeze"));
+    const auto& lines = a.view().freeze.lines;
+    REQUIRE(lines.size() >= 2);
+    REQUIRE(lines[1] == "64 STEPS (4 PASSES)");
+    CHECK(std::find(lines.begin(), lines.end(), "FOLLOW COUNT DIVIDED BY 4 (CHAIN: 4X SOONER)") != lines.end());
 }

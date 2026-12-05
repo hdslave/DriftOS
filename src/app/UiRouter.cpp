@@ -163,6 +163,16 @@ std::uint32_t UiRouter::Values::liveSerialOf(std::string_view key) const
     return fallback != nullptr ? sum + fallback->liveSerialOf(key) : sum;
 }
 
+std::uint32_t UiRouter::Values::liveSerialAt(std::string_view key, std::uint16_t scope) const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerialAt(key, scope);
+    for (const auto* l : owned)
+        sum += l->liveSerialAt(key, scope);
+    return fallback != nullptr ? sum + fallback->liveSerialAt(key, scope) : sum;
+}
+
 std::string_view UiRouter::Values::motionKey(std::string_view key, std::uint16_t scope) const
 {
     const auto* s = find(key);

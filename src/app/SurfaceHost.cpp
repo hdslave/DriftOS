@@ -3,6 +3,7 @@
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
+#include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
 #include "hal/Input.h"
@@ -162,26 +163,33 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
 {
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
     // A lane being recorded rests in the engine while its move goes on (the knob / strip is heard).
-    recorder_.onLive = [this](int track, std::string_view key, bool live)
+    recorder_.onLive = [this](int scene, int track, std::string_view key, bool live)
     {
-        if (engine_ == nullptr)
-            return;
         if (const auto* spec = params::find(key))
-            engine_->bridge().control(engine::bridge::ControlId::MotionLive, static_cast<float>(spec->id), live, track);
+            postLane(engine::bridge::ControlId::MotionLive, static_cast<int>(spec->id), live, track, scene, scene);
     };
     // A lane taken over with REC off rests in the engine until the pass ends (or the message thread ends it first).
-    recorder_.onTakeOver = [this](int track, std::string_view key, bool on)
+    recorder_.onTakeOver = [this](int scene, int track, std::string_view key, bool on)
     {
-        if (engine_ == nullptr)
-            return;
         if (const auto* spec = params::find(key))
-            engine_->bridge().control(engine::bridge::ControlId::MotionTakeOver, static_cast<float>(spec->id), on, track);
+            postLane(engine::bridge::ControlId::MotionTakeOver, static_cast<int>(spec->id), on, track, scene);
     };
-    // A track exchange: the engine moved the lanes' live and take-over state in the same block; the recorder's moves
-    // and take-overs go with their tracks too, so what it ends later ends on the right lane.
+    // A track exchange: the engine moves the lanes' live and take-over state in the block that applies it; the
+    // recorder's moves and take-overs go with their tracks now, so what it ends later ends on the right lane, and the
+    // events the engine pushed before that block are translated when they are drained. One the engine did not get
+    // (the bridge's queue full): the recorder ends its lanes on the old tracks and begins them on the new ones.
     if (engine_ != nullptr)
-        exchangeHook_ = engine_->sync().addExchangeHook(
-            [this](int scene, int a, int b) { recorder_.exchangeTracks(scene, a, b); });
+    {
+        exchangeHook_ = engine_->sync().addExchangeHook([this](int scene, int a, int b) {
+            exchanged_.posted(static_cast<std::uint32_t>(engine_->sync().stats().exchanges), scene, a, b);
+            for (auto& l : lanes_) // still waiting: they reach the engine after the exchange
+                if (l.scene == scene)
+                    l.a = engine::exchangedTrack(l.a, a, b);
+            recorder_.exchangeTracks(scene, a, b);
+        });
+        unpostedHook_ = engine_->sync().addExchangeHook(
+            [this](int scene, int a, int b) { recorder_.exchangeTracks(scene, a, b, false); }, true);
+    }
     // The ANALOG FILTER section: ACTIVE toggles afs.active, DRIVE and HP CUTOFF set their afs.* values (0–1023; LP
     // CUTOFF / RESONANCE act on the analog board only).
     router_.analogFilter = [this](const hal::ControlEvent& e)
@@ -208,6 +216,8 @@ SurfaceHost::~SurfaceHost()
 {
     if (engine_ != nullptr && exchangeHook_ != 0)
         engine_->sync().removeExchangeHook(exchangeHook_);
+    if (engine_ != nullptr && unpostedHook_ != 0)
+        engine_->sync().removeExchangeHook(unpostedHook_);
 }
 
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
@@ -243,9 +253,32 @@ void SurfaceHost::readSettings()
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
 }
 
+void SurfaceHost::postLane(engine::bridge::ControlId id, int paramId, bool flag, int track, int scene, int b)
+{
+    if (engine_ == nullptr)
+        return;
+    lanes_.push_back({id, paramId, flag, track, b, scene});
+    flushLanes();
+}
+
+void SurfaceHost::flushLanes()
+{
+    std::size_t sent = 0;
+    while (sent < lanes_.size())
+    {
+        const Lane& l = lanes_[sent];
+        if (! engine_->bridge().control(l.id, static_cast<float>(l.paramId), l.flag, l.a, l.b))
+            break;
+        ++sent;
+    }
+    lanes_.erase(lanes_.begin(), lanes_.begin() + static_cast<std::ptrdiff_t>(sent));
+}
+
 bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
 {
     nowMs_ = std::max(nowMs_, nowMs);
+    if (! lanes_.empty())
+        flushLanes();
     if (nowMs - settingsReadMs_ >= kSettingsEveryMs)
     {
         settingsReadMs_ = nowMs;
@@ -263,6 +296,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         engine::EngineEvent ev;
         while (engine_->engine().events().pop(ev))
         {
+            exchanged_.translate(ev, perf_.currentScene());
             if (ev.kind == engine::EngineEvent::Kind::MidiParam && ev.value >= 0 && ev.value < params::kParamCount)
                 motionGesture(params::spec(static_cast<params::ParamId>(ev.value)).key,
                               base::Scope::ofTrack(base::SceneIndex {ev.step}, base::TrackIndex {ev.track}), static_cast<double>(ev.amount));

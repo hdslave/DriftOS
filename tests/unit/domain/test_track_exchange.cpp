@@ -3,6 +3,7 @@
 // EngineSync turns the record into one bundle the engine applies in one block, and moves the hosts' records through the
 // exchange hooks instead of reloading the two tracks.
 #include "domain/EngineSync.h"
+#include "domain/EventExchange.h"
 #include "domain/SceneOps.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -107,12 +108,17 @@ struct Rig
     domain::EngineSync sync {bridge, engine->fx()};
     edit::CommandBus bus;
     std::vector<std::pair<int, int>> sampleCalls;
-    std::vector<std::tuple<int, int, int>> hookCalls;
+    std::vector<std::tuple<int, int, int>> hookCalls, unpostedCalls;
+    domain::EventExchange events;
     std::vector<edit::TrackExchange> records;
     Rig()
     {
         sync.setSampleHook([this](const model::Project&, int s, int t) { sampleCalls.emplace_back(s, t); });
-        sync.addExchangeHook([this](int s, int a, int b) { hookCalls.emplace_back(s, a, b); });
+        sync.addExchangeHook([this](int s, int a, int b) {
+            hookCalls.emplace_back(s, a, b);
+            events.posted(static_cast<std::uint32_t>(sync.stats().exchanges), s, a, b);
+        });
+        sync.addExchangeHook([this](int s, int a, int b) { unpostedCalls.emplace_back(s, a, b); }, true);
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) {
             records.insert(records.end(), c.exchanges().begin(), c.exchanges().end());
             sync.apply(c, p);
@@ -238,6 +244,7 @@ TEST_CASE("domain.sync: a track exchange reaches the engine as one bundle and mo
     CHECK(r.sync.stats().patterns == before.patterns); // …and the patterns
     CHECK(r.sync.stats().failed == 0);
     CHECK(r.hookCalls == std::vector<std::tuple<int, int, int>> {{2, 1, 4}});
+    CHECK(r.unpostedCalls.empty());
 
     runBlocks(*r.engine, 1); // one block applies all of it
     CHECK(r.engine->sample(2, 1) == b);
@@ -270,10 +277,102 @@ TEST_CASE("domain.sync: an exchange that cannot be posted is counted and leaves 
     run(r.bus, sc::exchangeTracks(r.bus.project(), 2, 1, 4));
     CHECK(r.sync.stats().failed > failed);
     CHECK(r.hookCalls.empty()); // the hosts keep their records, so the sample hook loads both lanes from the model
+    CHECK(r.unpostedCalls == std::vector<std::tuple<int, int, int>> {{2, 1, 4}}); // the recorder sends its lanes again
     const auto has = [&](int t) {
         return std::find(r.sampleCalls.begin(), r.sampleCalls.end(), std::pair {2, t}) != r.sampleCalls.end();
     };
     CHECK(has(1));
     CHECK(has(4));
     r.settle(16);
+}
+
+TEST_CASE("domain.sync: an event the engine pushed before it applied a posted exchange gets the tracks' new numbers",
+          "[domain][track-exchange]")
+{
+    Rig r;
+    r.bus.replaceProject(twoTracks());
+    for (int k = 0; k < 16; ++k)
+        r.settle();
+    using Kind = engine::EngineEvent::Kind;
+    const auto hit = [&](int track) {
+        engine::EngineEvent e;
+        e.kind = Kind::RecordedHit;
+        e.track = static_cast<std::uint8_t>(track);
+        e.scene = 2;
+        e.pattern = 0;
+        REQUIRE(r.engine->events().pushEvent(e)); // as a stage in the block would
+    };
+    engine::EngineEvent drop;
+    while (r.engine->events().pop(drop))
+    {
+    }
+    hit(1); // before the exchange reaches the engine
+    run(r.bus, sc::exchangeTracks(r.bus.project(), 2, 1, 4));
+    hit(1); // still before: the bundle waits for the next block
+    runBlocks(*r.engine, 1);
+    hit(1); // after: track 1 is the one the model has there now
+    std::vector<int> tracks;
+    engine::EngineEvent e;
+    while (r.engine->events().pop(e))
+    {
+        r.events.translate(e, 0);
+        if (e.kind == Kind::RecordedHit)
+            tracks.push_back(e.track);
+    }
+    CHECK(tracks == std::vector<int> {4, 4, 1});
+    CHECK(r.events.pending() == 0); // the engine has applied it: nothing left to translate
+}
+
+TEST_CASE("EventExchange: each exchange an event predates, in order, in its scene; track bits of a mute latch",
+          "[domain][track-exchange]")
+{
+    using Kind = engine::EngineEvent::Kind;
+    domain::EventExchange x;
+    x.posted(5, 2, 1, 4);
+    x.posted(6, 2, 4, 7);
+    x.posted(7, 0, 1, 4); // another scene
+    const auto event = [](Kind kind, std::uint32_t stamp, int track, int scene) {
+        engine::EngineEvent e;
+        e.kind = kind;
+        e.exchanges = stamp;
+        e.track = static_cast<std::uint8_t>(track);
+        e.scene = static_cast<std::int8_t>(scene);
+        return e;
+    };
+    auto e = event(Kind::RecordedHit, 4, 1, 2); // before all three: 1 → 4 → 7
+    x.translate(e, 0);
+    CHECK(e.track == 7);
+    e = event(Kind::ErasedStep, 4, 1, -1); // no scene: the current one (scene 1): only the third
+    x.translate(e, 0);
+    CHECK(e.track == 4);
+    e = event(Kind::ErasedStep, 4, 1, -1); // ... scene 3 current: the first two
+    x.translate(e, 2);
+    CHECK(e.track == 7);
+    e = event(Kind::MidiParam, 4, 1, -1); // MIDI IN's CC: its scene is `step`
+    e.step = 2;
+    x.translate(e, 0);
+    CHECK(e.track == 7);
+    e = event(Kind::MidiActivity, 4, 1, 2); // a port, not a track
+    x.translate(e, 0);
+    CHECK(e.track == 1);
+    e = event(Kind::MuteLatch, 4, 0, 2);
+    e.value = static_cast<std::int16_t>(1 << 1 | 1 << 9);
+    e.unmuted = 1 << 4;
+    x.translate(e, 0);
+    CHECK(e.value == static_cast<std::int16_t>(1 << 7 | 1 << 9)); // 1 → 4 → 7
+    CHECK(e.unmuted == 1 << 1);                                   // 4 → 1
+    CHECK(x.pending() == 3);
+    e = event(Kind::RecordedLength, 5, 4, 2); // after the first: only the second
+    x.translate(e, 0);
+    CHECK(e.track == 7);
+    CHECK(x.pending() == 2);
+    e = event(Kind::RecordedHit, 7, 1, 2); // after all
+    x.translate(e, 0);
+    CHECK(e.track == 1);
+    CHECK(x.pending() == 0);
+
+    x.posted(0, 2, 1, 4); // the count wrapped: 0xFFFFFFFF is before 0
+    e = event(Kind::RecordedHit, 0xFFFFFFFFu, 1, 2);
+    x.translate(e, 0);
+    CHECK(e.track == 4);
 }

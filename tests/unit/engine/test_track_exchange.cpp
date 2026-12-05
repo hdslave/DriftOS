@@ -13,6 +13,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/PatternData.h"
 #include "model/Project.h"
+#include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -247,6 +248,29 @@ TEST_CASE("track exchange: another scene's tables change, the live lanes do not"
     CHECK(r.voice(0).sample() == r.bufA);
     CHECK(r.voice(0).playPosition() == Catch::Approx(pos + kStep).margin(1e-6));
     CHECK_FALSE(r.e->sources().sounding(1));
+}
+
+TEST_CASE("track exchange: a lane being recorded in a scene that is not playing moves with its track there",
+          "[engine][track-exchange][motion]")
+{
+    Rig r;
+    r.installScene(0);
+    r.installScene(3);
+    r.run(1);
+    using engine::bridge::ControlId;
+    const auto dest = params::ParamId::TrackVolume;
+    REQUIRE(r.b->control(ControlId::MotionLive, static_cast<float>(dest), true, 0, 3)); // a move recorded in scene 4
+    REQUIRE(r.b->control(ControlId::MotionLive, static_cast<float>(dest), true, 0, 0)); // ... and in scene 1, playing
+    r.run(1);
+    REQUIRE(r.e->motion().live(0, dest, 3));
+    REQUIRE(r.e->motion().live(0, dest, 0));
+
+    r.exchange(3, 0, 1);
+    r.run(1);
+    CHECK(r.e->motion().live(1, dest, 3)); // its lane rests on the track it moved with
+    CHECK_FALSE(r.e->motion().live(0, dest, 3));
+    CHECK(r.e->motion().live(0, dest, 0)); // scene 1's stays
+    CHECK_FALSE(r.e->motion().live(1, dest, 0));
 }
 
 TEST_CASE("track exchange: exchanging twice is no exchange", "[engine][track-exchange]")

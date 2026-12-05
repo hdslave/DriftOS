@@ -59,9 +59,11 @@ public:
 
     void setSampleHook(SampleHook hook) { sampleHook_ = std::move(hook); }
     // Tracks `a` and `b` of `scene` exchanged lanes in the engine (after its bundle was posted, before anything else
-    // of the change): a host moves what it holds for them. Returns an id for removeExchangeHook.
+    // of the change): a host moves what it holds for them. Returns an id for removeExchangeHook. A hook added with
+    // `unposted` runs instead for an exchange the model made but whose bundle could not be posted (the engine
+    // installs the scene again, its tracks' state stays on the old lanes).
     using ExchangeHook = std::function<void(int scene, int a, int b)>;
-    int addExchangeHook(ExchangeHook hook);
+    int addExchangeHook(ExchangeHook hook, bool unposted = false);
     void removeExchangeHook(int id);
     void setQuirkMask(std::uint32_t mask) noexcept { quirkMask_ = mask; }
 
@@ -92,7 +94,13 @@ private:
     engine::bridge::EngineBridge& bridge_;
     const engine::fxbank::FxSlotBank& fx_;
     SampleHook sampleHook_;
-    std::vector<std::pair<int, ExchangeHook>> exchangeHooks_;
+    struct Hook
+    {
+        int id = 0;
+        bool unposted = false;
+        ExchangeHook run;
+    };
+    std::vector<Hook> exchangeHooks_;
     int nextHook_ = 0;
     std::uint32_t quirkMask_ = 0;
     Stats stats_ {};

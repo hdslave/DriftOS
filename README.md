@@ -131,8 +131,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
   length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
   SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
-  note it started. A CC or key that a synth echoes straight back is ignored; a key you let go and play again is not taken
-  for an echo. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a MIDI track sends.
+  note it started. A CC or key that a synth echoes straight back is ignored. A key you let go and play again at the same
+  velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
+  that press back past its release. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a
+  MIDI track sends.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,

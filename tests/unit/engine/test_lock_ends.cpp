@@ -542,10 +542,12 @@ TEST_CASE("lock ends: the old pattern's ratchet repeats after a switch do not la
         if (! switches)
         {
             CHECK(r.e->mixer().heldLocks(track) == 1u);
+            CHECK(r.e->mixer().lockedSlots(track) == 1u);
             continue;
         }
         REQUIRE(r.e->switcher().state().pattern == 1);
         CHECK(r.e->mixer().heldLocks(track) == 0u);
+        CHECK(r.e->mixer().lockedSlots(track) == 0u); // VOLUME is the strip's again, as without the ratchet
         r.run(150); // the new pattern's step 3 (2 steps after the switch) and its repeats
         CHECK(r.e->mixer().heldLocks(track) == 1u);
     }

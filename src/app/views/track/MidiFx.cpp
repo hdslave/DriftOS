@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 
@@ -139,6 +140,11 @@ struct MidiFxPart
         else if (r.followLonger > 0)
             std::snprintf(line, sizeof line, "%d FOLLOW COUNT%s NOW IN %d-STEP PASSES", r.followLonger,
                           r.followLonger == 1 ? "" : "S", r.length);
+        if (r.followChain) // a chain it starts counts cycles of the whole frozen pattern
+        {
+            const std::size_t n = std::strlen(line);
+            std::snprintf(line + n, sizeof line - n, " (CHAIN: %dX SOONER)", r.passes);
+        }
         if (r.followScaled + r.followLonger > 0)
             add();
         if (r.swingParity || r.midiFxSwing)
@@ -146,7 +152,7 @@ struct MidiFxPart
             std::snprintf(line, sizeof line, "%s",
                           ! r.midiFxSwing ? "SWING: OTHER TRACKS DIFFER IN EVEN PASSES"
                           : r.swingParity ? "SWING: OTHER TRACKS DIFFER IN LATER PASSES"
-                                          : "MIDI FX SWING DIFFERS IN LATER PASSES");
+                                          : "MIDI FX SWING MAY DIFFER IN LATER PASSES");
             add();
         }
         std::snprintf(line, sizeof line, "MIDI FX OFF IN PATTERN %d", r.target + 1);

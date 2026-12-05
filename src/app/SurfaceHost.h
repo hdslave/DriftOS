@@ -11,6 +11,7 @@
 #pragma once
 
 #include "base/Types.h"
+#include "domain/EventExchange.h"
 #include "domain/Performer.h"
 #include "domain/Recorder.h"
 #include "surface/InputRouter.h"
@@ -21,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace edit
 {
@@ -30,6 +32,10 @@ namespace engine
 {
 struct EngineEvent;
 struct UiFeed;
+namespace bridge
+{
+enum class ControlId : std::uint8_t;
+}
 }
 namespace gui
 {
@@ -77,6 +83,11 @@ private:
     std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
     std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
     void paintLamps(double nowMs, const engine::UiFeed* feed);
+    // The recorder's lane messages (MotionLive, MotionTakeOver) in order: one the bridge's queue had no room for waits
+    // with those after it and is posted again each frame (a lost "ended" would leave a lane silent). `scene`: the
+    // lane's; an exchange posted meanwhile reaches the engine first, so it renumbers the waiting ones of its scene.
+    void postLane(engine::bridge::ControlId id, int paramId, bool flag, int track, int scene, int b = 0);
+    void flushLanes();
 
     gui::Shell& shell_;
     EngineHost* engine_;
@@ -90,7 +101,18 @@ private:
     double lampFeedAtMs_ = 0.0;
     double nowMs_ = 0.0; // the latest input or frame time (MOTION RECORD's moves)
     std::uint64_t lampFeedBlock_ = 0;
-    int exchangeHook_ = 0; // EngineSync's: a track exchange moves the recorder's moves with their tracks
+    int exchangeHook_ = 0;   // EngineSync's: a track exchange moves the recorder's moves with their tracks
+    int unpostedHook_ = 0;   // ... and one the engine did not get: the recorder sends its lanes again
+    domain::EventExchange exchanged_; // events in the queue that predate a posted exchange: their tracks moved
+    struct Lane
+    {
+        engine::bridge::ControlId id;
+        int paramId = 0;
+        bool flag = false;
+        int a = 0, b = 0;
+        int scene = 0;
+    };
+    std::vector<Lane> lanes_;
     bool changed_ = true;
 };
 } // namespace app
