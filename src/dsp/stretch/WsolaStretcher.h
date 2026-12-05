@@ -5,8 +5,9 @@
 // coarse on a 2× decimated mid signal (step 4 frames), then refined at full resolution around the best candidate.
 //   tier 0   Δ = W/4 (≈ 5.8 ms at 44.1 kHz: periods down to ≈ 86 Hz align), coarse step 4
 //   tier 1   Δ = W/8, coarse step 8 ("cheaper")
-// Cost per grain: about (2Δ/step)·W/4 + (2·step)·W/2 multiply-adds in kernels::dot (base::simd), one grain per W/2 output
-// frames; transients stay sharp (no spectral smearing), sustained harmonic sounds can show a faint grain rate.
+// Cost per grain: about (2Δ/step)·W/4 + (2·step)·W/2 multiply-adds in kernels::dotRun (base::simd, four candidates'
+// sums side by side), one grain per W/2 output frames; transients stay sharp (no spectral smearing), sustained
+// harmonic sounds can show a faint grain rate.
 #pragma once
 
 #include "dsp/stretch/GrainStretcher.h"
@@ -15,6 +16,32 @@
 
 namespace dsp::stretch
 {
+// One grain's search (WsolaStretcher::synthesise), apart so that its two forms can be compared. δ ∈ [−delta, delta]
+// is where `region` (2·delta + overlap frames of the mid signal; δ = 0 starts at region[delta]) best continues
+// `tmpl` (overlap frames): coarse on the 2× decimated signals every `step` frames, then every frame around the
+// coarse winner. bestOffset() takes the candidates' correlations from kernels::dotRun; bestOffsetDirect() takes one
+// kernels::dot at a time, as the search was first written. The sums, scores and comparisons are the same, so the
+// two return the same offset for every input (tests/unit/dsp/test_stretch_kernels.cpp).
+namespace wsola
+{
+struct Scratch
+{
+    float* regionD;  // delta + overlap / 2 frames
+    float* tmplD;    // overlap / 2
+    double* energyD; // delta + overlap / 2 + 1
+    double* energy;  // 2·delta + overlap + 1
+    float* corr;     // corrSize(delta, step)
+};
+constexpr int corrSize(int delta, int step) noexcept
+{
+    const int coarse = 2 * delta / step + 1, fine = 2 * step - 1;
+    return coarse > fine ? coarse : fine;
+}
+int bestOffset(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept;
+int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int delta, int step,
+                     const Scratch& s) noexcept;
+} // namespace wsola
+
 class WsolaStretcher final : public GrainStretcher
 {
 public:
@@ -27,11 +54,12 @@ protected:
     void synthesise(std::int64_t anaStart, int anaHop) noexcept override;
 
 private:
-    int coarseStep() const noexcept { return quality() == 0 ? 4 : 8; }
+    static constexpr int stepFor(int tier) noexcept { return tier <= 0 ? 4 : 8; }
+    int coarseStep() const noexcept { return stepFor(quality()); }
     void readMid(std::int64_t start, int n, float* mid) noexcept;
 
     std::vector<float> win_, frame_, tmp_;
-    std::vector<float> region_, tmpl_, regionD_, tmplD_;
+    std::vector<float> region_, tmpl_, regionD_, tmplD_, corr_;
     std::vector<double> energy_, energyD_;
     std::int64_t prevActual_ = 0;
 };

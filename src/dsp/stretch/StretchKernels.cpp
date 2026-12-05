@@ -60,6 +60,31 @@ float dot(const float* a, const float* b, int n) noexcept
     return s;
 }
 
+void dotRun(const float* a, int stride, const float* b, int n, float* out, int count) noexcept
+{
+    for (int j = 0; j < count; ++j)
+        out[j] = dot(a + j * stride, b, n);
+}
+
+void hermiteRun(float* const* dst, const float* const* x, int channels, std::int64_t pos, std::int64_t step,
+                int n) noexcept
+{
+    for (int k = 0; k < n; ++k, pos += step)
+    {
+        const std::int64_t i = pos >> 32;
+        const float f = fractionOf(pos);
+        for (int c = 0; c < channels; ++c)
+        {
+            const float* p = x[c] + i;
+            const float xm1 = p[-1], x0 = p[0], x1 = p[1], x2 = p[2];
+            const float c1 = 0.5f * (x1 - xm1);
+            const float c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
+            const float c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
+            dst[c][k] = ((c3 * f + c2) * f + c1) * f + x0;
+        }
+    }
+}
+
 void butterflies(float* re, float* im, const float* wr, const float* wi, int half, int n) noexcept
 {
     for (int b = 0; b < n; b += 2 * half)
@@ -147,6 +172,78 @@ float dot(const float* a, const float* b, int n) noexcept
     for (; i < n; ++i)
         s += a[i] * b[i];
     return s;
+}
+
+namespace
+{
+// dot()'s last steps for one of dotRun's sums: the four lane sums in dot()'s order, then the tail from frame i.
+inline float finishDot(F32x4 acc, const float* a, const float* b, int i, int n) noexcept
+{
+    float t[4];
+    acc.store(t);
+    float s = (t[0] + t[2]) + (t[1] + t[3]);
+    for (; i < n; ++i)
+        s += a[i] * b[i];
+    return s;
+}
+} // namespace
+
+void dotRun(const float* a, int stride, const float* b, int n, float* out, int count) noexcept
+{
+    int j = 0;
+    for (; j + 4 <= count; j += 4)
+    {
+        const float* a0 = a + j * stride;
+        const float* a1 = a0 + stride;
+        const float* a2 = a1 + stride;
+        const float* a3 = a2 + stride;
+        F32x4 s0 = F32x4::zero(), s1 = F32x4::zero(), s2 = F32x4::zero(), s3 = F32x4::zero();
+        int i = 0;
+        for (; i + 4 <= n; i += 4)
+        {
+            const F32x4 t = F32x4::load(b + i);
+            s0 = s0 + F32x4::load(a0 + i) * t;
+            s1 = s1 + F32x4::load(a1 + i) * t;
+            s2 = s2 + F32x4::load(a2 + i) * t;
+            s3 = s3 + F32x4::load(a3 + i) * t;
+        }
+        out[j] = finishDot(s0, a0, b, i, n);
+        out[j + 1] = finishDot(s1, a1, b, i, n);
+        out[j + 2] = finishDot(s2, a2, b, i, n);
+        out[j + 3] = finishDot(s3, a3, b, i, n);
+    }
+    for (; j < count; ++j)
+        out[j] = dot(a + j * stride, b, n);
+}
+
+void hermiteRun(float* const* dst, const float* const* x, int channels, std::int64_t pos, std::int64_t step,
+                int n) noexcept
+{
+    int k = 0;
+    for (; k + 4 <= n; k += 4)
+    {
+        const std::int64_t p1 = pos + step, p2 = p1 + step, p3 = p2 + step;
+        const std::int64_t i0 = pos >> 32, i1 = p1 >> 32, i2 = p2 >> 32, i3 = p3 >> 32;
+        const F32x4 f = F32x4::set(fractionOf(pos), fractionOf(p1), fractionOf(p2), fractionOf(p3));
+        for (int c = 0; c < channels; ++c)
+        {
+            const float* s = x[c];
+            // One frame's four taps per load; transposed, each vector holds one tap of the four frames.
+            F32x4 xm1 = F32x4::load(s + i0 - 1), x0 = F32x4::load(s + i1 - 1), x1 = F32x4::load(s + i2 - 1),
+                  x2 = F32x4::load(s + i3 - 1);
+            transpose4(xm1, x0, x1, x2);
+            const F32x4 c1 = (x1 - xm1) * 0.5f;
+            const F32x4 c2 = ((xm1 - x0 * 2.5f) + x1 * 2.0f) - x2 * 0.5f;
+            const F32x4 c3 = (x2 - xm1) * 0.5f + (x0 - x1) * 1.5f;
+            (((c3 * f + c2) * f + c1) * f + x0).store(dst[c] + k);
+        }
+        pos = p3 + step;
+    }
+    if (k < n)
+    {
+        float* rest[2] = {dst[0] + k, channels > 1 ? dst[1] + k : nullptr};
+        scalar::hermiteRun(rest, x, channels, pos, step, n - k);
+    }
 }
 
 void butterflies(float* re, float* im, const float* wr, const float* wi, int half, int n) noexcept

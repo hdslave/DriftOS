@@ -1,6 +1,7 @@
 #include "dsp/stretch/GrainStretcher.h"
 
 #include "base/IntMath.h"
+#include "dsp/stretch/StretchKernels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -180,14 +181,42 @@ void GrainStretcher::resample() noexcept
     }
     else
     {
+        // n more frames can be read while the last one's taps are staged (frames come in order, so the earlier are).
+        const auto staged = [this](std::int64_t n) noexcept
+        {
+            return floorOf(rpos_ + (n - 1) * step_) + 2 < inWritten_;
+        };
         while (coreWritten_ < limit)
         {
+            const std::int64_t w = coreWritten_ & coreMask_;
+            // Whole groups of four frames in one kernel call (kernels::hermiteRun: the arithmetic below in four
+            // lanes): as many as stay under the limit, before the ring's end and inside the staged input. The most
+            // that are staged is found by halving, without the 64-bit division its formula would take.
+            const std::int64_t room = std::min(limit - coreWritten_, coreMask_ + 1 - w);
+            if (! reference_ && room >= 4 && staged(4))
+            {
+                std::int64_t lo = 4, hi = room;
+                while (lo < hi)
+                {
+                    const std::int64_t mid = (lo + hi + 1) >> 1;
+                    if (staged(mid))
+                        lo = mid;
+                    else
+                        hi = mid - 1;
+                }
+                const std::int64_t run = lo & ~std::int64_t {3};
+                float* dst[2] = {core_[0].data() + w, channels_ > 1 ? core_[1].data() + w : nullptr};
+                const float* src[2] = {stage_[0].data(), channels_ > 1 ? stage_[1].data() : nullptr};
+                kernels::hermiteRun(dst, src, channels_, rpos_ - stageBase_ * kOne, step_, static_cast<int>(run));
+                coreWritten_ += run;
+                rpos_ += run * step_;
+                continue;
+            }
             const std::int64_t i = floorOf(rpos_);
             if (i + 2 >= inWritten_)
                 break;
-            const float f = static_cast<float>(base::lowWordToDouble(rpos_) * (1.0 / 4294967296.0));
+            const float f = kernels::fractionOf(rpos_);
             const std::int64_t k = i - stageBase_;
-            const std::int64_t w = coreWritten_ & coreMask_;
             for (int c = 0; c < channels_; ++c)
             {
                 const float* x = stage_[c].data() + k;
