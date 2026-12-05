@@ -12,8 +12,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 namespace fs = std::filesystem;
 using params::ParamId;
@@ -412,4 +414,57 @@ TEST_CASE("document: a save rebuilds the companions' folder from exactly the fil
     REQUIRE(d.save().ok());
     CHECK_FALSE(fs::exists(store / "a.clapstate"));
     d.setCompanions({});
+}
+
+TEST_CASE("document: a background save finishes in frame(); edits made meanwhile stay unsaved", "[app][document]")
+{
+    const auto dir = scratch("background");
+    app::Document d(config(dir, false));
+    d.start(0);
+    setTempo(d, 121);
+    int calls = 0;
+    base::Result<void> got;
+    d.saveInBackground(d.projectsDir() / "Bg.sixteen",
+                       [&](base::Result<void> r)
+                       {
+                           ++calls;
+                           got = std::move(r);
+                       });
+    CHECK(d.saving());
+    CHECK(d.bundle().empty()); // the open file until the save is written (a failed one leaves it so)
+    setTempo(d, 140);          // while the worker writes the snapshot
+    for (int i = 0; i < 2000 && d.saving(); ++i)
+    {
+        d.frame(0, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE_FALSE(d.saving());
+    CHECK(calls == 1);
+    CHECK(got.ok());
+    CHECK(d.bundle() == d.projectsDir() / "Bg.sixteen");
+    CHECK(d.bus().dirty()); // the edit after the snapshot is not in the bundle
+    auto opened = services::store::openBundle(d.bundle());
+    REQUIRE(opened);
+    CHECK(opened.value().project->settings.tempo == 121);
+
+    SECTION("waitForSave() finishes it on the caller, and a failure is reported there")
+    {
+        d.saveInBackground({}, [&](base::Result<void> r) { ++calls, got = std::move(r); });
+        d.waitForSave();
+        CHECK_FALSE(d.saving());
+        CHECK(calls == 2);
+        CHECK(got.ok());
+        CHECK_FALSE(d.bus().dirty());
+    }
+    SECTION("a save that cannot start (the before-save hook refuses it) answers at once")
+    {
+        app::Document ro(config(scratch("background-refused"), false));
+        ro.start(0);
+        bool answered = false;
+        ro.setBeforeSave([](const fs::path&) -> base::Result<void> { return base::Result<void>::failure("no"); });
+        ro.saveInBackground(ro.projectsDir() / "X.sixteen", [&](base::Result<void> r) { answered = ! r.ok(); });
+        CHECK(answered);
+        CHECK_FALSE(ro.saving());
+        ro.setBeforeSave({});
+    }
 }

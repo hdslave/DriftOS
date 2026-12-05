@@ -65,11 +65,16 @@ TEST_CASE("Frame area: PROJECT source over the document")
 
     doc.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
     CHECK(src.dirty());
+    ok = false;
     src.save(gui::screens::SaveTarget::Save, "", {}, [&](bool k, std::string) { ok = k; });
+    CHECK(doc.saving()); // written in the background: a frame finishes it
+    doc.waitForSave();
     REQUIRE(ok);
     CHECK_FALSE(src.dirty());
     float shown = -1;
+    ok = false;
     src.save(gui::screens::SaveTarget::SaveAs, "Groove_2", [&](float f) { shown = f; }, [&](bool k, std::string) { ok = k; });
+    doc.waitForSave();
     REQUIRE(ok);
     CHECK(shown == 1.0f);
     CHECK(src.currentName() == "Groove_2");

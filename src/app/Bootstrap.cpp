@@ -559,6 +559,8 @@ int run(hal::PlatformSettings settings)
     // unsaved changes and the resume state (Document::prepareStandby), the preferences.
     const auto saveForHandoff = [&]() -> base::Result<void>
     {
+        if (document)
+            document->waitForSave(); // a SAVE in flight first (its result, then the standby's own writes)
         if (plugins)
             if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
             {
@@ -658,6 +660,8 @@ int run(hal::PlatformSettings settings)
     }
     console.stop();
     crashContext = "shut-down";
+    if (document)
+        document->waitForSave(); // a SAVE in flight first (the GUI is still there for its completion)
     if (plugins && ! powerOff)
         plugins->save(true); // the changed plug-in states (knob turns still queued too), recorded before the autosave
     if (document)

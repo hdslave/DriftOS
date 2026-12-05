@@ -4,8 +4,8 @@
 // one as a new project (its samples into Samples/[Imported]/<name>/), and the stock .prj / .tpkg files of the unit's
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
-// stock source again. Every job finishes at once (the bundles open and save synchronously on the message thread); the
-// screens handle completions that run inside the call. OPEN and CREATE NEW are refused while the sampling session
+// stock source again. SAVE and SAVE AS write in the background (Document::saveInBackground: their completion runs from a
+// later frame); the other jobs finish at once, inside the call. OPEN and CREATE NEW are refused while the sampling session
 // holds the project (AppContext::projectChangeBlocked: a live take not saved or unloaded, a take still recording).
 // Without a document (tests, a tool) the "project" view is not registered and the screens show their unavailable
 // state.
@@ -136,26 +136,30 @@ public:
         done(true, {}, missingSamples());
     }
 
+    // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
+    // bundle is written; `done` runs from a later frame.
     void save(SaveTarget target, const std::string& name, std::function<void(float)> progress,
               std::function<void(bool, std::string)> done) override
     {
         if (target == SaveTarget::SaveTo)
             return done(false, "No external location is available");
-        base::Result<void> r;
-        if (target == SaveTarget::Save && hasFile())
-            r = doc_.save();
-        else
+        fs::path bundle; // empty: the current file
+        if (target != SaveTarget::Save || ! hasFile())
         {
             if (auto why = validateName(name); ! why.empty())
                 return done(false, why);
-            if (progress)
-                progress(0.0f);
-            r = doc_.saveAs(pj::bundleFor(doc_.projectsDir(), name)); // an existing one: the screen asked to replace
+            bundle = pj::bundleFor(doc_.projectsDir(), name); // an existing one: the screen asked to replace
         }
         if (progress)
-            progress(1.0f);
-        ++revision_;
-        done(r.ok(), r ? std::string() : r.error().message);
+            progress(0.0f);
+        doc_.saveInBackground(bundle,
+                              [this, progress = std::move(progress), done = std::move(done)](base::Result<void> r)
+                              {
+                                  if (progress)
+                                      progress(1.0f);
+                                  ++revision_;
+                                  done(r.ok(), r ? std::string() : r.error().message);
+                              });
     }
 
     void savePackage(const std::string& name, std::function<void(bool, std::string)> done) override
