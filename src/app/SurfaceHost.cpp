@@ -57,6 +57,10 @@ public:
     int stepBar() const override { return shell_.state().shownBar; }
     void setStepBar(int bar0) override { shell_.state().shownBar = bar0; }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    bool stepKeyEdited(int key) const override
+    {
+        return key >= 1 && key <= base::kPads && shell_.state().stepKeyHold(key).edited;
+    }
     void trackHit(int track0, double nowMs) override
     {
         shell_.state().tracks[static_cast<std::size_t>(track0 & (base::kTracks - 1))].lastHitMs = nowMs;

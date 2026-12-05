@@ -100,6 +100,20 @@ void UiRouter::Values::setLock(std::string_view key, std::uint16_t scope, int st
         s->setLock(key, scope, step, value);
 }
 
+void UiRouter::Values::setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+{
+    if (edits.empty())
+        return;
+    auto* owner = find(edits.front().key);
+    bool shared = owner != nullptr;
+    for (std::size_t i = 1; shared && i < edits.size(); ++i)
+        shared = find(edits[i].key) == owner;
+    if (shared)
+        owner->setLocks(scope, edits);
+    else
+        gui::ParamSource::setLocks(scope, edits);
+}
+
 int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
 {
     const auto* s = find(key);

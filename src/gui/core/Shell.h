@@ -116,11 +116,11 @@ public:
     const EngineFeeds& feeds() const override { return feeds_; }
     ParamSource& values() override { return *values_; }
     const ScreenSpec& current() const override { return nav_.current(); }
+    bool popupOpen() const override;
 
 private:
     // PopupPresenter (Navigator::open of a popup id, BACK, HOME)
     bool present(std::string_view id) override;
-    bool popupOpen() const override;
     void dismissTop() override;
     void dismissAll() override;
     bool popupKnown(std::string_view id) const { return popups_ != nullptr && popups_->find(id) != nullptr; }

@@ -104,7 +104,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
         {
             const auto target = press;
             press = {};
-            if (! target.added && ! target.lockWritten &&
+            if (! target.added && ! target.lockWritten && ! shell_.stepKeyEdited(key) &&
                 target.patternStep < perf_.patternLength(target.scene, target.pattern))
                 perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);
         }

@@ -185,13 +185,36 @@ void CommandGroup::apply(model::Project& project)
 
 std::unique_ptr<Command> CommandGroup::inverse(const model::Project& before) const
 {
-    auto inv = std::make_unique<CommandGroup>(label_);
+    auto inv = std::make_unique<CommandGroup>(label_, coalesce_);
     inv->children_.reserve(children_.size());
     for (auto it = children_.rbegin(); it != children_.rend(); ++it)
         inv->add((*it)->inverse(before));
     if (inv->empty())
         return nullptr;
     return inv;
+}
+
+bool CommandGroup::absorbs(const Command& newer) const
+{
+    if (coalesce_ == Coalesce::No || children_.empty())
+        return false;
+    const auto covered = [this](const Command& target) {
+        for (const auto& child : children_)
+            if (child->absorbs(target))
+                return true;
+        return false;
+    };
+    if (newer.kind() == CommandKind::Group)
+    {
+        const auto& other = static_cast<const CommandGroup&>(newer);
+        if (other.coalesce_ == Coalesce::No || other.children_.empty())
+            return false;
+        for (const auto& child : other.children_)
+            if (! covered(*child))
+                return false;
+        return true;
+    }
+    return covered(newer);
 }
 
 void CommandGroup::collectChanges(ChangeSet& changes) const
@@ -217,7 +240,7 @@ std::unique_ptr<CommandGroup> CommandGroup::applyWithInverse(model::Project& pro
             inverses.push_back(std::move(inv));
     if (inverses.empty())
         return nullptr;
-    auto group = std::make_unique<CommandGroup>(label_);
+    auto group = std::make_unique<CommandGroup>(label_, coalesce_);
     group->children_.reserve(inverses.size());
     for (auto it = inverses.rbegin(); it != inverses.rend(); ++it)
         group->children_.push_back(std::move(*it));
@@ -236,11 +259,11 @@ void collectExchanged(const Command& cmd, ChangeSet& out)
         cmd.collectChanges(out); // an Exchange's change is its slot
 }
 
-std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits)
+std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits, Coalesce coalesce)
 {
     if (edits.size() < 2)
         return edits.empty() ? nullptr : std::move(edits.front());
-    auto g = std::make_unique<CommandGroup>(std::string(edits.front()->label()));
+    auto g = std::make_unique<CommandGroup>(std::string(edits.front()->label()), coalesce);
     for (auto& c : edits)
         g->add(std::move(c));
     return g;

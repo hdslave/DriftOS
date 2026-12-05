@@ -216,6 +216,49 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
 }
 
+void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+{
+    if (edits.empty())
+        return;
+    bool anyCatalogue = false, anyFallback = false;
+    for (const auto& e : edits)
+        if (params::find(e.key) != nullptr)
+            anyCatalogue = true;
+        else
+            anyFallback = true;
+    if (! anyCatalogue)
+    {
+        if (fallback_ != nullptr)
+            fallback_->setLocks(scope, edits);
+        return;
+    }
+    if (anyFallback)
+    {
+        gui::ParamSource::setLocks(scope, edits);
+        return;
+    }
+    if (pattern_ == nullptr)
+        return;
+    std::vector<std::unique_ptr<edit::Command>> cmds;
+    cmds.reserve(edits.size());
+    for (const auto& e : edits)
+    {
+        const auto* p = params::find(e.key);
+        if (p == nullptr || ! p->lockSlot || e.step < 1 || e.step > base::kStepsPerPattern)
+            continue;
+        const auto s = scopeOf(*p, scope);
+        if (! s.isTrack())
+            continue;
+        edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, e.step - 1};
+        edit::SetStepLock::Lock lock;
+        lock.value = p->clamp(static_cast<double>(e.value));
+        if (const auto* old = lockAt(*p, scope, e.step))
+            lock.change = old->change;
+        cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes));
+    }
+    bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes));
+}
+
 std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
 {
     const auto* p = params::find(key);

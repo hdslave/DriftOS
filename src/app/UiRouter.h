@@ -131,6 +131,7 @@ private:
         void set(std::string_view key, std::uint16_t scope, float value) override;
         bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
         void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+        void setLocks(std::uint16_t scope, std::span<const LockEdit> edits) override;
         int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
         unsigned lockEnds(std::string_view key) const override;
         void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;

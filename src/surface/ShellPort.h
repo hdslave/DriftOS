@@ -44,6 +44,8 @@ public:
     virtual int stepBar() const { return -1; }
     virtual void setStepBar(int /*bar0*/) {}
     virtual int stepEntry() const { return 0; }
+    // True while the held physical step key `key` (1–16) was used for a touch-screen edit (lock, lock-end).
+    virtual bool stepKeyEdited(int /*key*/) const { return false; }
     // A pad hit for the screen's track tiles (HOME's flash).
     virtual void trackHit(int /*track0*/, double /*nowMs*/) {}
     virtual bool showing(Destination) const = 0;

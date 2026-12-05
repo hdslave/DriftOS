@@ -248,6 +248,29 @@ void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float 
     shared_.bus().execute(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock));
 }
 
+void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+{
+    std::vector<std::unique_ptr<edit::Command>> cmds;
+    cmds.reserve(edits.size());
+    const base::SceneIndex scene {scope >> 4 & (base::kScenes - 1)};
+    const base::PatternIndex pattern {shared_.pattern()};
+    const base::TrackIndex track {scope & (base::kTracks - 1)};
+    for (const auto& item : edits)
+    {
+        const auto* e = find(item.key);
+        if (e == nullptr || ! e->spec.lockable || item.step < 1 || item.step > base::kStepsPerPattern)
+            continue;
+        const edit::StepAt at {scene, pattern, track, item.step - 1};
+        edit::SetStepLock::Lock lock {};
+        lock.value = static_cast<double>(e->spec.clamp(item.value));
+        if (const auto* old = lockAt(*e, scope, item.step))
+            lock.change = old->change; // an edit keeps the lock's end mode
+        cmds.push_back(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock,
+                                                           edit::Coalesce::Yes));
+    }
+    shared_.bus().execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes));
+}
+
 int FxKeys::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
 {
     const auto* e = find(key);

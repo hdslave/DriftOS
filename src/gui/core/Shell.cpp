@@ -1433,6 +1433,13 @@ PopupWidget* Shell::pushPopup(std::unique_ptr<PopupWidget> p)
     p->host = this;
     auto* raw = p.get();
     stack_.push_back(std::move(p));
+    if (raw->modal())
+    {
+        ++state_.popupSerial;
+        touchOwner_ = TouchOwner::None;
+        dragColumn_ = -1;
+        heldButton_ = {};
+    }
     resolveStrip();
     changedSinceFrame_ = true;
     return raw;

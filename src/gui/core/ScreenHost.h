@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -43,6 +44,18 @@ public:
     virtual void setLock(std::string_view key, std::uint16_t scope, int step, float value)
     {
         (void) key, (void) scope, (void) step, (void) value;
+    }
+    struct LockEdit
+    {
+        std::string_view key;
+        int step = 0; // 1–64
+        float value = 0.0f;
+    };
+    // Writes one or more step locks at `scope` as a single coalescing edit.
+    virtual void setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+    {
+        for (const auto& e : edits)
+            setLock(e.key, scope, e.step, e.value);
     }
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
     void turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps, const ColumnSpec&,
@@ -150,6 +163,7 @@ public:
     virtual const EngineFeeds& feeds() const = 0;
     virtual ParamSource& values() = 0;
     virtual const ScreenSpec& current() const = 0;
+    virtual bool popupOpen() const { return false; }
 
     // Popups and feedback (v1 ShellApi; popups-and-feedback.md). open(id) also presents a registered popup. The
     // defaults show nothing (a host without a popup stack); the Shell implements them.
