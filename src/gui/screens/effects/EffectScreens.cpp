@@ -28,6 +28,7 @@
 // Screenless effects use parameter cards. The app supplies each encoder binding in fx.slots.
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/screens/plugin/PluginCanvas.h"
 
@@ -53,7 +54,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
 
@@ -226,13 +229,18 @@ public:
                (pv != nullptr ? pv->changes : 0) != key_.pluginChanges;
     }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
         refresh();
         if (editing())
             return editorInput(e);
+        if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
+        {
+            endEqDrag();
+            return false;
+        }
         if (isPlugin() && touch::isTouch(e) && e.value == touch::kDown)
         {
             const float x = touch::x(e), y = touch::y(e);
@@ -250,9 +258,22 @@ public:
             activate(focus_ < 0 ? 0 : focus_);
             return true;
         }
-        if (! touch::isTouch(e) || e.value != touch::kDown)
+        if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kUp)
+        {
+            if (! eqDrag_.active())
+                return false;
+            endEqDrag();
+            return true;
+        }
+        if (e.value == touch::kDrag)
+            return eqDrag_.active() && eqDragMove(x, y);
+        if (e.value != touch::kDown)
+            return false;
+        if (eqDrag_.active())
+            endEqDrag();
         const bool bus = ! fxIsInsert(slot_);
         if (contains(hitArea(kSelectFx), x, y))
             return activate(0), true;
@@ -303,6 +324,8 @@ public:
                 host_->dragColumn(n);
                 return true;
             }
+        if (eqGrab(x, y, ctx))
+            return true;
         return false;
     }
 
@@ -326,6 +349,27 @@ public:
             return false;
         editorMenu();
         return true;
+    }
+
+    // Observe hardware encoder turns so an edit to the grabbed EQ band's freq/gain or CHANNEL EQ OUTPUT GAIN cancels
+    // the active drag cleanly instead of snapping back on the next touch jitter, while non-conflicting knobs (Q) stay
+    // usable two-handed. Always returns false so Shell applies the turn normally.
+    bool stripTurn(int column0, const ColumnSpec&, int detents, bool) override
+    {
+        if (host_ == nullptr || ! eqDrag_.active() || detents == 0 || column0 < 0 || column0 >= kKnobs)
+            return false;
+        refresh();
+        const auto& sv = slot();
+        const auto& st = host_->state();
+        if (! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(), st.popupSerial))
+        {
+            endEqDrag();
+            return false;
+        }
+        const auto& keys = shiftPage() ? sv.shiftColumns : sv.columns;
+        if (eqDrag_.conflictsWithKey(keys[static_cast<std::size_t>(column0)]))
+            endEqDrag();
+        return false;
     }
 
     // PresetOwner: the shown slot's presets (view "fx.presets"; the PRESET card in the context bar).
@@ -431,6 +475,7 @@ private:
 
     void rebind(const Key& k) const
     {
+        endEqDrag();
         const auto& s = slot();
         bound_ = true;
         for (std::size_t n = 0; n < columns_.size(); ++n)
@@ -753,28 +798,51 @@ private:
             return;
         const auto& sv = slot();
         const auto& st = host_->state();
+        const auto opts = currentOptions();
+        if (eqDrag_.active())
+        {
+            const auto cols = fxvis::eqBandColumns(sv.effect, eqDrag_.band);
+            const bool hg = fxvis::eqBandHasGain(sv.effect, eqDrag_.band, opts) &&
+                            ! eqDrag_.gainKey.view().empty() && columnSpec(cols.gain) != nullptr;
+            if (host_->popupOpen() || ! fxActive(slot_, mode()) ||
+                ! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                                  st.popupSerial) ||
+                eqDrag_.hasGain != hg)
+                endEqDrag();
+        }
+        fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, eqDrag_.active());
+        if (eqDrag_.active())
+            fillDragReadout(m);
+        visual_->setModel(m);
+        visual_->build(dl, ctx);
+    }
+
+    fxvis::VisualModel buildVisualModel(double nowMs, const tk::Palette& pal, bool suppressLive) const
+    {
+        const auto& sv = slot();
+        const auto& st = host_->state();
         fxvis::VisualInputs in;
         for (std::size_t n = 0; n < columns_.size(); ++n)
         {
             if (const auto* s = columns_[n])
             {
                 float v = value(sv.columns[n]);
-                if (float live = 0; ! lockedValue(*s, sv.columns[n], v) && liveValue(sv.columns[n], live))
+                if (float live = 0;
+                    ! lockedValue(*s, sv.columns[n], v) && ! suppressLive && liveValue(sv.columns[n], live))
                     v = live; // the picture shows what the effect hears
                 in.knob01[n] = s->normalised(v);
             }
             if (const auto* spec = shiftColumns_[n])
                 in.knob01[n + base::kKnobs] = spec->normalised(value(sv.shiftColumns[n]));
         }
-        for (std::size_t i = 0; i < in.options.size(); ++i)
-            if (const auto* s = optionSpecs_[i])
-                in.options[i] = static_cast<int>(std::lround(value(sv.options[i].key) - s->minValue));
+        in.options = currentOptions();
         in.sync = sv.sync;
         in.bus = sv.effect != "delay" && ! fxIsInsert(slot_);
+        in.shiftHeld = shiftPage();
         in.bpm = std::strtod(st.bpm.text, nullptr);
         if (in.bpm <= 0)
             in.bpm = 120;
-        in.slotColour = ink(ctx.palette);
+        in.slotColour = ink(pal);
         in.skin = st.skin;
         if (const auto* live = host_->viewAs<FxLiveView>("fx.live"); live != nullptr && live->valid)
         {
@@ -784,11 +852,11 @@ private:
             // The Ducker's chip flashes on its SOURCE track's triggers (option 2: track 1–16 → 0–15).
             const int source = in.options[1] >= 0 ? in.options[1] : 0;
             if (sv.visual == "duckEnvelope" && ((live->triggerMask >> source) & 1u) != 0)
-                lastTriggerMs_ = ctx.nowMs;
+                lastTriggerMs_ = nowMs;
         }
         in.lastTriggerMs = lastTriggerMs_;
         if (st.playing && ! wasPlaying_)
-            lfoOriginMs_ = ctx.nowMs; // the LFO scroll restarts when the transport starts
+            lfoOriginMs_ = nowMs; // the LFO scroll restarts when the transport starts
         wasPlaying_ = st.playing;
         fxvis::VisualModel m;
         adapter_(in, m);
@@ -797,8 +865,7 @@ private:
         m.lfoStartMs = lfoOriginMs_;
         if (fxIsInsert(slot_) && sv.bypass)
             m.opacity = 0.4f;
-        visual_->setModel(m);
-        visual_->build(dl, ctx);
+        return m;
     }
 
     void paintEditor(DrawList& dl, const UiContext& ctx) const
@@ -835,7 +902,10 @@ private:
             const bool locked = lockedValue(*s, key, v);
             const auto arc = locked ? theme::withOpacity(p.mod, bypassed ? 0.4f : 1.0f) : baseInk; // UID-836
             knobGlyph(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->bipolar, arc);
-            if (float live = 0; ! locked && liveValue(key, live))
+            const bool draggingKey = eqDrag_.active() &&
+                                     (key == eqDrag_.freqKey.view() ||
+                                      (eqDrag_.hasGain && key == eqDrag_.gainKey.view()));
+            if (float live = 0; ! locked && ! draggingKey && liveValue(key, live))
                 liveDot(dl, p, knobX(static_cast<int>(n)), kKnobY, s->normalised(v), s->normalised(live));
         }
         if (liveShown_)
@@ -843,8 +913,192 @@ private:
     }
 
     // --- input ---
+    void endEqDrag() const noexcept { eqDrag_.end(); }
+
+    std::string_view columnKey(int idx) const noexcept
+    {
+        if (idx < 0 || idx >= base::kEffectKnobs)
+            return {};
+        return idx < kKnobs ? slot().columns[static_cast<std::size_t>(idx)]
+                            : slot().shiftColumns[static_cast<std::size_t>(idx - kKnobs)];
+    }
+
+    const ColumnSpec* columnSpec(int idx) const noexcept
+    {
+        if (idx < 0 || idx >= base::kEffectKnobs)
+            return nullptr;
+        return idx < kKnobs ? columns_[static_cast<std::size_t>(idx)]
+                            : shiftColumns_[static_cast<std::size_t>(idx - kKnobs)];
+    }
+
+    std::array<int, 4> currentOptions() const
+    {
+        std::array<int, 4> opts{-1, -1, -1, -1};
+        const auto& sv = slot();
+        for (std::size_t i = 0; i < opts.size(); ++i)
+            if (const auto* s = optionSpecs_[i])
+                opts[i] = static_cast<int>(std::lround(value(sv.options[i].key) - s->minValue));
+        return opts;
+    }
+
+    float shownParam(const ColumnSpec* spec, std::string_view key) const
+    {
+        if (spec == nullptr || key.empty())
+            return 0.0f;
+        float v = value(key);
+        lockedValue(*spec, key, v);
+        return v;
+    }
+
+    void fillDragReadout(fxvis::VisualModel& m) const
+    {
+        m.dragBand = -1;
+        m.dragReadout[0] = '\0';
+        if (! eqDrag_.active() || eqDrag_.band >= m.bandCount)
+            return;
+        m.dragBand = eqDrag_.band;
+        const auto cols = fxvis::eqBandColumns(eqDrag_.effect, eqDrag_.band);
+        const auto* fSpec = columnSpec(cols.freq);
+        const auto* gSpec = eqDrag_.hasGain ? columnSpec(cols.gain) : nullptr;
+        char fb[24]{}, gb[24]{};
+        if (fSpec != nullptr)
+            fSpec->formatValue(shownParam(fSpec, eqDrag_.freqKey.view()), fb, static_cast<int>(sizeof fb));
+        if (gSpec != nullptr)
+            gSpec->formatValue(shownParam(gSpec, eqDrag_.gainKey.view()), gb, static_cast<int>(sizeof gb));
+        const auto pfx = fxvis::eqBandPrefix(eqDrag_.effect, eqDrag_.band);
+        if (gSpec != nullptr)
+            std::snprintf(m.dragReadout.data(), m.dragReadout.size(), "%.*s %.10s %.10s",
+                          static_cast<int>(std::min<std::size_t>(pfx.size(), 3)), pfx.data(), fb, gb);
+        else
+            std::snprintf(m.dragReadout.data(), m.dragReadout.size(), "%.*s %.10s",
+                          static_cast<int>(std::min<std::size_t>(pfx.size(), 3)), pfx.data(), fb);
+    }
+
+    bool eqGrab(float x, float y, const UiContext& ctx)
+    {
+        const auto& sv = slot();
+        if (isPlugin() || fxIsNone(sv.effect) || ! fxActive(slot_, mode()) || ! visual_ ||
+            visual_->kind() != "eqCurve" || ! fxvis::eqSupportsTouch(sv.effect))
+            return false;
+        const auto hitModel = buildVisualModel(ctx.nowMs, ctx.palette, false);
+        const int b = fxvis::eqHitHandle(fxvis::kZone, hitModel, x, y);
+        if (b < 0)
+            return false;
+        const auto cols = fxvis::eqBandColumns(sv.effect, b);
+        const auto fKey = columnKey(cols.freq);
+        const auto gKey = columnKey(cols.gain);
+        const auto oKey = columnKey(cols.output);
+        const auto* fSpec = columnSpec(cols.freq);
+        if (fKey.empty() || fSpec == nullptr)
+            return false;
+        const auto* gSpec = columnSpec(cols.gain);
+        const auto opts = currentOptions();
+        const bool hg = fxvis::eqBandHasGain(sv.effect, b, opts) && ! gKey.empty() && gSpec != nullptr;
+        const auto& st = host_->state();
+        if (st.stepHeld > 0)
+        {
+            const bool fLock = fSpec->lockable;
+            const bool gLock = hg && gSpec->lockable;
+            if (! fLock && ! gLock)
+                return true; // un-lockable band (bus, SHIFT-only): swallow touch without altering track base
+        }
+        const float fVal = shownParam(fSpec, fKey);
+        const float gVal = hg ? shownParam(gSpec, gKey) : 0.0f;
+        const auto* oSpec = columnSpec(cols.output);
+        const float outDb = oSpec != nullptr && ! oKey.empty() ? fxvis::eqOutputGainDb(sv.effect, shownParam(oSpec, oKey))
+                                                               : 0.0f;
+        eqDrag_.start(fxvis::kZone, b, slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
+                      st.popupSerial, hg, fKey, hg ? gKey : std::string_view{}, oKey, fVal, gVal, outDb, x, y);
+        return eqDrag_.active();
+    }
+
+    bool eqDragMove(float x, float y)
+    {
+        const auto& sv = slot();
+        const auto& st = host_->state();
+        if (host_->popupOpen() || isPlugin() || fxIsNone(sv.effect) || ! fxActive(slot_, mode()) ||
+            ! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(), st.popupSerial))
+        {
+            endEqDrag();
+            return false;
+        }
+        const auto opts = currentOptions();
+        const auto cols = fxvis::eqBandColumns(sv.effect, eqDrag_.band);
+        const bool hg = fxvis::eqBandHasGain(sv.effect, eqDrag_.band, opts) && ! eqDrag_.gainKey.view().empty() &&
+                        columnSpec(cols.gain) != nullptr;
+        if (eqDrag_.hasGain != hg)
+        {
+            endEqDrag();
+            return false;
+        }
+        const auto* fSpec = columnSpec(cols.freq);
+        const auto* gSpec = eqDrag_.hasGain ? columnSpec(cols.gain) : nullptr;
+        const auto* oSpec = columnSpec(cols.output);
+        if (fSpec == nullptr)
+        {
+            endEqDrag();
+            return false;
+        }
+        const auto fKey = eqDrag_.freqKey.view();
+        const auto gKey = eqDrag_.gainKey.view();
+        const auto oKey = eqDrag_.outputKey.view();
+        const float curF = shownParam(fSpec, fKey);
+        const float curG = gSpec != nullptr ? shownParam(gSpec, gKey) : 0.0f;
+        const float outDb = oSpec != nullptr && ! oKey.empty()
+                                ? fxvis::eqOutputGainDb(sv.effect, shownParam(oSpec, oKey))
+                                : 0.0f;
+        float nf = curF, ng = curG;
+        eqDrag_.valuesAt(fxvis::kZone, x, y, outDb, curF, curG, nf, ng);
+        if (st.stepHeld > 0)
+        {
+            const auto steps = st.heldPatternSteps();
+            const bool fLock = fSpec->lockable;
+            const bool gLock = gSpec != nullptr && gSpec->lockable;
+            if ((! fLock && ! gLock) || steps == 0)
+                return true;
+            const bool fChanged = fLock && nf != curF;
+            const bool gChanged = gLock && ng != curG;
+            if (! fChanged && ! gChanged)
+                return true;
+            const auto scope = st.trackScope();
+            auto& vals = host_->values();
+            std::array<ParamSource::LockEdit, base::kStepsPerPattern * 2> edits{};
+            std::size_t count = 0;
+            for (auto mask = steps; mask != 0; mask &= mask - 1)
+            {
+                const int step = std::countr_zero(mask) + 1;
+                if (fChanged)
+                {
+                    float oldF = vals.get(fKey, scope);
+                    vals.lockOf(fKey, scope, step, oldF);
+                    if (nf != oldF)
+                        edits[count++] = {fKey, step, nf};
+                }
+                if (gChanged)
+                {
+                    float oldG = vals.get(gKey, scope);
+                    vals.lockOf(gKey, scope, step, oldG);
+                    if (ng != oldG)
+                        edits[count++] = {gKey, step, ng};
+                }
+            }
+            if (count > 0)
+            {
+                vals.setLocks(scope, {edits.data(), count});
+                host_->state().markStepKeysEdited();
+            }
+            return true;
+        }
+        if (nf != curF)
+            setValue(fKey, nf);
+        if (gSpec != nullptr && ng != curG)
+            setValue(gKey, ng);
+        return true;
+    }
+
     void selectBusPage(FxSlot page)
     {
+        endEqDrag();
         if (mode() != FxMode::Both) // parity modes: the segment also sets the mode (UID-839)
             host_->command({"fx.setMode", scene() - 1, page == FxSlot::Send ? 1 : 2, 0});
         if (editing() && page != slot_)
@@ -968,6 +1222,7 @@ private:
     }
     void runTarget(Target target, float x = -1)
     {
+        endEqDrag();
         switch (target)
         {
         case Target::Mix:
@@ -1053,6 +1308,7 @@ private:
     mutable bool liveShown_ = false;      // a knob of this page has a live value (the engine reports it)
     mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
     bool editorTouch_ = false;
+    mutable fxvis::EqDrag eqDrag_{};
     mutable FixedText<64> bannerText_;
     mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_{};
     mutable std::array<std::string_view, kMaxSegments> segmentItems_{};

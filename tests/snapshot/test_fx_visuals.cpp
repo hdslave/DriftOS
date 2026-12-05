@@ -1,11 +1,13 @@
 // The EffectPanel's visual zone (UID-834/835; v1 screens/effects/visuals): every visual kind an effect names draws in
 // the zone (32, 336, 1216 × 152); "none" leaves it empty; the live parts read view "fx.live". The renderers are v1's
 // (their DrawLists are v1's command for command); this checks the panel feeds them.
+#include "gui/core/Touch.h"
 #include "gui/screens/effects/FxView.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <cmath>
 #include <string_view>
 
 namespace
@@ -77,22 +79,103 @@ TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[sna
     }
 }
 
-TEST_CASE("fx visuals: CHANNEL EQ draws the active bands, including the shifted high cut", "[snapshot][fx]")
+TEST_CASE("fx visuals: EQ handles show per-effect tags across CHANNEL EQ, PARAMETRIC EQ and 2 BAND EQ",
+          "[snapshot][fx]")
 {
-    // With no columns bound, all positions are zero. LO CUT is off, all three gains are −15 dB,
-    // and the shifted HI CUT is at its lowest frequency.
-    Panel p("channeleq", "eqCurve");
-    const auto& dl = p.open();
-    CHECK(hasText(dl, "1"));
-    CHECK(hasText(dl, "2"));
-    CHECK(hasText(dl, "3"));
-    CHECK(hasText(dl, "4"));
-    CHECK_FALSE(hasText(dl, "5"));
-    // the 2 BAND EQ on the same kind keeps its two handles
+    Panel ch("channeleq", "eqCurve");
+    const auto& dch = ch.open();
+    CHECK(hasText(dch, "LC"));
+    CHECK(hasText(dch, "L"));
+    CHECK(hasText(dch, "M"));
+    CHECK(hasText(dch, "H"));
+    CHECK(hasText(dch, "HC"));
+    CHECK_FALSE(hasText(dch, "1"));
+
+    Panel peq("parameq", "eqCurve");
+    const auto& dpeq = peq.open();
+    CHECK(hasText(dpeq, "1"));
+    CHECK(hasText(dpeq, "2"));
+    CHECK(hasText(dpeq, "3"));
+    CHECK(hasText(dpeq, "4"));
+    CHECK_FALSE(hasText(dpeq, "5"));
+
     Panel q("eq2", "eqCurve");
     const auto& dq = q.open();
+    CHECK(hasText(dq, "1"));
     CHECK(hasText(dq, "2"));
     CHECK_FALSE(hasText(dq, "3"));
+}
+
+TEST_CASE("fx visuals: LFO-modulated EQ handle grabs at its live position with zero jump and hides live dot",
+          "[snapshot][fx][fx-live]")
+{
+    Panel p("eq2", "eqCurve");
+    auto& s = p.slots.slots[0];
+    s.columns = {"fx1.p1", "fx1.p2", "fx1.p3", "fx1.p4", "fx1.p5", "fx1.p6"};
+    p.slots.changes = 2;
+    const auto scope = p.fx.shell->state().trackScope();
+    // Base B1 at (0.30, 0 dB = 2/3), B2 at (0.80, 0 dB = 2/3); LFO pulls B1 freq to 0.55 and gain to 1.0 (+15 dB).
+    p.fx.values.set("fx1.p2", scope, 0.30f);
+    p.fx.values.set("fx1.p3", scope, 2.0f / 3.0f);
+    p.fx.values.set("fx1.p5", scope, 0.80f);
+    p.fx.values.set("fx1.p6", scope, 2.0f / 3.0f);
+    p.fx.values.live[{"fx1.p2", scope}] = 0.55f;
+    p.fx.values.live[{"fx1.p3", scope}] = 1.0f;
+    ++p.fx.values.liveChanges;
+    const auto& before = p.open();
+
+    const auto countLiveDots = [](const gui::DrawList& dl) {
+        int n = 0;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Fill && c.argb == gui::tokens::dark.accent && c.rect.w == 8 &&
+                c.rect.h == 8 && c.rect.y >= 500 && c.rect.y <= 590)
+                ++n;
+        return n;
+    };
+    CHECK(countLiveDots(before) == 2); // B1 freq and B1 gain live dots visible at rest
+
+    // Locate the drawn "1" handle text (which sits at the live modulated position, not base 0.30).
+    float lx = 0, ly = 0;
+    bool found = false;
+    for (const auto& c : before.commands())
+        if (c.op == gui::DrawCmd::Op::Text && inZone(c) && before.textOf(c) == "1")
+        {
+            lx = c.rect.x;
+            ly = c.rect.y;
+            found = true;
+        }
+    REQUIRE(found);
+    // Live 0.55 is to the right of midpoint (x0=56, x1=1224 -> mid=640).
+    CHECK(lx > 640.0f);
+
+    const auto toTouch = [](float canvas) {
+        return static_cast<std::int16_t>(std::lround(canvas / gui::touch::kToCanvas));
+    };
+    const auto sendTouch = [&](std::int16_t phase, float cx, float cy) {
+        p.fx.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, toTouch(cx),
+                              toTouch(cy)},
+                             ++p.fx.now);
+    };
+
+    // Grab at live drawn position + zero-motion drag: base values must not jump to the LFO position!
+    sendTouch(gui::touch::kDown, lx, ly);
+    sendTouch(gui::touch::kDrag, lx, ly);
+    CHECK(p.fx.values.get("fx1.p2", scope) == Catch::Approx(0.30f).margin(0.002f));
+    CHECK(p.fx.values.get("fx1.p3", scope) == Catch::Approx(2.0f / 3.0f).margin(0.02f));
+
+    // While dragging B1, its two knob live dots are suppressed so the knob arc matches the grabbed base value.
+    const auto& during = p.fx.settle();
+    CHECK(countLiveDots(during) == 0);
+
+    // Drag right by ~100 lpx from live grab point -> base moves right smoothly without snapping to 0.55.
+    sendTouch(gui::touch::kDrag, lx + 100.0f, ly);
+    const float movedF = p.fx.values.get("fx1.p2", scope);
+    CHECK(movedF > 0.35f);
+    CHECK(movedF < 0.45f);
+
+    sendTouch(gui::touch::kUp, lx + 100.0f, ly);
+    const auto& after = p.fx.settle();
+    CHECK(countLiveDots(after) == 2);
 }
 
 TEST_CASE("fx visuals: an effect without a visual leaves the zone empty", "[snapshot][fx]")
