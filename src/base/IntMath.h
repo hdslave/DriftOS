@@ -33,6 +33,18 @@ constexpr int stepsUntil(std::int64_t d, std::int64_t boundary, std::int64_t ste
     return q > cap ? cap : static_cast<int>(q);
 }
 
+// min(cap, 1 + a / b): how many steps of b a span of a takes in, the first included, held to cap. It is the cap
+// whenever (cap − 1) · b ≤ a, which a multiplication tells (a ≥ 0, b > 0, and sizes whose product cannot overflow);
+// else the plain expression.
+constexpr std::int64_t stepsWithin(std::int64_t a, std::int64_t b, std::int64_t cap) noexcept
+{
+    constexpr std::int64_t kCapMost = std::int64_t {1} << 20, kStepMost = std::int64_t {1} << 40;
+    if (a >= 0 && b > 0 && b <= kStepMost && cap >= 1 && cap <= kCapMost && (cap - 1) * b <= a)
+        return cap;
+    const std::int64_t q = 1 + a / b;
+    return q < cap ? q : cap;
+}
+
 // ((i % n) + n) % n, the index i wrapped into a ring of n places (n > 0): no division when −n ≤ i < 2n.
 constexpr std::int64_t wrapNear(std::int64_t i, std::int64_t n) noexcept
 {

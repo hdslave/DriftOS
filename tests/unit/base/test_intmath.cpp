@@ -146,6 +146,41 @@ TEST_CASE("intmath: SteppedRemainder is frame % size through steady steps, wraps
         REQUIRE(ring.at(f, 64 * 10, 64) == f % (64 * 10));
 }
 
+TEST_CASE("intmath: stepsWithin is min(cap, 1 + a / b) for every span, step and cap", "[base][intmath]")
+{
+    const auto plain = [](std::int64_t a, std::int64_t b, std::int64_t cap)
+    {
+        const std::int64_t q = 1 + a / b;
+        return q < cap ? q : cap;
+    };
+    int capped = 0, divided = 0;
+    for (std::int64_t b = 1; b <= 40; ++b)
+        for (std::int64_t cap = 1; cap <= 12; ++cap)
+            for (std::int64_t a = 0; a <= 14 * b + 2; ++a) // both sides of (cap − 1)·b, and exactly on it
+            {
+                REQUIRE(base::stepsWithin(a, b, cap) == plain(a, b, cap));
+                ++((cap - 1) * b <= a ? capped : divided);
+            }
+    // A voice's pass: a window's room in 32.32 frames over a rate in 32.32, at most a block's frames.
+    std::mt19937_64 rng(15);
+    constexpr std::int64_t kOne = std::int64_t {1} << 32;
+    for (int k = 0; k < 400000; ++k)
+    {
+        const std::int64_t room = 1 + static_cast<std::int64_t>(rng() % 600);
+        const auto rate = static_cast<std::int64_t>(rng() >> (rng() % 40 + 20)) + 1; // 2^-12 … 2^12 frames a frame
+        const std::int64_t cap = 1 + static_cast<std::int64_t>(rng() % 64);
+        REQUIRE(base::stepsWithin(room * kOne, rate, cap) == plain(room * kOne, rate, cap));
+        ++((cap - 1) * rate <= room * kOne ? capped : divided);
+    }
+    // Outside the sizes the short cut takes: a negative span, a step or a cap too large for the product.
+    for (const std::int64_t a : {std::int64_t {-5}, std::int64_t {0}, std::int64_t {7}, kOne * 1000})
+        for (const std::int64_t b : {std::int64_t {1}, std::int64_t {3}, (std::int64_t {1} << 40), (std::int64_t {1} << 40) + 1, std::int64_t {1} << 50})
+            for (const std::int64_t cap : {std::int64_t {1}, std::int64_t {2}, std::int64_t {1} << 20, (std::int64_t {1} << 20) + 1, std::int64_t {1} << 40})
+                REQUIRE(base::stepsWithin(a, b, cap) == plain(a, b, cap));
+    CHECK(capped > 100000);  // the cap, by the multiplication
+    CHECK(divided > 100000); // the quotient
+}
+
 TEST_CASE("intmath: wrapNear is the index wrapped into the ring, near it and far from it", "[base][intmath]")
 {
     const auto plain = [](std::int64_t i, std::int64_t n) { return ((i % n) + n) % n; };
