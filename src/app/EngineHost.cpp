@@ -130,12 +130,14 @@ void EngineHost::stopDspHelper() noexcept
     dsp_->stop();
     dspThread_.join();
     const auto& waits = dsp_->waits();
-    APP_LOG_INFO("dsp", "helper %s: forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu",
+    APP_LOG_INFO("dsp",
+                 "helper %s: forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu idle_wakes=%llu",
                  dspInUse_ ? "active" : "unused (audio thread was not qualified)",
                  static_cast<unsigned long long>(dsp_->forks()),
                  static_cast<unsigned long long>(dsp_->renderedTracks()),
                  static_cast<unsigned long long>(dsp_->takebacks()),
-                 static_cast<unsigned long long>(dsp_->sleeps()));
+                 static_cast<unsigned long long>(dsp_->sleeps()),
+                 static_cast<unsigned long long>(dsp_->idleWakes()));
     if (waits.count() != 0)
         APP_LOG_INFO("dsp", "helper wait: n=%llu p99_us=%llu p999_us=%llu max_us=%llu",
                      static_cast<unsigned long long>(waits.count()),

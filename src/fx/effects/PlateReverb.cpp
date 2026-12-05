@@ -441,7 +441,8 @@ bool PlateReverb::fourAtATime() const noexcept
     };
     if (wraps(preLen_, line_[kPre].mask))
         return false;
-    // taps 0, 1, 4 read the d1 lines, 2 and 5 the ap2 lines, 3 and 6 the d2 lines (each side's lines are one size)
+    // taps 0, 1, 4 read the d1 lines, 2 and 5 the ap2 lines, 3 and 6 the d2 lines (each side's lines are one size).
+    // Every tap is at least 1 (scl()), so the ap2 lines, read one sample on, are never read ahead of their frame.
     constexpr int kOn[7] = {kD1Left, kD1Left, kAp2Left, kD2Left, kD1Left, kAp2Left, kD2Left};
     for (int i = 0; i < 7; ++i) // lint-ok: the seven output taps
         if (wraps(tapL_[i], line_[kOn[i]].mask) || wraps(tapR_[i], line_[kOn[i]].mask))

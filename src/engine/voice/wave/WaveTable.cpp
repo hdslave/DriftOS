@@ -192,7 +192,11 @@ namespace vector
 void tap(const float* a, const float* b, int sh, std::uint32_t ph, std::uint32_t inc, float blend, float dBlend,
          float w, float dw, float* out, int n) noexcept
 {
-    n = n < kBlockFrames ? n : kBlockFrames;
+    if (n > kBlockFrames) // more than the block this is laid out for: the reference (no caller asks for it)
+    {
+        scalar::tap(a, b, sh, ph, inc, blend, dBlend, w, dw, out, n);
+        return;
+    }
     if (n <= 0)
         return;
     const int fs = sh - 16;

@@ -31,6 +31,12 @@ Confirm `helper active` and a positive `rendered_tracks` count in B on the busy 
 - Keep the helper opt-in until the unit shows repeatably faster worst-case preparation at
   the same buffer with at least as much queue margin and no regression in capture, PHONES,
   filter send, pads, or MIDI.
+- B measures one track per block for its cost-based split: two clock reads that A does not
+  make. They are part of the helper's cost, not a fault of the comparison.
+- Read `idle_wakes` against `forks` in the helper's shutdown line. The helper is woken at the
+  start of a block and again when the tracks are handed over. If `idle_wakes` is close to
+  `forks`, the first wake comes too early to be a head start and costs a second wake-up per
+  block: lengthen the helper's wait or drop the early wake.
 - If the light project gets worse or most work is reclaimed, inspect helper waits and tune
   when it wakes and how much work triggers dispatch. If a serial stage dominates the missed
   deadlines, use its timing to target that stage first.

@@ -303,9 +303,14 @@ int run(hal::PlatformSettings settings)
             const bool timing = get(settings, "audio_diagnostics", "0") == "1";
             engine->engine().setDspTiming(timing);
             if (get(settings, "dsp_threads", "0") == "1")
-                APP_LOG_INFO("dsp", "%s", engine->startDspHelper(map, timing)
-                                            ? "core 3 helper ready; activation requires audio on core 1"
-                                            : "core 3 helper unavailable; rendering on one core");
+            {
+                // Behind the rate converter the device never tells the engine its thread is ready: no helper.
+                const bool ready = ! converter && engine->startDspHelper(map, timing);
+                APP_LOG_INFO("dsp", "%s", ready ? "core 3 helper ready; activation requires audio on core 1"
+                                                : converter ? "core 3 helper not started: the device does not run at "
+                                                              "the engine's rate"
+                                                            : "core 3 helper unavailable; rendering on one core");
+            }
         }
         hal::AudioCallback& callback = toneHz > 0   ? static_cast<hal::AudioCallback&>(tone)
                                        : converter ? static_cast<hal::AudioCallback&>(*converter)

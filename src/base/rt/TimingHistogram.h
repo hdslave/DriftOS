@@ -11,10 +11,25 @@ namespace base::rt
 class TimingHistogram
 {
 public:
+    // ns / 1000 for a time that is not negative: a 32-bit division by a constant while it fits 32 bits (4.29 s),
+    // which the compiler turns into a multiplication. A 64-bit division is a library routine on the unit, and this
+    // runs on the thread it measures.
+    static constexpr std::uint64_t microseconds(std::int64_t ns) noexcept
+    {
+        if (ns <= 0)
+            return 0;
+        if (ns <= 0xffffffffLL)
+            return static_cast<std::uint32_t>(ns) / 1000u;
+        return static_cast<std::uint64_t>(ns) / 1000u;
+    }
+
     void add(std::int64_t ns) noexcept
     {
-        const auto us = static_cast<std::uint64_t>(std::max<std::int64_t>(ns, 0)) / 1000u;
-        const auto bin = static_cast<std::size_t>(std::min<std::uint64_t>(us / kBinUs, bins_.size() - 1));
+        const auto us = microseconds(ns);
+        const std::uint64_t last = bins_.size() - 1;
+        // us / kBinUs held to the last bin: the same, by a 32-bit division where the time is short of it.
+        const auto bin = static_cast<std::size_t>(
+            us < last * kBinUs ? static_cast<std::uint32_t>(us) / static_cast<std::uint32_t>(kBinUs) : last);
         ++bins_[bin];
         ++count_;
         max_ = std::max(max_, us);

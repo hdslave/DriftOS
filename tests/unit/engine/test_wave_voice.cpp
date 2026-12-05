@@ -252,7 +252,11 @@ TEST_CASE("wave osc: the vector tap gives the scalar reference's bits", "[wave][
         const float* b = tb.data() + wave::kGuardsBefore;
         for (int trial = 0; trial < 400; ++trial)
         {
-            const int n = trial < kBlockFrames + 1 ? trial : static_cast<int>(rng() % (kBlockFrames + 1));
+            // Every length up to a block, random ones after, and now and then more than a block: no caller asks
+            // for that, and the two forms must still agree on it.
+            const int n = trial < kBlockFrames + 1 ? trial
+                                                   : (trial % 23 == 7 ? kBlockFrames + 1 + static_cast<int>(rng() % 150u)
+                                                                      : static_cast<int>(rng() % (kBlockFrames + 1)));
             const std::uint32_t ph = trial % 5 == 0 ? 0xffffff00u + rng() % 256u : rng();
             // The step: slow, a few table samples, up to past half the table per frame; 0 holds one sample.
             const std::uint32_t inc = trial % 7 == 0 ? 0u : rng() >> (rng() % 24u);
@@ -269,7 +273,7 @@ TEST_CASE("wave osc: the vector tap gives the scalar reference's bits", "[wave][
                 default: w = -0.0f; dw = trial % 12 == 5 ? 0.0f : -0.0f; blend = 1.0f; dBlend = -inv; break;
             }
             const float* second = trial % 11 == 3 ? a : b; // a == b: the single-table path whatever the blend
-            std::vector<float> got(static_cast<std::size_t>(kBlockFrames + 8)), want(got.size());
+            std::vector<float> got(static_cast<std::size_t>(std::max(n, kBlockFrames) + 8)), want(got.size());
             for (std::size_t i = 0; i < got.size(); ++i) // the tap adds to what is there; −0 shows a zero's sign
                 got[i] = want[i] = trial % 4 == 0 ? 0.0f : (trial % 4 == 1 ? -0.0f : sample(rng));
             wavek::vector::tap(a, second, sh, ph, inc, blend, dBlend, w, dw, got.data(), n);

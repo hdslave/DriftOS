@@ -425,6 +425,9 @@ void CodecGroup::run() noexcept
     std::array<const float*, 2 * io::kTdmPairs> logical {};
     std::uint64_t index = 0;
     std::int64_t wake = base::os::monotonicNs();
+    // A period's length for the load meter, at the device's rate, worked out once.
+    const auto rate = static_cast<std::int64_t>(format_.rate > 0.0 ? format_.rate : 44100.0);
+    const std::int64_t periodNs = static_cast<std::int64_t>(frames) * 1'000'000'000 / rate;
     while (! quit_.load(std::memory_order_acquire))
     {
         const auto periodStart = options_.diagnostics ? base::os::monotonicNs() : 0;
@@ -491,7 +494,6 @@ void CodecGroup::run() noexcept
             timing_.mainWrite.add(now - writeStart);
             timing_.wholePeriod.add(now - periodStart);
         }
-        const std::int64_t periodNs = static_cast<std::int64_t>(frames) * 1'000'000'000 / 44100;
         load_.record(spent, periodNs);
         wake = now;
         ++index;

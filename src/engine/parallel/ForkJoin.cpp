@@ -23,6 +23,8 @@ void ForkJoin::workerLoop() noexcept
             for (int i = 0; i < kEarlyLoads && state_.load(std::memory_order_relaxed) == 0; ++i)
                 if (stop_.load(std::memory_order_relaxed))
                     break;
+            if (state_.load(std::memory_order_relaxed) == 0)
+                ++idleWakes_; // woken with nothing to render yet (or everything taken back already)
         }
         if (stop_.load(std::memory_order_acquire))
             break;

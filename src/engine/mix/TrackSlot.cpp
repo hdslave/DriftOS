@@ -1,6 +1,7 @@
 #include "engine/mix/TrackSlot.h"
 
 #include "base/os/Time.h"
+#include "base/rt/TimingHistogram.h"
 #include "engine/fx/FxSlotBank.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/sources/SourceBank.h"
@@ -26,8 +27,9 @@ void TrackSlots::renderTrack(int track) noexcept
         mixer_->stripTrack(static_cast<int>(t), *b_, *hooks_, on);
     if (track == measureTrack_)
     {
-        const auto sample = static_cast<unsigned>(std::clamp<std::int64_t>(
-            (base::os::monotonicNs() - start) / 1000, 1, 5000));
+        // The microseconds, held to 1 … 5000, without a 64-bit division on the audio thread.
+        const auto sample = static_cast<unsigned>(std::clamp<std::uint64_t>(
+            base::rt::TimingHistogram::microseconds(base::os::monotonicNs() - start), 1, 5000));
         costUs_[t] = costUs_[t] == 0 ? sample : (3 * costUs_[t] + sample + 3) / 4;
     }
 }

@@ -35,6 +35,9 @@ public:
     std::uint64_t takebacks() const noexcept { return takebacks_; }
     const base::rt::TimingHistogram& waits() const noexcept { return waits_; }
     std::uint64_t renderedTracks() const noexcept { return renderedTracks_; } // after joining the helper
+    // Wake-ups that found no track to render after the helper's short wait: against forks(), how often the wake at
+    // the start of a block came too early to be a head start (after joining the helper).
+    std::uint64_t idleWakes() const noexcept { return idleWakes_; }
 
 private:
     static constexpr int kSpinLoads = 256;
@@ -48,5 +51,6 @@ private:
     std::uint64_t forks_ = 0, sleeps_ = 0, takebacks_ = 0;
     base::rt::TimingHistogram waits_;
     alignas(64) std::uint64_t renderedTracks_ = 0; // helper thread only
+    std::uint64_t idleWakes_ = 0;                  // helper thread only
 };
 } // namespace engine::parallel

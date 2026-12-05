@@ -47,6 +47,7 @@ void packTdm(std::span<const float* const> logical, int frames, const boards::Td
              std::int16_t* out) noexcept
 {
     constexpr int ch = boards::kMainPcmChannels;
+    static_assert(ch == 16, "the vector path stores the frame as two groups of eight channels");
     // Each TDM slot's source (null = silent). Where two logical channels share a slot the later one that has a source
     // wins, as in the per-channel passes this replaces.
     const float* slot[ch] = {};

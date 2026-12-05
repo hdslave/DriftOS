@@ -163,6 +163,26 @@ TEST_CASE("forkjoin.stop: waking an idle helper never publishes or replays a job
     CHECK(calls.load() == 100);
 }
 
+TEST_CASE("forkjoin.wake: a wake that finds nothing to render is counted", "[engine][forkjoin]")
+{
+    // What the A/B reads against forks(): how often the helper was woken with no track to render yet.
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    for (int i = 0; i < 20; ++i)
+    {
+        fj.wake();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2)); // each bell is heard before the next
+    }
+    fj.stop();
+    helper.join();
+    CHECK(fj.idleWakes() >= 1);
+    CHECK(fj.idleWakes() <= 21); // the 20 bells and stop()'s
+    CHECK(fj.renderedTracks() == 0);
+    CHECK(fj.forks() == 0);
+}
+
 TEST_CASE("forkjoin.run: caller reclaims unstarted work while the helper finishes a claimed track", "[engine][forkjoin]")
 {
     struct State

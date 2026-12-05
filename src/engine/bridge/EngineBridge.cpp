@@ -166,10 +166,13 @@ bool EngineBridge::prefetchFx(int slot, int type) // rt-ok: message thread
     if (slot < 0 || slot >= fxbank::kFxSlots || type < 0 || type >= 64)
         return false;
     const auto& p = engine_.fx().slot(slot);
+    const auto& sent = fxSent_[static_cast<std::size_t>(slot)];
+    // The counter before the mask: an instance counted as handled was adopted before the count moved, so the mask
+    // read after it already shows it (read the other way round, an adoption between the two reads looked like
+    // "handled and gone" and a second instance was sent).
+    const bool handled = fxHandled_[static_cast<std::size_t>(slot)].load(std::memory_order_acquire) >= sent.seq;
     if (p.instances() != ::fx::Instances::OnDemand || type >= p.typeCount() || ((p.presentMask() >> type) & 1u) != 0)
         return false;
-    const auto& sent = fxSent_[static_cast<std::size_t>(slot)];
-    const bool handled = fxHandled_[static_cast<std::size_t>(slot)].load(std::memory_order_acquire) >= sent.seq;
     if (sent.type == type && ! handled && block_.load(std::memory_order_acquire) < sent.block + kFxResendBlocks)
         return false;
     return sendFx(slot, type);
