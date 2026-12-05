@@ -469,6 +469,13 @@ int run(hal::PlatformSettings settings)
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
+        if (plugins) // why an edit's instrument check refused it, or what it did not restore, from any view or key
+            plugins->setNotice(
+                [&gui](const std::string& text)
+                {
+                    if (gui)
+                        gui->shell().showToast(text);
+                });
         loop.setTouchHook([&gui, now](const hal::TouchEvent& t) { gui->touch(t, now()); });
         loop.setDrawHook([&gui, now](hal::RenderSurface& s) { return gui->frame(s, now()); });
         gui->shell().setDspLoadSource(

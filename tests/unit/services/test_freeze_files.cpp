@@ -134,3 +134,28 @@ TEST_CASE("freeze files: working copies under the chosen root, in a folder this 
         CHECK(fs::is_regular_file(file));
     }
 }
+
+TEST_CASE("freeze files: a link or a special file in a bundle in place of a recording is not opened",
+          "[services][freeze]")
+{
+    DefaultRoot restore;
+    const auto root = scratch("links");
+    freeze::setWorkingRoot(root / "work");
+    const auto wav = bytes("a recording");
+    auto made = freeze::create(wav);
+    REQUIRE(made);
+    const auto id = made.value().id;
+    const auto bundle = root / "Song.sixteen";
+    fs::create_directories(bundle / "frozen");
+    const auto elsewhere = root / "elsewhere.wav";
+    fs::copy_file(*made.value().file, elsewhere);
+    // A link to the same bytes outside the bundle.
+    fs::create_symlink(elsewhere, bundle / "frozen" / (id + ".wav"));
+    auto linked = freeze::open(bundle, id);
+    REQUIRE_FALSE(linked);
+    CHECK(linked.error().message == freeze::kRecordingLost);
+    // The same bytes held in the bundle open.
+    fs::remove(bundle / "frozen" / (id + ".wav"));
+    fs::copy_file(elsewhere, bundle / "frozen" / (id + ".wav"));
+    CHECK(freeze::open(bundle, id));
+}

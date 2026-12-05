@@ -5,6 +5,7 @@
 #include "services/interop/sp16/ValueTreeCodec.h"
 #include "services/store/Autosave.h"
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -112,6 +113,68 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
     fs::remove_all(path);
 }
 
+TEST_CASE("Files moves a sample a project with frozen tracks uses, without opening their recordings", "[library-files]")
+{
+    const auto path = fs::temp_directory_path() / ("hdslave-files-frozen-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Projects");
+    fs::create_directories(path / "Samples");
+    fs::create_directories(path / "Imported");
+    const auto source = path / "Samples" / "old.wav";
+    const auto target = path / "Imported" / "new.wav";
+    constexpr std::string_view contents = "generated file";
+    REQUIRE(base::os::writeFileSynced(source.string(), std::as_bytes(std::span(contents))));
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    const auto bundle = domain::projects::bundleFor(catalog.projects, "Demo");
+    auto p = model::newProject();
+    p->samples.push_back({"sha256:synthetic", "$Lib/Samples/old.wav", "old.wav", {}});
+    p->scenes[1].tracks[0].playback.sample = p->samples[0].id;
+    // Scene 1: a frozen track whose recording the bundle holds. Scene 2: one whose recording is lost.
+    const std::vector<std::byte> wav(4096, std::byte {7});
+    auto audio = services::store::freeze::create(wav);
+    REQUIRE(audio);
+    const auto kept = audio.value().id;
+    for (int s : {0, 1})
+    {
+        auto& t = p->scenes[static_cast<std::size_t>(s)].tracks[2];
+        t.type = model::TrackType::Plugin;
+        t.plugin.id = "test.synth.clap";
+        t.plugin.frozen = model::FrozenLoop {};
+        if (s == 0)
+            t.plugin.frozen->audio = audio.value();
+        else
+            t.plugin.frozen->audio.id = std::string(64, 'a');
+    }
+    REQUIRE(services::store::saveBundle(*p, bundle));
+    const auto recording = bundle / "frozen" / (kept + ".wav");
+    REQUIRE(fs::is_regular_file(recording));
+    // No room for working copies: opening a recording would fail too.
+    struct Root
+    {
+        ~Root() { services::store::freeze::setWorkingRoot({}); }
+    } root;
+    const auto blocked = path / "blocked";
+    REQUIRE(base::os::writeFileSynced(blocked.string(), std::as_bytes(std::span(contents))));
+    services::store::freeze::setWorkingRoot(blocked);
+
+    const files::Change change {source, target};
+    auto refs = files::references(catalog, {&change, 1});
+    REQUIRE(refs);
+    CHECK(refs.value().native == std::vector<fs::path> {bundle});
+    REQUIRE(files::relocate(catalog, {&change, 1}, refs.value()));
+    CHECK(fs::exists(target));
+    services::store::freeze::setWorkingRoot({});
+    // The rewrite keeps the recording the bundle holds, and both references.
+    CHECK(fs::is_regular_file(recording));
+    auto updated = services::store::openBundle(bundle, {.recordings = false});
+    REQUIRE(updated);
+    CHECK(updated.value().project->samples[0].path == "$Lib/Imported/new.wav");
+    CHECK(updated.value().project->scenes[0].tracks[2].plugin.frozen->audio.id == kept);
+    CHECK(updated.value().project->scenes[1].tracks[2].plugin.frozen->audio.id == std::string(64, 'a'));
+    fs::remove_all(path);
+}
 
 TEST_CASE("Files protects stock samples referenced only in sidecar metadata", "[library-files]")
 {

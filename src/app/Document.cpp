@@ -160,6 +160,8 @@ base::Result<void> Document::save()
     const auto chunks = bus_.takeDirtyChunks();
     store::SaveOptions options;
     options.dirty = {chunks.project, chunks.scenes};
+    autosave_.waitForWrite(); // its copy may hold a recording the project has nowhere else, and is discarded after
+    options.recordingsFrom = {autosave_.file()};
     if (auto r = store::saveBundle(bus_.project(), path, options); ! r)
     {
         bus_.markModified(chunks); // still to write
@@ -190,6 +192,8 @@ base::Result<void> Document::saveAs(const fs::path& bundle)
     store::SaveOptions options;
     if (bundle_.lexically_normal() != bundle.lexically_normal())
         options.copyAssetsFrom = bundle_;
+    autosave_.waitForWrite();
+    options.recordingsFrom = {autosave_.file()};
     if (auto r = store::saveBundle(bus_.project(), bundle, options); ! r) // every chunk: a new file
     {
         bus_.markModified(chunks);

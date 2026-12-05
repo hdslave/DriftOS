@@ -509,3 +509,25 @@ TEST_CASE("frozen notes: repeats after a pattern switch of a step without a reco
     CHECK(differs(run(false, true), run(false, false)) == 3 * 64 + 30); // the recorded step's repeat plays
     CHECK(differs(run(true, true), run(true, false)) == -1);            // the other's adds nothing
 }
+
+TEST_CASE("frozen notes: only a print the track was frozen into while playing rebuilds the notes its mix holds",
+          "[engine][freeze]")
+{
+    // At the pass's start the mix holds the last pass's note, struck 2000 frames before and ringing 2000 more.
+    const auto take = recording(4000, [](int) { return 0.25f; });
+    const std::vector<model::FrozenHit> hits {hitOf(6000, 0, 4000, 4000)};
+    const auto first = [&](FrozenNotes& notes)
+    {
+        notes.begin(hits, {}, take.get(), 0, kPhrase, 0.0, 1.0, false, false);
+        std::vector<float> out;
+        finish(notes, 0.5f, out);
+        return out[0];
+    };
+    FrozenNotes notes;
+    notes.land(true);
+    notes.reset();                              // (a sample the track's scene gets meanwhile)
+    CHECK(first(notes) == Catch::Approx(0.5f)); // the mix: it holds the note the live instrument was sounding
+    CHECK_FALSE(notes.landing());
+    notes.reset();
+    CHECK(first(notes) == 0.0f); // a switch to its scene: the instrument there held nothing, nor do the recordings
+}

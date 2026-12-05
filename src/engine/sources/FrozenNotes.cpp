@@ -180,6 +180,9 @@ void FrozenNotes::begin(std::span<const model::FrozenHit> hits, std::span<const 
     // A new print (frozen or refrozen while playing) replaces everything; any other join keeps the voices sounding,
     // as the live instrument keeps its notes across a locate, a pattern switch or a restart after a soft STOP.
     const bool fresh = buffer != buffer_;
+    const bool landed = fresh && landing_;
+    if (buffer != nullptr)
+        landing_ = false;
     // The phrase position this block continues from the last one's (a loop restart is length_ further back); any other
     // is a jump: a RESTART switch to a pattern that shares this print, a locate the transport did not flag.
     double gap = std::fmod(phase - (phase_ + kBlockFrames * rate_), static_cast<double>(std::max(length, 1)));
@@ -236,7 +239,7 @@ void FrozenNotes::begin(std::span<const model::FrozenHit> hits, std::span<const 
     const bool inside = phase >= 0;
     double startPhase = inside ? std::fmod(phase, length) : 0.0;
     const double lead = inside ? 0.0 : -phase;
-    if (fresh && ! seek && inside && ! stepsMuted && ! hits.empty())
+    if (landed && ! seek && inside && ! stepsMuted && ! hits.empty())
     {
         // Frozen while playing: the live instrument was sounding the notes the looping mix holds here, in this pass
         // or (a gate longer than the pattern) an earlier one. Rebuild them before a later STOP STEPS hit needs them.
@@ -415,10 +418,10 @@ void FrozenNotes::play(float* outL, float* outR, int frames) noexcept
     });
 }
 
-void FrozenNotes::event(const notes::NoteEvent& e) noexcept
+bool FrozenNotes::event(const notes::NoteEvent& e) noexcept
 {
     if (! buffer_ || length_ <= 0)
-        return;
+        return false;
     using notes::NoteKind;
     using notes::NoteSource;
     const bool outgoing = e.frame < out_.until; // before a switch in this block: the outgoing pattern's step
@@ -450,6 +453,7 @@ void FrozenNotes::event(const notes::NoteEvent& e) noexcept
             cut(voices_[static_cast<std::size_t>(i)]);
         if (! expected) // a choke the recording lacks: the mix still sounds what it cut
             diverge(e.frame, longest_);
+        return expected;
     }
     else if (e.kind == NoteKind::AllOff)
     {
@@ -475,7 +479,7 @@ void FrozenNotes::event(const notes::NoteEvent& e) noexcept
         {
             if (! earlier)
                 lastHit_ = {}; // a note without a recording here: none to repeat
-            return;
+            return false;
         }
         const model::FrozenHit h = *hit;
         lastHit_ = h;
@@ -494,6 +498,7 @@ void FrozenNotes::event(const notes::NoteEvent& e) noexcept
             if (v.id == e.noteId && v.held)
                 releaseVoice(v);
         }
+    return false;
 }
 
 bool FrozenNotes::silenceMix(bool cutVoices) noexcept

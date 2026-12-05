@@ -489,8 +489,11 @@ base::Result<std::vector<std::byte>> PluginTracks::state(int scene, int track)
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto st = s.node->instance().saveSettledState();
-        if (st)
+        if (st && st.value() != s.state)
+        {
             s.state = st.value();
+            s.stateUnsaved = true; // the save cleared the edit's dirty flag: saveDirty() still writes these bytes
+        }
         return st;
     }
     return s.state;

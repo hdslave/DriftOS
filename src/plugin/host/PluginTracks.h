@@ -95,7 +95,8 @@ public:
     bool failed(int scene, int track) const noexcept;
     bool busy() const noexcept; // slots still being taken down
     adapters::PluginInstrument* node(int scene, int track) noexcept;
-    // The slot's state: the live instance's (saved now, with the edits still queued) or the stored bytes.
+    // The slot's state: the live instance's (saved now, with the edits still queued; new bytes become the slot's
+    // unsaved state, which saveDirty() still writes) or the stored bytes.
     base::Result<std::vector<std::byte>> state(int scene, int track);
     // The live instance and its count of state changes (clap::Instance::stateChanges), taken when its state is saved
     // for a comparison later (a freeze take's start); none for a slot not live.

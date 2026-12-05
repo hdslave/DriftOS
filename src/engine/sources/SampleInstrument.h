@@ -130,8 +130,12 @@ private:
     bool stretchedPrint_ = false;
     float printTempo_ = 0;
     bool playingPrint_ = false;
+    // The track stopped playing the print while its head still sounds: until that head ends or a note takes over
+    // from it, the track's amp envelope (idle: it shaped no note) does not apply to it.
+    bool printFading_ = false;
     int rising_ = 0; // frames of the raw loop's fade-in still to play (Start::rise)
     void mutePrint(int frame, bool mute) noexcept;
+    void leavePrint() noexcept;
     void fadeIn(float* l, float* r, int from, int to) noexcept;
     std::span<const std::int8_t> scalePads_ {};
     std::uint16_t scalePadHits_ = 0;

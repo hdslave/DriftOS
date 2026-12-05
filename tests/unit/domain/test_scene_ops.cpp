@@ -463,3 +463,56 @@ TEST_CASE("scenes: Freeze refuses a track whose passes differ, and a print's sig
         CHECK(freezeRefusal(s, kSynth).empty());
     }
 }
+
+TEST_CASE("scenes: a frozen track pasted with its sequence keeps its print only where the destination plays it",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    constexpr int kSynth = 3;
+    auto& s = p->scenes[0];
+    s.tracks[kSynth].type = model::TrackType::Plugin;
+    s.tracks[kSynth].plugin.id = "test.synth";
+    s.patterns[0].length = 16;
+    s.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
+    model::FrozenLoop clip; // as a take records it: one recording per distinct pattern
+    for (int pat = 0; pat < base::kPatterns; ++pat)
+    {
+        const auto at = static_cast<std::size_t>(pat);
+        auto signature = printSignature(s, pat, kSynth);
+        const auto same = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                       [&](const auto& phrase) { return phrase.signature == signature; });
+        clip.start[at] = same != clip.phrases.end() ? same->start : 100 * static_cast<int>(clip.phrases.size());
+        clip.length[at] = 100;
+        if (same == clip.phrases.end())
+            clip.phrases.push_back({std::move(signature), clip.start[at], clip.length[at]});
+    }
+    REQUIRE(clip.phrases.size() == 2); // pattern 1, and the empty ones
+    s.tracks[kSynth].plugin.frozen = clip;
+    p->scenes[2].patterns[0].length = 32; // where its pattern 1 is longer than the one recorded
+    edit::CommandBus bus(std::move(p));
+    edit::InstrumentTracks required {};
+    int checks = 0;
+    bus.setInstrumentCheck(
+        [&](const edit::InstrumentTracks& r)
+        {
+            required = r;
+            ++checks;
+            return true;
+        });
+    Clipboard cb;
+    REQUIRE(cb.copyTrack(bus.project(), 0, kSynth, true));
+    // The same patterns: the print plays there as it is, each pattern its own recording.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 1, kSynth, true)));
+    const auto& same = bus.project().scenes[1].tracks[kSynth];
+    REQUIRE(same.isFrozen());
+    CHECK(same.plugin.frozen->start == clip.start);
+    CHECK(checks == 0);
+    // A longer pattern: the print does not hold it, so the instrument plays, once the host can bring it.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 2, kSynth, true)));
+    const auto& pasted = bus.project().scenes[2].tracks[kSynth];
+    CHECK(pasted.type == model::TrackType::Plugin);
+    CHECK_FALSE(pasted.isFrozen());
+    CHECK(bus.project().scenes[2].patterns[0].cells[kSynth][0].trig == model::Trig::Full);
+    CHECK(checks == 1);
+    CHECK(required.masks[2] == (1u << kSynth));
+}

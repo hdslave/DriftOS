@@ -125,13 +125,18 @@ public:
     // brings them back. (A TRACK TYPE or FX type change does the same by itself: the slot keeps its plug-in.)
     void keepTrackState(int scene, int track);
     // Whether (scene, track)'s instrument (or `incoming`) can be brought back. A new edit also checks the DSP and
-    // active plug-in limits (checkSelection); undo and redo (`history`) only that the instrument loads, as recall does.
+    // active plug-in limits (checkSelection, with `alsoActive` instruments the same edit brings live in other scenes);
+    // undo and redo (`history`) only that the instrument loads, as recall does.
     base::Result<void> canThaw(int scene, int track, int requested, const model::PluginInstrument* incoming,
-                               bool history = false);
+                               bool history = false, int alsoActive = 0);
     // What the last check of instruments to bring back (Unfreeze, its undo or redo) could not restore ("" = none).
     const std::string& thawWarning() const noexcept { return thawWarning_; }
     // +1 each time the bus checks instruments to bring back: whether lastError() / thawWarning() are about the last edit.
     std::uint32_t instrumentChecks() const noexcept { return instrumentChecks_; }
+    // Told what that check says, whichever way the edit came (a view, UNDO / REDO, a controller's keys, a paste): why
+    // it refused the edit, or what the edit it let through did not restore. UI thread, as the bus.
+    using Notice = std::function<void(const std::string&)>;
+    void setNotice(Notice n) { notice_ = std::move(n); }
     base::Result<std::string> freezeState(int scene, int track, domain::render::Plugins* print = nullptr);
     // The open project's bundle (empty: never saved), and its autosave copy (empty: none; it may not exist).
     std::filesystem::path bundle() const { return bundle_ ? bundle_() : std::filesystem::path{}; }
@@ -146,7 +151,8 @@ public:
     void exchange(int scene, int a, int b);
 
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
-    base::Result<void> checkSelection(int scene, bool replacing, int requested = 1) const;
+    // `alsoActive`: instruments the same edit brings live in other scenes (the playing and the queued one).
+    base::Result<void> checkSelection(int scene, bool replacing, int requested = 1, int alsoActive = 0) const;
     void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
@@ -216,9 +222,11 @@ private:
     std::unique_ptr<plugin::scan::Scanner> scanned_; // a finished background scan (under scanMutex_)
     std::atomic<bool> scanDone_{false};
     std::uint32_t savedMs_ = 0;
+    int currentScene_ = -1, queuedScene_ = -1; // the engine's, as of the last frame()
     std::string lastError_;
     std::string thawWarning_;
     std::uint32_t instrumentChecks_ = 0;
+    Notice notice_;
     std::uint64_t project_; // the bus's generation the slots were reconciled with
 };
 } // namespace app

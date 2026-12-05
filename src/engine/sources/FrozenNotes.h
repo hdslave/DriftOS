@@ -33,7 +33,8 @@ public:
     void begin(std::span<const model::FrozenHit> hits, std::span<const int> chokes, const dsp::SampleBuffer* buffer,
                int start, int length, double phase, double rate, bool seek, bool stepsMuted,
                const Outgoing& outgoing = {}) noexcept;
-    void event(const notes::NoteEvent& e) noexcept;
+    // True for a choke the recording holds (the print plays the instrument's own choke of its notes).
+    bool event(const notes::NoteEvent& e) noexcept;
     void finish(float* l, float* r) noexcept;
     // A block in which finish() does not run (nothing to play): the crossfades and the mix's held notes still age.
     void idle() noexcept;
@@ -55,6 +56,12 @@ public:
     }
     // Drops every recording: a new print, a scene's other sample. Fade-outs already rendered still play.
     void reset() noexcept;
+    // The track was just frozen in its scene (SourceBank::freezeState): its live instrument was sounding what the new
+    // print's mix holds, so the first begin() of that print, playing, rebuilds those notes. Any other new print (a
+    // switch to its scene, a start, a locate) joins as the live instrument would, holding nothing of it. The first
+    // begin() with a recording ends it, and reset() keeps it.
+    void land(bool on) noexcept { landing_ = on; }
+    bool landing() const noexcept { return landing_; }
     // The track stops playing this print at `frame` (a live pad one-shot of it, another sample for the track): the
     // recordings being heard fade out over the cut fade, rendered now while their buffer is still valid. True if
     // they were heard in place of the mix, which then held nothing to hear: the caller stops it at once.
@@ -112,6 +119,7 @@ private:
     // (live plays those until the track's next step): it sounds as that note, which the new mix does not hold.
     model::FrozenHit lastHit_{};
     bool repeatsBefore_ = false;
+    bool landing_ = false;
     StereoBlock audio_{};
     // Fade-outs that run past the block they began in (fadeOut), from this block's frame 0.
     static constexpr int kTailFrames = model::kFrozenFadeFrames + 2 * kBlockFrames;

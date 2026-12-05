@@ -235,6 +235,13 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                                   });
         ! r)
         return r;
+    // A recording still not at hand, from the other bundles that may hold it (a copy staged above is kept).
+    const auto notNeeded = [&](const fs::path& rel) { return ! unresolved.contains(rel); }; // carryOver's skip
+    if (! unresolved.empty())
+        for (const auto& from : options.recordingsFrom)
+            if (! from.empty() && from != bundle)
+                if (auto r = writer.carryOver(from, notNeeded); ! r)
+                    return r;
 
     cbor::Value manifest(cbor::Map {});
     manifest.set(1, kBundleFormat);
@@ -331,7 +338,7 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     std::map<std::string, model::FreezeAudio> audio;
     for (auto& scene : out.project->scenes)
         for (auto& track : scene.tracks)
-            if (auto& clip = track.plugin.frozen; clip)
+            if (auto& clip = track.plugin.frozen; clip && options.recordings)
             {
                 auto it = audio.find(clip->audio.id);
                 if (it == audio.end())

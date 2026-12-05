@@ -47,6 +47,9 @@ struct SaveOptions
     std::vector<std::pair<std::string, std::vector<std::byte>>> extraFiles {};
     // SAVE AS replaces samples and import files. An empty source means the project has never been saved.
     std::optional<std::filesystem::path> copyAssetsFrom {};
+    // Bundles that may hold a frozen track's recording the save finds nowhere else (no working copy, not in the bundle
+    // or copyAssetsFrom): the autosave copy a restore of unsaved changes came from.
+    std::vector<std::filesystem::path> recordingsFrom {};
 };
 
 struct OpenedProject
@@ -65,6 +68,9 @@ base::Result<void> saveBundle(const model::Project& project, const std::filesyst
 struct OpenOptions
 {
     int threads = 0; // scene chunks decode on up to this many threads (0: the cores, at most 4)
+    // False: frozen tracks keep their recordings' references with no working copy made (an inspection, or a rewrite
+    // whose save keeps the bundle's recordings), and a recording missing or damaged is no warning.
+    bool recordings = true;
 };
 base::Result<OpenedProject> openBundle(const std::filesystem::path& bundle, const OpenOptions& options = {});
 

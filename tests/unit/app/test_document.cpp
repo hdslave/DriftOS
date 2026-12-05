@@ -9,6 +9,7 @@
 #include "params/Params.h"
 #include "services/library/Locations.h"
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -235,6 +236,55 @@ TEST_CASE("document: a save that fails leaves no new bundle behind, whatever the
         CHECK(fs::is_regular_file(d.projectsDir() / "Kept.sixteen" / "manifest.cbor"));
     }
     d.setBeforeSave({});
+}
+
+TEST_CASE("document: a recording frozen since the last SAVE and restored without a working copy is saved",
+          "[app][document]")
+{
+    const auto dir = scratch("frozen-restore");
+    struct Root
+    {
+        ~Root() { services::store::freeze::setWorkingRoot({}); }
+    } root;
+    std::string id;
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.save().ok()); // before the Freeze
+        const std::vector<std::byte> wav(4096, std::byte {7});
+        auto audio = services::store::freeze::create(wav);
+        REQUIRE(audio);
+        id = audio.value().id;
+        auto track = std::make_unique<model::Track>(d.bus().project().scenes[0].tracks[0]);
+        track->type = model::TrackType::Plugin;
+        track->plugin.id = "test.synth.clap";
+        track->plugin.frozen = model::FrozenLoop {};
+        track->plugin.frozen->audio = audio.value();
+        REQUIRE(d.bus().execute(edit::makeExchange("TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}),
+                                                   std::move(track))));
+        d.shutdown(); // the autosave copy holds the recording, the bundle does not
+    }
+    // No room for working copies at the next start: the restored track names a recording only the copy holds.
+    const auto blocked = dir / "blocked";
+    std::ofstream(blocked) << "x";
+    services::store::freeze::setWorkingRoot(blocked);
+    app::Document d(config(dir));
+    d.start(0);
+    const auto& frozen = d.bus().project().scenes[0].tracks[0];
+    REQUIRE(frozen.isFrozen());
+    REQUIRE_FALSE(frozen.plugin.frozen->audio.file);
+    services::store::freeze::setWorkingRoot({});
+    SECTION("SAVE")
+    {
+        REQUIRE(d.save().ok());
+        CHECK(fs::is_regular_file(d.bundle() / "frozen" / (id + ".wav")));
+    }
+    SECTION("SAVE AS")
+    {
+        const auto other = dir / "Projects" / "Other.sixteen";
+        REQUIRE(d.saveAs(other).ok());
+        CHECK(fs::is_regular_file(other / "frozen" / (id + ".wav")));
+    }
 }
 
 TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[app][document]")

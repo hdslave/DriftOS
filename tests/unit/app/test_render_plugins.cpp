@@ -803,6 +803,7 @@ TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, 
         app::SampleHost& h;
         ~Detach() { h.detach(); }
     } detach{samples};
+    rig.ceiling = 0.9f; // the DSP check is on; the load stays 0 until a case raises it
     rig.open(song("test.synth.clap", "", ""));
     auto& plugins = rig.host->tracks();
     REQUIRE(plugins.live(0, kSynth));
@@ -870,6 +871,30 @@ TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, 
         pump();
         REQUIRE(rig.bus.undo());
         REQUIRE(rig.bus.redo());
+        settle(3 * took);
+        CHECK(track().isFrozen());
+    }
+    SECTION("a take needs room in the pool for its recording twice: the WAV is encoded from the buffers it holds")
+    {
+        REQUIRE(router.command(toggle));
+        const int took = settle();
+        REQUIRE(track().isFrozen());
+        const auto bytes = static_cast<std::int64_t>(track().plugin.frozen->audio.bytes);
+        REQUIRE(bytes > 100000);
+        REQUIRE(rig.bus.undo());
+        REQUIRE(live());
+        auto& pool = samples.pool();
+        const auto room = [&](double copies) // the pool's room: `copies` of the recording
+        {
+            pool.setConfig(
+                {pool.residentBytes() - pool.cachedBytes() + static_cast<std::int64_t>(copies * bytes), 64ll << 20});
+        };
+        room(1.5);
+        REQUIRE(router.command(toggle));
+        settle(3 * took);
+        CHECK_FALSE(track().isFrozen());
+        room(2.1);
+        REQUIRE(router.command(toggle));
         settle(3 * took);
         CHECK(track().isFrozen());
     }
@@ -999,6 +1024,27 @@ TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, 
         CHECK_FALSE(track().isFrozen());
         REQUIRE(rig.engine.bridge().transport(engine::TransportCmd::HardStop, 0.0));
     }
+    SECTION("an autosave while the take runs keeps the instrument state its start saved")
+    {
+        rig.host->save(); // the gain set above, stored: the state the project names
+        const auto stored = track().plugin.state;
+        REQUIRE_FALSE(stored.empty());
+        REQUIRE(plugins.node(0, kSynth)->instance().setValue(kSynthGain, 0.5));
+        for (int i = 0; i < 3; ++i)
+            pump();
+        REQUIRE(router.command(toggle)); // its start saves the state with the new gain
+        pump();
+        const auto taken = track().plugin.state;
+        REQUIRE(taken != stored);
+        rig.host->save();
+        CHECK(track().plugin.state == taken);
+        settle();
+        REQUIRE(track().isFrozen());
+        CHECK(track().plugin.state == taken);
+        REQUIRE(router.command(toggle)); // Unfreeze
+        REQUIRE(live());
+        CHECK(plugins.node(0, kSynth)->instance().value(kSynthGain) == Catch::Approx(0.5));
+    }
     SECTION("a recording the bundle holds that could not be opened here is opened again, not detached")
     {
         REQUIRE(router.command(toggle));
@@ -1102,6 +1148,18 @@ TEST_CASE("Freeze and the undo history, a plug-in saving other bytes each time, 
         fs::rename(away, rig.bundle);
         // Damaged in the bundle: detached, as one step Undo takes back.
         std::ofstream(file, std::ios::binary | std::ios::app) << "x";
+        // No plug-in host: no bundle to look in, no instrument to thaw to. The reference stays.
+        ctx.plugins = nullptr;
+        CHECK_FALSE(router.command(toggle));
+        ctx.plugins = rig.host.get();
+        CHECK(track().isFrozen());
+        CHECK_FALSE(rig.bus.canUndo());
+        // A detach thaws the instrument: not past the DSP budget.
+        rig.load = 1.0f;
+        CHECK_FALSE(router.command(toggle));
+        CHECK(track().isFrozen());
+        CHECK_FALSE(rig.bus.canUndo());
+        rig.load = 0.0f;
         REQUIRE(router.command(toggle));
         CHECK_FALSE(track().isFrozen());
         CHECK(rig.bus.canUndo());
@@ -1209,11 +1267,14 @@ TEST_CASE("Freeze finishes across a scene change and a recording pass; Unfreeze 
             if (f.is_regular_file())
                 removed += fs::remove(f.path()) ? 1 : 0;
         REQUIRE(removed > 0);
+        std::vector<std::string> said;
+        rig.host->setNotice([&](const std::string& text) { said.push_back(text); });
         REQUIRE(router.command(toggle));
         for (int i = 0; i < 50; ++i)
             pump();
         CHECK_FALSE(track().isFrozen());
         CHECK(rig.host->thawWarning() == "Instrument state not restored: defaults");
+        CHECK(said == std::vector<std::string> {"Instrument state not restored: defaults"});
         REQUIRE(rig.host->tracks().live(0, kSynth));
         CHECK(rig.host->tracks().node(0, kSynth)->instance().value(kSynthGain) == Catch::Approx(1.0));
         REQUIRE(rig.bus.undo());

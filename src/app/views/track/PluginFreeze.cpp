@@ -278,14 +278,8 @@ struct Part : std::enable_shared_from_this<Part>
             return relink(c.a, c.b);
         if (! host || ! sh.ctx.samples || t.plugin.id.empty())
             return refuse("No instrument available");
-        if (t.isFrozen())
-        {
-            if (! sh.bus().execute(domain::plugins::setFrozenLoop(c.a, c.b, {})))
-                return refuse(host->lastError());
-            if (! host->thawWarning().empty())
-                sh.toast(host->thawWarning());
-            return true;
-        }
+        if (t.isFrozen()) // the host's instrument check says why it refuses, or what it could not restore
+            return sh.bus().execute(domain::plugins::setFrozenLoop(c.a, c.b, {}));
         if (t.plugin.bypass)
             return refuse("Enable the instrument before freezing");
         if (const auto why = domain::scenes::freezeRefusal(sh.project().scenes[c.a], c.b); ! why.empty())
@@ -318,14 +312,18 @@ struct Part : std::enable_shared_from_this<Part>
     // MISSING WAV: the recording has no working copy. The bundle may still hold it (no room for the working copy at
     // OPEN, or the copy went with a cleaned folder), or the autosave copy a restore of unsaved changes came from: it is
     // opened again. A recording neither holds intact is detached (so is one of a project never saved that has no
-    // autosave copy); any other failure leaves the reference, so a SAVE keeps the bundle's.
+    // autosave copy); any other failure leaves the reference, so a SAVE keeps the bundle's. With no plug-in host there
+    // is no bundle to look in and no instrument to thaw to: the reference stays. A detach thaws the track, so it waits
+    // for room under the DSP and active-instrument limits, as choosing the instrument does.
     bool relink(int scene, int track)
     {
         namespace freeze = services::store::freeze;
-        const auto id = sh.project().scenes[scene].tracks[track].plugin.frozen->audio.id;
+        const auto& t = sh.project().scenes[scene].tracks[track];
+        const auto id = t.plugin.frozen->audio.id;
         const auto* host = sh.ctx.plugins;
-        const std::filesystem::path from[] = {host != nullptr ? host->bundle() : std::filesystem::path{},
-                                              host != nullptr ? host->autosaveCopy() : std::filesystem::path{}};
+        if (host == nullptr)
+            return refuse("No instrument available");
+        const std::filesystem::path from[] = {host->bundle(), host->autosaveCopy()};
         std::string kept; // a failure that leaves the reference: the recording may still be whole
         for (std::size_t i = 0; i < std::size(from); ++i)
         {
@@ -346,6 +344,9 @@ struct Part : std::enable_shared_from_this<Part>
         }
         if (! kept.empty())
             return refuse(kept);
+        if (! t.plugin.id.empty())
+            if (auto allowed = host->checkSelection(scene, false); ! allowed)
+                return refuse(allowed.error().message);
         return sh.bus().execute(domain::plugins::detachMissingLoop(sh.project(), scene, track));
     }
 
@@ -517,6 +518,10 @@ struct Part : std::enable_shared_from_this<Part>
         }
         auto& pool = sh.ctx.samples->pool();
         const auto available = pool.limitBytes() - pool.residentBytes() + pool.cachedBytes();
+        // The take's buffers once they hold `frames`, twice: write() encodes the WAV (32-bit float, the same size)
+        // while it still holds them, and the pool then loads the file.
+        const auto fits = [available](std::size_t frames)
+        { return static_cast<std::int64_t>(frames * 2 * sizeof(float)) * 2 <= available; };
         if (! j->onsets.empty())
         {
             const int onset = j->onsets[j->hit];
@@ -544,7 +549,7 @@ struct Part : std::enable_shared_from_this<Part>
                 hit.start = same->start;
             else
             {
-                if (static_cast<std::int64_t>((j->left.size() + length) * 2 * sizeof(float)) > available)
+                if (! fits(j->left.size() + static_cast<std::size_t>(length)))
                 {
                     fail("Not enough room for the frozen notes");
                     return;
@@ -573,8 +578,7 @@ struct Part : std::enable_shared_from_this<Part>
         }
         const auto frames = static_cast<std::size_t>(
             std::llround(out.sixteenths / j->passes * 15.0 * out.sampleRate / j->clip.tempo)); // one pass
-        if (! frames || frames > out.left.size() || frames > out.right.size() ||
-            static_cast<std::int64_t>((j->left.size() + frames) * 2 * sizeof(float)) > available)
+        if (! frames || frames > out.left.size() || frames > out.right.size() || ! fits(j->left.size() + frames))
         {
             fail("Not enough room for the frozen recording");
             return;

@@ -37,22 +37,31 @@ void SampleInstrument::attach(mod::AmpEnvelopeBank* bank, int lane) noexcept
     lane_ = lane;
 }
 
+void SampleInstrument::leavePrint() noexcept
+{
+    printFading_ = printFading_ || playingPrint_;
+    playingPrint_ = false;
+}
+
 void SampleInstrument::stop() noexcept
 {
-    // A frozen track's note recordings that are being heard fade out themselves; the mix they replace stops at once.
+    // A frozen track's note recordings that are being heard fade out themselves; the mix they replace stops at once,
+    // as does a print heard muted.
     const bool notes = frozenNotes_.cutAll();
-    playingPrint_ = false;
+    const bool muted = playingPrint_ && (printMuteFrames_ & 1u) != 0;
+    leavePrint();
     printMuteFrames_ = 0;
-    voice_.stop(0, notes ? 0.0f : kFadeMs); // the sounding note fades out (the envelope keeps applying while it does)
+    voice_.stop(0, notes || muted ? 0.0f : kFadeMs); // the sounding note fades out (its envelope, a print's level)
     numStarts_ = 0;
 }
 
 void SampleInstrument::releasePrint() noexcept
 {
     const bool notes = frozenNotes_.release();
-    playingPrint_ = false;
+    const bool muted = playingPrint_ && (printMuteFrames_ & 1u) != 0;
+    leavePrint();
     printMuteFrames_ = 0;
-    voice_.stop(0, notes ? 0.0f : kFadeMs);
+    voice_.stop(0, notes || muted ? 0.0f : kFadeMs);
     numStarts_ = 0;
 }
 
@@ -71,6 +80,8 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
     swap(frozenNotes_, o.frozenNotes_);
     swap(printTempo_, o.printTempo_);
     swap(playingPrint_, o.playingPrint_);
+    swap(printFading_, o.printFading_);
+    swap(rising_, o.rising_);
     swap(printMuteFrames_, o.printMuteFrames_);
     swap(sliceMap_, o.sliceMap_);
     swap(heldSlice_, o.heldSlice_);
@@ -183,7 +194,7 @@ void SampleInstrument::startPrint(int start, int length, int offset, int frame, 
     {
         voice_.stop(frame, 0.0f);
         mutePrint(frame, true);
-        playingPrint_ = false;
+        leavePrint(); // (what it played before `frame`, at its own level)
         return;
     }
     const bool stretch = std::abs(transportBpm - static_cast<double>(recordedBpm)) >= 0.001;
@@ -216,6 +227,7 @@ void SampleInstrument::startPrint(int start, int length, int offset, int frame, 
     if (! playingPrint_)
         mutePrint(frame, stepsMuted);
     playingPrint_ = true;
+    printFading_ = false;
 }
 
 void SampleInstrument::push(const notes::NoteEvent& e) noexcept
@@ -240,7 +252,7 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
         const bool muted = (printMuteFrames_ >> frame & 1u) != 0;
         if (frozenNotes_.fadeOut(frame) || (playingPrint_ && muted))
             voice_.stop(frame, 0.0f);
-        playingPrint_ = false;
+        leavePrint();
         mutePrint(frame, false);
     }
     const std::uint64_t mask = e.locks != nullptr ? e.locks->mask : 0;
@@ -296,7 +308,7 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             return;
         case NoteKind::Off:
         case NoteKind::AllOff:
-            if (playingPrint_)
+            if (base_.printed) // as its On did, the print playing or not
                 frozenNotes_.event(e);
             bank_->trigger(e, false);
             return; // ignored unless that note was started gated
@@ -305,8 +317,10 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             // a later source note cannot independently retrigger one voice of a mixed recording.
             if (playingPrint_ && (e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger))
             {
-                frozenNotes_.event(e);
-                mutePrint(frame, true);
+                // One the print holds plays the instrument's own choke of its notes; one it lacks mutes what it
+                // still sounds, until the next note.
+                if (! frozenNotes_.event(e))
+                    mutePrint(frame, true);
             }
             else
             {
@@ -369,6 +383,7 @@ bool SampleInstrument::render(float* l, float* r) noexcept
         if (bank_ != nullptr && ! bank_->finished(lane_))
             bank_->reset(lane_); // events for a silent track (a release, a lock) must not reach the next note
         rising_ = 0;
+        printFading_ = false;
         if (! ringing)
         {
             frozenNotes_.idle();
@@ -383,10 +398,18 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     std::memset(tailR_, 0, sizeof(tailR_));
     if (numStarts_ != 0)
     {
-        // The envelope first: the gain just before each start frame is the old note's tail gain (PLY-042).
-        const float before = bank_->currentGain(lane_);
+        // The envelope first: the gain just before each start frame is the old note's tail gain (PLY-042). A print the
+        // track stopped playing sounds at its own level until the first start.
+        const float before = printFading_ ? 1.0f : bank_->currentGain(lane_);
         if (! playingPrint_)
+        {
             bank_->renderGain(lane_, gain_);
+            int first = kBlockFrames;
+            for (int i = 0; i < numStarts_ && printFading_; ++i)
+                first = std::min(first, static_cast<int>(starts_[static_cast<std::size_t>(i)].frame));
+            std::fill_n(gain_, printFading_ ? first : 0, 1.0f);
+            printFading_ = false; // from the first start its head is that note's tail
+        }
         int riseAt = rising_ > 0 ? 0 : -1; // the fade-in in this block: from riseAt to the next start after it
         for (int i = 0; i < numStarts_; ++i)
         {
@@ -422,7 +445,7 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     else
     {
         voice_.render(l, r, tailL_, tailR_);
-        if (! playingPrint_)
+        if (! playingPrint_ && ! printFading_)
             bank_->process(lane_, l, r);
         fadeIn(l, r, 0, kBlockFrames);
     }
@@ -438,8 +461,11 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     else
         frozenNotes_.idle();
     if (! voice_.active() && ! voice_.deferred())
+    {
         bank_->reset(lane_); // the note is over (sample end, choke, stop, no sample): nothing left to shape
-    else if (! playingPrint_ && voice_.mainActive() && bank_->finished(lane_))
+        printFading_ = false;
+    }
+    else if (! playingPrint_ && ! printFading_ && voice_.mainActive() && bank_->finished(lane_))
         voice_.stop(0, 0.1f); // the envelope ended (silent from here): free the voice next block
     return true;
 }

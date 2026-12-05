@@ -875,34 +875,38 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
         next->motion = old.motion;
         if (*next == old)
             return nullptr;
-        if (next->isFrozen())
-        {
-            // Match the actual destination notes, motion and choke peers using the incoming settings.
-            auto sceneCopy = std::make_unique<Scene>(p.scenes[at(scene)]);
-            sceneCopy->tracks[at(track)] = *next;
-            auto& clip = *next->plugin.frozen;
+    }
+    if (next->isFrozen())
+    {
+        // Match the destination as the paste leaves it: its notes (the pasted ones, with the sequence), pattern
+        // lengths, motion and choke peers. A pattern the print does not hold thaws the track.
+        auto sceneCopy = std::make_unique<Scene>(p.scenes[at(scene)]);
+        sceneCopy->tracks[at(track)] = *next;
+        if (sequences)
             for (int pat = 0; pat < base::kPatterns; ++pat)
+                putColumn(sceneCopy->patterns[at(pat)], track, columns_[at(pat)]);
+        auto& clip = *next->plugin.frozen;
+        for (int pat = 0; pat < base::kPatterns; ++pat)
+        {
+            const auto signature = printSignature(*sceneCopy, pat, track);
+            const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                            [&](const auto& phrase) { return phrase.signature == signature; });
+            if (match == clip.phrases.end())
             {
-                const auto signature = printSignature(*sceneCopy, pat, track);
-                const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
-                                                [&](const auto& phrase) { return phrase.signature == signature; });
-                if (match == clip.phrases.end())
-                {
-                    next->plugin.frozen.reset();
-                    break;
-                }
-                clip.start[at(pat)] = match->start;
-                clip.length[at(pat)] = match->length;
+                next->plugin.frozen.reset();
+                break;
             }
+            clip.start[at(pat)] = match->start;
+            clip.length[at(pat)] = match->length;
         }
     }
     if (*next != old)
     {
         if (old.isFrozen() || next->isFrozen())
             g->add(std::make_unique<Touch>(slots::sceneChange(edit::Structure::Scene, scene)));
-        g->add(std::make_unique<edit::Exchange<Track>>(
-            "PASTE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex{track}), std::move(next),
-            ! sequences && (old.isFrozen() || track_->isFrozen())));
+        g->add(std::make_unique<edit::Exchange<Track>>("PASTE TRACK",
+                                                       edit::trackSlot(sceneIx(scene), base::TrackIndex{track}),
+                                                       std::move(next), old.isFrozen() || track_->isFrozen()));
         g->add(std::make_unique<Touch>(edit::StructuralChange{
             edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), base::TrackIndex{track}), {}}));
     }

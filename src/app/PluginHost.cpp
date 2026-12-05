@@ -46,8 +46,10 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
         {
             thawWarning_.clear();
             ++instrumentChecks_;
+            int live = 0; // instruments the edit brings in the scenes checked so far that are playing or queued
             for (int s = 0; s < base::kScenes; ++s)
             {
+                const bool window = s == currentScene_ || s == queuedScene_; // its instruments go live with the edit
                 int pending = 0;
                 for (auto mask = thaws.masks[s]; mask; mask &= mask - 1)
                 {
@@ -55,13 +57,20 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
                     const auto& track = bus_.project().scenes[s].tracks[t];
                     if (track.type != model::TrackType::Plugin || track.isFrozen() || track.plugin.id.empty())
                         ++pending;
-                    if (auto result = canThaw(s, t, pending, thaws.incoming[s][t], thaws.history); ! result)
+                    if (auto result = canThaw(s, t, pending, thaws.incoming[s][t], thaws.history, window ? live : 0);
+                        ! result)
                     {
                         lastError_ = result.error().message;
+                        if (notice_)
+                            notice_(lastError_);
                         return false;
                     }
                 }
+                if (window)
+                    live += pending;
             }
+            if (notice_ && ! thawWarning_.empty())
+                notice_(thawWarning_);
             return true;
         });
 }
@@ -87,7 +96,7 @@ std::filesystem::path PluginHost::storeDir() const
     return b.empty() ? b : b / "plugins";
 }
 
-base::Result<void> PluginHost::checkSelection(int scene, bool replacing, int requested) const
+base::Result<void> PluginHost::checkSelection(int scene, bool replacing, int requested, int alsoActive) const
 {
     using R = base::Result<void>;
     if (opt_.dspCeiling > 0.0f && opt_.audioLoad)
@@ -124,7 +133,7 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing, int req
         const auto& effect = domain::fxSlotOf(project, slot, scene, track);
         assigned += effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
     }
-    return active + requested > opt_.maxActive || assigned + requested > opt_.maxActive
+    return active + requested + alsoActive > opt_.maxActive || assigned + requested > opt_.maxActive
                ? R::failure("Active plug-in limit reached")
                : R{};
 }
@@ -196,6 +205,8 @@ void PluginHost::reconcile()
                     tracks_.unmount(s, t);
                     m = {};
                 }
+                if (track.isFrozen() && scanner_ == nullptr)
+                    startScan(); // in the background, for an Unfreeze (its instrument check needs the scan)
                 continue;
             }
             const bool same =
@@ -341,11 +352,11 @@ void PluginHost::keepFxState(int scene, int slot, int track)
 }
 
 base::Result<void> PluginHost::canThaw(int scene, int track, int requested, const model::PluginInstrument* incoming,
-                                       bool history)
+                                       bool history, int alsoActive)
 {
     const auto& old = bus_.project().scenes[scene].tracks[track];
     if (! history)
-        if (auto r = checkSelection(scene, false, requested); ! r)
+        if (auto r = checkSelection(scene, false, requested, alsoActive); ! r)
             return r;
     if (! scanner_)
         requestScan();
@@ -385,6 +396,9 @@ base::Result<std::string> PluginHost::freezeState(int scene, int track, domain::
 {
     const auto& target = bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
     auto& mounted = mounted_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
+    if (sameProject() && ! mounted.id.empty() && mounted.id == target.plugin.id &&
+        (mounted.failed || tracks_.failed(scene, track)))
+        return base::Result<std::string>::failure("The instrument could not be loaded"); // (no load to wait for)
     // Not only a live slot: one whose scene left the window keeps the state it went down with (PluginTracks::state).
     if (! sameProject() || ! tracks_.mounted(scene, track) || mounted.id != target.plugin.id ||
         mounted.state != target.plugin.state || mounted.preset != target.plugin.preset)
@@ -872,6 +886,8 @@ void PluginHost::frame(std::uint32_t nowMs, int currentScene, int queuedScene)
         project_ = bus_.generation();
     }
     adoptScan();
+    currentScene_ = currentScene;
+    queuedScene_ = queuedScene;
     tracks_.setScenes(currentScene, queuedScene);
     fx_.setScenes(currentScene, queuedScene);
     reconcile();

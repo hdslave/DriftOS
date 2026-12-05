@@ -198,6 +198,12 @@ base::Result<model::FreezeAudio> open(const fs::path& bundle, const std::string&
         std::error_code ec;
         return fs::is_directory(bundle, ec) && fs::status(source, ec).type() == fs::file_type::not_found;
     };
+    // A link or a special file is not a recording the bundle holds: never followed (a save never follows one either),
+    // and never read (a pipe or a device could block the reader for good).
+    std::error_code ec;
+    if (const auto kind = fs::symlink_status(source, ec).type();
+        kind != fs::file_type::regular && kind != fs::file_type::not_found && kind != fs::file_type::none)
+        return lost();
     auto digest = library::contentIdOfFile(source);
     if (! digest)
         return absent() ? lost()
@@ -209,7 +215,6 @@ base::Result<model::FreezeAudio> open(const fs::path& bundle, const std::string&
         return audio.error();
     if (auto r = linkOrCopy(source, *audio.value().file); ! r)
         return r.error();
-    std::error_code ec;
     const auto size = fs::file_size(*audio.value().file, ec);
     audio.value().bytes = ec ? 0 : size;
     return audio;

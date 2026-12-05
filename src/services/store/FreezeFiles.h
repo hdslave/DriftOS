@@ -11,9 +11,9 @@ namespace services::store::freeze
 {
 // The working WAV stays alive through undo, project replacement and atomic bundle saves.
 base::Result<model::FreezeAudio> create(std::span<const std::byte> wav);
-// open()'s failure when the bundle holds no intact recording of `id` (absent from the bundle's folder, damaged, or an
-// invalid id); any other failure (the bundle out of reach, a read error, no room for the working copy) leaves the
-// bundle's recording as it is.
+// open()'s failure when the bundle holds no intact recording of `id` (absent from the bundle's folder, damaged, a link
+// or a special file in its place, or an invalid id); any other failure (the bundle out of reach, a read error, no room
+// for the working copy) leaves the bundle's recording as it is.
 inline constexpr std::string_view kRecordingLost = "Freeze recording missing or damaged";
 base::Result<model::FreezeAudio> open(const std::filesystem::path& bundle, const std::string& id);
 base::Result<void> stage(const model::FreezeAudio&, const std::filesystem::path& staging);
