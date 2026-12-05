@@ -5,6 +5,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <random>
 
@@ -143,4 +144,71 @@ TEST_CASE("intmath: SteppedRemainder is frame % size through steady steps, wraps
     base::SteppedRemainder ring;
     for (std::int64_t f = 0; f < 64 * 25; f += 64)
         REQUIRE(ring.at(f, 64 * 10, 64) == f % (64 * 10));
+}
+
+TEST_CASE("intmath: toDouble is static_cast<double> for every 64-bit value", "[base][intmath]")
+{
+    const auto same = [](std::int64_t v)
+    {
+        // read at run time: the plain cast must be the conversion the target performs, not a folded constant
+        volatile std::int64_t opaque = v;
+        const std::int64_t x = opaque;
+        const double a = base::toDouble(x), b = static_cast<double>(x);
+        std::uint64_t ua, ub;
+        std::memcpy(&ua, &a, sizeof ua);
+        std::memcpy(&ub, &b, sizeof ub);
+        return ua == ub;
+    };
+    constexpr std::int64_t kMost = std::numeric_limits<std::int64_t>::max();
+    constexpr std::int64_t kLeast = std::numeric_limits<std::int64_t>::min(), kWord = std::int64_t {1} << 32;
+    for (const std::int64_t v : {std::int64_t {0}, std::int64_t {1}, std::int64_t {-1}, kMost, kLeast, kMost - 1,
+                                 kLeast + 1, kWord - 1, kWord, -kWord, kWord / 2 - 1, -kWord / 2})
+        CHECK(same(v));
+    // Around 2^53 and above, where a double no longer holds every integer: the halfway cases of the rounding too.
+    for (int shift = 50; shift <= 62; ++shift)
+        for (std::int64_t off = -70; off <= 70; ++off)
+        {
+            const std::int64_t unit = std::int64_t {1} << (shift > 55 ? shift - 55 : 0);
+            const std::int64_t v = (std::int64_t {1} << shift) + off * unit;
+            const std::int64_t tie = (std::int64_t {1} << (shift - 53)) / 2; // half a step of the doubles there
+            REQUIRE(same(v));
+            REQUIRE(same(-v));
+            REQUIRE(same(v + tie));
+            REQUIRE(same(-v - tie));
+        }
+    std::mt19937_64 rng(10);
+    for (int i = 0; i < 3000000; ++i)
+    {
+        const auto v = static_cast<std::int64_t>(rng() >> (rng() % 64)) * (i % 2 == 0 ? 1 : -1);
+        REQUIRE(same(v));
+        REQUIRE(same(static_cast<std::int64_t>(rng()))); // every bit set at random: the largest magnitudes
+    }
+}
+
+TEST_CASE("intmath: lowWordToDouble is static_cast<double> of the low 32 bits", "[base][intmath]")
+{
+    const auto same = [](std::int64_t v)
+    {
+        volatile std::int64_t opaque = v; // read at run time, as above
+        const std::int64_t x = opaque;
+        const double a = base::lowWordToDouble(x), b = static_cast<double>(x & 0xffffffffLL);
+        std::uint64_t ua, ub;
+        std::memcpy(&ua, &a, sizeof ua);
+        std::memcpy(&ub, &b, sizeof ub);
+        return ua == ub;
+    };
+    constexpr std::int64_t kWord = std::int64_t {1} << 32, kMost = std::numeric_limits<std::int64_t>::max();
+    for (const std::int64_t v : {std::int64_t {0}, std::int64_t {1}, std::int64_t {-1}, kWord - 1, kWord, kWord + 1,
+                                 kWord / 2 - 1, kWord / 2, kWord / 2 + 1, -kWord, -kWord / 2, 3 * kWord + kWord / 2,
+                                 kMost, std::numeric_limits<std::int64_t>::min()})
+        CHECK(same(v));
+    std::mt19937_64 rng(11);
+    int upperHalf = 0; // low words with their top bit set: a signed 32-bit conversion gets these wrong
+    for (int i = 0; i < 1000000; ++i)
+    {
+        const auto v = static_cast<std::int64_t>(rng());
+        upperHalf += (v & (kWord / 2)) != 0 ? 1 : 0;
+        REQUIRE(same(v));
+    }
+    CHECK(upperHalf > 400000);
 }

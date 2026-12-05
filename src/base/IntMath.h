@@ -45,6 +45,22 @@ constexpr std::int64_t scaledIndex(std::int64_t count, std::int64_t index, std::
     return product / of;
 }
 
+// static_cast<double>(v) for a 64-bit integer, which on the unit is a library routine too. This is that routine's
+// own sum with each half converted by an instruction: the high half · 2^32 and the low half are both exact, and
+// their sum is rounded once, to the nearest double of v, as the conversion is.
+constexpr double toDouble(std::int64_t v) noexcept
+{
+    return static_cast<double>(static_cast<std::int32_t>(v >> 32)) * 4294967296.0 +
+           static_cast<double>(static_cast<std::uint32_t>(v));
+}
+
+// static_cast<double>(v & 0xffffffff): the low word of a 64-bit value (a 32.32 position's fraction, times 2^32),
+// converted as the 32-bit number it is.
+constexpr double lowWordToDouble(std::int64_t v) noexcept
+{
+    return static_cast<double>(static_cast<std::uint32_t>(v));
+}
+
 // frame % size for a frame count that usually moves on by `step` from one call to the next (a ring's write place).
 // Then the last remainder moves on by a step, wrapping once, with no division; any other call (the first, a
 // restart, another size or step) takes the remainder afresh.

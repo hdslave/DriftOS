@@ -1,5 +1,7 @@
 #include "engine/voice/TrackVoice.h"
 
+#include "base/IntMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -407,6 +409,6 @@ float TrackVoice::playPosition() const noexcept
 {
     if (! main_.active || main_.buf == nullptr || main_.buf->frames <= 0)
         return -1.0f;
-    return static_cast<float>(static_cast<double>(position()) / static_cast<double>(main_.buf->frames));
+    return static_cast<float>(base::toDouble(position()) / base::toDouble(main_.buf->frames));
 }
 } // namespace engine::voice

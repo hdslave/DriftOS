@@ -1,5 +1,7 @@
 #include "dsp/stretch/GrainStretcher.h"
 
+#include "base/IntMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -183,7 +185,7 @@ void GrainStretcher::resample() noexcept
             const std::int64_t i = floorOf(rpos_);
             if (i + 2 >= inWritten_)
                 break;
-            const float f = static_cast<float>(static_cast<double>(rpos_ & (kOne - 1)) * (1.0 / 4294967296.0));
+            const float f = static_cast<float>(base::lowWordToDouble(rpos_) * (1.0 / 4294967296.0));
             const std::int64_t k = i - stageBase_;
             const std::int64_t w = coreWritten_ & coreMask_;
             for (int c = 0; c < channels_; ++c)

@@ -328,9 +328,9 @@ void XyFx::tapeBlock(float* l, float* r) noexcept
             l[n] = r[n] = 0.0f; // stopped
             continue;
         }
-        const double pos = static_cast<double>(anchor_) + head_; // never ahead of now: the speed is ≤ 1
+        const double pos = base::toDouble(anchor_) + head_; // never ahead of now: the speed is ≤ 1
         const auto i = static_cast<std::int64_t>(std::floor(pos));
-        const float f = static_cast<float>(pos - static_cast<double>(i));
+        const float f = static_cast<float>(pos - base::toDouble(i));
         const auto a = static_cast<std::size_t>(((i % size) + size) % size);
         const auto b = static_cast<std::size_t>((((i + 1) % size) + size) % size);
         l[n] = ringL_[a] + (ringL_[b] - ringL_[a]) * f;
@@ -373,7 +373,7 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
     const auto at = [&](const std::vector<float>& ring, double pos) // pos: absolute frames, linear interpolation
     {
         const auto i = static_cast<std::int64_t>(std::floor(pos));
-        const float f = static_cast<float>(pos - static_cast<double>(i));
+        const float f = static_cast<float>(pos - base::toDouble(i));
         const float a = ring[static_cast<std::size_t>(((i % size) + size) % size)];
         const float b = ring[static_cast<std::size_t>((((i + 1) % size) + size) % size)];
         return a + (b - a) * f;
@@ -383,8 +383,8 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
         const std::int64_t now = frame_ + n;
         if (now < anchor_)
             continue; // a coming beat: live until it
-        const double pos = static_cast<double>(anchor_) + head_;
-        if (pos < static_cast<double>(now)) // written (the first pass at a speed over 1× would read ahead: live)
+        const double pos = base::toDouble(anchor_) + head_;
+        if (pos < base::toDouble(now)) // written (the first pass at a speed over 1× would read ahead: live)
         {
             float vl = at(ringL_, pos), vr = at(ringR_, pos);
             const double toEnd = len - head_;

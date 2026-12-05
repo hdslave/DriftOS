@@ -17,6 +17,8 @@
 // Real-time safe: no allocation, no libm in the loops, no branch per sample in the unchecked kernels.
 #pragma once
 
+#include "base/IntMath.h"
+
 #include <cstdint>
 
 namespace engine::voice::kernels
@@ -30,7 +32,7 @@ inline Fixed toFixed(double frames) noexcept
     const double v = frames * 4294967296.0;
     return static_cast<Fixed>(v < 0.0 ? v - 0.5 : v + 0.5);
 }
-inline double fromFixed(Fixed p) noexcept { return static_cast<double>(p) * (1.0 / 4294967296.0); }
+inline double fromFixed(Fixed p) noexcept { return base::toDouble(p) * (1.0 / 4294967296.0); } // (double) p, no call
 inline std::int64_t indexOf(Fixed p) noexcept { return p >> kFracBits; } // floor
 inline float fractionOf(Fixed p) noexcept
 {
