@@ -169,7 +169,7 @@ bool CommandGroup::addOrMerge(std::unique_ptr<Command> child)
 {
     if (! child)
         return false;
-    if (! children_.empty() && children_.back()->absorbs(*child))
+    if (! children_.empty() && (children_.back()->absorbs(*child) || children_.back()->merge(*child)))
         return true;
     children_.push_back(std::move(child));
     return false;
@@ -185,7 +185,7 @@ void CommandGroup::apply(model::Project& project)
 
 std::unique_ptr<Command> CommandGroup::inverse(const model::Project& before) const
 {
-    auto inv = std::make_unique<CommandGroup>(label_, coalesce_);
+    auto inv = std::make_unique<CommandGroup>(label_, coalesce_, gesture_);
     inv->children_.reserve(children_.size());
     for (auto it = children_.rbegin(); it != children_.rend(); ++it)
         inv->add((*it)->inverse(before));
@@ -194,9 +194,19 @@ std::unique_ptr<Command> CommandGroup::inverse(const model::Project& before) con
     return inv;
 }
 
+bool CommandGroup::allCoalescingLocks() const noexcept
+{
+    if (children_.empty())
+        return false;
+    for (const auto& child : children_)
+        if (! child || child->kind() != CommandKind::SetStepLock || ! child->absorbs(*child))
+            return false;
+    return true;
+}
+
 bool CommandGroup::absorbs(const Command& newer) const
 {
-    if (coalesce_ == Coalesce::No || children_.empty())
+    if (coalesce_ == Coalesce::No || ! allCoalescingLocks())
         return false;
     const auto covered = [this](const Command& target) {
         for (const auto& child : children_)
@@ -207,14 +217,38 @@ bool CommandGroup::absorbs(const Command& newer) const
     if (newer.kind() == CommandKind::Group)
     {
         const auto& other = static_cast<const CommandGroup&>(newer);
-        if (other.coalesce_ == Coalesce::No || other.children_.empty())
+        if (other.coalesce_ == Coalesce::No || other.gesture_ != gesture_ || ! other.allCoalescingLocks())
             return false;
         for (const auto& child : other.children_)
             if (! covered(*child))
                 return false;
         return true;
     }
-    return covered(newer);
+    return gesture_ == 0 && newer.kind() == CommandKind::SetStepLock && covered(newer);
+}
+
+bool CommandGroup::merge(Command& newer)
+{
+    if (coalesce_ == Coalesce::No || gesture_ == 0 || newer.kind() != CommandKind::Group)
+        return false;
+    auto& other = static_cast<CommandGroup&>(newer);
+    if (other.coalesce_ == Coalesce::No || other.gesture_ != gesture_ || ! allCoalescingLocks() ||
+        ! other.allCoalescingLocks())
+        return false;
+    for (auto& nc : other.children_)
+    {
+        bool covered = false;
+        for (const auto& existing : children_)
+            if (existing->absorbs(*nc))
+            {
+                covered = true;
+                break;
+            }
+        if (! covered)
+            children_.push_back(std::move(nc));
+    }
+    other.children_.clear();
+    return true;
 }
 
 void CommandGroup::collectChanges(ChangeSet& changes) const
@@ -240,7 +274,7 @@ std::unique_ptr<CommandGroup> CommandGroup::applyWithInverse(model::Project& pro
             inverses.push_back(std::move(inv));
     if (inverses.empty())
         return nullptr;
-    auto group = std::make_unique<CommandGroup>(label_, coalesce_);
+    auto group = std::make_unique<CommandGroup>(label_, coalesce_, gesture_);
     group->children_.reserve(inverses.size());
     for (auto it = inverses.rbegin(); it != inverses.rend(); ++it)
         group->children_.push_back(std::move(*it));
@@ -259,11 +293,13 @@ void collectExchanged(const Command& cmd, ChangeSet& out)
         cmd.collectChanges(out); // an Exchange's change is its slot
 }
 
-std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits, Coalesce coalesce)
+std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits, Coalesce coalesce, std::uint64_t gesture)
 {
-    if (edits.size() < 2)
-        return edits.empty() ? nullptr : std::move(edits.front());
-    auto g = std::make_unique<CommandGroup>(std::string(edits.front()->label()), coalesce);
+    if (edits.empty())
+        return nullptr;
+    if (edits.size() == 1 && gesture == 0)
+        return std::move(edits.front());
+    auto g = std::make_unique<CommandGroup>(std::string(edits.front()->label()), coalesce, gesture);
     for (auto& c : edits)
         g->add(std::move(c));
     return g;

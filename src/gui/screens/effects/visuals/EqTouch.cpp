@@ -341,6 +341,7 @@ void EqDrag::start(RectF zone, int hitBand, base::FxSlot curSlot, int curScene, 
         ! std::isfinite(freqVal01) || ! std::isfinite(gainVal01) || ! std::isfinite(outDb) || ! std::isfinite(x) ||
         ! std::isfinite(y))
         return;
+    static std::uint64_t nextGesture = 0; // rt-ok: message-thread monotonic gesture id
     band = hitBand;
     slot = curSlot;
     scene = curScene;
@@ -348,6 +349,7 @@ void EqDrag::start(RectF zone, int hitBand, base::FxSlot curSlot, int curScene, 
     track = curTrack;
     effect = canon;
     heldSteps = curHeldSteps;
+    gesture = ++nextGesture;
     popupSerial = curPopupSerial;
     hasGain = bandGain && ! gKey.empty();
     freqKey.set(fKey);

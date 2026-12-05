@@ -216,7 +216,7 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
 }
 
-void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
 {
     if (edits.empty())
         return;
@@ -229,12 +229,12 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
     if (! anyCatalogue)
     {
         if (fallback_ != nullptr)
-            fallback_->setLocks(scope, edits);
+            fallback_->setLocks(scope, edits, gesture);
         return;
     }
     if (anyFallback)
     {
-        gui::ParamSource::setLocks(scope, edits);
+        gui::ParamSource::setLocks(scope, edits, gesture);
         return;
     }
     if (pattern_ == nullptr)
@@ -256,7 +256,7 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
             lock.change = old->change;
         cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes));
     }
-    bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes));
+    bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
 }
 
 std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const

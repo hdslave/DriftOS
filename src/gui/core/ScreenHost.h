@@ -51,9 +51,11 @@ public:
         int step = 0; // 1–64
         float value = 0.0f;
     };
-    // Writes one or more step locks at `scope` as a single coalescing edit.
-    virtual void setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+    // Writes one or more step locks at `scope` as a single coalescing edit; a nonzero `gesture` merges subsequent
+    // ticks of the same continuous touch gesture into one undo step even across axes.
+    virtual void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0)
     {
+        (void) gesture;
         for (const auto& e : edits)
             setLock(e.key, scope, e.step, e.value);
     }

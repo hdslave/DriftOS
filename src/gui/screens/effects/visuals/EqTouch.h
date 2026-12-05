@@ -74,6 +74,7 @@ struct EqDrag
     int track = -1;
     std::string_view effect{};
     std::uint64_t heldSteps = 0;
+    std::uint64_t gesture = 0; // monotonic nonzero id for this drag session (coalesces multi-axis step locks)
     std::uint32_t popupSerial = 0;
     bool hasGain = true;
     FixedText<40> freqKey{};

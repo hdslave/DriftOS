@@ -86,8 +86,8 @@ public:
         for (int b = 0; b < bands(m); ++b)
         {
             const auto &n = m.band[static_cast<std::size_t>(b)], &o = model_.band[static_cast<std::size_t>(b)];
-            changed |=
-                n.type != o.type || n.freqHz != o.freqHz || n.gainDb != o.gainDb || n.q != o.q || n.enabled != o.enabled;
+            changed |= n.type != o.type || n.freqHz != o.freqHz || n.gainDb != o.gainDb || n.q != o.q ||
+                       n.enabled != o.enabled;
         }
         model_ = m;
         if (! changed)
@@ -140,9 +140,8 @@ public:
             const float cx = hx[idx], cy = hy[idx];
             const float r = kEqHandleRadius;
             const bool lit = hot || band.active;
-            dl.fill({cx - r, cy - r, 2 * r, 2 * r},
-                    theme::withOpacity(lit ? p.surface3 : p.surface2, (hot ? 0.96f : (lit ? 0.92f : 0.80f)) * model_.opacity),
-                    r);
+            const float fillAlpha = (hot ? 0.96f : (lit ? 0.92f : 0.80f)) * model_.opacity;
+            dl.fill({cx - r, cy - r, 2 * r, 2 * r}, theme::withOpacity(lit ? p.surface3 : p.surface2, fillAlpha), r);
             dl.stroke({cx - r, cy - r, 2 * r, 2 * r}, ink(model_, p, lit ? 1.0f : 0.55f), 2, r);
             if (hot)
             {
@@ -162,8 +161,11 @@ public:
             drawHandle(drag, true);
             if (model_.dragReadout[0] != '\0')
             {
-                const std::string_view text(model_.dragReadout.data(),
-                                            ::strnlen(model_.dragReadout.data(), model_.dragReadout.size()));
+                const void* nul = std::memchr(model_.dragReadout.data(), '\0', model_.dragReadout.size());
+                const std::size_t len =
+                    nul != nullptr ? static_cast<std::size_t>(static_cast<const char*>(nul) - model_.dragReadout.data())
+                                   : model_.dragReadout.size();
+                const std::string_view text(model_.dragReadout.data(), len);
                 const float tw =
                     ctx.measure ? ctx.measure(TextStyleId::Caption, text) : static_cast<float>(text.size()) * 8.5f;
                 const float pw = std::clamp(tw + 20.0f, 96.0f, 260.0f), ph = 24.0f;

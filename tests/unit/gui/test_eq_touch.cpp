@@ -193,7 +193,7 @@ TEST_CASE("gui.eqTouch: EqDrag locks session identity, copies keys safely, guard
     fxvis::EqDrag drag;
     CHECK_FALSE(drag.active());
 
-    // Grab a spread handle shifted +20 lpx from its true position using temporary strings: zero jump & no dangling views.
+    // Grab a spread handle shifted +20 lpx from its true position using temporary strings (no dangling views).
     float tx = 0.0f, ty = 0.0f;
     fxvis::eqPos(fxvis::kZone, fxvis::eqFreqToNorm("channeleq", 2, 0.5f),
                  fxvis::eqGainDb("channeleq", 2, 0.5f) + 12.0f, tx, ty);
@@ -206,6 +206,8 @@ TEST_CASE("gui.eqTouch: EqDrag locks session identity, copies keys safely, guard
                    tx + 20.0f, ty - 10.0f);
     }
     REQUIRE(drag.active());
+    const auto g1 = drag.gesture;
+    CHECK(g1 != 0);
     CHECK(drag.matches(base::FxSlot::Fx1, 1, 1, 1, "channeleq", 0, 0));
     CHECK_FALSE(drag.matches(base::FxSlot::Fx2, 1, 1, 1, "channeleq", 0, 0));
     CHECK_FALSE(drag.matches(base::FxSlot::Fx1, 2, 1, 1, "channeleq", 0, 0));

@@ -53,6 +53,14 @@ public:
         (void) newer;
         return false;
     }
+    // Gesture-scoped merge (UndoStack, CommandGroup): `newer` is the inverse of a later tick of the same continuous
+    // gesture. When merged into `this`, `this` drops any target it already covers and adopts newly touched independent
+    // targets from `newer` so one multi-axis gesture stays a single undo step.
+    virtual bool merge(Command& newer)
+    {
+        (void) newer;
+        return false;
+    }
     virtual void collectChanges(ChangeSet&) const = 0;
     // Bytes this command keeps alive (for the UndoStack cap).
     virtual std::size_t sizeBytes() const = 0;

@@ -377,3 +377,100 @@ TEST_CASE("edit: collectExchanged names the scenes and tracks a command replaces
     edit::collectExchanged(*f.bus.history().nextUndo(), out);
     CHECK(out.structural().size() == 2);
 }
+
+TEST_CASE("edit: coalescing CommandGroup merges gesture lock batches across axes without losing undo fidelity",
+          "[edit]")
+{
+    Fixture f;
+    const auto lockCmd = [](int st, model::LockSlot slot, double v, edit::Coalesce c = edit::Coalesce::Yes) {
+        return std::make_unique<edit::SetStepLock>(step(0, 0, 0, st), slot, edit::SetStepLock::Lock {v, {}}, c);
+    };
+    const auto batch = [&](std::uint64_t gesture, std::vector<std::unique_ptr<edit::Command>> cmds,
+                           edit::Coalesce c = edit::Coalesce::Yes) {
+        f.bus.execute(edit::asOne(std::move(cmds), c, gesture));
+    };
+
+    // 1. 1-axis-first then 2-axis diagonal drag with same gesture -> 1 undo step, exact undo/redo.
+    {
+        std::vector<std::unique_ptr<edit::Command>> t1;
+        t1.push_back(lockCmd(2, model::LockSlot::Fx1P1, 0.30));
+        batch(10, std::move(t1));
+        std::vector<std::unique_ptr<edit::Command>> t2;
+        t2.push_back(lockCmd(2, model::LockSlot::Fx1P1, 0.35));
+        t2.push_back(lockCmd(2, model::LockSlot::Fx1P2, 0.70));
+        batch(10, std::move(t2));
+        // Even after a pause > 1s inside the same continuous gesture, gesture merge still holds.
+        f.now += 1500;
+        std::vector<std::unique_ptr<edit::Command>> t3;
+        t3.push_back(lockCmd(2, model::LockSlot::Fx1P2, 0.80));
+        batch(10, std::move(t3));
+    }
+    CHECK(f.bus.history().undoDepth() == 1);
+    const auto& pat = f.bus.project().scenes[0].patterns[0];
+    REQUIRE(pat.lock(2, 0, model::LockSlot::Fx1P1) != nullptr);
+    REQUIRE(pat.lock(2, 0, model::LockSlot::Fx1P2) != nullptr);
+    CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1)->value == Catch::Approx(0.35));
+    CHECK(pat.lock(2, 0, model::LockSlot::Fx1P2)->value == Catch::Approx(0.80));
+    REQUIRE(f.bus.undo());
+    CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1) == nullptr);
+    CHECK(pat.lock(2, 0, model::LockSlot::Fx1P2) == nullptr);
+    REQUIRE(f.bus.redo());
+    CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1)->value == Catch::Approx(0.35));
+    CHECK(pat.lock(2, 0, model::LockSlot::Fx1P2)->value == Catch::Approx(0.80));
+
+    // 2. Stair-stepped alternating axes ([F], [G], [F], [G]) with a new gesture -> 1 additional undo step.
+    for (int i = 0; i < 4; ++i)
+    {
+        std::vector<std::unique_ptr<edit::Command>> xOnly, yOnly;
+        xOnly.push_back(lockCmd(2, model::LockSlot::Fx1P1, 0.40 + i * 0.05));
+        batch(11, std::move(xOnly));
+        yOnly.push_back(lockCmd(2, model::LockSlot::Fx1P2, 0.60 - i * 0.05));
+        batch(11, std::move(yOnly));
+    }
+    CHECK(f.bus.history().undoDepth() == 2);
+
+    // 3. Distinct gesture IDs stay separate, Coalesce::No never merges, and undo seals the previous entry.
+    {
+        std::vector<std::unique_ptr<edit::Command>> g12, noCoalesce;
+        g12.push_back(lockCmd(2, model::LockSlot::Fx1P1, 0.90));
+        batch(12, std::move(g12));
+        noCoalesce.push_back(lockCmd(2, model::LockSlot::Fx1P1, 0.95));
+        batch(12, std::move(noCoalesce), edit::Coalesce::No);
+    }
+    CHECK(f.bus.history().undoDepth() == 4);
+    REQUIRE(f.bus.undo()); // undoes noCoalesce -> top is sealed gesture 12
+    {
+        std::vector<std::unique_ptr<edit::Command>> afterUndo;
+        afterUndo.push_back(lockCmd(2, model::LockSlot::Fx1P1, 0.10));
+        batch(12, std::move(afterUndo)); // sealed -> must NOT merge with pre-undo gesture 12
+    }
+    CHECK(f.bus.history().undoDepth() == 4);
+
+    // 4. Non-lock command mixed into a group refuses merge/absorb (commutativity invariant).
+    auto mixed = std::make_unique<edit::CommandGroup>("MIXED", edit::Coalesce::Yes, 99);
+    mixed->add(lockCmd(2, model::LockSlot::Fx1P1, 0.25));
+    mixed->add(std::make_unique<edit::SetStepCell>(step(0, 0, 0, 2), model::StepCell {model::Trig::Full, 100, 0, 0}));
+    auto next99 = std::make_unique<edit::CommandGroup>("MIXED", edit::Coalesce::Yes, 99);
+    next99->add(lockCmd(2, model::LockSlot::Fx1P1, 0.30));
+    CHECK_FALSE(mixed->absorbs(*next99));
+    CHECK_FALSE(mixed->merge(*next99));
+
+    // 5. Inside beginGroup("RECORD"), consecutive gesture batches collapse via addOrMerge.
+    f.bus.beginGroup("RECORD");
+    for (int i = 0; i < 6; ++i)
+    {
+        std::vector<std::unique_ptr<edit::Command>> xOnly, yOnly;
+        xOnly.push_back(lockCmd(4, model::LockSlot::Fx1P1, 0.20 + i * 0.05));
+        batch(20, std::move(xOnly));
+        yOnly.push_back(lockCmd(4, model::LockSlot::Fx1P2, 0.75 - i * 0.05));
+        batch(20, std::move(yOnly));
+    }
+    f.bus.endGroup();
+    const auto* top = f.bus.history().nextUndo();
+    REQUIRE(top != nullptr);
+    REQUIRE(top->kind() == edit::CommandKind::Group);
+    CHECK(static_cast<const edit::CommandGroup*>(top)->size() == 1);
+    REQUIRE(f.bus.undo());
+    CHECK(pat.lock(4, 0, model::LockSlot::Fx1P1) == nullptr);
+    CHECK(pat.lock(4, 0, model::LockSlot::Fx1P2) == nullptr);
+}

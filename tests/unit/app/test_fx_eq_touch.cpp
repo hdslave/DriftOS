@@ -406,7 +406,8 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         REQUIRE(pat.cells[0][2].trig == model::Trig::Full);
         REQUIRE(pat.cells[0][4].trig == model::Trig::Full);
 
-        // Hold existing Step 3 + Step 5, perform a 12-sample diagonal EQ drag, then release both step keys.
+        // Hold existing Step 3 + Step 5, perform a gentle 1-axis-first diagonal drag (tick 1 crosses freq only,
+        // tick 2+ crosses gain too), then release both step keys.
         b.host.control({Press, Step3}, ++b.now);
         b.host.control({Press, Step5}, ++b.now);
         b.render();
@@ -414,8 +415,8 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         REQUIRE(b.findZoneText("1", x1, y1));
         b.down(x1, y1);
         for (int step = 1; step <= 12; ++step)
-            b.move(x1 - static_cast<float>(step) * 14.0f, y1 - static_cast<float>(step) * 3.0f);
-        b.up(x1 - 168.0f, y1 - 36.0f);
+            b.move(x1 - static_cast<float>(step) * 8.0f, y1 - static_cast<float>(step) * 1.5f);
+        b.up(x1 - 96.0f, y1 - 18.0f);
         b.host.control({Release, Step5}, ++b.now);
         b.host.control({Release, Step3}, ++b.now);
 
@@ -427,12 +428,34 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         REQUIRE(pat.lock(4, 0, model::LockSlot::Fx1P1) != nullptr);
         REQUIRE(pat.lock(4, 0, model::LockSlot::Fx1P2) != nullptr);
 
-        // One single UNDO must revert the entire 12-tick 2-axis multi-step drag cleanly!
+        // One single UNDO must revert the entire 12-tick 1-axis-first diagonal multi-step drag cleanly!
         REQUIRE(b.bus.undo());
         CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1) == nullptr);
         CHECK(pat.lock(2, 0, model::LockSlot::Fx1P2) == nullptr);
         CHECK(pat.lock(4, 0, model::LockSlot::Fx1P1) == nullptr);
         CHECK(pat.lock(4, 0, model::LockSlot::Fx1P2) == nullptr);
+
+        // Stair-stepped L-shaped drag (alternating X-only and Y-only ticks) also coalesces into ONE undo step!
+        b.host.control({Press, Step3}, ++b.now);
+        b.render();
+        REQUIRE(b.findZoneText("1", x1, y1));
+        b.down(x1, y1);
+        float cx = x1, cy = y1;
+        for (int i = 0; i < 6; ++i)
+        {
+            cx -= 12.0f;
+            b.move(cx, cy); // X-only tick
+            cy -= 6.0f;
+            b.move(cx, cy); // Y-only tick
+        }
+        b.up(cx, cy);
+        b.host.control({Release, Step3}, ++b.now);
+        CHECK(pat.cells[0][2].trig == model::Trig::Full);
+        REQUIRE(pat.lock(2, 0, model::LockSlot::Fx1P1) != nullptr);
+        REQUIRE(pat.lock(2, 0, model::LockSlot::Fx1P2) != nullptr);
+        REQUIRE(b.bus.undo());
+        CHECK(pat.lock(2, 0, model::LockSlot::Fx1P1) == nullptr);
+        CHECK(pat.lock(2, 0, model::LockSlot::Fx1P2) == nullptr);
 
         // Pressing & releasing Step 3 WITHOUT dragging still toggles the existing trigger off normally.
         b.host.control({Press, Step3}, ++b.now);
@@ -440,22 +463,59 @@ TEST_CASE("fx eq touch: step locks (single, multi, partial CHANNEL EQ, FX3, lock
         CHECK(pat.cells[0][2].trig == model::Trig::Off);
     }
 
-    SECTION("multi-step zero-motion drag does not copy focused step lock onto another held step")
+    SECTION("multi-step drag locks non-focused unlocked step even when target equals track base")
     {
         Bench b;
         REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
-        b.host.router().values().setLock("fx1.eq2.b1freq", 0, 5, 0.25f);
+        domain::setFxKnob(b.bus, 0, 0, 0, 0, 0.50); // track base B1 freq = 0.50
+        b.host.router().values().setLock("fx1.eq2.b1freq", 0, 5, 0.25f); // focused step 5 locked at 0.25
         b.host.control({Press, Step3}, ++b.now);
-        b.host.control({Press, Step5}, ++b.now); // focused step is 5 (locked at 0.25)
+        b.host.control({Press, Step5}, ++b.now);
         b.render();
         float x1 = 0, y1 = 0;
         REQUIRE(b.findZoneText("1", x1, y1));
         b.down(x1, y1);
         b.move(x1, y1); // zero motion -> must NOT copy step 5's 0.25 lock onto step 3!
-        b.up(x1, y1);
         CHECK(b.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Fx1P1) == nullptr);
+        // Drag right by +0.25 of the plot span -> lands on 0.50 (matching track base): BOTH steps must be locked!
+        const float span = fxvis::eqPlotX1(fxvis::kZone) - fxvis::eqPlotX0(fxvis::kZone);
+        b.move(x1 + 0.25f * span, y1);
+        b.up(x1 + 0.25f * span, y1);
+        const auto* l3 = b.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Fx1P1);
+        const auto* l5 = b.bus.project().scenes[0].patterns[0].lock(4, 0, model::LockSlot::Fx1P1);
+        REQUIRE(l3 != nullptr);
+        REQUIRE(l5 != nullptr);
+        CHECK(l3->value == Catch::Approx(l5->value));
+        CHECK(l3->value == Catch::Approx(0.50).margin(0.01));
         b.host.control({Release, Step5}, ++b.now);
         b.host.control({Release, Step3}, ++b.now);
+    }
+
+    SECTION("ModelParamSource::setLocks and UiRouter mixed-owner setLocks work cleanly")
+    {
+        Bench b;
+        REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
+        auto& values = b.shell().values();
+        const gui::ParamSource::LockEdit cat1[] = {{"track.volume", 2, 80.0f}};
+        const gui::ParamSource::LockEdit cat2[] = {{"track.volume", 2, 70.0f}, {"track.pan", 2, -20.0f}};
+        values.setLocks(0, cat1, 77);
+        values.setLocks(0, cat2, 77);
+        const auto& pat = b.bus.project().scenes[0].patterns[0];
+        REQUIRE(pat.lock(1, 0, model::LockSlot::Volume) != nullptr);
+        REQUIRE(pat.lock(1, 0, model::LockSlot::Pan) != nullptr);
+        CHECK(pat.lock(1, 0, model::LockSlot::Volume)->value == Catch::Approx(70.0));
+        CHECK(pat.lock(1, 0, model::LockSlot::Pan)->value == Catch::Approx(-20.0));
+        REQUIRE(b.bus.undo()); // single undo reverts merged catalogue gesture!
+        CHECK(pat.lock(1, 0, model::LockSlot::Volume) == nullptr);
+        CHECK(pat.lock(1, 0, model::LockSlot::Pan) == nullptr);
+
+        // Mixed-owner fallback (catalogue + FxKeys) still applies every lock cleanly.
+        const gui::ParamSource::LockEdit mixed[] = {{"fx1.eq2.b1freq", 4, 0.30f}, {"track.volume", 4, 64.0f}};
+        values.setLocks(0, mixed, 0);
+        REQUIRE(pat.lock(3, 0, model::LockSlot::Fx1P1) != nullptr);
+        REQUIRE(pat.lock(3, 0, model::LockSlot::Volume) != nullptr);
+        CHECK(pat.lock(3, 0, model::LockSlot::Fx1P1)->value == Catch::Approx(0.30));
+        CHECK(pat.lock(3, 0, model::LockSlot::Volume)->value == Catch::Approx(64.0));
     }
 
     SECTION("CHANNEL EQ step hold locks L gain without touching SHIFT lofreq, and respects step-locked OUTPUT GAIN")
@@ -643,6 +703,25 @@ TEST_CASE("fx eq touch: inactive bus ignores grabs; track switch, bus page switc
     b2.up(x1 + 160.0f, y1 - 24.0f);
     CHECK(b2.bus.project().scenes[0].patterns[1].lock(1, 0, model::LockSlot::Fx1P1) == nullptr);
     b2.host.control({Release, Step2}, ++b2.now);
+
+    // eq2 HPF -> PEAK option change mid-drag cancels drag symmetrically (same as PEAK -> HPF).
+    Bench b3;
+    REQUIRE(b3.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2, 0, 0));
+    domain::setFxOption(b3.bus, 0, 0, 0, "type1", 0); // HPF (freq-only)
+    b3.render();
+    const auto& hpFx = domain::fxSlotOf(b3.bus.project(), 0, 0, 0);
+    REQUIRE(b3.findZoneText("1", x1, y1));
+    b3.down(x1, y1);
+    b3.move(x1 - 80.0f, y1);
+    const double freqBeforeSwitch = hpFx.params[0];
+    const double gainBeforeSwitch = hpFx.params[1];
+    domain::setFxOption(b3.bus, 0, 0, 0, "type1", 2); // switch HPF -> PEAK mid-drag
+    b3.move(x1 + 180.0f, y1 - 36.0f);                // must cancel instead of dragging with stale gainless state!
+    b3.render();
+    CHECK(hpFx.params[0] == Catch::Approx(freqBeforeSwitch));
+    CHECK(hpFx.params[1] == Catch::Approx(gainBeforeSwitch));
+    CHECK(b3.findReadoutPill(pillX).empty());
+    b3.up(x1 + 180.0f, y1 - 36.0f);
 }
 
 TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-gallery]")

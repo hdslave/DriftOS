@@ -803,7 +803,7 @@ private:
         {
             const auto cols = fxvis::eqBandColumns(sv.effect, eqDrag_.band);
             const bool hg = fxvis::eqBandHasGain(sv.effect, eqDrag_.band, opts) &&
-                            ! eqDrag_.gainKey.view().empty() && columnSpec(cols.gain) != nullptr;
+                            ! columnKey(cols.gain).empty() && columnSpec(cols.gain) != nullptr;
             if (host_->popupOpen() || ! fxActive(slot_, mode()) ||
                 ! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
                                   st.popupSerial) ||
@@ -1005,8 +1005,9 @@ private:
         const float fVal = shownParam(fSpec, fKey);
         const float gVal = hg ? shownParam(gSpec, gKey) : 0.0f;
         const auto* oSpec = columnSpec(cols.output);
-        const float outDb = oSpec != nullptr && ! oKey.empty() ? fxvis::eqOutputGainDb(sv.effect, shownParam(oSpec, oKey))
-                                                               : 0.0f;
+        const float outDb = oSpec != nullptr && ! oKey.empty()
+                                ? fxvis::eqOutputGainDb(sv.effect, shownParam(oSpec, oKey))
+                                : 0.0f;
         eqDrag_.start(fxvis::kZone, b, slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
                       st.popupSerial, hg, fKey, hg ? gKey : std::string_view{}, oKey, fVal, gVal, outDb, x, y);
         return eqDrag_.active();
@@ -1024,7 +1025,7 @@ private:
         }
         const auto opts = currentOptions();
         const auto cols = fxvis::eqBandColumns(sv.effect, eqDrag_.band);
-        const bool hg = fxvis::eqBandHasGain(sv.effect, eqDrag_.band, opts) && ! eqDrag_.gainKey.view().empty() &&
+        const bool hg = fxvis::eqBandHasGain(sv.effect, eqDrag_.band, opts) && ! columnKey(cols.gain).empty() &&
                         columnSpec(cols.gain) != nullptr;
         if (eqDrag_.hasGain != hg)
         {
@@ -1068,23 +1069,13 @@ private:
             {
                 const int step = std::countr_zero(mask) + 1;
                 if (fChanged)
-                {
-                    float oldF = vals.get(fKey, scope);
-                    vals.lockOf(fKey, scope, step, oldF);
-                    if (nf != oldF)
-                        edits[count++] = {fKey, step, nf};
-                }
+                    edits[count++] = {fKey, step, nf};
                 if (gChanged)
-                {
-                    float oldG = vals.get(gKey, scope);
-                    vals.lockOf(gKey, scope, step, oldG);
-                    if (ng != oldG)
-                        edits[count++] = {gKey, step, ng};
-                }
+                    edits[count++] = {gKey, step, ng};
             }
             if (count > 0)
             {
-                vals.setLocks(scope, {edits.data(), count});
+                vals.setLocks(scope, {edits.data(), count}, eqDrag_.gesture);
                 host_->state().markStepKeysEdited();
             }
             return true;

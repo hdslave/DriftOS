@@ -195,8 +195,10 @@ void channeleq(const VisualInputs& in, VisualModel& m) noexcept
     const auto& k = in.knob01;
     m.bandCount = 5;
     m.outputGainDb = eqOutputGainDb("channeleq", k[5]);
-    const int lowCut = static_cast<int>(std::nearbyint(std::clamp(k[0], 0.0f, 1.0f) * 100.0f));
-    const int highCut = static_cast<int>(std::nearbyint(std::clamp(k[base::kKnobs], 0.0f, 1.0f) * 100.0f));
+    const float kLo = std::isfinite(k[0]) ? std::clamp(k[0], 0.0f, 1.0f) : 0.0f;
+    const float kHi = std::isfinite(k[base::kKnobs]) ? std::clamp(k[base::kKnobs], 0.0f, 1.0f) : 1.0f;
+    const int lowCut = static_cast<int>(std::nearbyint(kLo * 100.0f));
+    const int highCut = static_cast<int>(std::nearbyint(kHi * 100.0f));
     const float loGain = eqGainDb("channeleq", 1, k[1]);
     const float midGain = eqGainDb("channeleq", 2, k[3]);
     const float hiGain = eqGainDb("channeleq", 3, k[4]);

@@ -41,7 +41,7 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override; // keeps the end mode
-    void setLocks(std::uint16_t scope, std::span<const LockEdit> edits) override;
+    void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0) override;
     // Lock end modes (model/LockEnds.h): an insert knob's lock is STEP or LATCH.
     int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
     unsigned lockEnds(std::string_view key) const override;

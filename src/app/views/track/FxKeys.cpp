@@ -248,7 +248,7 @@ void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float 
     shared_.bus().execute(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock));
 }
 
-void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
+void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
 {
     std::vector<std::unique_ptr<edit::Command>> cmds;
     cmds.reserve(edits.size());
@@ -268,7 +268,7 @@ void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits)
         cmds.push_back(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock,
                                                            edit::Coalesce::Yes));
     }
-    shared_.bus().execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes));
+    shared_.bus().execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
 }
 
 int FxKeys::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
