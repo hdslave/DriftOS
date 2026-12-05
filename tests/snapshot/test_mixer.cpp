@@ -98,7 +98,11 @@ TEST_CASE("snapshot.mixer: a tap on FX SETTING › TYPE opens the MASTER/SEND FX
 
 TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
 {
+    // The page opens on MIXER's bus page, as in the app (SEND by default); without a view it opens on the page last shown
+    // in this process, which an earlier test may have left on MASTER. Declared first: the shell's teardown may read it.
+    const gui::screens::MixerView mixer{};
     snapshot::ShellFixture fx;
+    fx.views["mixer"] = &mixer;
     REQUIRE(fx.shell->open("mixer"));
     REQUIRE(fx.shell->open("mixer.busFx"));
     const auto d = fx.against("mixer_busFx");
