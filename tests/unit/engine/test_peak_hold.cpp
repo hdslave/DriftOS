@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -52,6 +53,57 @@ TEST_CASE("peak hold: held 2 s, then falling 20 dB/s to the steady peak, then si
         period(0.0f);
     CHECK(h.value(3, 0) == 0.0f);
     CHECK(h.value(0, 0) == 0.0f); // the other meters never moved
+}
+
+TEST_CASE("peak hold: the fall is exp() of the period's length at the sample rate, whatever came before", "[peakhold]")
+{
+    // The fall factor is kept while the period's length stays; a kept one must never serve another length or rate.
+    using engine::mix::PeakHold;
+    PeakHold h;
+    float peak[engine::mix::kMeters][2] {};
+    const auto fallOf = [](double perFrame, int frames)
+    {
+        volatile double x = perFrame * frames; // read at run time: the library's exp, not a folded constant
+        return static_cast<float>(std::exp(x));
+    };
+    const auto floored = [](float v) { return v < 1e-6f ? 0.0f : v; }; // the readout's silence
+    constexpr int kLong = 96000; // a period past every rate's hold time at once
+    int checked = 0, falling = 0;
+    std::uint32_t seed = 12345u;
+    for (const double rate : {48000.0, 1000.0, 44100.0, 1000.0, 48000.0})
+    {
+        h.setSampleRate(rate);
+        const double perFrame = -PeakHold::kFallDbPerSecond / 20.0 * 2.302585092994046 / rate;
+        const int hold = static_cast<int>(PeakHold::kHoldSeconds * rate);
+        // The length the last period had before the rate changed: its factor belongs to the old rate.
+        peak[5][0] = 0.75f;
+        h.period(peak, kLong);
+        peak[5][0] = 0.0f;
+        h.period(peak, kLong);
+        REQUIRE(h.value(5, 0) == floored(0.75f * fallOf(perFrame, kLong)));
+        for (int i = 0; i < 600; ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            const int frames = 1 + static_cast<int>((seed >> 8) % 4096u);
+            peak[5][0] = 0.75f;
+            h.period(peak, 64); // raised
+            peak[5][0] = 0.0f;
+            h.period(peak, hold); // a hold time later: the first fall
+            const float first = floored(0.75f * fallOf(perFrame, hold));
+            REQUIRE(h.value(5, 0) == first);
+            h.period(peak, frames);
+            const float second = floored(first * fallOf(perFrame, frames));
+            REQUIRE(h.value(5, 0) == second);
+            h.period(peak, frames); // the same length again: the kept factor
+            const float third = floored(second * fallOf(perFrame, frames));
+            REQUIRE(h.value(5, 0) == third);
+            ++checked;
+            falling += third > 0.0f ? 1 : 0;
+        }
+        h.period(peak, kLong); // the next rate starts from this length
+    }
+    CHECK(checked == 3000);
+    CHECK(falling > 2000); // most cases end above the readout's silence: the factors themselves were compared
 }
 
 TEST_CASE("peak hold: the engine's UI feed holds a peak after the period's peak is gone", "[peakhold]")
