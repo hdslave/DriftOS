@@ -81,6 +81,20 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("The DSP helper starts when adaptive scheduling is unavailable", "[forkjoin]")
+{
+    app::EngineHost host {2, 0, 44100.0};
+    auto map = base::threads::unitThreadMap();
+    if (GENERATE(false, true))
+        map.fitToLimit(0);
+    else
+        map[base::threads::Role::Dsp].cores = 1u << 2;
+
+    REQUIRE(host.startDspHelper(map, true, false));
+    host.audioThreadReady(false);
+    host.stopDspHelper();
+}
+
 TEST_CASE("Frame area + engine: the bar counter follows the running pattern through a loop")
 {
     const bool partialBar = GENERATE(false, true);

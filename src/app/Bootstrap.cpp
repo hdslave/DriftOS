@@ -308,10 +308,10 @@ int run(hal::PlatformSettings settings)
             {
                 const bool adaptiveCompatible = internalCodecs && ! converter;
                 const bool adaptive = get(settings, "dsp_adaptive", adaptiveCompatible ? "1" : "0") == "1";
-                if ((adaptive && ! adaptiveCompatible) || ! engine->startDspHelper(map, adaptive, timing))
+                if (! engine->startDspHelper(map, adaptive && adaptiveCompatible, timing))
                     APP_LOG_WARN("dsp", "track render helper unavailable; rendering on one core");
-                else if (adaptive)
-                    APP_LOG_INFO("dsp", "core 3 helper ready; activation requires audio on core 1");
+                else if (adaptive && ! adaptiveCompatible)
+                    APP_LOG_INFO("dsp", "adaptive scheduling unavailable for this audio device; using the alternating split");
             }
         }
         hal::AudioCallback& callback = toneHz > 0   ? static_cast<hal::AudioCallback&>(tone)

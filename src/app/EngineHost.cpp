@@ -81,20 +81,14 @@ bool EngineHost::startDspHelper(const base::threads::ThreadMap& map, bool adapti
     using base::threads::Role;
     const auto& audio = map[Role::Audio];
     const auto& helper = map[Role::Dsp];
-    if (adaptive && (audio.cores != (1u << 1) || helper.cores != (1u << 3) || ! audio.realtime || ! helper.realtime ||
-        helper.priority >= audio.priority))
-        return false;
+    const bool tryAdaptive = adaptive && audio.cores == (1u << 1) && helper.cores == (1u << 3) && audio.realtime &&
+                             helper.realtime && helper.priority < audio.priority;
 
     dsp_ = std::make_unique<engine::parallel::ForkJoin>();
     dsp_->setTiming(timing);
-    dspAdaptive_ = adaptive;
     dspScheduling_.store(0, std::memory_order_relaxed);
     auto thread = base::threads::spawn(
-        map, Role::Dsp, [this, adaptive]
-        {
-            if (! adaptive || dspScheduling_.load(std::memory_order_acquire) == 1)
-                dsp_->workerLoop();
-        }, "dsp",
+        map, Role::Dsp, [this] { dsp_->workerLoop(); }, "dsp",
         [this, priority = helper.priority](const base::os::Applied& applied)
         {
             dspScheduling_.store(applied.pinned && applied.realtime && applied.priority == priority ? 1 : -1,
@@ -106,28 +100,30 @@ bool EngineHost::startDspHelper(const base::threads::ThreadMap& map, bool adapti
         return false;
     }
     dspThread_ = std::move(thread.value());
-    if (! adaptive)
+    if (tryAdaptive)
     {
-        dspInUse_ = true;
-        engine_->setForkJoin(dsp_.get(), engine::mix::TrackSlots::HelperSplit::Alternating);
-        return true;
+        const auto deadline = base::os::monotonicNs() + 100'000'000;
+        while (! dsp_->hasWorker() && dspScheduling_.load(std::memory_order_acquire) >= 0 &&
+               base::os::monotonicNs() < deadline)
+            base::os::sleepForNs(1'000'000);
+        dspAdaptiveReady_ = dsp_->hasWorker() && dspScheduling_.load(std::memory_order_acquire) == 1;
     }
-    const auto deadline = base::os::monotonicNs() + 100'000'000;
-    while (! dsp_->hasWorker() && dspScheduling_.load(std::memory_order_acquire) >= 0 &&
-           base::os::monotonicNs() < deadline)
-        base::os::sleepForNs(1'000'000);
-    if (dsp_->hasWorker())
-        return true;
-    stopDspHelper();
-    return false;
+    // Keep the alternating helper until the device confirms adaptive scheduling can run on both threads.
+    engine_->setForkJoin(dsp_.get(), engine::mix::TrackSlots::HelperSplit::Alternating);
+    if (dspAdaptiveReady_)
+        APP_LOG_INFO("dsp", "core 3 helper ready; adaptive scheduling requires audio on core 1");
+    else if (adaptive)
+        APP_LOG_INFO("dsp", "adaptive scheduling unavailable for this DSP thread; using the alternating split");
+    return true;
 }
 
 void EngineHost::audioThreadReady(bool qualified) noexcept
 {
-    if (dsp_ == nullptr || ! dspAdaptive_)
+    if (dsp_ == nullptr || ! dspAdaptiveReady_)
         return;
-    dspInUse_ = qualified;
-    engine_->setForkJoin(qualified ? dsp_.get() : nullptr, engine::mix::TrackSlots::HelperSplit::Adaptive);
+    dspAdaptiveActive_ = qualified;
+    using Split = engine::mix::TrackSlots::HelperSplit;
+    engine_->setForkJoin(dsp_.get(), qualified ? Split::Adaptive : Split::Alternating);
 }
 
 void EngineHost::stopDspHelper() noexcept
@@ -139,8 +135,8 @@ void EngineHost::stopDspHelper() noexcept
     dspThread_.join();
     const auto& waits = dsp_->waits();
     APP_LOG_INFO("dsp",
-                 "helper %s: forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu idle_wakes=%llu",
-                 dspInUse_ ? "active" : "unused (audio thread was not qualified)",
+                 "helper active (%s): forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu idle_wakes=%llu",
+                 dspAdaptiveActive_ ? "adaptive" : "alternating",
                  static_cast<unsigned long long>(dsp_->forks()),
                  static_cast<unsigned long long>(dsp_->renderedTracks()),
                  static_cast<unsigned long long>(dsp_->takebacks()),
@@ -152,7 +148,8 @@ void EngineHost::stopDspHelper() noexcept
                      static_cast<unsigned long long>(waits.percentileUs(990)),
                      static_cast<unsigned long long>(waits.percentileUs(999)),
                      static_cast<unsigned long long>(waits.maxUs()));
-    dspInUse_ = false;
+    dspAdaptiveReady_ = false;
+    dspAdaptiveActive_ = false;
     dsp_.reset();
 }
 

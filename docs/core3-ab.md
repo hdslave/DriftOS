@@ -21,7 +21,8 @@ Exit through **UTILITY → SYSTEM → EXIT TO BOOTMENU** after each run so the a
 the timing summary. On a default boot-menu stick the log is at
 `hdslaveos-sp16-data/hdslaveos-sp16/logs/hdslaveos-sp16.log`; with a custom data location,
 use its `logs/` directory. Save the startup and shutdown lines for each run.
-Confirm `helper active` and a positive `rendered_tracks` count in B on the busy project.
+Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B on the busy project.
+`helper active (alternating)` means adaptive scheduling did not activate.
 
 ## Decide what to refine
 

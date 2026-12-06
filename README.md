@@ -378,8 +378,9 @@ those shared locations.
 
 Internal audio defaults to adaptive Core 3 track scheduling and undithered SIMD playback packing. The
 adaptive split activates only when the audio and helper threads get their separate cores and real-time
-priorities. Hosted plug-ins, the analog filter track, SEND, and MASTER run on the audio thread. SP-16
-Release builds enable link-time optimization (LTO).
+priorities. The helper uses the alternating split if either thread cannot qualify. Hosted plug-ins, the
+analog filter track, SEND, and MASTER run on the audio thread. SP-16 Release builds enable link-time
+optimization (LTO).
 
 If an issue appears after updating, change one setting at a time and repeat the same project and workload.
 
