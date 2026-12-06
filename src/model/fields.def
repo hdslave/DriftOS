@@ -55,6 +55,7 @@ APP_FIELD(SliceSettings, gridCount,    2, "")
 APP_FIELD(SliceSettings, windowOffset, 3, "")
 APP_FIELD(SliceSettings, padOffset,    4, "")
 APP_FIELD(SliceSettings, gridStart,    5, "")
+APP_FIELD(SliceSettings, colours,      6, "")
 APP_MODEL_END(SliceSettings)
 
 APP_MODEL_STRUCT(PadScale)

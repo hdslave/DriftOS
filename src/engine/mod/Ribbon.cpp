@@ -207,6 +207,12 @@ void Ribbon::setMode(Mode m) noexcept
     }
 }
 
+void Ribbon::cancelScratchTouch() noexcept
+{
+    contact_ = false;
+    releaseAll();
+}
+
 void Ribbon::setHold(bool on) noexcept
 {
     if (on == hold_)

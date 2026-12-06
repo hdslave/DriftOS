@@ -44,7 +44,10 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
 
     settings.set("ribbon.applyTo", 0, 2);
     settings.set("transport.metronomeVolume", 0, 64);
+    CHECK_FALSE(ribbon.scratchDirect());
+    settings.set("ribbon.scratchLaw", 0, 1);
     step();
+    CHECK(ribbon.scratchDirect());
     const auto idle = sync.posts();
     step();
     CHECK(sync.posts() == idle);

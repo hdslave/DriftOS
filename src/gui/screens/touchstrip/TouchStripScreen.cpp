@@ -87,6 +87,17 @@ public:
         draw::hline(dl, kListX, kListX + kListW, 200, p.border);
         dl.text(kListX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
                 set_ == kAftertouchMappingBank ? "AFTERTOUCH" : (set_ == 0 ? "USER1" : "USER2"));
+        if (const auto* v = view(); v != nullptr && v->scratchMode && set_ != kAftertouchMappingBank)
+        {
+            const std::string_view badge =
+                v->scrubDirect ? "SCRATCH \xC2\xB7 DIRECT" : "SCRATCH \xC2\xB7 VELOCITY";
+            const float textW =
+                ctx.measure ? ctx.measure(TextStyleId::Caption, badge) : 8.0f * static_cast<float>(badge.size());
+            const RectF pill {kListX + 220.0f, 164.0f, textW + 20.0f, 24.0f};
+            dl.fill(pill, p.accentWeak, tk::radiusXs);
+            dl.stroke(pill, p.accent, 1.0f, tk::radiusXs);
+            dl.text(pill.x + pill.w * 0.5f, CapMid{176}, Align::Centre, TextStyleId::Caption, p.text1, badge);
+        }
         char buf[32];
         std::snprintf(buf, sizeof buf, "%d of %d assigned", count, kPlaces);
         dl.text(kListX + kListW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, buf);

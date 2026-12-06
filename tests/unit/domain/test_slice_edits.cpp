@@ -204,3 +204,31 @@ TEST_CASE("domain: a stock boundary table that starts after frame 0 is slice 1's
     CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 1000);
     CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 6500);
 }
+
+TEST_CASE("domain: slice colours follow cuts through add, delete, undo and reset", "[slice][colour]")
+{
+    edit::CommandBus bus;
+    auto& s = slices(bus, 0, 0);
+    constexpr int frames = 4000;
+    s.gridCount = 4;
+    s.gridStart = 100;
+    s.padOffset = 0;
+    CHECK(sl::sliceColour(s, 2) == 2);
+    CHECK_FALSE(sl::setSliceColour(bus, 0, 0, 4, 5, frames));
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 1, 7, frames));
+    REQUIRE(sl::addPoint(bus, 0, 0, 400, frames));
+    CHECK(sl::colourOverride(s, 1) == -1);
+    CHECK(sl::colourOverride(s, 2) == 7);
+    REQUIRE(sl::deletePoint(bus, 0, 0, 1, frames));
+    CHECK(sl::colourOverride(s, 1) == 7);
+    REQUIRE(bus.undo());
+    CHECK(sl::colourOverride(s, 2) == 7);
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 2, -1, frames));
+    CHECK(s.colours.empty());
+    CHECK(s.padOffset == 0);
+    CHECK(s.gridStart == 100);
+
+    bus.setGuard([](const edit::Command&) { return true; });
+    CHECK_FALSE(sl::setSliceColour(bus, 0, 0, 2, 7, frames));
+    CHECK(s.colours.empty());
+}

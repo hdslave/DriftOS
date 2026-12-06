@@ -44,6 +44,11 @@ std::unique_ptr<model::Project> sampleProject()
     t.type = model::TrackType::As1;
     t.midi.notes = {48, 7, 0, -12};
     t.midi.bankLsb = 3;
+    auto& slices = p->scenes[2].tracks[3].slices;
+    slices.gridCount = 32;
+    slices.padOffset = 5;
+    slices.gridStart = 120;
+    slices.colours = {-1, 7};
     t.motion.push_back({"track.volume", 0, {{0.0, 10.0, {}}, {7.5, 120.0, {}}}, {}});
     auto& pat = p->scenes[2].patterns[1];
     pat.length = 32;

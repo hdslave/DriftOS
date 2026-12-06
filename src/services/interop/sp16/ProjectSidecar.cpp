@@ -91,6 +91,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         to.send.postFader = true;
     if (from.slices.gridStart != 0 || ! from.slices.grids.empty())
         to.slices = from.slices;
+    else
+        to.slices.colours = from.slices.colours;
     if (! from.motion.empty())
         to.motion = from.motion;
     to.masterKeyFollow = from.masterKeyFollow;

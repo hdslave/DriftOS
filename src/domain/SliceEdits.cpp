@@ -21,11 +21,11 @@ const model::SliceSettings& settingsOf(const model::Project& p, int scene, int t
         .slices;
 }
 
-void commit(edit::CommandBus& bus, int scene, int track, model::SliceSettings next, std::string_view label,
+bool commit(edit::CommandBus& bus, int scene, int track, model::SliceSettings next, std::string_view label,
             edit::Coalesce c)
 {
-    bus.execute(edit::makeSetValue(label, sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1)),
-                                   std::move(next), c));
+    return bus.execute(edit::makeSetValue(label, sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1)),
+                                          std::move(next), c));
 }
 
 // The stored (tag, frame) pair of a point (its index in pairs), −1 for an unmoved grid point.
@@ -45,6 +45,12 @@ void erasePair(model::SliceSettings& s, int pair)
 {
     const auto at = s.grids.begin() + 2 * pair;
     s.grids.erase(at, at + 2);
+}
+
+void trimColours(model::SliceSettings& s)
+{
+    while (! s.colours.empty() && s.colours.back() == -1)
+        s.colours.pop_back();
 }
 
 void updateArea(model::SliceSettings& s, int area, int slices) noexcept
@@ -216,6 +222,8 @@ bool setCount(edit::CommandBus& bus, int scene, int track, int count, std::int64
         s.gridStart = points.start(0);
     s.grids.clear();
     updateArea(s, s.padOffset.value_or(s.windowOffset), slicePoints(s, frames).count);
+    if (s.gridCount != now.gridCount || s.grids != now.grids)
+        s.colours.clear(); // a new grid assigns new slices
     if (s == now)
         return false;
     commit(bus, scene, track, std::move(s), "GRID SLICE", edit::Coalesce::No);
@@ -260,10 +268,14 @@ bool addPoint(edit::CommandBus& bus, int scene, int track, std::int64_t frame, s
     if (! canAdd(cur, frames) || frame <= 0 || frame >= frames)
         return false;
     const SlicePoints pts = slicePoints(cur, frames);
-    for (int i = 0; i < pts.count; ++i)
-        if (pts.start(i) == frame)
-            return false; // already a point: a slice is never empty
+    int index = 0;
+    while (index < pts.count && pts.start(index) < frame)
+        ++index;
+    if (index < pts.count && pts.start(index) == frame)
+        return false; // already a point: a slice is never empty
     model::SliceSettings s = cur;
+    if (static_cast<std::size_t>(index) < s.colours.size())
+        s.colours.insert(s.colours.begin() + index, -1);
     s.grids.insert(s.grids.end(), {kAddedTag, frame});
     commit(bus, scene, track, std::move(s), "ADD SLICE", edit::Coalesce::No);
     return true;
@@ -280,6 +292,11 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
     if (pair < 0)
         return false;
     erasePair(s, pair);
+    if (static_cast<std::size_t>(slice) < s.colours.size())
+    {
+        s.colours.erase(s.colours.begin() + slice);
+        trimColours(s);
+    }
     updateArea(s, s.padOffset.value_or(s.windowOffset), pts.count - 1);
     commit(bus, scene, track, std::move(s), "DELETE SLICE", edit::Coalesce::No);
     return true;
@@ -295,5 +312,33 @@ bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t
         return false;
     commit(bus, scene, track, std::move(s), "AREA", edit::Coalesce::Yes);
     return true;
+}
+
+int colourOverride(const model::SliceSettings& s, int slice) noexcept
+{
+    if (slice < 0 || static_cast<std::size_t>(slice) >= s.colours.size())
+        return -1;
+    const auto colour = s.colours[static_cast<std::size_t>(slice)];
+    return colour >= 0 && colour < model::kPaletteColours ? static_cast<int>(colour) : -1;
+}
+
+int sliceColour(const model::SliceSettings& s, int slice) noexcept
+{
+    const int colour = colourOverride(s, slice);
+    return colour >= 0 ? colour : std::max(0, slice) % model::kPaletteColours;
+}
+
+bool setSliceColour(edit::CommandBus& bus, int scene, int track, int slice, int colour, std::int64_t frames)
+{
+    const auto& cur = settingsOf(bus.project(), scene, track);
+    if (slice < 0 || slice >= slicePoints(cur, frames).count || colour < -1 || colour >= model::kPaletteColours ||
+        colourOverride(cur, slice) == colour)
+        return false;
+    auto next = cur;
+    if (static_cast<std::size_t>(slice) >= next.colours.size())
+        next.colours.resize(static_cast<std::size_t>(slice + 1), -1);
+    next.colours[static_cast<std::size_t>(slice)] = colour;
+    trimColours(next);
+    return commit(bus, scene, track, std::move(next), "SLICE COLOR", edit::Coalesce::No);
 }
 } // namespace domain::slice

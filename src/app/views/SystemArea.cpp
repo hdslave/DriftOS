@@ -214,6 +214,9 @@ public:
         v.selectedPlace = place_;
         v.contact = ctx_.strip != nullptr && ctx_.strip->contact;
         v.position = ctx_.strip != nullptr ? ctx_.strip->position : 0;
+        const auto* state = ctx_.state();
+        v.scratchMode = state != nullptr && state->stripScratch;
+        v.scrubDirect = ctx_.settings != nullptr && ctx_.settings->get("ribbon.scratchLaw", 0) >= 0.5f;
         return &v;
     }
 

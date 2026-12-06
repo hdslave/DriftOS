@@ -1,4 +1,4 @@
-// The touch strip's shared vocabulary (RIB-001…006, UI-157; ported from v1 core/util/ribbon/Ribbon): the four modes,
+// The touch strip's shared vocabulary (RIB-001…006, UI-157; ported from v1 core/util/ribbon/Ribbon): the four MODE choices,
 // the position laws of PITCH / REPEAT / USER and the 8-LED mask — constexpr, used by the engine (engine/mod/Ribbon),
 // the controllers and the screens, so the sound, the LEDs and the screens agree. No state, no allocation.
 #pragma once
@@ -14,18 +14,32 @@ enum class Mode : std::uint8_t
     Pitch,
     Repeat,
     User1,
-    User2
-}; // MODE cycles in this order (RIB-001), PITCH at start-up
+    User2,
+    Scratch
+}; // MODE cycles Pitch..User2 in order (RIB-001), PITCH at start-up; Scratch via SHIFT+MODE
 constexpr int kModes = 4;
 constexpr int kUserSets = kRibbonUserSets, kUserItems = kRibbonItems; // USER1/USER2 × 8 items (RIB-004, M p.43)
 constexpr int kPositions = 128;              // 0 bottom … 127 top
 constexpr int kCentre = 64;                  // PITCH: no bend
 constexpr int kLeds = 8;
 
-constexpr Mode nextMode(Mode m) noexcept { return static_cast<Mode>((static_cast<int>(m) + 1) % kModes); }
+constexpr Mode nextMode(Mode m) noexcept
+{
+    if (m == Mode::Scratch)
+        return Mode::Pitch;
+    return static_cast<Mode>((static_cast<int>(m) + 1) % kModes);
+}
 constexpr const char* modeName(Mode m) noexcept
 {
-    return m == Mode::Pitch ? "PITCH" : m == Mode::Repeat ? "REPEAT" : m == Mode::User1 ? "USER1" : "USER2";
+    switch (m)
+    {
+    case Mode::Pitch: return "PITCH";
+    case Mode::Repeat: return "REPEAT";
+    case Mode::User1: return "USER1";
+    case Mode::User2: return "USER2";
+    case Mode::Scratch: return "SCRATCH";
+    }
+    return "PITCH";
 }
 constexpr int clampPosition(int p) noexcept { return p < 0 ? 0 : (p > kPositions - 1 ? kPositions - 1 : p); }
 
@@ -68,6 +82,8 @@ constexpr std::uint8_t ledMask(Mode m, int position, bool shown) noexcept
 {
     if (! shown)
         return 0;
+    if (m == Mode::Scratch)
+        return static_cast<std::uint8_t>(1u << ledSegment(position));
     if (m == Mode::Repeat)
         return static_cast<std::uint8_t>(3u << (2 * repeatZone(position)));
     return static_cast<std::uint8_t>((2u << ledSegment(position)) - 1u);

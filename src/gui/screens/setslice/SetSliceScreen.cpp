@@ -11,13 +11,14 @@
 //   strip    SLICE No. (1–N) · POSITION (moves the current slice's start, ‹ ›: coarse = frames / 128 per detent, SHIFT
 //            = 1 frame) · START (the current slice's start frame, time sub-readout; turning it moves that start as
 //            POSITION does — slice 1's too, so its sound begins later and the frames before it are in no slice) · END
-//            (read-only frames, time sub-readout) · AREA (which 16 slices the pads play, ‹ ›). These are the
-//            screen's own columns (v1's UI-only slice.* view values), not parameters.
+//            (read-only frames, time sub-readout) · AREA (which 16 slices the pads play, ‹ ›) · PAD COLOR
+//            (AUTO or a palette override per slice). These columns use the screen's slice.* view values.
 // v2: the slices come from the "slices" view, the edits are UiCommands (setslice/Commands.md) — the domain applies
 // them as one undo step each, with the zero-crossing snap of coarse moves (SLC-006).
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 
+#include "gui/core/Columns.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -64,11 +65,19 @@ constexpr ColumnSpec column(std::string_view label, float lo, float hi, int (*fo
     return c;
 }
 // The strip's columns (v1 core/params/catalogue/slice.cpp view values), keyed as v1 named them.
-constexpr std::string_view kKeys[] = {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area"};
+constexpr std::string_view kKeys[] = {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area",
+                                      "slice.colour"};
+ColumnSpec colourColumn()
+{
+    auto c = *columns::find("track.colour");
+    c.minValue = -1;
+    return c;
+}
 const ColumnSpec kColumns[] = {column("SLICE No.", 1, kMaxSlices, &formatInt), column("POSITION", -1, 1, &formatRelative),
                                column("START", 0, kMaxExactFrames, &formatInt),
-                               column("END", 0, kMaxExactFrames, &formatInt), column("AREA", -1, 1, &formatRelative)};
-constexpr float kDefaults[] = {1, 0, 0, 0, 0};
+                               column("END", 0, kMaxExactFrames, &formatInt), column("AREA", -1, 1, &formatRelative),
+                               colourColumn()};
+constexpr float kDefaults[] = {1, 0, 0, 0, 0, -1};
 
 class SetSliceBody final : public Widget, public RailOwner, public StripOwner
 {
@@ -96,7 +105,7 @@ public:
             return false;
         const auto* sl = host_->viewAs<SliceView>("slices");
         return host_->feeds().position(host_->state().selectedTrack) >= 0 ||
-               (sl != nullptr && sl->lastHitMs != seenHit_);
+               (sl != nullptr && sl->hitSerial != seenHit_);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -205,6 +214,12 @@ public:
             c.stepped = column == 2;
             break;
         }
+        case 5:
+            c.value = static_cast<float>(v.colour);
+            if (v.colour < 0)
+                c.valueText = "AUTO";
+            c.stepped = true;
+            break;
         default:
             break;
         }
@@ -249,6 +264,15 @@ public:
             }
             return true;
         }
+        case 5:
+            if (count > 0)
+            {
+                const int maxColour = static_cast<int>(kColumns[5].maxValue);
+                const int next = std::clamp(v.colour + detents, -1, maxColour);
+                if (next != v.colour)
+                    host_->command({"slice.setColour", v.track, v.selected, next});
+            }
+            return true;
         default:
             return true; // END is a readout
         }
@@ -296,6 +320,7 @@ private:
         std::uint64_t edited = 0, deletable = 0;
         bool canAdd = false;
         int area = 0, lastArea = 0, areaStride = base::kPads, selected = 0;
+        int colour = -1;
     };
 
     static std::int64_t coarseStep(std::int64_t frames) noexcept
@@ -314,7 +339,8 @@ private:
         v.sample = sampleOf(*host_, v.track + 1);
         v.frames = v.sample.empty() ? 0 : v.sample.frames;
         v.rate = v.sample.sampleRate > 0 ? v.sample.sampleRate : 44100.0;
-        if (const auto* sl = host_->viewAs<SliceView>("slices"); sl != nullptr && v.frames > 0)
+        const auto* sl = host_->viewAs<SliceView>("slices");
+        if (sl != nullptr && v.frames > 0)
         {
             v.starts = sl->starts.first(std::min<std::size_t>(sl->starts.size(), kMaxSlices));
             v.edited = sl->edited;
@@ -324,11 +350,11 @@ private:
             v.lastArea = sl->lastArea;
             v.areaStride = sl->areaStride;
             // A pad hit in SLICE mode selects its slice (SLICE No. "also set by hitting a pad").
-            if (sl->lastHitMs != seenHit_)
+            if (sl->hitSerial != seenHit_)
             {
                 if (sl->lastPadSlice >= 0)
                     selected_ = sl->lastPadSlice;
-                seenHit_ = sl->lastHitMs;
+                seenHit_ = sl->hitSerial;
             }
         }
         const int count = static_cast<int>(v.starts.size());
@@ -340,6 +366,8 @@ private:
             lastCount_ = count;
         }
         v.selected = std::clamp(selected_, 0, std::max(0, count - 1));
+        if (count > 0 && (sl->colourOverrides & (std::uint64_t {1} << v.selected)) != 0)
+            v.colour = sl->colours[static_cast<std::size_t>(v.selected)];
         return v;
     }
     std::int64_t playFrame(const View& v) const
@@ -400,7 +428,7 @@ private:
     double zoomX_ = 1, zoomY_ = 1, centre_ = 0.5;
     mutable int selected_ = 0, lastCount_ = 0;
     mutable bool selectNext_ = false;
-    mutable double seenHit_ = 0;
+    mutable std::uint64_t seenHit_ = 0;
     mutable bool focusSet_ = false;
     mutable std::array<std::int64_t, kMaxSlices + 1> points_ {};
     mutable std::array<std::array<char, 24>, 4> text_ {};
@@ -428,6 +456,6 @@ void registerSetSlice(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kSliceRail,
                             .bodyComponent = "SliceEditor",
                             .strip = {"SET SLICE",
-                                      {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area", ""}}});
+                                      {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area", "slice.colour"}}});
 }
 } // namespace gui::screens

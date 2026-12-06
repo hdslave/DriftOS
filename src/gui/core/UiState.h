@@ -108,6 +108,7 @@ struct UiState
     // The pads' MUTE key, for the status row's MUTE / SOLO badge: Mute = MUTE pad mode (pads toggle mutes), Solo = the
     // MUTE key held (pads toggle solos); Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
     // armed to change at the pattern end (freesp16). Set by the composition root every frame from the pad controller.
+    bool stripScratch = false;
     enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed } padMuteView = PadMuteView::None;
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.

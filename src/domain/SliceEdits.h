@@ -104,4 +104,8 @@ bool movePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t 
 bool addPoint(edit::CommandBus&, int scene, int track, std::int64_t frame, std::int64_t frames);
 bool deletePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t frames);
 bool setArea(edit::CommandBus&, int scene, int track, int area, std::int64_t frames);
+// Stored override (−1 = automatic) and the colour shown by a pad in SLICE mode.
+int colourOverride(const model::SliceSettings&, int slice) noexcept;
+int sliceColour(const model::SliceSettings&, int slice) noexcept;
+bool setSliceColour(edit::CommandBus&, int scene, int track, int slice, int colour, std::int64_t frames);
 } // namespace domain::slice

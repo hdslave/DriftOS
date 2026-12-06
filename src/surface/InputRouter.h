@@ -66,6 +66,7 @@ struct LampFeed
     bool afsOver = false;   // its OVER (amber): the drive output above +5.1 dBFS
     int scaleScene = -1, scaleTrack = -1;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
+    std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
 };
 
 class InputRouter

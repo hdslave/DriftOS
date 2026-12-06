@@ -6,6 +6,7 @@
 
 #include "base/Limits.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 
@@ -21,6 +22,8 @@ struct SliceView
     bool canAdd = false;                   // ADD SLICE has room (fewer than 64 slices)
     int area = 0, lastArea = 0, areaStride = base::kPads; // AREA control; area * areaStride is pad 1's slice
     int lastPadSlice = -1;                 // the slice a pad hit last played (SLICE mode), −1 none
-    double lastHitMs = 0;                  // when (a change selects that slice)
+    std::uint64_t hitSerial = 0;           // a new hit selects its slice
+    std::uint64_t colourOverrides = 0;     // bit k: slice k has a manual colour
+    std::array<std::int8_t, base::kStepsPerPattern> colours {}; // resolved LED palette indices
 };
 } // namespace gui::screens

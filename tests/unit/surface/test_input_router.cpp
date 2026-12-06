@@ -35,12 +35,13 @@ struct FakeShell final : surface::ShellPort
     long long steps = 0;
     Destination showingNow = Destination::SetSlice;
     bool showingAny = false;
-    std::vector<int> hits;
+    std::vector<int> hits, slices;
 
     void forward(const hal::ControlEvent& e, double) override { forwarded.push_back(e); }
     int selectedTrack() const override { return selected; }
     void selectTrack(int t) override { selected = t; }
     void trackHit(int t, double) override { hits.push_back(t); }
+    void slicePadHit(int pad) override { slices.push_back(pad); }
     bool showing(Destination d) const override { return showingAny && showingNow == d; }
     void open(Destination d) override
     {
@@ -126,6 +127,45 @@ struct Rig
     const model::Track& track(int t) const { return bus.project().scenes[0].tracks[static_cast<std::size_t>(t)]; }
 };
 } // namespace
+
+TEST_CASE("surface: SHIFT + strip MODE selects SCRATCH and plain MODE returns to PITCH", "[scratch]")
+{
+    Rig r;
+    r.press(Control::Shift);
+    r.tap(Control::StripMode);
+    r.release(Control::Shift);
+    runBlocks(*r.engine, 1);
+    using engine::mod::RibbonMode;
+    CHECK(r.engine->ribbon().mode() == RibbonMode::Scratch);
+    r.ev(Kind::Touch, Control::Strip, 112);
+    surface::LampFrame lamps;
+    r.router.lamps(lamps, {}, r.now);
+    CHECK(lamps[Control::StripModePitch].mode == surface::LampMode::BlinkFast);
+    CHECK(lamps[Control::StripLed8].mode == surface::LampMode::On);
+    CHECK(lamps[Control::StripLed1].mode == surface::LampMode::Off);
+    r.tap(Control::StripMode);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->ribbon().mode() == RibbonMode::Pitch);
+    r.tap(Control::StripMode);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->ribbon().mode() == RibbonMode::Repeat);
+}
+
+TEST_CASE("surface: SLICE pads show each slice's colour and turn unused pads off", "[slice][colour]")
+{
+    Rig r;
+    r.tap(Control::PadModeSlice);
+    surface::LampFeed feed;
+    feed.sliceColours[0] = 7;
+    feed.sliceColours[1] = 2;
+    surface::LampFrame lamps;
+    r.router.lamps(lamps, feed, r.now);
+    CHECK(lamps[Control::Pad1].rgb == surface::ledColour(7));
+    CHECK(lamps[Control::Pad2].rgb == surface::ledColour(2));
+    CHECK(lamps[Control::Pad3].mode == surface::LampMode::Off);
+    r.tap(Control::Pad2);
+    CHECK(r.shell.slices == std::vector<int> {1});
+}
 
 TEST_CASE("key chords: the first matching row in its context")
 {

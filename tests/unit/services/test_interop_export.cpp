@@ -1060,6 +1060,24 @@ TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][in
     CHECK(project->scenes[0].tracks[0].slices == slices);
 }
 
+TEST_CASE("stock project sidecar restores slice colours without replacing the stock grid", "[services][interop][slice][colour]")
+{
+    auto source = model::newProject();
+    auto& slices = source->scenes[0].tracks[0].slices;
+    slices.gridCount = 32;
+    slices.padOffset = 3;
+    slices.colours = {-1, 9, 12};
+    auto stock = exportOf(*source, nullptr);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto project = importOf(stock.tree);
+    const auto before = project->scenes[0].tracks[0].slices;
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
+    auto expected = before;
+    expected.colours = slices.colours;
+    CHECK(project->scenes[0].tracks[0].slices == expected);
+}
+
 TEST_CASE("POLYMETER: Tristan track loops import; the stock sidecar carries them", "[tristan-sidecar][polymeter]")
 {
     Node stock {"ProjectData", {}, {{"SceneData0", {}, {

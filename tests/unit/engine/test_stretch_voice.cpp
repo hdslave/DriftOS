@@ -246,3 +246,28 @@ TEST_CASE("stretch voice: a retrigger of a stretched loop is click-free", "[stre
         CHECK(rig.voice.stretching());
     }
 }
+
+TEST_CASE("stretch voice: scratch release waits for a MASTER TEMPO prime", "[stretch][voice][scratch-review]")
+{
+    const TestBuffer sample(sine(44100, 440.0));
+    Rig rig("wsola");
+    rig.voice.setSample(sample.get());
+    const auto loop = stretchParams(StretchMode::MasterTempo, 0, true);
+    run(rig.voice, 5, [&](int block) {
+        rig.bank.beginBlock({});
+        rig.voice.setTempo(120.0, 120.0f);
+        if (block == 0)
+            rig.voice.start(loop, 0, 0, 1);
+        rig.voice.setScratch(block == 1 || block == 2, 0.7f, true, false, true);
+        rig.voice.grantPrimes(block == 3 ? 0 : rig.bank.grantPrimes(rig.voice.masterTempoStarts()));
+    }, [&](int block) {
+        if (block == 4)
+        {
+            CHECK_FALSE(rig.voice.stretching());
+            CHECK(rig.voice.masterTempoStarts() == 1);
+            CHECK(rig.voice.playMode() == StretchMode::MasterTempo);
+        }
+    });
+    CHECK(rig.voice.stretching());
+    CHECK(rig.voice.masterTempoStarts() == 0);
+}

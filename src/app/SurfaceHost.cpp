@@ -7,6 +7,7 @@
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
+#include "gui/screens/setslice/SliceView.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
@@ -66,6 +67,7 @@ public:
     {
         shell_.state().tracks[static_cast<std::size_t>(track0 & (base::kTracks - 1))].lastHitMs = nowMs;
     }
+    void slicePadHit(int pad) override { shell_.command({"slice.selectPad", pad}); }
     bool showing(Destination d) const override
     {
         const auto id = shell_.current().id;
@@ -348,6 +350,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     st.recArmed = perf_.recArmed();
+    st.stripScratch = perf_.stripScratch();
     using View = gui::UiState::PadMuteView;
     st.padMuteView = router_.pads().latching()                        ? View::Latch // mute latch: MUTE + TRACK held
                      : router_.pads().muteHeld()                      ? View::Solo
@@ -429,6 +432,13 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
             }
         }
     }
+    if (router_.pads().mode() == domain::PadMode::Slice)
+        if (const auto* v = shell_.viewAs<gui::screens::SliceView>("slices"))
+        {
+            const auto first = static_cast<std::size_t>(v->area * v->areaStride);
+            for (std::size_t pad = 0; pad < lf.sliceColours.size() && first + pad < v->starts.size(); ++pad)
+                lf.sliceColours[pad] = v->colours[first + pad];
+        }
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;
     router_.lamps(f, lf, nowMs);

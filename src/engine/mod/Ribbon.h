@@ -155,6 +155,20 @@ public:
     // b. The selected track stays (the surface sends it).
     void exchangeTracks(int a, int b) noexcept;
 
+    // ---- SCRATCH mode ----
+    bool scratchActive() const noexcept { return mode_ == Mode::Scratch && effectivePosition() >= 0; }
+    float scratchPos01() const noexcept
+    {
+        const int p = effectivePosition();
+        return p >= 0 ? static_cast<float>(p) / 127.0f : 0.0f;
+    }
+    bool scratchContact() const noexcept { return contact_; }
+    bool scratchHold() const noexcept { return hold_; }
+    void cancelScratchTouch() noexcept; // another strip owner takes contact and clears any latched scratch
+    std::uint16_t scratchTargets() const noexcept { return mode_ == Mode::Scratch ? targets_ : 0; }
+    void setScratchLaw(bool direct) noexcept { scratchDirect_ = direct; }
+    bool scratchDirect() const noexcept { return scratchDirect_; }
+
 private:
     struct Out
     {
@@ -177,7 +191,7 @@ private:
 
     Mode mode_ = Mode::Pitch;
     ApplyTo applyTo_ = ApplyTo::HeldPads;
-    bool hold_ = false, contact_ = false, latched_ = false;
+    bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false;
     int position_ = model::ribbon::kCentre, latchedPosition_ = model::ribbon::kCentre;
     int bottomCents_ = -200, topCents_ = 200;
     std::array<std::array<UserItem, model::ribbon::kUserItems>, model::ribbon::kUserSets + 1> items_ {};

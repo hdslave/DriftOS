@@ -139,11 +139,13 @@ public:
 
     // ---- touch strip, MAIN VOLUME ----
     void nextStripMode() noexcept;
+    void toggleScratchMode() noexcept;
     void toggleStripHold() noexcept;
     void strip(int position, bool contact) noexcept; // position 0…127 (bottom → top)
     void setStripApplyTo(int applyTo) noexcept;      // model::ribbon::ApplyTo; posted when it changes
     void setMainVolume(int value) noexcept;          // 0–1023: PHONES + OUT 3–8 level, the MAIN gate
-    int stripMode() const noexcept { return stripMode_; } // model::ribbon::Mode: 0 PITCH … 3 USER2
+    int stripMode() const noexcept { return stripMode_; } // model::ribbon::Mode: 0 PITCH … 4 SCRATCH
+    bool stripScratch() const noexcept;
     bool stripHold() const noexcept { return stripHold_; }
     bool stripTouched() const noexcept { return stripContact_; }
     int stripPosition() const noexcept; // the position shown: touched, or latched under HOLD; −1 = none

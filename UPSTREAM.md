@@ -3,7 +3,8 @@
 hdslaveOS-SP16 incorporates selected AGPL-3.0-only core changes from
 [LiveSP16](https://github.com/labestiaroot/livesp16) by labestiaroot.
 
-Last reviewed: [LiveSP16 main at `9e6190e5`](https://github.com/labestiaroot/livesp16/commit/9e6190e5fbcb389adbcae0e390c1707c6978b90a).
+The hardware bring-up review used [LiveSP16 main at `9e6190e5`](https://github.com/labestiaroot/livesp16/commit/9e6190e5fbcb389adbcae0e390c1707c6978b90a).
+The December 6, 2026 feature comparison used [LiveSP16 main at `506e3fca`](https://github.com/labestiaroot/livesp16/commit/506e3fcab274fd28136abea13f8e9ef5a6ad1f51).
 The common freesp16 v2 baseline is `af377017`.
 
 | LiveSP16 change | Status in hdslaveOS-SP16 |
@@ -12,6 +13,7 @@ The common freesp16 v2 baseline is `af377017`.
 | [Hardware bring-up](https://github.com/labestiaroot/livesp16/pull/2) | Ported ALSA unlink and teardown order, playback prefill, capture gap fade, return polarity and send/return gain, current-page memory locking, UI affinity, GLES2 with software fallback, framebuffer and backlight handling, ribbon REPEAT targeting, and return to boot menu with boot-stick eject protection. |
 | [Latency-primed filter crossfade](https://github.com/labestiaroot/livesp16/commit/6a4af079) | Available for continuously connected external loops when their measured latency is configured. The built-in loop uses its existing relay and short dip. |
 | Hardware-specific settings traced to stock disassembly | The fixed relay level, replacement strip SPI setup, and stock ALSA silence parameters are pending independent evidence. |
+| [Slice pad colors](https://github.com/labestiaroot/livesp16/commit/72274904) and [touch-strip SCRATCH](https://github.com/labestiaroot/livesp16/commit/2bec4919) | Adapted from labestiaroot's LiveSP16. Colors use an unused hdslaveOS field tag alongside stock AREA. The scratch reader supports float, 16-bit PCM and packed 24-bit PCM. |
 | LiveSP16 branding, packaging and fork CI | Outside the v2 core sync. |
 | [Archived v1 LV2 adapter](https://github.com/labestiaroot/livesp16/blob/8a437bfd/src/services/plugin/Lv2HostAdapter.cpp) and [DSP admission check](https://github.com/labestiaroot/livesp16/blob/8a437bfd/src/engine/DspBudgetGovernor.cpp) | Adapted to the v2 PLUGIN host. LV2 uses standard bundle metadata. The admission check uses the device's DSP load and plug-in counts for new selections. |
 

@@ -5,6 +5,8 @@
 - `slice.move` — a = track, b = point, c = target frame: moves the point's start (coarse: the domain snaps to a zero crossing within ±5 ms, SLC-006). POSITION and START send it; point 0 is slice 1's start (0 … slice 2's start − 1).
 - `slice.moveFine` — as `slice.move`, without the zero-crossing snap (SHIFT, 1 frame a detent).
 - `slice.area` — a = track, b = AREA 0–3: which 16 slices the pads play.
+- `slice.setColour` — a = track, b = slice, c = palette index (−1 for AUTO). PAD COLOR edits the selected slice.
+- `slice.selectPad` — a = pad 0–15 in the current AREA. A valid hit selects its slice.
 - `slice.setCount` — a = track, b = 2 … 64: GRID SLICE's choice (the popup has asked before discarding edited points).
 
 Popup ids opened: `slice.grid` (GRID SLICE: 2, 4, 8, 16, 32, 64; current ✓; "Reset N moved slice points?" before a count change discards edited points).

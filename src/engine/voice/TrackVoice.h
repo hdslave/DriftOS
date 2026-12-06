@@ -32,6 +32,7 @@
 // into the stage's tail the same way.
 #pragma once
 
+#include "dsp/stretch/ScratchScrubber.h"
 #include "engine/Block.h"
 #include "engine/mod/ModValue.h"
 #include "engine/voice/ResynthStage.h"
@@ -108,6 +109,8 @@ public:
 
     // Writes 64 frames of the main voice (pre-envelope) to dst, adds the faded tails into tail.
     void render(float* dstL, float* dstR, float* tailL, float* tailR) noexcept;
+    bool scratchEngaged() const noexcept { return scratchInput_.active; }
+    void setScratch(bool active, float pos01, bool contact, bool hold, bool direct) noexcept;
 
     // ---- state ----
     bool active() const noexcept // anything sounding
@@ -163,6 +166,17 @@ private:
 
     stretch::VoiceStretch stretch_;
     ResynthStage resynth_;                     // GRAIN, WAVE
+    dsp::stretch::ScratchScrubber scrubber_;
+    struct ScratchInput
+    {
+        float position = 0;
+        bool active = false, contact = false, hold = false, direct = false;
+    } scratchInput_;
+    std::array<float, 2> lastMainSample_ {}, scratchFadeFrom_ {};
+    int scratchFadeLeft_ = 0;
+    bool resumeStretch_ = false;
+    void updateScratch() noexcept;
+    void fadeScratchTransition() noexcept;
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget

@@ -239,3 +239,99 @@ TEST_CASE("voice.int16: the BROWSE preview voice plays an int16 or 24-bit buffer
     CHECK(sameBits(got[0][0], got[1][0]));
     CHECK(sameBits(got[0][1], got[1][1]));
 }
+
+TEST_CASE("voice: touch strip scratches packed PCM bit for bit, then resumes sample playback", "[voice][scratch]")
+{
+    const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
+    const bool direct = GENERATE(false, true);
+    const Pair b(10000, 2, 5, format);
+    const auto playScratch = [direct](const dsp::SampleBuffer* sample) {
+        TrackVoice voice;
+        voice.prepare(kRate, kBlockFrames);
+        voice.setSample(sample);
+        std::int64_t high = 0, low = 0;
+        const auto rendered = run(voice, 96, [&](int block) {
+            const float position = block < 40 ? 0.7f + 0.007f * static_cast<float>(block)
+                                              : 0.97f - 0.022f * static_cast<float>(block - 40);
+            voice.setScratch(block < 82, position, block < 76, block >= 76 && block < 82, direct);
+            if (block == 0)
+                voice.start(playback(2000, 6000, false), 0, 17, 0);
+        }, [&](int block) {
+            if (block == 40)
+                high = voice.position();
+            if (block == 82)
+                low = voice.position();
+        });
+        CHECK(high > 2100);
+        CHECK(low >= 2000);
+        CHECK(low < high);
+        CHECK(voice.position() > low);
+        CHECK(std::any_of(rendered.mainL.begin(), rendered.mainL.end(), [](float x) { return x != 0; }));
+        return rendered;
+    };
+    const auto reference = playScratch(b.float32.get());
+    const auto packed = playScratch(b.packed.get());
+    CHECK(sameBits(reference.mainL, packed.mainL));
+    CHECK(sameBits(reference.mainR, packed.mainR));
+}
+
+TEST_CASE("voice: scratch HOLD settles in place and silences a stationary sample", "[voice][scratch]")
+{
+    const TestBuffer b(std::vector<float>(4000, 0.25f));
+    dsp::stretch::ScratchScrubber scrubber;
+    scrubber.prepare(kRate);
+    scrubber.reset(1000, 200, 3200, false);
+    std::array<float, kBlockFrames> left {}, right {};
+    const auto block = [&](bool contact) {
+        base::rt::ScopedRealtimeThread realtime;
+        scrubber.updateStrip(0.9f, contact, true, dsp::stretch::ScrubLaw::Direct);
+        scrubber.render(*b.get(), left.data(), right.data(), kBlockFrames);
+    };
+    for (int i = 0; i < 16; ++i)
+        block(true);
+    CHECK(scrubber.positionFrames() > 1000);
+    for (int i = 0; i < 200; ++i)
+        block(false);
+    const double held = scrubber.positionFrames();
+    block(false);
+    CHECK(std::abs(scrubber.currentRate()) < 0.01f);
+    CHECK(std::abs(scrubber.positionFrames() - held) < 0.5);
+    CHECK(std::all_of(left.begin(), left.end(), [](float x) { return x == 0; }));
+}
+
+TEST_CASE("voice: a stationary scratch fades into and out of the sample", "[voice][scratch-review]")
+{
+    const TestBuffer sample(std::vector<float>(8192, 0.5f));
+    TrackVoice voice;
+    voice.prepare(kRate, kBlockFrames);
+    voice.setSample(sample.get());
+    const auto signal = run(voice, 4, [&](int block) {
+        if (block == 0)
+            voice.start(playback(), 0, 0, 0);
+        voice.setScratch(block == 1 || block == 2, 0.5f, true, false, false);
+    });
+    CHECK(signal.mainL[kBlockFrames - 1] == 0.5f);
+    CHECK(signal.mainL[kBlockFrames] == Catch::Approx(signal.mainL[kBlockFrames - 1]).margin(0.02f));
+    CHECK(signal.mainL[3 * kBlockFrames - 1] == 0.0f);
+    CHECK(signal.mainL[3 * kBlockFrames] == Catch::Approx(0.0f).margin(0.02f));
+    CHECK(signal.mainL.back() == 0.5f);
+}
+
+TEST_CASE("voice: scratching past the end of a slice does not hold a DC level", "[voice][scratch-review]")
+{
+    const TestBuffer sample(std::vector<float>(4000, 0.5f));
+    dsp::stretch::ScratchScrubber scrubber;
+    scrubber.prepare(kRate);
+    scrubber.reset(2999, 1000, 3000, false);
+    std::array<float, kBlockFrames> left {}, right {};
+    {
+        base::rt::ScopedRealtimeThread realtime;
+        scrubber.updateStrip(0.25f, true, false, dsp::stretch::ScrubLaw::Velocity);
+        scrubber.render(*sample.get(), left.data(), right.data(), kBlockFrames);
+        scrubber.updateStrip(0.75f, true, false, dsp::stretch::ScrubLaw::Velocity);
+        scrubber.render(*sample.get(), left.data(), right.data(), kBlockFrames);
+    }
+    CHECK(scrubber.currentRate() > 0.1f);
+    CHECK(scrubber.positionFrames() == 2999);
+    CHECK(std::all_of(left.begin(), left.end(), [](float x) { return x == 0; }));
+}

@@ -660,3 +660,37 @@ TEST_CASE("xfader: the vector gain ramp gives the reference's bits", "[xfader][s
         REQUIRE(sameBits(gr, wr));
     }
 }
+
+TEST_CASE("performance strip: Scratch HOLD clears when another effect takes the strip", "[xfader][ribbon][scratch-review]")
+{
+    Rig r;
+    using Mode = engine::mod::RibbonMode;
+    REQUIRE(r.b->control(ControlId::RibbonMode, static_cast<float>(Mode::Scratch)));
+    REQUIRE(r.b->control(ControlId::RibbonHold, 0, true));
+    REQUIRE(r.b->control(ControlId::RibbonStrip, 96.0f, true));
+    r.run(engine::kBlockFrames);
+    REQUIRE(r.e->ribbon().scratchActive());
+
+    SECTION("XFADER takes and returns the strip")
+    {
+        r.set(XfField::Strip, 1.0f);
+        r.run(engine::kBlockFrames);
+        r.set(XfField::Strip, 0.0f);
+    }
+    SECTION("XY FX takes and returns the strip")
+    {
+        const auto setStrip = [&](float v) {
+            REQUIRE(r.b->control(ControlId::Xy, v, false, static_cast<int>(engine::fxbank::XyField::Strip)));
+        };
+        setStrip(1.0f);
+        r.run(engine::kBlockFrames);
+        setStrip(0.0f);
+    }
+    r.run(engine::kBlockFrames);
+    CHECK(r.e->ribbon().mode() == Mode::Scratch);
+    CHECK(r.e->ribbon().scratchHold());
+    CHECK_FALSE(r.e->ribbon().scratchActive());
+    REQUIRE(r.b->control(ControlId::RibbonStrip, 32.0f, true));
+    r.run(engine::kBlockFrames);
+    CHECK(r.e->ribbon().scratchActive());
+}

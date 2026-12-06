@@ -6,6 +6,7 @@
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
+//   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks with new hits arriving in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
@@ -260,6 +261,25 @@ BENCH(engine_16_pattern_int16, 111000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_scratch, 175000)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    engine::bridge::EngineBridge bridge(*e);
+    Io io;
+    voices(*e, bridge, sample.get(), 0, io);
+    e->ribbon().setMode(engine::mod::RibbonMode::Scratch);
+    e->ribbon().setApplyTo(engine::mod::RibbonApplyTo::AllTracks);
+    int phase = 0;
+    state.run([&] {
+        phase = (phase + 1) & 63;
+        e->ribbon().onStrip(phase < 32 ? phase * 4 : (63 - phase) * 4, true);
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
 }
 
 BENCH(engine_hard_stop_16, 200000)

@@ -620,7 +620,13 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::FxQuirkProfile: e.fx().setQuirkProfile(static_cast<std::uint32_t>(v)); break;
         case ControlId::FxMeteredSlot: e.fx().setMeteredSlot(v); break;
         case ControlId::FxRestartLfos: e.fx().setRestartLfosOnPlay(m.flag); break;
-        case ControlId::RibbonMode: e.ribbon().setMode(static_cast<mod::RibbonMode>(v)); break;
+        case ControlId::RibbonMode:
+        {
+            constexpr int maxMode = static_cast<int>(mod::RibbonMode::Scratch);
+            const int clamped = v < 0 ? 0 : (v > maxMode ? maxMode : v);
+            e.ribbon().setMode(static_cast<mod::RibbonMode>(clamped));
+            break;
+        }
         case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
         case ControlId::RibbonApplyTo: e.ribbon().setApplyTo(static_cast<mod::RibbonApplyTo>(v)); break;
         case ControlId::RibbonStrip:
@@ -643,6 +649,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             e.ribbon().setItem(m.a, m.b, item);
             break;
         }
+        case ControlId::RibbonScratchLaw: e.ribbon().setScratchLaw(m.flag); break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
         case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
         case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;
@@ -702,9 +709,13 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::PatternMasks: e.setPatternMask(m.a, m.b, m.flag, static_cast<std::uint16_t>(v)); break;
         case ControlId::Count: break;
     }
-    // Reassigning a held strip acts like lifting it from the ribbon. Its next release may go to another owner.
-    if ((m.id == ControlId::Xy || m.id == ControlId::Xfade) && e.ribbon().contact() &&
-        (e.xyFx().stripEnabled() || e.xfader().stripEnabled()))
-        e.ribbon().onStrip(0, false);
+    // Its next release may go to another owner. A scratch should restart only on a new touch.
+    if ((m.id == ControlId::Xy || m.id == ControlId::Xfade) && (e.xyFx().stripEnabled() || e.xfader().stripEnabled()))
+    {
+        if (e.ribbon().mode() == mod::RibbonMode::Scratch && e.ribbon().scratchActive())
+            e.ribbon().cancelScratchTouch();
+        else if (e.ribbon().contact())
+            e.ribbon().onStrip(0, false);
+    }
 }
 } // namespace engine::bridge

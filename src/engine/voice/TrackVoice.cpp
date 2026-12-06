@@ -11,6 +11,7 @@ namespace engine::voice
 {
 namespace
 {
+constexpr int kScratchFadeFrames = 32; // short de-click when switching between read heads
 constexpr float kMaxTotalCents = 4800.0f; // note pitch ±2400 + modulation, bounded so the step stays sane
 
 int msToFrames(float ms, double rate) noexcept
@@ -54,6 +55,11 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     pitchModulation_ = {};
     stretch_.prepare();
     resynth_.prepare(engineRate_);
+    scrubber_.prepare(engineRate_);
+    scratchInput_ = {};
+    lastMainSample_ = {};
+    scratchFadeLeft_ = 0;
+    resumeStretch_ = false;
     playMode_ = StretchMode::Off;
     deferred_ = false;
 }
@@ -90,6 +96,12 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(numEvents_, o.numEvents_);
     stretch_.exchange(o.stretch_);
     resynth_.exchange(o.resynth_);
+    swap(scrubber_, o.scrubber_);
+    swap(scratchInput_, o.scratchInput_);
+    swap(lastMainSample_, o.lastMainSample_);
+    swap(scratchFadeFrom_, o.scratchFadeFrom_);
+    swap(scratchFadeLeft_, o.scratchFadeLeft_);
+    swap(resumeStretch_, o.resumeStretch_);
     swap(playMode_, o.playMode_);
     swap(appliedRate_, o.appliedRate_);
     swap(deferred_, o.deferred_);
@@ -130,9 +142,10 @@ void TrackVoice::queue(const Event& e) noexcept
 
 int TrackVoice::masterTempoStarts() const noexcept
 {
+    const int resuming = resumeStretch_ && ! scratchInput_.active && main_.active ? 1 : 0;
     if (bypass_ || sample_ == nullptr)
-        return 0;
-    int n = deferred_ ? 1 : 0;
+        return resuming;
+    int n = (deferred_ ? 1 : 0) + resuming;
     for (int i = 0; i < numEvents_; ++i)
     {
         const auto& e = events_[static_cast<std::size_t>(i)];
@@ -158,6 +171,11 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     if (! changeDirection || playMode_ == StretchMode::MasterTempo)
         note_.region.reverse = reverse;
     setHeadRegion(main_, note_.region);
+    if (scrubber_.active())
+    {
+        const Region r = note_.region.clamp(main_.buf->frames);
+        scrubber_.setRegion(static_cast<double>(r.start), static_cast<double>(r.end()), main_.loop);
+    }
 }
 
 void TrackVoice::setQuality(InterpolatorKind kind) noexcept { quality_ = kind; }
@@ -245,6 +263,13 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
 {
     if (! main_.active)
         return;
+    if (scrubber_.active())
+    {
+        // A scratch moved the head independently of the stretchers. The raw head supplies this note's short tail.
+        scrubber_.deactivate();
+        stretch_.end();
+        resynth_.end();
+    }
     if (stretch_.active()) // the stretcher stays with the voice; its next 2 ms go to the stretch tail
     {
         const int left = main_.fadeLeft;
@@ -292,6 +317,9 @@ void TrackVoice::apply(const Event& e) noexcept
     }
     handOffToTail(e.tailGain);
     resynth_.end();
+    lastMainSample_ = {};
+    scratchFadeLeft_ = 0;
+    resumeStretch_ = false;
     note_ = e.params;
     mod_[static_cast<std::size_t>(ModSource::Note)] = e.modCents;
     ended_ = false;
@@ -322,6 +350,49 @@ void TrackVoice::apply(const Event& e) noexcept
     beginHead(main_, sample_, note_.region, step, quality_);
     if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
         resynth_.begin(playMode_, main_);
+    if (scratchInput_.active)
+        updateScratch(); // a note triggered while the strip is already touched
+}
+
+void TrackVoice::setScratch(bool active, float pos01, bool contact, bool hold, bool direct) noexcept
+{
+    if (! active && ! scratchInput_.active)
+        return;
+    scratchInput_ = {pos01, active, contact, hold, direct};
+    if (active)
+        updateScratch();
+    else if (scrubber_.active())
+    {
+        scrubber_.deactivate();
+        fadeScratchTransition();
+        // Restart MASTER TEMPO from the scrubbed head using the same per-block priming budget as a new note.
+        resumeStretch_ = resumeStretch_ || stretch_.active();
+        stretch_.end();
+        if (resynth_.active())
+            resynth_.begin(playMode_, main_);
+        main_.finished = false;
+    }
+}
+
+void TrackVoice::updateScratch() noexcept
+{
+    if (! main_.active || main_.buf == nullptr)
+        return;
+    if (! scrubber_.active())
+    {
+        const Region r = note_.region.clamp(main_.buf->frames);
+        const Fixed position = main_.dir > 0 ? main_.d : -main_.d;
+        scrubber_.reset(kernels::fromFixed(position), base::toDouble(r.start), base::toDouble(r.end()), main_.loop);
+        fadeScratchTransition();
+    }
+    const auto law = scratchInput_.direct ? dsp::stretch::ScrubLaw::Direct : dsp::stretch::ScrubLaw::Velocity;
+    scrubber_.updateStrip(scratchInput_.position, scratchInput_.contact, scratchInput_.hold, law);
+}
+
+void TrackVoice::fadeScratchTransition() noexcept
+{
+    scratchFadeFrom_ = lastMainSample_;
+    scratchFadeLeft_ = kScratchFadeFrames;
 }
 
 void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from, int to) noexcept
@@ -334,16 +405,39 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
     if (main_.active)
     {
         const int m = main_.fadeLeft > 0 && main_.fadeLeft < n ? main_.fadeLeft : n;
-        const bool stretched = stretch_.active(), resynth = resynth_.active();
+        const bool scratching = scrubber_.active() && main_.buf != nullptr;
+        const bool stretched = ! scratching && stretch_.active();
+        const bool resynth = ! scratching && resynth_.active();
         bool drained = false;
-        if (stretched) // the head feeds the stretcher; the region ends when its output has played out
+        if (scratching)
+        {
+            scrubber_.render(*main_.buf, d[0], d[1], m);
+            const Fixed posFx = kernels::toFixed(scrubber_.positionFrames());
+            main_.d = main_.dir > 0 ? posFx : -posFx;
+            main_.finished = false;
+        }
+        else if (stretched) // the head feeds the stretcher; the region ends when its output has played out
             drained = stretch_.render(main_, d, m, scratchB);
         else if (resynth) // GRAIN: the head only moves, the cloud is the sound; WAVE: the oscillator
             drained = resynth_.render(main_, note_, d, m);
         else
             renderHead(main_, d, m, scratchB); // a fade ending inside the range: applyGain zeroes the rest
+        for (int i = 0; i < m && scratchFadeLeft_ > 0; ++i, --scratchFadeLeft_)
+        {
+            constexpr float step = 1.0f / static_cast<float>(kScratchFadeFrames);
+            const float old = static_cast<float>(scratchFadeLeft_) * step;
+            for (std::size_t c = 0; c < lastMainSample_.size(); ++c)
+                d[c][i] += (scratchFadeFrom_[c] - d[c][i]) * old;
+        }
+        lastMainSample_ = {d[0][m - 1], d[1][m - 1]};
         applyGain(main_, d, n);
-        if (main_.active && (stretched || resynth ? drained : main_.finished))
+        if (! main_.active && scratching)
+        {
+            scrubber_.deactivate();
+            stretch_.end();
+            resynth_.end();
+        }
+        if (main_.active && ! scratching && (stretched || resynth ? drained : main_.finished))
         {
             ended_ = true;
             endHead(main_);
@@ -383,8 +477,16 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR) no
         deferred_ = false;
         apply(e);
     }
-    if (main_.active) // block-start pitch: one exp2f when the cents changed (OFF), tempo / stretcher ratios
-        updateRate();
+    if (main_.active)
+    {
+        if (resumeStretch_ && ! scratchInput_.active)
+        {
+            const auto result = stretch_.begin(stretch_.plan(StretchMode::MasterTempo, totalCents(), main_.buf));
+            resumeStretch_ = result == stretch::VoiceStretch::Start::Deferred;
+        }
+        if (! resumeStretch_)
+            updateRate(); // while waiting for a grant, the raw head keeps playing
+    }
     int from = 0;
     for (int i = 0; i < numEvents_; ++i)
     {

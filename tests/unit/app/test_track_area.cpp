@@ -1320,6 +1320,19 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     CHECK(v->starts[0] == coarse);
     CHECK(v->starts[1] == coarse + (frames - coarse) / 8);
     CHECK(a.bus.project().scenes[0].tracks[0].slices.gridStart == coarse);
+
+    REQUIRE(a.cmd("slice.selectPad", 2));
+    draw.clear();
+    shell.frame(draw, 1010);
+    CHECK(shell.strip().model().columns[5].valueText == "AUTO");
+    shell.dispatch({Turn, Knob6, 2}, 1011);
+    v = a.view<gui::screens::SliceView>("slices");
+    CHECK(v->lastPadSlice == 2);
+    CHECK(v->colours[2] == 1);
+    CHECK(v->colourOverrides == (std::uint64_t {1} << 2));
+    REQUIRE(a.bus.undo());
+    CHECK(a.view<gui::screens::SliceView>("slices")->colourOverrides == 0);
+    CHECK_FALSE(a.cmd("slice.selectPad", 8)); // unassigned pad
 }
 
 TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")

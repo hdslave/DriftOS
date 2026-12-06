@@ -195,6 +195,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   START and 4 END move its lines (1/128 of the view a detent, SHIFT one frame). A touch on the selected line holds it
   in place; drag to move it. **AUTO SLICE** in EDIT SLICES cuts again with the CHOP settings between slice 1's start
   and the end.
+- **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. On SET SLICE, select a slice
+  with knob 1 or hit its pad, then turn knob 6 for PAD COLOR. AUTO cycles the palette in slice order.
+  Colors are saved in the project and follow the slice when cuts are moved.
+- **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
+  move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
+  UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
+  chooses held pads, the selected track or all tracks. XFADER and XY FX take priority when assigned to the strip.
 - **Aftertouch feel** from tristantinus's SP-16 APP, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
   FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
   UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a

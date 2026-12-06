@@ -119,6 +119,7 @@ bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const Samp
     slices.gridCount = 1;
     slices.gridStart = 0;
     slices.grids.clear();
+    slices.colours.clear();
     int first = -1, count = 0;
     for (int i = 0; i < points.count; ++i)
     {
@@ -132,6 +133,11 @@ bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const Samp
         }
         else
             slices.grids.insert(slices.grids.end(), {slice::kAddedTag, offset});
+        if (const int colour = slice::colourOverride(now.slices, i); colour >= 0)
+        {
+            slices.colours.resize(static_cast<std::size_t>(count), -1);
+            slices.colours.back() = colour;
+        }
     }
     if (slices.padOffset)
         *slices.padOffset = std::clamp(*slices.padOffset - std::max(first, 0), 0, std::max(count - base::kPads, 0));

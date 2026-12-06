@@ -48,6 +48,7 @@ public:
     virtual bool stepKeyEdited(int /*key*/) const { return false; }
     // A pad hit for the screen's track tiles (HOME's flash).
     virtual void trackHit(int /*track0*/, double /*nowMs*/) {}
+    virtual void slicePadHit(int /*pad0*/) {}
     virtual bool showing(Destination) const = 0;
     virtual void open(Destination) = 0;
     virtual void back() = 0;

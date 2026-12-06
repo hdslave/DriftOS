@@ -37,6 +37,7 @@ UtilitySync::Config UtilitySync::wanted() const
     }
     c.atAttackMs = model::aftertouch::attackMs(static_cast<int>(std::lround(settings_.get("pads.atAttack", 0))));
     c.applyTo = static_cast<int>(std::lround(settings_.get("ribbon.applyTo", model::ribbon::kDefaultApplyTo)));
+    c.scratchDirect = settings_.get("ribbon.scratchLaw", 0) >= 0.5f;
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
     return c;
@@ -68,6 +69,8 @@ void UtilitySync::frame()
         }
     if (all || c.applyTo != old.applyTo)
         post(ControlId::RibbonApplyTo, static_cast<float>(c.applyTo));
+    if (all || c.scratchDirect != old.scratchDirect)
+        post(ControlId::RibbonScratchLaw, 0, c.scratchDirect);
     if (all || c.metronomeVolume != old.metronomeVolume)
         post(ControlId::MetronomeVolume, static_cast<float>(c.metronomeVolume));
     if (all || c.restartLfos != old.restartLfos)

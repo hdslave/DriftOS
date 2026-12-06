@@ -225,6 +225,12 @@ void PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
         break;
     case PadMode::Mute: perf_.toggleMute(perf_.currentScene(), pad); break;
     case PadMode::Slice:
+        if (perf_.padPress(pad, velocity) > 0)
+        {
+            hit(shell_.selectedTrack(), pad, nowMs);
+            shell_.slicePadHit(pad);
+        }
+        break;
     case PadMode::Scale:
         if (perf_.padPress(pad, velocity) > 0)
             hit(shell_.selectedTrack(), pad, nowMs);

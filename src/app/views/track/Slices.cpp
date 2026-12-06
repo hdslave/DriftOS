@@ -7,6 +7,7 @@
 
 #include "domain/SliceEdits.h"
 #include "dsp/SampleBuffer.h"
+#include "edit/CommandBus.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "model/Project.h"
 
@@ -23,6 +24,10 @@ struct SlicesPart
     Shared& sh;
     gui::screens::SliceView view;
     std::array<std::int64_t, domain::slice::kMaxSlices> starts {};
+    model::SliceSettings viewedSettings;
+    std::int64_t viewedFrames = -1;
+    int hitScene = -1, hitTrack = -1, hitSlice = -1;
+    std::uint64_t hitSerial = 0, hitGeneration = 0;
 
     const model::SliceSettings& settings(int track) const noexcept
     {
@@ -42,14 +47,27 @@ struct SlicesPart
         const int t = sh.track();
         const auto& s = settings(t);
         const auto n = frames(t);
+        const auto hit = hitScene == sh.scene() && hitTrack == t && hitGeneration == sh.bus().generation()
+                             ? hitSerial : 0;
+        // SET SLICE and the panel lamps share this view. Leave a steady grid alone between frames.
+        if (viewedFrames == n && view.hitSerial == hit && viewedSettings == s)
+            return &view;
+        viewedFrames = n;
+        viewedSettings = s;
         const auto pts = domain::slice::slicePoints(s, n);
         view = {};
         view.gridCount = domain::slice::gridCountOf(s);
         view.customPoints = s.gridStart != 0;
+        view.hitSerial = hit;
+        if (hit != 0 && hitSlice < pts.count)
+            view.lastPadSlice = hitSlice;
         for (int i = 0; i < pts.count; ++i)
         {
             const auto& p = pts.point[static_cast<std::size_t>(i)];
             starts[static_cast<std::size_t>(i)] = p.frame;
+            view.colours[static_cast<std::size_t>(i)] = static_cast<std::int8_t>(domain::slice::sliceColour(s, i));
+            if (domain::slice::colourOverride(s, i) >= 0)
+                view.colourOverrides |= std::uint64_t {1} << i;
             if (p.grid < 0 || p.moved)
             {
                 view.edited |= std::uint64_t {1} << i;
@@ -65,6 +83,22 @@ struct SlicesPart
         view.lastArea = area.last;
         view.areaStride = area.stride;
         return &view;
+    }
+
+    bool selectPad(int pad)
+    {
+        if (pad < 0 || pad >= base::kPads)
+            return false;
+        const auto* v = fill();
+        const int index = v->area * v->areaStride + pad;
+        if (static_cast<std::size_t>(index) >= v->starts.size())
+            return false;
+        hitScene = sh.scene();
+        hitTrack = sh.track();
+        hitSlice = index;
+        hitGeneration = sh.bus().generation();
+        ++hitSerial;
+        return true;
     }
 
     bool move(const gui::UiCommand& c, bool fine)
@@ -94,6 +128,11 @@ void registerSlices(UiRouter& r, Shared& sh)
     r.addCommand("slice.area", [part](const gui::UiCommand& c) {
         const int t = c.a & (base::kTracks - 1);
         return domain::slice::setArea(part->sh.bus(), part->sh.scene(), t, c.b, part->frames(t));
+    });
+    r.addCommand("slice.selectPad", [part](const gui::UiCommand& c) { return part->selectPad(c.a); });
+    r.addCommand("slice.setColour", [part](const gui::UiCommand& c) {
+        const int t = c.a & (base::kTracks - 1);
+        return domain::slice::setSliceColour(part->sh.bus(), part->sh.scene(), t, c.b, c.c, part->frames(t));
     });
     r.addCommand("slice.setCount", [part](const gui::UiCommand& c) {
         const int t = c.a & (base::kTracks - 1);

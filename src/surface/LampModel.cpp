@@ -43,7 +43,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     m.sceneMode = km == KeyMode::Scene || km == KeyMode::ScenePatterns;
     m.patternMode = km == KeyMode::Pattern || km == KeyMode::Length;
     m.hold = perf_.stripHold();
-    m.stripMode = static_cast<StripMode>(perf_.stripMode());
+    m.stripMode = static_cast<StripMode>(std::clamp(perf_.stripMode(), 0, static_cast<int>(StripMode::Scratch)));
     m.afsActive = feed.afsActive;
     m.over = feed.afsOver;
     modeLamps(m, f);
@@ -77,6 +77,13 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.anySolo = anySolo;
         if (mode == LampPadMode::Scale)
             p.root = perf_.scaleRoot(scene, selected, pad);
+        else if (mode == LampPadMode::Slice)
+        {
+            const auto colour = feed.sliceColours[static_cast<std::size_t>(pad)];
+            p.inSlices = colour.has_value();
+            if (colour)
+                p.rgb = ledColour(*colour);
+        }
         f[hal::pad(pad + 1)] = padLamp(mode, p);
         const auto bit = 1u << track;
         if (pads_.latching() && (pads_.latchPicked() & bit) != 0) // mute latch: picked in the open gesture

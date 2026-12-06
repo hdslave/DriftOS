@@ -64,6 +64,7 @@ struct SliceSettings // SliceData
     int gridCount = 16;
     int windowOffset = 0;              // native AREA, in pages of 16 pads
     std::optional<int> padOffset {};   // stock AREA, in slices
+    std::vector<std::int64_t> colours {}; // per-slice overrides (−1 = automatic palette)
     std::int64_t gridStart = 0;        // grid origin after re-slicing from a moved first cut
     Unknown unknown {};
     friend bool operator== (const SliceSettings&, const SliceSettings&) = default;
