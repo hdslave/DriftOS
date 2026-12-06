@@ -367,6 +367,19 @@ Plug-ins and their presets can stay in the shared `Plugins/` and `Presets/Plugin
 older stick layout, copy `freesp16-data/freesp16/Plugins/` and `freesp16-data/freesp16/Presets/Plugins/` to
 those shared locations.
 
+### Experimental DSP helper
+
+On the SP-16, the track render helper defaults to on when its DSP role is pinned. Set `dsp_threads=0`
+to render on one core. To try the experimental cost-based split on internal audio, set `dsp_threads=1`
+and `dsp_adaptive=1` in `hdslaveos-sp16.conf` and relaunch the app.
+The adaptive split activates only when the audio and helper threads get their separate cores and real-time
+priorities. Hosted plug-ins, the analog filter track, SEND, and MASTER run on the audio thread.
+
+Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
+MAIN queue depth before writes, capture gaps, auxiliary output drops, and the number of tracks
+actually rendered by the helper. Diagnostics can also run with the helper off. Use the same
+project and negotiated codec buffer for both runs. See the [core 3 hardware test notes](docs/core3-ab.md).
+
 ## Install CLAP plug-ins
 
 Stick packages built from this revision install the four SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.

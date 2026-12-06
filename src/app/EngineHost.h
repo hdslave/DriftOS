@@ -44,7 +44,6 @@ public:
     EngineHost(int outputChannels, int inputChannels, double rate, ChannelMap map = ChannelMap::Desktop,
                int externalLoopLatency = 0);
     ~EngineHost() override;
-    bool startHelper(const base::threads::ThreadMap& map);
 
     engine::Engine& engine() noexcept { return *engine_; }
     engine::bridge::EngineBridge& bridge() noexcept { return *bridge_; }
@@ -73,6 +72,12 @@ public:
         returnPair_.store(unit_ ? 0 : std::max(returnPair, 0), std::memory_order_relaxed);
     }
 
+    // Startup only. Stop the audio device before detaching or destroying the helper.
+    bool startDspHelper(const base::threads::ThreadMap& map, bool adaptive, bool timing);
+    void stopDspHelper() noexcept;
+    void reportDspTiming() const noexcept; // after audio stops
+    void audioThreadReady(bool qualified) noexcept override;
+
     // hal::AudioCallback
     void prepare(const hal::AudioFormat& format) override;
     void process(const hal::AudioIO& io) noexcept override;
@@ -82,9 +87,12 @@ private:
     std::unique_ptr<engine::bridge::EngineBridge> bridge_;
     std::unique_ptr<domain::EngineSync> sync_;
     std::unique_ptr<domain::PadTriggers> triggers_;
+    std::unique_ptr<engine::parallel::ForkJoin> dsp_;
+    base::os::Thread dspThread_;
+    std::atomic<int> dspScheduling_ {0}; // 0 pending, 1 granted, -1 refused
+    bool dspAdaptive_ = false;
+    bool dspInUse_ = false; // written by the device before the first callback, read after join
     bool padsDirect_ = false;
-    engine::parallel::ForkJoin forkJoin_;
-    base::os::Thread helper_;
     std::array<std::array<float, engine::Engine::kMaxPeriod>, engine::kDirectChannels> directOut_{};
     std::array<float*, engine::Engine::kOutputs> out_ {};
     std::array<const float*, engine::Engine::kInputs> in_ {};

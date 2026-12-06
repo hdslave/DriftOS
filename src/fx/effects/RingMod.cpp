@@ -1,6 +1,8 @@
 // RING MOD — see RingMod.h. Ported from tristantinus's SP-16 APP.
 #include "fx/effects/RingMod.h"
 
+#include "base/NearMath.h"
+
 #include "dsp/kernels/modlfo_kernels.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
@@ -80,7 +82,7 @@ void RingMod::process(float* left, float* right, const ProcessContext& ctx) noex
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         lph_ += lInc * static_cast<float>(kCtl);
-        lph_ -= std::floor(lph_);
+        lph_ -= base::floorExact(lph_);
         const float inc = f0_ * std::exp2(wob * 2.0f * dsp::modlfo::sinCycle(lph_)) / fs; // ±2 octaves at DEPTH 100
         float ph = ph_;
         for (int i = s; i < s + kCtl; ++i)

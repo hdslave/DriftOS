@@ -17,6 +17,7 @@
 // Real-time: everything but attach() is noexcept and allocation-free.
 #pragma once
 
+#include "base/NearMath.h"
 #include "engine/voice/VoiceHead.h"
 #include "engine/voice/stretch/StretchMode.h"
 
@@ -93,6 +94,14 @@ private:
     int lane_ = 0;
     int grants_ = -1; // primed starts granted this block (−1 = take them from the bank, StretcherBank::tryPrime)
     double projectBpm_ = kDefaultBpm;
+    struct PlanKey // everything planFor() is given
+    {
+        StretchMode mode = StretchMode::Off;
+        double projectBpm = 0.0, sampleBpm = 0.0;
+        float cents = 0.0f;
+        friend bool operator== (const PlanKey&, const PlanKey&) = default;
+    };
+    base::Memo<PlanKey, StretchPlan> plan_;
     float sampleBpm_ = 0.0f;
     const SampleBuffer* estimatedFor_ = nullptr;
     double estimatedBpm_ = 0.0;

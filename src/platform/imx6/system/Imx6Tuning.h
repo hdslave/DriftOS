@@ -1,7 +1,7 @@
 // The unit's system tuning (plan §7.1): the unit's core map (audio alone on core 1, the engine's helpers on core 3, the
 // control threads on core 2, UI and render on core 0), the core mask widened (the boot scripts start us on core 0),
 // the interrupts placed beside their threads (io/IrqPlan.h), the panel's and the strip's transfer kthreads moved to the
-// control core once they exist, memory locked. restore() puts every interrupt back on core 0.
+// control core once they exist, memory locked. restore() gives every moved interrupt back the cores it had.
 //
 // Settings: realtime=off, thread_map=…, irq_pinning=0 (leave the interrupts alone), lock_memory=0.
 #pragma once
@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace platform::imx6
@@ -31,6 +32,6 @@ public:
 private:
     hal::PlatformSettings settings_;
     std::string proc_;
-    std::vector<int> movedIrqs_;
+    std::vector<std::pair<int, std::string>> movedIrqs_; // the interrupt and its smp_affinity before the move
 };
 } // namespace platform::imx6

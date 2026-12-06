@@ -1,6 +1,9 @@
 // TIME STRETCH WAVE's table builder and oscillator (WaveTable.h): ported from tristantinus's SP-16 APP, its own code.
 #include "engine/voice/wave/WaveTable.h"
 
+#include "base/IntMath.h"
+#include "base/NearMath.h"
+#include "base/simd/F32x4.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -90,6 +93,13 @@ inline int shiftOf(int level) noexcept
         --sh;
     return sh;
 }
+} // namespace
+
+namespace wavek
+{
+namespace
+{
+constexpr float kFrac = 1.0f / 65536.0f; // the phase's 16 fraction bits below the table index
 
 inline float hermite(const float* x, std::uint32_t k, float f) noexcept
 {
@@ -100,12 +110,48 @@ inline float hermite(const float* x, std::uint32_t k, float f) noexcept
     return ((c3 * f + c2) * f + c1) * f + x0;
 }
 
-// One oscillator over one frame pair: out[i] += w · lerp(A, B, b) from phase `ph` (not advanced here).
+using base::simd::F32x4;
+using base::simd::I32x4;
+
+// hermite() at four phases: rows are the taps x[k − 1 … k + 2] of each lane; transposed, row m holds tap m of every
+// lane. The same operations in the same order as the scalar one.
+APP_ALWAYS_INLINE F32x4 hermite4(const float* x, const std::uint32_t (&k)[4], F32x4 f) noexcept
+{
+    F32x4 xm = F32x4::load(x + k[0] - 1), x0 = F32x4::load(x + k[1] - 1);
+    F32x4 x1 = F32x4::load(x + k[2] - 1), x2 = F32x4::load(x + k[3] - 1);
+    base::simd::transpose4(xm, x0, x1, x2);
+    const F32x4 c1 = (x1 - xm) * 0.5f;
+    const F32x4 c2 = xm - x0 * 2.5f + x1 * 2.0f - x2 * 0.5f;
+    const F32x4 c3 = (x2 - xm) * 0.5f + (x0 - x1) * 1.5f;
+    return ((c3 * f + c2) * f + c1) * f + x0;
+}
+
+// g[i] = the reference's running value before frame i: v, v + d, (v + d) + d, … One rounded add per frame, so a ramp
+// is laid out frame by frame; a steady value (d = 0) is v, then v + d for every later frame.
+inline void runningValue(float* g, int n, float v, float d) noexcept
+{
+    if (d == 0.0f)
+    {
+        const F32x4 rest = F32x4::splat(v + d);
+        for (int i = 0; i < n; i += 4)
+            rest.store(g + i);
+        g[0] = v;
+        return;
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        g[i] = v;
+        v += d;
+    }
+}
+} // namespace
+
+namespace scalar
+{
 void tap(const float* a, const float* b, int sh, std::uint32_t ph, std::uint32_t inc, float blend, float dBlend,
          float w, float dw, float* out, int n) noexcept
 {
     const int fs = sh - 16;
-    constexpr float kFrac = 1.0f / 65536.0f;
     if (a == b || (blend == 0.0f && dBlend == 0.0f))
     {
         for (int i = 0; i < n; ++i)
@@ -129,7 +175,79 @@ void tap(const float* a, const float* b, int sh, std::uint32_t ph, std::uint32_t
         w += dw;
     }
 }
-} // namespace
+
+void spread(const float* oscA, const float* oscB, float nearGain, float farGain, float* outL, float* outR,
+            int n) noexcept
+{
+    for (int i = 0; i < n; ++i)
+    {
+        outL[i] = nearGain * oscA[i] + farGain * oscB[i];
+        outR[i] = farGain * oscA[i] + nearGain * oscB[i];
+    }
+}
+} // namespace scalar
+
+namespace vector
+{
+void tap(const float* a, const float* b, int sh, std::uint32_t ph, std::uint32_t inc, float blend, float dBlend,
+         float w, float dw, float* out, int n) noexcept
+{
+    if (n > kBlockFrames) // more than the block this is laid out for: the reference (no caller asks for it)
+    {
+        scalar::tap(a, b, sh, ph, inc, blend, dBlend, w, dw, out, n);
+        return;
+    }
+    if (n <= 0)
+        return;
+    const int fs = sh - 16;
+    const bool single = a == b || (blend == 0.0f && dBlend == 0.0f);
+    alignas(16) float wv[kBlockFrames], bv[kBlockFrames];
+    runningValue(wv, n, w, dw);
+    if (! single)
+        runningValue(bv, n, blend, dBlend);
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        const std::uint32_t p0 = ph + inc * static_cast<std::uint32_t>(i), p1 = p0 + inc, p2 = p1 + inc;
+        const std::uint32_t p3 = p2 + inc;
+        const std::uint32_t k[4] = {p0 >> sh, p1 >> sh, p2 >> sh, p3 >> sh};
+        const auto frac = [fs](std::uint32_t p) noexcept { return static_cast<int>((p >> fs) & 0xffffu); };
+        const F32x4 f = toFloat(I32x4::set(frac(p0), frac(p1), frac(p2), frac(p3))) * kFrac;
+        F32x4 x = hermite4(a, k, f);
+        if (! single)
+            x = x + (hermite4(b, k, f) - x) * F32x4::load(bv + i);
+        (F32x4::load(out + i) + F32x4::load(wv + i) * x).store(out + i);
+    }
+    for (; i < n; ++i)
+    {
+        const std::uint32_t p = ph + inc * static_cast<std::uint32_t>(i), k = p >> sh;
+        const float f = static_cast<float>((p >> fs) & 0xffffu) * kFrac;
+        float x = hermite(a, k, f);
+        if (! single)
+            x = x + (hermite(b, k, f) - x) * bv[i];
+        out[i] += wv[i] * x;
+    }
+}
+
+void spread(const float* oscA, const float* oscB, float nearGain, float farGain, float* outL, float* outR,
+            int n) noexcept
+{
+    const F32x4 vn = F32x4::splat(nearGain), vf = F32x4::splat(farGain);
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        const F32x4 va = F32x4::load(oscA + i), vb = F32x4::load(oscB + i);
+        (vn * va + vf * vb).store(outL + i);
+        (vf * va + vn * vb).store(outR + i);
+    }
+    for (; i < n; ++i)
+    {
+        outL[i] = nearGain * oscA[i] + farGain * oscB[i];
+        outR[i] = farGain * oscA[i] + nearGain * oscB[i];
+    }
+}
+} // namespace vector
+} // namespace wavek
 
 std::unique_ptr<WaveTable> build(const SampleBuffer* buf, std::int64_t start, std::int64_t length, int size)
 {
@@ -237,9 +355,11 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
     const float base = static_cast<float>(knobs[Position]) * (1.0f / 127.0f) * static_cast<float>(frames - 1);
     if (const int sc = knobs[Scan]; sc != 0)
     {
-        const float sweeps = 0.03f * std::exp2(static_cast<float>((sc < 0 ? -sc : sc) - 1) * (7.0f / 63.0f)) *
-                             (sc < 0 ? -1.0f : 1.0f);
-        scanOff_ = std::fmod(scanOff_ + sweeps * fN * static_cast<float>(n) / rate, fN);
+        const float sweeps = scanSweeps_.get(sc, [](int scan) noexcept { // one exp2 per SCAN value, not per block
+            return 0.03f * std::exp2(static_cast<float>((scan < 0 ? -scan : scan) - 1) * (7.0f / 63.0f)) *
+                   (scan < 0 ? -1.0f : 1.0f);
+        });
+        scanOff_ = base::fmodNear(scanOff_ + sweeps * fN * static_cast<float>(n) / rate, fN);
         if (scanOff_ < 0.0f)
             scanOff_ += fN;
     }
@@ -265,9 +385,9 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
             p += fN;
         int a = static_cast<int>(p);
         x = p - static_cast<float>(a);
-        a %= frames;
+        a = base::modNear(a, frames); // a % frames (a < 2 · frames: no division)
         fa = a;
-        fb = (a + 1) % frames;
+        fb = base::modNear(a + 1, frames);
         if (! wrap && a == frames - 1)
         {
             fb = a;
@@ -280,8 +400,10 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
     float c[2] = {cps, cps};
     if (dt > 0)
     {
-        const float cents = 25.0f * static_cast<float>(dt * dt) / (127.0f * 127.0f);
-        const float r = std::exp2(cents / 1200.0f);
+        const float r = detuneRatio_.get(dt, [](int detune) noexcept { // one exp2 per DETUNE value, not per block
+            const float cents = 25.0f * static_cast<float>(detune * detune) / (127.0f * 127.0f);
+            return std::exp2(cents / 1200.0f);
+        });
         c[0] = cps / r;
         c[1] = cps * r;
     }
@@ -310,16 +432,20 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
             if (same)
             {
                 const float b0 = shape(x0, morph), b1 = shape(x1, morph);
-                tap(t.level(fa0, lv), t.level(fb0, lv), sh, ph_[o], inc, b0, (b1 - b0) * inv, w0, dw, out, n);
+                wavek::vector::tap(t.level(fa0, lv), t.level(fb0, lv), sh, ph_[o], inc, b0, (b1 - b0) * inv, w0, dw,
+                                   out, n);
             }
             else if (nl == 1) // moved to another frame pair: crossfade the two
             {
-                tap(t.level(fa0, lv), t.level(fb0, lv), sh, ph_[o], inc, shape(x0, morph), 0.0f, 1.0f, -inv, out, n);
-                tap(t.level(fa1, lv), t.level(fb1, lv), sh, ph_[o], inc, shape(x1, morph), 0.0f, 0.0f, inv, out, n);
+                wavek::vector::tap(t.level(fa0, lv), t.level(fb0, lv), sh, ph_[o], inc, shape(x0, morph), 0.0f, 1.0f,
+                                   -inv, out, n);
+                wavek::vector::tap(t.level(fa1, lv), t.level(fb1, lv), sh, ph_[o], inc, shape(x1, morph), 0.0f, 0.0f,
+                                   inv, out, n);
             }
             else // both at once: the old pair on the old level → the new pair on the new level
-                tap(li == 0 ? t.level(fa0, lv) : t.level(fa1, lv), li == 0 ? t.level(fb0, lv) : t.level(fb1, lv), sh,
-                    ph_[o], inc, shape(li == 0 ? x0 : x1, morph), 0.0f, w0, dw, out, n);
+                wavek::vector::tap(li == 0 ? t.level(fa0, lv) : t.level(fa1, lv),
+                                   li == 0 ? t.level(fb0, lv) : t.level(fb1, lv), sh, ph_[o], inc,
+                                   shape(li == 0 ? x0 : x1, morph), 0.0f, w0, dw, out, n);
         }
         ph_[o] += inc * static_cast<std::uint32_t>(n);
     }
@@ -333,11 +459,7 @@ void WaveOsc::render(const WaveTable& t, const Knobs& knobs, float cps, float ra
         constexpr float kEqual = 0.7071f;
         const float spread = 0.5f * static_cast<float>(dt) / 127.0f;
         const float gn = kEqual, gf = kEqual * (1.0f - spread);
-        for (int i = 0; i < n; ++i)
-        {
-            outL[i] = gn * bufA[i] + gf * bufB[i];
-            outR[i] = gf * bufA[i] + gn * bufB[i];
-        }
+        wavek::vector::spread(bufA, bufB, gn, gf, outL, outR, n);
     }
     // TONE: two one-pole low-pass stages (12 dB / oct); 127 = off.
     const int tone = knobs[Tone];

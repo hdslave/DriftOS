@@ -69,6 +69,8 @@ public:
     // ---- state ----
     bool hasSample() const noexcept { return voice_.sample() != nullptr; }
     bool sounding() const noexcept { return voice_.active(); }
+    // Note starts queued for this block's render (the track sounds from this block on, though not active yet).
+    bool hasPendingStarts() const noexcept { return numStarts_ != 0; }
     float playPosition() const noexcept { return voice_.playPosition(); } // PlayheadFeed (PLY-045)
     voice::TrackVoice& voice() noexcept { return voice_; }
     const voice::TrackVoice& voice() const noexcept { return voice_; }

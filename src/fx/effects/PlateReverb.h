@@ -45,6 +45,9 @@ public:
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override; // kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
+    // The reference: the original's loop for every block. process() gives the same bits, four frames at a time
+    // whenever the lines are written and ROOM SIZE rests (tests/unit/fx/test_fx_platereverb.cpp).
+    void processScalar(float* left, float* right) noexcept;
 
     static float preDelayMs(float v) noexcept { return 80.0f * (v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v)); }
     static float feedbackOf(float decay01) noexcept; // tank feedback 0.25 … 0.95
@@ -83,6 +86,9 @@ private:
     void clear() noexcept;
     template <bool Guard> float runBlock(const float* inL, const float* inR, float* outL, float* outR, float fb,
                                          float dfb, bool gliding, float sc, float ds) noexcept;
+    float runBlockVector(const float* inL, const float* inR, float* outL, float* outR, float fb, float dfb) noexcept;
+    bool fourAtATime() const noexcept;
+    template <bool Vector> void run(float* left, float* right) noexcept;
 
     float fs_ = 44100.0f, k_ = 44100.0f / 29761.0f;
     float v_[base::kKnobs] = {0.0f, 0.5f, 0.5f, 0.3f, 0.8f, 0.0f}; // the original's defaults (k5 MIX is the shell's)

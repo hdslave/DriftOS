@@ -2,9 +2,11 @@
 // channel the recent peak — a period's peak at or above the hold raises it at once; a hold not raised for kHoldSeconds
 // then falls kFallDbPerSecond, down to the period's peak. Kept in the engine and advanced once per device period
 // (Engine::publishFeed): the UI only sees the last period's snapshot, so a transient between two UI frames would be
-// missed there. Audio thread; no allocation, one exp() per period.
+// missed there. Audio thread; no allocation, one exp() per change of the period's length (the same length gives the
+// same fall, so it is kept).
 #pragma once
 
+#include "base/NearMath.h"
 #include "engine/mix/Mixer.h"
 
 #include <cmath>
@@ -32,7 +34,8 @@ public:
     void period(const float (&peak)[kMeters][2], int frames) noexcept
     {
         const int n = frames > 0 ? frames : 0;
-        const auto fall = static_cast<float>(std::exp(lnFallPerFrame_ * n));
+        const float fall =
+            fall_.get(lnFallPerFrame_ * n, [](double x) noexcept { return static_cast<float>(std::exp(x)); });
         for (int k = 0; k < kMeters; ++k)
             for (int ch = 0; ch < 2; ++ch)
             {
@@ -65,5 +68,6 @@ private:
     Held held_[kMeters] {};
     int holdFrames_ = 96000; // lint-ok: kHoldSeconds at 48 kHz until setSampleRate
     double lnFallPerFrame_ = -20.0 / 20.0 * 2.302585092994046 / 48000.0; // lint-ok: the same default
+    base::Memo<double, float> fall_; // exp(key) as a float: the fall over a period, kept by its exponent
 };
 } // namespace engine::mix

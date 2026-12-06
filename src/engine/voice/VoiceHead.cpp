@@ -1,5 +1,7 @@
 #include "engine/voice/VoiceHead.h"
 
+#include "base/IntMath.h"
+
 #include <cstring>
 
 namespace engine::voice
@@ -10,13 +12,11 @@ using kernels::kOne;
 
 int channelsOf(const Head& h) noexcept { return h.buf->channels >= 2 ? 2 : 1; }
 
-// Frames until d reaches B (d < B), at most cap; 0 when d >= B.
+// Frames until d reaches B (d < B), at most cap; 0 when d >= B. (boundary − d + step − 1) / step, held to cap: a
+// 64-bit division only in the block the range ends in (base/IntMath.h).
 int framesUntil(Fixed d, Fixed boundary, Fixed step, int cap) noexcept
 {
-    if (d >= boundary)
-        return 0;
-    const Fixed q = (boundary - d + step - 1) / step;
-    return q > cap ? cap : static_cast<int>(q);
+    return base::stepsUntil(d, boundary, step, cap);
 }
 
 void setGeometry(Head& h, const Region& r) noexcept
@@ -49,7 +49,7 @@ void wrapLoop(Head& h) noexcept
     if (h.d >= h.loopEndD)
     {
         const Fixed base = h.loopEndD - h.loopLen;
-        h.d = base + (h.d - base) % h.loopLen;
+        h.d = base + base::modNear(h.d - base, h.loopLen); // (h.d − base) % h.loopLen: a pass on, one subtraction
     }
 }
 
@@ -105,7 +105,9 @@ void readConverted(const SampleBuffer& b, int ch, InterpolatorKind interp, Fixed
     const TapSpan taps = tapsOf(interp, unpitched);
     const Fixed magnitude = step < 0 ? -step : step;
     const std::int64_t room = kWindow - (taps.hi - taps.lo) - 2; // index span one pass may cover
-    const Fixed perPass = 1 + room * kOne / magnitude;           // (k − 1)·|step| ≤ room frames
+    // (k − 1)·|step| ≤ room frames: 1 + room / |step| of them, of which at most m are asked for. Held to m, that
+    // is m itself at every rate but the very fast ones, without the 64-bit division (base/IntMath.h).
+    const Fixed perPass = base::stepsWithin(room * kOne, magnitude, m);
     alignas(16) float window[2][kWindow];
     const float* src[2] = {window[0], window[1]};
     for (int done = 0; done < m;)
@@ -139,8 +141,8 @@ void readSeam(const Head& h, float* const out[2], float* const scratch[2], int o
 {
     readAt(h, h.d, out, offset, m);
     const Fixed zone = h.loopEndD - h.xfade;
-    const float w0 = static_cast<float>(static_cast<double>(h.d - zone) / static_cast<double>(h.xfade));
-    const float dw = static_cast<float>(static_cast<double>(h.step) / static_cast<double>(h.xfade));
+    const float w0 = static_cast<float>(base::toDouble(h.d - zone) / base::toDouble(h.xfade));
+    const float dw = static_cast<float>(base::toDouble(h.step) / base::toDouble(h.xfade));
     const int ch = channelsOf(h);
     if (h.xfadeSilent)
     {

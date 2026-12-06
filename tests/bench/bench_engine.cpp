@@ -4,6 +4,8 @@
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
+//                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks with new hits arriving in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
@@ -31,12 +33,14 @@
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/sources/SourceBank.h"
 #include "fx/EffectRegistryOrder.h"
+#include "model/Pattern.h"
 
 #include <algorithm>
 #include <array>
@@ -109,6 +113,20 @@ dsp::SampleBuffer* stereoSine()
         float* x = dsp::writableChannel(b, c);
         for (int i = 0; i < 44100; ++i)
             x[i] = 0.3f * std::sin(0.031f * static_cast<float>(i) + static_cast<float>(c));
+    }
+    return b;
+}
+
+// The same second of sound held as 16-bit integers, as most projects' samples are.
+dsp::SampleBuffer* stereoSine16()
+{
+    auto* b = dsp::allocateSampleBuffer(44100, 2, 44100.0, dsp::SampleFormat::Int16);
+    for (int c = 0; c < 2; ++c)
+    {
+        std::int16_t* x = dsp::writableInt16(b, c);
+        for (int i = 0; i < 44100; ++i)
+            x[i] = static_cast<std::int16_t>(
+                std::lround(9830.0f * std::sin(0.031f * static_cast<float>(i) + static_cast<float>(c))));
     }
     return b;
 }
@@ -201,6 +219,40 @@ BENCH(engine_16_voices, 111000)
     {
         engine::bridge::EngineBridge b(*e);
         voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+// A pattern playing 16 tracks of 16-bit samples: the sequencer's steps, the notes they start and the pitched reads
+// out of integer samples. The budget is engine_16_voices', until the unit measures this one.
+BENCH(engine_16_pattern_int16, 111000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine16();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        model::Pattern p;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            b.installSample(0, t, buf);
+            b.setParam(ParamId::PlaybackPitch, trackScope(t), static_cast<float>(t - 8));
+            for (int step = 0; step < 16; ++step)
+                if (step == 0 || (step + t) % (2 + t % 3) == 0) // the downbeat, then every 2nd, 3rd or 4th step
+                    p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+        }
+        b.installRaw(engine::bridge::InstallKind::Pattern, 0, 0, engine::seq::buildPattern(p),
+                     &engine::seq::destroyPattern);
+        b.setParam(ParamId::ProjectTempo, base::Scope::project(), 120.0f);
+        b.transport(engine::TransportCmd::Play);
+        for (int i = 0; i < 64; ++i) // the pattern in, every track's first note started
+            e->process(io.io);
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);

@@ -1,5 +1,7 @@
 #include "engine/voice/ResynthStage.h"
 
+#include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -70,7 +72,7 @@ wave::Knobs ResynthStage::waveKnobs(const PlaybackParams& note) const noexcept
             if (m.hasOverride || m.offset01 != 0.0f)
                 v = lo + m.apply(std::clamp((v - lo) / span, 0.0f, 1.0f)) * span;
         }
-        k[static_cast<std::size_t>(i)] = wave::clampKnob(i, static_cast<int>(std::lround(v)));
+        k[static_cast<std::size_t>(i)] = wave::clampKnob(i, static_cast<int>(base::lroundExact(v)));
     }
     return k;
 }
@@ -88,7 +90,7 @@ grain::Knobs ResynthStage::grainKnobs(const PlaybackParams& note) const noexcept
             if (m.hasOverride || m.offset01 != 0.0f)
                 v = lo + m.apply(std::clamp((v - lo) / span, 0.0f, 1.0f)) * span;
         }
-        k[static_cast<std::size_t>(i)] = grain::clampKnob(i, static_cast<int>(std::lround(v)));
+        k[static_cast<std::size_t>(i)] = grain::clampKnob(i, static_cast<int>(base::lroundExact(v)));
     }
     return k;
 }
@@ -202,21 +204,21 @@ void ResynthStage::marks(ResynthMarks& out, std::int64_t frames) const noexcept
     out.head = out.band0 = out.band1 = -1.0f;
     if (frames <= 0)
         return;
-    const double scale = 1.0 / static_cast<double>(frames);
+    const double scale = 1.0 / base::toDouble(frames);
     if (mode_ == StretchMode::Wave)
     {
         const float p = osc_.position();
         if (table_ == nullptr || table_->frames <= 0 || p < 0.0f)
             return;
         // The table position across the frames' starts, and the frame nearest it (the one MORPH 0 plays).
-        const int n = table_->frames, a = std::min(static_cast<int>(p), n - 1), near = static_cast<int>(p + 0.5f) % n;
-        const double at = static_cast<double>(table_->frameStart(a)) +
+        const int n = table_->frames, a = std::min(static_cast<int>(p), n - 1), near = base::modNear(static_cast<int>(p + 0.5f), n);
+        const double at = base::toDouble(table_->frameStart(a)) +
                           static_cast<double>(p - static_cast<float>(a)) *
-                              static_cast<double>((a + 1 < n ? table_->frameStart(a + 1) : table_->frameStart(a) + table_->frameLength) -
-                                                  table_->frameStart(a));
+                              base::toDouble((a + 1 < n ? table_->frameStart(a + 1) : table_->frameStart(a) + table_->frameLength) -
+                                             table_->frameStart(a));
         out.head = static_cast<float>(at * scale);
-        out.band0 = static_cast<float>(static_cast<double>(table_->frameStart(near)) * scale);
-        out.band1 = static_cast<float>(static_cast<double>(table_->frameStart(near) + table_->frameLength) * scale);
+        out.band0 = static_cast<float>(base::toDouble(table_->frameStart(near)) * scale);
+        out.band1 = static_cast<float>(base::toDouble(table_->frameStart(near) + table_->frameLength) * scale);
         return;
     }
     if (mode_ != StretchMode::Grain)

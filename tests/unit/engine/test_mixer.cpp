@@ -412,6 +412,7 @@ TEST_CASE("mixer.realtime: 16 strips with ramps, hooks, limiter and meters never
     rig.hooks.masterFx = &fx;
     rig.m().setGlobal(GlobalParam::MasterLimiter, 1.0f);
     mixertest::Noise noise;
+    const auto before = base::rt::violationCount(); // not zero when a test before this one counted some on purpose
     {
         base::rt::ScopedRealtimeThread rt;
         for (int blk = 0; blk < 64; ++blk)
@@ -424,7 +425,9 @@ TEST_CASE("mixer.realtime: 16 strips with ramps, hooks, limiter and meters never
         }
     }
 #if APP_RT_CHECKS
-    CHECK(base::rt::violationCount() == 0);
+    CHECK(base::rt::violationCount() == before);
+#else
+    (void) before;
 #endif
     for (int i = 0; i < kN; ++i)
         CHECK(std::isfinite(rig.b->master.l[i]));

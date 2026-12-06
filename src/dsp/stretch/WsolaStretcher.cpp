@@ -9,6 +9,89 @@ namespace dsp::stretch
 {
 namespace k = kernels;
 
+namespace wsola
+{
+namespace
+{
+// Run: every candidate's correlation from one kernels::dotRun call per pass. Not Run: one kernels::dot per candidate.
+template <bool Run>
+int search(const float* t, const float* r, int overlap, int delta, int step, const Scratch& x) noexcept
+{
+    const int span = 2 * delta + overlap;
+    // Coarse pass on the 2× decimated mid signal.
+    float* rd = x.regionD;
+    float* td = x.tmplD;
+    const int halfSpan = span / 2, halfOverlap = overlap / 2;
+    for (int i = 0; i < halfSpan; ++i)
+        rd[i] = r[2 * i] + r[2 * i + 1];
+    for (int i = 0; i < halfOverlap; ++i)
+        td[i] = t[2 * i] + t[2 * i + 1];
+    double* ed = x.energyD;
+    ed[0] = 0.0;
+    for (int i = 0; i < halfSpan; ++i)
+        ed[i + 1] = ed[i] + static_cast<double>(rd[i]) * static_cast<double>(rd[i]);
+    const double eps = 1.0e-9 * overlap;
+    // The candidates d = −delta + m·step read the decimated region from m·step/2: a run of offsets step/2 apart
+    // (step is even: 4 or 8).
+    const bool coarseRun = Run && step % 2 == 0;
+    if (coarseRun)
+        k::dotRun(rd, step / 2, td, halfOverlap, x.corr, 2 * delta / step + 1);
+    auto coarseDot = [&](int d) { return k::dot(rd + (d + delta) / 2, td, halfOverlap); };
+    auto coarseScore = [&](int d, float correlation)
+    {
+        const int off = (d + delta) / 2;
+        const double c = static_cast<double>(correlation);
+        return c * std::fabs(c) / (ed[off + halfOverlap] - ed[off] + eps);
+    };
+    int best = 0;
+    double bestScore = coarseScore(0, coarseDot(0));
+    int m = 0; // the candidate's place in the run (counted, not divided out: a division is a library call on the unit)
+    for (int d = -delta; d <= delta; d += step, ++m)
+    {
+        const double s = coarseScore(d, coarseRun ? x.corr[m] : coarseDot(d));
+        if (s > bestScore)
+        {
+            bestScore = s;
+            best = d;
+        }
+    }
+    // Fine pass at full resolution around the coarse winner.
+    double* e = x.energy;
+    e[0] = 0.0;
+    for (int i = 0; i < span; ++i)
+        e[i + 1] = e[i] + static_cast<double>(r[i]) * static_cast<double>(r[i]);
+    const int lo = std::max(-delta, best - step + 1), hi = std::min(delta, best + step - 1);
+    if (Run)
+        k::dotRun(r + lo + delta, 1, t, overlap, x.corr, hi - lo + 1);
+    int fine = best;
+    double fineScore = -1.0e300;
+    for (int d = lo; d <= hi; ++d)
+    {
+        const int off = d + delta;
+        const double c = static_cast<double>(Run ? x.corr[d - lo] : k::dot(r + off, t, overlap));
+        const double s = c * std::fabs(c) / (e[off + overlap] - e[off] + eps);
+        if (s > fineScore)
+        {
+            fineScore = s;
+            fine = d;
+        }
+    }
+    return fine;
+}
+} // namespace
+
+int bestOffset(const float* tmpl, const float* region, int overlap, int delta, int step, const Scratch& s) noexcept
+{
+    return search<true>(tmpl, region, overlap, delta, step, s);
+}
+
+int bestOffsetDirect(const float* tmpl, const float* region, int overlap, int delta, int step,
+                     const Scratch& s) noexcept
+{
+    return search<false>(tmpl, region, overlap, delta, step, s);
+}
+} // namespace wsola
+
 std::unique_ptr<TimeStretcher> WsolaStretcher::make()
 {
     return std::make_unique<WsolaStretcher>(); // rt-ok: factory, message thread (StretcherBank::build)
@@ -35,6 +118,11 @@ void WsolaStretcher::allocateCore(int)
     tmplD_.assign(static_cast<std::size_t>(overlap / 2), 0.0f);
     energy_.assign(static_cast<std::size_t>(span + 1), 0.0);
     energyD_.assign(static_cast<std::size_t>(span / 2 + 1), 0.0);
+    // Tier 0 has the most coarse candidates, tier 1 the widest fine pass.
+    const Geometry cheap = geometryFor(1, sampleRate());
+    corr_.assign(static_cast<std::size_t>(std::max(wsola::corrSize(g.search, stepFor(0)),
+                                                   wsola::corrSize(cheap.search, stepFor(1)))),
+                 0.0f);
 }
 
 void WsolaStretcher::resetCore() noexcept { prevActual_ = 0; }
@@ -66,57 +154,11 @@ void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
             const int span = 2 * delta + overlap;
             float* r = region_.data();
             readMid(anaStart - delta, span, r);
-            // Coarse pass on the 2× decimated mid signal.
-            float* rd = regionD_.data();
-            float* td = tmplD_.data();
-            const int halfSpan = span / 2, halfOverlap = overlap / 2;
-            for (int i = 0; i < halfSpan; ++i)
-                rd[i] = r[2 * i] + r[2 * i + 1];
-            for (int i = 0; i < halfOverlap; ++i)
-                td[i] = t[2 * i] + t[2 * i + 1];
-            double* ed = energyD_.data();
-            ed[0] = 0.0;
-            for (int i = 0; i < halfSpan; ++i)
-                ed[i + 1] = ed[i] + static_cast<double>(rd[i]) * static_cast<double>(rd[i]);
-            const double eps = 1.0e-9 * overlap;
+            const wsola::Scratch scratch {regionD_.data(), tmplD_.data(), energyD_.data(), energy_.data(),
+                                          corr_.data()};
             const int step = coarseStep();
-            auto coarseScore = [&](int d)
-            {
-                const int off = (d + delta) / 2;
-                const double c = static_cast<double>(k::dot(rd + off, td, halfOverlap));
-                return c * std::fabs(c) / (ed[off + halfOverlap] - ed[off] + eps);
-            };
-            int best = 0;
-            double bestScore = coarseScore(0);
-            for (int d = -delta; d <= delta; d += step)
-            {
-                const double s = coarseScore(d);
-                if (s > bestScore)
-                {
-                    bestScore = s;
-                    best = d;
-                }
-            }
-            // Fine pass at full resolution around the coarse winner.
-            double* e = energy_.data();
-            e[0] = 0.0;
-            for (int i = 0; i < span; ++i)
-                e[i + 1] = e[i] + static_cast<double>(r[i]) * static_cast<double>(r[i]);
-            const int lo = std::max(-delta, best - step + 1), hi = std::min(delta, best + step - 1);
-            int fine = best;
-            double fineScore = -1.0e300;
-            for (int d = lo; d <= hi; ++d)
-            {
-                const int off = d + delta;
-                const double c = static_cast<double>(k::dot(r + off, t, overlap));
-                const double s = c * std::fabs(c) / (e[off + overlap] - e[off] + eps);
-                if (s > fineScore)
-                {
-                    fineScore = s;
-                    fine = d;
-                }
-            }
-            actual = anaStart + fine;
+            actual = anaStart + (referencePaths() ? wsola::bestOffsetDirect(t, r, overlap, delta, step, scratch)
+                                                  : wsola::bestOffset(t, r, overlap, delta, step, scratch));
         }
     }
     prevActual_ = actual;

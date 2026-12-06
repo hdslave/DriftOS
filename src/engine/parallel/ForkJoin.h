@@ -1,19 +1,9 @@
-// Fork-join for the track render (plan §7.3): the audio thread hands one part of step 9 to the `dsp` helper thread,
-// renders the other part itself, then joins. The helper's loop runs on a thread the app spawns (base::threads, role
-// dsp: core 2, FIFO); the engine never creates threads. Without a helper (dsp_threads = 0, or before it started) run()
-// does both parts on the calling thread — the result is identical either way (the parts write disjoint state; the
-// caller sums after the join in a fixed order).
-//
-//   hand-off   job, context and mask are written, then `go_` is incremented (release) and the helper woken (futex,
-//              base/os/WaitWord: one syscall, never blocks). The helper runs job(ctx, maskB), stores `done_ = go_`
-//              (release) and wakes the caller.
-//   join       the caller spins a bounded number of loads on `done_` (the helper usually finishes within the caller's
-//              own part), then sleeps on the word until it changes. No std::atomic::wait (GCC's spin-yield), no
-//              condition variable (plan §7.2).
-//
-// Threads: run() on the audio thread only (one caller); workerLoop() on the helper only; stop() from the owner, after
-// which workerLoop() returns and the owner joins its thread.
+// Two-way track render. The audio thread publishes a mask and renders its own tracks, then takes back any
+// unclaimed tracks. It joins only a track already claimed by the helper. The caller sums in track order.
+// The owner detaches and stops the helper only after the device callback has stopped.
 #pragma once
+
+#include "base/rt/TimingHistogram.h"
 
 #include <atomic>
 #include <cstdint>
@@ -24,32 +14,43 @@ class ForkJoin
 {
 public:
     using Job = void (*)(void* ctx, std::uint32_t mask) noexcept;
-    static constexpr int kSpinLoads = 4096; // ≈ a few µs on the A9 before the join sleeps
+    static constexpr auto kBusy = std::uint32_t {1} << 31; // separate from the track mask
 
     ForkJoin() = default;
     ForkJoin(const ForkJoin&) = delete;
-    ForkJoin& operator= (const ForkJoin&) = delete;
+    ForkJoin& operator=(const ForkJoin&) = delete;
 
-    // ---- the helper thread ----
-    void workerLoop() noexcept;
-    // ---- the owner (message thread) ----
-    void stop() noexcept;                                      // workerLoop() returns; joins are then local
+    void workerLoop() noexcept; // helper only
+    void stop() noexcept; // owner, after audio stops
     bool hasWorker() const noexcept { return worker_.load(std::memory_order_acquire); }
+    void setTiming(bool enabled) noexcept { timing_ = enabled; } // before starting
 
-    // ---- audio thread ----
-    // job(ctx, maskB) on the helper (or here without one), job(ctx, maskA) here; returns when both are done.
+    // Audio thread. wake() may also be called early; the bell alone never publishes work.
+    void wake() noexcept;
     void run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB) noexcept;
 
-    std::uint64_t forks() const noexcept { return forks_; }  // blocks handed to the helper
-    std::uint64_t sleeps() const noexcept { return sleeps_; } // joins that had to sleep
+    // Caller thread, or after audio stops.
+    std::uint64_t forks() const noexcept { return forks_; }
+    std::uint64_t sleeps() const noexcept { return sleeps_; }
+    std::uint64_t takebacks() const noexcept { return takebacks_; }
+    const base::rt::TimingHistogram& waits() const noexcept { return waits_; }
+    std::uint64_t renderedTracks() const noexcept { return renderedTracks_; } // after joining the helper
+    // Wake-ups that found no track to render after the helper's short wait: against forks(), how often the wake at
+    // the start of a block came too early to be a head start (after joining the helper).
+    std::uint64_t idleWakes() const noexcept { return idleWakes_; }
 
 private:
-    alignas(64) std::atomic<std::uint32_t> go_ {0};
-    alignas(64) std::atomic<std::uint32_t> done_ {0};
+    static constexpr int kSpinLoads = 256;
+    static constexpr int kEarlyLoads = 512;
+    alignas(64) std::atomic<std::uint32_t> bell_ {0};
+    alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
     alignas(64) Job job_ = nullptr;
     void* ctx_ = nullptr;
-    std::uint32_t mask_ = 0;
     std::atomic<bool> worker_ {false}, stop_ {false};
-    std::uint64_t forks_ = 0, sleeps_ = 0;
+    bool timing_ = false;
+    std::uint64_t forks_ = 0, sleeps_ = 0, takebacks_ = 0;
+    base::rt::TimingHistogram waits_;
+    alignas(64) std::uint64_t renderedTracks_ = 0; // helper thread only
+    std::uint64_t idleWakes_ = 0;                  // helper thread only
 };
 } // namespace engine::parallel

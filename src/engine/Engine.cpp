@@ -1,5 +1,7 @@
 #include "engine/Engine.h"
 
+#include "base/os/Time.h"
+
 #include "dsp/SampleBuffer.h"
 #include "fx/FxMode.h"
 
@@ -93,6 +95,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     inPresentCollect_.fill(false);
     inPresentReady_.fill(false);
     outValid_.fill(false);
+    directOut_.fill(nullptr);
     outPos_ = kBlockFrames;
 }
 
@@ -420,14 +423,22 @@ void Engine::process(const AudioIO& io) noexcept
     int done = 0;
     while (done < io.frames)
     {
+        // A whole block that starts on both block boundaries (the unit's 64-frame periods always do) is written by
+        // stepTaps straight into the device's buffers, with no copy through outBlock_. n and the frames are the same.
+        bool directCopy = false;
         if (outPos_ == kBlockFrames)
         {
+            directCopy = inFill_ == 0 && io.frames - done >= kBlockFrames && io.out != nullptr;
+            if (directCopy)
+                for (int c = 0; c < numOut; ++c)
+                    directOut_[static_cast<std::size_t>(c)] = io.out[c] != nullptr ? io.out[c] + done : nullptr;
             processBlock();
+            directOut_.fill(nullptr);
             outPos_ = 0;
         }
         const int n = std::min(io.frames - done, std::min(kBlockFrames - outPos_, kBlockFrames - inFill_));
         // Outputs: the frames of the current engine block not handed out yet.
-        for (int c = 0; c < numOut; ++c)
+        for (int c = 0; c < numOut && ! directCopy; ++c)
         {
             float* dst = io.out[c];
             if (dst == nullptr)
@@ -556,6 +567,7 @@ void Engine::publishFeed() noexcept
 
 void Engine::processBlock() noexcept
 {
+    slots_.wakeHelper();
     stepDrain();                                   // 1
     stepInputs();                                  // 2
     stepMidiIn();                                  // 3
@@ -563,9 +575,25 @@ void Engine::processBlock() noexcept
     const auto sampleScaleHits = stepProducers();  // 6
     stepModulation();                              // 7
     midi_.processOut(ctx_, sampleScaleHits);       // 8
-    stepTracks();                                  // 9
-    stepSend();                                    // 10
-    stepMaster();                                  // 11
+    if (measureDsp_)
+    {
+        const auto tracks = base::os::monotonicNs();
+        stepTracks();
+        const auto send = base::os::monotonicNs();
+        stepSend();
+        const auto master = base::os::monotonicNs();
+        stepMaster();
+        const auto end = base::os::monotonicNs();
+        dspTiming_.tracks.add(send - tracks);
+        dspTiming_.send.add(master - send);
+        dspTiming_.master.add(end - master);
+    }
+    else
+    {
+        stepTracks();                              // 9
+        stepSend();                                // 10
+        stepMaster();                              // 11
+    }
     stepOutputs();                                 // 12
     stepTaps();                                    // 13 (14: the events are pushed by the stages as they happen)
     accumulateFeed();
@@ -780,7 +808,7 @@ void Engine::stepTracks() noexcept
     const bool hasController = control.highpass >= 0;
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR]);
-    afs_.wrapHooks(hooks_);
+    slots_.setSerialTracks(afs_.wrapHooks(hooks_));
     hooks_.xyFx = &xyFx_;
     {
         const int ps = b.timing.scene, pp = b.timing.pattern;
@@ -828,7 +856,12 @@ void Engine::stepTaps() noexcept
     {
         const float* p = b.port[static_cast<std::size_t>(c)];
         outValid_[static_cast<std::size_t>(c)] = p != nullptr;
-        if (p != nullptr)
+        float* direct = directOut_[static_cast<std::size_t>(c)];
+        if (direct != nullptr && p != nullptr)
+            std::memcpy(direct, p, sizeof(float) * kBlockFrames);
+        else if (direct != nullptr)
+            std::memset(direct, 0, sizeof(float) * kBlockFrames); // what process() writes for an invalid port
+        else if (p != nullptr)
             std::memcpy((*outBlock_)[static_cast<std::size_t>(c)].data(), p, sizeof(float) * kBlockFrames);
     }
     sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame());

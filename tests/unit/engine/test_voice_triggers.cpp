@@ -246,6 +246,7 @@ TEST_CASE("voice.rt: nothing allocates after prepare", "[voice][rt]")
     engine::voice::PreviewVoice pv;
     pv.prepare(kRate);
     std::vector<float> l(64), r(64), tl(64), tr(64);
+    const auto before = base::rt::violationCount(); // not zero when a test before this one counted some on purpose
     {
         base::rt::ScopedRealtimeThread realtime; // APP_RT_CHECKS: any allocation from here on aborts
         for (int block = 0; block < 400; ++block)
@@ -265,5 +266,5 @@ TEST_CASE("voice.rt: nothing allocates after prepare", "[voice][rt]")
             pv.render(tl.data(), tr.data());
         }
     }
-    CHECK(base::rt::violationCount() == 0);
+    CHECK(base::rt::violationCount() == before);
 }

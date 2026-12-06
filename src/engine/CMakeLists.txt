@@ -26,6 +26,7 @@ app_module(engine
         mix/Metronome.cpp
         mix/Mixer.cpp
         mix/Xfader.cpp
+        mix/XfaderKernels.cpp
         mix/OutputRouter.cpp
         mix/OutputRouterStage.cpp
         mix/StripKernels.cpp

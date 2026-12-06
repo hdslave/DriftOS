@@ -1,5 +1,7 @@
 #include "engine/fx/XyOwn.h"
 
+#include "base/IntMath.h"
+#include "base/NearMath.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -188,6 +190,9 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
     const int voices = wave == 0 ? kVoices : 1;
     const float norm = wave == 0 ? 0.42f : 1.0f; // seven saws' sum at about one saw's level
     float gl[kBlockFrames], gr[kBlockFrames];
+    float ratio[kVoices]; // each saw's detune as a ratio: the same every frame, so once a block (a library call each)
+    for (int v = 0; v < voices; ++v)
+        ratio[v] = std::exp2(kDetune[v] / 12.0f);
     for (int n = 0; n < kBlockFrames; ++n)
     {
         const float hz = from + (to - from) * static_cast<float>(n + 1) / static_cast<float>(kBlockFrames);
@@ -195,13 +200,13 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
         for (int v = 0; v < voices; ++v)
         {
             auto& t = phase_[static_cast<std::size_t>(v)];
-            const double dt = static_cast<double>(hz * std::exp2(kDetune[v] / 12.0f)) / b.sampleRate;
+            const double dt = static_cast<double>(hz * ratio[v]) / b.sampleRate;
             float o = 0.0f;
             if (wave == 2) // SQUARE: two steps a cycle
             {
                 o = t < 0.5 ? 1.0f : -1.0f;
                 o += polyBlep(t, dt);
-                o -= polyBlep(std::fmod(t + 0.5, 1.0), dt);
+                o -= polyBlep(base::fmodNear(t + 0.5, 1.0), dt); // std::fmod's value, no call (base/NearMath.h)
             }
             else
                 o = static_cast<float>(2.0 * t - 1.0) - polyBlep(t, dt);
@@ -259,7 +264,7 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
 
 float XyOwnFx::readDelay(const std::vector<float>& buf, double back) const noexcept
 {
-    if (back + 1.0 > static_cast<double>(elapsed_))
+    if (back + 1.0 > base::toDouble(elapsed_))
         return 0.0f; // before this play: silence (the line holds an earlier play's audio)
     const auto size = static_cast<double>(buf.size());
     double pos = static_cast<double>(write_) - back;
@@ -267,7 +272,8 @@ float XyOwnFx::readDelay(const std::vector<float>& buf, double back) const noexc
         pos += size;
     const auto i = static_cast<std::size_t>(pos);
     const float f = static_cast<float>(pos - static_cast<double>(i));
-    const float a = buf[i % buf.size()], c = buf[(i + 1) % buf.size()];
+    // i % size and (i + 1) % size: i is inside the line or at its end, so no division (base/IntMath.h)
+    const float a = buf[base::modNear(i, buf.size())], c = buf[base::modNear(i + 1, buf.size())];
     return a + (c - a) * f;
 }
 
@@ -393,7 +399,7 @@ void XyOwnFx::echoBlock(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noe
         }
         delayL_[write_] = std::isfinite(wl) ? wl : 0.0f;
         delayR_[write_] = std::isfinite(wr) ? wr : 0.0f;
-        write_ = (write_ + 1) % size;
+        write_ = base::modNear(write_ + 1, size);
         ++elapsed_;
     }
 }

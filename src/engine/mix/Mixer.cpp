@@ -469,18 +469,31 @@ void Mixer::beginTracks(BlockBuffers& b) noexcept
 
 void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noexcept
 {
+    StripPass pass;
+    if (! beginStrip(t, b, h, active, pass))
+        return;
+    if (h.xfader != nullptr)
+    {
+        auto& blk = b.track[static_cast<std::size_t>(t & (kTracks - 1))];
+        h.xfader->process(t, blk.l, blk.r);
+    }
+    endStrip(t, b, pass);
+}
+
+bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, StripPass& pass) noexcept
+{
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
     auto& res = result_[ti];
     res = {};
     auto& blk = b.track[ti];
     auto& r = ramps_[ti];
-    float* gains = gains_[ti];
     float* muteGain = muteGain_[ti];
     const bool busy = ((busyRamps_ >> ti) & 1u) != 0;
     const MuteRamp::Kind mk = mute_[ti].fill(active ? muteGain : nullptr, kN);
+    pass.busy = busy;
+    pass.mute = mk;
 
-    kernels::Ramp4 lanes;
-    alignas(16) float acc[kernels::kLanes];
+    kernels::Ramp4& lanes = pass.lanes;
     if (busy)
         for (int k = 0; k < kernels::kLanes; ++k)
         {
@@ -497,15 +510,29 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
         // Silent or fully muted: nothing reaches the buses, the ramps advance exactly as if they had run.
         if (busy)
         {
-            kernels::rampFill(lanes, gains, acc, kN);
+            alignas(16) float acc[kernels::kLanes];
+            kernels::rampFill(lanes, gains_[ti], acc, kN);
             res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
         }
-        return;
+        return false;
     }
     if (h.insert[ti] != nullptr)
         h.insert[ti]->process(blk.l, blk.r);
-    if (h.xfader != nullptr)
-        h.xfader->process(t, blk.l, blk.r);
+    return true;
+}
+
+void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
+{
+    const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
+    auto& res = result_[ti];
+    auto& blk = b.track[ti];
+    auto& r = ramps_[ti];
+    float* gains = gains_[ti];
+    float* muteGain = muteGain_[ti];
+    const bool busy = pass.busy;
+    const MuteRamp::Kind mk = pass.mute;
+    const kernels::Ramp4& lanes = pass.lanes;
+    alignas(16) float acc[kernels::kLanes];
 
     kernels::StripArgs a;
     a.l = blk.l;

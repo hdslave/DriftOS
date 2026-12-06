@@ -1,5 +1,6 @@
 #include "engine/voice/stretch/VoiceStretch.h"
 
+#include "base/IntMath.h"
 #include "engine/Block.h"
 #include "engine/voice/stretch/StretcherBank.h"
 
@@ -47,7 +48,10 @@ double VoiceStretch::sampleBpm(const SampleBuffer* b) noexcept
 StretchPlan VoiceStretch::plan(StretchMode mode, float cents, const SampleBuffer* b) noexcept
 {
     const double bpm = mode == StretchMode::Off ? 0.0 : sampleBpm(b);
-    return planFor(mode, projectBpm_, bpm, cents);
+    // planFor() takes an exp2 for the pitch: once per change of what it is given, not once per block.
+    return plan_.get(PlanKey {mode, projectBpm_, bpm, cents}, [](const PlanKey& k) noexcept {
+        return planFor(k.mode, k.projectBpm, k.sampleBpm, k.cents);
+    });
 }
 
 VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p) noexcept
@@ -118,9 +122,9 @@ bool VoiceStretch::render(Head& h, float* const out[2], int n, float* const scra
                 inValid_ += k;
             else
             {
-                const Fixed left = h.stopD - h.d;
-                const double frames = left <= 0 ? 0.0 : static_cast<double>((left + h.step - 1) / h.step);
-                inValid_ += frames < k ? frames : static_cast<double>(k);
+                // The frames left to the region's end, at most k: min(k, (left + step − 1) / step), 0 once past
+                // it. base::stepsUntil gives that without the 64-bit division while the end is further off.
+                inValid_ += static_cast<double>(base::stepsUntil(h.d, h.stopD, h.step, k));
             }
             renderHead(h, dst, k, scratch);
             if (h.finished)

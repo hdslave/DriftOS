@@ -1,44 +1,66 @@
 #include "engine/parallel/ForkJoin.h"
 
+#include "base/os/Time.h"
 #include "base/os/WaitWord.h"
+#include "base/rt/RealtimeContract.h"
+
+#include <bit>
 
 namespace engine::parallel
 {
-namespace
-{
-// `done` has reached `ticket` (a stop() may have moved the helper's sequence one past it).
-bool reached(std::uint32_t done, std::uint32_t ticket) noexcept
-{
-    return static_cast<std::int32_t>(done - ticket) >= 0;
-}
-} // namespace
-
 void ForkJoin::workerLoop() noexcept
 {
-    std::uint32_t seen = go_.load(std::memory_order_acquire);
-    done_.store(seen, std::memory_order_release);
+    base::rt::ScopedRealtimeThread realtime;
+    auto heard = bell_.load(std::memory_order_acquire);
     worker_.store(true, std::memory_order_release);
     while (! stop_.load(std::memory_order_acquire))
     {
-        const std::uint32_t g = go_.load(std::memory_order_acquire);
-        if (g == seen)
+        const auto bell = bell_.load(std::memory_order_acquire);
+        if (bell != heard)
         {
-            base::os::waitWhileEqual(go_, seen);
-            continue;
+            heard = bell;
+            // A head start overlaps wake-up with engine preparation. Park again if work still isn't ready.
+            for (int i = 0; i < kEarlyLoads && state_.load(std::memory_order_relaxed) == 0; ++i)
+                if (stop_.load(std::memory_order_relaxed))
+                    break;
+            if (state_.load(std::memory_order_relaxed) == 0)
+                ++idleWakes_; // woken with nothing to render yet (or everything taken back already)
         }
-        seen = g;
-        job_(ctx_, mask_);
-        done_.store(seen, std::memory_order_release);
-        base::os::wakeOne(done_);
+        if (stop_.load(std::memory_order_acquire))
+            break;
+        auto work = state_.load(std::memory_order_acquire);
+        while (work != 0)
+        {
+            const auto pending = work & ~kBusy;
+            if (pending == 0)
+            {
+                // Only the helper can clear kBusy, and the caller cannot publish again until we do.
+                state_.store(0, std::memory_order_release);
+                base::os::wakeOne(state_);
+                break;
+            }
+            const auto track = pending & (0u - pending);
+            if (! state_.compare_exchange_weak(work, (work ^ track) | kBusy, std::memory_order_acq_rel))
+                continue;
+            job_(ctx_, track);
+            ++renderedTracks_;
+            work = state_.load(std::memory_order_acquire);
+        }
+        base::os::waitWhileEqual(bell_, bell);
     }
     worker_.store(false, std::memory_order_release);
+}
+
+void ForkJoin::wake() noexcept
+{
+    bell_.fetch_add(1, std::memory_order_release);
+    base::os::wakeOne(bell_);
 }
 
 void ForkJoin::stop() noexcept
 {
     stop_.store(true, std::memory_order_release);
-    go_.fetch_add(1, std::memory_order_acq_rel); // a word change wakes the helper's wait
-    base::os::wakeAll(go_);
+    wake(); // The wake word carries no jobs.
 }
 
 void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB) noexcept
@@ -50,24 +72,35 @@ void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB)
     }
     job_ = job;
     ctx_ = ctx;
-    mask_ = maskB;
-    const std::uint32_t ticket = go_.load(std::memory_order_relaxed) + 1;
-    go_.store(ticket, std::memory_order_release);
-    base::os::wakeOne(go_);
+    state_.store(maskB, std::memory_order_release);
+    wake();
     ++forks_;
     job(ctx, maskA);
-    for (int i = 0; i < kSpinLoads; ++i)
-        if (reached(done_.load(std::memory_order_acquire), ticket))
-            return;
-    ++sleeps_;
-    for (std::uint32_t d = done_.load(std::memory_order_acquire); ! reached(d, ticket); d = done_.load(std::memory_order_acquire))
+
+    // Claim any tracks the helper hasn't started. If it has already claimed a track, only it may finish that track.
+    auto work = state_.load(std::memory_order_acquire);
+    while (const auto pending = work & ~kBusy)
     {
-        if (! hasWorker()) // the helper stopped before taking the job: do it here
-        {
-            job(ctx, maskB);
-            return;
-        }
-        base::os::waitWhileEqual(done_, d, 1'000'000); // 1 ms re-check (a stop racing the hand-off)
+        if (! state_.compare_exchange_weak(work, work & kBusy, std::memory_order_acq_rel))
+            continue;
+        takebacks_ += static_cast<unsigned>(std::popcount(pending));
+        job(ctx, pending);
+        break;
     }
+    if (state_.load(std::memory_order_acquire) == 0)
+        return;
+    const auto started = timing_ ? base::os::monotonicNs() : 0;
+    // Relaxed spin (no barrier per load on ARMv7); the acquire load below is the one that joins the helper's writes.
+    for (int i = 0; i < kSpinLoads && state_.load(std::memory_order_relaxed) != 0; ++i)
+    {
+    }
+    if (state_.load(std::memory_order_acquire) != 0)
+    {
+        ++sleeps_;
+        while (state_.load(std::memory_order_acquire) != 0)
+            base::os::waitWhileEqual(state_, kBusy);
+    }
+    if (timing_)
+        waits_.add(base::os::monotonicNs() - started);
 }
 } // namespace engine::parallel

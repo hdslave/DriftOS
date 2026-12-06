@@ -19,6 +19,7 @@
 // reset() (the next note), so no grain is cut. Real-time: everything but prepare() is noexcept and allocation-free.
 #pragma once
 
+#include "base/IntMath.h"
 #include "dsp/stretch/TimeStretcher.h"
 
 #include <cstdint>
@@ -57,6 +58,9 @@ public:
     int quality() const noexcept { return tier_; }
     const Geometry& geometry() const noexcept { return geo_; }
     std::uint64_t grains() const noexcept { return grains_; } // frames synthesised since prepare (bench, tests)
+    // Tests: the resampler one frame at a time and (WSOLA) the search one correlation at a time, the forms the
+    // grouped ones are compared with. The output is the same either way.
+    void useReferencePaths(bool on) noexcept { reference_ = on; }
     // Upper bound of framesNeeded(maxBlock) for any ratios (the caller's input scratch).
     int maxInputFrames() const noexcept { return maxIn_; }
 
@@ -76,6 +80,7 @@ protected:
     double sampleRate() const noexcept { return sampleRate_; }
     double coreRatio() const noexcept { return ratio_; }
     bool firstGrain() const noexcept { return grains_ == firstGrainIndex_; }
+    bool referencePaths() const noexcept { return reference_; }
     std::uint64_t grainIndex() const noexcept { return grains_ - firstGrainIndex_; } // since reset()
 
 private:
@@ -88,11 +93,12 @@ private:
     void emitGrain() noexcept;
     void resample() noexcept;
     int fifoLevel() const noexcept { return static_cast<int>(fifoWrite_ - fifoRead_); }
-    int ahead() const noexcept { return ahead_ % geo_.hop; }
+    int ahead() const noexcept { return base::modNear(ahead_, geo_.hop); } // ahead_ % hop
 
     double sampleRate_ = 44100.0;
     int channels_ = 2, maxBlock_ = 64, maxIn_ = 0;
     int tier_ = 0, pendingTier_ = 0, ahead_ = 0;
+    bool reference_ = false;
     Geometry geo_ {};
     double timeRatio_ = 1.0, pitch_ = 1.0, ratio_ = 1.0;
     Fixed anaHop_ = 0, step_ = kOne; // Ha (core frames), resampler step (input frames per core frame)

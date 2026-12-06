@@ -15,6 +15,50 @@ The common freesp16 v2 baseline is `af377017`.
 | LiveSP16 branding, packaging and fork CI | Outside the v2 core sync. |
 | [Archived v1 LV2 adapter](https://github.com/labestiaroot/livesp16/blob/8a437bfd/src/services/plugin/Lv2HostAdapter.cpp) and [DSP admission check](https://github.com/labestiaroot/livesp16/blob/8a437bfd/src/engine/DspBudgetGovernor.cpp) | Adapted to the v2 PLUGIN host. LV2 uses standard bundle metadata. The admission check uses the device's DSP load and plug-in counts for new selections. |
 
+### Optimization roadmap, PR-01 to PR-05
+
+The performance commits behind labestia's hardware optimization roadmap were reviewed up to
+[LiveSP16 main at `a4189766`](https://github.com/labestiaroot/livesp16/commit/a4189766). The roadmap's feature items
+(PR-06 to PR-09) are not part of this review, and the general sync above stays at `9e6190e5`. Each port gives the same
+output bits as the code it replaces unless its row says otherwise. None has been measured on the unit yet.
+
+| LiveSP16 change | Status in hdslaveOS-SP16 |
+| --- | --- |
+| [NEON codec conversions](https://github.com/labestiaroot/livesp16/commit/f457abd6) and [transposed TDM packing](https://github.com/labestiaroot/livesp16/commit/4be2b552) | Ported without the dither. TDM, S24 packing and S24 unpacking run four frames at a time with NEON or SSE2. The return gain is applied during unpacking, and the separate TDM clearing pass is gone. |
+| [Engine output fast path](https://github.com/labestiaroot/livesp16/commit/4be2b552) | Adapted. Whole aligned engine blocks are written straight into the device buffers. |
+| [OnDemand FX in the bridge](https://github.com/labestiaroot/livesp16/commit/63a34276) | Instances were already released here. Adapted: the bridge now resends a released FX type as soon as it is chosen again, instead of waiting for its resend guard. |
+| [Relaxed join spin](https://github.com/labestiaroot/livesp16/commit/da64a199) | Ported to the core 3 helper's join. |
+| [Saved interrupt routing](https://github.com/labestiaroot/livesp16/commit/b8c0a101) | Adapted. Leaving the program gives every moved interrupt the cores it had before. The governor guard, core-3 thread pinning and extra interrupt rules are not taken, because they change nothing on the unit. |
+| [Release LTO](https://github.com/labestiaroot/livesp16/commit/10b32bb5) | Adapted as the `APP_LTO` option, off until a unit A/B shows a gain. |
+| [int16 sample storage](https://github.com/labestiaroot/livesp16/commit/5896dd44) | Samples of 8 and 16 bits were already stored as int16 here. Only the NEON int16 read was taken. |
+| [Dual-core worker](https://github.com/labestiaroot/livesp16/commit/f7247230) and [greedy balancer](https://github.com/labestiaroot/livesp16/commit/87f3ecea) | Superseded by the opt-in core 3 helper and its adaptive track split. |
+| [MMAP transfer](https://github.com/labestiaroot/livesp16/commit/9be11c9e) and [its follow-up](https://github.com/labestiaroot/livesp16/commit/ec2a6b27) | Not taken. On ARM, Linux 3.0's ALSA maps neither the status record nor the control record, so MMAP adds HWSYNC calls instead of saving work. The first commit on its own also left the streams unstarted. |
+| [TPDF dither](https://github.com/labestiaroot/livesp16/commit/4be2b552) | Not taken. It changes the output, which makes it a sound decision rather than an optimization. |
+| [Unused input/output gating and LFO mask](https://github.com/labestiaroot/livesp16/commit/63ceb203), [FX silence sleep](https://github.com/labestiaroot/livesp16/commit/2e4c7cde), [silent chain bypass and UI idle tick](https://github.com/labestiaroot/livesp16/commit/4433745a) | Not taken. With the packing vectorized, gating saves little and only when the unit is idle. The -90 dBFS FX sleep cuts off long echoes and resets stateful effects. |
+| [clock_gettime gating](https://github.com/labestiaroot/livesp16/commit/3eb6b0a2) | Not taken. It moves the MIDI and clock time base and delays the watchdog heartbeat, to save about 0.1 % of a core. |
+| [Targeted mlock](https://github.com/labestiaroot/livesp16/commit/a8b89a46) | Not taken. It gives up prefaulting the whole process. |
+| [Temporary path, O_NOATIME and FPSCR guards](https://github.com/labestiaroot/livesp16/commit/bb939719) | Not taken. On the 32-bit build it breaks files of 2 GiB or more. |
+| [Cache-line alignment, PLD and converter table](https://github.com/labestiaroot/livesp16/commit/574f1122) | Not taken. No measured gain, and the converter table needs an independent source. |
+| [64×3 profile and NEON RGB565](https://github.com/labestiaroot/livesp16/commit/478e99fa) | Not taken. The RGB565 path serves only the software renderer fallback, and the shorter buffer is untested on the unit. |
+| [Disk streaming](https://github.com/labestiaroot/livesp16/commit/dff38fb8) | Not taken. It is not connected to playback. |
+| [GLES2 VBO ring](https://github.com/labestiaroot/livesp16/commit/ccbc1a07), [split shaders](https://github.com/labestiaroot/livesp16/commit/459930c5), [`/dev/fb0` resize for flipping](https://github.com/labestiaroot/livesp16/commit/20c5ad87) and [`/dev/fb1` overlay](https://github.com/labestiaroot/livesp16/commit/ed1c5fda) | Not taken. No gain has been measured. Resizing `/dev/fb0` at run time and adding a second user of `/dev/fb1` both need a unit test first. |
+
+### Comparison document: hardware, real-time and storage changes
+
+labestia's comparison of freesp16 and LiveSP16 was checked against this tree with LiveSP16 main at
+[`21460690`](https://github.com/labestiaroot/livesp16/commit/21460690), which adds no performance code after
+`a4189766`. It names no further speed or memory change to port. What it lists beyond the table above is hardening:
+
+| Comparison item | Status in hdslaveOS-SP16 |
+| --- | --- |
+| Playback prefill, capture de-click fade, bounded wait on MAIN, display restore on exit, backlight path guard, write-only GPIO, boot-stick eject protection, EXIT TO BOOTMENU, glibc and float-ABI checks | Already here, some in another form. |
+| Skipping the core 3 wake for an empty track set | Covered by the adaptive split: the helper is woken only when it has tracks or had them in the last block. |
+| Checked directory sync in the bundle writer | Candidate. The two checks before the install can be taken. The check after the install must not report a failed save as written: a first save's failure path removes the new bundle, which by then is installed. |
+| Default-NaN mode beside flush-to-zero | Not taken. On the Cortex-A9 it changes NaN payloads in scalar code only, not speed. |
+| Standalone standby and the internal low-space guard | Not taken. Neither is called in LiveSP16, and here the guard would block deleting files when space is low. |
+| Strip SPI setup and the backlight device path | Not taken. Their values need an independent source. |
+| Touch and strip input filtering, selector acceleration, overcurrent and thermal alerts, telemetry file, optimization-level gate | Behaviour or tooling rather than optimization. Not reviewed for porting. |
+
 To review a later snapshot, add a local remote if needed and fetch only its v2 main branch:
 
 ```sh

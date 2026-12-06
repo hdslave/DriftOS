@@ -203,7 +203,18 @@ public:
         drain_ = hook;
         drainUser_ = user;
     }
-    void setForkJoin(parallel::ForkJoin* fj) noexcept { slots_.setForkJoin(fj); } // null = single-threaded
+    void setForkJoin(parallel::ForkJoin* fj,
+                     mix::TrackSlots::HelperSplit split = mix::TrackSlots::HelperSplit::Fixed) noexcept
+    {
+        slots_.setHelperSplit(split);
+        slots_.setForkJoin(fj);
+    }
+    struct DspTiming
+    {
+        base::rt::TimingHistogram tracks, send, master;
+    };
+    void setDspTiming(bool on) noexcept { measureDsp_ = on; }
+    const DspTiming& dspTiming() const noexcept { return dspTiming_; } // read after audio stops
     double sampleRate() const noexcept { return config_.sampleRate; }
 
     // ---- audio thread ----
@@ -421,6 +432,8 @@ private:
     std::uint8_t directPresent_ = 0;
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
+    DspTiming dspTiming_;
+    bool measureDsp_ = false;
     mix::OutputRouterStage outputs_;
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
@@ -484,6 +497,7 @@ private:
     int inFill_ = 0;
     std::unique_ptr<std::array<Block, kOutputs>> outBlock_;
     std::array<bool, kOutputs> outValid_ {};
+    std::array<float*, kOutputs> directOut_ {}; // the device buffers stepTaps writes (process() only; else null)
     int outPos_ = kBlockFrames; // frames of outBlock_ already handed out (kBlockFrames = none left)
 };
 } // namespace engine

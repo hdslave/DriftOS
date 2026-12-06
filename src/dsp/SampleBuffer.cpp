@@ -1,6 +1,9 @@
 // dsp::retain / release, the buffer storage and the reader API (SampleBuffer.h).
 #include "dsp/SampleBuffer.h"
 
+#include "base/NearMath.h"
+#include "base/simd/Pcm.h"
+
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -66,8 +69,13 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
     // The pointers start at frame start + lo, inside the sample (start alone may lie before it).
     if (b.format == SampleFormat::Int16)
     {
+        // Four at a time: v · 2^−15 is exact in both forms (the ARMv7 compiler keeps float loops scalar on its own).
         const std::int16_t* s = static_cast<const std::int16_t*>(b.data[c & 1]) + (start + lo);
-        for (std::int64_t i = 0; i < hi - lo; ++i)
+        const auto scale = base::simd::F32x4::splat(kInt16Scale);
+        std::int64_t i = 0;
+        for (; i + 4 <= hi - lo; i += 4)
+            (base::simd::loadS16(s + i) * scale).store(out + lo + i);
+        for (; i < hi - lo; ++i)
             out[lo + i] = toFloat(s[i]);
     }
     else if (b.format == SampleFormat::Int24)
@@ -77,18 +85,19 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
             out[lo + i] = toFloat(s[i]);
     }
     else
-        std::memcpy(out + lo, static_cast<const float*>(b.data[c & 1]) + start + lo,
+        std::memcpy(out + lo, static_cast<const float*>(b.data[c & 1]) + (start + lo),
                     static_cast<std::size_t>(hi - lo) * sizeof(float));
 }
 
 bool packInt16(const float* in, std::int16_t* out, std::int64_t count) noexcept
 {
-    // One branch-free pass the compiler vectorises: clamp (NaN → −32768), truncate, convert back, and collect any
-    // bit that differs from the input (a fraction, −0.0, NaN, ±1.0 and beyond all do).
+    // One branch-free pass: clamp (NaN → −32768), truncate, convert back, and collect any bit that differs from the
+    // input (a fraction, −0.0, NaN, ±1.0 and beyond all do). The clamp is written out (base/NearMath.h): where the
+    // compiler does not turn std::fmax / std::fmin into instructions, as on the unit, they are two calls a sample.
     std::uint32_t differs = 0;
     for (std::int64_t i = 0; i < count; ++i)
     {
-        const float y = std::fmin(std::fmax(in[i] * 32768.0f, -32768.0f), 32767.0f);
+        const float y = base::fminExact(base::fmaxExact(in[i] * 32768.0f, -32768.0f), 32767.0f); // fmin(fmax())
         const auto v = static_cast<std::int16_t>(static_cast<std::int32_t>(y));
         differs |= std::bit_cast<std::uint32_t>(toFloat(v)) ^ std::bit_cast<std::uint32_t>(in[i]);
         out[i] = v;

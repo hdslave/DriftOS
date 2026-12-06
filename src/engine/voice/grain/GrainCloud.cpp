@@ -1,6 +1,9 @@
 // TIME STRETCH GRAIN's cloud (GrainCloud.h): ported from tristantinus's SP-16 APP, its own code.
 #include "engine/voice/grain/GrainCloud.h"
 
+#include "base/IntMath.h"
+#include "base/NearMath.h"
+
 #include "base/simd/F32x4.h"
 
 #include <cmath>
@@ -24,7 +27,7 @@ inline float clampf(float v, float lo, float hi) noexcept { return v < lo ? lo :
 // p wrapped into [lo, lo + length).
 inline double wrap(double p, double lo, double length) noexcept
 {
-    double r = std::fmod(p - lo, length);
+    double r = base::fmodNear(p - lo, length); // std::fmod, no call while p is within a length of the range
     if (r < 0.0)
         r += length;
     return lo + r;
@@ -104,8 +107,8 @@ void GrainCloud::spawn(Grain& g, const Knobs& k, const Block& b, double head, do
             len = 8.0f;
         need = len * inc + 2.0f;
     }
-    const double lo = static_cast<double>(b.start);
-    double hi = static_cast<double>(b.end) - static_cast<double>(need);
+    const double lo = base::toDouble(b.start);
+    double hi = base::toDouble(b.end) - static_cast<double>(need);
     if (hi < lo)
         hi = lo;
     double p = wrap(head + static_cast<double>(random()) * spray, lo, length);
@@ -129,7 +132,7 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
         return false;
     std::memset(out[0], 0, static_cast<std::size_t>(n) * sizeof(float));
     std::memset(out[1], 0, static_cast<std::size_t>(n) * sizeof(float));
-    const double length = static_cast<double>(b.end - b.start), lo = static_cast<double>(b.start);
+    const double length = base::toDouble(b.end - b.start), lo = base::toDouble(b.start);
     if (length < 2.0 || b.buf == nullptr)
     {
         playing_ = false;
@@ -192,7 +195,7 @@ bool GrainCloud::render(const Knobs& k, const Block& b, float* const out[2], int
 
     const double head = wrap(lo + scanOff_, lo, length);
     const double headRate = static_cast<double>(k[Speed]) * (1.0 / 32.0);
-    scanOff_ = std::fmod(scanOff_ + headRate * static_cast<double>(n), length);
+    scanOff_ = base::fmodNear(scanOff_ + headRate * static_cast<double>(n), length);
 
     float spacing = static_cast<float>(k[Jitter]) * (1.0f / 127.0f) * 0.9f;
     if (spacing < satSpacing_)

@@ -17,6 +17,8 @@
 // (AudioTopology::invertAnalogReturn). The filter board's controls are analogLoop() (AnalogLoop.h).
 #pragma once
 
+#include "base/rt/TimingHistogram.h"
+
 #include "base/os/Thread.h"
 #include "base/threads/ThreadMap.h"
 #include "hal/Audio.h"
@@ -42,6 +44,7 @@ struct CodecOptions
     std::string loopPcm = boards::kLoopPcm;     // "" = no FILTER SEND / RETURN streams
     boards::TdmMap map = boards::kTdmMap;
     bool lockMemory = true;
+    bool diagnostics = false;
     bool dither = true;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)
@@ -75,7 +78,9 @@ private:
     CodecGroup(hal::AudioDeviceInfo info, const CodecOptions& options, const base::threads::ThreadMap& map);
     void run() noexcept;
     bool writeMain() noexcept;
-    void writeAux(Pcm& pcm, const std::int32_t* bytes) noexcept;
+    bool writeAux(Pcm& pcm, const std::int32_t* bytes) noexcept;
+    void recordQueue() noexcept;
+    void reportTiming() const noexcept;
     void readCapture(Pcm& pcm, std::int32_t* bytes, int firstInput, float gain) noexcept;
     void prefill() noexcept;
 
@@ -86,14 +91,22 @@ private:
     std::vector<hal::ChannelInfo> inputNames_, outputNames_;
     std::unique_ptr<Pcm> main_, phones_, lineIn_, send_, return_;
     std::vector<std::int16_t> tdm_;
-    std::vector<std::int32_t> phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
+    std::vector<std::int32_t> silence_, phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
     shared::PlanarBuffers buffers_;
     io::Dither dither_;
     std::array<float, 4> lastCap_ {};
     hal::AudioCallback* callback_ = nullptr;
     base::os::Thread thread_;
     std::atomic<bool> quit_ {false}, lost_ {false};
-    std::atomic<std::uint64_t> periods_ {0}, xruns_ {0}, auxDrops_ {0}, captureGaps_ {0};
+    std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
+    // Only the device thread writes these; stop() reports them after joining it.
+    std::uint64_t phonesDrops_ = 0, sendDrops_ = 0, captureGaps_ = 0;
+    struct Diagnostics
+    {
+        base::rt::TimingHistogram capture, callback, packing, auxWrite, ready, queueProbe, mainWrite, wholePeriod;
+        std::uint64_t queueSamples = 0, emptyQueue = 0, nearEmptyQueue = 0, queueErrors = 0;
+        std::int64_t minQueued = 0;
+    } timing_;
     hal::LoadMeter load_;
     std::string note_;
 };

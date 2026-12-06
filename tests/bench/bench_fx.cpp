@@ -315,6 +315,41 @@ BENCH(fx_effects_off_insert, 200)
     std::printf("BENCH fx_effects: %d processor benches above; the line below is an Off insert\n", timed);
 }
 
+// CHANNEL EQ and PARAM EQ with every band working. The per-effect rows above leave their gains at 0 dB, where a
+// band is skipped, so they time one cut at most. Budgets: twice the insert envelope, until the unit measures them.
+void eqBusy(bench::State& state, std::string_view id, int params)
+{
+    const auto* d = ::fx::EffectRegistry::builtin().find(id);
+    if (d == nullptr)
+        return;
+    auto fx = d->create();
+    fx->prepare(44100.0, N);
+    for (int k = 0; k < params; ++k)
+        fx->setParam(k, k % 2 != 0 ? 0.8f : 0.3f); // cuts on, every gain away from 0 dB, OUTPUT off unity
+    fx->reset();
+    auto sig = std::make_unique<Signal>();
+    const auto ctx = context();
+    alignas(16) float l[N], r[N];
+    int b = 0;
+    state.run([&] {
+        std::memcpy(l, sig->l[b], sizeof l);
+        std::memcpy(r, sig->r[b], sizeof r);
+        fx->process(l, r, ctx);
+        b = (b + 1) % Signal::kBlocks;
+        bench::doNotOptimize(l[5]);
+    });
+}
+
+BENCH(fx_channeleq_busy, 16000)
+{
+    eqBusy(state, "channeleq", 10); // lint-ok: CHANNEL EQ's parameters, its SHIFT row included
+}
+
+BENCH(fx_parameq_busy, 16000)
+{
+    eqBusy(state, "parameq", 12); // lint-ok: PARAM EQ's four bands of three
+}
+
 BENCH(fx_delay_digital_sweep, 6000)
 {
     delaySweep<::fx::InsertDelay>(state, false);

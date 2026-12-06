@@ -375,6 +375,44 @@ TEST_CASE("fx.instances: the engine on demand, through the bridge", "[engine][br
     CHECK(totalInstances(*e) == 2);
 }
 
+TEST_CASE("fx.instances: a type released and chosen again within the resend time is sent again at once",
+          "[engine][bridge][d7]")
+{
+    auto e = std::make_unique<engine::Engine>();
+    engine::EngineConfig cfg;
+    cfg.fxInstances = Instances::OnDemand;
+    e->prepare(cfg);
+    engine::bridge::EngineBridge bridge(*e);
+    using engine::bridge::FxMsg;
+    using engine::bridge::FxOp;
+    const int slot = engine::fxbank::insertSlot(5, 1);
+    const int dist = typeOf(e->fx().slot(slot), "distortion");
+    REQUIRE(dist >= 0);
+    auto type = [&](int t)
+    {
+        REQUIRE(bridge.post(FxMsg {FxOp::Type, 0, static_cast<std::uint8_t>(slot), static_cast<std::int8_t>(t), 0, 0.0f}));
+        runBlocks(*e, 1);
+    };
+
+    type(dist);
+    CHECK(bridge.serviceFx() == 1);
+    runBlocks(*e, 1);
+    REQUIRE(e->fx().slot(slot).hasInstance(dist));
+    // Off: the instance fades out and is released (well within the 2048-block resend time).
+    type(-1);
+    for (int b = 0; b < 64 && e->fx().slot(slot).hasInstance(dist); ++b)
+        runBlocks(*e, 1);
+    REQUIRE_FALSE(e->fx().slot(slot).hasInstance(dist));
+    // Chosen again: the slot waits for it and the bridge sends it now, not ≈ 3 s after the first one.
+    type(dist);
+    CHECK(e->fx().slot(slot).missing() == dist);
+    CHECK(bridge.serviceFx() == 1);
+    CHECK(bridge.serviceFx() == 0); // on its way: still not sent twice
+    runBlocks(*e, 1);
+    CHECK(e->fx().slot(slot).hasInstance(dist));
+    CHECK(e->fx().slot(slot).missing() == -1);
+}
+
 TEST_CASE("fx.instances: AllTypes engine keeps the v1 policy, the bridge sends nothing", "[engine][bridge][d7]")
 {
     auto e = std::make_unique<engine::Engine>();

@@ -186,6 +186,18 @@ public:
     {
         stripTrack(track, b, h, ((b.activeTracks >> (track & (kTracks - 1))) & 1u) != 0);
     }
+    // stripTrack in its two halves, for a caller that takes two tracks through the crossfader together
+    // (Xfader::processPair): beginStrip runs the mute and the insert and says whether the track goes on (false: silent
+    // or fully muted, it is finished); then the caller runs the crossfader on the track's block; endStrip does the
+    // rest. stripTrack is exactly beginStrip, Xfader::process, endStrip. Both halves of a track on one thread.
+    struct StripPass
+    {
+        kernels::Ramp4 lanes {};
+        MuteRamp::Kind mute = MuteRamp::Kind::Open;
+        bool busy = false;
+    };
+    bool beginStrip(int track, BlockBuffers& b, const Hooks& h, bool active, StripPass& pass) noexcept;
+    void endStrip(int track, BlockBuffers& b, const StripPass& pass) noexcept;
     void endTracks(BlockBuffers& b) noexcept;
     // Direct outputs (block start, before the tracks): bit t = track t plays on a direct output, not in the main bus.
     // Its main-bus share fades out (or back in) over kMainFadeFrames; the send tap stays (the send return is the

@@ -4,6 +4,8 @@
 #include "gui/render/GlyphAtlas.h"
 
 #if defined(APP_EMBED_ATLAS_0625)
+// The labels are global (and hidden): with link-time optimization the C++ that names them may be compiled in another
+// partition than this asm.
 asm(".section .rodata\n"
     ".balign 16\n"
     ".global freesp16_atlas_0625_begin\n"

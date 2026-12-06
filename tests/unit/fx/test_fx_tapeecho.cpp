@@ -1,15 +1,19 @@
 // TAPE ECHO (fx/effects/TapeEcho.*; ported from tristantinus's SP-16 APP): the catalogue's TIME family and the
 // engine agree step for step, echoes land at the FREE and SYNC times (and follow the tempo), FEEDBACK sets the repeat
 // level, 110 % stays bounded, 2950 ms is reachable at every sample rate, FLUTTER decorrelates L and R, and zero in
-// gives exact zeros out (fresh, after kClearState, and once the tape has played out).
+// gives exact zeros out (fresh, after kClearState, and once the tape has played out). process() gives the bits of
+// the original loop (processScalar) through knob moves, tempo changes, the ring's seam, a cleared tape, sleep and
+// waking, and delays too short to take four frames together.
 #include "unit/fx/FxTestUtil.h"
 
+#include "base/os/Fpu.h"
 #include "fx/Knobs.h"
 #include "fx/effects/TapeEcho.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -232,4 +236,113 @@ TEST_CASE("fx.tapeecho: FLUTTER decorrelates L and R; zero in gives exactly zero
     run(tail, click(2000), l, r);
     CHECK(tail.asleep());
     CHECK(std::all_of(l.end() - 10 * N, l.end(), [](float x) { return x == 0.0f; }));
+}
+
+namespace
+{
+// The same knobs, tempo and signal into two instances, one through process() and one through the reference.
+// Returns how many blocks ran awake, asleep, and with the ring's write position going back to its start.
+struct Parity
+{
+    int awake = 0, asleep = 0;
+    bool same = true;
+    int firstDifference = -1;
+};
+Parity compare(double fs, int blocks, std::uint32_t seed, bool shortDelays)
+{
+    const base::os::ScopedDenormalsOff ftz; // the audio thread's numerics
+    TapeEcho vector, scalar;
+    vector.prepare(fs, N);
+    scalar.prepare(fs, N);
+    std::uint32_t s = seed;
+    auto rnd = [&s]()
+    {
+        s = s * 1664525u + 1013904223u;
+        return static_cast<float>(s >> 8) / 16777216.0f;
+    };
+    Parity out;
+    double bpm = 120.0;
+    for (int b = 0; b < blocks; ++b)
+    {
+        // A knob, the SYNC option, a tape clear or the tempo now and then; FEEDBACK up to 110 %.
+        if (b % 37 == 5)
+        {
+            const int index = static_cast<int>(rnd() * 5.0f);
+            float value = rnd();
+            if (shortDelays && index == 0)
+                value = 0.0f; // the shortest TIME
+            if (shortDelays && index == 4)
+                value = 1.0f; // FLUTTER full: the drift takes the read to the tape's newest samples
+            vector.setParam(index, value);
+            scalar.setParam(index, value);
+        }
+        if (b % 211 == 100)
+        {
+            const int sync = rnd() < 0.5f ? 1 : 0;
+            vector.setOption(TapeEcho::kOptSync, sync);
+            scalar.setOption(TapeEcho::kOptSync, sync);
+        }
+        if (b % 1777 == 1500)
+        {
+            vector.setOption(fx::kClearState, 1);
+            scalar.setOption(fx::kClearState, 1);
+        }
+        if (b % 331 == 7)
+            bpm = 40.0 + 400.0 * static_cast<double>(rnd());
+        const auto ctx = fxtest::context(fs, bpm);
+        // Bursts of noise with gaps; one long silence (the tape plays out and the effect sleeps), then sound again.
+        const bool silence = (b >= blocks / 2 && b < blocks / 2 + blocks / 4) || b % 9 >= 6;
+        float gl[N], gr[N], wl[N], wr[N];
+        for (int i = 0; i < N; ++i)
+        {
+            gl[i] = wl[i] = silence ? 0.0f : 0.7f * (2.0f * rnd() - 1.0f);
+            gr[i] = wr[i] = silence ? 0.0f : 0.7f * (2.0f * rnd() - 1.0f);
+        }
+        vector.process(gl, gr, ctx);
+        scalar.processScalar(wl, wr, ctx);
+        bool same = vector.asleep() == scalar.asleep() &&
+                    std::bit_cast<std::uint32_t>(vector.delaySamples()) ==
+                        std::bit_cast<std::uint32_t>(scalar.delaySamples()) &&
+                    std::bit_cast<std::uint32_t>(vector.timeMs()) == std::bit_cast<std::uint32_t>(scalar.timeMs());
+        for (int i = 0; i < N && same; ++i)
+            same = std::bit_cast<std::uint32_t>(gl[i]) == std::bit_cast<std::uint32_t>(wl[i]) &&
+                   std::bit_cast<std::uint32_t>(gr[i]) == std::bit_cast<std::uint32_t>(wr[i]);
+        if (! same && out.same)
+        {
+            out.same = false;
+            out.firstDifference = b;
+        }
+        ++(scalar.asleep() ? out.asleep : out.awake);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("fx.tapeecho: process gives the original loop's bits", "[fx][tapeecho][simd]")
+{
+    // Long enough to pass the ring's seam several times awake (the tape is 2,042 blocks at 44.1 kHz) and to sleep.
+    for (const double fs : {44100.0, 48000.0})
+    {
+        const auto p = compare(fs, 12000, fs == 44100.0 ? 99u : 7u, false);
+        INFO("rate " << fs << " first difference at block " << p.firstDifference);
+        CHECK(p.same);
+        CHECK(p.awake > 5000); // across the seam more than twice
+        CHECK(p.asleep > 100); // the idle path too
+    }
+}
+
+TEST_CASE("fx.tapeecho: a read next to the record head still gives the original loop's bits", "[fx][tapeecho][simd]")
+{
+    // At a very low rate the shortest TIME is the 4-frame floor and full FLUTTER moves the read onto the samples
+    // the last frames recorded: no four frames can be read together, and the ring (1,406 frames) wraps every 22
+    // blocks.
+    const auto p = compare(300.0, 6000, 5u, true);
+    INFO("first difference at block " << p.firstDifference);
+    CHECK(p.same);
+    CHECK(p.awake > 2000);
+    TapeEcho t;
+    t.prepare(300.0, N);
+    t.setOption(TapeEcho::kOptSync, 0);
+    t.setParam(0, 0.0f);
+    CHECK(t.timeMs() * 300.0f / 1000.0f == Approx(4.0f)); // the floor is what this case runs on
 }

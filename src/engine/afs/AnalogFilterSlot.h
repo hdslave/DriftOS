@@ -157,7 +157,7 @@ public:
     // routeOutputs after the output stage wrote the ports; endBlock last.
     void beginBlock(bool sendPort, const float* returnL, const float* returnR) noexcept;
     std::uint32_t keepAliveMask() const noexcept;
-    void wrapHooks(mix::Hooks& h) noexcept;
+    std::uint32_t wrapHooks(mix::Hooks& h) noexcept; // tracks using the shared analog filter this block
     void processAt(Route, int track, float* l, float* r) noexcept; // called at the matching point
     void processMaster(BlockBuffers& b) noexcept { processAt(Route::Master, -1, b.master.l, b.master.r); }
     void routeOutputs(BlockBuffers& b) const noexcept; // the FilterSend port while the loop runs

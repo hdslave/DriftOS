@@ -101,6 +101,8 @@ public:
     virtual ~AudioCallback() = default;
     virtual void prepare(const AudioFormat& format) = 0; // [message] before start
     virtual void process(const AudioIO& io) noexcept = 0; // [rt]
+    // Internal device, after OS scheduling is applied and before its first process() call.
+    virtual void audioThreadReady(bool) noexcept {}
     virtual void stopped() noexcept {}                    // [rt] or [message]: the device stopped (unplug, error)
 };
 
