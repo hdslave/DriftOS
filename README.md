@@ -374,13 +374,24 @@ Plug-ins and their presets can stay in the shared `Plugins/` and `Presets/Plugin
 older stick layout, copy `freesp16-data/freesp16/Plugins/` and `freesp16-data/freesp16/Presets/Plugins/` to
 those shared locations.
 
-### Experimental DSP helper
+### SP-16 audio optimization defaults
 
-On the SP-16, the track render helper defaults to on when its DSP role is pinned. Set `dsp_threads=0`
-to render on one core. To try the experimental cost-based split on internal audio, set `dsp_threads=1`
-and `dsp_adaptive=1` in `hdslaveos-sp16.conf` and relaunch the app.
-The adaptive split activates only when the audio and helper threads get their separate cores and real-time
-priorities. Hosted plug-ins, the analog filter track, SEND, and MASTER run on the audio thread.
+Internal audio defaults to adaptive Core 3 track scheduling and undithered SIMD playback packing. The
+adaptive split activates only when the audio and helper threads get their separate cores and real-time
+priorities. The helper uses the alternating split if either thread cannot qualify. Hosted plug-ins, the
+analog filter track, SEND, and MASTER run on the audio thread. SP-16 Release builds enable link-time
+optimization (LTO).
+
+If an issue appears after updating, change one setting at a time and repeat the same project and workload.
+
+| Setting | What to compare |
+| --- | --- |
+| `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
+| `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
+| `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
+
+Put runtime settings in `hdslaveos-sp16.conf` at the USB stick root and relaunch the app between runs.
+When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
 MAIN queue depth before writes, capture gaps, auxiliary output drops, and the number of tracks

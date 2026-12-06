@@ -50,8 +50,8 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 # APP_LTO: link-time optimization of Release builds through CMake's own support (which also picks gcc-ar and
-# gcc-ranlib). Off by default until a unit A/B (load p95, frame time, binary size) shows it helps. The link repeats the
-# floating-point and architecture flags so the link-time code generation follows the same rules.
+# gcc-ranlib). SP-16 Release builds enable it by default. The link repeats the floating-point and architecture
+# flags so the link-time code generation follows the same rules.
 if(APP_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT app_lto_supported OUTPUT app_lto_output LANGUAGES C CXX)

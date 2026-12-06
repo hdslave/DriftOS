@@ -90,8 +90,8 @@ private:
     std::unique_ptr<engine::parallel::ForkJoin> dsp_;
     base::os::Thread dspThread_;
     std::atomic<int> dspScheduling_ {0}; // 0 pending, 1 granted, -1 refused
-    bool dspAdaptive_ = false;
-    bool dspInUse_ = false; // written by the device before the first callback, read after join
+    bool dspAdaptiveReady_ = false; // DSP thread qualified before the device starts
+    bool dspAdaptiveActive_ = false; // written by the device before the first callback, read after join
     bool padsDirect_ = false;
     std::array<std::array<float, engine::Engine::kMaxPeriod>, engine::kDirectChannels> directOut_{};
     std::array<float*, engine::Engine::kOutputs> out_ {};
