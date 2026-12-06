@@ -67,7 +67,7 @@ find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info: hdslaveOS-SP16 ${PROJECT_VERSION} \\(io[.]github[.]hdslave[.]hdslaveos-sp16\\), icon 128 x 128, first-frame")
+                     "app-info: hdslaveOS-SP16 ${APP_VERSION} \\(io[.]github[.]hdslave[.]hdslaveos-sp16\\), icon 128 x 128, first-frame")
 add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
