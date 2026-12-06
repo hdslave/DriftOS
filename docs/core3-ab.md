@@ -1,6 +1,7 @@
 # Core 3 DSP helper A/B
 
-The adaptive split is experimental and off by default. The physical SP-16 comparison is pending.
+Internal SP-16 audio defaults to the adaptive split when both threads meet its scheduling requirements.
+The physical SP-16 comparison is pending.
 Build the test kit from the commit under test: `scripts/unit-build.sh`, then `scripts/stick-package.sh`
 for the stick ZIP with all four bundled plug-ins. The two configurations are in [core3-ab/](core3-ab/).
 Note the commit in the run log, because a kit from an older commit lacks later engine and codec changes.
@@ -28,9 +29,9 @@ Confirm `helper active` and a positive `rendered_tracks` count in B on the busy 
   and the share of successful probes reported as empty or near empty. Read queue-probe and
   ALSA wait timings separately. MAIN can fill with silence on an empty queue even when
   the xrun count is zero.
-- Keep the adaptive split opt-in until the unit shows repeatably faster worst-case preparation at
-  the same buffer with at least as much queue margin and no regression in capture, PHONES,
-  filter send, pads, or MIDI.
+- If a project develops dropouts, try `dsp_adaptive=0` with the helper still enabled to compare with the
+  alternating split. Check worst-case preparation, MAIN queue margin, capture, PHONES, filter send, pads,
+  and MIDI at the same buffer setting.
 - B measures one track per block for its cost-based split: two clock reads that A does not
   make. They are part of the helper's cost, not a fault of the comparison.
 - Read `idle_wakes` against `forks` in the helper's shutdown line. The helper is woken at the

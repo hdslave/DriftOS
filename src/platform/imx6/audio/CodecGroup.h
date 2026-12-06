@@ -45,7 +45,7 @@ struct CodecOptions
     boards::TdmMap map = boards::kTdmMap;
     bool lockMemory = true;
     bool diagnostics = false;
-    bool dither = true;
+    bool dither = false;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)
     float returnGain = 2.1672f; // FILTER RETURN gain: 2.0 (undoes sendGain) × 1.0836 (undoes the −0.697 dB analog loss)
