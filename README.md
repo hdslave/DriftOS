@@ -8,6 +8,7 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
 
 [Releases](https://github.com/hdslave/hdslaveOS-SP16/releases) ·
+[USB flash drive setup](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md) ·
 [Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md)
 
@@ -302,6 +303,10 @@ In the HDSLAVE and SP-16 CLASSIC Mixers, tap a track number to mute it. Hold the
 The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 
 ## Run on the SP-16
+
+To install hdslaveOS-SP16 alongside freesp16, LiveSP16 or Track16 on one stick, see the
+[shared USB flash drive setup guide](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md). It explains FAT32 formatting, the boot menu,
+app downloads, folder layout, plug-ins and safe updates.
 
 Download the stick ZIP from the [latest release](https://github.com/hdslave/hdslaveOS-SP16/releases/latest)
 and unzip it at the root of a FAT32 USB stick. Starting with 0.0.3, the ZIP also installs the VHS boot menu as
