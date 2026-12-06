@@ -19,6 +19,7 @@ extern const EffectDescriptor kMultiModeFilterEffect;
 extern const EffectDescriptor kNoneEffect;
 extern const EffectDescriptor kParametricEqEffect;
 extern const EffectDescriptor kPhaserEffect;
+extern const EffectDescriptor kPingPongEffect;
 extern const EffectDescriptor kPluginEffect;
 extern const EffectDescriptor kReverbEffect;
 extern const EffectDescriptor kSendDelayEffect;

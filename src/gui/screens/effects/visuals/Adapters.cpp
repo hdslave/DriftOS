@@ -87,6 +87,16 @@ void delay(const VisualInputs& in, VisualModel& m) noexcept
     m.spread = in.bus ? in.knob01[4] : 0;
 }
 
+// TIME · FEEDBACK · HI CUT · LO CUT · WIDTH · MIX (PING PONG)
+void pingPong(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.beatLines = in.sync ? 16 : 0;
+    m.tapFraction = in.sync ? std::max(1.0f / 32, in.knob01[0] * 0.5f) : std::max(0.005f, in.knob01[0] * 0.5f);
+    m.feedback = in.knob01[1];
+    m.spread = in.knob01[4];
+}
+
 // PRE DELAY · ROOM SIZE · TIME · DAMPING · SPREAD · MIX
 void decay(const VisualInputs& in, VisualModel& m) noexcept
 {
@@ -279,6 +289,8 @@ VisualAdapter visualAdapter(std::string_view kind) noexcept
         return &filter;
     if (kind == "delayTaps")
         return &delay;
+    if (kind == "pingPongTaps")
+        return &pingPong;
     if (kind == "decayCurve")
         return &decay;
     if (kind == "meters")
@@ -318,6 +330,8 @@ std::unique_ptr<FxVisual> makeFxVisual(std::string_view kind, RectF zone)
         return makeFilterCurve(zone);
     if (kind == "delayTaps")
         return makeDelayTaps(zone);
+    if (kind == "pingPongTaps")
+        return makePingPongTaps(zone);
     if (kind == "decayCurve")
         return makeDecayCurve(zone);
     if (kind == "meters")

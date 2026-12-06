@@ -107,6 +107,13 @@ constexpr IconPart kFreqshift[] = {{K::Path, "M 4 20 V 9 M 10 20 V 9 M 16 20 V 9
                                    {K::Path, "M 7 20 V 5 M 13 20 V 5 M 19 20 V 5"}};
 constexpr IconPart kResonator[] = {{K::Path, "M 2 12 C 3.5 3 5 3 6.5 12 C 8 19.5 9.5 19.5 11 12 C 12.3 6 13.7 6 15 12 "
                                              "C 16.2 16 17.4 16 18.6 12 C 19.6 9.5 20.6 9.5 22 12"}};
+// pingpong: a ball bouncing between a left and a right wall, fading as it goes
+constexpr IconPart kPingpong[] = {{K::Path, "M 3 3 V 21", {}, 0, 0, 0, 0, 0.4f},
+                                  {K::Path, "M 21 3 V 21", {}, 0, 0, 0, 0, 0.4f},
+                                  {K::Path, "M 5.5 4.5 L 18.5 9"},
+                                  {K::Path, "M 18.5 9 L 5.5 13.5", {}, 0, 0, 0, 0, 0.65f},
+                                  {K::Path, "M 5.5 13.5 L 18.5 18", {}, 0, 0, 0, 0, 0.35f}};
+// ext: any effect without its own drawing (P3 extensions, test effects)
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
 constexpr IconDef kIcons[] = {{"none", kNone},
@@ -137,6 +144,7 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"transient", kTransient},
                               {"tapeecho", kTapeecho},
                               {"platereverb", kPlatereverb},
+                              {"pingpong", kPingpong},
                               {"ext", kExt}};
 
 // --- flattening into primitives

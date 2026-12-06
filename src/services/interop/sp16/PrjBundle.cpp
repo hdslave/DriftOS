@@ -87,14 +87,14 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     setOrigin(p, file, bytes);
     const auto& extensionTree = sidecarTree != nullptr ? *sidecarTree : tree.value();
     bool extensions = restoreTristanInline(extensionTree, p) > 0;
-    auto lfoLayout = StockLfoLayout::Stock;
+    StockProjectLayout layout;
     if (! sidecar.empty())
     {
         const auto applied = restoreProjectSidecar(sidecar, extensionTree, p);
         if (applied)
         {
             extensions = true;
-            lfoLayout = applied.value();
+            layout = applied.value();
         }
         im.value().report.add(Severity::Info, "Project sidecar", "extra settings", applied ? "restored" : "ignored",
                               applied ? "verified against the stock project" : applied.error().message, Evidence::Observed);
@@ -102,7 +102,7 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     std::vector<std::byte> extra;
     if (extensions)
     {
-        auto rebased = makeProjectSidecar(p, tree.value(), -1, lfoLayout);
+        auto rebased = makeProjectSidecar(p, tree.value(), -1, layout);
         if (! rebased)
             return rebased.error();
         extra = std::move(rebased.value());

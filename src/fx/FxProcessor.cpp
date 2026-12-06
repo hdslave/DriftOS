@@ -332,6 +332,11 @@ void FxProcessor::updateIdle() noexcept
     }
 }
 
+int FxProcessor::quietWindowFrames(int type) const noexcept
+{
+    return static_cast<int>(fs_ * types_[static_cast<std::size_t>(type)]->quietWindowMs / 1000.0);
+}
+
 bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcept
 {
     if (idle_)
@@ -427,12 +432,12 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     updateIdle();
     if (quietIn)
     {
-        const bool steady = ! idle_ && killPhase_ == 0 && cur_ >= 0 && pend_ == cur_ && hasInstance(cur_) &&
+        const bool steady = ! idle_ && ! tailFx_ && killPhase_ == 0 && cur_ >= 0 && pend_ == cur_ && hasInstance(cur_) &&
                             ms_.state() == dsp::MuteSmoother::Open && byp_.state() != dsp::MuteSmoother::Ramp;
         const bool quietOut = dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepOutput &&
                               dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepOutput;
         quietBlocks_ = steady && quietOut ? quietBlocks_ + 1 : 0;
-        asleep_ = quietBlocks_ >= kSleepBlocks;
+        asleep_ = quietBlocks_ >= kSleepBlocks && quietBlocks_ * base::kBlockFrames >= quietWindowFrames(cur_);
     }
     else
         quietBlocks_ = 0;
@@ -493,6 +498,7 @@ bool FxProcessor::ringOut() noexcept
     tailKill_ = false;
     tailQuiet_ = tailAge_ = 0;
     idle_ = false;
+    wake();
     return true;
 }
 
@@ -555,7 +561,7 @@ void FxProcessor::ringTail(float* l, float* r, const ProcessContext& ctx) noexce
     tailGain_ = g;
     const float peak = std::max(dsp::vec::peakAbs(tailL_, base::kBlockFrames), dsp::vec::peakAbs(tailR_, base::kBlockFrames));
     tailQuiet_ = ringIn_ >= 1.0f && peak < kRingSilent ? tailQuiet_ + base::kBlockFrames : 0;
-    if (tailQuiet_ >= ringQuietFrames_ || (tailKill_ && g <= 0.0f))
+    if (tailQuiet_ >= std::max(ringQuietFrames_, quietWindowFrames(tailType_)) || (tailKill_ && g <= 0.0f))
         endTail();
 }
 

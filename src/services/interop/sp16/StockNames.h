@@ -107,6 +107,7 @@ inline constexpr Name<EffectType> kEffects[] = {
     {"Distortion", EffectType::Distortion},
     {"Compressor", EffectType::Compressor},
     {"Ducker", EffectType::Ducker},     {"VintagePitch", EffectType::VintagePitch},
+    {"PingPong", EffectType::PingPong},
 };
 inline constexpr Name<model::LfoShape> kShapes[] = {
     {"Sine", model::LfoShape::Sine},       {"Triangle", model::LfoShape::Triangle}, {"SawUp", model::LfoShape::SawUp},

@@ -99,6 +99,9 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     case model::EffectType::Resonator:
         freesp16Effect = "RESONATOR";
         break;
+    case model::EffectType::PingPong:
+        freesp16Effect = "PING PONG DELAY";
+        break;
     default:
         break;
     }
@@ -320,7 +323,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         sq.retriggerSpeed = o && *o >= 0 && *o <= 5 ? Var::ofInt(idx)
                                                     : Var::ofInt(static_cast<std::int32_t>(packed(1, kDenominators[idx])));
     }
-    sq.offset = in.seq.offset;
+    sq.offset = static_cast<std::int64_t>(in.seq.offset) * 2;
     {
         const bool asString = orig.seq && orig.seq->stepShiftArea && orig.seq->stepShiftArea->t == Var::T::String;
         sq.stepShiftArea = asString ? Var::ofString(std::string(*spelling(in.seq.stepShiftArea, kShiftAreas)))
@@ -499,7 +502,7 @@ void clearWord(LockWord& w)
 }
 
 Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::Scene* origScene,
-                 const ir::Pattern* origPat, int origVersion, Tally& tally)
+                 const ir::Pattern* origPat, int origVersion, bool preserveOpaqueMidiSequence, Tally& tally)
 {
     std::vector<StepRecord> recs;
     if (origPat && origPat->steps && origPat->steps->t == Var::T::Binary)
@@ -561,6 +564,9 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                 const auto* lk = in.lock(step, t, rule.target);
                 if (lk == nullptr)
                 {
+                    // Older native imports never read these MIDI words. An absent lock there is not a deletion.
+                    if (preserveOpaqueMidiSequence && midi && wasMidi && rule.slot >= 10 && rule.slot <= 12)
+                        continue;
                     // A high part goes with its low word only: alone (a word freesp16 does not read) it stays.
                     if (rule.highSlot >= 0 && ! w.empty)
                         clearWord(rec.slots[static_cast<std::size_t>(rule.highSlot)]);
@@ -610,6 +616,17 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                     case LockCodec::LegacyFlag: break; // only used for reading older files
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
                     case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
+                    case LockCodec::Offset:
+                        if (w.empty || w.value22 / 2 != v)
+                            setWord(w, std::llround(v) * 2, tally);
+                        break;
+                    case LockCodec::RetrigSpeed:
+                    {
+                        const int rate = std::clamp(static_cast<int>(std::lround(v)), 0, 5);
+                        if (w.empty || w.value22 < 0 || w.value22 > 8 || kRetrigFromStock[w.value22] != rate)
+                            setWord(w, kRetrigToStock[rate], tally);
+                        break;
+                    }
                     case LockCodec::MidiVelocity: break;
                 }
             }
@@ -684,6 +701,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
 {
     ir::Project out = orig;
     const Samples samples {p, o};
+    const bool preserveOpaqueMidiSequence =
+        p.origin.format == "sp16-prj" && p.origin.importer < kStockSequencerImporterVersion;
     const auto& s = p.settings;
     auto& pp = out.props;
     pp.masterVolume = s.masterVolume;
@@ -740,7 +759,7 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
             ip->length = pat.length;
             ip->mutes = flags(pat.trackMutes, origPat ? origPat->mutes : ir::V {});
             ip->solos = flags(pat.trackSolos, origPat ? origPat->solos : ir::V {});
-            ip->steps = patternSteps(pat, sc, origScene, origPat, origVersion, tally);
+            ip->steps = patternSteps(pat, sc, origScene, origPat, origVersion, preserveOpaqueMidiSequence, tally);
         }
         auto& send = isc->sendFx ? *isc->sendFx : isc->sendFx.emplace();
         effectToIr(c, sc.sendFx, send, where + kArrow + "SendFx", false);

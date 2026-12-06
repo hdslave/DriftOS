@@ -575,7 +575,8 @@ std::span<const EffectParamSet* const> effectParamSets() noexcept
                                                       &kPlateReverbParamSet,
                                                       &kImagerParamSet,
                                                       &kFreqShifterParamSet,
-                                                      &kResonatorParamSet};
+                                                      &kResonatorParamSet,
+                                                      &kPingpongParamSet};
     return kSets;
 }
 

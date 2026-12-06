@@ -472,6 +472,144 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
 }
 
+TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[services][interop][sequence]")
+{
+    std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+    for (int track = 0; track < 3; ++track)
+        for (int rate = 0; rate < 9; ++rate)
+        {
+            auto& rec = records[recordIndex(rate, track)];
+            rec.trigger = track;
+            rec.value2 = rate;
+            rec.typeFlags = 15;
+            rec.slots[10] = {0, track == 0 ? -13 : 13, 10, false};
+            rec.slots[11] = {0, 4, 11, false};
+            rec.slots[12] = {0, rate, 12, false};
+        }
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {{"SequencerData", {{"offset", Var::ofInt(-15)}}, {}}}},
+        {"TrackData1", {{"trackMode", Var::ofString("Midi")}}, {}},
+        {"TrackData2", {{"trackMode", Var::ofString("Midi")}},
+         {{"MidiTrackData", {}, {{"MidiModeData", {{"midimode", Var::ofInt(1)}}, {}}}}}},
+        {"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}},
+    }}}};
+    auto project = importOf(stock);
+    auto& scene = project->scenes[0];
+    auto& pattern = scene.patterns[0];
+    CHECK(scene.tracks[0].seq.offset == -7);
+    REQUIRE(scene.tracks[1].type == model::TrackType::Midi);
+    REQUIRE(scene.tracks[2].type == model::TrackType::As1);
+
+    constexpr int nativeRates[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
+    for (int track = 0; track < 3; ++track)
+        for (int step = 0; step < 9; ++step)
+        {
+            const auto* offset = pattern.lock(step, track, LockSlot::Offset);
+            const auto* count = pattern.lock(step, track, LockSlot::RetriggerCount);
+            const auto* speed = pattern.lock(step, track, LockSlot::RetriggerSpeed);
+            REQUIRE(offset);
+            REQUIRE(count);
+            REQUIRE(speed);
+            CHECK(offset->value == (track == 0 ? -6 : 6));
+            CHECK(count->value == 4);
+            CHECK(speed->value == nativeRates[step]);
+        }
+
+    auto unchanged = exportOf(*project, &stock);
+    CHECK(firstDiff(stock, unchanged.tree).empty());
+    scene.tracks[0].seq.offset = -5;
+    pattern.setLock({0, 1, LockSlot::Offset, 7});
+    pattern.setLock({0, 1, LockSlot::RetriggerSpeed, 5});
+    const auto edited = exportOf(*project, &stock);
+    const auto* sceneNode = child(edited.tree, "SceneData0");
+    REQUIRE(sceneNode);
+    const auto* trackNode = child(*sceneNode, "TrackData0");
+    REQUIRE(trackNode);
+    const auto* seq = child(*trackNode, "SequencerData");
+    REQUIRE(seq);
+    REQUIRE(seq->prop("offset"));
+    CHECK(seq->prop("offset")->i == -10);
+    const auto* patternNode = child(*sceneNode, "PatternData0");
+    REQUIRE(patternNode);
+    REQUIRE(patternNode->prop("Steps"));
+    const auto out = readSteps(patternNode->prop("Steps")->bin, 3);
+    REQUIRE(out);
+    const auto& midi = out.value()[recordIndex(0, 1)];
+    CHECK(midi.slots[10].value22 == 14);
+    CHECK(midi.slots[12].value22 == 8);
+    const auto& untouched = out.value()[recordIndex(7, 2)];
+    CHECK(untouched.slots[10].value22 == 13);
+    CHECK(untouched.slots[12].value22 == 7);
+    sameProject(*project, *importOf(edited.tree));
+
+    const StockProjectLayout legacy {.sequencer = StockSequencerLayout::Legacy};
+    auto previous = importTree(stock, {.layout = legacy});
+    REQUIRE(previous);
+    const auto sidecar = makeProjectSidecar(*previous.value().project, stock, -1, legacy);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock);
+    const auto layout = restoreProjectSidecar(sidecar.value(), stock, *restored);
+    REQUIRE(layout);
+    CHECK(layout.value().lfo == StockLfoLayout::Stock);
+    CHECK(layout.value().sequencer == StockSequencerLayout::Legacy);
+    CHECK(restored->scenes[0].tracks[0].seq.offset == -15);
+    CHECK(restored->scenes[0].patterns[0].locks == previous.value().project->scenes[0].patterns[0].locks);
+    CHECK_FALSE(restored->scenes[0].patterns[0].lock(0, 1, LockSlot::Offset));
+
+    // An edited bundle from importer v10 cannot be automatically refreshed. These MIDI words were
+    // opaque to that importer, so exporting an unrelated edit must not clear them from its original.
+    previous.value().project->origin.importer = 10;
+    auto& olderPattern = previous.value().project->scenes[0].patterns[0];
+    olderPattern.setLock({0, 1, LockSlot::MidiNote, 64});
+    const auto olderExport = exportOf(*previous.value().project, &stock);
+    auto opened = importOf(olderExport.tree);
+    const auto& preserved = opened->scenes[0].patterns[0];
+    REQUIRE(preserved.lock(0, 1, LockSlot::MidiNote));
+    CHECK(preserved.lock(0, 1, LockSlot::MidiNote)->value == 64);
+    REQUIRE(preserved.lock(0, 1, LockSlot::Offset));
+    CHECK(preserved.lock(0, 1, LockSlot::Offset)->value == 6);
+    REQUIRE(preserved.lock(0, 2, LockSlot::RetriggerCount));
+    CHECK(preserved.lock(0, 2, LockSlot::RetriggerCount)->value == 4);
+    REQUIRE(preserved.lock(7, 2, LockSlot::RetriggerSpeed));
+    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 4);
+
+    // A deletion in a project imported with the corrected readings must clear its stock word.
+    pattern.clearLock(0, 1, LockSlot::Offset);
+    const auto removed = exportOf(*project, &stock);
+    CHECK_FALSE(importOf(removed.tree)->scenes[0].patterns[0].lock(0, 1, LockSlot::Offset));
+}
+
+TEST_CASE("stock project sidecar preserves standalone Ping Pong Delay", "[services][interop][sp16x][pingpong]")
+{
+    using model::EffectType;
+    auto source = model::newProject();
+    auto& scene = source->scenes[0];
+    auto& slot = scene.tracks[0].insertFx[2];
+    slot.type = EffectType::PingPong;
+    slot.sync = true;
+    slot.type1 = 1;
+    slot.params[4] = 0.6;
+    scene.sendFx = slot;
+    scene.masterFx = slot;
+    const auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("PING PONG DELAY") != std::string::npos);
+    auto imported = importOf(stock.tree);
+    CHECK(imported->scenes[0].sendFx.type == EffectType::Off);
+    CHECK(imported->scenes[0].masterFx.type == EffectType::Off);
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *imported));
+    const auto& restored = imported->scenes[0];
+    const model::EffectSlot* slots[] = {&restored.tracks[0].insertFx[2], &restored.sendFx, &restored.masterFx};
+    for (const auto* effect : slots)
+    {
+        CHECK(effect->type == EffectType::PingPong);
+        CHECK(effect->sync);
+        CHECK(effect->type1 == 1);
+        CHECK(effect->params[4] == Catch::Approx(0.6));
+    }
+}
+
 TEST_CASE("stock project sidecar recognizes the legacy LFO layout", "[services][interop][sp16x]")
 {
     std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
@@ -484,10 +622,10 @@ TEST_CASE("stock project sidecar recognizes the legacy LFO layout", "[services][
     step.slots[20] = {0, 27, 20, false};
     const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
                       {{"SceneData0", {}, {{"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}}}}}};
-    auto legacy = importTree(stock, {.lfoLayout = StockLfoLayout::Legacy});
+    auto legacy = importTree(stock, {.layout = {.lfo = StockLfoLayout::Legacy}});
     REQUIRE(legacy);
     legacy.value().project->scenes[0].tracks[0].name = "Legacy track";
-    const auto sidecar = makeProjectSidecar(*legacy.value().project, stock, -1, StockLfoLayout::Legacy);
+    const auto sidecar = makeProjectSidecar(*legacy.value().project, stock, -1, {.lfo = StockLfoLayout::Legacy});
     REQUIRE(sidecar);
     REQUIRE_FALSE(sidecar.value().empty());
 
@@ -498,7 +636,7 @@ TEST_CASE("stock project sidecar recognizes the legacy LFO layout", "[services][
     CHECK_FALSE(pattern.lock(0, 0, LockSlot::LfoPhase));
     const auto restored = restoreProjectSidecar(sidecar.value(), stock, *current);
     REQUIRE(restored);
-    CHECK(restored.value() == StockLfoLayout::Legacy);
+    CHECK(restored.value().lfo == StockLfoLayout::Legacy);
     CHECK(current->scenes[0].tracks[0].name == "Legacy track");
     const auto& original = legacy.value().project->scenes[0].patterns[0];
     CHECK(pattern.locks == original.locks);

@@ -105,7 +105,7 @@ public:
     bool idle() const noexcept { return idle_; }
     // Silent sleep (the units; off by default, so the goldens never see it): an Insert or Send slot whose input stayed
     // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
-    // bypass ramp or kill) stops calling its effect; the first louder input, or any type / bypass / disable / kill /
+    // bypass ramp, kill or RING tail) stops calling its effect once the type’s quiet window also elapses; the first louder input, or any type / bypass / disable / kill /
     // retrigger, wakes it, with the effect as it was (its tail below −120 dBFS). Asleep, an Insert slot's track needs
     // no rendering for it (FxSlotBank::insertRings) and a Send slot's silent bus is skipped.
     static constexpr float kSleepInput = 1.0e-7f, kSleepOutput = 1.0e-6f; // −140 / −120 dBFS
@@ -171,6 +171,7 @@ private:
     void swap() noexcept;
     void run(float* l, float* r, const ProcessContext& ctx) noexcept;
     void updateIdle() noexcept;
+    int quietWindowFrames(int type) const noexcept;
     void killStep() noexcept;
     void trim() noexcept; // OnDemand: release what is neither current, pending nor prefetched; publish missing/present
     bool release(std::unique_ptr<EffectBase>& e) noexcept; // into the outbox; false = full (kept)

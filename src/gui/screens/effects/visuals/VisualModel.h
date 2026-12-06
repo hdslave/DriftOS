@@ -125,6 +125,7 @@ std::unique_ptr<FxVisual> makeLfoCurve(RectF);
 std::unique_ptr<FxVisual> makeEqCurve(RectF);
 std::unique_ptr<FxVisual> makeFilterCurve(RectF);
 std::unique_ptr<FxVisual> makeDelayTaps(RectF);
+std::unique_ptr<FxVisual> makePingPongTaps(RectF);
 std::unique_ptr<FxVisual> makeDecayCurve(RectF);
 std::unique_ptr<FxVisual> makeMeters(RectF);
 std::unique_ptr<FxVisual> makeDuckEnvelope(RectF);

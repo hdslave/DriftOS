@@ -108,6 +108,12 @@ constexpr FxFactoryPreset kResonator[] = {
     {"Steel Strings", "note=40;chord=2;decay=65;bright=90;spread=30;mix=45"},
     {"Dark Drone", "note=31;chord=1;decay=100;bright=20;spread=80;mix=35"},
 };
+constexpr FxFactoryPreset kPingpong[] = {
+    {"Classic Bounce", "sync=0;type1=0;time=375;feedback=45;hiCut=75;loCut=25;width=100;mix=35"},
+    {"Dub Throw", "sync=0;type1=0;time=500;feedback=70;hiCut=45;loCut=40;width=100;mix=40"},
+    {"Wide Slap", "sync=0;type1=1;time=90;feedback=15;hiCut=85;loCut=20;width=100;mix=30"},
+    {"Narrow Tail", "sync=0;type1=0;time=250;feedback=60;hiCut=60;loCut=35;width=45;mix=30"},
+};
 
 struct Family
 {
@@ -118,7 +124,7 @@ constexpr Family kFamilies[] = {
     {"chorus", kChorus},         {"flanger", kFlanger},       {"phaser", kPhaser},       {"eq2", kEq2},
     {"filter", kFilter},         {"delay", kDelay},           {"reverb", kReverb},       {"lofi", kLofi},
     {"distortion", kDistortion}, {"compressor", kCompressor}, {"ducker", kDucker},       {"vpitch", kVpitch},
-    {"imager", kImager},         {"freqshift", kFreqShift},   {"resonator", kResonator},
+    {"imager", kImager},         {"freqshift", kFreqShift},   {"resonator", kResonator},     {"pingpong", kPingpong},
 };
 
 // The options the model keeps (FxEdits fxOptionValue's keys).

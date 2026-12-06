@@ -21,7 +21,8 @@ namespace services::interop::sp16
 {
 // The importer's version, kept in ProjectOrigin.importer: a project imported by an older version and not edited since
 // is re-imported from source/original.prj (v1's importers were 1 and 2).
-inline constexpr int kImporterVersion = 10;
+inline constexpr int kStockSequencerImporterVersion = 11;
+inline constexpr int kImporterVersion = kStockSequencerImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -29,11 +30,19 @@ inline constexpr int kImporterVersion = 10;
 using SampleResolver = std::function<std::optional<model::SampleRef>(const std::string& url, MigrationReport& report)>;
 
 enum class StockLfoLayout { Stock, Legacy };
+enum class StockSequencerLayout { Stock, Legacy };
+
+// Legacy readings are used to verify and restore sidecars written by earlier releases.
+struct StockProjectLayout
+{
+    StockLfoLayout lfo = StockLfoLayout::Stock;
+    StockSequencerLayout sequencer = StockSequencerLayout::Stock;
+};
 
 struct ImportOptions
 {
     SampleResolver samples {}; // null: every sample missing
-    StockLfoLayout lfoLayout = StockLfoLayout::Stock; // Legacy is for older hdslaveOS sidecars
+    StockProjectLayout layout {};
 };
 
 struct Imported
@@ -58,8 +67,15 @@ enum class LockCodec : std::uint8_t
     LegacyFlag,     // the LOOP word in older hdslaveOS exports
     Fx,             // value22 / 2^21−1, 0–1
     QuarterSteps,   // value22 / 4 steps (MIDI LENGTH, as MidiNoteData.length)
+    Offset,         // stock 1/48 step → native 1/24 step, toward zero
+    RetrigSpeed,    // stock 0–8 rate → native 0–5 rate
     MidiVelocity,   // MIDI VELOCITY lock, 0 (OFF) to 127
 };
+
+// Stock rates: 1/16, 1/12, 1/8, 1/6, 1/4, 1/3, 1/2, 2/3 and 1 step.
+// Native rates: 1/8, 1/6, 1/4, 1/3, 1/2 and 1 step.
+inline constexpr int kRetrigFromStock[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
+inline constexpr int kRetrigToStock[] = {2, 3, 4, 5, 6, 8};
 
 struct LockRule
 {

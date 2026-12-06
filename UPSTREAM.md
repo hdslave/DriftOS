@@ -36,3 +36,8 @@ to the existing platform layer. Both sources are distributed under the AGPL-3.0.
 
 The stock LFO word and destination mappings follow [freesp16's importer correction](https://github.com/freesp16/freesp16/commit/64c7ba48).
 The SP-16 sidecar carries native LFO destinations and sync divisions that the stock file cannot represent.
+
+The standalone [PING PONG DELAY](https://github.com/freesp16/freesp16/commit/992473ad) is available in all native effect slots.
+The stock sequencer codec follows the [OFFSET and RETRIGGER SPEED corrections](https://github.com/freesp16/freesp16/commit/4ba6fdc4)
+and the shared MIDI and AS-1 lock assignments from the LFO correction. Earlier hdslaveOS sidecars retain the
+sequencer reading used by the release that wrote them.

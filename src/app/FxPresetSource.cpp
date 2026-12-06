@@ -29,6 +29,7 @@ std::string_view titleOf(model::EffectType type, std::string_view family) noexce
         {"reverb", "REVERB"},         {"lofi", "LO-FI"},           {"distortion", "DISTORTION"},
         {"compressor", "COMPRESSOR"}, {"ducker", "DUCKER"},        {"vpitch", "VINTAGE PITCH"},
         {"imager", "IMAGER"},         {"freqshift", "FREQ SHIFT"}, {"resonator", "RESONATOR"},
+        {"pingpong", "PING PONG DELAY"},
     };
     for (const auto& t : titles)
         if (t.family == family)

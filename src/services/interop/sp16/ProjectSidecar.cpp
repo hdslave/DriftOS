@@ -152,18 +152,32 @@ bool changedLfoLock(model::LockSlot slot)
     return slot == LfoSpeed || slot == LfoDepth || slot == LfoPhase || slot == Loop || slot == TriggerMode;
 }
 
-// A matching sidecar from an older export uses the old slot assignments for its LFO and playback locks.
-void restoreLegacyLfo(const model::Project& old, model::Project& project)
+// A verified older sidecar keeps the interpretation its exporter used when saving the project.
+void restoreLegacyLocks(const model::Project& old, model::Project& project, StockProjectLayout layout)
 {
+    const bool lfo = layout.lfo == StockLfoLayout::Legacy;
+    const bool sequencer = layout.sequencer == StockSequencerLayout::Legacy;
+    const auto changed = [=](model::LockSlot slot) {
+        using enum model::LockSlot;
+        return (lfo && changedLfoLock(slot)) ||
+               (sequencer && (slot == Offset || slot == RetriggerCount || slot == RetriggerSpeed));
+    };
     for (std::size_t s = 0; s < project.scenes.size(); ++s)
-        for (std::size_t p = 0; p < project.scenes[s].patterns.size(); ++p)
+    {
+        auto& scene = project.scenes[s];
+        const auto& previous = old.scenes[s];
+        if (sequencer)
+            for (std::size_t t = 0; t < scene.tracks.size(); ++t)
+                scene.tracks[t].seq.offset = previous.tracks[t].seq.offset;
+        for (std::size_t p = 0; p < scene.patterns.size(); ++p)
         {
-            auto& locks = project.scenes[s].patterns[p].locks;
-            std::erase_if(locks, [](const auto& lock) { return changedLfoLock(lock.slot); });
-            for (const auto& lock : old.scenes[s].patterns[p].locks)
-                if (changedLfoLock(lock.slot))
-                    project.scenes[s].patterns[p].setLock(lock);
+            auto& pattern = scene.patterns[p];
+            std::erase_if(pattern.locks, [&](const auto& lock) { return changed(lock.slot); });
+            for (const auto& lock : previous.patterns[p].locks)
+                if (changed(lock.slot))
+                    pattern.setLock(lock);
         }
+    }
 }
 
 // POLYMETER: every pattern's track loops, RATE and RESET (not in the stock format).
@@ -229,7 +243,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
 }
 } // namespace
 
-Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene, StockLfoLayout layout)
+Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene, StockProjectLayout layout)
 {
     auto extras = std::make_unique<model::Project>();
     extras->ribbon.aftertouch = project.ribbon.aftertouch;
@@ -256,9 +270,10 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     }
 
     auto data = store::toCbor(*extras);
-    if (layout == StockLfoLayout::Stock && stockTiming && data.asMap().empty())
+    if (layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
+        stockTiming && data.asMap().empty())
         return Bytes {};
-    auto read = importTree(stock, {.lfoLayout = layout});
+    auto read = importTree(stock, {.layout = layout});
     if (! read)
         return read.error();
     auto fingerprint = stockFingerprint(stock, *read.value().project);
@@ -276,17 +291,19 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("midiFx", cbor::Value(true));
     value.set("grainWave", cbor::Value(true));
     value.set("plateReverb", cbor::Value(true));
-    if (layout == StockLfoLayout::Stock)
+    if (layout.lfo == StockLfoLayout::Stock)
         value.set("stockLfoLayout", cbor::Value(true));
+    if (layout.sequencer == StockSequencerLayout::Stock)
+        value.set("stockSequencerLayout", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
     return bytes;
 }
 
-Result<StockLfoLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
+Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
 {
-    using Outcome = Result<StockLfoLayout>;
+    using Outcome = Result<StockProjectLayout>;
     if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes)
         return Outcome::failure("The stock project sidecar has an invalid size");
     if (hasContainerMagic(bytes))
@@ -296,7 +313,7 @@ Result<StockLfoLayout> restoreProjectSidecar(std::span<const std::byte> bytes, c
             return restored.error();
         if (restored.value() == 0)
             return Outcome::failure("The Tristan sidecar contains no supported extensions for the matching tracks");
-        return StockLfoLayout::Stock;
+        return StockProjectLayout {};
     }
     auto decoded = cbor::decode(bytes);
     if (! decoded)
@@ -312,8 +329,11 @@ Result<StockLfoLayout> restoreProjectSidecar(std::span<const std::byte> bytes, c
         const auto* v = decoded.value().find(key);
         return v != nullptr && v->asBool();
     };
-    const auto layout = flag("stockLfoLayout") ? StockLfoLayout::Stock : StockLfoLayout::Legacy;
-    auto read = importTree(stock, {.lfoLayout = layout});
+    const StockProjectLayout layout {
+        flag("stockLfoLayout") ? StockLfoLayout::Stock : StockLfoLayout::Legacy,
+        flag("stockSequencerLayout") ? StockSequencerLayout::Stock : StockSequencerLayout::Legacy,
+    };
+    auto read = importTree(stock, {.layout = layout});
     if (! read)
         return read.error();
     auto fingerprint = stockFingerprint(stock, *read.value().project);
@@ -331,8 +351,8 @@ Result<StockLfoLayout> restoreProjectSidecar(std::span<const std::byte> bytes, c
     store::fromCbor(*data, *extras, report);
     if (! report.warnings.empty())
         return Outcome::failure("The stock project sidecar has invalid settings");
-    if (layout == StockLfoLayout::Legacy)
-        restoreLegacyLfo(*read.value().project, project);
+    if (layout.lfo == StockLfoLayout::Legacy || layout.sequencer == StockSequencerLayout::Legacy)
+        restoreLegacyLocks(*read.value().project, project, layout);
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;

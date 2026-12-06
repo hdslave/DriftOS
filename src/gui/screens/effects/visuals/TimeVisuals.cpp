@@ -2,6 +2,7 @@
 //   delayTaps (DELAY, insert and bus): a DRY bar (text-2), then one bar per repeat at TIME spacing, height × FEEDBACK
 //     per repeat; window 2 s free, 1 bar synced with `play` beat lines (35 %, bars 70 %); the bus version alternates
 //     L/R taps up and down around the centre when SPREAD > 0.
+//   pingPongTaps (PING PONG): delayTaps with the repeats alternating L (up) and R (down) around the centre.
 //   decayCurve (REVERB): DRY bar, the PRE DELAY gap, an exponential tail whose length = TIME and brightness = DAMPING,
 //     16 % fill.
 #include "gui/screens/effects/visuals/VisualDraw.h"
@@ -18,8 +19,8 @@ namespace
 class DelayTaps final : public FxVisual
 {
 public:
-    using FxVisual::FxVisual;
-    std::string_view kind() const noexcept override { return "delayTaps"; }
+    explicit DelayTaps(RectF zone, bool pingPong = false) noexcept : FxVisual(zone), pingPong_(pingPong) {}
+    std::string_view kind() const noexcept override { return pingPong_ ? "pingPongTaps" : "delayTaps"; }
     bool setModel(const VisualModel& m) override
     {
         model_ = m;
@@ -30,7 +31,7 @@ public:
         const auto& p = ctx.palette;
         zoneBox(dl, p, zone_);
         const float x0 = zone_.x + 24, x1 = zone_.right() - 24, w = x1 - x0;
-        const bool split = model_.bus && model_.spread > 0;
+        const bool split = pingPong_ || (model_.bus && model_.spread > 0);
         const float base = split ? zone_.y + zone_.h / 2 : zone_.bottom() - 16;
         const float full = split ? 56 : 112;
         if (model_.beatLines > 0)
@@ -53,7 +54,15 @@ public:
             dl.fill({x, down ? base : base - h, 6, h}, ink(model_, p), 2);
         }
         dl.text(x0, zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3, "DRY");
+        if (pingPong_)
+        {
+            dl.text(x1, zone_.y + 16, Align::Right, TextStyleId::Caption, p.text3, "L");
+            dl.text(x1, zone_.bottom() - 16, Align::Right, TextStyleId::Caption, p.text3, "R");
+        }
     }
+
+private:
+    bool pingPong_ = false;
 };
 
 class DecayCurve final : public FxVisual
@@ -112,6 +121,11 @@ private:
 std::unique_ptr<FxVisual> makeDelayTaps(RectF zone)
 {
     return std::make_unique<DelayTaps>(zone);
+}
+
+std::unique_ptr<FxVisual> makePingPongTaps(RectF zone)
+{
+    return std::make_unique<DelayTaps>(zone, true);
 }
 
 std::unique_ptr<FxVisual> makeDecayCurve(RectF zone)

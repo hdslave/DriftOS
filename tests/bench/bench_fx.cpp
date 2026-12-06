@@ -98,6 +98,7 @@ double effectBudget(std::string_view id)
             {"reverb", 19000},    {"compressor", 8000},    {"gainTest", 1500},     {"imager", 8000},
             {"freqshift", 12000}, {"resonator", 14000},    {"platereverb", 19000}, // REVERB's: the plate's per-sample
                                                                                    // work is of the FDN's order
+            {"pingpong", 6000},
         };
     for (const auto& r : kRows)
         if (r.id == id)

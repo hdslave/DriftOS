@@ -88,6 +88,7 @@ TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[sna
                           {"filter", "filterCurve", "1K"},    {"delay", "delayTaps", "DRY"},
                           {"reverb", "decayCurve", "PRE DELAY"}, {"compressor", "meters", "TRANSFER"},
                           {"ducker", "duckEnvelope", "SOURCE TRIGGER"}, {"vpitch", "pitchSplice", "READ DELAY"},
+                          {"pingpong", "pingPongTaps", "DRY"},
                           // the SP-16 APP effects on their own adapters
                           {"tremolo", "lfoCurve", "L"},       {"autowah", "filterCurve", "1K"},
                           {"limiter", "meters", "TRANSFER"},  {"tapeecho", "delayTaps", "DRY"},
