@@ -4,6 +4,7 @@
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_hard_stop_16        hard stop on 16 ringing sample tracks with new hits arriving in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
@@ -207,6 +208,29 @@ BENCH(engine_16_voices, 111000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_hard_stop_16, 200000)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig{});
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        dsp::retain(sample.get()); // the engine owns each slot reference
+        e->setSample(0, t, sample.get());
+    }
+    Io io;
+    base::rt::ScopedRealtimeThread rt;
+    state.run(
+        [&]
+        {
+            e->transport().command({engine::TransportCmd::HardStop, 0.0});
+            for (int t = 0; t < base::kTracks; ++t)
+                e->router().push({.track = static_cast<std::uint8_t>(t), .velocity = 100});
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
 }
 
 BENCH(engine_16_voices_post_send, 145000)

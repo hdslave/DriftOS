@@ -5,15 +5,18 @@
 #include "domain/Performer.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "fx/EffectRegistryOrder.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -181,6 +184,91 @@ TEST_CASE("PLAY / STOP: play, pause, continue, stop, hard stop (SEQ-006)")
     r.perf.stop(); // again: the hard stop
     r.settle();
     CHECK(r.perf.transport() == TransportState::Stopped);
+}
+
+TEST_CASE("STOP twice cuts ringing one-shots and loops, and a toggle pad can play again", "[stop-tails]")
+{
+    constexpr int frames = 44100;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    engine::seq::PatternData pattern;
+    pattern.cells[0][0].velocity = 100;
+    pattern.triggerMask[0] = 1;
+    pattern.tracksWithSteps = 1;
+    Rig r;
+    r.engine->sequencer().install(0, 0, &pattern);
+    r.perf.setPadMode(PadMode::Play);
+    for (int t : {0, 1})
+        REQUIRE(r.bridge.installSample(0, t, sample.get()));
+    auto playback = r.engine->playback(0, 1);
+    playback.region.length = 256; // wraps before the next STOP
+    playback.region.loop = true;
+    r.engine->setPlayback(0, 1, playback);
+    r.engine->router().setTrackParam(0, 1, engine::notes::TrackField::TriggerMode,
+                                     static_cast<float>(model::TriggerMode::Toggle));
+    r.perf.play();
+    r.settle();
+    REQUIRE(r.perf.padPress(1, 100) > 0);
+    r.perf.padRelease(1);
+    r.settle();
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE_FALSE(r.engine->uiFeed().playing);
+    for (int t : {0, 1})
+        REQUIRE(r.engine->uiFeed().peak[t][0] > 0.01f);
+
+    r.perf.stop();
+    r.settle();
+    for (int t : {0, 1})
+        CHECK(r.engine->uiFeed().peak[t][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(1, 100) > 0);
+    r.settle();
+    CHECK(r.engine->uiFeed().peak[1][0] > 0.01f);
+}
+
+TEST_CASE("STOP twice clears a reverb tail after its sample finishes", "[stop-tails]")
+{
+    using namespace engine::fxbank;
+    const auto [slot, meter] = GENERATE(table<int, int>(
+        {{insertSlot(0, 0), 0}, {kSendSlot, engine::mix::kMeterSend}, {kMasterSlot, engine::mix::kMeterMaster}}));
+    CAPTURE(slot);
+    constexpr int frames = 2048;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    Rig r;
+    r.perf.setPadMode(PadMode::Play);
+    REQUIRE(r.bridge.installSample(0, 0, sample.get()));
+    const auto type = fx::typeIndexOf(r.engine->fx().types(FxSlotBank::kindOf(slot)), "reverb");
+    REQUIRE(type >= 0);
+    r.engine->setFxType(0, slot, type);
+    r.engine->setFxKnob(0, slot, type, 1, 0.5f); // room size
+    r.engine->setFxKnob(0, slot, type, 2, 0.5f); // decay time
+    r.engine->setFxKnob(0, slot, type, 5, 1.0f); // wet mix
+    const auto track = base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{0});
+    REQUIRE(r.bridge.setParam(params::ParamId::SendAmount, track, 100.0f));
+    r.perf.play();
+    r.settle();
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    REQUIRE(r.engine->uiFeed().position[0] >= 0.0f);
+    r.settle(76);
+    REQUIRE(r.engine->uiFeed().position[0] < 0.0f);
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE(r.engine->uiFeed().peak[meter][0] > 0.001f);
+
+    r.perf.stop();
+    r.settle(16);
+    CHECK(r.engine->uiFeed().peak[meter][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle(80);
+    CHECK(r.engine->uiFeed().peak[meter][0] > 0.001f);
 }
 
 TEST_CASE("REC arms the recorder; PLAY from stop with REC armed counts in (SEQ-044)")

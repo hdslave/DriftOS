@@ -614,6 +614,16 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    if (ctx_.hardStopThisBlock)
+    {
+        // Fade the voices already sounding and cancel deferred starts before routing this block's notes.
+        for (int t = 0; t < kTracks; ++t)
+        {
+            sources_.sample(t).stopPlayback(false);
+            router_.trackSilent(t);
+        }
+        fx_.silenceAndClear();
+    }
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());
