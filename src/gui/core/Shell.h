@@ -26,6 +26,7 @@
 #include "gui/core/PopupSpec.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/TextScroll.h"
+#include "gui/core/TouchStripView.h"
 #include "gui/core/UiState.h"
 #include "gui/widgets/ContextBar.h"
 #include "gui/widgets/KnobStrip.h"
@@ -177,6 +178,7 @@ private:
     StripOwner* stripOwner_ = nullptr;
     LeaveGuard* leaveGuard_ = nullptr;
     PresetOwner* presetOwner_ = nullptr;
+    SelectionKeeper* selectionKeeper_ = nullptr;
     PresetInfo presetInfo_{};                // the card's slot, read every frame
     std::string presetCaption_, presetName_; // what the card's views point at
 
@@ -215,6 +217,8 @@ private:
     bool dspHigh_ = false; // the last window's load was high, or the device had an xrun in it
     FixedText<8> dspText_{}; // "37%", the status row's readout
     std::array<std::array<char, 32>, layout::railCompactMax> railText_{};
+    TouchStripView drawnStrip_{};
+    TouchStripView touchStrip() const;
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext

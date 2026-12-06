@@ -79,7 +79,8 @@ struct InputSourcesView
     int lineInputs = 2;        // the unit's LINE IN channels the master device delivers (0 = none: LINE IN is silent)
     std::string interfaceName; // the chosen interface ("" with State::None)
     State state = State::None;
-    int usbInputs = 0; // the running interface's capture channels (0 unless Running)
+    int usbInputs = 0;  // the running interface's capture channels (0 unless Running)
+    int usbOutputs = 0; // its playback channels (0 unless Running): the tracks' USB OUT channels 1–8
 };
 
 enum class SourceDevice : std::uint8_t

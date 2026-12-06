@@ -26,10 +26,33 @@ bool parseTdmMap(std::string_view text, boards::TdmMap& map) noexcept;
 
 // The logical pairs → the 16-channel interleaved S16 TDM frame (unused channels 0), × gain. `logical` holds
 // kTdmPairs·2 channel pointers (null = silent).
+class Dither
+{
+public:
+    // Difference of two uniform draws, in output quantizer steps. Call only for nonzero samples.
+    float lsb() noexcept
+    {
+        const auto first = next() >> 16;
+        const auto second = next() >> 16;
+        return (static_cast<float>(first) - static_cast<float>(second)) * (1.0f / 65536.0f);
+    }
+
+private:
+    std::uint32_t next() noexcept
+    {
+        state_ ^= state_ << 13;
+        state_ ^= state_ >> 17;
+        state_ ^= state_ << 5;
+        return state_;
+    }
+    std::uint32_t state_ = 0x17AD541Du;
+};
+
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
-             std::int16_t* interleaved) noexcept;
+             std::int16_t* interleaved, Dither* dither = nullptr) noexcept;
 // A stereo pair → interleaved S24_LE (low-aligned in 32 bits) × gain; null = silence.
-void packS24(const float* left, const float* right, int frames, float gain, std::int32_t* interleaved) noexcept;
+void packS24(const float* left, const float* right, int frames, float gain, std::int32_t* interleaved,
+             Dither* dither = nullptr) noexcept;
 // Interleaved stereo S24_LE → a planar pair.
 void unpackS24(const std::int32_t* interleaved, int frames, float* left, float* right) noexcept;
 

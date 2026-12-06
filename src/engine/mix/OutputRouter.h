@@ -16,6 +16,9 @@
 //   mode only; tests/golden/routing).
 //   Logical outputs the device does not have (OutputRouter::setPresent) fold into Main (MIX-032): in M + 6CH nothing
 //   changes (the track is in the master already), in 8CH the track is added to OUT 1-2 instead.
+//   Direct outputs (our addition): a track assigned to a direct output (OutAssign::direct, channels 1–8) goes there
+//   (OutputBuffers::direct), in either mode, and to no other output; the mixer leaves it out of the main bus
+//   (directTracks()). Its changes fade like an assignment change. The mode fade and absent pairs do not touch it.
 //
 // What the rest of the engine reads:
 //   resampleTap(ch)  the master after the master fader (+ aux, + master limiter), before the output trim and before
@@ -52,11 +55,12 @@ static_assert(static_cast<int>(LogicalOut::Main) == static_cast<int>(OutPort::Ma
 enum class AssignMode : std::uint8_t { MasterPlus6, EightChannel }; // MIX-030 (core::model::AssignMode order)
 
 // OUT ASSIGN of one track (MIX-031): pair 0…3 = OUT 1-2…7-8, or mono 0…7 = channel 1…8; both −1 = "--" (master only;
-// OUT 1-2 in 8CH). pair wins when both are set.
+// OUT 1-2 in 8CH). pair wins when both are set. direct: the same on the direct outputs 1–8.
 struct OutAssign
 {
     std::int8_t pair = -1;
     std::int8_t mono = -1;
+    bool direct = false;
     friend bool operator== (const OutAssign&, const OutAssign&) = default;
 };
 // core::model::OutputAssign order: 0 Master, 1 Out12 … 4 Out78, 5 Mono1 … 12 Mono8.
@@ -68,6 +72,13 @@ constexpr OutAssign outAssignFromIndex(int index) noexcept
     if (index >= 5 && index <= 12)
         return {-1, static_cast<std::int8_t>(index - 5)};
     return {};
+}
+// model::DirectOut order: 0 Off (no direct output), 1 pair 1-2 … 4 pair 7-8, 5 channel 1 … 12 channel 8.
+constexpr OutAssign directAssignFromIndex(int index) noexcept
+{
+    OutAssign a = outAssignFromIndex(index);
+    a.direct = a.pair >= 0 || a.mono >= 0;
+    return a;
 }
 
 // One logical output of the device's map (MIX-032): the platform's physical channels, −1 = absent. The engine only
@@ -94,6 +105,7 @@ struct TrackOutputs
 struct OutputBuffers
 {
     std::array<const float*, 2 * kRouterPairs> ch {};
+    std::array<const float*, kDirectChannels> direct{}; // the direct outputs 1–8, null = silent
     const float* channel(int n) const noexcept { return n >= 0 && n < 2 * kRouterPairs ? ch[static_cast<std::size_t>(n)] : nullptr; }
     bool pairActive(int p) const noexcept { return ch[static_cast<std::size_t>(2 * p)] != nullptr; }
 };
@@ -137,6 +149,7 @@ public:
     bool stuck() const noexcept { return mode_ == pendingMode_ && modeFade_.idle() && modeFade_.current() == 0.0f; }
     // Where track t is sent this block (bit p = pair p left, bit 4 + p = pair p right; mono adds one side): tests.
     std::uint8_t destinations(int track) const noexcept;
+    std::uint32_t directTracks() const noexcept { return directTracks_; }
     // Track exchange (current scene): the assignments of tracks a and b, with their selector fades, follow them.
     void exchangeTracks(int a, int b) noexcept;
 
@@ -149,6 +162,7 @@ private:
     void addTrack(int track, const StereoBlock& b, const float* gain) noexcept;
     bool resolve(OutAssign a, int& pair, int& mono) const noexcept; // false = not routed (master only)
     float* pairFor(int pair) noexcept;                              // the pair's block, cleared on first use
+    float* directFor(int pair) noexcept;                            // the same for direct pair 0…3
     void updateRouted() noexcept;
     void stepSelectors() noexcept;
     void renderMuteAll() noexcept;
@@ -162,11 +176,14 @@ private:
     bool dirty_ = true;                // routed_ needs a recount (mode, assignment or presence changed)
     std::uint8_t present_ = 1;         // bit p = pair p exists
     std::uint8_t used_ = 0;            // bit p = pair p received a track this block
+    std::uint8_t directUsed_ = 0;      // the same for the direct pairs
+    std::uint32_t directTracks_ = 0;   // bit t = track t's selection (pending) is a direct output
     bool muteAll_ = false, muteRamping_ = false, muteSilent_ = false;
     int mutePos_ = kMuteAllFrames;     // 0 … 64: frames into the current mute-all fade (64 = settled)
     const float* tapL_ = nullptr;
     const float* tapR_ = nullptr;
     alignas(16) float pairBuf_[kRouterPairs][2][kBlockFrames] {};
+    alignas(16) float directBuf_[kDirectChannels / 2][2][kBlockFrames]{};
     alignas(16) float modeGain_[kBlockFrames] {};
     alignas(16) float trackGain_[kBlockFrames] {};
     alignas(16) float muteGain_[kBlockFrames] {};

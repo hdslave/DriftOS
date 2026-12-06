@@ -187,3 +187,51 @@ TEST_CASE("routing.chain: Thru BYPASS is kept per scene and track and reported o
     CHECK(c.stage->thruBypassMask() == 1u << 2);
     CHECK(c.stage->thruBypassChanged());
 }
+
+TEST_CASE("routing.chain: a direct output takes a track off every other output while a device plays it, faded",
+          "[routing][direct]")
+{
+    ChainRig c;
+    const auto directChannel = [&](int n) { return c.b->port[static_cast<std::size_t>(engine::kDirectFirst + n)]; };
+    const auto direct = [&](int track, int index)
+    { c.stage->set(RoutingParam::DirectAssign, routingtest::trackScope(0, track), static_cast<float>(index)); };
+    assign(c, 0, 2); // track 1 → OUT 3-4
+    direct(0, 2);    // ... and direct 3-4
+    direct(1, 7);    // track 2 → direct 3 (mono)
+    for (int b = 0; b < 5; ++b)
+        c.dc(0b111);
+    // No device plays the direct outputs: the tracks keep their OUT ASSIGN (track 1 on OUT 3-4, all three in the
+    // master).
+    CHECK(directChannel(2) == nullptr);
+    CHECK(c.port(OutPort::Main, 0)[0] == 1.5f);
+    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
+
+    c.stage->setTopology(
+        {.outputs = 0x1F, .direct = 0b0000'0100}); // only direct 3: track 2 (mono 3) moves, track 1 (3-4) waits for 4
+    CHECK(c.stage->directTracks() == 0b10u);
+    c.stage->setTopology({.outputs = 0x1F, .direct = 0xFF});
+    CHECK(c.stage->directTracks() == 0b11u);
+    c.dc(0b111); // the first block: the master share fades out (64 of 128 frames)
+    CHECK(c.port(OutPort::Main, 0)[kN - 1] > 0.5f);
+    for (int b = 0; b < 5; ++b)
+        c.dc(0b111);
+    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f); // only track 3 is left in the master
+    CHECK(c.peak(OutPort::Out34) == 0.0f);      // track 1 left OUT 3-4 too
+    REQUIRE(directChannel(2) != nullptr);
+    CHECK(directChannel(2)[0] == 0.5f + 0.5f); // direct 3: track 1's left + track 2's mono (L + R) / 2
+    CHECK(directChannel(3)[0] == 0.5f);        // direct 4: track 1's right
+    CHECK(directChannel(0) == nullptr);
+    // The same in 8CH: direct outputs do not follow the mode.
+    c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(0), 1.0f);
+    for (int b = 0; b < 5; ++b)
+        c.dc(0b111);
+    CHECK(directChannel(2)[0] == 1.0f);
+    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f); // track 3 ("--" = OUT 1-2)
+    // The device goes away: back on their OUT ASSIGN.
+    c.stage->setTopology({.outputs = 0x1F});
+    for (int b = 0; b < 6; ++b)
+        c.dc(0b111);
+    CHECK(directChannel(2) == nullptr);
+    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
+    CHECK(c.stage->directTracks() == 0u);
+}

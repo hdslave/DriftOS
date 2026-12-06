@@ -162,14 +162,16 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     const float x = r.x, cx = x + kW / 2;
     const bool output = m.variant == ChannelStripModel::Variant::Output;
     const bool assigned = m.outAssign != "--" && ! m.outAssign.empty();
+    const auto usbInk = m.usbAbsent ? p.warn : p.accent;
     if (output)
     {
-        dl.fill({x, 152, kW, 28}, p.surface2, tk::radiusXs);
+        dl.fill({x, 152, kW, 28}, m.usbOut ? p.accentWeak : p.surface2, tk::radiusXs);
         dl.text(cx, CapMid{166}, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption,
-                assigned ? p.text1 : p.text3, m.outAssign);
+                m.usbOut ? usbInk : (assigned ? p.text1 : p.text3), m.outAssign);
     }
     else
-        dl.text(cx, 162, Align::Centre, TextStyleId::Caption, assigned ? p.text2 : p.text3, m.outAssign);
+        dl.text(cx, 162, Align::Centre, TextStyleId::Caption, m.usbOut ? usbInk : (assigned ? p.text2 : p.text3),
+                m.outAssign);
     const bool dim = m.mute;
     if (! output && (! m.midi || m.showMidiSend))
         miniRing(dl, ctx, cx, 192, m.send01, false, m.colour, "S", dim);

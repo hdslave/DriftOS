@@ -140,6 +140,22 @@ public:
                 return false;
         return true;
     }
+    bool insertRings(int track) const noexcept
+    {
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+        {
+            const auto& p = slot(insertSlot(track, unit));
+            if (! p.asleep() && insertProcessesAudio(p))
+                return true;
+        }
+        return false;
+    }
+    void setSleepWhenSilent(bool on) noexcept
+    {
+        for (auto& p : owned_)
+            if (p)
+                p->setSleepWhenSilent(on);
+    }
     bool sendIdle() const noexcept { return slot(kSendSlot).idle(); }
     bool masterIdle() const noexcept { return slot(kMasterSlot).idle(); }
     void processInsert(int track, float* l, float* r) noexcept

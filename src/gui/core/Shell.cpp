@@ -219,6 +219,7 @@ void Shell::enterScreen(double nowMs)
     stripOwner_ = nullptr;
     leaveGuard_ = nullptr;
     presetOwner_ = nullptr;
+    selectionKeeper_ = nullptr;
     body_.reset(); // the old body goes before the new one is made (it may unbind what the new one binds)
     const auto make = s.bodyComponent.empty() ? nullptr : bodies_.find(s.bodyComponent);
     body_ = make != nullptr ? make(s, BodyArgs{rects.content, {}, this}) : nullptr;
@@ -226,6 +227,7 @@ void Shell::enterScreen(double nowMs)
     stripOwner_ = dynamic_cast<StripOwner*>(body_.get());
     leaveGuard_ = dynamic_cast<LeaveGuard*>(body_.get());
     presetOwner_ = dynamic_cast<PresetOwner*>(body_.get());
+    selectionKeeper_ = dynamic_cast<SelectionKeeper*>(body_.get());
     meter_.reset();
     if (! s.meter.empty())
         meter_ = std::make_unique<Meter>(rects.meter, s.meter, &state_, &feeds_);
@@ -294,6 +296,8 @@ void Shell::selectTrack(int t)
 {
     if (t < 1 || t > base::kTracks || t == state_.selectedTrack)
         return;
+    if (selectionKeeper_ != nullptr && selectionKeeper_->keepsSelection(t))
+        return;               // the pad still plays through the surface path
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;
@@ -516,6 +520,17 @@ std::uint32_t Shell::stripLiveSerial() const
     return serial;
 }
 
+TouchStripView Shell::touchStrip() const
+{
+    TouchStripView t;
+    if (const auto* v = static_cast<const TouchStripView*>(view(kTouchStripView)); v != nullptr)
+    {
+        t = *v;
+        t.count = std::clamp(t.count, 0, TouchStripView::kMaxOwners);
+    }
+    return t;
+}
+
 // Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
 std::string_view Shell::muteModeSummary()
 {
@@ -564,6 +579,7 @@ void Shell::updateFrameModels(double nowMs)
             dspText_.set("--");
     }
     dspShown_ = showDsp;
+    drawnStrip_ = touchStrip();
     statusRow_.set({nav_.breadcrumb(),
                     state_.playing,
                     state_.recArmed || state_.samplerRec,
@@ -576,7 +592,8 @@ void Shell::updateFrameModels(double nowMs)
                     state_.padMuteView,
                     muteModeSummary(),
                     state_.cpuTemp.view(),
-                    s.classicLayout});
+                    s.classicLayout,
+                    {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)}});
     drawnPadMuteView_ = state_.padMuteView;
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
@@ -849,6 +866,8 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
         statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view())
+        return true;
+    if (const auto strip = touchStrip(); strip.count != drawnStrip_.count || strip.owners != drawnStrip_.owners)
         return true;
     if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
         return true; // the DSP readout turned on or off, or is due
@@ -1481,7 +1500,7 @@ void Shell::showGrid(GridRequest r)
 }
 void Shell::showMessage(MessageRequest r)
 {
-    pushPopup(std::make_unique<Message>(std::move(r)));
+    pushPopup(std::make_unique<Message>(std::move(r), measure_));
 }
 void Shell::showDialog(DialogRequest r)
 {

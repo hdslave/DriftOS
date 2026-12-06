@@ -70,6 +70,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     ribbon_.prepare(fs);
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
+    fx_.setSleepWhenSilent(config.fxSleep);
     fx_.prepare(fs, kBlockFrames);
     xyFx_.build(::fx::EffectRegistry::builtin()); // XY FX (freesp16): its own Master processors
     xyFx_.prepare(fs, kBlockFrames);
@@ -79,6 +80,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     slots_.attach(&sources_, &fx_, &mixer_);
     outputs_.prepare(fs);
     outputs_.setTopology(config.topology);
+    directPresent_ = config.topology.direct;
     afs_.prepare(fs);
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
     afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames);
@@ -127,6 +129,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         sequencer_.setTrackProbability(s, t, tr.probability);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
         outputs_.set(mix::RoutingParam::OutAssign, ts, tr.outAssign);
+        outputs_.set(mix::RoutingParam::DirectAssign, ts, tr.directOut);
         outputs_.set(mix::RoutingParam::ThruBypass, ts, tr.thruBypass ? 1.0f : 0.0f);
         playback_.at(s, t) = tr.playback;
         midi_.setTrack(s, t, tr.midi);
@@ -400,6 +403,17 @@ void Engine::process(const AudioIO& io) noexcept
     framesOut_ += io.frames > 0 ? io.frames : 0;
     const int numIn = std::min(io.numIn, kInputs);
     const int numOut = std::min(io.numOut, kOutputs);
+    std::uint8_t direct = 0;
+    for (int c = 0; io.out != nullptr && c < kDirectChannels && kDirectFirst + c < numOut; ++c)
+        if (io.out[kDirectFirst + c] != nullptr)
+            direct = static_cast<std::uint8_t>(direct | (1u << c));
+    if (direct != directPresent_)
+    {
+        directPresent_ = direct;
+        auto topology = config_.topology;
+        topology.direct = direct;
+        outputs_.setTopology(topology);
+    }
     constexpr int fsPort = 2 * static_cast<int>(OutPort::FilterSend);
     filterSendPort_ =
         io.out != nullptr && numOut > fsPort + 1 && io.out[fsPort] != nullptr && io.out[fsPort + 1] != nullptr;
@@ -745,6 +759,8 @@ void Engine::stepTracks() noexcept
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
     fx_.fillHooks(hooks_);
+    // Tracks on a direct output leave the main bus (faded) for it (step 12).
+    mixer_.setMainExcluded(outputs_.directTracks());
     // The analog filter (step 9 to 13): its ports this block, its track point around that track's inserts.
     using model::input::kInReturnL, model::input::kInReturnR;
     const auto control = fx_.analogFilterControls();

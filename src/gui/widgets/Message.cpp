@@ -14,12 +14,46 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr int kMaxLines = 9; // FREEZE TO PATTERN's longest report; 9 rows fit the canvas
+constexpr float kTextX = 72; // the title's and the lines' left edge
+
+// `line` broken at spaces into lines no wider than `width` (a word wider than that stays whole).
+std::vector<std::string> wrap(const std::string& line, float width, const TextMeasure& measure)
+{
+    std::vector<std::string> out;
+    std::string now;
+    std::size_t at = 0;
+    while (at <= line.size())
+    {
+        const auto end = std::min(line.find(' ', at), line.size());
+        const auto word = line.substr(at, end - at);
+        const auto tried = now.empty() ? word : now + " " + word;
+        if (! now.empty() && measure(TextStyleId::Body, tried) > width)
+        {
+            out.push_back(std::move(now));
+            now = word;
+        }
+        else
+            now = tried;
+        at = end + 1;
+    }
+    out.push_back(std::move(now));
+    return out;
+}
 } // namespace
 
-Message::Message(MessageRequest request) : PopupWidget(PopupSpec::Kind::Message), req_(std::move(request))
+Message::Message(MessageRequest request, const TextMeasure& measure)
+    : PopupWidget(PopupSpec::Kind::Message), req_(std::move(request))
 {
     if (req_.buttons.empty())
         req_.buttons.push_back({"OK", ButtonStyle::Primary});
+    if (measure)
+    {
+        std::vector<std::string> lines;
+        for (const auto& line : req_.lines)
+            for (auto& part : wrap(line, L::popupW - kTextX - tk::space[5], measure))
+                lines.push_back(std::move(part));
+        req_.lines = std::move(lines);
+    }
     if (req_.lines.size() > kMaxLines)
         req_.lines.resize(kMaxLines);
     const int n = static_cast<int>(req_.buttons.size());
@@ -138,7 +172,7 @@ void Message::build(DrawList& dl, const UiContext& ctx) const
     const auto fits = [&](TextStyleId style, std::string_view text, float inset)
     { return p.hdslave && ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
     const auto titleStyle = fits(TextStyleId::Value, req_.title, 72) ? TextStyleId::Value : TextStyleId::Title;
-    dl.text(b.x + 72, b.y + 36, Align::Left, titleStyle, p.text1, req_.title);
+    dl.text(b.x + kTextX, b.y + 36, Align::Left, titleStyle, p.text1, req_.title);
     // Use a single size throughout the paragraph, including messages with long filenames.
     const bool largeBody = std::all_of(req_.lines.begin(), req_.lines.end(),
                                        [&](const auto& line) { return fits(TextStyleId::ValueS, line, bodyInset); });

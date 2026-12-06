@@ -79,6 +79,9 @@ struct OpenOptions
 };
 base::Result<OpenedProject> openBundle(const std::filesystem::path& bundle, const OpenOptions& options = {});
 
+// Fingerprint of the saved manifest, or an empty string when the manifest cannot be read.
+std::string bundleManifestId(const std::filesystem::path& bundle);
+
 // The CRC-32C (Castagnoli) of a chunk, as the manifest stores it.
 std::uint32_t crc32c(std::span<const std::byte> bytes) noexcept;
 } // namespace services::store

@@ -133,7 +133,7 @@ struct OfflineRender::Rig
     std::unique_ptr<plugin::host::OfflinePlugins> plugins; // the job's CLAP instances (null = none hosted)
     std::unique_ptr<model::Project> project;
     std::vector<std::vector<float>> bufs;
-    std::array<float*, Engine::kOutputs> out {};
+    std::array<float*, engine::kDirectFirst> out{};
     std::array<const float*, Engine::kInputs> in {};
     std::vector<float> silence;
     std::uint64_t blocks = 0;
@@ -152,7 +152,7 @@ struct OfflineRender::Rig
         io.in = in.data();
         io.numIn = Engine::kInputs;
         io.out = out.data();
-        io.numOut = Engine::kOutputs;
+        io.numOut = engine::kDirectFirst;
         io.frames = engine::kBlockFrames;
         {
             base::rt::ScopedRealtimeThread rt; // the plug-ins' audio thread for this block (offline: they may allocate)
@@ -179,8 +179,8 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     r.engine->prepare(config);
     r.bridge = std::make_unique<eb::EngineBridge>(*r.engine);
     r.sync = std::make_unique<EngineSync>(*r.bridge, r.engine->fx());
-    r.bufs.assign(Engine::kOutputs, std::vector<float>(engine::kBlockFrames, 0.0f));
-    for (int c = 0; c < Engine::kOutputs; ++c)
+    r.bufs.assign(engine::kDirectFirst, std::vector<float>(engine::kBlockFrames, 0.0f));
+    for (int c = 0; c < engine::kDirectFirst; ++c)
         r.out[at(c)] = r.bufs[at(c)].data();
     r.silence.assign(engine::kBlockFrames, 0.0f);
     for (auto& i : r.in)

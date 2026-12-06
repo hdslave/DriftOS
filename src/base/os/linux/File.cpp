@@ -1,14 +1,17 @@
 #include "base/os/File.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+#include <utility>
 
 namespace base::os
 {
@@ -135,6 +138,135 @@ Result<void> replaceFile(const std::string& from, const std::string& to)
         return ioError("Could not replace a file", to);
     return {};
 }
+
+InputFile::~InputFile()
+{
+    close();
+}
+
+InputFile::InputFile(InputFile&& other) noexcept
+    : fd_(std::exchange(other.fd_, -1)), size_(std::exchange(other.size_, 0))
+{
+}
+
+InputFile& InputFile::operator=(InputFile&& other) noexcept
+{
+    if (this != &other)
+    {
+        close();
+        fd_ = std::exchange(other.fd_, -1);
+        size_ = std::exchange(other.size_, 0);
+    }
+    return *this;
+}
+
+void InputFile::close() noexcept
+{
+    if (fd_ < 0)
+        return;
+    if (size_ >= 2 * 1024 * 1024) // small files are browsed repeatedly
+        (void)::posix_fadvise64(fd_, 0, 0, POSIX_FADV_DONTNEED);
+    ::close(fd_);
+    fd_ = -1;
+}
+
+Result<InputFile> InputFile::open(const std::string& path)
+{
+    constexpr int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK;
+    InputFile file;
+    file.fd_ = ::open(path.c_str(), flags | O_NOATIME);
+    if (file.fd_ < 0 && (errno == EPERM || errno == EINVAL || errno == EOPNOTSUPP))
+        file.fd_ = ::open(path.c_str(), flags);
+    if (file.fd_ < 0)
+        return Result<InputFile>::failure(errno == ENOENT || errno == ENOTDIR ? "File not found" : "Cannot read the file",
+                                          path);
+    struct stat64 info {};
+    if (::fstat64(file.fd_, &info) != 0)
+        return Result<InputFile>::failure("Cannot read the file", path);
+    if (! S_ISREG(info.st_mode))
+        return Result<InputFile>::failure("File not found", path);
+    file.size_ = info.st_size;
+    if (file.size_ >= 2 * 1024 * 1024)
+        (void)::posix_fadvise64(file.fd_, 0, 0, POSIX_FADV_SEQUENTIAL);
+    return file;
+}
+
+std::size_t InputFile::read(std::int64_t offset, void* dst, std::size_t bytes) const noexcept
+{
+    if (fd_ < 0 || offset < 0 || offset >= size_ || bytes == 0)
+        return 0;
+    const auto remaining = static_cast<std::uint64_t>(size_ - offset);
+    const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(bytes, remaining));
+    std::size_t done = 0;
+    while (done < count)
+    {
+        const auto pos = offset + static_cast<std::int64_t>(done);
+        const auto chunk = std::min<std::size_t>(count - done, 1024 * 1024);
+        const auto n = ::pread64(fd_, static_cast<std::byte*>(dst) + done, chunk, pos);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        done += static_cast<std::size_t>(n);
+    }
+    return done;
+}
+
+Result<std::uint64_t> volumeId(const std::string& path)
+{
+    struct stat64 info{};
+    if (::stat64(path.c_str(), &info) != 0)
+        return Result<std::uint64_t>::failure("Could not identify the volume", path);
+    return static_cast<std::uint64_t>(info.st_dev);
+}
+
+Result<OpenDirectory> OpenDirectory::open(const std::string& path)
+{
+    const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return ioError("Could not open the folder", path);
+    struct stat64 info {};
+    if (::fstat64(fd, &info) != 0)
+    {
+        const auto error = ioError("Could not identify the folder", path);
+        ::close(fd);
+        return error;
+    }
+    Identity identity {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
+    // A remount can reuse the same device and inode numbers. Older kernels may omit mnt_id.
+    std::ifstream fdInfo("/proc/self/fdinfo/" + std::to_string(fd));
+    for (std::string field; fdInfo >> field;)
+    {
+        if (field == "mnt_id:")
+        {
+            fdInfo >> identity.mount;
+            break;
+        }
+        std::string rest;
+        std::getline(fdInfo, rest);
+    }
+    return OpenDirectory(fd, identity);
+}
+
+OpenDirectory::~OpenDirectory()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+}
+
+OpenDirectory::OpenDirectory(OpenDirectory&& other) noexcept
+    : fd_(std::exchange(other.fd_, -1)), identity_(other.identity_)
+{
+}
+
+OpenDirectory& OpenDirectory::operator= (OpenDirectory&& other) noexcept
+{
+    std::swap(fd_, other.fd_);
+    std::swap(identity_, other.identity_);
+    return *this;
+}
+
+std::string OpenDirectory::path() const { return "/proc/self/fd/" + std::to_string(fd_) + "/."; }
 
 Result<std::uint64_t> freeBytes(const std::string& path)
 {

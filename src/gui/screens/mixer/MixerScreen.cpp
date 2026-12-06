@@ -16,6 +16,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
+#include "gui/popups/OutputButton.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/mixer/MidiMix.h"
@@ -151,6 +152,14 @@ public:
         auto out = trackLabel(h, "track.output", t, buf, sizeof buf); // the short form (`3-4`) on the strip
         if (out.substr(0, 3) == "OUT")
             out.remove_prefix(3);
+        // USB OUT instead (one or the other): `USB3-4` in the accent, warn while the interface does not play it.
+        if (const int usb = static_cast<int>(std::lround(trackParam(h, "track.directOut", t))); usb != 0)
+        {
+            out = popups::usbOutputShort(usb, buf, sizeof buf);
+            m.usbOut = true;
+            m.usbAbsent =
+                ! popups::usbOutputPresent(h.viewAs<popups::InputSourcesView>(popups::kInputSourcesView), usb);
+        }
         outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].set(out);
         const auto shown = outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].view();
         m.outAssign = m.midi || shown.empty() ? std::string_view("--") : shown;
@@ -187,7 +196,11 @@ public:
         else
             Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
         if (host_ != nullptr)
+        {
+            drawnUsbOutputs_ =
+                popups::usbOutputCount(host_->viewAs<popups::InputSourcesView>(popups::kInputSourcesView));
             drawnLiveSerial_ = liveStripSerial(host_->values());
+        }
     }
 
     const StripSpec* contextualStrip() const override
@@ -217,6 +230,9 @@ public:
     {
         if (host_ == nullptr)
             return false;
+        if (popups::usbOutputCount(host_->viewAs<popups::InputSourcesView>(popups::kInputSourcesView)) !=
+            drawnUsbOutputs_)
+            return true;
         const auto& f = host_->feeds();
         if (f.master().db[0] > -120.0f || f.send().db[0] > -120.0f)
             return true;
@@ -759,6 +775,7 @@ private:
     mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
+    mutable int drawnUsbOutputs_ = 0;
     mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 

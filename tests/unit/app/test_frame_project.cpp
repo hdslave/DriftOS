@@ -5,15 +5,21 @@
 #include "app/views/Areas.h"
 
 #include "edit/Commands.h"
+#include "gui/core/ScreenHost.h"
+#include "gui/screens/Screens.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
 
 #include "base/os/File.h"
+#include "base/os/Paths.h"
+#include "base/os/Process.h"
+#include "hal/Platform.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <span>
 
@@ -21,6 +27,62 @@ namespace fs = std::filesystem;
 
 namespace
 {
+// The headless platform with one removable volume (a USB stick) mounted at `stick`.
+class StickPlatform final : public hal::Platform
+{
+public:
+    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<fs::path> sticks, bool readOnly)
+        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly)
+    {
+    }
+    std::string_view id() const noexcept override { return base_->id(); }
+    std::string describe() const override { return base_->describe(); }
+    hal::Capabilities caps() const noexcept override { return base_->caps(); }
+    const hal::BoardProfile& board() const noexcept override { return base_->board(); }
+    hal::Clock& clock() noexcept override { return base_->clock(); }
+    hal::AudioSystem& audio() noexcept override { return base_->audio(); }
+    hal::MidiSystem& midi() noexcept override { return base_->midi(); }
+    hal::Storage& storage() noexcept override { return storage_; }
+    hal::Power& power() noexcept override { return base_->power(); }
+    hal::Sensors& sensors() noexcept override { return base_->sensors(); }
+    hal::SystemTuning& tuning() noexcept override { return base_->tuning(); }
+    base::threads::ThreadMap& threadMap() noexcept override { return base_->threadMap(); }
+
+private:
+    class Storage final : public hal::Storage
+    {
+    public:
+        Storage(hal::Storage& base, std::vector<fs::path> sticks, bool readOnly)
+            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly)
+        {
+        }
+        hal::StoragePaths paths() const override { return base_.paths(); }
+        std::vector<hal::Volume> volumes() override
+        {
+            std::vector<hal::Volume> out;
+            for (std::size_t i = 0; i < sticks_.size(); ++i)
+            {
+                hal::Volume v;
+                v.id = "sd" + std::string(1, static_cast<char>('a' + i)) + "1";
+                v.label = "STICK " + std::to_string(i + 1);
+                v.mountPoint = sticks_[i].string();
+                v.fileSystem = "vfat";
+                v.removable = true;
+                v.readOnly = readOnly_;
+                out.push_back(std::move(v));
+            }
+            return out;
+        }
+
+    private:
+        hal::Storage& base_;
+        std::vector<fs::path> sticks_;
+        bool readOnly_;
+    };
+    std::unique_ptr<hal::Platform> base_;
+    Storage storage_;
+};
+
 fs::path scratch(const std::string& name)
 {
     const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / ("frame-project-" + name);
@@ -260,4 +322,369 @@ TEST_CASE("Frame area: OPEN lists stock .prj files in the projects folder and re
     CHECK_FALSE(ok);
     CHECK(why.find("freesp16 v1") != std::string::npos);
     CHECK(why.find("no manifest") == std::string::npos);
+}
+
+namespace
+{
+// Two sticks on two devices other than the projects': two tmpfs mounts (each its own st_dev).
+std::vector<fs::path> otherDevices(const fs::path& projects)
+{
+    std::vector<fs::path> out;
+    const auto volume = base::os::volumeId(projects.string());
+    if (! volume)
+        return out;
+    std::vector<std::uint64_t> seen{volume.value()};
+    for (const auto& root : {fs::path(base::os::tempDirectory()), fs::path("/dev/shm")})
+    {
+        const auto id = base::os::volumeId(root.string());
+        if (! id || std::find(seen.begin(), seen.end(), id.value()) != seen.end())
+            continue;
+        seen.push_back(id.value());
+        const auto dir = root / ("freesp16-stick-" + std::to_string(base::os::processId()));
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        out.push_back(dir);
+    }
+    return out;
+}
+
+struct UsbRig
+{
+    fs::path dir;
+    std::unique_ptr<StickPlatform> platform;
+    std::unique_ptr<app::Document> doc;
+    app::AppContext context;
+    app::UiRouter router;
+    gui::screens::ProjectSource* src = nullptr;
+    UsbRig(const std::string& name, std::vector<fs::path> sticks, bool readOnly = false) : dir(scratch(name))
+    {
+        auto created = hal::createPlatform({{"data_root", (dir / "root").string()}});
+        REQUIRE(created.ok());
+        platform = std::make_unique<StickPlatform>(std::move(created.value()), std::move(sticks), readOnly);
+        app::Document::Config dc;
+        dc.dataDir = dir / "data";
+        dc.autosave = false;
+        doc = std::make_unique<app::Document>(dc);
+        (void)doc->start(0);
+        fs::create_directories(doc->projectsDir());
+        context.bus = &doc->bus();
+        context.document = doc.get();
+        context.platform = platform.get();
+        app::registerFrameArea(router, context);
+        src = static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    }
+    bool save(const std::string& name, std::string& error)
+    {
+        bool ok = false;
+        src->save(gui::screens::SaveTarget::SaveTo, name, {}, [&](bool k, std::string e) { ok = k, error = e; });
+        doc->waitForSave();
+        return ok;
+    }
+};
+} // namespace
+
+TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists with its badge")
+{
+    const auto projects = scratch("save-to-usb-devices");
+    auto sticks = otherDevices(projects);
+    if (sticks.size() < 2)
+        SKIP("needs two file systems other than the build folder's (tmpfs /tmp and /dev/shm)");
+    UsbRig rig("save-to-usb", sticks);
+    std::string why;
+    const auto places = rig.src->usbTargets(why);
+    REQUIRE(places.size() == 2);
+    CHECK(places[1] == "STICK 2");
+    rig.src->chooseUsbTarget(1);
+    std::string error;
+    REQUIRE(rig.save("Live Set", error));
+    const auto bundle = sticks[1] / "hdslaveos-sp16-projects" / "Live Set.sixteen";
+    CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
+    CHECK_FALSE(fs::exists(sticks[0] / "hdslaveos-sp16-projects"));
+    CHECK(rig.doc->bundle() == bundle); // the open file: SAVE writes there from now on
+    CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveTo, "Live Set")); // the open bundle
+    CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveAs, "Live Set")); // no internal copy
+    const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
+    const auto row = std::find_if(rows.begin(), rows.end(), [](const auto& e) { return e.name == "Live Set"; });
+    REQUIRE(row != rows.end());
+    CHECK(row->external);
+    CHECK(row->location == "STICK 2");
+    CHECK(fs::path(row->path) == bundle);
+    for (const auto& s : sticks)
+        fs::remove_all(s);
+}
+
+TEST_CASE("Frame area: SAVE TO USB refuses a read-only stick, and the stick the projects are on")
+{
+    std::string error;
+    SECTION("read-only")
+    {
+        auto sticks = otherDevices(scratch("save-to-usb-ro-devices"));
+        if (sticks.empty())
+            SKIP("needs a file system other than the build folder's");
+        sticks.resize(1);
+        UsbRig rig("save-to-usb-ro", sticks, true);
+        CHECK_FALSE(rig.save("Live Set", error));
+        CHECK(error == "The USB stick is read-only");
+        CHECK_FALSE(fs::exists(sticks[0] / "hdslaveos-sp16-projects"));
+        fs::remove_all(sticks[0]);
+    }
+    SECTION("the projects' own stick (the boot menu's): SAVE already writes there")
+    {
+        const auto dir = scratch("save-to-usb-same");
+        UsbRig rig("save-to-usb-same", {dir}); // the same file system as the data folder
+        std::string why;
+        CHECK(rig.src->usbTargets(why).empty());
+        CHECK(why == "Projects are already saved on this USB stick. Insert another stick to save a copy.");
+        CHECK_FALSE(rig.save("Live Set", error));
+        CHECK(error == why);
+    }
+    SECTION("no stick")
+    {
+        UsbRig rig("save-to-usb-none", {});
+        CHECK_FALSE(rig.save("Live Set", error));
+        CHECK(error == "No USB stick: insert one to save to it");
+    }
+}
+
+namespace
+{
+struct ProjectDialogHost final : gui::ScreenHost
+{
+    explicit ProjectDialogHost(app::UiRouter& router) : router_(router) {}
+    bool open(std::string_view) override { return false; }
+    void back() override {}
+    void home() override {}
+    void selectTrack(int) override {}
+    void bindStrip(const gui::StripSpec*) override {}
+    using gui::ScreenHost::showToast;
+    void showToast(std::string_view) override {}
+    void dragColumn(int) override {}
+    bool command(const gui::UiCommand&) override { return false; }
+    const void* view(std::string_view name) const override { return router_.view(name); }
+    gui::UiState& state() override { std::abort(); }
+    const gui::EngineFeeds& feeds() const override { std::abort(); }
+    gui::ParamSource& values() override { std::abort(); }
+    const gui::ScreenSpec& current() const override { std::abort(); }
+    void showMessage(gui::MessageRequest request) override { message = std::move(request); }
+    void showDialog(gui::DialogRequest request) override { dialog = std::move(request); }
+
+    app::UiRouter& router_;
+    gui::MessageRequest message;
+    gui::DialogRequest dialog;
+};
+} // namespace
+
+TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal project", "[usb-project]")
+{
+    const auto devices = otherDevices(scratch("usb-save-as-devices"));
+    if (devices.empty())
+        SKIP("needs a file system other than the build folder's");
+    UsbRig rig("usb-save-as", {devices.front()});
+    bool created = false;
+    rig.src->create("Live Set", [&](bool ok, std::string) { created = ok; });
+    REQUIRE(created);
+    const auto internal = rig.doc->bundle();
+    const auto originalTempo = rig.doc->bus().project().settings.tempo;
+    std::string error;
+    REQUIRE(rig.save("Live Set", error));
+    REQUIRE(rig.doc->bundle() != internal);
+    rig.doc->bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
+    REQUIRE(rig.doc->bus().project().settings.tempo == 99.0);
+    ProjectDialogHost host(rig.router);
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerProject(screens, bodies);
+    const auto* project = screens.find("project");
+    REQUIRE(project);
+    const auto body = bodies.find(project->bodyComponent)(*project, {.host = &host});
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    const gui::tokens::Palette palette {};
+    gui::UiContext context {palette, measure, 0.0, focus};
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 3}, context));
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
+    REQUIRE(host.dialog.title == "SAVE AS");
+    host.dialog.onResult(1, "Live Set");
+    CHECK(host.message.buttons.size() == 2);
+    if (host.message.buttons.size() == 2)
+        CHECK(host.message.buttons[1].label == "REPLACE");
+    rig.doc->waitForSave();
+    REQUIRE(rig.doc->open(internal));
+    CHECK(rig.doc->bus().project().settings.tempo == originalTempo);
+    CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveAs, "Live Set"));
+
+    rig.doc->newProject();
+    rig.doc->bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
+    host.message = {};
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -1}, context));
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
+    REQUIRE(host.dialog.title == "SAVE");
+    host.dialog.onResult(1, "Live Set");
+    REQUIRE(host.message.buttons.size() == 2);
+    CHECK(host.message.buttons[1].label == "REPLACE");
+    const auto kept = services::store::openBundle(internal);
+    REQUIRE(kept);
+    CHECK(kept.value().project->settings.tempo == originalTempo);
+    for (const auto& device : devices)
+        fs::remove_all(device);
+}
+
+TEST_CASE("Frame area: plain SAVE refuses a vanished USB project volume", "[usb-project]")
+{
+    const auto devices = otherDevices(scratch("usb-mount-devices"));
+    if (devices.empty())
+        SKIP("needs a file system other than the build folder's");
+    const auto mountRoot = scratch("usb-mount-root");
+    const auto mount = mountRoot / "usb";
+    fs::create_directory_symlink(devices.front(), mount);
+    UsbRig rig("usb-disconnected", {mount});
+    std::string error;
+    REQUIRE(rig.save("Live Set", error));
+    const auto projectPath = fs::path("hdslaveos-sp16-projects") / "Live Set.sixteen";
+    REQUIRE(fs::is_regular_file(devices.front() / projectPath / "manifest.cbor"));
+    fs::remove(mount);
+    fs::create_directory(mount);
+    rig.doc->bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
+    REQUIRE(rig.src->dirty());
+    bool saved = false;
+    rig.src->save(gui::screens::SaveTarget::Save, "", {}, [&](bool ok, std::string e) { saved = ok; error = e; });
+    rig.doc->waitForSave();
+    CAPTURE(error);
+    CHECK_FALSE(saved);
+    CHECK(rig.src->dirty());
+    CHECK_FALSE(fs::exists(mount / projectPath));
+    CHECK_FALSE(rig.doc->save()); // the console SAVE takes the same path through Document
+
+    // A different folder on the same device must not pass the identity check either.
+    const auto replacement = devices.front() / "replacement";
+    fs::create_directory(replacement);
+    REQUIRE(fs::remove(mount));
+    fs::create_directory_symlink(replacement, mount);
+    CHECK_FALSE(rig.doc->save());
+    CHECK_FALSE(fs::exists(replacement / projectPath));
+    REQUIRE(fs::remove(mount));
+    fs::create_directory_symlink(devices.front(), mount);
+    REQUIRE(rig.doc->save());
+    CHECK_FALSE(rig.src->dirty());
+
+    // Detach after the UI has prepared the worker's save.
+    std::error_code detachError;
+    rig.doc->setCompanions(
+        [&](const model::Project&, const fs::path&)
+        {
+            fs::remove(mount, detachError);
+            if (! detachError)
+                fs::create_directory(mount, detachError);
+            return services::store::Folder {};
+        });
+    rig.doc->bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 102.0));
+    saved = true;
+    rig.src->save(gui::screens::SaveTarget::Save, "", {}, [&](bool ok, std::string e) { saved = ok; error = e; });
+    rig.doc->waitForSave();
+    CHECK_FALSE(detachError);
+    CHECK_FALSE(saved);
+    CHECK(rig.src->dirty());
+    CHECK_FALSE(fs::exists(mount / projectPath));
+    const auto kept = services::store::openBundle(devices.front() / projectPath);
+    REQUIRE(kept);
+    CHECK(kept.value().project->settings.tempo == 99.0);
+    for (const auto& device : devices)
+        fs::remove_all(device);
+}
+
+TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to boot", "[usb-project]")
+{
+    const auto devices = otherDevices(scratch("usb-boot-devices"));
+    if (devices.empty())
+        SKIP("needs a file system other than the build folder's");
+    UsbRig exporting("usb-exporting", {devices.front()});
+    std::string error;
+    REQUIRE(exporting.save("Live Set", error));
+    const auto exported = exporting.doc->bundle();
+    REQUIRE(fs::is_regular_file(exported / "manifest.cbor"));
+    exporting.doc->waitForSave();
+    app::Document::Config dc;
+    dc.dataDir = devices.front() / "app-data";
+    dc.autosave = false;
+    app::Document booted(dc);
+    (void)booted.start(0);
+    app::AppContext context;
+    context.bus = &booted.bus();
+    context.document = &booted;
+    context.platform = exporting.platform.get();
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& source = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    std::string why;
+    CHECK(source.usbTargets(why).empty());
+    const auto rows = source.list(gui::screens::ProjectSort::Name);
+    const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; });
+    REQUIRE(row != rows.end());
+    CHECK(row->location == "STICK 1");
+    bool opened = false;
+    source.open(*row, {}, [&](bool ok, std::string, std::vector<std::string>) { opened = ok; });
+    REQUIRE(opened);
+    CHECK(booted.bundle() == exported);
+    REQUIRE(booted.save());
+    for (const auto& device : devices)
+        fs::remove_all(device);
+}
+
+TEST_CASE("Frame area: SAVE AS copies assets from the verified USB project", "[usb-project]")
+{
+    const auto devices = otherDevices(scratch("usb-copy-devices"));
+    if (devices.empty())
+        SKIP("needs a file system other than the build folder's");
+    const auto mount = scratch("usb-copy-mount") / "usb";
+    fs::create_directory_symlink(devices.front(), mount);
+    UsbRig rig("usb-copy", {mount});
+    std::string error;
+    REQUIRE(rig.save("Live Set", error));
+    const auto original = rig.doc->bundle().lexically_relative(mount);
+    const auto asset = fs::path("samples") / "kick.wav";
+    const auto writeAsset = [&](const fs::path& path, std::string_view bytes)
+    {
+        fs::create_directories(path.parent_path());
+        REQUIRE(base::os::writeFileSynced(path.string(), std::as_bytes(std::span(bytes.data(), bytes.size()))));
+    };
+    writeAsset(devices.front() / original / asset, "original");
+    rig.doc->bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 99.0));
+
+    const auto replacement = devices.front() / "replacement";
+    auto other = model::newProject();
+    other->settings.tempo = 75.0;
+    REQUIRE(services::store::saveBundle(*other, replacement / original));
+    writeAsset(replacement / original / asset, "replacement");
+    REQUIRE(fs::remove(mount));
+    fs::create_directory_symlink(replacement, mount);
+    const auto copy = rig.doc->projectsDir() / "Recovered.sixteen";
+    CHECK_FALSE(rig.doc->saveAs(copy));
+    CHECK(rig.src->dirty());
+    CHECK_FALSE(fs::exists(copy));
+    {
+        app::Document resumed({.dataDir = rig.dir / "data", .autosave = false});
+        (void) resumed.start(0);
+        CHECK(resumed.bundle() == mount / original);
+        CHECK(resumed.bus().project().settings.tempo == 120.0);
+        CHECK_FALSE(resumed.save());
+    }
+
+    // The same project can return under a new mount identity.
+    const auto remounted = devices.front() / "remounted";
+    fs::create_directory(remounted);
+    fs::rename(devices.front() / original.parent_path(), remounted / original.parent_path());
+    REQUIRE(fs::remove(mount));
+    fs::create_directory_symlink(remounted, mount);
+    REQUIRE(rig.doc->saveAs(copy));
+    CHECK_FALSE(rig.src->dirty());
+    const auto copied = base::os::readFile((copy / asset).string());
+    REQUIRE(copied);
+    CHECK(std::string_view(reinterpret_cast<const char*>(copied.value().data()), copied.value().size()) == "original");
+    for (const auto& device : devices)
+        fs::remove_all(device);
 }

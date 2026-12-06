@@ -37,6 +37,7 @@ struct ChannelStripModel
     std::uint32_t colour = 0; // pad colour (0xAARRGGBB)
     std::uint32_t colourDim = 0;
     std::string_view outAssign = "--";
+    bool usbOut = false, usbAbsent = false;
     bool showHold = false; // the peak readout above the meter (freesp16, MIXER): holdDb
     MidiMeter activity {};
     float holdDb = -120.0f;

@@ -260,6 +260,28 @@ BENCH(engine_16_voices_xfader, 131000)
     dsp::freeSampleBuffer(buf);
 }
 
+BENCH(engine_16_voices_usb_direct, 111000)
+{
+    auto renderEngine = std::make_unique<Engine>();
+    renderEngine->prepare(engine::EngineConfig{});
+    auto* sample = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge bridge(*renderEngine);
+        for (int t = 0; t < base::kTracks; ++t)
+            bridge.setParam(ParamId::TrackDirectOut, trackScope(t), static_cast<float>(1 + t % 4));
+        voices(*renderEngine, bridge, sample, 1, io);
+        state.run(
+            [&]
+            {
+                renderEngine->process(io.io);
+                bench::doNotOptimize(io.bufs[engine::kDirectFirst][3]);
+            });
+    }
+    renderEngine.reset();
+    dsp::freeSampleBuffer(sample);
+}
+
 BENCH(engine_16_voices_forkjoin, 111000)
 {
     auto e = std::make_unique<Engine>();

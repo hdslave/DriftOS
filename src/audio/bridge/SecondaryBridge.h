@@ -134,6 +134,7 @@ public:
     // lost (absent). Other entries are left alone.
     void collectInputs(const float** engineIn, int numIn) const noexcept;
     void endPeriod(const float* const* engineOut, int numOut, int frames) noexcept;
+    std::uint32_t routedOutputs(int first, int count) const noexcept;
     double ratio() const noexcept { return ratio_; }
 
 private:

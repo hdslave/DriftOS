@@ -69,7 +69,7 @@ std::uint32_t FxSlotBank::claimTailTracks(BlockBuffers& b) noexcept
 {
     std::uint32_t claimed = 0;
     for (int t = 0; t < base::kTracks; ++t)
-        if (((b.activeTracks >> t) & 1u) == 0 && ! insertIdle(t))
+        if (((b.activeTracks >> t) & 1u) == 0 && insertRings(t))
         {
             b.track[static_cast<std::size_t>(t)].clear();
             claimed |= 1u << t;

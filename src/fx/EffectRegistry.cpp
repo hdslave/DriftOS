@@ -36,6 +36,9 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kTapeEchoEffect);
         r.add(effects::kAnalogFilterControlEffect);
         r.add(effects::kPlateReverbEffect);
+        r.add(effects::kStereoImagerEffect);
+        r.add(effects::kFreqShifterEffect);
+        r.add(effects::kResonatorEffect);
         return r;
     }();
     return registry;

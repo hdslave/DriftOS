@@ -51,6 +51,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
   priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
   settings. Bypassing or removing all controllers returns the filter to those settings.
+- **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in FX1, FX2, FX3, SEND and MASTER with
+  factory presets. The shifter and resonator are also available in XY FX.
+- **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
+  If those channels are unavailable, the track uses its internal OUT ASSIGN.
+- **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
+  projects with the stick’s label.
 - **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
   MIDI CC 110–115 control FX3. Incoming channel and poly pressure on held MIDI notes feed the track's aftertouch routes.
 - **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero

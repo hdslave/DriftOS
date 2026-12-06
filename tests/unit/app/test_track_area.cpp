@@ -496,6 +496,14 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK(v->info[static_cast<std::size_t>(kick)].loadable);
     CHECK(v->info[static_cast<std::size_t>(kick)].seconds == Catch::Approx(0.1f).margin(1e-3));
 
+    REQUIRE(a.cmd("browse.focus", kick));
+    REQUIRE(a.cmd("browse.resume", 5));
+    CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
+    REQUIRE(a.cmd("browse.search.snare"));
+    a.router.values().set("browse.filterType", 0, 0.0f);
+    REQUIRE(rowOf("kick.wav") == kick);
+    CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
+
     REQUIRE(a.cmd("browse.load", 2, kick, 0));
     samples.workers().drain();
     samples.frame();

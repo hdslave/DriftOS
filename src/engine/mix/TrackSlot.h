@@ -39,7 +39,6 @@ class TrackSlots
 {
 public:
     static constexpr std::uint32_t kAllTracks = (1u << kTracks) - 1u;
-    static constexpr std::uint32_t kDefaultHelperTracks = kAllTracks & ~((1u << (kTracks / 2)) - 1u); // 9–16
 
     // ---- set-up (message thread) ----
     void attach(sources::SourceBank* sources, fxbank::FxSlotBank* fx, Mixer* mixer) noexcept
@@ -67,6 +66,7 @@ public:
     void process(BlockBuffers& b, const Hooks& hooks) noexcept;
     // One track (process() calls it; public for the benches).
     void renderTrack(int track) noexcept;
+    static std::uint32_t helperPart(std::uint32_t busy, std::uint32_t allowed) noexcept;
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
@@ -75,7 +75,8 @@ private:
     fxbank::FxSlotBank* fx_ = nullptr;
     Mixer* mixer_ = nullptr;
     parallel::ForkJoin* forkJoin_ = nullptr;
-    std::uint32_t helper_ = kDefaultHelperTracks;
+    std::uint32_t helper_ = kAllTracks;
+    std::uint32_t busyTracks() const noexcept;
     // The block being rendered (set by process(), read by renderTrack on both threads).
     BlockBuffers* b_ = nullptr;
     const Hooks* hooks_ = nullptr;

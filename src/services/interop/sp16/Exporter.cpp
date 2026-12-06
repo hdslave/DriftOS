@@ -84,9 +84,27 @@ std::string_view sp16AppEffectName(model::EffectType t) noexcept
 void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std::string& path, bool insert)
 {
     const ir::Effect orig = out;
-    if (in.type == model::EffectType::VintagePitch)
+    std::string_view freesp16Effect;
+    switch (in.type)
     {
-        c.lost(path + ".effectType", "VINTAGE PITCH", "Off", "freesp16's own effect (no stock counterpart)", As);
+    case model::EffectType::VintagePitch:
+        freesp16Effect = "VINTAGE PITCH";
+        break;
+    case model::EffectType::StereoImager:
+        freesp16Effect = "STEREO IMAGER";
+        break;
+    case model::EffectType::FreqShifter:
+        freesp16Effect = "FREQ SHIFTER";
+        break;
+    case model::EffectType::Resonator:
+        freesp16Effect = "RESONATOR";
+        break;
+    default:
+        break;
+    }
+    if (! freesp16Effect.empty())
+    {
+        c.lost(path + ".effectType", std::string(freesp16Effect), "Off", "effect has no stock counterpart", As);
         out.type = "Off";
     }
     else if (in.type == model::EffectType::AnalogFilterControl)
@@ -187,22 +205,6 @@ struct Samples
         return std::nullopt;
     }
 };
-
-std::optional<std::int64_t> lfoId(const std::string& key, const model::Track& t)
-{
-    // "fx<u>.p<k>": the row of the slot's current effect and knob.
-    constexpr std::size_t kKeyLength = 6; // lint-ok: the length of "fx<u>.p<k>"
-    if (key.size() != kKeyLength || ! key.starts_with("fx") || key[3] != '.' || key[4] != 'p')
-        return std::nullopt;
-    const int unit = key[2] - '0', knob = key[5] - '1';
-    if (unit < 1 || unit > ir::kStockInserts || knob < 0 || knob >= base::kKnobs)
-        return std::nullopt;
-    const auto effect = t.insertFx[static_cast<std::size_t>(unit - 1)].type;
-    for (std::size_t row = 0; row < std::size(kModRows); ++row)
-        if (kModRows[row].effect == effect && kModRows[row].knob == knob)
-            return unit * 100 + static_cast<std::int64_t>(row);
-    return std::nullopt;
-}
 
 Var scaleVar(int type, const ir::V& orig)
 {
@@ -378,7 +380,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     l.phaseOffset = in.lfo.phaseOffset;
     if (in.lfo.destination.empty())
         l.destination = 0;
-    else if (const auto id = lfoId(in.lfo.destination, in))
+    else if (const auto id = lfoId(in))
         l.destination = *id;
     else
     {
@@ -583,9 +585,18 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                             clearWord(high);
                         break;
                     }
-                    case LockCodec::EnvAttack:
-                        setWord(w, std::llround(std::clamp(v, 0.0, 127.0) / 127.0 * kValueFull), tally);
+                    case LockCodec::Norm127:
+                    {
+                        double stock = std::clamp(v, 0.0, 127.0);
+                        if (rule.target == LockSlot::LfoSpeed)
+                        {
+                            stock = model::lfo::extendedSpeed(v) ? 0.0 : std::round(stock);
+                            if (stock != v)
+                                ++tally.clamped;
+                        }
+                        setWord(w, std::llround(stock / 127.0 * kValueFull), tally);
                         break;
+                    }
                     case LockCodec::EnvHoldRelease:
                     {
                         const double k = std::clamp(std::round(v), 0.0, 128.0);
@@ -596,7 +607,7 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                             ++tally.clamped;
                         break;
                     }
-                    case LockCodec::Flag: setWord(w, v >= 0.5 ? kValueFull : 0, tally); break;
+                    case LockCodec::LegacyFlag: break; // only used for reading older files
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
                     case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
                     case LockCodec::MidiVelocity: break;
@@ -752,7 +763,13 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
         // Real files hold the AFS settings in every scene: a scene without its own gets the project's.
         afsToIr(sc.afs ? *sc.afs : s.afs, rt.afsEnabled, rt.afsRouteMode, rt.afsSendMode, rt.afsSendTrack);
         for (std::size_t t = 0; t < rt.output.size(); ++t)
-            rt.output[t] = std::string(*spelling(sc.tracks[t].output, kOutputs));
+        {
+            const auto& track = sc.tracks[t];
+            rt.output[t] = std::string(*spelling(track.output, kOutputs));
+            if (track.directOut != model::DirectOut::Off)
+                c.lost(where + ".track[" + std::to_string(t + 1) + "].USB OUT", "USB OUT", *rt.output[t],
+                       "stock projects use the internal OUT ASSIGN", As);
+        }
     }
 
     if (p.settings.masterKey != 0)

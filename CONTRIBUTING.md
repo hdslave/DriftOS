@@ -5,9 +5,10 @@ Bug reports, ideas and pull requests are welcome. Open an issue in this reposito
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
   For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
 - **Pull requests:** small, focused changes with tests are easiest to review. Branch and PR CI runs lint, the CLAP SDK
-  check, focused app and plug-in tests, boot smoke tests, and the unit build and stick packager. Version tags and manual
-  CI runs also run the full test suites. Changes that affect the hardware build also build with `scripts/unit-build.sh`
-  (which checks the glibc 2.13 limit).
+  check, focused app, plug-in and sync tests, boot smoke tests, and the unit build and stick packager. The stick job
+  also checks the executable and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version
+  tags and manual CI runs also run the full host test suites. For local unit checks, run `scripts/unit-build.sh`
+  followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.
 - **Modules:** a module only depends on the modules below it (`tools/lint/check-deps.py`). New screens, effects and

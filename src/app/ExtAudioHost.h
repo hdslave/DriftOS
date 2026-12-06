@@ -109,6 +109,7 @@ private:
     std::unique_ptr<audio::DeviceManager> manager_;
     Notice notice_;
     std::uint64_t extra_ = 0;
+    std::uint16_t directAssignments_ = 0;
     std::uint64_t usbMask_ = 0; // the USB inputs last routed (the project's | extra_)
     std::string wanted_ = "\x01"; // what the manager was told (never a real id at first)
     double lastPollMs_ = -1e18;

@@ -370,6 +370,10 @@ APP_PARAM(RibbonPitchBottom, APP_ON(Project, RibbonSettings, pitchBottomCents, r
 APP_PARAM(PluginBypass, APP_ON(Track, PluginInstrument, bypass, plugin.bypass),
     .key = "plugin.bypass", .label = "BYPASS", .shortLabel = "BYPASS", .group = "PLUGIN", .type = ParamType::Bool,
     .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+// ---- ROUTING (our addition): the track on a direct output 1–8 (the USB interface's channels) instead of OUT ASSIGN
+APP_PARAM(TrackDirectOut, APP_ON(Track, Track, directOut, directOut),
+    .key = "track.directOut", .label = "USB OUT", .shortLabel = "USB OUT", .group = "ROUTING", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 12, .enumLabels = kDirectOutLabels, .scope = ParamScope::Track)
 
 // clang-format on
 

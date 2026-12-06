@@ -21,6 +21,14 @@ constexpr unsigned kFz = 1u << 24;
 } // namespace
 void setDenormalsFlushToZero(bool on) noexcept { writeFpscr(on ? (readFpscr() | kFz) : (readFpscr() & ~kFz)); }
 bool denormalsFlushToZero() noexcept { return (readFpscr() & kFz) != 0; }
+KeepDenormalMode::KeepDenormalMode() noexcept : before_(readFpscr() & (kFz | (1u << 25))) {}
+KeepDenormalMode::~KeepDenormalMode()
+{
+    constexpr unsigned mask = kFz | (1u << 25);
+    const auto now = readFpscr();
+    if ((now & mask) != before_)
+        writeFpscr((now & ~mask) | before_);
+}
 #elif defined(__aarch64__)
 namespace
 {
@@ -35,6 +43,17 @@ constexpr unsigned long kFz = 1ul << 24;
 } // namespace
 void setDenormalsFlushToZero(bool on) noexcept { writeFpcr(on ? (readFpcr() | kFz) : (readFpcr() & ~kFz)); }
 bool denormalsFlushToZero() noexcept { return (readFpcr() & kFz) != 0; }
+KeepDenormalMode::KeepDenormalMode() noexcept
+    : before_(static_cast<std::uint32_t>(readFpcr() & (kFz | (1ul << 25) | (1ul << 19))))
+{
+}
+KeepDenormalMode::~KeepDenormalMode()
+{
+    constexpr unsigned long mask = kFz | (1ul << 25) | (1ul << 19);
+    const auto now = readFpcr();
+    if ((now & mask) != before_)
+        writeFpcr((now & ~mask) | before_);
+}
 #elif defined(__x86_64__)
 namespace
 {
@@ -45,7 +64,16 @@ void setDenormalsFlushToZero(bool on) noexcept
     _mm_setcsr(on ? (_mm_getcsr() | kFtzDaz) : (_mm_getcsr() & ~kFtzDaz));
 }
 bool denormalsFlushToZero() noexcept { return (_mm_getcsr() & kFtzDaz) == kFtzDaz; }
+KeepDenormalMode::KeepDenormalMode() noexcept : before_(_mm_getcsr() & kFtzDaz) {}
+KeepDenormalMode::~KeepDenormalMode()
+{
+    const auto now = _mm_getcsr();
+    if ((now & kFtzDaz) != before_)
+        _mm_setcsr((now & ~kFtzDaz) | before_);
+}
 #else
+KeepDenormalMode::KeepDenormalMode() noexcept = default;
+KeepDenormalMode::~KeepDenormalMode() = default;
 void setDenormalsFlushToZero(bool) noexcept {}
 bool denormalsFlushToZero() noexcept { return false; }
 #endif

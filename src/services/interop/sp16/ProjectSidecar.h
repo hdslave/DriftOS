@@ -16,9 +16,11 @@ inline constexpr std::size_t kMaxProjectSidecarBytes = 8u << 20; // up to 8 MiB 
 
 // An empty result means the source has no extra settings. A scene package maps
 // sourceScene to the first scene of the stock tree and omits project-wide settings.
-Result<std::vector<std::byte>> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene = -1);
+Result<std::vector<std::byte>> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene = -1,
+                                                  StockLfoLayout layout = StockLfoLayout::Stock);
 
 // Restores native-only fields in an imported project. A mismatch or an invalid
 // sidecar leaves the project untouched and is reported by the caller.
-Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project);
+// Returns the layout used to read the stock fields, also needed when rebasing the sidecar onto unpacked sample paths.
+Result<StockLfoLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project);
 } // namespace services::interop::sp16

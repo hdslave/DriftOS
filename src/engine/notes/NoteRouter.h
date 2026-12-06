@@ -185,6 +185,16 @@ public:
     std::uint16_t hits(int track) const noexcept { return hits_[static_cast<std::size_t>(track & (kTracks - 1))]; }
 
 private:
+    // A sequencer Off carries the id, so recover the pitch used for its On.
+    struct StepNote
+    {
+        std::int32_t id = kNoNote;
+        std::int8_t semitones = 0;
+    };
+    static constexpr std::size_t kHeldStepNotes = kTracks * 16; // the sequencer's pending Off capacity
+    std::array<StepNote, kHeldStepNotes> stepNotes_{};
+    std::size_t nextStepNote_ = 0;
+
     struct HeldMidi
     {
         std::int32_t noteId = kNoNote; // kNoNote = free

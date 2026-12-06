@@ -35,7 +35,8 @@ enum class EffectType : std::uint8_t
     Ducker,
     VintagePitch, // ours (no stock counterpart)
     Plugin,       // a hosted CLAP effect (EffectSlot::plugin; freesp16 PR #16)
-    RingMod,      // RingMod … ParametricEqFour: tristantinus's SP-16 APP effects (no stock counterpart: the export writes Off)
+    RingMod, // RingMod … ParametricEqFour: tristantinus's SP-16 APP effects (no stock counterpart: the export writes
+             // Off)
     Tremolo,
     AutoPan,
     AutoWah,
@@ -46,6 +47,9 @@ enum class EffectType : std::uint8_t
     ParametricEqFour,
     AnalogFilterControl,
     PlateReverb, // tristantinus's SP-16 APP plate (no stock counterpart: the export writes Off)
+    StereoImager,
+    FreqShifter,
+    Resonator,
 };
 enum class LfoShape : std::uint8_t { Sine, Triangle, SawUp, SawDown, Square, Random, Pulse25, Pulse12 };
 enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };
@@ -75,6 +79,25 @@ enum class OutputAssign : std::uint8_t
     Mono6,
     Mono7,
     Mono8,
+};
+// USB OUT (our addition): the track plays on a direct output 1–8 instead of its OUT ASSIGN — the external interface's
+// channels by default (app/AudioHost patches them). The OutputAssign layout without Master (1 pair 1-2 … 4 pair 7-8,
+// 5 channel 1 … 12 channel 8, mono = (L + R) / 2).
+enum class DirectOut : std::uint8_t
+{
+    Off,
+    Pair12,
+    Pair34,
+    Pair56,
+    Pair78,
+    Ch1,
+    Ch2,
+    Ch3,
+    Ch4,
+    Ch5,
+    Ch6,
+    Ch7,
+    Ch8,
 };
 enum class AfsRouteMode : std::uint8_t { Off, Pre, Post, Master };
 

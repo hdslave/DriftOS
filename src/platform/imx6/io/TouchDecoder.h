@@ -20,6 +20,7 @@ struct TouchContact
     int stableFrames = 4;
     int jumpMax = 48;
     int releaseFrames = 2;
+    int deadbandPx = 2;
 };
 
 // The factory calibration as an affine map.

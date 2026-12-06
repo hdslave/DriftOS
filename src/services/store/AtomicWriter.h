@@ -86,7 +86,14 @@ public:
     // Fault injection (tests): called before each step. Crash stops there as a killed process would (nothing undone,
     // the staging folder stays); Torn (rename steps) leaves both names of the rename (a copy) and then crashes; Fail
     // makes the step fail with an I/O error (commit() undoes and reports).
-    enum class Fault { None, Crash, Torn, Fail };
+    enum class Fault
+    {
+        None,
+        Crash,
+        Torn,
+        Fail,
+        SyncFail
+    };
     void setFaultHook(std::function<Fault(Step)> hook) { faultHook_ = std::move(hook); }
 
     static Path sealedOf(const Path& bundle);

@@ -119,10 +119,16 @@ public:
         auto& storage = platform_->storage();
         storage.syncAll();
         int ejected = 0;
+        bool bootStick = false;
         std::string lastError;
         for (const auto& v : storage.volumes())
             if (v.removable)
             {
+                if (storage.protectsVolume(v))
+                {
+                    bootStick = true;
+                    continue;
+                }
                 if (auto r = storage.eject(v.id); r)
                     ++ejected;
                 else
@@ -135,6 +141,8 @@ public:
             shell_.showToast("USB STOP: " + lastError);
         else if (ejected > 0)
             shell_.showToast("USB STOP: the media can be removed");
+        else if (bootStick)
+            shell_.showToast("USB STOP: exit to the boot menu to remove the boot stick");
         else
             shell_.showToast("USB STOP: nothing to remove");
     }

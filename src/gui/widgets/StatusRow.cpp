@@ -150,6 +150,31 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         const float w = labelW(label) + 2 * static_cast<float>(tk::space[4]), h = 30;
         dl.fill({right - w, cy - h / 2, w, h}, solo || armed ? p.warn : p.accent, tk::radiusXs);
         dl.text(right - w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, p.onAccent, label);
+        ix = right - w - static_cast<float>(tk::space[5]);
+    }
+    // STRIP: the touch strip's takers, left to right in the engine's order (the first has it: filled).
+    if (! model_.stripOwners.empty())
+    {
+        const float h = 24, padX = static_cast<float>(tk::space[3]), gap = static_cast<float>(tk::space[2]);
+        float total = width("STRIP");
+        for (const auto owner : model_.stripOwners)
+            total += gap + width(owner) + 2 * padX;
+        float sx = ix - total;
+        dl.text(sx, cy, Align::Left, TextStyleId::Caption, p.accent, "STRIP");
+        sx += width("STRIP");
+        bool first = true;
+        for (const auto owner : model_.stripOwners)
+        {
+            sx += gap;
+            const RectF chip{sx, cy - h / 2, width(owner) + 2 * padX, h};
+            if (first)
+                dl.fill(chip, p.accent, tk::radiusXs);
+            else
+                dl.stroke(chip, p.accent, 1, tk::radiusXs);
+            dl.text(chip.x + chip.w / 2, cy, Align::Centre, TextStyleId::Caption, first ? p.onAccent : p.accent, owner);
+            sx += chip.w;
+            first = false;
+        }
     }
 }
 

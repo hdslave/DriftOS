@@ -51,9 +51,15 @@ constexpr RectF cardRect(int col) noexcept
 }
 constexpr std::int32_t kTouchDown = 0, kTouchMove = 1, kTouchUp = 2; // sixteen_touch_phase
 
-class PluginPage final : public Widget, public StripOwner, public PresetOwner
+class PluginPage final : public Widget, public StripOwner, public PresetOwner, public SelectionKeeper
 {
 public:
+    bool keepsSelection(int track) const override
+    {
+        return host_ != nullptr && trackMode(*host_, host_->state().selectedTrack) == 4 &&
+               trackMode(*host_, track) != 4;
+    }
+
     // PresetOwner: the instrument's presets (view "plugin.presets"): the PRESET card in the context bar, in the place
     // the FX slots' card is (a plug-in's own screen fills the body, sp16plugins SPEC 9.5).
     PresetSource* presetSource() const override

@@ -263,7 +263,7 @@ std::string modulationTarget(int id)
         default: break;
     }
     const auto slot = id / 100;
-    if (const auto t = lfoTarget(slot == 3 ? id - 100 : id))
+    if (const auto t = lfoTarget(slot == 3 ? id - 100 : id); t && t->effect != model::EffectType::Off)
     {
         std::string name = t->key;
         if (slot == 3 && name.starts_with("fx2."))

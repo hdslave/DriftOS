@@ -101,6 +101,12 @@ constexpr IconPart kPlatereverb[] = {{K::Path, "M 7 2.5 V 7 M 17 2.5 V 7", {}, 0
                                      {K::Arc, {}, 12, 13.25f, 6.5f, -40, 40, 0.4f},
                                      {K::Arc, {}, 12, 13.25f, 6.5f, 140, 220, 0.4f}};
 // ext: any effect without its own drawing (P3 extensions, test effects)
+constexpr IconPart kImager[] = {{K::Path, "M 12 20 L 3.5 5 M 12 20 L 20.5 5"},
+                                {K::Path, "M 12 20 V 4", {}, 0, 0, 0, 0, 0.4f}};
+constexpr IconPart kFreqshift[] = {{K::Path, "M 4 20 V 9 M 10 20 V 9 M 16 20 V 9", {}, 0, 0, 0, 0, 0.35f},
+                                   {K::Path, "M 7 20 V 5 M 13 20 V 5 M 19 20 V 5"}};
+constexpr IconPart kResonator[] = {{K::Path, "M 2 12 C 3.5 3 5 3 6.5 12 C 8 19.5 9.5 19.5 11 12 C 12.3 6 13.7 6 15 12 "
+                                             "C 16.2 16 17.4 16 18.6 12 C 19.6 9.5 20.6 9.5 22 12"}};
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
 constexpr IconDef kIcons[] = {{"none", kNone},
@@ -117,6 +123,9 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"compressor", kCompressor},
                               {"ducker", kDucker},
                               {"vpitch", kVpitch},
+                              {"imager", kImager},
+                              {"freqshift", kFreqshift},
+                              {"resonator", kResonator},
                               {"afsControl", kFilter},
                               {"limiter", kLimiter},
                               {"ringmod", kRingmod},

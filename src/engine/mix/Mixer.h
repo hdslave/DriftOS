@@ -187,6 +187,11 @@ public:
         stripTrack(track, b, h, ((b.activeTracks >> (track & (kTracks - 1))) & 1u) != 0);
     }
     void endTracks(BlockBuffers& b) noexcept;
+    // Direct outputs (block start, before the tracks): bit t = track t plays on a direct output, not in the main bus.
+    // Its main-bus share fades out (or back in) over kMainFadeFrames; the send tap stays (the send return is the
+    // master's).
+    static constexpr int kMainFadeFrames = 128;
+    void setMainExcluded(std::uint32_t mask) noexcept { mainExcluded_ = mask & ((1u << kTracks) - 1u); }
     void processSend(BlockBuffers& b, const Hooks& h) noexcept;   // step 9:  send bus → FX → return
     void processMaster(BlockBuffers& b, const Hooks& h) noexcept; // steps 10–11 (+ trim of step 13)
 
@@ -264,6 +269,8 @@ private:
     bool returnActive_ = false;
     bool sendUsed_ = false; // the send bus holds this block's taps (else its content is stale)
     std::uint16_t stripOut_ = 0;             // tracks whose post-fader block is valid
+    std::uint32_t mainExcluded_ = 0;         // tracks on a direct output: out of the main bus
+    std::array<float, kTracks> mainGain_{};  // each track's main-bus share now (1 in, 0 out), ramping to its target
     const float* monitorL_ = nullptr;        // input monitor (step 11)
     const float* monitorR_ = nullptr;
     bool trimInMaster_ = true;               // false = the output stage trims
@@ -273,6 +280,7 @@ private:
     alignas(16) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
     alignas(16) float muteGain_[kTracks][kBlockFrames] {};
     std::array<StereoBlock, kTracks> sendTap_ {}; // per track: the send contribution (−0 + x·send: exact)
+    alignas(16) float mainRamp_[kBlockFrames]{};
     alignas(16) float busGain_[kBlockFrames] {};
     alignas(16) float busGain2_[kBlockFrames] {};
 };

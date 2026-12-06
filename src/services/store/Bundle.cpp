@@ -1,5 +1,6 @@
 #include "services/store/Bundle.h"
 
+#include "base/Sha256.h"
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
 #include "base/os/Thread.h"
@@ -126,6 +127,12 @@ std::string sceneChunkName(int scene)
     return name;
 }
 
+std::string bundleManifestId(const fs::path& bundle)
+{
+    const auto manifest = base::os::readFile((bundle / kManifest).string(), 1 << 20);
+    return manifest ? base::Sha256::contentId(manifest.value()) : std::string {};
+}
+
 Result<void> saveBundle(const model::Project& project, const fs::path& bundle, const SaveOptions& options)
 {
     // What the bundle holds now: chunks that are not dirty are carried over (when they are really there).
@@ -165,7 +172,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             return Result<void>::failure("Could not create " + parent.string(), ec.message());
         // Each new directory's entry, from the deepest up to the one that existed.
         for (auto p = parent; p != existing && ! p.empty(); p = p.parent_path())
-            (void) base::os::syncDirectory(p.parent_path().string());
+            if (auto synced = base::os::syncDirectory(p.parent_path().string()); ! synced)
+                return Result<void>::failure("Could not create " + parent.string(), synced.error().detail);
     }
 
     AtomicWriter writer(bundle);

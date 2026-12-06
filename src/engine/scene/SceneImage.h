@@ -58,6 +58,7 @@ struct TrackImage
     std::uint8_t midiNote = 60;
     std::array<std::uint8_t, base::kPads> drumNotes = model::scales::kDefaultDrumNotes;
     std::uint8_t outAssign = 0;
+    std::uint8_t directOut = 0;
     bool thruBypass = false;
     voice::PlaybackParams playback {};
     mod::AmpEnvParams env {};

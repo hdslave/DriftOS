@@ -47,6 +47,7 @@ Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal:
     codec_.phonesPcm = pcmSetting(settings, "phones_pcm", boards::kPhonesPcm);
     codec_.lineInPcm = pcmSetting(settings, "line_in_pcm", boards::kPhonesPcm);
     codec_.loopPcm = pcmSetting(settings, "filter_loop", boards::kLoopPcm);
+    codec_.dither = shared::settingBool(settings, "dither", true);
     codec_.lockMemory = shared::settingBool(settings, "lock_memory", true);
     codec_.mainGain = gainSetting(settings, "main_gain");
     codec_.phonesGain = gainSetting(settings, "phones_gain");

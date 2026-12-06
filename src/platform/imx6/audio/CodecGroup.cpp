@@ -3,6 +3,7 @@
 
 #include "base/os/Memory.h"
 #include "base/os/Time.h"
+#include "base/rt/RealtimeContract.h"
 #include "base/threads/Spawn.h"
 #include "platform/imx6/audio/AnalogLoop.h"
 #include "platform/imx6/io/CodecMap.h"
@@ -20,6 +21,7 @@ struct CodecGroup::Pcm
 {
     snd_pcm_t* pcm = nullptr;
     snd_pcm_uframes_t prefillPeriods = 0;
+    bool fadeIn = true; // capture only
     ~Pcm()
     {
         if (pcm != nullptr)
@@ -210,6 +212,9 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     quit_.store(false, std::memory_order_release);
     lost_.store(false, std::memory_order_release);
     lastCap_.fill(0.0f);
+    for (auto* capture : {lineIn_.get(), return_.get()})
+        if (capture != nullptr)
+            capture->fadeIn = true;
     if (options_.lockMemory)
         (void) base::os::lockCurrentMemory();
     auto t = base::threads::spawn(map_, base::threads::Role::Audio, [this] { run(); }, "audio");
@@ -307,6 +312,8 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         snd_pcm_forward(pcm, static_cast<snd_pcm_uframes_t>(avail - 2 * period));
     float* l = buffers_.input(firstInput);
     float* r = buffers_.input(firstInput + 1);
+    constexpr int kFade = 32;
+    const int fade = std::min(kFade, static_cast<int>(period));
     if (avail >= period && snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period)) == period)
     {
         io::unpackS24(bytes, static_cast<int>(period), l, r);
@@ -316,13 +323,22 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
                 l[i] *= gain;
                 r[i] *= gain;
             }
+        if (p.fadeIn)
+        {
+            for (int i = 0; i < fade; ++i)
+            {
+                const float g = static_cast<float>(i + 1) / static_cast<float>(fade);
+                l[i] *= g;
+                r[i] *= g;
+            }
+            p.fadeIn = false;
+        }
         lastCap_[static_cast<std::size_t>(firstInput)] = l[period - 1];
         lastCap_[static_cast<std::size_t>(firstInput + 1)] = r[period - 1];
         return;
     }
     captureGaps_.fetch_add(1, std::memory_order_relaxed);
-    constexpr int kFade = 32;
-    const int fade = std::min(kFade, static_cast<int>(period));
+    p.fadeIn = true;
     const float lastL = lastCap_[static_cast<std::size_t>(firstInput)];
     const float lastR = lastCap_[static_cast<std::size_t>(firstInput + 1)];
     for (int i = 0; i < fade; ++i)
@@ -369,21 +385,25 @@ void CodecGroup::run() noexcept
             std::fill(out, out + frames, 0.0f);
         }
         const std::int64_t begin = base::os::monotonicNs();
-        callback_->process(buffers_.io(index, wake));
+        {
+            const base::rt::ScopedRealtimeThread realtime;
+            callback_->process(buffers_.io(index, wake));
+        }
         const std::int64_t spent = base::os::monotonicNs() - begin;
         for (int c = 0; c < 2 * io::kTdmPairs; ++c)
             logical[static_cast<std::size_t>(c)] = buffers_.output(c);
-        io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data());
+        auto* dither = options_.dither ? &dither_ : nullptr;
+        io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data(), dither);
         if (phones_)
         {
             io::packS24(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
-                        options_.phonesGain, phonesBytes_.data());
+                        options_.phonesGain, phonesBytes_.data(), dither);
             writeAux(*phones_, phonesBytes_.data());
         }
         if (send_)
         {
-            io::packS24(buffers_.output(io::kSendFirst), buffers_.output(io::kSendFirst + 1), frames,
-                        options_.sendGain, sendBytes_.data());
+            io::packS24(buffers_.output(io::kSendFirst), buffers_.output(io::kSendFirst + 1), frames, options_.sendGain,
+                        sendBytes_.data(), dither);
             writeAux(*send_, sendBytes_.data());
         }
         if (! writeMain())

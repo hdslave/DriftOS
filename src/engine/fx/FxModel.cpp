@@ -69,6 +69,12 @@ std::string_view effectIdOf(EffectType t) noexcept
         case EffectType::ParametricEqFour: return "parameq";
         case EffectType::AnalogFilterControl: return "afsControl";
         case EffectType::PlateReverb: return "platereverb";
+        case EffectType::StereoImager:
+            return "imager";
+        case EffectType::FreqShifter:
+            return "freqshift";
+        case EffectType::Resonator:
+            return "resonator";
         case EffectType::Off: break;
     }
     return {};
@@ -76,7 +82,7 @@ std::string_view effectIdOf(EffectType t) noexcept
 
 EffectType effectTypeOf(std::string_view id) noexcept
 {
-    for (int i = 1; i <= static_cast<int>(EffectType::PlateReverb); ++i)
+    for (int i = 1; i <= static_cast<int>(EffectType::Resonator); ++i)
         if (effectIdOf(static_cast<EffectType>(i)) == id)
             return static_cast<EffectType>(i);
     return EffectType::Off;

@@ -16,6 +16,7 @@
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/StandbyHandoff.h"
+#include "app/ThermalWatch.h"
 #include "app/StripLive.h"
 #include "app/Loop.h"
 #include "app/Settings.h"
@@ -248,6 +249,9 @@ int run(hal::PlatformSettings settings)
     engine = std::make_unique<EngineHost>(audio ? format.outputChannels : 2, audio ? format.inputChannels : 0,
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
                                           channelMap, externalLoopLatency);
+    const bool helperPinned = map[base::threads::Role::Dsp].cores != 0;
+    if (audio && getNumber(settings, "dsp_threads", unit && helperPinned ? 1.0 : 0.0) >= 1.0)
+        engine->startHelper(map);
     if (convert)
     {
         converter = std::make_unique<audio::MasterRateConverter>(*engine);
@@ -370,6 +374,7 @@ int run(hal::PlatformSettings settings)
         if (maxActive > 0.0 && maxActive <= 1024.0)
             o.maxActive = static_cast<int>(maxActive);
         o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
+        o.scan.workDir = paths.temp;
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         o.scan.abi.unit = unit;
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
@@ -476,12 +481,15 @@ int run(hal::PlatformSettings settings)
     // a standby) asks for the standby, which the frame hook runs. Elsewhere Control::Power goes to the GUI like any key
     // (nothing binds it).
     const bool powerKey = platform.caps().standby;
+    bool standbyByKey = false;
+    bool standbyWithoutWrites = false;
     loop.setControlHook(
-        [&gui, &strip, &standby, powerKey](const hal::ControlEvent& e)
+        [&gui, &strip, &standby, &standbyByKey, powerKey](const hal::ControlEvent& e)
         {
             if (powerKey && e.control == hal::Control::Power && e.kind == hal::ControlEvent::Kind::Press)
             {
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
+                standbyByKey = true;
                 standby.request();
                 return;
             }
@@ -575,12 +583,7 @@ int run(hal::PlatformSettings settings)
             return base::Result<void>::failure("Could not write the preferences", settingsFile.string());
         return {};
     };
-    const auto saveForStandby = [&]() -> base::Result<void>
-    {
-        if (auto r = platform.storage().checkStandby(); ! r)
-            return r;
-        return saveForHandoff();
-    };
+    ThermalWatch thermal;
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
     loop.setFrameHook(
         [&]
@@ -603,11 +606,31 @@ int run(hal::PlatformSettings settings)
                 samples.tracks().retryBundleLoads(bus.project(), base::kEngineRate);
             }
             const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
+            if (unit && gui)
+                if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
+                    gui->shell().showToast(*notice);
             const bool standbyRequested = standby.takeRequest();
             const bool menuRequested = std::exchange(exitToBootmenu, false);
             if (standbyRequested || menuRequested)
             {
-                const auto r = standbyRequested ? standby.prepare(saveForStandby) : saveForHandoff();
+                const bool byKey = std::exchange(standbyByKey, false);
+                const bool force = std::exchange(standbyWithoutWrites, false);
+                bool persistFailed = false;
+                const auto persist = [&]()
+                {
+                    if (auto check = platform.storage().checkStandby(); ! check)
+                        return check;
+                    if (force)
+                    {
+                        if (document)
+                            document->waitForSave();
+                        return base::Result<void>{};
+                    }
+                    auto result = saveForHandoff();
+                    persistFailed = ! result;
+                    return result;
+                };
+                const auto r = standbyRequested ? standby.prepare(persist) : saveForHandoff();
                 if (r)
                 {
                     if (! standbyRequested)
@@ -617,7 +640,27 @@ int run(hal::PlatformSettings settings)
                 }
                 APP_LOG_WARN("app", "%s cancelled: %s (%s)", standbyRequested ? "standby" : "exit to boot menu",
                              r.error().message.c_str(), r.error().detail.c_str());
-                if (gui)
+                if (gui && byKey && persistFailed)
+                {
+                    gui::MessageRequest message;
+                    message.icon = gui::glyph::Kind::Caution;
+                    message.title = "POWER";
+                    message.lines = {"Could not save before switching off:", r.error().message,
+                                     "Switch off anyway? Unsaved changes will be lost."};
+                    message.buttons = {{"CANCEL", gui::ButtonStyle::Plain},
+                                       {"SWITCH OFF", gui::ButtonStyle::Destructive}};
+                    message.defaultButton = 0;
+                    message.onResult = [&standby, &standbyWithoutWrites](int button)
+                    {
+                        if (button == 1)
+                        {
+                            standbyWithoutWrites = true;
+                            standby.request();
+                        }
+                    };
+                    gui->shell().showMessage(std::move(message));
+                }
+                else if (gui)
                     gui->shell().showToast(r.error().message);
                 if (standbyRequested)
                     power.woke(nowMs); // AUTO STANDBY's four hours start again

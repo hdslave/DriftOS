@@ -79,7 +79,8 @@ namespace engine
 {
 // One device callback's buffers: logical channels only (the app maps the device's physical channels).
 //   in[c]   engine input channel c (model/InputCodes.h order), null = absent; numIn ≤ kMaxInputs
-//   out[c]  logical output channel c = OutPort c / 2, side c % 2 (Topology.h order), null = not present
+//   out[c]  logical output channel c = OutPort c / 2, side c % 2 (Topology.h order), then the direct outputs from
+//           kDirectFirst; null = not present
 struct AudioIO
 {
     const float* const* in = nullptr;
@@ -125,6 +126,7 @@ struct EngineConfig
     // D7: AllTypes pre-allocates every FX type in every slot (tests, goldens, the desktop); OnDemand holds the live,
     // the fading and one prefetched instance per slot (the unit) — the bridge then makes the instances (collect()).
     ::fx::Instances fxInstances = ::fx::Instances::AllTypes;
+    bool fxSleep = false;
 };
 
 // What the UI shows of the engine (meters, play positions, transport), published once per device period through a
@@ -186,7 +188,7 @@ class Engine
 public:
     static constexpr int kMaxPeriod = 4096;
     static constexpr int kInputs = model::input::kMaxInputs;
-    static constexpr int kOutputs = 2 * kPorts;
+    static constexpr int kOutputs = kOutputChannels;
     using DrainHook = void (*)(void* user, Engine&) noexcept;
 
     Engine();
@@ -416,6 +418,7 @@ private:
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
+    std::uint8_t directPresent_ = 0;
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
     mix::OutputRouterStage outputs_;

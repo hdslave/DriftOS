@@ -54,11 +54,11 @@ jobs:
           if [ "$FULL_TEST_SUITE" = true ]; then
             cmake --build --preset ${{ matrix.preset }}
           else
-            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin
+            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin tests_sync
           fi
-      - name: Focused app and plug-in tests
+      - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
-        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin)$'
+        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin|sync)$'
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}
@@ -97,6 +97,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=toolchain-v2
       - name: Unit build (scripts/unit-build.sh)
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
+      - name: ARM runtime smoke (Cortex-A9 under QEMU)
+        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
       - name: Stick package (scripts/stick-package.sh)
         run: scripts/stick-package.sh
       - name: Archive the matching source for a version tag

@@ -6,6 +6,8 @@
 
 #include <algorithm>
 
+#include <cmath>
+
 namespace engine::notes
 {
 namespace
@@ -548,8 +550,28 @@ void NoteRouter::process() noexcept
         if (hit)
         {
             ++hits_[static_cast<std::size_t>(t)]; // the pad-flash feed (wraps)
+            float lockedPitch = 0.0f;
+            if (step && ts.type == TrackType::Plugin && e.locks != nullptr && e.locks->values != nullptr &&
+                e.locks->get(kLockSlotPitch, lockedPitch))
+                e.semitones = clampSemis(e.semitones + static_cast<int>(std::lround(lockedPitch)));
             if (step && ts.transpose != 0)
                 e.semitones = clampSemis(e.semitones + ts.transpose);
+            if (step && ts.type == TrackType::Plugin && e.noteId != kNoNote && e.semitones != 0)
+            {
+                // Reuse cleared entries before evicting the oldest. A long note can outlive many short ones.
+                auto slot = nextStepNote_;
+                for (std::size_t probe = 0; probe < stepNotes_.size(); ++probe)
+                {
+                    const auto candidate = (nextStepNote_ + probe) % stepNotes_.size();
+                    if (stepNotes_[candidate].id == kNoNote)
+                    {
+                        slot = candidate;
+                        break;
+                    }
+                }
+                stepNotes_[slot] = {e.noteId, e.semitones};
+                nextStepNote_ = (slot + 1) % stepNotes_.size();
+            }
             if (isLive(e.source))
             {
                 bool gate = ts.triggerMode != TriggerMode::OneShot;
@@ -558,6 +580,16 @@ void NoteRouter::process() noexcept
                     gate = lockedMode >= 0.5f;
                 e.gate = e.gate || gate;
             }
+        }
+        else if (e.kind == NoteKind::Off && step && e.noteId != kNoNote)
+        {
+            for (auto& note : stepNotes_)
+                if (note.id == e.noteId)
+                {
+                    e.semitones = note.semitones;
+                    note = {};
+                    break;
+                }
         }
         // TRK-020; a muted track never chokes (A p.23). Once choked in this block, a track needs no second stop
         // until a new On of its own.

@@ -284,11 +284,11 @@ Heard render(const model::Project& source, int scene, int pattern, int track, do
     m.pattern = static_cast<std::uint8_t>(pattern);
     bridge->post(m);
 
-    std::vector<std::vector<float>> bufs(Engine::kOutputs, std::vector<float>(engine::kBlockFrames, 0.0f));
+    std::vector<std::vector<float>> bufs(engine::kDirectFirst, std::vector<float>(engine::kBlockFrames, 0.0f));
     std::vector<float> silence(engine::kBlockFrames, 0.0f);
-    std::array<float*, Engine::kOutputs> out {};
+    std::array<float*, engine::kDirectFirst> out{};
     std::array<const float*, Engine::kInputs> in {};
-    for (int c = 0; c < Engine::kOutputs; ++c)
+    for (int c = 0; c < engine::kDirectFirst; ++c)
         out[at(c)] = bufs[at(c)].data();
     in.fill(silence.data());
     auto block = [&] {
@@ -296,7 +296,7 @@ Heard render(const model::Project& source, int scene, int pattern, int track, do
         io.in = in.data();
         io.numIn = Engine::kInputs;
         io.out = out.data();
-        io.numOut = Engine::kOutputs;
+        io.numOut = engine::kDirectFirst;
         io.frames = engine::kBlockFrames;
         base::rt::ScopedRealtimeThread rt;
         engine->process(io);

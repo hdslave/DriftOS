@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -273,6 +274,51 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE(std::memcmp(map.value().bytes().data(), "second", 6) == 0);
     REQUIRE_FALSE(readFile(a, 3).ok()); // over the size limit
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
+}
+
+TEST_CASE("InputFile: positional reads beyond two GiB and after moving the handle")
+{
+    const auto path = scratch("large-input.wav");
+    constexpr std::int64_t offset = (std::int64_t{1} << 31) + 24;
+    {
+        std::ofstream stream(path, std::ios::binary);
+        stream.seekp(static_cast<std::streamoff>(offset));
+        stream.put('x');
+        REQUIRE(stream.good());
+    }
+    auto opened = base::os::InputFile::open(path.string());
+    REQUIRE(opened.ok());
+    auto input = std::move(opened.value());
+    CHECK(input.size() == offset + 1);
+    char bytes[2] = {};
+    REQUIRE(input.read(offset, bytes, sizeof(bytes)) == 1);
+    CHECK(bytes[0] == 'x');
+    CHECK(input.read(-1, bytes, sizeof(bytes)) == 0);
+    CHECK(input.read(offset + 1, bytes, sizeof(bytes)) == 0);
+    fs::remove(path);
+}
+
+TEST_CASE("OpenDirectory: writes stay on the opened directory after its path changes")
+{
+    const auto dir = fs::path(tempDirectory()) / ("open-directory-" + std::to_string(processId()));
+    const auto mount = dir / "mount", original = dir / "original";
+    fs::create_directories(mount);
+    {
+        auto opened = OpenDirectory::open(mount.string());
+        REQUIRE(opened);
+        const auto identity = opened.value().identity();
+        auto directory = std::move(opened.value());
+        fs::rename(mount, original);
+        fs::create_directory(mount);
+        const auto replacement = OpenDirectory::open(mount.string());
+        REQUIRE(replacement);
+        CHECK(replacement.value().identity() != identity);
+        const auto written = fs::path(directory.path()) / "project";
+        REQUIRE(writeFileSynced(written.string(), bytesOf("project")));
+        CHECK(fs::exists(original / "project"));
+        CHECK_FALSE(fs::exists(mount / "project"));
+    }
+    fs::remove_all(dir);
 }
 
 TEST_CASE("FolderLock: one holder at a time, released when it goes; no file is left")

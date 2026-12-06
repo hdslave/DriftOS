@@ -174,7 +174,9 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
     sc.tracks[1].midi.cc2[3] = {12, 99, true, {}};
     sc.tracks[1].midiScale.degreeOffset = 4;
     sc.tracks[1].chokeGroup = 8;
+    sc.tracks[1].lfo.destination = "midi.cc2.p4";
     sc.tracks[2].type = model::TrackType::Thru;
+    sc.tracks[2].lfo.destination = "send.amount";
     sc.tracks[3].lfo.destination = "fx1.p2";
     sc.tracks[3].insertFx[0].type = model::EffectType::Phaser;
     sc.tracks[5].ampEnv.hold = 1.0;
@@ -192,6 +194,8 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
     pat.setLock({2, 1, LockSlot::MidiVelocity, 0.0, model::LockChange::Revert});
     pat.setLock({0, 1, LockSlot::Cc2P4, 101.0, model::LockChange::Revert});
     pat.setLock({0, 1, LockSlot::MidiLength, 1.5, model::LockChange::Revert});
+    pat.setLock({0, 1, LockSlot::LfoSpeed, 25.0});
+    pat.setLock({0, 1, LockSlot::LfoDepth, 45.0});
     pat.cells[0][4].trig = model::Trig::Param;
     pat.setLock({4, 0, LockSlot::Attack, 30.0, model::LockChange::Revert});
     pat.setLock({4, 0, LockSlot::Release, 128.0, model::LockChange::Revert});
@@ -265,7 +269,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     p->samples.push_back({"sha256:abc", "$Lib/a.wav", "a.wav", {}});
     auto& pat = p->scenes[0].patterns[0];
     pat.cells[2][0] = {model::Trig::Full, 80, 3, 0};
-    pat.setLock({0, 2, LockSlot::LfoSpeed, 10.0, model::LockChange::Revert});
+    pat.setLock({0, 2, LockSlot::LfoPhase, 10.0, model::LockChange::Revert});
     pat.setLock({0, 2, LockSlot::Volume, 10.0, model::LockChange::Glide});
     p->arrangement.sections.push_back({});
     p->midiLearn.push_back({});
@@ -274,7 +278,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     const auto text = e.report.toText();
     INFO(text);
     for (const char* rule :
-         {"no stock counterpart", "the stock has no track names", "freesp16's own effect", "a hosted CLAP effect",
+         {"no stock counterpart", "the stock has no track names", "effect has no stock counterpart", "a hosted CLAP effect",
           "the stock has 127 steps", "no stock destination id", "sample not on the stock disk",
           "no stock slot for this parameter", "value-change field", "per-step velocity", "freesp16's own step settings",
           "MIDI learn"})
@@ -390,6 +394,9 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     source->settings.swing = 63;
     source->scenes[0].patterns[0].xfadeB[0] = true;
     track.insertFx[2].type = model::EffectType::TapeEcho;
+    track.lfo.destination = "fx3.p2";
+    track.lfo.destination2 = "track.pan";
+    track.lfo.depth2 = -20;
     track.lfo.envelopeDestination = "fx3.p1";
     track.lfo.envelopeDepth = 31;
     track.lfo.sync = true;
@@ -398,7 +405,11 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     source->settings.sendIntoMaster = true;
     source->scenes[1].stockEnvelopeTiming = true;
     source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
+    source->scenes[0].patterns[0].cells[0][1].trig = model::Trig::Param;
     source->scenes[0].patterns[0].setLock({1, 0, model::LockSlot::LfoSpeed, 128});
+    source->scenes[0].patterns[0].setLock({1, 0, model::LockSlot::LfoPhase, 40});
+    source->scenes[0].patterns[0].cells[0][2].trig = model::Trig::Param;
+    source->scenes[0].patterns[0].setLock({2, 0, LockSlot::LfoSpeed, 25.5});
     auto stock = exportOf(*source, nullptr);
     CHECK(stock.report.toText().find("long LFO divisions") != std::string::npos);
     auto extra = makeProjectSidecar(*source, stock.tree);
@@ -416,6 +427,13 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     auto project = importOf(archived.project);
     CHECK(project->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
     CHECK(project->scenes[0].tracks[0].lfo.speed == 0);
+    CHECK(project->scenes[0].tracks[0].lfo.destination.empty());
+    const auto* stockSpeed = project->scenes[0].patterns[0].lock(1, 0, LockSlot::LfoSpeed);
+    REQUIRE(stockSpeed);
+    CHECK(stockSpeed->value == 0);
+    const auto* rounded = project->scenes[0].patterns[0].lock(2, 0, LockSlot::LfoSpeed);
+    REQUIRE(rounded);
+    CHECK(rounded->value == 26);
     CHECK(project->settings.swing == 63);
     CHECK(project->scenes[0].tracks[0].name.empty());
     CHECK_FALSE(project->scenes[0].patterns[0].xfadeB[0]);
@@ -423,9 +441,18 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->scenes[0].tracks[0].name == "Drum Top");
     CHECK(project->scenes[0].patterns[0].xfadeB[0]);
     CHECK(project->scenes[0].tracks[0].lfo.speed == 129);
+    CHECK(project->scenes[0].tracks[0].lfo.destination == "fx3.p2");
+    CHECK(project->scenes[0].tracks[0].lfo.destination2 == "track.pan");
+    CHECK(project->scenes[0].tracks[0].lfo.depth2 == -20);
     const auto* speedLock = project->scenes[0].patterns[0].lock(1, 0, model::LockSlot::LfoSpeed);
     REQUIRE(speedLock != nullptr);
     CHECK(speedLock->value == 128);
+    const auto* phaseLock = project->scenes[0].patterns[0].lock(1, 0, LockSlot::LfoPhase);
+    REQUIRE(phaseLock);
+    CHECK(phaseLock->value == 40);
+    const auto* fineSpeed = project->scenes[0].patterns[0].lock(2, 0, LockSlot::LfoSpeed);
+    REQUIRE(fineSpeed);
+    CHECK(fineSpeed->value == 25.5);
     CHECK(project->scenes[0].tracks[0].pan == 12);
     CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
@@ -443,6 +470,41 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK_FALSE(restoreProjectSidecar(archived.projectSidecar, changed.tree, *other));
     CHECK(other->scenes[0].tracks[0].pan == 42);
     CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
+}
+
+TEST_CASE("stock project sidecar recognizes the legacy LFO layout", "[services][interop][sp16x]")
+{
+    std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+    auto& step = records[recordIndex(0, 0)];
+    step.trigger = 0;
+    step.value2 = 0;
+    step.slots[8] = {0, kValueFull, 8, false};
+    step.slots[9] = {0, 1, 9, false};
+    step.slots[19] = {0, 48, 19, false};
+    step.slots[20] = {0, 27, 20, false};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+                      {{"SceneData0", {}, {{"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}}}}}};
+    auto legacy = importTree(stock, {.lfoLayout = StockLfoLayout::Legacy});
+    REQUIRE(legacy);
+    legacy.value().project->scenes[0].tracks[0].name = "Legacy track";
+    const auto sidecar = makeProjectSidecar(*legacy.value().project, stock, -1, StockLfoLayout::Legacy);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+
+    auto current = importOf(stock);
+    const auto& pattern = current->scenes[0].patterns[0];
+    REQUIRE(pattern.lock(0, 0, LockSlot::LfoSpeed));
+    CHECK(pattern.lock(0, 0, LockSlot::LfoSpeed)->value == 127.0);
+    CHECK_FALSE(pattern.lock(0, 0, LockSlot::LfoPhase));
+    const auto restored = restoreProjectSidecar(sidecar.value(), stock, *current);
+    REQUIRE(restored);
+    CHECK(restored.value() == StockLfoLayout::Legacy);
+    CHECK(current->scenes[0].tracks[0].name == "Legacy track");
+    const auto& original = legacy.value().project->scenes[0].patterns[0];
+    CHECK(pattern.locks == original.locks);
+    CHECK_FALSE(pattern.lock(0, 0, LockSlot::LfoSpeed));
+    REQUIRE(pattern.lock(0, 0, LockSlot::LfoPhase));
+    CHECK(pattern.lock(0, 0, LockSlot::LfoPhase)->value == 27.0);
 }
 
 TEST_CASE("stock project sidecar: a TIME STRETCH GRAIN track exports as OFF and comes back GRAIN",

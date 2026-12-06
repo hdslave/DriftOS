@@ -150,27 +150,60 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
         });
 }
 
+// A save to `target` as `name`: asks REPLACE first when that place has a project of that name.
+void saveChecked(ScreenHost& shell, SaveTarget target, const std::string& name)
+{
+    if (projectSource(&shell).wouldReplace(target, name))
+    {
+        message(shell, glyph::Kind::Caution, target == SaveTarget::Save ? "SAVE" : "SAVE AS",
+                {"Replace the existing project " + name + "?"},
+                {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
+                [&shell, target, name](int b)
+                {
+                    if (b == 1)
+                        runSave(shell, target, name);
+                });
+        return;
+    }
+    runSave(shell, target, name);
+}
+
+// SAVE TO USB: no stick says why, one stick saves there, several ask which one first.
+void saveToUsb(ScreenHost& shell, const std::string& name)
+{
+    auto& src = projectSource(&shell);
+    std::string why;
+    auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why));
+    if (places->empty())
+        return error(shell, why);
+    if (places->size() == 1)
+    {
+        src.chooseUsbTarget(0);
+        return saveChecked(shell, SaveTarget::SaveTo, name);
+    }
+    ListRequest r;
+    r.title = "SAVE TO";
+    for (std::size_t i = 0; i < places->size(); ++i)
+        r.items.push_back({.label = (*places)[i], .value = static_cast<int>(i)});
+    r.current = 0;
+    r.onChoose = [&shell, name, places](int index, const ListItem&) // `places` keeps the labels alive
+    {
+        projectSource(&shell).chooseUsbTarget(index);
+        saveChecked(shell, SaveTarget::SaveTo, name);
+    };
+    shell.showList(std::move(r));
+}
+
 void saveAs(ScreenHost& shell, std::string proposal)
 {
     nameDialog(shell, "SAVE AS", "Save current PROJECT as:", std::move(proposal),
                {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}, {"SAVE TO USB", ButtonStyle::Plain}},
                [&shell](int button, std::string name)
                {
-                   if (button == 0)
-                       return;
-                   const auto target = button == 2 ? SaveTarget::SaveTo : SaveTarget::SaveAs;
-                   if (projectSource(&shell).exists(name) && name != projectSource(&shell).currentName())
-                   {
-                       message(shell, glyph::Kind::Caution, "SAVE AS", {"Replace the existing project " + name + "?"},
-                               {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
-                               [&shell, target, name](int b)
-                               {
-                                   if (b == 1)
-                                       runSave(shell, target, name);
-                               });
-                       return;
-                   }
-                   runSave(shell, target, name);
+                   if (button == 2)
+                       saveToUsb(shell, name);
+                   else if (button == 1)
+                       saveChecked(shell, SaveTarget::SaveAs, name);
                });
 }
 
@@ -220,7 +253,7 @@ void save(ScreenHost& shell)
                    [&shell](int button, std::string name)
                    {
                        if (button == 1)
-                           runSave(shell, SaveTarget::Save, name);
+                           saveChecked(shell, SaveTarget::Save, name);
                    });
         return;
     }
@@ -382,7 +415,7 @@ public:
         if (deleting_) // reference projects (INTERNAL / USB .prj) are read-only: never offered for deletion
             rows_.erase(std::remove_if(rows_.begin(), rows_.end(), [](const ProjectEntry& r) { return r.foreign; }),
                         rows_.end());
-        current_ = projectSource(shell_).currentName();
+        current_ = projectSource(shell_).currentPath();
         focus_ = std::clamp(focus_, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
         if (deleting_)
             skipDisabled(1);
@@ -421,7 +454,7 @@ public:
             const auto& r = rows_[static_cast<std::size_t>(i)];
             const float y = 248 + kRowH * static_cast<float>(i - first_);
             const bool focused = i == focus_;
-            const bool open = r.name == current_ && ! r.foreign;
+            const bool open = isOpen(r);
             const bool disabled = deleting_ && open;
             dl.fill({16, y, 1248, kRowH}, (i - first_) % 2 == 0 ? p.surface2 : p.surface1);
             if (focused)
@@ -514,10 +547,14 @@ public:
     }
 
 private:
+    bool isOpen(const ProjectEntry& entry) const
+    {
+        return ! current_.empty() && entry.path == current_ && ! entry.foreign;
+    }
     bool disabled(int i) const
     {
         return deleting_ && i >= 0 && i < static_cast<int>(rows_.size()) &&
-               rows_[static_cast<std::size_t>(i)].name == current_ && ! rows_[static_cast<std::size_t>(i)].foreign;
+               isOpen(rows_[static_cast<std::size_t>(i)]);
     }
     void skipDisabled(int dir)
     {
@@ -663,7 +700,7 @@ private:
         r.items = {{"OPEN", {}, {}, 0},
                    {"RENAME\xE2\x80\xA6", {}, {}, 1, writable},
                    {"DUPLICATE", {}, {}, 2, writable},
-                   {"DELETE\xE2\x80\xA6", {}, {}, 3, writable && entry.name != current_}};
+                   {"DELETE\xE2\x80\xA6", {}, {}, 3, writable && ! isOpen(entry)}};
         r.onChoose = [this, entry](int, const ListItem& item)
         {
             auto& shell = *shell_;

@@ -32,19 +32,17 @@ constexpr LockRule kSample[] = {
     {2, LockSlot::LoopStart, LockCodec::Frames, 17, Doc, "LOOP START"},
     {3, LockSlot::Length, LockCodec::Frames, 18, Doc, "LENGTH"},
     {4, LockSlot::Velocity, LockCodec::Raw, -1, As, "VELOCITY"},
-    {5, LockSlot::Attack, LockCodec::EnvAttack, -1, Ob, "ATTACK"},
+    {5, LockSlot::Attack, LockCodec::Norm127, -1, Ob, "ATTACK"},
     {6, LockSlot::Hold, LockCodec::EnvHoldRelease, -1, Ob, "HOLD"},
     {7, LockSlot::Release, LockCodec::EnvHoldRelease, -1, Ob, "RELEASE"},
-    {8, LockSlot::Loop, LockCodec::Flag, -1, As, "LOOP"},
-    {9, LockSlot::TriggerMode, LockCodec::Raw, -1, As, "TRIGGER MODE"},
+    {8, LockSlot::LfoSpeed, LockCodec::Norm127, -1, Ob, "LFO SPEED"},
+    {9, LockSlot::LfoDepth, LockCodec::Raw, -1, Ob, "LFO DEPTH"},
     {10, LockSlot::Offset, LockCodec::Raw, -1, As, "OFFSET"},
     {11, LockSlot::RetriggerCount, LockCodec::Raw, -1, Ob, "RETRIGGER COUNT"},
     {12, LockSlot::RetriggerSpeed, LockCodec::Raw, -1, Ob, "RETRIGGER SPEED"},
     {13, LockSlot::SendAmount, LockCodec::Raw, -1, Ob, "SEND"},
     {14, LockSlot::Pan, LockCodec::Raw, -1, Ob, "PAN"},
     {15, LockSlot::Volume, LockCodec::Raw, -1, Ob, "VOLUME"},
-    {19, LockSlot::LfoDepth, LockCodec::Raw, -1, As, "LFO DEPTH"},
-    {20, LockSlot::LfoPhase, LockCodec::Raw, -1, As, "LFO PHASE"},
     {21, LockSlot::Reverse, LockCodec::Raw, -1, As, "REVERSE"},
     {22, LockSlot::Slice, LockCodec::Raw, -1, As, "SLICE"},
 };
@@ -58,6 +56,8 @@ constexpr LockRule kMidi[] = {
     {5, LockSlot::PitchBend, LockCodec::Raw, -1, As, "PITCH BEND"},
     {6, LockSlot::MidiLength, LockCodec::QuarterSteps, -1, As, "LENGTH"},
     {7, LockSlot::Aftertouch, LockCodec::Raw, -1, Fw, "AFTER TOUCH"},
+    {8, LockSlot::LfoSpeed, LockCodec::Norm127, -1, Ob, "LFO SPEED"},
+    {9, LockSlot::LfoDepth, LockCodec::Raw, -1, Ob, "LFO DEPTH"},
     {13, LockSlot::Cc1P3, LockCodec::Raw, -1, Fw, "CC1 P3"},
     {14, LockSlot::Cc1P4, LockCodec::Raw, -1, Fw, "CC1 P4"},
     {15, LockSlot::Cc1P5, LockCodec::Raw, -1, Fw, "CC1 P5"},
@@ -69,7 +69,15 @@ constexpr LockRule kMidi[] = {
     {21, LockSlot::Cc2P5, LockCodec::Raw, -1, Fw, "CC2 P5"},
     {22, LockSlot::Cc2P6, LockCodec::Raw, -1, Fw, "CC2 P6"},
 };
+constexpr LockRule kLegacySampleLfo[] = {
+    {8, LockSlot::Loop, LockCodec::LegacyFlag, -1, As, "LOOP"},
+    {9, LockSlot::TriggerMode, LockCodec::Raw, -1, As, "TRIGGER MODE"},
+    {19, LockSlot::LfoDepth, LockCodec::Raw, -1, As, "LFO DEPTH"},
+    {20, LockSlot::LfoPhase, LockCodec::Raw, -1, As, "LFO PHASE"},
+};
 // clang-format on
+bool isMidi(model::TrackType t) { return t == model::TrackType::Midi || t == model::TrackType::As1; }
+
 std::string loose(std::string_view s)
 {
     std::string out;
@@ -90,6 +98,7 @@ std::string fmt(double v)
 struct Ctx
 {
     MigrationReport& r;
+    StockLfoLayout lfoLayout;
 
     void approx(const std::string& path, std::string stock, std::string mapped, std::string rule, Evidence e)
     {
@@ -646,16 +655,25 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
         c.integer(l->phaseOffset, out.lfo.phaseOffset, 0, 127, p + "phaseOffset", Doc);
         if (l->destination && *l->destination != 0)
         {
-            if (const auto target = lfoTarget(*l->destination))
+            const auto target = lfoTarget(*l->destination);
+            const auto stock = "int " + std::to_string(*l->destination);
+            const bool legacy = c.lfoLayout == StockLfoLayout::Legacy;
+            if (! target || (legacy && target->effect == model::EffectType::Off))
+                c.lost(p + "destination", stock, "unknown destination", Doc);
+            else if (const auto* spec = params::find(target->key);
+                     ! legacy && (spec == nullptr || ! spec->has(params::kLfoTarget) ||
+                                  target->key.starts_with("midi.") != isMidi(out.type)))
+                c.lost(p + "destination", stock, target->key + " is unavailable as an LFO destination on this track", Doc);
+            else
             {
                 out.lfo.destination = target->key;
-                const auto unit = static_cast<std::size_t>(target->key[2] - '1');
-                if (unit < out.insertFx.size() && out.insertFx[unit].type != target->effect)
-                    c.approx(p + "destination", "int " + std::to_string(*l->destination), target->key,
-                             "the knob of another effect than the slot holds", Doc);
+                if (target->effect != model::EffectType::Off)
+                {
+                    const auto unit = static_cast<std::size_t>(target->key[2] - '1');
+                    if (out.insertFx[unit].type != target->effect)
+                        c.approx(p + "destination", stock, target->key, "the knob of another effect than the slot holds", Doc);
+                }
             }
-            else
-                c.lost(p + "destination", "int " + std::to_string(*l->destination), "unknown destination", Doc);
         }
         c.named(l->shape, out.lfo.shape, kShapes, {"LfoType_", "LfoShape_"}, p + "type", Ob);
         c.named(l->triggerMode, out.lfo.triggerMode, kLfoTriggerModes, {"LfoTriggerMode_"}, p + "triggerMode", Ob);
@@ -687,14 +705,25 @@ struct LockTally
     int clamped = 0;
 };
 
-bool isMidi(model::TrackType t) { return t == model::TrackType::Midi || t == model::TrackType::As1; }
-
 const LockRule* ruleFor(std::span<const LockRule> rules, int slot)
 {
     for (const auto& r : rules)
         if (r.slot == slot)
             return &r;
     return nullptr;
+}
+
+const LockRule* importRule(bool midi, int slot, StockLfoLayout layout)
+{
+    if (layout == StockLfoLayout::Legacy)
+        if (const auto* previous = ruleFor(kLegacySampleLfo, slot); previous != nullptr)
+        {
+            if (! midi)
+                return previous;
+            if (previous->target == LockSlot::Loop || previous->target == LockSlot::TriggerMode)
+                return nullptr;
+        }
+    return ruleFor(midi ? midiLockRules() : sampleLockRules(), slot);
 }
 
 bool isHighSlot(std::span<const LockRule> rules, int slot)
@@ -800,7 +829,7 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                     target = static_cast<LockSlot>(static_cast<int>(LockSlot::Fx1P1) + slot - kFxFirstSlot);
                     value = std::clamp(static_cast<double>(w.value22) / kValueFull, 0.0, 1.0);
                 }
-                else if (const auto* rule = ruleFor(rules, slot))
+                else if (const auto* rule = importRule(midi, slot, c.lfoLayout))
                 {
                     target = rule->target;
                     const double v = w.value22;
@@ -815,9 +844,9 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                             value = v + (high.empty ? 0.0 : static_cast<double>(high.value22) * kFrameBase);
                             break;
                         }
-                        case LockCodec::EnvAttack: value = envIndex(v / kValueFull, false); break;
+                        case LockCodec::Norm127: value = envIndex(v / kValueFull, false); break;
                         case LockCodec::EnvHoldRelease: value = envIndex(v / kValueFull, true); break;
-                        case LockCodec::Flag: value = w.value22 != 0 ? 1.0 : 0.0; break;
+                        case LockCodec::LegacyFlag: value = w.value22 != 0 ? 1.0 : 0.0; break;
                         case LockCodec::Fx: value = std::clamp(v / kValueFull, 0.0, 1.0); break;
                         case LockCodec::QuarterSteps: value = v / 4.0; break;
                     }
@@ -1018,6 +1047,9 @@ std::span<const LockRule> midiLockRules() noexcept { return kMidi; }
 
 std::optional<LfoTarget> lfoTarget(std::int64_t id)
 {
+    for (const auto& dest : kLfoDests)
+        if (dest.id == id)
+            return LfoTarget {std::string(dest.key)};
     const auto unit = id / 100, row = id % 100;
     if ((unit != 1 && unit != 2) || row < 0 || row >= static_cast<std::int64_t>(std::size(kModRows)))
         return std::nullopt;
@@ -1025,6 +1057,26 @@ std::optional<LfoTarget> lfoTarget(std::int64_t id)
     if (r.knob < 0)
         return std::nullopt;
     return LfoTarget {"fx" + std::to_string(unit) + ".p" + std::to_string(r.knob + 1), r.effect};
+}
+
+std::optional<std::int64_t> lfoId(const model::Track& track)
+{
+    const std::string_view key = track.lfo.destination;
+    const auto* spec = params::find(key);
+    if (spec == nullptr || ! spec->has(params::kLfoTarget) || key.starts_with("midi.") != isMidi(track.type))
+        return std::nullopt;
+    for (const auto& dest : kLfoDests)
+        if (dest.key == key)
+            return dest.id;
+    const int unit = params::fxParamUnit(spec->id);
+    if (unit < 0 || unit >= ir::kStockInserts)
+        return std::nullopt;
+    const int knob = static_cast<int>(spec->id) - static_cast<int>(params::fxParamId(unit, 0));
+    const auto effect = track.insertFx[static_cast<std::size_t>(unit)].type;
+    for (std::size_t row = 0; row < std::size(kModRows); ++row)
+        if (kModRows[row].effect == effect && kModRows[row].knob == knob)
+            return (unit + 1) * 100 + static_cast<std::int64_t>(row);
+    return std::nullopt;
 }
 
 Result<Imported> importTree(const Node& root, const ImportOptions& options)
@@ -1036,7 +1088,7 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
     auto& in = ir.value();
     out.project = model::newProject();
     auto& p = *out.project;
-    Ctx c {out.report};
+    Ctx c {out.report, options.lfoLayout};
     p.origin.format = "sp16-prj";
     p.origin.importer = kImporterVersion;
     mapProjectProps(c, in.props, p);
@@ -1109,9 +1161,9 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
     }
     mapSettingsTail(c, in, p);
 
-    const auto midiRule = [](bool midi, int slot) -> std::string
+    const auto midiRule = [layout = options.lfoLayout](bool midi, int slot) -> std::string
     {
-        const auto* r = ruleFor(midi ? midiLockRules() : sampleLockRules(), slot);
+        const auto* r = importRule(midi, slot, layout);
         return std::string(midi ? "MIDI" : "sample") + " track slot " + std::to_string(slot) +
                (r != nullptr ? " → " + std::string(r->what) : std::string());
     };

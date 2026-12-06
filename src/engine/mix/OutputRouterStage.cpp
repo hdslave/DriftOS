@@ -98,6 +98,13 @@ bool OutputRouterStage::set(RoutingParam p, base::Scope scope, float value) noex
             gate_.setTarget(i == 0 ? 0.0f : 1.0f, 0);
             return true;
         }
+        case RoutingParam::DirectAssign:
+            if (! trackOk)
+                return false;
+            directAssign_[sc][track] = static_cast<std::uint8_t>(toIndex(value, 0, kOutAssigns - 1));
+            if (current)
+                applyTrackAssign(static_cast<int>(track));
+            return true;
         case RoutingParam::Count: break;
     }
     return false;
@@ -105,7 +112,12 @@ bool OutputRouterStage::set(RoutingParam p, base::Scope scope, float value) noex
 
 void OutputRouterStage::applyTrackAssign(int track) noexcept
 {
-    router_.setAssign(track, outAssignFromIndex(assign_[static_cast<std::size_t>(scene_)][static_cast<std::size_t>(track)]));
+    const auto sc = static_cast<std::size_t>(scene_), t = static_cast<std::size_t>(track);
+    const OutAssign direct = directAssignFromIndex(directAssign_[sc][t]);
+    // The channels it needs (a pair or one): all played, else the track stays on its OUT ASSIGN.
+    const unsigned need = direct.pair >= 0 ? 3u << (2 * direct.pair) : direct.mono >= 0 ? 1u << direct.mono : 0u;
+    const bool there = need != 0 && (directPresent_ & need) == need;
+    router_.setAssign(track, there ? direct : outAssignFromIndex(assign_[sc][t]));
 }
 
 void OutputRouterStage::setScene(int scene) noexcept
@@ -125,10 +137,17 @@ void OutputRouterStage::setScene(int scene) noexcept
 void OutputRouterStage::setTopology(const AudioTopology& t) noexcept
 {
     const auto portMask = static_cast<std::uint8_t>(t.outputs | bit(OutPort::Main));
-    if (portMask == present_)
-        return;
-    present_ = portMask;
-    router_.setPresent(static_cast<std::uint8_t>(present_ & kPairMask));
+    if (portMask != present_)
+    {
+        present_ = portMask;
+        router_.setPresent(static_cast<std::uint8_t>(present_ & kPairMask));
+    }
+    if (t.direct != directPresent_)
+    {
+        directPresent_ = t.direct;
+        for (int tr = 0; tr < kTracks; ++tr) // direct tracks move to or from their OUT ASSIGN
+            applyTrackAssign(tr);
+    }
 }
 
 void OutputRouterStage::setOutputTrim(float index) noexcept
@@ -225,6 +244,19 @@ void OutputRouterStage::output(BlockBuffers& b) noexcept
         emit(p, outputs_.ch[static_cast<std::size_t>(2 * p)], outputs_.ch[static_cast<std::size_t>(2 * p + 1)],
              port_[p][0], port_[p][1]);
     emit(kPhonesBit, phones_l_, phones_r_, port_[kRouterPairs][0], port_[kRouterPairs][1]);
+    // The direct outputs: their device has its own level, so no trim and no MAIN pot; the mute-all fade applies.
+    for (int c = 0; c < kDirectChannels; ++c)
+    {
+        const float* src = outputs_.direct[static_cast<std::size_t>(c)];
+        if (src == nullptr)
+            continue;
+        if (mute != nullptr)
+        {
+            routing::copyGain(directPort_[c], src, mute, kN);
+            src = directPort_[c];
+        }
+        b.port[static_cast<std::size_t>(kDirectFirst + c)] = src;
+    }
 }
 void OutputRouterStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
 {
@@ -232,6 +264,7 @@ void OutputRouterStage::exchangeTracks(int scene, int a, int b, bool live) noexc
         return;
     const auto s = static_cast<std::size_t>(scene);
     std::swap(assign_[s][static_cast<std::size_t>(a)], assign_[s][static_cast<std::size_t>(b)]);
+    std::swap(directAssign_[s][static_cast<std::size_t>(a)], directAssign_[s][static_cast<std::size_t>(b)]);
     thruBypass_[s] = exchangeBits(thruBypass_[s], a, b);
     if (live)
         router_.exchangeTracks(a, b);

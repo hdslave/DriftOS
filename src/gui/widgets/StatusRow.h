@@ -28,7 +28,8 @@ struct StatusRowModel
     UiState::PadMuteView padMute = UiState::PadMuteView::None;
     std::string_view muteMode{}; // the MUTE badge's detail (the tracks' MUTE MODE), empty = none
     std::string_view cpuTemp{};  // CPU TEMP ON: "47°C" (or "N/A"); empty = hidden
-    bool classicLayout = false;  // the screen's ScreenSpec::classicLayout: where the Classic breadcrumb starts
+    bool classicLayout = false;  // where the Classic breadcrumb starts
+    std::span<const std::string_view> stripOwners{}; // the active owner, then those waiting
 };
 
 class StatusRow final : public Widget

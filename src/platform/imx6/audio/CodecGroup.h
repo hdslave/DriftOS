@@ -21,6 +21,7 @@
 #include "base/threads/ThreadMap.h"
 #include "hal/Audio.h"
 #include "platform/imx6/boards/Sp16Board.h"
+#include "platform/imx6/io/CodecMap.h"
 #include "platform/shared/audio/PlanarBuffers.h"
 
 #include <array>
@@ -41,6 +42,7 @@ struct CodecOptions
     std::string loopPcm = boards::kLoopPcm;     // "" = no FILTER SEND / RETURN streams
     boards::TdmMap map = boards::kTdmMap;
     bool lockMemory = true;
+    bool dither = true;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)
     float returnGain = 2.1672f; // FILTER RETURN gain: 2.0 (undoes sendGain) × 1.0836 (undoes the −0.697 dB analog loss)
@@ -86,6 +88,7 @@ private:
     std::vector<std::int16_t> tdm_;
     std::vector<std::int32_t> phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
     shared::PlanarBuffers buffers_;
+    io::Dither dither_;
     std::array<float, 4> lastCap_ {};
     hal::AudioCallback* callback_ = nullptr;
     base::os::Thread thread_;

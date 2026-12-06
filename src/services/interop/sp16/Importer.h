@@ -21,16 +21,19 @@ namespace services::interop::sp16
 {
 // The importer's version, kept in ProjectOrigin.importer: a project imported by an older version and not edited since
 // is re-imported from source/original.prj (v1's importers were 1 and 2).
-inline constexpr int kImporterVersion = 9;
+inline constexpr int kImporterVersion = 10;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
 // alias, a file found by name) goes in the report. StockDisk::resolver() is the one for a stock disk.
 using SampleResolver = std::function<std::optional<model::SampleRef>(const std::string& url, MigrationReport& report)>;
 
+enum class StockLfoLayout { Stock, Legacy };
+
 struct ImportOptions
 {
-    SampleResolver samples; // null: every sample missing
+    SampleResolver samples {}; // null: every sample missing
+    StockLfoLayout lfoLayout = StockLfoLayout::Stock; // Legacy is for older hdslaveOS sidecars
 };
 
 struct Imported
@@ -50,9 +53,9 @@ enum class LockCodec : std::uint8_t
     Raw,            // value22 as is
     Cents,          // value22 cents → semitones
     Frames,         // value22 + highSlot's value22 × 1,411,200
-    EnvAttack,      // value22 / 2^21−1 = k/127 → index 0–127
-    EnvHoldRelease, // as attack, ≥ 1 → 128 (INF)
-    Flag,           // a k/127 norm or an index: ≠ 0 → on
+    Norm127,        // value22 / 2^21−1 = k/127 → index 0–127 (attack and LFO speed)
+    EnvHoldRelease, // as Norm127, ≥ 1 → 128 (INF)
+    LegacyFlag,     // the LOOP word in older hdslaveOS exports
     Fx,             // value22 / 2^21−1, 0–1
     QuarterSteps,   // value22 / 4 steps (MIDI LENGTH, as MidiNoteData.length)
     MidiVelocity,   // MIDI VELOCITY lock, 0 (OFF) to 127
@@ -71,11 +74,12 @@ struct LockRule
 std::span<const LockRule> sampleLockRules() noexcept; // SAMPLE and THRU tracks
 std::span<const LockRule> midiLockRules() noexcept;   // MIDI and AS-1 tracks
 
-// The stock LFO destination id (100–155 FX1, 200–255 FX2) → "fx<slot>.p<k>" and the effect the knob belongs to.
+// Stock track destinations and FX1 / FX2 knob ids. A track parameter has effect Off.
 struct LfoTarget
 {
     std::string key;
     model::EffectType effect = model::EffectType::Off;
 };
 std::optional<LfoTarget> lfoTarget(std::int64_t id);
+std::optional<std::int64_t> lfoId(const model::Track& track);
 } // namespace services::interop::sp16

@@ -148,6 +148,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     std::array<float, kSettings> values = kDefaults;
     std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
 
+    struct TreeState
+    {
+        std::vector<std::string> open;
+        std::string focus;
+    };
+    TreeState folderTree; // the FOLDER tree while a search shows its hits
+    bool visited = false; // browse.open ran once: later entries resume the tree
+
     SampleHost* host() const noexcept { return sh.ctx.samples; }
     lib::SampleLibrary& library() const noexcept { return host()->library(); }
     bool validRow(int i) const noexcept { return i >= 0 && i < static_cast<int>(nodes.size()); }
@@ -169,6 +177,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // FILTER TYPE = TEXT: the hits as one flat list (or the one message row).
     void search(std::string_view text)
     {
+        if (query.empty())
+            folderTree = treeState();
         query = text;
         nodes.clear();
         focus = -1;
@@ -230,6 +240,50 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         nodes.erase(nodes.begin() + i + 1, end);
     }
 
+    TreeState treeState() const
+    {
+        TreeState t;
+        for (const auto& n : nodes)
+            if (n.folder && n.open)
+                t.open.push_back(n.alias);
+        if (validRow(focus))
+            t.focus = nodes[static_cast<std::size_t>(focus)].alias;
+        return t;
+    }
+
+    // The roots listed afresh, `t`'s folders reopened where they still exist; the focus on its row, else on `fallback`
+    // (clamped). The screen is asked to focus it.
+    void restore(const TreeState& t, int fallback = 0)
+    {
+        roots();
+        for (const auto& alias : t.open)
+            if (const int i = find(alias); i >= 0)
+                expand(i);
+        int f = t.focus.empty() ? -1 : find(t.focus);
+        if (f < 0)
+            f = std::clamp(fallback, 0, std::max(0, static_cast<int>(nodes.size()) - 1));
+        view.focusRow = f;
+        ++view.focusSerial;
+        focusRow(f);
+    }
+
+    // browse.resume: the tree as it was left (the first entry opens down to the track's file, as browse.open).
+    void resume(int track)
+    {
+        if (! visited)
+        {
+            open(track);
+            return;
+        }
+        if (! query.empty()) // TEXT: the hits stay, the focus too
+        {
+            view.focusRow = std::max(0, focus);
+            ++view.focusSerial;
+            return;
+        }
+        restore(treeState(), focus);
+    }
+
     int find(std::string_view alias) const noexcept
     {
         for (std::size_t i = 0; i < nodes.size(); ++i)
@@ -252,6 +306,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // browse.open: the roots, then down to the track's file (LIB-018).
     void open(int track)
     {
+        visited = true;
         roots();
         const std::string path = assignedPath(sh.scene(), track & (base::kTracks - 1));
         int target = -1;
@@ -320,7 +375,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             {
                 query.clear();
                 title.clear();
-                roots();
+                restore(folderTree);
             }
             break;
         case kSort:
@@ -576,6 +631,12 @@ void registerBrowse(UiRouter& r, Shared& sh)
             return fn(*part, c);
         });
     };
+    on("browse.resume",
+       [](BrowsePart& p, const gui::UiCommand& c)
+       {
+           p.resume(c.a);
+           return true;
+       });
     on("browse.open", [](BrowsePart& p, const gui::UiCommand& c) {
         p.open(c.a);
         return true;

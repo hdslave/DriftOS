@@ -29,9 +29,9 @@ struct BlockBuffers
     // the BPM detection; null = no input. Set by the input stage.
     const float* inputL = nullptr;
     const float* inputR = nullptr;
-    // Step 13: the block each logical output port plays this block (port[2p] = L, port[2p + 1] = R of OutPort p);
-    // null = silent (the block adapter writes zeros).
-    std::array<const float*, 2 * kPorts> port {};
+    // Step 13: the block each logical output port plays this block (port[2p] = L, port[2p + 1] = R of OutPort p),
+    // then the direct outputs 1–8 (port[kDirectFirst + n]); null = silent (the block adapter writes zeros).
+    std::array<const float*, kOutputChannels> port{};
     // Steps 3 and 5: where the pattern is (written by the transport stage and the scene/pattern switcher).
     struct Timing
     {

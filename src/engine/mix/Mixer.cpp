@@ -175,6 +175,7 @@ Mixer::Mixer() noexcept
     for (int t = 0; t < kTracks; ++t)
         retarget(t, 0);
     updateGates(0);
+    mainGain_.fill(1.0f); // every track in the main bus
     prepare(44100.0, kN);
 }
 
@@ -187,6 +188,7 @@ void Mixer::prepare(double, int)
         for (auto& r : ramps_[static_cast<std::size_t>(t)])
             r.reset(r.target());
         mute_[static_cast<std::size_t>(t)].reset(((audible_ >> t) & 1u) == 0);
+        mainGain_[static_cast<std::size_t>(t)] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
     }
     busyRamps_ = 0;
     hardCut_ = 0;
@@ -552,11 +554,36 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         const TrackResult& res = result_[ti];
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
-        if (! res.out)
+        if (! res.out) // silent: its main-bus share settles at once
+        {
+            mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
             continue;
+        }
         const auto& blk = b.track[ti];
-        dsp::add(b.mainBus.l, blk.l, kN);
-        dsp::add(b.mainBus.r, blk.r, kN);
+        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+        float& g = mainGain_[ti];
+        if (g == target)
+        {
+            if (target != 0.0f)
+            {
+                dsp::add(b.mainBus.l, blk.l, kN);
+                dsp::add(b.mainBus.r, blk.r, kN);
+            }
+        }
+        else // to or from a direct output: a linear ramp of kMainFadeFrames
+        {
+            constexpr float step = 1.0f / static_cast<float>(kMainFadeFrames);
+            for (int i = 0; i < kN; ++i)
+            {
+                g = target > g ? std::min(target, g + step) : std::max(target, g - step);
+                mainRamp_[i] = g;
+            }
+            for (int i = 0; i < kN; ++i)
+            {
+                b.mainBus.l[i] += blk.l[i] * mainRamp_[i];
+                b.mainBus.r[i] += blk.r[i] * mainRamp_[i];
+            }
+        }
         if (res.send)
         {
             if (! sendUsed_)

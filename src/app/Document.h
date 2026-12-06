@@ -23,6 +23,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
 #include "services/store/Autosave.h"
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,7 +63,13 @@ public:
     // save() (`bundle` empty) or saveAs(`bundle`) with the writing on a worker; `done` runs on the UI thread, at once
     // when the save cannot start (read-only, the before-save hook failed), else from a later frame().
     using SaveDone = std::function<void(base::Result<void>)>;
-    void saveInBackground(const std::filesystem::path& bundle, SaveDone done);
+    struct UsbVolume
+    {
+        std::filesystem::path directory;
+        std::optional<base::os::OpenDirectory::Identity> identity;
+    };
+    void saveInBackground(const std::filesystem::path& bundle, SaveDone done,
+                          std::optional<UsbVolume> volume = {});
     bool saving() const noexcept { return job_ != nullptr; }
     // Finishes a save in flight here (its completion runs).
     void waitForSave();
@@ -91,6 +99,7 @@ public:
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
+    bool isCurrentBundle(const std::filesystem::path& bundle) const;
     const std::string& name() const noexcept { return name_; }
     bool readOnly() const noexcept { return readOnly_; }
     std::string describe() const;
@@ -100,9 +109,12 @@ public:
 
 private:
     struct SaveJob;
-    void target(std::filesystem::path bundle);
+    void target(std::filesystem::path bundle, std::optional<UsbVolume> volume = {}, std::string manifest = {});
+    std::optional<UsbVolume> externalVolume(const std::filesystem::path& bundle, bool available) const;
+    base::Result<base::os::OpenDirectory> openUsbProject() const;
     // The UI-thread half of a save: the hook, the chunks, the snapshot (into job_). `as`: SAVE AS to `bundle`.
-    base::Result<void> prepareSave(const std::filesystem::path& bundle, bool as);
+    base::Result<void> prepareSave(const std::filesystem::path& bundle, bool as,
+                                   std::optional<UsbVolume> volume = {});
     base::Result<void> finishSave(bool notify);
 
     Config config_;
@@ -110,6 +122,8 @@ private:
     services::store::Resume resume_;
     services::store::Autosave autosave_;
     std::filesystem::path bundle_;
+    std::optional<UsbVolume> usbVolume_;
+    std::string usbManifest_;
     std::string name_ = "Untitled";
     services::store::Selection selection_ {};
     bool readOnly_ = false;

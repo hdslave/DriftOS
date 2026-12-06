@@ -190,6 +190,7 @@ void FxProcessor::requestType(int n) noexcept // set_fx_type (Master 0x1132e4 = 
         n = -1;
     if (pend_ == n)
         return;
+    wake();
     idle_ = false;
     dropRing();
     if (cur_ == -1)
@@ -211,6 +212,7 @@ void FxProcessor::setBypass(bool on) noexcept
         return;
     bypass_ = on;
     idle_ = false;
+    wake();
 }
 
 void FxProcessor::setDisabled(bool on) noexcept // FxProcessorBase 0x112a08
@@ -219,6 +221,7 @@ void FxProcessor::setDisabled(bool on) noexcept // FxProcessorBase 0x112a08
         return;
     disabled_ = on;
     idle_ = false;
+    wake();
     if (on && valid(cur_))
         shells_[static_cast<std::size_t>(cur_)].stop();
 }
@@ -243,6 +246,7 @@ void FxProcessor::setQuirkProfile(std::uint32_t mask) noexcept
 
 void FxProcessor::retrigger() noexcept
 {
+    wake();
     if (hasInstance(cur_))
         effects_[static_cast<std::size_t>(cur_)]->retrigger();
     if (hasInstance(pend_) && pend_ != cur_)
@@ -251,6 +255,7 @@ void FxProcessor::retrigger() noexcept
 
 void FxProcessor::silenceAndClear() noexcept
 {
+    wake();
     killTail();
     if (cur_ < 0 && pend_ < 0) // nothing sounds: mark every instance, no fade needed
     {
@@ -331,6 +336,15 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
 {
     if (idle_)
         return kind_ != SlotKind::Send;
+    const bool quietIn = sleepEnabled_ && kind_ != SlotKind::Master &&
+                         dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepInput &&
+                         dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepInput;
+    if (asleep_)
+    {
+        if (quietIn)
+            return kind_ != SlotKind::Send; // the near-silent input passes (Insert), the bus is skipped (Send)
+        wake();
+    }
     if (metered_)
     {
         const float a = dsp::vec::peakAbs(l, base::kBlockFrames), b = dsp::vec::peakAbs(r, base::kBlockFrames);
@@ -411,6 +425,17 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         outPeak_ = a > b ? a : b;
     }
     updateIdle();
+    if (quietIn)
+    {
+        const bool steady = ! idle_ && killPhase_ == 0 && cur_ >= 0 && pend_ == cur_ && hasInstance(cur_) &&
+                            ms_.state() == dsp::MuteSmoother::Open && byp_.state() != dsp::MuteSmoother::Ramp;
+        const bool quietOut = dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepOutput &&
+                              dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepOutput;
+        quietBlocks_ = steady && quietOut ? quietBlocks_ + 1 : 0;
+        asleep_ = quietBlocks_ >= kSleepBlocks;
+    }
+    else
+        quietBlocks_ = 0;
     return true;
 }
 

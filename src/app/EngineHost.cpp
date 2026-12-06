@@ -2,6 +2,8 @@
 
 #include "audio/bridge/BridgeSet.h"
 #include "base/Log.h"
+#include "base/rt/RealtimeContract.h"
+#include "base/threads/Spawn.h"
 #include "model/InputCodes.h"
 
 #include <algorithm>
@@ -29,6 +31,7 @@ EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, Chann
     inputs_ = std::clamp(inputChannels, 0, unit ? model::input::kInReturnR + 1 : model::input::kInLineR + 1);
     engine::EngineConfig config;
     config.sampleRate = base::kEngineRate;
+    config.fxSleep = unit;
     if (unit)
         config.fxInstances = fx::Instances::OnDemand; // retain only the types a project is using or preparing
     if (std::abs(rate - base::kEngineRate) > 0.5)
@@ -61,8 +64,33 @@ base::Result<void> EngineHost::attachPanel(hal::Panel& panel)
     return r;
 }
 
+bool EngineHost::startHelper(const base::threads::ThreadMap& map)
+{
+    if (helper_.joinable())
+        return true;
+    auto worker = base::threads::spawn(map, base::threads::Role::Dsp,
+                                       [this]
+                                       {
+                                           const base::rt::ScopedRealtimeThread realtime;
+                                           forkJoin_.workerLoop();
+                                       });
+    if (! worker)
+    {
+        APP_LOG_WARN("audio", "DSP helper: %s", worker.error().message.c_str());
+        return false;
+    }
+    helper_ = std::move(worker.value());
+    engine_->setForkJoin(&forkJoin_);
+    return true;
+}
+
 EngineHost::~EngineHost()
 {
+    if (helper_.joinable())
+    {
+        forkJoin_.stop();
+        helper_.join();
+    }
     // The device is stopped before the host goes (Bootstrap): the bridge frees what it holds, then the engine.
     sync_.reset();
     triggers_.reset(); // the panel was stopped first (Bootstrap)
@@ -114,7 +142,15 @@ void EngineHost::process(const hal::AudioIO& io) noexcept
         in_[model::input::kInReturnR] = io.inputs[static_cast<std::size_t>(2 * (returnPair - 1) + 1)];
     }
     if (secondaries != nullptr)
+    {
         secondaries->collectInputs(in_.data(), engine::Engine::kInputs);
+        const auto direct = secondaries->routedOutputs(engine::kDirectFirst, engine::kDirectChannels);
+        if (io.frames <= engine::Engine::kMaxPeriod)
+            for (int c = 0; c < engine::kDirectChannels; ++c)
+                if (((direct >> c) & 1u) != 0)
+                    out_[static_cast<std::size_t>(engine::kDirectFirst + c)] =
+                        directOut_[static_cast<std::size_t>(c)].data();
+    }
     engine::AudioIO e;
     e.in = in_.data();
     e.numIn = engine::Engine::kInputs;

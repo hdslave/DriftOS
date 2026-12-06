@@ -4,12 +4,35 @@
 # with the sysroot's own glibc. The kernel is the host's, so kernel-version specifics (3.0.101) are not covered.
 #
 #   scripts/armel-check.sh [toolchain image]      default: sp16-toolchain:v2-gcc13
+#   scripts/armel-check.sh [toolchain image] --smoke    after scripts/unit-build.sh
+# Smoke mode launches the packaged executable's command-line entry point and runs focused OS and panel/codec tests.
 set -euo pipefail
 image=${1:-sp16-toolchain:v2-gcc13}
+mode=${2:-}
+if [[ -n "$mode" && "$mode" != --smoke ]] || [[ $# -gt 2 ]]; then
+  echo "usage: $0 [toolchain image] [--smoke]" >&2
+  exit 2
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
-docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$image" sh -ec '
+docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CHECK_MODE="$mode" "$image" sh -ec '
   trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless" EXIT
   cmake --preset armel-headless >/dev/null
+  if [ "$CHECK_MODE" = --smoke ]; then
+    unit=deliverables/unit-armel/hdslaveos-sp16
+    test -x "$unit" || { echo "Run scripts/unit-build.sh first" >&2; exit 1; }
+    export QEMU_CPU=cortex-a9
+    sysroot=/opt/sp16/sysroot
+    qemu-arm -L "$sysroot" "$unit" --help >/tmp/hdslaveos-unit-help.txt
+    grep "^usage: hdslaveos-sp16 " /tmp/hdslaveos-unit-help.txt
+
+    cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6
+    os_tests=build/armel-headless/tests/tests_base_os
+    panel_tests=build/armel-headless/tests/tests_platform_imx6
+    sh toolchain/check-glibc.sh "$os_tests" "$panel_tests"
+    qemu-arm -L "$sysroot" "$os_tests" "InputFile:*,OpenDirectory:*,Fpu:*"
+    qemu-arm -L "$sysroot" "$panel_tests" "imx6 touch:*,imx6 strip:*,imx6 codec:*"
+    exit 0
+  fi
   cmake --build --preset armel-headless
   sh toolchain/check-glibc.sh build/armel-headless/src/app/hdslaveos-sp16 build/armel-headless/tests/tests_*[!.cmake] \
     build/armel-headless/tests/golden/tests_golden

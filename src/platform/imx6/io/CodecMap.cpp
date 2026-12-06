@@ -44,7 +44,7 @@ bool parseTdmMap(std::string_view text, boards::TdmMap& base) noexcept
 }
 
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
-             std::int16_t* out) noexcept
+             std::int16_t* out, Dither* dither) noexcept
 {
     constexpr int ch = boards::kMainPcmChannels;
     std::memset(out, 0, sizeof(std::int16_t) * static_cast<std::size_t>(frames * ch));
@@ -59,17 +59,25 @@ void packTdm(std::span<const float* const> logical, int frames, const boards::Td
             if (src == nullptr || dst < 0)
                 continue;
             for (int i = 0; i < frames; ++i)
-                out[i * ch + dst] = shared::toS16(src[i] * gain);
+            {
+                const float x = src[i] * gain;
+                out[i * ch + dst] = shared::toS16(dither != nullptr && x != 0.0f ? x + dither->lsb() / 32767.0f : x);
+            }
         }
     }
 }
 
-void packS24(const float* l, const float* r, int frames, float gain, std::int32_t* out) noexcept
+void packS24(const float* l, const float* r, int frames, float gain, std::int32_t* out, Dither* dither) noexcept
 {
     for (int i = 0; i < frames; ++i)
     {
-        out[2 * i] = l != nullptr ? shared::toS24(l[i] * gain) : 0;
-        out[2 * i + 1] = r != nullptr ? shared::toS24(r[i] * gain) : 0;
+        const auto pack = [&](const float* in)
+        {
+            const float x = in == nullptr ? 0.0f : in[i] * gain;
+            return shared::toS24(dither != nullptr && x != 0.0f ? x + dither->lsb() / 8388607.0f : x);
+        };
+        out[2 * i] = pack(l);
+        out[2 * i + 1] = pack(r);
     }
 }
 

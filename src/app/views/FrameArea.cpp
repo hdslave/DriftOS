@@ -17,6 +17,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/scene/SceneImage.h"
+#include "gui/core/TouchStripView.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
@@ -547,6 +548,36 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
 }
 } // namespace
 
+namespace
+{
+// The screens that take the touch strip from the ribbon while their STRIP is on, in the engine's order
+// (EngineBridge, ControlId::RibbonStrip): the first one on has it. `also`: a second switch it needs (XFADER ON).
+struct StripTaker
+{
+    std::string_view label, key, also;
+};
+constexpr StripTaker kStripTakers[] = {{"XFADER", "xf.strip", "xf.enabled"}, {"XY FX", "xy.strip", {}}};
+static_assert(std::size(kStripTakers) <= gui::TouchStripView::kMaxOwners);
+
+// View "touchStrip": the takers whose STRIP is on (the status row's STRIP chips).
+void registerTouchStrip(UiRouter& router)
+{
+    auto view = std::make_shared<gui::TouchStripView>();
+    router.addView(gui::kTouchStripView,
+                   [view, &router]
+                   {
+                       auto& values = router.values();
+                       const auto on = [&values](std::string_view key)
+                       { return key.empty() || (values.spec(key) != nullptr && values.get(key, 0) >= 0.5f); };
+                       view->count = 0;
+                       for (const auto& t : kStripTakers)
+                           if (values.spec(t.key) != nullptr && on(t.key) && on(t.also))
+                               view->owners[static_cast<std::size_t>(view->count++)] = t.label;
+                       return static_cast<const void*>(view.get());
+                   });
+}
+} // namespace
+
 void registerFrameArea(UiRouter& router, AppContext& context)
 {
     if (context.bus == nullptr)
@@ -558,6 +589,7 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     frame::registerProjectViews(router, context);
     frame::registerRenderViews(router, context);
     frame::registerXyFxViews(router, context);
+    registerTouchStrip(router);
     frame::registerXfaderViews(router, context);
 }
 } // namespace app

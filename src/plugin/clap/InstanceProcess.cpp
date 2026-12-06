@@ -3,6 +3,7 @@
 // Real-time: no allocation, no lock, no system call (the buffers were sized by activate()).
 #include "plugin/clap/Instance.h"
 
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <clap/ext/params.h>
@@ -41,6 +42,7 @@ clap_event_transport_t transportOf(const engine::BlockContext& ctx) noexcept
 // still checked.
 template <class Call> decltype(auto) call(bool offline, Call&& c) noexcept
 {
+    const base::os::KeepDenormalMode keepMode;
     if (! offline)
         return c();
     base::rt::ScopedAllowAllocation offlineCall;

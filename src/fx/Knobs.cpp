@@ -545,14 +545,37 @@ const EffectParamSet kGainTestParamSet {"gainTest", kGainTestParams, {}, kAllSlo
 
 std::span<const EffectParamSet* const> effectParamSets() noexcept
 {
-    static constexpr const EffectParamSet* kSets[] = {
-        &kNoneParamSet,     &kGainTestParamSet,  &kChorusParamSet,     &kFlangerParamSet,
-        &kEq2ParamSet,      &kFilterParamSet,    &kDelayParamSet,      &kDelayBusParamSet,
-        &kReverbParamSet,   &kLofiParamSet,      &kDistortionParamSet, &kCompressorBusParamSet,
-        &kCompressorInsertParamSet, &kDuckerParamSet, &kPhaserParamSet, &kVpitchParamSet, &kPluginParamSet,
-        &kRingModParamSet,  &kTremoloParamSet,   &kAutoPanParamSet,    &kAutoWahParamSet,
-        &kLimiterParamSet,  &kChannelEqParamSet, &kTransientParamSet,  &kTapeEchoParamSet, &kParamEqParamSet,
-        &kAnalogFilterControlParamSet, &kPlateReverbParamSet};
+    static constexpr const EffectParamSet* kSets[] = {&kNoneParamSet,
+                                                      &kGainTestParamSet,
+                                                      &kChorusParamSet,
+                                                      &kFlangerParamSet,
+                                                      &kEq2ParamSet,
+                                                      &kFilterParamSet,
+                                                      &kDelayParamSet,
+                                                      &kDelayBusParamSet,
+                                                      &kReverbParamSet,
+                                                      &kLofiParamSet,
+                                                      &kDistortionParamSet,
+                                                      &kCompressorBusParamSet,
+                                                      &kCompressorInsertParamSet,
+                                                      &kDuckerParamSet,
+                                                      &kPhaserParamSet,
+                                                      &kVpitchParamSet,
+                                                      &kPluginParamSet,
+                                                      &kRingModParamSet,
+                                                      &kTremoloParamSet,
+                                                      &kAutoPanParamSet,
+                                                      &kAutoWahParamSet,
+                                                      &kLimiterParamSet,
+                                                      &kChannelEqParamSet,
+                                                      &kTransientParamSet,
+                                                      &kTapeEchoParamSet,
+                                                      &kParamEqParamSet,
+                                                      &kAnalogFilterControlParamSet,
+                                                      &kPlateReverbParamSet,
+                                                      &kImagerParamSet,
+                                                      &kFreqShifterParamSet,
+                                                      &kResonatorParamSet};
     return kSets;
 }
 

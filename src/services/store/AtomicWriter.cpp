@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <fstream>
 #include <random>
+#include <optional>
 #include <set>
 #include <system_error>
 
@@ -500,6 +501,15 @@ Result<void> AtomicWriter::commit()
         return Result<void>::failure("Could not save: " + str(sealed) + " or " + str(backup) +
                                      " is left from an earlier save and cannot be removed");
 
+    std::optional<Step> syncFault;
+    const auto syncParent = [&](Step step) -> Result<void>
+    {
+        if (syncFault == step)
+            return failure("sync", parent, "Input/output error (simulated)");
+        if (auto result = base::os::syncDirectory(str(parent)); ! result)
+            return failure("sync", result.error());
+        return {};
+    };
     // Runs the fault hook of one step: true = stop now (the result is in `out`).
     Result<void> out;
     const auto injected = [&](Step step, const Path& from, const Path& to) -> bool
@@ -507,6 +517,9 @@ Result<void> AtomicWriter::commit()
         switch (fault(step))
         {
             case Fault::None: return false;
+            case Fault::SyncFail:
+                syncFault = step;
+                return false;
             case Fault::Torn:
                 if (isFolder(from))
                 {
@@ -542,7 +555,8 @@ Result<void> AtomicWriter::commit()
         return crashed_ ? out : (cleanup(), out);
     if (const auto e = renamePath(staging_, sealed); ! e.empty())
         return cleanup(), failure("rename", staging_, e);
-    syncFolder(parent);
+    if (auto r = syncParent(Step::Seal); ! r)
+        return cleanup(), r;
 
     // 2. move the old bundle aside
     const bool hadOld = present(bundle_);
@@ -554,7 +568,14 @@ Result<void> AtomicWriter::commit()
             return crashed_ ? out : (cleanup(), out);
         if (const auto e = renamePath(bundle_, backup); ! e.empty())
             return cleanup(), failure("move aside", bundle_, e);
-        syncFolder(parent);
+        if (auto r = syncParent(Step::MoveOld); ! r)
+        {
+            if (renamePath(backup, bundle_).empty())
+                cleanup();
+            else
+                crashed_ = true; // keep the journal and backup for recovery
+            return r;
+        }
     }
 
     // 3. install
@@ -570,8 +591,9 @@ Result<void> AtomicWriter::commit()
         return crashed_ ? out : (undoMove(), out);
     if (const auto e = renamePath(sealed, bundle_); ! e.empty())
         return undoMove(), failure("install", sealed, e);
-    syncFolder(parent);
-    done_ = true; // the new bundle is in place: from here on nothing is undone
+    done_ = true; // once installed, keep the old bundle and journal unless the rename is durable
+    if (auto r = syncParent(Step::Install); ! r)
+        return r;
 
     // 4. clean
     if (hadOld)
@@ -639,7 +661,8 @@ Result<void> AtomicWriter::writeFileAtomically(const Path& target, std::span<con
         fs::remove(tmp, ec);
         return failure("replace", r.error());
     }
-    syncFolder(folder);
+    if (auto r = base::os::syncDirectory(str(folder)); ! r)
+        return failure("sync", r.error());
     return {};
 }
 

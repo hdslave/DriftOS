@@ -39,6 +39,7 @@ public:
     virtual StoragePaths paths() const = 0;
     virtual std::vector<Volume> volumes() = 0;
     virtual int changeHandle() const noexcept { return -1; }
+    virtual bool protectsVolume(const Volume&) const { return false; }
     // USB STOP: flush and unmount so the volume can be removed safely (capability safeEject).
     virtual base::Result<void> eject(const std::string& /*volumeId*/)
     {
