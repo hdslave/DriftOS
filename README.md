@@ -480,6 +480,9 @@ The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
+An experimental tag such as `v0.0.3-experimental` produces a draft prerelease with the suffix in the app
+and package names. To reproduce it locally, set `SP16_RELEASE_SUFFIX=-experimental` for both the unit
+build and the stick packager.
 
 ### Desktop settings
 

@@ -19,8 +19,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC 13 diagnoses the inlined comparison of Asio's erased executors as a possible null dereference.
     set_source_files_properties(LinkSync.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error=null-dereference")
 endif()
-# The release version (project() in the top CMakeLists.txt): UTILITY › INFORMATION › Version No. and the start-up log.
-target_compile_definitions(app_app PRIVATE APP_VERSION="${PROJECT_VERSION}")
+# The release version appears in UTILITY › INFORMATION › Version No. and the start-up log.
+target_compile_definitions(app_app PRIVATE APP_VERSION="${APP_VERSION}")
 add_executable(${PROJECT_NAME} Main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE app::app app::plugin)
 
@@ -32,7 +32,7 @@ set(APP_INFO_SOURCE ${CMAKE_BINARY_DIR}/generated/app/AppInfoNote.cpp)
 add_custom_command(
     OUTPUT ${APP_INFO_SOURCE}
     COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py ${PROJECT_SOURCE_DIR}/resources/icons/app-icon.png
-            ${APP_INFO_SOURCE} ${APP_DISPLAY_NAME} ${PROJECT_VERSION} ${APP_INFO_ID}
+            ${APP_INFO_SOURCE} ${APP_DISPLAY_NAME} ${APP_VERSION} ${APP_INFO_ID}
     DEPENDS ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py ${PROJECT_SOURCE_DIR}/resources/icons/app-icon.png
     COMMENT "Generating the app-info note"
     VERBATIM)

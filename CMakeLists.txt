@@ -9,6 +9,12 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(hdslaveos-sp16 VERSION 0.0.3 LANGUAGES C CXX)
+set(app_release_suffix "$ENV{SP16_RELEASE_SUFFIX}")
+if(NOT app_release_suffix STREQUAL "" AND NOT app_release_suffix STREQUAL "-experimental")
+    message(FATAL_ERROR "SP16_RELEASE_SUFFIX must be empty or -experimental")
+endif()
+set(APP_VERSION "${PROJECT_VERSION}${app_release_suffix}")
+
 # The boot menu displays the name and icon from the app-info note.
 set(APP_DISPLAY_NAME "hdslaveOS-SP16")
 set(APP_INFO_ID "io.github.hdslave.hdslaveos-sp16")

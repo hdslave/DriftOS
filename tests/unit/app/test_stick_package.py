@@ -55,7 +55,7 @@ class PackageTest(unittest.TestCase):
         self.boot_source = b"boot menu source archive"
         self.env = {**os.environ, "PACKAGE_DIR": str(self.output), "SOURCE_DATE_EPOCH": "1767225600",
                     "PLUGINS_FROM": str(self.root), "PINS": str(self.pins), "OFFLINE": "1",
-                    "BOOTMENU_FROM": str(self.root), "BOOTMENU_PIN": str(self.boot_pin)}
+                    "BOOTMENU_FROM": str(self.root), "BOOTMENU_PIN": str(self.boot_pin), "SP16_RELEASE_SUFFIX": ""}
         self.set_release()
         self.set_bootmenu()
 
@@ -152,6 +152,26 @@ class PackageTest(unittest.TestCase):
         first = (self.output / ZIP_NAME).read_bytes()
         self.assertEqual(self.package(app).returncode, 0)
         self.assertEqual((self.output / ZIP_NAME).read_bytes(), first)
+
+    def test_experimental_package_matches_its_executable_and_release_tag(self):
+        self.env["SP16_RELEASE_SUFFIX"] = "-experimental"
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("app-info says", result.stderr)
+        self.assertFalse(self.output.exists())
+
+        version = f"{VERSION}-experimental"
+        app = app_elf(version=version)
+        result = self.package(app)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stem = f"{NAME}-{version}"
+        self.assertEqual({p.name for p in self.output.iterdir()},
+                         {NAME, f"{stem}-stick.zip", f"{stem}.sha256", BOOT_ZIP, BOOT_SOURCE})
+        with zipfile.ZipFile(self.output / f"{stem}-stick.zip") as archive:
+            self.assertEqual(archive.read(NAME), app)
+            install = archive.read(f"{DOCS}/INSTALL.txt").decode()
+            self.assertIn(f"{DISPLAY} {version}", install)
+            self.assertIn(f"/releases/tag/v{version}", install)
 
     def test_rejects_wrong_executable(self):
         for label, app, message in [

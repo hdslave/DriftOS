@@ -39,8 +39,7 @@ class Refused(Exception):
 
 
 def identity() -> dict:
-    """The app's name and version: project(<name> VERSION <version>) in the top CMakeLists.txt, which the build passes
-    to the app-info note and UTILITY > INFORMATION."""
+    """The project identity and release suffix used in the app-info note and UTILITY > INFORMATION."""
     cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     project = PROJECT.search(cmake)
     display = re.search(r'^set\(APP_DISPLAY_NAME "([^"]+)"\)$', cmake, re.M)
@@ -49,7 +48,10 @@ def identity() -> dict:
         print("stick-package: incomplete application identity in CMakeLists.txt", file=sys.stderr)
         raise SystemExit(2)
     name, version = project.groups()
-    return {"NAME": name, "DISPLAY_NAME": display[1], "VERSION": version, "APP_ID": app_id[1]}
+    suffix = os.environ.get("SP16_RELEASE_SUFFIX", "")
+    if suffix not in ("", "-experimental"):
+        raise Refused("SP16_RELEASE_SUFFIX must be empty or -experimental")
+    return {"NAME": name, "DISPLAY_NAME": display[1], "VERSION": version + suffix, "APP_ID": app_id[1]}
 
 
 def check_arm(data: bytes, what: str, kinds: tuple[int, ...]) -> None:
@@ -413,13 +415,13 @@ def main() -> int:
     parser.add_argument("program", nargs="?", type=pathlib.Path, help="unit build of the app")
     parser.add_argument("--identity", action="store_true", help="print the app's executable name and version")
     args = parser.parse_args()
-    ident = identity()
-    if args.identity:
-        print(ident["NAME"], ident["VERSION"])
-        return 0
-    program = args.program or ROOT / "deliverables" / "unit-armel" / ident["NAME"]
-    directory = pathlib.Path(os.environ.get("PACKAGE_DIR") or ROOT / "deliverables" / "package")
     try:
+        ident = identity()
+        if args.identity:
+            print(ident["NAME"], ident["VERSION"])
+            return 0
+        program = args.program or ROOT / "deliverables" / "unit-armel" / ident["NAME"]
+        directory = pathlib.Path(os.environ.get("PACKAGE_DIR") or ROOT / "deliverables" / "package")
         build(program, directory, ident)
     except (Refused, OSError, zipfile.BadZipFile) as error:
         print(f"stick-package: {error}", file=sys.stderr)
