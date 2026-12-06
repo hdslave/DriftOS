@@ -298,6 +298,150 @@ TEST_CASE("feedback guard: a key echoed back on a MIDI track's channel is not pl
     CHECK(r.midi().out().soundingCount() == 0);
 }
 
+TEST_CASE("feedback guard: a key let go and played again at the same velocity plays; a short tap's echo is caught",
+          "[midi-echo]")
+{
+    Rig r;
+    midiTrack(r, 0); // IN CH1, OUT CH1
+    r.blocks(1);
+    r.clear();
+    for (int i = 0; i < 4; ++i) // a fixed-velocity controller: 1/16s at 120 BPM with a short gate
+    {
+        noteIn(r, 0, 64, 90);
+        r.blocks(blocksFor(0.02));
+        noteIn(r, 0, 64, 0);
+        r.blocks(blocksFor(0.105));
+    }
+    CHECK(r.sent(0x90).size() == 4);
+    CHECK(r.midi().stats().echoes == 0);
+    r.clear();
+    noteIn(r, 0, 67, 90); // a tap shorter than the way back of its echo
+    r.blocks(1);
+    noteIn(r, 0, 67, 0);
+    r.blocks(blocksFor(0.02));
+    noteIn(r, 0, 67, 90); // the echo of what was sent, after the key's Off
+    r.blocks(2);
+    noteIn(r, 0, 67, 0);
+    r.blocks(2);
+    CHECK(r.sent(0x90).size() == 1);
+    CHECK(r.midi().stats().echoes == 1);
+    CHECK(r.midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("feedback guard: at a large device period a tap's echo is still caught and a 1/16 repeat still plays",
+          "[midi-echo]")
+{
+    Rig r;
+    midiTrack(r, 0); // IN CH1, OUT CH1
+    r.blocks(1);
+    constexpr int kPeriod = 1024; // messages leave two periods after their frame, MIDI IN plays one period late
+    r.midi().beginPeriod(r.frame(), 0, kPeriod, 0);
+    const std::int64_t delay = 2 * kPeriod + engine::midi_rt::InQueue::latencyFor(kPeriod);
+    const auto rtt = static_cast<std::int64_t>(0.01 * kRate);
+    r.clear();
+    const std::int64_t on = r.frame() + 1;
+    noteIn(r, 0, 67, 90); // a tap
+    r.blocks(1);
+    noteIn(r, 0, 67, 0);
+    r.in(on + delay + rtt, {0x90, 67, 90}); // its echo: the output lead, the way back and the input latency later
+    r.in(on + delay + rtt + 64, {0x80, 67, 0});
+    r.blocks(static_cast<int>((delay + rtt) / kBlock) + 3);
+    CHECK(r.sent(0x90).size() == 1);
+    CHECK(r.midi().stats().echoes == 1);
+    r.blocks(blocksFor(EchoGuard::kWindowS));
+    r.clear();
+    for (int i = 0; i < 4; ++i) // a fixed-velocity controller: 1/16s at 120 BPM with a short gate
+    {
+        noteIn(r, 0, 64, 90);
+        r.blocks(blocksFor(0.02));
+        noteIn(r, 0, 64, 0);
+        r.blocks(blocksFor(0.105));
+    }
+    CHECK(r.sent(0x90).size() == 4);
+    CHECK(r.midi().stats().echoes == 1);
+    CHECK(r.midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("feedback guard: a key pressed and let go within one block repeats at the same velocity", "[midi-echo]")
+{
+    Rig r;
+    midiTrack(r, 0); // IN CH1, OUT CH1
+    r.blocks(1);
+    r.clear();
+    for (int i = 0; i < 4; ++i) // trigger pads sending each On with its Off: 1/16s at 120 BPM
+    {
+        noteIn(r, 0, 64, 90, 1);
+        noteIn(r, 0, 64, 0, 2);
+        r.blocks(blocksFor(0.125));
+    }
+    CHECK(r.sent(0x90).size() == 4);
+    CHECK(r.midi().stats().echoes == 0);
+    r.clear();
+    const std::int64_t on = r.frame() + 1;
+    noteIn(r, 0, 67, 90, 1);
+    noteIn(r, 0, 67, 0, 2);
+    r.in(on + 3 * kBlock + static_cast<std::int64_t>(0.01 * kRate), {0x90, 67, 90}); // its echo, after the Off
+    r.blocks(blocksFor(0.03));
+    noteIn(r, 0, 67, 0);
+    r.blocks(2);
+    CHECK(r.sent(0x90).size() == 1);
+    CHECK(r.midi().stats().echoes == 1);
+    CHECK(r.midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("EchoGuard: the window and the settle count after the stage's delay; a release before a mark in the block",
+          "[midi-echo]")
+{
+    EchoGuard g;
+    g.prepare(kRate);
+    const auto window = static_cast<std::int64_t>(EchoGuard::kWindowS * kRate);
+    const auto settle = static_cast<std::int64_t>(EchoGuard::kSettleS * kRate);
+    constexpr std::int64_t kDelay = 3000;
+    g.beginBlock(kDelay);
+    g.mark(EchoGuard::Kind::Cc, 3, 7, 100, 1000);
+    CHECK(g.echo(EchoGuard::Kind::Cc, 3, 7, 100, 1000 + window + kDelay));
+    CHECK_FALSE(g.echo(EchoGuard::Kind::Cc, 3, 7, 100, 1001 + window + kDelay));
+    g.mark(EchoGuard::Kind::NoteOn, 3, 60, 90, 1000);
+    g.release(3, 60, 1000 + window + kDelay); // still in the window: released
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 3, 60, 90, 1000 + settle + kDelay - 1));
+    CHECK_FALSE(g.echo(EchoGuard::Kind::NoteOn, 3, 60, 90, 1000 + settle + kDelay));
+
+    g.clear();
+    g.beginBlock(0);
+    g.release(5, 62, 2010); // let go in this block before the block's output is marked
+    g.mark(EchoGuard::Kind::NoteOn, 5, 62, 80, 2005);
+    g.mark(EchoGuard::Kind::NoteOn, 5, 63, 80, 2005); // another key
+    g.mark(EchoGuard::Kind::NoteOn, 6, 62, 80, 2005); // another channel
+    g.mark(EchoGuard::Kind::NoteOn, 5, 62, 70, 2020); // sent after the Off
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 5, 62, 80, 2005 + settle - 1));
+    CHECK_FALSE(g.echo(EchoGuard::Kind::NoteOn, 5, 62, 80, 2005 + settle));
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 5, 63, 80, 2005 + settle));
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 6, 62, 80, 2005 + settle));
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 5, 62, 70, 2020 + settle));
+    g.beginBlock(0); // the next block: that release no longer applies to new marks
+    g.mark(EchoGuard::Kind::NoteOn, 5, 62, 60, 2005);
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 5, 62, 60, 2005 + settle));
+}
+
+TEST_CASE("EchoGuard: a key let go stops its earlier Note Ons counting once they are kSettleS old", "[midi-echo]")
+{
+    EchoGuard g;
+    g.prepare(kRate);
+    const auto settle = static_cast<std::int64_t>(EchoGuard::kSettleS * kRate);
+    g.mark(EchoGuard::Kind::NoteOn, 3, 60, 90, 1000);
+    g.mark(EchoGuard::Kind::NoteOn, 3, 61, 90, 1000);
+    g.mark(EchoGuard::Kind::NoteOn, 4, 60, 90, 1000);
+    g.mark(EchoGuard::Kind::Cc, 3, 60, 90, 1000);
+    g.release(3, 60, 1010);
+    g.mark(EchoGuard::Kind::NoteOn, 3, 60, 70, 1020); // sent after the key's Off
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 3, 60, 90, 1000 + settle - 1)); // an echo may still be on its way
+    CHECK_FALSE(g.echo(EchoGuard::Kind::NoteOn, 3, 60, 90, 1000 + settle));
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 3, 60, 70, 1000 + settle)); // not released
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 3, 61, 90, 1000 + settle)); // another key
+    CHECK(g.echo(EchoGuard::Kind::NoteOn, 4, 60, 90, 1000 + settle)); // another channel
+    CHECK(g.echo(EchoGuard::Kind::Cc, 3, 60, 90, 1000 + settle));     // a CC is not a key
+}
+
 TEST_CASE("EchoGuard: same kind, channel, number and value within the window; one entry per message", "[midi-echo]")
 {
     EchoGuard g;
@@ -410,4 +554,79 @@ TEST_CASE("recording: a key still held at STOP or REC off records no length; sam
     CHECK(r.events(EngineEvent::Kind::RecordedHit).size() == 2);
     CHECK(r.events(EngineEvent::Kind::RecordedLength).empty());
     CHECK(r.midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("recording: MIDI IN keys on a PLUGIN track are reported with their pitch, velocity and held length",
+          "[midi-in-tracks][record][keyboard]")
+{
+    Rig r;
+    r.setType(0, TrackType::Plugin);
+    r.e->sequencer().setGateSteps(0, 0, engine::midi_rt::TxTrack {}.length); // what ParamApply gives a note track
+    auto& seq = r.e->sequencer();
+    seq.setRecordArmed(true);
+    seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.play(120.0);
+    while (r.e->transport().ppq() < 4.3 * 0.25) // 0.3 step after step 5's line
+        r.blocks(1);
+    r.events(EngineEvent::Kind::RecordedHit);
+    r.all.clear();
+    noteIn(r, 0, 55, 80);
+    noteIn(r, 0, 72, 100);
+    r.blocks(stepsAt120(2.0));
+    noteIn(r, 0, 55, 0);
+    r.blocks(stepsAt120(1.0));
+    noteIn(r, 0, 72, 0);
+    r.blocks(2);
+    auto hits = r.events(EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 2);
+    std::sort(hits.begin(), hits.end(), [](const auto& a, const auto& b) { return a.semitones < b.semitones; });
+    const int semis[] = {-5, 12}, vels[] = {80, 100};
+    for (std::size_t i = 0; i < hits.size(); ++i)
+    {
+        CHECK(hits[i].origin == EngineEvent::kOriginMidi);
+        CHECK(hits[i].pitched);
+        CHECK(hits[i].semitones == semis[i]);
+        CHECK(hits[i].value == vels[i]);
+        CHECK(hits[i].track == 0);
+        CHECK(hits[i].step == 4);
+    }
+    auto lengths = r.events(EngineEvent::Kind::RecordedLength);
+    REQUIRE(lengths.size() == 2);
+    std::sort(lengths.begin(), lengths.end(), [](const auto& a, const auto& b) { return a.amount < b.amount; });
+    CHECK(lengths[0].amount == Catch::Approx(2.0).margin(0.05));
+    CHECK(lengths[1].amount == Catch::Approx(3.0).margin(0.05));
+}
+
+TEST_CASE("feedback guard: a sustain pedal's lift the unit also sent still reaches a PLUGIN track; its press does not",
+          "[midi-echo][keyboard]")
+{
+    const int value = GENERATE(0, 127);
+    CAPTURE(value);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.ccActive[0] = true; // CC1 P3: CC 64 with each trigger, on CH2
+    tx.ccNumber[0] = 64;
+    tx.ccValue[0] = static_cast<std::uint8_t>(value);
+    midiTrack(r, 1, tx);
+    r.setType(5, TrackType::Plugin);
+    r.midi().setInChannel(5, 2); // a PLUGIN track listening where track 2 sends
+    r.press(1);
+    r.blocks(2);
+    const auto out = r.sent(0xB0); // with the track's bank select
+    const auto pedal = [&](const auto& m) { return m.bytes[1] == 64 && m.bytes[2] == value; };
+    REQUIRE(std::any_of(out.begin(), out.end(), pedal));
+    r.clear();
+    cc(r, 1, 64, value); // the same message comes back in (a synth's soft THRU), or the keyboard's pedal sends it
+    r.blocks(2);
+    CHECK(r.midi().stats().echoes == 1);
+    const auto got = r.heard(5);
+    if (value == 0) // a lift only ends sound: taken
+    {
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].e.kind == NoteKind::Cc);
+        CHECK(got[0].e.key == 64);
+        CHECK(got[0].e.value == 0);
+    }
+    else
+        CHECK(got.empty());
 }

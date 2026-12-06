@@ -169,10 +169,10 @@ void SoftwareKeyboard::build(DrawList& dl, const UiContext& ctx) const
             glyph::draw(dl, glyph::Kind::ArrowRight, cx - g / 2, cy - g / 2, g, p.text2);
             break;
         case KeyKind::Layer:
-            dl.text(cx, cy, Align::Centre, TextStyleId::Label, p.text2, digits ? "ABC" : "123");
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Label, p.text2, digits ? "ABC" : "123");
             break;
         case KeyKind::Space:
-            dl.text(cx, cy, Align::Centre, TextStyleId::Label, p.text2, "SPACE");
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Label, p.text2, "SPACE");
             break;
         case KeyKind::Done:
             break;

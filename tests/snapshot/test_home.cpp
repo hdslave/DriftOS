@@ -36,3 +36,52 @@ TEST_CASE("snapshot.home: MUTE shows a status badge without the default STOP SOU
     fx.settle();
     CHECK(hasStatusText("SOUND 15 \xC2\xB7 STEPS 1"));
 }
+
+TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long names", "[snapshot][plugin]")
+{
+    snapshot::ShellFixture fx;
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Hdslave);
+    CAPTURE(static_cast<int>(skin));
+    auto& state = fx.shell->state();
+    state.skin = skin;
+    auto& shortTrack = state.tracks[4];
+    auto& longTrack = state.tracks[9];
+    shortTrack = {.name = "Lead", .pluginName = "Slink", .typeBadge = "PLUG", .hasContent = true};
+    longTrack = {.pluginName = "Wavetable Synthesizer Deluxe Performance Edition", .typeBadge = "PLUG", .hasContent = true};
+
+    const auto frame = [&](double elapsed) {
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now + elapsed);
+    };
+    const auto text = [&](std::string_view label) -> const gui::DrawCmd* {
+        const auto commands = fx.dl.commands();
+        const auto cmd = std::ranges::find_if(commands, [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label;
+        });
+        return cmd == commands.end() ? nullptr : &*cmd;
+    };
+
+    frame(0);
+    REQUIRE(text("PLUG") != nullptr);
+    CHECK(text("Lead") == nullptr);
+    REQUIRE(text(shortTrack.pluginName) != nullptr);
+    CHECK_FALSE(text(shortTrack.pluginName)->marquee);
+    REQUIRE(text(longTrack.pluginName) != nullptr);
+    CHECK(text(longTrack.pluginName)->textClip.active());
+    CHECK(text(longTrack.pluginName)->marquee);
+    CHECK(text(longTrack.pluginName)->scrollPixels == 0);
+
+    frame(1801);
+    REQUIRE(text(shortTrack.pluginName) != nullptr);
+    CHECK(text(shortTrack.pluginName)->scrollPixels == 0);
+    REQUIRE(text(longTrack.pluginName) != nullptr);
+    CHECK(text(longTrack.pluginName)->scrollPixels > 0);
+
+    shortTrack.pluginName = {};
+    fx.values.set("ui.scrollNames", 0, 0);
+    frame(1900);
+    CHECK(text("Lead") != nullptr);
+    CHECK(text("Slink") == nullptr);
+    CHECK(text(longTrack.pluginName) == nullptr);
+    CHECK_FALSE(fx.dl.scrollingText());
+}

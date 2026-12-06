@@ -95,6 +95,10 @@ public:
     virtual ~PresetOwner() = default;
     // The slot's source now (null: no card).
     virtual PresetSource* presetSource() const = 0;
+    // A key the card shows in its origin badge's place, left of ‹ › (static text; "" = none): FX (SELECT FX) while an FX
+    // slot's plug-in fills the page with its own screen. Its tap.
+    virtual std::string_view presetKey() const { return {}; }
+    virtual void presetKeyPressed() {}
 };
 
 class LeaveGuard
@@ -103,5 +107,15 @@ public:
     virtual ~LeaveGuard() = default;
     // Asked before the screen is left for `target` (empty = BACK): false = stay (the guard shows its own question).
     virtual bool mayLeave(std::string_view target) = 0;
+};
+
+// A body that holds on to the selected track: a pad of a track it does not take still plays, but the selection (and so
+// the screen) stays where it is.
+class SelectionKeeper
+{
+public:
+    virtual ~SelectionKeeper() = default;
+    // Asked before track `track` (1-based) is selected: true = keep the current selection.
+    virtual bool keepsSelection(int track) const = 0;
 };
 } // namespace gui

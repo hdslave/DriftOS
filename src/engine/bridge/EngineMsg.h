@@ -49,6 +49,7 @@ enum class SwitchOp : std::uint8_t
     FollowSceneBpm,  // flag
     SongMode,        // flag (project.playArrangement)
     ArrangerStart,   // value = the arrangement row the song starts from (SHIFT + push, UI-305 / ARR-004)
+    ChainNext,       // scene, pattern: SHIFT + a pattern key, the pattern chain kept (seq::ChainPlayer::setNext)
 };
 
 struct SwitchMsg
@@ -120,6 +121,7 @@ enum class ControlId : std::uint8_t
     MidiNudgeReset,       // RESET of the sync nudge offset (A p.72)
     MidiBankProgram,      // send BANK / PROGRAM of the current scene's MIDI tracks now (popup confirm, type change)
     PreviewGain,          // value = the BROWSE preview's linear gain (PREVIEW VOLUME)
+    PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)
     LiveMode,             // flag = LIVE SAMPLING open (off disarms an armed track)
     LiveArm,              // a = scene, b = track
@@ -135,7 +137,7 @@ enum class ControlId : std::uint8_t
     AftertouchAttack,     // AT ATTACK: value = ms (0 = OFF)
     AftertouchRelease,    // AT RELEASE of the project: value = ms (−1 = AUTO, 0 = INSTANT)
     AftertouchPlaceRelease, // an AFTERTOUCH SETTING place's RELEASE: b = place, value = ms (−1 = the project's)
-    MotionLive,           // a = track, value = the ParamId being recorded (its lane rests), flag = on
+    MotionLive,           // a = track, b = scene, value = the ParamId being recorded (its lane rests), flag = on
     MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
     PatternMasks,         // a = scene, b = pattern, flag = the solo mask (else the mute mask), value = the mask
     Count

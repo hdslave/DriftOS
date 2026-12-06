@@ -388,38 +388,25 @@ std::size_t MemorySource::read(std::int64_t offset, void* dst, std::size_t n) no
 
 base::Result<std::unique_ptr<FileSource>> FileSource::open(const std::filesystem::path& file)
 {
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(file, ec);
-    if (ec || ! std::filesystem::is_regular_file(file, ec))
-        return base::Error {"File not found", file.string()};
+    auto in = base::os::InputFile::open(file.string());
+    if (! in)
+        return in.error();
     std::unique_ptr<FileSource> f(new FileSource());
-    f->in_.open(file, std::ios::binary);
-    if (! f->in_)
-        return base::Error {"Cannot read the file", file.string()};
-    f->size_ = static_cast<std::int64_t>(size);
-    f->in_.read(reinterpret_cast<char*>(f->head_), static_cast<std::streamsize>(kHeadBytes));
-    f->headLen_ = static_cast<std::size_t>(std::max<std::streamsize>(0, f->in_.gcount()));
-    f->in_.clear();
+    f->in_ = std::move(in.value());
+    f->headLen_ = f->in_.read(0, f->head_, kHeadBytes);
     return f;
 }
 
 std::size_t FileSource::read(std::int64_t offset, void* dst, std::size_t n) noexcept
 {
-    if (offset < 0 || offset >= size_ || n == 0)
+    if (offset < 0 || offset >= in_.size() || n == 0)
         return 0;
     if (static_cast<std::uint64_t>(offset) < headLen_ && n <= headLen_ - static_cast<std::size_t>(offset))
     {
         std::memcpy(dst, head_ + static_cast<std::size_t>(offset), n);
         return n;
     }
-    in_.clear();
-    in_.seekg(static_cast<std::streamoff>(offset));
-    if (! in_)
-        return 0;
-    in_.read(static_cast<char*>(dst), static_cast<std::streamsize>(n));
-    const auto got = in_.gcount();
-    in_.clear();
-    return got > 0 ? static_cast<std::size_t>(got) : 0;
+    return in_.read(offset, dst, n);
 }
 
 int bytesPerSample(PcmEncoding e) noexcept

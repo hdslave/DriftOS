@@ -123,6 +123,36 @@ TEST_CASE("seq.switch: a PATTERN switch plays the old pattern before the boundar
     CHECK(now[1].frame == frameOf(4.25));
 }
 
+TEST_CASE("seq.switch: a run plays from its boundary (CONTINUE too) or its start, never from the count-in", "[seq]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0})); // lint-ok: steps
+    r.setPattern(0, 1, pattern(16, 1, {0})); // lint-ok: steps
+    r.sw.setUnit(model::QuantizeUnit::Beat);
+    r.sw.setContinue(true);
+    r.clock.play(-4.0);
+    r.clock.preCount = true;
+    r.runUntilPpq(-2.0);
+    CHECK(r.seq.runStart() == Catch::Approx(0.0).margin(1e-9));
+    r.clock.preCount = false;
+    r.runUntilPpq(0.5);
+    CHECK(r.seq.runStart() == Catch::Approx(0.0).margin(1e-9));
+    r.sw.request(0, 1);
+    r.runUntilPpq(1.5);
+    // CONTINUE: pattern 2's pass began at 0 (its step 5 on the boundary); its run plays from quarter 1.
+    CHECK(r.timing.patternStartPpq == Catch::Approx(0.0).margin(1e-9));
+    CHECK(r.seq.runStart() == Catch::Approx(1.0));
+    r.runUntilPpq(4.5); // its next pass: the same run
+    CHECK(r.timing.patternStartPpq == Catch::Approx(4.0));
+    CHECK(r.seq.runStart() == Catch::Approx(1.0));
+    r.clock.stop();
+    r.run(2);
+    r.clock.play(6.0); // a start in the middle of a pass
+    r.run(1);
+    CHECK(r.timing.patternStartPpq == Catch::Approx(4.0));
+    CHECK(r.seq.runStart() == Catch::Approx(6.0));
+}
+
 TEST_CASE("seq.precount: the count-in plays no pattern; step 1 sounds on PPQ 0", "[seq]")
 {
     Rig r;
@@ -601,4 +631,69 @@ TEST_CASE("seq.chance: the roll is stateless: the same inputs always give the sa
     }
     CHECK(wins > 180); // about a quarter
     CHECK(wins < 320);
+}
+
+TEST_CASE("seq.shift: a MIDI FX SHIFT turned while the pattern plays sounds each step once", "[seq][midifx]")
+{
+    for (const bool own : {false, true})
+    {
+        CAPTURE(own); // the pattern's own grid, or a POLYMETER track's (RATE 1/8)
+        const auto make = [own] {
+            if (! own)
+                return pattern(16, 0, {0, 4, 8, 12}); // lint-ok: steps, one per quarter
+            auto p = pattern(16, 0, {0, 2});          // lint-ok: steps, at quarters 0 and 1
+            p.loops.rate[0] = model::TrackRate::Eighth;
+            return p;
+        };
+        const auto ons = [](const Rig& r) {
+            std::vector<std::int64_t> out;
+            for (const auto& h : r.of(NoteKind::On, 0))
+                out.push_back(h.frame);
+            return out;
+        };
+        using Frames = std::vector<std::int64_t>;
+        {
+            // Toward 0: the step at quarter 1 sounded half a step early; it does not sound again on its grid point.
+            Rig r;
+            r.setPattern(0, 0, make());
+            r.seq.setEarlyShift(0, -0.5);
+            r.clock.play();
+            r.runUntilPpq(0.95);
+            REQUIRE(ons(r) == Frames {frameOf(0.875)}); // the one at quarter 0 would sound before PLAY: it waits
+            r.seq.setEarlyShift(0, 0.0);
+            r.runUntilPpq(1.5);
+            CHECK(ons(r) == Frames {frameOf(0.875)});
+        }
+        {
+            // Earlier: the step the new SHIFT moved behind the playhead sounds at once instead of never.
+            Rig r;
+            r.setPattern(0, 0, make());
+            r.clock.play();
+            r.runUntilPpq(0.95);
+            REQUIRE(ons(r) == Frames {0});
+            const std::int64_t now = r.clock.block * engine::kBlockFrames; // the next block's first frame
+            r.seq.setEarlyShift(0, -0.5);
+            r.runUntilPpq(1.5);
+            CHECK(ons(r) == Frames {0, now});
+        }
+    }
+}
+
+TEST_CASE("seq.shift: a track exchange takes what a SHIFT already sounded with the track",
+          "[seq][midifx][track-exchange]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0, 4, 8, 12})); // lint-ok: steps, one per quarter
+    r.seq.setEarlyShift(0, -0.5);
+    r.clock.play();
+    r.runUntilPpq(0.95);
+    REQUIRE(r.of(NoteKind::On, 0).size() == 1); // the step at quarter 1, half a step early
+    // TRACK SETTING's swap of tracks 1 and 2: the steps and the MIDI FX SHIFT go to track 2, and so does what it took.
+    r.seq.exchangeTracks(0, 0, 1, true);
+    r.setPattern(0, 0, pattern(16, 1, {0, 4, 8, 12})); // lint-ok: steps
+    r.seq.setEarlyShift(0, 0.0);
+    r.seq.setEarlyShift(1, -0.5);
+    r.runUntilPpq(1.5);
+    CHECK(r.of(NoteKind::On, 1).empty()); // quarter 1's step sounded before the swap: not again
+    CHECK(r.of(NoteKind::On, 0).size() == 1);
 }

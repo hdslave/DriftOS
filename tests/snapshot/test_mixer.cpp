@@ -98,7 +98,11 @@ TEST_CASE("snapshot.mixer: a tap on FX SETTING › TYPE opens the MASTER/SEND FX
 
 TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
 {
+    // The page opens on MIXER's bus page, as in the app (SEND by default); without a view it opens on the page last shown
+    // in this process, which an earlier test may have left on MASTER. Declared first: the shell's teardown may read it.
+    const gui::screens::MixerView mixer{};
     snapshot::ShellFixture fx;
+    fx.views["mixer"] = &mixer;
     REQUIRE(fx.shell->open("mixer"));
     REQUIRE(fx.shell->open("mixer.busFx"));
     const auto d = fx.against("mixer_busFx");
@@ -202,8 +206,9 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                         ++scales;
                     }
                 }
-                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.y > 579 && cmd.rect.w < 32 &&
-                    cmd.argb == gui::theme::palette(skin).playhead)
+                // A dimmed strip's chip outline: just inside the chip, which is as wide as the meter's well.
+                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.y > 579 &&
+                    cmd.rect.w < gui::ChannelStrip::classicWell(1).w && cmd.argb == gui::theme::palette(skin).playhead)
                 {
                     const float cx = cmd.rect.x + cmd.rect.w / 2;
                     for (int t : {2, 6, 11})

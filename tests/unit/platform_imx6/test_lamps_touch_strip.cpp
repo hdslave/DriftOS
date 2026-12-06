@@ -246,7 +246,10 @@ TEST_CASE("imx6 strip: contact, moves and release from the 4-byte CDC frames")
     CHECK_FALSE(d.decode(frame(10, true).data(), 2, e));
     REQUIRE(d.decode(frame(90, true).data(), 3, e));
     CHECK((e.contact && e.position == 90));
-    REQUIRE(d.decode(frame(0, false).data(), 4, e));
-    CHECK((! e.contact && e.position == 90));
-    CHECK_FALSE(d.decode(frame(0, false).data(), 5, e));
+    CHECK_FALSE(d.decode(frame(0, false).data(), 4, e));
+    CHECK_FALSE(d.decode(frame(90, true).data(), 5, e)); // a one-frame gap is not a lift
+    CHECK_FALSE(d.decode(frame(0, false).data(), 6, e));
+    CHECK_FALSE(d.expire(6 + StripDecoder::kReleaseHoldNs - 1, e));
+    REQUIRE(d.expire(6 + StripDecoder::kReleaseHoldNs, e));
+    CHECK((! e.contact && e.position == 90 && e.timeNs == 6));
 }

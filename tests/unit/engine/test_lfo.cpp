@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 using engine::mod::Lfo;
@@ -79,14 +80,25 @@ TEST_CASE("lfo.shapes: every shape matches its analytic value at 1000 phases (<=
     CHECK(engine::mod::sinTurns(0.0) == 0.0f);
 }
 
-TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYNC tables, depth and phase", "[lfo]")
+TEST_CASE("lfo.laws: free speed on stock 1.60's measured law (higher = slower), the step and musical SYNC tables, "
+          "depth and phase",
+          "[lfo]")
 {
     using model::lfo::SyncTable;
-    CHECK(std::fabs(model::lfo::speedHz(0) - 0.01f) < 1e-7f);
-    CHECK(std::fabs(model::lfo::speedHz(127) - 40.0f) < 1e-4f);
-    CHECK(std::fabs(model::lfo::speedHz(63.5f) - std::sqrt(0.01f * 40.0f)) < 1e-5f); // geometric middle
+    CHECK(model::lfo::speedHz(0) == 16.0f);
+    CHECK(model::lfo::speedHz(127) == 0.0625f);
+    // The rates measured on stock 1.60 (tristantinus's SP-16 APP notes), each within 0.5 %.
+    const std::pair<float, double> measured[] = {{0.0f, 16.0}, {21.0f, 2.006}, {49.0f, 0.4105}, {80.0f, 0.157},
+                                                 {105.0f, 0.0912}, {127.0f, 0.0625}};
+    for (const auto& [knob, hz] : measured)
+    {
+        INFO("SPEED " << knob);
+        CHECK(std::fabs(static_cast<double>(model::lfo::speedHz(knob)) / hz - 1.0) < 0.005);
+    }
     for (int v = 1; v <= 127; ++v)
-        CHECK(model::lfo::speedHz(static_cast<float>(v)) > model::lfo::speedHz(static_cast<float>(v - 1)));
+        CHECK(model::lfo::speedHz(static_cast<float>(v)) < model::lfo::speedHz(static_cast<float>(v - 1)));
+    CHECK(model::lfo::speedHz(200.0f) == model::lfo::speedHz(127.0f));
+    CHECK(model::lfo::speedHz(-5.0f) == model::lfo::speedHz(0.0f));
     for (const auto table : {SyncTable::Steps, SyncTable::Musical})
     {
         const auto d = model::lfo::divisions(table);

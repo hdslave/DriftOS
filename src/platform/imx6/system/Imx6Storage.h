@@ -27,6 +27,7 @@ public:
     explicit Imx6Storage(const hal::PlatformSettings& settings);
     hal::StoragePaths paths() const override { return inner_.paths(); }
     std::vector<hal::Volume> volumes() override;
+    bool protectsVolume(const hal::Volume& volume) const override;
     int changeHandle() const noexcept override { return inner_.changeHandle(); }
     base::Result<void> eject(const std::string& volumeId) override;
     void syncAll() noexcept override { inner_.syncAll(); }

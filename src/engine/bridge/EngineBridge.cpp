@@ -474,7 +474,9 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
         case InstallKind::Chain:
             if (! swapHeld(chain_, m))
                 return false;
-            e.setChainPlan(static_cast<const seq::ChainPlan*>(m.object));
+            // Song mode refuses a new chain as it refuses pattern requests (applySwitch): no chain, not one that
+            // waits for song mode to end.
+            e.setChainPlan(e.arranger().engaged() ? nullptr : static_cast<const seq::ChainPlan*>(m.object));
             return true;
         case InstallKind::Arrangement:
             if (! swapHeld(arrangement_, m))
@@ -573,6 +575,10 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
         case SwitchOp::FollowSceneBpm: sw.setFollowSceneBpm(m.flag); break;
         case SwitchOp::SongMode: e.arranger().setSongMode(m.flag); break;
         case SwitchOp::ArrangerStart: e.arranger().startFrom(static_cast<int>(m.value)); break;
+        case SwitchOp::ChainNext:
+            if (! e.arranger().engaged())
+                e.chain().setNext(m.scene, m.pattern);
+            break;
     }
 }
 
@@ -668,6 +674,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::MidiBankProgram: e.midi().requestBankProgram(); break;
         case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
+        case ControlId::PreviewPhones: e.setPreviewPhonesOnly(m.flag); break;
         case ControlId::LiveMode: smp.live().setMode(m.flag); break;
         case ControlId::LiveArm: smp.live().arm(m.a, m.b); break;
         case ControlId::LiveDisarm: smp.live().disarm(); break;
@@ -686,7 +693,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         case ControlId::MotionLive:
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
-                e.motion().setLive(m.a, static_cast<params::ParamId>(v), m.flag);
+                e.motion().setLive(m.a, static_cast<params::ParamId>(v), m.flag, m.b);
             break;
         case ControlId::MotionTakeOver:
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))

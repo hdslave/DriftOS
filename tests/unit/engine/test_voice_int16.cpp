@@ -1,6 +1,7 @@
-// 16-bit sample memory in the voices (dsp/SampleBuffer.h, engine/voice/VoiceHead.cpp): a sample held as int16 plays
-// bit for bit what the same sample held as float plays — every interpolator, pitch (to the 16× limit, several window
-// passes a block), reverse, loops with their seam, region edges, retriggers into the tail, the BROWSE preview voice.
+// 16- and 24-bit sample memory in the voices (dsp/SampleBuffer.h, engine/voice/VoiceHead.cpp): a sample held as
+// int16 or packed 24-bit plays bit for bit what the same sample held as float plays — every interpolator, pitch (to
+// the 16× limit, several window passes a block), reverse, loops with their seam, region edges, retriggers into the
+// tail, the BROWSE preview voice. Each case runs once per packed format.
 #include "VoiceHarness.h"
 
 #include "engine/voice/VoiceHead.h"
@@ -23,28 +24,42 @@ namespace
 {
 using Ptr = std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter>;
 
-// The same 16-bit audio twice: as int16 (what the loader now keeps) and as float (what it kept before).
+// The same 16- or 24-bit audio twice: packed (what the loader now keeps) and as float (what it kept before).
 struct Pair
 {
-    Ptr int16, float32;
-    Pair(int frames, int channels, std::uint32_t seed)
-        : int16(dsp::allocateSampleBuffer(frames, channels, kRate, dsp::SampleFormat::Int16)),
+    Ptr packed, float32;
+    Pair(int frames, int channels, std::uint32_t seed, dsp::SampleFormat format)
+        : packed(dsp::allocateSampleBuffer(frames, channels, kRate, format)),
           float32(dsp::allocateSampleBuffer(frames, channels, kRate, dsp::SampleFormat::Float32))
     {
-        REQUIRE(int16);
+        REQUIRE(packed);
         REQUIRE(float32);
+        const bool wide = format == dsp::SampleFormat::Int24;
+        const int top = wide ? 8388607 : 32767;
         std::mt19937 rng(seed);
-        std::uniform_int_distribution<int> v(-32768, 32767);
+        std::uniform_int_distribution<int> v(-top - 1, top);
         for (int c = 0; c < channels; ++c)
         {
-            std::int16_t* s = dsp::writableInt16(int16.get(), c);
             float* f = dsp::writableChannel(float32.get(), c);
             for (int i = 0; i < frames; ++i)
             {
                 // full-scale noise with a slow sine under it, so every interpolator has something to round
-                const int x = (v(rng) / 4) + static_cast<int>(20000.0 * std::sin(0.013 * i + c));
-                s[i] = static_cast<std::int16_t>(std::clamp(x, -32768, 32767));
-                f[i] = static_cast<float>(s[i]) / 32768.0f; // the decoder's 16-bit conversion
+                const int x = (v(rng) / 4) + static_cast<int>(0.6 * top * std::sin(0.013 * i + c));
+                const int y = std::clamp(x, -top - 1, top);
+                if (wide)
+                {
+                    const auto u = static_cast<std::uint32_t>(y);
+                    dsp::writableInt24(packed.get(), c)[i] = dsp::Int24 {
+                        {static_cast<std::uint8_t>(u), static_cast<std::uint8_t>(u >> 8),
+                         static_cast<std::uint8_t>(u >> 16)}};
+                    // the decoder's 24-bit conversion: the value at the top of an int32, times 2^-31
+                    f[i] = static_cast<float>(static_cast<std::int32_t>(u << 8)) * (1.0f / 2147483648.0f);
+                }
+                else
+                {
+                    dsp::writableInt16(packed.get(), c)[i] = static_cast<std::int16_t>(y);
+                    f[i] = static_cast<float>(y) / 32768.0f; // the decoder's 16-bit conversion
+                }
             }
         }
     }
@@ -81,8 +96,9 @@ Rendered play(const dsp::SampleBuffer* b, const Scenario& s, int blocks)
 }
 } // namespace
 
-TEST_CASE("voice.int16: a 16-bit sample plays bit for bit as its float copy", "[voice][int16]")
+TEST_CASE("voice.int16: a 16- or 24-bit sample plays bit for bit as its float copy", "[voice][int16][int24]")
 {
+    const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
     const std::vector<Scenario> scenarios {
         {InterpolatorKind::Hermite4, 0.0f, false, false, 0, engine::voice::kWholeSample, 0},     // the copy path
         {InterpolatorKind::Hermite4, 0.0f, true, false, 0, engine::voice::kWholeSample, 0},      // reverse copy
@@ -100,11 +116,11 @@ TEST_CASE("voice.int16: a 16-bit sample plays bit for bit as its float copy", "[
     };
     for (const int channels : {1, 2})
     {
-        const Pair pair(40000, channels, static_cast<std::uint32_t>(channels));
+        const Pair pair(40000, channels, static_cast<std::uint32_t>(channels), format);
         for (std::size_t k = 0; k < scenarios.size(); ++k)
         {
-            INFO(channels << " channel(s), scenario " << k);
-            const auto a = play(pair.int16.get(), scenarios[k], 300);
+            INFO("format " << static_cast<int>(format) << ", " << channels << " channel(s), scenario " << k);
+            const auto a = play(pair.packed.get(), scenarios[k], 300);
             const auto b = play(pair.float32.get(), scenarios[k], 300);
             float peak = 0.0f;
             for (const float x : b.mainL)
@@ -115,26 +131,28 @@ TEST_CASE("voice.int16: a 16-bit sample plays bit for bit as its float copy", "[
             CHECK(sameBits(a.tailL, b.tailL));
             CHECK(sameBits(a.tailR, b.tailR));
         }
-        CHECK(pair.int16->refs.load() == 0); // every head released its reference
+        CHECK(pair.packed->refs.load() == 0); // every head released its reference
     }
 }
 
-TEST_CASE("voice.int16: the read head at any step reads the window it needs", "[voice][int16]")
+TEST_CASE("voice.int16: the read head at any step reads the window it needs", "[voice][int16][int24]")
 {
+    const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
     // Direct Head use (the shared core of TrackVoice and PreviewVoice) with steps past the voices' limit: one output
     // frame per pass and more, both directions, every interpolator.
-    const Pair pair(6000, 2, 99);
+    const Pair pair(6000, 2, 99, format);
     for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Sinc16, InterpolatorKind::Linear})
         for (const double rate : {1.0, 0.25, 7.5, 31.0, 700.0})
             for (const bool reverse : {false, true})
             {
-                INFO("kind " << static_cast<int>(kind) << " rate " << rate << " reverse " << reverse);
+                INFO("format " << static_cast<int>(format) << " kind " << static_cast<int>(kind) << " rate " << rate
+                               << " reverse " << reverse);
                 engine::voice::Head h[2];
                 const engine::voice::Region region {0, 0, 6000, false, reverse};
                 std::vector<float> out[2][2];
                 for (int which = 0; which < 2; ++which)
                 {
-                    const auto* b = which == 0 ? pair.int16.get() : pair.float32.get();
+                    const auto* b = which == 0 ? pair.packed.get() : pair.float32.get();
                     engine::voice::beginHead(h[which], b, region, engine::voice::kernels::toFixed(rate), kind);
                     alignas(16) float l[kBlockFrames], r[kBlockFrames], sl[kBlockFrames], sr[kBlockFrames];
                     float* o[2] = {l, r};
@@ -153,15 +171,16 @@ TEST_CASE("voice.int16: the read head at any step reads the window it needs", "[
             }
 }
 
-TEST_CASE("voice.int16: the voices' one sample reader (GRAIN, WAVE tables) reads int16 as its float copy",
-          "[voice][int16][grain]")
+TEST_CASE("voice.int16: the voices' one sample reader (GRAIN, WAVE tables) reads int16 or 24-bit as its float copy",
+          "[voice][int16][int24][grain]")
 {
+    const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
     // readFrames is what the GRAIN cloud and the WAVE table builder read through: signed steps from any position,
     // whole frames at rate ±1 (the copy) included, every interpolator, mono and stereo.
     namespace k = engine::voice::kernels;
     for (const int channels : {1, 2})
     {
-        const Pair pair(8000, channels, 7u + static_cast<std::uint32_t>(channels));
+        const Pair pair(8000, channels, 7u + static_cast<std::uint32_t>(channels), format);
         std::mt19937 rng(42);
         std::uniform_real_distribution<double> at(800.0, 7000.0); // every tap inside the sample at these rates
         for (const auto kind : {InterpolatorKind::Hermite4, InterpolatorKind::Sinc16, InterpolatorKind::Linear})
@@ -170,16 +189,16 @@ TEST_CASE("voice.int16: the voices' one sample reader (GRAIN, WAVE tables) reads
                 {
                     // half the trials on a whole frame (the unpitched copy at rate ±1)
                     const double pos = (trial & 1) != 0 ? std::floor(at(rng)) : at(rng);
-                    INFO("channels " << channels << " kind " << static_cast<int>(kind) << " rate " << rate << " pos "
-                                     << pos);
+                    INFO("format " << static_cast<int>(format) << " channels " << channels << " kind "
+                                   << static_cast<int>(kind) << " rate " << rate << " pos " << pos);
                     constexpr int m = 64; // lint-ok: the reader's block
                     std::vector<float> out[2][2];
                     for (int which = 0; which < 2; ++which)
                     {
                         alignas(16) float l[m] = {}, r[m] = {};
                         float* o[2] = {l, r};
-                        engine::voice::readFrames(which == 0 ? pair.int16.get() : pair.float32.get(), k::toFixed(pos),
-                                                  k::toFixed(rate), kind, o, m);
+                        engine::voice::readFrames(which == 0 ? pair.packed.get() : pair.float32.get(),
+                                                  k::toFixed(pos), k::toFixed(rate), kind, o, m);
                         out[which][0].assign(l, l + m);
                         out[which][1].assign(r, r + m);
                     }
@@ -190,15 +209,18 @@ TEST_CASE("voice.int16: the voices' one sample reader (GRAIN, WAVE tables) reads
     }
 }
 
-TEST_CASE("voice.int16: the BROWSE preview voice plays an int16 buffer as its float copy", "[voice][int16]")
+TEST_CASE("voice.int16: the BROWSE preview voice plays an int16 or 24-bit buffer as its float copy",
+          "[voice][int16][int24]")
 {
-    const Pair pair(9000, 2, 5);
+    const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
+    INFO("format " << static_cast<int>(format));
+    const Pair pair(9000, 2, 5, format);
     std::vector<float> got[2][2];
     for (int which = 0; which < 2; ++which)
     {
         engine::voice::PreviewVoice v;
         v.prepare(kRate);
-        v.install(which == 0 ? pair.int16.get() : pair.float32.get());
+        v.install(which == 0 ? pair.packed.get() : pair.float32.get());
         for (int block = 0; block < 160; ++block)
         {
             alignas(16) float l[kBlockFrames] {}, r[kBlockFrames] {};

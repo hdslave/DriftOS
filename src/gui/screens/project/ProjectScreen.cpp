@@ -99,10 +99,11 @@ void panelTitle(DrawList& dl, const UiContext& ctx, std::string_view title, std:
     dl.fill(kTitle, p.surface2, tk::radiusM);
     dl.fill({kTitle.x, kTitle.y + kTitle.h - 8, kTitle.w, 8}, p.surface2);
     draw::hline(dl, kTitle.x, kTitle.x + kTitle.w, kTitle.y + kTitle.h, p.border);
-    dl.text(kTitle.x + 24, kTitle.y + kTitle.h / 2, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title,
-            p.text1, title);
+    dl.text(kTitle.x + 24, CapMid{kTitle.y + kTitle.h / 2}, Align::Left,
+            p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, title);
     if (! right.empty())
-        dl.text(kTitle.x + kTitle.w - 24, kTitle.y + kTitle.h / 2, Align::Right, TextStyleId::Body, p.text2, right);
+        dl.text(kTitle.x + kTitle.w - 24, CapMid{kTitle.y + kTitle.h / 2}, Align::Right, TextStyleId::Body, p.text2,
+                right);
 }
 
 // The name dialog of project.md "SAVE AS and name dialogs".
@@ -149,27 +150,60 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
         });
 }
 
+// A save to `target` as `name`: asks REPLACE first when that place has a project of that name.
+void saveChecked(ScreenHost& shell, SaveTarget target, const std::string& name)
+{
+    if (projectSource(&shell).wouldReplace(target, name))
+    {
+        message(shell, glyph::Kind::Caution, target == SaveTarget::Save ? "SAVE" : "SAVE AS",
+                {"Replace the existing project " + name + "?"},
+                {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
+                [&shell, target, name](int b)
+                {
+                    if (b == 1)
+                        runSave(shell, target, name);
+                });
+        return;
+    }
+    runSave(shell, target, name);
+}
+
+// SAVE TO USB: no stick says why, one stick saves there, several ask which one first.
+void saveToUsb(ScreenHost& shell, const std::string& name)
+{
+    auto& src = projectSource(&shell);
+    std::string why;
+    auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why));
+    if (places->empty())
+        return error(shell, why);
+    if (places->size() == 1)
+    {
+        src.chooseUsbTarget(0);
+        return saveChecked(shell, SaveTarget::SaveTo, name);
+    }
+    ListRequest r;
+    r.title = "SAVE TO";
+    for (std::size_t i = 0; i < places->size(); ++i)
+        r.items.push_back({.label = (*places)[i], .value = static_cast<int>(i)});
+    r.current = 0;
+    r.onChoose = [&shell, name, places](int index, const ListItem&) // `places` keeps the labels alive
+    {
+        projectSource(&shell).chooseUsbTarget(index);
+        saveChecked(shell, SaveTarget::SaveTo, name);
+    };
+    shell.showList(std::move(r));
+}
+
 void saveAs(ScreenHost& shell, std::string proposal)
 {
     nameDialog(shell, "SAVE AS", "Save current PROJECT as:", std::move(proposal),
                {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}, {"SAVE TO USB", ButtonStyle::Plain}},
                [&shell](int button, std::string name)
                {
-                   if (button == 0)
-                       return;
-                   const auto target = button == 2 ? SaveTarget::SaveTo : SaveTarget::SaveAs;
-                   if (projectSource(&shell).exists(name) && name != projectSource(&shell).currentName())
-                   {
-                       message(shell, glyph::Kind::Caution, "SAVE AS", {"Replace the existing project " + name + "?"},
-                               {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
-                               [&shell, target, name](int b)
-                               {
-                                   if (b == 1)
-                                       runSave(shell, target, name);
-                               });
-                       return;
-                   }
-                   runSave(shell, target, name);
+                   if (button == 2)
+                       saveToUsb(shell, name);
+                   else if (button == 1)
+                       saveChecked(shell, SaveTarget::SaveAs, name);
                });
 }
 
@@ -219,7 +253,7 @@ void save(ScreenHost& shell)
                    [&shell](int button, std::string name)
                    {
                        if (button == 1)
-                           runSave(shell, SaveTarget::Save, name);
+                           saveChecked(shell, SaveTarget::Save, name);
                    });
         return;
     }
@@ -381,7 +415,7 @@ public:
         if (deleting_) // reference projects (INTERNAL / USB .prj) are read-only: never offered for deletion
             rows_.erase(std::remove_if(rows_.begin(), rows_.end(), [](const ProjectEntry& r) { return r.foreign; }),
                         rows_.end());
-        current_ = projectSource(shell_).currentName();
+        current_ = projectSource(shell_).currentPath();
         focus_ = std::clamp(focus_, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
         if (deleting_)
             skipDisabled(1);
@@ -401,11 +435,12 @@ public:
                    summary_.view());
         dl.fill({16, 200, 1248, 48}, p.surface3);
         const auto caption = p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption;
-        dl.text(56, 224, Align::Left, caption, byName ? p.text1 : p.text2, byName ? "NAME \xE2\x8C\x84" : "NAME");
-        dl.text(716, 224, Align::Left, caption, byName ? p.text2 : p.text1,
+        dl.text(56, CapMid{224}, Align::Left, caption, byName ? p.text1 : p.text2,
+                byName ? "NAME \xE2\x8C\x84" : "NAME");
+        dl.text(716, CapMid{224}, Align::Left, caption, byName ? p.text2 : p.text1,
                 byName ? "MODIFIED" : "MODIFIED \xE2\x8C\x84");
-        dl.text(956, 224, Align::Left, caption, p.text2, "SCENES");
-        dl.text(1116, 224, Align::Left, caption, p.text2, "LOCATION");
+        dl.text(956, CapMid{224}, Align::Left, caption, p.text2, "SCENES");
+        dl.text(1116, CapMid{224}, Align::Left, caption, p.text2, "LOCATION");
         if (rows_.empty())
         {
             dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text3,
@@ -419,7 +454,7 @@ public:
             const auto& r = rows_[static_cast<std::size_t>(i)];
             const float y = 248 + kRowH * static_cast<float>(i - first_);
             const bool focused = i == focus_;
-            const bool open = r.name == current_ && ! r.foreign;
+            const bool open = isOpen(r);
             const bool disabled = deleting_ && open;
             dl.fill({16, y, 1248, kRowH}, (i - first_) % 2 == 0 ? p.surface2 : p.surface1);
             if (focused)
@@ -439,25 +474,26 @@ public:
                 const float openWidth = open ? ctx.measure(TextStyleId::Body, openLabel) + 16 : 0;
                 name = TrackTile::middleTruncate(name, 716 - 56 - 16 - openWidth, style, ctx.measure, fit, sizeof fit);
             }
-            dl.text(56, cy, Align::Left, style, disabled ? p.text3 : (open ? p.accent : p.text1), name);
+            dl.text(56, CapMid{cy}, Align::Left, style, disabled ? p.text3 : (open ? p.accent : p.text1), name);
             if (open)
             {
                 const float w = ctx.measure ? ctx.measure(style, name) : 9.0f * static_cast<float>(name.size());
-                dl.text(56 + w + 16, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent, openLabel);
+                dl.text(56 + w + 16, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent,
+                        openLabel);
             }
-            dl.text(716, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, r.modified);
+            dl.text(716, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, r.modified);
             scenes_.format("%d", r.scenes);
-            dl.text(956, cy, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, scenes_.view());
+            dl.text(956, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, scenes_.view());
             if (r.external || r.v1)
             {
                 const std::string_view badge =
                     r.location.empty() ? std::string_view("USB") : std::string_view(r.location);
                 const float w = std::max(48.0f, (ctx.measure ? ctx.measure(TextStyleId::Caption, badge) : 24.0f) + 16);
                 dl.fill({1116, y + 11, w, 22}, p.surface3, tk::radiusXs);
-                dl.text(1116 + w / 2, y + 23, Align::Centre, TextStyleId::Caption, p.text1, badge);
+                dl.text(1116 + w / 2, CapMid{y + 22}, Align::Centre, TextStyleId::Caption, p.text1, badge);
             }
             else
-                dl.text(1116, cy, Align::Left, TextStyleId::Body, p.text3, "Internal");
+                dl.text(1116, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, "Internal");
         }
         // Scrollbar (UID-904): thumb over a 300 lpx track at x 1256.
         const float frac = std::min(1.0f, static_cast<float>(kVisible) / static_cast<float>(rows_.size()));
@@ -511,10 +547,14 @@ public:
     }
 
 private:
+    bool isOpen(const ProjectEntry& entry) const
+    {
+        return ! current_.empty() && entry.path == current_ && ! entry.foreign;
+    }
     bool disabled(int i) const
     {
         return deleting_ && i >= 0 && i < static_cast<int>(rows_.size()) &&
-               rows_[static_cast<std::size_t>(i)].name == current_ && ! rows_[static_cast<std::size_t>(i)].foreign;
+               isOpen(rows_[static_cast<std::size_t>(i)]);
     }
     void skipDisabled(int dir)
     {
@@ -660,7 +700,7 @@ private:
         r.items = {{"OPEN", {}, {}, 0},
                    {"RENAME\xE2\x80\xA6", {}, {}, 1, writable},
                    {"DUPLICATE", {}, {}, 2, writable},
-                   {"DELETE\xE2\x80\xA6", {}, {}, 3, writable && entry.name != current_}};
+                   {"DELETE\xE2\x80\xA6", {}, {}, 3, writable && ! isOpen(entry)}};
         r.onChoose = [this, entry](int, const ListItem& item)
         {
             auto& shell = *shell_;

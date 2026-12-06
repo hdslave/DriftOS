@@ -8,6 +8,7 @@
 #include "services/library/Decoder.h"
 #include "services/library/TrackSamples.h"
 #include "services/library/Workers.h"
+#include "services/store/AtomicWriter.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -696,4 +697,40 @@ TEST_CASE("lib.pool: a 16-bit sample's overview equals its float reading's, mean
         CHECK(a.levels[n].power == b.levels[n].power);
         CHECK(a.levels[n].power[0] > 0.0f);
     }
+}
+
+TEST_CASE("lib.pool: a bundled sample load in the save gap retries after commit",
+          "[library][pool][store]")
+{
+    Fixture f;
+    const auto bundle = f.roots().bundle;
+    writeSample(bundle / "samples/x.wav");
+    auto project = projectWith({{0, model::SampleRef {"x", "$Bundle/x.wav", "x", {}}}});
+    services::store::AtomicWriter writer(bundle, services::store::AtomicWriter::Mode::Posix);
+    REQUIRE(writer.writeFile("marker.txt", "new").ok());
+    REQUIRE(writer.carryOver(bundle).ok());
+    bool sawGap = false, resultSeen = false;
+    writer.setFaultHook([&](services::store::AtomicWriter::Step step) {
+        if (step != services::store::AtomicWriter::Step::Install)
+            return services::store::AtomicWriter::Fault::None;
+        REQUIRE_FALSE(fs::exists(bundle));
+        sawGap = true;
+        f.tracks.sync(*project, sc(0), tr(0), 44100,
+                      [&](SceneIndex, TrackIndex, base::Result<SampleHandle> r, const LoadInfo&) {
+                          CHECK_FALSE(r.ok());
+                          resultSeen = true;
+                      });
+        f.workers.drain();
+        return services::store::AtomicWriter::Fault::None;
+    });
+    REQUIRE(writer.commit().ok());
+    CHECK(sawGap);
+    CHECK(resultSeen);
+    CHECK(fs::is_regular_file(bundle / "samples/x.wav"));
+    CHECK(f.tracks.current(sc(0), tr(0)) == nullptr);
+    CHECK_FALSE(f.tracks.error(sc(0), tr(0)).empty());
+    f.tracks.retryBundleLoads(*project, 44100);
+    f.workers.drain();
+    CHECK(f.tracks.current(sc(0), tr(0)) != nullptr);
+    CHECK(f.tracks.error(sc(0), tr(0)).empty());
 }

@@ -8,6 +8,7 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
 
 [Releases](https://github.com/hdslave/hdslaveOS-SP16/releases) ·
+[USB flash drive setup](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md) ·
 [Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md)
 
@@ -50,6 +51,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
   priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
   settings. Bypassing or removing all controllers returns the filter to those settings.
+- **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in FX1, FX2, FX3, SEND and MASTER with
+  factory presets. The shifter and resonator are also available in XY FX.
+- **PING PONG DELAY** is available in FX1, FX2, FX3, SEND and MASTER. Its repeats alternate stereo sides in
+  PING PONG or CROSS mode. It includes tempo sync, feedback, hi and lo cuts, width, mix and four factory presets.
+- **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
+  If those channels are unavailable, the track uses its internal OUT ASSIGN.
+- **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
+  projects with the stick’s label.
 - **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
   MIDI CC 110–115 control FX3. Incoming channel and poly pressure on held MIDI notes feed the track's aftertouch routes.
 - **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero
@@ -93,12 +102,21 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   lane of a HOME tile's track in the pattern, a MIXER strip's VOLUME lane (else PAN, else SEND), an OUTPUT SETTING
   strip's VOLUME lane (else PAN). RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with
   ON / OFF, CLEAR and CLEAR ALL, each one undo step; during a recording pass they join the pass, which SHIFT + REC
-  undoes as one. A new TRACK TYPE drops the track's lanes in that scene.
+  undoes as one. Recording into a lane that is OFF turns it ON; with UTILITY › PLAYBACK › SEQUENCE › REC INTO OFF
+  LANE at LEAVE OFF it stays OFF and keeps what you recorded for when you turn it ON. A new TRACK TYPE drops the
+  track's lanes in that scene.
 - **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
   PATTERN works the same on every page: the first press shows LENGTH, the second TRACK LENGTH, and BACK leaves. A
   pattern still ends on its own length; each track wraps on its own. Saved in native projects.
+- **PATTERN CHAIN** after tristantinus's SP-16 APP: in PATTERN mode, hold a pattern key and press another. The
+  patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
+  stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. SHIFT + a pattern key keeps the
+  chain: that pattern plays next, at the end of the current one (at once when stopped), and its key blinks until
+  then. One of the chain goes on from there; one outside it plays once, then the chain resumes with the entry after
+  the one that was playing. A single pattern key, a switch from SCENE MANAGER or MIDI, another scene or opening a
+  project ends the chain, stopped or playing. Song mode does not take a chain, as it takes no pattern switch.
 - **FOLLOW ACTIONS** from tristantinus's SP-16 APP, ported with the author's permission: after COUNT plays, with
   CHANCE, a scene, a pattern or a single track moves on by NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO; scenes and
   patterns can also STOP. In SCENE MANAGER, hold SHIFT on the PATTERN tab to edit the focused scene's or pattern's rule
@@ -129,8 +147,26 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
   length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
   SHIFT + REC undoes the take. Mutes, STOP SOUND and solo silence live keys too, and a key's note-off always reaches the
-  note it started. A CC or key that a synth echoes straight back is ignored, and CHANNEL MAPPING (MIDI IN) shows "TRACK
-  n SENDS HERE" when a track listens where a MIDI track sends.
+  note it started. A CC or key that a synth echoes straight back is ignored. A key you let go and play again at the same
+  velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
+  that press back past its release. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a
+  MIDI track sends.
+- **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127 at
+  their velocity, pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
+  transport stopped or playing. Enable the keyboard's input in **MIDI PORTS** and give it the **INSTRUMENT** role
+  under **CONTROLLERS**. In **UTILITY → MIDI → PROJECT SETTING (MIDI IN)** turn **NOTE/CC** on and set the track's
+  **CHANNEL MAPPING** to the keyboard's channel: track 1 defaults to channel 1, track 2 to channel 2, and so on, and
+  OFF stops it. The instrument decides how many voices sound. On such a channel notes 0–15 trigger no track and CC0 /
+  CC32 select no scene or pattern; a SAMPLE, MIDI or AS-1 track on the same channel still gets its own notes. A held
+  key keeps playing through a scene switch until you let go, and the sustain pedal is lifted on the instrument you
+  leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
+- **Notes on PLUGIN tracks.** A PLUGIN track's steps play notes the way a MIDI track's do: NOTE, up to three more
+  above it (NOTE2–4) and LENGTH. Set them for the track on the **NOTE** card of its TRACK MENU, and for one step by
+  holding the step and turning the knob. A step always plays at its own velocity, and the track's NOTE (60 by default)
+  is the root for its steps, pads and keys. With REC on, the keys you play on a step are recorded as its chord, with
+  the loudest velocity and the length you held them; a pad played in SCALE pad mode is recorded with its note. The
+  notes a MIDI file import writes on the track's steps play too. NOTE2–4 play on pads as well; a MIDI IN key plays
+  alone.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
@@ -147,10 +183,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   FRAME SIZE can be step-locked and chosen as an LFO, envelope or aftertouch destination. The waveform shows the live
   grains, or the frame WAVE is playing. Both modes are saved in native projects; a stock export plays them as TIME
   STRETCH OFF.
-- **16-bit sample memory** (the idea from tristantinus's SP-16 APP): mono and stereo 8- and 16-bit WAV, AIFF and FLAC
-  files at the project's sample rate stay 16-bit in memory. They use half the RAM and sound bit for bit as before.
-  Playback, GRAIN and WAVE, CHOP, waveforms, render, preview and sample edits all read them. 24-bit, float, MP3,
-  resampled and multichannel files stay float. The memory meter shows the smaller size.
+- **16- and 24-bit sample memory** (the idea from tristantinus's SP-16 APP): mono and stereo 8- and 16-bit WAV, AIFF
+  and FLAC files at the project's sample rate stay 16-bit in memory, and 24-bit ones stay 24-bit. They use half (16-bit)
+  or three quarters (24-bit) of the RAM and sound bit for bit as before. Playback, GRAIN and WAVE, CHOP, waveforms,
+  render, preview and sample edits all read them. 32-bit, float, MP3, resampled and multichannel files stay float. The
+  memory meter shows the smaller size.
 - **Slice 1 can start later** (the idea from tristantinus's SP-16 APP): in SET SLICE, select slice 1 and turn knob 3
   START to skip silence or a count-in. A detent moves 1/128 of the sample; SHIFT moves one frame. GRID SLICE keeps
   the moved start and divides only what follows. Pads and slice step locks play from it. Native projects keep it, and
@@ -180,6 +217,23 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
+- **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
+  track's sample name or the effect or plug-in on a TRACK MENU card, scrolls after a short hold, while the FX1, FX2,
+  FX3 or PLUGIN caption before it stays put. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
+  their start.
+- **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's SP-16 APP): ON TOUCH, the default, makes the
+  header keys, the side buttons and a message's buttons act as soon as you touch them. ON RELEASE lights them on the
+  touch and acts when you lift your finger on the same button, as the stock firmware does; sliding off before lifting
+  cancels. Screens, lists, tiles and drags respond to the touch either way.
+- **PREVIEW MONITOR** (BROWSE › SETTING, from tristantinus's SP-16 APP): MASTER + HEADPHONES, the default, or
+  HEADPHONES to hear the preview only in the headphones, so it never reaches MAIN or a resample. Without a headphone
+  output (the desktop builds) the preview plays on MAIN either way. PREVIEW MONITOR and PREVIEW VOLUME are kept after a
+  power-off, and FILES uses the same choices (its PREVIEW SETTING).
+- **1.60 LFO speed and volume knob** (measured on the stock firmware by tristantinus for SP-16 APP): a free-running
+  LFO's SPEED runs as on 1.60, where a higher value is slower: 16 Hz at 0, about 2 Hz at 21 (the default) and one cycle
+  in 16 s at 127. Projects keep their SPEED values, so an LFO set earlier now plays at the 1.60 rate. The MAIN VOLUME
+  knob sets PHONES and OUT 3-8 on 1.60's curve: about −7 dB at three quarters, −14 dB at half, −25 dB at a quarter and
+  −44 dB just above the stop. MAIN itself only goes silent at the stop.
 - **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's SP-16 APP): choose 7 DAYS or 30 DAYS to
   delete older Trash entries for good each time FILES opens. This covers the library and every writable volume, skips
   read-only ones, and never runs while the clock is unset.
@@ -236,8 +290,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **Shutdown through the boot menu**: rear POWER saves the open project for the next start, checks the writes, and
   lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
-- **VHS launch transition**: the optional VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
-  when the sampler's first frame is ready. [Install the VHS boot menu](#run-on-the-sp-16).
+- **VHS launch transition**: the VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
+  when the sampler's first frame is ready. The stick package installs it. [Set up a stick](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
   unit build and its stick package.
 
@@ -258,16 +312,24 @@ The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Download the [0.0.2 stick ZIP with Slink 0.9.21 and Reverie 0.4.4-sp16.23](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-0.0.2-stick-slink-0.9.21.zip).
-For the VHS transition, take `autoexec.bin` from the optional `hdslaveos-sp16-vhs-bootmenu.zip` when listed among
-the release assets. The regular menu with the power-off handoff is available from
-[Boot menu v1.3.0 and later](https://github.com/freesp16/bootmenu/releases).
-Put the chosen `autoexec.bin` at the root of a FAT32 USB stick, then unzip the stick package there. For an app-only
-install, use the release's `hdslaveos-sp16` executable in place of the stick ZIP.
+To install hdslaveOS-SP16 alongside freesp16, LiveSP16 or Track16 on one stick, see the
+[shared USB flash drive setup guide](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md). It explains FAT32 formatting, the boot menu,
+app downloads, folder layout, plug-ins and safe updates.
+
+Download the stick ZIP from the [latest release](https://github.com/hdslave/hdslaveOS-SP16/releases/latest)
+and unzip it at the root of a FAT32 USB stick. Starting with 0.0.3, the ZIP also installs the VHS boot menu as
+`autoexec.bin`. A blank stick then needs nothing else, and the launch transition plays with no setting. With a 0.0.2
+stick ZIP, also copy `autoexec.bin` from
+[`hdslaveos-sp16-vhs-bootmenu.zip`](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-vhs-bootmenu.zip) to the stick root.
+
+To keep a boot menu that is already on a stick, skip `autoexec.bin` when unzipping. The transition plays only with
+the VHS boot menu, and rear POWER shutdown needs
+[Boot menu v1.3.0 or later](https://github.com/freesp16/bootmenu/releases). For an app-only update, use the
+release's `hdslaveos-sp16` executable in place of the stick ZIP.
 
 ```text
 USB stick/
-├── autoexec.bin
+├── autoexec.bin               the VHS boot menu
 ├── hdslaveos-sp16
 ├── hdslaveos-sp16.conf        optional boot-menu settings
 ├── hdslaveos-sp16-data/
@@ -307,9 +369,10 @@ those shared locations.
 
 ### Experimental DSP helper
 
-The SP-16 internal audio path can use core 3 for built-in track rendering. To try it, add
-`dsp_threads=1` to `hdslaveos-sp16.conf` and relaunch the app. The default is `dsp_threads=0`.
-The helper starts only when the audio and helper threads get their separate cores and real-time
+On the SP-16, the track render helper defaults to on when its DSP role is pinned. Set `dsp_threads=0`
+to render on one core. To try the experimental cost-based split on internal audio, set `dsp_threads=1`
+and `dsp_adaptive=1` in `hdslaveos-sp16.conf` and relaunch the app.
+The adaptive split activates only when the audio and helper threads get their separate cores and real-time
 priorities. Hosted plug-ins, the analog filter track, SEND, and MASTER run on the audio thread.
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
@@ -323,10 +386,10 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.1](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.1) | Percussion synth |
-| Cortex Filter | [0.3.7](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.7) | Stereo filter effect |
-| Reverie | [0.4.4-sp16.23](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.23) | Pad and chord synth |
-| Slink | [0.9.21](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.21) | Acid bass synth and step sequencer |
+| Anvil | [0.11.4](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.4) | Percussion synth |
+| Cortex Filter | [0.3.9](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.9) | Stereo filter effect |
+| Reverie | [0.4.4-sp16.24](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.24) | Pad and chord synth |
+| Slink | [0.9.23](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.23) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
 in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.
@@ -398,7 +461,7 @@ debug info.
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 11, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
-the exact tagged source archive, and SHA-256 checksums.
+the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 
 ### Desktop settings
 

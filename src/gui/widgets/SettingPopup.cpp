@@ -233,7 +233,7 @@ void SettingPopup::build(DrawList& dl, const UiContext& ctx) const
         if (f) // focused value cell: a second accent-weak layer, the value in text-1 and a › (kit_track setting_popup)
         {
             dl.fill({b.x + half, rr.y, half, L::rowH}, p.accentWeak);
-            dl.text(b.x + half + tk::space[5], rr.y + L::rowH / 2, Align::Left,
+            dl.text(b.x + half + tk::space[5], CapMid{rr.y + L::rowH / 2}, Align::Left,
                     editing_ ? TextStyleId::BodyStrong : TextStyleId::Body, p.text1, valueText(r, buf, sizeof buf));
             if (editing_)
             {

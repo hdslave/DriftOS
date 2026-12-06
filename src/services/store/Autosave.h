@@ -63,7 +63,9 @@ public:
     base::Result<void> writeBlocking();    // waits for a write in flight, then writes on the caller if needed
     void waitForWrite();                    // finish the current write, keeping pending edits
     void refreshBase();                     // a maintenance edit changed the saved bundle
-    void onSaved();                        // the user saved the bundle: the copy is stale
+    // The user saved the bundle: the copy is stale. `since`: chunks edited after the save's snapshot (a background
+    // save), still unsaved, so the next copy holds them.
+    void onSaved(const edit::DirtyChunks& since = {});
 
     bool busy() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }

@@ -138,10 +138,29 @@ std::string ExtAudioHost::routingText() const
     static_assert(std::size(kPortNames) == engine::kPorts);
     std::string out;
     const auto add = [&](std::string part) { out += (out.empty() ? "" : " \xC2\xB7 ") + part; };
-    for (int p = 0; p < engine::kPorts; ++p)
-        for (const auto& d : manager_->routing().outputsOf(st->id, static_cast<engine::OutPort>(p), st->outputs))
-            add(std::string(kPortNames[p]) + " " + std::to_string(d.chL) +
-                (d.chR > 0 ? "/" + std::to_string(d.chR) : std::string {}));
+    const auto route =
+        manager_->routing().routeFor(st->id, true, usbMask_, st->inputs, st->outputs, directAssignments_);
+    std::string direct;
+    for (int c = 0; c < st->outputs && c < audio::bridge::kMaxDeviceChannels; ++c)
+    {
+        const int output = route.outputs[static_cast<std::size_t>(c)].engineOutput;
+        if (output >= engine::kDirectFirst)
+        {
+            direct += (direct.empty() ? "TRACKS " : ", ") + std::to_string(c + 1);
+        }
+        else if (output >= 0)
+        {
+            const auto name = kPortNames[output / 2];
+            const bool pair = output % 2 == 0 && c + 1 < st->outputs && c + 1 < audio::bridge::kMaxDeviceChannels &&
+                              route.outputs[static_cast<std::size_t>(c + 1)].engineOutput == output + 1;
+            std::string line = std::string(name) + " " + std::to_string(c + 1);
+            if (pair)
+                line += "/" + std::to_string(++c + 1);
+            add(std::move(line));
+        }
+    }
+    if (! direct.empty())
+        add(std::move(direct));
     // The USB inputs the project uses, as ranges ("IN 1-2, 5").
     std::string in;
     for (int u = 0; u < audio::kEngineUsbInputs; ++u)
@@ -195,6 +214,17 @@ void ExtAudioHost::frame(double nowMs)
     const auto tapSource = static_cast<int>(std::lround(settings_.get("sync.audioSource", 0)));
     usbMask_ = (bus_ != nullptr ? usbInputsOf(bus_->project()) : 0) | extra_ | usbInputsOf(tapSource);
     manager_->setUsbInputMask(usbMask_);
+    std::uint16_t direct = 0;
+    if (bus_ != nullptr)
+        for (const auto& scene : bus_->project().scenes)
+            for (const auto& track : scene.tracks)
+            {
+                const int assignment = static_cast<int>(track.directOut);
+                if (assignment > 0 && assignment <= static_cast<int>(model::DirectOut::Ch8))
+                    direct = static_cast<std::uint16_t>(direct | (1u << assignment));
+            }
+    directAssignments_ = direct;
+    manager_->setUsbDirectAssignments(directAssignments_);
     if (change == lastChange_ && nowMs - lastPollMs_ < kPollMs)
         return;
     lastChange_ = change;

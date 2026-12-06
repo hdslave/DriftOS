@@ -110,10 +110,10 @@ public:
         // Header.
         header_.format("TRACK %d", t);
         dl.fill({16, 152, 104, 48}, colour, tk::radiusS);
-        dl.text(68, 176, Align::Centre, TextStyleId::Label, p.onAccent, header_.view());
-        dl.text(136, 176, Align::Left, TextStyleId::Title, p.text1, "MOTION");
+        dl.text(68, CapMid{176}, Align::Centre, TextStyleId::Label, p.onAccent, header_.view());
+        dl.text(136, CapMid{176}, Align::Left, TextStyleId::Title, p.text1, "MOTION");
         info_.format("SCENE %02d \xC2\xB7 PATTERN %02d \xC2\xB7 %d STEPS", st.scene, st.pattern, length_);
-        dl.text(296, 176, Align::Left, TextStyleId::Caption, p.text2, info_.view());
+        dl.text(296, CapMid{176}, Align::Left, TextStyleId::Caption, p.text2, info_.view());
         const bool rec = trackFlag(h, "track.motionRec", t);
         Toggle::draw(dl, ctx, kRecToggle, {{}, rec, false, false, focus_ == kRecItem, p.rec});
         dl.text(kRecToggle.x + kRecToggle.w / 2, kRecToggle.y + 26, Align::Centre, TextStyleId::Label, p.text1,
@@ -151,7 +151,7 @@ public:
         if (laneCount_ > kVisibleLanes)
         {
             scroll_.format("%d\xE2\x80\x93%d / %d", top_ + 1, std::min(laneCount_, top_ + kVisibleLanes), laneCount_);
-            dl.text(1040, 176, Align::Right, TextStyleId::Caption, p.text3, scroll_.view());
+            dl.text(1040, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, scroll_.view());
         }
 
         // Buttons.
@@ -627,7 +627,7 @@ private:
             char buf[24];
             const int n = spec.formatValue(valueAt(spec, y01), buf, sizeof buf);
             scaleText_[static_cast<std::size_t>(k)].format("%.*s", std::max(0, n), buf);
-            dl.text(plot.x - 12, plot.bottom() - y01 * plot.h, Align::Right, TextStyleId::Caption, p.text2,
+            dl.text(plot.x - 12, CapMid{plot.bottom() - y01 * plot.h}, Align::Right, TextStyleId::Caption, p.text2,
                     scaleText_[static_cast<std::size_t>(k)].view());
         }
         // Step numbers: every step up to one bar, else every 4th (the beats).
@@ -635,7 +635,7 @@ private:
         for (int s = 0; s < length_; s += every)
         {
             stepNumbers_[static_cast<std::size_t>(s)].format("%d", s + 1);
-            dl.text(stepX(plot, s), plot.bottom() + kZoomStepsH / 2, Align::Centre, TextStyleId::Caption,
+            dl.text(stepX(plot, s), CapMid{plot.bottom() + kZoomStepsH / 2}, Align::Centre, TextStyleId::Caption,
                     s == cursor_ ? p.text1 : p.text3, stepNumbers_[static_cast<std::size_t>(s)].view());
         }
         drawPlot(dl, ctx, plot, i, colour, true, true);

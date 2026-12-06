@@ -90,8 +90,8 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
         if (tr.type != model::TrackType::Sample)
             return;
         const auto& spec = params::spec(params::ParamId::PlaybackPitch);
-        const double cents =
-            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents);
+        const auto cents = static_cast<double>(
+            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents));
         fn(spec.key, spec.clamp(ownValue(p, scene, track, spec) + cents / kCentsPerSemitone));
         return;
     }
@@ -109,7 +109,7 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
         if (spec->key.starts_with("midi.") != noteOut(tr.type) || (noteOut(tr.type) && ! midiRowOn(p, scope, spec->key)))
             continue; // a MIDI row on a MIDI / AS-1 track (ACTIVE), the rest on the others
         const float v01 = model::ribbon::userValue(s.position, static_cast<float>(item.bottom), static_cast<float>(item.top));
-        fn(spec->key, spec->clamp(spec->fromNormalised(v01)));
+        fn(spec->key, spec->clamp(spec->fromNormalised(static_cast<double>(v01))));
     }
 }
 } // namespace
@@ -158,11 +158,36 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     if (e.origin == engine::EngineEvent::kOriginMidi &&
         (track.type == model::TrackType::Midi || track.type == model::TrackType::As1))
         return recordKey(e, s.value(), p.value());
+    // A PLUGIN track's steps play their NOTE … NOTE4: a MIDI IN key is recorded as on a MIDI track (a key sounds
+    // alone, so the step's chord is the keys played on it).
+    const bool plugin = track.type == model::TrackType::Plugin;
+    if (plugin && e.origin == engine::EngineEvent::kOriginMidi)
+        return recordKey(e, s.value(), p.value());
+    // … and a pad played at a pitch (SCALE pad mode) is recorded with that pitch as the step's NOTE. The pad sounded
+    // the track's chord on it (NOTE2–4): the step plays that too once it has no NOTE2–4 of its own.
+    std::optional<double> padNote;
+    if (plugin && e.pitched)
+    {
+        const auto scope = base::Scope::ofTrack(s, t);
+        const auto& project = bus_.project();
+        const double trackNote = params::get(project, params::ParamId::MidiNote, scope).value_or(kDefaultNote);
+        const auto& note = params::spec(params::ParamId::MidiNote);
+        padNote = trackNote + e.semitones - params::get(project, params::ParamId::SeqTranspose, scope).value_or(0.0);
+        if (*padNote < note.minValue || *padNote > note.maxValue)
+            return true; // a NOTE a step cannot hold: the pad played live, but a step would play another
+    }
     model::StepCell cell;
     cell.trig = model::Trig::Full;
     cell.velocity = static_cast<std::uint8_t>(std::clamp<int>(e.value, 1, 127)); // lint-ok: the MIDI velocity range
     cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset24, -kMaxOffset, kMaxOffset));
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
+    if (padNote)
+    {
+        bus_.execute(
+            std::make_unique<edit::SetStepLock>(at, model::LockSlot::MidiNote, edit::SetStepLock::Lock {*padNote}));
+        for (std::size_t i = 1; i < kChordSlots.size(); ++i)
+            bus_.execute(std::make_unique<edit::SetStepLock>(at, kChordSlots[i], std::nullopt));
+    }
     if (e.pitched && track.type == model::TrackType::Sample)
     {
         const auto base = params::get(bus_.project(), params::ParamId::PlaybackPitch, base::Scope::ofTrack(s, t));
@@ -182,7 +207,8 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     const auto& project = bus_.project();
     const auto scope = base::Scope::ofTrack(s, t);
     const auto& sc = project.scenes[static_cast<std::size_t>(scene)];
-    const bool mono = sc.tracks[static_cast<std::size_t>(t.value())].type == model::TrackType::As1;
+    const auto type = sc.tracks[static_cast<std::size_t>(t.value())].type;
+    const bool mono = type == model::TrackType::As1;
     // The NOTE that replays the key as heard: the track's NOTE + the key's semitones (a live key is not transposed),
     // less the TRANSPOSE that playback adds to steps.
     const double heard = params::get(project, params::ParamId::MidiNote, scope).value_or(kDefaultNote) + e.semitones;
@@ -248,11 +274,53 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     lock(kChordSlots[0], sorted[0]);
     for (std::size_t i = 1; ! mono && i < kChordSlots.size(); ++i)
         lock(kChordSlots[i], static_cast<int>(i) < c.count ? sorted[i] - sorted[0] : 0); // 0 = OFF
-    lock(model::LockSlot::MidiVelocity, loudest);
+    if (type != model::TrackType::Plugin) // a PLUGIN step plays at its own velocity (the cell's): no lock over it
+        lock(model::LockSlot::MidiVelocity, loudest);
     if (fresh) // the step's old LENGTH is not this take's: the key's own comes with its release
         lock(model::LockSlot::MidiLength, std::nullopt);
     ++recorded_;
     return true;
+}
+
+void Recorder::exchangeTracks(int scene, int a, int b, bool engineMoved)
+{
+    if (a == b)
+        return;
+    const auto moved = [&](int& track) { track = track == a ? b : track == b ? a : track; };
+    const auto resend = [&](bool on) {
+        if (engineMoved)
+            return;
+        for (const auto& m : moves_)
+            if (m.scene == scene && (m.track == a || m.track == b) && onLive)
+                onLive(m.scene, m.track, m.key, on);
+        for (const auto& o : takeOvers_)
+            if (o.scene == scene && (o.track == a || o.track == b) && onTakeOver)
+                onTakeOver(o.scene, o.track, o.key, on);
+    };
+    resend(false);
+    for (auto& m : moves_)
+        if (m.scene == scene)
+            moved(m.track);
+    for (auto& o : takeOvers_)
+        if (o.scene == scene)
+            moved(o.track);
+    resend(true);
+    for (auto& w : waiting_)
+        if (w.scene == scene)
+            moved(w.track);
+    for (auto* lanes : {&stripLanes_, &stripNow_})
+        for (auto& l : *lanes)
+            if (l.scene == scene)
+                moved(l.track);
+    std::map<StepKey, Chord> chords;
+    for (auto& [k, c] : chords_)
+    {
+        auto [s, p, t, step] = k;
+        if (s == scene)
+            moved(t);
+        chords.emplace(StepKey {s, p, t, step}, c);
+    }
+    chords_ = std::move(chords);
 }
 
 bool Recorder::recordLength(const engine::EngineEvent& e)
@@ -293,7 +361,9 @@ bool Recorder::motionRecordable(int scene, int track, std::string_view key) cons
 
 bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view key, double step, double value)
 {
-    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value);
+    if (key.starts_with("midi.") && ! domain::motionRecordable(bus_.project(), scene, track, key))
+        return false; // a move or strip hold of a MIDI row that goes on after a new TRACK TYPE (or the row's ACTIVE off)
+    auto command = scenes::recordMotionPoint(bus_.project(), scene, pattern, track, key, step, value, offLaneOn_);
     if (! command)
         return false;
     begin();
@@ -303,7 +373,7 @@ bool Recorder::recordMotion(int scene, int pattern, int track, std::string_view 
 bool Recorder::where(const MotionClock& c, Where& w) const
 {
     if (c.scene < 0 || c.scene >= base::kScenes || c.pattern < 0 || c.pattern >= base::kPatterns ||
-        ! std::isfinite(c.heardPpq) || ! std::isfinite(c.patternStartPpq) || c.heardPpq < 0.0)
+        ! std::isfinite(c.heardPpq) || ! std::isfinite(c.patternStartPpq) || c.heardPpq < 0.0 || c.beforeRun())
         return false;
     const int length = std::clamp(bus_.project().scenes[static_cast<std::size_t>(c.scene)]
                                       .patterns[static_cast<std::size_t>(c.pattern)].length,
@@ -321,8 +391,8 @@ bool Recorder::where(const MotionClock& c, Where& w) const
 
 void Recorder::eraseBuckets(const Move& m, int from, long long count)
 {
-    if (count <= 0)
-        return;
+    if (count <= 0 || (m.key.starts_with("midi.") && ! motionRecordable(m.scene, m.track, m.key)))
+        return; // a MIDI row that records nothing now (recordMotion) erases nothing either
     const auto erase = [&](int a, int b) { // buckets [a, b) of the pattern
         if (auto command = scenes::eraseMotionSpan(bus_.project(), m.scene, m.pattern, m.track, m.key,
                                                    static_cast<double>(a) / kMotionBuckets,
@@ -388,6 +458,28 @@ void Recorder::sample(Move& m, const Where& w, double nowMs)
 bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key, double value, double nowMs)
 {
     Where w;
+    const auto same = [&](const Waiting& o) {
+        return o.scene == c.scene && o.pattern == c.pattern && o.track == track && o.key == key;
+    };
+    if (c.beforeRun() && c.scene >= 0 && c.scene < base::kScenes && track >= 0 && track < base::kTracks)
+    {
+        // Just after a switch the old pattern is still heard: the move begins once the new one is (startWaiting).
+        const bool rec =
+            bus_.project().scenes[static_cast<std::size_t>(c.scene)].tracks[static_cast<std::size_t>(track)].motionRec;
+        if (rec && std::isfinite(value))
+        {
+            const auto it = std::find_if(waiting_.begin(), waiting_.end(), same);
+            if (it == waiting_.end())
+                waiting_.push_back({c.scene, c.pattern, track, std::string(key), value, nowMs});
+            else
+            {
+                it->value = value;
+                it->seenMs = nowMs;
+            }
+        }
+        return rec;
+    }
+    std::erase_if(waiting_, same); // a later report says where the move is
     if (track < 0 || track >= base::kTracks || ! std::isfinite(value) || ! where(c, w))
         return false;
     const auto* spec = params::find(key);
@@ -411,7 +503,7 @@ bool Recorder::motionMove(const MotionClock& c, int track, std::string_view key,
         m.seenMs = m.sampleMs = nowMs;
         moves_.push_back(std::move(m));
         if (onLive)
-            onLive(track, key, true);
+            onLive(c.scene, track, key, true);
         recordMotion(c.scene, c.pattern, track, key, static_cast<double>(w.rel) / kMotionBuckets, value);
         return true;
     }
@@ -428,10 +520,10 @@ void Recorder::forget(std::size_t index)
     const Move m = std::move(moves_[index]);
     moves_.erase(moves_.begin() + static_cast<std::ptrdiff_t>(index));
     const bool still = std::any_of(moves_.begin(), moves_.end(), [&m](const Move& o) {
-        return o.track == m.track && o.key == m.key; // the same parameter moved in another pattern meanwhile
+        return o.scene == m.scene && o.track == m.track && o.key == m.key; // moved in another pattern meanwhile
     });
     if (onLive && ! still)
-        onLive(m.track, m.key, false);
+        onLive(m.scene, m.track, m.key, false);
 }
 
 bool Recorder::moving(int scene, int pattern, int track, std::string_view key) const noexcept
@@ -441,8 +533,27 @@ bool Recorder::moving(int scene, int pattern, int track, std::string_view key) c
     });
 }
 
+void Recorder::startWaiting(const MotionClock* c, double nowMs)
+{
+    auto pending = std::move(waiting_);
+    waiting_.clear();
+    for (auto& w : pending)
+    {
+        const bool here =
+            c != nullptr && w.scene == c->scene && w.pattern == c->pattern && nowMs - w.seenMs < kMotionHoldMs;
+        if (here && c->beforeRun())
+            waiting_.push_back(std::move(w)); // not heard yet
+        else if (here && motionMove(*c, w.track, w.key, w.value, nowMs)) // else another pattern, stopped, or held out
+            for (auto& m : moves_)
+                if (m.scene == w.scene && m.pattern == w.pattern && m.track == w.track && m.key == w.key)
+                    m.seenMs = w.seenMs; // its hold counts from the report
+    }
+}
+
 void Recorder::motionFrame(const MotionClock* c, double nowMs)
 {
+    if (! waiting_.empty())
+        startWaiting(c, nowMs);
     for (std::size_t i = moves_.size(); i-- > 0;)
     {
         Move& m = moves_[i];
@@ -519,7 +630,7 @@ bool Recorder::takeOver(const MotionClock& c, int track, std::string_view key)
     else
         takeOvers_.push_back({c.scene, c.pattern, track, std::string(key), c.patternStartPpq});
     if (onTakeOver)
-        onTakeOver(track, key, true);
+        onTakeOver(c.scene, track, key, true);
     return true;
 }
 
@@ -534,7 +645,7 @@ void Recorder::takeOverFrame(const MotionClock* c)
             continue;
         }
         if (onTakeOver)
-            onTakeOver(o.track, o.key, false);
+            onTakeOver(o.scene, o.track, o.key, false);
         takeOvers_.erase(takeOvers_.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }
@@ -554,6 +665,7 @@ void Recorder::update(bool armed, bool running)
     {
         open_ = false; // closed elsewhere (SHIFT + REC's undo ends it first)
         chords_.clear();
+        waiting_.clear();
         return;
     }
     if (! armed || ! running)
@@ -569,6 +681,7 @@ void Recorder::update(bool armed, bool running)
         bus_.endGroup();
         open_ = false;
         chords_.clear();
+        waiting_.clear();
     }
 }
 } // namespace domain

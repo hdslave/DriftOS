@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>imager</title>
+  <path d="M 12 20 L 3.5 5 M 12 20 L 20.5 5"/>
+  <path d="M 12 20 V 4" opacity="0.4"/>
+</svg>

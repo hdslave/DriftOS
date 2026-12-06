@@ -37,6 +37,7 @@ struct ChannelStripModel
     std::uint32_t colour = 0; // pad colour (0xAARRGGBB)
     std::uint32_t colourDim = 0;
     std::string_view outAssign = "--";
+    bool usbOut = false, usbAbsent = false;
     bool showHold = false; // the peak readout above the meter (freesp16, MIXER): holdDb
     MidiMeter activity {};
     float holdDb = -120.0f;
@@ -84,6 +85,14 @@ public:
         constexpr float pitch = 57.6f, w = pitch - 1.6f;
         const float x = 219.2f + pitch * (t - 1);
         return {{x, 168, w, 452.8f}, {x, 574.4f, w, 46.4f}, {}, {x, hold ? 284.8f : 262.4f, w, hold ? 286.4f : 308.8f}};
+    }
+    // The Classic strip's meter well (Meter::drawClassicMixerBars): 28 pixels of the strip's 35 on the 800-wide panel,
+    // so it cannot stand in the strip's middle and keep sharp edges. Its middle is the strip's axis: the rings, the
+    // readout and the number chip (as wide as the well, under it) stand on it.
+    static constexpr RectF classicWell(int t, bool hold = false) noexcept
+    {
+        const auto layout = mixerLayout(t, true, hold);
+        return {layout.strip.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h};
     }
     // The M badge over the meter's foot (the lowest, almost always lit stretch), centred in the strip.
     static constexpr RectF motionBadge(int t, bool classic, bool hold) noexcept

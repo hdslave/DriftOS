@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string_view>
@@ -41,6 +42,17 @@ hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
     p.temp = "/tmp/hdslaveos-sp16"; // tmpfs
     p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
     return p;
+}
+
+std::string bootMountPoint()
+{
+    const auto stick = base::os::environment("BOOTMENU_STICK");
+    if (! stick || stick->empty())
+        return {};
+    auto path = std::filesystem::path(*stick).lexically_normal();
+    if (path.has_relative_path() && ! path.has_filename())
+        path = path.parent_path();
+    return path.string();
 }
 
 std::vector<sys::MountEntry> mounts()
@@ -96,12 +108,8 @@ base::Result<void> Imx6Storage::eject(const std::string& volumeId)
     if (it == vols.end() || ! it->removable)
         return R::failure("Volume not found", volumeId);
     syncAll();
-    if (const auto bootStick = base::os::environment("BOOTMENU_STICK"); bootStick && ! bootStick->empty())
-    {
-        const auto end = bootStick->find_last_not_of('/');
-        if (end != std::string::npos && it->mountPoint == std::string_view(*bootStick).substr(0, end + 1))
-            return R::failure("Boot stick is in use. Exit to the boot menu to remove it.", it->mountPoint);
-    }
+    if (protectsVolume(*it))
+        return R::failure("Boot stick is in use. Exit to the boot menu to remove it.", it->mountPoint);
     if (::umount2(it->mountPoint.c_str(), 0) != 0)
     {
         const int e = errno;
@@ -112,17 +120,22 @@ base::Result<void> Imx6Storage::eject(const std::string& volumeId)
     return {};
 }
 
+bool Imx6Storage::protectsVolume(const hal::Volume& volume) const
+{
+    const auto mount = bootMountPoint();
+    return ! mount.empty() && mount == volume.mountPoint;
+}
+
 base::Result<void> Imx6Storage::checkStandby()
 {
-    const auto bootStick = base::os::environment("BOOTMENU_STICK");
-    if (! bootStick || bootStick->empty())
+    const auto mountPoint = bootMountPoint();
+    if (mountPoint.empty())
         return {};
-    const auto mountPoint = std::string_view(*bootStick).substr(0, bootStick->find_last_not_of('/') + 1);
     const auto isBootMount = [mountPoint](const auto& m) { return m.mountPoint == mountPoint; };
     const auto current = mounts();
     const auto boot = std::find_if(current.begin(), current.end(), isBootMount);
     if (boot == current.end() || std::count_if(current.begin(), current.end(), isBootMount) != 1 || boot->major == 0)
-        return base::Result<void>::failure("Could not verify the boot stick mount", *bootStick);
+        return base::Result<void>::failure("Could not verify the boot stick mount", mountPoint);
     for (const auto& m : current)
         if (m.major == boot->major && m.minor == boot->minor && m.mountPoint != mountPoint &&
             m.mountPoint != "/root/data" && m.mountPoint != "/root/gui") // the launcher owns these binds

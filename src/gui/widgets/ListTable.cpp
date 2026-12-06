@@ -80,7 +80,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     }
     if (r.kind == TreeRowModel::Kind::Message)
     {
-        dl.text(kX + kW / 2, ry + 22, Align::Centre, TextStyleId::Body, r.disabled ? p.text3 : p.text2, r.name);
+        dl.text(kX + kW / 2, CapMid{ry + 22}, Align::Centre, TextStyleId::Body, r.disabled ? p.text3 : p.text2, r.name);
         return;
     }
     const float ix = kX + 24 + 24 * static_cast<float>(r.level);
@@ -104,16 +104,17 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
                                              sizeof fit);
         }
         fileIcon(dl, ix, ry + 12, r.assigned ? p.accent : p.text2);
-        dl.text(ix + 28, ry + 22, Align::Left, style, r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1), name);
+        dl.text(ix + 28, CapMid{ry + 22}, Align::Left, style, r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1),
+                name);
         if (r.assigned)
             glyph::draw(dl, glyph::Kind::Check, kX + kW - 80 - 8, ry + 14, tk::sizeIconS, p.accent);
         if (focused && previewing)
-            dl.text(ix + 28 + textW(ctx, style, name) + 16, ry + 22, Align::Left, TextStyleId::Caption, p.play,
+            dl.text(ix + 28 + textW(ctx, style, name) + 16, CapMid{ry + 22}, Align::Left, TextStyleId::Caption, p.play,
                     previewLabel);
         if (! r.value.empty())
-            dl.text(kX + 520, ry + 22, Align::Left, TextStyleId::Body, p.text2, r.value);
+            dl.text(kX + 520, CapMid{ry + 22}, Align::Left, TextStyleId::Body, p.text2, r.value);
         if (r.usb)
-            dl.text(kX + kW - 28, ry + 22, Align::Right, TextStyleId::Caption, p.text3, "USB");
+            dl.text(kX + kW - 28, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, "USB");
         return;
     }
     const bool open = r.kind == TreeRowModel::Kind::OpenFolder;
@@ -124,14 +125,14 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     const float room = kX + kW - 16 - (ix + 32) - (r.badge.empty() ? 0 : badgeWidth + 12) - countWidth;
     const auto name = p.hdslave || ! r.value.empty()
         ? TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit) : r.name;
-    dl.text(ix + 32, ry + 22, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
+    dl.text(ix + 32, CapMid{ry + 22}, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
     if (! r.value.empty())
-        dl.text(kX + kW - 20, ry + 22, Align::Right, TextStyleId::Caption, p.text3, r.value);
+        dl.text(kX + kW - 20, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, r.value);
     if (! r.badge.empty())
     {
         const float bx = ix + 32 + textW(ctx, style, name) + 12;
         dl.fill({bx, ry + 11, badgeWidth, 22}, p.surface3, tk::radiusXs);
-        dl.text(bx + badgeWidth / 2, ry + 23, Align::Centre, TextStyleId::Caption, p.text2, r.badge);
+        dl.text(bx + badgeWidth / 2, CapMid{ry + 22}, Align::Centre, TextStyleId::Caption, p.text2, r.badge);
     }
 }
 
@@ -141,9 +142,9 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.fill({kX, 152, kW, 48}, p.surface2, tk::radiusM);
     dl.fill({kX, 188, kW, 12}, p.surface2);
-    dl.text(kX + 24, 176, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
-    dl.text(kX + kW - 24, 176, Align::Right, TextStyleId::Caption, p.text2, m.sort);
-    dl.text(kX + kW - 80, 176, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
+    dl.text(kX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
+    dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
+    dl.text(kX + kW - 80, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
     const int count = static_cast<int>(m.rows.size());
     for (int i = 0; i < kVisible; ++i)
     {

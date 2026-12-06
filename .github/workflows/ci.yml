@@ -54,11 +54,11 @@ jobs:
           if [ "$FULL_TEST_SUITE" = true ]; then
             cmake --build --preset ${{ matrix.preset }}
           else
-            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin
+            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin tests_sync
           fi
-      - name: Focused app and plug-in tests
+      - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
-        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin)$'
+        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin|sync)$'
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}
@@ -97,6 +97,8 @@ jobs:
           cache-to: type=gha,mode=max,scope=toolchain-v2
       - name: Unit build (scripts/unit-build.sh)
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
+      - name: ARM runtime smoke (Cortex-A9 under QEMU)
+        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
       - name: Stick package (scripts/stick-package.sh)
         run: scripts/stick-package.sh
       - name: Archive the matching source for a version tag
@@ -108,6 +110,14 @@ jobs:
           git archive --format=tar.gz --prefix="$stem/" --output="deliverables/package/$stem-source.tar.gz" HEAD
           cd deliverables/package
           sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
+      - name: Check the package (every file listed and matching, the boot menu in the stick ZIP)
+        # The packager writes the boot menu's own ZIP and source archive beside the stick ZIP (tools/bundled-bootmenu.tsv).
+        working-directory: deliverables/package
+        run: |
+          read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
+          sha256sum --check --strict "$name-$version.sha256"
+          test "$(wc -l < "$name-$version.sha256")" -eq "$(find . -type f ! -name "$name-$version.sha256" | wc -l)"
+          python3 -c 'import sys, zipfile; sys.exit("autoexec.bin" not in zipfile.ZipFile(sys.argv[1]).namelist())' "$name-$version-stick.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: stick-package
@@ -129,25 +139,15 @@ jobs:
         with:
           name: stick-package
           path: release-assets
-      - name: Add the prebuilt VHS boot menu
+      - name: Check the downloaded assets against their checksums
         working-directory: release-assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          gh release download release-input-vhs-bootmenu-v1.3.0 \
-            --pattern hdslaveos-sp16-vhs-bootmenu.zip \
-            --pattern hdslaveos-sp16-vhs-bootmenu-source.tar.gz
-          pins="$GITHUB_WORKSPACE/tools/launch-transition/release-assets.sha256"
-          sha256sum --check --strict "$pins"
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
-          checksums="$name-$version.sha256"
-          test -s "$checksums"
-          cat "$pins" >> "$checksums"
+          sha256sum --check --strict "$name-$version.sha256"
       - name: Create draft with matching source
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "$GITHUB_REF_NAME"
-          --notes "Includes the SP-16 executable, USB stick package with four CLAP plug-ins, the optional prebuilt VHS boot menu, matching source archives, and SHA-256 checksums. For VHS startup, copy autoexec.bin from hdslaveos-sp16-vhs-bootmenu.zip to the stick root. See INSTALL.txt in the stick package for setup."
+          --notes "Includes the SP-16 executable, the USB stick package with the VHS boot menu and four CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."

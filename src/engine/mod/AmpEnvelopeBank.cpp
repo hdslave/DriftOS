@@ -182,6 +182,8 @@ template <int N> void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bo
         case notes::NoteKind::Bend:
         case notes::NoteKind::Pressure:
         case notes::NoteKind::Cc:
+        case notes::NoteKind::Program:
+        case notes::NoteKind::PolyPressure:
         case notes::NoteKind::Expr:
             return; // expression: the MIDI and plugin sinks' business
         case notes::NoteKind::On:

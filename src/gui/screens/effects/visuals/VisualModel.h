@@ -25,16 +25,24 @@ struct VisualModel
     float cycles = 4, depth = 0.8f, phase = 0.25f;
     double lfoStartMs = 0; // animation origin while playing
 
-    // eqCurve: bandCount bands (2 for the 2 BAND EQ, up to 5: CHANNEL EQ); type = the FX-069 internal value
-    // (LowShelving 0, HighShelving 1, Peaking 2, LowPass 3, HighPass 4)
+    // eqCurve: bandCount bands (2 for 2 BAND EQ, 4 for PARAMETRIC EQ, 5 for CHANNEL EQ); type = the FX-069 internal
+    // value (LowShelving 0, HighShelving 1, Peaking 2, LowPass 3, HighPass 4)
     struct EqBand
     {
         std::uint8_t type = 2;
         float freqHz = 1000, gainDb = 0, q = 0.7f;
+        float freqNorm = 0.566323f; // 20 Hz … 20 kHz log [0..1] (CHANNEL EQ OFF cuts sit 1 step beyond edge)
+        bool enabled = true;        // contributes to the response curve (false for CHANNEL EQ cuts when OFF)
+        bool hasGain = true;        // Y-draggable gain (false for LPF / HPF / cuts)
+        bool active = true;         // visual emphasis (dimmed for off-layer PARAM EQ or OFF cuts)
+        std::string_view tag{};     // short badge inside handle ("1".."4", "LC","L","M","H","HC"); empty = "1"+idx
     };
     static constexpr int kMaxBands = 5;
-    std::array<EqBand, kMaxBands> band {{{0, 120, -4.5f, 0.7f}, {1, 5000, 6, 0.7f}}};
+    std::array<EqBand, kMaxBands> band {{{0, 120, -4.5f, 0.7f, 0.259384f}, {1, 5000, 6, 0.7f, 0.799313f}}};
     int bandCount = 2;
+    float outputGainDb = 0;            // CHANNEL EQ OUTPUT GAIN offset in dB (shifts curve & handles vertically)
+    int dragBand = -1;                 // active dragged EQ band (0..bandCount-1), -1 = none
+    std::array<char, 32> dragReadout{}; // opposite-corner live readout pill while dragging
 
     // filterCurve: type 0 LPF, 1 HPF, 2 BPF, 3 OFF (FX-069 UI values); slope 12 or 24 dB/Oct
     std::uint8_t filterType = 0, slopeDb = 12;
@@ -75,7 +83,7 @@ struct VisualInputs
 {
     std::array<float, base::kEffectKnobs> knob01 {};
     std::array<int, 4> options {-1, -1, -1, -1};
-    bool sync = false, bus = false;
+    bool sync = false, bus = false, shiftHeld = false;
     double bpm = 120;
     std::uint32_t slotColour = 0;
     theme::Skin skin = theme::Skin::Dark; // the THEME (a track marker's ink: theme::trackIndicator)
@@ -117,6 +125,7 @@ std::unique_ptr<FxVisual> makeLfoCurve(RectF);
 std::unique_ptr<FxVisual> makeEqCurve(RectF);
 std::unique_ptr<FxVisual> makeFilterCurve(RectF);
 std::unique_ptr<FxVisual> makeDelayTaps(RectF);
+std::unique_ptr<FxVisual> makePingPongTaps(RectF);
 std::unique_ptr<FxVisual> makeDecayCurve(RectF);
 std::unique_ptr<FxVisual> makeMeters(RectF);
 std::unique_ptr<FxVisual> makeDuckEnvelope(RectF);

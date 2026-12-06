@@ -67,19 +67,20 @@ int StatusRow::layout(std::span<const std::string_view> crumbs, const TextMeasur
 void StatusRow::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    const float cy = layout::statusCentreY + (p.classic && ! p.hdslave ? 4.8f : 0.0f);
+    // Capitals stand centred on cy (CapMid); the chevrons and the ▶ ● signs are drawn about their own middle.
+    const float cy = layout::statusCentreY;
     std::array<int, kMaxSegments> idx{};
     const int n = layout(model_.breadcrumb, ctx.measure, idx);
     if (p.classic) // the Classic geometry: a surface band, the breadcrumb level with the header keys
         dl.fill(layout::statusRow, p.surface1);
-    float x = p.classic ? 29.0f : layout::breadcrumbX;
+    float x = p.classic && model_.classicLayout ? 29.0f : layout::breadcrumbX; // the body's left edge
     for (int i = 0; i < n; ++i)
     {
         const bool last = i == n - 1;
         const auto text = idx[static_cast<std::size_t>(i)] < 0
                               ? kEllipsis
                               : model_.breadcrumb[static_cast<std::size_t>(idx[static_cast<std::size_t>(i)])];
-        dl.text(x, cy, Align::Left, kCrumb, last ? p.text1 : p.text2, text);
+        dl.text(x, CapMid{cy}, Align::Left, kCrumb, last ? p.text1 : p.text2, text);
         if (last)
             break;
         x += (ctx.measure ? ctx.measure(kCrumb, text) : 0) + kGap;
@@ -96,15 +97,16 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     const bool recLit = model_.recArmed && (model_.playing || theme::blinkOn(now, tk::motionBlinkSlowMs));
     dl.text(ix, cy, Align::Right, TextStyleId::Label, recLit ? p.rec : p.text3, "\xE2\x97\x8F"); // ●
     ix -= layout::indicatorPitch;
-    dl.text(ix, cy, Align::Right, TextStyleId::Label,
+    dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Label,
             now - model_.midiOutAtMs < timing::midiActivityMs ? p.accent : p.text3, "OUT");
     ix -= layout::indicatorPitch;
-    dl.text(ix, cy, Align::Right, TextStyleId::Label,
+    dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Label,
             now - model_.midiInAtMs < timing::midiActivityMs ? p.accent : p.text3, "IN");
     ix -= layout::indicatorPitch;
     if (! model_.syncBadge.empty())
     {
-        dl.text(ix, cy, Align::Right, TextStyleId::Caption, model_.syncLost ? p.warn : p.text2, model_.syncBadge);
+        dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Caption, model_.syncLost ? p.warn : p.text2,
+                model_.syncBadge);
         ix -= layout::indicatorPitch;
     }
     // Reserve fixed fields for DSP usage and CPU temperature.
@@ -113,15 +115,16 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     if (! model_.cpuTemp.empty())
     {
         const float field = width("100\xC2\xB0" "C");
-        dl.text(ix - field, cy, Align::Left, TextStyleId::Caption, p.text2, model_.cpuTemp);
-        dl.text(ix - field - kDspGap, cy, Align::Right, TextStyleId::Caption, p.text3, "CPU");
+        dl.text(ix - field, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text2, model_.cpuTemp);
+        dl.text(ix - field - kDspGap, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, "CPU");
         ix -= field + kDspGap + width("CPU") + tk::space[5];
     }
     if (! model_.dsp.empty())
     {
         const float field = width("100%");
-        dl.text(ix - field, cy, Align::Left, TextStyleId::Caption, model_.dspHigh ? p.warn : p.text2, model_.dsp);
-        dl.text(ix - field - kDspGap, cy, Align::Right, TextStyleId::Caption, p.text3, "DSP");
+        dl.text(ix - field, CapMid{cy}, Align::Left, TextStyleId::Caption, model_.dspHigh ? p.warn : p.text2,
+                model_.dsp);
+        dl.text(ix - field - kDspGap, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, "DSP");
         ix -= field + kDspGap + width("DSP") + tk::space[5];
     }
     // MUTE / SOLO: a filled badge, right-aligned before the indicators, the MUTE MODE detail after it.
@@ -141,12 +144,37 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         float right = ix;
         if (! detail.empty())
         {
-            dl.text(right, cy, Align::Right, TextStyleId::Label, p.text1, detail);
+            dl.text(right, CapMid{cy}, Align::Right, TextStyleId::Label, p.text1, detail);
             right -= labelW(detail) + static_cast<float>(tk::space[3]);
         }
         const float w = labelW(label) + 2 * static_cast<float>(tk::space[4]), h = 30;
         dl.fill({right - w, cy - h / 2, w, h}, solo || armed ? p.warn : p.accent, tk::radiusXs);
-        dl.text(right - w / 2, cy, Align::Centre, TextStyleId::Label, p.onAccent, label);
+        dl.text(right - w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, p.onAccent, label);
+        ix = right - w - static_cast<float>(tk::space[5]);
+    }
+    // STRIP: the touch strip's takers, left to right in the engine's order (the first has it: filled).
+    if (! model_.stripOwners.empty())
+    {
+        const float h = 24, padX = static_cast<float>(tk::space[3]), gap = static_cast<float>(tk::space[2]);
+        float total = width("STRIP");
+        for (const auto owner : model_.stripOwners)
+            total += gap + width(owner) + 2 * padX;
+        float sx = ix - total;
+        dl.text(sx, cy, Align::Left, TextStyleId::Caption, p.accent, "STRIP");
+        sx += width("STRIP");
+        bool first = true;
+        for (const auto owner : model_.stripOwners)
+        {
+            sx += gap;
+            const RectF chip{sx, cy - h / 2, width(owner) + 2 * padX, h};
+            if (first)
+                dl.fill(chip, p.accent, tk::radiusXs);
+            else
+                dl.stroke(chip, p.accent, 1, tk::radiusXs);
+            dl.text(chip.x + chip.w / 2, cy, Align::Centre, TextStyleId::Caption, first ? p.onAccent : p.accent, owner);
+            sx += chip.w;
+            first = false;
+        }
     }
 }
 

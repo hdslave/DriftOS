@@ -10,11 +10,11 @@
 #pragma once
 
 #include "base/Result.h"
+#include "base/os/File.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <span>
@@ -51,13 +51,12 @@ public:
     static constexpr std::size_t kHeadBytes = 4096;
     static base::Result<std::unique_ptr<FileSource>> open(const std::filesystem::path& file);
 
-    std::int64_t size() const noexcept override { return size_; }
+    std::int64_t size() const noexcept override { return in_.size(); }
     std::size_t read(std::int64_t offset, void* dst, std::size_t n) noexcept override;
 
 private:
     FileSource() = default;
-    std::ifstream in_;
-    std::int64_t size_ = 0;
+    base::os::InputFile in_;
     std::size_t headLen_ = 0;
     unsigned char head_[kHeadBytes] {};
 };

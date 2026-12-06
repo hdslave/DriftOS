@@ -4,6 +4,7 @@
 #include "services/interop/sp16/Importer.h"
 
 #include "InteropFixtures.h"
+#include "model/LfoLaw.h"
 #include "model/SliceTable.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/StepMatrix.h"
@@ -58,6 +59,16 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(sc.tracks[1].type == model::TrackType::Midi);
     CHECK(sc.tracks[2].type == model::TrackType::As1); // not MIDI + drum map (I4)
     CHECK(sc.tracks[3].type == model::TrackType::Thru);
+    CHECK(sc.tracks[0].lfo.destination == "playback.pitch");
+    CHECK(sc.tracks[0].lfo.speed == 127);
+    CHECK(sc.tracks[0].lfo.depth == 63);
+    CHECK(sc.tracks[1].lfo.destination == "midi.pitchBend");
+    CHECK(sc.tracks[2].lfo.destination == "midi.cc2.p6");
+    CHECK(sc.tracks[3].lfo.destination == "send.amount");
+    CHECK(sc.tracks[4].lfo.destination.empty()); // sample frame position is unavailable as an LFO target
+    CHECK(sc.tracks[5].lfo.destination.empty()); // MIDI velocity does not apply to a sample track
+    CHECK(reported(im.report, "LfoData.destination", "playback.start is unavailable"));
+    CHECK(reported(im.report, "LfoData.destination", "midi.velocity is unavailable"));
 
     CHECK(sc.tracks[0].chokeGroup == 1);
     CHECK(sc.tracks[1].chokeGroup == 4);
@@ -95,6 +106,8 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(lockValue(pat, 0, 1, LockSlot::PitchBend) == -1000.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::MidiLength) == 2.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Aftertouch) == 70.0);
+    CHECK(lockValue(pat, 0, 1, LockSlot::LfoSpeed) == 25.0);
+    CHECK(lockValue(pat, 1, 1, LockSlot::LfoDepth) == 3.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Cc1P3) == 10.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Cc1P6) == 33.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Cc2P1) == 44.0);
@@ -108,6 +121,8 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(lockValue(pat, 8, 2, LockSlot::MidiNote) == 60.0);
     CHECK(pat.cells[2][8].velocity == 127);
     CHECK(lockValue(pat, 8, 2, LockSlot::MidiVelocity) == 0.0);
+    CHECK(lockValue(pat, 8, 2, LockSlot::LfoSpeed) == 64.0);
+    CHECK(lockValue(pat, 8, 2, LockSlot::LfoDepth) == 0.0);
     CHECK(pat.cells[2][12].trig == model::Trig::Param);
     CHECK(lockValue(pat, 12, 2, LockSlot::Cc2P1) == 100.0);
     // Sample track: the sample table (cents → semitones, frames with the high part, envelope indices).
@@ -116,6 +131,13 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(lockValue(pat, 0, 0, LockSlot::Volume) == 40.0);
     CHECK(lockValue(pat, 0, 0, LockSlot::Attack) == 64.0);
     CHECK(lockValue(pat, 0, 0, LockSlot::Hold) == 128.0); // INFINITY
+    const auto speed = lockValue(pat, 0, 0, LockSlot::LfoSpeed);
+    CHECK(speed == 127.0);
+    CHECK_FALSE(model::lfo::extendedSpeed(speed));
+    CHECK(model::lfo::syncQuarters(static_cast<float>(speed)) == 0.125);
+    CHECK(lockValue(pat, 0, 0, LockSlot::LfoDepth) == 64.0);
+    CHECK(pat.lock(0, 0, LockSlot::Loop) == nullptr);
+    CHECK(pat.lock(0, 0, LockSlot::TriggerMode) == nullptr);
     CHECK(pat.cells[0][0].velocity == 127);
 
     // Counts and the report.
@@ -124,10 +146,9 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(c.as1Tracks == 1);
     CHECK(c.thruTracks == 1);
     CHECK(c.notes == 4); // MIDI/AS-1 triggers (the PARAM step is not a note)
-    CHECK(c.droppedLocks == 1); // MIDI slot 9
+    CHECK(c.droppedLocks == 0);
     CHECK(c.samples == 1);
     CHECK(c.samplesMissing == 1);
-    CHECK(reported(im.report, "Step locks", "no parameter known"));
     CHECK(im.report.headline().find("(1 MIDI, 1 AS-1)") != std::string::npos);
     // One bad channel entry costs only that entry (I6).
     CHECK(p.midi.input.channels[12] == 13);

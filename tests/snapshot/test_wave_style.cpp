@@ -27,27 +27,37 @@ using gui::WaveOverview;
 using gui::WaveStyle;
 
 // A mono test sample and its pyramid as the library builds it (64-frame bins, 4× coarser per level; min, max and the
-// bins' mean square), with or without the bins' power and the samples behind them. `int16`: the samples are held as
-// 16-bit values (16-bit sample memory), x their exact float reading.
+// bins' mean square), with or without the bins' power and the samples behind them. `bits` 16 or 24: the samples are
+// held as 16-bit values or packed 24-bit ones (16- / 24-bit sample memory), x their exact float reading.
 struct Sample
 {
     std::vector<float> x;
     std::vector<std::int16_t> x16;
+    std::vector<std::uint8_t> x24; // three bytes a value, little-endian
     std::vector<std::vector<float>> mins, maxs, power;
     std::vector<WaveOverview::Level> levels;
     const void* ch[1] {};
     WaveOverview o;
 
-    explicit Sample(std::vector<float> samples, bool withPower = true, bool withSamples = true, bool int16 = false)
+    explicit Sample(std::vector<float> samples, bool withPower = true, bool withSamples = true, int bits = 0)
         : x(std::move(samples))
     {
         const auto frames = static_cast<std::int64_t>(x.size());
-        if (int16)
+        if (bits == 16)
             for (auto& v : x)
             {
                 const auto q = static_cast<std::int16_t>(std::clamp(std::lround(v * 32768.0f), -32768L, 32767L));
                 x16.push_back(q);
                 v = static_cast<float>(q) / 32768.0f;
+            }
+        if (bits == 24)
+            for (auto& v : x)
+            {
+                const auto q = std::clamp(std::lround(v * 8388608.0f), -8388608L, 8388607L);
+                const auto u = static_cast<std::uint32_t>(q);
+                x24.insert(x24.end(), {static_cast<std::uint8_t>(u), static_cast<std::uint8_t>(u >> 8),
+                                       static_cast<std::uint8_t>(u >> 16)});
+                v = static_cast<float>(q) / 8388608.0f;
             }
         std::int64_t fpb = 64;
         auto bins = static_cast<std::size_t>((frames + 63) / 64);
@@ -80,13 +90,16 @@ struct Sample
         for (std::size_t k = 0; k < mins.size(); ++k, fpb *= 4)
             levels.push_back({mins[k].data(), maxs[k].data(), static_cast<std::int64_t>(mins[k].size()),
                               static_cast<double>(fpb), withPower ? power[k].data() : nullptr});
-        ch[0] = int16 ? static_cast<const void*>(x16.data()) : static_cast<const void*>(x.data());
+        ch[0] = bits == 16   ? static_cast<const void*>(x16.data())
+                : bits == 24 ? static_cast<const void*>(x24.data())
+                             : static_cast<const void*>(x.data());
         o.levels = levels;
         o.frames = frames;
         if (withSamples)
         {
             o.data = ch;
-            o.int16 = int16;
+            o.int16 = bits == 16;
+            o.int24 = bits == 24;
             o.channels = 1;
         }
     }
@@ -321,14 +334,16 @@ TEST_CASE("wave style: the band is exact where columns cut bins, fades in from 4
     CHECK(fills(dl, strong).size() == 64);
 }
 
-TEST_CASE("wave style: TWO TONE draws a 16-bit sample exactly as its float reading", "[snapshot][wavestyle]")
+TEST_CASE("wave style: TWO TONE draws a 16- or 24-bit sample exactly as its float reading", "[snapshot][wavestyle]")
 {
+    const int bits = GENERATE(16, 24);
+    INFO(bits << "-bit");
     // The level changes every 300 frames, so the columns' ragged edges read the raw frames (rawSpan, rawPower).
     std::vector<float> x(48000);
     for (std::size_t i = 0; i < x.size(); ++i)
         x[i] = (0.1f + 0.08f * static_cast<float>((i / 300) % 10)) * (i % 2 == 0 ? 1.0f : -1.0f);
-    const Sample held(x, true, true, true);
-    const Sample twin(held.x, true, true, false);
+    const Sample held(x, true, true, bits);
+    const Sample twin(held.x, true, true, 0);
     std::uint32_t muted = 0, strong = 0;
     gui::waveTones(kInk, false, muted, strong);
     gui::DrawList a, b;

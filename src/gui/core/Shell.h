@@ -26,6 +26,7 @@
 #include "gui/core/PopupSpec.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/TextScroll.h"
+#include "gui/core/TouchStripView.h"
 #include "gui/core/UiState.h"
 #include "gui/widgets/ContextBar.h"
 #include "gui/widgets/KnobStrip.h"
@@ -77,6 +78,7 @@ public:
     EngineFeeds& feeds() noexcept { return feeds_; }
     int popupDepth() const noexcept; // modal popups open
     PopupWidget* topPopup() noexcept;
+    bool blocksNavigation() const noexcept;
     int closingPopups() const noexcept { return static_cast<int>(closing_.size()); } // close fades still running
     // A physical keyboard (host preview): text goes to a text popup (UI-122); false when nothing consumed it.
     bool typeText(std::string_view utf8);
@@ -116,11 +118,11 @@ public:
     const EngineFeeds& feeds() const override { return feeds_; }
     ParamSource& values() override { return *values_; }
     const ScreenSpec& current() const override { return nav_.current(); }
+    bool popupOpen() const override;
 
 private:
     // PopupPresenter (Navigator::open of a popup id, BACK, HOME)
     bool present(std::string_view id) override;
-    bool popupOpen() const override;
     void dismissTop() override;
     void dismissAll() override;
     bool popupKnown(std::string_view id) const { return popups_ != nullptr && popups_->find(id) != nullptr; }
@@ -149,6 +151,7 @@ private:
     bool jumpKey(hal::Control);
     void contextAction(ContextBar::Item);
     void handleTouch(const hal::ControlEvent&, UiContext&);
+    void releaseButton(float x, float y, const UiContext&);
     void interruptAnimations() noexcept;
     UiContext context(const tokens::Palette&, double nowMs);
 
@@ -175,6 +178,7 @@ private:
     StripOwner* stripOwner_ = nullptr;
     LeaveGuard* leaveGuard_ = nullptr;
     PresetOwner* presetOwner_ = nullptr;
+    SelectionKeeper* selectionKeeper_ = nullptr;
     PresetInfo presetInfo_{};                // the card's slot, read every frame
     std::string presetCaption_, presetName_; // what the card's views point at
 
@@ -200,6 +204,7 @@ private:
     // then does a change of the engine's live values redraw.
     bool stripLive_ = false;
     std::uint32_t drawnLiveSerial_ = 0;
+    std::uint32_t stripLiveSerial() const;
     std::array<double, base::kKnobs> touchedMs_ {};
     std::uint8_t groupMask_ = 0;
     FixedText<48> tab_{}, tabShown_{};
@@ -212,9 +217,28 @@ private:
     bool dspHigh_ = false; // the last window's load was high, or the device had an xrun in it
     FixedText<8> dspText_{}; // "37%", the status row's readout
     std::array<std::array<char, 32>, layout::railCompactMax> railText_{};
+    TouchStripView drawnStrip_{};
+    TouchStripView touchStrip() const;
     UiState::PadMuteView drawnPadMuteView_ = UiState::PadMuteView::None;
     FixedText<12> drawnCpuTemp_ {}; // the status row's CPU TEMP as last drawn (UiState::cpuTemp changes outside input)
     WaveStyle waveStyle_ = WaveStyle::Standard; // WAVEFORM STYLE (ui.waveStyle), read once per frame into UiContext
+    bool scrollNames_ = true;                    // SCROLL NAMES (ui.scrollNames), likewise
+    bool touchOnRelease_ = false;                // TOUCH BUTTON RESPONSE ON RELEASE (ui.touchRelease), likewise
+    // A header or rail button held by a touch while TOUCH BUTTON RESPONSE is ON RELEASE (UiContext::touchOnRelease):
+    // it shows pressed and acts on the lift inside it. A lift elsewhere, a screen change or a popup taking a touch
+    // meanwhile cancels it.
+    struct HeldButton
+    {
+        enum class Kind : std::uint8_t
+        {
+            None,
+            Context,
+            Rail
+        } kind = Kind::None;
+        int index = -1;            // ContextBar::Item or the rail index
+        float x = 0, y = 0;        // where the touch landed (a rail owner's action reads it)
+        std::uint32_t changes = 0; // the navigator's change count at the touch
+    } heldButton_{};
 
     enum class TouchOwner : std::uint8_t
     {

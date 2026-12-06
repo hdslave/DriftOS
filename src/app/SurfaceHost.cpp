@@ -1,8 +1,10 @@
 #include "app/SurfaceHost.h"
 
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
+#include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
 #include "hal/Input.h"
@@ -44,9 +46,9 @@ constexpr double kLampFrameMs = 1000.0 / 60.0; // lamp frames limited to 60 Hz (
 class SurfaceHost::Port final : public surface::ShellPort
 {
 public:
-    Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform,
+    Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform, const Document* document,
          const std::function<void()>& exitToBootmenu)
-        : shell_(shell), perf_(perf), platform_(platform), exitToBootmenu_(exitToBootmenu)
+        : shell_(shell), perf_(perf), platform_(platform), document_(document), exitToBootmenu_(exitToBootmenu)
     {
     }
 
@@ -56,6 +58,10 @@ public:
     int stepBar() const override { return shell_.state().shownBar; }
     void setStepBar(int bar0) override { shell_.state().shownBar = bar0; }
     int stepEntry() const override { return shell_.state().stepEntry; }
+    bool stepKeyEdited(int key) const override
+    {
+        return key >= 1 && key <= base::kPads && shell_.state().stepKeyHold(key).edited;
+    }
     void trackHit(int track0, double nowMs) override
     {
         shell_.state().tracks[static_cast<std::size_t>(track0 & (base::kTracks - 1))].lastHitMs = nowMs;
@@ -79,6 +85,7 @@ public:
         shell_.open(target(d));
     }
     void back() override { shell_.back(); }
+    bool blocksNavigation() const override { return shell_.blocksNavigation(); }
     std::uint32_t captures() const override
     {
         if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
@@ -103,13 +110,25 @@ public:
     {
         if (platform_ == nullptr || ! platform_->caps().safeEject)
             return;
+        if (document_ != nullptr && document_->saving())
+        {
+            ejectPending_ = true;
+            return;
+        }
+        ejectPending_ = false;
         auto& storage = platform_->storage();
         storage.syncAll();
         int ejected = 0;
+        bool bootStick = false;
         std::string lastError;
         for (const auto& v : storage.volumes())
             if (v.removable)
             {
+                if (storage.protectsVolume(v))
+                {
+                    bootStick = true;
+                    continue;
+                }
                 if (auto r = storage.eject(v.id); r)
                     ++ejected;
                 else
@@ -122,8 +141,15 @@ public:
             shell_.showToast("USB STOP: " + lastError);
         else if (ejected > 0)
             shell_.showToast("USB STOP: the media can be removed");
+        else if (bootStick)
+            shell_.showToast("USB STOP: exit to the boot menu to remove the boot stick");
         else
             shell_.showToast("USB STOP: nothing to remove");
+    }
+    void finishPendingEject()
+    {
+        if (ejectPending_ && ! document_->saving())
+            safeEject();
     }
     void exitToBootmenu() override
     {
@@ -150,33 +176,47 @@ private:
     gui::Shell& shell_;
     const domain::Performer& perf_;
     hal::Platform* platform_;
+    const Document* document_;
     const std::function<void()>& exitToBootmenu_;
+    bool ejectPending_ = false;
 };
 
 SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
-                         hal::Platform* platform)
+                         hal::Platform* platform, const Document* document)
     : shell_(shell), engine_(engine), settings_(settings), platform_(platform),
       perf_(bus, engine != nullptr ? &engine->bridge() : nullptr), recorder_(bus),
-      port_(std::make_unique<Port>(shell, perf_, platform, exitToBootmenu)),
+      port_(std::make_unique<Port>(shell, perf_, platform, document, exitToBootmenu)),
       router_(perf_, *port_)
 {
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
     // A lane being recorded rests in the engine while its move goes on (the knob / strip is heard).
-    recorder_.onLive = [this](int track, std::string_view key, bool live)
+    recorder_.onLive = [this](int scene, int track, std::string_view key, bool live)
     {
-        if (engine_ == nullptr)
-            return;
         if (const auto* spec = params::find(key))
-            engine_->bridge().control(engine::bridge::ControlId::MotionLive, static_cast<float>(spec->id), live, track);
+            postLane(engine::bridge::ControlId::MotionLive, static_cast<int>(spec->id), live, track, scene, scene);
     };
     // A lane taken over with REC off rests in the engine until the pass ends (or the message thread ends it first).
-    recorder_.onTakeOver = [this](int track, std::string_view key, bool on)
+    recorder_.onTakeOver = [this](int scene, int track, std::string_view key, bool on)
     {
-        if (engine_ == nullptr)
-            return;
         if (const auto* spec = params::find(key))
-            engine_->bridge().control(engine::bridge::ControlId::MotionTakeOver, static_cast<float>(spec->id), on, track);
+            postLane(engine::bridge::ControlId::MotionTakeOver, static_cast<int>(spec->id), on, track, scene);
     };
+    // A track exchange: the engine moves the lanes' live and take-over state in the block that applies it; the
+    // recorder's moves and take-overs go with their tracks now, so what it ends later ends on the right lane, and the
+    // events the engine pushed before that block are translated when they are drained. One the engine did not get
+    // (the bridge's queue full): the recorder ends its lanes on the old tracks and begins them on the new ones.
+    if (engine_ != nullptr)
+    {
+        exchangeHook_ = engine_->sync().addExchangeHook([this](int scene, int a, int b) {
+            exchanged_.posted(static_cast<std::uint32_t>(engine_->sync().stats().exchanges), scene, a, b);
+            for (auto& l : lanes_) // still waiting: they reach the engine after the exchange
+                if (l.scene == scene)
+                    l.a = engine::exchangedTrack(l.a, a, b);
+            recorder_.exchangeTracks(scene, a, b);
+        });
+        unpostedHook_ = engine_->sync().addExchangeHook(
+            [this](int scene, int a, int b) { recorder_.exchangeTracks(scene, a, b, false); }, true);
+    }
     // The ANALOG FILTER section: ACTIVE toggles afs.active, DRIVE and HP CUTOFF set their afs.* values (0–1023; LP
     // CUTOFF / RESONANCE act on the analog board only).
     router_.analogFilter = [this](const hal::ControlEvent& e)
@@ -199,7 +239,13 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
     };
 }
 
-SurfaceHost::~SurfaceHost() = default;
+SurfaceHost::~SurfaceHost()
+{
+    if (engine_ != nullptr && exchangeHook_ != 0)
+        engine_->sync().removeExchangeHook(exchangeHook_);
+    if (engine_ != nullptr && unpostedHook_ != 0)
+        engine_->sync().removeExchangeHook(unpostedHook_);
+}
 
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
@@ -229,13 +275,37 @@ void SurfaceHost::readSettings()
     o.pressureFeel.threshold = std::clamp(get("pads.atThreshold"), 0, at::kThresholdMax);
     router_.setOptions(o);
     perf_.setMuteMemory(model::mutes::memoryOf(get("seq.muteMemory"))); // MUTE / SOLO MEMORY
+    recorder_.setOffLaneTurnsOn(get("motion.recOffLane") == 0);          // REC INTO OFF LANE: TURN ON / LEAVE OFF
     if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
+}
+
+void SurfaceHost::postLane(engine::bridge::ControlId id, int paramId, bool flag, int track, int scene, int b)
+{
+    if (engine_ == nullptr)
+        return;
+    lanes_.push_back({id, paramId, flag, track, b, scene});
+    flushLanes();
+}
+
+void SurfaceHost::flushLanes()
+{
+    std::size_t sent = 0;
+    while (sent < lanes_.size())
+    {
+        const Lane& l = lanes_[sent];
+        if (! engine_->bridge().control(l.id, static_cast<float>(l.paramId), l.flag, l.a, l.b))
+            break;
+        ++sent;
+    }
+    lanes_.erase(lanes_.begin(), lanes_.begin() + static_cast<std::ptrdiff_t>(sent));
 }
 
 bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
 {
     nowMs_ = std::max(nowMs_, nowMs);
+    if (! lanes_.empty())
+        flushLanes();
     if (nowMs - settingsReadMs_ >= kSettingsEveryMs)
     {
         settingsReadMs_ = nowMs;
@@ -247,12 +317,14 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     {
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
+        perf_.observeChain(feed->chainActive, feed->chainNext);
     }
     if (engine_ != nullptr)
     {
         engine::EngineEvent ev;
         while (engine_->engine().events().pop(ev))
         {
+            exchanged_.translate(ev, perf_.currentScene());
             if (ev.kind == engine::EngineEvent::Kind::MidiParam && ev.value >= 0 && ev.value < params::kParamCount)
                 motionGesture(params::spec(static_cast<params::ParamId>(ev.value)).key,
                               base::Scope::ofTrack(base::SceneIndex {ev.step}, base::TrackIndex {ev.track}), static_cast<double>(ev.amount));
@@ -272,6 +344,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
+    port_->finishPendingEject();
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     st.recArmed = perf_.recArmed();
@@ -307,7 +380,7 @@ std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& 
 {
     if (engine_ == nullptr || ! feed.playing || feed.ppq < 0)
         return std::nullopt;
-    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq};
+    return domain::MotionClock {feed.scene, feed.pattern, feed.heardPpq, feed.patternStartPpq, feed.runStartPpq};
 }
 
 std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed& feed) const

@@ -22,7 +22,10 @@ namespace
 {
 constexpr double kEps = 1e-9;
 constexpr int kMaxOwnPoints = 16;   // lint-ok: grid points per segment per block (≥ the window at 1/32 and 999 BPM)
-constexpr int kMaxOwnSegments = 4;  // lint-ok: segments one block window can touch (a 1-step pattern's passes)
+// Segments one block window can touch: it reaches `late` ≤ SWING 0.75 × a 1/4 grid step + one 1/16 = 1 quarter back
+// and `early` ≤ two 1/16s = 0.5 quarter ahead, so a 1-step pattern's passes (0.25 quarter, RESET PATTERN) give
+// (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments.
+constexpr int kMaxOwnSegments = 8; // lint-ok: see above
 constexpr double kOffsetPpq = model::musictime::kQuartersPerStep / kOffsetsPerStep; // OFF SET unit: 1/24 of a 1/16
 
 long long ceilToLong(double x) noexcept { return static_cast<long long>(std::ceil(x)); }
@@ -114,9 +117,17 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             const StepCell& c = pd.cells[static_cast<std::size_t>(s)][ti];
             const int off = c.ownOffset() ? c.offset24 : offsets[ti];
-            const double at = swung + off * kOffsetPpq + shift;
-            if (at < lo || at >= hi)
+            const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
+            double at = u + shift;
+            if ((segMoved_ >> t & 1u) == 0)
+            {
+                if (at < lo || at >= hi)
+                    continue;
+            }
+            else if (u < segFrom_[ti] - kEps || at >= hi)
                 continue;
+            else
+                at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (live)
             {
                 const auto bit = static_cast<std::uint16_t>(1u << t);
@@ -125,9 +136,17 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                     ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~bit); // PAD STARTS SEQ sounded it
                     continue;
                 }
-                if ((ownSuppress_ & bit) != 0 && std::fabs(gridAt - ownSuppressAt_[ti]) < 1e-7)
+                auto& waiting = ownSuppress_[ti];
+                int slot = -1;
+                for (int i = 0; i < kOwnWaiting && slot < 0; ++i)
                 {
-                    ownSuppress_ = static_cast<std::uint16_t>(ownSuppress_ & ~bit); // the live hit sounded it
+                    const double recorded = waiting.at[static_cast<std::size_t>(i)];
+                    if ((waiting.used >> i & 1u) != 0 && std::fabs(gridAt - recorded) < 1e-7)
+                        slot = i;
+                }
+                if (slot >= 0)
+                {
+                    waiting.used = static_cast<std::uint8_t>(waiting.used & ~(1u << slot)); // the live hit sounded it
                     continue;
                 }
                 if ((erase_ >> t & 1u) != 0)
@@ -211,8 +230,30 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
     const double plays = swung + off * kOffsetPpq;
     if (current && plays > hitPpq + kEps && plays >= w.origin)
     {
-        ownSuppressAt_[ti] = gridAt; // the stored trigger plays later in this run: it must not sound twice
-        ownSuppress_ = static_cast<std::uint16_t>(ownSuppress_ | (1u << (track & kTrackMask)));
+        // The stored trigger plays later in this run: it must not sound twice. The point's slot when it waits already
+        // (a flam, a pad and a key on one point: one trigger), else a free slot, else the earliest point (one whose
+        // trigger was not installed in time and so never played).
+        auto& waiting = ownSuppress_[ti];
+        bool waits = false;
+        for (int i = 0; i < kOwnWaiting && ! waits; ++i)
+            waits = (waiting.used >> i & 1u) != 0 && std::fabs(gridAt - waiting.at[static_cast<std::size_t>(i)]) < 1e-7;
+        int slot = 0;
+        for (int i = 0; i < kOwnWaiting && ! waits; ++i)
+        {
+            const auto si = static_cast<std::size_t>(i);
+            if ((waiting.used >> i & 1u) == 0)
+            {
+                slot = i;
+                break;
+            }
+            if (waiting.at[si] < waiting.at[static_cast<std::size_t>(slot)])
+                slot = i;
+        }
+        if (! waits)
+        {
+            waiting.at[static_cast<std::size_t>(slot)] = gridAt;
+            waiting.used = static_cast<std::uint8_t>(waiting.used | (1u << slot));
+        }
     }
     const int step = g.stepOf(k);
     push(EngineEvent::Kind::RecordedHit, track, step, velocity, offset24, origin, pitch, w.scene, w.pattern);

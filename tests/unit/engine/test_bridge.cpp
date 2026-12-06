@@ -6,6 +6,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/bridge/ParamApply.h"
+#include "engine/seq/ArrangementPlan.h"
 #include "engine/seq/ChainPlan.h"
 #include "engine/seq/PatternData.h"
 #include "model/Pattern.h"
@@ -166,6 +167,53 @@ TEST_CASE("bridge.install: swaps retire the old object for two blocks", "[engine
     }
     CHECK(gDestroyed == 3); // p2 (held) + the queued one
     CHECK(e->sequencer().installed(3, 5) == nullptr);
+}
+
+TEST_CASE("bridge.install: song mode refuses a new chain, as it refuses pattern requests", "[engine][bridge][chain]")
+{
+    auto e = makeEngine();
+    EngineBridge b(*e);
+    const auto chain = [] {
+        auto p = std::make_unique<engine::seq::ChainPlan>();
+        p->length = 2;
+        p->patterns[1] = 1;
+        return p;
+    };
+    auto song = std::make_unique<engine::seq::ArrangementPlan>();
+    song->count = 1;
+    song->startPpq16[1] = 16;
+    REQUIRE(b.install(engine::bridge::InstallKind::Arrangement, 0, 0, std::move(song)));
+    using engine::bridge::SwitchMsg;
+    using engine::bridge::SwitchOp;
+    REQUIRE(b.post(SwitchMsg {SwitchOp::SongMode, 0, 0, true, 0.0f}));
+    runBlocks(*e, 1);
+    REQUIRE(e->arranger().engaged());
+    REQUIRE(b.install(engine::bridge::InstallKind::Chain, 0, 0, chain()));
+    runBlocks(*e, 2);
+    CHECK(e->chain().plan() == nullptr);
+    CHECK_FALSE(e->chain().active());
+    REQUIRE(b.post(SwitchMsg {SwitchOp::SongMode, 0, 0, false, 0.0f}));
+    REQUIRE(b.install(engine::bridge::InstallKind::Chain, 0, 0, chain()));
+    runBlocks(*e, 2);
+    CHECK(e->chain().active());
+    SECTION("and SHIFT's next pattern while song mode holds the chain: none waits for song mode to end")
+    {
+        REQUIRE(b.post(SwitchMsg {SwitchOp::SongMode, 0, 0, true, 0.0f}));
+        runBlocks(*e, 1);
+        REQUIRE(e->arranger().engaged());
+        REQUIRE(e->chain().active());
+        const int before = e->uiFeed().pattern;
+        REQUIRE(b.post(SwitchMsg {SwitchOp::ChainNext, 0, 1, false, 0.0f}));
+        runBlocks(*e, 2);
+        CHECK(e->chain().next() == -1);
+        REQUIRE(b.post(SwitchMsg {SwitchOp::SongMode, 0, 0, false, 0.0f}));
+        runBlocks(*e, 2);
+        REQUIRE(e->chain().active());
+        CHECK(e->uiFeed().pattern == before); // nothing left over
+        REQUIRE(b.post(SwitchMsg {SwitchOp::ChainNext, 0, 1, false, 0.0f}));
+        runBlocks(*e, 2);
+        CHECK(e->uiFeed().pattern == 1); // song mode off: taken, stopped: at once
+    }
 }
 
 TEST_CASE("bridge.sample: the engine adopts the reference", "[engine][bridge]")

@@ -45,6 +45,9 @@ struct EngineEvent
     std::int8_t scene = -1, pattern = -1;
     float amount = 0.0f; // MidiParam / SyncTempo / RecordedLength
     std::uint16_t unmuted = 0; // MuteLatch: the tracks the latch unmuted
+    // The track exchanges the engine had applied when it pushed this (EventQueue): an event that predates an exchange
+    // names its tracks as they were (domain::EventExchange).
+    std::uint32_t exchanges = 0;
 };
 static_assert(std::is_trivially_copyable_v<EngineEvent>);
 

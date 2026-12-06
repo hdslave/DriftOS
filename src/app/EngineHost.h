@@ -8,9 +8,10 @@
 // on the device's audio thread; postNote from any thread.
 #pragma once
 
-#include "base/threads/Spawn.h"
 #include "domain/EngineSync.h"
 #include "domain/PadTriggers.h"
+#include "base/os/Thread.h"
+#include "base/threads/ThreadMap.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "hal/Audio.h"
@@ -72,7 +73,7 @@ public:
     }
 
     // Startup only. Stop the audio device before detaching or destroying the helper.
-    bool startDspHelper(const base::threads::ThreadMap& map, bool timing);
+    bool startDspHelper(const base::threads::ThreadMap& map, bool adaptive, bool timing);
     void stopDspHelper() noexcept;
     void reportDspTiming() const noexcept; // after audio stops
     void audioThreadReady(bool qualified) noexcept override;
@@ -89,8 +90,10 @@ private:
     std::unique_ptr<engine::parallel::ForkJoin> dsp_;
     base::os::Thread dspThread_;
     std::atomic<int> dspScheduling_ {0}; // 0 pending, 1 granted, -1 refused
+    bool dspAdaptive_ = false;
     bool dspInUse_ = false; // written by the device before the first callback, read after join
     bool padsDirect_ = false;
+    std::array<std::array<float, engine::Engine::kMaxPeriod>, engine::kDirectChannels> directOut_{};
     std::array<float*, engine::Engine::kOutputs> out_ {};
     std::array<const float*, engine::Engine::kInputs> in_ {};
     int pairs_ = 1, inputs_ = 0;

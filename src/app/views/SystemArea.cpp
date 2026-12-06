@@ -178,12 +178,14 @@ public:
         v.interfaceName = ext->chosenName();
         v.state = v.interfaceName.empty() ? State::None : State::NotConnected;
         v.usbInputs = 0;
+        v.usbOutputs = 0;
         if (const auto st = v.interfaceName.empty() ? std::nullopt : ext->status())
             switch (st->state)
             {
             case audio::DeviceState::Running:
                 v.state = State::Running;
                 v.usbInputs = st->inputs;
+                v.usbOutputs = st->outputs;
                 break;
             case audio::DeviceState::Present:
             case audio::DeviceState::Opening: v.state = State::Connecting; break;

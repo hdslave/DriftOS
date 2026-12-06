@@ -56,6 +56,13 @@ struct UiContext
     float textScale = 0.625f;
     std::uint64_t* trackTextWakeStep = nullptr; // next step requested by a visible marquee
     WaveStyle waveStyle = WaveStyle::Standard;   // the shell sets it from the setting ui.waveStyle every frame
+    // SCROLL NAMES (ui.scrollNames), in every theme: a name wider than its room is clipped there and scrolls
+    // (TrackTile::drawName; still while trackTextWakeStep is null); otherwise it is shortened in the middle.
+    bool scrollNames = false;
+    // TOUCH BUTTON RESPONSE (ui.touchRelease; the setting after tristantinus's SP-16 APP): false = ON TOUCH, a button
+    // acts on the touch; true = ON RELEASE, it lights on the touch and acts on the lift inside it (the header, the rail
+    // and Message's buttons; screen bodies, lists, tiles and drags act on the touch either way).
+    bool touchOnRelease = false;
 };
 
 class Widget

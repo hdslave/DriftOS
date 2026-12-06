@@ -22,6 +22,7 @@ struct CodecGroup::Pcm
 {
     snd_pcm_t* pcm = nullptr;
     snd_pcm_uframes_t prefillPeriods = 0, bufferFrames = 0;
+    bool fadeIn = true; // capture only
     ~Pcm()
     {
         if (pcm != nullptr)
@@ -215,6 +216,9 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     quit_.store(false, std::memory_order_release);
     lost_.store(false, std::memory_order_release);
     lastCap_.fill(0.0f);
+    for (auto* capture : {lineIn_.get(), return_.get()})
+        if (capture != nullptr)
+            capture->fadeIn = true;
     if (options_.lockMemory)
         (void) base::os::lockCurrentMemory();
     timing_ = {};
@@ -275,26 +279,30 @@ bool CodecGroup::writeMain() noexcept
     int stalls = 0;
     while (done < period)
     {
-        const auto n = snd_pcm_writei(main_->pcm, tdm_.data() + done * boards::kMainPcmChannels, period - done);
-        if (n >= 0)
+        auto n = snd_pcm_writei(main_->pcm, tdm_.data() + done * boards::kMainPcmChannels, period - done);
+        if (n > 0)
         {
             done += static_cast<snd_pcm_uframes_t>(n);
             stalls = 0;
             continue;
         }
-        if (n == -EINTR)
-            continue;
-        if (n == -EAGAIN)
+        if (n == -EAGAIN || n == 0)
         {
-            // A full buffer answered with -EAGAIN although MAIN blocks (seen on the unit's kernel by freesp16's
-            // platform, deck f7f713f): wait for room, woken by the period interrupt, instead of losing the device or
-            // retrying in a loop that holds the core. Three timeouts in a row are a stalled DMA.
+            // MAIN can report a full buffer even in blocking mode. Wait for room, and give up if DMA
+            // times out three times without a successful write.
             if (quit_.load(std::memory_order_acquire))
                 return true;
-            if (snd_pcm_wait(main_->pcm, 50) == 0 && ++stalls >= 3)
-                return false;
-            continue;
+            n = snd_pcm_wait(main_->pcm, 50);
+            if (n >= 0)
+            {
+                if (n == 0 && ++stalls >= 3)
+                    return false;
+                continue;
+            }
+            // ALSA can also report an xrun, suspend or device error from the wait.
         }
+        if (n == -EINTR)
+            continue;
         if (n == -EPIPE || n == -ESTRPIPE)
         {
             xruns_.fetch_add(1, std::memory_order_relaxed);
@@ -305,6 +313,7 @@ bool CodecGroup::writeMain() noexcept
             if (send_)
                 snd_pcm_prepare(send_->pcm);
             prefill();
+            stalls = 0;
             continue;
         }
         return false; // the codec is gone (driver error)
@@ -339,16 +348,27 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         snd_pcm_forward(pcm, static_cast<snd_pcm_uframes_t>(avail - 2 * period));
     float* l = buffers_.input(firstInput);
     float* r = buffers_.input(firstInput + 1);
+    constexpr int kFade = 32;
+    const int fade = std::min(kFade, static_cast<int>(period));
     if (avail >= period && snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period)) == period)
     {
         io::unpackS24(bytes, static_cast<int>(period), gain, l, r); // gain: the FILTER RETURN's unity calibration
+        if (p.fadeIn)
+        {
+            for (int i = 0; i < fade; ++i)
+            {
+                const float g = static_cast<float>(i + 1) / static_cast<float>(fade);
+                l[i] *= g;
+                r[i] *= g;
+            }
+            p.fadeIn = false;
+        }
         lastCap_[static_cast<std::size_t>(firstInput)] = l[period - 1];
         lastCap_[static_cast<std::size_t>(firstInput + 1)] = r[period - 1];
         return;
     }
     ++captureGaps_;
-    constexpr int kFade = 32;
-    const int fade = std::min(kFade, static_cast<int>(period));
+    p.fadeIn = true;
     const float lastL = lastCap_[static_cast<std::size_t>(firstInput)];
     const float lastR = lastCap_[static_cast<std::size_t>(firstInput + 1)];
     for (int i = 0; i < fade; ++i)
@@ -442,19 +462,20 @@ void CodecGroup::run() noexcept
         }
         const std::int64_t begin = base::os::monotonicNs();
         {
-            base::rt::ScopedRealtimeThread realtime;
+            const base::rt::ScopedRealtimeThread realtime;
             callback_->process(buffers_.io(index, wake));
         }
         const auto packedStart = base::os::monotonicNs();
         const auto spent = packedStart - begin;
         for (int c = 0; c < 2 * io::kTdmPairs; ++c)
             logical[static_cast<std::size_t>(c)] = buffers_.output(c);
-        io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data());
+        auto* dither = options_.dither ? &dither_ : nullptr;
+        io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data(), dither);
         std::int64_t auxWriteNs = 0;
         if (phones_)
         {
             io::packS24(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
-                        options_.phonesGain, phonesBytes_.data());
+                        options_.phonesGain, phonesBytes_.data(), dither);
             const auto write = options_.diagnostics ? base::os::monotonicNs() : 0;
             phonesDrops_ += ! writeAux(*phones_, phonesBytes_.data());
             if (options_.diagnostics)
@@ -463,7 +484,7 @@ void CodecGroup::run() noexcept
         if (send_)
         {
             io::packS24(buffers_.output(io::kSendFirst), buffers_.output(io::kSendFirst + 1), frames,
-                        options_.sendGain, sendBytes_.data());
+                        options_.sendGain, sendBytes_.data(), dither);
             const auto write = options_.diagnostics ? base::os::monotonicNs() : 0;
             sendDrops_ += ! writeAux(*send_, sendBytes_.data());
             if (options_.diagnostics)

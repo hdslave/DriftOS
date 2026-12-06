@@ -340,6 +340,153 @@ TEST_CASE("PATTERN mode selects patterns; PATTERN + pad clears a track and keeps
     CHECK(r.playedTracks().empty());
 }
 
+TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns between play in turn and loop",
+          "[chain]")
+{
+    Rig r;
+    std::vector<int> heard; // the patterns in the order they started to play
+    auto run = [&](int blocks) {
+        for (int k = 0; k < blocks; ++k)
+        {
+            runBlocks(*r.engine, 1);
+            const auto f = r.engine->uiFeed(); // followed as SurfaceHost does
+            r.perf.observe(f.playing, f.scene, f.pattern, f.blocks);
+            r.perf.observeQueued(f.pendingScene, f.pendingPattern);
+            r.perf.observeChain(f.chainActive, f.chainNext);
+            if (f.playing && (heard.empty() || heard.back() != f.pattern))
+                heard.push_back(f.pattern);
+        }
+    };
+    auto runUntil = [&](std::size_t passes) {
+        for (int k = 0; k < 40000 && heard.size() < passes; ++k)
+            run(1);
+    };
+    auto chainKeys = [&](Control held, Control pressed) {
+        r.press(held);
+        r.press(pressed);
+        r.release(pressed);
+        r.release(held);
+    };
+    auto shiftKey = [&](Control key) {
+        r.press(Control::Shift);
+        r.tap(key);
+        r.release(Control::Shift);
+    };
+    r.tap(Control::Pattern);
+
+    SECTION("stopped: the chain selects its first pattern at once and the keys show it; PLAY plays it in turn")
+    {
+        chainKeys(Control::Step6, Control::Step3); // 3…6, the higher key held first
+        REQUIRE(r.perf.hasChain());
+        for (int q = 0; q < 16; ++q)
+            CHECK(r.perf.chained(0, q) == (q >= 2 && q <= 5));
+        run(40);
+        CHECK(r.perf.currentPattern() == 2);
+        CHECK(r.engine->chain().active());
+        CHECK(r.perf.hasChain()); // the engine reports it: kept
+        surface::LampFrame f;
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step3].mode == surface::LampMode::On);
+        for (const auto c : {Control::Step4, Control::Step5, Control::Step6})
+        {
+            CHECK(f[c].mode == surface::LampMode::Dim);
+            CHECK(f[c].rgb == surface::lampcolour::white);
+        }
+        CHECK(f[Control::Step2].mode == surface::LampMode::Off);
+        CHECK(f[Control::Step7].mode == surface::LampMode::Off);
+        r.perf.play();
+        runUntil(6);
+        CHECK(heard == std::vector<int> {2, 3, 4, 5, 2, 3});
+    }
+    SECTION("playing: the chain's first pattern replaces the first key's; a single key ends the chain")
+    {
+        r.perf.play();
+        run(100);
+        REQUIRE(heard == std::vector<int> {0});
+        chainKeys(Control::Step6, Control::Step3); // the press of 6 queued it; the chain queues 3 instead
+        CHECK(r.perf.pendingPattern() == 2);
+        surface::LampFrame f;
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step3].mode == surface::LampMode::BlinkSlow); // pending
+        CHECK(f[Control::Step6].mode == surface::LampMode::Dim);
+        runUntil(5);
+        CHECK(heard == std::vector<int> {0, 2, 3, 4, 5});
+        r.tap(Control::Step9);
+        CHECK_FALSE(r.perf.hasChain());
+        runUntil(6);
+        REQUIRE(heard.size() == 6);
+        CHECK(heard.back() == 8);
+        CHECK_FALSE(r.engine->chain().active());
+        run(3000); // more than a pass: 9 stays
+        CHECK(heard.size() == 6);
+    }
+    SECTION("a switch from elsewhere (SCENE MANAGER, MIDI) ends the chain; the keys stop showing it")
+    {
+        chainKeys(Control::Step2, Control::Step4); // 2…4
+        r.perf.play();
+        runUntil(2);
+        REQUIRE(heard == std::vector<int> {1, 2});
+        engine::bridge::SwitchMsg other;
+        other.pattern = 11;
+        REQUIRE(r.bridge.post(other));
+        runUntil(3);
+        CHECK(heard.back() == 11);
+        run(40);
+        CHECK_FALSE(r.engine->chain().active());
+        CHECK_FALSE(r.perf.hasChain());
+        surface::LampFrame f;
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step3].mode == surface::LampMode::Off);
+    }
+    SECTION("playing, SHIFT + a key of the chain: that pattern next, and the chain goes on from it")
+    {
+        chainKeys(Control::Step2, Control::Step5); // 2…5
+        r.perf.play();
+        runUntil(1);
+        REQUIRE(heard == std::vector<int> {1});
+        shiftKey(Control::Step4);
+        CHECK(r.perf.hasChain());
+        surface::LampFrame f;
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step4].mode == surface::LampMode::BlinkSlow); // next
+        run(60); // the engine's feed says so too
+        REQUIRE(heard == std::vector<int> {1});
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step4].mode == surface::LampMode::BlinkSlow);
+        runUntil(5);
+        CHECK(heard == std::vector<int> {1, 3, 4, 1, 2});
+        CHECK(r.engine->chain().active());
+        r.router.lamps(f, {}, r.now);
+        CHECK(f[Control::Step4].mode == surface::LampMode::Dim); // played: one of the chain again
+    }
+    SECTION("playing, SHIFT + a key outside the chain: it plays once, then the chain resumes")
+    {
+        chainKeys(Control::Step2, Control::Step5); // 2…5
+        r.perf.play();
+        runUntil(1);
+        shiftKey(Control::Step10);
+        runUntil(6);
+        CHECK(heard == std::vector<int> {1, 9, 2, 3, 4, 1});
+        CHECK(r.perf.hasChain());
+    }
+    SECTION("stopped, SHIFT + a key: selected at once, the chain kept; one outside plays once from PLAY")
+    {
+        chainKeys(Control::Step3, Control::Step6); // 3…6
+        run(40);
+        shiftKey(Control::Step5);
+        run(40);
+        CHECK(r.perf.currentPattern() == 4);
+        CHECK(r.perf.hasChain());
+        shiftKey(Control::Step12);
+        run(40);
+        CHECK(r.perf.currentPattern() == 11);
+        CHECK(r.engine->chain().active());
+        r.perf.play();
+        runUntil(4);
+        CHECK(heard == std::vector<int> {11, 5, 2, 3}); // then the entry after 4, where the chain was
+    }
+}
+
 TEST_CASE("SCENE mode: a scene key shows its patterns, a pattern key commits (SCN-027)")
 {
     Rig r;

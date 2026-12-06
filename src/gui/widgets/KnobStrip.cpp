@@ -49,7 +49,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         label = std::string_view(tab, static_cast<std::size_t>(n > 0 ? n : 0));
     }
     // HDSLAVE: no tab; the label on the wash, a held step in the mod ink.
-    dl.text(tk::space[4], L::stripY + 13, Align::Left,
+    dl.text(tk::space[4], CapMid{L::stripY + L::tabH / 2}, Align::Left,
             fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, L::tabTopW - 2 * tk::space[4]),
             p.hdslave ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1), label);
 

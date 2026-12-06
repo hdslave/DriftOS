@@ -16,6 +16,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
+#include "gui/popups/OutputButton.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/mixer/MidiMix.h"
@@ -75,7 +76,10 @@ constexpr int kBusSend = 0, kBusMaster = 1; // the "mixer.busPage" command's slo
 
 constexpr RectF stockFilter{28.8f, 172.8f, 179.2f, 102.4f}, stockFx{28.8f, 286.4f, 179.2f, 214.4f},
     stockXfader{28.8f, 508.8f, 179.2f, 48.0f}, stockOutput{28.8f, 563.2f, 179.2f, 48.0f};
-constexpr float stockTypeY = 388.8f;
+// The Classic rail is laid out in panel pixels (1.6 lpx on the 800-wide display), so its wells keep sharp edges and
+// its margins come out even: the FX card's TYPE rows start 59 pixels below its top.
+constexpr float stockPx = 1.6f;
+constexpr float stockTypeY = stockFx.y + 59 * stockPx;
 constexpr RectF stockFxMode{stockFx.x, stockFx.y, stockFx.w, stockTypeY - stockFx.y};
 constexpr RectF stockFxType{stockFx.x, stockTypeY, stockFx.w, stockFx.y + stockFx.h - stockTypeY};
 constexpr double chipHoldMs = 500;
@@ -97,7 +101,7 @@ void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view 
     }
     char shortened[256];
     const auto fitted = TrackTile::middleTruncate(text, room, style, ctx.measure, shortened, sizeof shortened);
-    dl.text(box.x + box.w / 2, box.y + box.h / 2 + 1, Align::Centre, style, p.text1, fitted);
+    dl.text(box.x + box.w / 2, CapMid{box.y + box.h / 2}, Align::Centre, style, p.text1, fitted);
 }
 
 class MixerBody final : public Widget, public RailOwner, public StripOwner
@@ -148,6 +152,14 @@ public:
         auto out = trackLabel(h, "track.output", t, buf, sizeof buf); // the short form (`3-4`) on the strip
         if (out.substr(0, 3) == "OUT")
             out.remove_prefix(3);
+        // USB OUT instead (one or the other): `USB3-4` in the accent, warn while the interface does not play it.
+        if (const int usb = static_cast<int>(std::lround(trackParam(h, "track.directOut", t))); usb != 0)
+        {
+            out = popups::usbOutputShort(usb, buf, sizeof buf);
+            m.usbOut = true;
+            m.usbAbsent =
+                ! popups::usbOutputPresent(h.viewAs<popups::InputSourcesView>(popups::kInputSourcesView), usb);
+        }
         outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].set(out);
         const auto shown = outText_[static_cast<std::size_t>((t - 1) & (kTracks - 1))].view();
         m.outAssign = m.midi || shown.empty() ? std::string_view("--") : shown;
@@ -184,7 +196,11 @@ public:
         else
             Meter::drawBusPair(dl, ctx, "SEND", send, "MASTER", master);
         if (host_ != nullptr)
-            drawnLiveSerial_ = host_->values().liveSerial();
+        {
+            drawnUsbOutputs_ =
+                popups::usbOutputCount(host_->viewAs<popups::InputSourcesView>(popups::kInputSourcesView));
+            drawnLiveSerial_ = liveStripSerial(host_->values());
+        }
     }
 
     const StripSpec* contextualStrip() const override
@@ -214,6 +230,9 @@ public:
     {
         if (host_ == nullptr)
             return false;
+        if (popups::usbOutputCount(host_->viewAs<popups::InputSourcesView>(popups::kInputSourcesView)) !=
+            drawnUsbOutputs_)
+            return true;
         const auto& f = host_->feeds();
         if (f.master().db[0] > -120.0f || f.send().db[0] > -120.0f)
             return true;
@@ -227,7 +246,7 @@ public:
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
-        return host_->values().liveSerial() != drawnLiveSerial_; // a heard value moved (the strips' live marks)
+        return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -403,36 +422,41 @@ private:
     void drawStockRail(int index, const RailItemState& st, DrawList& dl, const UiContext& ctx) const
     {
         const auto& p = ctx.palette;
-        constexpr float cx = stockFx.x + stockFx.w / 2;
-        const auto caption = [&](float y, std::string_view text)
-        { dl.text(cx, y, Align::Centre, TextStyleId::ValueS, p.text2, text); };
-        const auto well = [&](float y, float h, std::string_view value, bool compact = false)
-        { stockValue(dl, ctx, {stockFx.x + 12.8f, y, stockFx.w - 25.6f, h}, value, st.pressed, compact); };
+        constexpr float cx = stockFx.x + stockFx.w / 2, px = stockPx;
+        // A caption by the middle of its capitals, `row` pixels below `top`, in the header captions' size: clear of
+        // the card's edges (ANALOG FILTER ran to them a size up).
+        const auto caption = [&](float top, float row, std::string_view text)
+        { dl.text(cx, CapMid{top + row * px}, Align::Centre, TextStyleId::BodyStrong, p.text2, text); };
+        const auto well = [&](float top, float row, float rows, std::string_view value, bool compact = false)
+        {
+            stockValue(dl, ctx, {stockFx.x + 12.8f, top + row * px, stockFx.w - 25.6f, rows * px}, value, st.pressed,
+                       compact);
+        };
         const auto cardFill = p.hdslave ? p.surface2 : p.surface1;
         RectF focus;
         if (index == kRailAnalog)
         {
             focus = stockFilter;
             draw::controlFace(dl, p, focus, cardFill, 2);
-            caption(189, "ANALOG FILTER");
-            caption(208, "SETTING");
+            caption(focus.y, 10, "ANALOG FILTER");
+            caption(focus.y, 22, "SETTING");
             const auto k = insertTrack();
-            well(220.8f, 41.6f, kAnalogValues[k]);
+            well(focus.y, 31, 26, kAnalogValues[k]);
         }
         else if (index == kRailXfader || index == kRailOutput)
         {
             focus = index == kRailXfader ? stockXfader : stockOutput;
             draw::controlFace(dl, p, focus, st.pressed ? p.surface3 : cardFill, 2);
-            dl.text(cx, focus.y + focus.h / 2, Align::Centre, TextStyleId::Label, p.text1,
+            dl.text(cx, CapMid{focus.y + focus.h / 2}, Align::Centre, TextStyleId::Label, p.text1,
                     index == kRailXfader ? "XFADER" : "OUTPUT SETTING");
         }
         else if (index == kRailMode)
         {
             focus = stockFxMode;
             draw::controlFace(dl, p, stockFx, cardFill, 2);
-            caption(307.2f, "FX SETTING");
-            caption(333.6f, "MODE");
-            well(345.6f, 35.2f, kFxModes[fxMode()]);
+            caption(stockFx.y, 12, "FX SETTING");
+            caption(stockFx.y, 26, "MODE");
+            well(stockFx.y, 34, 22, kFxModes[fxMode()]);
         }
         else
         {
@@ -441,18 +465,19 @@ private:
             if (mode == 0)
             {
                 // Keep both routable effects visible in the same TYPE area when the project enables both buses.
+                // SEND's caption and well from row 62, MASTER's from row 97: 7 pixels stay under the last well.
                 for (const auto slot : {kBusSend, kBusMaster})
                 {
-                    const float y = stockTypeY + (slot == kBusSend ? 0 : stockFxType.h / 2);
-                    dl.text(cx, y + 9.6f, Align::Centre, TextStyleId::Caption, p.text2,
+                    const float row = slot == kBusSend ? 62.0f : 97.0f;
+                    dl.text(cx, CapMid{stockFx.y + (row + 3) * px}, Align::Centre, TextStyleId::Caption, p.text2,
                             slot == kBusSend ? "SEND" : "MASTER");
-                    well(y + 18.4f, 33.6f, busEffectName(slot), true);
+                    well(stockFx.y, row + 9, 21, busEffectName(slot), true);
                 }
             }
             else
             {
-                caption(416, "TYPE");
-                well(432, 41.6f, busEffectName(mode == 1 ? kBusSend : kBusMaster));
+                caption(stockFx.y, 78, "TYPE");
+                well(stockFx.y, 87, 26, busEffectName(mode == 1 ? kBusSend : kBusMaster));
             }
         }
         if (st.focused)
@@ -472,13 +497,13 @@ private:
         const auto value = kAnalogValues[insertTrack()];
         const float offW = ctx.measure ? ctx.measure(TextStyleId::Caption, "OFF") : 24;
         const float valueW = r.w - 24 - 12 - (st.on ? 32 : offW + 14); // up to the chevron or OFF
-        dl.text(r.x + 24, box.y + 18, Align::Left,
+        dl.text(r.x + 24, CapMid{box.y + 18}, Align::Left,
                 fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Caption}, value, valueW),
                 st.on ? p.text1 : p.text2, value);
         if (st.on)
             glyph::draw(dl, glyph::Kind::ChevronDown, r.x + r.w - 38, box.y + 8, 20, p.text3);
         else
-            dl.text(r.x + r.w - 22, box.y + 18, Align::Right, TextStyleId::Caption, p.text3, "OFF");
+            dl.text(r.x + r.w - 22, CapMid{box.y + 18}, Align::Right, TextStyleId::Caption, p.text3, "OFF");
         if (st.focused)
             draw::focusRing(dl, p, r, tk::radiusM);
     }
@@ -494,7 +519,7 @@ private:
         dl.text(c.x + 16, c.y + 46, Align::Left, TextStyleId::Caption, p.text2, "MODE");
         dl.fill({c.x + 12, c.y + 56, c.w - 24, 36}, p.surface1, tk::radiusS);
         const int mode = fxMode();
-        dl.text(c.x + 24, c.y + 74, Align::Left, TextStyleId::BodyStrong, p.text1, kFxModes[mode]);
+        dl.text(c.x + 24, CapMid{c.y + 74}, Align::Left, TextStyleId::BodyStrong, p.text1, kFxModes[mode]);
         glyph::draw(dl, glyph::Kind::ChevronDown, c.x + c.w - 36, c.y + 66, tk::sizeIconS, p.text3);
         draw::hline(dl, c.x + 12, c.x + c.w - 12, c.y + 102, p.border);
         dl.text(c.x + 16, c.y + 116, Align::Left, TextStyleId::Caption, p.text2, "TYPE");
@@ -750,6 +775,7 @@ private:
     mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
+    mutable int drawnUsbOutputs_ = 0;
     mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 
@@ -781,6 +807,7 @@ void registerMixer(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = kMixerRail,
                             .bodyComponent = "ChannelStrip",
-                            .strip = kMixerStrip});
+                            .strip = kMixerStrip,
+                            .classicLayout = true});
 }
 } // namespace gui::screens

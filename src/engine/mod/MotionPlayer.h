@@ -15,7 +15,8 @@
 //              pattern runs).
 //   live       a lane being recorded (MOTION RECORD's move, domain::Recorder; ported from tristantinus's SP-16 APP,
 //              its own design) does not play while the move goes on: the knob, controller or strip is heard
-//              (setLive, the bridge's ControlId::MotionLive). Released like a removed lane.
+//              (setLive, the bridge's ControlId::MotionLive), in the scene it records in. Released like a removed
+//              lane.
 //   MIDI rows a lane of a MIDI / AS-1 track's PITCH BEND, AFTER TOUCH or CC1–CC4 value (MOTION RECORD records them while
 //              ACTIVE) is not a modulation destination: the lane's value at the block is kept per track (midiValue,
 //              midiRows) for the MIDI stage, which sends it with each trigger in place of the stored value (a step
@@ -51,6 +52,8 @@ struct MotionLaneData
     std::uint8_t track = 0;
     params::ParamId dest = kNoDest;
     bool stepped = false; // Enum / Bool destinations: no interpolation
+    std::int8_t midiRow = -1; // midiMotionRow(dest), set by buildMotion: a MIDI row the MIDI stage sends, or −1
+    bool seams = false;       // a MIDI row with two points at one step (FREEZE TO PATTERN's passes), set by buildMotion
     std::span<const MotionPoint> points;
 };
 struct MotionSet
@@ -86,11 +89,11 @@ public:
     // Before ModMatrix::applyBlock.
     void process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ModMatrix& matrix) noexcept;
     void releaseAll(ModMatrix& matrix) noexcept;
-    // `dest` of `track` is being recorded (on) or not any more: its lane is not played meanwhile. At most kMaxLive per
-    // track (a further one plays on).
+    // `dest` of `track` in `scene` is being recorded (on) or not any more: its lane is not played meanwhile. At most
+    // kMaxLive per track (a further one plays on).
     static constexpr int kMaxLive = 12;
-    void setLive(int track, params::ParamId dest, bool on) noexcept;
-    bool live(int track, params::ParamId dest) const noexcept;
+    void setLive(int track, params::ParamId dest, bool on, int scene) noexcept;
+    bool live(int track, params::ParamId dest, int scene) const noexcept;
     // The value a lane gives MIDI row `dest` of `track` in this block (the parameter's units, rounded); false = none.
     bool midiValue(int track, params::ParamId dest, int& value) const noexcept;
     // The MIDI rows (midiMotionRow order) of `track` with a lane value this block, and the value of one of them.
@@ -112,9 +115,11 @@ public:
     int published() const noexcept { return count_; }
     double playheadSteps() const noexcept { return playhead_; }
     std::uint64_t refused() const noexcept { return refused_; }
-    // Track exchange (Engine::exchangeTracks, current scene): what was published for tracks a and b is theirs on the
-    // other lane (the matrix moves the contributions; the scene's new motion sets carry the lanes).
-    void exchangeTracks(int a, int b) noexcept;
+    // Track exchange (Engine::exchangeStageTracks, every scene): the lanes of `scene` being recorded (live) are theirs
+    // on the other lane; in the current scene (`current`) also what was published for tracks a and b, their
+    // taken-over lanes and their MIDI row values (the matrix moves the contributions; the scene's new motion sets carry
+    // the lanes).
+    void exchangeTracks(int scene, int a, int b, bool current) noexcept;
 
 private:
     struct Published
@@ -123,12 +128,12 @@ private:
         params::ParamId dest = kNoDest;
     };
     std::array<std::array<const MotionSet*, base::kPatterns>, kScenes> sets_ {};
-    std::array<std::array<params::ParamId, kMaxLive>, kTracks> live_ = [] {
-        std::array<std::array<params::ParamId, kMaxLive>, kTracks> a {};
-        for (auto& t : a)
-            t.fill(kNoDest);
-        return a;
-    }();
+    struct Live
+    {
+        params::ParamId dest = kNoDest; // kNoDest = a free entry
+        std::uint8_t scene = 0;
+    };
+    std::array<std::array<Live, kMaxLive>, kTracks> live_ {};
     std::array<std::array<std::int16_t, kMidiMotionRows>, kTracks> midi_ {};
     std::array<std::uint32_t, kTracks> midiMask_ {}; // bit r = row r of the track has a lane value this block
     int slot_ = -1;

@@ -13,6 +13,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -645,4 +646,526 @@ TEST_CASE("MIDI FX out: a track exchange ends a PLUGIN chain note on the instrum
     f.r.blocks(2);
     f.r.e->setInstrument(0, 0, nullptr);
     f.r.e->setInstrument(0, 1, nullptr);
+}
+
+TEST_CASE("MIDI FX out: a MIDI IN key on a PLUGIN track plays its ARP while held, across a scene switch too",
+          "[midifx][midi][plugin][keyboard]")
+{
+    const bool switchScene = GENERATE(false, true);
+    CAPTURE(switchScene);
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.slot(0, fxp::Type::Arp, {{fxp::arp::Gate, 50}});
+    Recorder rec(*f.r.e), next(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    if (switchScene) // scene 2 has the same PLUGIN track with the same ARP: the chain's state goes on
+    {
+        f.p->scenes[1].tracks[0] = f.p->scenes[0].tracks[0];
+        f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 1, f.r.e->fx()));
+        f.r.e->setInstrument(1, 0, &next);
+    }
+    const auto ticks = [&f](double n) { f.r.blocks(static_cast<int>(n * kSps / engine::kBlockFrames)); };
+    const auto key = [&f](int vel) {
+        f.r.in(f.r.frame() + 1, {static_cast<std::uint8_t>(vel > 0 ? 0x90 : 0x80), 64, static_cast<std::uint8_t>(vel)});
+    };
+    key(90);
+    ticks(1.5);
+    if (switchScene)
+    {
+        f.r.e->switcher().request(1, 0); // stopped: immediate
+        f.r.blocks(1);
+        REQUIRE(f.r.e->switcher().state().scene == 1);
+    }
+    const auto before = rec.of(NoteKind::On).size(); // the first instrument's notes when its scene was left
+    ticks(2.0);
+    const auto played = rec.of(NoteKind::On).size() + next.of(NoteKind::On).size();
+    CHECK(played >= 3); // a note per tick while the key is down
+    if (switchScene)
+        CHECK(! next.of(NoteKind::On).empty()); // the held key plays the scene's instrument
+    else
+        CHECK(rec.of(NoteKind::On).front().e.semitones == 4); // key 64
+    key(0);
+    ticks(1.0); // the last note's gate ends
+    const auto after = rec.of(NoteKind::On).size() + next.of(NoteKind::On).size();
+    ticks(3.0);
+    CHECK(rec.of(NoteKind::On).size() + next.of(NoteKind::On).size() == after); // let go: the ARP stops
+    // … and nothing is left sounding: every note an instrument got has its own Off there (the note that sounded at
+    // the switch ended with the scene on the instrument left: allNotesOff; its Off finds nothing on the new one).
+    const auto allEnded = [](const Recorder& r) {
+        const auto offs = r.of(NoteKind::Off);
+        for (const auto& on : r.of(NoteKind::On))
+            if (std::none_of(offs.begin(), offs.end(), [&](const auto& off) { return off.e.noteId == on.e.noteId; }))
+                return false;
+        return true;
+    };
+    CHECK(allEnded(next));
+    if (switchScene) // the instrument left ended with its scene (allNotesOff) and plays nothing more
+    {
+        CHECK(rec.allOffs > 0);
+        CHECK(rec.of(NoteKind::On).size() == before);
+    }
+    else
+        CHECK(allEnded(rec));
+    f.r.e->setInstrument(0, 0, nullptr);
+    f.r.e->setInstrument(1, 0, nullptr);
+}
+
+// ---- a PLUGIN track's notes: NOTE … NOTE4, VELOCITY and LENGTH per step, as a MIDI track's ----
+namespace
+{
+// Every On of `r` has an Off of its own noteId at the same pitch, `frames` later (0 = any time after it).
+bool endedOnKey(const Recorder& r, std::int64_t frames = 0)
+{
+    const auto offs = r.of(NoteKind::Off);
+    for (const auto& on : r.of(NoteKind::On))
+    {
+        const auto same = [&](const auto& o) { return o.e.noteId == on.e.noteId; };
+        const auto off = std::find_if(offs.begin(), offs.end(), same);
+        if (off == offs.end() || off->e.semitones != on.e.semitones || off->frame < on.frame ||
+            (frames > 0 && std::llabs(off->frame - on.frame - frames) > 2))
+            return false;
+    }
+    return true;
+}
+std::vector<int> pitches(const std::vector<Recorder::Got>& v)
+{
+    std::vector<int> p;
+    for (const auto& g : v)
+        p.push_back(60 + g.e.semitones);
+    return p;
+}
+} // namespace
+
+TEST_CASE("A PLUGIN track's step plays its NOTE and chord at its own velocity, each note ended on its key after LENGTH",
+          "[midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().midi.notes[0] = 62; // NOTE: D4, for a step without a NOTE of its own
+    f.track().midi.velocity = 55; // a MIDI track's VELOCITY: not a PLUGIN track's
+    f.track().seq.transpose = 1;
+    f.step(0);
+    f.pattern().cells[0][0].velocity = 77;
+    f.step(2);
+    f.pattern().setLock({2, 0, model::LockSlot::MidiNote, 72.0}); // C5 with a major third and a fifth
+    f.pattern().setLock({2, 0, model::LockSlot::Note2, 4.0});
+    f.pattern().setLock({2, 0, model::LockSlot::Note3, 7.0});
+    f.pattern().setLock({2, 0, model::LockSlot::MidiLength, 0.5});
+    f.step(4);
+    f.pattern().cells[0][4].velocity = 90;
+    f.pattern().setLock({4, 0, model::LockSlot::MidiVelocity, 33.0}); // a MIDI track's lock: the step's own plays
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.play();
+    f.r.blocks(static_cast<int>(6.5 * kSps / engine::kBlockFrames));
+    const auto ons = rec.of(NoteKind::On);
+    REQUIRE(ons.size() == 5);
+    CHECK(pitches(ons) == std::vector<int> {63, 73, 77, 80, 63}); // each moved by TRANSPOSE
+    CHECK(ons[0].e.velocity == 77); // the step's own
+    CHECK(ons[1].e.velocity == 100);
+    CHECK(ons[3].e.velocity == 100);
+    CHECK(ons[4].e.velocity == 90);
+    CHECK(ons[1].e.noteId < 0x40000000);                           // NOTE: the trigger's own id,
+    CHECK(static_cast<std::uint32_t>(ons[2].e.noteId) >= 0x60000000u); // NOTE2–4: apart from the chain's ids too
+    CHECK(ons[1].frame == ons[2].frame);
+    CHECK(ons[1].frame == ons[3].frame);
+    for (std::size_t i = 0; i < ons.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            CHECK(ons[i].e.noteId != ons[j].e.noteId);
+    CHECK(endedOnKey(rec));
+    const auto offs = rec.of(NoteKind::Off);
+    REQUIRE(offs.size() == 5);
+    const auto endOf = [&](const Recorder::Got& on) {
+        return std::find_if(offs.begin(), offs.end(), [&](const auto& o) { return o.e.noteId == on.e.noteId; })->frame;
+    };
+    CHECK(endOf(ons[0]) - ons[0].frame == Catch::Approx(kSps).margin(2));       // LENGTH 1 step
+    CHECK(endOf(ons[1]) - ons[1].frame == Catch::Approx(0.5 * kSps).margin(2)); // its LENGTH lock, all three
+    CHECK(endOf(ons[2]) == endOf(ons[1]));
+    CHECK(endOf(ons[3]) == endOf(ons[1]));
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("A PLUGIN track's pads play the track's chord while held; a MIDI IN key plays its own pitch alone",
+          "[midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().midi.notes[1] = 7; // NOTE2: a fifth above NOTE
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.track = 0;
+    pad.velocity = 80;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(4);
+    auto ons = rec.of(NoteKind::On);
+    REQUIRE(ons.size() == 2);
+    CHECK(pitches(ons) == std::vector<int> {60, 67});
+    CHECK(ons[0].e.velocity == 80);
+    CHECK(rec.of(NoteKind::Off).empty()); // held
+    CHECK(f.r.e->sources().pluginNotesHeld() == 2);
+    pad.velocity = 0;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(2);
+    CHECK(rec.of(NoteKind::Off).size() == 2);
+    CHECK(endedOnKey(rec));
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+
+    rec.got.clear();
+    f.r.in(f.r.frame() + 1, {0x90, 64, 70}); // a keyboard's E4
+    f.r.blocks(2);
+    ons = rec.of(NoteKind::On);
+    REQUIRE(ons.size() == 1); // no chord
+    CHECK(pitches(ons) == std::vector<int> {64});
+    CHECK(ons[0].e.velocity == 70);
+    f.r.in(f.r.frame() + 1, {0x80, 64, 0});
+    f.r.blocks(2);
+    CHECK(endedOnKey(rec));
+
+    rec.got.clear();
+    REQUIRE(f.r.e->router().pushLive([&] { pad.velocity = 80; return pad; }()));
+    f.r.blocks(2);
+    REQUIRE(f.r.e->sources().pluginNotesHeld() == 2);
+    f.r.in(f.r.frame() + 1, {0xB0, 123, 0}); // ALL NOTES OFF: the instrument ends them, nothing is left remembered
+    f.r.blocks(2);
+    CHECK(rec.of(NoteKind::AllOff).size() == 1);
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("A PLUGIN track's chord goes through its MIDI FX chain: a step's by its LENGTH, a pad's while held",
+          "[midifx][midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().midi.notes[1] = 4; // NOTE2: a major third
+    f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}}); // the chain plays everything an octave up
+    Recorder rec(*f.r.e);
+    SECTION("a step")
+    {
+        f.step(1);
+        f.pattern().setLock({1, 0, model::LockSlot::MidiNote, 65.0});
+        f.install();
+        f.r.e->setInstrument(0, 0, &rec);
+        f.play();
+        f.r.blocks(static_cast<int>(3.5 * kSps / engine::kBlockFrames));
+        const auto ons = rec.of(NoteKind::On);
+        REQUIRE(ons.size() == 2);
+        CHECK(pitches(ons) == std::vector<int> {77, 81});
+        CHECK(endedOnKey(rec, std::llround(kSps)));
+    }
+    SECTION("a pad")
+    {
+        f.install();
+        f.r.e->setInstrument(0, 0, &rec);
+        engine::notes::LiveNote pad;
+        pad.pad = 0;
+        pad.track = 0;
+        pad.velocity = 100;
+        REQUIRE(f.r.e->router().pushLive(pad));
+        f.r.blocks(8);
+        REQUIRE(rec.of(NoteKind::On).size() == 2);
+        CHECK(pitches(rec.of(NoteKind::On)) == std::vector<int> {72, 76});
+        CHECK(rec.of(NoteKind::Off).empty());
+        pad.velocity = 0;
+        REQUIRE(f.r.e->router().pushLive(pad));
+        f.r.blocks(4);
+        CHECK(rec.of(NoteKind::Off).size() == 2);
+        CHECK(endedOnKey(rec));
+    }
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("Notes nothing ends cannot use up a PLUGIN track's room: the oldest end, the other tracks play on",
+          "[midi][plugin][keyboard]")
+{
+    using Bank = engine::sources::SourceBank;
+    Fx f;
+    f.track(0).type = model::TrackType::Plugin;
+    f.track(1).type = model::TrackType::Plugin;
+    Recorder rec(*f.r.e), other(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.r.e->setInstrument(0, 1, &other);
+    engine::notes::LiveNote held; // track 2 holds a pad all along
+    held.pad = 1;
+    held.track = 1;
+    held.velocity = 100;
+    REQUIRE(f.r.e->router().pushLive(held));
+    f.r.blocks(1);
+    REQUIRE(other.of(NoteKind::On).size() == 1);
+    // One-note hits that nothing ends (the touch strip's REPEAT), more than the track remembers.
+    constexpr int kHits = Bank::kPluginNotesPerTrack + 8;
+    for (int i = 0; i < kHits; ++i)
+    {
+        f.r.press(0, 0, 100, engine::notes::NoteSource::Repeat);
+        f.r.blocks(1);
+    }
+    CHECK(rec.of(NoteKind::On).size() == static_cast<std::size_t>(kHits)); // every hit played
+    CHECK(rec.of(NoteKind::Off).size() == 8);                              // the eight oldest ended
+    CHECK(f.r.e->sources().pluginNotesHeld() == Bank::kPluginNotesPerTrack + 1);
+    // A four-note chord now needs the room of four of them.
+    f.track(0).midi.notes[1] = 3;
+    f.track(0).midi.notes[2] = 7;
+    f.track(0).midi.notes[3] = 10;
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.press(0, 0, 100, engine::notes::NoteSource::Repeat);
+    f.r.blocks(1);
+    const auto ons = rec.of(NoteKind::On);
+    const auto offs = rec.of(NoteKind::Off);
+    REQUIRE(ons.size() == static_cast<std::size_t>(kHits) + 4);
+    CHECK(pitches({ons.end() - 4, ons.end()}) == std::vector<int> {60, 63, 67, 70});
+    REQUIRE(offs.size() == 12);
+    for (std::size_t i = 0; i < ons.size(); ++i) // exactly the twelve oldest ended, each on its own id and key
+    {
+        const auto same = [&](const auto& o) { return o.e.noteId == ons[i].e.noteId; };
+        const auto off = std::find_if(offs.begin(), offs.end(), same);
+        CHECK((off != offs.end()) == (i < offs.size()));
+        if (off != offs.end())
+            CHECK(off->e.semitones == ons[i].e.semitones);
+    }
+    CHECK(f.r.e->sources().pluginNotesHeld() == Bank::kPluginNotesPerTrack + 1);
+    CHECK(other.of(NoteKind::Off).empty()); // track 2's held pad was never touched …
+    held.velocity = 0;
+    REQUIRE(f.r.e->router().pushLive(held));
+    f.r.blocks(1);
+    CHECK(endedOnKey(other)); // … and its lift still ends it
+    f.r.e->setInstrument(0, 0, nullptr);
+    f.r.e->setInstrument(0, 1, nullptr);
+}
+
+TEST_CASE("A PLUGIN track's held chord ends when its MIDI FX chain comes or goes under it",
+          "[midifx][midi][plugin][keyboard]")
+{
+    const bool chainFirst = GENERATE(false, true);
+    CAPTURE(chainFirst);
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().midi.notes[1] = 4;
+    f.track().midi.notes[2] = 7;
+    if (chainFirst)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    // A key on CH1 from a keyboard would do; a pad holds a chord (a key plays alone).
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.track = 0;
+    pad.velocity = 100;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(4);
+    REQUIRE(rec.of(NoteKind::On).size() == 3);
+    CHECK(rec.of(NoteKind::Off).empty());
+    CHECK(f.r.e->sources().pluginNotesHeld() == (chainFirst ? 0 : 3)); // the chain's notes are the engine's to end
+    if (chainFirst) // the chain goes while the pad is down
+        f.track().midiFx[0] = {};
+    else // … or comes
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.blocks(4);
+    CHECK(rec.of(NoteKind::Off).size() == 3); // all three, the pad's lift could no longer reach them …
+    CHECK(endedOnKey(rec));                   // … each on its own key
+    CHECK(f.r.e->sources().pluginNotesHeld() == 0);
+    pad.velocity = 0;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(4);
+    CHECK(rec.of(NoteKind::On).size() == 3);  // the lift starts nothing
+    CHECK(rec.of(NoteKind::Off).size() == 3); // … and ends nothing twice
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("A PLUGIN track's chain going does not cut a step's note short; STOP keeps a held chord's Offs to come",
+          "[midifx][midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.track().midi.notes[1] = 7;
+    f.track().midi.length = 2.0;
+    f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    Recorder rec(*f.r.e);
+    SECTION("a step's timed notes")
+    {
+        f.step(0);
+        f.install();
+        f.r.e->setInstrument(0, 0, &rec);
+        f.play();
+        f.r.blocks(static_cast<int>(0.5 * kSps / engine::kBlockFrames));
+        REQUIRE(rec.of(NoteKind::On).size() == 2);
+        f.track().midiFx[0] = {}; // the chain goes half a step into a two-step note
+        f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+        f.r.blocks(4);
+        CHECK(rec.of(NoteKind::Off).empty()); // not cut
+        f.r.blocks(static_cast<int>(2.0 * kSps / engine::kBlockFrames));
+        CHECK(endedOnKey(rec, std::llround(2.0 * kSps))); // each ends when its LENGTH is over
+    }
+    SECTION("a pad held through STOP")
+    {
+        f.slot(0, fxp::Type::Arp, {{fxp::arp::Gate, 50}});
+        f.install();
+        f.r.e->setInstrument(0, 0, &rec);
+        f.play();
+        engine::notes::LiveNote pad;
+        pad.pad = 0;
+        pad.track = 0;
+        pad.velocity = 100;
+        REQUIRE(f.r.e->router().pushLive(pad));
+        f.r.blocks(static_cast<int>(2.5 * kSps / engine::kBlockFrames));
+        f.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+        f.r.blocks(4);
+        pad.velocity = 0;
+        REQUIRE(f.r.e->router().pushLive(pad)); // the lift ends both of the chord's notes in the chain
+        f.r.blocks(static_cast<int>(1.0 * kSps / engine::kBlockFrames));
+        const auto after = rec.of(NoteKind::On).size();
+        f.r.blocks(static_cast<int>(4.0 * kSps / engine::kBlockFrames));
+        CHECK(rec.of(NoteKind::On).size() == after); // nothing goes on arpeggiating
+    }
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
+TEST_CASE("A MIDI IN key on a PLUGIN track plays from the track's NOTE, and its poly pressure goes where it sounds",
+          "[midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track(0).type = model::TrackType::Plugin;
+    f.track(0).midi.notes[0] = 48; // an octave down: key 60 sounds C3
+    f.track(3).type = model::TrackType::Plugin;
+    f.track(3).midi.notes[0] = 67; // a fifth up
+    Recorder low(*f.r.e), high(*f.r.e);
+    f.install();
+    f.r.midi().setInChannel(3, 1); // both listen on CH1
+    f.r.e->setInstrument(0, 0, &low);
+    f.r.e->setInstrument(0, 3, &high);
+    f.r.in(f.r.frame() + 1, {0x90, 64, 70});
+    f.r.blocks(2);
+    REQUIRE(low.of(NoteKind::On).size() == 1);
+    REQUIRE(high.of(NoteKind::On).size() == 1);
+    CHECK(pitches(low.of(NoteKind::On)) == std::vector<int> {52});
+    CHECK(pitches(high.of(NoteKind::On)) == std::vector<int> {71});
+    f.r.in(f.r.frame() + 1, {0xA0, 64, 99});
+    f.r.in(f.r.frame() + 2, {0xA0, 5, 98});   // would sound below 0 on the first: only the second has it (12)
+    f.r.in(f.r.frame() + 3, {0xA0, 125, 97}); // … above 127 on the second: only the first has it (113)
+    f.r.blocks(2);
+    const auto keys = [](const Recorder& r) {
+        std::vector<int> v;
+        for (const auto& g : r.of(NoteKind::PolyPressure))
+            v.push_back(g.e.key);
+        return v;
+    };
+    CHECK(keys(low) == std::vector<int> {52, 113});
+    CHECK(keys(high) == std::vector<int> {71, 12});
+    CHECK(low.of(NoteKind::PolyPressure)[0].e.velocity == 99);
+    f.r.in(f.r.frame() + 1, {0x80, 64, 0});
+    f.r.blocks(2);
+    CHECK(endedOnKey(low));
+    CHECK(endedOnKey(high));
+    f.r.e->setInstrument(0, 0, nullptr);
+    f.r.e->setInstrument(0, 3, nullptr);
+}
+
+TEST_CASE("A PLUGIN note ended for want of room, or by a chain coming, ends on the channel it was played on",
+          "[midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track(1).type = model::TrackType::Plugin; // track 2: CH2
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 1, &rec);
+    f.r.in(f.r.frame() + 1, {0x91, 64, 70}); // a keyboard's key, held
+    f.r.blocks(2);
+    REQUIRE(rec.of(NoteKind::On).size() == 1);
+    CHECK(rec.of(NoteKind::On)[0].e.channel == 1);
+    f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}}, 1); // a chain comes under it
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.r.blocks(2);
+    const auto offs = rec.of(NoteKind::Off);
+    REQUIRE(offs.size() == 1);
+    CHECK(offs[0].e.channel == 1);
+    CHECK(offs[0].e.semitones == 4);
+    f.r.in(f.r.frame() + 1, {0x81, 64, 0}); // the key's own lift: nothing is left for it to end
+    f.r.blocks(2);
+    CHECK(rec.of(NoteKind::Off).size() == 1);
+    f.r.e->setInstrument(0, 1, nullptr);
+}
+
+// The sustain pedal a keyboard holds on a PLUGIN track, with an instrument on the track in both scenes.
+TEST_CASE("The sustain pedal follows the instruments through scene switches", "[midi][plugin][keyboard]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    f.p->scenes[1].tracks[0] = f.p->scenes[0].tracks[0];
+    Recorder a(*f.r.e), b(*f.r.e); // scene 1's and scene 2's
+    f.install();
+    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 1, f.r.e->fx()));
+    f.r.e->setInstrument(0, 0, &a);
+    f.r.e->setInstrument(1, 0, &b);
+    const auto pedal = [&f](int value) { f.r.in(f.r.frame() + 1, {0xB0, 64, static_cast<std::uint8_t>(value)}); };
+    const auto to = [&f](int scene) {
+        f.r.e->switcher().request(scene, 0); // stopped: immediate
+        f.r.blocks(1);
+        REQUIRE(f.r.e->switcher().state().scene == scene);
+    };
+    const auto pedals = [](const Recorder& r) {
+        std::vector<int> v;
+        for (const auto& g : r.of(NoteKind::Cc))
+            if (g.e.key == 64)
+                v.push_back(static_cast<int>(g.e.value));
+        return v;
+    };
+    SECTION("down in scene 1, lifted in scene 2, back to scene 1: each instrument hears one lift")
+    {
+        pedal(127);
+        f.r.blocks(1);
+        to(1);
+        pedal(0);
+        f.r.blocks(1);
+        to(0);
+        f.r.blocks(2);
+        CHECK(pedals(a) == std::vector<int> {127, 0});
+        CHECK(pedals(b) == std::vector<int> {0});
+    }
+    SECTION("held down through scene 2 and back: lifted where it was pressed, and nothing sent to scene 2's")
+    {
+        pedal(127);
+        f.r.blocks(1);
+        to(1);
+        to(0);
+        f.r.blocks(2);
+        CHECK(pedals(a) == std::vector<int> {127, 0});
+        CHECK(pedals(b).empty());
+    }
+    SECTION("pressed in the block of the switch: scene 2's instrument has it, and a forced lift still finds it")
+    {
+        pedal(127);
+        to(1);
+        CHECK(pedals(b) == std::vector<int> {127});
+        f.r.midi().setInChannel(0, 9); // the track's channel is remapped: the pedal's own lift will not come
+        f.r.blocks(1);
+        CHECK(pedals(b) == std::vector<int> {127, 0});
+    }
+    SECTION("a lift a full block refused is given to the instrument left, and not again to the next")
+    {
+        pedal(127);
+        f.r.blocks(1);
+        engine::notes::NoteEvent filler {};
+        filler.track = 5;
+        filler.kind = NoteKind::LockOnly;
+        for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+            REQUIRE(f.r.e->router().push(filler));
+        pedal(0);
+        f.r.blocks(1); // refused: owed
+        for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+            REQUIRE(f.r.e->router().push(filler)); // … and the retry is refused too, in the block of the switch
+        to(1);
+        f.r.blocks(2);
+        CHECK(pedals(a) == std::vector<int> {127, 0});
+        CHECK(pedals(b).empty());
+    }
+    f.r.e->setInstrument(0, 0, nullptr);
+    f.r.e->setInstrument(1, 0, nullptr);
 }

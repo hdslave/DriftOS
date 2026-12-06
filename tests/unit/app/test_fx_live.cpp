@@ -132,11 +132,13 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
     const int comp = choiceOf(*sel, "compressor");
     REQUIRE(comp > 0);
     REQUIRE(r.cmd("fx.select", 0, 0, comp)); // FX1 of track 1 (scene 1): the selected track without a shell
+    REQUIRE(r.cmd("fx.select", 1, 0, comp)); // ... and its FX2
     r.run(4);
     const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
     REQUIRE(slots != nullptr);
-    const auto key = slots->slots[0].columns[0];
+    const auto key = slots->slots[0].columns[0], key2 = slots->slots[1].columns[0];
     REQUIRE(! key.empty());
+    REQUIRE(! key2.empty());
     auto& values = r.router.values();
     constexpr std::uint16_t scope = 0; // scene 1, track 1
     float v = -1.0f;
@@ -144,6 +146,8 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
     CHECK(v == values.get(key, scope));
     CHECK_FALSE(values.liveOf("track.mute", scope, v)); // neither an FX knob nor a heard track value
     const auto serial = values.liveSerial();
+    const auto knobSerial = values.liveSerialOf(key), volumeSerial = values.liveSerialOf("track.volume");
+    const auto fx2Serial = values.liveSerialOf(key2);
 
     // A step lock on every knob of FX1 (as the sequencer applies one; the engine is not running here).
     auto& bank = r.host.engine().fx();
@@ -156,6 +160,10 @@ TEST_CASE("fx live: an insert knob's live value is what its effect hears now, fo
     for (int i = 0; i < 3; ++i) // the live values are polled ≈ 30 times a second
         r.run(1);
     CHECK(values.liveSerial() != serial);
+    CHECK(values.liveSerialOf(key) != knobSerial);
+    CHECK(values.liveSerialOf("track.volume") == volumeSerial); // MIXER and HOME do not redraw for an FX knob
+    CHECK(values.liveSerialOf(key2) == fx2Serial);             // nor the FX2 page for FX1's
+    CHECK(values.liveSerialAt(key2, scope) == fx2Serial);
     int moved = 0;
     for (const auto k : slots->slots[0].columns)
         if (! k.empty() && values.liveOf(k, scope, v))

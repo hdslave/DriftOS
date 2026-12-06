@@ -423,11 +423,11 @@ private:
         const auto ink = disabled ? p.text3 : p.text1;
         const float cy = r.y + r.h / 2 + 4;
         if (l2.empty())
-            dl.text(r.x + r.w / 2, cy, Align::Centre, TextStyleId::Label, ink, l1);
+            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, ink, l1);
         else
         {
-            dl.text(r.x + r.w / 2, cy - 8, Align::Centre, TextStyleId::Label, ink, l1);
-            dl.text(r.x + r.w / 2, cy + 8, Align::Centre, TextStyleId::Label, ink, l2);
+            dl.text(r.x + r.w / 2, CapMid{cy - 8}, Align::Centre, TextStyleId::Label, ink, l1);
+            dl.text(r.x + r.w / 2, CapMid{cy + 8}, Align::Centre, TextStyleId::Label, ink, l2);
         }
         if (focused)
             draw::focusRing(dl, p, r, tk::radiusS);

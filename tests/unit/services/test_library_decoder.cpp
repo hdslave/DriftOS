@@ -489,7 +489,45 @@ TEST_CASE("lib.decoder: 8- and 16-bit PCM at the engine rate stays int16 and rea
         }
 }
 
-TEST_CASE("lib.decoder: what is not 16-bit at the engine rate stays float", "[library][decoder][int16]")
+TEST_CASE("lib.decoder: 24-bit PCM at the engine rate stays packed 24-bit and reads as the float decode",
+          "[library][decoder][int24]")
+{
+    const Container containers[] = {Container::Wav, Container::WavExtensible, Container::Aiff, Container::Aifc};
+    for (const auto container : containers)
+        for (const int channels : {1, 2})
+        {
+            INFO(name(container) << ", " << channels << " ch");
+            Spec s;
+            s.container = container;
+            s.encoding = PcmEncoding::S24;
+            s.channels = channels;
+            std::vector<std::vector<float>> src;
+            for (int c = 0; c < channels; ++c)
+                src.push_back(libtest::noise(5000, static_cast<std::uint32_t>(c + 11), 1.0));
+            const auto bytes = libtest::encode(s, src);
+            DecodeReport report;
+            auto packed = decodeBytes(bytes, 44100, report);
+            REQUIRE(packed.ok());
+            DecodeOptions keep;
+            keep.keepFloat = true;
+            auto wide = decodeBytes(bytes, 44100, report, keep);
+            REQUIRE(wide.ok());
+            const auto& a = *packed.value().buffer;
+            const auto& b = *wide.value().buffer;
+            CHECK(a.format == dsp::SampleFormat::Int24);
+            CHECK(b.format == dsp::SampleFormat::Float32);
+            CHECK(a.contentId == b.contentId);
+            CHECK(sameBits(allFloats(a), allFloats(b)));
+            CHECK(dsp::sampleBufferBytes(&a) * 4 < dsp::sampleBufferBytes(&b) * 3 + 256);
+            CHECK(Decoder::decodedBytes(report.source, 44100) == dsp::sampleBufferBytes(&a));
+            float peak = 0.0f; // the noise reaches near full scale: the top byte is used
+            for (const float x : allFloats(a))
+                peak = std::max(peak, std::abs(x));
+            CHECK(peak > 0.5f);
+        }
+}
+
+TEST_CASE("lib.decoder: what is not 16- or 24-bit at the engine rate stays float", "[library][decoder][int16]")
 {
     const auto decodeWith = [](Spec s, double rate) {
         std::vector<std::vector<float>> src;
@@ -502,7 +540,8 @@ TEST_CASE("lib.decoder: what is not 16-bit at the engine rate stays float", "[li
     };
     Spec s;
     s.encoding = PcmEncoding::S24;
-    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Float32);
+    CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Int24);
+    CHECK(decodeWith(s, 48000) == dsp::SampleFormat::Float32); // resampled
     s.encoding = PcmEncoding::S32;
     CHECK(decodeWith(s, 44100) == dsp::SampleFormat::Float32);
     s.encoding = PcmEncoding::F32;

@@ -103,6 +103,15 @@ public:
     // disabled and settled; the buffer is then left as it was); true otherwise.
     bool process(float* left, float* right, const ProcessContext& ctx) noexcept;
     bool idle() const noexcept { return idle_; }
+    // Silent sleep (the units; off by default, so the goldens never see it): an Insert or Send slot whose input stayed
+    // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
+    // bypass ramp, kill or RING tail) stops calling its effect once the type’s quiet window also elapses; the first louder input, or any type / bypass / disable / kill /
+    // retrigger, wakes it, with the effect as it was (its tail below −120 dBFS). Asleep, an Insert slot's track needs
+    // no rendering for it (FxSlotBank::insertRings) and a Send slot's silent bus is skipped.
+    static constexpr float kSleepInput = 1.0e-7f, kSleepOutput = 1.0e-6f; // −140 / −120 dBFS
+    static constexpr int kSleepBlocks = 345;                              // 0.5 s of 64-frame blocks
+    void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0; }
+    bool asleep() const noexcept { return asleep_; }
 
     SlotKind kind() const noexcept { return kind_; }
     int typeCount() const noexcept { return static_cast<int>(effects_.size()); }
@@ -162,6 +171,7 @@ private:
     void swap() noexcept;
     void run(float* l, float* r, const ProcessContext& ctx) noexcept;
     void updateIdle() noexcept;
+    int quietWindowFrames(int type) const noexcept;
     void killStep() noexcept;
     void trim() noexcept; // OnDemand: release what is neither current, pending nor prefetched; publish missing/present
     bool release(std::unique_ptr<EffectBase>& e) noexcept; // into the outbox; false = full (kept)
@@ -177,6 +187,13 @@ private:
     double fs_ = 44100.0;
     int cur_ = -1, pend_ = -1;
     bool bypass_ = false, disabled_ = false, idle_ = true, metered_ = false;
+    void wake() noexcept
+    {
+        asleep_ = false;
+        quietBlocks_ = 0;
+    }
+    bool sleepEnabled_ = false, asleep_ = false;
+    int quietBlocks_ = 0;
     dsp::MuteSmoother ms_{};     // Insert: bypass crossfade; Send: input mute
     dsp::MuteSmoother kill_{};   // FX-036 output fade
     dsp::MuteSmoother byp_{};    // Send/Master: bypass crossfade (FX-046; the effect keeps running behind it)

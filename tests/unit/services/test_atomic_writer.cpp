@@ -157,6 +157,37 @@ TEST_CASE("store: a fault at any commit step never loses both bundles", "[servic
     CHECK(cases == 29);
 }
 
+TEST_CASE("store: a failed folder sync fails the save and never loses both bundles", "[services][store]")
+{
+    for (const auto mode : {Mode::Posix, Mode::Fat})
+        for (const auto step : {Step::Seal, Step::MoveOld, Step::Install})
+        {
+            INFO("mode " << (mode == Mode::Fat ? "fat" : "posix") << ", step " << static_cast<int>(step));
+            const auto dir = scratch("syncfail");
+            const auto bundle = dir / "Song.sixteen";
+            REQUIRE(saveWithFault(1, bundle, mode, Step::Seal, Fault::None).ok());
+            const auto r = saveWithFault(2, bundle, mode, step, Fault::SyncFail);
+            REQUIRE_FALSE(r.ok());
+            CHECK(r.error().message.find("sync") != std::string::npos);
+            if (step == Step::Install)
+            {
+                // The new bundle is in place but not confirmed: the old one stays as B.bak for recovery.
+                CHECK(versionOf(bundle) == 2);
+                CHECK(fs::is_directory(AtomicWriter::backupOf(bundle)));
+                AtomicWriter::recoverLeftovers(dir);
+                CHECK(versionOf(bundle) == 2);
+            }
+            else
+            {
+                CHECK(versionOf(bundle) == 1); // undone at once
+                CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+            }
+            CHECK(saveWithFault(3, bundle, mode, Step::Seal, Fault::None).ok());
+            CHECK(versionOf(bundle) == 3);
+            CHECK(leftovers(dir, "Song.sixteen", true) == 0);
+        }
+}
+
 TEST_CASE("store: torn renames are reported as needing a disk check", "[services][store]")
 {
     const auto dir = scratch("torn");

@@ -62,6 +62,10 @@ public:
     bool copySteps(const model::Project&, int scene, int pattern, int track, int first, int count);
     bool copyTrack(const model::Project&, int scene, int track, bool withSequence);
 
+    // Pattern: each track's copied motion lanes, to change before pastePattern (FREEZE TO PATTERN lays them over its
+    // passes).
+    std::vector<std::vector<model::MotionLane>>& patternLanes() noexcept { return motion_; }
+
     std::unique_ptr<edit::Command> pasteScene(const model::Project&, int scene) const;
     std::unique_ptr<edit::Command> pastePattern(const model::Project&, int scene, int pattern) const;
     // Source step first + i goes to `first` + i, wrapping at the target's length when the copied span fits in it
@@ -104,8 +108,12 @@ std::string normalizeTrackName(std::string_view name);
 std::unique_ptr<edit::Command> renameTrack(const model::Project&, int scene, int track, std::string_view name);
 // XFADER GROUP (freesp16; one undo step): track's crossfader group in a pattern (true = B). Null = nothing changes.
 std::unique_ptr<edit::Command> setXfadeGroup(const model::Project&, int scene, int pattern, int track, bool groupB);
+// MOTION RECORD (one point of a lane): `value` at `step` (its 1/8 step) of the lane (track, key, pattern), made ON when
+// new. An existing lane that is OFF is turned ON with the point when `turnOn` (UTILITY's REC INTO OFF LANE: TURN ON),
+// else it stays OFF and keeps the point for when it is turned ON. Null = MOTION RECORD is off on the track, an unknown
+// key, or the point is there already.
 std::unique_ptr<edit::Command> recordMotionPoint(const model::Project&, int scene, int pattern, int track,
-                                                std::string_view key, double step, double value);
+                                                std::string_view key, double step, double value, bool turnOn = true);
 std::unique_ptr<edit::Command> setMotionLane(const model::Project&, int scene, int pattern, int track, std::string_view key,
                                             bool clear);
 // MOTION RECORD (one undo step with the pass): the points of the lane (track, key, pattern) at positions in [from, to)

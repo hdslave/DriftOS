@@ -7,6 +7,7 @@
 #include "gui/popups/InputSourcesView.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
+#include "plugin/scan/Scanner.h"
 
 namespace app
 {
@@ -25,7 +26,7 @@ std::string_view fileName(std::string_view path) noexcept
 } // namespace
 
 void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed* feed,
-                 const gui::popups::InputSourcesView* inputs) noexcept
+                 const gui::popups::InputSourcesView* inputs, const plugin::scan::Scanner* scanner) noexcept
 {
     const int current = feed != nullptr ? feed->scene : (p.settings.currentScene & (base::kScenes - 1));
     st.scene = current + 1;
@@ -44,6 +45,16 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
         s.missing = false;
         if (x.type == model::TrackType::Thru) // its SOURCE: the LINE IN / USB channel(s) it passes through
             s.missing = ! gui::popups::sourcePresent(inputs, x.inputSource);
+        s.pluginName = {};
+        if (x.type == model::TrackType::Plugin && ! x.plugin.id.empty())
+        {
+            s.pluginName = x.plugin.name;
+            if (s.pluginName.empty() && scanner != nullptr)
+                if (const auto* found = scanner->plugin(x.plugin.id))
+                    s.pluginName = found->info.name;
+            if (s.pluginName.empty())
+                s.pluginName = x.plugin.id;
+        }
         s.ownName = x.name; // TRACK NAME (freesp16): shown instead of the sample's
         s.motion = 0; // MOTION RECORD's M badge: ON when a lane of the current pattern plays, OFF when all are off
         for (const auto& lane : x.motion)

@@ -34,6 +34,7 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     outputs_.exchangeTracks(s, a, b, live);
     midi_.exchangeTracks(s, a, b, live);
     mfx_.exchangeTracks(s, a, b, live); // MIDI FX: the chains, their queues and states
+    motion_.exchangeTracks(s, a, b, live); // the lanes being recorded in the scene; the current one's published state
     stretch_.exchangeSampleTempo(s, a, b);
     if (! live)
         return;
@@ -42,11 +43,15 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
         auto& n = mfxNotes_[static_cast<std::size_t>(i)];
         n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
     }
+    for (int i = 0; i < mfxNumChord_; ++i) // … and their held chord notes
+    {
+        auto& n = mfxChord_[static_cast<std::size_t>(i)];
+        n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
+    }
     sources_.exchangeTracks(a, b);
     stretch_.exchangeLanes(a, b);
     fx_.exchangeInserts(a, b);
     matrix_.exchangeTracks(a, b);
-    motion_.exchangeTracks(a, b);
     ribbon_.exchangeTracks(a, b);
     pressure_.exchangeTracks(a, b);
     afs_.exchangeTracks(a, b);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 
 namespace platform::imx6::io
 {
@@ -44,10 +45,29 @@ bool parseTdmMap(std::string_view text, boards::TdmMap& base) noexcept
 }
 
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
-             std::int16_t* out) noexcept
+             std::int16_t* out, Dither* dither) noexcept
 {
     constexpr int ch = boards::kMainPcmChannels;
     static_assert(ch == 16, "the vector path stores the frame as two groups of eight channels");
+    if (dither != nullptr)
+    {
+        // Keep the channel-major draw order, including samples from mappings overwritten by a later channel.
+        std::memset(out, 0, sizeof(std::int16_t) * static_cast<std::size_t>(frames) * ch);
+        for (int p = 0; p < kTdmPairs; ++p)
+            for (int side = 0; side < 2; ++side)
+            {
+                const auto c = static_cast<std::size_t>(2 * p + side);
+                const int dst = side == 0 ? map[static_cast<std::size_t>(p)].left : map[static_cast<std::size_t>(p)].right;
+                if (c >= logical.size() || logical[c] == nullptr || dst < 0 || dst >= ch)
+                    continue;
+                for (int i = 0; i < frames; ++i)
+                {
+                    const float x = logical[c][i] * gain;
+                    out[i * ch + dst] = shared::toS16(x != 0.0f ? x + dither->lsb() / 32767.0f : x);
+                }
+            }
+        return;
+    }
     // Each TDM slot's source (null = silent). Where two logical channels share a slot the later one that has a source
     // wins, as in the per-channel passes this replaces.
     const float* slot[ch] = {};
@@ -78,8 +98,22 @@ void packTdm(std::span<const float* const> logical, int frames, const boards::Td
             out[i * ch + s] = slot[s] != nullptr ? shared::toS16(slot[s][i] * gain) : 0;
 }
 
-void packS24(const float* l, const float* r, int frames, float gain, std::int32_t* out) noexcept
+void packS24(const float* l, const float* r, int frames, float gain, std::int32_t* out, Dither* dither) noexcept
 {
+    if (dither != nullptr)
+    {
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto pack = [&](const float* in)
+            {
+                const float x = in == nullptr ? 0.0f : in[i] * gain;
+                return shared::toS24(x != 0.0f ? x + dither->lsb() / 8388607.0f : x);
+            };
+            out[2 * i] = pack(l);
+            out[2 * i + 1] = pack(r);
+        }
+        return;
+    }
     const auto g = base::simd::F32x4::splat(gain), fullScale = base::simd::F32x4::splat(8388607.0f);
     const auto silent = base::simd::I32x4::splat(0);
     int i = 0;

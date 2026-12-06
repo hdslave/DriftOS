@@ -79,7 +79,8 @@ namespace engine
 {
 // One device callback's buffers: logical channels only (the app maps the device's physical channels).
 //   in[c]   engine input channel c (model/InputCodes.h order), null = absent; numIn ≤ kMaxInputs
-//   out[c]  logical output channel c = OutPort c / 2, side c % 2 (Topology.h order), null = not present
+//   out[c]  logical output channel c = OutPort c / 2, side c % 2 (Topology.h order), then the direct outputs from
+//           kDirectFirst; null = not present
 struct AudioIO
 {
     const float* const* in = nullptr;
@@ -100,17 +101,22 @@ public:
     static constexpr std::size_t kCapacity = 1024;
     bool pushEvent(const EngineEvent& e) noexcept override
     {
-        if (queue_.push(e))
+        EngineEvent stamped = e;
+        stamped.exchanges = exchanges_;
+        if (queue_.push(stamped))
             return true;
         ++dropped_;
         return false;
     }
     bool pop(EngineEvent& e) noexcept { return queue_.pop(e); } // message thread
     std::uint64_t dropped() const noexcept { return dropped_; }
+    // A track exchange was applied (Engine::exchangeTracks): later events are stamped with one more.
+    void exchanged() noexcept { ++exchanges_; }
 
 private:
     base::rt::SpscQueue<EngineEvent, kCapacity> queue_;
     std::uint64_t dropped_ = 0;
+    std::uint32_t exchanges_ = 0;
 };
 
 struct EngineConfig
@@ -120,6 +126,7 @@ struct EngineConfig
     // D7: AllTypes pre-allocates every FX type in every slot (tests, goldens, the desktop); OnDemand holds the live,
     // the fading and one prefetched instance per slot (the unit) — the bridge then makes the instances (collect()).
     ::fx::Instances fxInstances = ::fx::Instances::AllTypes;
+    bool fxSleep = false;
 };
 
 // What the UI shows of the engine (meters, play positions, transport), published once per device period through a
@@ -139,6 +146,7 @@ struct UiFeed
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
+    double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
@@ -146,6 +154,8 @@ struct UiFeed
     std::uint8_t patternStep = 0;           // the rendered step within the active pattern (0-based)
     std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007)
     std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included
+    bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
+    std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
     std::uint64_t blocks = 0;               // engine blocks since prepare
     float afsOver = 0.0f;                   // the analog filter's drive output peak, held (OVER ≥ afs::kOverThreshold)
     std::int32_t afsLatency = 0;            // the loop's measured latency in frames (0 none, −1 failed)
@@ -178,7 +188,7 @@ class Engine
 public:
     static constexpr int kMaxPeriod = 4096;
     static constexpr int kInputs = model::input::kMaxInputs;
-    static constexpr int kOutputs = 2 * kPorts;
+    static constexpr int kOutputs = kOutputChannels;
     using DrainHook = void (*)(void* user, Engine&) noexcept;
 
     Engine();
@@ -193,9 +203,10 @@ public:
         drain_ = hook;
         drainUser_ = user;
     }
-    void setForkJoin(parallel::ForkJoin* fj, bool adaptive = false) noexcept
+    void setForkJoin(parallel::ForkJoin* fj,
+                     mix::TrackSlots::HelperSplit split = mix::TrackSlots::HelperSplit::Fixed) noexcept
     {
-        slots_.setAdaptiveSplit(adaptive);
+        slots_.setHelperSplit(split);
         slots_.setForkJoin(fj);
     }
     struct DspTiming
@@ -237,6 +248,11 @@ public:
     mix::OutputRouterStage& outputs() noexcept { return outputs_; }
     taps::SamplingStage& sampling() noexcept { return sampling_; }
     voice::PreviewVoice& preview() noexcept { return preview_; }
+    // PREVIEW MONITOR (BROWSE / FILES SETTING): false = MASTER + HEADPHONES (into aux, after the master fader), true =
+    // HEADPHONES only (BlockBuffers::phonesAux; as MASTER where the device has no headphone port). Audio thread
+    // (ControlId::PreviewPhones), from the next block.
+    void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
+    bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
     const midi_rt::MidiStage& midi() const noexcept { return midi_; }
     notes::mfx::MidiFxStage& midiFx() noexcept { return mfx_; } // MIDI FX (EngineMidiFx.cpp)
@@ -375,7 +391,8 @@ private:
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
     void midiFxPluginOut(const notes::mfx::Ev&) noexcept;
-    void midiFxEndPluginNotes(int track, int frame) noexcept; // −1 = every track
+    void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
+    void midiFxForgetChord(int track) noexcept;
     void stepModulation() noexcept;
     void stepTracks() noexcept;
     void stepSend() noexcept;
@@ -412,6 +429,7 @@ private:
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
+    std::uint8_t directPresent_ = 0;
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
     DspTiming dspTiming_;
@@ -419,6 +437,7 @@ private:
     mix::OutputRouterStage outputs_;
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
+    bool previewPhonesOnly_ = false;
     EventQueue events_;
     midi_rt::MidiStage midi_;
     // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off
@@ -436,6 +455,18 @@ private:
     int mfxNumNotes_ = 0;
     std::array<std::int32_t, kMidiFxPluginNotes> mfxSwallow_ {};
     int mfxNumSwallow_ = 0;
+    // A PLUGIN track's held chord note in its chain (NOTE2–4 of a pad's press): ended with its trigger's Off.
+    struct MidiFxChordNote
+    {
+        std::int32_t owner = 0;
+        std::uint32_t id = 0;
+        std::uint8_t track = 0;
+    };
+    static constexpr int kMidiFxChordNotes = 64;
+    std::array<MidiFxChordNote, kMidiFxChordNotes> mfxChord_ {}; // oldest first
+    int mfxNumChord_ = 0;
+    std::uint16_t mfxChained_ = 0; // the PLUGIN tracks whose notes their chain played in the last block
+    int fxReleaseAt_ = -1; // a pattern switch's frame: the FX LATCH locks end there (stepTransport → stepModulation)
     std::int64_t framesOut_ = 0; // engine frames handed to the device (the MIDI anchor's frame)
     const seq::ChainPlan* chainPlan_ = nullptr;
     const seq::ArrangementPlan* arrangementPlan_ = nullptr;

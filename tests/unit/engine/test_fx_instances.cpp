@@ -12,6 +12,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -420,4 +421,60 @@ TEST_CASE("fx.instances: AllTypes engine keeps the v1 policy, the bridge sends n
     CHECK(e->fx().slot(0).instanceCount() == e->fx().slot(0).typeCount());
     CHECK(bridge.serviceFx() == 0);
     CHECK_FALSE(bridge.prefetchFx(0, 1));
+}
+
+TEST_CASE("fx.sleep: a slot asleep on silence wakes on the first sound, equal to one that never slept", "[fx][sleep]")
+{
+    // A delay insert: noise, then silence long enough for the tail to die and the slot to sleep, then noise again.
+    FxProcessor awake, sleepy;
+    for (auto* p : {&awake, &sleepy})
+    {
+        build(*p, SlotKind::Insert, Instances::AllTypes);
+        p->requestType(typeOf(*p, "delay"));
+    }
+    sleepy.setSleepWhenSilent(true);
+    Noise na, ns;
+    std::array<float, kN> al{}, ar{}, sl{}, sr{};
+    const auto silentBlock = [](FxProcessor& p, std::array<float, kN>& l, std::array<float, kN>& r)
+    {
+        l.fill(0.0f);
+        r.fill(0.0f);
+        base::rt::ScopedRealtimeThread rt;
+        p.process(l.data(), r.data(), context());
+    };
+    for (int b = 0; b < 50; ++b)
+    {
+        block(awake, na, al, ar);
+        block(sleepy, ns, sl, sr);
+    }
+    int slept = -1;
+    for (int b = 0; b < 4000 && slept < 0; ++b) // the delay's tail, then kSleepBlocks of silence
+    {
+        silentBlock(awake, al, ar);
+        silentBlock(sleepy, sl, sr);
+        REQUIRE(al == sl);
+        if (sleepy.asleep())
+            slept = b;
+    }
+    REQUIRE(slept + 1 >= FxProcessor::kSleepBlocks); // block `slept` is the kSleepBlocks-th quiet one or later
+    CHECK_FALSE(awake.asleep());
+    CHECK_FALSE(sleepy.idle());  // asleep is not Off: the hook stays, the input wakes it
+    for (int b = 0; b < 20; ++b) // asleep: the silence passes
+    {
+        silentBlock(awake, al, ar);
+        silentBlock(sleepy, sl, sr);
+        for (int i = 0; i < kN; ++i)
+            REQUIRE(std::abs(al[static_cast<std::size_t>(i)] - sl[static_cast<std::size_t>(i)]) <= 1e-6f);
+    }
+    for (int b = 0; b < 50; ++b) // the first sound wakes it, and it plays as the slot that never slept
+    {
+        block(awake, na, al, ar);
+        block(sleepy, ns, sl, sr);
+        CHECK_FALSE(sleepy.asleep());
+        for (int i = 0; i < kN; ++i)
+            REQUIRE(std::abs(al[static_cast<std::size_t>(i)] - sl[static_cast<std::size_t>(i)]) <= 1e-6f);
+    }
+    // Any change wakes a sleeping slot too.
+    sleepy.setSleepWhenSilent(true);
+    CHECK_FALSE(sleepy.asleep());
 }

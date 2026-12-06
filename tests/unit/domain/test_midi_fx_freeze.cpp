@@ -6,6 +6,7 @@
 
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
+#include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/PatternData.h"
 #include "model/Project.h"
@@ -343,4 +344,288 @@ TEST_CASE("FREEZE TO PATTERN: the render rolled the track's PROBABILITY; the fro
     CHECK(frozen == r.steps);
     if (chance < 100)
         CHECK(r.notes < 16 * r.passes); // the render did roll
+}
+
+TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes keeps the source's passes; FOLLOW ACTIONS are off in "
+          "the render",
+          "[domain][midi-fx][freeze][polymeter][follow]")
+{
+    // VELOCITY RANDOM never repeats: as many passes as 64 steps hold. Track 2 (MIDI, key 72) loops 3 steps and
+    // restarts with every pass (RESET PATTERN).
+    const auto source = [](int length) {
+        auto p = midiProject(length);
+        for (int s = 0; s < length; s += 4)
+            step(*p, s);
+        slot(*p, 0, fxp::Type::Velocity, {{fxp::velocity::Random, 40}});
+        auto& other = p->scenes[0].tracks[1];
+        other.type = model::TrackType::Midi;
+        other.midi.notes = {72, 0, 0, 0};
+        other.midi.length = 1.0;
+        other.midi.velocity = 0;
+        auto& pat = p->scenes[0].patterns[0];
+        pat.cells[1][0].trig = model::Trig::Full;
+        pat.loops.length[1] = 3;
+        pat.loops.reset = model::PhaseReset::Pattern;
+        return p;
+    };
+    {
+        auto p = source(16);
+        auto& pat = p->scenes[0].patterns[0];
+        pat.follow = {model::FollowAction::Next, 8};    // 8 plays: 2 of the frozen pattern's
+        pat.trackFollow[0] = {model::FollowAction::Goto, 2, 100, 5}; // the render would play pattern 6's empty steps
+        p->scenes[0].follow = {model::FollowAction::Next, 4};        // counts the patterns' plays
+        p->scenes[0].patterns[5].cells[2][0].trig = model::Trig::Full;
+        edit::CommandBus bus(std::make_unique<model::Project>(*p));
+        auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+        INFO(f.why);
+        REQUIRE(f.command);
+        const auto r = f.report;
+        CHECK(r.passes == 4);
+        CHECK(r.length == 64);
+        CHECK(r.resetBars == 1);
+        CHECK(r.loopsLonger == 0);
+        CHECK(r.followScaled == 1);
+        CHECK(r.followChain); // the pattern's own
+        CHECK(r.followLonger == 2); // track 1's COUNT 2, and the scene's rule
+        CHECK_FALSE(r.swingParity);
+        bus.execute(std::move(f.command));
+        const auto& target = bus.project().scenes[0].patterns[static_cast<std::size_t>(r.target)];
+        CHECK(target.loops.reset == model::PhaseReset::Bar1);
+        CHECK(target.follow.count == 2);
+        CHECK(target.trackFollow[0].count == 2);
+        CHECK(bus.project().scenes[0].patterns[0].loops.reset == model::PhaseReset::Pattern); // the source keeps it
+        // Track 2's notes: the frozen pattern plays them where the source does (steps 1, 4, … 16, then 17, …).
+        const auto key72 = [](const std::vector<On>& all) {
+            std::vector<double> at;
+            for (const auto& o : all)
+                if (o.key == 72)
+                    at.push_back(o.at);
+            return at;
+        };
+        const auto live = key72(play(bus.project(), 0, 60));
+        const auto frozen = key72(play(bus.project(), r.target, 60));
+        REQUIRE(live.size() >= 22); // 6 a pass
+        CHECK(live[6] - live[5] == Catch::Approx(kSps).margin(2.0)); // step 16, then step 1 of the next pass
+        REQUIRE(frozen.size() == live.size());
+        for (std::size_t i = 0; i < live.size(); ++i)
+            CHECK(std::abs(live[i] - frozen[i]) <= 2.0);
+    }
+    {
+        auto p = source(13); // no BARS reset is 13 steps; SWING on an odd length
+        p->settings.swing = 30;
+        // Track 3 at 1/32 over the whole pattern: 26 grid points a pass, two whole loops, the restart changes nothing.
+        // Track 4 loops 1 step: 13 points a pass, an odd number, so its swing falls on others once it runs on.
+        // Track 5 at 1/8: 6.5 grid points a pass, so the restart cuts its last one short.
+        auto& pat = p->scenes[0].patterns[0];
+        pat.cells[2][0].trig = model::Trig::Full;
+        pat.loops.rate[2] = model::TrackRate::ThirtySecond;
+        pat.cells[3][0].trig = model::Trig::Full;
+        pat.loops.length[3] = 1;
+        pat.cells[4][0].trig = model::Trig::Full;
+        pat.loops.rate[4] = model::TrackRate::Eighth;
+        edit::CommandBus bus(std::make_unique<model::Project>(*p));
+        auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+        REQUIRE(f.command);
+        const auto r = f.report;
+        CHECK(r.passes == 4);
+        CHECK(r.resetBars == 0);
+        CHECK(r.loopsLonger == 3); // tracks 2, 4 and 5
+        CHECK(r.followScaled + r.followLonger == 0);
+        CHECK(r.swingParity);
+        bus.execute(std::move(f.command));
+        CHECK(bus.project().scenes[0].patterns[static_cast<std::size_t>(r.target)].loops.reset ==
+              model::PhaseReset::Pattern);
+    }
+}
+
+TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes plays every motion lane as the source's passes do",
+          "[domain][midi-fx][freeze][motion]")
+{
+    auto p = midiProject(16);
+    for (int s = 0; s < 16; s += 4)
+        step(*p, s);
+    slot(*p, 0, fxp::Type::Velocity, {{fxp::velocity::Random, 40}}); // 4 passes
+    const auto lane = [](const char* key, std::initializer_list<model::MotionPoint> points) {
+        model::MotionLane l;
+        l.param = key;
+        l.pattern = 0;
+        l.points = points;
+        return l;
+    };
+    auto& tracks = p->scenes[0].tracks;
+    tracks[2].motion.push_back(lane("track.volume", {{8.0, 100.0, {}}, {4.0, 20.0, {}}})); // held at both ends
+    tracks[3].motion.push_back(lane("track.pan", {{12.0, -40.0, {}}, {20.0, 40.0, {}}}));  // a point past the end
+    tracks[0].motion.push_back(lane("lfo.shape", {{2.0, 1.0, {}}, {10.0, 3.0, {}}}));    // steps; the frozen track's own
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    REQUIRE(f.report.passes == 4);
+    bus.execute(std::move(f.command));
+    const auto& sc = bus.project().scenes[0];
+    const auto destroy = [](const engine::mod::MotionSet* m) { engine::mod::destroyMotion(m); };
+    std::unique_ptr<const engine::mod::MotionSet, decltype(destroy)> src {engine::mod::buildMotion(sc, 0), destroy};
+    std::unique_ptr<const engine::mod::MotionSet, decltype(destroy)> frozen {
+        engine::mod::buildMotion(sc, f.report.target), destroy};
+    REQUIRE(src != nullptr);
+    REQUIRE(frozen != nullptr);
+    REQUIRE(src->lanes.size() == 3);
+    REQUIRE(frozen->lanes.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        const auto& a = src->lanes[i];
+        const auto& b = frozen->lanes[i];
+        REQUIRE(a.track == b.track);
+        REQUIRE(a.dest == b.dest);
+        int wrong = 0;
+        double first = -1.0;
+        for (int j = 0; j < 64 * 32; ++j) // every 1/32 step of the 64, the pass ends included
+        {
+            const double x = j / 32.0;
+            if (std::fabs(engine::mod::motionValueAt(b, x) - engine::mod::motionValueAt(a, std::fmod(x, 16.0))) > 1e-6f)
+                first = wrong++ == 0 ? x : first;
+        }
+        CAPTURE(i, first);
+        CHECK(wrong == 0);
+    }
+}
+
+TEST_CASE("FREEZE TO PATTERN: a scene rule counting bars is reported: it decides at the longer pass's ends",
+          "[domain][midi-fx][freeze][follow]")
+{
+    // 16 steps, 4 passes: a 4-bar pass. The scene rule decides at pass ends, and the scene's bars go on from the
+    // patterns played before: COUNT 4 fires after the first frozen pass from a start at bar 0, a pass late from bar 1.
+    for (const int count : {1, 2, 4, 8, 6})
+    {
+        CAPTURE(count);
+        auto p = midiProject(16);
+        for (int s = 0; s < 16; s += 4)
+            step(*p, s);
+        slot(*p, 0, fxp::Type::Velocity, {{fxp::velocity::Random, 40}});
+        p->scenes[0].follow = {model::FollowAction::Next, static_cast<std::uint8_t>(count), 100, 0, true};
+        auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+        REQUIRE(f.command);
+        REQUIRE(f.report.passes == 4);
+        CHECK(f.report.followLonger == 1);
+    }
+}
+
+TEST_CASE("FREEZE TO PATTERN: another pattern's track rule that the frozen pattern's track rules reach is reported",
+          "[domain][midi-fx][freeze][follow]")
+{
+    // 16 steps, 4 passes into pattern 2. Track 2: GOTO pattern 3 after 4 plays (1 frozen play); pattern 3 hands it to
+    // pattern 4 and pattern 4 back to pattern 2: their rules now count the frozen pattern's longer passes. Pattern 6's
+    // rule (to pattern 1) is never reached, and neither is pattern 1's own.
+    auto p = midiProject(16);
+    for (int s = 0; s < 16; s += 4)
+        step(*p, s);
+    slot(*p, 0, fxp::Type::Velocity, {{fxp::velocity::Random, 40}});
+    auto& patterns = p->scenes[0].patterns;
+    for (const int k : {0, 2, 3, 5})
+        patterns[static_cast<std::size_t>(k)].cells[1][0].trig = model::Trig::Full;
+    patterns[0].trackFollow[1] = {model::FollowAction::Goto, 4, 100, 2};
+    patterns[2].trackFollow[1] = {model::FollowAction::Goto, 1, 100, 3};
+    patterns[3].trackFollow[1] = {model::FollowAction::Goto, 2, 100, 1};
+    patterns[5].trackFollow[1] = {model::FollowAction::Goto, 1, 100, 0};
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+    REQUIRE(f.command);
+    REQUIRE(f.report.passes == 4);
+    REQUIRE(f.report.target == 1);
+    CHECK(f.report.followScaled == 1); // the frozen pattern's own: COUNT 4 → 1
+    CHECK_FALSE(f.report.followChain); // a track rule: a chain has none
+    CHECK(f.report.followLonger == 2); // patterns 3 and 4
+}
+
+TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes drops what other tracks kept past the source's length",
+          "[domain][midi-fx][freeze][polymeter]")
+{
+    // 16 steps, 4 passes. Track 2 (MIDI, key 72) plays steps 1 and 5; the pattern was longer once and kept a VELOCITY
+    // lock of step 21 and a loop of steps 9–24, which the 16-step source never plays (it plays all its steps).
+    auto p = midiProject(16);
+    for (int s = 0; s < 16; s += 4)
+        step(*p, s);
+    slot(*p, 0, fxp::Type::Velocity, {{fxp::velocity::Random, 40}});
+    auto& other = p->scenes[0].tracks[1];
+    other.type = model::TrackType::Midi;
+    other.midi.notes = {72, 0, 0, 0};
+    other.midi.length = 1.0;
+    other.midi.velocity = 0;
+    auto& pat = p->scenes[0].patterns[0];
+    for (auto* c : {&pat.cells[1][0], &pat.cells[1][4]})
+    {
+        c->trig = model::Trig::Full;
+        c->velocity = 100;
+    }
+    pat.setLock({20, 1, model::LockSlot::MidiVelocity, 30.0});
+    pat.setLock({16, 1, model::LockSlot::MidiVelocity, 40.0}); // at the length itself: the second pass's step 1
+    pat.loops.start[1] = 8;
+    pat.loops.length[1] = 16;
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    REQUIRE(f.command);
+    const auto r = f.report;
+    REQUIRE(r.passes == 4);
+    bus.execute(std::move(f.command));
+    const auto key72 = [](const std::vector<On>& all) {
+        std::vector<On> out;
+        for (const auto& o : all)
+            if (o.key == 72)
+                out.push_back(o);
+        return out;
+    };
+    const auto live = key72(play(bus.project(), 0, 62));
+    const auto frozen = key72(play(bus.project(), r.target, 62));
+    REQUIRE(live.size() == 8); // steps 1 and 5 of four passes
+    REQUIRE(frozen.size() == live.size());
+    for (std::size_t i = 0; i < live.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(std::abs(live[i].at - frozen[i].at) <= 2.0);
+        CHECK(frozen[i].vel == live[i].vel);
+    }
+}
+
+TEST_CASE("FREEZE TO PATTERN: another track's MIDI FX SWING that a longer pass moves is reported",
+          "[domain][midi-fx][freeze]")
+{
+    // The other track's note at `note`: in pass k at note + k × length. GRID 1/32, 1/16, 1/8 pairs 1, 2, 4 steps; LAID
+    // BACK moves the notes at 4 and 12 of every 16 steps.
+    struct Case
+    {
+        int length, grid, amount, groove;
+        bool bypass, off, moved;
+        int note = 2;
+    };
+    for (const auto& c : {Case {16, 2, 60, 0, false, false, false}, Case {14, 1, 60, 0, false, false, false},
+                          Case {14, 2, 60, 0, false, false, true}, Case {14, 2, 50, 0, false, false, false},
+                          Case {13, 1, 60, 0, false, false, true}, // at 2, then 15: swung in the second pass
+                          Case {12, 0, 50, 1, false, false, true, 4}, // at 4, 16, 28: on, off, on LAID BACK's beats
+                          Case {16, 0, 50, 1, false, false, false}, Case {8, 0, 50, 1, false, false, false},
+                          Case {13, 0, 75, 0, false, false, false}, Case {14, 2, 60, 0, true, false, false},
+                          Case {14, 2, 60, 0, false, true, false},
+                          Case {14, 2, 60, 0, false, false, false, 20}}) // past the source's length: never played
+    {
+        CAPTURE(c.length, c.grid, c.amount, c.groove, c.bypass, c.off, c.note);
+        auto p = midiProject(c.length);
+        for (int s = 0; s < c.length; s += 4)
+            step(*p, s);
+        slot(*p, 0, fxp::Type::Velocity, {{fxp::velocity::Random, 40}});
+        auto& other = p->scenes[0].tracks[1];
+        other.type = model::TrackType::Midi;
+        auto& sl = other.midiFx[0];
+        sl.type = static_cast<int>(fxp::Type::Swing);
+        sl.values = fxp::defaults(fxp::Type::Swing);
+        sl.values[static_cast<std::size_t>(fxp::swing::Grid)] = c.grid;
+        sl.values[static_cast<std::size_t>(fxp::swing::Amount)] = c.amount;
+        sl.values[static_cast<std::size_t>(fxp::swing::Groove)] = c.groove;
+        sl.bypass = c.bypass;
+        auto& pat = p->scenes[0].patterns[0];
+        pat.cells[1][static_cast<std::size_t>(c.note)].trig = model::Trig::Full;
+        pat.midiFxOff[1] = c.off;
+        auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+        REQUIRE(f.command);
+        REQUIRE(f.report.passes > 1);
+        CHECK(f.report.midiFxSwing == c.moved);
+        CHECK_FALSE(f.report.swingParity); // the project's SWING is 0
+    }
 }

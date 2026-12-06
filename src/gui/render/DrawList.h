@@ -4,7 +4,9 @@
 //
 // Colours are 0xAARRGGBB with straight alpha (theme tokens). Text is UTF-8, positioned by its vertical centre line
 // like the mockups' dominant-baseline="middle": the alphabetic baseline sits half the style's
-// x-height below y. After reserve(), appending does not allocate.
+// x-height below y. That centres lowercase letters and leaves capitals and figures (most labels and every readout)
+// above the line, so a text that stands alone in a box is drawn at CapMid{the box's centre} instead: the middle of
+// its capitals. After reserve(), appending does not allocate.
 //
 // Damage (gui/render/Damage.h): a DrawList is always the whole frame; backends diff it against the previous frame and
 // redraw only what changed. invalidate()/invalidateAll() add explicit damage on top (the shell forwards Widget::dirty
@@ -18,6 +20,8 @@
 // rectangles what changed since the serial before, so the damage covers only those and a GPU backend uploads only
 // those.
 #pragma once
+
+#include "gui/ThemeTokens.h"
 
 #include <cstdint>
 #include <span>
@@ -77,6 +81,23 @@ constexpr TextStyleId baseTextStyle(TextStyleId s) noexcept
 {
     const auto i = static_cast<std::uint8_t>(s);
     return i >= kBaseTextStyles ? static_cast<TextStyleId>(i - kBaseTextStyles) : s;
+}
+
+// A text's y given as the middle of its capitals and figures (DrawList::text). Use it for a label or a readout
+// centred in a box, a key or a row; a line set by its place in a stack of lines keeps the plain y.
+struct CapMid
+{
+    float y = 0;
+};
+
+// How far the capitals' middle lies above a text command's centre line, in lpx: half of Inter 4.1's cap height less
+// its x-height (1490 and 1118 of 2048 font units, in every weight) at the style's size.
+constexpr float capMidAboveCentre(TextStyleId style) noexcept
+{
+    constexpr float sizes[] = {tokens::caption.size,    tokens::label.size,  tokens::body.size,
+                               tokens::bodyStrong.size, tokens::title.size,  tokens::valueS.size,
+                               tokens::value.size,      tokens::valueL.size, tokens::display.size};
+    return sizes[static_cast<std::uint8_t>(baseTextStyle(style))] * ((1490.0f - 1118.0f) / 2048.0f / 2.0f);
 }
 
 // A horizontal text viewport, in canvas coordinates.
@@ -199,6 +220,13 @@ public:
                          tracking,
                          clip,
                          scrollPixels});
+    }
+
+    // The same with y as the middle of the text's capitals and figures (CapMid).
+    void text(float x, CapMid mid, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
+              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false)
+    {
+        text(x, mid.y + capMidAboveCentre(style), align, style, argb, utf8, tracking, clip, scrollPixels, marquee);
     }
 
     std::span<const DrawCmd> commands() const noexcept { return cmds_; }

@@ -33,6 +33,8 @@
 #include <clap/ext/render.h>
 #include <clap/factory/preset-discovery.h>
 
+#include "plugin/clap/StateFiles.h"
+
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
@@ -133,6 +135,7 @@ struct Rig
             o.lv2Paths = {LV2_FIXTURE_DIR};
             o.background = false;
             o.autosaveMs = 1u << 30; // save() by hand
+            o.sessionFolder = (dir / "session").string();
             host = std::make_unique<app::PluginHost>(
                 libraries, engine.bridge(), 44100.0, bus, [this] { return bundle; }, std::move(o));
         }
@@ -371,6 +374,7 @@ TEST_CASE("Render with plug-ins: the plug-ins as they are live now, not as last 
     CHECK(copy->scenes[0].tracks[kSynth].plugin.state.rfind("sha256:", 0) == 0);
     CHECK(rig.bus.project().scenes[0].masterFx.plugin.state.empty()); // the copy only
     CHECK_FALSE(fs::exists(rig.bundle / "plugins"));                  // nothing written
+    CHECK(plugin::clap::StateStore((rig.dir / "session").string()).ids().empty());
     const float now = level(render(*copy, job, plugins));
     CHECK(now == Catch::Approx(saved * 0.5f * 60.0f / 25.0f).epsilon(1e-4));
 

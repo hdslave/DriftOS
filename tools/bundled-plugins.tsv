@@ -1,6 +1,6 @@
 # Official SP-16 releases included by default. Update both hashes when changing a pin.
 # plugin	version	repository	tag	asset	zip_sha256	clap_sha256\tdocs_folder
-Anvil	0.11.1	hdslave/hdslave-Anvil-Synth	v0.11.1	hdslave-Anvil-freesp16-0.11.1.zip	83cb4f330093ae2ad3d0321441ff2a188e76710492203df2cf29184b11ef8b31	005bcdbfda30b571af3dcdbd2e452f0eaa2ffcdc5e25655cb6525a84e2d13965	Anvil-docs
-Cortex Filter	0.3.7	hdslave/hdslave-Cortex-Filter	v0.3.7	hdslave-Cortex-Filter-freesp16-0.3.7.zip	a718d33bfb6b67170ceac47dbd6070e68485783cd09b843dc63f7d3c43a4bf38	fa088619a998f50491264b2300cd067775318545863f4428d2aeb894bacbf7fe	CortexFilter-docs
-Reverie	0.4.4-sp16.23	hdslave/hdslave-Reverie-Synth	sp16-v0.4.4-sp16.23	Reverie-0.4.4-sp16.23-SP-16.zip	30e0988280e2d04e4795934aa1febdc7a4996b42b8838a07aefd8dcb7b12ffcc	334db341025a13235e75bc294024fe49a2bc9adbb3a66b7d4789ad4d2dc27bc3	hdslave Reverie-docs
-Slink	0.9.21	hdslave/hdslave-Slink-Synth	v0.9.21	Slink-0.9.21-SP-16.zip	a880614b4be24225f311463cd7d339375eb49867c211eb55ba9ce4d55d268899	53a39e7ee2662a0dafff794702bfd2aa1e4e95e0164bc6b1d5aa8acfbb51b801	hdslave Slink-docs
+Anvil	0.11.4	hdslave/hdslave-Anvil-Synth	v0.11.4	hdslave-Anvil-freesp16-0.11.4.zip	c50997dc182ee3341a20a55881eabacf5db275baa16e01bbdc854b1955492593	d3524f512bcc38361cb2f926bdb73a08b80c290daec6913c75f66769aa4802d9	hdslave Anvil-docs
+Cortex Filter	0.3.9	hdslave/hdslave-Cortex-Filter	v0.3.9	hdslave-Cortex-Filter-freesp16-0.3.9.zip	97e5ab819083c40f953e85c2a4a1a9d3a8193e4d2fe04da14c7004cf890bbb2b	7388c452bca2534beaf826ce1404dfa70147759de5e314461d246d543f09c321	hdslave Cortex Filter-docs
+Reverie	0.4.4-sp16.24	hdslave/hdslave-Reverie-Synth	sp16-v0.4.4-sp16.24	Reverie-0.4.4-sp16.24-SP-16.zip	1d8a796d3385f09f4dbbf02fc27b52e9e5f4ec83a5a2563f5b53f9aa445d456f	6e02dd761e53bd09173b35c8f77f9c094294e00eb3dea040cdd850c440156220	hdslave Reverie-docs
+Slink	0.9.23	hdslave/hdslave-Slink-Synth	sp16-v0.9.23	Slink-0.9.23-SP-16.zip	50963500f11a5b3f572ddbabe24ed2b6a79fa4a4b121d4777a752df166dfbe94	2f39429478516da6134524b8046cc1f920c652e81a3098bff396517f3d92b308	hdslave Slink-docs

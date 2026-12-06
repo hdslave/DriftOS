@@ -300,7 +300,7 @@ private:
         if (slot.bypass)
         {
             dl.fill({r.right() - 88, r.y + 14, 72, 20}, p.surface1, tk::radiusXs);
-            dl.text(r.right() - 52, r.y + 24, Align::Centre, TextStyleId::Caption, p.warn, "BYPASS");
+            dl.text(r.right() - 52, CapMid{r.y + 24}, Align::Centre, TextStyleId::Caption, p.warn, "BYPASS");
         }
         const auto ink = empty || slot.bypass || v.patternOff ? p.text3 : p.text1;
         dl.text(r.x + 24, r.y + 56, Align::Left, TextStyleId::Title, ink, effectName(slot.type));
@@ -352,10 +352,11 @@ private:
         {
             char text[64];
             std::snprintf(text, sizeof text, "MIDI FX OFF IN PATTERN %d: ITS STEPS PLAY DRY", host_->state().pattern);
-            dl.text(kStatus.x, cy, Align::Left, TextStyleId::BodyStrong, p.warn, text);
+            dl.text(kStatus.x, CapMid{cy}, Align::Left, TextStyleId::BodyStrong, p.warn, text);
         }
         else if (! v.freezable)
-            dl.text(kStatus.x, cy, Align::Left, TextStyleId::Body, p.text3, "FREEZE TO PATTERN: MIDI AND AS-1 TRACKS");
+            dl.text(kStatus.x, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3,
+                    "FREEZE TO PATTERN: MIDI AND AS-1 TRACKS");
     }
 
     ScreenHost* host_;

@@ -90,12 +90,16 @@ double effectBudget(std::string_view id)
         std::string_view id;
         double budget;
     };
-    static constexpr Row kRows[] = {
-        {"chorus", 10000},  {"vintagePitch", 40000}, {"lofi", 12000},   {"oscillator", 1500}, {"delay", 6000},
-        {"ducker", 4000},   {"delayBus", 9000},      {"flanger", 10000}, {"filter", 9000},     {"phaser", 14000},
-        {"eq2", 9000},      {"distortion", 14000},   {"reverb", 19000}, {"compressor", 8000}, {"gainTest", 1500},
-        {"platereverb", 19000}, // REVERB's: the plate's per-sample work is of the FDN's order
-    };
+    static constexpr Row kRows[] =
+        {
+            {"chorus", 10000},    {"vintagePitch", 40000}, {"lofi", 12000},        {"oscillator", 1500},
+            {"delay", 6000},      {"ducker", 4000},        {"delayBus", 9000},     {"flanger", 10000},
+            {"filter", 9000},     {"phaser", 14000},       {"eq2", 9000},          {"distortion", 14000},
+            {"reverb", 19000},    {"compressor", 8000},    {"gainTest", 1500},     {"imager", 8000},
+            {"freqshift", 12000}, {"resonator", 14000},    {"platereverb", 19000}, // REVERB's: the plate's per-sample
+                                                                                   // work is of the FDN's order
+            {"pingpong", 6000},
+        };
     for (const auto& r : kRows)
         if (r.id == id)
             return r.budget;

@@ -231,12 +231,12 @@ void Autosave::waitForWrite()
 
 void Autosave::refreshBase() { base_ = stampOf(bundle_); }
 
-void Autosave::onSaved()
+void Autosave::onSaved(const edit::DirtyChunks& since)
 {
     waitForWrite();
     discardCopy();
     refreshBase();
-    pending_ = {};
+    pending_ = since;
     pendingSinceMs_.reset();
 }
 

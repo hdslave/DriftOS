@@ -105,11 +105,10 @@ void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::st
     if (hairline)
         hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);
     const float cy = r.y + bandH / 2;
-    const float textY = p.classic && ! p.hdslave ? cy + 1.6f : cy;
     if (centred)
-        dl.text(r.x + r.w / 2, textY, Align::Centre, TextStyleId::Title, p.text1, title);
+        dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Title, p.text1, title);
     else
-        dl.text(r.x + tk::space[5], textY, Align::Left, TextStyleId::Title, p.text1, title);
+        dl.text(r.x + tk::space[5], CapMid{cy}, Align::Left, TextStyleId::Title, p.text1, title);
     if (close) // ✕ centred at x + w − 28 (a 44 × 44 hit area around it)
         glyph::draw(dl, glyph::Kind::Close, r.x + r.w - 28 - 12, cy - 12, tk::sizeIcon, p.text2);
 }
@@ -120,6 +119,6 @@ void captionLine(DrawList& dl, const tk::Palette& p, float x, float y, float w, 
     hline(dl, x, x + w, y, p.border);
     const float cw = captionW + 20;
     dl.fill({x + w / 2 - cw / 2, y - 8, cw, 16}, background);
-    dl.text(x + w / 2, y, Align::Centre, TextStyleId::Caption, p.text2, caption);
+    dl.text(x + w / 2, CapMid{y}, Align::Centre, TextStyleId::Caption, p.text2, caption);
 }
 } // namespace gui::draw

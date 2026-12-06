@@ -12,6 +12,7 @@
 #include "base/Log.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/EngineSync.h"
+#include "domain/SceneOps.h"
 #include "engine/Engine.h"
 
 #include "base/FxSlot.h"
@@ -33,6 +34,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -352,6 +354,352 @@ TEST_CASE("Take-over: REC off, a knob moved while its lane plays takes the lane 
     blocks.run(4);
     frame();
     CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+}
+
+TEST_CASE("MOTION RECORD in the app: a move just before the next pass is heard goes on at the pass's end",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    auto& values = shell.values();
+    const auto scope = shell.state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 3.8; ++i) // step 16 of the first pass (a pass is 4 quarters)
+    {
+        blocks.run(16);
+        frame();
+    }
+    REQUIRE(gui.surface().performer().recArmed());
+    REQUIRE(engine.feed().patternStartPpq == 0.0);
+    REQUIRE(engine.feed().heardPpq >= 3.8);
+    values.set("track.volume", scope, 64); // a move of track 1's VOLUME
+    const auto& lanes = bus.project().scenes[0].tracks[0].motion;
+    REQUIRE(lanes.size() == 1);
+    // The render has started the next pass; the output still plays the last one's end (heard trails it). The run
+    // began at 0, so this is not a switch: the move goes on there, up to the pass's end.
+    feed = engine.feed();
+    feed.ppq = 4.01;
+    feed.patternStartPpq = 4.0;
+    feed.heardPpq = 3.97;
+    REQUIRE(feed.runStartPpq == 0.0);
+    gui.surface().frame(now += 16, &feed);
+    gui.surface().frame(now += 200, &feed); // the hand rests: the move ends, its held value written up to there
+    double last = -1.0;
+    for (const auto& point : lanes[0].points)
+        last = std::max(last, point.position);
+    CHECK(last >= 15.75);
+}
+
+TEST_CASE("MOTION RECORD in the app: just after a CONTINUE switch, a move still heard in the old pattern writes "
+          "nothing in the new one",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    const auto scope = shell.state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 3.8; ++i)
+    {
+        blocks.run(16);
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    }
+    REQUIRE(engine.feed().heardPpq >= 3.8);
+    shell.values().set("track.volume", scope, 64); // a move of track 1's VOLUME at pattern 1's end
+    // SWITCH MODE CONTINUE switched to pattern 2 at quarter 4: its pass began at 0, its run plays from 4, and the
+    // output still plays pattern 1's end.
+    feed = engine.feed();
+    feed.pattern = 1;
+    feed.ppq = 4.01;
+    feed.patternStartPpq = 0.0;
+    feed.runStartPpq = 4.0;
+    feed.heardPpq = 3.97;
+    gui.surface().frame(now += 16, &feed);
+    gui.surface().frame(now += 16, &feed);
+    for (const auto& lane : bus.project().scenes[0].tracks[0].motion)
+        CHECK(lane.pattern == 0); // nothing at pattern 2's step 16
+}
+
+TEST_CASE("MOTION RECORD in the app: the engine's feed says where a run began to play (SWITCH MODE CONTINUE)",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].patterns[1].cells[0][0].trig = model::Trig::Full;
+    bus.replaceProject(std::move(project));
+    Blocks blocks {engine};
+    using engine::bridge::SwitchMsg;
+    using engine::bridge::SwitchOp;
+    const auto beat = static_cast<float>(model::QuantizeUnit::Beat);
+    REQUIRE(engine.bridge().post(SwitchMsg {SwitchOp::Unit, 0, 0, false, beat}));
+    REQUIRE(engine.bridge().post(SwitchMsg {SwitchOp::Continue, 0, 0, true, 0.0f}));
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().ppq < 0.5; ++i)
+        blocks.run(4);
+    CHECK(engine.feed().runStartPpq == Catch::Approx(0.0).margin(1e-9));
+    REQUIRE(engine.bridge().post(SwitchMsg {SwitchOp::Request, 0, 1, false, 0.0f}));
+    for (int i = 0; i < 400 && engine.feed().ppq < 1.5; ++i)
+        blocks.run(4);
+    const auto feed = engine.feed();
+    REQUIRE(feed.pattern == 1);
+    CHECK(feed.patternStartPpq == Catch::Approx(0.0).margin(1e-9)); // CONTINUE: its pass began at 0
+    CHECK(feed.runStartPpq == Catch::Approx(1.0));                  // its run plays from the beat it switched on
+}
+
+TEST_CASE("Take-over: a track exchange moves a taken-over lane with its track, in the engine and the recorder",
+          "[app][motion-lanes][track-exchange]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motion.push_back(lane("track.volume", 0, {{0, 10, {}}, {8, 120, {}}}));
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& values = gui.shell().values();
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    blocks.run(64);
+    frame();
+    values.set("track.volume", gui.shell().state().trackScope(1), 64); // REC off: taken over
+    blocks.run(2);
+    REQUIRE(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    REQUIRE(gui.surface().recorder().takenOver(0, 0, 0, "track.volume"));
+
+    auto swap = domain::scenes::exchangeTracks(bus.project(), 0, 0, 3);
+    REQUIRE(swap != nullptr);
+    bus.execute(std::move(swap));
+    blocks.run(2);
+    frame();
+    REQUIRE(bus.project().scenes[0].tracks[3].motion.size() == 1); // the lane moved with track 1's data
+    CHECK(engine.engine().motion().taken(3, params::ParamId::TrackVolume));
+    CHECK_FALSE(engine.engine().motion().taken(0, params::ParamId::TrackVolume));
+    CHECK(gui.surface().recorder().takenOver(0, 0, 3, "track.volume"));
+    CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
+}
+
+TEST_CASE("Track exchange in the app: an engine event pushed before the exchange reached the engine finds its track",
+          "[app][motion-lanes][track-exchange]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].patterns[0].cells[0][5].trig = model::Trig::Full;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    Blocks blocks {engine};
+    blocks.run(4);
+    double now = 1000;
+    engine::UiFeed feed = engine.feed();
+    gui.surface().frame(now += 16, &feed);
+    engine::EngineEvent erased; // track 1's step 6 erased (the strip's ERASE), in the block before the exchange
+    erased.kind = engine::EngineEvent::Kind::ErasedStep;
+    erased.track = 0;
+    erased.step = 5;
+    erased.scene = 0;
+    erased.pattern = 0;
+    REQUIRE(engine.engine().events().pushEvent(erased));
+    auto swap = domain::scenes::exchangeTracks(bus.project(), 0, 0, 3);
+    REQUIRE(swap != nullptr);
+    bus.execute(std::move(swap));
+    const auto& cells = bus.project().scenes[0].patterns[0].cells;
+    REQUIRE(cells[3][5].trig == model::Trig::Full); // the step moved with track 1's data
+    blocks.run(2);
+    feed = engine.feed();
+    gui.surface().frame(now += 16, &feed);
+    CHECK(cells[3][5].trig == model::Trig::Off); // erased where it is now
+    CHECK(cells[0][5].trig == model::Trig::Off);
+}
+
+TEST_CASE("MOTION RECORD in the app: a lane's message that found the bridge's queue full goes at the next frame",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& values = gui.shell().values();
+    const auto scope = gui.shell().state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&](double ms) {
+        feed = engine.feed();
+        gui.surface().frame(now += ms, &feed);
+    };
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 1.0; ++i)
+    {
+        blocks.run(16);
+        frame(16);
+    }
+    REQUIRE(engine.feed().heardPpq >= 1.0);
+    const auto fill = [&] {
+        while (engine.bridge().setParam(params::ParamId::TrackPan,
+                                        base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), 0.0f))
+        {
+        }
+    };
+    const auto live = [&] { return engine.engine().motion().live(0, params::ParamId::TrackVolume, 0); };
+    fill();
+    values.set("track.volume", scope, 64); // the move begins: no room for "its lane rests"
+    REQUIRE(gui.surface().recorder().motionMoves() == 1);
+    blocks.run(8); // the engine drains the queue
+    CHECK_FALSE(live());
+    frame(16);
+    blocks.run(1);
+    CHECK(live());
+    fill();
+    for (int i = 0; i < 20 && gui.surface().recorder().motionMoves() > 0; ++i)
+        gui.surface().frame(now += 100, &feed); // the hand rests: the move ends, then is forgotten
+    REQUIRE(gui.surface().recorder().motionMoves() == 0);
+    blocks.run(8);
+    CHECK(live()); // "ended" found no room either
+    frame(16);
+    blocks.run(1);
+    CHECK_FALSE(live()); // the lane plays again
+}
+
+TEST_CASE("Track exchange in the app: one the engine did not get rests a lane being recorded on the track's new number",
+          "[app][motion-lanes][track-exchange]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& values = gui.shell().values();
+    const auto scope = gui.shell().state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&](double ms) {
+        feed = engine.feed();
+        gui.surface().frame(now += ms, &feed);
+    };
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 1.0; ++i)
+    {
+        blocks.run(16);
+        frame(16);
+    }
+    REQUIRE(engine.feed().heardPpq >= 1.0);
+    const auto live = [&](int track) { return engine.engine().motion().live(track, params::ParamId::TrackVolume, 0); };
+    values.set("track.volume", scope, 64); // a move on track 1 begins: its lane rests
+    blocks.run(1);
+    REQUIRE(live(0));
+    REQUIRE(gui.surface().recorder().motionMoves() == 1);
+
+    while (engine.bridge().setParam(params::ParamId::TrackPan,
+                                    base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), 0.0f))
+    {
+    }
+    const auto failed = engine.sync().stats().failed;
+    auto swap = domain::scenes::exchangeTracks(bus.project(), 0, 0, 3); // finds the engine's queue full
+    REQUIRE(swap != nullptr);
+    bus.execute(std::move(swap));
+    REQUIRE(engine.sync().stats().failed > failed);
+    blocks.run(8); // the engine drains the queue
+    frame(16);     // the lane's messages go: off on track 1, on on track 4, where the model now has the move
+    blocks.run(1);
+    CHECK(live(3));
+    CHECK_FALSE(live(0));
+    REQUIRE(gui.surface().recorder().motionMoves() == 1);
+}
+
+TEST_CASE("Track exchange in the app: a lane's message still waiting for the bridge's queue goes to the track's new "
+          "number",
+          "[app][motion-lanes][track-exchange]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    project->scenes[0].tracks[1].motion.push_back(lane("track.pan", 0, {{0, -20, {}}, {8, 20, {}}}));
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& values = gui.shell().values();
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&](double ms) {
+        feed = engine.feed();
+        gui.surface().frame(now += ms, &feed);
+    };
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 1.0; ++i)
+    {
+        blocks.run(16);
+        frame(16);
+    }
+    REQUIRE(engine.feed().heardPpq >= 1.0);
+    while (engine.bridge().setParam(params::ParamId::TrackPan,
+                                    base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), 0.0f))
+    {
+    }
+    values.set("track.volume", gui.shell().state().trackScope(1), 64); // a move on track 1: "its lane rests" waits
+    values.set("track.pan", gui.shell().state().trackScope(2), 5);     // REC off on track 2: its take-over waits
+    REQUIRE(gui.surface().recorder().motionMoves() == 1);
+    REQUIRE(gui.surface().recorder().takenOver(0, 0, 1, "track.pan"));
+    blocks.run(8); // the engine drains the queue; the messages still wait
+
+    const auto exchanges = engine.sync().stats().exchanges;
+    auto swap = domain::scenes::exchangeTracks(bus.project(), 0, 0, 3); // 1 <-> 4: posted ahead of them
+    REQUIRE(swap != nullptr);
+    bus.execute(std::move(swap));
+    REQUIRE(engine.sync().stats().exchanges > exchanges);
+    swap = domain::scenes::exchangeTracks(bus.project(), 0, 1, 5); // 2 <-> 6
+    REQUIRE(swap != nullptr);
+    bus.execute(std::move(swap));
+    frame(16);
+    blocks.run(1);
+    const auto& motion = engine.engine().motion();
+    CHECK(motion.live(3, params::ParamId::TrackVolume, 0)); // where the model has the move now
+    CHECK_FALSE(motion.live(0, params::ParamId::TrackVolume, 0));
+    CHECK(motion.taken(5, params::ParamId::TrackPan));
+    CHECK_FALSE(motion.taken(1, params::ParamId::TrackPan));
 }
 
 TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill under a light M", "[app][motion-lanes]")

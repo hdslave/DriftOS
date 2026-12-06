@@ -61,6 +61,8 @@ public:
     base::Result<void> carryOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // Stages independent copies of the files under a relative bundle folder.
     base::Result<void> copyFolder(const Path& from, const Path& folder);
+    // One file into the staging folder at `relativePath`, hard-linked from `source` (copied where links are refused).
+    base::Result<void> linkIn(const Path& relativePath, const Path& source);
 
     base::Result<void> commit();
     // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.
@@ -84,7 +86,14 @@ public:
     // Fault injection (tests): called before each step. Crash stops there as a killed process would (nothing undone,
     // the staging folder stays); Torn (rename steps) leaves both names of the rename (a copy) and then crashes; Fail
     // makes the step fail with an I/O error (commit() undoes and reports).
-    enum class Fault { None, Crash, Torn, Fail };
+    enum class Fault
+    {
+        None,
+        Crash,
+        Torn,
+        Fail,
+        SyncFail
+    };
     void setFaultHook(std::function<Fault(Step)> hook) { faultHook_ = std::move(hook); }
 
     static Path sealedOf(const Path& bundle);

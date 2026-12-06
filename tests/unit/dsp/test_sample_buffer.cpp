@@ -1,5 +1,6 @@
 // dsp::SampleBuffer (dsp/SampleBuffer.h): one aligned allocation, zero padding on both sides, mono aliasing, the
-// reference count and the zero-release counter its owner's collector polls; the int16 storage and its reader API.
+// reference count and the zero-release counter its owner's collector polls; the int16 and packed 24-bit storage and
+// its reader API.
 #include "dsp/SampleBuffer.h"
 
 #include <catch_amalgamated.hpp>
@@ -26,12 +27,12 @@ std::uint32_t bitsOf(float f)
 
 TEST_CASE("sample buffer: channels are 16-byte aligned and padded with zeros", "[dsp][sample]")
 {
-    for (const auto format : {SampleFormat::Float32, SampleFormat::Int16})
+    for (const auto format : {SampleFormat::Float32, SampleFormat::Int16, SampleFormat::Int24})
         for (const int channels : {1, 2})
             for (const std::int64_t frames :
                  {std::int64_t {0}, std::int64_t {1}, std::int64_t {3}, std::int64_t {1000}})
             {
-                INFO(channels << " channel(s), " << frames << " frames, int16 " << (format == SampleFormat::Int16));
+                INFO(channels << " channel(s), " << frames << " frames, format " << static_cast<int>(format));
                 Ptr b(dsp::allocateSampleBuffer(frames, channels, 44100.0, format));
                 REQUIRE(b);
                 CHECK(b->frames == frames);
@@ -48,18 +49,33 @@ TEST_CASE("sample buffer: channels are 16-byte aligned and padded with zeros", "
                         float* w = dsp::writableChannel(b.get(), c);
                         REQUIRE(w == b->floats(c));
                         CHECK(dsp::writableInt16(b.get(), c) == nullptr);
+                        CHECK(dsp::writableInt24(b.get(), c) == nullptr);
                         CHECK(b->int16s(c) == nullptr);
+                        CHECK(b->int24s(c) == nullptr);
                         for (std::int64_t i = 0; i < frames; ++i)
                             w[i] = 1.0f;
                     }
-                    else
+                    else if (format == SampleFormat::Int16)
                     {
                         std::int16_t* w = dsp::writableInt16(b.get(), c);
                         REQUIRE(w == b->int16s(c));
                         CHECK(dsp::writableChannel(b.get(), c) == nullptr);
+                        CHECK(dsp::writableInt24(b.get(), c) == nullptr);
                         CHECK(b->floats(c) == nullptr);
+                        CHECK(b->int24s(c) == nullptr);
                         for (std::int64_t i = 0; i < frames; ++i)
                             w[i] = 32767;
+                    }
+                    else
+                    {
+                        dsp::Int24* w = dsp::writableInt24(b.get(), c);
+                        REQUIRE(w == b->int24s(c));
+                        CHECK(dsp::writableChannel(b.get(), c) == nullptr);
+                        CHECK(dsp::writableInt16(b.get(), c) == nullptr);
+                        CHECK(b->floats(c) == nullptr);
+                        CHECK(b->int16s(c) == nullptr);
+                        for (std::int64_t i = 0; i < frames; ++i)
+                            w[i] = dsp::Int24 {{0xFF, 0xFF, 0x7F}}; // the largest value: every byte of the run set
                     }
                     for (int i = 1; i <= dsp::SampleBuffer::pad; ++i)
                     {
@@ -71,6 +87,7 @@ TEST_CASE("sample buffer: channels are 16-byte aligned and padded with zeros", "
                     CHECK(b->data[1] == b->data[0]); // a stereo reader needs no branch
                 CHECK(dsp::writableChannel(b.get(), channels) == nullptr);
                 CHECK(dsp::writableInt16(b.get(), channels) == nullptr);
+                CHECK(dsp::writableInt24(b.get(), channels) == nullptr);
             }
 }
 
@@ -86,6 +103,75 @@ TEST_CASE("sample buffer: int16 storage holds half the bytes of float", "[dsp][s
     }
     CHECK(dsp::bytesPerSample(SampleFormat::Int16) == 2);
     CHECK(dsp::bytesPerSample(SampleFormat::Float32) == 4);
+}
+
+TEST_CASE("sample buffer: packed 24-bit storage holds three quarters of the bytes of float", "[dsp][sample][int24]")
+{
+    for (const int channels : {1, 2})
+    {
+        const auto f = dsp::sampleBufferBytesFor(44100 * 60, channels, SampleFormat::Float32);
+        const auto s = dsp::sampleBufferBytesFor(44100 * 60, channels, SampleFormat::Int24);
+        CHECK(s < f / 4 * 3 + 256);
+        CHECK(s > f / 4 * 3 - 256);
+    }
+    CHECK(dsp::bytesPerSample(SampleFormat::Int24) == 3);
+}
+
+TEST_CASE("sample buffer: a packed 24-bit frame reads as the exact float v / 8388608", "[dsp][sample][int24]")
+{
+    // A spread of 24-bit values (every 61st, plus both ends and the values around zero), little-endian: the reader
+    // gives v · 2^-23, the float a 24-bit decode gives, and packInt24 takes it back byte for byte.
+    std::vector<std::int32_t> values;
+    for (std::int32_t v = -8388608; v <= 8388607; v += 61)
+        values.push_back(v);
+    for (const std::int32_t v : {-8388608, -8388607, -2, -1, 0, 1, 2, 8388606, 8388607})
+        values.push_back(v);
+    const auto n = static_cast<std::int64_t>(values.size());
+    Ptr b(dsp::allocateSampleBuffer(n, 1, 44100.0, SampleFormat::Int24));
+    REQUIRE(b);
+    dsp::Int24* w = dsp::writableInt24(b.get(), 0);
+    std::vector<float> expect(values.size());
+    for (std::size_t i = 0; i < values.size(); ++i)
+    {
+        const auto u = static_cast<std::uint32_t>(values[i]);
+        w[i] = dsp::Int24 {{static_cast<std::uint8_t>(u), static_cast<std::uint8_t>(u >> 8),
+                            static_cast<std::uint8_t>(u >> 16)}};
+        expect[i] = static_cast<float>(values[i]) * (1.0f / 8388608.0f);
+    }
+    std::vector<float> got(values.size());
+    dsp::readFrames(*b, 0, 0, static_cast<int>(n), got.data());
+    int mismatches = 0;
+    for (std::size_t i = 0; i < got.size(); ++i)
+        mismatches += bitsOf(got[i]) != bitsOf(expect[i]) ||
+                      bitsOf(dsp::sampleAt(*b, 0, static_cast<std::int64_t>(i))) != bitsOf(expect[i]) ||
+                      bitsOf(dsp::toFloat(w[i])) != bitsOf(expect[i]);
+    CHECK(mismatches == 0);
+    std::vector<dsp::Int24> back(values.size());
+    CHECK(dsp::packInt24(expect.data(), back.data(), n));
+    CHECK(std::memcmp(back.data(), w, back.size() * sizeof(dsp::Int24)) == 0);
+}
+
+TEST_CASE("sample buffer: packInt24 refuses what 24 bits cannot hold bit for bit", "[dsp][sample][int24]")
+{
+    dsp::Int24 out[1];
+    const float bad[] = {0.5f / 8388608.0f, 1.0f, -1.0000001f, -0.0f, 1e-9f, std::numeric_limits<float>::quiet_NaN(),
+                         std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), 0.3f};
+    for (const float x : bad)
+    {
+        INFO(x);
+        CHECK_FALSE(dsp::packInt24(&x, out, 1));
+    }
+    const float good[] = {0.0f, -1.0f, 8388607.0f / 8388608.0f, 3.0f / 8388608.0f, -0.5f, 1.0f / 32768.0f};
+    for (const float x : good)
+    {
+        INFO(x);
+        REQUIRE(dsp::packInt24(&x, out, 1));
+        CHECK(bitsOf(dsp::toFloat(out[0])) == bitsOf(x));
+    }
+    // One bad value anywhere in a run refuses the run.
+    const float run[] = {0.0f, 0.25f, 0.3f, -0.5f};
+    dsp::Int24 outs[4];
+    CHECK_FALSE(dsp::packInt24(run, outs, 4));
 }
 
 TEST_CASE("sample buffer: an int16 frame reads as the exact float v / 32768", "[dsp][sample][int16]")
@@ -131,10 +217,11 @@ TEST_CASE("sample buffer: packInt16 refuses what int16 cannot hold bit for bit",
     }
 }
 
-TEST_CASE("sample buffer: readFrames gives any window, silent outside the sample", "[dsp][sample][int16]")
+TEST_CASE("sample buffer: readFrames gives any window, silent outside the sample", "[dsp][sample][int16][int24]")
 {
-    for (const auto format : {SampleFormat::Float32, SampleFormat::Int16})
+    for (const auto format : {SampleFormat::Float32, SampleFormat::Int16, SampleFormat::Int24})
     {
+        INFO("format " << static_cast<int>(format));
         Ptr b(dsp::allocateSampleBuffer(10, 2, 44100.0, format));
         REQUIRE(b);
         for (int c = 0; c < 2; ++c)
@@ -143,6 +230,11 @@ TEST_CASE("sample buffer: readFrames gives any window, silent outside the sample
                 const auto v = static_cast<std::int16_t>((i + 1) * (c == 0 ? 1000 : -1000));
                 if (format == SampleFormat::Int16)
                     dsp::writableInt16(b.get(), c)[i] = v;
+                else if (format == SampleFormat::Int24)
+                {
+                    const float x = dsp::toFloat(v);
+                    REQUIRE(dsp::packInt24(&x, dsp::writableInt24(b.get(), c) + i, 1));
+                }
                 else
                     dsp::writableChannel(b.get(), c)[i] = dsp::toFloat(v);
             }
@@ -181,6 +273,7 @@ TEST_CASE("sample buffer: impossible sizes are refused", "[dsp][sample]")
     CHECK(dsp::allocateSampleBuffer(10, 3, 44100.0) == nullptr);
     CHECK(dsp::sampleBufferBytesFor(INT64_MAX, 2) == 0);
     CHECK(dsp::sampleBufferBytesFor(INT64_MAX, 2, SampleFormat::Int16) == 0);
+    CHECK(dsp::sampleBufferBytesFor(INT64_MAX, 2, SampleFormat::Int24) == 0);
     dsp::freeSampleBuffer(nullptr); // ignored
 }
 

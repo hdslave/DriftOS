@@ -10,6 +10,19 @@ namespace base::os
 void setDenormalsFlushToZero(bool on) noexcept;
 bool denormalsFlushToZero() noexcept;
 
+// Preserve the host's floating-point flush mode across calls into third-party DSP.
+class KeepDenormalMode
+{
+public:
+    KeepDenormalMode() noexcept;
+    ~KeepDenormalMode();
+    KeepDenormalMode(const KeepDenormalMode&) = delete;
+    KeepDenormalMode& operator=(const KeepDenormalMode&) = delete;
+
+private:
+    std::uint32_t before_ = 0;
+};
+
 class ScopedDenormalsOff
 {
 public:

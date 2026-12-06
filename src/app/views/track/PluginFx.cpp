@@ -324,6 +324,8 @@ bool PluginFx::choose(const gui::UiCommand& c)
     const std::string id = c.c < 0 ? std::string{} : owned_[static_cast<std::size_t>(c.c)].id;
     const auto& current = domain::fxSlotOf(sh_.project(), slot, scene, track);
     const bool assigned = current.type == model::EffectType::Plugin && ! current.plugin.id.empty();
+    if (c.c < 0 && ! assigned)
+        return false;
     if (auto* host = sh_.ctx.plugins; host != nullptr)
     {
         if (! id.empty() && (! assigned || current.plugin.id != id))

@@ -202,7 +202,12 @@ TEST_CASE("engine.direct: whole aligned blocks written straight to the device eq
     {
         auto e = makeEngine();
         for (int t = 0; t < engine::kTracks; t += 2)
+        {
             thru(*e, t, t % 4 == 0 ? model::input::kCodeLine : model::input::kCodeLineL);
+            e->outputs().set(engine::mix::RoutingParam::DirectAssign,
+                             base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t}),
+                             static_cast<float>(1 + t / 2));
+        }
         Outputs got;
         std::vector<std::vector<float>> buf(Engine::kOutputs, std::vector<float>(Engine::kMaxPeriod, 9.0f));
         std::vector<float> inL(Engine::kMaxPeriod), inR(Engine::kMaxPeriod);
@@ -249,7 +254,7 @@ TEST_CASE("engine.direct: whole aligned blocks written straight to the device eq
             const auto direct = runAll({64}, numOut, someNull);
             const auto copied = runAll({37}, numOut, someNull);
             const auto mixed = runAll({64, 37, 27, 128, 100, 64, 192, 1}, numOut, someNull);
-            bool heard = false;
+            bool heard = false, heardDirect = false;
             for (int c = 0; c < numOut; ++c)
             {
                 if (someNull && c % 3 == 2)
@@ -262,9 +267,12 @@ TEST_CASE("engine.direct: whole aligned blocks written straight to the device eq
                 REQUIRE(len >= 12000);
                 CHECK(std::memcmp(d.data(), p.data(), sizeof(float) * len) == 0);
                 CHECK(std::memcmp(d.data(), m.data(), sizeof(float) * len) == 0);
-                for (std::size_t i = 0; i < len; ++i)
-                    heard |= d[i] != 0.0f;
+                const bool channelHeard = std::any_of(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(len),
+                                                      [](float sample) { return sample != 0.0f; });
+                heard |= channelHeard;
+                heardDirect |= c >= engine::kDirectFirst && channelHeard;
             }
             CHECK(heard);
+            CHECK(heardDirect == (numOut == Engine::kOutputs));
         }
 }

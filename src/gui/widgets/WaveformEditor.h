@@ -39,13 +39,26 @@ struct WaveOverview
     // frames: whole bins inside it, the raw samples at its ragged edges and the straight line between samples where
     // it is narrower than a frame — not the bins it touches (a column narrower than the finest bin drew that bin's
     // block, and a transient bled into its neighbours).
-    // Planar channel storage as the sample buffer holds it: float, or int16 (value v reads as v / 32768, exactly).
+    // Planar channel storage as the sample buffer holds it: float, int16 (value v reads as v / 32768, exactly) or
+    // packed 24-bit, three bytes little-endian (value v reads as v / 8388608, exactly; at most one of the two flags).
     const void* const* data = nullptr;
     bool int16 = false;
+    bool int24 = false;
     int channels = 0;
 
+    // A packed 24-bit value as float: moved to the top of an int32, times 2^−31 (the decode's own conversion).
+    static float int24At(const void* channel, std::int64_t i) noexcept
+    {
+        const auto* p = static_cast<const std::uint8_t*>(channel) + i * 3;
+        const auto top = static_cast<std::int32_t>(static_cast<std::uint32_t>(p[2]) << 24 |
+                                                   static_cast<std::uint32_t>(p[1]) << 16 |
+                                                   static_cast<std::uint32_t>(p[0]) << 8);
+        return static_cast<float>(top) * (1.0f / 2147483648.0f);
+    }
     float sample(int c, std::int64_t i) const noexcept
     {
+        if (int24)
+            return int24At(data[c], i);
         return int16 ? static_cast<float>(static_cast<const std::int16_t*>(data[c])[i]) * (1.0f / 32768.0f)
                      : static_cast<const float*>(data[c])[i];
     }

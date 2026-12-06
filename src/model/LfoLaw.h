@@ -1,11 +1,13 @@
 // The track LFO's value laws (LFO-002/003/004/008; ported from v1 core/util/lfo/LfoLaw), shared by the engine
-// (engine/mod/Lfo*), the LFO screen's captions and the view-models. Pure, header-only, RT-safe (speedHz uses libm and is
-// called on parameter changes only, never per sample).
+// (engine/mod/Lfo*), the LFO screen's captions and the view-models. Pure, header-only, RT-safe (speedHz is called on
+// parameter changes only, never per sample).
 //
-//   lfo.speed        knob 0–127 (fine 0.1). Free: 0.01 · 4000^(v/127) Hz, an exponential knob from 0.01 to 40 Hz
-//                    (LFO-002, v1's law). SYNC: the knob picks one division of the active table in equal zones, slow →
-//                    fast like the free knob. The default table counts steps as the manual does (A p.42: 128 … 1/2
-//                    step, plan §5.5); v1's musical table (16 BARS … 1/32T) is kept as an option.
+//   lfo.speed        knob 0–127 (fine 0.1). Free: stock 1.60's law, measured from outside (tristantinus's SP-16 APP
+//                    notes: SPEED 0 / 21 / 49 / 80 / 105 / 127 within 0.5 %): one cycle lasts 1/16 s + 15.9375 s ·
+//                    (v/127)², so a higher value is slower — 0 = 16 Hz, 21 (the default) ≈ 2 Hz, 127 = 1/16 Hz. SYNC
+//                    (not measured on stock): the knob picks one division of the active table in equal zones, slow →
+//                    fast. The default table counts steps as the manual does (A p.42: 128 … 1/2 step, plan §5.5); v1's
+//                    musical table (16 BARS … 1/32T) is kept as an option.
 //   lfo.depth        0–127 → depth/127 of the destination's normalised range, bipolar (LFO-003)
 //   lfo.phase        0–127 → v/128 of a cycle (every value a distinct start phase) (LFO-004)
 //   lfo.randomSeeds  0–127 → the xorshift32 seed of the Random shape (LFO-008): the same number, the same sequence
@@ -19,7 +21,8 @@
 
 namespace model::lfo
 {
-constexpr float kMinHz = 0.01f, kMaxHz = 40.0f;
+constexpr float kMinHz = 0.01f, kMaxHz = 40.0f; // the oscillator's range (Lfo::setSpeedHz); the free knob stays inside
+constexpr float kShortestCycle = 0.0625f, kCycleSpan = 15.9375f; // seconds: the free knob's cycle at 0, and 0 → 127
 constexpr float kKnobMax = 127.0f;
 // Reserved native values keep every existing 0–127 project's tempo division intact.
 constexpr int kSteps256 = 128, kSteps512 = 129;
@@ -32,12 +35,13 @@ constexpr float clampSpeed(float knob) noexcept
     return extendedSpeed(knob) ? knob : (!(knob >= 0.0f) ? 0.0f : (knob > kKnobMax ? kKnobMax : knob));
 }
 constexpr float stockSpeed(float knob) noexcept { return extendedSpeed(knob) ? 0.0f : clampSpeed(knob); }
+// The free knob 0–127 a SPEED value plays at with SYNC off: SYNC's longest (128 / 129) are its slow end, 127.
+constexpr float freeSpeed(float knob) noexcept { return extendedSpeed(knob) ? kKnobMax : clampSpeed(knob); }
 
-
-inline float speedHz(float knob) noexcept
+constexpr float speedHz(float knob) noexcept
 {
-    const float v = stockSpeed(knob);
-    return kMinHz * std::exp2(v / kKnobMax * 11.965784284662087f); // log2(4000): 0 → 0.01 Hz, 127 → 40 Hz
+    const float x = freeSpeed(knob) / kKnobMax;
+    return 1.0f / (kShortestCycle + kCycleSpan * x * x); // 0 → 16 Hz, 127 → 0.0625 Hz
 }
 
 // One SYNC division: quarters per LFO cycle and its caption.

@@ -38,6 +38,7 @@ void StepKeys::sceneKey(bool pressed)
     if (pressed)
     {
         presses_.fill({});
+        patternHeld_ = -1;
         mode_ = mode_ == KeyMode::Scene || mode_ == KeyMode::ScenePatterns ? KeyMode::Off : KeyMode::Scene;
     }
 }
@@ -55,7 +56,7 @@ void StepKeys::patternKey(bool pressed, bool shift)
     patternUsed_ = false;
     presses_.fill({});
     modeBeforePattern_ = mode_;
-    loopHeld_ = -1;
+    loopHeld_ = patternHeld_ = -1;
     if (shift)
         mode_ = mode_ == KeyMode::Length ? KeyMode::TrackLength : KeyMode::Length;
     else
@@ -78,7 +79,7 @@ void StepKeys::knobTurned() noexcept
             press.lockWritten = true;
 }
 
-bool StepKeys::stepKey(int key, bool pressed)
+bool StepKeys::stepKey(int key, bool pressed, bool shift)
 {
     if (key < 1 || key > kKeys)
         return false;
@@ -103,15 +104,31 @@ bool StepKeys::stepKey(int key, bool pressed)
         {
             const auto target = press;
             press = {};
-            if (! target.added && ! target.lockWritten &&
+            if (! target.added && ! target.lockWritten && ! shell_.stepKeyEdited(key) &&
                 target.patternStep < perf_.patternLength(target.scene, target.pattern))
                 perf_.setStepTrigger(target.scene, target.pattern, target.track, target.patternStep, false, 1);
         }
         return false; // the shell sees the step keys too (hold + turn = a lock)
     }
     case KeyMode::Pattern:
-        if (pressed)
-            select(scene, key - 1);
+        if (! pressed)
+        {
+            if (patternHeld_ == key - 1)
+                patternHeld_ = -1;
+        }
+        else if (patternHeld_ >= 0 && patternHeld_ != key - 1) // held + pressed: chain the patterns between the two
+            perf_.setChain(scene, std::min(patternHeld_, key - 1), std::max(patternHeld_, key - 1));
+        else
+        {
+            patternHeld_ = key - 1;
+            if (shift && perf_.hasChain() && perf_.chainScene() == scene)
+                perf_.chainNext(scene, key - 1); // SHIFT keeps the chain: that pattern next
+            else
+            {
+                perf_.clearChain(); // a single pattern ends the chain
+                select(scene, key - 1);
+            }
+        }
         return true;
     case KeyMode::Scene:
         if (pressed)
@@ -219,6 +236,8 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
             rgb[i] = ledColour(perf_.sceneColour(shown));
             slots[i] = shown == curScene && q == curPattern   ? SlotState::Current
                        : shown == pendScene && q == pendPattern ? SlotState::Pending
+                       : perf_.chainNextIs(shown, q)            ? SlotState::Pending
+                       : perf_.chained(shown, q)                ? SlotState::Chained
                        : (content >> q & 1u) != 0               ? SlotState::Recorded
                                                                 : SlotState::Empty;
         }

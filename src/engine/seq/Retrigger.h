@@ -20,6 +20,9 @@
 //   pending    fixed per-track state (one start frame + an index per track): nothing
 //              allocates. A new step of the track (onStep), cancel(track) (choke, panic) and cancelAll() (STOP) drop
 //              what is pending.
+//   latches    a switch to another pattern ends LATCH there (Engine): endLatchesAt makes the repeats from that frame
+//              on, of steps before it, play without the given slots' LATCH (or GLIDE) locks, so those slots are back
+//              on their own values as after a step without the ratchet; each step keeps the first switch after it.
 //   clock      a 64-bit frame counter advanced by endBlock(); emitUntil / emitBlock are relative to the current block.
 //
 // Real-time: every member is noexcept and allocation-free; no virtual call (the sink is a template: the perf stage's
@@ -83,6 +86,7 @@ public:
     {
         active_ = 0;
         blockStart_ = 0;
+        unlatchAt_ = kNever;
     }
 
     // A step of `track` at `offsetInBlock` of the current block: cancels the track's pending repeats and, with a
@@ -105,6 +109,20 @@ public:
 
     void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
     void cancelAll() noexcept { active_ = 0; }
+    // A switch to another pattern at `frame` of the current block: the repeats due from there on, of the steps before
+    // it (those pending now and those the old pattern still steps in this block), play without their LATCH or GLIDE
+    // locks of `slots` (lock slots below 64). A later switch does not move a pending step's frame.
+    void endLatchesAt(int frame, std::uint64_t slots) noexcept
+    {
+        unlatchAt_ = blockStart_ + frame;
+        unlatchSlots_ = slots;
+        for (std::uint32_t m = active_; m != 0; m &= m - 1)
+        {
+            Pending& p = pending_[static_cast<std::size_t>(__builtin_ctz(m))];
+            if (p.origin < unlatchAt_ && unlatchAt_ < p.unlatchAt)
+                p.unlatchAt = unlatchAt_;
+        }
+    }
     // Track exchange (Engine::exchangeTracks, current scene): the pending repeats of tracks a and b, with their copied
     // locks, follow their tracks.
     void exchangeTracks(int a, int b) noexcept;
@@ -132,8 +150,15 @@ public:
             e.frame = static_cast<std::uint8_t>(rel < 0 ? 0 : rel);
             e.ducks = true;
             e.dry = p.dry;
-            e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
             const std::int64_t at = p.nextAt;
+            if (p.hasLocks && at >= p.unlatchAt)
+            {
+                Locks& l = locks_[static_cast<std::size_t>(t)];
+                for (std::uint64_t m = unlatchSlots_ & l.set.mask; m != 0; m &= m - 1)
+                    if (l.change[static_cast<std::size_t>(__builtin_ctzll(m))] != 0)
+                        l.set.mask &= ~(std::uint64_t {1} << __builtin_ctzll(m));
+            }
+            e.locks = p.hasLocks ? &locks_[static_cast<std::size_t>(t)].set : nullptr;
             const bool last = p.next + 1 >= p.count;
             const std::int64_t following = last ? 0 : p.origin + offsetOf(p, p.next + 1);
             if (p.gate > 0)
@@ -186,6 +211,7 @@ public:
 
 private:
     static constexpr int kTrackMask = kTracks - 1;
+    static constexpr std::int64_t kNever = INT64_MAX;
     struct Pending
     {
         std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
@@ -198,6 +224,7 @@ private:
         bool hasLocks = false;
         bool dry = false;      // NoteEvent::dry of the step
         std::int64_t gate = 0; // frames, 0 = ungated
+        std::int64_t unlatchAt = kNever; // the first switch after the step (endLatchesAt): its LATCH ends there
     };
     struct Locks // the step's lock values, owned here while its repeats are pending
     {
@@ -214,6 +241,8 @@ private:
     std::array<Pending, kTracks> pending_;
     std::array<Locks, kTracks> locks_;
     std::int64_t blockStart_ = 0;
+    std::int64_t unlatchAt_ = kNever; // endLatchesAt's absolute frame
+    std::uint64_t unlatchSlots_ = 0;
     std::uint16_t active_ = 0;
     static_assert(kTracks <= 16, "active_ holds one bit per track"); // lint-ok: the mask width
 };

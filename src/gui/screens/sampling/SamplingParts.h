@@ -51,7 +51,7 @@ inline void drawRecItem(DrawList& dl, const UiContext& ctx, RectF r, RecLed led,
     dl.fill({r.x + 16, r.y + 8, r.w - 32, 4}, ledInk, 2);
     const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 + 4;
     dl.fill({cx - 34, cy - 6, 12, 12}, led == RecLed::Off ? p.text3 : p.rec, 6);
-    dl.text(cx + 6, cy, Align::Centre, TextStyleId::Label, p.text1, "REC");
+    dl.text(cx + 6, CapMid{cy}, Align::Centre, TextStyleId::Label, p.text1, "REC");
     if (focused)
         draw::focusRing(dl, p, r, tk::radiusS);
 }
@@ -177,17 +177,17 @@ inline RectF drawSourceChip(DrawList& dl, const UiContext& ctx, const ScreenHost
     dl.stroke(r, present ? p.borderStrong : p.warn, 1, tk::radiusS);
     const auto dim = [&](std::uint32_t c) { return enabled ? c : theme::withOpacity(c, 0.45f); };
     float x = r.x + 12;
-    dl.text(x, cy, Align::Left, TextStyleId::Caption, dim(p.text3), "SOURCE");
+    dl.text(x, CapMid{cy}, Align::Left, TextStyleId::Caption, dim(p.text3), "SOURCE");
     x += captionW + 10;
     dl.fill({x, cy - 8, tagW, 16}, usb ? p.accentWeak : p.surface3, tk::radiusXs);
-    dl.text(x + tagW / 2, cy, Align::Centre, TextStyleId::Caption, dim(usb ? p.accent : p.text2), tag);
+    dl.text(x + tagW / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, dim(usb ? p.accent : p.text2), tag);
     x += tagW + 10;
     if (! present)
     {
         glyph::draw(dl, glyph::Kind::Caution, x, cy - 8, tk::sizeIconS, dim(p.warn));
         x += warnW;
     }
-    dl.text(x, cy, Align::Left, TextStyleId::BodyStrong, dim(present ? p.text1 : p.warn), text);
+    dl.text(x, CapMid{cy}, Align::Left, TextStyleId::BodyStrong, dim(present ? p.text1 : p.warn), text);
     glyph::draw(dl, glyph::Kind::ChevronDown, r.right() - 26, cy - 8, tk::sizeIconS, dim(p.text2));
     return r;
 }

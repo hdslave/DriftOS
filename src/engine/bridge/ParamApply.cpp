@@ -186,6 +186,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
 
         // ---- outputs
         case ParamId::TrackOutput: return t.ok && output(e, mix::RoutingParam::OutAssign, scope, v);
+        case ParamId::TrackDirectOut:
+            return t.ok && output(e, mix::RoutingParam::DirectAssign, scope, v);
         case ParamId::TrackThruBypass: return t.ok && output(e, mix::RoutingParam::ThruBypass, scope, v);
         case ParamId::RoutingAssign:
             return sceneOf(scope).ok &&

@@ -55,6 +55,20 @@ TEST_CASE("imx6 codec: the TDM map puts each logical pair on its even slots, the
     CHECK(at(0, 8) == 0);
 }
 
+TEST_CASE("imx6 codec: output dither leaves digital silence exact")
+{
+    constexpr int frames = 128;
+    std::array<float, frames> quiet {};
+    std::array<const float*, 2> pointers {quiet.data(), quiet.data()};
+    std::array<std::int16_t, frames * platform::imx6::boards::kMainPcmChannels> out {};
+    Dither dither;
+    packTdm(pointers, frames, platform::imx6::boards::kTdmMap, 1.0f, out.data(), &dither);
+    CHECK(std::all_of(out.begin(), out.end(), [](auto word) { return word == 0; }));
+    quiet.fill(0.49f / 32767.0f);
+    packTdm(pointers, frames, platform::imx6::boards::kTdmMap, 1.0f, out.data(), &dither);
+    CHECK(std::any_of(out.begin(), out.end(), [](auto word) { return word == 1; }));
+}
+
 TEST_CASE("imx6 codec: audio_map corrects the slots; bad text leaves the map alone")
 {
     auto map = platform::imx6::boards::kTdmMap;

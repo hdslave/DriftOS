@@ -478,7 +478,8 @@ TEST_CASE("MOTION RECORD: a still value holds, then changes; a move overwrites o
         putPoint(bus, 3, "track.volume", step, value);
     const Points before = points(bus, 3, "track.volume");
     std::vector<std::pair<int, bool>> live;
-    rec.onLive = [&live](int track, std::string_view key, bool on) {
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        CHECK(scene == 0);
         CHECK(key == "track.volume");
         live.emplace_back(track, on);
     };
@@ -539,7 +540,7 @@ TEST_CASE("MOTION RECORD: a move resumed far on leaves what lies between; stoppi
 
     // MOTION RECORD off on a track: nothing.
     int lives = 0;
-    rec.onLive = [&lives](int, std::string_view, bool) { ++lives; };
+    rec.onLive = [&lives](int, int, std::string_view, bool) { ++lives; };
     CHECK_FALSE(rec.motionMove(heard(2.0), 4, "track.pan", 10, 400));
     CHECK_FALSE(rec.motionMove(heard(2.0), 3, "no.such.key", 10, 400));
     CHECK(lives == 0);
@@ -682,6 +683,150 @@ TEST_CASE("MOTION RECORD: a MIDI track's rows record while ACTIVE and not bypass
     CHECK(domain::motionRecordable(p, 0, 2, "midi.cc4.p2"));
 }
 
+TEST_CASE("MOTION RECORD: just after a pattern switch, a move still heard in the old pattern writes nothing in the new",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    // Pattern 2 plays from quarter 8 (a switch; its run's start): the output still plays the old pattern's end.
+    domain::MotionClock c {0, 1, 7.95, 8.0, 8.0}; // lint-ok: quarters
+    CHECK(rec.motionMove(c, 3, "track.volume", 100, 0)); // the move goes on …
+    CHECK(points(bus, 3, "track.volume").empty());       // … with nothing at the new pattern's end
+    c.heardPpq = 8.01;
+    CHECK(rec.motionMove(c, 3, "track.volume", 90, 20));
+    CHECK(points(bus, 3, "track.volume") == Points {{0.0, 90}});
+    rec.motionFrame(&c, 24); // the report before the switch is not taken up again
+    c.heardPpq = 8.3;
+    rec.motionFrame(&c, 30);
+    for (const auto& point : points(bus, 3, "track.volume"))
+        CHECK(point.second == 90);
+    // A later pass of the same run: just before its start is the last pass's end (wrapped), as before.
+    const domain::MotionClock later {0, 1, 11.95, 12.0, 8.0}; // lint-ok: quarters
+    CHECK(rec.motionMove(later, 3, "track.pan", 30, 40));
+    CHECK(points(bus, 3, "track.pan") == Points {{15.75, 30}});
+}
+
+TEST_CASE("MOTION RECORD: under SWITCH MODE CONTINUE, a move heard before the boundary writes nothing in the new "
+          "pattern",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    // Pattern 2 plays from quarter 9, its pass begun at quarter 8 (CONTINUE kept step 5): before 9 the output still
+    // plays the old pattern.
+    domain::MotionClock c {0, 1, 8.95, 8.0, 9.0}; // lint-ok: quarters
+    CHECK(rec.motionMove(c, 3, "track.volume", 100, 0)); // the move goes on …
+    CHECK(points(bus, 3, "track.volume").empty());       // … with nothing at the new pattern's step 4
+    c.heardPpq = 9.01;
+    CHECK(rec.motionMove(c, 3, "track.volume", 90, 20));
+    CHECK(points(bus, 3, "track.volume") == Points {{4.0, 90}});
+}
+
+TEST_CASE("MOTION RECORD: a move whose last report comes just after a switch begins once the new pattern is heard",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    int live = 0;
+    rec.onLive = [&live](int, int, std::string_view, bool on) { live += on ? 1 : -1; };
+    domain::MotionClock c {0, 1, 7.95, 8.0, 8.0}; // lint-ok: quarters (pattern 2 plays from quarter 8)
+    CHECK(rec.motionMove(c, 3, "track.volume", 100, 0)); // its last report, the old pattern still heard
+    rec.motionFrame(&c, 4);
+    CHECK(points(bus, 3, "track.volume").empty());
+    CHECK(live == 0);
+    c.heardPpq = 8.01;
+    rec.motionFrame(&c, 8);
+    CHECK(points(bus, 3, "track.volume") == Points {{0.0, 100}});
+    CHECK(rec.moving(0, 1, 3, "track.volume"));
+    CHECK(live == 1);
+    c.heardPpq = 8.3;
+    rec.motionFrame(&c, 152); // its hold ends 150 ms after the report, not after the run was heard
+    CHECK_FALSE(rec.moving(0, 1, 3, "track.volume"));
+    // Another pattern, or a hold over, by the time the run is heard: nothing.
+    domain::MotionClock d {0, 1, 15.95, 16.0, 16.0}; // lint-ok: quarters
+    CHECK(rec.motionMove(d, 3, "track.pan", 30, 1000));
+    d.pattern = 2;
+    d.heardPpq = 16.01;
+    rec.motionFrame(&d, 1004);
+    d.pattern = 1;
+    rec.motionFrame(&d, 1008);
+    CHECK(points(bus, 3, "track.pan").empty());
+    d.heardPpq = 15.95;
+    CHECK(rec.motionMove(d, 3, "track.pan", 30, 2000));
+    rec.motionFrame(&d, 2100);
+    d.heardPpq = 16.01;
+    rec.motionFrame(&d, 2150);
+    CHECK(points(bus, 3, "track.pan").empty());
+    CHECK(live == 0);
+    // REC off before the run is heard: the pass ends with the report dropped.
+    d.heardPpq = 15.95;
+    CHECK(rec.motionMove(d, 3, "track.pan", 30, 3000));
+    REQUIRE(rec.passOpen());
+    rec.update(false, true);
+    d.heardPpq = 16.01;
+    rec.motionFrame(&d, 3004);
+    CHECK(points(bus, 3, "track.pan").empty());
+}
+
+TEST_CASE("MOTION RECORD: a move going on when its own pattern starts again writes nothing at the pattern's end",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    const domain::MotionClock run {0, 1, 9.5, 8.0, 8.0}; // lint-ok: quarters (step 7 of a run begun at quarter 8)
+    REQUIRE(rec.motionMove(run, 3, "track.volume", 100, 0));
+    REQUIRE(! points(bus, 3, "track.volume").empty());
+    // The same pattern plays again from quarter 12, a run of its own (a locate back there, a switch to itself between
+    // its pass ends); the output still plays the last pass's end. The move ends where it was.
+    const domain::MotionClock again {0, 1, 11.95, 12.0, 12.0}; // lint-ok: quarters
+    rec.motionFrame(&again, 50);
+    rec.motionFrame(&again, 300); // the hand rests: a move still going on would write its held value up to here
+    for (const auto& point : points(bus, 3, "track.volume"))
+        CHECK(point.first < 15.0);
+}
+
+TEST_CASE("MOTION RECORD: a move of a MIDI row that goes on after a new TRACK TYPE writes nothing", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    setKey(bus, "track.type", 2, static_cast<double>(model::TrackType::Midi));
+    setKey(bus, "midi.pitchBendActive", 2, 1);
+    armMotion(bus, 2);
+    REQUIRE(rec.motionMove(heard(1.0), 2, "midi.pitchBend", 90, 0));
+    REQUIRE(points(bus, 2, "midi.pitchBend") == Points {{1.0, 90}});
+    int dropped = 0;
+    REQUIRE(bus.execute(domain::scenes::changeTrackType(bus.project(), 0, 2,
+                                                        static_cast<double>(model::TrackType::Sample), dropped)));
+    REQUIRE(dropped == 1);
+    REQUIRE(bus.project().scenes[0].tracks[2].motion.empty());
+    rec.motionMove(heard(1.5), 2, "midi.pitchBend", 40, 20); // the same hold, a frame later
+    frame(rec, 2.5, 40);
+    frame(rec, 3.0, 1000); // the hold ends: its tail would be written now
+    CHECK(bus.project().scenes[0].tracks[2].motion.empty()); // no PITCH BEND lane on a SAMPLE track
+    CHECK_FALSE(rec.recordMotion(0, 1, 2, "midi.pitchBend", 4.0, 64));
+    CHECK(rec.recordMotion(0, 1, 2, "track.volume", 4.0, 64)); // what a SAMPLE track records still records
+    CHECK(rec.recordMotion(0, 1, 2, "env.velocity", 4.0, 64)); // and a strip USER item's parameter
+}
+
+TEST_CASE("MOTION RECORD: a move of a MIDI row made inactive meanwhile erases nothing", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    setKey(bus, "track.type", 2, static_cast<double>(model::TrackType::Midi));
+    setKey(bus, "midi.pitchBendActive", 2, 1);
+    armMotion(bus, 2);
+    putPoint(bus, 2, "midi.pitchBend", 2.0, 30); // an earlier pass's point
+    REQUIRE(rec.motionMove(heard(1.0), 2, "midi.pitchBend", 90, 0));
+    setKey(bus, "midi.pitchBendActive", 2, 0); // ACTIVE off while the move goes on
+    rec.motionMove(heard(3.0), 2, "midi.pitchBend", 40, 20); // it would join 1.0 to 3.0 over the point at 2.0
+    frame(rec, 4.0, 1000);
+    CHECK(sorted(points(bus, 2, "midi.pitchBend")) == Points {{1.0, 90}, {2.0, 30}});
+}
+
 TEST_CASE("MOTION RECORD: the strip's PITCH on a MIDI track records its PITCH BEND row", "[motion]")
 {
     edit::CommandBus bus;
@@ -740,13 +885,52 @@ TEST_CASE("MOTION RECORD: a move records until its hold ends; CLEAR ALL takes th
     CHECK(points(bus, 3, "track.pan") == Points {{1.0, 10}});
 }
 
+TEST_CASE("MOTION RECORD: a point recorded into an OFF lane turns it ON, or leaves it OFF (REC INTO OFF LANE)",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    putPoint(bus, 3, "track.volume", 0.0, 10);
+    const auto enabled = [&bus](std::string_view key) {
+        for (const auto& lane : bus.project().scenes[0].tracks[3].motion)
+            if (lane.param == key && lane.pattern == 1)
+                return lane.enabled;
+        FAIL("no lane " << key);
+        return false;
+    };
+    const auto turnOff = [&] {
+        REQUIRE(bus.execute(domain::scenes::setMotionLane(bus.project(), 0, 1, 3, "track.volume", false)));
+        REQUIRE_FALSE(enabled("track.volume"));
+    };
+    turnOff();
+    CHECK(rec.offLaneTurnsOn()); // TURN ON by default, as before the setting
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.volume", 2.0, 80));
+    CHECK(enabled("track.volume"));
+
+    turnOff();
+    rec.setOffLaneTurnsOn(false); // LEAVE OFF: the point is kept, the lane stays OFF
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.volume", 4.0, 60));
+    CHECK_FALSE(enabled("track.volume"));
+    CHECK(sorted(points(bus, 3, "track.volume")) == Points {{0.0, 10}, {2.0, 80}, {4.0, 60}});
+    CHECK_FALSE(rec.recordMotion(0, 1, 3, "track.volume", 4.0, 60)); // nothing changes: no command
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.pan", 1.0, 20));         // a new lane is ON either way
+    CHECK(enabled("track.pan"));
+
+    rec.setOffLaneTurnsOn(true);
+    REQUIRE(rec.recordMotion(0, 1, 3, "track.volume", 4.0, 60)); // the same point now turns the lane ON
+    CHECK(enabled("track.volume"));
+    REQUIRE(bus.undo());
+    CHECK_FALSE(enabled("track.volume")); // and UNDO turns it OFF again
+}
+
 TEST_CASE("Take-over: a move not recorded takes a playing lane over until the pass ends", "[motion]")
 {
     edit::CommandBus bus;
     domain::Recorder rec(bus);
     armMotion(bus, 3); // to write the lanes; a take-over does not depend on it
     std::vector<std::pair<std::string, bool>> told;
-    rec.onTakeOver = [&told](int track, std::string_view key, bool on) {
+    rec.onTakeOver = [&told](int, int track, std::string_view key, bool on) {
         told.emplace_back(std::to_string(track) + " " + std::string(key), on);
     };
     putPoint(bus, 3, "track.volume", 0.0, 10);
@@ -779,4 +963,174 @@ TEST_CASE("Take-over: a move not recorded takes a playing lane over until the pa
     rec.takeOverFrame(nullptr); // STOP
     CHECK_FALSE(rec.takenOver(0, 1, 3, {}));
     CHECK(told.size() == 4);
+}
+
+TEST_CASE("MOTION RECORD: a track exchange moves a move still recording and a take-over with their tracks",
+          "[motion][track-exchange]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    armMotion(bus, 2);
+    std::vector<std::pair<std::string, bool>> live, taken;
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(scene) + " " + std::to_string(track) + " " + std::string(key), on);
+    };
+    rec.onTakeOver = [&taken](int, int track, std::string_view key, bool on) {
+        taken.emplace_back(std::to_string(track) + " " + std::string(key), on);
+    };
+    putPoint(bus, 2, "track.pan", 0.0, 10);
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    REQUIRE(rec.takeOver(heard(2.0), 2, "track.pan"));
+
+    // TRACK SETTING's swap: the model's, then the engine's, whose hook tells the recorder.
+    REQUIRE(bus.execute(domain::scenes::exchangeTracks(bus.project(), 0, 2, 3)));
+    rec.exchangeTracks(0, 2, 3);
+    CHECK(rec.moving(0, 1, 2, "track.volume"));
+    CHECK_FALSE(rec.moving(0, 1, 3, {}));
+    CHECK(rec.takenOver(0, 1, 3, "track.pan"));
+    CHECK_FALSE(rec.takenOver(0, 1, 2, {}));
+
+    REQUIRE(rec.motionMove(heard(2.3), 2, "track.volume", 80, 30)); // the same move, on the track's new lane
+    rec.motionFrame(nullptr, 40);                                    // STOP: it ends there
+    rec.takeOverFrame(nullptr);
+    using Told = std::vector<std::pair<std::string, bool>>;
+    CHECK(live == Told {{"0 3 track.volume", true}, {"0 2 track.volume", false}});
+    CHECK(taken == Told {{"2 track.pan", true}, {"3 track.pan", false}});
+    CHECK(points(bus, 3, "track.volume").empty());
+    CHECK(sorted(points(bus, 2, "track.volume")) == Points {{2.0, 100}, {2.25, 80}});
+}
+
+TEST_CASE("MOTION RECORD: an exchange the engine did not get ends the moved lanes there and begins them again",
+          "[motion][track-exchange]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    armMotion(bus, 2);
+    std::vector<std::pair<std::string, bool>> live, taken;
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(scene) + " " + std::to_string(track) + " " + std::string(key), on);
+    };
+    rec.onTakeOver = [&taken](int, int track, std::string_view key, bool on) {
+        taken.emplace_back(std::to_string(track) + " " + std::string(key), on);
+    };
+    putPoint(bus, 2, "track.pan", 0.0, 10);
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    REQUIRE(rec.takeOver(heard(2.0), 2, "track.pan"));
+    REQUIRE(rec.motionMove(heard(2.0), 5, "track.volume", 100, 0) == false); // not armed: no move
+    live.clear();
+    taken.clear();
+
+    // The model swapped; the bundle could not be posted, so the engine keeps the lanes' state on the old tracks.
+    REQUIRE(bus.execute(domain::scenes::exchangeTracks(bus.project(), 0, 2, 3)));
+    rec.exchangeTracks(0, 2, 3, false);
+    using Told = std::vector<std::pair<std::string, bool>>;
+    CHECK(live == Told {{"0 3 track.volume", false}, {"0 2 track.volume", true}});
+    CHECK(taken == Told {{"2 track.pan", false}, {"3 track.pan", true}});
+    CHECK(rec.moving(0, 1, 2, "track.volume"));
+    CHECK(rec.takenOver(0, 1, 3, "track.pan"));
+    live.clear();
+    rec.exchangeTracks(1, 2, 3, false); // another scene's exchange: nothing of scene 1's is sent
+    CHECK(live.empty());
+}
+
+TEST_CASE("MOTION RECORD: a move forgotten in one scene ends its lane there though the parameter moves in another",
+          "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    REQUIRE(bus.execute(std::make_unique<edit::SetParam>(
+        params::ParamId::TrackMotionRec, base::Scope::ofTrack(base::SceneIndex {1}, base::TrackIndex {3}), 1.0)));
+    std::vector<std::pair<std::string, bool>> live;
+    rec.onLive = [&live](int scene, int track, std::string_view key, bool on) {
+        live.emplace_back(std::to_string(scene) + " " + std::to_string(track) + " " + std::string(key), on);
+    };
+    const domain::MotionClock other {1, 1, 2.0 * 0.25, 0.0}; // lint-ok: quarters per step (scene 2 plays)
+    REQUIRE(rec.motionMove(heard(2.0), 3, "track.volume", 100, 0));
+    REQUIRE(rec.motionMove(other, 3, "track.volume", 90, 10)); // the scene switched: the same knob goes on there
+    rec.motionFrame(&other, 20);                               // scene 1's move ends
+    using Told = std::vector<std::pair<std::string, bool>>;
+    CHECK(live == Told {{"0 3 track.volume", true}, {"1 3 track.volume", true}, {"0 3 track.volume", false}});
+    rec.motionFrame(nullptr, 30);
+    CHECK(live.back() == std::pair<std::string, bool> {"1 3 track.volume", false});
+}
+
+// A PLUGIN track's steps play their NOTE … NOTE4 (as a MIDI track's): a take keeps its keys, velocity and length.
+TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loudest velocity and longest hold",
+          "[midi-in-tracks]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[2].seq.transpose = 2; // playback adds it to the step, so it is taken off
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    domain::Performer perf(bus, nullptr);
+    REQUIRE(rec.onEvent(key(2, 4, 80, 4, 2), 0, 0)); // E4, G4, C4 on step 5
+    REQUIRE(rec.onEvent(key(2, 4, 100, 7), 0, 0));
+    REQUIRE(rec.onEvent(key(2, 4, 90, 0), 0, 0));
+    REQUIRE(rec.onEvent(key(2, 6, 60, 12), 0, 0)); // C5 alone on step 7
+    const auto& c = cell(bus, 0, 0, 2, 4);
+    CHECK(c.trig == model::Trig::Full);
+    CHECK(c.velocity == 100);
+    CHECK(c.offset == 2); // the first key's timing
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == 58.0); // 60 + 0 − 2
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 4.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note3) == 7.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 0.0); // OFF
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr); // the step's own velocity is what plays
+    CHECK(lockValue(bus, 2, 6, LockSlot::MidiNote) == 70.0);
+    CHECK(rec.onEvent(released(2, 4, 1.9f), 0, 0));
+    CHECK(rec.onEvent(released(2, 4, 0.6f), 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 2.0); // the longest key, in quarter steps
+    CHECK(lockOf(bus, 2, 6, LockSlot::MidiLength) == nullptr); // still held: the track's LENGTH
+    CHECK(rec.recorded() == 4);
+    rec.update(true, false); // STOP: the pass closes
+    CHECK(bus.undoLabel() == "RECORD");
+    REQUIRE(perf.undoRecordingPass()); // SHIFT + REC: one step back
+    CHECK(cell(bus, 0, 0, 2, 4).trig == model::Trig::Off);
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiNote) == nullptr);
+}
+
+TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NOTE on a PLUGIN track only",
+          "[midi-in-tracks]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[2].midi.notes[0] = 48; // NOTE
+    scene.tracks[2].seq.transpose = 1;  // playback adds it to the step, so it is taken off
+    scene.tracks[3].type = model::TrackType::Midi;
+    scene.patterns[0].setLock({1, 2, LockSlot::Note2, 7.0});      // what step 2 held before the take: its own chord
+    scene.patterns[0].setLock({1, 2, LockSlot::MidiLength, 3.0}); // goes (the pad sounded the track's), LENGTH stays
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    const auto pad = [](int track, int step, int semitones) {
+        auto e = hit(track, step, 90);
+        e.pitched = true; // a SCALE pad's degree; origin: live
+        e.semitones = static_cast<std::int8_t>(semitones);
+        e.scene = 0;
+        e.pattern = 0;
+        return e;
+    };
+    REQUIRE(rec.onEvent(pad(2, 1, 5), 0, 0));
+    CHECK(cell(bus, 0, 0, 2, 1).trig == model::Trig::Full);
+    CHECK(cell(bus, 0, 0, 2, 1).velocity == 90);
+    CHECK(lockValue(bus, 2, 1, LockSlot::MidiNote) == 52.0); // 48 + 5 − 1
+    CHECK(lockOf(bus, 2, 1, LockSlot::Note2) == nullptr);    // the track's NOTE2–4 play, as the pad sounded them
+    CHECK(lockValue(bus, 2, 1, LockSlot::MidiLength) == 3.0);
+    REQUIRE(rec.onEvent(pad(2, 5, 100), 0, 0)); // 147: no step can hold it
+    CHECK(cell(bus, 0, 0, 2, 5).trig == model::Trig::Off);
+    REQUIRE(rec.onEvent(hit(2, 3, 70), 0, 0)); // a pad in PLAY mode: the step, with no NOTE of its own
+    CHECK(cell(bus, 0, 0, 2, 3).trig == model::Trig::Full);
+    CHECK(lockOf(bus, 2, 3, LockSlot::MidiNote) == nullptr);
+    REQUIRE(rec.onEvent(pad(3, 1, 5), 0, 0)); // a MIDI track: as before, the step alone
+    CHECK(cell(bus, 0, 0, 3, 1).trig == model::Trig::Full);
+    CHECK(lockOf(bus, 3, 1, LockSlot::MidiNote) == nullptr);
+    REQUIRE(rec.onEvent(pad(0, 1, 5), 0, 0)); // a SAMPLE track: its PITCH, as before
+    CHECK(lockValue(bus, 0, 1, LockSlot::Pitch) == 5.0);
 }

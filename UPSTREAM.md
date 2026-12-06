@@ -71,3 +71,17 @@ git diff 9e6190e5..livesp16/main -- src tests
 
 Use the last reviewed revision for the next comparison. Apply the relevant changes individually and run the focused
 tests, lint, and the ARM/glibc build for unit code. Record what was applied and update the revision above.
+
+## freesp16 SP-16 ports
+
+This work incorporates selected changes from [freesp16 main at `dbcbceb6`](https://github.com/freesp16/freesp16/commit/dbcbceb6)
+and adapts the SP-16 panel and codec refinements from its pinned [deck revision](https://github.com/freesp16/deck/commit/8d3297f4)
+to the existing platform layer. Both sources are distributed under the AGPL-3.0.
+
+The stock LFO word and destination mappings follow [freesp16's importer correction](https://github.com/freesp16/freesp16/commit/64c7ba48).
+The SP-16 sidecar carries native LFO destinations and sync divisions that the stock file cannot represent.
+
+The standalone [PING PONG DELAY](https://github.com/freesp16/freesp16/commit/992473ad) is available in all native effect slots.
+The stock sequencer codec follows the [OFFSET and RETRIGGER SPEED corrections](https://github.com/freesp16/freesp16/commit/4ba6fdc4)
+and the shared MIDI and AS-1 lock assignments from the LFO correction. Earlier hdslaveOS sidecars retain the
+sequencer reading used by the release that wrote them.

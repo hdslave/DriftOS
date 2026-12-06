@@ -263,7 +263,7 @@ std::string modulationTarget(int id)
         default: break;
     }
     const auto slot = id / 100;
-    if (const auto t = lfoTarget(slot == 3 ? id - 100 : id))
+    if (const auto t = lfoTarget(slot == 3 ? id - 100 : id); t && t->effect != model::EffectType::Off)
     {
         std::string name = t->key;
         if (slot == 3 && name.starts_with("fx2."))
@@ -393,9 +393,11 @@ int restoreTrackLoops(const Node& pattern, model::Pattern& to)
 {
     std::array<int, base::kTracks> length {}, start {}, rate {};
     rate.fill(static_cast<int>(model::TrackRate::Sixteenth));
-    const bool any = intList(&pattern, "sp16appLength", length, 0, base::kStepsPerPattern) |
-                     intList(&pattern, "sp16appStart", start, 0, base::kStepsPerPattern - 1) |
-                     intList(&pattern, "sp16appRate", rate, 0, 5); // lint-ok: the six RATE values
+    // Each list is read whether or not another is there.
+    const bool hasLength = intList(&pattern, "sp16appLength", length, 0, base::kStepsPerPattern);
+    const bool hasStart = intList(&pattern, "sp16appStart", start, 0, base::kStepsPerPattern - 1);
+    const bool hasRate = intList(&pattern, "sp16appRate", rate, 0, 5); // lint-ok: the six RATE values
+    const bool any = hasLength || hasStart || hasRate;
     const bool reset = property(&pattern, "sp16appReset") != nullptr;
     if (! any && ! reset)
         return 0;

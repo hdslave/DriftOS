@@ -260,6 +260,58 @@ TEST_CASE("notes.transpose: seq.transpose moves the track's sequencer notes, not
     CHECK(r->router.blockEvents()[1].semitones == 0);
 }
 
+TEST_CASE("notes.plugin: a plug-in track's step plays its PITCH lock as semitones; a sample track's does not",
+          "[notes]")
+{
+    auto r = makeRig();
+    r->param(5, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    r->router.setTrackParam(0, 5, trackFieldOf(params::ParamId::SeqTranspose), 2.0f);
+    std::array<float, model::kLockSlotCount> values{};
+    values[static_cast<std::size_t>(kLockSlotPitch)] = 6.0f;
+    const LockSet pitch{std::uint64_t{1} << kLockSlotPitch, values.data()};
+    auto step = Rig::event(5, NoteKind::On, 0, NoteSource::Sequencer);
+    step.locks = &pitch;
+    r->router.push(step);
+    r->router.push(Rig::event(5, NoteKind::On, 1, NoteSource::Sequencer));
+    auto sample = Rig::event(6, NoteKind::On, 2, NoteSource::Sequencer);
+    sample.locks = &pitch;
+    r->router.push(sample);
+    r->block();
+    const auto ev = r->router.blockEvents();
+    REQUIRE(ev.size() == 3);
+    CHECK(ev[0].semitones == 8); // +6 from the lock, +2 from SEQ TRANSPOSE
+    CHECK(ev[1].semitones == 2);
+    CHECK(ev[2].semitones == 0); // a sample voice reads the PITCH lock itself
+}
+
+TEST_CASE("notes.plugin: a sequencer note's Off gets its On's semitones (the key a plug-in releases)", "[notes]")
+{
+    auto r = makeRig();
+    r->param(5, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    r->router.setTrackParam(0, 5, trackFieldOf(params::ParamId::SeqTranspose), 2.0f);
+    std::array<float, model::kLockSlotCount> values{};
+    values[static_cast<std::size_t>(kLockSlotPitch)] = 6.0f;
+    const LockSet pitch{std::uint64_t{1} << kLockSlotPitch, values.data()};
+    auto on = Rig::event(5, NoteKind::On, 0, NoteSource::Sequencer);
+    on.locks = &pitch;
+    on.noteId = 77;
+    r->router.push(on);
+    r->block();
+    REQUIRE(r->router.blockEvents().size() == 1);
+    CHECK(r->router.blockEvents()[0].semitones == 8);
+    auto off = Rig::event(5, NoteKind::Off, 4, NoteSource::Sequencer);
+    off.noteId = 77;
+    r->router.push(off);
+    auto stray = Rig::event(5, NoteKind::Off, 5, NoteSource::Sequencer); // an Off whose On is gone: as it is
+    stray.noteId = 78;
+    r->router.push(stray);
+    r->block();
+    const auto ev = r->router.blockEvents();
+    REQUIRE(ev.size() == 2);
+    CHECK(ev[0].semitones == 8); // key 68 off, as key 68 on
+    CHECK(ev[1].semitones == 0);
+}
+
 TEST_CASE("notes.slice: SLICE pads carry their slice as a lock; the lock banks flip per block", "[notes]")
 {
     TestBuffer buf(dc(16000));

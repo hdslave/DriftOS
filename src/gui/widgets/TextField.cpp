@@ -116,12 +116,12 @@ void TextField::build(DrawList& dl, const UiContext& ctx) const
     const float tx = r.x + tk::space[4], cy = r.y + r.h / 2;
     const auto t = text();
     if (t.empty())
-        dl.text(tx, cy, Align::Left, TextStyleId::Body, p.text3, placeholder);
+        dl.text(tx, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, placeholder);
     else
     {
         if (selectAll_ && ctx.measure)
             dl.fill({tx - 2, r.y + 12, ctx.measure(TextStyleId::Body, t) + 4, r.h - 24}, p.accentWeak, 2);
-        dl.text(tx, cy, Align::Left, TextStyleId::Body, p.text1, t);
+        dl.text(tx, CapMid{cy}, Align::Left, TextStyleId::Body, p.text1, t);
     }
     if (! focused)
         return;

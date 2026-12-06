@@ -188,6 +188,8 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
             const auto* m = reinterpret_cast<const clap_event_midi_t*>(e);
             const int st = m->data[0] & 0xf0;
             gInfo.lastMidiStatus = m->data[0];
+            gInfo.lastMidiData1 = m->data[1];
+            gInfo.lastMidiData2 = m->data[2];
             if (st == 0x90 && m->data[2] > 0)
             {
                 ++gInfo.midiNoteOns;

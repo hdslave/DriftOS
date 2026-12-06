@@ -7,6 +7,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <memory>
+#include <utility>
 
 using engine::mod::buildMotion;
 using engine::mod::destroyMotion;
@@ -157,17 +158,18 @@ TEST_CASE("motion.live: a lane being recorded rests while the move goes on", "[e
     }
     CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
 
-    player.setLive(2, ParamId::TrackVolume, true);
-    CHECK(player.live(2, ParamId::TrackVolume));
-    CHECK_FALSE(player.live(3, ParamId::TrackVolume));
+    player.setLive(2, ParamId::TrackVolume, true, 0);
+    CHECK(player.live(2, ParamId::TrackVolume, 0));
+    CHECK_FALSE(player.live(3, ParamId::TrackVolume, 0));
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume, 1)); // another scene's
     player.process(playingAt(1.0), timing, matrix);
     CHECK_FALSE(matrix.modulated(2, ParamId::TrackVolume)); // released: the knob is heard
     CHECK(player.published() == 1);                       // the other lane plays on
     CHECK(matrix.modulated(5, ParamId::LfoShape));
 
-    player.setLive(2, ParamId::TrackVolume, true); // twice: one slot
-    player.setLive(2, ParamId::TrackVolume, false);
-    CHECK_FALSE(player.live(2, ParamId::TrackVolume));
+    player.setLive(2, ParamId::TrackVolume, true, 0); // twice: one slot
+    player.setLive(2, ParamId::TrackVolume, false, 0);
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume, 0));
     player.process(playingAt(1.0), timing, matrix);
     CHECK(matrix.contribution(2, ParamId::TrackVolume, ModSource::Motion) == Catch::Approx(0.5));
     CHECK(player.published() == 2);
@@ -199,10 +201,10 @@ TEST_CASE("motion.midi: a MIDI row's lane is kept for the MIDI stage, not put in
     CHECK_FALSE(matrix.modulated(4, ParamId::Cc2P1Value)); // no matrix slot spent
     CHECK(player.published() == 0);
 
-    player.setLive(4, ParamId::Cc2P1Value, true); // being recorded: the knob's own value goes out
+    player.setLive(4, ParamId::Cc2P1Value, true, 0); // being recorded: the knob's own value goes out
     player.process(playingAt(1.0), timing, matrix);
     CHECK_FALSE(player.midiValue(4, ParamId::Cc2P1Value, v));
-    player.setLive(4, ParamId::Cc2P1Value, false);
+    player.setLive(4, ParamId::Cc2P1Value, false, 0);
     player.process(engine::BlockContext {}, timing, matrix); // stopped: none
     CHECK_FALSE(player.midiValue(4, ParamId::MidiPitchBend, v));
     CHECK(engine::mod::midiMotionRow(ParamId::TrackVolume) == -1);
@@ -281,4 +283,135 @@ TEST_CASE("motion.midi: in the block of a pass start a MIDI row takes the lane's
     CHECK(cc2At(3.995) == 0); // the wrap is inside the block: step 1's value, not the end's
     timing.patternStartPpq = 8.0; // a switch's boundary ahead of the block start: the new pass's first value
     CHECK(cc2At(7.995) == 0);
+}
+
+TEST_CASE("motion.midi: a seam inside the block (a frozen pattern's pass start) counts as a pass start for MIDI rows",
+          "[engine][motion][freeze]")
+{
+    // Two passes of an 8-step lane rising 0 → 127, frozen into one 16-step pass: a seam at step 8 (127, then 0).
+    model::Scene scene;
+    scene.patterns[0].length = 16; // lint-ok: a 16-step pattern (4 quarters)
+    scene.tracks[4].motion.push_back(
+        lane("midi.cc2.p1", 0, {{0.0, 0.0, {}}, {8.0, 127.0, {}}, {8.0, 0.0, {}}, {16.0, 127.0, {}}}));
+    SetPtr set {buildMotion(scene, 0)};
+    REQUIRE(set != nullptr);
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    const auto cc2At = [&](double ppq) {
+        {
+            base::rt::ScopedRealtimeThread rt;
+            player.process(playingAt(ppq), timing, matrix);
+        }
+        int v = -1;
+        REQUIRE(player.midiValue(4, ParamId::Cc2P1Value, v));
+        return v;
+    };
+    CHECK(cc2At(1.0) == 64);    // mid-pass: the lane where the block starts
+    CHECK(cc2At(1.985) == 126); // the block ends before the seam
+    CHECK(cc2At(1.995) == 0);   // the seam is inside the block: the second pass's first value, as the source's step 1
+    CHECK(cc2At(2.0) == 0);     // the block starts on it
+    CHECK(cc2At(3.995) == 0);   // the pattern's own wrap, as before
+}
+
+TEST_CASE("motion.exchange: a take-over that comes with the exchange, before a block placed it, moves too",
+          "[engine][motion][track-exchange]")
+{
+    MotionPlayer player;
+    player.setTaken(2, ParamId::TrackVolume, true); // the same drain as the exchange, in scene 4
+    player.exchangeTracks(3, 2, 5, true);
+    CHECK(player.taken(5, ParamId::TrackVolume));
+    CHECK_FALSE(player.taken(2, ParamId::TrackVolume));
+}
+
+TEST_CASE("motion.exchange: a lane being recorded or taken over, and the MIDI rows, move with their track",
+          "[engine][motion][track-exchange]")
+{
+    auto scene = sceneWithLanes(); // track 2: VOLUME, track 5: LFO SHAPE
+    scene->tracks[4].motion.push_back(lane("midi.cc2.p1", 0, {{0.0, 64.0, {}}}));
+    SetPtr set {buildMotion(*scene, 0)};
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing;
+    player.setLive(2, ParamId::TrackVolume, true, 0); // recording: the knob is heard
+    player.setTaken(5, ParamId::LfoShape, true);   // taken over with REC off
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.0), timing, matrix);
+    }
+    int v = -1;
+    REQUIRE(player.midiValue(4, ParamId::Cc2P1Value, v));
+
+    // Engine::exchangeTracks swaps tracks 2 and 5, then 4 and 1; the scene's new sets carry the lanes.
+    player.exchangeTracks(0, 2, 5, true);
+    matrix.exchangeTracks(2, 5);
+    player.exchangeTracks(0, 4, 1, true);
+    matrix.exchangeTracks(4, 1);
+    CHECK(player.live(5, ParamId::TrackVolume, 0));
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume, 0));
+    CHECK(player.taken(2, ParamId::LfoShape));
+    CHECK_FALSE(player.taken(5, ParamId::LfoShape));
+    REQUIRE(player.midiValue(1, ParamId::Cc2P1Value, v)); // the MIDI stage reads it on the track's new lane
+    CHECK(v == 64);
+    CHECK_FALSE(player.midiValue(4, ParamId::Cc2P1Value, v));
+
+    std::swap(scene->tracks[2], scene->tracks[5]);
+    std::swap(scene->tracks[4], scene->tracks[1]);
+    SetPtr swapped {buildMotion(*scene, 0)};
+    player.install(0, 0, swapped.get());
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.5), timing, matrix); // the same pass
+    }
+    CHECK_FALSE(matrix.modulated(5, ParamId::TrackVolume)); // still recording where it moved
+    CHECK_FALSE(matrix.modulated(2, ParamId::LfoShape));    // still taken over where it moved
+    player.setLive(5, ParamId::TrackVolume, false, 0);      // the recorder ends the move on the track's new lane
+    player.process(playingAt(1.6), timing, matrix);
+    CHECK(matrix.modulated(5, ParamId::TrackVolume));
+    player.install(0, 0, nullptr);
+}
+
+TEST_CASE("motion.exchange: a lane being recorded rests in its own scene; an exchange moves only that scene's",
+          "[engine][motion][track-exchange]")
+{
+    auto scene = sceneWithLanes(); // track 2: VOLUME, track 5: LFO SHAPE
+    SetPtr set {buildMotion(*scene, 0)};
+    ModMatrix matrix;
+    MotionPlayer player;
+    player.install(0, 0, set.get());
+    engine::BlockBuffers::Timing timing; // scene 1 (index 0) plays
+    player.setLive(2, ParamId::TrackVolume, true, 1); // a move recording in scene 2
+    player.setLive(2, ParamId::TrackPan, true, 0);    // ... and one in scene 1
+    {
+        base::rt::ScopedRealtimeThread rt;
+        player.process(playingAt(1.0), timing, matrix);
+    }
+    CHECK(matrix.modulated(2, ParamId::TrackVolume)); // scene 2's move: this scene's lane plays
+
+    player.exchangeTracks(1, 2, 5, false); // scene 2 swaps while scene 1 plays
+    CHECK(player.live(5, ParamId::TrackVolume, 1));
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume, 1));
+    CHECK(player.live(2, ParamId::TrackPan, 0)); // scene 1's stays
+    CHECK_FALSE(player.live(5, ParamId::TrackPan, 0));
+    CHECK(matrix.modulated(2, ParamId::TrackVolume)); // nothing of the current scene moved
+    player.setLive(5, ParamId::TrackVolume, false, 1); // the recorder ends it where it moved: nothing is left behind
+    CHECK_FALSE(player.live(5, ParamId::TrackVolume, 1));
+    CHECK_FALSE(player.live(2, ParamId::TrackVolume, 1));
+
+    player.setLive(2, ParamId::TrackVolume, true, 1);
+    player.exchangeTracks(0, 2, 5, true); // scene 1 swaps: scene 2's move stays where it is
+    CHECK(player.live(2, ParamId::TrackVolume, 1));
+    CHECK(player.live(5, ParamId::TrackPan, 0));
+    CHECK_FALSE(player.live(2, ParamId::TrackPan, 0));
+
+    for (int k = 0; k < MotionPlayer::kMaxLive; ++k) // track 7 full of scene 3's
+        player.setLive(7, static_cast<ParamId>(k), true, 2);
+    player.setLive(6, ParamId::TrackVolume, true, 1);
+    player.exchangeTracks(1, 6, 7, false); // no room on 7: that one plays on
+    CHECK_FALSE(player.live(7, ParamId::TrackVolume, 1));
+    CHECK_FALSE(player.live(6, ParamId::TrackVolume, 1));
+    CHECK(player.live(7, static_cast<ParamId>(0), 2));
+    player.install(0, 0, nullptr);
 }

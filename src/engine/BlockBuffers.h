@@ -18,6 +18,10 @@ struct BlockBuffers
     std::uint32_t activeTracks = 0;            // bit t = track t produced audio this block
     StereoBlock mainBus {}, sendBus {}, aux {}, master {};
     bool sendActive = false, auxActive = false;
+    // What only the headphones play, at unity whatever their cue: the BROWSE preview with PREVIEW MONITOR = HEADPHONES
+    // (Engine::setPreviewPhonesOnly). Not in the master, so MAIN, the outputs and resampling never hear it.
+    StereoBlock phonesAux {};
+    bool phonesAuxActive = false;
     // Step 1: this block's engine input channels (model/InputCodes.h order, one block late; null = absent). The input
     // stage (engine/taps/InputStage) replaces a channel the soft limiter shapes with its post-limiter copy.
     std::array<const float*, model::input::kMaxInputs> inputs {};
@@ -25,9 +29,9 @@ struct BlockBuffers
     // the BPM detection; null = no input. Set by the input stage.
     const float* inputL = nullptr;
     const float* inputR = nullptr;
-    // Step 13: the block each logical output port plays this block (port[2p] = L, port[2p + 1] = R of OutPort p);
-    // null = silent (the block adapter writes zeros).
-    std::array<const float*, 2 * kPorts> port {};
+    // Step 13: the block each logical output port plays this block (port[2p] = L, port[2p + 1] = R of OutPort p),
+    // then the direct outputs 1–8 (port[kDirectFirst + n]); null = silent (the block adapter writes zeros).
+    std::array<const float*, kOutputChannels> port{};
     // Steps 3 and 5: where the pattern is (written by the transport stage and the scene/pattern switcher).
     struct Timing
     {

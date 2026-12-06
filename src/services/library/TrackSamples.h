@@ -61,6 +61,8 @@ public:
     void syncAll(const model::Project&, double engineRate, Done done = {});
     // Syncs again every slot whose last load failed (new roots: a volume came back); the number tried.
     int retryFailed(const model::Project&, double engineRate, Done done = {});
+    // A bundle save completed. Retry failed reads, including reads that report failure after the save.
+    void retryBundleLoads(const model::Project&, double engineRate);
 
     // Tracks `a` and `b` of the scene exchange lanes (TRACK SETTING's swap): each slot, with its buffer and any load in
     // flight, now answers for the other track; that load lands there. Nothing is installed (the engine moved its own
@@ -125,6 +127,7 @@ private:
 
     SamplePool& pool_;
     SampleRoots roots_;
+    std::uint64_t bundleEpoch_ = 0;
     std::array<Slot, kSlots> slots_ {};
     // (scene, track) → its slot and back: a load in flight names its slot, which exchange() may move to another lane.
     std::array<std::size_t, kSlots> slotOf_ {}, laneOf_ {};

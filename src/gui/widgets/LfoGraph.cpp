@@ -177,7 +177,8 @@ void LfoGraph::build(DrawList& dl, const UiContext& ctx) const
     {
         const RectF badge{kPanel.right() - 96, kPanel.y + 12, 80, 22};
         dl.fill(badge, p.surface3, tk::radiusXs);
-        dl.text(badge.x + badge.w / 2, badge.y + 11, Align::Centre, TextStyleId::Caption, p.warn, "BYPASS");
+        dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption, p.warn,
+                "BYPASS");
     }
     if (liveOn_)
     {

@@ -179,7 +179,12 @@ std::unique_ptr<Command> makeExchange(std::string_view label, ExchangeSlot<T> sl
 class CommandGroup final : public Command
 {
 public:
-    explicit CommandGroup(std::string label = "RECORD") : Command(CommandKind::Group), label_(std::move(label)) {}
+    // `coalesce == Coalesce::Yes` is for batches of independent coalescing SetStepLock commands (such as a multi-axis
+    // or multi-step touch drag); a nonzero `gesture` scopes merging strictly to consecutive ticks of that one gesture.
+    explicit CommandGroup(std::string label = "RECORD", Coalesce coalesce = Coalesce::No, std::uint64_t gesture = 0)
+        : Command(CommandKind::Group), label_(std::move(label)), coalesce_(coalesce), gesture_(gesture)
+    {
+    }
 
     void add(std::unique_ptr<Command> child);
     // add(), unless the last child absorbs `child`: within one undo step merging consecutive inverses of the same
@@ -197,6 +202,8 @@ public:
     // Every child's inverse against `before`, reversed: exact for value-setting children. The bus instead applies a
     // group with applyAndInvert(), which takes each child's inverse just before that child (exact for any children).
     std::unique_ptr<Command> inverse(const model::Project& before) const override;
+    bool absorbs(const Command& newer) const override;
+    bool merge(Command& newer) override;
     void collectChanges(ChangeSet&) const override;
     std::size_t sizeBytes() const override;
 
@@ -205,13 +212,18 @@ public:
     std::unique_ptr<CommandGroup> applyWithInverse(model::Project&);
 
 private:
+    bool allCoalescingLocks() const noexcept;
+
     std::string label_;
     std::vector<std::unique_ptr<Command>> children_;
+    Coalesce coalesce_ = Coalesce::No;
+    std::uint64_t gesture_ = 0;
 };
 
-// Edits made by one gesture as one undo step: null for none, the edit itself for one, else a group under the first
-// one's label.
-std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits);
+// Edits made by one gesture as one undo step: null for none, the edit itself for one (unless a nonzero `gesture`
+// keeps it grouped for gesture-scoped merging), else a group under the first one's label.
+std::unique_ptr<Command> asOne(std::vector<std::unique_ptr<Command>> edits, Coalesce coalesce = Coalesce::No,
+                               std::uint64_t gesture = 0);
 
 // What the bus does with every command: its inverse against the state before it, then apply (groups child by child).
 std::unique_ptr<Command> applyAndInvert(Command&, model::Project&);

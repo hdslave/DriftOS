@@ -45,6 +45,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.transpose = clampTo<std::int8_t>(t.seq.transpose, -24, 24); // lint-ok: ±2 octaves (A p.50)
     im.midiNote = clampTo<std::uint8_t>(t.midi.notes[0], 0, kKnobMax);
     im.outAssign = static_cast<std::uint8_t>(t.output);
+    im.directOut = static_cast<std::uint8_t>(t.directOut);
     im.thruBypass = t.thruBypass;
 
     auto& p = im.playback;

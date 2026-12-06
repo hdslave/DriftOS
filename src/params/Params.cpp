@@ -27,6 +27,8 @@ constexpr std::string_view kTriggerModeLabels[] = {"ONE SHOT", "GATE", "TOGGLE"}
 constexpr std::string_view kMuteModeLabels[] = {"SOUND", "STEPS"};
 constexpr std::string_view kOutputLabels[] = {"--", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                               "3",  "4",      "5",      "6",      "7",      "8"};
+constexpr std::string_view kDirectOutLabels[] = {"OFF",   "USB1-2", "USB3-4", "USB5-6", "USB7-8", "USB 1", "USB 2",
+                                                 "USB 3", "USB 4",  "USB 5",  "USB 6",  "USB 7",  "USB 8"};
 constexpr std::string_view kHeadphoneLabels[] = {"MASTER", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                                  "3",      "4",      "5",      "6",      "7",      "8"};
 constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO", "GRAIN", "WAVE"};

@@ -423,6 +423,48 @@ TEST_CASE("plugin page: no plug-in on the track: NO PLUGIN and SELECT PLUGIN; on
     CHECK(fx.list() != nullptr);
 }
 
+TEST_CASE("plugin page: keeps its instrument: another track's pad plays without selecting it; a PLUGIN pad moves it",
+          "[snapshot][plugin]")
+{
+    PageFixture fx;
+    fx.values.set("track.type", fx.shell->state().trackScope(5), 4); // track 5: another PLUGIN track
+    REQUIRE(fx.shell->open("track.plugin"));
+    fx.settle();
+    REQUIRE(fx.shell->state().selectedTrack == 1);
+
+    // A SAMPLE track's pad: the page, its instrument and the encoders stay (it used to show NO PLUGIN).
+    fx.send(hal::Control::Pad3, Kind::Press);
+    fx.send(hal::Control::Pad3, Kind::Release);
+    CHECK(fx.shell->state().selectedTrack == 1);
+    CHECK(fx.shell->current().id == "track.plugin");
+    fx.shell->selectTrack(3); // the surface's pads (PadModes) ask the same way
+    CHECK(fx.shell->state().selectedTrack == 1);
+    REQUIRE(fx.column(0).spec != nullptr);
+    CHECK(fx.column(0).spec->label == "Cutoff");
+
+    // Another PLUGIN track's pad moves the page to that instrument.
+    fx.send(hal::Control::Pad5, Kind::Press);
+    CHECK(fx.shell->state().selectedTrack == 5);
+    CHECK(fx.shell->current().id == "track.plugin");
+
+    // Left: pads select as before.
+    fx.send(hal::Control::Back, Kind::Press);
+    REQUIRE(fx.shell->current().id != "track.plugin");
+    fx.shell->selectTrack(3);
+    CHECK(fx.shell->state().selectedTrack == 3);
+}
+
+TEST_CASE("plugin page: opened on a track without a plug-in, the pads select as before", "[snapshot][plugin]")
+{
+    PageFixture fx;
+    fx.values.set("track.type", fx.shell->state().trackScope(), 0);
+    fx.page.status = PluginPageView::Status::None;
+    REQUIRE(fx.shell->open("track.plugin"));
+    fx.settle();
+    fx.shell->selectTrack(3);
+    CHECK(fx.shell->state().selectedTrack == 3);
+}
+
 TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the card binds its encoders; BYPASS mode",
           "[snapshot][plugin][trackmenu]")
 {
@@ -431,7 +473,59 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.settle();
     CHECK(fx.drew("OPEN UI"));
     CHECK(fx.drew("SELECT PLUGIN"));
-    CHECK(fx.drew("PLUGIN : Bass Station"));
+    // Seven cards (NOTE is the last), so the narrow ones, as a SAMPLE or MIDI track's. A title that shows whole inside
+    // its card is one still, centred title. A longer one keeps its caption in place and the plug-in's name scrolls
+    // inside the card after it (SCROLL NAMES, ON by default), as an effect's does on its FX card (test_track_menu).
+    const auto pluginCard = gui::ModuleCard::rect(0, true);
+    const auto stillTitle = [&](std::string_view title) {
+        return std::any_of(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == title && ! c.textClip.active() &&
+                   c.rect.x == pluginCard.x + pluginCard.w / 2;
+        });
+    };
+    const auto inCard = [&](std::string_view text) -> const gui::DrawCmd* { // a text drawn inside the PLUGIN card
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text && c.rect.x >= pluginCard.x &&
+                c.rect.x < pluginCard.right() && c.rect.y >= pluginCard.y && c.rect.y < pluginCard.bottom())
+                return &c;
+        return nullptr;
+    };
+    CHECK_FALSE(stillTitle("PLUGIN : Bass Station")); // does not fit whole
+    const auto* caption = inCard("PLUGIN : ");
+    const auto* name = inCard("Bass Station");
+    REQUIRE(caption != nullptr);
+    REQUIRE(name != nullptr); // the whole name, not a shortened one
+    CHECK_FALSE(caption->marquee);
+    CHECK(name->marquee);
+    CHECK(name->textClip.active());
+    CHECK(name->textClip.left == name->rect.x);
+    CHECK(name->textClip.left > caption->rect.x);
+    CHECK(name->textClip.right <= pluginCard.right());
+    int nearest = 1 << 20, furthest = 0; // it scrolls: from its start to its end and back, over the next seconds
+    for (int i = 0; i < 400; ++i)
+    {
+        fx.now += 50;
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now);
+        const auto* moving = inCard("Bass Station");
+        REQUIRE(moving != nullptr);
+        CHECK(inCard("PLUGIN : ")->rect.x == caption->rect.x); // the caption stays put
+        nearest = std::min(nearest, moving->scrollPixels);
+        furthest = std::max(furthest, moving->scrollPixels);
+    }
+    CHECK(nearest == 0);
+    CHECK(furthest > 0);
+    fx.values.set("ui.scrollNames", 0, 0); // SCROLL NAMES OFF: shortened in its room instead
+    fx.settle();
+    CHECK(inCard("Bass Station") == nullptr);
+    CHECK(inCard("PLUGIN : ") != nullptr);
+    fx.values.set("ui.scrollNames", 0, 1);
+    fx.select.currentName = "Slink"; // the card names the track's plug-in
+    ++fx.page.changes;
+    fx.settle();
+    CHECK(stillTitle("PLUGIN : Slink"));
+    CHECK_FALSE(fx.drew("PLUGIN : "));
+    CHECK(fx.drew("NOTE"));
     CHECK(fx.drew("PRESETS"));
     // Still (the focus on SELECT PLUGIN, whose strip has no encoders): nothing to draw until the plug-in's values move.
     CHECK_FALSE(fx.shell->dirty(fx.now + 1));
@@ -451,7 +545,7 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     REQUIRE(fx.shell->current().id == "track.menu");
 
     // The PLUGIN card: the first tap binds the plug-in's encoders, the second opens its page.
-    const auto card = gui::ModuleCard::rect(0);
+    const auto card = gui::ModuleCard::rect(0, true);
     fx.tap(card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.shell->current().id == "track.menu");
     REQUIRE(fx.column(0).spec != nullptr);
@@ -490,6 +584,64 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
     fx.tap(1088 + 80, 168 + 36);
     CHECK(fx.shell->current().id == "track.menu");
     CHECK(fx.list() != nullptr);
+}
+
+// A plug-in name too long for its card scrolls (SCROLL NAMES). The focused card's ring is drawn after the name and
+// around it: the GPU backend must still redraw only the name while it scrolls (snapshot::namesOnTop).
+TEST_CASE("track menu: a focused card's scrolling plug-in name is drawn over the stored screen",
+          "[snapshot][plugin][trackmenu]")
+{
+    const auto skin = GENERATE(gui::theme::Skin::Hdslave, gui::theme::Skin::Dark, gui::theme::Skin::Classic);
+    CAPTURE(static_cast<int>(skin));
+    PageFixture fx;
+    fx.shell->state().skin = skin;
+    constexpr std::string_view name = "Bass Station Deluxe Stereo Edition Mk II";
+    fx.select.currentName = name;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto card = gui::ModuleCard::rect(0, true); // the first of seven cards
+    fx.tap(card.x + card.w / 2, card.y + card.h / 2); // the first tap puts the focus on the card
+    REQUIRE(fx.shell->current().id == "track.menu");
+    fx.shell->state().skin = skin;
+    fx.settle();
+    const auto title = std::find_if(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == name;
+    });
+    REQUIRE(title != fx.dl.commands().end());
+    CHECK(title->marquee);
+    const auto names = snapshot::namesOnTop(fx.dl);
+    REQUIRE(names.names >= 1);
+    CHECK(names.outlined == (skin != gui::theme::Skin::Classic)); // the focus ring (Classic draws a cursor)
+    CHECK(names.onTop == names.names);
+}
+
+TEST_CASE("track menu: a PLUGIN track's NOTE card opens its steps' notes: NOTE, LENGTH and NOTE2-4, no VELOCITY",
+          "[snapshot][plugin][trackmenu][keyboard]")
+{
+    PageFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto card = gui::ModuleCard::rect(6, true); // the seventh card, after LFO
+    fx.tap(card.x + card.w / 2, card.y + card.h / 2);
+    if (fx.shell->current().id == "track.menu") // the first tap takes the focus
+        fx.tap(card.x + card.w / 2, card.y + card.h / 2);
+    REQUIRE(fx.shell->current().id == "track.note");
+    fx.settle();
+    const auto is = [&](int n, std::string_view key) { return fx.column(n).spec == fx.values.spec(key); };
+    REQUIRE(fx.values.spec("midi.note") != nullptr);
+    CHECK(is(0, "midi.note"));
+    CHECK(fx.column(1).spec == nullptr); // no VELOCITY: a PLUGIN step plays at its own
+    CHECK(is(2, "midi.length"));
+    CHECK(is(3, "midi.note2"));
+    CHECK(is(4, "midi.note3"));
+    CHECK(is(5, "midi.note4"));
+    const float velocity = fx.value("midi.velocity");
+    fx.send(hal::Control::Knob1, Kind::Turn, 2); // NOTE: the track's, for a step without one of its own
+    CHECK(fx.value("midi.note") == 62.0f);
+    fx.send(hal::Control::Knob2, Kind::Turn, 5); // the blank knob does nothing
+    CHECK(fx.value("midi.velocity") == velocity);
+    fx.send(hal::Control::Back, Kind::Press);
+    CHECK(fx.shell->current().id == "track.menu");
 }
 
 TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs lists the plug-ins once it has finished",
@@ -614,10 +766,13 @@ TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; push loads;
     fx.send(hal::Control::Back, Kind::Press);
     CHECK(fx.shell->popupDepth() == 0);
 
-    // The card's \xE2\x80\xBA steps to the next preset.
+    // The card's \xE2\x80\xBA steps to the next preset, with no toast of its name (the card names it).
     const auto next = gui::ContextBar::presetNextRect();
-    fx.tap(next.x + next.w / 2, next.y + next.h / 2);
+    const auto loaded = fx.presets.items.front().name;
+    fx.touch(next.x + next.w / 2, next.y + next.h / 2, gui::touch::kDown);
     CHECK(fx.presets.calls.back().rfind("load 0 ", 0) == 0); // Soft Pad is current: wraps to the first
+    CHECK_FALSE(fx.drew(loaded)); // (a toast would still show: its frames are inside its time)
+    fx.touch(next.x + next.w / 2, next.y + next.h / 2, gui::touch::kUp);
 
     // No plug-in running in the slot: nothing to list.
     fx.presets.running = false;

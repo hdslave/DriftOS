@@ -102,7 +102,8 @@ private:
     alignas(16) float table_[kTable + 1] {};
 };
 
-// MIX-060 output trim: 0 = mute, 1 = −60 dB, linear in dB to 1023 = 0 dB.
+// MIX-060 output trim (MAIN VOLUME on PHONES and OUT 3-8): 0 = mute, 1 = −44 dB, 20 = −40.7, 256 = −24.5, 512 = −14.2,
+// 768 = −6.7, 1023 = 0 dB, linear in dB between them (stock 1.60's curve, measured from outside).
 float outputTrimGain(int index1023) noexcept;
 
 class Mixer
@@ -127,6 +128,25 @@ public:
     // Every held lock (Hold / Glide: LATCH in the UI) ends from `frame`: the strips return to their own values, ramping
     // as any change does (transport start or stop, another pattern or scene).
     void releaseHolds(int frame) noexcept;
+    // The same at `frame` of this block when another pattern or scene plays from there: the router's lock applications
+    // before `frame` (the old pattern's last steps) still come first, so their LATCH locks end with the rest. The
+    // release runs before the first application at or after `frame`, or at flushRelease (after the router's block).
+    void releaseHoldsAt(int frame) noexcept
+    {
+        flushRelease();
+        releaseAt_ = frame;
+    }
+    void flushRelease() noexcept;
+    // The LATCH locks (Hold / Glide) track `track` keeps in force: bit 0 volume, 1 pan, 2 send, 3 mute.
+    std::uint8_t heldLocks(int track) const noexcept
+    {
+        return track >= 0 && track < kTracks ? locks_[static_cast<std::size_t>(track)].hold : std::uint8_t {0};
+    }
+    // Every lock in force on the track, STEP or LATCH (the same bits): a STEP lock until the track's next step.
+    std::uint8_t lockedSlots(int track) const noexcept
+    {
+        return track >= 0 && track < kTracks ? locks_[static_cast<std::size_t>(track)].mask : std::uint8_t {0};
+    }
     // per-block modulation of a strip value (engine::modulation::ModMatrix track destinations), an offset in
     // the value's index units added to the stored or locked value and clamped to its range (FX-084 law); ramps from
     // frame 0 over MIX-002's lengths. 0 = unmodulated. With `hasOverride`, `override` (index units) replaces the stored
@@ -179,6 +199,11 @@ public:
     bool beginStrip(int track, BlockBuffers& b, const Hooks& h, bool active, StripPass& pass) noexcept;
     void endStrip(int track, BlockBuffers& b, const StripPass& pass) noexcept;
     void endTracks(BlockBuffers& b) noexcept;
+    // Direct outputs (block start, before the tracks): bit t = track t plays on a direct output, not in the main bus.
+    // Its main-bus share fades out (or back in) over kMainFadeFrames; the send tap stays (the send return is the
+    // master's).
+    static constexpr int kMainFadeFrames = 128;
+    void setMainExcluded(std::uint32_t mask) noexcept { mainExcluded_ = mask & ((1u << kTracks) - 1u); }
     void processSend(BlockBuffers& b, const Hooks& h) noexcept;   // step 9:  send bus → FX → return
     void processMaster(BlockBuffers& b, const Hooks& h) noexcept; // steps 10–11 (+ trim of step 13)
 
@@ -217,6 +242,7 @@ private:
         float volume = 0, pan = 0, send = 0;
         bool mute = false;
     };
+    int releaseAt_ = -1; // releaseHoldsAt's frame, until it runs (−1 none)
     void applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, const float* values, int frame) noexcept;
     void retarget(int track, int frame) noexcept;
     void updateGates(int frame) noexcept;
@@ -255,6 +281,8 @@ private:
     bool returnActive_ = false;
     bool sendUsed_ = false; // the send bus holds this block's taps (else its content is stale)
     std::uint16_t stripOut_ = 0;             // tracks whose post-fader block is valid
+    std::uint32_t mainExcluded_ = 0;         // tracks on a direct output: out of the main bus
+    std::array<float, kTracks> mainGain_{};  // each track's main-bus share now (1 in, 0 out), ramping to its target
     const float* monitorL_ = nullptr;        // input monitor (step 11)
     const float* monitorR_ = nullptr;
     bool trimInMaster_ = true;               // false = the output stage trims
@@ -264,6 +292,7 @@ private:
     alignas(16) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
     alignas(16) float muteGain_[kTracks][kBlockFrames] {};
     std::array<StereoBlock, kTracks> sendTap_ {}; // per track: the send contribution (−0 + x·send: exact)
+    alignas(16) float mainRamp_[kBlockFrames]{};
     alignas(16) float busGain_[kBlockFrames] {};
     alignas(16) float busGain2_[kBlockFrames] {};
 };

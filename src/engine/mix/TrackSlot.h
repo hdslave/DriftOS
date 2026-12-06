@@ -8,8 +8,8 @@
 //                   (none = all here); then BlockBuffers::activeTracks from the per-track results and Mixer::endTracks
 //                   (main / send bus in track order). The output does not depend on the partition or the threads.
 //
-// Fixed partitions are used by the parity checks. The unit can opt into cost-based partitioning of native tracks. In
-// both, tracks that host a plug-in (hostsPlugin) and the serial tracks (the analog filter's) stay on the audio thread.
+// The helper can alternate busy tracks, use a fixed partition for parity checks, or use measured track costs.
+// Tracks that host a plug-in (hostsPlugin) and the serial tracks (the analog filter's) stay on the audio thread.
 #pragma once
 
 #include "engine/BlockBuffers.h"
@@ -38,7 +38,15 @@ class TrackSlots
 {
 public:
     static constexpr std::uint32_t kAllTracks = (1u << kTracks) - 1u;
+
     static constexpr std::uint32_t kDefaultHelperTracks = kAllTracks & ~((1u << (kTracks / 2)) - 1u); // 9–16
+
+    enum class HelperSplit
+    {
+        Fixed,
+        Alternating,
+        Adaptive,
+    };
 
     // ---- set-up (message thread) ----
     void attach(sources::SourceBank* sources, fxbank::FxSlotBank* fx, Mixer* mixer) noexcept
@@ -48,7 +56,7 @@ public:
         mixer_ = mixer;
     }
     void setForkJoin(parallel::ForkJoin* fj) noexcept { forkJoin_ = fj; }
-    void setAdaptiveSplit(bool enabled) noexcept { adaptive_ = enabled; }
+    void setHelperSplit(HelperSplit split) noexcept { split_ = split; }
 
     // Audio thread. Wake during block setup if the previous block had work for the helper.
     void wakeHelper() noexcept;
@@ -73,6 +81,7 @@ public:
     void renderTrack(int track) noexcept;
     // false = every track goes through the crossfader on its own (the reference a test compares the pairs with).
     void setPairTracks(bool on) noexcept { pairTracks_ = on; }
+    static std::uint32_t helperPart(std::uint32_t busy, std::uint32_t allowed) noexcept;
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
@@ -82,6 +91,7 @@ private:
     // thread in every partition, so a plug-in's process-wide state is never used from two cores at once.
     bool hostsPlugin(int track) noexcept;
     std::uint32_t hostedTracks() noexcept;
+    std::uint32_t busyTracks() const noexcept;
     std::uint32_t chooseHelperTracks() noexcept;
 
     sources::SourceBank* sources_ = nullptr;
@@ -96,6 +106,7 @@ private:
     std::array<unsigned, kTracks> costUs_ {};
     std::uint32_t keepAlive_ = 0, serial_ = 0, previousHelper_ = 0;
     int nextMeasurement_ = 0, measureTrack_ = -1;
-    bool adaptive_ = false, pairTracks_ = true;
+    HelperSplit split_ = HelperSplit::Fixed;
+    bool pairTracks_ = true;
 };
 } // namespace engine::mix

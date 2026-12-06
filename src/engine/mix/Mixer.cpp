@@ -141,11 +141,26 @@ void SoftLimiter::process(float* l, float* r, int n) noexcept
 
 float outputTrimGain(int index) noexcept
 {
+    // The 1.60 curve, measured from outside on the stock PHONES (tristantinus's SP-16 APP notes: the emulator at
+    // 20 / 256 / 512 / 768 / 1023, the unit a hair above the end stop); linear in dB between the points.
+    struct Knot
+    {
+        int index;
+        double db;
+    };
+    static constexpr std::array<Knot, 6> kKnots {
+        {{1, -44.0}, {20, -40.7}, {256, -24.5}, {512, -14.2}, {768, -6.7}, {1023, 0.0}}};
     static const std::array<float, 1024> table = [] {
         std::array<float, 1024> t {};
+        std::size_t k = 1;
         for (int i = 1; i < 1024; ++i)
-            t[static_cast<std::size_t>(i)] =
-                static_cast<float>(std::pow(10.0, (-60.0 + (i - 1) * (60.0 / 1022.0)) / 20.0));
+        {
+            while (kKnots[k].index < i)
+                ++k;
+            const Knot a = kKnots[k - 1], b = kKnots[k];
+            const double db = a.db + (b.db - a.db) * (i - a.index) / (b.index - a.index);
+            t[static_cast<std::size_t>(i)] = static_cast<float>(std::pow(10.0, db / 20.0));
+        }
         return t;
     }();
     return table[static_cast<std::size_t>(clampi(index, 0, 1023))];
@@ -160,6 +175,7 @@ Mixer::Mixer() noexcept
     for (int t = 0; t < kTracks; ++t)
         retarget(t, 0);
     updateGates(0);
+    mainGain_.fill(1.0f); // every track in the main bus
     prepare(44100.0, kN);
 }
 
@@ -172,6 +188,7 @@ void Mixer::prepare(double, int)
         for (auto& r : ramps_[static_cast<std::size_t>(t)])
             r.reset(r.target());
         mute_[static_cast<std::size_t>(t)].reset(((audible_ >> t) & 1u) == 0);
+        mainGain_[static_cast<std::size_t>(t)] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
     }
     busyRamps_ = 0;
     hardCut_ = 0;
@@ -371,6 +388,8 @@ void Mixer::setScene(int scene, int frame) noexcept
 
 void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, const float* values, int frame) noexcept
 {
+    if (releaseAt_ >= 0 && frame >= releaseAt_)
+        flushRelease(); // the switch comes first
     LockState& l = locks_[static_cast<std::size_t>(track)];
     for (int k = 0; k < 4; ++k)
     {
@@ -392,6 +411,15 @@ void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, con
     }
     retarget(track, frame);
     updateGates(frame);
+}
+
+void Mixer::flushRelease() noexcept
+{
+    if (releaseAt_ < 0)
+        return;
+    const int frame = releaseAt_;
+    releaseAt_ = -1;
+    releaseHolds(frame);
 }
 
 void Mixer::releaseHolds(int frame) noexcept
@@ -553,11 +581,36 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         const TrackResult& res = result_[ti];
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
-        if (! res.out)
+        if (! res.out) // silent: its main-bus share settles at once
+        {
+            mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
             continue;
+        }
         const auto& blk = b.track[ti];
-        dsp::add(b.mainBus.l, blk.l, kN);
-        dsp::add(b.mainBus.r, blk.r, kN);
+        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+        float& g = mainGain_[ti];
+        if (g == target)
+        {
+            if (target != 0.0f)
+            {
+                dsp::add(b.mainBus.l, blk.l, kN);
+                dsp::add(b.mainBus.r, blk.r, kN);
+            }
+        }
+        else // to or from a direct output: a linear ramp of kMainFadeFrames
+        {
+            constexpr float step = 1.0f / static_cast<float>(kMainFadeFrames);
+            for (int i = 0; i < kN; ++i)
+            {
+                g = target > g ? std::min(target, g + step) : std::max(target, g - step);
+                mainRamp_[i] = g;
+            }
+            for (int i = 0; i < kN; ++i)
+            {
+                b.mainBus.l[i] += blk.l[i] * mainRamp_[i];
+                b.mainBus.r[i] += blk.r[i] * mainRamp_[i];
+            }
+        }
         if (res.send)
         {
             if (! sendUsed_)

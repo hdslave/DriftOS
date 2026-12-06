@@ -130,7 +130,7 @@ TEST_CASE("tracks: taken in pairs through the crossfader's high-pass, the output
     while (! fj.hasWorker())
         std::this_thread::yield();
     split.slots.setForkJoin(&fj);
-    split.slots.setAdaptiveSplit(true);
+    split.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
 
     engine::BlockContext ctx;
     const auto field = [&](engine::mix::XfField f, float v)
@@ -353,7 +353,7 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
     while (! fj.hasWorker())
         std::this_thread::yield();
     two.slots.setForkJoin(&fj);
-    two.slots.setAdaptiveSplit(true);
+    two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
     two.slots.setSerialTracks(0xFFu);
     bool identical = true;
     for (int block = 0; block < 128; ++block)

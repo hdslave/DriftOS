@@ -18,11 +18,12 @@ namespace dsp
 namespace
 {
 constexpr std::size_t kAlign = 16;
-static_assert(SampleBuffer::pad * sizeof(float) <= kAlign && SampleBuffer::pad * sizeof(std::int16_t) <= kAlign,
-              "one 16-byte lead keeps data[c] aligned and covers the pad in either format");
+static_assert(SampleBuffer::pad * sizeof(float) <= kAlign && SampleBuffer::pad * sizeof(std::int16_t) <= kAlign &&
+                  SampleBuffer::pad * sizeof(Int24) <= kAlign,
+              "one 16-byte lead keeps data[c] aligned and covers the pad in every format");
 
 // The allocation: this header, then channel 0 [lead | frames | tail, rounded to 16 bytes], then channel 1. The lead
-// and the tail are 16 zero bytes each (4 floats or 8 int16, ≥ pad frames either way).
+// and the tail are 16 zero bytes each (4 floats, 8 int16 or 5 packed 24-bit values, ≥ pad frames in every format).
 struct alignas(kAlign) Block
 {
     SampleBuffer buffer;
@@ -48,7 +49,7 @@ Block* blockOf(const SampleBuffer* b) noexcept
 
 std::size_t bytesPerSample(SampleFormat f) noexcept
 {
-    return f == SampleFormat::Int16 ? sizeof(std::int16_t) : sizeof(float);
+    return f == SampleFormat::Int16 ? sizeof(std::int16_t) : f == SampleFormat::Int24 ? sizeof(Int24) : sizeof(float);
 }
 
 void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, float* out) noexcept
@@ -65,19 +66,26 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
         std::memset(out + hi, 0, static_cast<std::size_t>(n - hi) * sizeof(float));
     if (hi <= lo)
         return;
+    // The pointers start at frame start + lo, inside the sample (start alone may lie before it).
     if (b.format == SampleFormat::Int16)
     {
         // Four at a time: v · 2^−15 is exact in both forms (the ARMv7 compiler keeps float loops scalar on its own).
-        const std::int16_t* s = static_cast<const std::int16_t*>(b.data[c & 1]) + start;
+        const std::int16_t* s = static_cast<const std::int16_t*>(b.data[c & 1]) + (start + lo);
         const auto scale = base::simd::F32x4::splat(kInt16Scale);
-        std::int64_t i = lo;
-        for (; i + 4 <= hi; i += 4)
-            (base::simd::loadS16(s + i) * scale).store(out + i);
-        for (; i < hi; ++i)
-            out[i] = toFloat(s[i]);
+        std::int64_t i = 0;
+        for (; i + 4 <= hi - lo; i += 4)
+            (base::simd::loadS16(s + i) * scale).store(out + lo + i);
+        for (; i < hi - lo; ++i)
+            out[lo + i] = toFloat(s[i]);
+    }
+    else if (b.format == SampleFormat::Int24)
+    {
+        const Int24* s = static_cast<const Int24*>(b.data[c & 1]) + (start + lo);
+        for (std::int64_t i = 0; i < hi - lo; ++i)
+            out[lo + i] = toFloat(s[i]);
     }
     else
-        std::memcpy(out + lo, static_cast<const float*>(b.data[c & 1]) + start + lo,
+        std::memcpy(out + lo, static_cast<const float*>(b.data[c & 1]) + (start + lo),
                     static_cast<std::size_t>(hi - lo) * sizeof(float));
 }
 
@@ -93,6 +101,23 @@ bool packInt16(const float* in, std::int16_t* out, std::int64_t count) noexcept
         const auto v = static_cast<std::int16_t>(static_cast<std::int32_t>(y));
         differs |= std::bit_cast<std::uint32_t>(toFloat(v)) ^ std::bit_cast<std::uint32_t>(in[i]);
         out[i] = v;
+    }
+    return differs == 0;
+}
+
+bool packInt24(const float* in, Int24* out, std::int64_t count) noexcept
+{
+    // As packInt16: clamp (NaN → −2^23), truncate, store the three low bytes, convert back and collect any bit that
+    // differs from the input.
+    std::uint32_t differs = 0;
+    for (std::int64_t i = 0; i < count; ++i)
+    {
+        const float y = std::fmin(std::fmax(in[i] * 8388608.0f, -8388608.0f), 8388607.0f);
+        const auto v = static_cast<std::uint32_t>(static_cast<std::int32_t>(y));
+        const Int24 packed {{static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8),
+                             static_cast<std::uint8_t>(v >> 16)}};
+        differs |= std::bit_cast<std::uint32_t>(toFloat(packed)) ^ std::bit_cast<std::uint32_t>(in[i]);
+        out[i] = packed;
     }
     return differs == 0;
 }
@@ -164,6 +189,13 @@ std::int16_t* writableInt16(SampleBuffer* b, int c) noexcept
 {
     return b != nullptr && c >= 0 && c < b->channels && b->format == SampleFormat::Int16
                ? static_cast<std::int16_t*>(const_cast<void*>(b->data[c]))
+               : nullptr;
+}
+
+Int24* writableInt24(SampleBuffer* b, int c) noexcept
+{
+    return b != nullptr && c >= 0 && c < b->channels && b->format == SampleFormat::Int24
+               ? static_cast<Int24*>(const_cast<void*>(b->data[c]))
                : nullptr;
 }
 

@@ -9,6 +9,7 @@
 #include "engine/fx/FxSlotState.h"
 #include "gui/core/ScreenHost.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -40,6 +41,7 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override; // keeps the end mode
+    void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0) override;
     // Lock end modes (model/LockEnds.h): an insert knob's lock is STEP or LATCH.
     int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
     unsigned lockEnds(std::string_view key) const override;
@@ -47,9 +49,10 @@ public:
     void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode) override;
     // An insert knob of the track the engine reports (its selected one) in the current scene: the value its effect
     // hears now (UiFeed::fxInserts). Read from the engine's feed at most every kLivePollMs, and only when asked (a knob
-    // or column on screen asks); liveSerial() counts the changes seen.
+    // or column on screen asks); liveSerial() counts the changes seen, liveSerialOf() those of a key's insert unit.
     bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
     std::uint32_t liveSerial() const override;
+    std::uint32_t liveSerialOf(std::string_view key) const override; // an insert knob's only: MIXER does not redraw
     void frame(double nowMs) noexcept { frameMs_ = nowMs; } // once per GUI frame (the router's frame hook)
     static constexpr double kLivePollMs = 33.0;             // ≈ 30 updates a second
     std::string_view motionKey(std::string_view key, std::uint16_t scope) const override; // the insert knob's fxN.pK
@@ -89,5 +92,6 @@ private:
     mutable engine::fxbank::FxInsertLive live_ {};
     mutable int liveScene_ = -1;
     mutable std::uint32_t liveSerial_ = 0;
+    mutable std::array<std::uint32_t, engine::fxbank::kInsertUnits> unitSerial_ {}; // each insert unit's changes
 };
 } // namespace app::track

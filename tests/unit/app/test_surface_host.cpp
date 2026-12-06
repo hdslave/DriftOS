@@ -12,6 +12,7 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
+#include "gui/widgets/Progress.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -609,6 +610,23 @@ TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCEN
     CHECK(sc.tracks[3].mute);
 }
 
+TEST_CASE("surface in the app: REC INTO OFF LANE is TURN ON by default and LEAVE OFF from UTILITY", "[motion]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    CHECK(values.get("motion.recOffLane", 0) == 0); // TURN ON
+    r.frame();
+    CHECK(r.gui.surface().recorder().offLaneTurnsOn());
+    values.set("motion.recOffLane", 0, 1); // LEAVE OFF
+    r.now += 2000;
+    r.frame();
+    CHECK_FALSE(r.gui.surface().recorder().offLaneTurnsOn());
+    values.set("motion.recOffLane", 0, 0);
+    r.now += 2000;
+    r.frame();
+    CHECK(r.gui.surface().recorder().offLaneTurnsOn());
+}
+
 TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE LATCH in the status row")
 {
     Rig r;
@@ -642,4 +660,55 @@ TEST_CASE("surface in the app: the selected HALF and PARAM trigger types enter o
     CHECK(steps[1].trig == model::Trig::Param);
     r.ev(Kind::Release, Control::Step2, 0);
     CHECK(steps[1].trig == model::Trig::Param);
+}
+
+TEST_CASE("surface in the app: saving blocks step edits and undo while transport still responds")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto& steps = r.bus.project().scenes[0].patterns[0].cells[0];
+    r.tap(Control::Step1);
+    REQUIRE(steps[0].trig == model::Trig::Full);
+    gui::ProgressRequest saving;
+    saving.title = "SAVING";
+    auto* progress = shell.showProgress(std::move(saving));
+    REQUIRE(progress != nullptr);
+    r.shiftTap(Control::Scene);
+    CHECK(r.screen() == "home");
+    r.tap(Control::Step2);
+    r.tap(Control::ExtUndo);
+    CHECK(steps[0].trig == model::Trig::Full);
+    CHECK(steps[1].trig == model::Trig::Off);
+    r.tap(Control::Play);
+    CHECK(r.gui.surface().performer().transport() == domain::TransportState::Playing);
+    r.tap(Control::Stop);
+    CHECK(r.gui.surface().performer().transport() == domain::TransportState::Stopped);
+    progress->done();
+    r.tap(Control::ExtUndo);
+    CHECK(steps[0].trig == model::Trig::Off);
+}
+
+TEST_CASE("surface in the app: the feed's chain next pattern blinks its key until it plays", "[chain]")
+{
+    Rig r;
+    r.frame();
+    r.tap(Control::Pattern);
+    r.ev(Kind::Press, Control::Step2);
+    r.tap(Control::Step5); // chain 2…5
+    r.ev(Kind::Release, Control::Step2, 0);
+    auto& perf = r.gui.surface().performer();
+    REQUIRE(perf.hasChain());
+    engine::UiFeed f {};
+    f.blocks = 1000;
+    f.pattern = 1;
+    f.chainActive = true;
+    f.chainNext = 3;
+    r.gui.surface().frame(r.now, &f);
+    CHECK(perf.chainNextIs(0, 3));
+    f.blocks += 1000;
+    f.pattern = 3;
+    f.chainNext = -1;
+    r.gui.surface().frame(r.now += 10, &f);
+    CHECK_FALSE(perf.chainNextIs(0, 3));
+    CHECK(perf.hasChain());
 }

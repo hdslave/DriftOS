@@ -7,6 +7,7 @@
 #include "engine/Block.h"
 #include "engine/mod/AmpEnvelopeBank.h"
 #include "engine/notes/NoteRouter.h"
+#include "engine/notes/PluginPlay.h"
 #include "engine/BlockContext.h"
 #include "engine/sources/InstrumentSource.h"
 #include "engine/sources/SampleInstrument.h"
@@ -32,8 +33,16 @@ public:
     void push(const notes::NoteEvent&) noexcept override;
     // MIDI FX (engine/notes/mfx): the PLUGIN tracks whose notes a chain plays this block. push() leaves their On, Half
     // and Off to the stage (a pattern's dry steps excepted), which sends what the chain plays through pushGenerated().
-    void setNoteDivert(std::uint16_t tracks) noexcept { divert_ = tracks; }
-    void pushGenerated(const notes::NoteEvent& e) noexcept { deliver(e); }
+    // A track that starts being diverted ends the notes it plays directly: their Offs would go to the chain.
+    void setNoteDivert(std::uint16_t tracks) noexcept;
+    void pushGenerated(const notes::NoteEvent& e) noexcept { deliver(e, false); }
+    // PLUGIN tracks: who says what a trigger plays (null: note 60 + the event's semitones, alone). An On pushed by
+    // the router then plays NOTE … NOTE4, each note remembered until the Off of the trigger that started it, which
+    // ends every one of them on its own key. A track remembers kPluginNotesPerTrack notes: one more ends the track's
+    // oldest trigger first (a note nothing ever ends, as the touch strip's REPEAT plays, cannot use the room up).
+    // pushGenerated() passes what it is given (the chain's notes are final).
+    void setPluginPlay(const notes::PluginPlaySource* source) noexcept { pluginPlay_ = source; }
+    int pluginNotesHeld() const noexcept { return numPluginNotes_; }
     void setType(int track, notes::TrackType) noexcept override;
     void setInput(int track, int inputCode) noexcept override;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
@@ -59,9 +68,32 @@ public:
 
     static constexpr int kFading = 2; // instruments fading out per track (an older one is dropped: drop())
 
+    static constexpr int kPluginNotesPerTrack = 32; // a PLUGIN track's remembered notes (eight four-note chords)
+    static constexpr int kPluginNotes = kTracks * kPluginNotesPerTrack;
+
 private:
-    void deliver(const notes::NoteEvent&) noexcept;
+    void deliver(const notes::NoteEvent&, bool resolve) noexcept;
+    void playPlugin(const notes::NoteEvent&, InstrumentSource&) noexcept;
+    // Ends the notes `owner` started on `track` (owner kNoNote: all of the track's) with `end` (an Off or a Choke,
+    // for its frame and velocity), each on its own id, key and channel. False = none.
+    bool endPluginNotes(int track, std::int32_t owner, notes::NoteEvent end, InstrumentSource& inst) noexcept;
+    void forgetPluginNotes(int track) noexcept;
     std::uint16_t divert_ = 0;
+    // A sounding note of a PLUGIN track: the trigger that started it (the router's noteId), its own id and pitch.
+    struct PluginNote
+    {
+        std::int32_t owner = notes::kNoNote, id = notes::kNoNote;
+        std::uint32_t order = 0; // of its trigger: the oldest goes first
+        std::int8_t semitones = 0;
+        std::uint8_t track = 0, channel = 0;
+    };
+    std::array<PluginNote, kPluginNotes> pluginNotes_ {};
+    std::array<std::uint8_t, kTracks> pluginNotesOf_ {}; // per track
+    int numPluginNotes_ = 0;
+    // The ids of a chord's further notes: 0x60000000 …, apart from the router's (1 …) and the MIDI FX stage's
+    // (0x40000001 …), which reach the same instrument.
+    std::uint32_t pluginNoteSeq_ = 0, pluginOrder_ = 0;
+    const notes::PluginPlaySource* pluginPlay_ = nullptr;
     struct FadingInstrument
     {
         InstrumentSource* source = nullptr;

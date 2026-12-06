@@ -23,7 +23,8 @@ struct TrackSummary
     std::string_view name{};                     // the track's own name, else the sample / source name; empty = none
     std::string_view ownName{};                  // the track's own name (TRACK NAME, freesp16); empty = none
     std::string_view sampleName{};               // the sample / source name (shown after an own name)
-    std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / AS-1
+    std::string_view pluginName{};               // the assigned instrument's name on HOME
+    std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / AS-1 / PLUG
     std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP / GRAIN / WAVE
     std::string_view loopGlyph = "\xE2\x86\x92"; // → one shot (home.md "Tile status glyphs")
     bool hasContent = false;
@@ -96,6 +97,7 @@ struct UiState
     float masterGain = 1.0f;
     std::array<TrackSummary, base::kTracks> tracks{};
     theme::Skin skin = theme::Skin::Dark; // UID-051 (THEME preference): the shell applies the saved one when it starts
+    std::uint32_t popupSerial = 0; // incremented whenever a modal popup opens (cancels active body drags behind it)
     bool reduceMotion = false; // UID-066
     // The SCENE | PATTERN context item is greyed (UI-206): set by the body each frame while switching is
     // blocked (SAMPLING/EDIT open, SMP-008; the song plays, ARR-007); the shell clears it on every screen entry.

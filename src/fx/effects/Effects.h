@@ -19,6 +19,7 @@ extern const EffectDescriptor kMultiModeFilterEffect;
 extern const EffectDescriptor kNoneEffect;
 extern const EffectDescriptor kParametricEqEffect;
 extern const EffectDescriptor kPhaserEffect;
+extern const EffectDescriptor kPingPongEffect;
 extern const EffectDescriptor kPluginEffect;
 extern const EffectDescriptor kReverbEffect;
 extern const EffectDescriptor kSendDelayEffect;
@@ -33,5 +34,8 @@ extern const EffectDescriptor kChannelEqEffect;
 extern const EffectDescriptor kParamEqEffect;
 extern const EffectDescriptor kTransientEffect;
 extern const EffectDescriptor kTapeEchoEffect;
+extern const EffectDescriptor kStereoImagerEffect;
+extern const EffectDescriptor kFreqShifterEffect;
+extern const EffectDescriptor kResonatorEffect;
 extern const EffectDescriptor kPlateReverbEffect; // every FX slot
 } // namespace fx::effects

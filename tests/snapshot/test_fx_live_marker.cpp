@@ -66,6 +66,8 @@ TEST_CASE("fx live marker: the knob and its strip column show the value the effe
     CHECK(stripTicks(still) == 0);
     CHECK_FALSE(p.fx.shell->dirty(p.fx.now + 1000));
 
+    ++p.fx.values.liveChangesOf["track.volume"]; // the track's heard VOLUME: not on this page
+    CHECK_FALSE(p.fx.shell->dirty(p.fx.now + 1000));
     p.live(100.0f); // moved by a modulation
     CHECK(p.fx.shell->dirty(p.fx.now + 1000)); // the serial changed: a redraw
     const auto& moved = p.fx.settle();
@@ -80,4 +82,30 @@ TEST_CASE("fx live marker: the knob and its strip column show the value the effe
     const auto& held = p.fx.settle();
     CHECK(knobDots(held) == 0);
     CHECK(stripTicks(held) == 0);
+}
+
+TEST_CASE("fx live marker: on the SHIFT page the picture still follows the main knobs' heard values",
+          "[snapshot][fx][fx-live]")
+{
+    snapshot::ShellFixture fx;
+    gui::screens::FxSlotsView slots;
+    auto& s = slots.slots[0];
+    s.effect = "delay";
+    s.name = "DELAY";
+    s.visual = "delayTaps"; // a picture that draws the main knobs' values (a still one: it asks for no frames)
+    s.columns[0] = kKey;
+    s.shiftColumns[0] = "track.pan"; // the SHIFT page's strip binds this, not the main knobs
+    slots.changes = 1;
+    fx.views["fx.slots"] = &slots;
+    REQUIRE(fx.shell->open("track.fx1"));
+    fx.shell->state().shift = true;
+    const auto scope = fx.shell->state().trackScope();
+    fx.values.live[{std::string(kKey), scope}] = 100.0f; // the main knob moved by a modulation
+    ++fx.values.liveChangesOf[std::string(kKey)];
+    const auto before = fx.settle().commands().size();
+    CHECK(before > 0);
+    CHECK_FALSE(fx.shell->dirty(fx.now + 1000));
+    fx.values.live[{std::string(kKey), scope}] = 20.0f;
+    ++fx.values.liveChangesOf[std::string(kKey)]; // that key alone: the strip on this page does not show it
+    CHECK(fx.shell->dirty(fx.now + 1000));        // the page itself redraws its picture
 }

@@ -111,7 +111,7 @@ private:
     std::array<float, kTracks> envelope_ {};
     std::array<float, 128> decayFactor_ {};
     std::array<float, kTracks> amount_ {};
-    std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (exp2 only on change)
+    std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (the law only on change)
     std::uint16_t dirty_ = 0xFFFF;                     // bit t = reconfigure LFO t at the next process()
     int scene_ = -1;
     model::lfo::SyncTable table_ = model::lfo::SyncTable::Steps;

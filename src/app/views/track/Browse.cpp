@@ -42,17 +42,21 @@ enum Setting : int
     kSort,
     kPreview,
     kPreviewVolume,
-    kLoadTo
+    kLoadTo,
+    kInfo,          // read-only
+    kPreviewMonitor // SETTING › PREVIEW MONITOR (not on the strip)
 };
-constexpr int kSettings = 6; // … LOAD TO, INFO (read-only)
-constexpr std::array<std::string_view, kSettings> kKeys = {
-    {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume", "browse.loadTo", "browse.info"}};
-constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0}};
+constexpr int kSettings = 7;
+constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", "browse.preview",
+                                                            "browse.previewVolume", "browse.loadTo", "browse.info",
+                                                            "browse.previewMonitor"}};
+constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0, 0}};
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kSortLabels[] = {"A\xE2\x86\x92Z", "Z\xE2\x86\x92"
                                                               "A"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
+constexpr std::string_view kMonitorLabels[] = {"MASTER + HEADPHONES", "HEADPHONES"};
 
 template <std::size_t N> int formatLabel(const std::string_view (&labels)[N], float v, char* buf, int n) noexcept
 {
@@ -64,6 +68,7 @@ int formatFilter(const void*, float v, char* buf, int n) noexcept { return forma
 int formatSort(const void*, float v, char* buf, int n) noexcept { return formatLabel(kSortLabels, v, buf, n); }
 int formatOffOn(const void*, float v, char* buf, int n) noexcept { return formatLabel(kOffOnLabels, v, buf, n); }
 int formatLoadTo(const void*, float v, char* buf, int n) noexcept { return formatLabel(kLoadToLabels, v, buf, n); }
+int formatMonitor(const void*, float v, char* buf, int n) noexcept { return formatLabel(kMonitorLabels, v, buf, n); }
 int formatInt(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%d", static_cast<int>(std::lround(v)));
@@ -85,7 +90,8 @@ const std::array<gui::ColumnSpec, kSettings> kColumns = {
      column("PREVIEW", gui::ColumnSpec::Kind::Bool, 1, &formatOffOn),
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
-     column("INFO", gui::ColumnSpec::Kind::Integer, 0, &formatInt)}};
+     column("INFO", gui::ColumnSpec::Kind::Integer, 0, &formatInt),
+     column("PREVIEW MONITOR", gui::ColumnSpec::Kind::Enum, 1, &formatMonitor)}};
 
 enum LoadTo : int
 {
@@ -123,7 +129,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             });
         };
         if (sh.ctx.settings != nullptr && host() != nullptr)
-            for (const int k : {kPreview, kPreviewVolume})
+            for (const int k : {kPreview, kPreviewVolume, kPreviewMonitor}) // as saved: after a power-off too
                 setting(k, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[static_cast<std::size_t>(k)], 0))));
     }
     Shared& sh;
@@ -141,6 +147,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     int pendingLoads = 0;
     std::array<float, kSettings> values = kDefaults;
     std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
+
+    struct TreeState
+    {
+        std::vector<std::string> open;
+        std::string focus;
+    };
+    TreeState folderTree; // the FOLDER tree while a search shows its hits
+    bool visited = false; // browse.open ran once: later entries resume the tree
 
     SampleHost* host() const noexcept { return sh.ctx.samples; }
     lib::SampleLibrary& library() const noexcept { return host()->library(); }
@@ -163,6 +177,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // FILTER TYPE = TEXT: the hits as one flat list (or the one message row).
     void search(std::string_view text)
     {
+        if (query.empty())
+            folderTree = treeState();
         query = text;
         nodes.clear();
         focus = -1;
@@ -224,6 +240,50 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         nodes.erase(nodes.begin() + i + 1, end);
     }
 
+    TreeState treeState() const
+    {
+        TreeState t;
+        for (const auto& n : nodes)
+            if (n.folder && n.open)
+                t.open.push_back(n.alias);
+        if (validRow(focus))
+            t.focus = nodes[static_cast<std::size_t>(focus)].alias;
+        return t;
+    }
+
+    // The roots listed afresh, `t`'s folders reopened where they still exist; the focus on its row, else on `fallback`
+    // (clamped). The screen is asked to focus it.
+    void restore(const TreeState& t, int fallback = 0)
+    {
+        roots();
+        for (const auto& alias : t.open)
+            if (const int i = find(alias); i >= 0)
+                expand(i);
+        int f = t.focus.empty() ? -1 : find(t.focus);
+        if (f < 0)
+            f = std::clamp(fallback, 0, std::max(0, static_cast<int>(nodes.size()) - 1));
+        view.focusRow = f;
+        ++view.focusSerial;
+        focusRow(f);
+    }
+
+    // browse.resume: the tree as it was left (the first entry opens down to the track's file, as browse.open).
+    void resume(int track)
+    {
+        if (! visited)
+        {
+            open(track);
+            return;
+        }
+        if (! query.empty()) // TEXT: the hits stay, the focus too
+        {
+            view.focusRow = std::max(0, focus);
+            ++view.focusSerial;
+            return;
+        }
+        restore(treeState(), focus);
+    }
+
     int find(std::string_view alias) const noexcept
     {
         for (std::size_t i = 0; i < nodes.size(); ++i)
@@ -246,6 +306,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // browse.open: the roots, then down to the track's file (LIB-018).
     void open(int track)
     {
+        visited = true;
         roots();
         const std::string path = assignedPath(sh.scene(), track & (base::kTracks - 1));
         int target = -1;
@@ -314,7 +375,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             {
                 query.clear();
                 title.clear();
-                roots();
+                restore(folderTree);
             }
             break;
         case kSort:
@@ -331,6 +392,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                                                 static_cast<float>(std::clamp(v, 0, 127)) / 127.0f);
             if (sh.ctx.settings != nullptr)
                 sh.ctx.settings->set("browse.previewVolume", 0, static_cast<float>(v));
+            break;
+        case kPreviewMonitor: // FILES' preview too: the engine's one preview voice
+            if (sh.ctx.engine != nullptr)
+                sh.ctx.engine->bridge().control(engine::bridge::ControlId::PreviewPhones, 0.0f, v != 0);
+            if (sh.ctx.settings != nullptr)
+                sh.ctx.settings->set("browse.previewMonitor", 0, static_cast<float>(v != 0));
             break;
         case kLoadTo:
             loadTo = std::clamp(v, 0, 2);
@@ -526,7 +593,7 @@ public:
     void set(std::string_view key, std::uint16_t, float value) override
     {
         const int k = index(key);
-        if (k >= 0 && k != kSettings - 1 && part_.host() != nullptr)
+        if (k >= 0 && k != kInfo && part_.host() != nullptr)
             part_.setting(k, static_cast<int>(std::lround(kColumns[static_cast<std::size_t>(k)].clamp(value))));
     }
 
@@ -564,6 +631,12 @@ void registerBrowse(UiRouter& r, Shared& sh)
             return fn(*part, c);
         });
     };
+    on("browse.resume",
+       [](BrowsePart& p, const gui::UiCommand& c)
+       {
+           p.resume(c.a);
+           return true;
+       });
     on("browse.open", [](BrowsePart& p, const gui::UiCommand& c) {
         p.open(c.a);
         return true;

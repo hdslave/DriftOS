@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace engine::mod
@@ -47,6 +48,11 @@ const MotionSet* buildMotion(const model::Scene& scene, int pattern) // rt-ok: m
             d.track = static_cast<std::uint8_t>(t);
             d.dest = spec->id;
             d.stepped = spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool;
+            d.midiRow = static_cast<std::int8_t>(midiMotionRow(d.dest));
+            d.seams = d.midiRow >= 0 && std::adjacent_find(pts.begin(), pts.end(), [](const MotionPoint& a,
+                                                                                      const MotionPoint& b) {
+                                            return a.step == b.step;
+                                        }) != pts.end();
             set->pointStore.push_back(std::move(pts)); // rt-ok: message thread
             d.points = set->pointStore.back();
             set->laneStore.push_back(d); // rt-ok: message thread
@@ -62,6 +68,28 @@ void destroyMotion(const MotionSet* set) noexcept
 {
     delete static_cast<const OwnedMotion*>(set); // rt-ok: message thread
 }
+
+namespace
+{
+// The last seam (two points at one step) in (from, to) of sorted points: its step, else `otherwise`.
+double seamIn(std::span<const MotionPoint> pts, double from, double to, double otherwise) noexcept
+{
+    std::size_t lo = 0, hi = pts.size(); // the first point after `from`
+    while (lo < hi)
+    {
+        const std::size_t mid = (lo + hi) / 2;
+        if (static_cast<double>(pts[mid].step) <= from)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    double at = otherwise;
+    for (std::size_t j = lo; j + 1 < pts.size() && static_cast<double>(pts[j].step) < to; ++j)
+        if (pts[j + 1].step == pts[j].step)
+            at = static_cast<double>(pts[j].step);
+    return at;
+}
+} // namespace
 
 float motionValueAt(const MotionLaneData& lane, double step) noexcept
 {
@@ -140,22 +168,27 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
         slot_ = static_cast<int>(std::floor(steps * kSlotsPerStep));
         // MIDI rows leave with the track's triggers (MidiStage): in a block that holds a pass start (the pattern's wrap,
         // or a switch's boundary ahead of the block start) they take the value at that start, so the step-1 trigger
-        // sends the lane's first value, not the last one of the pass before.
+        // sends the lane's first value, not the last one of the pass before. A seam inside the block (two points at one
+        // step: a frozen pattern's pass start) counts the same way.
         double midiSteps = steps;
+        bool passStart = false;
         {
             const double passQ = len * model::musictime::kQuartersPerStep;
             const double rel = ctx.ppqStart - timing.patternStartPpq, relEnd = ctx.ppqEnd - timing.patternStartPpq;
-            if (rel < 0.0 || relEnd > (std::floor(rel / passQ) + 1.0) * passQ)
+            passStart = rel < 0.0 || relEnd > (std::floor(rel / passQ) + 1.0) * passQ;
+            if (passStart)
                 midiSteps = 0.0;
         }
+        const double stepsEnd = steps + (ctx.ppqEnd - ctx.ppqStart) / model::musictime::kQuartersPerStep;
         for (const auto& lane : set->lanes)
         {
-            if (live(lane.track, lane.dest) || taken(lane.track, lane.dest))
+            if (live(lane.track, lane.dest, timing.scene) || taken(lane.track, lane.dest))
                 continue; // being recorded or taken over: released below, the knob is heard
-            if (const int row = midiMotionRow(lane.dest); row >= 0)
+            if (const int row = lane.midiRow; row >= 0)
             {
                 const auto t = static_cast<std::size_t>(lane.track & (kTracks - 1));
-                const double v = params::spec(lane.dest).fromNormalised(motionValueAt(lane, midiSteps));
+                const double at = lane.seams && ! passStart ? seamIn(lane.points, steps, stepsEnd, steps) : midiSteps;
+                const double v = params::spec(lane.dest).fromNormalised(static_cast<double>(motionValueAt(lane, at)));
                 midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
                 midiMask_[t] |= 1u << row;
                 continue; // sent by the MIDI stage with the track's triggers, never through the matrix
@@ -181,23 +214,24 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
     std::copy_n(next_.begin(), n, pub_.begin());
     count_ = n;
 }
-void MotionPlayer::setLive(int track, params::ParamId dest, bool on) noexcept
+void MotionPlayer::setLive(int track, params::ParamId dest, bool on, int scene) noexcept
 {
     if (track < 0 || track >= kTracks || dest >= kNoDest)
         return;
+    const auto sc = static_cast<std::uint8_t>(scene & (kScenes - 1));
     auto& slots = live_[static_cast<std::size_t>(track)];
     for (auto& d : slots)
-        if (d == dest)
+        if (d.dest == dest && d.scene == sc)
         {
             if (! on)
-                d = kNoDest;
+                d = {};
             return;
         }
     if (on)
         for (auto& d : slots)
-            if (d == kNoDest)
+            if (d.dest == kNoDest)
             {
-                d = dest;
+                d = {dest, sc};
                 return;
             }
 }
@@ -253,21 +287,48 @@ bool MotionPlayer::taken(int track, params::ParamId dest) const noexcept
                        [&](const Taken& t) { return t.dest == dest && t.track == (track & (kTracks - 1)); });
 }
 
-bool MotionPlayer::live(int track, params::ParamId dest) const noexcept
+bool MotionPlayer::live(int track, params::ParamId dest, int scene) const noexcept
 {
     if (dest >= kNoDest)
         return false;
+    const auto sc = static_cast<std::uint8_t>(scene & (kScenes - 1));
     const auto& slots = live_[static_cast<std::size_t>(track & (kTracks - 1))];
-    return std::find(slots.begin(), slots.end(), dest) != slots.end();
+    return std::any_of(slots.begin(), slots.end(), [&](const Live& d) { return d.dest == dest && d.scene == sc; });
 }
 
-void MotionPlayer::exchangeTracks(int a, int b) noexcept
+void MotionPlayer::exchangeTracks(int scene, int a, int b, bool current) noexcept
 {
+    const auto ia = static_cast<std::size_t>(a & (kTracks - 1)), ib = static_cast<std::size_t>(b & (kTracks - 1));
+    const auto sc = static_cast<std::uint8_t>(scene & (kScenes - 1));
+    // A move being recorded rests on the track it moved with, in its scene only (the other scenes' stay).
+    std::array<Live, kMaxLive> fromA {}, fromB {};
+    int na = 0, nb = 0;
+    for (auto& d : live_[ia])
+        if (d.dest != kNoDest && d.scene == sc)
+            fromA[static_cast<std::size_t>(na++)] = std::exchange(d, Live {});
+    for (auto& d : live_[ib])
+        if (d.dest != kNoDest && d.scene == sc)
+            fromB[static_cast<std::size_t>(nb++)] = std::exchange(d, Live {});
+    const auto put = [](std::array<Live, kMaxLive>& slots, const std::array<Live, kMaxLive>& add, int n) {
+        int i = 0;
+        for (auto& d : slots)
+            if (i < n && d.dest == kNoDest)
+                d = add[static_cast<std::size_t>(i++)]; // no room (other scenes' fill it): it plays on
+    };
+    put(live_[ia], fromB, nb);
+    put(live_[ib], fromA, na);
+    if (! current)
+        return;
     for (int i = 0; i < count_; ++i)
     {
         auto& p = pub_[static_cast<std::size_t>(i)];
         p.track = static_cast<std::uint8_t>(exchangedTrack(p.track, a, b));
     }
+    std::swap(midi_[ia], midi_[ib]);
+    std::swap(midiMask_[ia], midiMask_[ib]);
+    for (auto& t : taken_) // a take-over lasts its pass on the track it moved with (one not yet placed: any scene's)
+        if (t.dest != kNoDest && (! t.placed || t.scene == (scene & (kScenes - 1))))
+            t.track = static_cast<std::uint8_t>(exchangedTrack(t.track, a, b));
 }
 
 } // namespace engine::mod

@@ -41,7 +41,7 @@ base::Result<void> writeFileAtomically(const std::string& path, std::span<const 
 }
 
 // ---- StateStore ----
-std::string StateStore::pathOf(const std::string& id) const
+std::string StateStore::fileNameOf(const std::string& id)
 {
     constexpr std::string_view kPrefix = "sha256:";
     constexpr std::size_t kHexDigits = 64;
@@ -50,7 +50,20 @@ std::string StateStore::pathOf(const std::string& id) const
     const std::string hex = id.substr(kPrefix.size());
     if (! std::all_of(hex.begin(), hex.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
         return {};
-    return dir_ + "/" + hex + kStateExt;
+    return hex + kStateExt;
+}
+
+std::string StateStore::pathOf(const std::string& id) const
+{
+    const auto name = fileNameOf(id);
+    return name.empty() ? std::string() : dir_ + "/" + name;
+}
+
+std::string StateStore::locate(const std::string& id) const
+{
+    std::string path;
+    (void) readVerified(id, &path);
+    return path;
 }
 
 std::vector<std::string> StateStore::ids() const
@@ -71,33 +84,51 @@ std::vector<std::string> StateStore::ids() const
 
 base::Result<std::string> StateStore::put(std::span<const std::byte> state) const
 {
+    if (state.size() > kMaxState)
+        return base::Result<std::string>::failure("The plug-in state is too large");
     const std::string id = base::Sha256::contentId(state);
     const std::string path = pathOf(id);
-    std::error_code ec;
-    if (! fs::exists(path, ec)) // the same id already names the same bytes
-    {
-        if (auto r = ensureDir(dir_); ! r)
-            return r.error();
-        if (auto r = writeFileAtomically(path, state); ! r)
-            return r.error();
-    }
-    if (pending_ != nullptr)
-        pending_->try_emplace(id, state.begin(), state.end());
+    if (const auto bytes = base::os::readFile(path, kMaxState);
+        bytes && std::ranges::equal(bytes.value(), state))
+        return id;
+    if (auto r = ensureDir(dir_); ! r)
+        return r.error();
+    if (auto r = writeFileAtomically(path, state); ! r)
+        return r.error();
     return id;
 }
 
-base::Result<std::vector<std::byte>> StateStore::get(const std::string& id) const
+base::Result<std::vector<std::byte>> StateStore::get(const std::string& id) const { return readVerified(id, nullptr); }
+
+base::Result<std::vector<std::byte>> StateStore::readVerified(const std::string& id, std::string* found) const
 {
     using R = base::Result<std::vector<std::byte>>;
-    const std::string path = pathOf(id);
-    if (path.empty())
+    const auto name = fileNameOf(id);
+    if (name.empty())
         return R::failure("The plug-in state is missing", "malformed id " + id);
-    auto bytes = base::os::readFile(path, kMaxState);
-    if (! bytes)
+    std::string damaged;
+    const auto read = [&](const std::string& d) -> R
+    {
+        const auto path = d + "/" + name;
+        auto bytes = base::os::readFile(path, kMaxState);
+        if (bytes && base::Sha256::contentId(bytes.value()) == id)
+        {
+            if (found != nullptr)
+                *found = path;
+            return bytes;
+        }
+        std::error_code ec;
+        if (damaged.empty() && (bytes || fs::exists(path, ec)))
+            damaged = path;
         return R::failure("The plug-in state is missing", path);
-    if (base::Sha256::contentId(bytes.value()) != id)
-        return R::failure("The plug-in state is damaged", path);
-    return bytes;
+    };
+    auto first = read(dir_);
+    if (first)
+        return first;
+    for (const auto& d : readAlso_)
+        if (auto bytes = read(d); bytes)
+            return bytes;
+    return damaged.empty() ? std::move(first) : R::failure("The plug-in state is damaged", std::move(damaged));
 }
 
 base::Result<std::string> StateStore::save(Instance& inst) const

@@ -63,14 +63,13 @@ void channelStrip(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m
     const bool output = m.variant == ChannelStripModel::Variant::Output;
     if (classic)
     {
-        const auto layout = ChannelStrip::mixerLayout(m.track, true, m.showHold);
-        const float cx = layout.strip.x + layout.strip.w / 2;
+        const auto well = ChannelStrip::classicWell(m.track, m.showHold);
+        const float cx = well.x + well.w / 2;
         constexpr float r = 13.4f;
         arcDot(dl, p, cx, 193.6f, r, m.send01, m.liveSend01, 6);
         arcDot(dl, p, cx, 235.2f, r, 0.5f + 0.5f * m.pan, 0.5f + 0.5f * m.livePan, 6);
         // The well and the fader pointer of Meter::drawClassicMixerBars: the mark spans the two bars, left of the
         // pointer (6.4 lpx).
-        const RectF well {layout.strip.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h};
         const float inset = Meter::kClassicFaderInset, travel = well.h - 2 * inset, pad = Meter::kClassicPadding;
         const auto y = [&](float v) { return well.bottom() - inset - std::clamp(v, 0.0f, 1.0f) * travel; };
         faderMark(dl, p, well.x + pad, well.w - 2 * pad - 6.4f, y(m.volume01), y(m.liveVolume01));

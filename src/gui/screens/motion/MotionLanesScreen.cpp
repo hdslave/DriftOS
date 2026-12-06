@@ -65,10 +65,10 @@ public:
 
         header_.format("TRACK %d", t);
         dl.fill({16, 152, 104, 48}, colour, tk::radiusS);
-        dl.text(68, 176, Align::Centre, TextStyleId::Label, p.onAccent, header_.view());
-        dl.text(136, 176, Align::Left, TextStyleId::Title, p.text1, "RECORDED MOTION");
+        dl.text(68, CapMid{176}, Align::Centre, TextStyleId::Label, p.onAccent, header_.view());
+        dl.text(136, CapMid{176}, Align::Left, TextStyleId::Title, p.text1, "RECORDED MOTION");
         info_.format("SCENE %02d \xC2\xB7 PATTERN %02d \xC2\xB7 %d STEPS", st.scene, st.pattern, length_);
-        dl.text(520, 176, Align::Left, TextStyleId::Caption, p.text2, info_.view());
+        dl.text(520, CapMid{176}, Align::Left, TextStyleId::Caption, p.text2, info_.view());
         const bool rec = trackFlag(h, "track.motionRec", t);
         Toggle::draw(dl, ctx, kRecToggle, {{}, rec, false, false, focus_ == kRecItem, p.rec});
         dl.text(kRecToggle.x + kRecToggle.w / 2, kRecToggle.y + 26, Align::Centre, TextStyleId::Label, p.text1,
@@ -89,7 +89,7 @@ public:
         {
             const int last = std::min(static_cast<int>(rows.size()), top_ + kVisibleRows);
             scroll_.format("%d\xE2\x80\x93%d / %zu", top_ + 1, last, rows.size());
-            dl.text(1040, 176, Align::Right, TextStyleId::Caption, p.text3, scroll_.view());
+            dl.text(1040, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, scroll_.view());
         }
         Button::draw(dl, ctx, kClearAll,
                      {"CLEAR ALL", ButtonStyle::Destructive, rows.empty(), false, focus_ == clearAllItem()});

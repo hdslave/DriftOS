@@ -7,10 +7,19 @@
 
 #include "gui/core/Columns.h"
 #include "gui/core/Shell.h"
+#include "gui/render/Damage.h"
+#include "gui/render/GlyphAtlas.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/utility/SettingsColumns.h"
 #include "params/Params.h"
 #include "snapshot/Snapshot.h"
+#include "snapshot/TextAudit.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <array>
+#include <cstdio>
+#include <cstdlib>
 
 #include <map>
 #include <memory>
@@ -65,9 +74,37 @@ public:
         v = it->second;
         return true;
     }
-    std::uint32_t liveSerial() const override { return liveChanges; }
+    // liveChanges moves every key's serial; liveChangesOf[key] that key's alone at every scope; liveChangesAt[{key,
+    // scope}] that key's at one scope (and, as in the app, the key's and the whole one).
+    std::uint32_t liveSerial() const override
+    {
+        std::uint32_t sum = liveChanges;
+        for (const auto& [key, n] : liveChangesOf)
+            sum += n;
+        for (const auto& [at, n] : liveChangesAt)
+            sum += n;
+        return sum;
+    }
+    std::uint32_t liveSerialOf(std::string_view key) const override
+    {
+        const auto it = liveChangesOf.find(key);
+        std::uint32_t sum = liveChanges + (it != liveChangesOf.end() ? it->second : 0u);
+        for (const auto& [at, n] : liveChangesAt)
+            if (at.first == key)
+                sum += n;
+        return sum;
+    }
+    std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override
+    {
+        const auto of = liveChangesOf.find(key);
+        const auto at = liveChangesAt.find({std::string(key), scope});
+        return liveChanges + (of != liveChangesOf.end() ? of->second : 0u) +
+               (at != liveChangesAt.end() ? at->second : 0u);
+    }
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;
+    std::map<std::string, std::uint32_t, std::less<>> liveChangesOf;
+    std::map<std::pair<std::string, std::uint16_t>, std::uint32_t> liveChangesAt;
 
 private:
     static std::uint16_t scopeOf(const params::ParamSpec& p, std::uint16_t scope) noexcept
@@ -111,6 +148,108 @@ inline void homeTracks(gui::UiState& s)
     }
 }
 
+// Layout work's wider measure (TextAudit.h): with SNAPSHOT_TEXT_AUDIT=<file> in the environment every frame a
+// ShellFixture settles is measured into <file>, each distinct text once, with the test that drew it, and the texts
+// that meet in a frame into <file>.pairs. And with
+// SNAPSHOT_TEXT_AUDIT_THEME=<THEME's value> (0 DARK … 3 SP-16 CLASSIC) those frames are drawn in that theme, whatever
+// the test set: against() then compares nothing and writes no frame, and checks of a test's own on a theme's look
+// may fail, which such a run does not look at.
+class SuiteTextAudit
+{
+public:
+    static SuiteTextAudit* get()
+    {
+        static SuiteTextAudit audit;
+        return audit.file_ != nullptr ? &audit : nullptr;
+    }
+    bool forcesSkin() const noexcept { return forced_; }
+    gui::theme::Skin skin() const noexcept { return skin_; }
+    void frame(std::string_view screen, const gui::DrawList& dl)
+    {
+        const auto test = Catch::getResultCapture().getCurrentTestName();
+        textaudit::rows(file_, atlas_, screen, dl, test, &seen_);
+        std::fflush(file_);
+        if (pairs_ != nullptr)
+        {
+            textaudit::pairs(pairs_, atlas_, screen, dl, test, &seen_);
+            std::fflush(pairs_);
+        }
+    }
+
+private:
+    SuiteTextAudit()
+    {
+        const char* path = std::getenv("SNAPSHOT_TEXT_AUDIT");
+        std::string error;
+        if (path == nullptr || ! atlas_.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", textaudit::kScale, error))
+            return;
+        if (const char* theme = std::getenv("SNAPSHOT_TEXT_AUDIT_THEME"))
+        {
+            forced_ = true;
+            skin_ = gui::theme::skinFromPreference(static_cast<float>(std::atoi(theme)));
+        }
+        file_ = std::fopen(path, "w");
+        if (file_ == nullptr)
+            return;
+        textaudit::header(file_);
+        pairs_ = std::fopen((std::string(path) + ".pairs").c_str(), "w"); // the texts that meet, beside it
+        if (pairs_ != nullptr)
+            textaudit::pairsHeader(pairs_);
+    }
+    ~SuiteTextAudit()
+    {
+        if (file_ != nullptr)
+            std::fclose(file_);
+        if (pairs_ != nullptr)
+            std::fclose(pairs_);
+    }
+    std::FILE* file_ = nullptr;
+    std::FILE* pairs_ = nullptr;
+    gui::GlyphAtlas atlas_;
+    std::unordered_set<std::string> seen_;
+    bool forced_ = false;
+    gui::theme::Skin skin_ = gui::theme::Skin::Dark;
+};
+
+// The scrolling names of a frame built at ×0.625 (the unit's panel): how many it draws, how many the GPU backend may
+// keep on top of its stored screen (gui::marqueesOnTop, with the frame's own bounds: all of them or none), and whether
+// an outline drawn after a name surrounds it (a selected tile's, a focused card's).
+struct NamesOnTop
+{
+    std::size_t names = 0, onTop = 0;
+    bool outlined = false;
+};
+inline NamesOnTop namesOnTop(const gui::DrawList& dl)
+{
+    static const auto atlas = []
+    {
+        auto a = std::make_unique<gui::GlyphAtlas>();
+        std::string error;
+        REQUIRE(a->loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", 0.625f, error));
+        return a;
+    }();
+    gui::FrameDiff diff(atlas.get());
+    gui::DamageTracker damage;
+    diff.diff(dl, damage);
+    const auto bounds = diff.commandBounds();
+    const auto commands = dl.commands();
+    NamesOnTop out;
+    for (std::size_t i = 0; i < commands.size(); ++i)
+    {
+        if (! commands[i].marquee)
+            continue;
+        ++out.names;
+        for (std::size_t j = i + 1; j < commands.size(); ++j)
+            out.outlined |= commands[j].op == gui::DrawCmd::Op::Stroke && bounds[j].x <= bounds[i].x &&
+                            bounds[j].y <= bounds[i].y && bounds[j].right() >= bounds[i].right() &&
+                            bounds[j].bottom() >= bounds[i].bottom();
+    }
+    std::array<std::size_t, gui::kMaxMarqueesOnTop> indices{}; // the renderer's own room
+    long pixels = 0;
+    out.onTop = gui::marqueesOnTop(dl, bounds, 0.625f, indices, pixels);
+    return out;
+}
+
 struct ShellFixture
 {
     gui::ScreenRegistry screens;
@@ -150,12 +289,17 @@ struct ShellFixture
     ShellFixture& operator= (const ShellFixture&) = delete;
     gui::DrawList& settle(int frames = 2)
     {
+        auto* audit = SuiteTextAudit::get();
+        if (audit != nullptr && audit->forcesSkin())
+            shell->state().skin = audit->skin();
         for (int i = 0; i < frames; ++i)
         {
             now += 1000;
             dl.clear();
             shell->frame(dl, now);
         }
+        if (audit != nullptr)
+            audit->frame(shell->current().id, dl);
         return dl;
     }
     // Renders the settled frame and compares it with golden `name`; true = pixel-identical.
@@ -166,6 +310,8 @@ struct ShellFixture
         if (! loadGolden(name, golden, error))
             return Diff {-1, 0, 0, -1, -1};
         const auto& mine = settle();
+        if (const auto* audit = SuiteTextAudit::get(); audit != nullptr && audit->forcesSkin())
+            return Diff {}; // drawn in the audit's theme: there is no reference for it, and none is written
         const auto d = compare(render(golden), render(mine), name);
         if (! d.same())
             writeDl(mine, std::string(APP_ARTIFACT_DIR) + "/" + std::string(name) + "-v2.dl");

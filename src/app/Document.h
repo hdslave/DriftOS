@@ -11,18 +11,29 @@
 // project's chunks are taken: what lives beside the project (the PLUGIN tracks' plug-in states,
 // app/PluginHost::saveFor) is written and its ids recorded, so the chunks of this save name them. When the hook fails,
 // so does the save, with its reason, before the project is written. A failed save into a bundle that was not there
-// before removes what the hook wrote into it.
+// before removes what the hook wrote into it. Then the companions hook names the files a folder of the bundle holds for
+// this project (plugins/), which the save rebuilds from them.
+//
+// SAVE and SAVE AS from the PROJECT screen run in the background (saveInBackground): the hook, the dirty chunks and a
+// snapshot of the project are taken on the UI thread, and a worker writes the bundle and the resume copy while the UI
+// keeps running (the SAVING popup, the POWER key). frame() finishes it: the bundle written becomes the document's file
+// (SAVE AS, the first SAVE; a failed save leaves the open one), the snapshot's state becomes the clean one (edits made
+// meanwhile stay unsaved), and the completion runs on the UI thread. Every other call that touches the files (open,
+// another save, create, shutdown, standby, a file operation) first waits for a save in flight.
 #pragma once
 
 #include "base/Result.h"
+#include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
 #include "services/store/Autosave.h"
+#include "services/store/Bundle.h"
 #include "services/store/Resume.h"
 
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,6 +60,19 @@ public:
     void frame(double nowMs, bool playing);
     // Saves the changed chunks to the bundle (a new project: Projects/<name>.sixteen, a free name).
     base::Result<void> save();
+    // save() (`bundle` empty) or saveAs(`bundle`) with the writing on a worker; `done` runs on the UI thread, at once
+    // when the save cannot start (read-only, the before-save hook failed), else from a later frame().
+    using SaveDone = std::function<void(base::Result<void>)>;
+    struct UsbVolume
+    {
+        std::filesystem::path directory;
+        std::optional<base::os::OpenDirectory::Identity> identity;
+    };
+    void saveInBackground(const std::filesystem::path& bundle, SaveDone done,
+                          std::optional<UsbVolume> volume = {});
+    bool saving() const noexcept { return job_ != nullptr; }
+    // Finishes a save in flight here (its completion runs).
+    void waitForSave();
     base::Result<void> open(const std::filesystem::path& bundle);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
@@ -68,9 +92,14 @@ public:
     base::Result<void> prepareStandby();
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
+    // The companions hook (empty: none): what lives in a folder of the bundle beside the chunks (app/PluginHost:
+    // plugins/, the states the project names). Runs with the snapshot and its open bundle on the save worker.
+    using Companions = std::function<services::store::Folder(const model::Project&, const std::filesystem::path&)>;
+    void setCompanions(Companions hook) { companions_ = std::move(hook); }
 
     edit::CommandBus& bus() noexcept { return bus_; }
     const std::filesystem::path& bundle() const noexcept { return bundle_; }
+    bool isCurrentBundle(const std::filesystem::path& bundle) const;
     const std::string& name() const noexcept { return name_; }
     bool readOnly() const noexcept { return readOnly_; }
     std::string describe() const;
@@ -79,19 +108,30 @@ public:
     std::filesystem::path systemDir() const { return config_.dataDir / "System"; }
 
 private:
-    void target(std::filesystem::path bundle);
+    struct SaveJob;
+    void target(std::filesystem::path bundle, std::optional<UsbVolume> volume = {}, std::string manifest = {});
+    std::optional<UsbVolume> externalVolume(const std::filesystem::path& bundle, bool available) const;
+    base::Result<base::os::OpenDirectory> openUsbProject() const;
+    // The UI-thread half of a save: the hook, the chunks, the snapshot (into job_). `as`: SAVE AS to `bundle`.
+    base::Result<void> prepareSave(const std::filesystem::path& bundle, bool as,
+                                   std::optional<UsbVolume> volume = {});
+    base::Result<void> finishSave(bool notify);
 
     Config config_;
     edit::CommandBus bus_;
     services::store::Resume resume_;
     services::store::Autosave autosave_;
     std::filesystem::path bundle_;
+    std::optional<UsbVolume> usbVolume_;
+    std::string usbManifest_;
     std::string name_ = "Untitled";
     services::store::Selection selection_ {};
     bool readOnly_ = false;
     bool fileEditInProgress_ = false;
     BeforeSave beforeSave_;
+    Companions companions_;
     double startedMs_ = 0;
     bool settled_ = false;
+    std::unique_ptr<SaveJob> job_;
 };
 } // namespace app

@@ -51,6 +51,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     perf_.setSequencer(&sequencer_);
     sources_.prepare(fs, kBlockFrames);
     sources_.setContext(&ctx_);
+    sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE4, as the MIDI stage holds them
     stretch_.prepare(fs, kBlockFrames); // the selected backend's 16 stretchers (allocates)
     for (int t = 0; t < kTracks; ++t)
         sources_.sample(t).voice().attachStretch(&stretch_, t);
@@ -71,6 +72,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     ribbon_.prepare(fs);
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
+    fx_.setSleepWhenSilent(config.fxSleep);
     fx_.prepare(fs, kBlockFrames);
     xyFx_.build(::fx::EffectRegistry::builtin()); // XY FX (freesp16): its own Master processors
     xyFx_.prepare(fs, kBlockFrames);
@@ -80,6 +82,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     slots_.attach(&sources_, &fx_, &mixer_);
     outputs_.prepare(fs);
     outputs_.setTopology(config.topology);
+    directPresent_ = config.topology.direct;
     afs_.prepare(fs);
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
     afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames);
@@ -129,6 +132,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         sequencer_.setTrackProbability(s, t, tr.probability);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
         outputs_.set(mix::RoutingParam::OutAssign, ts, tr.outAssign);
+        outputs_.set(mix::RoutingParam::DirectAssign, ts, tr.directOut);
         outputs_.set(mix::RoutingParam::ThruBypass, ts, tr.thruBypass ? 1.0f : 0.0f);
         playback_.at(s, t) = tr.playback;
         midi_.setTrack(s, t, tr.midi);
@@ -180,7 +184,12 @@ void Engine::activateScene(int s) noexcept
         sources_.sample(t).voice().setWaveTable(waveTables_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     }
     for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
-        sources_.setInstrument(t, instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)], true);
+    {
+        auto* next = instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
+        if (auto* old = sources_.instrument(t); old != nullptr && old != next)
+            midi_.leaveInstrument(t, *old); // a keyboard's sustain pedal is lifted on the one being left
+        sources_.setInstrument(t, next, true);
+    }
     for (int sl = 0; sl < fxbank::kFxSlots; ++sl) // PLUGIN slots: this scene's hosted effects (the others let go)
         fx_.setPlugin(sl, fxPlugins_[static_cast<std::size_t>(s)][static_cast<std::size_t>(sl)]);
     if (((installedScenes_ >> s) & 1u) != 0)
@@ -339,6 +348,7 @@ void Engine::exchangeTracks(int s, int a, int b) noexcept
     b &= kTracks - 1;
     if (a == b)
         return;
+    events_.exchanged(); // what the stages push from here on names the tracks as they are after it
     const auto sc = static_cast<std::size_t>(s);
     const auto ia = static_cast<std::size_t>(a), ib = static_cast<std::size_t>(b);
     // Pointers with their references: exchanged as they are (no retain / release, nothing retired). The image
@@ -396,6 +406,17 @@ void Engine::process(const AudioIO& io) noexcept
     framesOut_ += io.frames > 0 ? io.frames : 0;
     const int numIn = std::min(io.numIn, kInputs);
     const int numOut = std::min(io.numOut, kOutputs);
+    std::uint8_t direct = 0;
+    for (int c = 0; io.out != nullptr && c < kDirectChannels && kDirectFirst + c < numOut; ++c)
+        if (io.out[kDirectFirst + c] != nullptr)
+            direct = static_cast<std::uint8_t>(direct | (1u << c));
+    if (direct != directPresent_)
+    {
+        directPresent_ = direct;
+        auto topology = config_.topology;
+        topology.direct = direct;
+        outputs_.setTopology(topology);
+    }
     constexpr int fsPort = 2 * static_cast<int>(OutPort::FilterSend);
     filterSendPort_ =
         io.out != nullptr && numOut > fsPort + 1 && io.out[fsPort] != nullptr && io.out[fsPort + 1] != nullptr;
@@ -404,11 +425,11 @@ void Engine::process(const AudioIO& io) noexcept
     {
         // A whole block that starts on both block boundaries (the unit's 64-frame periods always do) is written by
         // stepTaps straight into the device's buffers, with no copy through outBlock_. n and the frames are the same.
-        bool direct = false;
+        bool directCopy = false;
         if (outPos_ == kBlockFrames)
         {
-            direct = inFill_ == 0 && io.frames - done >= kBlockFrames && io.out != nullptr;
-            if (direct)
+            directCopy = inFill_ == 0 && io.frames - done >= kBlockFrames && io.out != nullptr;
+            if (directCopy)
                 for (int c = 0; c < numOut; ++c)
                     directOut_[static_cast<std::size_t>(c)] = io.out[c] != nullptr ? io.out[c] + done : nullptr;
             processBlock();
@@ -417,7 +438,7 @@ void Engine::process(const AudioIO& io) noexcept
         }
         const int n = std::min(io.frames - done, std::min(kBlockFrames - outPos_, kBlockFrames - inFill_));
         // Outputs: the frames of the current engine block not handed out yet.
-        for (int c = 0; c < numOut && ! direct; ++c)
+        for (int c = 0; c < numOut && ! directCopy; ++c)
         {
             float* dst = io.out[c];
             if (dst == nullptr)
@@ -480,6 +501,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
     feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
+    feedAcc_.runStartPpq = sequencer_.runStart();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
         const auto& a = midi_.clock().anchor();
@@ -506,6 +528,8 @@ void Engine::publishFeed() noexcept
     const auto row = arranger_.playing();
     feedAcc_.arrangerRow = row.row;
     feedAcc_.arrangerRemaining = row.remaining;
+    feedAcc_.chainActive = chain_.active();
+    feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
     feedAcc_.blocks = ctx_.blockIndex;
     feedAcc_.afsOver = afs_.overLevel();
     feedAcc_.afsLatency = afs_.measuredLatency();
@@ -618,6 +642,16 @@ void Engine::stepTransport() noexcept
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     transport_.process(ctx_, b);
+    if (ctx_.hardStopThisBlock)
+    {
+        // Fade the voices already sounding and cancel deferred starts before routing this block's notes.
+        for (int t = 0; t < kTracks; ++t)
+        {
+            sources_.sample(t).stopPlayback(false);
+            router_.trackSilent(t);
+        }
+        fx_.silenceAndClear();
+    }
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());
@@ -628,12 +662,23 @@ void Engine::stepTransport() noexcept
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
         activateScene(b.timing.scene);
-    // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes).
+    // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes). At a
+    // switch the old pattern's steps before its frame are routed after this (stepProducers): the mixer and the FX
+    // locks (stepModulation) end their latches at the switch frame, after those steps, also in the block a start
+    // (CONTINUE) plays the old pattern's last steps in. Those steps' ratchet repeats after it do not latch the mixer
+    // again (the FX locks ignore repeats).
     const bool otherPattern = r.switched && (r.sceneChanged || switcher_.previous().pattern != switcher_.state().pattern);
-    if (ctx_.startedThisBlock || ctx_.stoppedThisBlock || otherPattern)
+    if (ctx_.startedThisBlock || ctx_.stoppedThisBlock)
     {
-        mixer_.releaseHolds(ctx_.startedThisBlock || ctx_.stoppedThisBlock ? 0 : r.frame);
+        mixer_.releaseHolds(0);
         fx_.releaseLatches();
+    }
+    if (otherPattern)
+    {
+        mixer_.releaseHoldsAt(r.frame);
+        fxReleaseAt_ = r.frame;
+        perf_.retrig.endLatchesAt(r.frame, std::uint64_t {1} << mix::kLockVolume | std::uint64_t {1} << mix::kLockPan |
+                                               std::uint64_t {1} << mix::kLockSend | std::uint64_t {1} << mix::kLockMute);
     }
     if (r.latched) // mute latch: the mutes of the scene that plays from r.frame (the model follows the event)
         landMutes(r, b.timing.scene);
@@ -687,6 +732,7 @@ std::uint16_t Engine::stepProducers() noexcept
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
     router_.process();
+    mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     stepMidiFx();
     perf_.afterRouter(router_);
     ribbon_.observe(router_.blockEvents(), pads);
@@ -706,7 +752,8 @@ void Engine::stepModulation() noexcept
             lfos_.params(b.timing.scene, t).useAftertouchMappings)
             aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks | (1u << t));
     ribbon_.publishPadMappings(matrix_, pressure_.held(), aftertouchTracks, pressure_.mappingTimes());
-    seq::applyFxLocks(router_, fx_);
+    seq::applyFxLocks(router_, fx_, fxReleaseAt_);
+    fxReleaseAt_ = -1;
     matrix_.applyBlock(fx_, modSink_);
 }
 
@@ -737,6 +784,7 @@ void Engine::stepTracks() noexcept
 {
     auto& b = *b_;
     b.auxActive = false; // the aux writers of this block (preview, metronome) start from nothing
+    b.phonesAuxActive = false;
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
@@ -749,6 +797,8 @@ void Engine::stepTracks() noexcept
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
     fx_.fillHooks(hooks_);
+    // Tracks on a direct output leave the main bus (faded) for it (step 12).
+    mixer_.setMainExcluded(outputs_.directTracks());
     // The analog filter (step 9 to 13): its ports this block, its track point around that track's inserts.
     using model::input::kInReturnL, model::input::kInReturnR;
     const auto control = fx_.analogFilterControls();
@@ -775,7 +825,14 @@ void Engine::stepMaster() noexcept
 {
     auto& b = *b_;
     outputs_.monitor(b, mixer_);
-    if (preview_.active()) // the preview clears aux: before the click, which adds to it
+    // PREVIEW MONITOR = HEADPHONES: the headphones' own bus; with no headphone port (the desktop), MAIN as MASTER.
+    if (preview_.active() && previewPhonesOnly_ && outputs_.hasPhones())
+    {
+        b.phonesAux.clear();
+        preview_.render(b.phonesAux.l, b.phonesAux.r);
+        b.phonesAuxActive = true;
+    }
+    else if (preview_.active()) // the preview clears aux: before the click, which adds to it
     {
         if (! b.auxActive)
             b.aux.clear();

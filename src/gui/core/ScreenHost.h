@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -43,6 +44,20 @@ public:
     virtual void setLock(std::string_view key, std::uint16_t scope, int step, float value)
     {
         (void) key, (void) scope, (void) step, (void) value;
+    }
+    struct LockEdit
+    {
+        std::string_view key;
+        int step = 0; // 1–64
+        float value = 0.0f;
+    };
+    // Writes one or more step locks at `scope` as a single coalescing edit; a nonzero `gesture` merges subsequent
+    // ticks of the same continuous touch gesture into one undo step even across axes.
+    virtual void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0)
+    {
+        (void) gesture;
+        for (const auto& e : edits)
+            setLock(e.key, scope, e.step, e.value);
     }
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
     void turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps, const ColumnSpec&,
@@ -90,6 +105,20 @@ public:
         return false;
     }
     virtual std::uint32_t liveSerial() const { return 0; }
+    // The same for one key: it changes whenever that key's live value may have changed (a screen that shows a few keys
+    // redraws for those only). A source that cannot tell its keys apart counts every change (the default).
+    virtual std::uint32_t liveSerialOf(std::string_view key) const
+    {
+        (void) key;
+        return liveSerial();
+    }
+    // The same for one key at one scope: it changes whenever that key's live value there may have changed (HOME's
+    // strip redraws for the selected track's only). A source that cannot tell scopes apart counts the key's (default).
+    virtual std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const
+    {
+        (void) scope;
+        return liveSerialOf(key);
+    }
     // MOTION RECORD (the M badges): the lane key `key` records into on the scope's track (the catalogue key, an FX
     // knob's fx1.p3 …), empty = none; and the recorded lane under it in the current pattern: its index in the track's
     // lanes (UiCommand motion.open's b), -1 = none, with `mark` = 1 ON, 2 OFF, 3 a move records it now, 4 taken over.
@@ -136,6 +165,7 @@ public:
     virtual const EngineFeeds& feeds() const = 0;
     virtual ParamSource& values() = 0;
     virtual const ScreenSpec& current() const = 0;
+    virtual bool popupOpen() const { return false; }
 
     // Popups and feedback (v1 ShellApi; popups-and-feedback.md). open(id) also presents a registered popup. The
     // defaults show nothing (a host without a popup stack); the Shell implements them.

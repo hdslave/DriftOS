@@ -334,7 +334,7 @@ private:
                 ctx_.host->values().set("browse.preview", 0, on ? 0.0f : 1.0f);
                 folder(path, root, readOnly);
             }});
-            actions.push_back({"PREVIEW VOLUME", [this] { ctx_.host->open("browse.setting"); }});
+            actions.push_back({"PREVIEW SETTING", [this] { ctx_.host->open("browse.setting"); }}); // VOLUME, MONITOR
         }
         actions.push_back({"DISK SPACE", [this, path] {
             std::error_code ec;

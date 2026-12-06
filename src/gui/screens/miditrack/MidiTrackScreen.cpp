@@ -12,6 +12,8 @@
 //     Rotary: the card focus; push toggles ACTIVE; SHIFT + push (or a second tap) opens the CC NUMBER list (the popup
 //     over the card's number parameter, e.g. `midi.cc1.p3.cc`; miditrack/Commands.md); SHIFT + turn on a column steps that card's CC
 //     number.
+//     A PLUGIN track has the same screen for its steps' notes: NOTE, LENGTH and NOTE2–4. Its VELOCITY knob is blank:
+//     a PLUGIN step plays at its own velocity (the track's VELOCITY is what a MIDI track sends).
 // The popups SELECT CH, BANK SELECT and PROG CHANGE that TRACK MENU's MIDI cards open belong to the popup stack.
 #include "gui/core/Columns.h"
 #include "gui/core/Layout.h"
@@ -37,12 +39,15 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr int kCards = base::kKnobs;
-constexpr int kAs1 = 3; // trackMode: Instrument (TORAIZ AS-1)
+constexpr int kAs1 = 3;    // trackMode: Instrument (TORAIZ AS-1)
+constexpr int kPlugin = 4; // trackMode: PLUGIN
 constexpr int kChordNotes = base::kMidiNotesPerStep;
 
 constexpr StripSpec kNoteStrip {"NOTE",
                                 {"midi.note", "midi.velocity", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr StripSpec kAs1NoteStrip {"NOTE", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
+constexpr StripSpec kPluginNoteStrip {"NOTE",
+                                      {"midi.note", "", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr StripSpec kCc1Strip {
     "CC1", {"midi.pitchBend", "midi.aftertouch", "midi.cc1.p3", "midi.cc1.p4", "midi.cc1.p5", "midi.cc1.p6"}};
 constexpr StripSpec kCc2Strip {
@@ -118,11 +123,11 @@ public:
     {
         if (host_ == nullptr)
             return;
-        if (const bool as1Track = as1(); ! bound_ || as1Track != as1Bound_)
+        if (const int mode = trackMode(*host_, host_->state().selectedTrack); ! bound_ || mode != boundMode_)
         {
-            host_->bindStrip(as1Track ? &kAs1NoteStrip : &kNoteStrip);
+            host_->bindStrip(mode == kAs1 ? &kAs1NoteStrip : (mode == kPlugin ? &kPluginNoteStrip : &kNoteStrip));
             bound_ = true;
-            as1Bound_ = as1Track;
+            boundMode_ = mode;
         }
         PianoKeyboard::draw(dl, ctx, model());
     }
@@ -160,7 +165,8 @@ private:
     bool as1() const { return trackMode(*host_, host_->state().selectedTrack) == kAs1; }
     ScreenHost* host_;
     mutable int window_ = -1;
-    mutable bool bound_ = false, as1Bound_ = false;
+    mutable bool bound_ = false;
+    mutable int boundMode_ = -1;
 };
 
 // ---- MIDI CC1 / CC2 -------------------------------------------------------------------------------------------------

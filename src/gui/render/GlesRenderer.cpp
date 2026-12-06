@@ -1,6 +1,5 @@
 #include "gui/render/GlesRenderer.h"
 
-#include "base/Limits.h"
 #include "base/os/Time.h"
 #include "gui/render/GlyphAtlas.h"
 #include "hal/Display.h"
@@ -290,38 +289,10 @@ private:
         return prepareMarquees(list);
     }
 
+    // Compositing the names last is only safe when no later static painter can cover them (gui::marqueesOnTop).
     bool prepareMarquees(const DrawList& list)
     {
-        marqueeCount_ = 0;
-        marqueePixels_ = 0;
-        const auto commands = list.commands();
-        const auto bounds = damage_.commandBounds();
-        const auto scale = atlas_.scale();
-        // Damage bounds already include one canvas pixel. Allow one full surface pixel for shape quads.
-        const float pad = std::max(0.0f, 1.0f - scale);
-        for (std::size_t i = 0; i < commands.size(); ++i)
-        {
-            if (! commands[i].marquee)
-                continue;
-            if (marqueeCount_ == marqueeIndices_.size())
-                return false;
-            const auto& ink = bounds[i];
-            const auto& clip = commands[i].textClip;
-            // The horizontal clip snaps exactly to pixel edges. Test the first and last sample centres.
-            const float left = std::round(clip.left * scale) + 0.5f;
-            const float right = std::round(clip.right * scale) - 0.5f;
-            const float top = ink.y * scale - pad, bottom = ink.bottom() * scale + pad;
-            // Compositing the names last is only safe when no later static painter can cover them.
-            for (std::size_t j = i + 1; j < commands.size(); ++j)
-            {
-                const auto& b = bounds[j];
-                if (! commands[j].marquee && left <= b.right() * scale + pad && right >= b.x * scale - pad &&
-                    top <= b.bottom() * scale + pad && bottom >= b.y * scale - pad)
-                    return false;
-            }
-            marqueeIndices_[marqueeCount_++] = i;
-            marqueePixels_ += static_cast<long>(std::ceil(ink.w * scale)) * static_cast<long>(std::ceil(ink.h * scale));
-        }
+        marqueeCount_ = marqueesOnTop(list, damage_.commandBounds(), atlas_.scale(), marqueeIndices_, marqueePixels_);
         return marqueeCount_ != 0;
     }
 
@@ -710,7 +681,7 @@ private:
     unsigned backingFbo_ = 0, backingTex_ = 0, copyProgram_ = 0;
     bool backingTried_ = false, marqueeChecked_ = false;
     Backing backing_ = Backing::None;
-    std::array<std::size_t, base::kTracks + 2> marqueeIndices_{};
+    std::array<std::size_t, kMaxMarqueesOnTop> marqueeIndices_{};
     std::size_t marqueeCount_ = 0;
     long marqueePixels_ = 0;
     unsigned steadyScrollFrames_ = 0;

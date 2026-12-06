@@ -2,6 +2,7 @@
 
 #include "base/Sha256.h"
 #include "model/LfoLaw.h"
+#include "params/Params.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/TristanSidecar.h"
 #include "services/store/ModelCodec.h"
@@ -20,12 +21,8 @@ using Bytes = std::vector<std::byte>;
 
 constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1";
 
-Result<std::string> stockFingerprint(const Node& tree, bool legacySwing = false)
+Result<std::string> stockFingerprint(const Node& tree, model::Project& project, bool legacySwing = false)
 {
-    auto read = importTree(tree);
-    if (! read)
-        return read.error();
-    auto& project = *read.value().project;
     project.origin = {}; // importer version and the file name are not stock project fields
     // The hash keeps the reading the earlier sidecars were written with: a track insert's "Reverb" as REVERB (the
     // importer now reads it as PLATE REVERB, and nothing else in a stock project becomes a plate).
@@ -135,17 +132,52 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         to.playback.grain = from.playback.grain;
         to.playback.wave = from.playback.wave;
     }
-    if (from.lfo.destination.starts_with("playback.grain.") || // a GRAIN or WAVE knob has no stock LFO destination id
-        from.lfo.destination.starts_with("playback.wave."))
+    if (const auto* spec = params::find(from.lfo.destination);
+        spec != nullptr && spec->has(params::kLfoTarget) && ! lfoId(from))
         to.lfo.destination = from.lfo.destination;
     to.seq.probability = from.seq.probability; // step chance: no stock field
 }
 
 bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
 {
-    return (s >= model::LockSlot::Fx3P1 && s <= model::LockSlot::Fx3P6) ||
+    return s == model::LockSlot::LfoPhase || s == model::LockSlot::Loop || s == model::LockSlot::TriggerMode ||
+           (s >= model::LockSlot::Fx3P1 && s <= model::LockSlot::Fx3P6) ||
            (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread) ||
            (s >= model::LockSlot::WavePosition && s <= model::LockSlot::WaveTone);
+}
+
+bool changedLfoLock(model::LockSlot slot)
+{
+    using enum model::LockSlot;
+    return slot == LfoSpeed || slot == LfoDepth || slot == LfoPhase || slot == Loop || slot == TriggerMode;
+}
+
+// A verified older sidecar keeps the interpretation its exporter used when saving the project.
+void restoreLegacyLocks(const model::Project& old, model::Project& project, StockProjectLayout layout)
+{
+    const bool lfo = layout.lfo == StockLfoLayout::Legacy;
+    const bool sequencer = layout.sequencer == StockSequencerLayout::Legacy;
+    const auto changed = [=](model::LockSlot slot) {
+        using enum model::LockSlot;
+        return (lfo && changedLfoLock(slot)) ||
+               (sequencer && (slot == Offset || slot == RetriggerCount || slot == RetriggerSpeed));
+    };
+    for (std::size_t s = 0; s < project.scenes.size(); ++s)
+    {
+        auto& scene = project.scenes[s];
+        const auto& previous = old.scenes[s];
+        if (sequencer)
+            for (std::size_t t = 0; t < scene.tracks.size(); ++t)
+                scene.tracks[t].seq.offset = previous.tracks[t].seq.offset;
+        for (std::size_t p = 0; p < scene.patterns.size(); ++p)
+        {
+            auto& pattern = scene.patterns[p];
+            std::erase_if(pattern.locks, [&](const auto& lock) { return changed(lock.slot); });
+            for (const auto& lock : previous.patterns[p].locks)
+                if (changed(lock.slot))
+                    pattern.setLock(lock);
+        }
+    }
 }
 
 // POLYMETER: every pattern's track loops, RATE and RESET (not in the stock format).
@@ -201,7 +233,8 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
             pattern.midiFxOff = from.patterns[i].midiFxOff;
         for (const auto& lock : from.patterns[i].locks)
             if (nativeLock(lock.slot) ||
-                (lock.slot == model::LockSlot::LfoSpeed && model::lfo::extendedSpeed(lock.value)) ||
+                (lock.slot == model::LockSlot::LfoSpeed &&
+                 (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value))) ||
                 (parts.envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
                 lock.slot == model::LockSlot::Probability)
                 pattern.setLock(lock);
@@ -210,7 +243,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
 }
 } // namespace
 
-Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene)
+Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene, StockProjectLayout layout)
 {
     auto extras = std::make_unique<model::Project>();
     extras->ribbon.aftertouch = project.ribbon.aftertouch;
@@ -237,9 +270,13 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     }
 
     auto data = store::toCbor(*extras);
-    if (stockTiming && data.asMap().empty())
+    if (layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
+        stockTiming && data.asMap().empty())
         return Bytes {};
-    auto fingerprint = stockFingerprint(stock);
+    auto read = importTree(stock, {.layout = layout});
+    if (! read)
+        return read.error();
+    auto fingerprint = stockFingerprint(stock, *read.value().project);
     if (! fingerprint)
         return fingerprint.error();
     cbor::Value value(cbor::Map {});
@@ -254,24 +291,29 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("midiFx", cbor::Value(true));
     value.set("grainWave", cbor::Value(true));
     value.set("plateReverb", cbor::Value(true));
+    if (layout.lfo == StockLfoLayout::Stock)
+        value.set("stockLfoLayout", cbor::Value(true));
+    if (layout.sequencer == StockSequencerLayout::Stock)
+        value.set("stockSequencerLayout", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
     return bytes;
 }
 
-Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
+Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
 {
+    using Outcome = Result<StockProjectLayout>;
     if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes)
-        return Result<void>::failure("The stock project sidecar has an invalid size");
+        return Outcome::failure("The stock project sidecar has an invalid size");
     if (hasContainerMagic(bytes))
     {
         const auto restored = restoreTristanSidecar(bytes, stock, project);
         if (! restored)
             return restored.error();
         if (restored.value() == 0)
-            return Result<void>::failure("The Tristan sidecar contains no supported extensions for the matching tracks");
-        return {};
+            return Outcome::failure("The Tristan sidecar contains no supported extensions for the matching tracks");
+        return StockProjectLayout {};
     }
     auto decoded = cbor::decode(bytes);
     if (! decoded)
@@ -282,30 +324,39 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
     const auto* timing = decoded.value().find("stockEnvelopeTiming");
     if (format == nullptr || format->asText() != kFormat || expected == nullptr || ! expected->isText() ||
         data == nullptr || ! data->isMap() || (timing != nullptr && ! timing->isBool()))
-        return Result<void>::failure("The stock project sidecar has an unknown format");
-    auto fingerprint = stockFingerprint(stock);
+        return Outcome::failure("The stock project sidecar has an unknown format");
+    const auto flag = [&decoded](std::string_view key) {
+        const auto* v = decoded.value().find(key);
+        return v != nullptr && v->asBool();
+    };
+    const StockProjectLayout layout {
+        flag("stockLfoLayout") ? StockLfoLayout::Stock : StockLfoLayout::Legacy,
+        flag("stockSequencerLayout") ? StockSequencerLayout::Stock : StockSequencerLayout::Legacy,
+    };
+    auto read = importTree(stock, {.layout = layout});
+    if (! read)
+        return read.error();
+    auto fingerprint = stockFingerprint(stock, *read.value().project);
     if (! fingerprint)
         return fingerprint.error();
     if (fingerprint.value() != expected->asText())
     {
-        const auto legacy = stockFingerprint(stock, true);
+        const auto legacy = stockFingerprint(stock, *read.value().project, true);
         if (! legacy || legacy.value() != expected->asText())
-            return Result<void>::failure("The sidecar belongs to a different stock project state");
+            return Outcome::failure("The sidecar belongs to a different stock project state");
     }
 
     auto extras = std::make_unique<model::Project>();
     store::DecodeReport report;
     store::fromCbor(*data, *extras, report);
     if (! report.warnings.empty())
-        return Result<void>::failure("The stock project sidecar has invalid settings");
+        return Outcome::failure("The stock project sidecar has invalid settings");
+    if (layout.lfo == StockLfoLayout::Legacy || layout.sequencer == StockSequencerLayout::Legacy)
+        restoreLegacyLocks(*read.value().project, project, layout);
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
     // Sidecars written before the port do not override newly readable Tristan fields.
-    const auto flag = [&decoded](std::string_view key) {
-        const auto* v = decoded.value().find(key);
-        return v != nullptr && v->asBool();
-    };
     const Parts parts {flag("envelopeAndPressure"), flag("midiMixer"), flag("midiFx"), flag("grainWave")};
     if (parts.envelopeAndPressure)
     {
@@ -344,6 +395,6 @@ Result<void> restoreProjectSidecar(std::span<const std::byte> bytes, const Node&
                         slot.type = EffectType::Reverb;
                 }
     }
-    return {};
+    return layout;
 }
 } // namespace services::interop::sp16

@@ -115,14 +115,14 @@ const std::array<ColumnSpec, kSettings> kColumns = {{
 
 constexpr int kRailFilter = 0, kRailPreview = 1, kRailSetting = 2, kRailAssigned = 3, kRailUnload = 4;
 
-class BrowseBody final : public Widget, public RailOwner, public StripOwner
+class BrowseBody final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
 {
 public:
     explicit BrowseBody(const BodyArgs& a) : host_(a.host)
     {
         settings_ = kSettingDefaults;
         if (host_ != nullptr)
-            host_->command({"browse.open", host_->state().selectedTrack - 1, 0, 0}); // the roots, LIB-018 on entry
+            host_->command({"browse.resume", host_->state().selectedTrack - 1, 0, 0}); // the roots, LIB-018 on entry
     }
     ~BrowseBody() override
     {
@@ -266,7 +266,34 @@ public:
         return true;
     }
 
+    bool mayLeave(std::string_view target) override { return ! target.empty() || host_ == nullptr || ! goUp(); }
+
 private:
+    bool goUp()
+    {
+        sync();
+        if (filterText())
+        {
+            setSetting(kFilterType, 0);
+            return true;
+        }
+        if (focus_ < 0 || focus_ >= rowCount())
+            return false;
+        const auto rows = view()->rows;
+        const int level = rows[static_cast<std::size_t>(focus_)].level;
+        int folder = focus_; // an open folder under the focus (just opened): that one
+        if (rows[static_cast<std::size_t>(focus_)].kind != TreeRowModel::Kind::OpenFolder)
+        {
+            if (level == 0)
+                return false;
+            while (folder > 0 && rows[static_cast<std::size_t>(folder)].level >= level)
+                --folder;
+        }
+        host_->command({"browse.toggle", folder, static_cast<int>(std::lround(setting(kSort))), 0});
+        setFocus(folder);
+        return true;
+    }
+
     static constexpr TreeRowModel kUnavailable {0, TreeRowModel::Kind::Message, "Library not available", {}, {},
                                                 false, false, true};
 

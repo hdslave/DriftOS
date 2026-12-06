@@ -3,6 +3,7 @@
 // Real-time: no allocation, no lock, no system call (the buffers were sized by activate()).
 #include "plugin/clap/Instance.h"
 
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <clap/ext/params.h>
@@ -41,6 +42,7 @@ clap_event_transport_t transportOf(const engine::BlockContext& ctx) noexcept
 // still checked.
 template <class Call> decltype(auto) call(bool offline, Call&& c) noexcept
 {
+    const base::os::KeepDenormalMode keepMode;
     if (! offline)
         return c();
     base::rt::ScopedAllowAllocation offlineCall;
@@ -105,7 +107,8 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
         case NoteKind::AllOff: held_ = 0; break;
         default: break;
     }
-    const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc;
+    const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc
+                            || e.kind == NoteKind::PolyPressure || e.kind == NoteKind::Program;
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
     if (! pushNote_(e, d))
         ++droppedNotes_;

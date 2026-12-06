@@ -2,8 +2,10 @@
 // CommandBus (undoable) and the views follow the model — SEQUENCE, the FX slots / SELECT FX / effect knob keys,
 // BROWSE (library tree, load to track, unload), MOTION, SET SLICE, LFO destinations, SELECT CH and the samples view.
 // No shell (AppContext::host null): questions are answered with their affirmative button.
+#include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
@@ -494,6 +496,14 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK(v->info[static_cast<std::size_t>(kick)].loadable);
     CHECK(v->info[static_cast<std::size_t>(kick)].seconds == Catch::Approx(0.1f).margin(1e-3));
 
+    REQUIRE(a.cmd("browse.focus", kick));
+    REQUIRE(a.cmd("browse.resume", 5));
+    CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
+    REQUIRE(a.cmd("browse.search.snare"));
+    a.router.values().set("browse.filterType", 0, 0.0f);
+    REQUIRE(rowOf("kick.wav") == kick);
+    CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
+
     REQUIRE(a.cmd("browse.load", 2, kick, 0));
     samples.workers().drain();
     samples.frame();
@@ -803,6 +813,69 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.cmd("live.unload", 0, 3));
     CHECK(a.bus.project().scenes[0].tracks[3].playback.sample.empty());
     CHECK(a.cmd("live.screen", 0));
+}
+
+TEST_CASE("track area: BROWSE's PREVIEW MONITOR and VOLUME are saved and applied again after a power-off",
+          "[app][track][preview]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-preview-memory";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    const auto file = lib / "settings.cfg";
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    const auto runBlock = [](app::EngineHost& host) {
+        std::vector<float> l(64), r(64);
+        float* outs[2] = {l.data(), r.data()};
+        engine::AudioIO io;
+        io.out = outs;
+        io.numOut = 2;
+        io.frames = 64;
+        host.engine().process(io);
+    };
+    const auto attach = [&samples](app::AppContext& ctx, edit::CommandBus& bus, app::SettingsValues& settings,
+                                   app::EngineHost& engine) {
+        ctx.bus = &bus;
+        ctx.samples = &samples;
+        ctx.settings = &settings;
+        ctx.engine = &engine;
+    };
+    {
+        app::SettingsValues settings(file);
+        app::EngineHost engine {2, 2, 44100.0};
+        edit::CommandBus bus;
+        app::AppContext ctx;
+        attach(ctx, bus, settings, engine);
+        app::UiRouter router;
+        app::registerTrackArea(router, ctx);
+        auto& values = router.values();
+        REQUIRE(values.spec("browse.previewMonitor") != nullptr);
+        CHECK(values.get("browse.previewMonitor", 0) == 0.0f); // MASTER + HEADPHONES by default
+        values.set("browse.previewMonitor", 0, 1.0f);
+        values.set("browse.previewVolume", 0, 90.0f);
+        char text[32];
+        CHECK(std::string_view(text, static_cast<std::size_t>(
+                                         values.spec("browse.previewMonitor")->formatValue(1.0f, text, 32))) ==
+              "HEADPHONES");
+        runBlock(engine);
+        CHECK(engine.engine().previewPhonesOnly());
+        REQUIRE(settings.save());
+    }
+    // Power on again: a fresh settings store from the same file, a fresh engine.
+    app::SettingsValues settings(file);
+    CHECK(settings.get("browse.previewMonitor", 0) == 1.0f);
+    CHECK(settings.get("browse.previewVolume", 0) == 90.0f);
+    app::EngineHost engine {2, 2, 44100.0};
+    edit::CommandBus bus;
+    app::AppContext ctx;
+    attach(ctx, bus, settings, engine);
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    CHECK(router.values().get("browse.previewMonitor", 0) == 1.0f);
+    CHECK(router.values().get("browse.previewVolume", 0) == 90.0f);
+    CHECK_FALSE(engine.engine().previewPhonesOnly());
+    runBlock(engine); // what the part posted at start reaches the engine
+    CHECK(engine.engine().previewPhonesOnly());
+    CHECK(engine.engine().preview().gain() == Catch::Approx(90.0f / 127.0f));
 }
 
 TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lists the hits", "[app][track]")

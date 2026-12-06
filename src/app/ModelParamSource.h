@@ -52,6 +52,7 @@ public:
     void set(std::string_view key, std::uint16_t scope, float value) override;
     bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
     void setLock(std::string_view key, std::uint16_t scope, int step, float value) override; // keeps the end mode
+    void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0) override;
     // Lock end modes (model/LockEnds.h): VOLUME, PAN, SEND AMOUNT and MUTE locks are STEP or LATCH.
     int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
     unsigned lockEnds(std::string_view key) const override;
@@ -61,6 +62,14 @@ public:
     // not the model's (app/views/track/TrackLive.cpp).
     bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
     std::uint32_t liveSerial() const override { return fallback_ != nullptr ? fallback_->liveSerial() : 0; }
+    std::uint32_t liveSerialOf(std::string_view key) const override
+    {
+        return fallback_ != nullptr ? fallback_->liveSerialOf(key) : 0;
+    }
+    std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override
+    {
+        return fallback_ != nullptr ? fallback_->liveSerialAt(key, scope) : 0;
+    }
     std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
     int motionLane(std::string_view key, std::uint16_t scope, int& mark) const override;
 

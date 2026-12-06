@@ -9,6 +9,7 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/seq/ChainPlan.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -93,6 +94,22 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.engine->mixer().strip(3, 5).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(133.0));
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
+}
+
+TEST_CASE("domain.sync: a project open or a new project ends the pattern chain", "[domain][chain]")
+{
+    Rig r;
+    r.bus.replaceProject(model::newProject());
+    r.settle();
+    auto chain = std::make_unique<engine::seq::ChainPlan>();
+    chain->length = 2;
+    chain->patterns[1] = 1;
+    REQUIRE(r.bridge.install(engine::bridge::InstallKind::Chain, 0, 0, std::move(chain)));
+    r.settle();
+    REQUIRE(r.engine->chain().active());
+    r.bus.replaceProject(model::newProject());
+    r.settle();
+    CHECK_FALSE(r.engine->chain().active());
 }
 
 TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messages", "[domain]")

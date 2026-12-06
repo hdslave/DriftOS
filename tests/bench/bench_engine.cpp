@@ -6,6 +6,7 @@
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
+//   engine_hard_stop_16        hard stop on 16 ringing sample tracks with new hits arriving in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
@@ -37,6 +38,7 @@
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
+#include "engine/sources/SourceBank.h"
 #include "fx/EffectRegistryOrder.h"
 #include "model/Pattern.h"
 
@@ -50,6 +52,32 @@
 
 using engine::Engine;
 using params::ParamId;
+
+BENCH(plugin_half_trigger, 6000)
+{
+    struct Instrument final : engine::sources::InstrumentSource
+    {
+        void push(const engine::notes::NoteEvent& e) noexcept override { last = e.kind; }
+        void allNotesOff(int) noexcept override {}
+        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+        bool sounding() const noexcept override { return false; }
+        engine::notes::NoteKind last = engine::notes::NoteKind::Off;
+    } instrument;
+    auto sources = std::make_unique<engine::sources::SourceBank>();
+    sources->prepare(44100.0, engine::kBlockFrames);
+    sources->setType(0, engine::notes::TrackType::Plugin);
+    sources->setInstrument(0, &instrument, false);
+    engine::notes::NoteEvent on {.velocity = 100, .kind = engine::notes::NoteKind::Half, .noteId = 1};
+    auto off = on;
+    off.kind = engine::notes::NoteKind::Off;
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        sources->push(on);
+        bench::doNotOptimize(instrument.last);
+        sources->push(off);
+        bench::doNotOptimize(instrument.last);
+    });
+}
 
 namespace
 {
@@ -234,6 +262,29 @@ BENCH(engine_16_pattern_int16, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
+BENCH(engine_hard_stop_16, 200000)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine());
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig{});
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        dsp::retain(sample.get()); // the engine owns each slot reference
+        e->setSample(0, t, sample.get());
+    }
+    Io io;
+    base::rt::ScopedRealtimeThread rt;
+    state.run(
+        [&]
+        {
+            e->transport().command({engine::TransportCmd::HardStop, 0.0});
+            for (int t = 0; t < base::kTracks; ++t)
+                e->router().push({.track = static_cast<std::uint8_t>(t), .velocity = 100});
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+}
+
 BENCH(engine_16_voices_post_send, 145000)
 {
     auto e = std::make_unique<Engine>();
@@ -283,6 +334,28 @@ BENCH(engine_16_voices_xfader, 131000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_voices_usb_direct, 111000)
+{
+    auto renderEngine = std::make_unique<Engine>();
+    renderEngine->prepare(engine::EngineConfig{});
+    auto* sample = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge bridge(*renderEngine);
+        for (int t = 0; t < base::kTracks; ++t)
+            bridge.setParam(ParamId::TrackDirectOut, trackScope(t), static_cast<float>(1 + t % 4));
+        voices(*renderEngine, bridge, sample, 1, io);
+        state.run(
+            [&]
+            {
+                renderEngine->process(io.io);
+                bench::doNotOptimize(io.bufs[engine::kDirectFirst][3]);
+            });
+    }
+    renderEngine.reset();
+    dsp::freeSampleBuffer(sample);
 }
 
 BENCH(engine_16_voices_forkjoin, 111000)
@@ -609,5 +682,27 @@ BENCH(aftertouch_follow_16, 6000)
         follow.process(pressure);
         ribbon.publishPadMappings(*matrix, follow.held(), 0xFFFF, follow.mappingTimes());
         bench::doNotOptimize(follow.dest()[5]);
+    });
+}
+
+BENCH(engine_plugin_midi_chord, 35000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    Io io;
+    state.run([&] {
+        const double start = static_cast<double>(e->blocks() * N);
+        for (std::uint8_t key = 60; key < 68; ++key)
+        {
+            engine::midi_rt::MidiInEvent msg;
+            msg.size = 3;
+            msg.bytes = {0x90, key, 100};
+            e->midi().injectAt(msg, start);
+            msg.bytes[0] = 0x80;
+            e->midi().injectAt(msg, start + N / 2);
+        }
+        e->process(io.io);
+        bench::doNotOptimize(e->router().blockEvents().size());
     });
 }

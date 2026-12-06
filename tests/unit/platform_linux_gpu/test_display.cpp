@@ -1,5 +1,6 @@
 // The desktop window's surfaces, on a real X display. Skipped (passes without checks) when there is no display.
 #include "base/os/Process.h"
+#include "gui/render/Damage.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/render/Renderer.h"
 #include "platform/shared/linux/display/EglSurface.h"
@@ -8,6 +9,10 @@
 #include "unit/gui/RenderFixtures.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <array>
+#include <vector>
 
 using namespace platform::shared;
 
@@ -179,4 +184,196 @@ TEST_CASE("gles2 retained scrolling names match full frames through scene change
         if (frame == 6)
             CHECK(timing.damagedPixels < static_cast<long>(size.width) * size.height / 80);
     }
+}
+
+// A selected tile's outline is drawn after the tile's name and around it. The renderer must still keep the name on
+// top of its stored screen and redraw the name alone while it scrolls (gui::marqueesOnTop), pixel for pixel as a
+// full redraw. The stored screen is repaired when the tile's face changes under the name (frame nine) and when the
+// outline changes colour (twelve), given up while the outline stands across the name (fourteen, fifteen), and stored
+// again three steady frames after the outline is back around it.
+TEST_CASE("gles2 a scrolling name inside an outline is redrawn alone over the stored screen")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(renderer);
+
+    constexpr std::size_t frames = 22;
+    std::vector<std::vector<std::uint32_t>> full(frames);
+    gui::DrawList dl;
+    const auto build = [&](std::size_t frame)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.fill({24, 90, 260, 100}, frame >= 9 ? 0xff9b6621u : 0xff303840u, 8);
+        dl.text(40, 150, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                "An Analog Percussion rehearsal take.wav", 0, {40, 250}, static_cast<int>(frame), true);
+        const bool across = frame == 14 || frame == 15;
+        dl.stroke({across ? 120.0f : 24.8f, 90.8f, 258.4f, 98.4f}, frame >= 12 ? 0xff72c8ffu : 0xffff7e72u, 1.6f, 8);
+    };
+    renderer->setDamageTracking(false);
+    for (std::size_t frame = 0; frame < frames; ++frame)
+    {
+        gui::FrameTiming timing;
+        build(frame);
+        REQUIRE(renderer->render(dl, timing));
+        REQUIRE(renderer->readPixels(full[frame]));
+    }
+
+    // The name's ink alone: what a frame that redraws only the name reports.
+    gui::FrameDiff diff(&atlas);
+    gui::DamageTracker damage;
+    build(0);
+    diff.diff(dl, damage);
+    std::size_t index = 0;
+    long nameAlone = 0;
+    REQUIRE(gui::marqueesOnTop(dl, diff.commandBounds(), scale, {&index, 1}, nameAlone) == 1);
+    REQUIRE(nameAlone > 0);
+
+    renderer->setDamageTracking(true);
+    renderer->invalidate();
+    for (std::size_t frame = 0; frame < frames; ++frame)
+    {
+        CAPTURE(frame, scale);
+        gui::FrameTiming timing;
+        build(frame);
+        REQUIRE(renderer->render(dl, timing));
+        std::vector<std::uint32_t> retained;
+        REQUIRE(renderer->readPixels(retained));
+        REQUIRE(retained == full[frame]);
+        // Stored at frame three and again at nineteen; from the next frame on the name alone, but for the two
+        // frames that repair the stored screen. Across the name there is no stored screen without names.
+        const bool alone = (frame >= 4 && frame <= 13 && frame != 9 && frame != 12) || frame >= 20;
+        if (alone)
+            CHECK(timing.damagedPixels == nameAlone);
+        if (frame == 9 || frame == 12 || frame == 14)
+            CHECK(timing.damagedPixels > nameAlone);
+        if (frame >= 15 && frame <= 19)
+            CHECK(timing.damagedPixels != nameAlone);
+    }
+
+    // The same through the stored screen with outlines as near the name as marqueesOnTop lets them be: the three
+    // nearest of the cases the next test draws alone. The full frames go through the stored screen here too (a
+    // forced full redraw each): a hairline outline between pixel rows can come out a few colour steps apart in the
+    // window and in the texture (seen on Mesa's software driver, on a full frame), which is not this test's matter.
+    std::array<int, 3> nearest{-1, -1, -1};
+    std::array<float, 3> gaps{1e9f, 1e9f, 1e9f};
+    for (int n = 0; n < 600; ++n)
+    {
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        if (! o.onTop)
+            continue;
+        const auto worst = static_cast<std::size_t>(std::max_element(gaps.begin(), gaps.end()) - gaps.begin());
+        if (o.gap < gaps[worst])
+        {
+            gaps[worst] = o.gap;
+            nearest[worst] = n;
+        }
+    }
+    for (const int n : nearest)
+    {
+        REQUIRE(n >= 0);
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        const auto ring = o.alone.commands()[1];
+        const auto near = [&](std::size_t frame)
+        {
+            dl.clear();
+            dl.fill({0, 0, 1280, 768}, 0xff182327u);
+            dl.text(300, 300, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                    "An Analog Percussion rehearsal take.wav", 0, {300, 520}, static_cast<int>(frame), true);
+            dl.stroke(ring.rect, 0xffff7e72u, ring.strokeWidth, ring.radius);
+        };
+        constexpr std::size_t steps = 8;
+        std::vector<std::vector<std::uint32_t>> whole(steps);
+        renderer->setDamageTracking(true);
+        for (std::size_t frame = 0; frame < steps; ++frame)
+        {
+            gui::FrameTiming timing;
+            near(frame);
+            renderer->invalidate();
+            REQUIRE(renderer->render(dl, timing));
+            REQUIRE(timing.damagedPixels == static_cast<long>(size.width) * size.height);
+            REQUIRE(renderer->readPixels(whole[frame]));
+        }
+        near(0);
+        diff.reset();
+        diff.diff(dl, damage);
+        REQUIRE(gui::marqueesOnTop(dl, diff.commandBounds(), scale, {&index, 1}, nameAlone) == 1);
+        renderer->setDamageTracking(true);
+        renderer->invalidate();
+        for (std::size_t frame = 0; frame < steps; ++frame)
+        {
+            CAPTURE(n, frame, scale, ring.rect.x, ring.rect.y, ring.rect.w, ring.rect.h, ring.strokeWidth, ring.radius);
+            gui::FrameTiming timing;
+            near(frame);
+            REQUIRE(renderer->render(dl, timing));
+            std::vector<std::uint32_t> retained;
+            REQUIRE(renderer->readPixels(retained));
+            REQUIRE(retained == whole[frame]);
+            if (frame >= 4)
+                CHECK(timing.damagedPixels == nameAlone);
+        }
+    }
+}
+
+// The same claim as tests/unit/gui/test_damage.cpp checks on the software rasteriser, on the GPU's shader: an outline
+// that leaves a name on top paints no pixel in the name's room.
+TEST_CASE("gles2 an outline that leaves a name on top paints no pixel in the name's room")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(renderer);
+    renderer->setDamageTracking(false);
+    gui::FrameTiming t;
+    std::vector<std::uint32_t> ground, px;
+    int onTop = 0, close = 0, pills = 0;
+    for (int n = 0; n < 600; ++n)
+    {
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        if (! o.onTop)
+            continue;
+        ++onTop;
+        close += o.gap < 6;
+        pills += o.pill;
+        if (ground.empty())
+        {
+            REQUIRE(renderer->render(o.ground, t));
+            REQUIRE(renderer->readPixels(ground));
+        }
+        REQUIRE(renderer->render(o.alone, t));
+        REQUIRE(renderer->readPixels(px));
+        const auto& ring = o.alone.commands()[1];
+        INFO("case " << n << " scale " << scale << " ring " << ring.rect.x << "," << ring.rect.y << " " << ring.rect.w
+                     << "x" << ring.rect.h << " width " << ring.strokeWidth << " radius " << ring.radius);
+        REQUIRE(rendertest::differInRoom(o, ground, px, size.width) == 0);
+    }
+    INFO("on top " << onTop << ", close " << close << ", pills " << pills);
+    CHECK(onTop > 200);
+    CHECK(close > 20); // outlines within 6 lpx of the room among them
+    CHECK(pills > 5);  // and ones whose radius the shader clamps
 }

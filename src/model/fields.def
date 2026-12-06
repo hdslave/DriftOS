@@ -233,6 +233,7 @@ APP_FIELD(Track, plugin,     26, "")
 APP_FIELD(Track, motion,     27, "")
 APP_FIELD(Track, masterKeyFollow, 28, "track.masterKeyFollow")
 APP_FIELD(Track, midiFx,     29, "") // MIDI FX1–FX3
+APP_FIELD(Track, directOut, 30, "track.directOut")
 APP_MODEL_END(Track)
 
 APP_MODEL_STRUCT(StepCell)

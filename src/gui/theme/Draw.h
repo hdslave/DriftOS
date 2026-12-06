@@ -20,7 +20,7 @@ namespace tk = ::gui::tokens;
 inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std::string_view number,
                                bool compactPair = true)
 {
-    dl.text(chip.x + chip.w / 2, chip.y + chip.h / 2 + 1.6f, Align::Centre, TextStyleId::ValueS, ink, number,
+    dl.text(chip.x + chip.w / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::ValueS, ink, number,
             compactPair ? -2.4f : 0.0f);
 }
 

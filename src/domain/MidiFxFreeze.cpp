@@ -10,10 +10,14 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/seq/FollowCore.h"
+#include "model/TrackLoop.h"
 #include "params/MidiFx.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -92,6 +96,135 @@ bool emptyPattern(const model::Pattern& p) noexcept
     return ! scenes::hasContent(p) && p.locks.empty();
 }
 
+// Whether an own-grid track plays otherwise when its loop starts again with every pass of `length` steps (RESET
+// PATTERN) than when it runs on through the passes: not when a pass holds a whole number of its loops (on whole grid
+// steps) and, swung, an even number of grid points (the swing falls on the odd ones, counted from the segment's start).
+bool restartMatters(int length, model::trackloop::Loop loop, model::TrackRate rate, double swing) noexcept
+{
+    namespace tl = model::trackloop;
+    const double points = length * model::musictime::kQuartersPerStep / tl::quartersPerStep(rate);
+    const auto whole = std::llround(points);
+    if (std::abs(points - static_cast<double>(whole)) > 1e-9)
+        return true; // a partial last grid step is cut short
+    return whole % loop.length != 0 || (swing > 0.0 && ! tl::triplet(rate) && whole % 2 != 0);
+}
+
+// The target holds `passes` passes of the source (`length` steps each) as one (MidiFxFreeze.h "Longer").
+void keepPasses(model::Pattern& np, const model::Pattern& src, const model::Scene& sc, int target, int track,
+                int length, int passes, double swing, FreezeReport& r)
+{
+    namespace tl = model::trackloop;
+    const auto steps = [&src, length](int t) { // what the source plays of the track: its steps within its length
+        const auto& col = src.cells[static_cast<std::size_t>(t)];
+        return std::any_of(col.begin(), col.begin() + length, [](const model::StepCell& c) { return ! c.empty(); });
+    };
+    if (src.loops.reset == model::PhaseReset::Pattern)
+    {
+        int own = 0; // the other tracks with a loop or RATE of their own that the restart with every pass changes
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto i = static_cast<std::size_t>(t);
+            const auto loop = tl::effectiveLoop(length, src.loops.start[i], src.loops.length[i]);
+            if (t != track && steps(t) && tl::ownGrid(length, loop, src.loops.rate[i]) &&
+                restartMatters(length, loop, src.loops.rate[i], swing))
+                ++own;
+        }
+        if (own > 0 && (length == 16 || length == 32)) // lint-ok: steps in 1 and 2 bars
+        {
+            np.loops.reset = length == 16 ? model::PhaseReset::Bar1 : model::PhaseReset::Bars2; // lint-ok: steps
+            r.resetBars = length / 16;                                                          // lint-ok: steps per bar
+        }
+        else
+            r.loopsLonger = own;
+    }
+    const auto keep = [&r, passes](model::FollowRule& rule) {
+        if (! rule.on())
+            return;
+        if (rule.count % passes == 0)
+        {
+            rule.count = static_cast<std::uint8_t>(rule.count / passes);
+            ++r.followScaled;
+        }
+        else
+            ++r.followLonger;
+    };
+    const int scaled = r.followScaled;
+    keep(np.follow);
+    r.followChain = r.followScaled > scaled;
+    for (auto& rule : np.trackFollow)
+        keep(rule);
+    // A track rule that moves a track onto another pattern's steps hands the track to that pattern's rule for it, which
+    // counts the passes of the pattern playing (FollowPlayer): the longer ones now, and it is the other pattern's own.
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        const auto ruleOf = [&](int k) {
+            auto rule = model::normalisedRule(k == target ? np.trackFollow[i] : sc.patterns[at(k)].trackFollow[i]);
+            return rule.action == model::FollowAction::Stop ? model::FollowRule {} : rule; // a track has no STOP
+        };
+        std::uint16_t used = 0; // the patterns with steps on the track (the engine's tracksWithSteps)
+        for (int k = 0; k < base::kPatterns; ++k)
+            if (hasSteps(k == target ? np : sc.patterns[at(k)], t))
+                used = static_cast<std::uint16_t>(used | 1u << k);
+        auto seen = static_cast<std::uint16_t>(1u << target), todo = seen;
+        while (todo != 0)
+        {
+            const int k = std::countr_zero(static_cast<unsigned>(todo));
+            todo = static_cast<std::uint16_t>(todo & (todo - 1));
+            const auto rule = ruleOf(k);
+            if (! rule.on())
+                continue;
+            namespace follow = engine::seq::follow;
+            std::uint16_t next = 0;
+            if (rule.action == model::FollowAction::Random || rule.action == model::FollowAction::Other)
+                next = rule.action == model::FollowAction::Other ? static_cast<std::uint16_t>(used & ~(1u << k)) : used;
+            else
+            {
+                follow::Rng none;
+                if (const int g = follow::pick(rule, follow::single(k), used, none); g >= 0)
+                    next = static_cast<std::uint16_t>(1u << g);
+            }
+            for (std::uint16_t m = next & ~seen; m != 0; m = static_cast<std::uint16_t>(m & (m - 1)))
+            {
+                const int g = std::countr_zero(static_cast<unsigned>(m));
+                seen = static_cast<std::uint16_t>(seen | 1u << g);
+                todo = static_cast<std::uint16_t>(todo | 1u << g);
+                if (ruleOf(g).on())
+                    ++r.followLonger;
+            }
+        }
+    }
+    // The scene's rule counts plays, or bars decided at pass ends: at the longer pass's ends now. The scene's bar count
+    // goes on from the patterns played before (FollowPlayer), so some start makes it fire at another pass end.
+    if (sc.follow.on())
+        ++r.followLonger;
+    bool others = false;
+    for (int t = 0; t < base::kTracks && ! others; ++t)
+        others = t != track && steps(t);
+    r.swingParity = swing > 0.0 && length % 2 != 0 && others;
+    // Another track's MIDI FX SWING swings on the pattern's position: its pair of grid units (1, 2 or 4 steps) and
+    // LAID BACK's beats 2 and 4 (every 8 steps) can fall elsewhere in later passes when the length is no multiple of
+    // them (the slot's period, not each note: a note that never falls where the swing moves it is reported too).
+    for (int t = 0; t < base::kTracks && ! r.midiFxSwing; ++t)
+    {
+        const auto i = static_cast<std::size_t>(t);
+        const auto type = sc.tracks[i].type;
+        if (t == track || ! steps(t) || src.midiFxOff[i] ||
+            (type != model::TrackType::Midi && type != model::TrackType::As1 && type != model::TrackType::Plugin))
+            continue;
+        for (const auto& s : sc.tracks[i].midiFx)
+        {
+            if (s.type != static_cast<int>(fxp::Type::Swing) || s.bypass)
+                continue;
+            const auto value = [&s](int k) { return fxp::clampValue(fxp::Type::Swing, k, s.values[at(k)]); };
+            const int grid = value(fxp::swing::Grid), pair = grid == 0 ? 1 : grid == 2 ? 4 : 2; // lint-ok: steps
+            if ((value(fxp::swing::Amount) > 50 && length % pair != 0) ||                     // lint-ok: SWING 50 %
+                (value(fxp::swing::Groove) == 1 && length % 8 != 0))                          // lint-ok: LAID BACK
+                r.midiFxSwing = true;
+        }
+    }
+}
+
 // What the render heard of the track's chain.
 struct Heard
 {
@@ -101,7 +234,8 @@ struct Heard
     int transpose = 0;       // the track's TRANSPOSE (the router adds it to every step)
 };
 
-// The project as the render plays it: the scene's other tracks silent, no audio FX (nothing the chain hears changes).
+// The project as the render plays it: the scene's other tracks silent, no audio FX (nothing the chain hears changes),
+// and no FOLLOW ACTIONS: the pattern plays on loop, the track on its own steps.
 std::unique_ptr<model::Project> prepared(const model::Project& source, int scene, int pattern, int track)
 {
     auto p = std::make_unique<model::Project>(source);
@@ -110,6 +244,12 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, int scene
     p->settings.playArrangement = false;
     p->settings.tempo = tempoOf(source, scene);
     auto& sc = p->scenes[at(scene)];
+    sc.follow = {};
+    for (auto& pat : sc.patterns)
+    {
+        pat.follow = {};
+        pat.trackFollow = {};
+    }
     sc.sendFx.type = model::EffectType::Off;
     sc.masterFx.type = model::EffectType::Off;
     for (int t = 0; t < base::kTracks; ++t)
@@ -144,11 +284,11 @@ Heard render(const model::Project& source, int scene, int pattern, int track, do
     m.pattern = static_cast<std::uint8_t>(pattern);
     bridge->post(m);
 
-    std::vector<std::vector<float>> bufs(Engine::kOutputs, std::vector<float>(engine::kBlockFrames, 0.0f));
+    std::vector<std::vector<float>> bufs(engine::kDirectFirst, std::vector<float>(engine::kBlockFrames, 0.0f));
     std::vector<float> silence(engine::kBlockFrames, 0.0f);
-    std::array<float*, Engine::kOutputs> out {};
+    std::array<float*, engine::kDirectFirst> out{};
     std::array<const float*, Engine::kInputs> in {};
-    for (int c = 0; c < Engine::kOutputs; ++c)
+    for (int c = 0; c < engine::kDirectFirst; ++c)
         out[at(c)] = bufs[at(c)].data();
     in.fill(silence.data());
     auto block = [&] {
@@ -156,7 +296,7 @@ Heard render(const model::Project& source, int scene, int pattern, int track, do
         io.in = in.data();
         io.numIn = Engine::kInputs;
         io.out = out.data();
-        io.numOut = Engine::kOutputs;
+        io.numOut = engine::kDirectFirst;
         io.frames = engine::kBlockFrames;
         base::rt::ScopedRealtimeThread rt;
         engine->process(io);
@@ -403,6 +543,54 @@ void lock(model::Pattern& p, int step, int track, model::LockSlot slot, double v
     p.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), slot, value,
                                model::LockChange::Revert});
 }
+
+// A motion lane of a `length`-step pattern laid over `passes` passes of it, so that it plays in each as in the source
+// (the engine holds a lane before its first and after its last point, linear between; Enum / Bool lanes step): its
+// points in every pass and, at each pass end, the value that pass ends with, then the one the next starts with (a hold,
+// then the jump). Points at or past `length` (a pattern shortened after recording) bend only the last pass's end; the
+// other passes end on the value they give there (rounded to the parameter's steps).
+void repeatLane(model::MotionLane& lane, int length, int passes)
+{
+    std::vector<model::MotionPoint> src; // what plays: finite points, sorted as the engine sorts them
+    for (const auto& pt : lane.points)
+        if (std::isfinite(pt.position) && std::isfinite(pt.value))
+            src.push_back(pt);
+    if (src.empty() || passes < 2 || length < 1)
+        return;
+    std::stable_sort(src.begin(), src.end(), [](const auto& a, const auto& b) { return a.position < b.position; });
+    const auto* spec = params::find(lane.param);
+    const bool stepped = spec != nullptr && (spec->type == params::ParamType::Enum || spec->type == params::ParamType::Bool);
+    const auto len = static_cast<double>(length);
+    const auto past = std::find_if(src.begin(), src.end(), [len](const auto& pt) { return pt.position >= len; });
+    const double start = src.front().value;
+    double end = start; // no point before the end: the first one's value, held
+    if (past != src.begin())
+    {
+        const auto& a = *(past - 1);
+        end = a.value;
+        if (past != src.end() && ! stepped && past->position > a.position)
+            end = a.value + (past->value - a.value) * (len - a.position) / (past->position - a.position);
+    }
+    std::vector<model::MotionPoint> out;
+    out.reserve(lane.points.size() * static_cast<std::size_t>(passes) + 2 * static_cast<std::size_t>(passes));
+    for (int k = 0; k < passes; ++k)
+    {
+        const double base = k * len;
+        const bool last = k == passes - 1;
+        for (auto pt : lane.points)
+            if (last || pt.position < len)
+            {
+                pt.position += base;
+                out.push_back(std::move(pt));
+            }
+        if (! last)
+        {
+            out.push_back({base + len, end, {}});
+            out.push_back({base + len, start, {}});
+        }
+    }
+    lane.points = std::move(out);
+}
 } // namespace
 
 Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int track, bool replace)
@@ -491,6 +679,17 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
         {
             if (t == track)
                 continue;
+            // A pattern made shorter keeps what its later steps held (Performer::setPatternLength): those steps are
+            // the source's repeated now, and a loop that did not fit it (so played it whole) plays this one whole.
+            std::erase_if(np->locks, [t, length, steps](const model::StepLock& l) {
+                return l.track == t && l.step >= length && l.step < steps;
+            });
+            auto& start = np->loops.start[at(t)];
+            auto& len = np->loops.length[at(t)];
+            namespace tl = model::trackloop;
+            if (tl::effectiveLoop(length, start, len) == tl::effectiveLoop(length, 0, 0) &&
+                tl::effectiveLoop(steps, start, len) != tl::effectiveLoop(steps, 0, 0))
+                start = len = 0;
             for (int s = length; s < steps; ++s)
                 np->cells[at(t)][at(s)] = src.cells[at(t)][at(s % length)];
             for (const auto& l : src.locks)
@@ -510,6 +709,8 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
     np->loops.length[at(track)] = 0;
     np->loops.start[at(track)] = 0;
     np->loops.rate[at(track)] = model::TrackRate::Sixteenth;
+    if (passes > 1)
+        keepPasses(*np, src, sc, target, track, length, passes, heard.swing, f.report);
     constexpr std::array kNoteLocks {model::LockSlot::MidiNote, model::LockSlot::Note2, model::LockSlot::Note3,
                                      model::LockSlot::Note4};
     for (auto& c : chords)
@@ -552,9 +753,15 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
     }
     auto g = std::make_unique<edit::CommandGroup>("FREEZE TO PATTERN");
     scenes::Clipboard clip;
-    if (target != pattern && clip.copyPattern(p, scene, pattern))
+    if ((target != pattern || passes > 1) && clip.copyPattern(p, scene, pattern))
+    {
+        if (passes > 1) // the lanes play in every pass, as the source's did
+            for (auto& lanes : clip.patternLanes())
+                for (auto& lane : lanes)
+                    repeatLane(lane, length, passes);
         if (auto paste = clip.pastePattern(p, scene, target))
             g->add(std::move(paste)); // the source's motion lanes, as a pattern copy carries them
+    }
     g->add(edit::makeExchange("FREEZE TO PATTERN",
                               edit::patternSlot(base::SceneIndex {scene}, base::PatternIndex {target}), std::move(np)));
     f.command = std::move(g);

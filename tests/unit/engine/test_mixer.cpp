@@ -292,16 +292,22 @@ TEST_CASE("mixer.limiter: transparent at -3.1 dBFS, never above -0.3 dBFS, monot
     CHECK((rig.m().meters().clip >> engine::mix::kMeterMaster & 1u) == 0u); // track 1 itself still clips (pre-limiter)
 }
 
-TEST_CASE("mixer.trim: MIX-060 output trim 0 = mute, 1 = -60.0 dB, linear in dB to 1023 = 0 dB", "[mixer]")
+TEST_CASE("mixer.trim: MIX-060 output trim is stock 1.60's measured curve, 0 = mute, linear in dB between the points",
+          "[mixer]")
 {
     using engine::mix::outputTrimGain;
     const auto db = [](int i) { return 20.0 * std::log10(static_cast<double>(outputTrimGain(i))); };
     CHECK(outputTrimGain(0) == 0.0f);
-    CHECK(db(1) == Catch::Approx(-60.0).margin(1e-4));
+    CHECK(db(1) == Catch::Approx(-44.0).margin(1e-4));
+    CHECK(db(20) == Catch::Approx(-40.7).margin(1e-4));
+    CHECK(db(256) == Catch::Approx(-24.5).margin(1e-4));
+    CHECK(db(512) == Catch::Approx(-14.2).margin(1e-4));
+    CHECK(db(768) == Catch::Approx(-6.7).margin(1e-4));
     CHECK(outputTrimGain(1023) == 1.0f);
-    CHECK(db(512) == Catch::Approx(-60.0 + 511.0 * 60.0 / 1022.0).margin(1e-4));
+    CHECK(db(138) == Catch::Approx(-40.7 + 16.2 * 118.0 / 236.0).margin(1e-4)); // between 20 and 256
+    CHECK(db(640) == Catch::Approx(-14.2 + 7.5 * 128.0 / 256.0).margin(1e-4)); // between 512 and 768
     for (int i = 2; i < 1024; ++i)
-        CHECK(db(i) - db(i - 1) == Catch::Approx(60.0 / 1022.0).margin(1e-4));
+        CHECK(outputTrimGain(i) > outputTrimGain(i - 1));
     CHECK(outputTrimGain(5000) == 1.0f);
     CHECK(outputTrimGain(-3) == 0.0f);
 }

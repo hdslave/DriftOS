@@ -48,7 +48,7 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
     {
         const float w = (ctx.measure ? ctx.measure(TextStyleId::Caption, m.badge) : 32.0f) + 16;
         dl.fill({r.x + 12, r.y + 12, w, 22}, p.surface3, tk::radiusXs);
-        dl.text(r.x + 12 + w / 2, r.y + 23, Align::Centre, TextStyleId::Caption, p.text1, m.badge);
+        dl.text(r.x + 12 + w / 2, CapMid{r.y + 23}, Align::Centre, TextStyleId::Caption, p.text1, m.badge);
     }
     if (stepperShown(m) && p.hdslave)
     {

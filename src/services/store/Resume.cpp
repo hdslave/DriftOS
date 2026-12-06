@@ -3,6 +3,7 @@
 #include "base/os/File.h"
 #include "services/store/AtomicWriter.h"
 #include "services/store/Autosave.h"
+#include "services/store/Bundle.h"
 #include "services/store/Cbor.h"
 
 #include <algorithm>
@@ -76,6 +77,8 @@ std::optional<Resume::Record> Resume::read() const
             r.selection.screen = screen->asText().substr(0, 64);
     }
     r.earlyExits = bounded(m.find(4), 0, 1000);
+    if (const auto* manifest = m.find(6); manifest != nullptr && manifest->isText())
+        r.manifestId = manifest->asText();
     return r;
 }
 
@@ -93,6 +96,8 @@ Result<void> Resume::write(const Record& r) const
     root.set(4, r.earlyExits);
     if (r.project.empty())
         root.set(5, r.untitledAutosave);
+    if (! r.manifestId.empty())
+        root.set(6, r.manifestId);
     std::error_code ec;
     fs::create_directories(config_.systemDir, ec);
     if (ec)
@@ -157,21 +162,25 @@ StartupDecision Resume::atStartup(bool resumeEnabled)
             }
         return d;
     }
-    if (hasProject(rec->project))
+    const bool present = hasProject(rec->project);
+    const bool changed = present && ! rec->manifestId.empty() && bundleManifestId(rec->project) != rec->manifestId;
+    if (present && ! changed)
         d.source = rec->project;
-    else if (hasProject(copyBundle()))
+    else if (hasProject(copyBundle()) &&
+             (rec->manifestId.empty() || bundleManifestId(copyBundle()) == rec->manifestId))
     {
         d.source = copyBundle();
-        d.message = "The last project was not found at " + rec->project.string() +
+        d.message = "The last project is unavailable at " + rec->project.string() +
                     ": it was reopened from its resume copy. Save it to keep it.";
     }
     else
     {
-        d.message = "The last project was not found at " + rec->project.string() + ".";
+        d.message = "The last project is unavailable at " + rec->project.string() + ".";
         return d;
     }
     d.kind = StartupDecision::Kind::Resume;
-    d.newerAutosave = Autosave::newerThan(config_.autosaveDir, rec->project.stem().string(), rec->project);
+    if (! changed)
+        d.newerAutosave = Autosave::newerThan(config_.autosaveDir, rec->project.stem().string(), rec->project);
     return d;
 }
 
@@ -209,7 +218,8 @@ void Resume::settle()
     }
 }
 
-Result<void> Resume::markLoaded(const fs::path& bundle, const Selection& selection)
+Result<void> Resume::markLoaded(const fs::path& bundle, const Selection& selection, const fs::path& source,
+                                std::string_view manifestId)
 {
     std::lock_guard lock(mutex_);
     std::error_code ec;
@@ -219,11 +229,12 @@ Result<void> Resume::markLoaded(const fs::path& bundle, const Selection& selecti
                                      ec.message());
     const auto old = read();
     Result<void> copied;
-    if (hasProject(bundle))
+    const auto& saved = source.empty() ? bundle : source;
+    if (hasProject(saved))
     {
         // The project's own files only: samples and plugin states stay where the project has them.
         AtomicWriter copy(copyBundle());
-        copied = copy.carryOver(bundle,
+        copied = copy.carryOver(saved,
                                 [](const fs::path& rel)
                                 {
                                     const auto name = rel.generic_string();
@@ -237,6 +248,7 @@ Result<void> Resume::markLoaded(const fs::path& bundle, const Selection& selecti
     Record r;
     r.project = bundle;
     r.selection = selection;
+    r.manifestId = manifestId;
     if (old && old->project == bundle)
         r.earlyExits = old->earlyExits;
     if (auto w = write(r); ! w)
@@ -257,7 +269,9 @@ Result<void> Resume::updateSelection(const Selection& selection)
 Result<void> Resume::saveForStandby(const fs::path& bundle, const Selection& selection, bool dirty)
 {
     std::lock_guard lock(mutex_);
-    const Record rec {.project = bundle, .selection = selection, .untitledAutosave = bundle.empty() && dirty};
+    Record rec {.project = bundle, .selection = selection, .untitledAutosave = bundle.empty() && dirty};
+    if (const auto old = read(); old && old->project == bundle)
+        rec.manifestId = old->manifestId;
     if (auto result = write(rec); ! result)
         return result;
     std::error_code ec;

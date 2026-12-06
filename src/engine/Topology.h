@@ -20,11 +20,17 @@ enum class OutPort : std::uint8_t
 };
 constexpr int kPorts = static_cast<int>(OutPort::Count);
 
+// Independent mono outputs that the host can route to a secondary device.
+constexpr int kDirectChannels = 8;
+constexpr int kDirectFirst = 2 * kPorts;
+constexpr int kOutputChannels = kDirectFirst + kDirectChannels;
+
 struct AudioTopology
 {
     std::uint8_t outputs = 1u << static_cast<int>(OutPort::Main); // bit per OutPort present
     std::uint8_t inputs = 0;                                      // bit per hal::InputPort present
     bool analogLoop = false;
+    std::uint8_t direct = 0;         // available direct channel mask
     bool invertAnalogReturn = false; // the unit's analog filter return arrives with inverted polarity
     // A measured round-trip lag enables the primed ACTIVE crossfade on a continuously connected loop.
     int analogLoopLatencyFrames = 0;

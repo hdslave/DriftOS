@@ -25,6 +25,7 @@ void registerTrackSetting(ScreenRegistry& screens, BodyRegistry&)
                             .rail = {},
                             .bodyComponent = "TrackTile",
                             .strip = kTrackSettingStrip,
-                            .meter = "master"});
+                            .meter = "master",
+                            .classicLayout = true});
 }
 } // namespace gui::screens

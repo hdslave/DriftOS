@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace gui
 {
@@ -189,7 +190,9 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      trackTextHoldSteps_,
                      textScale_,
                      animateTrackText_ ? &trackTextWakeStep_ : nullptr,
-                     waveStyle_};
+                     waveStyle_,
+                     scrollNames_,
+                     touchOnRelease_};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -216,6 +219,7 @@ void Shell::enterScreen(double nowMs)
     stripOwner_ = nullptr;
     leaveGuard_ = nullptr;
     presetOwner_ = nullptr;
+    selectionKeeper_ = nullptr;
     body_.reset(); // the old body goes before the new one is made (it may unbind what the new one binds)
     const auto make = s.bodyComponent.empty() ? nullptr : bodies_.find(s.bodyComponent);
     body_ = make != nullptr ? make(s, BodyArgs{rects.content, {}, this}) : nullptr;
@@ -223,6 +227,7 @@ void Shell::enterScreen(double nowMs)
     stripOwner_ = dynamic_cast<StripOwner*>(body_.get());
     leaveGuard_ = dynamic_cast<LeaveGuard*>(body_.get());
     presetOwner_ = dynamic_cast<PresetOwner*>(body_.get());
+    selectionKeeper_ = dynamic_cast<SelectionKeeper*>(body_.get());
     meter_.reset();
     if (! s.meter.empty())
         meter_ = std::make_unique<Meter>(rects.meter, s.meter, &state_, &feeds_);
@@ -252,6 +257,8 @@ void Shell::enterScreen(double nowMs)
 
 bool Shell::open(std::string_view id)
 {
+    if (blocksNavigation())
+        return true;
     // A guarded body is asked before a screen change; popups and the current screen pass.
     if (leaveGuard_ != nullptr && nav_.hasCurrent() && id != nav_.current().id && nav_.resolve(id) != nullptr &&
         ! leaveGuard_->mayLeave(id))
@@ -276,7 +283,7 @@ void Shell::back()
 
 void Shell::home()
 {
-    if (const auto* top = topPopup(); top != nullptr && top->blocksHome())
+    if (blocksNavigation())
         return; // a blocking progress ignores HOME until done
     if (! popupOpen() && leaveGuard_ != nullptr && nav_.hasCurrent() && nav_.current().id != Navigator::kRoot &&
         ! leaveGuard_->mayLeave(Navigator::kRoot))
@@ -289,6 +296,8 @@ void Shell::selectTrack(int t)
 {
     if (t < 1 || t > base::kTracks || t == state_.selectedTrack)
         return;
+    if (selectionKeeper_ != nullptr && selectionKeeper_->keepsSelection(t))
+        return;               // the pad still plays through the surface path
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;
@@ -496,7 +505,30 @@ void Shell::updateStripModel(double nowMs)
     }
     stripLive_ = live;
     if (live)
-        drawnLiveSerial_ = values_->liveSerial();
+        drawnLiveSerial_ = stripLiveSerial();
+}
+
+// The bound columns' keys at the strip's track only (an FX knob's LFO, or another track's VOLUME, leaves HOME's
+// VOLUME).
+std::uint32_t Shell::stripLiveSerial() const
+{
+    std::uint32_t serial = 0;
+    const auto scope = state_.trackScope();
+    for (std::size_t n = 0; n < boundKey_.size(); ++n)
+        if (bound_[n] != nullptr)
+            serial += values_->liveSerialAt(boundKey_[n], scope);
+    return serial;
+}
+
+TouchStripView Shell::touchStrip() const
+{
+    TouchStripView t;
+    if (const auto* v = static_cast<const TouchStripView*>(view(kTouchStripView)); v != nullptr)
+    {
+        t = *v;
+        t.count = std::clamp(t.count, 0, TouchStripView::kMaxOwners);
+    }
+    return t;
 }
 
 // Show STOP STEPS beside MUTE when it is enabled, with a count for mixed scenes.
@@ -547,6 +579,7 @@ void Shell::updateFrameModels(double nowMs)
             dspText_.set("--");
     }
     dspShown_ = showDsp;
+    drawnStrip_ = touchStrip();
     statusRow_.set({nav_.breadcrumb(),
                     state_.playing,
                     state_.recArmed || state_.samplerRec,
@@ -558,11 +591,14 @@ void Shell::updateFrameModels(double nowMs)
                     showDsp && dspHigh_,
                     state_.padMuteView,
                     muteModeSummary(),
-                    state_.cpuTemp.view()});
+                    state_.cpuTemp.view(),
+                    s.classicLayout,
+                    {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)}});
     drawnPadMuteView_ = state_.padMuteView;
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
+    cb.classicLayout = s.classicLayout;
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
@@ -599,6 +635,7 @@ void Shell::updateFrameModels(double nowMs)
     // A body that shows a slot with presets puts its PRESET card in slot E (gui/core/Presets.h).
     auto* presets = presetOwner_ != nullptr ? presetOwner_->presetSource() : nullptr;
     cb.preset = presets != nullptr && presets->info(presetInfo_);
+    cb.presetKey = {};
     if (cb.preset)
     {
         presetCaption_ = presetCaption(presetInfo_);
@@ -611,9 +648,15 @@ void Shell::updateFrameModels(double nowMs)
                           : presetInfo_.origin == PresetKind::Factory ? std::string_view("FACTORY")
                                                                       : std::string_view{}; // INIT says it
         cb.presetChip = presetInfo_.chip;
+        cb.presetKey = presetOwner_->presetKey();
         cb.back = true; // the card replaces the menu buttons: BACK leaves
     }
-    if (nowMs - pressedAtMs_ > tk::motionFastMs)
+    // ON RELEASE: a held button shows pressed while the finger is on it, its screen is shown and no popup covers it
+    // (a screen change cancels the button; a popup takes the lift).
+    const bool held = heldButton_.changes == nav_.changes() && ! popupOpen();
+    if (held && heldButton_.kind == HeldButton::Kind::Context)
+        cb.pressed = heldButton_.index;
+    else if (nowMs - pressedAtMs_ > tk::motionFastMs)
         cb.pressed = -1; // pressed state for motion.fast (UID-156)
     contextBar_.set(cb);
 
@@ -626,6 +669,7 @@ void Shell::updateFrameModels(double nowMs)
         if (isRailHole(*item.spec()))
             continue;
         st.focused = focus_.focused == static_cast<int>(i) && ! popupOpen();
+        st.pressed = held && heldButton_.kind == HeldButton::Kind::Rail && heldButton_.index == static_cast<int>(i);
         const auto key = item.spec()->binds;
         const auto* spec = key.empty() || values_ == nullptr ? nullptr : values_->spec(key);
         st.disabled = ! item.spec()->opens.empty() && nav_.resolve(item.spec()->opens) == nullptr &&
@@ -655,6 +699,12 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     const bool twoTone =
         values_ != nullptr && values_->spec("ui.waveStyle") != nullptr && values_->get("ui.waveStyle", 0) >= 0.5f;
     waveStyle_ = twoTone ? WaveStyle::TwoTone : WaveStyle::Standard; // UTILITY › DISPLAY › WAVEFORM STYLE
+    // UTILITY › DISPLAY › SCROLL NAMES, in every theme (ON when the setting is not offered).
+    scrollNames_ = values_ == nullptr || values_->spec("ui.scrollNames") == nullptr ||
+                   values_->get("ui.scrollNames", 0) >= 0.5f;
+    // UTILITY › DISPLAY › TOUCH BUTTON RESPONSE (ON TOUCH when the setting is not offered).
+    touchOnRelease_ = values_ != nullptr && values_->spec("ui.touchRelease") != nullptr &&
+                      values_->get("ui.touchRelease", 0) >= 0.5f;
 
     const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
                                                                                        : theme::palette(state_.skin);
@@ -665,7 +715,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                        std::any_of(closing_.begin(), closing_.end(),
                                    [nowMs](const auto& p) { return p->modal() && nowMs - p->closedMs < tk::motionBaseMs; });
     const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
-    const bool enabled = classic && ! state_.reduceMotion;
+    const bool enabled = scrollNames_ && ! state_.reduceMotion; // REDUCE MOTION holds names at their start
     const bool animate = enabled && ! modal;
     if (restartTrackText_ || ! enabled || tick.step < trackTextLastTick_ || tick.holdSteps != trackTextHoldSteps_ ||
         (animateTrackText_ && trackTextWakeStep_ == kNoTextWake))
@@ -817,9 +867,11 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
         statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
         state_.cpuTemp.view() != drawnCpuTemp_.view())
         return true;
+    if (const auto strip = touchStrip(); strip.count != drawnStrip_.count || strip.owners != drawnStrip_.owners)
+        return true;
     if (dspShown() != dspShown_ || (dspShown_ && nowMs - dspSampledMs_ >= kDspIntervalMs))
         return true; // the DSP readout turned on or off, or is due
-    if (stripLive_ && values_ != nullptr && values_->liveSerial() != drawnLiveSerial_)
+    if (stripLive_ && values_ != nullptr && stripLiveSerial() != drawnLiveSerial_)
         return true; // a live value on the strip moved
     if ((body_ && body_->dirty(nowMs)) || (meter_ && meter_->dirty(nowMs)) || (toast_ && ! toast_->closed))
         return true;
@@ -978,6 +1030,10 @@ void Shell::contextAction(ContextBar::Item item)
                 stepPreset(*this, *src, item == ContextBar::PresetNext ? 1 : -1);
         }
         break;
+    case ContextBar::PresetKey:
+        if (presetOwner_ != nullptr)
+            presetOwner_->presetKeyPressed();
+        break;
     case ContextBar::Bypass: // UI-221: a mode toggle, not a parameter
         state_.bypassMode = ! state_.bypassMode;
         log("INPUT bypass mode %s", state_.bypassMode ? "on" : "off");
@@ -985,6 +1041,22 @@ void Shell::contextAction(ContextBar::Item item)
     default:
         break;
     }
+}
+
+void Shell::releaseButton(float x, float y, const UiContext& ctx)
+{
+    const auto held = std::exchange(heldButton_, HeldButton{});
+    if (held.kind == HeldButton::Kind::None || held.changes != nav_.changes())
+        return; // nothing held, or the screen changed under the finger: the lift does nothing
+    if (held.kind == HeldButton::Kind::Context)
+    {
+        if (contextBar_.hit(x, y, ctx.palette.classic) == held.index)
+            contextAction(static_cast<ContextBar::Item>(held.index));
+        return;
+    }
+    if (held.index < static_cast<int>(rail_.size()) && railFocusable(held.index) &&
+        contains(railRect(held.index), x, y))
+        activateRail(held.index, held.x, held.y);
 }
 
 void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
@@ -1023,10 +1095,12 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         touchOwner_ = TouchOwner::None;
         if (body_)
             body_->handle(e, ctx);
+        releaseButton(x, y, ctx);
         return;
     }
     if (e.value != touch::kDown)
         return;
+    heldButton_ = {};
     touchOwner_ = TouchOwner::Frame;
     touchY_ = y;
     touchDrags_ = 0;
@@ -1060,13 +1134,20 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (y >= L::contextY && y < L::bodyY)
     {
-        contextAction(contextBar_.hit(x, y, ctx.palette.classic)); // the Classic header's keys sit elsewhere
+        const auto item = contextBar_.hit(x, y, ctx.palette.classic); // the Classic header's keys sit elsewhere
+        if (! ctx.touchOnRelease)
+            contextAction(item);
+        else if (item != ContextBar::None)
+            heldButton_ = {HeldButton::Kind::Context, item, x, y, nav_.changes()};
         return;
     }
     for (int i = 0; i < static_cast<int>(rail_.size()); ++i)
         if (railFocusable(i) && contains(railRect(i), x, y))
         {
-            activateRail(i, x, y); // buttons, toggles and selectors act on the first tap (UID-155)
+            if (ctx.touchOnRelease)
+                heldButton_ = {HeldButton::Kind::Rail, i, x, y, nav_.changes()};
+            else
+                activateRail(i, x, y); // buttons, toggles and selectors act on the first tap (UID-155)
             return;
         }
     if (body_ && y >= L::bodyY)
@@ -1140,6 +1221,16 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         state_.shift = e.kind == Kind::Press;
         return;
     }
+    if (blocksNavigation())
+    {
+        if (hal::isStep(e.control) && e.kind == Kind::Release)
+            state_.setStepKeyHeld(hal::indexOf(e.control), false);
+        if (auto* top = topPopup(); top != nullptr)
+            top->handle(e, ctx);
+        heldButton_ = {};
+        eraseClosedPopups();
+        return;
+    }
     if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
     {
         const int n = hal::indexOf(e.control);
@@ -1174,7 +1265,11 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         return; // SHIFT + TAP never taps
     }
     if (popupHandle(e, ctx))
+    {
+        if (touch::isTouch(e))
+            heldButton_ = {}; // a popup took the finger: the button held behind it does not act on a later lift
         return;
+    }
 
     switch (e.kind)
     {
@@ -1316,6 +1411,11 @@ bool Shell::popupOpen() const
     return popupDepth() > 0;
 }
 
+bool Shell::blocksNavigation() const noexcept
+{
+    return std::any_of(stack_.begin(), stack_.end(), [](const auto& p) { return ! p->closed && p->blocksHome(); });
+}
+
 void Shell::dismissTop()
 {
     if (auto* top = topPopup())
@@ -1369,6 +1469,13 @@ PopupWidget* Shell::pushPopup(std::unique_ptr<PopupWidget> p)
     p->host = this;
     auto* raw = p.get();
     stack_.push_back(std::move(p));
+    if (raw->modal())
+    {
+        ++state_.popupSerial;
+        touchOwner_ = TouchOwner::None;
+        dragColumn_ = -1;
+        heldButton_ = {};
+    }
     resolveStrip();
     changedSinceFrame_ = true;
     return raw;
@@ -1393,7 +1500,7 @@ void Shell::showGrid(GridRequest r)
 }
 void Shell::showMessage(MessageRequest r)
 {
-    pushPopup(std::make_unique<Message>(std::move(r)));
+    pushPopup(std::make_unique<Message>(std::move(r), measure_));
 }
 void Shell::showDialog(DialogRequest r)
 {

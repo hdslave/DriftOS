@@ -18,8 +18,11 @@ public:
     DynLib(DynLib&& o) noexcept;
     DynLib& operator= (DynLib&& o) noexcept;
 
+    enum class Residency { Scoped, Process };
+
     // `path` may be a file name searched the system's way ("libjack.so.0") or a path.
-    static Result<DynLib> open(const std::string& path);
+    // Process residency releases this handle normally while keeping the shared object mapped.
+    static Result<DynLib> open(const std::string& path, Residency residency = Residency::Scoped);
 
     bool loaded() const noexcept { return handle_ != nullptr; }
     void* symbol(const char* name) const noexcept;

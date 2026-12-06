@@ -24,9 +24,12 @@ std::string_view titleOf(model::EffectType type, std::string_view family) noexce
         std::string_view family, title;
     };
     static constexpr T titles[] = {
-        {"chorus", "CHORUS"},         {"flanger", "FLANGER"},       {"phaser", "PHASER"}, {"eq2", "2 BAND EQ"},
-        {"filter", "FILTER"},         {"delay", "DELAY"},           {"reverb", "REVERB"}, {"lofi", "LO-FI"},
-        {"distortion", "DISTORTION"}, {"compressor", "COMPRESSOR"}, {"ducker", "DUCKER"}, {"vpitch", "VINTAGE PITCH"},
+        {"chorus", "CHORUS"},         {"flanger", "FLANGER"},      {"phaser", "PHASER"},
+        {"eq2", "2 BAND EQ"},         {"filter", "FILTER"},        {"delay", "DELAY"},
+        {"reverb", "REVERB"},         {"lofi", "LO-FI"},           {"distortion", "DISTORTION"},
+        {"compressor", "COMPRESSOR"}, {"ducker", "DUCKER"},        {"vpitch", "VINTAGE PITCH"},
+        {"imager", "IMAGER"},         {"freqshift", "FREQ SHIFT"}, {"resonator", "RESONATOR"},
+        {"pingpong", "PING PONG DELAY"},
     };
     for (const auto& t : titles)
         if (t.family == family)

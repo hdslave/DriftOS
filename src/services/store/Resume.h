@@ -1,7 +1,7 @@
 // Resume, "last memory" (plan §11.1; v1 PRJ-020…023 ported to bundles):
 //
 //   <system>/resume.cbor      {1 format, 2 project bundle, 3 selection {1 scene, 2 pattern, 3 track, 4 screen},
-//                              4 early exits, 5 untitled autosave present (only for an untitled project)}
+//                              4 early exits, 5 untitled autosave present, 6 external project's manifest ID}
 //   <system>/resume.sixteen   the project as last saved or loaded (hard links: no copy of the data)
 //   <system>/resuming/        crash guard: created before the boot load, removed after it
 //   <system>/resumed          early-exit watch: created after a good boot load, removed once the session has run
@@ -25,6 +25,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace services::store
 {
@@ -64,7 +65,9 @@ public:
     void endLoad(bool ok);          // removes the guard; ok → starts the early-exit watch
     void settle();                  // ends the watch
     // After a save or a load: the resume file and the copy. Another project starts its early-exit count at 0.
-    base::Result<void> markLoaded(const std::filesystem::path& bundle, const Selection& selection);
+    // A save on USB can copy through an open directory while recording the user's mounted path.
+    base::Result<void> markLoaded(const std::filesystem::path& bundle, const Selection& selection,
+                                  const std::filesystem::path& source = {}, std::string_view manifestId = {});
     // A clean exit keeps the selection (ok when there is no record to update).
     base::Result<void> updateSelection(const Selection& selection);
     base::Result<void> saveForStandby(const std::filesystem::path& bundle, const Selection& selection, bool dirty);
@@ -77,6 +80,7 @@ public:
         Selection selection {};
         int earlyExits = 0;
         bool untitledAutosave = false;
+        std::string manifestId {};
     };
     std::optional<Record> read() const;
 

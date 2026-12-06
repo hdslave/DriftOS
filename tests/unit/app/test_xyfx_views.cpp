@@ -51,12 +51,14 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
 
     const auto* view = static_cast<const gui::screens::XyFxView*>(r.router.view(gui::screens::kXyFxView));
     REQUIRE(view != nullptr);
-    REQUIRE(view->effects.size() == 20);
+    REQUIRE(view->effects.size() == 22);
     CHECK(view->effects[12].label == "NOISE SWEEP"); // XY FX's own transition effects after the pairs
     CHECK(view->effects[12].name == "NOISE SWEEP");
     CHECK(view->effects[12].knobs[0] == "FREQ");
     CHECK(view->effects[12].optionCount == 2); // TYPE, COLOR
     CHECK(view->effects[19].label == "PING-PONG");
+    CHECK(view->effects[20].label == "FREQ SHIFTER");
+    CHECK(view->effects[21].label == "RESONATOR");
     {
         char b[32];
         const int k = view->format(15, 0, 0.0f, b, sizeof b); // GATE's DIVISION

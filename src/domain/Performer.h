@@ -27,7 +27,11 @@
 //               engine's MuteLatch events: the landed mutes into the model (one "MUTE" undo step), a cancel (STOP)
 //               forgets them
 //   scenes      requestPattern(scene, pattern) → the switcher's request (queued to PATTERN QUANTIZE; the current one
-//               again cancels, SCN-020/021)
+//               again cancels, SCN-020/021). setChain(scene, first, last) → a pattern chain (engine/seq/ChainPlan.h:
+//               first … last in turn, looping) that starts on `first` (requested with it); clearChain() ends it;
+//               chainNext(scene, pattern) → SHIFT + a pattern key: that pattern next, the chain kept;
+//               observeChain(feed) forgets a chain the engine ended (another scene, a switch it did not ask for,
+//               a project open, song mode)
 //   queries     what the lamps and the pad modes need of the model (colours, mutes, content), so the surface never
 //               includes the model
 //
@@ -151,6 +155,21 @@ public:
     int currentPattern() const noexcept;
     int pendingScene() const noexcept { return pendingScene_; }     // −1 = none
     int pendingPattern() const noexcept { return pendingPattern_; } // −1 = none
+    void setChain(int scene, int first, int last);
+    void clearChain();
+    void chainNext(int scene, int pattern); // SHIFT + a pattern key: the chain plays it next (inside: on from it)
+    bool hasChain() const noexcept { return chainFirst_ >= 0; }
+    int chainScene() const noexcept { return chainScene_; } // −1 none
+    bool chained(int scene, int pattern) const noexcept // the pattern is part of the chain
+    {
+        return hasChain() && scene == chainScene_ && pattern >= chainFirst_ && pattern <= chainLast_;
+    }
+    bool chainNextIs(int scene, int pattern) const noexcept // chainNext's pattern, not yet playing
+    {
+        return hasChain() && scene == chainScene_ && pattern == chainNext_;
+    }
+    // Once per UI frame with the feed's chainActive and chainNext, after observe().
+    void observeChain(bool active, int next) noexcept;
 
     // ---- edits (true = the document changed) ----
     bool toggleMute(int scene, int track);
@@ -217,6 +236,8 @@ private:
     std::uint64_t feedBlocks_ = 0, postedAt_ = 0;
     int feedScene_ = -1, feedPattern_ = -1;
     int pendingScene_ = -1, pendingPattern_ = -1;
+    int chainScene_ = -1, chainFirst_ = -1, chainLast_ = -1; // the chain set (−1 none)
+    int chainNext_ = -1;                                     // chainNext's pattern until it plays (−1 none)
     std::unique_ptr<model::musictime::TapTempo> tap_;
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
     bool stripHold_ = false, stripContact_ = false;

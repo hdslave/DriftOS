@@ -575,7 +575,7 @@ TEST_CASE("afs.controller: a silent track controls the board and restores panel 
         engine::mod::LfoParams lfo;
         lfo.destination = params::fxParamId(2, k);
         lfo.depth = 127;
-        lfo.speed = 127;
+        lfo.speed = 0; // the fastest, 16 Hz: both halves of the square within the 93 ms below
         lfo.shape = model::LfoShape::Square;
         e->lfos().setParams(0, 3, lfo);
         bool low = false, high = false;

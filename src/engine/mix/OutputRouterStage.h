@@ -44,12 +44,12 @@ enum class RoutingParam : std::uint8_t
     Monitor,
     ThruBypass,
     MainKnob,
+    DirectAssign, // the direct output (model::DirectOut index), per scene and track
     Count
 };
-inline constexpr std::string_view kRoutingParamIds[] = {"routing.assignMode",   "routing.outAssign",
-                                                        "routing.headphoneCue", "routing.monitorLevel",
-                                                        "routing.monitor",      "routing.thruBypass",
-                                                        "routing.mainKnob"};
+inline constexpr std::string_view kRoutingParamIds[] = {
+    "routing.assignMode", "routing.outAssign",  "routing.headphoneCue", "routing.monitorLevel",
+    "routing.monitor",    "routing.thruBypass", "routing.mainKnob",     "routing.directAssign"};
 static_assert(std::size(kRoutingParamIds) == static_cast<std::size_t>(RoutingParam::Count));
 
 class OutputRouterStage
@@ -64,8 +64,10 @@ public:
     bool set(RoutingParam, base::Scope, float value) noexcept; // true = applied (a scene / track parameter needs its scope)
     void setScene(int scene) noexcept;              // the scene's mode, cue and assignments (block start)
     void setTopology(const AudioTopology&) noexcept; // the device's logical outputs (Main always)
+    bool hasPhones() const noexcept { return (present_ & bit(OutPort::Phones)) != 0; } // a headphone port
     void setHeadphoneVolume(float index) noexcept { phones_.setLevel(index); }
     void setOutputTrim(float index1023) noexcept;
+    std::uint32_t directTracks() const noexcept { return router_.directTracks(); }
     void setReferenceQuirk(bool on) noexcept // FX-052 reference profile: the F209 selector quirk (headphones, mode)
     {
         phones_.setReferenceQuirk(on);
@@ -107,6 +109,8 @@ private:
     std::array<std::uint8_t, kScenes> mode_ {};
     std::array<std::uint8_t, kScenes> cue_ {};
     std::array<std::array<std::uint8_t, kTracks>, kScenes> assign_ {};
+    std::array<std::array<std::uint8_t, kTracks>, kScenes> directAssign_{};
+    std::uint8_t directPresent_ = 0; // bit n = direct output n + 1 is played
     std::array<std::uint16_t, kScenes> thruBypass_ {};
     int scene_ = 0;
     bool bypassDirty_ = true;
@@ -124,5 +128,6 @@ private:
     alignas(16) float phones_r_[kBlockFrames] {};
     alignas(16) float gain_[kBlockFrames] {};
     alignas(16) float port_[kRouterPairs + 1][2][kBlockFrames] {}; // trimmed Main … Out78, Phones
+    alignas(16) float directPort_[kDirectChannels][kBlockFrames]{}; // direct outputs during a mute-all fade
 };
 } // namespace engine::mix

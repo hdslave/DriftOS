@@ -89,15 +89,42 @@ constexpr FxFactoryPreset kVpitch[] = {
     {"Shimmer Climb", "pitch=12;fine=0;delay=80;feedback=45;age=50;mix=35"},
 };
 
+constexpr FxFactoryPreset kImager[] = {
+    {"Wide Master", "width=130;space=0;monoBass=61;air=4;balance=0;mix=100"},
+    {"Mono to Stereo", "width=100;space=60;monoBass=45;air=6;balance=0;mix=100"},
+    {"Narrow Lows", "width=110;space=0;monoBass=75;air=0;balance=0;mix=100"},
+    {"Mono Check", "width=0;space=0;monoBass=0;air=0;balance=0;mix=100"},
+};
+constexpr FxFactoryPreset kFreqShift[] = {
+    {"Barber Pole Up", "shift=15;feedback=80;delay=55;spread=0;ring=0;mix=50"},
+    {"Barber Pole Down", "shift=-15;feedback=80;delay=55;spread=0;ring=0;mix=50"},
+    {"Metal Bells", "shift=55;feedback=30;delay=30;spread=0;ring=0;mix=60"},
+    {"Stereo Drift", "shift=8;feedback=0;delay=37;spread=100;ring=0;mix=50"},
+    {"Ring Mod", "shift=45;feedback=0;delay=37;spread=0;ring=100;mix=100"},
+};
+constexpr FxFactoryPreset kResonator[] = {
+    {"Tuned Drums", "note=36;chord=1;decay=35;bright=60;spread=20;mix=50"},
+    {"Minor Pad", "note=45;chord=4;decay=85;bright=50;spread=60;mix=40"},
+    {"Steel Strings", "note=40;chord=2;decay=65;bright=90;spread=30;mix=45"},
+    {"Dark Drone", "note=31;chord=1;decay=100;bright=20;spread=80;mix=35"},
+};
+constexpr FxFactoryPreset kPingpong[] = {
+    {"Classic Bounce", "sync=0;type1=0;time=375;feedback=45;hiCut=75;loCut=25;width=100;mix=35"},
+    {"Dub Throw", "sync=0;type1=0;time=500;feedback=70;hiCut=45;loCut=40;width=100;mix=40"},
+    {"Wide Slap", "sync=0;type1=1;time=90;feedback=15;hiCut=85;loCut=20;width=100;mix=30"},
+    {"Narrow Tail", "sync=0;type1=0;time=250;feedback=60;hiCut=60;loCut=35;width=45;mix=30"},
+};
+
 struct Family
 {
     std::string_view id;
     std::span<const FxFactoryPreset> presets;
 };
 constexpr Family kFamilies[] = {
-    {"chorus", kChorus},         {"flanger", kFlanger},       {"phaser", kPhaser}, {"eq2", kEq2},
-    {"filter", kFilter},         {"delay", kDelay},           {"reverb", kReverb}, {"lofi", kLofi},
-    {"distortion", kDistortion}, {"compressor", kCompressor}, {"ducker", kDucker}, {"vpitch", kVpitch},
+    {"chorus", kChorus},         {"flanger", kFlanger},       {"phaser", kPhaser},       {"eq2", kEq2},
+    {"filter", kFilter},         {"delay", kDelay},           {"reverb", kReverb},       {"lofi", kLofi},
+    {"distortion", kDistortion}, {"compressor", kCompressor}, {"ducker", kDucker},       {"vpitch", kVpitch},
+    {"imager", kImager},         {"freqshift", kFreqShift},   {"resonator", kResonator},     {"pingpong", kPingpong},
 };
 
 // The options the model keeps (FxEdits fxOptionValue's keys).

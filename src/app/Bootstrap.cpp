@@ -16,6 +16,7 @@
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
 #include "app/StandbyHandoff.h"
+#include "app/ThermalWatch.h"
 #include "app/StripLive.h"
 #include "app/Loop.h"
 #include "app/Settings.h"
@@ -298,18 +299,19 @@ int run(hal::PlatformSettings settings)
 
     if (audio)
     {
-        if (internalCodecs && toneHz <= 0)
+        if (toneHz <= 0)
         {
-            const bool timing = get(settings, "audio_diagnostics", "0") == "1";
+            const bool timing = internalCodecs && get(settings, "audio_diagnostics", "0") == "1";
             engine->engine().setDspTiming(timing);
-            if (get(settings, "dsp_threads", "0") == "1")
+            const bool helperPinned = map[base::threads::Role::Dsp].cores != 0;
+            if (getNumber(settings, "dsp_threads", unit && helperPinned ? 1.0 : 0.0) >= 1.0)
             {
-                // Behind the rate converter the device never tells the engine its thread is ready: no helper.
-                const bool ready = ! converter && engine->startDspHelper(map, timing);
-                APP_LOG_INFO("dsp", "%s", ready ? "core 3 helper ready; activation requires audio on core 1"
-                                                : converter ? "core 3 helper not started: the device does not run at "
-                                                              "the engine's rate"
-                                                            : "core 3 helper unavailable; rendering on one core");
+                const bool adaptive = get(settings, "dsp_adaptive", "0") == "1";
+                const bool compatible = ! adaptive || (internalCodecs && ! converter);
+                if (! compatible || ! engine->startDspHelper(map, adaptive, timing))
+                    APP_LOG_WARN("dsp", "track render helper unavailable; rendering on one core");
+                else if (adaptive)
+                    APP_LOG_INFO("dsp", "core 3 helper ready; activation requires audio on core 1");
             }
         }
         hal::AudioCallback& callback = toneHz > 0   ? static_cast<hal::AudioCallback&>(tone)
@@ -385,6 +387,7 @@ int run(hal::PlatformSettings settings)
         if (maxActive > 0.0 && maxActive <= 1024.0)
             o.maxActive = static_cast<int>(maxActive);
         o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
+        o.scan.workDir = paths.temp;
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         o.scan.abi.unit = unit;
         // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
@@ -403,13 +406,13 @@ int run(hal::PlatformSettings settings)
         }
         if (! settingsFile.empty())
             o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
+        if (document) // the states the session writes, beside the document's autosave and resume state
+            o.sessionFolder = (document->systemDir() / "plugin-session").string();
         plugins = std::make_unique<PluginHost>(
             clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
             [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
-        if (document) // a user SAVE writes the live plug-in states first (not up to the autosave interval later)
-            document->setBeforeSave(
-                [&plugins](const std::filesystem::path& bundle) // a state not written fails the SAVE, saying why
-                { return plugins ? plugins->saveFor(bundle) : base::Result<void> {}; });
+        if (document) // a user SAVE writes the live plug-in states first, then the bundle gets the ones it names
+            plugins->attach(*document);
     }
     // A track exchange moves the two tracks' plug-ins with them (the engine moves their instruments in the same block).
     int pluginExchange = 0;
@@ -491,12 +494,15 @@ int run(hal::PlatformSettings settings)
     // a standby) asks for the standby, which the frame hook runs. Elsewhere Control::Power goes to the GUI like any key
     // (nothing binds it).
     const bool powerKey = platform.caps().standby;
+    bool standbyByKey = false;
+    bool standbyWithoutWrites = false;
     loop.setControlHook(
-        [&gui, &strip, &standby, powerKey](const hal::ControlEvent& e)
+        [&gui, &strip, &standby, &standbyByKey, powerKey](const hal::ControlEvent& e)
         {
             if (powerKey && e.control == hal::Control::Power && e.kind == hal::ControlEvent::Kind::Press)
             {
                 APP_LOG_INFO("app", "POWER key: saving, then standby");
+                standbyByKey = true;
                 standby.request();
                 return;
             }
@@ -569,11 +575,13 @@ int run(hal::PlatformSettings settings)
     if (consoleOn)
         if (auto r = console.start(map); ! r)
             APP_LOG_WARN("console", "%s", r.error().message.c_str());
-    // Everything a standby writes, each write checked: the plug-in states into the project (as a SAVE writes them:
-    // PluginHost::saveFor on the open bundle, with the knob turns still queued for the audio thread), the unsaved
-    // changes and the resume state (Document::prepareStandby), the preferences.
+    // Everything a standby writes, each write checked: the plug-in states (as a SAVE writes them: PluginHost::saveFor
+    // into the session store, with the knob turns still queued for the audio thread, their ids into the project), the
+    // unsaved changes and the resume state (Document::prepareStandby), the preferences.
     const auto saveForHandoff = [&]() -> base::Result<void>
     {
+        if (document)
+            document->waitForSave(); // a SAVE in flight first (its result, then the standby's own writes)
         if (plugins)
             if (auto r = plugins->saveFor(document ? document->bundle() : std::filesystem::path {}); ! r)
             {
@@ -588,12 +596,7 @@ int run(hal::PlatformSettings settings)
             return base::Result<void>::failure("Could not write the preferences", settingsFile.string());
         return {};
     };
-    const auto saveForStandby = [&]() -> base::Result<void>
-    {
-        if (auto r = platform.storage().checkStandby(); ! r)
-            return r;
-        return saveForHandoff();
-    };
+    ThermalWatch thermal;
     bool idleInhibited = false; // the screensaver is held off while the transport runs (plan §13.2 Power)
     loop.setFrameHook(
         [&]
@@ -605,14 +608,42 @@ int run(hal::PlatformSettings settings)
             }
             if (consoleOn)
                 console.poll();
+            const bool saving = document && document->saving();
             if (document)
                 document->frame(static_cast<double>(base::os::monotonicNs()) / 1e6, false);
+            if (saving && ! document->saving())
+            {
+                auto roots = samples.tracks().roots();
+                roots.bundle = document->bundle();
+                samples.tracks().setRoots(std::move(roots));
+                samples.tracks().retryBundleLoads(bus.project(), base::kEngineRate);
+            }
             const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
+            if (unit && gui)
+                if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
+                    gui->shell().showToast(*notice);
             const bool standbyRequested = standby.takeRequest();
             const bool menuRequested = std::exchange(exitToBootmenu, false);
             if (standbyRequested || menuRequested)
             {
-                const auto r = standbyRequested ? standby.prepare(saveForStandby) : saveForHandoff();
+                const bool byKey = std::exchange(standbyByKey, false);
+                const bool force = std::exchange(standbyWithoutWrites, false);
+                bool persistFailed = false;
+                const auto persist = [&]()
+                {
+                    if (auto check = platform.storage().checkStandby(); ! check)
+                        return check;
+                    if (force)
+                    {
+                        if (document)
+                            document->waitForSave();
+                        return base::Result<void>{};
+                    }
+                    auto result = saveForHandoff();
+                    persistFailed = ! result;
+                    return result;
+                };
+                const auto r = standbyRequested ? standby.prepare(persist) : saveForHandoff();
                 if (r)
                 {
                     if (! standbyRequested)
@@ -622,7 +653,27 @@ int run(hal::PlatformSettings settings)
                 }
                 APP_LOG_WARN("app", "%s cancelled: %s (%s)", standbyRequested ? "standby" : "exit to boot menu",
                              r.error().message.c_str(), r.error().detail.c_str());
-                if (gui)
+                if (gui && byKey && persistFailed)
+                {
+                    gui::MessageRequest message;
+                    message.icon = gui::glyph::Kind::Caution;
+                    message.title = "POWER";
+                    message.lines = {"Could not save before switching off:", r.error().message,
+                                     "Switch off anyway? Unsaved changes will be lost."};
+                    message.buttons = {{"CANCEL", gui::ButtonStyle::Plain},
+                                       {"SWITCH OFF", gui::ButtonStyle::Destructive}};
+                    message.defaultButton = 0;
+                    message.onResult = [&standby, &standbyWithoutWrites](int button)
+                    {
+                        if (button == 1)
+                        {
+                            standbyWithoutWrites = true;
+                            standby.request();
+                        }
+                    };
+                    gui->shell().showMessage(std::move(message));
+                }
+                else if (gui)
                     gui->shell().showToast(r.error().message);
                 if (standbyRequested)
                     power.woke(nowMs); // AUTO STANDBY's four hours start again
@@ -673,13 +724,16 @@ int run(hal::PlatformSettings settings)
     }
     console.stop();
     crashContext = "shut-down";
+    if (document)
+        document->waitForSave(); // a SAVE in flight first (the GUI is still there for its completion)
     if (plugins && ! powerOff)
         plugins->save(true); // the changed plug-in states (knob turns still queued too), recorded before the autosave
     if (document)
     {
         if (! powerOff)
             document->shutdown();
-        document->setBeforeSave({}); // the plug-in host goes before the document
+        if (plugins)
+            plugins->detach(*document); // the plug-in host goes before the document
     }
 
     if (auto* s = platform.strip())

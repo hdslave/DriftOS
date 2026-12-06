@@ -100,6 +100,20 @@ void UiRouter::Values::setLock(std::string_view key, std::uint16_t scope, int st
         s->setLock(key, scope, step, value);
 }
 
+void UiRouter::Values::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
+{
+    if (edits.empty())
+        return;
+    auto* owner = find(edits.front().key);
+    bool shared = owner != nullptr;
+    for (std::size_t i = 1; shared && i < edits.size(); ++i)
+        shared = find(edits[i].key) == owner;
+    if (shared)
+        owner->setLocks(scope, edits, gesture);
+    else
+        gui::ParamSource::setLocks(scope, edits, gesture);
+}
+
 int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
 {
     const auto* s = find(key);
@@ -151,6 +165,26 @@ std::uint32_t UiRouter::Values::liveSerial() const
     for (const auto* l : owned)
         sum += l->liveSerial();
     return fallback != nullptr ? sum + fallback->liveSerial() : sum;
+}
+
+std::uint32_t UiRouter::Values::liveSerialOf(std::string_view key) const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerialOf(key);
+    for (const auto* l : owned)
+        sum += l->liveSerialOf(key);
+    return fallback != nullptr ? sum + fallback->liveSerialOf(key) : sum;
+}
+
+std::uint32_t UiRouter::Values::liveSerialAt(std::string_view key, std::uint16_t scope) const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerialAt(key, scope);
+    for (const auto* l : owned)
+        sum += l->liveSerialAt(key, scope);
+    return fallback != nullptr ? sum + fallback->liveSerialAt(key, scope) : sum;
 }
 
 std::string_view UiRouter::Values::motionKey(std::string_view key, std::uint16_t scope) const
