@@ -3,7 +3,7 @@
 // stretch badge, loop glyph, mute / solo, a THRU track's missing SOURCE), the context bar's BPM / SCENE / PATTERN / position, the playing flag, the
 // master fader, and the engine's meter / playhead snapshots for the shell's EngineFeeds.
 //
-// The summaries' names point into the project's strings: valid until the next fill (the same UI-thread iteration).
+// The summaries' names point into the project or plug-in scan: valid for the same UI-thread iteration.
 // Message thread only, no allocation.
 #pragma once
 
@@ -12,6 +12,11 @@
 namespace model
 {
 struct Project;
+}
+
+namespace plugin::scan
+{
+class Scanner;
 }
 
 namespace gui
@@ -28,9 +33,10 @@ namespace app
 {
 // The UI state of the project (the engine's feed may be null: no engine, e.g. a GUI test or no audio device). `inputs`:
 // the audio inputs the running devices deliver (view "audio.inputs"); a THRU track whose SOURCE they lack is marked
-// missing (the HOME tile's ⚠, UID-504). Null: unknown, nothing is marked.
+// missing (the HOME tile's ⚠, UID-504). The scanner supplies names for plug-in assignments saved without one.
 void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed* feed,
-                 const gui::popups::InputSourcesView* inputs = nullptr) noexcept;
+                 const gui::popups::InputSourcesView* inputs = nullptr,
+                 const plugin::scan::Scanner* scanner = nullptr) noexcept;
 // The engine's feed into the shell's EngineFeeds (meters, play positions).
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept;
 } // namespace app

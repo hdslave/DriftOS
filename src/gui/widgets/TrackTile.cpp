@@ -280,6 +280,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
                     k < segs ? meterSegment(p, k, m.levelDb, s.muted) : p.surface3, 1);
     }
 
+    const auto name = ! setting && ! s.pluginName.empty() ? s.pluginName : s.name;
     if (m.loading >= 0) // UI-410: a 4 lpx accent progress bar instead of the name
     {
         const float inset = stockHome ? kHomeInset : 16;
@@ -287,7 +288,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         dl.fill({b.x + inset, b.y + 68, w, 4}, p.surface3, 2);
         dl.fill({b.x + inset, b.y + 68, std::max(4.0f, w * std::min(1.0f, m.loading)), 4}, p.accent, 2);
     }
-    else if (! s.name.empty()) // a sample / source, or a name of the track's own (also without a sample)
+    else if (! name.empty())
     {
         // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved.
         const bool sample = stockHome && s.typeBadge == "SMPL";
@@ -305,15 +306,15 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         }
         const auto style = p.hdslave || sample ? TextStyleId::Value : TextStyleId::Title;
         float tracking = 0;
-        if (stock && ! setting && s.typeBadge == "MIDI" && ctx.measure && s.name.size() > 1)
+        if (stock && ! setting && s.typeBadge == "MIDI" && ctx.measure && name.size() > 1)
         {
             // Spend spare width on the name. The byte count also leaves enough room for multibyte characters.
-            const float spare = nameW - ctx.measure(style, s.name);
-            tracking = std::clamp(spare / static_cast<float>(s.name.size() - 1), 0.0f, 1.6f);
+            const float spare = nameW - ctx.measure(style, name);
+            tracking = std::clamp(spare / static_cast<float>(name.size() - 1), 0.0f, 1.6f);
         }
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = stockHome ? (sample ? 46 : 44) * kPanelPixel : (p.hdslave ? 73 : 72);
-        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, s.name, tracking);
+        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, name, tracking);
     }
 
     if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row

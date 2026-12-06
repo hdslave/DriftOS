@@ -11,6 +11,7 @@
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/track/PluginFx.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/DynLib.h"
@@ -449,10 +450,23 @@ TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mou
     host->frame(16, 0, -1);
     CHECK(host->tracks().mounted(0, 0));
 
+    gui::UiState state;
+    app::fillUiState(state, rig.bus.project(), nullptr);
+    CHECK(state.tracks[0].pluginName == "Synth (CLAP notes)");
+
+    auto legacy = std::make_unique<model::Project>(rig.bus.project());
+    legacy->scenes[0].tracks[0].plugin.name.clear();
+    app::fillUiState(state, *legacy, nullptr);
+    CHECK(state.tracks[0].pluginName == "test.synth.clap");
+    app::fillUiState(state, *legacy, nullptr, nullptr, host->scanner());
+    CHECK(state.tracks[0].pluginName == "Synth (CLAP notes)");
+
     REQUIRE(router.command({"plugin.select", 0, 0, -1})); // NONE
     CHECK(rig.slot(0, 0).id.empty());
     host->frame(32, 0, -1);
     CHECK_FALSE(host->tracks().mounted(0, 0));
+    app::fillUiState(state, rig.bus.project(), nullptr, nullptr, host->scanner());
+    CHECK(state.tracks[0].pluginName.empty());
     REQUIRE(rig.bus.undo());
     CHECK(rig.slot(0, 0).id == "test.synth.clap");
     CHECK_FALSE(router.command({"plugin.select", 0, 0, 99}));
