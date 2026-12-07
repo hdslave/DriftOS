@@ -115,6 +115,23 @@ struct AllPass
 #endif
 };
 
+#if ! APP_SIMD_NEON_64
+APP_ALWAYS_INLINE Stereo downsampleFrame(std::array<AllPass, 3>& filter, const float* l, const float* r) noexcept
+{
+    const Stereo even = filter[0].run({l[0], r[0]}, 0.38034586f);
+    const Stereo oddIn = filter[1].run({l[1], r[1]}, 0.10636234f);
+    const Stereo odd = filter[2].run(oddIn, 0.75898221f);
+    return {even.l + odd.l, even.r + odd.r};
+}
+#endif
+
+APP_ALWAYS_INLINE Stereo diffuseFrame(Stereo in, Stereo old, Stereo& write) noexcept
+{
+    const Stereo out{old.l - kDiffusionGain * in.l, old.r + kDiffusionGain * in.r};
+    write = {in.l + kDiffusionGain * out.l, in.r - kDiffusionGain * out.r};
+    return out;
+}
+
 enum class Motion
 {
     None,
@@ -157,12 +174,16 @@ private:
     void updateAges() noexcept;
     void updateShape() noexcept;
     void downsample(Block& wet, const float* l, const float* r) noexcept;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    void downsampleDiffused(Block& wet, const float* l, const float* r) noexcept;
+#endif
     template <bool Moving, bool MidMoving = false, bool ToneMoving = Moving>
     void upsample(const Block& wet, float* l, float* r) noexcept;
     template <bool Rotate> void renderStage(Block& wet, Delay& delay, float fade, bool reshape, bool retiming) noexcept;
     template <bool Rotate, Motion Change, bool Starting>
     void reflect(Block& wet, const Delay& delay, float fade) noexcept;
     template <bool Starting> void diffuse(Block& wet, const Delay& delay) noexcept;
+    APP_NOINLINE void renderTransitionStages(Block& wet) noexcept;
 
     std::array<Delay, kShares.size()> stages_{};
     std::array<Delay, kDiffusionMs.size()> diffusion_{};
@@ -295,15 +316,35 @@ void ReverseReverb::downsample(Block& wet, const float* l, const float* r) noexc
     }
 #else
     for (int i = 0; i < kWetFrames; ++i)
-    {
-        const Stereo even = filter[0].run({l[2 * i], r[2 * i]}, 0.38034586f);
-        const Stereo oddIn = filter[1].run({l[2 * i + 1], r[2 * i + 1]}, 0.10636234f);
-        const Stereo odd = filter[2].run(oddIn, 0.75898221f);
-        wet[i] = {even.l + odd.l, even.r + odd.r};
-    }
+        wet[i] = downsampleFrame(filter, l + 2 * i, r + 2 * i);
 #endif
     inputPhases_ = filter;
 }
+
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+void ReverseReverb::downsampleDiffused(Block& wet, const float* l, const float* r) noexcept
+{
+    auto filter = inputPhases_;
+    const auto& first = diffusion_[0];
+    const auto& second = diffusion_[1];
+    auto* const firstRing = history_.data() + first.offset;
+    auto* const secondRing = history_.data() + second.offset;
+    auto* const firstWrite = firstRing + (cursor_ & first.mask);
+    auto* const secondWrite = secondRing + (cursor_ & second.mask);
+    const auto firstRead = cursor_ - first.age;
+    const auto secondRead = cursor_ - second.age;
+
+    // Each diffuser has its own history. Pass the current frame directly between them
+    // so the loop writes only the final result to the wet block.
+    for (std::uint32_t i = 0; i < wet.size(); ++i)
+    {
+        const Stereo input = downsampleFrame(filter, l + 2 * i, r + 2 * i);
+        const Stereo spread = diffuseFrame(input, firstRing[(firstRead + i) & first.mask], firstWrite[i]);
+        wet[i] = diffuseFrame(spread, secondRing[(secondRead + i) & second.mask], secondWrite[i]);
+    }
+    inputPhases_ = filter;
+}
+#endif
 
 template <bool Starting> void ReverseReverb::diffuse(Block& wet, const Delay& delay) noexcept
 {
@@ -337,9 +378,7 @@ template <bool Starting> void ReverseReverb::diffuse(Block& wet, const Delay& de
         Stereo old{};
         if (! Starting || valid_ + i >= delay.age)
             old = ring[(pos - delay.age) & delay.mask];
-        const Stereo out{old.l - kDiffusionGain * in.l, old.r + kDiffusionGain * in.r};
-        write[i] = {in.l + kDiffusionGain * out.l, in.r - kDiffusionGain * out.r};
-        wet[i] = out;
+        wet[i] = diffuseFrame(in, old, write[i]);
     }
 }
 
@@ -531,6 +570,25 @@ void ReverseReverb::upsample(const Block& wet, float* l, float* r) noexcept
     toneState_ = filtered;
 }
 
+// Keep the startup and parameter transition loops out of the steady block's instruction path.
+void ReverseReverb::renderTransitionStages(Block& wet) noexcept
+{
+    // Crossfade one pair's tap ages at a time to preserve the wash during TIME sweeps. A SHAPE
+    // update ramps the swaps in one block and the rotations in the next to spread out the work.
+    const float fade = static_cast<float>((fadeBlock_ - 1) * kWetFrames) * fadeStep_;
+    const bool shapeSwaps = (cursor_ & kWetFrames) == 0;
+    for (std::size_t i = 0; i < stages_.size(); i += 2)
+    {
+        const bool retiming = fadeBlock_ != 0 && i == fadeStage_;
+        auto& swap = stages_[i];
+        auto& rotate = stages_[i + 1];
+        renderStage<false>(wet, swap, fade, shapeSwaps && swap.early != swap.targetEarly, retiming);
+        renderStage<true>(wet, rotate, fade, ! shapeSwaps && rotate.early != rotate.targetEarly, retiming);
+    }
+    if (shapeBlocks_ != 0)
+        --shapeBlocks_;
+}
+
 void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
 {
     if (shape_ != lastShape_)
@@ -560,13 +618,20 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
     }
 
     alignas(16) Block wet;
-    downsample(wet, l, r);
-    for (const auto& delay : diffusion_)
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (valid_ >= diffusion_.back().age)
+        downsampleDiffused(wet, l, r);
+    else
+#endif
     {
-        if (valid_ >= delay.age)
-            diffuse<false>(wet, delay);
-        else
-            diffuse<true>(wet, delay);
+        downsample(wet, l, r);
+        for (const auto& delay : diffusion_)
+        {
+            if (valid_ >= delay.age)
+                diffuse<false>(wet, delay);
+            else
+                diffuse<true>(wet, delay);
+        }
     }
 
     // Alternate swaps and rotations to break the common stereo mode that reinforces narrow bands.
@@ -579,22 +644,8 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
         }
     }
     else
-    {
-        // Crossfade one pair's tap ages at a time to preserve the wash during TIME sweeps. A SHAPE
-        // update ramps the swaps in one block and the rotations in the next to spread out the work.
-        const float fade = static_cast<float>((fadeBlock_ - 1) * kWetFrames) * fadeStep_;
-        const bool shapeSwaps = (cursor_ & kWetFrames) == 0;
-        for (std::size_t i = 0; i < stages_.size(); i += 2)
-        {
-            const bool retiming = fadeBlock_ != 0 && i == fadeStage_;
-            auto& swap = stages_[i];
-            auto& rotate = stages_[i + 1];
-            renderStage<false>(wet, swap, fade, shapeSwaps && swap.early != swap.targetEarly, retiming);
-            renderStage<true>(wet, rotate, fade, ! shapeSwaps && rotate.early != rotate.targetEarly, retiming);
-        }
-        if (shapeBlocks_ != 0)
-            --shapeBlocks_;
-    }
+        renderTransitionStages(wet);
+
     if (fadeBlock_ != 0 && ++fadeBlock_ > fadeBlocks_)
     {
         stages_[fadeStage_].age = stages_[fadeStage_].targetAge;
