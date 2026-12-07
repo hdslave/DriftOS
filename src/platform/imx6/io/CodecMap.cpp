@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace platform::imx6::io
@@ -101,15 +102,55 @@ std::int32_t phonesWord(float sample) noexcept
         return -8388608;
     return sample == sample ? std::min(8388607, roundEven(sample * kS24Scale)) : 0;
 }
+I32x4 phonesWords(F32x4 sample) noexcept
+{
+    using namespace base::simd;
+    const auto scaled = sample * F32x4::splat(kS24Scale);
+#if APP_SIMD_NEON
+    // The float-to-int instruction handles NaN, then the signed lanes limit the result to S24.
+    const auto word = roundEvenToInt(scaled);
+    return {vminq_s32(vmaxq_s32(word.v, vdupq_n_s32(-8388608)), vdupq_n_s32(8388607))};
+#else
+    const auto lo = F32x4::splat(-kS24Scale);
+    const auto hi = F32x4::splat(kS24Scale - 1.0f);
+    return roundEvenToInt(select(greaterEqual(abs(sample), F32x4::zero()), clamp(scaled, lo, hi), F32x4::zero()));
+#endif
+}
+
+template <bool oddSlots>
+int packTdmBlocks(const float* const* slots, int frames, float gain, std::int16_t* out) noexcept
+{
+    constexpr int ch = boards::kMainPcmChannels;
+    static_assert(ch == 16, "the vector path stores the frame as two groups of eight channels");
+    const auto g = F32x4::splat(gain);
+    const auto silence = I32x4::splat(0);
+    int i = 0;
+    for (; i + 4 <= frames; i += 4)
+    {
+        I32x4 words[ch / 2];
+        for (int s = 0; s < ch; s += 2)
+        {
+            auto word = slots[s] != nullptr ? tdmWords(F32x4::load(slots[s] + i) * g) : silence;
+            if constexpr (oddSlots)
+                if (slots[s + 1] != nullptr)
+                    word = base::simd::replaceLowHalf(word, tdmWords(F32x4::load(slots[s + 1] + i) * g));
+            words[s / 2] = word;
+        }
+        auto* row = out + static_cast<std::size_t>(i) * ch;
+        base::simd::storeS32Transposed(words, row, ch);
+        base::simd::storeS32Transposed(words + 4, row + 8, ch);
+    }
+    return i;
+}
 } // namespace
 
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
              std::int16_t* out, Dither* dither) noexcept
 {
     constexpr int ch = boards::kMainPcmChannels;
-    static_assert(ch == 16, "the vector path stores the frame as two groups of eight channels");
     const float* slots[ch]{};
     int destination[2 * kTdmPairs];
+    bool oddSlots = false;
     for (int c = 0; c < 2 * kTdmPairs; ++c)
     {
         const auto& pair = map[static_cast<std::size_t>(c / 2)];
@@ -118,32 +159,15 @@ void packTdm(std::span<const float* const> logical, int frames, const boards::Td
             static_cast<std::size_t>(c) < logical.size() ? logical[static_cast<std::size_t>(c)] : nullptr;
         destination[c] = src != nullptr && dst >= 0 && dst < ch ? dst : -1;
         if (destination[c] >= 0)
+        {
             slots[dst] = src;
+            oddSlots |= dst % 2 != 0;
+        }
     }
     // An explicit mapping to an odd slot takes precedence over the adjacent word's low half.
     int i = 0;
     if (dither == nullptr)
-    {
-        const auto g = F32x4::splat(gain);
-        const auto silence = I32x4::splat(0);
-        for (; i + 4 <= frames; i += 4)
-        {
-            I32x4 cols[ch];
-            for (int s = 0; s < ch; s += 2)
-            {
-                const auto word = slots[s] != nullptr ? tdmWords(F32x4::load(slots[s] + i) * g) : silence;
-                base::simd::splitS32(word, cols[s], cols[s + 1]);
-                if (slots[s + 1] != nullptr)
-                {
-                    I32x4 unused;
-                    base::simd::splitS32(tdmWords(F32x4::load(slots[s + 1] + i) * g), cols[s + 1], unused);
-                }
-            }
-            auto* row = out + static_cast<std::size_t>(i) * ch;
-            base::simd::storeS16Transposed(cols, row, ch);
-            base::simd::storeS16Transposed(cols + 8, row + 8, ch);
-        }
-    }
+        i = oddSlots ? packTdmBlocks<true>(slots, frames, gain, out) : packTdmBlocks<false>(slots, frames, gain, out);
     std::fill(out + i * ch, out + frames * ch, std::int16_t{0});
     // Channel-major draws preserve the sequence for opt-in dither, including overlapping mappings.
     for (int c = 0; c < 2 * kTdmPairs; ++c)
@@ -172,15 +196,30 @@ void PhonesOutput::reset() noexcept
 void PhonesOutput::pack(const float* left, const float* right, int frames, float gain, std::int32_t* out,
                         Dither* dither) noexcept
 {
-    for (int i = 0; i < frames; ++i)
+    const auto g = F32x4::splat(gain);
+    const auto silent = I32x4::splat(0);
+    for (int start = 0; start < frames;)
     {
-        const auto previous = history_[cursor_];
-        const float l = left != nullptr ? left[i] * gain : 0.0f;
-        const float r = right != nullptr ? right[i] * gain : 0.0f;
-        history_[cursor_] = {phonesWord(dithered(l, dither, kS24Scale)), phonesWord(dithered(r, dither, kS24Scale))};
-        out[2 * i] = previous[0];
-        out[2 * i + 1] = previous[1];
-        cursor_ = (cursor_ + 1) % kDelayFrames;
+        const int count = std::min(frames - start, static_cast<int>(kDelayFrames - cursor_));
+        auto* previous = history_.data() + 2 * cursor_;
+        std::memcpy(out + 2 * start, previous, static_cast<std::size_t>(2 * count) * sizeof(*out));
+
+        int i = 0;
+        if (dither == nullptr)
+            for (; i + 4 <= count; i += 4)
+                base::simd::storeInterleaved(
+                    previous + 2 * i, left != nullptr ? phonesWords(F32x4::load(left + start + i) * g) : silent,
+                    right != nullptr ? phonesWords(F32x4::load(right + start + i) * g) : silent);
+
+        for (; i < count; ++i)
+        {
+            const float l = left != nullptr ? left[start + i] * gain : 0.0f;
+            const float r = right != nullptr ? right[start + i] * gain : 0.0f;
+            previous[2 * i] = phonesWord(dithered(l, dither, kS24Scale));
+            previous[2 * i + 1] = phonesWord(dithered(r, dither, kS24Scale));
+        }
+        cursor_ = (cursor_ + static_cast<unsigned>(count)) % kDelayFrames;
+        start += count;
     }
 }
 

@@ -1,8 +1,8 @@
-// Integer PCM conversion steps for the codec (platform/imx6/io/CodecMap) and the int16 sample reader (dsp/SampleBuffer),
-// one source per architecture (NEON on ARM, SSE2 on x86-64, plain lanes elsewhere or with APP_SIMD_SCALAR). Each step
-// gives the bits of the per-sample scalar form (platform::shared::toS16 / toS24 / fromS24 with a gain, dsp::toFloat):
-// tests/unit/platform_imx6/test_codec_simd.cpp and tests/unit/dsp/test_sample_buffer.cpp compare them, and
-// scripts/armel-check.sh runs those on the unit's ABI (NEON).
+// Integer PCM conversion steps for the codec (platform/imx6/io/CodecMap) and the int16 sample reader
+// (dsp/SampleBuffer), one source per architecture (NEON on ARM, SSE2 on x86-64, plain lanes elsewhere or with
+// APP_SIMD_SCALAR). Each step gives the bits of the per-sample scalar form (platform::shared::toS16 / toS24 / fromS24
+// with a gain, dsp::toFloat): tests/unit/platform_imx6/test_codec_simd.cpp and tests/unit/dsp/test_sample_buffer.cpp
+// compare them, and scripts/armel-check.sh runs those on the unit's ABI (NEON).
 //
 //   quantize            round(clamp(x·gain, ±1)·fullScale) half away from zero: the same operations in the same order
 //                       as the scalar form (no fused step: -ffp-contract=off). On ARMv7 NEON a subnormal flushes to
@@ -10,7 +10,7 @@
 //   storeInterleaved    a0 b0 a1 b1 a2 b2 a3 b3 (vst2q)
 //   loadDeinterleaved   the inverse (vld2q)
 //   signExtend24        bit 23 copied into the top byte (S24_LE's padding is never trusted)
-//   storeS16Transposed  eight columns of four 32-bit samples (each within ±32767) → four rows of eight int16
+//   storeS32Transposed  four channels of four 32-bit samples → four frames, high 16-bit half first
 //   loadS16             four int16 as floats (exact)
 #pragma once
 
@@ -31,14 +31,16 @@ APP_ALWAYS_INLINE I32x4 quantize(F32x4 x, F32x4 gain, F32x4 fullScale) noexcept
 // NEON also saturates out-of-range results and converts NaN to zero.
 APP_ALWAYS_INLINE I32x4 roundEvenToInt(F32x4 scaled) noexcept
 {
-#if APP_SIMD_NEON
-    // ARMv7 NEON arithmetic rounds to nearest even. Applying the signed 2^23 bias
-    // aligns a binary32's least significant bit with the integer's least significant bit.
-    // Larger values already have no fractional bits.
-    const auto magnitude = F32x4::splat(0x1p23f);
-    const auto offset = select(lessThan(scaled, F32x4::zero()), F32x4::splat(-0x1p23f), magnitude);
-    const auto rounded = (scaled + offset) - offset;
-    return truncToInt(select(lessThan(abs(scaled), magnitude), rounded, scaled));
+#if APP_SIMD_NEON && defined(__aarch64__)
+    return {vcvtnq_s32_f32(scaled.v)};
+#elif APP_SIMD_NEON
+    // The 2^23 bias rounds a binary32 magnitude to an integer. Larger magnitudes already have no fractional bits.
+    const auto bias = F32x4::splat(0x1p23f);
+    const auto magnitude = abs(scaled);
+    const auto rounding = (magnitude + bias) - bias;
+    const auto rounded = select(lessThan(magnitude, bias), rounding, magnitude);
+    const auto sign = vdupq_n_u32(0x80000000u);
+    return {vcvtq_s32_f32(vbslq_f32(sign, scaled.v, rounded.v))};
 #else
     const auto whole = truncToInt(scaled);
     const auto wholeFloat = toFloat(whole);
@@ -52,21 +54,21 @@ APP_ALWAYS_INLINE I32x4 roundEvenToInt(F32x4 scaled) noexcept
 #endif
 }
 
-// Split a PCM word into two signed lanes with the same bits as its high and low 16-bit halves.
-APP_ALWAYS_INLINE void splitS32(I32x4 word, I32x4& high, I32x4& low) noexcept
+// An explicit slot assignment can override a DAC word's low half with another sample's high half.
+APP_ALWAYS_INLINE I32x4 replaceLowHalf(I32x4 word, I32x4 sample) noexcept
 {
 #if APP_SIMD_NEON
-    high = {vshrq_n_s32(word.v, 16)};
-    low = {vshrq_n_s32(vshlq_n_s32(word.v, 16), 16)};
+    return {vsriq_n_s32(word.v, sample.v, 16)};
 #elif APP_SIMD_SSE2
-    high = {_mm_srai_epi32(word.v, 16)};
-    low = {_mm_srai_epi32(_mm_slli_epi32(word.v, 16), 16)};
+    return {_mm_or_si128(_mm_and_si128(word.v, _mm_set1_epi32(-65536)), _mm_srli_epi32(sample.v, 16))};
 #else
     for (int k = 0; k < 4; ++k)
     {
-        high.v[k] = word.v[k] >> 16;
-        low.v[k] = static_cast<std::int16_t>(word.v[k]);
+        const auto high = static_cast<std::uint32_t>(word.v[k]) & 0xFFFF0000u;
+        const auto low = static_cast<std::uint32_t>(sample.v[k]) >> 16;
+        word.v[k] = static_cast<std::int32_t>(high | low);
     }
+    return word;
 #endif
 }
 
@@ -125,34 +127,35 @@ APP_ALWAYS_INLINE I32x4 signExtend24(I32x4 x) noexcept
 #endif
 }
 
-// Row r (r = 0…3) at dst + r·stride holds lane r of cols[0…7] (eight columns). The narrowing saturates (vqmovn) on
-// NEON and casts elsewhere: the same values for the ±32767 this is given.
-APP_ALWAYS_INLINE void storeS16Transposed(const I32x4* cols, std::int16_t* dst, std::size_t stride) noexcept
+// Transpose whole 32-bit lanes first. Each row then needs just one swap of its 16-bit halves.
+APP_ALWAYS_INLINE void storeS32Transposed(const I32x4* cols, std::int16_t* dst, std::size_t stride) noexcept
 {
 #if APP_SIMD_NEON
-    int16x4x2_t pair[4]; // columns 2k and 2k+1 interleaved: x0 y0 x1 y1 | x2 y2 x3 y3
-    for (int k = 0; k < 4; ++k)
-        pair[k] = vzip_s16(vqmovn_s32(cols[2 * k].v), vqmovn_s32(cols[2 * k + 1].v));
-    // Pairs of those, as 32-bit lanes: a0 holds rows 0 and 1 of columns 0-3, a1 rows 2 and 3; b0, b1 columns 4-7.
-    const auto zip = [&pair](int x, int y, int half) noexcept
-    {
-        return vzip_s32(vreinterpret_s32_s16(pair[x].val[half]), vreinterpret_s32_s16(pair[y].val[half]));
-    };
-    const int32x2x2_t a0 = zip(0, 1, 0), a1 = zip(0, 1, 1), b0 = zip(2, 3, 0), b1 = zip(2, 3, 1);
-    vst1q_s16(dst, vcombine_s16(vreinterpret_s16_s32(a0.val[0]), vreinterpret_s16_s32(b0.val[0])));
-    vst1q_s16(dst + stride, vcombine_s16(vreinterpret_s16_s32(a0.val[1]), vreinterpret_s16_s32(b0.val[1])));
-    vst1q_s16(dst + 2 * stride, vcombine_s16(vreinterpret_s16_s32(a1.val[0]), vreinterpret_s16_s32(b1.val[0])));
-    vst1q_s16(dst + 3 * stride, vcombine_s16(vreinterpret_s16_s32(a1.val[1]), vreinterpret_s16_s32(b1.val[1])));
+    const int32x4x2_t ab = vzipq_s32(cols[0].v, cols[1].v);
+    const int32x4x2_t cd = vzipq_s32(cols[2].v, cols[3].v);
+    const auto store = [](std::int16_t* out, int32x2_t first, int32x2_t second)
+    { vst1q_s16(out, vrev32q_s16(vreinterpretq_s16_s32(vcombine_s32(first, second)))); };
+    store(dst, vget_low_s32(ab.val[0]), vget_low_s32(cd.val[0]));
+    store(dst + stride, vget_high_s32(ab.val[0]), vget_high_s32(cd.val[0]));
+    store(dst + 2 * stride, vget_low_s32(ab.val[1]), vget_low_s32(cd.val[1]));
+    store(dst + 3 * stride, vget_high_s32(ab.val[1]), vget_high_s32(cd.val[1]));
 #else
-    int lanes[8][4];
-    for (int k = 0; k < 8; ++k)
+    int lanes[4][4];
+    for (int k = 0; k < 4; ++k)
         cols[k].store(lanes[k]);
     for (int r = 0; r < 4; ++r)
-        for (int k = 0; k < 8; ++k)
-            dst[static_cast<std::size_t>(r) * stride + static_cast<std::size_t>(k)] =
-                static_cast<std::int16_t>(lanes[k][r]);
+    {
+        auto* row = dst + static_cast<std::size_t>(r) * stride;
+        for (int k = 0; k < 4; ++k)
+        {
+            const auto word = lanes[k][r];
+            row[2 * k] = static_cast<std::int16_t>(word >> 16);
+            row[2 * k + 1] = static_cast<std::int16_t>(word);
+        }
+    }
 #endif
 }
+
 APP_ALWAYS_INLINE F32x4 loadS16(const std::int16_t* p) noexcept
 {
 #if APP_SIMD_NEON

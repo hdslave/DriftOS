@@ -9,8 +9,12 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -140,6 +144,58 @@ TEST_CASE("imx6 codec simd: packTdm gives the per-sample code's bits for every l
             refPackTdm(logical, frames, map, gain, want.data());
             INFO("frames " << frames << " trial " << trial << " gain " << gain);
             REQUIRE(got == want); // including the untouched pattern past `frames`
+        }
+}
+
+TEST_CASE("imx6 codec: PHONES SIMD keeps exact words and dither across delay wraparound", "[platform_imx6][simd]")
+{
+    std::mt19937 rng(45);
+    constexpr int kFrames = 428;
+    constexpr int kDelay = static_cast<int>(PhonesOutput::kDelayFrames);
+    constexpr std::array blocks{13, 64, 0, 5, 75, 2, 135, 64, 70};
+    for (const float gain : kGains)
+        for (const bool ditherEnabled : {false, true})
+        {
+            auto left = samples(rng, kFrames), right = samples(rng, kFrames);
+            left[0] = std::numeric_limits<float>::quiet_NaN();
+            right[0] = -std::numeric_limits<float>::infinity();
+            left[1] = 0x1p-24f;
+            right[1] = -0x1.8p-23f;
+            left[2] = std::numeric_limits<float>::infinity();
+            right[3] = 0.0f;
+            std::array<std::int32_t, 2 * (kFrames + kDelay)> expected{};
+            std::array<std::int32_t, 2 * (kFrames + kDelay)> got{};
+            PhonesOutput phones;
+            Dither actual, reference;
+            const auto encode = [&](const float* input, int frame)
+            {
+                float x = input != nullptr ? input[frame] * gain : 0.0f;
+                if (ditherEnabled && x != 0.0f)
+                    x += reference.lsb() * 0x1p-23f;
+                if (std::isnan(x))
+                    return 0;
+                const double scaled = static_cast<double>(std::clamp(x, -1.0f, 1.0f)) * 0x1p23;
+                return static_cast<int>(std::clamp(std::llrint(scaled), -8388608LL, 8388607LL));
+            };
+            int cursor = 0;
+            for (std::size_t block = 0; block < blocks.size(); ++block)
+            {
+                const int frames = blocks[block];
+                const float* l = block % 3 == 1 ? nullptr : left.data() + cursor;
+                const float* r = block % 3 == 2 ? nullptr : right.data() + cursor;
+                phones.pack(l, r, frames, gain, got.data() + 2 * cursor, ditherEnabled ? &actual : nullptr);
+                for (int i = 0; i < frames; ++i)
+                {
+                    const auto sample = static_cast<std::size_t>(2 * (cursor + kDelay + i));
+                    expected[sample] = encode(l, i);
+                    expected[sample + 1] = encode(r, i);
+                }
+                cursor += frames;
+            }
+            REQUIRE(cursor == kFrames);
+            phones.pack(nullptr, nullptr, kDelay, gain, got.data() + 2 * kFrames, ditherEnabled ? &actual : nullptr);
+            INFO("gain " << gain << " dither " << ditherEnabled);
+            REQUIRE(got == expected);
         }
 }
 

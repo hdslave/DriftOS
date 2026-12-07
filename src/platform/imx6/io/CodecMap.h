@@ -63,7 +63,7 @@ public:
               Dither* dither = nullptr) noexcept;
 
 private:
-    std::array<std::array<std::int32_t, 2>, kDelayFrames> history_{};
+    std::array<std::int32_t, 2 * kDelayFrames> history_{};
     unsigned cursor_ = 0;
 };
 
