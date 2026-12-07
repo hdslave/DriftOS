@@ -143,6 +143,10 @@ TEST_CASE("surface: SHIFT + strip MODE selects SCRATCH and plain MODE returns to
     CHECK(lamps[Control::StripModePitch].mode == surface::LampMode::BlinkFast);
     CHECK(lamps[Control::StripLed8].mode == surface::LampMode::On);
     CHECK(lamps[Control::StripLed1].mode == surface::LampMode::Off);
+    surface::LampFeed engineLamps;
+    engineLamps.scratchStripLeds = 0; // another strip owner cancelled the audio engine's scratch
+    r.router.lamps(lamps, engineLamps, r.now);
+    CHECK(lamps[Control::StripLed8].mode == surface::LampMode::Off);
     r.tap(Control::StripMode);
     runBlocks(*r.engine, 1);
     CHECK(r.engine->ribbon().mode() == RibbonMode::Pitch);

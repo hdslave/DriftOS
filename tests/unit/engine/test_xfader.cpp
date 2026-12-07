@@ -670,6 +670,7 @@ TEST_CASE("performance strip: Scratch HOLD clears when another effect takes the 
     REQUIRE(r.b->control(ControlId::RibbonStrip, 96.0f, true));
     r.run(engine::kBlockFrames);
     REQUIRE(r.e->ribbon().scratchActive());
+    REQUIRE(r.e->uiFeed().scratchStripLeds != 0);
 
     SECTION("XFADER takes and returns the strip")
     {
@@ -690,7 +691,9 @@ TEST_CASE("performance strip: Scratch HOLD clears when another effect takes the 
     CHECK(r.e->ribbon().mode() == Mode::Scratch);
     CHECK(r.e->ribbon().scratchHold());
     CHECK_FALSE(r.e->ribbon().scratchActive());
+    CHECK(r.e->uiFeed().scratchStripLeds == 0);
     REQUIRE(r.b->control(ControlId::RibbonStrip, 32.0f, true));
     r.run(engine::kBlockFrames);
     CHECK(r.e->ribbon().scratchActive());
+    CHECK(r.e->uiFeed().scratchStripLeds != 0);
 }
