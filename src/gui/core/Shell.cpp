@@ -897,9 +897,14 @@ void Shell::interruptAnimations() noexcept
             p->openedMs = std::min(p->openedMs, nowMs_ - tk::motionBaseMs);
 }
 
-bool Shell::railFocusable(int i) const noexcept
+bool Shell::railAvailable(int i) const noexcept
 {
     return i >= 0 && i < static_cast<int>(rail_.size()) && ! isRailHole(*rail_[static_cast<std::size_t>(i)].spec());
+}
+
+bool Shell::railFocusable(int i) const noexcept
+{
+    return railAvailable(i) && rail_[static_cast<std::size_t>(i)].spec()->selectorFocusable;
 }
 
 RectF Shell::railRect(int i) const noexcept
@@ -952,10 +957,11 @@ void Shell::moveRailFocus(int d)
 
 void Shell::activateRail(int i, float x, float y)
 {
-    if (! railFocusable(i))
+    if (! railAvailable(i))
         return;
     const auto& spec = *rail_[static_cast<std::size_t>(i)].spec();
-    focus_.focused = i;
+    if (spec.selectorFocusable)
+        focus_.focused = i;
     const auto key = spec.binds;
     const auto* p = key.empty() || values_ == nullptr ? nullptr : values_->spec(key);
     log("INPUT rail %.*s", static_cast<int>(spec.label.size()), spec.label.data());
@@ -1060,8 +1066,7 @@ void Shell::releaseButton(float x, float y, const UiContext& ctx)
             contextAction(static_cast<ContextBar::Item>(held.index));
         return;
     }
-    if (held.index < static_cast<int>(rail_.size()) && railFocusable(held.index) &&
-        contains(railRect(held.index), x, y))
+    if (railAvailable(held.index) && contains(railRect(held.index), x, y))
         activateRail(held.index, held.x, held.y);
 }
 
@@ -1148,7 +1153,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         return;
     }
     for (int i = 0; i < static_cast<int>(rail_.size()); ++i)
-        if (railFocusable(i) && contains(railRect(i), x, y))
+        if (railAvailable(i) && contains(railRect(i), x, y))
         {
             if (ctx.touchOnRelease)
                 heldButton_ = {HeldButton::Kind::Rail, i, x, y, nav_.changes()};

@@ -12,7 +12,9 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/Progress.h"
+#include "gui/widgets/ScaleMap.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -500,6 +502,68 @@ TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps t
     CHECK(performer.scaleRoot(0, 0, 8));
     REQUIRE(r.bus.undo());
     CHECK(scale.degreeOffset == 0);
+}
+
+TEST_CASE("surface in the app: SET SCALE selector moves the note and confirms the SCALE list", "[scale-selector]")
+{
+    Rig r;
+    const auto type = GENERATE(model::TrackType::Sample, model::TrackType::Midi, model::TrackType::As1);
+    const bool midi = type != model::TrackType::Sample;
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = type;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    shell.state().skin = gui::theme::Skin::Classic;
+    shell.state().reduceMotion = true;
+    REQUIRE(shell.open(midi ? "track.setScaleMidi" : "track.playback.setScale"));
+    gui::DrawList dl;
+    const auto selected = gui::theme::palette(gui::theme::Skin::Classic).text1;
+    const auto padSelected = [&](int pad) {
+        dl.clear();
+        shell.frame(dl, r.now);
+        const auto cell = gui::PadMap::cell(pad);
+        return std::ranges::any_of(dl.commands(), [&](const gui::DrawCmd& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Fill && cmd.argb == selected && cmd.rect.x == cell.x &&
+                   cmd.rect.y == cell.y && cmd.rect.w == cell.w && cmd.rect.h == cell.h;
+        });
+    };
+
+    CHECK(padSelected(0));
+    r.ev(Kind::Turn, Control::Selector, 1);
+    CHECK(padSelected(1));
+    CHECK_FALSE(padSelected(0));
+    r.ev(Kind::Turn, Control::Selector, -100);
+    CHECK_FALSE(padSelected(0));
+    const auto& map = gui::ScaleMap::kPanel;
+    CHECK(std::ranges::count_if(dl.commands(), [&](const gui::DrawCmd& cmd) {
+        return cmd.op == gui::DrawCmd::Op::Fill && cmd.argb == selected && cmd.rect.w == gui::ScaleMap::kCellW &&
+               cmd.rect.h == gui::ScaleMap::kCellH && cmd.rect.x > map.x && cmd.rect.right() < map.right();
+    }) == 1);
+    r.ev(Kind::Turn, Control::Selector, 24);
+    CHECK(padSelected(0));
+
+    r.tap(Control::SelectorPush);
+    CHECK_FALSE(shell.popupOpen());
+    r.touch(96, gui::layout::contentTop + 45);
+    REQUIRE(shell.popupOpen());
+    r.ev(Kind::Turn, Control::Selector, 1);
+    r.tap(Control::SelectorPush);
+    const auto& track = r.bus.project().scenes[0].tracks[0];
+    CHECK((midi ? track.midiScale.type : track.padScale.type) == 1);
+    CHECK(padSelected(0));
+    r.ev(Kind::Turn, Control::Selector, 1);
+    CHECK(padSelected(1));
+    if (! midi)
+    {
+        shell.values().set("playback.stretch", shell.state().trackScope(),
+                           static_cast<float>(model::StretchMode::MasterTempo));
+        r.ev(Kind::Turn, Control::Selector, 100);
+        CHECK(padSelected(7)); // the octave above the root in Ionian
+        shell.values().set("playback.stretch", shell.state().trackScope(),
+                           static_cast<float>(model::StretchMode::Resample));
+        r.ev(Kind::Turn, Control::Selector, 1);
+        CHECK(padSelected(0));
+    }
 }
 
 TEST_CASE("surface in the app: a held step edits the bar shown on the panel")

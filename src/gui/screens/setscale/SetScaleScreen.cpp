@@ -29,6 +29,8 @@ namespace L = layout;
 namespace sc = ::params::display::scales;
 
 constexpr std::string_view kMidiDegreeOffset = "midi.scale.degreeOffset";
+constexpr float kStretchResample = 1.0f, kStretchMasterTempo = 2.0f;
+constexpr int kSamplePitchLimit = 24, kMasterTempoPitchLimit = 12;
 // Use equal distances from zero on the display and clamp edits to the playable range below.
 constexpr ColumnSpec kMidiAreaColumn {.label = "AREA", .kind = ColumnSpec::Kind::Integer,
                                       .minValue = -sc::kMaxMidiAreaDegree, .maxValue = sc::kMaxMidiAreaDegree,
@@ -54,16 +56,10 @@ public:
     {
         if (host_ == nullptr)
             return;
-        if (! focusSet_) // the rail's SCALE holds the focus on entry (the rotary has nothing else to reach)
-        {
-            focusSet_ = true;
-            if (ctx.focus.focused < 0)
-                ctx.focus.focused = 0;
-        }
         auto& h = *host_;
         const int t = h.state().selectedTrack;
         const auto col = padInk(h, t);
-        const auto selected = static_cast<int>(std::lround(trackParam(h, typeKey(), t)));
+        const int selected = scaleType();
         const bool drums = midi_ && selected == sc::kDrumMap;
         if (drums != drumStrip_)
         {
@@ -83,42 +79,12 @@ public:
             PadMap::draw(dl, ctx, pads);
             return;
         }
-        const int type = std::clamp(selected, 0, sc::kScales - 1);
-        const std::uint16_t mask = sc::scaleMask(type);
-        const int area = std::clamp(static_cast<int>(std::lround(trackParam(h, areaKey(), t))), sc::kMinWindow,
-                                    sc::kMaxWindow);
-        PadMapModel pm;
-        pm.mask = mask;
-        pm.area = area;
+        auto pm = currentScale(selected);
         pm.colour = col;
-        pm.midi = midi_;
-        if (midi_)
-        {
-            pm.rootNote = static_cast<int>(std::lround(trackParam(h, "midi.scale.root", t, 60)));
-            pm.degreeOffset = static_cast<int>(std::lround(trackParam(h, kMidiDegreeOffset, t)));
-        }
-        else
-            pm.keyShift = static_cast<int>(std::lround(trackParam(h, "scale.key", t)));
-        // The selected key (the manual's 1.6): the pitch the last SCALE pad played, wherever AREA / SCALE / ROOT
-        // put it now (not shown when the scale lacks it); the root until a pad is pressed.
-        drawnKey_ = h.state().tracks[static_cast<std::size_t>((t - 1) & (base::kTracks - 1))].scaleKey;
-        if (drawnKey_ != TrackSummary::kNoKey)
-            pm.selectedDegree = sc::degreeOf(
-                drawnKey_ - (midi_ ? std::clamp(pm.rootNote, 0, 127)
-                                   : std::clamp(pm.keyShift, sc::kMinKeyShift, sc::kMaxKeyShift)),
-                mask);
-        ScaleMapModel sm;
-        sm.mask = mask;
-        sm.area = area;
-        sm.degreeOffset = pm.degreeOffset;
-        sm.colour = col;
-        sm.selectedDegree = pm.selectedDegree;
-        ScaleMap::draw(dl, ctx, sm);
+        pm.selectedDegree = cursor_;
+        ScaleMap::draw(dl, ctx, {.mask = pm.mask, .area = pm.area, .degreeOffset = pm.degreeOffset, .colour = col,
+                                 .selectedDegree = pm.selectedDegree, .followSelection = cursorMoved_});
         PadMap::draw(dl, ctx, pm);
-    }
-    bool dirty(double) const override // a SCALE pad press selects another key (the pads bypass the shell)
-    {
-        return host_ != nullptr && host_->state().selected().scaleKey != drawnKey_;
     }
 
     bool railActivate(int index, const RailItemSpec&, float, float) override
@@ -164,7 +130,7 @@ public:
                 return false;
             const int area = std::clamp(static_cast<int>(spec.step(static_cast<float>(midiArea()), detents, fine)),
                                         sc::kMinMidiAreaDegree, sc::kMaxMidiAreaDegree);
-            setTrackParam(*host_, kMidiDegreeOffset, host_->state().selectedTrack, area - midiPage() * sc::kPads);
+            setTrackParam(*host_, kMidiDegreeOffset, host_->state().selectedTrack, area - areaPage() * sc::kPads);
             return true;
         }
         if (column == 0)
@@ -179,6 +145,20 @@ public:
 
     bool handle(const hal::ControlEvent& event, UiContext&) override
     {
+        using Kind = hal::ControlEvent::Kind;
+        if (host_ == nullptr)
+            return false;
+        if (event.control == hal::Control::Selector && event.kind == Kind::Turn)
+        {
+            const int type = scaleType();
+            if (! midi_ || type != sc::kDrumMap)
+            {
+                const auto model = currentScale(type);
+                cursor_ = boundedDegree(cursor_ + event.value, model);
+                cursorMoved_ = true;
+            }
+            return true;
+        }
         if (! drumStrip_ || ! touch::isTouch(event) || event.value != touch::kDown)
             return false;
         const int pad = PadMap::padAt(touch::x(event), touch::y(event));
@@ -189,7 +169,60 @@ public:
     }
 
 private:
-    int midiPage() const
+    int scaleType() const
+    {
+        return static_cast<int>(std::lround(trackParam(*host_, typeKey(), host_->state().selectedTrack)));
+    }
+
+    PadMapModel currentScale(int type) const
+    {
+        auto& h = *host_;
+        const int t = h.state().selectedTrack;
+        PadMapModel m;
+        m.mask = sc::scaleMask(type);
+        m.area = areaPage();
+        m.midi = midi_;
+        if (midi_)
+        {
+            m.rootNote = std::clamp(static_cast<int>(std::lround(trackParam(h, "midi.scale.root", t, 60))), 0, 127);
+            m.degreeOffset = static_cast<int>(std::lround(trackParam(h, kMidiDegreeOffset, t)));
+        }
+        else
+            m.keyShift = std::clamp(static_cast<int>(std::lround(trackParam(h, "scale.key", t))),
+                                    sc::kMinKeyShift, sc::kMaxKeyShift);
+        const auto scope = h.state().trackScope();
+        if (scope != cursorScope_ || type != cursorScale_)
+        {
+            cursorScope_ = scope;
+            cursorScale_ = type;
+            cursor_ = 0;
+            cursorMoved_ = false;
+        }
+        cursor_ = boundedDegree(cursor_, m);
+        return m;
+    }
+
+    int boundedDegree(int degree, const PadMapModel& m) const
+    {
+        const float stretch = midi_ ? 0.0f : trackParam(*host_, "playback.stretch", host_->state().selectedTrack);
+        if (stretch == kStretchResample)
+            return 0;
+        const int sampleLimit = stretch == kStretchMasterTempo ? kMasterTempoPitchLimit : kSamplePitchLimit;
+        const int first = sc::midiFirstPadDegree(m.area, m.degreeOffset);
+        const int minPitch = midi_ ? -m.rootNote : -sampleLimit - m.keyShift;
+        const int maxPitch = midi_ ? 127 - m.rootNote : sampleLimit - m.keyShift;
+        // Stock MIDI covers the scale map. Extended pad areas can reach farther.
+        const int low = midi_ ? std::min(-24, first) : minPitch;
+        const int high = midi_ ? std::max(27, first + base::kPads - 1) : maxPitch;
+        degree = std::clamp(degree, low, high);
+        while (sc::degreeSemitones(degree, m.mask) < minPitch)
+            ++degree;
+        while (sc::degreeSemitones(degree, m.mask) > maxPitch)
+            --degree;
+        return degree;
+    }
+
+    int areaPage() const
     {
         return std::clamp(static_cast<int>(std::lround(trackParam(*host_, areaKey(), host_->state().selectedTrack))),
                           sc::kMinWindow, sc::kMaxWindow);
@@ -197,7 +230,7 @@ private:
     int midiArea() const
     {
         const auto offset = std::lround(trackParam(*host_, kMidiDegreeOffset, host_->state().selectedTrack));
-        return sc::midiFirstPadDegree(midiPage(), static_cast<int>(offset));
+        return sc::midiFirstPadDegree(areaPage(), static_cast<int>(offset));
     }
     int drumNote(int pad) const
     {
@@ -209,10 +242,12 @@ private:
 
     ScreenHost* host_;
     bool midi_;
-    mutable bool focusSet_ = false;
     mutable bool drumStrip_ = false;
     int pad_ = 0;
-    mutable int drawnKey_ = TrackSummary::kNoKey;
+    mutable int cursor_ = 0;
+    mutable int cursorScale_ = -1;
+    mutable std::uint16_t cursorScope_ = 0;
+    mutable bool cursorMoved_ = false;
 };
 
 std::unique_ptr<Widget> makeScaleMap(const ScreenSpec& s, const BodyArgs& a)
@@ -220,8 +255,10 @@ std::unique_ptr<Widget> makeScaleMap(const ScreenSpec& s, const BodyArgs& a)
     return std::make_unique<SetScaleBody>(a, s.id == "track.setScaleMidi");
 }
 
-constexpr RailItemSpec kScaleRail[] = {{RailItemSpec::Kind::Option, "SCALE", {}, "scale.type"}};
-constexpr RailItemSpec kScaleMidiRail[] = {{RailItemSpec::Kind::Option, "SCALE", {}, "midi.scale.type"}};
+constexpr RailItemSpec kScaleRail[] = {
+    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "scale.type", .selectorFocusable = false}};
+constexpr RailItemSpec kScaleMidiRail[] = {
+    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "midi.scale.type", .selectorFocusable = false}};
 } // namespace
 
 void registerSetScale(ScreenRegistry& screens, BodyRegistry& bodies)

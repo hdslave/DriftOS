@@ -13,6 +13,7 @@ namespace
 {
 namespace tk = ::gui::tokens;
 namespace sc = ::params::display::scales;
+constexpr int kRows = 16, kColumns = 4;
 int floorMod(int a, int n) noexcept
 {
     return ((a % n) + n) % n;
@@ -24,23 +25,24 @@ float flash(double nowMs, double sinceMs) noexcept // pad-flash: 1 → 0 over mo
 }
 } // namespace
 
-RectF ScaleMap::windowFrame() noexcept
-{
-    const float wy = kY + static_cast<float>(kBaseRow - 3) * kPitch;
-    return {kX - 4, wy - 4, 4 * kCellW + 3 * kGap + 8, 4 * kPitch + 4};
-}
-
 void ScaleMap::draw(DrawList& dl, const UiContext& ctx, const ScaleMapModel& m)
 {
     const auto& p = ctx.palette;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     const int n = sc::degreeCount(m.mask);
     const int first = sc::midiFirstPadDegree(m.area, m.degreeOffset);
+    int baseRow = kBaseRow;
+    if (m.followSelection)
+    {
+        const int delta = m.selectedDegree - first;
+        const int row = (delta - floorMod(delta, kColumns)) / kColumns;
+        baseRow = std::clamp(baseRow, row, row + kRows - 1);
+    }
     const float f = flash(ctx.nowMs, m.flashSinceMs);
-    for (int r = 0; r < 16; ++r) // lint-ok: the 16 rows of the degree map
-        for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < kRows; ++r)
+        for (int c = 0; c < kColumns; ++c)
         {
-            const int d = (kBaseRow - r) * 4 + c + first;
+            const int d = (baseRow - r) * kColumns + c + first;
             const RectF cell{kX + static_cast<float>(c) * (kCellW + kGap), kY + static_cast<float>(r) * kPitch, kCellW,
                              kCellH};
             if (d == m.selectedDegree)
@@ -55,7 +57,14 @@ void ScaleMap::draw(DrawList& dl, const UiContext& ctx, const ScaleMapModel& m)
             if (d == m.flashDegree && f > 0)
                 dl.fill(cell, theme::withOpacity(p.text1, 0.6f * f), tk::radiusXs);
         }
-    dl.stroke(windowFrame(), p.text1, 2, tk::radiusS);
+    const int top = std::max(0, baseRow - 3);
+    const int bottom = std::min(kRows - 1, baseRow);
+    if (top <= bottom)
+    {
+        const float y = kY + static_cast<float>(top) * kPitch;
+        const float height = static_cast<float>(bottom - top + 1) * kPitch + 4;
+        dl.stroke({kX - 4, y - 4, kColumns * kCellW + (kColumns - 1) * kGap + 8, height}, p.text1, 2, tk::radiusS);
+    }
 }
 
 RectF PadMap::cell(int pad) noexcept

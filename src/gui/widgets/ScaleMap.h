@@ -2,9 +2,8 @@
 //   ScaleMap  the degree map panel 224, 152, 304 × 456 (surface-1, radius 8): 16 rows × 4 cells 64 × 24 (4 apart) from
 //             (240, 160), top row = highest degrees; in-scale degrees in the track colour at 35 %, octave roots at
 //             100 %, the root (degree 0) with an accent corner notch (the manual's dog-ear), the selected key
-//             (`selectedDegree`, the manual's 1.6: the key last played from a pad, the root until then) text-1; the
-//             pads' 16-degree window framed 2 lpx text-1 (radius 6) on rows 9–12 — the degrees scroll under the fixed
-//             frame as AREA pages by 16 (PAD-012). A played degree flashes (pad-flash) when `flashDegree` ≥ 0.
+//             (`selectedDegree`) text-1; the pads' 16-degree window has a text-1 outline. The map can scroll to
+//             keep the selected degree visible. A played degree flashes (pad-flash) when `flashDegree` ≥ 0.
 //   PadMap    the 4 × 4 pad map 544, 152, 720 × 448 (cells 168 × 100, 16 apart) in pad order (pad 1 bottom-left,
 //             UID-005): label = the semitone offset from the root (`0`, `+2`, value style) or, on MIDI tracks, the
 //             note name (`C5`, UID-713); the selected key's pad text-1 with the on-accent label; the root pad an accent
@@ -29,6 +28,7 @@ struct ScaleMapModel
     int flashDegree = -1000;      // degree hit, flashing since flashSinceMs
     double flashSinceMs = -1e9;
     int selectedDegree = 0;       // the selected key's degree (params::display::scales::degreeOf; kNoDegree = none shown)
+    bool followSelection = false;
 };
 
 struct PadMapModel
@@ -52,7 +52,6 @@ public:
     static constexpr float kX = 240, kY = 160, kCellW = 64, kCellH = 24, kGap = 4, kPitch = kCellH + 4;
     static constexpr int kBaseRow = 12; // row of the window's lowest degrees (rows 9–12 framed)
     static void draw(DrawList&, const UiContext&, const ScaleMapModel&);
-    static RectF windowFrame() noexcept;
 };
 
 class PadMap

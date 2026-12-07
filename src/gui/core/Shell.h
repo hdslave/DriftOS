@@ -145,6 +145,7 @@ private:
     void turnEncoder(int n0, int detents, double nowMs);
     bool tapLockEnd(int n0); // a tap on a held step's locked column: its lock end mode cycles (true = changed)
     void activateRail(int index, float x = -1, float y = -1);
+    bool railAvailable(int index) const noexcept;
     bool railFocusable(int index) const noexcept;
     RectF railRect(int index) const noexcept;
     void moveRailFocus(int detents);

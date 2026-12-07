@@ -44,6 +44,7 @@ struct RailItemSpec
     std::string_view label;
     std::string_view opens {};
     std::string_view binds {};
+    bool selectorFocusable = true;
 };
 struct StripSpec
 {
