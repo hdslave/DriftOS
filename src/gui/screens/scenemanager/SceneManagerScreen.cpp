@@ -15,7 +15,7 @@
 //     FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its layout): SHIFT held shows `FOLLOW`, knobs 3–6 FOLLOW ·
 //     COUNT · CHANCE · GOTO of the focused scene while the scene row is focused (COUNT 1–64 PLAYS, then on to 1–64
 //     BARS) and of the focused pattern once you push into the patterns (command `follow.set`).
-//   SEQ.: a read-only four-bar overview of one pattern for all 16 tracks (cached geometry, rebuilt on change), a
+//   SEQ.: a read-only overview of up to eight bars of one pattern for all 16 tracks (cached geometry, rebuilt on change), a
 //     selection rectangle (track row or ALL × BAR LENGTH from the start bar; a tap on a ruler bar or a drag over the
 //     rows moves the start) that COPY / PASTE / DELETE use; strip SCENE No., PATTERN No., TRACK, TRACK No., BAR LENGTH
 //     (UI state).

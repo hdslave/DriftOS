@@ -169,6 +169,21 @@ TEST_CASE("follow: defaults change nothing", "[follow]")
     CHECK(r.follow.actions() == 0);
 }
 
+TEST_CASE("follow: NEXT skips steps kept past the end of a shortened four-bar pattern", "[follow]")
+{
+    FollowRig r;
+    auto playing = pattern(64, 0, {0});
+    playing.follow = rule(FollowAction::Next);
+    r.setPattern(0, 0, playing);
+    r.setPattern(0, 1, pattern(64, 0, {64})); // bar 5's stored step is outside the pattern's LENGTH
+    r.setPattern(0, 2, pattern(128, 0, {64})); // same address, playable in an eight-bar pattern
+    r.clock.play();
+    r.runTo(16.05);
+    REQUIRE(r.passes.size() == 2);
+    CHECK(r.passes[1].start == Catch::Approx(16.0));
+    CHECK(r.passes[1].pattern == 2);
+}
+
 TEST_CASE("follow: STOP stops at the pass end; nothing of the next pass sounds", "[follow]")
 {
     FollowRig r;

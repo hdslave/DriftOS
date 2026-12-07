@@ -104,7 +104,8 @@ const PatternData* buildPattern(const model::Pattern& in)
             c.kind = m.trig == model::Trig::Half    ? notes::NoteKind::Half
                      : m.trig == model::Trig::Param ? notes::NoteKind::LockOnly
                                                     : notes::NoteKind::On;
-            d.triggerMask[static_cast<std::size_t>(t)][s] = true;
+            if (s < d.length) // steps kept beyond LENGTH cannot play or attract a follow action
+                d.triggerMask[static_cast<std::size_t>(t)][s] = true;
         }
 
     // POLYMETER: the tracks with a loop or rate of their own.
