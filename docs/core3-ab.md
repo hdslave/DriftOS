@@ -28,8 +28,7 @@ Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B o
 
 - Compare the p99.9 and maximum **period ready to write** times, MAIN queue minimum depth,
   and the share of successful probes reported as empty or near empty. Read queue-probe and
-  ALSA wait timings separately. MAIN can fill with silence on an empty queue even when
-  the xrun count is zero.
+  ALSA wait timings alongside the MAIN recovery counts.
 - If a project develops dropouts, try `dsp_adaptive=0` with the helper still enabled to compare with the
   alternating split. Check worst-case preparation, MAIN queue margin, capture, PHONES, filter send, pads,
   and MIDI at the same buffer setting.

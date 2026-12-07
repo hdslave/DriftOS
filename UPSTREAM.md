@@ -80,6 +80,10 @@ This work incorporates selected changes from [freesp16 main at `dbcbceb6`](https
 and adapts the SP-16 panel and codec refinements from its pinned [deck revision](https://github.com/freesp16/deck/commit/8d3297f4)
 to the existing platform layer. Both sources are distributed under the AGPL-3.0.
 
+The internal codecs use explicit playback start after the first rendered period and a bounded reopen
+after MAIN errors, following [deck's SP-16 startup and recovery changes](https://github.com/freesp16/deck/commit/f7f713f).
+The 128-frame, three-period default follows [LiveSP16's buffer profile](https://github.com/labestiaroot/livesp16/blob/506e3fca/src/app/Bootstrap.cpp).
+
 The stock LFO word and destination mappings follow [freesp16's importer correction](https://github.com/freesp16/freesp16/commit/64c7ba48).
 The SP-16 sidecar carries native LFO destinations and sync divisions that the stock file cannot represent.
 

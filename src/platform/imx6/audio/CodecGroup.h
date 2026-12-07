@@ -1,5 +1,5 @@
 // The unit's internal audio device (plan §13.1 "CodecGroup", replaces v1's juce-alsa AudioOut and the codec half of
-// AlsaOutput): the AK4458 TDM16 PCM is the master and paces the period thread with blocking writes; the AK4452,0
+// AlsaOutput): the AK4458 TDM16 PCM is the master and paces the period thread with ALSA waits; the AK4452,0
 // PHONES playback (S24_LE, never linked to the master) and LINE IN capture (S24_LE, never linked: a
 // linked capture's overrun stops the whole group, seen on a unit) run beside it non-blocking, one 44.1 kHz domain.
 // The capture is kept one period behind, never more than two (snd_pcm_forward).
@@ -77,12 +77,18 @@ public:
 private:
     CodecGroup(hal::AudioDeviceInfo info, const CodecOptions& options, const base::threads::ThreadMap& map);
     void run() noexcept;
-    bool writeMain() noexcept;
-    bool writeAux(Pcm& pcm, const std::int32_t* bytes) noexcept;
+    void closeStreams() noexcept;
+    int reopenStreams() noexcept;
+    int primePlayback(Pcm& pcm) noexcept;
+    int primeStreams() noexcept;
+    int startStreams() noexcept;
+    int writeMain() noexcept;
+    int writePeriod(bool starting, std::int64_t periodStart = 0) noexcept;
+    bool recoverPeriod(int error) noexcept;
+    bool writeAux(Pcm& pcm, const std::int32_t* bytes, bool starting) noexcept;
     void recordQueue() noexcept;
     void reportTiming() const noexcept;
     void readCapture(Pcm& pcm, std::int32_t* bytes, int firstInput, float gain) noexcept;
-    void prefill() noexcept;
 
     hal::AudioDeviceInfo info_;
     CodecOptions options_;
@@ -99,8 +105,12 @@ private:
     base::os::Thread thread_;
     std::atomic<bool> quit_ {false}, lost_ {false};
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
+    std::atomic<int> mainBufferFrames_ {0};
     // Only the device thread writes these; stop() reports them after joining it.
     std::uint64_t phonesDrops_ = 0, sendDrops_ = 0, captureGaps_ = 0;
+    std::uint64_t mainErrors_ = 0, recoveries_ = 0, recoveryAttempts_ = 0;
+    int lastMainError_ = 0;
+    std::int64_t lastRecoveryNs_ = 0;
     struct Diagnostics
     {
         base::rt::TimingHistogram capture, callback, packing, auxWrite, ready, queueProbe, mainWrite, wholePeriod;
