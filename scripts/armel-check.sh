@@ -30,7 +30,7 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
     panel_tests=build/armel-headless/tests/tests_platform_imx6
     sh toolchain/check-glibc.sh "$os_tests" "$panel_tests"
     qemu-arm -L "$sysroot" "$os_tests" "InputFile:*,OpenDirectory:*,Fpu:*"
-    qemu-arm -L "$sysroot" "$panel_tests" "imx6 touch:*,imx6 strip:*,imx6 codec:*"
+    qemu-arm -L "$sysroot" "$panel_tests" "imx6 touch:*,imx6 strip:*,imx6 codec:*,imx6 codec simd:*"
     exit 0
   fi
   cmake --build --preset armel-headless
