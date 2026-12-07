@@ -463,7 +463,9 @@ TEST_CASE("notes.source: Thru passes the input through bit-exactly with no envel
     // INPUT SOURCE L: the left channel on both sides.
     r->param(2, TrackField::Input, 1.0f);
     r->block(inL, inR);
-    CHECK(r->out[2].r[5] == inL[5]);
+    CHECK(r->out[2].r[0] == inR[0]); // old input on the first frame of the crossfade
+    r->block(inL, inR);
+    CHECK(r->out[2].r[63] == inL[63]);
     // Back to SAMPLE: the input fades out over 2 ms, then the track is silent.
     r->param(2, TrackField::Type, 0.0f);
     r->block(inL, inR);
@@ -471,6 +473,36 @@ TEST_CASE("notes.source: Thru passes the input through bit-exactly with no envel
     r->block(inL, inR);
     r->block(inL, inR);
     CHECK((r->active & 4u) == 0);
+}
+
+TEST_CASE("notes.source: THRU retargets from its audible mix and fades to an absent input", "[notes]")
+{
+    engine::sources::ThruSource thru;
+    thru.setActive(true);
+    thru.setInput(model::input::kCodeLineL);
+    thru.prepare(base::kEngineRate);
+    std::array<float, kBlockFrames> left, right, l, r;
+    left.fill(0.5f);
+    right.fill(-0.5f);
+    const float* inputs[] = {left.data(), right.data()};
+    const auto render = [&] { return thru.render(inputs, 2, l.data(), r.data(), false); };
+    REQUIRE(render());
+    thru.setInput(model::input::kCodeLineR);
+    REQUIRE(render());
+    CHECK(l.front() == 0.5f);
+    const float previous = l.back();
+    REQUIRE(previous < 0.0f);
+    thru.setInput(model::input::kCodeUsbFirst);
+    REQUIRE(render());
+    CHECK(l.front() == previous);
+    REQUIRE(render());
+    CHECK(l.back() == 0.0f);
+    CHECK_FALSE(render());
+    thru.setInput(model::input::kCodeLineL);
+    REQUIRE(render());
+    CHECK(l.front() == 0.0f);
+    REQUIRE(render());
+    CHECK(l.back() == 0.5f);
 }
 
 TEST_CASE("notes.source: changing the type stops a sounding sample with a 2 ms fade (TRK-002)", "[notes]")

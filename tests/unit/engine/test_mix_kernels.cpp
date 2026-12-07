@@ -8,6 +8,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -187,4 +188,30 @@ TEST_CASE("mix.kernels: unity sum, ramp fill (both paths) and meters match the r
     CHECK(outA[3 * kN + 37] == 0.3f);
     CHECK(outA[2 * kN + 20] == s.cur[2]);
     CHECK(outA[2 * kN + 21] == s.cur[2] + s.step[2]);
+}
+
+TEST_CASE("sample guard preserves finite bit patterns and clears either sign of infinity and NaN in every lane", "[mixer]")
+{
+    const std::uint32_t finite[] = {0, 0x80000000u, 1, 0x807fffffu, 0x7f7fffffu, 0xff7fffffu};
+    const std::uint32_t invalid[] = {0x7f800000u, 0xff800000u, 0x7f800001u, 0xffc00001u};
+    std::array<float, kN> left, right;
+    for (std::size_t i = 0; i < left.size(); ++i)
+    {
+        left[i] = std::bit_cast<float>(finite[i % std::size(finite)]);
+        right[i] = std::bit_cast<float>(finite[(i + 1) % std::size(finite)]);
+    }
+    const auto cleanL = left, cleanR = right;
+    CHECK(k::clearNonFinite(left.data(), right.data()) == 0);
+    for (std::size_t i = 0; i < left.size(); ++i)
+    {
+        left[i] = std::bit_cast<float>(invalid[i % std::size(invalid)]);
+        right[left.size() - 1 - i] = std::bit_cast<float>(invalid[(i + 1) % std::size(invalid)]);
+        REQUIRE(k::clearNonFinite(left.data(), right.data()) == 2);
+        REQUIRE(std::bit_cast<std::uint32_t>(left[i]) == 0u);
+        REQUIRE(std::bit_cast<std::uint32_t>(right[left.size() - 1 - i]) == 0u);
+        left[i] = cleanL[i];
+        right[left.size() - 1 - i] = cleanR[left.size() - 1 - i];
+        REQUIRE(same(left.data(), cleanL.data()));
+        REQUIRE(same(right.data(), cleanR.data()));
+    }
 }

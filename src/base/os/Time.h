@@ -7,6 +7,7 @@
 namespace base::os
 {
 std::int64_t monotonicNs() noexcept; // never jumps; arbitrary origin
+std::int64_t threadCpuNs() noexcept; // time spent running by the calling thread; -1 if unavailable
 std::int64_t wallNs() noexcept;      // Unix time
 
 // Sleep until an absolute monotonic time (no drift accumulates over repeated periods). Returns early only on a

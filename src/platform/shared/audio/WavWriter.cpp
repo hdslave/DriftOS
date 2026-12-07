@@ -82,19 +82,29 @@ base::Result<void> WavWriter::open(const std::string& path, int rate, int channe
 
 bool WavWriter::write(std::span<const std::int16_t> samples)
 {
-    if (file_ == nullptr || format_ != WavSampleFormat::Pcm16 || failed_)
+    return writeNative(std::as_bytes(samples), WavSampleFormat::Pcm16);
+}
+
+bool WavWriter::write(std::span<const std::int32_t> samples)
+{
+    return writeNative(std::as_bytes(samples), WavSampleFormat::Pcm32);
+}
+
+bool WavWriter::writeNative(std::span<const std::byte> data, WavSampleFormat required)
+{
+    if (file_ == nullptr || format_ != required || failed_)
         return false;
-    // WAV is little-endian like every target (base/Compiler.h checks), so the samples go out as they are.
-    const auto n = std::fwrite(samples.data(), sizeof(std::int16_t), samples.size(), file_);
-    dataBytes_ += n * sizeof(std::int16_t);
-    failed_ = n != samples.size();
+    // All supported hosts are little-endian, as is PCM in RIFF/WAVE.
+    const auto n = std::fwrite(data.data(), 1, data.size(), file_);
+    dataBytes_ += n;
+    failed_ = n != data.size();
     return ! failed_;
 }
 
-std::int32_t wavPcmCode(float sample, int scale) noexcept
+std::int32_t wavPcmCode(float sample, std::uint32_t scale) noexcept
 {
     const double x = std::isfinite(sample) ? std::clamp(static_cast<double>(sample), -1.0, 1.0) : 0.0;
-    return static_cast<std::int32_t>(std::min<long>(std::lround(x * scale), scale - 1));
+    return static_cast<std::int32_t>(std::min(std::round(x * scale), static_cast<double>(scale - 1)));
 }
 
 bool WavWriter::write(std::span<const float> samples)
@@ -103,9 +113,9 @@ bool WavWriter::write(std::span<const float> samples)
         return false;
     if (format_ != WavSampleFormat::Float32)
     {
-        const int bytes = format_ == WavSampleFormat::Pcm24 ? 3 : 2;
-        const int scale = 1 << (8 * bytes - 1);
-        std::array<unsigned char, 3 * 512> packed;
+        const int bytes = bytesPerFrame() / channels_;
+        const auto scale = 1u << (8 * bytes - 1);
+        std::array<unsigned char, 4 * 512> packed;
         while (! samples.empty())
         {
             const auto block = samples.first(std::min<std::size_t>(samples.size(), 512));
@@ -127,10 +137,7 @@ bool WavWriter::write(std::span<const float> samples)
         }
         return true;
     }
-    const auto n = std::fwrite(samples.data(), sizeof(float), samples.size(), file_);
-    dataBytes_ += n * sizeof(float);
-    failed_ = n != samples.size();
-    return ! failed_;
+    return writeNative(std::as_bytes(samples), WavSampleFormat::Float32);
 }
 
 base::Result<void> WavWriter::close()

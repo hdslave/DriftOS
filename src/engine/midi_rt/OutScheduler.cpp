@@ -14,6 +14,9 @@ std::uint8_t u8(int v) noexcept { return static_cast<std::uint8_t>(v); }
 void OutScheduler::reset() noexcept
 {
     numEvents_ = numOffs_ = 0;
+    as1Programs_ = {};
+    failedPrograms_ = {};
+    retryPrograms_ = false;
     activity_ = {};
     meterOwners_ = {};
     meterRefs_ = {};
@@ -125,6 +128,57 @@ bool OutScheduler::controllerGroup(int port, int ch, std::span<const Controller>
     return true;
 }
 
+namespace
+{
+int programKey(int msb, int lsb, int program) noexcept { return 1 + ((msb << 14) | (lsb << 7) | program); }
+} // namespace
+
+bool OutScheduler::matchesAs1Program(int port, int ch, int msb, int lsb, int program) const noexcept
+{
+    return as1Programs_[idx(port, ch)] == programKey(msb, lsb, program);
+}
+
+void OutScheduler::forgetPrograms(int port, std::uint32_t channels) noexcept
+{
+    for (auto left = channels & UINT16_MAX; left != 0; left &= left - 1)
+        as1Programs_[idx(port, std::countr_zero(left))] = 0;
+}
+
+void OutScheduler::retryProgram(int port, int ch) noexcept
+{
+    failedPrograms_[static_cast<std::size_t>(port)] |= static_cast<std::uint16_t>(1u << ch);
+    retryPrograms_ = true;
+}
+
+OutScheduler::ChannelMasks OutScheduler::takeProgramRetries() noexcept
+{
+    const auto failed = failedPrograms_;
+    failedPrograms_ = {};
+    retryPrograms_ = false;
+    return failed;
+}
+
+void OutScheduler::bankProgram(int port, int ch, std::span<const std::array<std::uint8_t, 2>> preamble,
+                               std::uint8_t msb, std::uint8_t lsb, std::uint8_t program, std::int64_t frame) noexcept
+{
+    if (port < 0 || port >= kMaxPorts || ch < 0 || ch >= kChannels || preamble.size() > 4)
+        return;
+    const auto count = preamble.size() + 3;
+    if (count > static_cast<std::size_t>(kMaxBlockEvents - numEvents_))
+    {
+        dropped_ += count;
+        retryProgram(port, ch);
+        return;
+    }
+    const auto first = static_cast<std::size_t>(numEvents_);
+    for (const auto& control : preamble)
+        cc(port, ch, control[0], control[1], frame);
+    cc(port, ch, 0, msb, frame);
+    cc(port, ch, 32, lsb, frame); // lint-ok: bank select LSB
+    message(port, u8(0xc0 | ch), program, 0, 2, frame);
+    events_[first].groupSize = static_cast<std::uint8_t>(count);
+}
+
 void OutScheduler::allNotesOff(int port) noexcept
 {
     if (port < 0 || port >= kMaxPorts)
@@ -222,16 +276,25 @@ void OutScheduler::endBlock() noexcept
     {
         const auto* first = events_.data() + i;
         const auto count = first->groupSize;
+        // A bank/program group ends in a PC. Commit its destination state only after the whole group fits.
+        const auto& last = first[count - 1];
+        const bool programGroup = count >= 3 && (last.bytes[0] & 0xf0) == 0xc0;
         touched |= 1u << first->port;
         if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
         {
             sent_ += count;
+            if (programGroup)
+                as1Programs_[idx(first->port, channelOf(last.bytes[0]))] =
+                    count > 3 && (activePorts & (1u << first->port)) ?
+                    programKey(first[count - 3].bytes[2], first[count - 2].bytes[2], last.bytes[1]) : 0;
             if (activePorts & (1u << first->port))
                 for (int n = 0; n < count; ++n)
                     meterMessage(first[n], eventOwners_[static_cast<std::size_t>(i + n)]);
         }
         else
         {
+            if (programGroup)
+                retryProgram(first->port, channelOf(last.bytes[0]));
             failedPorts_ |= 1u << first->port;
             dropped_ += count;
         }

@@ -88,11 +88,12 @@ void EngineSync::sendAllParams(const model::Project& project)
     }
 }
 
-void EngineSync::installScene(const model::Project& project, int scene)
+void EngineSync::installScene(const model::Project& project, int scene, bool projectLoad)
 {
     auto image = engine::scene::buildSceneImage(project, scene, fx_, quirkMask_);
     if (! image)
         return;
+    image->projectLoad = projectLoad;
     bridge_.prefetchFxScene(image->fx); // D7: the instances the scene's slots need, ahead of the image
     if (bridge_.install(InstallKind::Scene, scene, 0, std::move(image)))
         ++stats_.scenes;
@@ -185,7 +186,7 @@ void EngineSync::installProject(const model::Project& project)
     sendAllParams(project);
     for (int s = 0; s < base::kScenes; ++s)
     {
-        installScene(project, s);
+        installScene(project, s, true);
         for (int p = 0; p < base::kPatterns; ++p)
             installPattern(project, s, p);
         installMotion(project, s);

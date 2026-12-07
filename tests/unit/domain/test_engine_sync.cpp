@@ -96,6 +96,28 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
 }
 
+TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
+{
+    Rig r;
+    r.engine->midi().hub().setOutputMask(1);
+    r.engine->midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
+    for (const auto program : {5, 11})
+    {
+        auto project = model::newProject();
+        auto& track = project->scenes[0].tracks[0];
+        track.type = model::TrackType::As1;
+        track.midi.program = program;
+        r.bus.replaceProject(std::move(project));
+        r.settle(32);
+        std::vector<int> programs;
+        engine::midi_rt::MidiOutEvent event;
+        while (r.engine->midi().hub().popOut(0, event))
+            if (event.bytes[0] == 0xc0)
+                programs.push_back(event.bytes[1]);
+        REQUIRE(programs == std::vector<int>{program});
+    }
+}
+
 TEST_CASE("domain.sync: a project open or a new project ends the pattern chain", "[domain][chain]")
 {
     Rig r;

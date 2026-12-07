@@ -28,14 +28,15 @@ public:
         step_ = 0.0f;
         count_ = offset_ = 0;
     }
-    void setTarget(float t, int frame) noexcept
+    template <int Length = kLength> void setTarget(float t, int frame) noexcept
     {
         if (target_ == t)
             return;
         const float diff = t - cur_;
-        step_ = diff * kInv;
+        static_assert(Length > 0);
+        step_ = diff * static_cast<float>(1.0 / Length);
         target_ = t;
-        count_ = kLength;
+        count_ = Length;
         offset_ = frame > 0 ? frame : 0;
     }
     bool idle() const noexcept { return count_ == 0; }

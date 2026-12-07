@@ -42,6 +42,13 @@ public:
     void cc(int port, int ch, int cc, int value, std::int64_t frame) noexcept;
     using Controller = std::array<int, 2>; // controller number, then value
     bool controllerGroup(int port, int ch, std::span<const Controller>, std::int64_t frame) noexcept;
+    void bankProgram(int port, int ch, std::span<const std::array<std::uint8_t, 2>> preamble,
+                     std::uint8_t msb, std::uint8_t lsb, std::uint8_t program, std::int64_t frame) noexcept;
+    bool matchesAs1Program(int port, int ch, int msb, int lsb, int program) const noexcept;
+    void forgetPrograms(int port, std::uint32_t channels = UINT16_MAX) noexcept;
+    bool hasProgramRetries() const noexcept { return retryPrograms_; }
+    using ChannelMasks = std::array<std::uint16_t, kMaxPorts>;
+    ChannelMasks takeProgramRetries() noexcept;
     // `frac` = exact time − frame in 1/65536 frame (clock ticks keep their exact time).
     void message(int port, std::uint8_t b0, std::uint8_t b1, std::uint8_t b2, int size, std::int64_t frame,
                  std::int16_t frac = 0) noexcept;
@@ -95,6 +102,10 @@ private:
     std::array<PendingOff, kMaxPendingOffs> offs_;
     int numEvents_ = 0, numOffs_ = 0;
     std::array<std::array<std::uint32_t, 4>, kMaxPorts * kChannels> sounding_ {};
+    void retryProgram(int port, int ch) noexcept;
+    std::array<int, kMaxPorts * kChannels> as1Programs_ {}; // one plus the last queued AS-1 bank/program, zero = unknown
+    ChannelMasks failedPrograms_ {};
+    bool retryPrograms_ = false;
     std::uint32_t failedPorts_ = 0;
     std::uint64_t dropped_ = 0, sent_ = 0;
 };

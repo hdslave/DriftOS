@@ -5,6 +5,7 @@
 #include "platform/shared/audio/WavWriter.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -44,13 +45,27 @@ void CodecTrace::finishPeriod() noexcept
     cursor_ = (cursor_ + 1) % kHistory;
     count_ = std::min(count_ + 1, kHistory);
     for (unsigned r = 0; current.faults && r < kRoutes; ++r)
-        if ((current.faults & (1u << r)) && first_[r].count == 0)
+    {
+        if ((current.faults & (1u << r)) == 0)
+            continue;
+        auto& log = incidents_[r];
+        if (log.count && current.index - log.lastPeriod < kHistory)
         {
-            auto& snapshot = first_[r];
-            snapshot.count = count_;
-            for (unsigned i = 0; i < count_; ++i)
-                snapshot.periods[i] = recent_[(cursor_ + kHistory - count_ + i) % kHistory];
+            ++log.suppressed; // no overlapping windows for the same route
+            continue;
         }
+        auto& snapshot = log.windows[log.count == 0 ? 0 : log.next];
+        if (log.count != 0)
+            log.next = 1 + log.next % (RouteIncidents::kCapacity - 1);
+        if (log.count < RouteIncidents::kCapacity)
+            ++log.count;
+        else
+            ++log.overwritten;
+        log.lastPeriod = current.index;
+        snapshot.count = count_;
+        for (unsigned i = 0; i < count_; ++i)
+            snapshot.periods[i] = recent_[(cursor_ + kHistory - count_ + i) % kHistory];
+    }
     const auto nextPeriod = current.index + 1;
     current = {};
     current.index = nextPeriod;
@@ -82,18 +97,31 @@ void CodecTrace::report() const
 {
     const auto us = base::rt::TimingHistogram::microseconds;
     for (unsigned r = 0; r < kRoutes; ++r)
-        for (unsigned i = 0; i < first_[r].count; ++i)
+    {
+        const auto& log = incidents_[r];
+        if (log.count == 0)
+            continue;
+        APP_LOG_INFO("audio", "glitch %s windows=%u suppressed=%llu overwritten=%llu", names[r], log.count,
+                     static_cast<unsigned long long>(log.suppressed), static_cast<unsigned long long>(log.overwritten));
+        for (unsigned w = 0; w < log.count; ++w)
         {
-            const auto& p = first_[r].periods[i];
-            APP_LOG_INFO("audio",
-                         "glitch %s period=%llu capture_us=%llu render_us=%llu pack_us=%llu "
-                         "main_us=%llu aux_us=%llu queued=%ld fault_mask=%u",
-                         names[r], static_cast<unsigned long long>(p.index),
-                         static_cast<unsigned long long>(us(p.captureNs)),
-                         static_cast<unsigned long long>(us(p.renderNs)), static_cast<unsigned long long>(us(p.packNs)),
-                         static_cast<unsigned long long>(us(p.mainNs)), static_cast<unsigned long long>(us(p.auxNs)),
-                         p.queued, p.faults);
+            const auto& incident = log.chronological(w);
+            for (unsigned i = 0; i < incident.count; ++i)
+            {
+                const auto& p = incident.periods[i];
+                APP_LOG_INFO(
+                    "audio",
+                    "glitch %s period=%llu capture_us=%llu render_us=%llu pack_us=%llu "
+                    "main_us=%llu aux_us=%llu queued=%ld fault_mask=%u wall_us=%llu cpu_us=%lld",
+                    names[r], static_cast<unsigned long long>(p.index),
+                    static_cast<unsigned long long>(us(p.captureNs)), static_cast<unsigned long long>(us(p.renderNs)),
+                    static_cast<unsigned long long>(us(p.packNs)), static_cast<unsigned long long>(us(p.mainNs)),
+                    static_cast<unsigned long long>(us(p.auxNs)), p.queued, p.faults,
+                    static_cast<unsigned long long>(us(p.elapsedNs)),
+                    p.cpuNs < 0 ? -1LL : static_cast<long long>(us(p.cpuNs)));
+            }
         }
+    }
 }
 
 bool CodecTrace::save(const std::string& parent, const boards::TdmMap& map) const
@@ -104,7 +132,7 @@ bool CodecTrace::save(const std::string& parent, const boards::TdmMap& map) cons
     std::ofstream index(dir + "/periods.tsv");
     index << "period\troute\tfirst_wav_frame\taccepted_frames\tprime\tmain_retry\n";
     std::array<shared::WavWriter, kRoutes> wav;
-    std::vector<std::int16_t> main(stride_ / 4);
+    std::vector<std::int32_t> main(stride_ / 4);
     std::vector<float> aux(stride_ / 4);
     for (unsigned i = 0; i < used_; ++i)
     {
@@ -114,7 +142,7 @@ bool CodecTrace::save(const std::string& parent, const boards::TdmMap& map) cons
         auto& w = wav[route];
         const bool isMain = c.route == CodecRoute::Main;
         if (! w.isOpen() && ! w.open(dir + "/" + names[route] + ".wav", 44100, 2,
-                                     isMain ? shared::WavSampleFormat::Pcm16 : shared::WavSampleFormat::Pcm24))
+                                     isMain ? shared::WavSampleFormat::Pcm32 : shared::WavSampleFormat::Pcm24))
             return false;
         index << c.period << '\t' << names[route] << '\t' << w.frames() << '\t' << c.frames << '\t' << c.prime << '\t'
               << c.retry << '\n';
@@ -127,10 +155,15 @@ bool CodecTrace::save(const std::string& parent, const boards::TdmMap& map) cons
             {
                 const auto channel = [&](int s)
                 {
-                    std::int16_t value = 0;
-                    if (s >= 0 && s < boards::kMainPcmChannels)
-                        std::memcpy(&value, data + 32 * f + 2 * static_cast<unsigned>(s), sizeof value);
-                    return value;
+                    if (s < 0 || s >= boards::kMainPcmChannels)
+                        return std::int32_t{0};
+                    const auto* at = data + 32 * f + 2 * static_cast<unsigned>(s);
+                    std::uint16_t hi, lo = 0;
+                    std::memcpy(&hi, at, sizeof hi);
+                    // Even slots start physical DAC words. An explicit odd-slot channel has just its upper half.
+                    if (s % 2 == 0)
+                        std::memcpy(&lo, at + sizeof hi, sizeof lo);
+                    return std::bit_cast<std::int32_t>((static_cast<std::uint32_t>(hi) << 16) | lo);
                 };
                 main[2 * f] = channel(map[0].left);
                 main[2 * f + 1] = channel(map[0].right);
@@ -155,8 +188,18 @@ bool CodecTrace::save(const std::string& parent, const boards::TdmMap& map) cons
     index << "# trigger_period=" << (stopAfter_ ? static_cast<long long>(stopAfter_ - 8) : -1LL)
           << " history_chunks_evicted=" << overwritten_ << " recorder_overflow_frames=" << overflowFrames_ << '\n';
     for (unsigned r = 0; r < kRoutes; ++r)
-        if (first_[r].count)
-            index << "# first_fault " << names[r] << ' ' << first_[r].periods[first_[r].count - 1].index << '\n';
+    {
+        const auto& log = incidents_[r];
+        for (unsigned w = 0; w < log.count; ++w)
+        {
+            const auto& incident = log.chronological(w);
+            index << (w == 0 ? "# first_fault " : "# repeat_fault ") << names[r] << ' '
+                  << incident.periods[incident.count - 1].index << '\n';
+        }
+        if (log.count)
+            index << "# fault_windows " << names[r] << " suppressed=" << log.suppressed
+                  << " overwritten=" << log.overwritten << '\n';
+    }
     index.close();
     if (! index)
         return false;

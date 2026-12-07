@@ -89,6 +89,9 @@ void MidiStage::setUnitOutPorts(std::uint32_t mask) noexcept
         for (auto& track : mixerSent_)
             for (auto& control : track)
                 control.ports &= mask;
+    for (int p = 0; p < kMaxPorts; ++p)
+        if (((unitOut_ ^ mask) & (1u << p)) != 0)
+            outSched_.forgetPrograms(p);
     unitOut_ = mask;
 }
 

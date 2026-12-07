@@ -441,18 +441,34 @@ two engine blocks, the insert fades to its driven dry signal over 128 samples an
 audio to the board. A continuous run of good I/O fills the loop before the return fades back in.
 Quiet audio on a working return stays filtered.
 
-With `audio_diagnostics=1`, the exit log includes up to 16 periods ending at the first fault on
-each route. Each line gives the period index, stage times in microseconds, MAIN queue depth in
-frames (−1 when unavailable), and a fault mask (MAIN 1, PHONES 2, FILTER SEND 4, LINE IN 8,
-FILTER RETURN 16).
+Each track silences individual non-finite channel samples from its source or inserts before they
+reach the mix or the analog filter send. The exit log identifies affected tracks and sample counts.
+Active SEND and MASTER effects also report and silence invalid samples before their output joins the next bus.
+Changing SEND RETURN between AFTER MASTER FX and INTO MASTER FX fades the return over 10 ms.
+
+For an arranger performance with AS-1 tracks, `as1_scene_program=changed` is the default.
+Scenes that select the same bank and program on the same output port and channel keep the synth playing.
+A different bank or program is scheduled at the scene boundary. To keep the current external patch
+even across scenes that request different sounds, set `as1_scene_program=hold` in the stick config.
+Opening a project and the first transport start still recall its programs. Use `always` for a recall
+on every scene change. A THRU track that changes inputs crossfades the two routes over 2 ms.
+
+With `audio_diagnostics=1`, the exit log keeps the first and three most recent fault windows on
+each route. Each window covers up to 16 periods ending at the fault. Faults fewer than 16 periods
+after the last saved fault on that route are counted as suppressed. The log counts overwritten
+windows and reports stage times, total elapsed time (`wall_us`), codec-thread CPU time (`cpu_us`,
+−1 when unavailable), MAIN queue depth in frames (−1 when unavailable), and a fault mask
+(MAIN 1, PHONES 2, FILTER SEND 4, LINE IN 8, FILTER RETURN 16). Elapsed time includes device waits.
+CPU time covers the codec thread alone.
 
 For a short digital recording, set `audio_pcm_trace=<existing USB directory>`. The recorder keeps
 a rolling window in RAM, freezes it eight periods after the first fault, and exports it at normal
 audio stop to a new `codec-trace-*` directory. A fault-free run exports the last window.
-Each used route gets a stereo WAV of the samples ALSA accepted. MAIN uses the configured TDM
-slots. `periods.tsv` maps each accepted fragment to its period and WAV offset and marks silence
-primes and MAIN retries. Sample offsets are local to each route. A missing write contributes no
-samples. The manifest distinguishes evicted pre-trigger history and recorder overflow from codec
+Each used route gets a stereo WAV of the samples ALSA accepted. MAIN stores 32-bit integer PCM
+from the configured TDM slots. An even slot and the following slot form one DAC word. An explicitly
+mapped odd slot is a single 16-bit channel, left-aligned. `periods.tsv` maps each accepted
+fragment to its period and WAV offset and marks silence primes and MAIN retries. Sample offsets
+are local to each route. A missing write contributes no samples. The manifest distinguishes evicted pre-trigger history and recorder overflow from codec
 faults. Leaving the setting unset disables PCM capture.
 
 On the native SP-16 display, the UI checks for updates at 12 Hz after a quiet half-second.

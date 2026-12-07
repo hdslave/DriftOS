@@ -276,6 +276,12 @@ public:
     // mixer hears an edit of the playing pattern at the next block start (ScenePatternSwitcher).
     void setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept;
     int currentScene() const noexcept { return b_->timing.scene; }
+    int midiSceneAt(int frame) const noexcept
+    {
+        const auto& timing = b_->timing;
+        return timing.sceneChanged && timing.boundary.has && frame < timing.boundary.frame ?
+            switcher_.previous().scene : router_.scene();
+    }
     // Live edits of the mirror (scene s, track t): applied to the stage when s is current.
     // setSample adopts one reference of `buffer` (the poster retained it) and releases the one it held (RT-safe: the
     // pool frees at refs 0, never the audio thread); the engine's destructor releases what is left.

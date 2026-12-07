@@ -156,7 +156,11 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
     fxScenes_[static_cast<std::size_t>(s)].scene = static_cast<std::uint8_t>(s);
     installedScenes_ = static_cast<std::uint16_t>(installedScenes_ | 1u << s);
     if (s == currentScene())
+    {
         activateScene(s);
+        if (im.projectLoad)
+            midi_.requestBankProgram();
+    }
 }
 
 void Engine::setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept
@@ -664,7 +668,12 @@ void Engine::stepTransport() noexcept
     const auto r = switcher_.process(ctx_, b.timing, transport_, mixer_, events_);
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
     if (r.sceneChanged)
+    {
         activateScene(b.timing.scene);
+        if (r.frame > 0)
+            for (int t = 0; t < kTracks; ++t)
+                sources_.thru(t).scheduleInput(r.frame);
+    }
     // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes). At a
     // switch the old pattern's steps before its frame are routed after this (stepProducers): the mixer and the FX
     // locks (stepModulation) end their latches at the switch frame, after those steps, also in the block a start
@@ -821,7 +830,7 @@ void Engine::stepTracks() noexcept
     const bool hasController = control.highpass >= 0;
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR], filterTransportHealthy_);
-    slots_.setSerialTracks(afs_.wrapHooks(hooks_));
+    slots_.setSerialTracks(afs_.wrapHooks(hooks_, mixer_));
     hooks_.xyFx = &xyFx_;
     {
         const int ps = b.timing.scene, pp = b.timing.pattern;

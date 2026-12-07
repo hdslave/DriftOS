@@ -1,4 +1,4 @@
-// A streaming RIFF/WAVE writer: 16/24-bit PCM or 32-bit float, any channel count. close() patches the sizes; on a pipe
+// A streaming RIFF/WAVE writer: 16/24/32-bit PCM or 32-bit float, any channel count. close() patches the sizes; on a pipe
 // or FIFO (no seek) the header keeps the "unknown length" sizes. Not for real-time threads (stdio).
 #pragma once
 
@@ -16,10 +16,11 @@ enum class WavSampleFormat : std::uint8_t
     Pcm16,
     Float32,
     Pcm24,
+    Pcm32,
 };
 
-// PCM code used both on disk and for bit-depth-matched audition (scale is 32768 or 8388608).
-std::int32_t wavPcmCode(float sample, int scale) noexcept;
+// PCM code used both on disk and for bit-depth-matched audition (scale = 1u << (bit depth - 1)).
+std::int32_t wavPcmCode(float sample, std::uint32_t scale) noexcept;
 
 class WavWriter
 {
@@ -32,6 +33,7 @@ public:
     base::Result<void> open(const std::string& path, int rate, int channels, WavSampleFormat format);
     // Interleaved frames; `samples.size()` must be a multiple of the channel count.
     bool write(std::span<const std::int16_t> samples);
+    bool write(std::span<const std::int32_t> samples);
     bool write(std::span<const float> samples);
     base::Result<void> close();
 
@@ -39,6 +41,7 @@ public:
     std::uint64_t frames() const noexcept { return dataBytes_ / static_cast<std::uint64_t>(bytesPerFrame()); }
 
 private:
+    bool writeNative(std::span<const std::byte> data, WavSampleFormat required);
     bool writeHeader(std::uint32_t dataBytes);
     int bytesPerFrame() const noexcept;
 
