@@ -13,6 +13,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -138,4 +139,65 @@ TEST_CASE("snapshot.text: adjacent locked encoders fit their captions, badges an
         INFO(first);
         CHECK(overlaps == 0);
     }
+}
+
+TEST_CASE("snapshot.text: a long encoder value uses the name marquee inside its column", "[snapshot][scroll][strip]")
+{
+    constexpr auto name = "F03 Vowels A E O U with a long filter name";
+    gui::ColumnSpec spec{.label = "Filter"};
+    spec.format = [](const void* ctx, float, char* buf, int size) noexcept
+    { return std::snprintf(buf, static_cast<std::size_t>(size), "%s", static_cast<const char*>(ctx)); };
+    spec.ctx = name;
+    gui::ParamColumnModel column{.spec = &spec, .motion = 1};
+    gui::FocusState focus;
+    const gui::TextMeasure measure = [](gui::TextStyleId, std::string_view text)
+    { return 12.0f * static_cast<float>(text.size()); };
+    gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Classic), measure, 0, focus};
+    std::uint64_t wake = UINT64_MAX;
+    ctx.scrollNames = true;
+    ctx.trackTextHoldSteps = 36;
+    ctx.trackTextWakeStep = &wake;
+    gui::DrawList dl;
+    auto value = [&]() -> const gui::DrawCmd&
+    {
+        dl.clear();
+        gui::ParamColumn::draw(dl, ctx, 4, column);
+        const auto cmds = dl.commands();
+        const auto it = std::find_if(cmds.begin(), cmds.end(), [&](const auto& c)
+                                     { return c.op == gui::DrawCmd::Op::Text && dl.textOf(c).starts_with("F0"); });
+        REQUIRE(it != cmds.end());
+        return *it;
+    };
+
+    const auto start = value();
+    CHECK(dl.textOf(start) == name); // includes the part past the old formatting buffer
+    CHECK(start.marquee);
+    CHECK(start.style == gui::TextStyleId::Value);
+    CHECK(start.scrollPixels == 0);
+    CHECK(wake == 37);
+    CHECK(start.textClip.right <= gui::ParamColumn::motionBadge(4, ctx.palette).x);
+    ctx.trackTextStep = 46;
+    CHECK(value().scrollPixels == 10);
+
+    ctx.trackTextStep = 0;
+    ctx.trackTextWakeStep = nullptr; // REDUCE MOTION
+    const auto still = value();
+    CHECK(dl.textOf(still) == name);
+    CHECK(still.scrollPixels == 0);
+    CHECK_FALSE(still.marquee);
+
+    ctx.scrollNames = false;
+    const auto shortened = value();
+    CHECK(dl.textOf(shortened).find("…") != std::string_view::npos);
+    CHECK(shortened.align == gui::Align::Centre);
+
+    ctx.scrollNames = true;
+    ctx.trackTextWakeStep = &wake;
+    wake = UINT64_MAX;
+    column.valueText = "F05";
+    const auto shortName = value();
+    CHECK(dl.textOf(shortName) == "F05");
+    CHECK(shortName.align == gui::Align::Centre);
+    CHECK_FALSE(shortName.marquee);
+    CHECK(wake == UINT64_MAX);
 }
