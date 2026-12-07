@@ -411,6 +411,7 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
     if (feed != nullptr)
     {
         lf.afsOver = feed->afsOver >= engine::afs::kOverThreshold;
+        lf.scratchStripLeds = feed->scratchStripLeds;
         if (feed->blocks != lampFeedBlock_)
         {
             lampFeedBlock_ = feed->blocks;

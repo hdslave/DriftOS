@@ -67,6 +67,7 @@ struct LampFeed
     int scaleScene = -1, scaleTrack = -1;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
+    std::optional<std::uint8_t> scratchStripLeds {};
 };
 
 class InputRouter

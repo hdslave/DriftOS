@@ -35,8 +35,8 @@ void zero(float* const out[2], int n) noexcept
 TrackVoice::~TrackVoice()
 {
     endHead(main_);
-    endHead(tail_);
-    endHead(cut_);
+    endHead(tail_.head);
+    endHead(cut_.head);
     if (sample_ != nullptr)
         dsp::release(sample_);
 }
@@ -47,8 +47,8 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     engineRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
     fadeFrames_ = msToFrames(kFadeMs, engineRate_);
     endHead(main_);
-    endHead(tail_);
-    endHead(cut_);
+    endHead(tail_.head);
+    endHead(cut_.head);
     numEvents_ = 0;
     ended_ = false;
     mod_.fill(0.0f);
@@ -58,7 +58,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     scrubber_.prepare(engineRate_);
     scratchInput_ = {};
     lastMainSample_ = {};
-    scratchFadeLeft_ = 0;
+    scratchFade_ = {};
     resumeStretch_ = false;
     playMode_ = StretchMode::Off;
     deferred_ = false;
@@ -99,8 +99,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(scrubber_, o.scrubber_);
     swap(scratchInput_, o.scratchInput_);
     swap(lastMainSample_, o.lastMainSample_);
-    swap(scratchFadeFrom_, o.scratchFadeFrom_);
-    swap(scratchFadeLeft_, o.scratchFadeLeft_);
+    swap(scratchFade_, o.scratchFade_);
     swap(resumeStretch_, o.resumeStretch_);
     swap(playMode_, o.playMode_);
     swap(appliedRate_, o.appliedRate_);
@@ -263,10 +262,10 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
 {
     if (! main_.active)
         return;
-    if (scrubber_.active())
+    const bool scratched = scrubber_.active();
+    if (scratched)
     {
-        // A scratch moved the head independently of the stretchers. The raw head supplies this note's short tail.
-        scrubber_.deactivate();
+        // The outgoing scratch keeps its position, rate and mute envelope through the retrigger fade.
         stretch_.end();
         resynth_.end();
     }
@@ -287,24 +286,33 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
         endHead(main_);
         return;
     }
-    if (tail_.active) // a retrigger inside the previous tail's 2 ms: cut that tail with a 64-frame fade
+    if (tail_.head.active) // a retrigger inside the previous tail's 2 ms: cut that tail with a 64-frame fade
     {
-        endHead(cut_);
+        endHead(cut_.head);
         cut_ = tail_;
-        tail_ = Head {};
-        fadeHead(cut_, kSeamFrames);
+        fadeHead(cut_.head, kSeamFrames);
     }
     const int left = main_.fadeLeft;
-    tail_ = main_; // the buffer reference moves with the head
+    tail_.head = main_; // the buffer reference moves with the head
     main_ = Head {};
-    tail_.gain *= gainScale > 0.0f ? gainScale : 0.0f;
-    tail_.fadeLeft = 0;
-    if (tail_.gain <= 0.0f)
+    tail_.head.gain *= gainScale > 0.0f ? gainScale : 0.0f;
+    tail_.head.fadeLeft = 0;
+    if (scratched)
     {
-        endHead(tail_);
+        tail_.scrubber = scrubber_;
+        scrubber_.deactivate();
+    }
+    else
+        tail_.scrubber.deactivate();
+    tail_.scratchFade.remaining = 0;
+    if (scratched || scratchFade_.remaining > 0)
+        tail_.scratchFade.start(lastMainSample_);
+    if (tail_.head.gain <= 0.0f)
+    {
+        endHead(tail_.head);
         return;
     }
-    fadeHead(tail_, left > 0 && left < fadeFrames_ ? left : fadeFrames_);
+    fadeHead(tail_.head, left > 0 && left < fadeFrames_ ? left : fadeFrames_);
 }
 
 void TrackVoice::apply(const Event& e) noexcept
@@ -318,7 +326,7 @@ void TrackVoice::apply(const Event& e) noexcept
     handOffToTail(e.tailGain);
     resynth_.end();
     lastMainSample_ = {};
-    scratchFadeLeft_ = 0;
+    scratchFade_ = {};
     resumeStretch_ = false;
     note_ = e.params;
     mod_[static_cast<std::size_t>(ModSource::Note)] = e.modCents;
@@ -364,7 +372,7 @@ void TrackVoice::setScratch(bool active, float pos01, bool contact, bool hold, b
     else if (scrubber_.active())
     {
         scrubber_.deactivate();
-        fadeScratchTransition();
+        scratchFade_.start(lastMainSample_);
         // Restart MASTER TEMPO from the scrubbed head using the same per-block priming budget as a new note.
         resumeStretch_ = resumeStretch_ || stretch_.active();
         stretch_.end();
@@ -383,16 +391,28 @@ void TrackVoice::updateScratch() noexcept
         const Region r = note_.region.clamp(main_.buf->frames);
         const Fixed position = main_.dir > 0 ? main_.d : -main_.d;
         scrubber_.reset(kernels::fromFixed(position), base::toDouble(r.start), base::toDouble(r.end()), main_.loop);
-        fadeScratchTransition();
+        scratchFade_.start(lastMainSample_);
     }
     const auto law = scratchInput_.direct ? dsp::stretch::ScrubLaw::Direct : dsp::stretch::ScrubLaw::Velocity;
     scrubber_.updateStrip(scratchInput_.position, scratchInput_.contact, scratchInput_.hold, law);
 }
 
-void TrackVoice::fadeScratchTransition() noexcept
+void TrackVoice::ScratchFade::start(const std::array<float, 2>& sample) noexcept
 {
-    scratchFadeFrom_ = lastMainSample_;
-    scratchFadeLeft_ = kScratchFadeFrames;
+    from = sample;
+    remaining = kScratchFadeFrames;
+}
+
+void TrackVoice::ScratchFade::apply(float* const out[2], int frames) noexcept
+{
+    const int count = std::min(frames, remaining);
+    for (int i = 0; i < count; ++i, --remaining)
+    {
+        constexpr float step = 1.0f / static_cast<float>(kScratchFadeFrames);
+        const float old = static_cast<float>(remaining) * step;
+        for (std::size_t c = 0; c < from.size(); ++c)
+            out[c][i] += (from[c] - out[c][i]) * old;
+    }
 }
 
 void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from, int to) noexcept
@@ -422,13 +442,7 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
             drained = resynth_.render(main_, note_, d, m);
         else
             renderHead(main_, d, m, scratchB); // a fade ending inside the range: applyGain zeroes the rest
-        for (int i = 0; i < m && scratchFadeLeft_ > 0; ++i, --scratchFadeLeft_)
-        {
-            constexpr float step = 1.0f / static_cast<float>(kScratchFadeFrames);
-            const float old = static_cast<float>(scratchFadeLeft_) * step;
-            for (std::size_t c = 0; c < lastMainSample_.size(); ++c)
-                d[c][i] += (scratchFadeFrom_[c] - d[c][i]) * old;
-        }
+        scratchFade_.apply(d, m);
         lastMainSample_ = {d[0][m - 1], d[1][m - 1]};
         applyGain(main_, d, n);
         if (! main_.active && scratching)
@@ -452,16 +466,22 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
 
     float* t[2] = {tail[0] + from, tail[1] + from};
     float* s[2] = {scratchA_[0], scratchA_[1]};
-    for (Head* h : {&tail_, &cut_})
+    for (Tail* outgoing : {&tail_, &cut_})
     {
-        if (! h->active)
+        auto& h = outgoing->head;
+        if (! h.active)
             continue;
-        const int m = h->fadeLeft > 0 && h->fadeLeft < n ? h->fadeLeft : n;
-        renderHead(*h, s, m, scratchB);
-        const bool finished = h->finished;
-        addWithGain(*h, t, s, m);
-        if (h->active && finished)
-            endHead(*h);
+        const int m = h.fadeLeft > 0 && h.fadeLeft < n ? h.fadeLeft : n;
+        const bool scratched = outgoing->scrubber.active();
+        if (scratched)
+            outgoing->scrubber.render(*h.buf, s[0], s[1], m);
+        else
+            renderHead(h, s, m, scratchB);
+        outgoing->scratchFade.apply(s, m);
+        const bool finished = ! scratched && h.finished;
+        addWithGain(h, t, s, m);
+        if (h.active && finished)
+            endHead(h);
     }
     stretch_.addTail(t, n);
     resynth_.addTail(t, n);

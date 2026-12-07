@@ -50,7 +50,9 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     if (pads_.latching()) // mute latch: MUTE and TRACK blink fast while the gesture is open
         f[hal::Control::PadModeMute] = f[hal::Control::PadModeTrack] =
             LampState {LampMode::BlinkFast, lampcolour::white, pads_.latchSinceMs()};
-    stripLamps(perf_.stripLeds(), f);
+    const auto strip = m.stripMode == StripMode::Scratch && feed.scratchStripLeds
+                           ? *feed.scratchStripLeds : perf_.stripLeds();
+    stripLamps(strip, f);
 
     const int scene = perf_.currentScene();
     const int selected = shell_.selectedTrack();
