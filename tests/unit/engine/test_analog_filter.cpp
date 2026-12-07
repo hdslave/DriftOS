@@ -134,6 +134,11 @@ TEST_CASE("afs.engine: transport loss fades to dry while the send continues, the
             returning = run(*e, 20 * 64, 64, true, true, kReturn);
             REQUIRE(returning.main[14 * 64] == Catch::Approx(returning.send[14 * 64]).margin(1e-6));
             REQUIRE(returning.main.back() == Catch::Approx(kReturn).margin(1e-6));
+
+            e->setPatternMask(0, 0, false, 1); // mute the only dry source
+            e->mixer().setPatternMuteSolo(1, 0);
+            auto muted = run(*e, 1024, 64, true, false, 0);
+            REQUIRE(std::all_of(muted.main.end() - 64, muted.main.end(), [](float x) { return x == 0; }));
         }
 }
 

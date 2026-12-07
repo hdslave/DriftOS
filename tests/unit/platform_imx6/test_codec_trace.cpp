@@ -1,3 +1,4 @@
+#include "base/os/File.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
 #include "platform/imx6/io/CodecTrace.h"
@@ -5,8 +6,6 @@
 #include <catch_amalgamated.hpp>
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 
 namespace
 {
@@ -16,8 +15,9 @@ using platform::imx6::CodecTrace;
 
 std::string readFile(const fs::path& path)
 {
-    std::ifstream file(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(file), {}};
+    const auto bytes = base::os::readFile(path.string(), 1 << 20);
+    REQUIRE(bytes);
+    return {reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()};
 }
 
 struct Folder
@@ -32,7 +32,7 @@ struct Folder
 };
 } // namespace
 
-TEST_CASE("codec trace preserves accepted PCM fragments, primes and retries", "[codec-trace]")
+TEST_CASE("imx6 codec: trace preserves accepted PCM fragments, primes and retries", "[codec-trace]")
 {
     Folder parent;
     CodecTrace trace(64, true);
@@ -70,7 +70,7 @@ TEST_CASE("codec trace preserves accepted PCM fragments, primes and retries", "[
     CHECK(manifest.find("# first_fault MAIN 0\n") != std::string::npos);
 }
 
-TEST_CASE("codec trace retains pre-fault samples even when fragmented writes fill the recorder", "[codec-trace]")
+TEST_CASE("imx6 codec: trace retains pre-fault samples even when fragmented writes fill the recorder", "[codec-trace]")
 {
     Folder parent;
     CodecTrace trace(2048, true); // 32 chunks
