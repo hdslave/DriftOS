@@ -18,6 +18,9 @@
 #if ! defined(APP_SIMD_SCALAR) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
  #include <arm_neon.h>
  #define APP_SIMD_NEON 1
+ #if defined(__aarch64__)
+  #define APP_SIMD_NEON_64 1
+ #endif
 #elif ! defined(APP_SIMD_SCALAR) && defined(__SSE2__)
  #include <emmintrin.h>
  #define APP_SIMD_SSE2 1

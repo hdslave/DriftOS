@@ -66,7 +66,7 @@ constexpr auto kShapeGains = []
     return table;
 }();
 
-struct Stereo
+struct alignas(8) Stereo
 {
     float l, r;
 };
@@ -91,6 +91,17 @@ APP_ALWAYS_INLINE void storeStereoPair(Stereo* dest, float32x4_t pair) noexcept
 // by at least 57 dB above 0.32 times the sample rate. The output phases reject it by 40 dB.
 struct AllPass
 {
+#if APP_SIMD_NEON_64
+    float32x2_t previousInput{}, previousOutput{};
+
+    APP_ALWAYS_INLINE float32x2_t run(float32x2_t in, float32x2_t coefficient) noexcept
+    {
+        const auto out = vadd_f32(previousInput, vmul_f32(coefficient, vsub_f32(in, previousOutput)));
+        previousInput = in;
+        previousOutput = out;
+        return out;
+    }
+#else
     Stereo previousInput{}, previousOutput{};
 
     Stereo run(Stereo in, float coefficient) noexcept
@@ -101,6 +112,7 @@ struct AllPass
         previousOutput = out;
         return out;
     }
+#endif
 };
 
 enum class Motion
@@ -268,6 +280,20 @@ void ReverseReverb::setParam(int index, float v) noexcept
 void ReverseReverb::downsample(Block& wet, const float* l, const float* r) noexcept
 {
     auto filter = inputPhases_;
+#if APP_SIMD_NEON_64
+    const auto evenCoeff = vdup_n_f32(0.38034586f);
+    const auto oddFirstCoeff = vdup_n_f32(0.10636234f);
+    const auto oddLastCoeff = vdup_n_f32(0.75898221f);
+    for (int i = 0; i < kWetFrames; ++i)
+    {
+        const auto input = vtrn_f32(vld1_f32(l + 2 * i), vld1_f32(r + 2 * i));
+        const auto even = filter[0].run(input.val[0], evenCoeff);
+        const auto oddIn = filter[1].run(input.val[1], oddFirstCoeff);
+        const auto odd = filter[2].run(oddIn, oddLastCoeff);
+        const auto wetFrame = vadd_f32(even, odd);
+        std::memcpy(&wet[i], &wetFrame, sizeof(wetFrame));
+    }
+#else
     for (int i = 0; i < kWetFrames; ++i)
     {
         const Stereo even = filter[0].run({l[2 * i], r[2 * i]}, 0.38034586f);
@@ -275,6 +301,7 @@ void ReverseReverb::downsample(Block& wet, const float* l, const float* r) noexc
         const Stereo odd = filter[2].run(oddIn, 0.75898221f);
         wet[i] = {even.l + odd.l, even.r + odd.r};
     }
+#endif
     inputPhases_ = filter;
 }
 
@@ -282,6 +309,27 @@ template <bool Starting> void ReverseReverb::diffuse(Block& wet, const Delay& de
 {
     Stereo* const ring = history_.data() + delay.offset;
     Stereo* const write = ring + (cursor_ & delay.mask);
+#if APP_SIMD_NEON_64
+    if constexpr (! Starting)
+    {
+        const auto start = (cursor_ - delay.age) & delay.mask;
+        const auto size = delay.mask + 1;
+        if (start + kWetFrames <= size && delay.age >= 2u && size - delay.age >= 2u)
+        {
+            const auto* read = ring + start;
+            constexpr float32x4_t gain{kDiffusionGain, -kDiffusionGain, kDiffusionGain, -kDiffusionGain};
+            for (int i = 0; i < kWetFrames; i += 2)
+            {
+                const auto in = loadStereoPair(wet.data() + i);
+                const auto old = loadStereoPair(read + i);
+                const auto out = vsubq_f32(old, vmulq_f32(gain, in));
+                storeStereoPair(write + i, vaddq_f32(in, vmulq_f32(gain, out)));
+                storeStereoPair(wet.data() + i, out);
+            }
+            return;
+        }
+    }
+#endif
     for (std::uint32_t i = 0; i < wet.size(); ++i)
     {
         const auto pos = cursor_ + i;
@@ -316,6 +364,9 @@ void ReverseReverb::reflect(Block& wet, const Delay& delay, float fade) noexcept
             const auto* read = ring + start;
             const auto gain = vdupq_n_f32(early);
             constexpr uint32x4_t negateRight{0u, 0x80000000u, 0u, 0x80000000u};
+#if ! APP_SIMD_NEON_64
+#pragma GCC unroll 2
+#endif
             for (int i = 0; i < kWetFrames; i += 2)
             {
                 const auto input = loadStereoPair(wet.data() + i);
@@ -415,6 +466,39 @@ void ReverseReverb::upsample(const Block& wet, float* l, float* r) noexcept
     const float sideStep = (sideGain - sideScale) / kWetFrames;
     Stereo filtered = toneState_;
     auto filter = outputPhases_;
+#if APP_SIMD_NEON_64
+    auto state = std::bit_cast<float32x2_t>(filtered);
+    auto toneGain = vdup_n_f32(tone);
+    auto midGain = vdup_n_f32(midScale);
+    auto sideGainPacked = vdup_n_f32(sideScale);
+    const auto addTone = vdup_n_f32(toneStep);
+    const auto addMid = vdup_n_f32(midStep);
+    const auto addSide = vdup_n_f32(sideStep);
+    const auto evenCoeff = vdup_n_f32(0.19476760f);
+    const auto oddCoeff = vdup_n_f32(0.66785631f);
+    for (int i = 0; i < kWetFrames; ++i)
+    {
+        float32x2_t in;
+        std::memcpy(&in, &wet[i], sizeof(in));
+        state = vadd_f32(state, vmul_f32(toneGain, vsub_f32(in, state)));
+        const auto other = vrev64_f32(state);
+        const auto mid = vmul_f32(midGain, vadd_f32(state, other));
+        const auto side = vmul_f32(sideGainPacked, vsub_f32(state, other));
+        const auto out = vadd_f32(mid, side);
+        const auto even = filter[0].run(out, evenCoeff);
+        const auto odd = filter[1].run(out, oddCoeff);
+        const auto planar = vtrn_f32(even, odd);
+        vst1_f32(l + 2 * i, planar.val[0]);
+        vst1_f32(r + 2 * i, planar.val[1]);
+        if constexpr (ToneMoving)
+            toneGain = vadd_f32(toneGain, addTone);
+        if constexpr (Moving)
+            sideGainPacked = vadd_f32(sideGainPacked, addSide);
+        if constexpr (MidMoving)
+            midGain = vadd_f32(midGain, addMid);
+    }
+    filtered = std::bit_cast<Stereo>(state);
+#else
     for (int i = 0; i < kWetFrames; ++i)
     {
         filtered.l += tone * (wet[i].l - filtered.l);
@@ -435,6 +519,7 @@ void ReverseReverb::upsample(const Block& wet, float* l, float* r) noexcept
         if constexpr (MidMoving)
             midScale += midStep;
     }
+#endif
     outputPhases_ = filter;
     usedToneCoef_ = toneCoef_;
     usedMid_ = midGain_;
@@ -474,7 +559,7 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
         fadeBlock_ = 1;
     }
 
-    Block wet;
+    alignas(16) Block wet;
     downsample(wet, l, r);
     for (const auto& delay : diffusion_)
     {
