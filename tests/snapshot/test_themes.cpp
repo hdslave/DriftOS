@@ -83,7 +83,7 @@ bool squareCorners(const gui::DrawList& dl)
             return false;
     return true;
 }
-// The pad tiles of the SP-16 Classic grid the HDSLAVE skin draws on (track 1 bottom left).
+// SP-16 Classic TRACK SETTING geometry (track 1 bottom left).
 constexpr gui::RectF classicPad(int track)
 {
     return {29.0f + 282 * static_cast<float>((track - 1) % 4), 173.0f + 112 * static_cast<float>(3 - (track - 1) / 4),
@@ -164,7 +164,7 @@ TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once",
     CHECK(images(fx.settle()) == 0);
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks and the Classic grid",
+TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks and the shared pad grid",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
@@ -176,21 +176,20 @@ TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks 
     const auto* flare = imageAt(dl, L::canvas);
     REQUIRE(flare != nullptr);
 
-    // The pads on the Classic grid, square, surface-2 (track 1 has a sample); track 1's plate in HDSLAVE's first ink.
-    CHECK(hasFill(dl, classicPad(1), p.surface2));
-    CHECK(hasFill(dl, classicPad(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
+    // The pads on the Home grid, square, surface-2 (track 1 has a sample); track 1's plate in HDSLAVE's first ink.
+    CHECK(hasFill(dl, L::trackTile(1), p.surface2));
+    CHECK(hasFill(dl, L::trackTile(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
     CHECK(hasFillColour(dl, 0xFFD398FFu));
-    CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
-    // The selected pad carries the selection print, a crop at panel resolution (272 × 102 lpx = 170 × 64 px).
-    const auto* print = imageAt(dl, classicPad(1));
+    // The selected pad carries the selection print at native panel resolution.
+    const auto* print = imageAt(dl, L::trackTile(1));
     REQUIRE(print != nullptr);
     CHECK(print->width == 170);
-    CHECK(print->height == 64);
-    // The knob strip's wash: one 800 × 90 image over the whole strip.
+    CHECK(print->height == 70);
+    // The knob strip's wash: one 800 × 75 image over the whole strip.
     const auto* wash = imageAt(dl, L::knobStrip);
     REQUIRE(wash != nullptr);
     CHECK(wash->width == 800);
-    CHECK(wash->height == 90);
+    CHECK(wash->height == 75);
     // The Classic header: PROJECT's key in the stock display's place, the ARRANGER key a note on a staff.
     CHECK(hasFill(dl, {29, 58, 113, 78}, p.surface2));
     CHECK(squareCorners(dl));
@@ -203,7 +202,7 @@ TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks 
     CHECK(image.px[static_cast<std::size_t>(gy * 800 + gx)] == at(*flare, gx, gy));
     CHECK(at(*flare, gx, gy) != (p.bg & 0x00FFFFFFu));
     const int wy = 470, wx = 400; // in the strip, clear of its readouts' text
-    CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 390));
+    CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 405));
 }
 
 TEST_CASE("snapshot.theme: HDSLAVE draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
@@ -378,7 +377,7 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     for (int t = 1; t <= 16; ++t)
     {
         CAPTURE(t);
-        const int x = 18 + 176 * ((t - 1) % 4), y = 108 + 70 * (3 - (t - 1) / 4);
+        const int x = 18 + 176 * ((t - 1) % 4), y = 96 + 76 * (3 - (t - 1) / 4);
         const auto& track = tracks[t - 1];
         const bool sample = track.typeBadge == "SMPL";
         checkLetters(x + 8, y + 9, 18, std::to_string(t));
@@ -399,24 +398,24 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
         if (t == 1) // The active meter keeps two clear rows above the selected pad's bottom outline.
         {
             const auto green = gui::Meter::trackLevelColour(gui::theme::palette(Skin::Classic), track.levelDb);
-            CHECK(pixel(x + 10, y + 57) == (green & 0xffffffu));
-            CHECK(pixel(x + 10, y + 58) == (green & 0xffffffu));
-            CHECK(pixel(x + 10, y + 59) == face);
-            CHECK(pixel(x + 10, y + 60) == face);
+            CHECK(pixel(x + 10, y + 63) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, y + 64) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, y + 65) == face);
+            CHECK(pixel(x + 10, y + 66) == face);
         }
         for (int gap = 0; gap < 6; ++gap)
         {
             if ((t - 1) % 4 != 3)
                 CHECK(pixel(x + 170 + gap, y + 30) == background);
             if (t > 4)
-                CHECK(pixel(x + 80, y + 64 + gap) == background);
+                CHECK(pixel(x + 80, y + 70 + gap) == background);
         }
         const int other = t == 1 ? 2 : 1;
         fx.shell->selectTrack(other);
         tap(x + 170, y + 32);
-        tap(x + 85, y + 64);
+        tap(x + 85, y + 70);
         CHECK(fx.shell->state().selectedTrack == other);
-        tap(x + 169, y + 63);
+        tap(x + 169, y + 69);
         CHECK(fx.shell->state().selectedTrack == t);
     }
 }
@@ -437,7 +436,7 @@ TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its t
     };
     const auto& dl = frame(0);
     const auto image = snapshot::render(dl, 800, 480);
-    CHECK(image.px[(318 + 30) * image.w + 18 + 8] == (gui::tokens::classic.surface2 & 0xffffffu));
+    CHECK(image.px[(324 + 30) * image.w + 18 + 8] == (gui::tokens::classic.surface2 & 0xffffffu));
     const auto* take = textCmd(dl, "UNSAVED TAKE");
     REQUIRE(take != nullptr);
     REQUIRE(take != dl.commands().data());

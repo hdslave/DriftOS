@@ -299,7 +299,7 @@ TEST_CASE("fx plugin panel: the native editor is the slot screen and BACK leaves
     p.send({Kind::Press, Control::SelectorPush, 1});
     CHECK(p.last("fx.plugin.selector")->a == 1);
     // Both shortcuts open host actions over the same editor.
-    p.tap(60, 636); // strip tab, outside the canvas
+    p.tap(60, gui::layout::stripY + gui::layout::tabH / 2); // strip tab, outside the canvas
     CHECK(p.drew("SELECT PLUGIN"));
     p.send({Kind::Press, Control::Back, 1});
     CHECK(p.shell->current().id == "track.fx1");
@@ -621,7 +621,7 @@ TEST_CASE("fx plugin panel: REMOVE PLUGIN empties the slot from the parameter pa
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
     CHECK_FALSE(p.drew("REMOVE PLUGIN"));
-    p.tap(60, 636); // the strip tab FX MENU
+    p.tap(60, gui::layout::stripY + gui::layout::tabH / 2); // the strip tab FX MENU
     CHECK(p.drew("REMOVE PLUGIN"));
     p.send({Kind::Turn, Control::Selector, 20});
     p.send({Kind::Press, Control::SelectorPush, 1});
@@ -642,7 +642,7 @@ TEST_CASE("fx plugin panel: FX MENU REMOVE keeps the track it was opened on",
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
     const auto openedScope = p.shell->state().trackScope();
-    p.tap(60, 636); // FX MENU
+    p.tap(60, gui::layout::stripY + gui::layout::tabH / 2); // FX MENU
     REQUIRE(p.drew("REMOVE PLUGIN"));
     p.send({Kind::Press, hal::pad(7), 127});
     REQUIRE(p.shell->state().selectedTrack == 7);
@@ -715,7 +715,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     const auto label = p.texts("FX");
     REQUIRE(label.size() == 1);
     CHECK(label[0]->rect.x == key.x + key.w / 2);
-    CHECK(label[0]->rect.y == key.y + key.h / 2);
+    CHECK(label[0]->rect.y == key.y + key.h / 2 + gui::capMidAboveCentre(label[0]->style));
     // In the FACTORY badge's place, which it takes: as tall as ‹ ›, as far from ‹ as ‹ is from ›.
     CHECK_FALSE(p.drew("FACTORY"));
     CHECK(key.y == prev.y);

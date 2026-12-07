@@ -18,8 +18,9 @@ void Toggle::draw(DrawList& dl, const UiContext& ctx, RectF r, const ToggleModel
         dl.fill(slot, m.on ? onColour : (m.disabled ? p.border : p.borderStrong), 2);
     else
         draw::toggleLamp(dl, p, slot, m.on, onColour, m.disabled);
-    dl.text(r.x + r.w / 2, r.y + r.h / 2 + 4, Align::Centre, controlLabelStyle(ctx, m.label, r.w),
-            m.disabled ? p.text3 : p.text1, m.label);
+    const auto style = controlLabelStyle(ctx, m.label, r.w);
+    dl.text(r.x + r.w / 2, CapMid{(slot.bottom() + r.bottom()) / 2}, Align::Centre, style,
+            m.disabled ? p.text3 : p.text1, m.label, labelSpacing(ctx.measure, style, m.label, slot.w).tracking);
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusS);
 }

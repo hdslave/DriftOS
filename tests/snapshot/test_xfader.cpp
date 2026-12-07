@@ -42,7 +42,7 @@ TEST_CASE("snapshot.xfader: MIXER's XFADER opens the crossfader (freesp16)", "[s
     fx.views[std::string(gui::screens::kXfaderView)] = &view;
     REQUIRE(fx.shell->open("mixer"));
     fx.settle();
-    tap(fx, 88, 530); // the rail's XFADER
+    tap(fx, 88, 557); // centre of the rail's XFADER button
     fx.settle();
     REQUIRE(fx.shell->current().id == "xfader");
     const auto& dl = fx.settle();

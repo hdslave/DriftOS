@@ -150,7 +150,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     else if (m.showHold)
         Meter::peakReadout(dl, ctx, cx, 272, r.w - 6, m.holdDb, level.dim);
 
-    const RectF chip{well.x, 579.2f, well.w, 32};
+    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 32};
     dl.fill(chip, pad, 3);
     if (m.otherSolo && ! m.mute)
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);

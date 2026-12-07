@@ -3,7 +3,6 @@
 #include "gui/core/Layout.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
-#include "gui/widgets/Button.h"
 #include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/MotionBadge.h"
 #include "gui/widgets/TrackTile.h"
@@ -44,12 +43,11 @@ float readoutHalf(float cx) noexcept
 }
 } // namespace
 
-RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p, bool compactReadout) noexcept
+RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
 {
     const bool classic = p.classic && ! p.hdslave;
     const float cx = readoutX(index0, classic);
-    const float valueY = compactReadout || classic ? 711.0f : L::columnValueY;
-    return MotionBadge::at(cx + readoutHalf(cx) - 6, valueY - MotionBadge::kH / 2);
+    return MotionBadge::at(cx + readoutHalf(cx) - 6, L::columnValueY - MotionBadge::kH / 2);
 }
 
 void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const ParamColumnModel& c)
@@ -59,42 +57,29 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const auto& p = ctx.palette;
     const auto& s = *c.spec;
     const bool classic = p.classic && ! p.hdslave;
-    const float x = L::columnX(index0);
     const float cx = readoutX(index0, classic);
     const float halfRoom = readoutHalf(cx);
     const bool grey = c.disabled || c.inactive;
     if (c.locked) // 1.5 lpx mod outline inset 4 lpx
-        dl.stroke({cx - halfRoom + 4, L::stripY + 28, 2 * halfRoom - 8, 108}, p.mod, 1.5f, tk::radiusS);
+        dl.stroke({cx - halfRoom + 4, L::columnTop + 3, 2 * halfRoom - 8, L::columnH - 6}, p.mod, 1.5f, tk::radiusS);
 
-    // Caption in Label, Caption when it would reach the mod dot / lock glyph room or the FINE flag. The Classic
-    // geometry sets it in Body a little lower and marks a lockable parameter by the mod ink instead of the dot; HDSLAVE
-    // sets it as large as the column allows (controlLabelStyle).
     const bool fineFlag = c.fine && ! c.disabled;
-    const float captionRoom = 2 * halfRoom - (fineFlag ? 2 * 48.0f : 2 * 24.0f);
-    // HDSLAVE beside the FINE flag: the largest size that stays clear of it (TRIGGER MODE ran under the flag).
-    const auto captionStyle =
-        p.hdslave && fineFlag
-            ? fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
-                       s.label, captionRoom)
-        : p.hdslave ? controlLabelStyle(ctx, s.label, L::columnW - (c.locked ? 40.0f : 0.0f))
-        : p.classic
-            ? fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
-            : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
-    const float captionY = c.compactReadout || classic ? 674.0f : p.hdslave ? 668.0f : L::columnCaptionY;
+    const float fineWidth = fineFlag && ctx.measure ? ctx.measure(TextStyleId::Caption, "FINE") + 6 : 0;
+    const float captionInset = std::max(24.0f, 8 + fineWidth + (c.locked ? 24.0f : 0.0f));
+    const float captionRoom = 2 * (halfRoom - captionInset);
+    const auto captionStyle = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
     char labelBuf[96];
-    const auto label =
-        classic ? TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf)
-                : s.label;
-    const float captionW = ctx.measure ? ctx.measure(captionStyle, label) : 0;
-    if (s.lockable && ! p.classic) // 6 lpx mod dot before the caption (UID-014, UID-165)
-        dl.fill({cx - captionW / 2 - 13, L::columnCaptionY - 3, 6, 6}, p.mod, 3);
+    const auto label = TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
+    const auto spacing = labelSpacing(ctx.measure, captionStyle, label, captionRoom);
+    constexpr float captionY = L::columnCaptionY;
+    if (s.lockable && ! p.classic)
+        dl.fill({cx - spacing.width / 2 - 13, captionY - 3, 6, 6}, p.mod, 3);
     const auto captionInk = p.classic && s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
-    dl.text(cx, captionY, Align::Centre, captionStyle, grey ? p.text3 : captionInk, label);
-    if (c.locked) // 12 lpx lock glyph after the caption
-        glyph::draw(dl, glyph::Kind::Lock, cx + captionW / 2 + 10, captionY - 5.5f,
-                    12, p.mod);
-    if (fineFlag) // on the caption's line
-        dl.text(cx + halfRoom - 8, captionY, Align::Right, TextStyleId::Caption, p.accent, "FINE");
+    dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, grey ? p.text3 : captionInk, label, spacing.tracking);
+    if (c.locked)
+        glyph::draw(dl, glyph::Kind::Lock, cx + spacing.width / 2 + 6, captionY - 6, 12, p.mod);
+    if (fineFlag)
+        dl.text(cx + halfRoom - 8, CapMid{captionY}, Align::Right, TextStyleId::Caption, p.accent, "FINE");
 
     char buf[32];
     const int len = c.valueText.empty()
@@ -103,7 +88,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const auto value = c.valueText.empty() ? std::string_view(buf, static_cast<std::size_t>(len)) : c.valueText;
     // An M badge takes the value row's right end: the value keeps clear of it on both sides.
     const float badgeRoom = c.motion != 0 ? 2 * (MotionBadge::kW + 6) : 0.0f;
-    const float room = 2 * halfRoom - (p.hdslave ? 2 * tk::space[3] : 16.0f) - badgeRoom;
+    const float room = 2 * halfRoom - 16.0f - badgeRoom;
     const bool compactValue = c.compactReadout || classic;
     const auto valueStyle =
         compactValue
@@ -111,28 +96,33 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
             : fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, value, room);
     char valueBuf[96];
     const auto readout =
-        classic ? TrackTile::middleTruncate(value, room, valueStyle, ctx.measure, valueBuf, sizeof valueBuf) : value;
-    dl.text(cx, compactValue ? 711.0f : L::columnValueY, Align::Centre, valueStyle,
+        TrackTile::middleTruncate(value, room, valueStyle, ctx.measure, valueBuf, sizeof valueBuf);
+    dl.text(cx, CapMid{L::columnValueY}, Align::Centre, valueStyle,
             c.locked ? p.mod : (grey ? p.text3 : p.text1), readout);
     if (c.motion != 0)
-        MotionBadge::draw(dl, ctx, motionBadge(index0, p, c.compactReadout), static_cast<MotionMark>(c.motion));
+        MotionBadge::draw(dl, ctx, motionBadge(index0, p), static_cast<MotionMark>(c.motion));
     if (c.touched)
-        dl.fill({cx - 40, classic ? 724.0f : L::columnUnderlineY, 80, 2}, p.accent, 1);
+        dl.fill({cx - 40, L::columnUnderlineY, 80, 2}, p.accent, 1);
     if (! c.subReadout.empty())
-        dl.text(cx, L::columnSubY, Align::Centre, TextStyleId::Caption, p.text2, c.subReadout);
+    {
+        char subBuf[96];
+        const auto sub = TrackTile::middleTruncate(c.subReadout, 2 * halfRoom - 16, TextStyleId::Caption,
+                                                   ctx.measure, subBuf, sizeof subBuf);
+        dl.text(cx, CapMid{L::columnSubY}, Align::Centre, TextStyleId::Caption, p.text2, sub);
+    }
     if (c.readOnly)
         return;
 
     // Value track 128 × 2 at x + 40 … x + 168.
     const float tw = classic ? 115.2f : 128.0f;
-    const float tx = cx - tw / 2, ty = compactValue ? 729.0f : L::columnTrackY;
+    const float tx = cx - tw / 2, ty = c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY;
     if (s.kind == ColumnSpec::Kind::Bool || (p.classic && (s.kind == ColumnSpec::Kind::Enum || c.stepped)))
         return; // the Classic geometry shows a choice by its value alone
     dl.fill({tx, ty, tw, 2}, p.borderStrong, 1);
     if (s.kind == ColumnSpec::Kind::Enum || c.stepped)
     {
-        dl.text(x + 36, ty + 1, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xB9");  // ‹
-        dl.text(x + 172, ty + 1, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xBA"); // ›
+        dl.text(tx - 4, CapMid{ty + 1}, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xB9");  // ‹
+        dl.text(tx + tw + 4, CapMid{ty + 1}, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xBA"); // ›
         return;
     }
     const float t = s.normalised(c.value);

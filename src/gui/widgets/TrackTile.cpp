@@ -148,7 +148,7 @@ RectF TrackTile::motionBadge(RectF b, const tokens::Palette& p, const TrackSumma
 {
     const bool classic = p.classic && ! p.hdslave; // the Classic geometry: no mini level on the right
     const float right = classic ? b.right() - kHomeInset - (s.missing ? 28.0f : 0.0f) : b.x + b.w - 20 - 8;
-    return MotionBadge::at(right, b.y + 72 - MotionBadge::kH / 2);
+    return MotionBadge::at(right, b.y + (b.h + 40) / 2 - MotionBadge::kH / 2);
 }
 
 int TrackTile::levelSegments(float db) noexcept
@@ -314,7 +314,8 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             tracking = std::clamp(spare / static_cast<float>(name.size() - 1), 0.0f, 1.6f);
         }
         // Put the two cap heights on the same upper guide in the name row.
-        const float nameY = stockHome ? (sample ? 46 : 44) * kPanelPixel : (p.hdslave ? 73 : 72);
+        const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
+                                                   - (stockHome && ! sample ? 2 * kPanelPixel : 0);
         drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, name, tracking);
     }
 

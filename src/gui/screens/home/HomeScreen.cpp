@@ -22,21 +22,13 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
-// A pad's tile: the token grid, or the SP-16 Classic grid (the stock display's tiles, a little wider and lower).
 RectF padRect(int track, const tk::Palette& palette, TrackTileModel::Variant variant)
 {
-    if (! palette.classic)
+    if (variant == TrackTileModel::Variant::Home)
         return L::trackTile(track);
+    if (! palette.classic)
+        return L::settingTile(track);
     const int col = (track - 1) % 4, row = 3 - (track - 1) / 4;
-    if (! palette.hdslave && variant == TrackTileModel::Variant::Home)
-    {
-        // Panel pixels: 170 × 64 pads on a 176 × 70 pitch. Hit testing uses these same edges.
-        constexpr float px = touch::kToCanvas;
-        const int x = 18 + 176 * col, y = 108 + 70 * row;
-        const float left = x * px, top = y * px;
-        // Convert the far edges like an incoming touch, so the first gutter pixel is always outside.
-        return {left, top, (x + 170) * px - left, (y + 64) * px - top};
-    }
     return {29.0f + 282 * static_cast<float>(col), 173.0f + 112 * static_cast<float>(row), 272, 102};
 }
 constexpr int kTracks = base::kTracks;

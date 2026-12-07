@@ -22,7 +22,7 @@ namespace
 gui::RectF wideChip(int t)
 {
     const auto well = gui::ChannelStrip::classicWell(t, true);
-    return {well.x, 579.2f, well.w, 32};
+    return {well.x, gui::ChannelStrip::mixerLayout(t, true).mute.y + 4.8f, well.w, 32};
 }
 
 bool filled(const gui::DrawList& dl, gui::RectF r, std::uint32_t ink)

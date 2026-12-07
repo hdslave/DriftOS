@@ -128,7 +128,7 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
     gui::DrawList dl;
     gui::theme::drawFlare(dl, {0, 0, 1280, 768});
     CHECK(dl.commands().size() == 1);
-    gui::theme::drawKnobWash(dl, {0, 624, 1280, 144});
+    gui::theme::drawKnobWash(dl, {0, 648, 1280, 120});
     CHECK(dl.commands().size() == 2);
     gui::theme::drawSelectionInk(dl, {29, 173, 272, 102}, 0x80020004u);
     gui::theme::drawSelectionInk(dl, {311, 173, 272, 102}, 0xFF020004u); // the same size: the same crop
@@ -145,7 +145,7 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
     CHECK(flare.height == 480);
     CHECK((flare.pixels[0] >> 24) == 0xFFu); // opaque art
     CHECK(c[1].image->width == 800);
-    CHECK(c[1].image->height == 90);
+    CHECK(c[1].image->height == 75);
     CHECK(c[2].image->width == 170); // 272 × 102 lpx at 0.625
     CHECK(c[2].image->height == 64);
     CHECK(c[2].image->stride == 800); // a crop of the 800-wide print
@@ -156,7 +156,7 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
     // Drawn again: the same images (the renderers keep a texture or a damage entry per image).
     gui::DrawList again;
     gui::theme::drawFlare(again, {0, 0, 1280, 768});
-    gui::theme::drawKnobWash(again, {0, 624, 1280, 144});
+    gui::theme::drawKnobWash(again, {0, 648, 1280, 120});
     CHECK(again.commands()[0].image == c[0].image);
     CHECK(again.commands()[1].image == c[1].image);
     // The wash is a ramp quantised to RGB565 levels (the unit's panel): every channel is a 5-6-5 code's expansion.
