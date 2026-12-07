@@ -29,6 +29,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -329,6 +331,7 @@ struct FrameState
 
     static void refreshPattern(gui::screens::ScenePattern& view, const model::Pattern& pattern)
     {
+        constexpr int wordSteps = std::numeric_limits<std::uint32_t>::digits;
         const int length = std::clamp(pattern.length, 0, base::kStepsPerPattern);
         view.length = pattern.length;
         view.follow = followView(pattern.follow);
@@ -340,11 +343,20 @@ struct FrameState
             view.trackFollow[at(t)] = followView(pattern.trackFollow[at(t)]);
             base::StepMask bits;
             const auto& cells = pattern.cells[at(t)];
-            for (int st = 0; st < length; ++st)
+            // Pack one word at a time to avoid writing to the bitset for each cell.
+            for (int first = 0; first < length; first += wordSteps)
             {
-                const auto trig = cells[at(st)].trig;
-                bits[st] = trig == model::Trig::Full || trig == model::Trig::Half;
-                hasActiveSteps |= trig != model::Trig::Off;
+                std::uint32_t word = 0;
+                const int count = std::min(wordSteps, length - first);
+                for (int bit = 0; bit < count; ++bit)
+                {
+                    const auto trig = cells[at(first + bit)].trig;
+                    const bool trigger = trig == model::Trig::Full || trig == model::Trig::Half;
+                    word |= static_cast<std::uint32_t>(trigger) << bit;
+                    hasActiveSteps |= trig != model::Trig::Off;
+                }
+                if (word != 0)
+                    bits |= base::StepMask {word} << first;
             }
             view.triggers[at(t)] = bits;
             if (bits.any())

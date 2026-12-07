@@ -23,6 +23,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace
@@ -198,6 +199,42 @@ TEST_CASE("Frame area: SCENE MANAGER refreshes only edited pattern summaries")
     r.view<gui::screens::SceneManagerView>("sceneManager");
     CHECK(view.scenes[1].patterns.back().revision != oldDestination);
     CHECK(view.scenes[1].patterns[1].triggers[4][9]);
+}
+
+TEST_CASE("Frame area: SCENE MANAGER shows only active full and half triggers across the grid")
+{
+    Rig r;
+    auto project = model::newProject();
+    constexpr std::array lengths {1, 31, 32, 33, 63, 64, 65, 95, 96, 97, 127, base::kStepsPerPattern};
+    constexpr std::array trigs {model::Trig::Off, model::Trig::Half, model::Trig::Param, model::Trig::Full,
+                                model::Trig::Half};
+    constexpr int track = 3;
+    std::array<base::StepMask, lengths.size()> expected {};
+    for (std::size_t p = 0; p < lengths.size(); ++p)
+    {
+        auto& pattern = project->scenes[0].patterns[p];
+        pattern.length = lengths[p];
+        for (int step = 0; step < base::kStepsPerPattern; ++step)
+        {
+            const auto trig = trigs[static_cast<std::size_t>(step) % trigs.size()];
+            pattern.cells[track][static_cast<std::size_t>(step)].trig = trig;
+            expected[p][step] = step < pattern.length && (trig == model::Trig::Full || trig == model::Trig::Half);
+        }
+        pattern.cells[0][0].trig = model::Trig::Param;
+    }
+    r.bus.replaceProject(std::move(project));
+
+    const auto& scene = r.view<gui::screens::SceneManagerView>("sceneManager").scenes[0];
+    for (std::size_t p = 0; p < lengths.size(); ++p)
+    {
+        CAPTURE(lengths[p]);
+        const auto& pattern = scene.patterns[p];
+        CHECK(pattern.triggers[track] == expected[p]);
+        CHECK(pattern.triggers[0].none());
+        CHECK(pattern.hasContent == expected[p].any());
+        CHECK(pattern.tracksWithTriggers == (expected[p].any() ? (1u << track) : 0u));
+    }
+    CHECK(scene.hasContent);
 }
 
 TEST_CASE("Frame area: MIXER, ANALOG FILTER and BPM/QUANTIZE")
