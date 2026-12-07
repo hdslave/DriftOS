@@ -7,6 +7,7 @@
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
+//   sequencer_zero_locks       sparse pattern with AMP ENVELOPE velocity zero on triggered steps
 //   sequencer_polymeter        eight bars with short independent loops, mixed rates, swing, and step probability
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
@@ -122,7 +123,7 @@ namespace
 {
 constexpr int N = engine::kBlockFrames;
 
-void sequencerBench(bench::State& state, bool polymeter)
+void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false)
 {
     model::Pattern pattern;
     pattern.length = base::kStepsPerPattern;
@@ -139,7 +140,11 @@ void sequencerBench(bench::State& state, bool polymeter)
         else
         {
             for (int s = t % 4; s < pattern.length; s += base::kStepsPerBar)
+            {
                 pattern.cells[t][s].trig = model::Trig::Full;
+                if (zeroLocks)
+                    pattern.setLock({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(t), model::LockSlot::Velocity, 0.0});
+            }
         }
     }
     const auto* data = engine::seq::buildPattern(pattern);
@@ -165,6 +170,7 @@ void sequencerBench(bench::State& state, bool polymeter)
         sequencer->collect(ctx, timing, *router);
         router->process();
         bench::doNotOptimize(router->blockEvents().size());
+        bench::doNotOptimize(sequencer->zeroLockFades().size());
         nextPpq = ctx.ppqEnd;
         ctx.startedThisBlock = false;
     });
@@ -260,6 +266,11 @@ BENCH(engine_empty, 15000)
 BENCH(sequencer_sparse, 12000)
 {
     sequencerBench(state, false);
+}
+
+BENCH(sequencer_zero_locks, 12000)
+{
+    sequencerBench(state, false, true);
 }
 
 BENCH(sequencer_polymeter, 18000)

@@ -85,6 +85,49 @@ TEST_CASE("notes.router: the stock sample onset crosses a block without consumin
     CHECK(at(*r, 0, 2, 12) > before + 0.01f);
 }
 
+TEST_CASE("notes.router: a stock zero velocity lock ends its fade at the step", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    std::array<float, model::kLockSlotCount> values {};
+    LockSet locks;
+    locks.values = values.data();
+    locks.set(static_cast<int>(model::LockSlot::Velocity));
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+    r->block();
+    const bool previewed = GENERATE(true, false);
+    if (previewed)
+        r->src(0).fadeBeforeZeroLock(52, &locks);
+    r->block();
+    CHECK(at(*r, 0, 1, 51) == 0.5f);
+    CHECK(at(*r, 0, 1, 52) == Catch::Approx(previewed ? 0.5f * 43 / 44 : 0.5f));
+
+    auto silent = Rig::event(0, NoteKind::On, 31);
+    silent.source = NoteSource::Sequencer;
+    silent.locks = &locks;
+    REQUIRE(r->router.push(silent));
+    r->block();
+    if (previewed)
+    {
+        CHECK(at(*r, 0, 2, 30) == Catch::Approx(0.5f / 44));
+        for (int frame = silent.frame; frame < kBlockFrames; ++frame)
+            CHECK(at(*r, 0, 2, frame) == 0.0f);
+    }
+    else
+    {
+        // A hit known too late to pre-fade still fades the outgoing voice, with no signal from the new note.
+        CHECK(at(*r, 0, 2, 30) == 0.5f);
+        CHECK(at(*r, 0, 2, 31) == Catch::Approx(0.5f * (kFade - 1) / kFade));
+        r->block();
+        CHECK(at(*r, 0, 3, 54) == 0.0f);
+    }
+}
+
 TEST_CASE("notes.router: cancel a pending stock sample hit before its onset", "[notes]")
 {
     TestBuffer buf(dc(10000));

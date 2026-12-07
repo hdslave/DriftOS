@@ -39,6 +39,20 @@ void SampleInstrument::attach(mod::AmpEnvelopeBank* bank, int lane) noexcept
     lane_ = lane;
 }
 
+void SampleInstrument::fadeBeforeZeroLock(int frame, const notes::LockSet* locks) noexcept
+{
+    if (bank_ == nullptr || ! bank_->stockZeroLock(lane_) || base_.bypass ||
+        (! voice_.mainActive() && ! hasPendingStarts()))
+        return;
+    float value = 0.0f;
+    int slice = heldSlice_;
+    if (locks != nullptr && locks->get(voice::kLockSlotSlice, value))
+        slice = value < 0.0f ? -1 : static_cast<int>(value + 0.5f);
+    auto params = base_;
+    if (applySlice(params, slice))
+        voice_.stop(frame, mod::kStockZeroLockFadeMs);
+}
+
 void SampleInstrument::stop() noexcept
 {
     voice_.stop(0, kFadeMs); // the sounding note fades out (the envelope keeps applying while it does)

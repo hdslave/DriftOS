@@ -38,7 +38,9 @@ struct StepCell // velocity 0 = empty step (SEQ-010)
     std::uint8_t retrigCount = 0, retrigSpeed = 0; // 0 = the track's (speed stored + 1)
     std::uint16_t lockIndex = kNoLockIndex;        // into PatternData::locks
     static constexpr std::uint8_t kOwnOffset = 1;
+    static constexpr std::uint8_t kZeroVelocity = 2;
     bool ownOffset() const noexcept { return (flags & kOwnOffset) != 0; }
+    bool zeroVelocity() const noexcept { return (flags & kZeroVelocity) != 0; }
 };
 static_assert(sizeof(StepCell) == 8, "a step cell is 8 bytes");
 
@@ -48,6 +50,7 @@ struct PatternData
     std::uint16_t trackMutes = 0, trackSolos = 0; // per-pattern (SCN-011/012), bit t = track t
     std::array<std::uint16_t, base::kStepsPerPattern> stepTracks {}; // bit t = track t has a trigger at this step
     std::uint16_t stepOffsetTracks = 0; // track mask of playable triggers with a nonzero per-step offset
+    std::uint16_t zeroVelocityTracks = 0; // tracks with a FULL step explicitly locked to AMP ENVELOPE velocity 0
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
     std::span<const notes::LockSet> locks {};
     // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.

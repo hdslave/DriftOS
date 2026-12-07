@@ -55,6 +55,58 @@ TEST_CASE("seq.timing: steps 64, 65 and 128 play on time and an eight-bar patter
     CHECK(r.seq.playStep() == 0);
 }
 
+TEST_CASE("seq.stock zero lock: preview the fade across a block without playing the step early", "[seq]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 1});
+    p.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+    if (GENERATE(false, true))
+        p.loops.length[0] = 8; // The same hit on a track with its own grid.
+    const bool skip = GENERATE(false, true);
+    if (skip)
+        p.setLock({1, 0, model::LockSlot::Probability, 0.0});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+
+    constexpr int hit = 5512;
+    constexpr int fade = hit - 43;
+    r.run(fade / engine::kBlockFrames + 1);
+    const auto hints = r.seq.zeroLockFades();
+    REQUIRE(hints.size() == (skip ? 0u : 1u));
+    if (! skip)
+    {
+        CHECK(hints.front().track == 0);
+        CHECK(r.lastBlockStart + hints.front().frame == fade);
+    }
+    REQUIRE(r.of(NoteKind::On, 0).size() == 1);
+    r.step();
+    CHECK(r.seq.zeroLockFades().empty());
+    const auto hits = r.of(NoteKind::On, 0);
+    REQUIRE(hits.size() == (skip ? 1u : 2u));
+    if (! skip)
+        CHECK(hits.back().frame == hit);
+}
+
+TEST_CASE("seq.stock zero lock: the upcoming pattern switch excludes the old pattern from lookahead", "[seq]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 1});
+    p.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+    r.setPattern(0, 0, p);
+    r.setPattern(0, 1, pattern(16, 0, {0}));
+    r.sw.setUnit(engine::seq::SwitchUnit::Step);
+    r.clock.play();
+    r.step();
+    r.sw.request(0, 1);
+    r.run((5512 - 43) / engine::kBlockFrames);
+    CHECK(r.seq.zeroLockFades().empty());
+    r.step();
+    const auto hits = r.of(NoteKind::On, 0);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits.back().frame == 5512);
+    CHECK(hits.back().e.locks == nullptr);
+}
+
 TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by three quarters; 0 is straight",
           "[seq]")
 {

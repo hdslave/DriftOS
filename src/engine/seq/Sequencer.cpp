@@ -3,6 +3,7 @@
 #include "base/IntMath.h"
 #include "base/NearMath.h"
 #include "engine/ExchangeBits.h"
+#include "engine/mod/AmpEnvelopeParams.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 
 #include <algorithm>
@@ -98,6 +99,7 @@ void Sequencer::advancePass(long long pass) noexcept
 void Sequencer::prepare(double sampleRate) noexcept
 {
     sampleRate_ = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
+    zeroFadeFrames_ = std::max(1, static_cast<int>(std::lround(sampleRate_ * static_cast<double>(mod::kStockZeroLockFadeMs) * 0.001)));
     clearSuppress();
     hasPrev_ = false;
     startRequest_ = false;
@@ -268,6 +270,7 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
 void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept
 {
     pushed_ = 0;
+    numZeroFades_ = 0;
     if (ctx.startedThisBlock)
         ++starts_; // a new start rolls its steps anew
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
@@ -299,6 +302,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     playing_ = ctx.playing && p1 > p0;
     preCount_ = timing.preCount;
     p0_ = p0;
+    p1_ = p1;
     ppf_ = playing_ ? (p1 - p0) / frames : ctx.bpm / (60.0 * sampleRate_);
     boundary_ = false;
     for (auto& k : heldKeys_)
@@ -335,6 +339,11 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
 
     // FOLLOW ACTIONS: a STOP's pass end ends this block's events.
     const double end = fenced_ && fence_ < p1 ? std::max(fence_, p0) : p1;
+    zeroLockUntil_ = timing.nextSwitchPpq;
+    if (fenced_)
+        zeroLockUntil_ = std::min(zeroLockUntil_, fence_);
+    if (cutPending_ && cutAt_ >= p1)
+        zeroLockUntil_ = std::min(zeroLockUntil_, cutAt_);
     fenced_ = false;
     const auto& b = timing.boundary;
     if (b.has && hadPrev && b.ppq > p0 && b.ppq < end)
@@ -444,6 +453,23 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
     return w;
 }
 
+double Sequencer::zeroLockScanEnd(double end, double epsilon, bool hasZeroLocks) const noexcept
+{
+    // Earlier segments in a split already have a different pattern or track source after their end.
+    return (hasZeroLocks && end == p1_ ? std::min(end + zeroFadeFrames_ * ppf_, zeroLockUntil_) : end) - epsilon;
+}
+
+void Sequencer::queueZeroLockFade(int scene, int track, double at, double from, const notes::LockSet* locks) noexcept
+{
+    // Use the same rounding as frameAt without clamping a trigger from the next block.
+    const int trigger = static_cast<int>((at - p0_) / ppf_ + 1e-6);
+    // VoiceHead applies the first gain decrement on the first fade frame.
+    const int start = trigger - zeroFadeFrames_ + 1;
+    if (start >= frameAt(from, p0_, ppf_) && start < kBlockFrames && numZeroFades_ < zeroFades_.size())
+        zeroFades_[numZeroFades_++] = {static_cast<std::uint8_t>(scene), static_cast<std::uint8_t>(track),
+                                     static_cast<std::uint8_t>(start), locks};
+}
+
 void Sequencer::emit(const Where& w, double a, double b, bool current, notes::NoteRouter& router, int frameEnd) noexcept
 {
     const PatternData* pd = installed(w.scene, w.pattern);
@@ -457,6 +483,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
     const unsigned ownTracks = pd->ownGridMask & pd->tracksWithSteps;
     const unsigned mainTracks = pd->tracksWithSteps & ~(pd->ownGridMask | sources);
+    const double scanHi = zeroLockScanEnd(b, kEpsPpq, (pd->zeroVelocityTracks & mainTracks) != 0);
     const auto dryTracks = midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)];
     // MIDI FX SHIFT: each track's steps from where the segment before took them to (decided_), when this one continues it.
     const bool carry = decidedValid_ && w.scene == decidedScene_ && w.pattern == decidedPattern_ &&
@@ -477,7 +504,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
     const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
     int nLo = static_cast<int>(base::ceilExact((lo - w.start - swing_ - kStepPpq) / kStepPpq));
-    int nHi = static_cast<int>(base::ceilExact((hi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
+    int nHi = static_cast<int>(base::ceilExact((scanHi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
     const int nMin = w.first ? 0 : -len; // nothing fires before the run's first pass; else the previous pass's tail
     if (nLo < nMin)
         nLo = nMin;
@@ -511,12 +538,15 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
+            const bool future = at >= hi;
+            if (future && (! c.zeroVelocity() || at >= scanHi))
+                continue;
             if ((segMoved_ >> t & 1u) == 0)
             {
-                if (at < lo || at >= hi)
+                if (at < lo)
                     continue;
             }
-            else if (u < segFrom_[static_cast<std::size_t>(t)] - kEpsPpq || at >= hi)
+            else if (u < segFrom_[static_cast<std::size_t>(t)] - kEpsPpq)
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
@@ -524,23 +554,31 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             {
                 if (suppress != nullptr && (*suppress)[static_cast<std::size_t>(t)][s])
                 {
-                    (*suppress)[static_cast<std::size_t>(t)][s] = false; // the live hit already sounded this pass
+                    if (! future)
+                        (*suppress)[static_cast<std::size_t>(t)][s] = false; // the live hit already sounded this pass
                     continue;
                 }
                 if ((erase_ >> t & 1u) != 0)
                 {
-                    push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
+                    if (! future)
+                        push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
                     continue;
                 }
             }
             const int frame = frameAt(at, p0, ppf); // the switcher's rounding (boundary contract)
-            if (frame >= frameEnd)
+            if (! future && frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
             const auto* locks = pd->lockOf(c);
             if (! stepWins(w.scene, t, locks, gridAt, kStepPpq))
             {
-                ++chanceSkipped_;
+                if (! future)
+                    ++chanceSkipped_;
                 continue; // this pass the step stays silent: no note, no locks, no Off
+            }
+            if (future)
+            {
+                queueZeroLockFade(w.scene, t, at, a, locks);
+                continue;
             }
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
@@ -562,6 +600,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             }
             ++pushed_;
+            if (c.zeroVelocity())
+                queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
             {
                 const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);

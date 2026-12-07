@@ -61,6 +61,7 @@ public:
     // Collect sequenced pad flashes during NoteRouter::process, using the selected SAMPLE track's scale.
     void beginScalePadHits(std::span<const std::int8_t> pads) noexcept;
     std::uint16_t endScalePadHits() noexcept;
+    void fadeBeforeZeroLock(int frame, const notes::LockSet*) noexcept;
     void stopPlayback(bool loopsOnly) noexcept;
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
     void stop() noexcept;           // TRK-002 (type change): the sounding note fades out over 2 ms

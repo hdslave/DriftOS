@@ -84,6 +84,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     if (g.step <= 0.0 || g.length < 1)
         return;
     const double lo = a - kEps, hi = b - kEps;
+    const double scanHi = zeroLockScanEnd(b, kEps, (pd.zeroVelocityTracks & track) != 0);
     const double swingFraction = swing_ / kStepPpq; // 0–0.75 of a step
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
@@ -99,7 +100,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     if (period > 0.0)
     {
         jLo = floorToLong((lo - late - base) / period);
-        jHi = floorToLong((hi + early - base) / period);
+        jHi = floorToLong((scanHi + early - base) / period);
         // Never a segment before the run's origin (or the take-over).
         const auto jMin = ceilToLong((firstAt - base) / period - 1e-6);
         jLo = std::max(jLo, jMin);
@@ -109,7 +110,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     {
         const double origin = base + static_cast<double>(j) * period;
         const auto kLo = std::max(0LL, ceilToLong((lo - late - origin) / g.step - 1e-9));
-        auto kHi = ceilToLong((hi + early - origin) / g.step); // exclusive
+        auto kHi = ceilToLong((scanHi + early - origin) / g.step); // exclusive
         if (g.points > 0)
             kHi = std::min(kHi, g.points);
         kHi = std::min(kHi, kLo + kMaxOwnPoints);
@@ -127,12 +128,15 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const int off = c.ownOffset() ? c.offset24 : offsets[ti];
             const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
             double at = u + shift;
+            const bool future = at >= hi;
+            if (future && (! c.zeroVelocity() || at >= scanHi))
+                continue;
             if (! moved)
             {
-                if (at < lo || at >= hi)
+                if (at < lo)
                     continue;
             }
-            else if (u < segFrom_[ti] - kEps || at >= hi)
+            else if (u < segFrom_[ti] - kEps)
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
@@ -140,7 +144,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             {
                 if ((ownFirst_ & track) != 0 && k == 0 && std::fabs(origin - w.origin) < 1e-7)
                 {
-                    ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~track); // PAD STARTS SEQ sounded it
+                    if (! future)
+                        ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~track); // PAD STARTS SEQ sounded it
                     continue;
                 }
                 auto& waiting = ownSuppress_[ti];
@@ -154,25 +159,33 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 }
                 if (slot >= 0)
                 {
-                    waiting.used = static_cast<std::uint8_t>(waiting.used & ~(1u << slot)); // the live hit sounded it
+                    if (! future)
+                        waiting.used = static_cast<std::uint8_t>(waiting.used & ~(1u << slot)); // the live hit sounded it
                     continue;
                 }
                 if ((erase_ >> t & 1u) != 0)
                 {
-                    push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
+                    if (! future)
+                        push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
                     continue;
                 }
             }
             const int frame = frameAt(at, p0, ppf);
-            if (frame >= frameEnd)
+            if (! future && frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
             const auto* locks = pd.lockOf(c);
             // STEP PROBABILITY: rolled on the grid point's place since the start, in 1/24 steps (every RATE's points
             // fall on whole ones), so each point of the track's own grid has its own roll.
             if (! stepWins(w.scene, t, locks, gridAt, kOffsetPpq))
             {
-                ++chanceSkipped_;
+                if (! future)
+                    ++chanceSkipped_;
                 continue; // this pass the step stays silent: no note, no locks, no Off
+            }
+            if (future)
+            {
+                queueZeroLockFade(w.scene, t, at, a, locks);
+                continue;
             }
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
@@ -193,6 +206,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             }
             ++pushed_;
+            if (c.zeroVelocity())
+                queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
             {
                 const auto frames = std::llround(static_cast<double>(gate) * kStepPpq / ppf);

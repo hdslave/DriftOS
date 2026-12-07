@@ -212,6 +212,7 @@ SwitchResult ScenePatternSwitcher::advance(const BlockContext& ctx, BlockBuffers
     previous_ = state_;
     SwitchResult r;
     timing.boundary = {};
+    timing.nextSwitchPpq = std::numeric_limits<double>::infinity();
     const bool running = ctx.playing && ! timing.preCount;
     const bool pending = state_.pendingPattern >= 0 && switchable_;
     const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;
@@ -242,6 +243,8 @@ SwitchResult ScenePatternSwitcher::advance(const BlockContext& ctx, BlockBuffers
                 timing.boundary.frame = static_cast<std::uint8_t>(frame);
                 timing.boundary.ppq = b;
             }
+            else
+                timing.nextSwitchPpq = b;
         }
         if (armMute_ != 0 || armUnmute_ != 0)
         {

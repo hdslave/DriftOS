@@ -143,6 +143,13 @@ public:
     // Emits the due Offs and every step event whose time ∈ [p0, p1), split at the switch boundary (old pattern
     // before, new after). `timing` = BlockBuffers::timing (from the switcher and the transport).
     void collect(const BlockContext&, const BlockBuffers::Timing& timing, notes::NoteRouter&) noexcept;
+    // Audio-only lookahead. A fade never emits an early note or applies the step's other locks.
+    struct ZeroLockFade
+    {
+        std::uint8_t scene, track, frame;
+        const notes::LockSet* locks;
+    };
+    std::span<const ZeroLockFade> zeroLockFades() const noexcept { return {zeroFades_.data(), numZeroFades_}; }
     void onLiveHit(const notes::NoteEvent&, bool pitched) noexcept override; // record capture → EngineEvent
     void onLiveRelease(const notes::NoteEvent&) noexcept override;           // a recorded key's length
     // The ratchet stage (engine/seq/PerfStage.h) pairs its repeats through these: a step event of this block's gate
@@ -263,6 +270,8 @@ private:
         const bool dry = sourced(w, track) ? mfxOff(w.scene, src_[t] - 1, track) : mfxOff(w.scene, w.pattern, track);
         return dry ? 0.0 : early_[t];
     }
+    double zeroLockScanEnd(double end, double epsilon, bool hasZeroLocks) const noexcept;
+    void queueZeroLockFade(int scene, int track, double at, double from, const notes::LockSet*) noexcept;
     void applyCut() noexcept;
     void clearSources() noexcept;
 
@@ -330,7 +339,10 @@ private:
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;
     int boundaryFrame_ = 0;
-    double p0_ = 0.0, ppf_ = 0.0;
+    double p0_ = 0.0, ppf_ = 0.0, p1_ = 0.0, zeroLockUntil_ = 0.0;
+    int zeroFadeFrames_ = 44;
+    std::array<ZeroLockFade, notes::NoteRouter::kMaxEvents> zeroFades_ {};
+    std::size_t numZeroFades_ = 0;
     std::int64_t blockStart_ = 0, clock_ = 0; // absolute frames of this block / the next one
     Where cur_ {}, prev_ {};
     Where older_ {};          // the run before the current one (a pattern switch): where a hit heard before it goes

@@ -277,6 +277,12 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
         lockedRelease_[i] = e.lockRelease;
 }
 
+template <int N> bool AmpEnvelopeLanes<N>::stockZeroLock(int lane) const noexcept
+{
+    const auto& p = params(lane);
+    return p.stockTiming && ! p.bypass && modulated(lane, AmpEnvField::Velocity, 0) == 0;
+}
+
 template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noexcept
 {
     if (lane < 0 || lane >= N)
@@ -286,7 +292,9 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     gated_[i] = gateNote_[i] = e.gate;
     noteId_[i] = e.noteId;
     lockedRelease_[i] = e.lockRelease; // locks apply at this trigger and revert at the next (ENV-010)
-    level_[i] = currentGain(lane);
+    const bool silentStep = e.source == notes::NoteSource::Sequencer && e.kind == notes::NoteKind::On &&
+                            e.lockVelocity == 0 && stockZeroLock(lane);
+    level_[i] = silentStep ? 0.0f : currentGain(lane);
     decayGain_[i] = 1.0f;
     lockedDecay_[i] = e.lockDecay;
     lockedSustain_[i] = e.lockSustain;

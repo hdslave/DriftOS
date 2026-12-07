@@ -15,6 +15,7 @@
 namespace engine::mod
 {
 using model::ampenv::EnvCurve;
+inline constexpr float kStockZeroLockFadeMs = 1.0f;
 
 struct AmpEnvParams // [scene][track] block; parameter-change target
 {

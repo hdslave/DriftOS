@@ -808,6 +808,10 @@ void Engine::stepTracks() noexcept
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
     stretch_.beginBlock(voice::stretch::governorInput(fx_));
     const int scene = router_.scene();
+    for (const auto& fade : sequencer_.zeroLockFades())
+        if (fade.scene == scene && sources_.type(fade.track) == notes::TrackType::Sample &&
+            ! mixer_.stepsMuted(fade.track))
+            sources_.sample(fade.track).fadeBeforeZeroLock(fade.frame, fade.locks);
     const bool scratchMode = ribbon_.scratchActive() && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled();
     const std::uint16_t scratchTargets = scratchMode ? ribbon_.scratchTargets() : 0;
     const float scratchPos = scratchTargets != 0 ? ribbon_.scratchPos01() : 0.0f;

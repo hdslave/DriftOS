@@ -109,6 +109,12 @@ const PatternData* buildPattern(const model::Pattern& in)
                 const auto track = static_cast<std::uint16_t>(1u << t);
                 d.stepTracks[static_cast<std::size_t>(s)] |= track;
                 d.tracksWithSteps |= track;
+                if (c.kind == notes::NoteKind::On && lk != nullptr && lk->get(slot(model::LockSlot::Velocity), v) &&
+                    v == 0.0f)
+                {
+                    c.flags |= StepCell::kZeroVelocity;
+                    d.zeroVelocityTracks |= track;
+                }
                 if (c.offset24 != 0)
                     d.stepOffsetTracks |= track;
             }

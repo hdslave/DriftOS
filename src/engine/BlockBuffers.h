@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 
 namespace engine
 {
@@ -45,6 +46,7 @@ struct BlockBuffers
             std::uint8_t frame = 0;          // 0 … kBlockFrames − 1
             double ppq = 0.0;
         } boundary;
+        double nextSwitchPpq = std::numeric_limits<double>::infinity(); // a queued switch beyond this block
         bool preCount = false;               // recording pre-count running (the transport plays no pattern)
         bool sceneChanged = false;           // the scene changed at the start or at the boundary of this block
     } timing;

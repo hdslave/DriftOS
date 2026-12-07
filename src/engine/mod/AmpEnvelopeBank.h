@@ -81,6 +81,8 @@ public:
     void setModulation(int lane, AmpEnvField field, const ModValue* v) noexcept;
     // The index `field` plays at for a stored or locked `index` (the modulation applied; tests).
     int modulated(int lane, AmpEnvField field, int index) const noexcept;
+    // A full sequencer step locked to zero on a stock-format envelope starts from silence.
+    bool stockZeroLock(int lane) const noexcept;
     void setThru(int lane, bool thru) noexcept;
     void useScalarKernels(bool scalar) noexcept; // tests: the scalar references instead of the vector kernels
 
