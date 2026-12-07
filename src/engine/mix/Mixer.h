@@ -210,6 +210,18 @@ public:
     void processSend(BlockBuffers& b, const Hooks& h) noexcept;   // step 9:  send bus → FX → return
     void processMaster(BlockBuffers& b, const Hooks& h) noexcept; // steps 10–11 (+ trim of step 13)
 
+    // Each track has a single writer through fork/join. Read the cumulative counters after audio stops.
+    void guardTrack(int track, float* left, float* right) noexcept
+    {
+        if (const unsigned repaired = kernels::clearNonFinite(left, right))
+            invalidSamples_[static_cast<std::size_t>(track & (kTracks - 1))] += repaired;
+    }
+    std::uint64_t invalidSendSamples() const noexcept { return invalidSend_; }
+    std::uint64_t invalidSendBSamples() const noexcept { return invalidSendB_; }
+    std::uint64_t invalidRackSamples() const noexcept { return invalidRack_; }
+    std::uint64_t invalidMasterSamples() const noexcept { return invalidMaster_; }
+    const auto& invalidSamples() const noexcept { return invalidSamples_; }
+
     const MeterBlock& meters() const noexcept { return meters_; } // copied into MeterFeed by the engine
     const StripParams& strip(int scene, int track) const noexcept;
     // What the strip plays now: the stored value, the step's lock over it, then the modulation (tests, UI).
@@ -278,7 +290,7 @@ private:
     // Buses.
     std::array<int, 7> globals_ {100, 100, 100, 0, 0, 1023, 0};
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
-    GainRamp returnRamp_, masterRamp_, trimRamp_;
+    GainRamp returnRamp_, masterRamp_, trimRamp_, returnRoute_;
     SoftLimiter limiter_;
     StereoBlock return_ {};
     bool returnActive_ = false;
@@ -291,6 +303,8 @@ private:
     const float* monitorR_ = nullptr;
     bool trimInMaster_ = true;               // false = the output stage trims
 
+    std::array<std::uint64_t, kTracks> invalidSamples_{};
+    std::uint64_t invalidSend_ = 0, invalidSendB_ = 0, invalidRack_ = 0, invalidMaster_ = 0;
     MeterBlock meters_ {};
     std::array<TrackResult, kTracks> result_ {};
     alignas(16) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)

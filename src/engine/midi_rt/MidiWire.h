@@ -195,6 +195,16 @@ public:
     // Output ports that have a writer (bit p): the engine only queues for those. Inputs need no mask (an empty queue).
     void setOutputMask(std::uint32_t mask) noexcept { outMask_.store(mask, std::memory_order_relaxed); }
     std::uint32_t outputMask() const noexcept { return outMask_.load(std::memory_order_relaxed); }
+    // Writer feedback consumed on the next bank/program decision. A merged PC or a writer overflow
+    // can change which program actually reached the instrument after the engine queued its selection.
+    void forgetOutputPrograms(int port, std::uint32_t channels) noexcept
+    {
+        unknownPrograms_[slot(port)].fetch_or(channels, std::memory_order_relaxed);
+    }
+    std::uint32_t takeUnknownPrograms(int port) noexcept
+    {
+        return unknownPrograms_[slot(port)].exchange(0, std::memory_order_relaxed);
+    }
     // New reader / writer threads take over the slot's queues (between two threads of a port, never during one).
     void releasePort(int port) noexcept
     {
@@ -217,6 +227,7 @@ private:
     base::rt::SeqLock<TimeAnchor> anchor_;
     base::rt::SeqLock<BeatGrid> grid_, audioGrid_, linkGrid_;
     std::atomic<std::uint32_t> gridSeq_ {0}, audioGridSeq_ {0}, linkGridSeq_ {0};
+    std::array<std::atomic<std::uint32_t>, kMaxPorts> unknownPrograms_ {};
     std::atomic<std::uint32_t> outMask_ {0};
     std::array<std::atomic<std::uint32_t>, kMaxPorts> generation_ {};
     std::atomic<std::uint64_t> inDropped_ {0}, outDropped_ {0};

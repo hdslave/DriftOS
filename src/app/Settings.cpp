@@ -115,6 +115,7 @@ const char* usage() noexcept
            "  dsp_adaptive=0|1      cost-based track scheduling on SP-16 internal audio (default 1 there)\n"
            "  afs_loop_latency_frames=<frames>  analog loop delay before the engine input block (optional)\n"
            "  dither=0|1            SP-16 internal playback dither (default 0)\n"
+           "  as1_scene_program=changed|hold|always  AS-1 bank/program recall on scene changes (default changed)\n"
            "  audio_diagnostics=0|1  log SP-16 period, queue and DSP timings at exit (default 0)\n"
            "  audio_pcm_trace=<dir>  export a short SP-16 route recording to an existing directory at exit\n"
            "  audio_inputs=<n>      input channels to open (-1 = all; default: all on the unit, 0 on a desktop)\n"

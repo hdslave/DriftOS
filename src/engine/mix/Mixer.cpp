@@ -17,6 +17,7 @@ namespace engine::mix
 namespace
 {
 constexpr int kN = kBlockFrames;
+constexpr int kReturnRouteFadeFrames = static_cast<int>(base::kEngineRate / 100); // 10 ms
 
 int roundIndex(float v) noexcept
 {
@@ -192,6 +193,7 @@ void Mixer::prepare(double, int)
     }
     busyRamps_ = 0;
     hardCut_ = 0;
+    returnRoute_.reset(static_cast<float>(global(GlobalParam::SendIntoMaster)));
     returnRamp_.reset(faderGain(global(GlobalParam::SendReturnVolume)));
     masterRamp_.reset(faderGain(global(GlobalParam::MasterVolume)));
     trimRamp_.reset(outputTrimGain(global(GlobalParam::OutputTrim)));
@@ -334,8 +336,11 @@ void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
             break;
         case GlobalParam::HeadphoneVolume: globals_[i] = clampi(v, 0, 127); break;
         case GlobalParam::SoftLimiter:
-        case GlobalParam::MasterLimiter:
-        case GlobalParam::SendIntoMaster: globals_[i] = value >= 0.5f ? 1 : 0; break;
+        case GlobalParam::MasterLimiter: globals_[i] = value >= 0.5f ? 1 : 0; break;
+        case GlobalParam::SendIntoMaster:
+            globals_[i] = value >= 0.5f ? 1 : 0;
+            returnRoute_.setTarget<kReturnRouteFadeFrames>(static_cast<float>(globals_[i]), frame);
+            break;
         case GlobalParam::OutputTrim:
             globals_[i] = clampi(v, 0, 1023);
             trimRamp_.setTarget(outputTrimGain(globals_[i]), frame);
@@ -517,8 +522,12 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
         }
         return false;
     }
+    guardTrack(t, blk.l, blk.r); // protect recursive inserts and the pre-FX analog send from a bad source
     if (h.insert[ti] != nullptr)
+    {
         h.insert[ti]->process(blk.l, blk.r);
+        guardTrack(t, blk.l, blk.r); // before the crossfader, send taps, meters and direct outputs
+    }
     return true;
 }
 
@@ -647,6 +656,16 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
     hardCut_ = 0;
 }
 
+namespace
+{
+void processBusFx(BusInsert& effect, StereoBlock& block, std::uint64_t& invalid) noexcept
+{
+    effect.process(block.l, block.r);
+    if (const unsigned repaired = kernels::clearNonFinite(block.l, block.r))
+        invalid += repaired;
+}
+} // namespace
+
 void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 {
     if (h.sendFx == nullptr)
@@ -660,7 +679,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
     if (! sendUsed_)
         b.sendBus.clear();
     sendUsed_ = true;
-    h.sendFx->process(b.sendBus.l, b.sendBus.r);
+    processBusFx(*h.sendFx, b.sendBus, invalidSend_);
     applyGain(returnRamp_, busGain_, return_.l, return_.r, b.sendBus.l, b.sendBus.r);
     returnActive_ = true;
     b.sendActive = true;
@@ -670,27 +689,53 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
     if (h.rackFx != nullptr)
-        h.rackFx->process(b.mainBus.l, b.mainBus.r);
-    const bool serial = h.masterFx != nullptr && global(GlobalParam::SendIntoMaster) != 0;
-    if (h.masterFx != nullptr && ! serial)
-        h.masterFx->process(b.mainBus.l, b.mainBus.r);
-    auto& m = b.master;
-    std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
-    if (returnActive_)
-    {
-        dsp::add(m.l, return_.l, kN);
-        dsp::add(m.r, return_.r, kN);
-    }
+        processBusFx(*h.rackFx, b.mainBus, invalidRack_);
+    const StereoBlock* wet = returnActive_ ? &return_ : nullptr;
     if (h.sendBFx != nullptr)
     {
         if (! b.sendBActive)
-            b.sendBBus.clear();
-        h.sendBFx->process(b.sendBBus.l, b.sendBBus.r);
-        dsp::add(m.l, b.sendBBus.l, kN);
-        dsp::add(m.r, b.sendBBus.r, kN);
+            b.sendBBus.clear(); // advance the tail even without a new tap
+        processBusFx(*h.sendBFx, b.sendBBus, invalidSendB_);
+        if (wet != nullptr)
+        {
+            dsp::add(b.sendBBus.l, wet->l, kN);
+            dsp::add(b.sendBBus.r, wet->r, kN);
+        }
+        wet = &b.sendBBus;
     }
-    if (serial)
-        h.masterFx->process(m.l, m.r);
+    auto& m = b.master;
+    if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
+    {
+        // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
+        returnRoute_.fill(busGain_, kN);
+        for (int i = 0; i < kN; ++i)
+        {
+            m.l[i] = b.mainBus.l[i] + wet->l[i] * busGain_[i];
+            m.r[i] = b.mainBus.r[i] + wet->r[i] * busGain_[i];
+        }
+        processBusFx(*h.masterFx, m, invalidMaster_);
+        for (int i = 0; i < kN; ++i)
+        {
+            m.l[i] += wet->l[i] * (1.0f - busGain_[i]);
+            m.r[i] += wet->r[i] * (1.0f - busGain_[i]);
+        }
+    }
+    else
+    {
+        if (! returnRoute_.idle())
+            returnRoute_.fill(nullptr, kN);
+        const bool serial = h.masterFx != nullptr && global(GlobalParam::SendIntoMaster) != 0;
+        if (h.masterFx != nullptr && ! serial)
+            processBusFx(*h.masterFx, b.mainBus, invalidMaster_);
+        std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
+        if (wet != nullptr)
+        {
+            dsp::add(m.l, wet->l, kN);
+            dsp::add(m.r, wet->r, kN);
+        }
+        if (serial)
+            processBusFx(*h.masterFx, m, invalidMaster_);
+    }
     if (monitorL_ != nullptr && monitorR_ != nullptr) // + input monitor, before the master fader
     {
         dsp::add(m.l, monitorL_, kN);

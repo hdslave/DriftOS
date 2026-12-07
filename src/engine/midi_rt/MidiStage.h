@@ -77,6 +77,7 @@ namespace engine::midi_rt
 enum class SyncSource : std::uint8_t { Internal, ProDjLink, DinMidi, UsbMidi, AudioIn, Link };
 enum class Enable : std::uint8_t { Clock, StartStop, NoteCc, SongPosition };     // A.1 IN / OUT enables
 enum class CcResend : std::uint8_t { EveryTrigger, OnChange };                   // §9.2 (EVERY TRIGGER = manual)
+enum class As1SceneProgram : std::uint8_t { Changed, Always, Hold };
 enum class ClockLoss : std::uint8_t { KeepTempo, Stop };                         // SYN-013
 
 struct MidiStats
@@ -128,6 +129,7 @@ public:
     void setInToNoteTracks(bool on) noexcept { inToNoteTracks_ = on; }
     bool inToNoteTracks() const noexcept { return inToNoteTracks_; }
     void resetNudge() noexcept { nudgeOffset_ = 0.0; } // RESET (A p.72)
+    void setAs1SceneProgram(As1SceneProgram policy) noexcept { as1SceneProgram_ = policy; }
     void requestBankProgram() noexcept { bankPending_ = true; } // popup confirm, type change, project load
     void setBeatGrid(const BeatGrid& g) noexcept { grid_ = g; } // tests; the listener publishes through the hub
     void setAudioGrid(const BeatGrid& g) noexcept { audioGrid_ = g; } // tests; AudioBeatSync publishes through the hub
@@ -211,7 +213,7 @@ private:
     bool trackIs(int track, bool sampleOnly) const noexcept; // SAMPLE (and THRU unless sampleOnly)
     void event(int kind, int track, int scene, int value, float amount) noexcept;
     // MidiOutGen.cpp
-    void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
+    void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept;
     void trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept;
     void keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t ports, std::int64_t at) noexcept;
     void endKeyboardOut(int track, bool send) noexcept; // track −1 = all; send = the Note Offs (else already ended)
@@ -219,12 +221,12 @@ private:
     void midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept; // the MIDI FX stage's notes of MIDI / AS-1 tracks
     void endHeldFx(std::uint32_t id, std::int64_t at) noexcept;           // a live note's held MIDI FX notes, by noteId
     void endAllHeldFx() noexcept;                                          // all of them (no output: OUT NOTE/CC off)
-    void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept;
+    void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
-    void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept;
+    void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports, std::int64_t at,
+                         bool recall, bool force) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
-    void send(std::uint32_t ports, std::uint8_t b0, std::uint8_t b1, std::uint8_t b2, int size, std::int64_t at) noexcept;
 
     Engine* engine_ = nullptr;
     MidiHub hub_;
@@ -243,6 +245,7 @@ private:
     std::uint32_t unitOut_ = 0x3;
     ClockLoss clockLoss_ = ClockLoss::KeepTempo;
     bool clockWhileStopped_ = false;
+    As1SceneProgram as1SceneProgram_ = As1SceneProgram::Changed;
     CcResend ccResend_ = CcResend::EveryTrigger;
     std::array<std::array<TxTrack, base::kTracks>, base::kScenes> tracks_ {};
 

@@ -7,10 +7,11 @@ namespace base::os
 {
 namespace
 {
-std::int64_t read(clockid_t id) noexcept
+std::int64_t read(clockid_t id, std::int64_t onFailure = 0) noexcept
 {
     timespec ts {};
-    ::clock_gettime(id, &ts);
+    if (::clock_gettime(id, &ts) != 0)
+        return onFailure;
     return static_cast<std::int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
 }
 
@@ -24,6 +25,7 @@ timespec toTimespec(std::int64_t ns) noexcept
 } // namespace
 
 std::int64_t monotonicNs() noexcept { return read(CLOCK_MONOTONIC); }
+std::int64_t threadCpuNs() noexcept { return read(CLOCK_THREAD_CPUTIME_ID, -1); }
 std::int64_t wallNs() noexcept { return read(CLOCK_REALTIME); }
 
 void sleepUntilNs(std::int64_t deadline) noexcept

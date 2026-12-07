@@ -60,5 +60,7 @@ StereoMeter strip(const StripArgs& a, int n) noexcept;
 StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, int n) noexcept;
 // out[k × n + i] = lane k at frame i; accOut[k] = the lane's running value after the block (the next block's `cur`).
 void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept;
+// Inspect one engine block without writing healthy samples. Returns the number of repaired channel samples.
+unsigned clearNonFinite(float* left, float* right) noexcept;
 StereoMeter meter(const float* l, const float* r, int n) noexcept;
 } // namespace engine::mix::kernels

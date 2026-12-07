@@ -1440,6 +1440,225 @@ TEST_CASE("A.4 BANK MSB / LSB / PROG: CC0, CC32, PC on confirm, type change, sce
     }
 }
 
+TEST_CASE("Adding the first MIDI track to a playing scene applies its program policy", "[as1-scene]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    const auto program = GENERATE(0, 37);
+    Rig r;
+    midiTrack(r, 0, {}, type);
+    r.play();
+    r.blocks(2);
+    r.e->router().setScene(1);
+    r.blocks(2);
+    r.clear();
+
+    engine::midi_rt::TxTrack tx;
+    tx.program = static_cast<std::uint8_t>(program);
+    r.setType(0, type, 1);
+    r.midi().setTrack(1, 0, tx);
+    r.blocks(3);
+    for (int port : {0, 1})
+    {
+        const auto pcs = r.sent(0xc0, port);
+        const bool recall = type == TrackType::Midi || program != 0;
+        REQUIRE(pcs.size() == (recall ? 1u : 0u));
+        if (recall)
+            CHECK(pcs.front().bytes[1] == program);
+    }
+}
+
+TEST_CASE("Arranger sends the AS-1 program at its scene boundary and keeps live input continuous", "[as1-scene]")
+{
+    using engine::midi_rt::As1SceneProgram;
+    const auto policy = GENERATE(As1SceneProgram::Changed, As1SceneProgram::Hold, As1SceneProgram::Always);
+    engine::seq::ArrangementPlan plan;
+    Rig r;
+    r.midi().setAs1SceneProgram(policy);
+    plan.count = 3;
+    for (int scene = 0; scene < plan.count; ++scene)
+    {
+        const auto i = static_cast<std::size_t>(scene);
+        plan.rows[i].scene = static_cast<std::uint8_t>(scene);
+        plan.startPpq16[i + 1] = 4 * (scene + 1);
+        r.e->switcher().setPatternLength(scene, 0, 4);
+        r.setType(0, TrackType::As1, scene);
+        r.setType(1, TrackType::Thru, scene);
+        engine::midi_rt::TxTrack tx;
+        tx.program = 41;
+        tx.notes[0] = static_cast<std::uint8_t>(60 + scene);
+        tx.bankLsb = scene == 2 ? 7 : 1; // a bank-only change must reload even with the same PC
+        tx.mixValue[0] = static_cast<std::int8_t>(60 + scene);
+        r.midi().setTrack(scene, 0, tx);
+    }
+    r.e->setArrangementPlan(&plan);
+    r.e->arranger().setSongMode(true);
+    std::array<float, kBlock> left, right, outL, outR;
+    left.fill(0.25f);
+    right.fill(-0.125f);
+    const float* in[] = {left.data(), right.data()};
+    float* out[] = {outL.data(), outR.data()};
+    const auto block = [&] { r.e->process({in, 2, out, 2, kBlock}); r.drain(); };
+    for (int i = 0; i < 5; ++i)
+        block();
+    REQUIRE(outL == left);
+    REQUIRE(outR == right);
+    const auto origin = r.frame();
+    r.play();
+    block();
+    REQUIRE(r.sent(0xc0).size() == 2); // initial setup and the first Start
+    r.clear();
+    for (int scene = 1; scene <= 2; ++scene)
+    {
+        const auto boundary = origin + 22050 * scene;
+        while (r.frame() <= boundary)
+        {
+            if (r.frame() + kBlock > boundary)
+            {
+                const int offset = static_cast<int>(boundary - r.frame());
+                r.press(0, offset - 1);
+                r.press(0, offset);
+            }
+            block();
+            REQUIRE(outL == left);
+            REQUIRE(outR == right);
+        }
+        REQUIRE(r.e->currentScene() == scene);
+        const bool recall = policy == As1SceneProgram::Always || (policy == As1SceneProgram::Changed && scene == 2);
+        for (int port : {0, 1})
+        {
+            const auto notes = r.sent(0x90, port);
+            REQUIRE(notes.size() == 2);
+            CHECK(notes[0].frame == boundary - 1);
+            CHECK(notes[0].bytes[1] == 59 + scene);
+            CHECK(notes[1].frame == boundary);
+            CHECK(notes[1].bytes[1] == 60 + scene);
+            const auto pcs = r.sent(0xc0, port);
+            REQUIRE(pcs.size() == (recall ? 1u : 0u));
+            const auto ccs = r.sent(0xb0, port);
+            REQUIRE(ccs.size() == (recall ? 7u : 1u));
+            for (const auto& cc : ccs)
+                CHECK(cc.frame == boundary);
+            CHECK(ccs.back().bytes == std::vector<std::uint8_t>{0xb0, 7, static_cast<std::uint8_t>(60 + scene)});
+            if (recall)
+            {
+                const auto pc = std::find_if(r.out.begin(), r.out.end(), [&](const auto& e) {
+                    return e.port == port && e.bytes[0] == 0xc0;
+                });
+                const auto note = std::find_if(r.out.begin(), r.out.end(), [&](const auto& e) {
+                    return e.port == port && e.frame == boundary && e.bytes[0] == 0x90;
+                });
+                CHECK(pc < note);
+                CHECK(pcs.front().frame == boundary);
+                CHECK(pcs.front().bytes[1] == 41);
+                CHECK(ccs[5].bytes[2] == (scene == 2 ? 7 : 1));
+            }
+        }
+        r.clear();
+    }
+    r.midi().requestBankProgram();
+    block();
+    CHECK(r.sent(0xc0).size() == 1);
+}
+
+TEST_CASE("Arranger crossfades a changed THRU input at the actual scene frame", "[as1-scene]")
+{
+    engine::seq::ArrangementPlan plan;
+    plan.count = 2;
+    plan.rows[1].scene = 1;
+    plan.startPpq16[1] = 4;
+    plan.startPpq16[2] = 8;
+    Rig r;
+    for (int s = 0; s < plan.count; ++s)
+    {
+        r.setType(0, TrackType::Thru, s);
+        r.e->router().setTrackParam(s, 0, engine::notes::TrackField::Input, static_cast<float>(s + 1));
+        r.e->switcher().setPatternLength(s, 0, 4);
+    }
+    r.e->setArrangementPlan(&plan);
+    r.e->arranger().setSongMode(true);
+    std::array<float, kBlock> left, right, outL, outR;
+    left.fill(0.5f);
+    right.fill(-0.5f);
+    const float* in[] = {left.data(), right.data()};
+    float* out[] = {outL.data(), outR.data()};
+    const auto block = [&] { r.e->process({in, 2, out, 2, kBlock}); };
+    for (int i = 0; i < 5; ++i)
+        block();
+    const auto boundary = r.frame() + 22050;
+    r.play();
+    while (r.frame() <= boundary + 128)
+    {
+        const auto start = r.frame();
+        block();
+        if (start + kBlock <= boundary)
+            continue;
+        for (int i = 0; i < kBlock; ++i)
+        {
+            const float elapsed = static_cast<float>(start + i - boundary);
+            const float expected = 0.5f - std::clamp(elapsed / 88.0f, 0.0f, 1.0f);
+            CHECK(outL[static_cast<std::size_t>(i)] == Catch::Approx(expected).margin(1e-6f));
+            CHECK(outR[static_cast<std::size_t>(i)] == outL[static_cast<std::size_t>(i)]);
+        }
+    }
+}
+
+TEST_CASE("AS-1 recall follows the last track on a shared channel and the known state of each port", "[as1-scene]")
+{
+    Rig r;
+    for (int scene = 0; scene < 3; ++scene)
+        for (int t = 0; t < 2; ++t)
+        {
+            engine::midi_rt::TxTrack tx;
+            tx.program = static_cast<std::uint8_t>(10 + t);
+            r.setType(t, TrackType::As1, scene);
+            r.midi().setTrack(scene, t, tx);
+            r.midi().setOutChannel(t, 1);
+        }
+    r.blocks(1);
+    r.clear();
+    r.e->router().setScene(1);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    CHECK(r.sent(0xc0, 1).empty());
+    r.midi().hub().forgetOutputPrograms(1, 1); // a merged PC on the USB port
+    r.e->router().setScene(2);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    const auto usb = r.sent(0xc0, 1);
+    REQUIRE(usb.size() == 1);
+    CHECK(usb.front().bytes[1] == 11);
+}
+
+TEST_CASE("A congested AS-1 port retries the entire program without recalling the healthy port", "[as1-scene]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.mixValue[0] = 73;
+    midiTrack(r, 0, tx, TrackType::As1);
+    r.blocks(1);
+    r.clear();
+    engine::midi_rt::MidiOutEvent filler;
+    filler.size = 1;
+    filler.bytes[0] = 0xfe;
+    for (std::size_t i = 0; i < engine::midi_rt::MidiHub::kOutQueue - 2; ++i)
+        REQUIRE(r.midi().hub().pushOut(filler));
+    r.midi().requestBankProgram();
+    r.blocks(1);
+    const auto firstCc = r.sent(0xb0, 0);
+    REQUIRE(firstCc.size() == 1);
+    CHECK(firstCc.front().bytes == std::vector<std::uint8_t>{0xb0, 7, 73});
+    CHECK(r.sent(0xc0, 0).empty());
+    CHECK(r.sent(0xc0, 1).size() == 1);
+    r.clear();
+    r.blocks(2);
+    const auto retriedCc = r.sent(0xb0, 0);
+    REQUIRE(retriedCc.size() == 7);
+    CHECK(retriedCc.back().bytes == std::vector<std::uint8_t>{0xb0, 7, 73});
+    CHECK(r.sent(0xb0, 1).empty());
+    CHECK(r.sent(0xc0, 0).size() == 1);
+    CHECK(r.sent(0xc0, 1).empty());
+}
+
 TEST_CASE("A.4 Clock: 24 PPQN; FA from top; F2 + FB resume; FC stop; regenerated when slaved")
 {
     Rig r;

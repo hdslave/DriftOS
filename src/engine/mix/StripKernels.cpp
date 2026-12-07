@@ -1,6 +1,11 @@
 #include "engine/mix/StripKernels.h"
 
+#include "base/Limits.h"
 #include "base/simd/F32x4.h"
+
+#include <algorithm>
+#include <bit>
+#include <initializer_list>
 
 namespace engine::mix::kernels
 {
@@ -159,5 +164,29 @@ StereoMeter meter(const float* l, const float* r, int n) noexcept
     for (int i = 0; i < n; i += 4)
         m.add(F32x4::load(l + i), F32x4::load(r + i));
     return m.result();
+}
+
+unsigned clearNonFinite(float* left, float* right) noexcept
+{
+    // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
+    // vector shifts and maxima, with one test per stereo block and no writes on finite input.
+    constexpr auto infinity = 0xff000000u; // magnitude of infinity after shifting out the sign bit
+    std::uint32_t largest = 0;
+    for (int i = 0; i < base::kBlockFrames; ++i)
+    {
+        largest = std::max(largest, std::bit_cast<std::uint32_t>(left[i]) << 1);
+        largest = std::max(largest, std::bit_cast<std::uint32_t>(right[i]) << 1);
+    }
+    if (largest < infinity)
+        return 0;
+    unsigned count = 0;
+    for (auto* channel : {left, right})
+        for (int i = 0; i < base::kBlockFrames; ++i)
+            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= infinity)
+            {
+                channel[i] = 0.0f;
+                ++count;
+            }
+    return count;
 }
 } // namespace engine::mix::kernels

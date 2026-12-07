@@ -9,8 +9,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 using engine::mix::GlobalParam;
@@ -21,10 +23,12 @@ namespace
 {
 struct Scale final : engine::mix::BusInsert
 {
+    int calls = 0;
     float g = 1.0f;
     explicit Scale(float gain) : g(gain) {}
     void process(float* l, float* r) noexcept override
     {
+        ++calls;
         for (int i = 0; i < kN; ++i)
         {
             l[i] *= g;
@@ -75,14 +79,123 @@ TEST_CASE("mixer: post-fader sends follow the strip and the return can feed mast
     rig.m().prepare(44100.0, kN);
     rig.dc(1u);
     CHECK(rig.b->master.l[0] == Catch::Approx(0.25f));
-    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1);
-    rig.dc(1u);
-    CHECK(rig.b->master.l[0] == Catch::Approx(0.0625f));
+    constexpr int fade = static_cast<int>(base::kEngineRate / 100);
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1, 9);
+    for (int block = 0; block < 8; ++block)
+    {
+        const int calls = master.calls;
+        rig.dc(1u);
+        CHECK(master.calls == calls + 1);
+        for (int i = 0; i < kN; ++i)
+        {
+            const float pre = std::clamp(static_cast<float>(block * kN + i - 9) / fade, 0.0f, 1.0f);
+            CHECK(rig.b->master.l[i] == Catch::Approx(0.25f - 0.1875f * pre).margin(2e-6));
+            CHECK(rig.b->master.r[i] == rig.b->master.l[i]);
+        }
+    }
+    CHECK(rig.b->master.l[9 + fade - 7 * kN] == 0.0625f); // first frame at the target
     auto post = strip(0, 0, 100);
     post.sendPostFader = true;
     rig.m().setStrip(0, 0, post, 0);
     rig.dc(1u);
     CHECK(rig.b->master.l[0] == 0.0f);
+}
+
+TEST_CASE("mixer: reversing the return routing fade continues from the current gain", "[mixer]")
+{
+    mixertest::Rig rig;
+    Scale send(0.5f), master(0.25f);
+    rig.hooks.sendFx = &send;
+    rig.hooks.masterFx = &master;
+    rig.m().setStrip(0, 0, strip(0, 0, 100), 0);
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1);
+    rig.m().prepare(base::kEngineRate, kN);
+    rig.dc(1u);
+    REQUIRE(rig.b->master.l[0] == 0.0625f);
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 0);
+    rig.dc(1u);
+    const float before = rig.b->master.l[kN - 1];
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1);
+    rig.dc(1u);
+    CHECK(std::abs(rig.b->master.l[0] - before) < 0.0005f);
+    CHECK(rig.b->master.l[kN - 1] < rig.b->master.l[0]);
+    for (int i = 0; i < 7; ++i)
+        rig.dc(1u);
+    CHECK(rig.b->master.l[0] == 0.0625f);
+    CHECK(master.calls == 10);
+}
+
+TEST_CASE("mixer: invalid source and insert samples are isolated before strip outputs", "[mixer]")
+{
+    struct Fault final : engine::mix::BusInsert
+    {
+        bool cleanInput = false;
+        void process(float* l, float* r) noexcept override
+        {
+            cleanInput = l[1] == 0 && r[1] == 0;
+            l[2] = std::numeric_limits<float>::infinity();
+            r[3] = -std::numeric_limits<float>::infinity();
+            l[kN - 1] = std::numeric_limits<float>::quiet_NaN();
+        }
+    } fx;
+    mixertest::Rig rig;
+    rig.hooks.insert[0] = &fx;
+    rig.m().setStrip(0, 0, strip(100, 0, 127), 0);
+    rig.m().prepare(base::kEngineRate, kN);
+    rig.block(3,
+              [](int t, int i) { return t == 1   ? 0.25f
+                                        : i == 1 ? std::numeric_limits<float>::quiet_NaN()
+                                                 : 0.125f; });
+    CHECK(fx.cleanInput);
+    for (int i = 0; i < kN; ++i)
+    {
+        const float left = i == 1 || i == 2 || i == kN - 1 ? 0.0f : 0.125f;
+        const float right = i == 1 || i == 3 ? 0.0f : 0.125f;
+        CHECK(rig.b->track[0].l[i] == left);
+        CHECK(rig.b->track[0].r[i] == right);
+        CHECK(rig.b->sendBus.l[i] == left);
+        CHECK(rig.b->sendBus.r[i] == right);
+        CHECK(rig.b->master.l[i] == left + 0.25f);
+        CHECK(rig.b->master.r[i] == right + 0.25f);
+    }
+    CHECK(rig.m().invalidSamples()[0] == 5);
+    CHECK(rig.m().invalidSamples()[1] == 0);
+    rig.hooks.insert[0] = nullptr;
+    rig.dc(3, 0.125f);
+    CHECK(rig.b->master.l[1] == 0.25f);
+    CHECK(rig.m().invalidSamples()[0] == 5);
+}
+
+TEST_CASE("mixer: invalid SEND and MASTER FX samples cannot poison the parallel signal", "[mixer]")
+{
+    struct Fault final : engine::mix::BusInsert
+    {
+        int frame = 0;
+        void process(float* l, float*) noexcept override { l[frame] = std::numeric_limits<float>::quiet_NaN(); }
+    } send, master;
+    send.frame = 4;
+    master.frame = 5;
+    mixertest::Rig rig;
+    rig.m().setStrip(0, 0, strip(100, 0, 127), 0);
+    rig.m().prepare(base::kEngineRate, kN);
+    rig.hooks.sendFx = &send;
+    rig.hooks.masterFx = &master;
+    rig.dc(1, 0.25f);
+    CHECK(rig.b->master.l[4] == 0.25f); // intact dry path
+    CHECK(rig.b->master.l[5] == 0.25f); // intact parallel return
+    CHECK(rig.b->master.r[4] == 0.5f);
+    CHECK(rig.m().invalidSendSamples() == 1);
+    CHECK(rig.m().invalidMasterSamples() == 1);
+    rig.m().setGlobal(engine::mix::GlobalParam::SendIntoMaster, 1);
+    for (int i = 0; i < 8; ++i)
+    {
+        rig.dc(1, 0.25f);
+        CHECK(rig.b->master.l[4] == 0.25f);
+        CHECK(std::isfinite(rig.b->master.l[5]));
+    }
+    CHECK(rig.b->master.l[5] == 0.0f); // settled serial path
+    CHECK(rig.m().invalidSendSamples() == 9);
+    CHECK(rig.m().invalidMasterSamples() == 9);
 }
 
 TEST_CASE("mixer.transparency: volume 100, pan 0, no FX, default master is bit-transparent (NFR-030)", "[mixer]")
@@ -103,22 +216,63 @@ TEST_CASE("mixer.transparency: volume 100, pan 0, no FX, default master is bit-t
 
 TEST_CASE("rack devices affect the stereo mix and send B takes the post-fader signal", "[mixer][device-rack]")
 {
+    const bool useSendA = GENERATE(false, true);
     mixertest::Rig rig;
-    auto p = strip();
+    auto p = strip(100, 0, 127);
     p.sendB = 127;
     rig.m().setStrip(0, 0, p, 0);
     rig.m().prepare(44100.0, kN);
-    Scale rack(0.5f), send(0.5f), master(0.5f);
+    Scale rack(0.5f), send(0.5f), sendA(0.5f), master(0.5f);
     rig.hooks.rackFx = &rack;
     rig.hooks.sendBFx = &send;
+    rig.hooks.sendFx = useSendA ? &sendA : nullptr;
     rig.hooks.masterFx = &master;
     rig.dc(1u, 0.25f);
     rig.dc(1u, 0.25f);
     CHECK(rig.b->track[0].l[0] == 0.25f); // also the separate output's signal
-    CHECK(rig.b->master.l[0] == Catch::Approx(0.1875f));
-    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1);
+    const float wet = useSendA ? 0.25f : 0.125f;
+    CHECK(rig.b->master.l[0] == Catch::Approx(0.0625f + wet));
+    constexpr int fadeFrames = static_cast<int>(base::kEngineRate / 100);
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1, 7);
+    for (int block = 0; block < 8; ++block)
+    {
+        rig.dc(1u, 0.25f);
+        CHECK(master.calls == block + 3);
+        for (int i = 0; i < kN; ++i)
+        {
+            const float serial = std::clamp(static_cast<float>(block * kN + i - 7) / fadeFrames, 0.0f, 1.0f);
+            CHECK(rig.b->master.l[i] == Catch::Approx(0.0625f + wet * (1.0f - 0.5f * serial)).margin(2e-6));
+        }
+    }
+}
+
+TEST_CASE("rack and send B faults preserve the other routes", "[mixer][device-rack]")
+{
+    struct Fault final : engine::mix::BusInsert
+    {
+        int frame = 0;
+        void process(float* left, float*) noexcept override { left[frame] = std::numeric_limits<float>::infinity(); }
+    } rack, sendB;
+    rack.frame = 4;
+    sendB.frame = 5;
+    mixertest::Rig rig;
+    auto p = strip(100, 0, 127);
+    p.sendB = 127;
+    rig.m().setStrip(0, 0, p, 0);
+    rig.m().prepare(base::kEngineRate, kN);
+    Scale sendA(1.0f);
+    rig.hooks.sendFx = &sendA;
+    rig.hooks.rackFx = &rack;
+    rig.hooks.sendBFx = &sendB;
     rig.dc(1u, 0.25f);
-    CHECK(rig.b->master.l[0] == Catch::Approx(0.125f));
+    rig.dc(1u, 0.25f);
+    CHECK(rig.b->master.l[4] == Catch::Approx(0.5f)); // both returns survive the rack fault
+    CHECK(rig.b->master.l[5] == Catch::Approx(0.5f)); // dry and send A survive the send B fault
+    CHECK(rig.b->master.r[5] == Catch::Approx(0.75f));
+    CHECK(rig.m().invalidRackSamples() == 2);
+    CHECK(rig.m().invalidSendBSamples() == 2);
+    CHECK(rig.m().invalidSendSamples() == 0);
+    CHECK(rig.m().invalidMasterSamples() == 0);
 }
 
 TEST_CASE("mixer.ramps: fader, pan and send ramp exactly 100 samples from their frame; mute exactly 128", "[mixer]")

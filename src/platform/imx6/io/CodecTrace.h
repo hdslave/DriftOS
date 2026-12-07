@@ -26,6 +26,7 @@ public:
     {
         std::uint64_t index = 0;
         std::int64_t captureNs = 0, renderNs = 0, packNs = 0, mainNs = 0, auxNs = 0;
+        std::int64_t elapsedNs = 0, cpuNs = -1;
         long queued = -1;
         unsigned faults = 0;
     } current;
@@ -46,7 +47,22 @@ private:
         std::array<Period, kHistory> periods;
         unsigned count = 0;
     };
-    std::array<Incident, kRoutes> first_{};
+    struct RouteIncidents
+    {
+        static constexpr unsigned kCapacity = 4;
+        std::array<Incident, kCapacity> windows{};
+        unsigned count = 0, next = 1; // slot 0 preserves the first incident
+        std::uint64_t lastPeriod = 0, suppressed = 0, overwritten = 0;
+        const Incident& chronological(unsigned i) const noexcept
+        {
+            if (i == 0 || count < kCapacity)
+                return windows[i];
+            // The repeat ring starts at slot 1. When full, next points at its oldest window.
+            const unsigned offset = (next - 1) + (i - 1);
+            return windows[1 + offset % (kCapacity - 1)];
+        }
+    };
+    std::array<RouteIncidents, kRoutes> incidents_{};
     unsigned cursor_ = 0, count_ = 0;
 
     struct Chunk

@@ -543,7 +543,7 @@ std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept
     return 1u << cur_.track; // a silent source: the return still sounds (also while it primes / crossfades)
 }
 
-std::uint32_t AnalogFilterSlot::wrapHooks(mix::Hooks& h) noexcept
+std::uint32_t AnalogFilterSlot::wrapHooks(mix::Hooks& h, mix::Mixer& mixer) noexcept
 {
     std::uint32_t need = dipBlock_ ? (dipPaths_ & 0xFFFFu) : 0u;
     if (cur_.route != Route::Master && cur_.track >= 0)
@@ -552,6 +552,7 @@ std::uint32_t AnalogFilterSlot::wrapHooks(mix::Hooks& h) noexcept
         if ((need >> t) & 1u)
         {
             auto& hook = hooks_[static_cast<std::size_t>(t)];
+            hook.mixer = &mixer;
             hook.inner = h.insert[static_cast<std::size_t>(t)];
             h.insert[static_cast<std::size_t>(t)] = &hook;
         }
@@ -562,7 +563,12 @@ void AnalogFilterSlot::TrackHook::process(float* l, float* r) noexcept
 {
     slot->processAt(Route::TrackPreFx, track, l, r);
     if (inner != nullptr)
+    {
         inner->process(l, r);
+        // This physical send can consume the insert before control returns to the mixer's strip guard.
+        if (slot->cur_.route == Route::TrackPostFx && (slot->cur_.active || slot->xfBlock_))
+            mixer->guardTrack(track, l, r);
+    }
     slot->processAt(Route::TrackPostFx, track, l, r);
 }
 

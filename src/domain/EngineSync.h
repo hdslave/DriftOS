@@ -73,7 +73,7 @@ public:
     // Everything of the project (open, new, import, a resync after a dropped message).
     void installProject(const model::Project& project);
 
-    void installScene(const model::Project& project, int scene);
+    void installScene(const model::Project& project, int scene, bool projectLoad = false);
     void installPattern(const model::Project& project, int scene, int pattern);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);

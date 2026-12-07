@@ -6,12 +6,14 @@
 #include "engine/scene/SceneImage.h"
 #include "fx/EffectRegistryOrder.h"
 #include "model/Scene.h"
+#include "unit/engine/MixerTestUtil.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -88,6 +90,30 @@ Run run(Engine& e, std::int64_t frames, int period, bool loop, bool transportHea
     return out;
 }
 } // namespace
+
+TEST_CASE("afs: a bad POST FX insert is isolated before the physical filter send", "[afs][mixer]")
+{
+    struct Fault final : engine::mix::BusInsert
+    {
+        void process(float* l, float*) noexcept override { l[10] = std::numeric_limits<float>::infinity(); }
+    } fx;
+    mixertest::Rig rig;
+    engine::afs::AnalogFilterSlot filter;
+    std::array<float, kBlockFrames> ret{};
+    ret.fill(kReturn);
+    filter.setConfig({.active = true, .track = 0, .postFx = true});
+    filter.beginBlock(true, ret.data(), ret.data());
+    filter.prepare(base::kEngineRate);
+    filter.beginBlock(true, ret.data(), ret.data());
+    rig.hooks.insert[0] = &fx;
+    REQUIRE(filter.wrapHooks(rig.hooks, rig.m()) == 1);
+    rig.dc(3, 0.25f);
+    CHECK(filter.loop().sendL()[9] == 0.25f);
+    CHECK(filter.loop().sendL()[10] == 0.0f);
+    CHECK(filter.loop().sendR()[10] == 0.25f);
+    CHECK(rig.b->master.l[10] == 0.25f + kReturn);
+    CHECK(rig.m().invalidSamples()[0] == 1);
+}
 
 TEST_CASE("afs.engine: MASTER through the loop: the send carries the master, the return replaces MAIN", "[engine][afs]")
 {

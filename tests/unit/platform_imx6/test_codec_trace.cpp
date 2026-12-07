@@ -59,8 +59,10 @@ TEST_CASE("imx6 codec: trace preserves accepted PCM fragments, primes and retrie
     REQUIRE(trace.save(parent.path.string(), map));
     const auto dir = fs::directory_iterator(parent.path)->path();
     const auto main = readFile(dir / "MAIN.wav");
-    REQUIRE(main.size() == 44 + 8);
-    CHECK(main.substr(44) == std::string("\x34\x12\xfe\xff\x34\x12\xfe\xff", 8));
+    REQUIRE(main.size() == 44 + 16);
+    CHECK(main[20] == 1); // integer PCM
+    CHECK(main[34] == 32);
+    CHECK(main.substr(44) == std::string("\0\0\x34\x12\0\0\xfe\xff\0\0\x34\x12\0\0\xfe\xff", 16));
     const auto ret = readFile(dir / "FILTER-RETURN.wav");
     REQUIRE(ret.size() == 44 + 12);
     CHECK(ret.substr(44) == std::string("\0\0\x80\xff\xff\x7f\xff\xff\xff\0\0\0", 12));
@@ -91,4 +93,50 @@ TEST_CASE("imx6 codec: trace retains pre-fault samples even when fragmented writ
     CHECK(manifest.find("trigger_period=48 history_chunks_evicted=32 recorder_overflow_frames=44") !=
           std::string::npos);
     CHECK(fs::file_size(dir / "PHONES.wav") == 44 + 32 * 6);
+}
+
+TEST_CASE("imx6 codec: MAIN WAV retains both halves of the accepted DAC words", "[codec-trace]")
+{
+    Folder parent;
+    CodecTrace trace(64, true);
+    auto map = platform::imx6::boards::kTdmMap;
+    map[0].left = 4;
+    map[0].right = 6;
+    map[1].left = 7; // an explicit odd-slot override is part of the physical right DAC word
+    std::array<std::uint16_t, 2 * platform::imx6::boards::kMainPcmChannels> frames{};
+    frames[5] = 0x4000;
+    frames[6] = 0x8000;
+    frames[7] = 1;
+    frames[20] = 0x7fff;
+    frames[21] = 0xffff;
+    frames[22] = 0xffff;
+    frames[23] = 0xffff;
+    trace.accepted(CodecRoute::Main, frames.data(), 2);
+    REQUIRE(trace.save(parent.path.string(), map));
+    const auto wav = readFile(fs::directory_iterator(parent.path)->path() / "MAIN.wav");
+    REQUIRE(wav.size() == 60);
+    CHECK(wav.substr(44) == std::string("\0\x40\0\0\x01\0\0\x80\xff\xff\xff\x7f\xff\xff\xff\xff", 16));
+}
+
+TEST_CASE("imx6 codec: keep first and recent nonoverlapping incidents independently per route", "[codec-trace]")
+{
+    Folder parent;
+    CodecTrace trace(64, true);
+    for (int i = 0; i <= 96; ++i)
+    {
+        if (i % 16 == 0 || i == 1)
+            trace.fault(CodecRoute::Main);
+        if (i == 1 || i == 17)
+            trace.fault(CodecRoute::Phones);
+        trace.finishPeriod();
+    }
+    REQUIRE(trace.save(parent.path.string(), platform::imx6::boards::kTdmMap));
+    const auto manifest = readFile(fs::directory_iterator(parent.path)->path() / "periods.tsv");
+    CHECK(manifest.find(
+              "# first_fault MAIN 0\n# repeat_fault MAIN 64\n# repeat_fault MAIN 80\n# repeat_fault MAIN 96\n") !=
+          std::string::npos);
+    CHECK(manifest.find("# fault_windows MAIN suppressed=1 overwritten=3\n") != std::string::npos);
+    CHECK(manifest.find("# first_fault PHONES 1\n# repeat_fault PHONES 17\n") != std::string::npos);
+    CHECK(manifest.find("# fault_windows PHONES suppressed=0 overwritten=0\n") != std::string::npos);
+    CHECK(manifest.find("trigger_period=0 ") != std::string::npos);
 }

@@ -61,14 +61,6 @@ std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, co
 }
 } // namespace
 
-void MidiStage::send(std::uint32_t ports, std::uint8_t b0, std::uint8_t b1, std::uint8_t b2, int size,
-                     std::int64_t at) noexcept
-{
-    for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
-        if (m & 1u)
-            outSched_.message(static_cast<int>(p), b0, b1, b2, size, at);
-}
-
 // One controller value (128 = pitch bend 14-bit, 129 = aftertouch) on every port; ON CHANGE skips a repeat.
 void MidiStage::sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept
 {
@@ -127,27 +119,67 @@ void MidiStage::sendControl(std::uint32_t ports, int ch, const TxControl& contro
     }
 }
 
-void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports) noexcept
+void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports, std::int64_t at,
+                                bool recall, bool force) noexcept
 {
+    const auto retry = outSched_.takeProgramRetries();
+    ports &= hub_.outputMask();
+    for (auto remaining = ports; remaining != 0; remaining &= remaining - 1)
+    {
+        const int p = std::countr_zero(remaining);
+        outSched_.forgetPrograms(p, hub_.takeUnknownPrograms(p));
+    }
+    std::array<int, kChannels> lastTrack;
+    lastTrack.fill(-1);
+    for (int t = 0; t < base::kTracks; ++t)
+        if ((mask >> t & 1u) != 0)
+            lastTrack[static_cast<std::size_t>(outChannel_[static_cast<std::size_t>(t)] - 1)] = t;
+
+    std::array<std::uint32_t, kChannels> recalledPorts {};
+    std::uint16_t genericChannels = 0;
     for (int t = 0; t < base::kTracks; ++t)
     {
-        if (! (mask >> t & 1u))
+        if ((mask >> t & 1u) == 0)
             continue;
-        const auto& s = tracks_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(t)];
-        const auto ch = static_cast<std::uint8_t>((outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1));
+        const auto ti = static_cast<std::size_t>(t);
+        const auto ch = static_cast<std::size_t>(outChannel_[ti] - 1);
+        const auto bit = 1u << ch;
+        const auto& tx = tracks_[static_cast<std::size_t>(scene)][ti];
         const bool as1 = engine_->router().settings(scene, t).type == model::TrackType::As1;
-        const TxProfile& prof = as1 ? kAs1Tx : kGenericTx;
-        const auto cc = static_cast<std::uint8_t>(0xB0 | ch);
-        for (int i = 0; i < prof.numPreamble; ++i)
-            send(ports, cc, prof.preamble[static_cast<std::size_t>(i)][0], prof.preamble[static_cast<std::size_t>(i)][1], 3,
-                 blockStart_);
-        send(ports, cc, 0, s.bankMsb, 3, blockStart_);
-        send(ports, cc, 32, s.bankLsb, 3, blockStart_); // lint-ok: CC 32 = bank select LSB
-        send(ports, static_cast<std::uint8_t>(0xC0 | ch), s.program, 0, 2, blockStart_);
+        const auto& profile = as1 ? kAs1Tx : kGenericTx;
+        // One synth channel can hold one program. Avoid intermediate AS-1 recalls on automatic changes.
+        const bool automaticAs1 = as1 && recall && !force;
+        const bool changedOnly = automaticAs1 && as1SceneProgram_ == As1SceneProgram::Changed;
+        if ((automaticAs1 && as1SceneProgram_ == As1SceneProgram::Hold) || (changedOnly && lastTrack[ch] != t))
+            continue;
+        for (auto remaining = ports; remaining != 0; remaining &= remaining - 1)
+        {
+            const int p = std::countr_zero(remaining);
+            if (!recall && ((retry[static_cast<std::size_t>(p)] & bit) == 0 || lastTrack[ch] != t))
+                continue;
+            if (changedOnly && (genericChannels & bit) == 0 &&
+                outSched_.matchesAs1Program(p, static_cast<int>(ch), tx.bankMsb, tx.bankLsb, tx.program))
+                continue;
+            outSched_.bankProgram(p, static_cast<int>(ch), std::span(profile.preamble).first(
+                static_cast<std::size_t>(profile.numPreamble)), tx.bankMsb, tx.bankLsb, tx.program, at);
+            recalledPorts[ch] |= 1u << p;
+        }
+        if (!as1)
+            genericChannels |= static_cast<std::uint16_t>(bit);
+    }
+    // A patch can restore its own mix. Reapply configured mixer controls after its PC, including a retried one.
+    for (std::size_t t = 0; t < mixerSent_.size(); ++t)
+    {
+        const auto recalled = recalledPorts[static_cast<std::size_t>(outChannel_[t] - 1)];
+        if (recalled == 0)
+            continue;
+        nextMixerFrame_ = blockStart_;
+        for (auto& control : mixerSent_[t])
+            control.ports &= ~recalled;
     }
 }
 
-void MidiStage::sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept
+void MidiStage::sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept
 {
     if (blockStart_ < nextMixerFrame_)
         return;
@@ -174,7 +206,7 @@ void MidiStage::sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports) 
                 if (!(todo & 1u))
                     continue;
                 const OutScheduler::Controller message {cc, value};
-                if (outSched_.controllerGroup(static_cast<int>(p), channel, {&message, 1}, blockStart_))
+                if (outSched_.controllerGroup(static_cast<int>(p), channel, {&message, 1}, at))
                 {
                     sent.ports |= 1u << p;
                     ccCache_[p][static_cast<std::size_t>(channel)][static_cast<std::size_t>(cc)] =
@@ -215,31 +247,41 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     audibleNoteMask_ = audible;
     if (ports == 0 || mask == 0)
     {
+        // No destination was recalled for this scene. Its first MIDI track still needs a program check.
+        lastScene_ = -1;
         if (mixerActive_)
             mixerSent_ = {};
         mixerActive_ = false;
+        if (outSched_.hasProgramRetries())
+            outSched_.takeProgramRetries();
         endKeyboardOut(-1, true); // no output: a held key must not sound until its Off can no longer be sent
         endAllHeldFx();           // nor what a MIDI FX chain holds for it
         return;
     }
 
-    // BANK / PROGRAM: on a scene change, the first Start, and on request (popup, type change, project load). Not
+    // BANK / PROGRAM: force initial and explicit recalls, apply the AS-1 policy to automatic switches. Not
     // gated by OUT NOTE/CC (plan §9.5; to confirm on the unit, §17).
     const bool sceneChanged = scene != lastScene_;
     lastScene_ = scene;
     const bool firstStart = ctx.startedThisBlock && ! startedOnce_;
     if (ctx.startedThisBlock)
         startedOnce_ = true;
-    if (sceneChanged || ctx.startedThisBlock)
+    if ((sceneChanged || ctx.startedThisBlock) && ccResend_ == CcResend::OnChange)
         setCcResend(ccResend_); // the ON CHANGE cache starts over
-    if (sceneChanged || firstStart || bankPending_)
+    const auto& timing = engine_->buffers().timing;
+    const bool splitScene = sceneChanged && timing.sceneChanged && timing.boundary.has;
+    const auto sceneFrame = blockStart_ + (splitScene ? timing.boundary.frame : 0);
+    const bool forceProgram = firstStart || bankPending_;
+    const bool recall = sceneChanged || forceProgram;
+    if (recall)
     {
         if (bankPending_)
             mixerSent_ = {}; // a project load or explicit program recall restores its external mix
         nextMixerFrame_ = blockStart_;
         bankPending_ = false;
-        sendBankProgram(scene, mask, ports);
     }
+    if (recall || outSched_.hasProgramRetries())
+        sendBankProgram(scene, mask, ports, sceneFrame, recall, forceProgram);
     if (! out_[static_cast<std::size_t>(Enable::NoteCc)]) // OUT NOTE/CC (A.1)
     {
         endKeyboardOut(-1, true);
@@ -248,7 +290,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     }
 
     mixerActive_ = true;
-    sendMixer(scene, mask, ports);
+    sendMixer(scene, mask, ports, sceneFrame);
     for (const auto& e : router.blockEvents())
     {
         const int t = e.track;
@@ -277,7 +319,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             // note hanging.
             const bool off = e.kind == notes::NoteKind::Off;
             if (off || ! fx.routes(t))
-                keyboardOut(e, scene, ports, at);
+                keyboardOut(e, engine_->midiSceneAt(e.frame), ports, at);
             if (off && ! fx.routes(t))
                 endHeldFx(static_cast<std::uint32_t>(e.noteId), at);
             continue;
@@ -303,7 +345,10 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         }
         if (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half)
             continue; // Off: the LENGTH gate ends the note (the sequencer's gate has the same length)
-        const auto& s = tracks_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(t)];
+        const int noteScene = engine_->midiSceneAt(e.frame);
+        if (noteScene != scene && !isNoteOut(router.settings(noteScene, t).type))
+            continue;
+        const auto& s = tracks_[static_cast<std::size_t>(noteScene)][static_cast<std::size_t>(t)];
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
         // unless bypassed, just before the trigger's notes. CC1 P1 / P2 are pitch bend and aftertouch.
@@ -311,7 +356,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         // the row wins on its note (laneOut leaves the row alone until the track's next note).
         const auto ti = static_cast<std::size_t>(t);
         const auto& motion = engine_->motion();
-        const std::uint32_t lanes = motion.midiRows(t);
+        const std::uint32_t lanes = noteScene == scene ? motion.midiRows(t) : 0;
         std::uint32_t locked = 0;
         const auto laneOr = [&](int row, int stored) noexcept {
             if ((lanes >> row & 1u) == 0)
@@ -347,8 +392,9 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                         control.value = static_cast<std::uint16_t>(laneOr(row, control.value));
                         sendControl(ports, ch, control, at);
                     }
-        lockedRows_[ti] = locked;
-        const auto play = notePlay(e, scene, ctx.bpm);
+        if (noteScene == scene)
+            lockedRows_[ti] = locked;
+        const auto play = notePlay(e, noteScene, ctx.bpm);
         const auto& played = play.keys;
         if (! fx.routes(t) || e.dry) // a MIDI FX chain plays this track's notes (midiFxOut)
             for (const int note : played)
@@ -364,7 +410,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         }
     }
     midiFxOut(ports, audible);
-    laneOut(scene, audible, ports);
+    laneOut(scene, audible, ports, sceneFrame);
 }
 
 MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
@@ -537,11 +583,11 @@ void MidiStage::endHeldFx(std::uint32_t id, std::int64_t at) noexcept
 // track's sounding note, and nothing for a track without such lanes. Lanes OFF, taken over or being recorded are not
 // in MotionPlayer::midiRows; when a lane comes back its value is sent at once. Nothing is sent when a lane ends (the
 // synth keeps the last value; the next trigger sends the stored one).
-void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) noexcept
+void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept
 {
     const auto& motion = engine_->motion();
     const int slot = motion.slot();
-    const bool due = blockStart_ >= nextLaneFrame_;
+    const bool due = at >= nextLaneFrame_;
     bool sent = false;
     for (int t = 0; t < base::kTracks; ++t)
     {
@@ -566,13 +612,13 @@ void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) no
             {
                 if (s.cc1Bypass || ! s.pitchBendActive)
                     continue;
-                sendCc(ports, ch, kCcPb, value + kBendCentre, blockStart_);
+                sendCc(ports, ch, kCcPb, value + kBendCentre, at);
             }
             else if (r == kRowAt)
             {
                 if (s.cc1Bypass || ! s.aftertouchActive || padPressure)
                     continue;
-                sendCc(ports, ch, kCcAt, value, blockStart_);
+                sendCc(ports, ch, kCcAt, value, at);
             }
             else if (r < kRowExtra)
             {
@@ -580,7 +626,7 @@ void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) no
                 const auto si = static_cast<std::size_t>(i);
                 if (! s.ccActive[si] || (i < 4 ? s.cc1Bypass : s.cc2Bypass))
                     continue;
-                sendCc(ports, ch, s.ccNumber[si], value, blockStart_);
+                sendCc(ports, ch, s.ccNumber[si], value, at);
             }
             else
             {
@@ -591,7 +637,7 @@ void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) no
                     continue;
                 auto control = s.extraCc[page][k];
                 control.value = static_cast<std::uint16_t>(value);
-                sendControl(ports, ch, control, blockStart_);
+                sendControl(ports, ch, control, at);
             }
             last = {static_cast<std::int16_t>(value), slot};
             laneValid_[ti] |= 1u << r;
@@ -599,7 +645,7 @@ void MidiStage::laneOut(int scene, std::uint16_t tracks, std::uint32_t ports) no
         }
     }
     if (sent)
-        nextLaneFrame_ = blockStart_ + static_cast<std::int64_t>(std::ceil(sampleRate_ * kLiveCcIntervalS));
+        nextLaneFrame_ = at + static_cast<std::int64_t>(std::ceil(sampleRate_ * kLiveCcIntervalS));
 }
 
 void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept
@@ -727,6 +773,7 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
         const auto p = static_cast<std::size_t>(std::countr_zero(ports));
         outSched_.allNotesOff(static_cast<int>(p));
         outSched_.forgetPortActivity(static_cast<int>(p));
+        outSched_.forgetPrograms(static_cast<int>(p));
         padChannelPressure_[p].fill(0);
         for (auto& pad : padOutput_)
             pad.ports &= ~(1u << p);

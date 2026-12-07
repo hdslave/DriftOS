@@ -445,7 +445,7 @@ BENCH(engine_hard_stop_16, 200000)
         });
 }
 
-BENCH(engine_16_voices_post_send, 145000)
+static void benchPostSend(bench::State& state, bool switchRoute)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
@@ -464,7 +464,13 @@ BENCH(engine_16_voices_post_send, 145000)
             b.setParam(ParamId::TrackVolume, trackScope(t), 42.0f);
         }
         voices(*e, b, buf, 1, io);
+        bool serial = true;
         state.run([&] {
+            if (switchRoute)
+            {
+                serial = ! serial;
+                e->mixer().setGlobal(engine::mix::GlobalParam::SendIntoMaster, serial ? 1.0f : 0.0f);
+            }
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);
         });
@@ -472,6 +478,11 @@ BENCH(engine_16_voices_post_send, 145000)
     e.reset();
     dsp::freeSampleBuffer(buf);
 }
+
+BENCH(engine_16_voices_post_send, 145000) { benchPostSend(state, false); }
+
+// Same workload and budget with the return moving continuously around a live master processor.
+BENCH(engine_return_routing_fade, 145000) { benchPostSend(state, true); }
 
 // XFADER (freesp16): engine_16_voices with the crossfader in the middle (every track's gain ramps) and HP A / HP B on.
 BENCH(engine_16_voices_xfader, 131000)

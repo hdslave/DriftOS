@@ -201,7 +201,11 @@ void Engine::stepMidiFx() noexcept
                 }
                 continue;
             }
-            const auto play = midi_.notePlay(e, scene, ctx_.bpm);
+            const int noteScene = midiSceneAt(e.frame);
+            const auto noteType = router_.settings(noteScene, t).type;
+            if (noteType != notes::TrackType::Midi && noteType != notes::TrackType::As1)
+                continue;
+            const auto play = midi_.notePlay(e, noteScene, ctx_.bpm);
             x.kind = mfx::On;
             if (held) // a MIDI IN key enters as MidiStage::keyboardOut plays it: the track's NOTE + its semitones, alone,
             {         // at the key's velocity (VELOCITY, NOTE2–4 and LENGTH belong to steps and pads)

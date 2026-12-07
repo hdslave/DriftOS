@@ -944,6 +944,7 @@ void CodecGroup::run() noexcept
     while (! quit_.load(std::memory_order_acquire))
     {
         const auto periodStart = options_.diagnostics ? base::os::monotonicNs() : 0;
+        const auto cpuStart = options_.diagnostics ? base::os::threadCpuNs() : -1;
         // Capture starts after the first playback period is in the ring.
         if (! started)
             buffers_.clearInputs();
@@ -981,6 +982,7 @@ void CodecGroup::run() noexcept
         }
 
         const int e = startupStatus < 0 ? startupStatus : writePeriod(! started, periodStart);
+        bool lost = false;
         if (e < 0)
         {
             if (quit_.load(std::memory_order_acquire))
@@ -994,17 +996,25 @@ void CodecGroup::run() noexcept
             {
                 if (quit_.load(std::memory_order_acquire))
                     break;
-                if (trace_)
-                    trace_->finishPeriod();
-                lost_.store(true, std::memory_order_release);
-                callback_->stopped();
-                return;
+                lost = true;
             }
         }
         if (trace_)
         {
+            if (options_.diagnostics)
+            {
+                const auto cpuEnd = base::os::threadCpuNs();
+                trace_->current.cpuNs = cpuStart >= 0 && cpuEnd >= cpuStart ? cpuEnd - cpuStart : -1;
+                trace_->current.elapsedNs = base::os::monotonicNs() - periodStart;
+            }
             trace_->retry = false;
             trace_->finishPeriod();
+        }
+        if (lost)
+        {
+            lost_.store(true, std::memory_order_release);
+            callback_->stopped();
+            return;
         }
         started = true;
         startupStatus = 0;
