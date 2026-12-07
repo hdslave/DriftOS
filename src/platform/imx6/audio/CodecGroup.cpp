@@ -304,8 +304,9 @@ int CodecGroup::primePlayback(Pcm& p) noexcept
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     if (const int e = snd_pcm_prepare(p.pcm); e < 0)
         return e;
-    // Leave room for the first rendered period. DMA starts only after it has been queued.
-    auto remaining = (p.bufferFrames / period - 1) * period;
+    // Leave exactly one period for rendered audio, even if ALSA negotiated a fractional period of headroom.
+    // DMA starts only after the rendered audio has been queued.
+    auto remaining = p.bufferFrames - period;
     int interruptions = 0;
     while (remaining != 0)
     {
@@ -396,7 +397,14 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     if (p.pcm == nullptr || (p.restart && (starting || primePlayback(p) < 0)))
         return false;
-    const auto n = snd_pcm_writei(p.pcm, bytes, period);
+    auto n = snd_pcm_writei(p.pcm, bytes, period);
+    if (n > 0 && static_cast<snd_pcm_uframes_t>(n) < period)
+    {
+        // Try the tail once without waiting or queuing audio ahead of the next MAIN period.
+        const auto written = static_cast<snd_pcm_uframes_t>(n);
+        const auto tail = snd_pcm_writei(p.pcm, bytes + 2 * written, period - written);
+        n = tail < 0 ? tail : n + tail;
+    }
     if (n == static_cast<snd_pcm_sframes_t>(period))
     {
         if (! starting && p.restart)
@@ -495,45 +503,61 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         if (skipped > 0)
             captureSkippedFrames_ += static_cast<std::uint64_t>(skipped);
     }
+    auto n = avail >= period ? snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period))
+                             : std::min<snd_pcm_sframes_t>(avail, 0);
+    auto error = std::min<snd_pcm_sframes_t>(n, 0);
+    if (n > 0 && n < period)
+    {
+        // One nonblocking retry can complete the block. Keep any samples already captured.
+        const auto tail = snd_pcm_readi(pcm, bytes + 2 * n, static_cast<snd_pcm_uframes_t>(period - n));
+        error = std::min<snd_pcm_sframes_t>(tail, 0);
+        n += std::max<snd_pcm_sframes_t>(tail, 0);
+    }
+
     float* l = buffers_.input(firstInput);
     float* r = buffers_.input(firstInput + 1);
+    auto& lastL = lastCap_[static_cast<std::size_t>(firstInput)];
+    auto& lastR = lastCap_[static_cast<std::size_t>(firstInput + 1)];
     constexpr int kFade = 32;
-    const int fade = std::min(kFade, static_cast<int>(period));
-    const float lastL = lastCap_[static_cast<std::size_t>(firstInput)];
-    const float lastR = lastCap_[static_cast<std::size_t>(firstInput + 1)];
-    const auto n = avail >= period ? snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period)) : avail;
-    if (n == period)
+    const auto framesRead = static_cast<int>(std::max<snd_pcm_sframes_t>(n, 0));
+    if (framesRead > 0)
     {
-        io::unpackS24(bytes, static_cast<int>(period), gain, l, r); // gain: the FILTER RETURN's unity calibration
+        io::unpackS24(bytes, framesRead, gain, l, r); // gain: the FILTER RETURN's unity calibration
         // A shortened queue jumps forward in the input. Bridge the seam from the last delivered sample.
         if (p.fadeIn || skipped > 0)
         {
-            for (int i = 0; i < fade; ++i)
+            const int fade = std::min(kFade, static_cast<int>(period));
+            const int samples = std::min(fade, framesRead);
+            for (int i = 0; i < samples; ++i)
             {
                 const float g = static_cast<float>(i + 1) / static_cast<float>(fade);
                 l[i] = lastL + (l[i] - lastL) * g;
                 r[i] = lastR + (r[i] - lastR) * g;
             }
-            p.fadeIn = false;
         }
-        lastCap_[static_cast<std::size_t>(firstInput)] = l[period - 1];
-        lastCap_[static_cast<std::size_t>(firstInput + 1)] = r[period - 1];
+        lastL = l[framesRead - 1];
+        lastR = r[framesRead - 1];
+    }
+    if (framesRead == period)
+    {
+        p.fadeIn = false;
         return;
     }
-    if (n < 0 && n != -EAGAIN && n != -EINTR)
+
+    if (error < 0 && error != -EAGAIN && error != -EINTR)
         p.restart = snd_pcm_prepare(pcm) < 0 || snd_pcm_start(pcm) < 0;
     ++captureGaps_;
     p.fadeIn = true;
+    const int fade = std::min(kFade, static_cast<int>(period) - framesRead);
     for (int i = 0; i < fade; ++i)
     {
         const float g = 1.0f - static_cast<float>(i + 1) / static_cast<float>(fade);
-        l[i] = lastL * g;
-        r[i] = lastR * g;
+        l[framesRead + i] = lastL * g;
+        r[framesRead + i] = lastR * g;
     }
-    std::fill(l + fade, l + period, 0.0f);
-    std::fill(r + fade, r + period, 0.0f);
-    lastCap_[static_cast<std::size_t>(firstInput)] = 0.0f;
-    lastCap_[static_cast<std::size_t>(firstInput + 1)] = 0.0f;
+    std::fill(l + framesRead + fade, l + period, 0.0f);
+    std::fill(r + framesRead + fade, r + period, 0.0f);
+    lastL = lastR = 0.0f;
 }
 
 void CodecGroup::recordQueue() noexcept
