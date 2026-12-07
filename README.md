@@ -108,8 +108,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Eight-bar sequencer.** Patterns can run for up to 128 steps. BAR 1–4 selects bars 1–4, and SHIFT + BAR 1–4 selects
   bars 5–8. The numbered indicators show bars 1–4 and the lights inside the buttons show bars 5–8. The edit bar lights
   steadily and the playing bar flashes. Press the same bar again to follow playback. In LENGTH mode (SHIFT + PATTERN),
-  use the same buttons to set the pattern length. Native projects save all eight bars. Stock exports include the first
-  four and report any omitted sequence data.
+  use the same buttons to set the pattern length. Increasing LENGTH fills the added space by repeating the current
+  pattern's steps and their parameter locks. Native projects save all eight bars. Stock exports include the first four
+  and report any omitted sequence data.
 - **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
