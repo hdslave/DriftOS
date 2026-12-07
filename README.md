@@ -37,7 +37,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
+- **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in FX1,
   FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3
@@ -310,7 +310,10 @@ UTILITY › DISPLAY › THEME offers four looks:
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
   as the backdrop.
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
-- **DARK** and **LIGHT**: freesp16's own themes. A theme saved before stays as it was.
+- **DARK**: freesp16's dark theme.
+- **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
+
+Previously saved theme selections are kept.
 
 In the HDSLAVE and SP-16 CLASSIC Mixers, tap a track number to mute it. Hold the number or tap it with
 **SHIFT** to solo it.

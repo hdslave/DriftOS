@@ -4,9 +4,9 @@
   tools/gen/gen_theme.py <tokens.json> <out.h> [<app-tokens.json> ...]
       (the build runs it: src/gui/CMakeLists.txt → <build>/generated/gui/ThemeTokens.h)
 
-tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes the spec does not define (the HDSLAVE
-and SP-16 Classic skins, resources/design/app-tokens.json); it may not redefine a spec palette, so the spec's own tokens stay
-authoritative. An app palette is complete (every colour key) and sets the geometry flags of APP_PALETTES.
+tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the HDSLAVE and SP-16 Classic
+skins and the contrast-refined LIGHT, resources/design/app-tokens.json); it may not redefine a spec palette,
+so the pinned tokens stay intact. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
 
 Every component reads colours, type styles, spacing, radii and durations from the generated header only (UID-050).
 The generator is strict: a missing token the UI depends on, or an unknown token in a known group, is an error, so a
@@ -28,9 +28,10 @@ BORDERS = ["hairline", "focus", "track-frame"]
 GROUPS = ["meta", "color", "font", "space", "radius", "border", "elevation", "motion", "size"]
 COLOUR_GROUPS = ["dark", "light", "track", "scene"]
 # The app's palettes (app-tokens.json) and the Palette flags each sets: classic = the SP-16 Classic control geometry
-# (square keys, the stock header and pad grid), hdslave = the HDSLAVE inks and backdrop.
-APP_PALETTES = {"hdslave": ["classic", "hdslave"], "classic": ["classic"]}
-FLAGS = ["classic", "hdslave"]
+# (square keys, the stock header and pad grid), hdslave = the HDSLAVE inks and backdrop, outlined = LIGHT's
+# high-contrast rounded panel edges.
+APP_PALETTES = {"hdslave": ["classic", "hdslave"], "classic": ["classic"], "light-contrast": ["outlined"]}
+FLAGS = ["classic", "hdslave", "outlined"]
 FONT_GROUPS = ["family", "feature", "style"]
 ELEVATIONS = ["0", "1", "2"]
 SHADOW = re.compile(r"(-?\d+)(?:px)?\s+(-?\d+)(?:px)?\s+(\d+)(?:px)?\s+(?:(\d+)(?:px)?\s+)?(#[0-9A-Fa-f]{6,8})")

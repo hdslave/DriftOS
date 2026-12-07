@@ -1,6 +1,71 @@
 {
-  "$description": "The app's own palettes (the THEME choices the spec does not define), added to the pinned spec tokens (tokens.json) by tools/gen/gen_theme.py. Not part of SPEC_VERSION. A group here must not exist in the spec.",
+  "$description": "The app's own palettes (including the contrast-refined LIGHT look), added to the pinned spec tokens (tokens.json) by tools/gen/gen_theme.py. Not part of SPEC_VERSION. A group here must not exist in the spec.",
   "color": {
+    "light-contrast": {
+      "bg": {
+        "$value": "#D1D8E2"
+      },
+      "surface-1": {
+        "$value": "#E9EEF4"
+      },
+      "surface-2": {
+        "$value": "#FFFFFF"
+      },
+      "surface-3": {
+        "$value": "#C2CCD9"
+      },
+      "overlay": {
+        "$value": "#0B0D107A"
+      },
+      "border": {
+        "$value": "#69788C"
+      },
+      "border-strong": {
+        "$value": "#4F6075"
+      },
+      "text-1": {
+        "$value": "#17212F"
+      },
+      "text-2": {
+        "$value": "#354458"
+      },
+      "text-3": {
+        "$value": "#445369"
+      },
+      "accent": {
+        "$value": "#185AB5"
+      },
+      "accent-weak": {
+        "$value": "#185AB530"
+      },
+      "on-accent": {
+        "$value": "#FFFFFF"
+      },
+      "mod": {
+        "$value": "#AA2844"
+      },
+      "play": {
+        "$value": "#187642"
+      },
+      "rec": {
+        "$value": "#B52431"
+      },
+      "warn": {
+        "$value": "#895400"
+      },
+      "playhead": {
+        "$value": "#17212F"
+      },
+      "meter-low": {
+        "$value": "#187B49"
+      },
+      "meter-mid": {
+        "$value": "#915900"
+      },
+      "meter-high": {
+        "$value": "#C12F3B"
+      }
+    },
     "hdslave": {
       "bg": {
         "$value": "#020004"

@@ -187,7 +187,10 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
         } toggles[] = {{"MUTE", m.mute, p.accent, 252}, {"SOLO", m.solo, p.warn, 300}};
         for (const auto& t : toggles)
         {
-            dl.fill({x, t.y, kW, 44}, p.surface2, tk::radiusS);
+            if (p.outlined)
+                draw::controlFace(dl, p, {x, t.y, kW, 44}, p.surface2, tk::radiusS);
+            else
+                dl.fill({x, t.y, kW, 44}, p.surface2, tk::radiusS);
             draw::toggleLamp(dl, p, {x + 8, t.y + 6, kW - 16, 3}, t.on, t.c);
             dl.text(cx, t.y + 26, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
                     t.on ? p.text1 : p.text2, t.label);
@@ -226,7 +229,8 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     dl.fill({x + 4, 572, kW - 8, 32}, m.mute ? theme::withOpacity(chip, 0.45f) : chip, tk::radiusXs);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    dl.text(cx, CapMid{588}, Align::Centre, TextStyleId::BodyStrong, m.hasContent ? p.onAccent : p.text1, number);
+    dl.text(cx, CapMid{588}, Align::Centre, TextStyleId::BodyStrong,
+            theme::trackLabelInk(p, ! m.hasContent && ! (p.outlined && m.mute)), number);
     if (m.mute) // 10 lpx ✕ mute glyph on the chip
     {
         glyph::line(dl, chipR - 10, 576, chipR - 2, 584, 1.5f, p.text1);
@@ -235,7 +239,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     if (m.motion != 0)
         MotionBadge::draw(dl, ctx, motionBadge(m.track, false, m.showHold), static_cast<MotionMark>(m.motion));
     if (m.selected) // one thin outline inside the strip (1 device px at x0.625): no ring over the neighbours
-        dl.stroke({x + 0.8f, r.y + 0.8f, kW - 1.6f, r.h - 1.6f}, m.colour, 1.6f, tk::radiusS);
+        dl.stroke({x + 0.8f, r.y + 0.8f, kW - 1.6f, r.h - 1.6f}, p.outlined ? m.colourDim : m.colour, 1.6f, tk::radiusS);
     live::channelStrip(dl, ctx, m, false);
 }
 } // namespace gui

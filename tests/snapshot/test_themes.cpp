@@ -624,6 +624,33 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
         { return d.op == DrawCmd::Op::Fill && d.argb == gui::theme::withOpacity(gui::tokens::elevation2Shadow, 1); }));
 }
 
+TEST_CASE("snapshot.theme: LIGHT has visible edges on every HOME pad and readable track numbers", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Light;
+    const auto& p = gui::theme::palette(Skin::Light);
+    const auto& dl = fx.settle();
+    for (int t = 1; t <= base::kTracks; ++t)
+    {
+        CAPTURE(t);
+        const auto r = L::trackTile(t);
+        const gui::RectF edge{r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f};
+        CHECK(hasFill(dl, r, p.surface2));
+        CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+        {
+            return c.op == DrawCmd::Op::Stroke && c.argb == p.border && same(c.rect, edge) &&
+                   c.radius == gui::tokens::radiusM;
+        }));
+        const auto number = std::find_if(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+        {
+            return c.op == DrawCmd::Op::Text && c.rect.x == r.x + 30 && c.rect.y > r.y + 12 && c.rect.y < r.y + 40 &&
+                   dl.textOf(c) == std::to_string(t);
+        });
+        REQUIRE(number != dl.commands().end());
+        CHECK(number->argb == gui::theme::trackLabelInk(p, ! fx.shell->state().tracks[t - 1].hasContent));
+    }
+}
+
 TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; OFF shortens long names",
           "[snapshot][theme]")
 {
@@ -673,7 +700,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
 TEST_CASE("snapshot.theme: HOME's scrolling names, the selected track's too, are drawn over the stored screen",
           "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::Hdslave, Skin::Dark, Skin::Classic);
+    const auto skin = GENERATE(Skin::Hdslave, Skin::Dark, Skin::Light, Skin::Classic);
     CAPTURE(static_cast<int>(skin));
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();

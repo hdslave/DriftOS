@@ -1302,7 +1302,7 @@ private:
             const float ry = kRowY0 + static_cast<float>(t - 1) * kRowH;
             const bool has = state_->tracks[static_cast<std::size_t>(t - 1)].hasContent;
             dl.fill({232, ry + 2, 32, 14}, has ? theme::trackColour(p, t) : theme::trackColour(p, t, true), 3);
-            dl.text(248, CapMid{ry + 9}, Align::Centre, TextStyleId::Caption, has ? p.onAccent : p.text1,
+            dl.text(248, CapMid{ry + 9}, Align::Centre, TextStyleId::Caption, theme::trackLabelInk(p, ! has),
                     kNumbers[t - 1]);
             if (t % 2 == 0)
                 dl.fill({kGx, ry, 960, kRowH}, theme::withOpacity(p.surface2, 0.35f));
@@ -1350,7 +1350,7 @@ private:
             const auto r = trackCell(t);
             const bool has = trackHasContent(t - 1);
             dl.fill(r, has ? padInk(*shell_, t) : p.surface2, tk::radiusS);
-            dl.text(r.x + 12, r.y + 16, Align::Left, TextStyleId::BodyStrong, has ? p.onAccent : p.text2,
+            dl.text(r.x + 12, r.y + 16, Align::Left, TextStyleId::BodyStrong, has ? theme::trackLabelInk(p) : p.text2,
                     kNumbers[t - 1]);
             if (t == chosenTrack_)
             {

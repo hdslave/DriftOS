@@ -245,7 +245,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     {
         draw::labelPlate(dl, p, plate, s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true));
         dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre,
-                p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
+                p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
     }
 
     // The mini level: a vertical bar of 10 segments along the right edge (lit from the bottom), so the header badges
@@ -258,7 +258,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const auto ink = s.hasContent ? p.text2 : p.text3;
         float x = badge(dl, ctx, b.x + 54, b.y, m.velBadge, p.surface1, ink, 72, true);
         x = badge(dl, ctx, x, b.y, m.chokeBadge, p.surface1, ink, 80, true);
-        badge(dl, ctx, x, b.y, m.colourBadge, colour, p.onAccent, 48, true);
+        badge(dl, ctx, x, b.y, m.colourBadge, colour, theme::trackLabelInk(p), 48, true);
     }
     else if (! s.hasContent)
         badge(dl, ctx, b.x + 54, b.y, "SMPL", p.surface1, p.text3, 0);
@@ -268,7 +268,8 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         if (s.typeBadge == "SMPL")
         {
             x = badge(dl, ctx, x, b.y, s.stretchBadge, p.surface1, p.text2, 0);
-            x = badge(dl, ctx, x, b.y, s.loopGlyph, p.surface1, colour, 32);
+            const auto loopInk = p.outlined ? theme::trackColour(p, colourIndex, true) : colour;
+            x = badge(dl, ctx, x, b.y, s.loopGlyph, p.surface1, loopInk, 32);
         }
         if (s.missing && x + tk::sizeIconS <= meterX - 4) // UID-504
             glyph::draw(dl, glyph::Kind::Caution, x, b.y + 18, tk::sizeIconS, p.warn);
@@ -326,6 +327,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     if (p.classic && (m.selected || m.focused))
         draw::focusRing(dl, p, b, 2);
     else if (m.selected || m.focused)
-        dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f}, m.selected ? colour : p.accent, 1.6f, tk::radiusM);
+        dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f},
+                  m.selected ? theme::trackColour(p, colourIndex, p.outlined) : p.accent, 1.6f, tk::radiusM);
 }
 } // namespace gui

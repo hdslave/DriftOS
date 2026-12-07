@@ -23,14 +23,22 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(skinFromPreference(9) == Skin::Dark);
     CHECK(skinFromPreference(-1) == Skin::Dark);
     CHECK(&palette(Skin::Dark) == &tk::dark);
-    CHECK(&palette(Skin::Light) == &tk::light);
+    CHECK(&palette(Skin::Light) == &tk::lightContrast);
     CHECK(&palette(Skin::Hdslave) == &tk::hdslave);
     CHECK(&palette(Skin::Classic) == &tk::classic);
-    CHECK(&palette(true) == &tk::dark); // the spec's dark / light choice is unchanged
+    CHECK(&palette(true) == &tk::dark);
+    CHECK(&palette(false) == &tk::lightContrast);
     // The palettes' geometry: the spec's are the token look, HDSLAVE is its inks on the Classic geometry.
     CHECK_FALSE(tk::dark.classic);
     CHECK_FALSE(tk::dark.hdslave);
-    CHECK_FALSE(tk::light.classic);
+    CHECK_FALSE(tk::lightContrast.classic);
+    CHECK_FALSE(tk::lightContrast.hdslave);
+    CHECK(tk::lightContrast.outlined);
+    CHECK_FALSE(tk::dark.outlined);
+    CHECK_FALSE(tk::hdslave.outlined);
+    CHECK_FALSE(tk::classic.outlined);
+    CHECK(gui::theme::trackLabelInk(tk::lightContrast) == tk::lightContrast.text1);
+    CHECK(gui::theme::trackLabelInk(tk::lightContrast, true) == tk::lightContrast.onAccent);
     CHECK(tk::hdslave.classic);
     CHECK(tk::hdslave.hdslave);
     CHECK(tk::classic.classic); // SP-16 CLASSIC: the geometry without HDSLAVE's inks
@@ -47,7 +55,7 @@ TEST_CASE("theme.skins: HDSLAVE and SP-16 CLASSIC have their own track inks; the
     for (int t = 1; t <= 16; ++t)
     {
         CHECK(trackColour(tk::dark, t) == trackColour(t));
-        CHECK(trackColour(tk::light, t, true) == trackColour(t, true));
+        CHECK(trackColour(tk::lightContrast, t, true) == trackColour(t, true));
         CHECK(trackIndicator(tk::dark, t) == trackColour(t));
         CHECK(trackIndicator(tk::hdslave, t) == trackColour(tk::hdslave, t));
         CHECK(trackColour(tk::hdslave, t) != trackColour(t));

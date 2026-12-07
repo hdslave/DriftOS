@@ -2,6 +2,7 @@
 
 #include "gui/core/UiState.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/Draw.h"
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,8 @@ float meterY(float db, float top, float bottom, float topDb) noexcept
 
 std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
 {
+    if (p.outlined) // LIGHT: the saturated meter inks must stay legible on white.
+        return db >= kRedDb ? p.meterHigh : (db >= kOrangeDb ? p.meterMid : p.meterLow);
     if (db >= kRedDb)
         return theme::mix(0xffec6b65u, p.meterHigh, 0.25f);
     if (db >= kOrangeDb)
@@ -92,7 +95,10 @@ void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, flo
     for (int ch = 0; ch < 2; ++ch)
     {
         const float bx = x + pitch * static_cast<float>(ch);
-        dl.fill({bx, top, 8, bottom - top}, p.surface3, 2);
+        if (p.outlined)
+            draw::controlFace(dl, p, {bx, top, 8, bottom - top}, p.surface2, 2);
+        else
+            dl.fill({bx, top, 8, bottom - top}, p.surface3, 2);
         const float db = std::clamp(m.db[ch], -120.0f, m.topDb);
         if (db > -119.0f)
         {

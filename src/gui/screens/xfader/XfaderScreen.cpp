@@ -213,7 +213,7 @@ private:
             dl.fill(num, theme::trackColour(t + 1), tk::radiusXs);
             char n[4];
             std::snprintf(n, sizeof n, "%d", t + 1);
-            dl.text(num.x + num.w / 2, CapMid{num.y + num.h / 2}, Align::Centre, TextStyleId::Label, p.onAccent, n);
+            dl.text(num.x + num.w / 2, CapMid{num.y + num.h / 2}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p), n);
             dl.fill(badge, theme::withOpacity(ink, 0.15f), tk::radiusXs);
             dl.stroke(badge, ink, 1, tk::radiusXs);
             dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Label, ink,

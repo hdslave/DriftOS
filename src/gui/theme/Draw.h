@@ -26,6 +26,7 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
 
 // A key's face: `fill` at the token radius; square with an edge in the Classic geometry. HDSLAVE adds a light top edge
 // and a dark foot (a key stands apart from the flat panels behind it) and prints a selected key with its selection ink.
+// LIGHT retains rounded corners and adds a one-device-pixel edge at the SP-16's native resolution.
 inline void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius,
                         bool selected = false)
 {
@@ -40,6 +41,8 @@ inline void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32
     }
     else if (p.classic)
         dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, p.border, 1.5f, 2);
+    else if (p.outlined)
+        dl.stroke({r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f}, p.border, 1.6f, radius);
 }
 
 // A toggle's lamp in its slot. HDSLAVE tells on from off by length as well as colour (a short low bar when off).

@@ -203,13 +203,13 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
     const bool trackChip = c.presetChip.empty();
     const auto colour = trackChip ? theme::trackColour(c.track) : p.borderStrong;
     dl.fill(r, c.pressed == ContextBar::PresetCard ? p.surface3 : p.surface2, tk::radiusM);
-    dl.stroke(r, colour, tk::borderTrackFrame, tk::radiusM);
+    dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
     // The chip 40 × 40 at x + 16: the track's, or the bus's (neutral).
     dl.fill({r.x + 16, mid - 20, 40, 40}, trackChip ? colour : p.surface3, tk::radiusXs);
     char number[8];
     std::snprintf(number, sizeof number, "%d", c.track);
     if (trackChip)
-        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, p.onAccent, number);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
     else
         dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Caption, p.text1, c.presetChip);
     const auto prev = slots.presetPrev(), next = slots.presetNext();
@@ -361,12 +361,12 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         const float mid = r.y + r.h / 2;
         const auto colour = theme::trackIndicator(p, m.track);
         dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, tk::radiusM);
-        dl.stroke(r, colour, tk::borderTrackFrame, tk::radiusM);
+        dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
         // TrackChip 40 × 40 at x + 16.
         dl.fill({r.x + 16, mid - 20, 40, 40}, colour, tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", m.track);
-        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, p.onAccent, number);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
         float nameX = r.x + 72;
         if (m.missing) // ⚠ before the name (popups-and-feedback.md "Missing-sample warning")
         {

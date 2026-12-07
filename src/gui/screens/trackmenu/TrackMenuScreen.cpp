@@ -850,12 +850,12 @@ private:
         dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", t);
-        dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
-        float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, p.onAccent, 0);
+        dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
+        float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, theme::trackLabelInk(p), 0);
         if (mode_ == 0 && s.hasContent)
         {
             x = badge(x, s.stretchBadge, p.surface3, p.text2, 0);
-            x = badge(x, s.loopGlyph, p.surface3, colour, 32);
+            x = badge(x, s.loopGlyph, p.surface3, p.outlined ? padInk(*host_, t, true) : colour, 32);
         }
         if (mode_ == 2) // THRU input meters (horizontal, L / R), up to the MUTE MODE button
         {
