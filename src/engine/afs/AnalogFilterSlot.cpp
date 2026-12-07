@@ -19,11 +19,25 @@ namespace
 struct Click
 {
     float v[ExternalLoop::kClickLength];
+    float centered[ExternalLoop::kClickLength];
+    float energy = 0.0f;
+
     Click() noexcept // −20 dBFS Hann burst (peak 0.1)
     {
+        float sum = 0.0f;
         for (int j = 0; j < ExternalLoop::kClickLength; ++j)
+        {
             v[j] = static_cast<float>(0.1 * (0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * (j + 1) /
                                                                  (ExternalLoop::kClickLength + 1))));
+            sum += v[j];
+        }
+        // Reject a constant return or a DC offset while matching the shape of the burst.
+        const float mean = sum / ExternalLoop::kClickLength;
+        for (int j = 0; j < ExternalLoop::kClickLength; ++j)
+        {
+            centered[j] = v[j] - mean;
+            energy += centered[j] * centered[j];
+        }
     }
 };
 const Click kClick;
@@ -37,21 +51,30 @@ const float* ExternalLoop::click() noexcept
 
 void ExternalLoop::prepare() noexcept
 {
-    reset();
-    sendRamp_ = kSendFade; // prepare() settles: no fade-in
+    forgetLatency();
+    reset(false);
 }
 
-void ExternalLoop::reset() noexcept
+void ExternalLoop::reset(bool fadeSend) noexcept
 {
     send_.clear();
-    sendRamp_ = 0; // the send fades in over 128 samples: the return then starts from silence, whatever its latency
+    sendRamp_ = fadeSend ? 0 : kSendFade;
     if (ping_ != Ping::Idle)
         failPing(); // a change of the point interrupted the measurement
 }
 
+void ExternalLoop::forgetLatency() noexcept
+{
+    lastGoodLatency_ = 0;
+    if (pinging())
+        failPing();
+    else
+        latency_.store(0, std::memory_order_release);
+}
+
 void ExternalLoop::startPing() noexcept
 {
-    ping_ = Ping::Flush; // the loop first empties of program (≤ 2048 frames of latency), then the click
+    ping_ = Ping::Flush;
     flushed_ = 0;
     captured_ = 0;
     clickSent_ = false;
@@ -151,7 +174,7 @@ void ExternalLoop::advance() noexcept
         if (captured_ >= kPingFrames)
         {
             ping_ = Ping::Analyse;
-            nextLag_ = 0;
+            nextLag_ = kBlockFrames; // the return is at least one engine input block behind the send
             best_ = 0.0f;
             bestLag_ = -1;
         }
@@ -160,7 +183,7 @@ void ExternalLoop::advance() noexcept
     {
         const int last = kPingFrames - kClickLength; // inclusive
         const int to = std::min(nextLag_ + kLagsPerBlock, last + 1);
-        correlate(capture_, kPingFrames, kClick.v, kClickLength, nextLag_, to, best_, bestLag_);
+        correlate(capture_, kPingFrames, kClick.centered, kClickLength, nextLag_, to, best_, bestLag_);
         nextLag_ = to;
         if (nextLag_ > last)
             finishAnalysis();
@@ -188,12 +211,10 @@ void ExternalLoop::correlate(const float* captured, int n, const float* clk, int
 
 void ExternalLoop::finishAnalysis() noexcept
 {
-    float energy = 0.0f;
-    for (float v : kClick.v)
-        energy += v * v;
-    // Nothing above −60 dB of the click came back: failed. The capture starts with the return read in the click's own
-    // block (the device input of the block before: the engine's one-block input latency is in the lag).
-    const int result = best_ >= 1.0e-3f * energy && bestLag_ >= 0 ? bestLag_ : -1;
+    // Nothing above −60 dB of the click came back: failed. The lag includes the engine's input block.
+    const int result = best_ >= 1.0e-3f * kClick.energy && bestLag_ >= kBlockFrames ? bestLag_ : -1;
+    if (result > 0)
+        lastGoodLatency_ = result;
     ping_ = Ping::Idle;
     latency_.store(result, std::memory_order_release);
     pings_.store(pings_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
@@ -233,9 +254,10 @@ void AnalogFilterSlot::prepare(double sampleRate) noexcept
     xfBlock_ = false;
 }
 
-void AnalogFilterSlot::setLoopLatencyFrames(int frames) noexcept
+void AnalogFilterSlot::setLoopLatencyFrames(int frames, bool useMeasuredLatency) noexcept
 {
     loopLatencyFrames_ = std::clamp(frames, 0, 65536);
+    useMeasuredLatency_ = useMeasuredLatency;
 }
 
 void AnalogFilterSlot::setConfig(const AfsConfig& c) noexcept
@@ -328,12 +350,19 @@ void AnalogFilterSlot::request() noexcept
     }
 }
 
+int AnalogFilterSlot::primeLatencyFrames() const noexcept
+{
+    if (loopLatencyFrames_ > 0)
+        return loopLatencyFrames_ + kBlockFrames;
+    return useMeasuredLatency_ ? loop_.lastGoodLatency() : 0;
+}
+
 bool AnalogFilterSlot::crossfades(const Point& w) const noexcept
 {
     // Only an ACTIVE toggle at the same point with the loop present before and after (its lag known) crossfades; the
     // rest (a point change, the loop coming or going, lag 0) keeps the AFS-006 dip.
-    return loopLatencyFrames_ > 0 && w.loop && cur_.loop && w.samePoint(cur_) &&
-           (w.active != cur_.active || xf_ != Xfade::None);
+    return w.loop && cur_.loop && w.samePoint(cur_) &&
+           (xf_ != Xfade::None || (w.active != cur_.active && primeLatencyFrames() > 0));
 }
 
 void AnalogFilterSlot::steer(bool on) noexcept
@@ -348,15 +377,13 @@ void AnalogFilterSlot::steer(bool on) noexcept
     }
     if (on)
     {
-        if (xf_ == Xfade::None || xf_ == Xfade::Out)
+        if (xf_ == Xfade::Out && mix_ > 0)
+            xf_ = Xfade::In; // the loop is still fed at full level
+        else if (xf_ == Xfade::None || xf_ == Xfade::Out)
         {
-            // The loop fills with program for its whole lag before the return is heard; a wet part still sounding
-            // (ON during CrossfadeOut) fades out meanwhile, before the send's ramp-down reaches the return. The prime
-            // covers the lag, the engine's one-block input latency of the return and the send's 128-sample fade-in:
-            // the return is at full level when CrossfadeIn starts (804 → 16 blocks; the lag alone, 13 blocks, would
-            // crossfade into a return still ramping in: a ~20 % dip).
+            // Wait for the round trip and the full send ramp before listening to the return.
             xf_ = Xfade::Prime;
-            primeLeft_ = (loopLatencyFrames_ + kBlockFrames + ExternalLoop::kSendFade + kBlockFrames - 1) / kBlockFrames;
+            primeLeft_ = (primeLatencyFrames() + ExternalLoop::kSendFade + kBlockFrames - 1) / kBlockFrames;
         }
     }
     else if (xf_ != Xfade::Out)
@@ -384,7 +411,8 @@ void AnalogFilterSlot::crossfadeCurves() noexcept
     }
     if (xf_ == Xfade::Prime && primeLeft_ == 0 && mix_ == 0)
         xf_ = Xfade::In;
-    const int sendStep = xf_ == Xfade::Out ? -1 : 1;
+    // By the time the wet weight reaches zero, a short loop can already have returned an early send fade.
+    const int sendStep = xf_ != Xfade::Out ? 1 : (mix_ == 0 ? -1 : 0);
     const int mixStep = xf_ == Xfade::In ? 1 : -1;
     sendFull_ = true;
     wetZero_ = true;
@@ -411,7 +439,16 @@ void AnalogFilterSlot::switchPoint() noexcept
     cancelCrossfade(); // the dip reached 0: a running crossfade ends silent
     cur_ = target_;
     if (toLoop && ! sameLoop)
-        loop_.reset(); // the send fades in (its return then starts from silence)
+    {
+        const bool prime = primeLatencyFrames() > 0;
+        loop_.reset(! prime); // a primed switch applies its own send ramp
+        if (prime)
+        {
+            // Fade the new point up dry until audio sent by the previous point has cleared the loop.
+            cur_.active = false;
+            steer(true);
+        }
+    }
 }
 
 void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const float* returnR) noexcept
@@ -420,6 +457,8 @@ void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const flo
     loop_.setReturn(ret ? returnL : nullptr, ret ? returnR : nullptr);
     if (sendPort != sendPort_ || ret != returnPort_)
     {
+        if (sendPort_ && returnPort_ && useMeasuredLatency_)
+            loop_.forgetLatency();
         sendPort_ = sendPort;
         returnPort_ = ret;
         loopSeen_.store(sendPort && ret, std::memory_order_relaxed);
@@ -549,10 +588,12 @@ void AnalogFilterSlot::crossfade(Route route, float* l, float* r) noexcept
     {
         std::memcpy(dry_.l, l, kBlockBytes); // dry = the undriven track (ACTIVE off's track output)
         std::memcpy(dry_.r, r, kBlockBytes);
-        if (driveCur_ != 1.0f) // the send carries the track driven at the block's gain (the master runs the ramp)
+        const bool needsGain = driveLeft_ > 0 || driveCur_ != 1.0f;
+        fillDriveGain(); // the master reuses the same ramp for its blend
+        if (needsGain)
         {
-            dsp::vec::mul(l, driveCur_, kBlockFrames);
-            dsp::vec::mul(r, driveCur_, kBlockFrames);
+            dsp::vec::mulv(l, driveGain_, kBlockFrames);
+            dsp::vec::mulv(r, driveGain_, kBlockFrames);
         }
         meterOver(l, r); // the filter input
     }
@@ -576,7 +617,7 @@ void AnalogFilterSlot::crossfade(Route route, float* l, float* r) noexcept
     }
 }
 
-void AnalogFilterSlot::driveBlend(float* l, float* r) noexcept
+void AnalogFilterSlot::fillDriveGain() noexcept
 {
     driveRan_ = true;
     for (int i = 0; i < kBlockFrames; ++i)
@@ -587,7 +628,20 @@ void AnalogFilterSlot::driveBlend(float* l, float* r) noexcept
             if (--driveLeft_ == 0)
                 driveCur_ = driveTarget_;
         }
-        driveGain_[i] = driveCur_ + (1.0f - driveCur_) * mixGain_[i];
+        driveGain_[i] = driveCur_;
+    }
+}
+
+void AnalogFilterSlot::driveBlend(float* l, float* r) noexcept
+{
+    if (! driveRan_)
+        fillDriveGain(); // the track point was silent or muted
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        // The wet track has already been driven. Normalize the combined dry and wet gain so a flat return
+        // cannot peak above the two steady states as master drive moves to unity.
+        const float drive = driveGain_[i];
+        driveGain_[i] = drive / (1.0f + (drive - 1.0f) * mixGain_[i]);
     }
     dsp::vec::mulv(l, driveGain_, kBlockFrames);
     dsp::vec::mulv(r, driveGain_, kBlockFrames);
@@ -612,16 +666,7 @@ void AnalogFilterSlot::drive(float* l, float* r) noexcept
     driveRan_ = true;
     if (driveLeft_ > 0)
     {
-        for (int i = 0; i < kBlockFrames; ++i)
-        {
-            if (driveLeft_ > 0)
-            {
-                driveCur_ += driveStep_;
-                if (--driveLeft_ == 0)
-                    driveCur_ = driveTarget_;
-            }
-            driveGain_[i] = driveCur_;
-        }
+        fillDriveGain();
         dsp::vec::mulv(l, driveGain_, kBlockFrames);
         dsp::vec::mulv(r, driveGain_, kBlockFrames);
     }

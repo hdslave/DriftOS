@@ -211,6 +211,11 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
 {
     if (thread_.joinable())
         return {};
+    if (options_.loop != nullptr)
+    {
+        options_.loop->setRouting(false); // keep the analog send and return connected before streaming
+        options_.loop->setLimiter(true);
+    }
     callback_ = &callback;
     callback.prepare(format_);
     quit_.store(false, std::memory_order_release);

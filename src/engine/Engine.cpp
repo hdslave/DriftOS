@@ -85,7 +85,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     directPresent_ = config.topology.direct;
     afs_.prepare(fs);
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
-    afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames);
+    afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames, config.topology.analogLoop);
     sampling_.prepare(fs);
     midi_.prepare(fs);
     framesOut_ = 0;

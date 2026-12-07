@@ -22,7 +22,7 @@ constexpr engine::OutPort kPairs[] = {engine::OutPort::Main,  engine::OutPort::O
 constexpr int kDesktopPairs = 4;
 } // namespace
 
-EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, ChannelMap map, int externalLoopLatency)
+EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, ChannelMap map, int loopLatencyFrames)
 {
     const bool unit = map == ChannelMap::UnitCodecs;
     unit_ = unit;
@@ -45,8 +45,7 @@ EngineHost::EngineHost(int outputChannels, int inputChannels, double rate, Chann
     config.topology.analogLoop = unit && pairs_ == static_cast<int>(std::size(kPairs)) &&
                                  inputs_ == model::input::kInReturnR + 1;
     config.topology.invertAnalogReturn = config.topology.analogLoop;
-    // A primed blend needs the loop to stay connected. The unit's relay still follows ACTIVE.
-    config.topology.analogLoopLatencyFrames = unit ? 0 : externalLoopLatency;
+    config.topology.analogLoopLatencyFrames = loopLatencyFrames;
     engine_ = std::make_unique<engine::Engine>();
     engine_->prepare(config);
     // Step chance: each session rolls its own sequence. A render engine keeps the fixed default seed, so it repeats.

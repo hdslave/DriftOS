@@ -81,7 +81,7 @@ void FxSlotBank::build(const ::fx::EffectRegistry& registry, std::span<const std
                        ::fx::Instances instances)
 {
     insertTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Insert, enabledFlags);
-    analogController_ = nullptr;
+    analogControllerSlot_ = -1;
     analogControlType_ = ::fx::typeIndexOf(insertTypes_, "afsControl");
     sendTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Send, enabledFlags);
     masterTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Master, enabledFlags);
@@ -131,7 +131,7 @@ void FxSlotBank::attachPlugin(int s) noexcept
 // One board serves all tracks. The lowest numbered enabled insert owns it, even during rests.
 void FxSlotBank::selectAnalogController() noexcept
 {
-    analogController_ = nullptr;
+    analogControllerSlot_ = -1;
     if (analogControlType_ < 0)
         return;
     for (int s = 0; s < kInsertSlots; ++s)
@@ -139,7 +139,7 @@ void FxSlotBank::selectAnalogController() noexcept
         const auto& p = slot(s);
         if (p.pending() == analogControlType_ && ! p.bypassed() && ! p.disabled())
         {
-            analogController_ = p.shell(analogControlType_);
+            analogControllerSlot_ = s;
             break;
         }
     }
@@ -147,11 +147,14 @@ void FxSlotBank::selectAnalogController() noexcept
 
 AnalogFilterControls FxSlotBank::analogFilterControls() const noexcept
 {
-    if (analogController_ == nullptr)
+    if (analogControllerSlot_ < 0)
         return {};
     // The shell holds the stored value after step locks and LFO modulation.
-    return {static_cast<int>(analogController_->param(0) * 1023.0f + 0.5f),
-            static_cast<int>(analogController_->param(1) * 1023.0f + 0.5f), analogController_->param(2) >= 0.5f};
+    const auto& controller = *slot(analogControllerSlot_).shell(analogControlType_);
+    return {.highpass = static_cast<int>(controller.param(0) * 1023.0f + 0.5f),
+            .drive = static_cast<int>(controller.param(1) * 1023.0f + 0.5f),
+            .active = controller.param(2) >= 0.5f,
+            .slot = analogControllerSlot_};
 }
 
 void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
@@ -200,7 +203,7 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
     slot(kSendSlot).setDisabled(f.sendDisabled);
     slot(kMasterSlot).setDisabled(f.masterDisabled);
     midiMask_ = 0;
-    analogController_ = nullptr;
+    analogControllerSlot_ = -1;
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
     return true;

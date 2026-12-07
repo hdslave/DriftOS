@@ -97,6 +97,7 @@ struct FxSlotView
     std::string_view pluginMixKey{}; // host wet/dry control, also available while an external editor owns the encoders
     bool mixHint = false;           // UID-837: knob 6 (MIX) defaults to 0 and is 0 now
     bool sync = false;              // the effect's SYNC is on (the visual reads rates / times on the beat grid)
+    std::string_view status {};     // live status for a control-only insert
     std::string_view visual {};     // the visual kind (lfoCurve, eqCurve, meters …; effects/visuals/), "none" = none
 };
 

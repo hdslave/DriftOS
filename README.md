@@ -50,7 +50,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   **HP CUTOFF**, **DRIVE** and **ACTIVE**. Select any of the three on that track’s LFO destination page, or hold
   steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
   priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
-  settings. Bypassing or removing all controllers returns the filter to those settings.
+  settings. Bypassing or removing all controllers returns the filter to those settings. The FX page shows which
+  insert controls the board and flags a missing send/return loop.
 - **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in FX1, FX2, FX3, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
 - **PING PONG DELAY** is available in FX1, FX2, FX3, SEND and MASTER. Its repeats alternate stereo sides in
@@ -449,9 +450,20 @@ they were.
 
 The same app runs natively on Linux x86-64 in an 800 × 480 window, with ALSA audio (PipeWire and PulseAudio work
 through `default`), the computer keyboard laid out like the panel and the mouse as the touch screen. See the
-[Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings. For an external analog
-filter whose send and return stay connected, set `afs_loop_latency_frames` to its measured round-trip lag in
-44.1 kHz engine frames to crossfade when toggling ACTIVE.
+[Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings.
+
+### Analog filter switching
+
+On the SP-16, open the low-pass cutoff, turn down resonance and high-pass cutoff, and leave **ACTIVE** on.
+Run **MEASURE** under **MIXER › ANALOG FILTER SETTING › PROCESSOR › EXTERNAL**. The measurement briefly
+interrupts the filter's audio. A successful measurement enables primed ACTIVE crossfades at the same route
+for the current audio session. Route changes use the short fade and let the new route fill the loop before
+its return is heard. Other mixer paths stay at their usual latency.
+Very short ACTIVE pulses can end before the loop finishes priming.
+
+For a fixed external loop or to override the session measurement, set `afs_loop_latency_frames` to the device's
+round-trip lag in 44.1 kHz frames. If using the mixer's MEASURE readout for this setting, subtract 64 frames for
+the input block the engine adds itself.
 
 ## Build
 
