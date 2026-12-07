@@ -399,8 +399,9 @@ actually rendered by the helper. Diagnostics can also run with the helper off. U
 project and negotiated codec buffer for both runs. See the [core 3 hardware test notes](docs/core3-ab.md).
 
 On the native SP-16 display, the UI checks for updates at 12 Hz after a quiet half-second.
-The panel, touch screen and touch strip wake it immediately. Held controls, playback and scheduled text scrolling
-keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle comparison.
+The panel, touch screen and touch strip wake it immediately. Held controls, playback, animated panel lamps and
+visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
+comparison.
 
 ## Install CLAP plug-ins
 

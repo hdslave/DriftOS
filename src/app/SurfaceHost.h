@@ -63,6 +63,7 @@ public:
     // After the UI state was filled from the model and the feed (null: no engine). True: an event was handled since the
     // last frame (the screen may show its effect: draw even when the shell saw nothing).
     bool frame(double nowMs, const engine::UiFeed* feed);
+    bool lampsAnimating() const noexcept { return lampsAnimating_; }
 
     domain::Performer& performer() noexcept { return perf_; }
     surface::InputRouter& router() noexcept { return router_; }
@@ -115,5 +116,6 @@ private:
     };
     std::vector<Lane> lanes_;
     bool changed_ = true;
+    bool lampsAnimating_ = false;
 };
 } // namespace app

@@ -376,11 +376,31 @@ TEST_CASE("apply stages every lamp control on the panel and commits once")
     Panel panel;
     LampFrame f;
     f[Control::Play] = {LampMode::On, lampcolour::green};
-    apply(f, 0.0, LampBrightness::Normal, panel);
+    CHECK_FALSE(apply(f, 0.0, LampBrightness::Normal, panel));
     CHECK(panel.commits == 1);
     REQUIRE(panel.lamps.count(Control::Play) == 1);
     CHECK(panel.lamps[Control::Play].first == hal::Rgb {0x28, 0xF0, 0x3C});
     CHECK(panel.lamps[Control::Play].second == 255);
     CHECK(panel.lamps.count(Control::Knob1) == 0); // no lamp
     CHECK(panel.lamps.count(Control::BarPosition2) == 1);
+}
+
+TEST_CASE("apply reports timed lamp work until a flash settles")
+{
+    Panel panel;
+    LampFrame f;
+    constexpr double start = 100;
+    const auto active = [&](double ms) { return apply(f, ms, LampBrightness::Normal, panel); };
+
+    f[Control::Play] = {LampMode::BlinkFast, lampcolour::green, start};
+    CHECK(active(start + 100)); // the blink is in its off phase but still needs updates
+    CHECK(panel.lamps[Control::Play].second == 0);
+
+    f[Control::Play] = {LampMode::Flash, lampcolour::green, start};
+    CHECK(active(start + kFlashMs - 1));
+    CHECK_FALSE(active(start + kFlashMs));
+
+    f[Control::Play].settle = LampMode::Pulse;
+    f[Control::Play].level = kDimLevel;
+    CHECK(active(start + kFlashMs));
 }

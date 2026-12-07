@@ -394,7 +394,12 @@ std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
 {
     auto* panel = platform_ != nullptr ? platform_->panel() : nullptr;
-    if (panel == nullptr || ! panel->caps().lamps || nowMs - lampsMs_ < kLampFrameMs)
+    if (panel == nullptr || ! panel->caps().lamps)
+    {
+        lampsAnimating_ = false;
+        return;
+    }
+    if (nowMs - lampsMs_ < kLampFrameMs)
         return;
     lampsMs_ = nowMs;
     surface::LampFeed lf;
@@ -443,6 +448,6 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;
     router_.lamps(f, lf, nowMs);
-    surface::apply(f, nowMs, router_.options().brightness, *panel);
+    lampsAnimating_ = surface::apply(f, nowMs, router_.options().brightness, *panel);
 }
 } // namespace app

@@ -177,4 +177,5 @@ TEST_CASE("loop: queued input wakes an idle wait and a held button keeps the act
     loop.setControlHook([&](const hal::ControlEvent&) { deliveredAt = platform.time.monotonicNs(); });
     CHECK(loop.run().panelEvents == (held ? 2 : 1));
     CHECK(deliveredAt == queuedAt + (held ? 1'000 * kMs / 60 : 0));
+    CHECK(platform.time.monotonicNs() == deliveredAt); // quit during a frame skips the next wait
 }

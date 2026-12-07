@@ -47,6 +47,15 @@ double pulse(double nowMs) noexcept // 0 … 1 … 0 over kPulseMs, the same pha
     return 0.5 - 0.5 * std::cos(kTwoPi * std::fmod(std::max(0.0, nowMs), kPulseMs) / kPulseMs);
 }
 
+bool animating(const LampState& s, double nowMs) noexcept
+{
+    if (s.mode == LampMode::Flash && nowMs - s.sinceMs < kFlashMs)
+        return true;
+    const auto mode = s.mode == LampMode::Flash ? s.settle : s.mode;
+    return s.rgb != 0 && (mode == LampMode::BlinkSlow || mode == LampMode::BlinkFast ||
+                         (mode == LampMode::Pulse && s.level < 255));
+}
+
 int steadyLevel(const LampState& s, double nowMs) noexcept // every state but Flash, unscaled
 {
     switch (s.mode)
@@ -101,19 +110,23 @@ LampOutput resolve(const LampState& s, double nowMs, LampBrightness b) noexcept
     return {level == 0 ? 0u : rgb, static_cast<std::uint8_t>(level)};
 }
 
-void apply(const LampFrame& frame, double nowMs, LampBrightness b, hal::Panel& panel)
+bool apply(const LampFrame& frame, double nowMs, LampBrightness b, hal::Panel& panel)
 {
+    bool active = false;
     for (std::size_t i = 0; i < hal::kControlCount; ++i)
     {
         const auto c = static_cast<Control>(i);
         if (hal::info(c).lamp == hal::LampKind::None)
             continue;
-        const auto out = resolve(frame.lamps[i], nowMs, b);
+        const auto& state = frame.lamps[i];
+        active = active || animating(state, nowMs);
+        const auto out = resolve(state, nowMs, b);
         panel.setLamp(c, hal::Rgb {static_cast<std::uint8_t>(out.rgb >> 16), static_cast<std::uint8_t>(out.rgb >> 8),
                                    static_cast<std::uint8_t>(out.rgb)},
                       out.level);
     }
     panel.commitLamps();
+    return active;
 }
 
 void modeLamps(const ModeLamps& m, LampFrame& f) noexcept

@@ -2,6 +2,7 @@
 // command bus (catalogue reads, undoable writes, the settings fallback) and the HOME summaries from the model.
 #include "app/GuiHost.h"
 #include "app/ModelParamSource.h"
+#include "app/PowerHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
 
@@ -120,6 +121,34 @@ TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-
 
     CHECK(draw(5000)); // the clip indicator still clears after a delayed display frame
     CHECK_FALSE(draw(5020));
+}
+
+TEST_CASE("GuiHost: a blank screen can idle with text scrolling pending")
+{
+    edit::CommandBus bus;
+    auto project = model::newProject();
+    project->samples.push_back({"sha256:tone", "$Lib/Samples/tone.wav", "Wavetable Synthesizer Performance Edition", {}});
+    project->scenes[0].tracks[0].playback.sample = "sha256:tone";
+    bus.replaceProject(std::move(project));
+    app::SettingsValues settings;
+    app::PowerHost power {nullptr, &settings, 0};
+    app::AppContext context;
+    context.power = &power;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, context};
+    platform::shared::MemorySurface surface({800, 480});
+
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE(host.shell().textScrollPending());
+    CHECK_FALSE(host.canIdle());
+
+    REQUIRE(host.frame(surface, 301000));
+    REQUIRE(power.dimmed());
+    CHECK(host.shell().textScrollPending());
+    CHECK(host.canIdle());
+
+    CHECK_FALSE(power.operation(302000));
+    REQUIRE(host.frame(surface, 302000));
+    CHECK_FALSE(host.canIdle());
 }
 
 TEST_CASE("ModelParamSource: catalogue values through the bus, settings through the fallback")
