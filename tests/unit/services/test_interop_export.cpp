@@ -76,6 +76,29 @@ TEST_CASE("export: an unedited import gives back the original tree, for every fi
     }
 }
 
+TEST_CASE("export: native bars 5–8 are reported without extending the stock matrix", "[services][interop]")
+{
+    auto p = model::newProject();
+    auto& pat = p->scenes[0].patterns[0];
+    pat.length = 128;
+    pat.cells[0][63].trig = model::Trig::Full;
+    pat.cells[0][64].trig = model::Trig::Full;
+    pat.cells[0][127].trig = model::Trig::Half;
+    pat.setLock({127, 0, LockSlot::Volume, 77.0});
+
+    const auto e = exportOf(*p, nullptr);
+    const auto stock = importOf(e.tree);
+    const auto& restored = stock->scenes[0].patterns[0];
+    CHECK(restored.length == kStepCount);
+    CHECK(restored.cells[0][63].trig == model::Trig::Full);
+    CHECK(restored.cells[0][64].empty());
+    CHECK(restored.cells[0][127].empty());
+    CHECK(e.report.counts.steps == 1);
+    CHECK(e.report.counts.droppedLocks == 1);
+    CHECK(e.report.toText().find("stock patterns store up to 64 steps") != std::string::npos);
+    CHECK(pat.length == 128);
+}
+
 TEST_CASE("export: import(export(import(x))) == import(x) (and the same bytes again)", "[services][interop]")
 {
     for (const char* name : kFixtures)
@@ -793,8 +816,8 @@ TEST_CASE("export: every envelope time and envelope lock comes back exactly (but
         t.ampEnv.attack = std::min(k, 127) / 127.0;
         t.ampEnv.hold = k == 127 ? 0.5 : k / 128.0;
         t.ampEnv.release = k == 127 ? 0.25 : k / 128.0;
-        auto& pat = p->scenes[0].patterns[static_cast<std::size_t>(k / base::kStepsPerPattern)];
-        const auto step = static_cast<std::uint8_t>(k % base::kStepsPerPattern);
+        auto& pat = p->scenes[0].patterns[static_cast<std::size_t>(k / kStepCount)];
+        const auto step = static_cast<std::uint8_t>(k % kStepCount);
         pat.cells[0][step].trig = model::Trig::Full;
         pat.setLock({step, 0, LockSlot::Attack, static_cast<double>(std::min(k, 127)), model::LockChange::Revert});
         if (k != 127)

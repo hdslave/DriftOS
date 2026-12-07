@@ -37,6 +37,8 @@ namespace app
 void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed* feed,
                  const gui::popups::InputSourcesView* inputs = nullptr,
                  const plugin::scan::Scanner* scanner = nullptr) noexcept;
+// The 0-based step being heard, wrapping across passes of the same run. Returns -1 before a run is audible.
+int heardPatternStep(const engine::UiFeed& feed, int length, float* fraction = nullptr) noexcept;
 // The engine's feed into the shell's EngineFeeds (meters, play positions).
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept;
 } // namespace app

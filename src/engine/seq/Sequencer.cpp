@@ -482,7 +482,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const double offsetPpq = kStepPpq / kOffsetsPerStep;
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
-    std::uint64_t noBits = 0;
+    base::StepMask noBits;
 
     for (int n = nLo; n < nHi; ++n)
     {
@@ -491,7 +491,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
         for (int t = 0; t < kTracks; ++t)
         {
-            if ((pd->triggerMask[static_cast<std::size_t>(t)] >> s & 1u) == 0 || ownGrid(pd, t) || sourced(w, t))
+            if (! pd->triggerMask[static_cast<std::size_t>(t)][s] || ownGrid(pd, t) || sourced(w, t))
                 continue;
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
@@ -513,9 +513,9 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 auto& rec = pass == supBase_       ? suppress_[static_cast<std::size_t>(t)]
                             : pass == supBase_ + 1 ? suppressNext_[static_cast<std::size_t>(t)]
                                                    : noBits;
-                if ((rec >> s & 1u) != 0)
+                if (rec[s])
                 {
-                    rec &= ~(std::uint64_t {1} << s); // the live hit already sounded this pass
+                    rec[s] = false; // the live hit already sounded this pass
                     continue;
                 }
                 if ((erase_ >> t & 1u) != 0)
@@ -622,7 +622,7 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
             holdKey(e, first, cur_, 0.0, true); // a MIDI key's length counts from the pass's start
             return;
         }
-        suppress_[static_cast<std::size_t>(track)] |= 1u;
+        suppress_[static_cast<std::size_t>(track)][0] = true;
         push(EngineEvent::Kind::RecordedHit, track, 0, e.velocity, 0, origin, pitch, cur_.scene, cur_.pattern);
         holdKey(e, 0, cur_, 0.0, true);
         return;
@@ -718,11 +718,10 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
     {
         const long long n = static_cast<long long>(passBase) + q.step + (q.wrapped ? len : 0); // its grid index
         const long long pass = w.pass + floorDiv(n, len);
-        const auto bit = std::uint64_t {1} << q.step;
         if (pass == supBase_)
-            suppress_[static_cast<std::size_t>(track)] |= bit;
+            suppress_[static_cast<std::size_t>(track)][q.step] = true;
         else if (pass == supBase_ + 1)
-            suppressNext_[static_cast<std::size_t>(track)] |= bit;
+            suppressNext_[static_cast<std::size_t>(track)][q.step] = true;
     }
     push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset24, origin, pitch, w.scene, w.pattern);
     return q.step;

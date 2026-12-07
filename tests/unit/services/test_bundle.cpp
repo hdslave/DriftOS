@@ -95,6 +95,24 @@ TEST_CASE("bundle: a project saves into 18 files and opens as saved", "[services
     CHECK(readText(bundle / "scene-03.cbor") == before);
 }
 
+TEST_CASE("bundle: eight-bar patterns reopen with their last trigger, lock and loop", "[services][bundle]")
+{
+    const auto bundle = scratch("eight-bars") / "Long.sixteen";
+    auto p = sampleProject();
+    auto& pattern = p->scenes[2].patterns[1];
+    pattern.length = 128;
+    pattern.cells[4][127] = {model::Trig::Half, 61, -7, 2};
+    pattern.setLock({127, 4, model::LockSlot::Volume, 77.0, model::LockChange::Hold});
+    pattern.loops.start[4] = 64;
+    pattern.loops.length[4] = 64;
+    REQUIRE(saveBundle(*p, bundle));
+
+    auto opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened.value().report.warnings.empty());
+    CHECK(*opened.value().project == *p);
+}
+
 TEST_CASE("bundle: the delays' MODE (the slot's type1) saves and opens in every slot and in a slot's memory",
           "[services][bundle]")
 {

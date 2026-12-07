@@ -40,7 +40,7 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr std::string_view kCursorIds[] = {"playback.start", "playback.loopStart", "playback.length"};
-constexpr int kMaxSlices = base::kStepsPerPattern; // SET SLICE: up to 64 slices (SLC-001)
+constexpr int kMaxSlices = base::kSlices; // SET SLICE: up to 64 slices (SLC-001)
 constexpr float kV1FrameSpan = 16777215.0f;         // 2^24 − 1
 constexpr float kStretchGrain = 3.0f;                // playback.stretch: GRAIN
 constexpr float kStretchWave = 4.0f;                 // playback.stretch: WAVE

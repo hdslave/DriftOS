@@ -3,6 +3,7 @@
 // id, and asks the current screen's capture mask instead of comparing screen ids (plan §2 rule 3).
 #pragma once
 
+#include "base/BarSelection.h"
 #include "hal/Controls.h"
 
 #include <cstdint>
@@ -25,7 +26,6 @@ enum Capture : std::uint32_t
     kCaptureNone = 0,
     kCapturePads = 1u << 0,  // pads: the screen's (SAMPLING/EDIT, SCENE MANAGER's pad tab)
     kCaptureSteps = 1u << 1, // step keys: the screen's step editor (SEQUENCE)
-    kCaptureBars = 1u << 2,  // BAR keys (SEQUENCE)
     kCaptureRec = 1u << 3,   // REC: the sampler's (SAMPLING/EDIT, LIVE SAMPLING)
     kSharePads = 1u << 4,    // the screen sees the pads too; the surface still plays them (SCENE MANAGER's track tab)
 };
@@ -40,9 +40,7 @@ public:
     // The one selected track (TRK-041), 0-based; the shell's UI state holds it.
     virtual int selectedTrack() const = 0;
     virtual void selectTrack(int track0) = 0;
-    // The bar addressed by step entry, 0-based, for the shell's hold-and-turn parameter locks.
-    virtual int stepBar() const { return -1; }
-    virtual void setStepBar(int /*bar0*/) {}
+    virtual base::BarSelection& barSelection() { return bars_; }
     virtual int stepEntry() const { return 0; }
     // True while the held physical step key `key` (1–16) was used for a touch-screen edit (lock, lock-end).
     virtual bool stepKeyEdited(int /*key*/) const { return false; }
@@ -62,5 +60,8 @@ public:
     virtual void safeEject() {}
     // SHIFT + USB STOP held 1.5 s: save and return to the boot menu.
     virtual void exitToBootmenu() {}
+
+private:
+    base::BarSelection bars_;
 };
 } // namespace surface

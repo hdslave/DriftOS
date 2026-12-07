@@ -388,7 +388,7 @@ bool intList(const Node* node, std::string_view key, std::span<int, base::kTrack
 }
 
 // POLYMETER: a PatternData's track loops, RATE and RESET (sp16appLength / sp16appStart / sp16appRate, 16 values each;
-// sp16appReset). Loops longer than our 64 steps are clamped; one that then no longer fits plays the whole pattern.
+// sp16appReset). Loops longer than the native limit are clamped; one that then no longer fits plays the whole pattern.
 int restoreTrackLoops(const Node& pattern, model::Pattern& to)
 {
     std::array<int, base::kTracks> length {}, start {}, rate {};

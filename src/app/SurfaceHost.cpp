@@ -3,6 +3,7 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
+#include "app/UiSync.h"
 #include "base/Log.h"
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
@@ -12,7 +13,6 @@
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
 #include "model/RibbonLaw.h"
-#include "model/MusicTime.h"
 #include "model/MuteLayers.h"
 #include "params/Params.h"
 
@@ -35,7 +35,7 @@ struct ScreenCapture
 constexpr ScreenCapture kCaptures[] = {
     {"sampling.edit", surface::kCapturePads | surface::kCaptureRec}, // pads audition / mark, REC records
     {"sampling.live", surface::kCaptureRec},
-    {"track.sequence", surface::kCaptureSteps | surface::kCaptureBars}, // its step editor and BAR selection
+    {"track.sequence", surface::kCaptureSteps},                       // its step editor
     {"sceneManager", surface::kSharePads},                             // the track tab follows the pads
 };
 
@@ -56,8 +56,7 @@ public:
     void forward(const hal::ControlEvent& e, double nowMs) override { shell_.dispatch(e, nowMs); }
     int selectedTrack() const override { return (shell_.state().selectedTrack - 1) & (base::kTracks - 1); }
     void selectTrack(int track0) override { shell_.selectTrack((track0 & (base::kTracks - 1)) + 1); }
-    int stepBar() const override { return shell_.state().shownBar; }
-    void setStepBar(int bar0) override { shell_.state().shownBar = bar0; }
+    base::BarSelection& barSelection() override { return shell_.state().bars; }
     int stepEntry() const override { return shell_.state().stepEntry; }
     bool stepKeyEdited(int key) const override
     {
@@ -359,8 +358,11 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
                                                                       : View::None;
     if (perf_.takeArmCanceled())
         shell_.showToast("ARM CANCELED");
-    paintLamps(nowMs, feed);
-    const bool changed = changed_;
+    const int step = playheadStep(feed);
+    const int previousBar = st.bars.shown();
+    router_.setPlayStep(step);
+    paintLamps(nowMs, feed, step);
+    const bool changed = changed_ || st.bars.shown() != previousBar;
     changed_ = false;
     return changed;
 }
@@ -391,7 +393,15 @@ std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed
     return perf_.recArmed() ? playClock(feed) : std::nullopt;
 }
 
-void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
+int SurfaceHost::playheadStep(const engine::UiFeed* feed) const noexcept
+{
+    if (feed == nullptr || (! feed->playing && perf_.transport() != domain::TransportState::Paused))
+        return -1;
+    const int length = std::clamp(perf_.patternLength(feed->scene, feed->pattern), 1, base::kStepsPerPattern);
+    return heardPatternStep(*feed, length);
+}
+
+void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playStep)
 {
     auto* panel = platform_ != nullptr ? platform_->panel() : nullptr;
     if (panel == nullptr || ! panel->caps().lamps)
@@ -403,18 +413,11 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed)
         return;
     lampsMs_ = nowMs;
     surface::LampFeed lf;
-    if (feed != nullptr && feed->playing && feed->ppq >= 0.0)
-    {
-        // The step being heard of the current pattern (from its pass start, less the output latency): the step a
-        // pad hit is recorded on.
-        const long long length = std::max(1, perf_.patternLength(perf_.currentScene(), perf_.currentPattern()));
-        const auto step = static_cast<long long>(std::floor((feed->heardPpq - feed->patternStartPpq) * 4.0));
-        lf.playing = true;
-        lf.playStep = static_cast<int>((step % length + length) % length);
-        lf.beatPhase = feed->heardPpq - std::floor(feed->heardPpq);
-    }
+    lf.playStep = playStep;
     if (feed != nullptr)
     {
+        lf.playing = feed->playing && playStep >= 0;
+        lf.beatPhase = feed->heardPpq - std::floor(feed->heardPpq);
         lf.afsOver = feed->afsOver >= engine::afs::kOverThreshold;
         lf.scratchStripLeds = feed->scratchStripLeds;
         if (feed->blocks != lampFeedBlock_)

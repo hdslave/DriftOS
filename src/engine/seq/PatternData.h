@@ -8,7 +8,7 @@
 // Lock values are in the parameter's unit (frames, semitones, 0–127, enum index, steps), as float (SEQ-024).
 #pragma once
 
-#include "base/Limits.h"
+#include "base/StepMask.h"
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
@@ -44,9 +44,9 @@ static_assert(sizeof(StepCell) == 8, "a step cell is 8 bytes");
 
 struct PatternData
 {
-    std::uint8_t length = 16;          // lint-ok: model default; 1–64 steps (the UI enforces 4–64, A p.83)
+    std::uint8_t length = 16;          // lint-ok: model default; 1–128 steps (the UI enforces 4–128)
     std::uint16_t trackMutes = 0, trackSolos = 0; // per-pattern (SCN-011/012), bit t = track t
-    std::array<std::uint64_t, base::kTracks> triggerMask {}; // bit s = step s holds a trigger ("has content")
+    std::array<base::StepMask, base::kTracks> triggerMask {}; // bit s = step s holds a trigger ("has content")
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
     std::span<const notes::LockSet> locks {};
     // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.
@@ -64,7 +64,7 @@ struct PatternData
     }
 };
 
-// Message thread (allocates). Lengths outside 1–64 are clamped; Off cells are empty; locks of an empty step are kept
+// Message thread (allocates). Lengths outside 1–128 are clamped; Off cells are empty; locks of an empty step are kept
 // (a PARAM step needs a trigger to carry them, so they do nothing until one is set).
 const PatternData* buildPattern(const model::Pattern&);
 // Frees an object buildPattern made (message thread; the retire queue calls it after the grace period).

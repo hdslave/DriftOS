@@ -18,14 +18,23 @@ int StepKeys::shownScene() const noexcept
 
 int StepKeys::bars() const noexcept
 {
-    const int length = perf_.patternLength(perf_.currentScene(), perf_.currentPattern());
-    return std::clamp((length + kKeys - 1) / kKeys, 1, kBars);
+    return base::barCount(perf_.patternLength(perf_.currentScene(), perf_.currentPattern()));
 }
 
 int StepKeys::shownBar() const noexcept
 {
-    const int uiBar = shell_.stepBar();
-    return std::clamp(uiBar < 0 ? shownBar_ : uiBar + 1, 1, bars());
+    return shell_.barSelection().shown() + 1;
+}
+
+void StepKeys::syncBars() noexcept
+{
+    shell_.barSelection().setCount(bars());
+}
+
+void StepKeys::setPlayStep(int step) noexcept
+{
+    syncBars();
+    shell_.barSelection().followStep(step);
 }
 
 void StepKeys::select(int scene, int pattern)
@@ -150,7 +159,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
         const int step = (shownBar() - 1) * kKeys + key - 1;
         if (! pressed)
         {
-            if (step == loopHeld_)
+            if (loopHeld_ >= 0 && loopHeld_ % kKeys == key - 1)
                 loopHeld_ = -1;
             return true;
         }
@@ -176,11 +185,9 @@ bool StepKeys::barKey(int bar)
         return false;
     if (mode_ == KeyMode::Length)
         perf_.setPatternLength(perf_.currentScene(), perf_.currentPattern(), bar * kKeys);
-    else if (mode_ == KeyMode::Off || mode_ == KeyMode::TrackLength)
-    {
-        shownBar_ = std::min(bar, bars());
-        shell_.setStepBar(shownBar_ - 1);
-    }
+    else
+        shell_.barSelection().select(bar - 1);
+    syncBars();
     return true;
 }
 
@@ -191,10 +198,11 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
     const int pendScene = pendPattern >= 0 ? perf_.pendingScene() : -1;
     std::array<SlotState, kKeys> slots {};
     std::array<std::uint32_t, kKeys> rgb {};
-    barLamps(bars(), shownBar(), playing && playStep >= 0 ? playStep / kKeys + 1 : 0, playing, beatPhase, f);
+    const int playingBar = playing && playStep >= 0 ? playStep / kKeys + 1 : 0;
+    barLamps(bars(), shownBar(), playingBar, beatPhase, mode_ == KeyMode::Length, f);
     switch (mode_)
     {
-    case KeyMode::Length: lengthModeLamps(bars(), f); return;
+    case KeyMode::Length: lengthModeLamps(f); return;
     case KeyMode::TrackLength:
     {
         const int track = shell_.selectedTrack();

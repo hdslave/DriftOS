@@ -517,7 +517,7 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
         const bool midi = isMidi(track.type);
         const bool wasMidi = origScene ? irMidi(origScene->tracks[static_cast<std::size_t>(t)]) : midi;
         const auto rules = midi ? midiLockRules() : sampleLockRules();
-        for (int step = 0; step < base::kStepsPerPattern; ++step)
+        for (int step = 0; step < kStepCount; ++step)
         {
             auto& rec = recs[recordIndex(step, t)];
             const auto& cell = in.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)];
@@ -647,6 +647,8 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
     }
     for (const auto& lk : in.locks)
     {
+        if (lk.step >= kStepCount)
+            continue;
         const bool midi = isMidi(scene.tracks[lk.track].type);
         if (! covered(midi ? midiLockRules() : sampleLockRules(), lk.slot))
             ++tally.noSlot[{midi, static_cast<int>(lk.slot)}];
@@ -756,7 +758,10 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
                                              : nullptr;
             if (! ip)
                 ip.emplace();
-            ip->length = pat.length;
+            ip->length = std::min(pat.length, kStepCount);
+            if (pat.hasSequenceAfter(kStepCount))
+                c.lost(where + kArrow + "Pattern " + std::to_string(q + 1), "bars 5–8", "bars 1–4 only",
+                       "stock patterns store up to 64 steps", Doc);
             ip->mutes = flags(pat.trackMutes, origPat ? origPat->mutes : ir::V {});
             ip->solos = flags(pat.trackSolos, origPat ? origPat->solos : ir::V {});
             ip->steps = patternSteps(pat, sc, origScene, origPat, origVersion, preserveOpaqueMidiSequence, tally);
@@ -940,19 +945,25 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
             for (std::size_t k = 0; k < pat.cells.size(); ++k)
             {
                 const bool midi = sc.tracks[k].type == model::TrackType::Midi;
-                for (const auto& cell : pat.cells[k])
-                    if (! cell.empty() && cell.trig != model::Trig::Param)
+                for (int step = 0; step < kStepCount; ++step)
+                    if (const auto& cell = pat.cells[k][step]; ! cell.empty() && cell.trig != model::Trig::Param)
                     {
                         ++n.steps;
                         n.notes += midi ? 1 : 0;
                     }
             }
-            n.locks += static_cast<int>(pat.locks.size());
+            for (const auto& lock : pat.locks)
+                if (lock.step < kStepCount)
+                    ++n.locks;
+                else
+                    ++n.droppedLocks;
         }
     }
     for (const auto& [key, k] : t.noSlot)
+    {
         n.droppedLocks += k;
-    n.locks -= n.droppedLocks;
+        n.locks -= k;
+    }
     for (const auto& id : ids)
     {
         ++n.samples;

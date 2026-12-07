@@ -342,13 +342,13 @@ struct FrameState
                         dst.trackFollow[at(t)] = followView(src.trackFollow[at(t)]);
                     for (int t = 0; t < base::kTracks; ++t)
                     {
-                        std::uint64_t bits = 0;
+                        base::StepMask bits;
                         const auto& cells = src.cells[at(t)];
-                        for (int st = 0; st < base::kStepsPerPattern; ++st)
+                        for (int st = 0; st < std::min(src.length, base::kStepsPerPattern); ++st)
                             if (cells[at(st)].trig == model::Trig::Full || cells[at(st)].trig == model::Trig::Half)
-                                bits |= std::uint64_t {1} << st;
+                                bits[st] = true;
                         dst.triggers[at(t)] = bits;
-                        dst.hasContent = dst.hasContent || bits != 0;
+                        dst.hasContent = dst.hasContent || bits.any();
                     }
                 }
             }

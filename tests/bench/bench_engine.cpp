@@ -258,19 +258,23 @@ BENCH(engine_16_pattern_int16, 111000)
     {
         engine::bridge::EngineBridge b(*e);
         model::Pattern p;
+        p.length = base::kStepsPerPattern;
         for (int t = 0; t < base::kTracks; ++t)
         {
             b.installSample(0, t, buf);
             b.setParam(ParamId::PlaybackPitch, trackScope(t), static_cast<float>(t - 8));
-            for (int step = 0; step < 16; ++step)
-                if (step == 0 || (step + t) % (2 + t % 3) == 0) // the downbeat, then every 2nd, 3rd or 4th step
+            for (int step = 0; step < p.length; ++step)
+                if (step % base::kStepsPerBar == 0 || (step + t) % (2 + t % 3) == 0) // the downbeat, then every 2nd, 3rd or 4th step
                     p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)].trig = model::Trig::Full;
         }
         b.installRaw(engine::bridge::InstallKind::Pattern, 0, 0, engine::seq::buildPattern(p),
                      &engine::seq::destroyPattern);
         b.setParam(ParamId::ProjectTempo, base::Scope::project(), 120.0f);
         b.transport(engine::TransportCmd::Play);
-        for (int i = 0; i < 64; ++i) // the pattern in, every track's first note started
+        // Start measuring just inside bar 5, after its downbeat has started all tracks.
+        constexpr int kBar5Frames = static_cast<int>(base::kEngineRate * 8.0); // four bars at 120 BPM
+        const int warmupBlocks = kBar5Frames / engine::kBlockFrames + 2;
+        for (int i = 0; i < warmupBlocks; ++i)
             e->process(io.io);
         state.run([&] {
             e->process(io.io);

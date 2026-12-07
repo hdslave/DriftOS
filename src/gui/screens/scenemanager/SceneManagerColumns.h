@@ -4,7 +4,7 @@
 //   scene.name                   the focused scene's name (the column shows it; turning opens the name dialog)
 //   sceneManager.seq.scene       SCENE No. 1–16        sceneManager.seq.pattern  PATTERN No. 1–16
 //   sceneManager.seq.trackMode   TRACK CURRENT / ALL   sceneManager.seq.track    TRACK No. 1–16
-//   sceneManager.seq.barLength   1–4 Bars              sceneManager.track.mode   TRACK CURRENT / ALL
+//   sceneManager.seq.barLength   1–8 Bars              sceneManager.track.mode   TRACK CURRENT / ALL
 #pragma once
 
 #include "gui/core/ColumnSpec.h"

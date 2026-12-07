@@ -561,6 +561,112 @@ TEST_CASE("SHIFT + PATTERN: pattern-length mode on the step and BAR keys (SCN-01
     CHECK(r.router.steps().mode() == surface::KeyMode::Off);
 }
 
+TEST_CASE("LENGTH fills new bars with the active pattern on every track")
+{
+    const int targetBars = GENERATE(4, 5, 6, 7, 8);
+    const int sourceBars = targetBars == 4 ? 1 : 4;
+    const int sourceLength = sourceBars * base::kStepsPerBar;
+    const int targetLength = targetBars * base::kStepsPerBar;
+    CAPTURE(sourceBars, targetBars);
+
+    Rig r;
+    auto project = model::newProject();
+    auto& pat = project->scenes[0].patterns[0];
+    pat.length = sourceLength;
+    for (int bar = 0; bar < sourceBars; ++bar)
+    {
+        const int step = bar * base::kStepsPerBar + bar + 1;
+        pat.cells[bar][step] = {bar == 0 ? model::Trig::Full : model::Trig::Half, 93, -3, 2};
+        pat.setLock({static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(bar),
+                     model::LockSlot::Volume, 70.0 + bar, model::LockChange::Hold});
+    }
+    pat.setLock({static_cast<std::uint8_t>(sourceLength), 0, model::LockSlot::Volume, 18.0});
+    pat.cells[0][127].trig = model::Trig::Full;
+    pat.setLock({127, 0, model::LockSlot::Volume, 13.0});
+    const auto before = pat;
+    r.bus.replaceProject(std::move(project));
+
+    r.press(Control::Shift);
+    r.tap(Control::Pattern);
+    REQUIRE(r.router.steps().mode() == surface::KeyMode::Length);
+    if (targetBars == 4)
+        r.release(Control::Shift);
+    constexpr Control buttons[] = {Control::Bar1, Control::Bar2, Control::Bar3, Control::Bar4};
+    r.tap(buttons[(targetBars - 1) % 4]);
+
+    const auto& filled = r.bus.project().scenes[0].patterns[0];
+    REQUIRE(filled.length == targetLength);
+    for (std::size_t track = 0; track < before.cells.size(); ++track)
+        for (int step = 0; step < targetLength; ++step)
+            CHECK(filled.cells[track][step] == before.cells[track][step % sourceLength]);
+    CHECK(filled.lock(sourceLength, 0, model::LockSlot::Volume) == nullptr);
+    for (int bar = sourceBars; bar < targetBars; ++bar)
+    {
+        const int from = bar % sourceBars;
+        const auto* lock = filled.lock(bar * base::kStepsPerBar + from + 1, from, model::LockSlot::Volume);
+        REQUIRE(lock != nullptr);
+        CHECK(lock->value == 70.0 + from);
+        CHECK(lock->change == model::LockChange::Hold);
+    }
+    if (targetLength < base::kStepsPerPattern)
+    {
+        CHECK(filled.cells[0][127] == before.cells[0][127]);
+        const auto* lock = filled.lock(127, 0, model::LockSlot::Volume);
+        REQUIRE(lock != nullptr);
+        CHECK(lock->value == 13.0);
+    }
+    else
+        CHECK(filled.lock(127, 0, model::LockSlot::Volume) == nullptr);
+    REQUIRE(r.bus.undo());
+    CHECK(r.bus.project().scenes[0].patterns[0] == before);
+}
+
+TEST_CASE("BAR and SHIFT + BAR set length, pin a page, and return to Follow")
+{
+    Rig r;
+    r.press(Control::Shift);
+    r.tap(Control::Bar1); // bar 5 is outside the initial length
+    CHECK(r.shell.barSelection().following());
+    CHECK(r.router.steps().shownBar() == 1);
+
+    r.tap(Control::Pattern);
+    r.tap(Control::Bar2);
+    CHECK(r.perf.patternLength(0, 0) == 96);
+    r.tap(Control::Bar4);
+    CHECK(r.perf.patternLength(0, 0) == 128);
+    r.release(Control::Shift);
+    r.tap(Control::Step15);
+    CHECK(r.perf.patternLength(0, 0) == 127);
+    r.tap(Control::Back);
+
+    r.router.setPlayStep(63);
+    CHECK(r.router.steps().shownBar() == 4);
+    r.router.setPlayStep(64);
+    CHECK(r.router.steps().shownBar() == 5);
+    r.press(Control::Shift);
+    r.tap(Control::Bar4);
+    r.release(Control::Shift);
+    CHECK(r.router.steps().shownBar() == 8);
+    r.router.setPlayStep(0);
+    CHECK(r.router.steps().shownBar() == 8);
+    r.tap(Control::Step15);
+    CHECK(r.perf.stepTrig(0, 0, 0, 126) == 1);
+    CHECK(r.perf.stepTrig(0, 0, 0, 14) == 0);
+    r.tap(Control::Step16);
+    CHECK(r.perf.stepTrig(0, 0, 0, 127) == 0);
+
+    r.press(Control::Shift);
+    r.tap(Control::Bar4);
+    r.release(Control::Shift);
+    CHECK(r.shell.barSelection().following());
+    CHECK(r.router.steps().shownBar() == 1);
+    r.tap(Control::Bar2);
+    r.router.setPlayStep(100);
+    CHECK(r.router.steps().shownBar() == 2);
+    r.tap(Control::Bar2);
+    CHECK(r.router.steps().shownBar() == 7);
+}
+
 TEST_CASE("step entry: press sets a trigger; hold + turn keeps the trigger; a screen may take the keys")
 {
     Rig r;

@@ -60,8 +60,7 @@ public:
     ~SurfaceHost();
 
     void control(const hal::ControlEvent& e, double nowMs);
-    // After the UI state was filled from the model and the feed (null: no engine). True: an event was handled since the
-    // last frame (the screen may show its effect: draw even when the shell saw nothing).
+    // After the UI state is filled. True requests a redraw for an input event or a change to the shown bar.
     bool frame(double nowMs, const engine::UiFeed* feed);
     bool lampsAnimating() const noexcept { return lampsAnimating_; }
 
@@ -84,7 +83,8 @@ private:
     // MOTION RECORD's clock: REC armed and the engine playing (else none); playClock: the engine playing.
     std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
     std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
-    void paintLamps(double nowMs, const engine::UiFeed* feed);
+    int playheadStep(const engine::UiFeed* feed) const noexcept;
+    void paintLamps(double nowMs, const engine::UiFeed* feed, int playStep);
     // The recorder's lane messages (MotionLive, MotionTakeOver) in order: one the bridge's queue had no room for waits
     // with those after it and is posted again each frame (a lost "ended" would leave a lane silent). `scene`: the
     // lane's; an exchange posted meanwhile reaches the engine first, so it renumbers the waiting ones of its scene.

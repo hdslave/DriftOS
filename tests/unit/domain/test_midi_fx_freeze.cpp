@@ -290,6 +290,23 @@ TEST_CASE("FREEZE TO PATTERN: ARP over passes takes the whole cycle; RANDOM take
 }
 
 
+TEST_CASE("FREEZE TO PATTERN: an eight-bar source keeps its last MIDI note", "[domain][midi-fx][freeze]")
+{
+    auto p = midiProject(128);
+    step(*p, 127);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 2}});
+    edit::CommandBus bus(std::move(p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.length == 128);
+    CHECK(f.report.passes == 1);
+    bus.execute(std::move(f.command));
+    const auto& target = bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)];
+    CHECK(target.cells[0][127].trig == model::Trig::Full);
+    CHECK(lockOf(target, 127, model::LockSlot::MidiNote) == 62.0);
+}
+
 TEST_CASE("FREEZE TO PATTERN: a POLYMETER track (its own loop and RATE) freezes onto the pattern's grid",
           "[domain][midi-fx][freeze][polymeter]")
 {

@@ -70,6 +70,29 @@ TEST_CASE("imx6 lamps: colour x level is scaled to the panel's full scale, mono 
     CHECK(f.data()[kTxBrightnessOffset] == 4);
 }
 
+TEST_CASE("imx6 lamps: numbered indicators and BAR buttons occupy separate bits")
+{
+    using hal::Control;
+    constexpr Control numbered[] = {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
+                                    Control::BarPosition4};
+    constexpr Control buttons[] = {Control::Bar1, Control::Bar2, Control::Bar3, Control::Bar4};
+    TxFrame f;
+    constexpr int barLampByte = 0x61;
+    for (int i = 0; i < 4; ++i)
+    {
+        CAPTURE(i);
+        REQUIRE(f.setLamp(numbered[i], {0, 255, 0}, 255));
+        REQUIRE(f.setLamp(buttons[i], {0, 0, 255}, 255));
+        CHECK(f.data()[barLampByte] == ((1u << i) | (1u << (i + 4))));
+        REQUIRE(f.setLamp(buttons[i], {}, 0));
+        CHECK(f.data()[barLampByte] == (1u << i));
+        REQUIRE(f.setLamp(numbered[i], {}, 0));
+        CHECK(f.data()[barLampByte] == 0);
+    }
+    f.finish();
+    CHECK(txOk(f));
+}
+
 TEST_CASE("imx6 lamps: the schedule sends on change at most every 10 ms, else the 4 Hz heartbeat")
 {
     LampSchedule s;

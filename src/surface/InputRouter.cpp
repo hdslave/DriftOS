@@ -152,6 +152,7 @@ void InputRouter::updateSilence()
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 {
+    steps_.syncBars();
     if (hal::isPad(e.control))
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
     route(e, nowMs);
@@ -237,10 +238,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
                 return;
             }
             if ((cap & kCaptureSteps) == 0)
-            {
                 steps_.stepKey(step, true);
-                shell_.setStepBar(steps_.shownBar() - 1);
-            }
             shellStepKeys_ |= key;
         }
         else
@@ -259,10 +257,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (isBar(c) && (press || release))
     {
-        if (! steps_.lengthMode() && (cap & kCaptureBars) != 0)
-            shell_.forward(e, nowMs);
-        else if (press)
-            steps_.barKey(barOf(c));
+        if (press)
+            steps_.barKey(barOf(c) + (shift_ ? 4 : 0));
         return;
     }
     if (c == Control::Back && press && steps_.back())

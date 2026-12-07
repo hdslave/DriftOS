@@ -160,6 +160,100 @@ TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys en
     CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
 }
 
+TEST_CASE("surface in the app: eight-bar selection follows playback and shares step-lock targets with SEQUENCE")
+{
+    Rig r;
+    r.shiftTap(Control::Pattern);
+    r.shiftTap(Control::Bar4);
+    r.tap(Control::Back);
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.sequence"));
+
+    engine::UiFeed feed;
+    feed.playing = true;
+    feed.ppq = feed.heardPpq = 16.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(shell.state().bars.shown() == 4);
+    r.ev(Kind::Press, Control::Step1);
+    CHECK(shell.state().heldPatternStep() == 65);
+
+    r.shiftTap(Control::Bar4); // pin bar 8
+    feed.ppq = feed.heardPpq = 20.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(shell.state().bars.shown() == 7);
+    r.ev(Kind::Press, Control::Step16);
+    CHECK(shell.state().heldPatternStep() == 128);
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    const auto& pattern = r.bus.project().scenes[0].patterns[0];
+    REQUIRE(pattern.lock(64, 0, model::LockSlot::Offset) != nullptr);
+    REQUIRE(pattern.lock(127, 0, model::LockSlot::Offset) != nullptr);
+    CHECK(pattern.lock(0, 0, model::LockSlot::Offset) == nullptr);
+
+    r.ev(Kind::Release, Control::Step16, 0);
+    CHECK(shell.state().heldPatternStep() == 65);
+    r.ev(Kind::Release, Control::Step1, 0);
+    r.shiftTap(Control::Bar4); // return to the currently playing bar 6
+    CHECK(shell.state().bars.shown() == 5);
+
+    r.touch(780, 550); // BAR 5 on the touch screen
+    CHECK(shell.state().bars.shown() == 4);
+    r.touch(780, 550);
+    CHECK(shell.state().bars.shown() == 5);
+}
+
+TEST_CASE("surface in the app: Follow stays on the audible bar through wrap and redraws on external STOP")
+{
+    Rig r;
+    REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 128));
+    auto& state = r.gui.shell().state();
+    r.frame();
+
+    engine::UiFeed feed;
+    feed.playing = true;
+    feed.blocks = 100;
+    feed.ppq = 32.04;
+    feed.heardPpq = 31.96;
+    feed.patternStartPpq = 32.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 7); // the render wrapped while the output was still in bar 8
+    feed.heardPpq = 32.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 0);
+
+    feed.heardPpq = 49.0;
+    feed.ppq = 49.08;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 4);
+    feed.playing = false;
+    CHECK(r.gui.surface().frame(r.now, &feed)); // external STOP has no UI input to request a redraw
+    CHECK(state.bars.shown() == 0);
+
+    feed.playing = true;
+    feed.ppq = 50.04;
+    feed.heardPpq = 49.98;
+    feed.patternStartPpq = 46.0;
+    feed.runStartPpq = 50.0; // CONTINUE switched on bar 2 of the new pattern
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 0);
+    feed.heardPpq = 50.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 1);
+}
+
+TEST_CASE("surface in the app: BAR still selects an edit page while PATTERN takes the step keys")
+{
+    Rig r;
+    REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 128));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.sequence"));
+    r.tap(Control::Pattern);
+    r.shiftTap(Control::Bar3);
+    CHECK(shell.state().bars.shown() == 6);
+    CHECK(r.gui.surface().router().steps().mode() == surface::KeyMode::Pattern);
+    r.tap(Control::Pattern);
+    CHECK(shell.state().bars.shown() == 6);
+}
+
 TEST_CASE("surface in the app: overlapping step taps enter each trigger")
 {
     Rig r;

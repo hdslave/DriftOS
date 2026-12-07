@@ -251,6 +251,45 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(fs::is_regular_file(dir / "Samples" / "[Imported]" / "Intro" / "uid.spid"));
 }
 
+TEST_CASE("Frame area: stock export warns about extended bars in the exported scenes")
+{
+    const auto dir = scratch("extended-package");
+    app::Document::Config dc;
+    dc.dataDir = dir;
+    dc.autosave = false;
+    app::Document doc(dc);
+    (void) doc.start(0);
+    auto project = model::newProject();
+    project->scenes[1].patterns[0].length = 128;
+    doc.bus().replaceProject(std::move(project));
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+
+    bool ok = false;
+    std::string text;
+    const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
+    src.savePackage("Long Set", done);
+    REQUIRE(ok);
+    CHECK(text == "Stock export omitted data after bar 4. Saved Long Set.tpkg");
+    CHECK(doc.bus().project().scenes[1].patterns[0].length == 128);
+
+    src.exportScene("Short Scene", done);
+    REQUIRE(ok);
+    CHECK(text == "Saved Short Scene.scn");
+
+    project = model::newProject();
+    project->settings.currentScene = 1;
+    project->scenes[1].patterns[0].length = 128;
+    doc.bus().replaceProject(std::move(project));
+    src.exportScene("Long Scene", done);
+    REQUIRE(ok);
+    CHECK(text == "Stock export omitted data after bar 4. Saved Long Scene.scn");
+}
+
 TEST_CASE("Frame area: OPEN lists stock .prj files in the projects folder and re-imports a freesp16 v1 project")
 {
     namespace sp = services::interop::sp16;

@@ -132,7 +132,7 @@ void UiRouter::Values::setLockEnd(std::string_view key, std::uint16_t scope, int
         s->setLockEnd(key, scope, step, mode);
 }
 
-void UiRouter::Values::setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+void UiRouter::Values::setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode)
 {
     if (auto* s = find(key))
         s->setLockEnds(key, scope, steps, mode);
