@@ -1325,10 +1325,18 @@ private:
         RectF r;
         std::uint8_t track;
     };
+    struct OverviewKey
+    {
+        const ScenePattern* pattern = nullptr;
+        std::uint64_t revision = 0;
+        std::uint16_t loopingTracks = 0;
+        bool operator==(const OverviewKey&) const = default;
+    };
+
     void rebuildOverview(const SceneSlot* sc, const ScenePattern* pat, float stepWidth) const
     {
-        const auto key = sc != nullptr ? std::pair {at(seqScene_, seqPattern_), sc->revision}
-                                       : std::pair {-1, std::uint64_t {}};
+        const OverviewKey key {pat, pat != nullptr ? pat->revision : 0,
+                               sc != nullptr ? sc->loopingTracks : std::uint16_t {}};
         if (key == overviewKey_)
             return;
         overviewKey_ = key;
@@ -1338,7 +1346,7 @@ private:
         const int len = std::min(pat->length, base::kStepsPerPattern);
         for (int t = 0; t < base::kTracks; ++t)
         {
-            const bool loop = sc != nullptr && ((sc->loopingTracks >> t) & 1u) != 0;
+            const bool loop = (key.loopingTracks & (1u << t)) != 0;
             const float ry = kRowY0 + static_cast<float>(t) * kRowH;
             const auto& steps = pat->triggers[static_cast<std::size_t>(t)];
             for (int st = 0; st < len; ++st)
@@ -1498,7 +1506,7 @@ private:
     bool seqAll_ = false, seqMoveTrack_ = false, seqOpened_ = false;
     bool draggingSelection_ = false;
     mutable PendingSwitch drawnSwitch_;
-    mutable std::pair<int, std::uint64_t> overviewKey_ {-1, 0};
+    mutable OverviewKey overviewKey_;
     mutable std::vector<Hit> hits_;
     mutable FixedText<96> info1_, info2_, line_;
     mutable FixedText<12> bpm_, colourText_;

@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -29,6 +30,9 @@ struct ScenePattern
 {
     int length = 16;      // steps
     bool hasContent = false;
+    std::optional<bool> hasStoredSteps; // includes inactive and parameter-only cells, checked when the scene needs it
+    std::uint16_t tracksWithTriggers = 0;
+    std::uint64_t revision = ~std::uint64_t {};
     std::array<base::StepMask, base::kTracks> triggers {}; // bit s: step s of the track has a trigger (steps 0–127)
     FollowRuleView follow {};                              // FOLLOW ACTIONS: the pattern's rule
     std::array<FollowRuleView, base::kTracks> trackFollow {}; // … and each track's

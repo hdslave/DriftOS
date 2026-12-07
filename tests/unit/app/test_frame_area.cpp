@@ -8,6 +8,7 @@
 
 #include "base/os/Time.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "fx/EffectRegistryOrder.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
@@ -21,6 +22,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <vector>
 
 namespace
@@ -142,6 +144,60 @@ TEST_CASE("Frame area: SCENE MANAGER commands and view")
     CHECK(after.scenes[3].name == "CHORUS");
     REQUIRE(r.cmd("edit.undo"));
     CHECK(r.p().scenes[3].name.empty());
+}
+
+TEST_CASE("Frame area: SCENE MANAGER refreshes only edited pattern summaries")
+{
+    Rig r;
+    auto project = model::newProject();
+    project->scenes[0].patterns[1].cells[5][80].trig = model::Trig::Param;
+    r.bus.replaceProject(std::move(project));
+
+    const auto& view = r.view<gui::screens::SceneManagerView>("sceneManager");
+    const auto& scene = view.scenes[0];
+    const auto untouched = scene.patterns[0].revision;
+    auto edited = scene.patterns[1].revision;
+    REQUIRE(scene.hasContent);
+    CHECK_FALSE(scene.patterns[1].hasContent);
+    CHECK(scene.tracksWithTriggers == 0);
+
+    const edit::StepAt hidden {base::SceneIndex {0}, base::PatternIndex {1}, base::TrackIndex {5}, 80};
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetStepCell>(hidden, model::StepCell {})));
+    r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK_FALSE(scene.hasContent);
+    CHECK(scene.patterns[0].revision == untouched);
+    CHECK(scene.patterns[1].revision != edited);
+    edited = scene.patterns[1].revision;
+
+    REQUIRE(r.cmd("edit.undo"));
+    r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK(scene.hasContent);
+    CHECK_FALSE(scene.patterns[1].hasContent);
+    CHECK(scene.patterns[1].revision != edited);
+    CHECK(scene.patterns[0].revision == untouched);
+    edited = scene.patterns[1].revision;
+
+    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackColour, track, 6)));
+    r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK(scene.trackColours[0] == 6);
+    CHECK(scene.patterns[0].revision == untouched);
+    CHECK(scene.patterns[1].revision == edited);
+
+    const edit::StepAt active {base::SceneIndex {0}, base::PatternIndex {1}, base::TrackIndex {4}, 9};
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetStepCell>(active, model::StepCell {model::Trig::Half})));
+    r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK(scene.patterns[1].hasContent);
+    CHECK(scene.patterns[1].triggers[4][9]);
+    CHECK(scene.tracksWithTriggers == (1u << 4));
+    CHECK(scene.patterns[0].revision == untouched);
+
+    const auto oldDestination = view.scenes[1].patterns.back().revision;
+    REQUIRE(r.cmd("scene.copy", 0));
+    REQUIRE(r.cmd("scene.paste", 1));
+    r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK(view.scenes[1].patterns.back().revision != oldDestination);
+    CHECK(view.scenes[1].patterns[1].triggers[4][9]);
 }
 
 TEST_CASE("Frame area: MIXER, ANALOG FILTER and BPM/QUANTIZE")
@@ -594,6 +650,20 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
 
     shell.dispatch({Turn, Knob1, 1}, ++now); // scene 4
     shell.dispatch({Turn, Knob2, 1}, ++now); // pattern 5
+    const auto triggerWidth = [&] {
+        const auto commands = draw.commands();
+        const auto hit = std::find_if(commands.begin(), commands.end(), [](const gui::DrawCmd& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x == 1130 && c.rect.y == 342 && c.rect.h == 10;
+        });
+        REQUIRE(hit != commands.end());
+        return hit->rect.w;
+    };
+    frame();
+    CHECK(triggerWidth() == 2.5f); // the last trigger on track 8
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(
+        params::ParamId::PlaybackLoop, base::Scope::ofTrack(base::SceneIndex {3}, base::TrackIndex {7}), 1)));
+    frame();
+    CHECK(triggerWidth() == 116.0f); // only the track's loop setting changed
     shell.dispatch({Turn, Knob4, 1}, ++now); // track 6
     shell.dispatch({Press, SelectorPush}, ++now);
     shell.dispatch({Turn, Selector, 2}, ++now); // track 8

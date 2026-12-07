@@ -33,6 +33,18 @@ namespace edit
 {
 class CommandGroup;
 
+struct SceneRevision
+{
+    std::uint64_t scene = 0;
+    std::uint64_t allPatterns = 0;
+    std::array<std::uint64_t, base::kPatterns> patterns {};
+
+    std::uint64_t pattern(std::size_t index) const noexcept
+    {
+        return patterns[index] > allPatterns ? patterns[index] : allPatterns;
+    }
+};
+
 class CommandBus
 {
 public:
@@ -53,7 +65,7 @@ public:
     // +1 per replaceProject(): a part that keeps what belongs to the document (the plug-in host's states) can tell it
     // is another one before observers hear it at the next flush().
     std::uint64_t generation() const noexcept { return generation_; }
-    // Updated synchronously, including undo and redo, so per-scene views can refresh before a flush.
+    // Updated synchronously, including undo and redo, so scene and pattern views can refresh before a flush.
     const auto& sceneRevisions() const noexcept { return sceneRevisions_; }
 
     bool execute(std::unique_ptr<Command> cmd); // false: null, or refused by the guard
@@ -113,7 +125,7 @@ private:
 
     std::unique_ptr<Command> run(Command& cmd);
     void publish(const ChangeSet& changes);
-    void recordDirty(const DirtyChunks& chunks) noexcept;
+    void recordDirty(const DirtyChunks& chunks, const ChangeSet* changes = nullptr) noexcept;
     void record(std::unique_ptr<Command> inverse);
     void closeGroup();
     bool openGroupHasEdits() const noexcept;
@@ -126,7 +138,8 @@ private:
     Guard guard_;
     ChangeSet scratch_, batch_, delivering_;
     DirtyChunks chunks_ {};
-    std::array<std::uint64_t, base::kScenes> sceneRevisions_ {};
+    std::array<SceneRevision, base::kScenes> sceneRevisions_ {};
+    std::uint64_t changeRevision_ = 0;
     std::unique_ptr<CommandGroup> group_;
     std::uint64_t groupStart_ = 0; // the state id before the open group's first edit
     std::vector<std::unique_ptr<Entry>> observers_;

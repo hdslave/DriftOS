@@ -327,6 +327,47 @@ struct FrameState
         return {static_cast<std::uint8_t>(r.action), r.count, r.chance, r.target, r.bars};
     }
 
+    static void refreshPattern(gui::screens::ScenePattern& view, const model::Pattern& pattern)
+    {
+        const int length = std::clamp(pattern.length, 0, base::kStepsPerPattern);
+        view.length = pattern.length;
+        view.follow = followView(pattern.follow);
+        view.hasStoredSteps.reset();
+        view.tracksWithTriggers = 0;
+        bool hasActiveSteps = false;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            view.trackFollow[at(t)] = followView(pattern.trackFollow[at(t)]);
+            base::StepMask bits;
+            const auto& cells = pattern.cells[at(t)];
+            for (int st = 0; st < length; ++st)
+            {
+                const auto trig = cells[at(st)].trig;
+                bits[st] = trig == model::Trig::Full || trig == model::Trig::Half;
+                hasActiveSteps |= trig != model::Trig::Off;
+            }
+            view.triggers[at(t)] = bits;
+            if (bits.any())
+                view.tracksWithTriggers |= static_cast<std::uint16_t>(1u << t);
+        }
+        view.hasContent = view.tracksWithTriggers != 0;
+        if (hasActiveSteps)
+            view.hasStoredSteps = true;
+    }
+
+    static bool hasStoredSteps(gui::screens::ScenePattern& view, const model::Pattern& pattern)
+    {
+        if (! view.hasStoredSteps.has_value())
+        {
+            const int length = std::clamp(pattern.length, 0, base::kStepsPerPattern);
+            view.hasStoredSteps = std::any_of(pattern.cells.begin(), pattern.cells.end(), [length](const auto& cells) {
+                return std::any_of(cells.begin() + length, cells.end(),
+                                   [](const model::StepCell& cell) { return ! cell.empty(); });
+            });
+        }
+        return *view.hasStoredSteps;
+    }
+
     const gui::screens::SceneManagerView* sceneManagerView()
     {
         clipboard();
@@ -336,9 +377,10 @@ struct FrameState
         for (int s = 0; s < base::kScenes; ++s)
         {
             auto& slot = slots[at(s)];
-            if (slot.revision == revisions[at(s)])
+            const auto& revision = revisions[at(s)];
+            if (slot.revision == revision.scene)
                 continue;
-            slot.revision = revisions[at(s)];
+            slot.revision = revision.scene;
             refreshed = true;
             const auto& scene = p.scenes[at(s)];
             slot.name = scene.name;
@@ -356,33 +398,16 @@ struct FrameState
             slot.hasContent = ! slot.name.empty() || slot.loadedTracks != 0;
             for (int pat = 0; pat < base::kPatterns; ++pat)
             {
-                const auto& src = scene.patterns[at(pat)];
                 auto& dst = slot.patterns[at(pat)];
-                const int length = std::clamp(src.length, 0, base::kStepsPerPattern);
-                dst.length = src.length;
-                dst.hasContent = false;
-                dst.follow = followView(src.follow);
-                for (int t = 0; t < base::kTracks; ++t)
+                const auto& pattern = scene.patterns[at(pat)];
+                const auto patternRevision = revision.pattern(at(pat));
+                if (dst.revision != patternRevision)
                 {
-                    dst.trackFollow[at(t)] = followView(src.trackFollow[at(t)]);
-                    base::StepMask bits;
-                    const auto& cells = src.cells[at(t)];
-                    for (int st = 0; st < length; ++st)
-                    {
-                        const auto trig = cells[at(st)].trig;
-                        bits[st] = trig == model::Trig::Full || trig == model::Trig::Half;
-                        slot.hasContent |= trig != model::Trig::Off;
-                    }
-                    if (! slot.hasContent)
-                        slot.hasContent = std::any_of(cells.begin() + length, cells.end(),
-                                                     [](const model::StepCell& cell) { return ! cell.empty(); });
-                    dst.triggers[at(t)] = bits;
-                    if (bits.any())
-                    {
-                        dst.hasContent = true;
-                        slot.tracksWithTriggers |= static_cast<std::uint16_t>(1u << t);
-                    }
+                    refreshPattern(dst, pattern);
+                    dst.revision = patternRevision;
                 }
+                slot.hasContent = slot.hasContent || hasStoredSteps(dst, pattern);
+                slot.tracksWithTriggers |= dst.tracksWithTriggers;
             }
         }
         if (refreshed)

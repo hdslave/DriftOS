@@ -52,17 +52,51 @@ void CommandBus::publish(const ChangeSet& changes)
         return;
     if (hook_)
         hook_(changes, *project_);
-    recordDirty(changes.dirty());
+    recordDirty(changes.dirty(), &changes);
     batch_.merge(changes);
 }
 
-void CommandBus::recordDirty(const DirtyChunks& chunks) noexcept
+void CommandBus::recordDirty(const DirtyChunks& chunks, const ChangeSet* changes) noexcept
 {
     chunks_.merge(chunks);
-    if (chunks.scenes.any())
-        for (std::size_t scene = 0; scene < sceneRevisions_.size(); ++scene)
-            if (chunks.scenes[scene])
-                ++sceneRevisions_[scene];
+    if (! chunks.scenes.any())
+        return;
+    const auto revision = ++changeRevision_;
+    const bool allPatterns = changes == nullptr || changes->touches(Structure::Project);
+    for (std::size_t scene = 0; scene < sceneRevisions_.size(); ++scene)
+        if (chunks.scenes[scene])
+        {
+            auto& r = sceneRevisions_[scene];
+            r.scene = revision;
+            if (allPatterns)
+                r.allPatterns = revision;
+        }
+
+    if (allPatterns)
+        return;
+    for (const auto& change : changes->structural())
+    {
+        if (! change.scope.scene.valid())
+            continue;
+        auto& r = sceneRevisions_[static_cast<std::size_t>(change.scope.scene.value())];
+        switch (change.kind)
+        {
+        case Structure::Scene:
+            r.allPatterns = revision;
+            break;
+        case Structure::Pattern:
+        case Structure::Cells:
+        case Structure::Locks:
+        case Structure::Masks:
+            if (change.pattern.valid())
+                r.patterns[static_cast<std::size_t>(change.pattern.value())] = revision;
+            else
+                r.allPatterns = revision;
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 void CommandBus::record(std::unique_ptr<Command> inverse)
