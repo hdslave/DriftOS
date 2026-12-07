@@ -350,6 +350,28 @@ BENCH(fx_parameq_busy, 16000)
     eqBusy(state, "parameq", 12); // lint-ok: PARAM EQ's four bands of three
 }
 
+// Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
+BENCH(fx_reversereverb_sweep, 12000)
+{
+    const auto* d = ::fx::EffectRegistry::builtin().find("reversereverb");
+    auto effect = d->create();
+    effect->prepare(44100.0, N);
+    const auto ctx = context();
+    const Buffers input;
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.run([&] {
+        const float value = static_cast<float>(++block & 255u) / 255.0f;
+        effect->setParam(0, value);
+        effect->setParam(1, value);
+        effect->setParam(2, value);
+        std::memcpy(l, input.l, sizeof l);
+        std::memcpy(r, input.r, sizeof r);
+        effect->process(l, r, ctx);
+        bench::doNotOptimize(l[0]);
+    });
+}
+
 BENCH(fx_delay_digital_sweep, 6000)
 {
     delaySweep<::fx::InsertDelay>(state, false);

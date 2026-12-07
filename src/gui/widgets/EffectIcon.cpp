@@ -26,6 +26,11 @@ constexpr IconPart kReverb[] = {{K::Disc, {}, 4.5, 12, 1.75},
                                 {K::Arc, {}, 4.5, 12, 6, -48, 48, 0.9f},
                                 {K::Arc, {}, 4.5, 12, 11, -45, 45, 0.6f},
                                 {K::Arc, {}, 4.5, 12, 16, -40, 40, 0.35f}};
+// reverse reverb: the reflections build toward the source
+constexpr IconPart kReverseReverb[] = {{K::Disc, {}, 19.5, 12, 1.75},
+                                       {K::Arc, {}, 19.5, 12, 6, 132, 228, 0.9f},
+                                       {K::Arc, {}, 19.5, 12, 11, 135, 225, 0.6f},
+                                       {K::Arc, {}, 19.5, 12, 16, 140, 220, 0.35f}};
 // chorus: three overlapping voices
 constexpr IconPart kChorus[] = {
     {K::Circle, {}, 8, 12, 5.5}, {K::Circle, {}, 12, 12, 5.5, 0, 0, 0.7f}, {K::Circle, {}, 16, 12, 5.5, 0, 0, 0.45f}};
@@ -125,6 +130,7 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"delay", kDelay},
                               {"delayBus", kDelay},
                               {"reverb", kReverb},
+                              {"reversereverb", kReverseReverb},
                               {"lofi", kLofi},
                               {"distortion", kDistortion},
                               {"compressor", kCompressor},

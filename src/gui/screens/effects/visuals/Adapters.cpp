@@ -106,6 +106,15 @@ void decay(const VisualInputs& in, VisualModel& m) noexcept
     m.damping = in.knob01[3];
 }
 
+// TIME · SHAPE · TONE · — · WIDTH · MIX
+void reverseCurve(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    m.lengthFraction = (80.0f + 1120.0f * in.knob01[0]) / 1200.0f;
+    m.rise = 1.7f + 4.9f * in.knob01[1];
+    m.damping = 1.0f - in.knob01[2];
+}
+
 // RATIO · ATTACK · RELEASE · THRESHOLD · GAIN · MIX; options LOOK AHEAD, PEAK|RMS, SOFT KNEE
 void meters(const VisualInputs& in, VisualModel& m) noexcept
 {
@@ -293,6 +302,8 @@ VisualAdapter visualAdapter(std::string_view kind) noexcept
         return &pingPong;
     if (kind == "decayCurve")
         return &decay;
+    if (kind == "reverseCurve")
+        return &reverseCurve;
     if (kind == "meters")
         return &meters;
     if (kind == "duckEnvelope")
@@ -334,6 +345,8 @@ std::unique_ptr<FxVisual> makeFxVisual(std::string_view kind, RectF zone)
         return makePingPongTaps(zone);
     if (kind == "decayCurve")
         return makeDecayCurve(zone);
+    if (kind == "reverseCurve")
+        return makeDecayCurve(zone, true);
     if (kind == "meters")
         return makeMeters(zone);
     if (kind == "duckEnvelope")
