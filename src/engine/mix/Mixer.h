@@ -46,6 +46,8 @@ struct Hooks // null = no FX; the FX slot bank installs them (virtual per block 
     BusInsert* masterFx = nullptr;             // null = pass-through
     BusInsert* xyFx = nullptr;                 // XY FX (freesp16): after return + monitor, before the fader
     Xfader* xfader = nullptr;            // XFADER (freesp16): per track after its insert, before its fader
+    BusInsert* rackFx = nullptr;         // scene rack's stereo main mix before MASTER
+    BusInsert* sendBFx = nullptr;        // second send return, after the tracks' faders
 };
 
 struct StripParams // per [scene][track]
@@ -58,6 +60,7 @@ struct StripParams // per [scene][track]
     // sounds; the sequencer's steps of the track are skipped while mute / solo would silence it, TriggerRouter)
     bool stopSteps = false;
     bool sendPostFader = false;
+    std::uint8_t sendB = 0;
 
     friend bool operator== (const StripParams&, const StripParams&) = default;
 };
@@ -283,6 +286,7 @@ private:
     std::uint16_t stripOut_ = 0;             // tracks whose post-fader block is valid
     std::uint32_t mainExcluded_ = 0;         // tracks on a direct output: out of the main bus
     std::array<float, kTracks> mainGain_{};  // each track's main-bus share now (1 in, 0 out), ramping to its target
+    std::array<float, kTracks> sendBGain_ {};
     const float* monitorL_ = nullptr;        // input monitor (step 11)
     const float* monitorR_ = nullptr;
     bool trimInMaster_ = true;               // false = the output stage trims

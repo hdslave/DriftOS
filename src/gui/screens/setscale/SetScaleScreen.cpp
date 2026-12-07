@@ -13,6 +13,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/widgets/Button.h"
 #include "gui/widgets/ScaleMap.h"
 
 #include "params/Display.h"
@@ -40,6 +41,7 @@ constexpr ColumnSpec kPadColumn {.label = "PAD", .kind = ColumnSpec::Kind::Integ
 constexpr ColumnSpec kDrumNoteColumn {.label = "MIDI NOTE", .kind = ColumnSpec::Kind::Integer,
                                       .minValue = 0, .maxValue = sc::kDrumOff};
 constexpr StripSpec kDrumStrip {"DRUM MAP", {"midi.drum.pad", "", "midi.drum.note", "", "", ""}};
+constexpr RectF kMapButton {224, 152, 304, 64};
 
 std::string_view drumKey(int pad) noexcept
 {
@@ -76,6 +78,13 @@ public:
             pads.colour = col;
             pads.selectedDegree = pad_;
             pads.drumNotes = notes;
+            const auto* map = h.viewAs<DrumMapView>("midi.drumMap");
+            if (map != nullptr)
+                pads.drumNames = map->names;
+            Button::draw(dl, ctx, kMapButton, {"MAP"});
+            if (map != nullptr && ! map->mapName.empty())
+                dl.text(kMapButton.x, CapMid{kMapButton.bottom() + 28}, Align::Left, TextStyleId::Body,
+                        ctx.palette.text1, map->mapName, 0, {kMapButton.x, kMapButton.right()});
             PadMap::draw(dl, ctx, pads);
             return;
         }
@@ -161,6 +170,8 @@ public:
         }
         if (! drumStrip_ || ! touch::isTouch(event) || event.value != touch::kDown)
             return false;
+        if (contains(kMapButton, touch::x(event), touch::y(event)))
+            return host_->command({"midi.drumMap"});
         const int pad = PadMap::padAt(touch::x(event), touch::y(event));
         if (pad < 0)
             return false;

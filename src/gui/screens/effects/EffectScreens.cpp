@@ -281,7 +281,7 @@ public:
             return activate(0), true;
         if (contains(hitArea(kBypass), x, y))
             return activate(1), true;
-        if (bus && contains(hitArea(kBusPage), x, y))
+        if (legacyBusPage() && contains(hitArea(kBusPage), x, y))
             return activate(2, x), true;
         if (canAssignPlugin() && contains(hitArea(kAssignPlugin), x, y))
             return host_->open("fx.pluginSelect"), true;
@@ -397,6 +397,7 @@ public:
     }
 
 private:
+    bool legacyBusPage() const noexcept { return slot_ == FxSlot::Send || slot_ == FxSlot::Master; }
     const FxPluginView* pluginView() const noexcept { return host_->viewAs<FxPluginView>("fx.plugin"); }
     bool isPlugin() const noexcept { return slot().effect == "plugin"; }
     const FxPluginSlotView& plugin() const noexcept { return fxPluginOf(pluginView(), static_cast<int>(slot_)); }
@@ -408,7 +409,7 @@ private:
     }
     int headerCount() const noexcept // SELECT FX, BYPASS, MASTER | SEND, then the external plug-in's controls
     {
-        int n = fxIsInsert(slot_) ? 2 : 3;
+        int n = legacyBusPage() ? 3 : 2;
         if (isPlugin())
             ++n;
         if (showsPage())
@@ -550,7 +551,7 @@ private:
     }
     Target focusTarget() const noexcept
     {
-        const int header = fxIsInsert(slot_) ? 2 : 3;
+        const int header = legacyBusPage() ? 3 : 2;
         if (focus_ <= 0)
             return Target::SelectFx;
         if (focus_ == 1)
@@ -604,7 +605,7 @@ private:
             glyph::draw(dl, glyph::Kind::Info, 408, 180, 16, p.text2);
             dl.text(440, 189, Align::Left, TextStyleId::Body, p.text2, mixText_.view());
         }
-        if (! fxIsInsert(slot_))
+        if (legacyBusPage())
         {
             SegmentedModel seg;
             seg.items = kBusItems;
@@ -663,7 +664,7 @@ private:
                            static_cast<int>(fxModeName(mode()).size()), fxModeName(mode()).data());
         dl.text(84, 280, Align::Left, TextStyleId::Body, p.text1, bannerText_.view());
         ButtonModel fix;
-        fix.label = slot_ == FxSlot::Send ? "USE SEND" : "USE MASTER";
+        fix.label = base::isFxSend(slot_) ? "USE SEND" : "USE MASTER";
         fix.focused = focus_ >= 0 && focusTarget() == Target::Banner;
         Button::draw(dl, ctx, kBannerButton, fix);
     }
@@ -1147,7 +1148,7 @@ private:
     }
     void activateTarget(Target t)
     {
-        const int base = fxIsInsert(slot_) ? 2 : 3; // then PRESETS and PAGE
+        const int base = legacyBusPage() ? 3 : 2; // then PRESETS and PAGE
         if (t == Target::Presets)
             focus_ = base;
         else if (t == Target::PluginPage)
@@ -1178,8 +1179,8 @@ private:
         if (plugin().pageCount > 1)
             item("NEXT PARAMETER PAGE", Target::PluginPage);
         if (! fxActive(slot_, mode()))
-            item(slot_ == FxSlot::Send ? "USE SEND FX" : "USE MASTER FX", Target::Banner);
-        if (! fxIsInsert(slot_))
+            item(base::isFxSend(slot_) ? "USE SEND FX" : "USE MASTER FX", Target::Banner);
+        if (legacyBusPage())
             item(slot_ == FxSlot::Send ? "EDIT MASTER FX" : "EDIT SEND FX", Target::BusPage);
         item("REMOVE PLUGIN", Target::RemovePlugin); // last: it empties the slot
         menu.onChoose = [this, sceneAtOpen = scene(), trackAtOpen = track(),
@@ -1282,7 +1283,7 @@ private:
                 selectBusPage(slot_ == FxSlot::Send ? FxSlot::Master : FxSlot::Send);
             return;
         case Target::Banner:
-            host_->command({"fx.setMode", scene() - 1, slot_ == FxSlot::Send ? 1 : 2, 0});
+            host_->command({"fx.setMode", scene() - 1, base::isFxSend(slot_) ? 1 : 2, 0});
             return;
         case Target::OptionCell:
         {
@@ -1336,40 +1337,35 @@ std::unique_ptr<Widget> makeEffectPanel(const ScreenSpec& s, const BodyArgs& a)
     if (s.id == "mixer.busFx" && a.host != nullptr) // the page MIXER asked for ("mixer.busPage"), else the last shown
         if (const auto* v = a.host->viewAs<MixerView>("mixer"))
             busPage() = v->busPage != 0 ? FxSlot::Master : FxSlot::Send;
-    const auto slot = s.id == "track.fx3" ? FxSlot::Fx3
-                    : s.id == "track.fx2" ? FxSlot::Fx2
-                    : s.id == "mixer.busFx" ? busPage() : FxSlot::Fx1;
-    return std::make_unique<EffectPanel>(a, slot);
+    if (s.id == "mixer.busFx")
+        return std::make_unique<EffectPanel>(a, busPage());
+    for (int address = 0; address < base::kFxSlotCount; ++address)
+    {
+        const auto slot = static_cast<FxSlot>(address);
+        if (s.id == base::effectSlotPage(slot))
+            return std::make_unique<EffectPanel>(a, slot);
+    }
+    return std::make_unique<EffectPanel>(a, FxSlot::Fx1);
 }
 } // namespace
 
 void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("EffectPanel", &makeEffectPanel);
-    screens.add(ScreenSpec {.id = "track.fx1",
-                            .title = "FX1",
-                            .parent = "track.menu",
-                            .body = BodyTemplate::Full,
-                            .contextBar = ContextBarKind::TrackContext,
-                            .rail = {},
-                            .bodyComponent = "EffectPanel",
-                            .strip = {"FX1", {}}});
-    screens.add(ScreenSpec {.id = "track.fx2",
-                            .title = "FX2",
-                            .parent = "track.menu",
-                            .body = BodyTemplate::Full,
-                            .contextBar = ContextBarKind::TrackContext,
-                            .rail = {},
-                            .bodyComponent = "EffectPanel",
-                            .strip = {"FX2", {}}});
-    screens.add(ScreenSpec {.id = "track.fx3",
-                            .title = "FX3",
-                            .parent = "track.menu",
-                            .body = BodyTemplate::Full,
-                            .contextBar = ContextBarKind::TrackContext,
-                            .rail = {},
-                            .bodyComponent = "EffectPanel",
-                            .strip = {"FX3", {}}});
+    for (int address = 0; address < base::kFxSlotCount; ++address)
+    {
+        const auto slot = static_cast<FxSlot>(address);
+        if (slot == FxSlot::Send || slot == FxSlot::Master)
+            continue;
+        screens.add(ScreenSpec {.id = base::effectSlotPage(slot),
+                                .title = base::effectSlotTab(slot),
+                                .parent = "track.menu",
+                                .body = BodyTemplate::Full,
+                                .contextBar = ContextBarKind::TrackContext,
+                                .rail = {},
+                                .bodyComponent = "EffectPanel",
+                                .strip = {base::effectSlotTab(slot), {}}});
+    }
     screens.add(ScreenSpec {.id = "mixer.busFx",
                             .title = "MASTER/SEND FX",
                             .parent = "mixer",

@@ -40,10 +40,15 @@ std::string_view titleOf(model::EffectType type, std::string_view family) noexce
 
 std::string_view chipOf(int slot) noexcept
 {
-    const auto kind = static_cast<base::FxSlot>(slot);
-    return kind == base::FxSlot::Send ? std::string_view("SEND")
-           : kind == base::FxSlot::Master ? std::string_view("MST")
-                                           : std::string_view{};
+    const auto kind = base::effectScope(static_cast<base::FxSlot>(slot));
+    switch (kind)
+    {
+        case base::FxScope::SendA: return "SEND";
+        case base::FxScope::SendB: return "SEND B";
+        case base::FxScope::Master: return "MST";
+        case base::FxScope::Rack: return "RACK";
+        default: return {};
+    }
 }
 
 model::PresetOrigin originOf(Kind k) noexcept

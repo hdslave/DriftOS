@@ -4,6 +4,7 @@
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -21,6 +22,29 @@ model::SliceSettings& slices(edit::CommandBus& bus, int scene, int track)
         .slices;
 }
 } // namespace
+
+TEST_CASE("AUTO SLICE remaps step locks and keeps colors on the same boundary", "[slice][auto-slice]")
+{
+    edit::CommandBus bus;
+    auto& slice = slices(bus, 0, 0);
+    slice.gridCount = 4;
+    slice.gridStart = 100;
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 0, 3, 500));
+    const edit::StepAt step {base::SceneIndex{0}, base::PatternIndex{0}, base::TrackIndex{0}, 0};
+    REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(step, model::LockSlot::Slice,
+                                                           edit::SetStepLock::Lock{3.0})));
+    const auto& locks = bus.project().scenes[0].patterns[0].locks;
+    const std::array<std::int64_t, 3> starts {100, 215, 345};
+    CHECK(sl::changedSliceLocks(bus.project(), 0, 0, starts, 500) == 1);
+    REQUIRE(sl::applyGrid(bus, 0, 0, starts, 500));
+    CHECK(sl::slicePoints(slice, 500).start(2) == 345);
+    CHECK(sl::colourOverride(slice, 0) == 3);
+    REQUIRE(locks.size() == 1);
+    CHECK(locks[0].value == 2.0);
+    REQUIRE(bus.undo());
+    CHECK(locks[0].value == 3.0);
+    CHECK(sl::slicePoints(slice, 500).start(3) == 400);
+}
 
 TEST_CASE("domain: slice points of a grid with moved and added points", "[domain][slice]")
 {

@@ -33,6 +33,38 @@ constexpr int kChunk = 4096;
 constexpr double kMaxTrackSeconds = 64.0;
 constexpr double kSamplePeak = 0.9885530946569389; // -0.1 dBFS
 
+class TransientDetector
+{
+public:
+    TransientDetector(double rate, Frame first, int sensitivity, std::size_t limit, std::vector<Frame>& cuts)
+        : window_(std::max<Frame>(1, static_cast<Frame>(rate * 0.005))),
+          spacing_(static_cast<Frame>(rate * 0.055)), end_(first + window_),
+          sensitivity_(static_cast<float>(std::clamp(sensitivity, 1, 100)) / 100.0f), limit_(limit), cuts_(cuts)
+    {
+    }
+
+    void frame(Frame at, float magnitude)
+    {
+        peak_ = std::max(peak_, magnitude);
+        if (at + 1 != end_)
+            return;
+        const auto cut = end_ - window_;
+        if (peak_ > (0.13f - sensitivity_ * 0.125f) &&
+            peak_ > envelope_ * (2.8f - sensitivity_ * 1.65f) &&
+            cut - cuts_.back() >= spacing_ && cuts_.size() < limit_)
+            cuts_.push_back(cut);
+        envelope_ = std::max(peak_, envelope_ * 0.9f);
+        peak_ = 0;
+        end_ += window_;
+    }
+
+private:
+    Frame window_, spacing_, end_;
+    float sensitivity_, peak_ = 0, envelope_ = 0;
+    std::size_t limit_;
+    std::vector<Frame>& cuts_;
+};
+
 class Reader
 {
 public:
@@ -166,28 +198,12 @@ base::Result<std::vector<Frame>> cutsOf(lib::ByteSource& source, const lib::Audi
         Reader sourceReader(source, info);
         if (auto opened = sourceReader.open(); ! opened)
             return opened.error();
-        const Frame window = std::max<Frame>(1, static_cast<Frame>(info.sampleRate * 0.005));
-        const Frame spacing = static_cast<Frame>(info.sampleRate * 0.055);
-        const float sensitivity = static_cast<float>(std::clamp(opts.sensitivity, 1, 100)) / 100.0f;
-        float peak = 0.0f, envelope = 0.0f;
+        TransientDetector detector(info.sampleRate, start, opts.sensitivity, kMaxSlices, cuts);
         auto scanned = sourceReader.visit(start, last, progress,
             [&](Frame frame, int n, const float* l, const float* r) {
                 for (int i = 0; i < n; ++i)
-                {
-                    peak = std::max(peak, std::fabs(l[i]));
-                    if (info.channels == 2)
-                        peak = std::max(peak, std::fabs(r[i]));
-                    const auto end = frame + i + 1;
-                    if ((end - start) % window != 0)
-                        continue;
-                    const auto cut = end - window;
-                    if (peak > (0.13f - sensitivity * 0.125f) &&
-                        peak > envelope * (2.8f - sensitivity * 1.65f) &&
-                        cut - cuts.back() >= spacing && cuts.size() < kMaxSlices)
-                        cuts.push_back(cut);
-                    envelope = std::max(peak, envelope * 0.9f);
-                    peak = 0.0f;
-                }
+                    detector.frame(frame + i, info.channels == 2 ? std::max(std::fabs(l[i]), std::fabs(r[i]))
+                                                                  : std::fabs(l[i]));
                 progress.fraction.store(0.45f * static_cast<float>(static_cast<double>(frame + n - start) /
                                                                   static_cast<double>(remaining)), std::memory_order_relaxed);
                 return true;
@@ -432,6 +448,19 @@ base::Result<void> writeRegion(Reader& reader, const lib::AudioFileInfo& info, F
     return written ? stream.close() : written;
 }
 } // namespace
+
+std::vector<std::int64_t> transientStarts(const dsp::SampleBuffer& sample, std::int64_t first, int sensitivity,
+                                           std::size_t maxSlices)
+{
+    if (first < 0 || first >= sample.frames || sample.channels < 1 || maxSlices == 0)
+        return {};
+    std::vector<Frame> cuts {first};
+    TransientDetector detector(sample.sampleRate, first, sensitivity, maxSlices, cuts);
+    const int right = sample.channels > 1 ? 1 : 0;
+    for (auto i = first; i < sample.frames && cuts.size() < maxSlices; ++i)
+        detector.frame(i, std::max(std::fabs(dsp::sampleAt(sample, 0, i)), std::fabs(dsp::sampleAt(sample, right, i))));
+    return cuts;
+}
 
 base::Result<std::vector<double>> parseCuts(std::string_view text)
 {

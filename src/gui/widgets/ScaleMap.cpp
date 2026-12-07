@@ -111,23 +111,28 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
             const int semi = params::display::scales::padSemitones(pd, m.mask, m.keyShift, m.area);
             std::snprintf(lab, sizeof lab, semi > 0 ? "+%d" : "%d", semi);
         }
+        const auto i = static_cast<std::size_t>(pd);
+        const std::string_view drumName = drums && i < m.drumNames.size() && m.drumNotes[i] <= 127
+                                             ? std::string_view(m.drumNames[i]) : std::string_view {};
+        const std::string_view label = drumName.empty() ? std::string_view(lab) : drumName;
+        const TextClip labelClip = drumName.empty() ? TextClip {} : TextClip {c.x + 8, c.right() - 8};
         const float cx = c.x + kCellW / 2, cy = c.y + kCellH / 2;
-        const int degree = first + pd;
+        const int degree = drums ? pd : first + pd;
         if (degree == m.selectedDegree) // the selected key (the manual's 1.6), white
         {
             dl.fill(c, p.text1, tk::radiusM);
-            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, label, 0, labelClip);
         }
         else if (! drums && floorMod(degree, degrees) == 0)
         {
             dl.fill(c, m.colour, tk::radiusM);
-            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, label, 0, labelClip);
         }
         else
         {
             dl.fill(c, p.surface2, tk::radiusM);
             dl.fill(c, theme::withOpacity(m.colour, p.hdslave ? 0.18f : 0.35f), tk::radiusM);
-            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.text1, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.text1, label, 0, labelClip);
         }
         if (! drums && degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption
         {

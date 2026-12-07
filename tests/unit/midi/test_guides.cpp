@@ -25,3 +25,22 @@ TEST_CASE("MIDI guide CSV resolves CC, paired CC, and NRPN addresses", "[midi-gu
     CHECK(c[2].number == 1030);
     CHECK_FALSE(midi::readGuide("parameter_name,cc_msb\nTest,2\n\""));
 }
+
+TEST_CASE("MIDI trigger CSV keeps fixed drum notes and names in file order", "[midi-guide]")
+{
+    const auto map = midi::readTriggers(
+        "\xef\xbb\xbf" "sound_name,note_number_min_value,note_number_max_value,note_number_default_value\r\n"
+        "\"Kick, hard\",0,,\r\n"
+        "Chromatic,20,60,\r\n"
+        "Clap,40,40,127\r\n"
+        "Clap soft,127,127,\r\n"
+        "Invalid,36,,132\r\n");
+    REQUIRE(map);
+    REQUIRE(map.value().size() == 3);
+    CHECK(map.value()[0].name == "Kick, hard");
+    CHECK(map.value()[0].note == 0);
+    CHECK(map.value()[1].note == 127);
+    CHECK(map.value()[2].note == 127);
+    CHECK_FALSE(midi::readTriggers("parameter_name,cc_msb\nKick,2\n"));
+    CHECK_FALSE(midi::readTriggers("sound_name,note_number_default_value\n\"Kick,36\n"));
+}

@@ -14,7 +14,6 @@ namespace engine::fxbank
 namespace
 {
 constexpr int kK = base::kEffectKnobs;
-static_assert(kInsertSlots <= 64, "FxSlotBank::gliding_ holds one bit per insert slot");
 
 float clamp01(float v) noexcept
 {
@@ -30,11 +29,12 @@ FxSlotBank::FxSlotBank()
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         slots_[static_cast<std::size_t>(i)].store(o.get(), std::memory_order_relaxed);
     }
-    for (int i = 0; i < base::kTracks + 2; ++i)
+    constexpr int buses[] {kSendSlot, kMasterSlot, busSlot(base::FxSlot::Rack1), busSlot(base::FxSlot::SendB1)};
+    for (int i = 0; i < base::kTracks + kBusHooks; ++i)
     {
         auto& h = hooks_[static_cast<std::size_t>(i)];
         h.bank = this;
-        h.which = i < base::kTracks ? i : (i == base::kTracks ? kSendSlot : kMasterSlot);
+        h.which = i < base::kTracks ? i : buses[i - base::kTracks];
     }
     ctx_.triggerOffset.fill(-1);
 }
@@ -45,14 +45,17 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
 {
     if (which < base::kTracks)
         bank->processInsert(which, l, r);
-    else if (which == kSendSlot)
+    else if (which == kSendSlot || which == busSlot(base::FxSlot::SendB1))
     {
-        if (! bank->processSend(l, r)) // idle between fillHooks and now: keep the contract (silence)
+        const bool active = which == kSendSlot ? bank->processSend(l, r) : bank->processBus(base::kSendBFxSlots, l, r);
+        if (! active) // idle between fillHooks and now: keep the contract (silence)
         {
             std::memset(l, 0, sizeof(float) * base::kBlockFrames);
             std::memset(r, 0, sizeof(float) * base::kBlockFrames);
         }
     }
+    else if (which == busSlot(base::FxSlot::Rack1))
+        bank->processBus(base::kRackFxSlots, l, r);
     else
         bank->processMaster(l, r);
 }
@@ -63,6 +66,8 @@ void FxSlotBank::fillHooks(mix::Hooks& h) noexcept
         h.insert[static_cast<std::size_t>(t)] = insertIdle(t) ? nullptr : &hooks_[static_cast<std::size_t>(t)];
     h.sendFx = sendIdle() ? nullptr : &hooks_[base::kTracks];
     h.masterFx = masterIdle() ? nullptr : &hooks_[base::kTracks + 1];
+    h.rackFx = busIdle(base::kRackFxSlots) ? nullptr : &hooks_[base::kTracks + 2];
+    h.sendBFx = busIdle(base::kSendBFxSlots) ? nullptr : &hooks_[base::kTracks + 3];
 }
 
 std::uint32_t FxSlotBank::claimTailTracks(BlockBuffers& b) noexcept
@@ -93,7 +98,7 @@ void FxSlotBank::build(const ::fx::EffectRegistry& registry, std::span<const std
             for (const auto& def : set->params)
                 if (def.k >= 0 && def.k < base::kKnobs && ! ::fx::hasSync(def.family) && def.free.span() > 8)
                     insertGlide_[i] = static_cast<std::uint8_t>(insertGlide_[i] | 1u << def.k);
-    gliding_ = 0;
+    gliding_.fill(0);
     for (int k = 0; k < 3; ++k)
     {
         const auto list =
@@ -199,9 +204,7 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
     for (auto& o : owned_)
         if (! o->prepare(sampleRate, maxBlock))
             return false;
-    const auto f = ::fx::flagsFor(mode_);
-    slot(kSendSlot).setDisabled(f.sendDisabled);
-    slot(kMasterSlot).setDisabled(f.masterDisabled);
+    setFxMode(mode_);
     midiMask_ = 0;
     analogControllerSlot_ = -1;
     if (metered_ >= 0)
@@ -237,7 +240,7 @@ void FxSlotBank::stopGlides(int s) noexcept
 {
     state_[static_cast<std::size_t>(s)].glideMask = 0;
     if (s < kInsertSlots)
-        gliding_ &= ~(std::uint64_t {1} << s);
+        setGliding(s, false);
 }
 
 void FxSlotBank::endLocks(int s, int type, std::uint8_t ended) noexcept
@@ -260,7 +263,7 @@ void FxSlotBank::endLocks(int s, int type, std::uint8_t ended) noexcept
             st.glideFrom[k] = now;
             st.glideLeft[k] = static_cast<std::uint8_t>(kGlideBlocks);
             st.glideMask = static_cast<std::uint8_t>(st.glideMask | bit);
-            gliding_ |= std::uint64_t {1} << s;
+            setGliding(s, true);
         }
         else
             st.glideMask = static_cast<std::uint8_t>(st.glideMask & ~bit);
@@ -271,9 +274,10 @@ void FxSlotBank::endLocks(int s, int type, std::uint8_t ended) noexcept
 
 void FxSlotBank::tickGlides() noexcept
 {
-    for (auto left = gliding_; left != 0; left &= left - 1)
+    for (std::size_t word = 0; word < gliding_.size(); ++word)
+    for (auto left = gliding_[word]; left != 0; left &= left - 1)
     {
-        const int s = std::countr_zero(left);
+        const int s = static_cast<int>(word * kGlideWordBits) + std::countr_zero(left);
         auto& st = state_[static_cast<std::size_t>(s)];
         const int t = slot(s).pending();
         if (t < 0)
@@ -289,7 +293,7 @@ void FxSlotBank::tickGlides() noexcept
             push(s, t, k);
         }
         if (st.glideMask == 0)
-            gliding_ &= ~(std::uint64_t {1} << s);
+            setGliding(s, false);
     }
 }
 
@@ -358,6 +362,7 @@ void FxSlotBank::setOption(int s, int type, int which, int v) noexcept
 
 void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
 {
+    insertOrder_ = scene.insertOrder;
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& in = scene.slot[static_cast<std::size_t>(s)];
@@ -496,8 +501,12 @@ void FxSlotBank::setFxMode(::fx::FxMode m) noexcept
 {
     mode_ = m;
     const auto f = ::fx::flagsFor(mode_);
-    slot(kSendSlot).setDisabled(f.sendDisabled);
-    slot(kMasterSlot).setDisabled(f.masterDisabled);
+    for (const auto address : base::kSendAFxSlots)
+        slot(busSlot(address)).setDisabled(f.sendDisabled);
+    for (const auto address : base::kSendBFxSlots)
+        slot(busSlot(address)).setDisabled(f.sendDisabled);
+    for (const auto address : base::kMasterFxSlots)
+        slot(busSlot(address)).setDisabled(f.masterDisabled);
 }
 
 void FxSlotBank::setQuirkProfile(std::uint32_t mask) noexcept
@@ -519,11 +528,12 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         slots_[sa].store(slots_[sb].load(std::memory_order_relaxed), std::memory_order_relaxed);
         slots_[sb].store(pa, std::memory_order_relaxed);
         std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated
-        const bool ga = ((gliding_ >> sa) & 1u) != 0, gb = ((gliding_ >> sb) & 1u) != 0;
-        gliding_ &= ~((std::uint64_t {1} << sa) | (std::uint64_t {1} << sb));
-        gliding_ |= (gb ? std::uint64_t {1} << sa : 0) | (ga ? std::uint64_t {1} << sb : 0);
+        const bool ga = isGliding(static_cast<int>(sa)), gb = isGliding(static_cast<int>(sb));
+        setGliding(static_cast<int>(sa), gb);
+        setGliding(static_cast<int>(sb), ga);
         std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
     }
+    std::swap(insertOrder_[static_cast<std::size_t>(a)], insertOrder_[static_cast<std::size_t>(b)]);
     selectAnalogController();
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
@@ -556,8 +566,7 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
 {
     ++blockIndex_;
     triggerFlash_ = ctx.triggerMask;
-    if (gliding_ != 0)
-        tickGlides();
+    tickGlides();
     if (startedThisBlock)
         onTransportStart();
     if (ctx.midiTrackMask != midiMask_) // FX-002: the inserts of a MIDI track are disabled
@@ -584,13 +593,11 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
     f.blockIndex = blockIndex_;
     f.meteredSlot = static_cast<std::int8_t>(metered_);
     f.triggerFlash = triggerFlash_;
-    f.runningMask = 0;
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& p = slot(s);
         f.current[static_cast<std::size_t>(s)] = static_cast<std::int8_t>(p.current());
-        if (! p.idle())
-            f.runningMask |= std::uint64_t{1} << s;
+        f.running[static_cast<std::size_t>(s)] = ! p.idle();
     }
     if (metered_ >= 0)
     {

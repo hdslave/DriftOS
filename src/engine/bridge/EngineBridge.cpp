@@ -119,11 +119,11 @@ bool EngineBridge::installRaw(InstallKind kind, int scene, int index, const void
     return false;
 }
 
-bool EngineBridge::installSample(int scene, int track, const dsp::SampleBuffer* buffer) noexcept
+bool EngineBridge::installSample(int scene, int track, const dsp::SampleBuffer* buffer, bool keepVoice) noexcept
 {
     if (buffer != nullptr)
         dsp::retain(buffer);
-    return installRaw(InstallKind::Sample, scene, track, buffer, nullptr);
+    return installRaw(keepVoice ? InstallKind::LiveSample : InstallKind::Sample, scene, track, buffer, nullptr);
 }
 
 bool EngineBridge::installTrackExchange(std::unique_ptr<TrackExchange> exchange) noexcept
@@ -234,7 +234,7 @@ void EngineBridge::freeMsg(const EngineMsg& m) noexcept
 {
     if (const auto* i = std::get_if<InstallMsg>(&m))
     {
-        if (i->kind == InstallKind::Sample || i->kind == InstallKind::Preview)
+        if (i->kind == InstallKind::Sample || i->kind == InstallKind::LiveSample || i->kind == InstallKind::Preview)
         {
             if (i->object != nullptr)
                 dsp::release(static_cast<const dsp::SampleBuffer*>(i->object));
@@ -396,13 +396,14 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             return true;
         }
         case InstallKind::Sample:
+        case InstallKind::LiveSample:
             if (! validScene(s) || i < 0 || i >= kTracks)
             {
                 if (m.object != nullptr)
                     dsp::release(static_cast<const dsp::SampleBuffer*>(m.object));
                 return true;
             }
-            e.setSample(s, i, static_cast<const dsp::SampleBuffer*>(m.object)); // adopts the poster's reference
+            e.setSample(s, i, static_cast<const dsp::SampleBuffer*>(m.object), m.kind == InstallKind::LiveSample);
             return true;
         case InstallKind::Preview:
         {
@@ -687,10 +688,11 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::LiveMode: smp.live().setMode(m.flag); break;
         case ControlId::LiveArm: smp.live().arm(m.a, m.b); break;
         case ControlId::LiveDisarm: smp.live().disarm(); break;
+        case ControlId::LiveOverdub: smp.overdub(m.flag, m.a, m.b); break;
         case ControlId::LiveLength: smp.live().setLengthIndex(v); break;
         case ControlId::LiveLoopAfterRec: smp.live().setLoopAfterRec(m.flag); break;
         case ControlId::LiveNudge: smp.live().setNudge(v); break;
-        case ControlId::LiveTakeReady: smp.live().takeReady(m.a, static_cast<std::uint32_t>(m.value)); break;
+        case ControlId::LiveTakeReady: smp.live().takeReady(m.a, static_cast<std::uint32_t>(m.value), m.flag); break;
         case ControlId::LiveUnload: smp.live().unload(m.a); break;
         case ControlId::Xy:
             if (m.a < static_cast<int>(fxbank::XyField::Count))

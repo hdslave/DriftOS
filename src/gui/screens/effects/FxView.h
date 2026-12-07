@@ -37,8 +37,9 @@ constexpr std::string_view fxTab(FxSlot s) noexcept
 }
 constexpr std::string_view fxShiftTab(FxSlot s) noexcept
 {
-    constexpr std::string_view tabs[] = {"FX1 · SHIFT", "FX2 · SHIFT", "SEND FX · SHIFT", "MASTER FX · SHIFT", "FX3 · SHIFT"};
-    return tabs[static_cast<std::size_t>(s)];
+    constexpr std::string_view tabs[] = {"FX1 · SHIFT", "FX2 · SHIFT", "SEND FX · SHIFT", "MASTER FX · SHIFT",
+                                          "FX3 · SHIFT", "FX4 · SHIFT", "FX5 · SHIFT", "FX6 · SHIFT"};
+    return static_cast<std::size_t>(s) < std::size(tabs) ? tabs[static_cast<std::size_t>(s)] : "DEVICE · SHIFT";
 }
 // v1's NONE id; an empty id means the same (FX-091: a fresh slot is Off).
 constexpr bool fxIsNone(std::string_view id) noexcept
@@ -59,7 +60,9 @@ constexpr bool fxIsInsert(FxSlot s) noexcept
 }
 constexpr bool fxActive(FxSlot s, FxMode m) noexcept // the slot runs in FX mode m
 {
-    return fxIsInsert(s) || m == FxMode::Both || (s == FxSlot::Send) == (m == FxMode::Send);
+    const auto scope = base::effectScope(s);
+    return fxIsInsert(s) || scope == base::FxScope::Rack || m == FxMode::Both ||
+           base::isFxSend(s) == (m == FxMode::Send);
 }
 constexpr std::string_view fxModeName(FxMode m) noexcept
 {

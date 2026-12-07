@@ -160,7 +160,7 @@ constexpr Card kPlayback {"playback", "PLAYBACK", Thumb::Wave, "track.playback",
 constexpr Card kAmp {"ampEnvelope", "AMP ENVELOPE", Thumb::Envelope, "track.ampEnvelope", &kAmpStrip};
 constexpr Card kFx1 {"fx1", "FX1 : NONE", Thumb::Effect, "track.fx1", nullptr};
 constexpr Card kFx2 {"fx2", "FX2 : NONE", Thumb::Effect, "track.fx2", nullptr};
-constexpr Card kFx3 {"fx3", "FX3 : NONE", Thumb::Effect, "track.fx3", nullptr};
+constexpr Card kDeviceRack {"deviceRack", "DEVICE RACK", Thumb::None, "fx.rack", nullptr};
 constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
 constexpr Card kMidiMixer {"mixer", "MIDI MIXER", Thumb::Mixer, "mixer", &kMidiMixStrip};
 constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
@@ -175,7 +175,7 @@ constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Keys, "track.plugin", 
 constexpr int kModes = 5;
 constexpr Chain kChains[kModes] = {
     // Sample
-    {{kPlayback, kAmp, kFx1, kFx2, kFx3, kMixer, kLfo},
+    {{kPlayback, kAmp, kFx1, kFx2, kDeviceRack, kMixer, kLfo},
      0b11111,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
@@ -193,7 +193,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
     // Thru
-    {{kNoCard, kNoCard, kFx1, kFx2, kFx3, kMixer, kLfo},
+    {{kNoCard, kNoCard, kFx1, kFx2, kDeviceRack, kMixer, kLfo},
      0b11100,
      false,
      {Action {AK::Value, "SOURCE", popups::kSourcePopup, "LINE IN", &kSourceStrip, "track.input"}, Action {},
@@ -212,7 +212,7 @@ constexpr Chain kChains[kModes] = {
     // Plugin (a CLAP instrument, PR #16): its sound runs through FX1 → FX2 → MIXER. PRESETS (PR #16's second slot)
     // opens the plug-in's presets, OPEN UI its page. NOTE, the last card, opens the notes its steps play (NOTE,
     // NOTE2–4, LENGTH: the MIDI NOTE screen); the cards before it keep their places.
-    {{kPlugin, kFx1, kFx2, kFx3, kMixer, kLfo, kNote},
+    {{kPlugin, kFx1, kFx2, kDeviceRack, kMixer, kLfo, kNote},
      0b1111,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
@@ -630,6 +630,11 @@ private:
                                         : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (opens == "track.plugin" && ! holdsPlugin())
             opens = "plugin.select"; // nothing to show yet: the list
+        if (opens == "fx.rack")
+        {
+            host_->command({opens});
+            return;
+        }
         if (! opens.empty() && host_->open(opens))
             s_returnFocus = i; // BACK returns with the focus on this module
     }

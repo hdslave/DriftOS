@@ -55,6 +55,12 @@ public:
     // preview voice).
     services::library::SampleLibrary& library() noexcept { return *browser_; }
     services::library::PreviewService& preview() noexcept { return *preview_; }
+    void keepLiveVoiceFor(int scene, int track, std::string path)
+    {
+        liveScene_ = scene;
+        liveTrack_ = track;
+        liveReplacement_ = std::move(path);
+    }
 
 private:
     void installSlices(int scene, int track);
@@ -69,6 +75,8 @@ private:
     std::unique_ptr<services::library::PreviewService> preview_;
     EngineHost* engine_ = nullptr;
     int exchangeHook_ = 0;
+    int liveScene_ = -1, liveTrack_ = -1;
+    std::string liveReplacement_;
     // Per scene × track (scene · kTracks + track): the slice settings of the last sync and the table last installed.
     std::vector<model::SliceSettings> sliceSettings_;
     std::vector<model::slice::SliceTable> slicesSent_;

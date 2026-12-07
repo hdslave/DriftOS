@@ -133,6 +133,8 @@ public:
             st.disabled = v.frames <= 0 || ! v.canAdd;
         else if (index == 1)
             st.disabled = ! deletable(v, v.selected);
+        else if (index == 3)
+            st.disabled = v.frames <= 0;
     }
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
@@ -162,6 +164,8 @@ public:
             host_->open("slice.grid"); // GRID SLICE: 2 … 64 (the popup asks before discarding edited points, UI-296)
             return true;
         }
+        if (index == 3)
+            return host_->command({"slice.auto", v.track});
         return false;
     }
 
@@ -442,7 +446,8 @@ std::unique_ptr<Widget> makeSliceEditor(const ScreenSpec&, const BodyArgs& a)
 
 constexpr RailItemSpec kSliceRail[] = {{RailItemSpec::Kind::Button, "ADD SLICE"},
                                        {RailItemSpec::Kind::Button, "DELETE SLICE"},
-                                       {RailItemSpec::Kind::Button, "GRID SLICE"}};
+                                       {RailItemSpec::Kind::Button, "GRID SLICE"},
+                                       {RailItemSpec::Kind::Button, "AUTO SLICE"}};
 } // namespace
 
 void registerSetSlice(ScreenRegistry& screens, BodyRegistry& bodies)

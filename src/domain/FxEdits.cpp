@@ -165,7 +165,23 @@ std::uint8_t fxSlotBit(int slot) noexcept
     const auto kind = static_cast<base::FxSlot>(slot);
     if (base::insertFxUnit(kind) >= 0)
         return fx::kSlotInsert;
-    return kind == base::FxSlot::Send ? fx::kSlotSend : fx::kSlotMaster;
+    return base::isFxSend(kind) ? fx::kSlotSend : fx::kSlotMaster;
+}
+
+bool moveFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int direction)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks ||
+        unit < 0 || unit >= base::kInsertsPerTrack || (direction != -1 && direction != 1))
+        return false;
+    const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    auto order = base::validInsertOrder(t.insertOrder);
+    const auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
+    const auto pos = static_cast<int>(from - order.begin());
+    const int to = pos + direction;
+    if (to < 0 || to >= base::kInsertsPerTrack)
+        return false;
+    std::swap(*from, order[static_cast<std::size_t>(to)]);
+    return bus.execute(edit::makeSetValue("MOVE DEVICE", insertOrderValue(scene, track), order, edit::Coalesce::No));
 }
 
 const model::EffectSlot& fxSlotOf(const model::Project& p, int slot, int scene, int track) noexcept
@@ -370,7 +386,7 @@ int fxEngineSlot(int slot, int track) noexcept
     const int unit = base::insertFxUnit(kind);
     if (unit >= 0)
         return engine::fxbank::insertSlot(track & (base::kTracks - 1), unit);
-    return kind == base::FxSlot::Send ? engine::fxbank::kSendSlot : engine::fxbank::kMasterSlot;
+    return engine::fxbank::busSlot(kind);
 }
 
 void fxSlotOfEngine(int engineSlot, int& slot, int& track) noexcept
@@ -381,7 +397,7 @@ void fxSlotOfEngine(int engineSlot, int& slot, int& track) noexcept
         track = engineSlot / engine::fxbank::kInsertUnits;
         return;
     }
-    slot = engineSlot == engine::fxbank::kSendSlot ? 2 : 3;
+    slot = static_cast<int>(engine::fxbank::busAddress(engineSlot));
     track = 0;
 }
 } // namespace domain

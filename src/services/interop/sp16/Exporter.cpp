@@ -362,8 +362,14 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         auto& fx = out.insertFx[k] ? *out.insertFx[k] : out.insertFx[k].emplace();
         effectToIr(c, in.insertFx[k], fx, path + kArrow + "FX" + std::to_string(k + 1), true);
     }
-    if (in.insertFx.back().type != model::EffectType::Off)
-        c.lost(path + kArrow + "FX3", "active insert", "", "stock projects have two insert slots", As);
+    for (std::size_t k = out.insertFx.size(); k < in.insertFx.size(); ++k)
+        if (in.insertFx[k].type != model::EffectType::Off)
+            c.lost(path + kArrow + "FX" + std::to_string(k + 1), "active insert", "",
+                   "stock projects have two insert slots", As);
+    if (base::validInsertOrder(in.insertOrder) != base::kDefaultInsertOrder)
+        c.lost(path + kArrow + "Device order", "custom order", "", "device order uses the native sidecar", As);
+    if (in.sendB != 0)
+        c.lost(path + kArrow + "SEND B", "active send", "", "SEND B uses the native sidecar", As);
     auto& sd = out.send ? *out.send : out.send.emplace();
     sd.channel = in.send.channel;
     sd.amount = in.send.amount;

@@ -41,6 +41,7 @@ struct SamplingView
     int liveTrack = -1;
     bool liveUnsaved = false;
     bool liveCanNormalize = false;
+    bool liveCanOverdub = false, overdubActive = false, overdubBuilding = false, liveCanUndoLayer = false;
     double bpm = 120, ppq = 0;
     bool playing = false;
     std::array<float, kSamplingSettings> settings = kSamplingDefaults;

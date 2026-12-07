@@ -79,12 +79,16 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
 {
     for (std::size_t i = 0; i < ir::kStockInserts; ++i)
         copyEffectExtras(from.insertFx[i], to.insertFx[i], false);
-    if (from.insertFx.back().type != EffectType::Off)
+    for (std::size_t i = ir::kStockInserts; i < from.insertFx.size(); ++i)
     {
-        to.insertFx.back() = from.insertFx.back();
-        if (to.insertFx.back().type == EffectType::Plugin)
-            to.insertFx.back().plugin.state.clear();
+        if (from.insertFx[i].type == EffectType::Off)
+            continue;
+        to.insertFx[i] = from.insertFx[i];
+        if (to.insertFx[i].type == EffectType::Plugin)
+            to.insertFx[i].plugin.state.clear();
     }
+    to.insertOrder = base::validInsertOrder(from.insertOrder);
+    to.sendB = from.sendB;
     if (! from.name.empty())
         to.name = from.name;
     if (from.send.postFader)
@@ -124,6 +128,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     to.midi.cc3Bypass = from.midi.cc3Bypass;
     to.midi.cc4Bypass = from.midi.cc4Bypass;
     to.midiScale.drumNotes = from.midiScale.drumNotes;
+    to.midiScale.drumMapName = from.midiScale.drumMapName;
+    to.midiScale.drumNames = from.midiScale.drumNames;
     if (from.midiScale.type == model::scales::kDrumMap)
         to.midiScale.type = from.midiScale.type;
     // TIME STRETCH GRAIN and WAVE: the stock file says Off; the mode and its knobs live here.
@@ -143,7 +149,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
 bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
 {
     return s == model::LockSlot::LfoPhase || s == model::LockSlot::Loop || s == model::LockSlot::TriggerMode ||
-           (s >= model::LockSlot::Fx3P1 && s <= model::LockSlot::Fx3P6) ||
+           model::fxLockUnit(s) >= static_cast<int>(ir::kStockInserts) ||
            (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread) ||
            (s >= model::LockSlot::WavePosition && s <= model::LockSlot::WaveTone);
 }
@@ -225,6 +231,16 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
 {
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
+    const auto copyDevices = [](const auto& source, auto& destination) {
+        destination = source;
+        for (auto& device : destination)
+            if (device.type == EffectType::Plugin)
+                device.plugin.state.clear();
+    };
+    copyDevices(from.rackFx, to.rackFx);
+    copyDevices(from.sendFxExtra, to.sendFxExtra);
+    copyDevices(from.sendBFx, to.sendBFx);
+    copyDevices(from.masterFxExtra, to.masterFxExtra);
     for (std::size_t i = 0; i < from.tracks.size(); ++i)
         copyTrackExtras(from.tracks[i], to.tracks[i], parts);
     for (std::size_t i = 0; i < from.patterns.size(); ++i)

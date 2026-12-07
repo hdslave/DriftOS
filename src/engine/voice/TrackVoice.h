@@ -68,7 +68,7 @@ public:
     void prepare(double sampleRate, int maxBlock);
 
     // ---- audio thread, block start ----
-    void setSample(const SampleBuffer*) noexcept; // retains the new buffer, releases the old one
+    void setSample(const SampleBuffer*, bool keepVoice = false) noexcept; // the sounding head owns its own buffer
     // Track exchange (SampleInstrument::exchange): the two voices swap everything they play and hold, references
     // included (nothing is retained or released); each keeps its stretcher lane (StretcherBank::exchangeLanes).
     void exchange(TrackVoice& o) noexcept;

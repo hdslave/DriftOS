@@ -3,6 +3,7 @@
 #include "domain/ModelSlots.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
 
@@ -340,5 +341,82 @@ bool setSliceColour(edit::CommandBus& bus, int scene, int track, int slice, int 
     next.colours[static_cast<std::size_t>(slice)] = colour;
     trimColours(next);
     return commit(bus, scene, track, std::move(next), "SLICE COLOR", edit::Coalesce::No);
+}
+
+namespace
+{
+template <class Changed>
+void remappedLocks(const model::Project& project, int scene, int track, const SlicePoints& old,
+                   std::span<const std::int64_t> starts, Changed changed)
+{
+    if (starts.empty() || old.count == 0)
+        return;
+    const auto& patterns = project.scenes[static_cast<std::size_t>(scene)].patterns;
+    for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        for (const auto& lock : patterns[static_cast<std::size_t>(pattern)].locks)
+        {
+            if (lock.track != track || lock.slot != model::LockSlot::Slice || ! std::isfinite(lock.value) ||
+                lock.value < 0 || lock.value >= old.count)
+                continue;
+            const auto frame = old.start(static_cast<int>(lock.value));
+            const auto after = std::upper_bound(starts.begin(), starts.end(), frame);
+            const auto next = std::max<std::ptrdiff_t>(0, after - starts.begin() - 1);
+            if (static_cast<double>(next) != lock.value || starts[static_cast<std::size_t>(next)] != frame)
+                changed(pattern, lock, static_cast<double>(next));
+        }
+}
+} // namespace
+
+int changedSliceLocks(const model::Project& project, int scene, int track, std::span<const std::int64_t> starts,
+                      std::int64_t frames)
+{
+    int count = 0;
+    remappedLocks(project, scene, track, slicePoints(settingsOf(project, scene, track), frames), starts,
+                  [&](int, const model::StepLock&, double) { ++count; });
+    return count;
+}
+
+bool applyGrid(edit::CommandBus& bus, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames)
+{
+    if (starts.empty() || starts.size() > static_cast<std::size_t>(kMaxSlices) || starts.front() < 0 ||
+        starts.back() >= frames || std::adjacent_find(starts.begin(), starts.end(), std::greater_equal<>{}) != starts.end())
+        return false;
+    const auto& before = settingsOf(bus.project(), scene, track);
+    const auto old = slicePoints(before, frames);
+    auto next = before;
+    next.gridStart = starts.front();
+    next.gridCount = static_cast<int>(starts.size());
+    next.grids.clear();
+    next.colours.assign(starts.size(), -1);
+    for (int i = 0; i < next.gridCount; ++i)
+    {
+        const auto frame = starts[static_cast<std::size_t>(i)];
+        if (frameOnGrid(next, i, next.gridCount, frames) != frame)
+        {
+            next.grids.push_back(i);
+            next.grids.push_back(frame);
+        }
+    }
+    for (int i = 0; i < old.count; ++i)
+    {
+        const auto at = std::lower_bound(starts.begin(), starts.end(), old.start(i));
+        if (at != starts.end() && *at == old.start(i))
+            next.colours[static_cast<std::size_t>(at - starts.begin())] = colourOverride(before, i);
+    }
+    trimColours(next);
+    updateArea(next, next.padOffset.value_or(next.windowOffset), next.gridCount);
+    if (next == before)
+        return false;
+    auto group = std::make_unique<edit::CommandGroup>("AUTO SLICE");
+    group->add(edit::makeSetValue("AUTO SLICE", sliceValue(scene, track), std::move(next), edit::Coalesce::No));
+    remappedLocks(bus.project(), scene, track, old, starts, [&](int pattern, const model::StepLock& lock, double mapped) {
+        if (mapped != lock.value)
+        {
+            const edit::StepAt at {base::SceneIndex{scene}, base::PatternIndex{pattern}, base::TrackIndex{track}, lock.step};
+            group->add(std::make_unique<edit::SetStepLock>(at, lock.slot, edit::SetStepLock::Lock{mapped, lock.change},
+                                                           edit::Coalesce::No));
+        }
+    });
+    return bus.execute(std::move(group));
 }
 } // namespace domain::slice

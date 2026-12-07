@@ -179,13 +179,17 @@ enum class LockSlot : std::uint8_t
     WaveDetune,
     WaveTone,
     Probability, // the step's chance to play, 0–100 % (a lock only; the track's default is seq.probability)
+    Fx4P1, Fx4P2, Fx4P3, Fx4P4, Fx4P5, Fx4P6,
+    Fx5P1, Fx5P2, Fx5P3, Fx5P4, Fx5P5, Fx5P6,
+    Fx6P1, Fx6P2, Fx6P3, Fx6P4, Fx6P5, Fx6P6,
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
 
 constexpr LockSlot fxLockSlot(int unit, int knob) noexcept
 {
-    constexpr LockSlot first[] = {LockSlot::Fx1P1, LockSlot::Fx2P1, LockSlot::Fx3P1};
+    constexpr LockSlot first[] = {LockSlot::Fx1P1, LockSlot::Fx2P1, LockSlot::Fx3P1,
+                                  LockSlot::Fx4P1, LockSlot::Fx5P1, LockSlot::Fx6P1};
     return static_cast<LockSlot>(static_cast<int>(first[unit]) + knob);
 }
 

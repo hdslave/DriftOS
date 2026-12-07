@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace dsp
 {
@@ -32,6 +33,7 @@ class CommandBus;
 }
 namespace model
 {
+struct Project;
 struct SliceSettings;
 }
 
@@ -108,4 +110,7 @@ bool setArea(edit::CommandBus&, int scene, int track, int area, std::int64_t fra
 int colourOverride(const model::SliceSettings&, int slice) noexcept;
 int sliceColour(const model::SliceSettings&, int slice) noexcept;
 bool setSliceColour(edit::CommandBus&, int scene, int track, int slice, int colour, std::int64_t frames);
+int changedSliceLocks(const model::Project&, int scene, int track, std::span<const std::int64_t> starts,
+                      std::int64_t frames);
+bool applyGrid(edit::CommandBus&, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames);
 } // namespace domain::slice

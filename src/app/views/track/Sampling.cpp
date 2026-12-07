@@ -83,6 +83,11 @@ struct LiveVersion
     fs::path file; // the recording made by this take, independent of a deduplicated model reference
 };
 
+struct OverdubLayer
+{
+    std::string previous, result;
+};
+
 struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 {
     explicit SamplingPart(Shared& s) : sh(s) {}
@@ -106,6 +111,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     bool editing = false;
     std::string liveSample;       // the live take's sample id once on its track ("" = not yet)
     std::vector<LiveVersion> liveVersions;
+    std::vector<OverdubLayer> overdubLayers;
+    std::uint32_t builtOverdubSeq = 0;
+    std::uint64_t overdubTicket = 0;
+    bool overdubBuilding = false;
     std::int64_t liveLength = 0, liveMargin = 0;
     model::Playback livePlayback; // its track before the take (UNLOAD)
     model::SliceSettings liveSlices;
@@ -224,6 +233,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // finished take not built yet.
     bool pendingAt(int scene, int track) const
     {
+        if (liveScene == scene && liveTrack == track && (overdubBuilding || overdubActive()))
+            return true;
         if (armRequested && armScene == scene && armTrack == track)
             return true;
         if (hub == nullptr)
@@ -298,6 +309,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     }
     void forgetLive()
     {
+        ++overdubTicket;
+        overdubBuilding = false;
+        overdubLayers.clear();
         liveTrack = -1;
         liveUnsaved = false;
         liveSample.clear();
@@ -329,17 +343,20 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // `frames` frames from `fetch(at, n, l, r)` (false = lost) → a 16-bit WAV of `channels` (1: the left side) at
     // `file`, written as a part file and renamed. False = failed (nothing left behind).
     template <class Fetch>
-    static bool writeWav(const fs::path& file, double rate, int channels, std::int64_t frames, Fetch&& fetch)
+    static bool writeWav(const fs::path& file, double rate, int channels, std::int64_t frames, Fetch&& fetch,
+                         std::optional<platform::shared::WavSampleFormat> precise = {})
     {
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);
         auto part = file;
         part += ".part";
         platform::shared::WavWriter w;
-        if (frames <= 0 || ! w.open(part.string(), static_cast<int>(rate), channels, platform::shared::WavSampleFormat::Pcm16))
+        if (frames <= 0 || ! w.open(part.string(), static_cast<int>(rate), channels,
+                                     precise.value_or(platform::shared::WavSampleFormat::Pcm16)))
             return false;
         std::vector<float> l(kChunk), r(kChunk);
-        std::vector<std::int16_t> out(static_cast<std::size_t>(kChunk * channels));
+        std::vector<float> exact(precise ? static_cast<std::size_t>(kChunk * channels) : 0);
+        std::vector<std::int16_t> out(precise ? 0 : static_cast<std::size_t>(kChunk * channels));
         const auto pcm = [](float x) {
             return static_cast<std::int16_t>(std::lround(std::clamp(x, -1.0f, 1.0f) * 32767.0f));
         };
@@ -348,6 +365,17 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         {
             const int n = static_cast<int>(std::min<std::int64_t>(kChunk, frames - at));
             ok = fetch(at, n, l.data(), r.data());
+            if (precise)
+            {
+                for (int i = 0; ok && i < n; ++i)
+                {
+                    exact[static_cast<std::size_t>(i * channels)] = l[static_cast<std::size_t>(i)];
+                    if (channels > 1)
+                        exact[static_cast<std::size_t>(i * channels + 1)] = r[static_cast<std::size_t>(i)];
+                }
+                ok = ok && w.write(std::span<const float>(exact.data(), static_cast<std::size_t>(n * channels)));
+                continue;
+            }
             for (int i = 0; ok && i < n; ++i)
             {
                 out[static_cast<std::size_t>(i * channels)] = pcm(l[static_cast<std::size_t>(i)]);
@@ -407,6 +435,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (live)
         {
             liveVersions.clear();
+            overdubLayers.clear();
             refreshLiveLoop = false;
             livePlayback = t.playback;
             liveSlices = t.slices;
@@ -471,7 +500,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         FadeIn,
         FadeOut,
         ZeroSnap,
-        Trim
+        Trim,
+        AutoTrim,
+        Reverse
     };
 
     static std::string safeName(std::string_view name)
@@ -505,7 +536,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 
     bool normalizeLive()
     {
-        if (normalizing || liveTrack < 0 || liveSample.empty() || sh.ctx.samples == nullptr ||
+        if (normalizing || overdubBuilding || overdubActive() || liveTrack < 0 || liveSample.empty() || sh.ctx.samples == nullptr ||
             ! plays(liveScene, liveTrack, liveSample))
             return false;
 
@@ -606,7 +637,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return true;
     }
 
-    bool edit(int scene, int track, Edit op, std::string_view name = {}, bool replace = false)
+    bool edit(int scene, int track, Edit op, std::string_view name = {}, bool replace = false, int thresholdDb = -48)
     {
         if (editing)
             return false;
@@ -651,8 +682,12 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 sh.toast("The selection already covers the whole sample");
                 return false;
             }
-            return trim(scene, track, lib::SampleHandle::retain(b), start, length, dir);
+            return writeFileEdit(scene, track, lib::SampleHandle::retain(b), start, length, dir, Edit::Trim);
         }
+        if (op == Edit::Reverse)
+            return writeFileEdit(scene, track, lib::SampleHandle::retain(b), start, length, dir, Edit::Reverse);
+        if (op == Edit::AutoTrim)
+            return autoTrim(scene, track, lib::SampleHandle::retain(b), start, length, dir, thresholdDb);
         std::string stem;
         if (const auto* ref = sh.project().sample(tr.playback.sample))
             stem = safeName(! ref->name.empty() ? ref->name : fs::path(ref->path).stem().string());
@@ -727,60 +762,151 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return true;
     }
 
-    bool trim(int scene, int track, lib::SampleHandle sample, std::int64_t start, std::int64_t length,
-              const fs::path& dir)
+    bool autoTrim(int scene, int track, lib::SampleHandle sample, std::int64_t start, std::int64_t length,
+                  const fs::path& dir, int thresholdDb)
+    {
+        const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        const auto playback = tr.playback;
+        const auto generation = sh.bus().generation();
+        struct Region { std::int64_t first = 0, last = 0; };
+        auto region = std::make_shared<Region>();
+        editing = true;
+        sh.ctx.samples->workers().run(
+            [sample, start, length, thresholdDb, region] {
+                const auto& source = *sample.get();
+                const auto threshold = static_cast<float>(std::pow(10.0, std::clamp(thresholdDb, -90, -12) / 20.0));
+                const auto audible = [&](std::int64_t frame) {
+                    return std::max(std::abs(dsp::sampleAt(source, 0, frame)),
+                                    std::abs(dsp::sampleAt(source, source.channels - 1, frame))) > threshold;
+                };
+                auto first = start, last = start + length;
+                while (first < last && ! audible(first))
+                    ++first;
+                while (last > first && ! audible(last - 1))
+                    --last;
+                if (first == last)
+                    return;
+                const int window = domain::slice::windowFrames(source);
+                if (first > start)
+                    first = std::clamp(domain::slice::nearestZeroCrossing(source, first, window), start, first);
+                if (last < start + length)
+                    last = std::clamp(domain::slice::nearestZeroCrossing(source, last, window), last, start + length);
+                *region = {first, last};
+            },
+            [weak = weak_from_this(), sample, region, dir, playback, generation, scene, track, start, length] {
+                const auto owner = weak.lock();
+                if (! owner)
+                    return;
+                owner->editing = false;
+                if (! owner->canApplyFileEdit(scene, track, generation, playback) || owner->sh.ctx.host == nullptr ||
+                    owner->sh.ctx.host->current().id != "sampling.edit")
+                    return;
+                if (region->last <= region->first)
+                {
+                    owner->sh.toast("No audio above the trim threshold");
+                    return;
+                }
+                if (region->first == start && region->last == start + length)
+                {
+                    owner->sh.toast("No quiet ends to trim");
+                    return;
+                }
+                gui::MessageRequest request;
+                request.title = "AUTO TRIM";
+                request.lines.push_back("Keep frames " + std::to_string(region->first) + " through " +
+                                        std::to_string(region->last - 1) + " in a new copy?");
+                request.buttons = {{"CANCEL"}, {"TRIM", gui::ButtonStyle::Primary}};
+                request.onResult = [weak, sample, region, dir, playback, generation, scene, track](int button) {
+                    if (const auto part = weak.lock(); button == 1 && part && ! part->editing &&
+                        part->canApplyFileEdit(scene, track, generation, playback))
+                        part->writeFileEdit(scene, track, sample, region->first, region->last - region->first,
+                                            dir, Edit::AutoTrim);
+                };
+                owner->sh.ctx.host->showMessage(std::move(request));
+            });
+        return true;
+    }
+
+    bool canApplyFileEdit(int scene, int track, std::uint64_t generation, const model::Playback& playback) const
+    {
+        const auto& current = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        return sh.bus().generation() == generation && current.playback == playback &&
+               current.type == model::TrackType::Sample;
+    }
+
+    bool writeFileEdit(int scene, int track, lib::SampleHandle sample, std::int64_t start, std::int64_t length,
+                       const fs::path& dir, Edit op)
     {
         const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
         const auto playback = tr.playback;
         const auto* ref = sh.project().sample(playback.sample);
         const auto name = safeName(ref != nullptr ? ref->name : "SAMPLE");
-        const auto file = freeFile(dir, (name.empty() ? "SAMPLE" : name) + std::string(" TRIM"));
+        const bool reverse = op == Edit::Reverse;
+        const auto file = freeFile(dir, (name.empty() ? "SAMPLE" : name) + std::string(reverse ? " REVERSE" : " TRIM"));
         const auto generation = sh.bus().generation();
         const auto frames = sample->frames;
         auto written = std::make_shared<bool>(false);
         editing = true;
         sh.ctx.samples->workers().run(
-            [sample = std::move(sample), file, written, start, length] {
+            [sample = std::move(sample), file, written, start, length, reverse] {
                 const int channels = sample->channels > 1 ? 2 : 1;
-                *written = writeWav(file, sample->sampleRate, channels, length,
+                using Format = platform::shared::WavSampleFormat;
+                const auto format = sample->format == dsp::SampleFormat::Int16 ? Format::Pcm16
+                                  : sample->format == dsp::SampleFormat::Int24 ? Format::Pcm24 : Format::Float32;
+                *written = writeWav(file, sample->sampleRate, channels, reverse ? sample->frames : length,
                                     [&](std::int64_t at, int n, float* l, float* r) {
-                    dsp::readFrames(*sample.get(), 0, start + at, n, l);
-                    dsp::readFrames(*sample.get(), channels - 1, start + at, n, r);
+                    if (reverse)
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const auto frame = at + i;
+                            const auto source = frame >= start && frame - start < length
+                                                    ? start + (length - 1 - (frame - start)) : frame;
+                            l[i] = dsp::sampleAt(*sample.get(), 0, source);
+                            r[i] = dsp::sampleAt(*sample.get(), channels - 1, source);
+                        }
+                    else
+                    {
+                        dsp::readFrames(*sample.get(), 0, start + at, n, l);
+                        dsp::readFrames(*sample.get(), channels - 1, start + at, n, r);
+                    }
                     return true;
-                });
+                }, format);
             },
-            [weak = weak_from_this(), written, file, scene, track, playback, generation, start, frames] {
+            [weak = weak_from_this(), written, file, scene, track, playback, generation, start, frames, reverse] {
                 const auto part = weak.lock();
                 if (! part)
                     return;
                 if (! *written)
                 {
                     part->editing = false;
-                    part->sh.toast("The trim could not be saved");
+                    part->sh.toast("The edited sample could not be saved");
                     return;
                 }
                 part->sh.ctx.samples->pool().request({file, base::kEngineRate, true},
-                    [weak, file, scene, track, playback, generation, start, frames](base::Result<lib::SampleHandle> loaded,
+                    [weak, file, scene, track, playback, generation, start, frames, reverse](base::Result<lib::SampleHandle> loaded,
                                                                                    const lib::LoadInfo& info) {
                         const auto owner = weak.lock();
                         if (! owner)
                             return;
                         owner->editing = false;
-                        const auto& current = owner->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-                        if (loaded && owner->sh.bus().generation() == generation && current.playback == playback &&
-                            current.type == model::TrackType::Sample)
+                        if (loaded && owner->canApplyFileEdit(scene, track, generation, playback))
                         {
                             domain::SampleLoad load;
                             load.ref = owner->sh.ctx.samples->tracks().refFor(file, info);
                             load.frames = loaded.value()->frames;
-                            if (domain::assignTrimmedSample(owner->sh.bus(), scene, track, load, start, frames))
+                            load.keepRegion = reverse;
+                            const domain::TrackSampleLoad item {track, load, {}};
+                            const bool applied = reverse
+                                ? domain::assignTrackSamples(owner->sh.bus(), scene, {&item, 1}, "REVERSE SELECTION")
+                                : domain::assignTrimmedSample(owner->sh.bus(), scene, track, load, start, frames);
+                            if (applied)
                             {
                                 std::erase_if(owner->takes, [&](const Take& t) { return t.scene == scene && t.track == track; });
-                                owner->sh.toast("Trim saved to Recordings/");
+                                owner->sh.toast(reverse ? "Reverse saved to Recordings/" : "Trim saved to Recordings/");
                                 return;
                             }
                         }
-                        owner->sh.toast("Trim saved to Recordings/. Load the copy from BROWSE.");
+                        owner->sh.toast("Edit saved to Recordings/. Load the copy from BROWSE.");
                     });
             });
         return true;
@@ -801,6 +927,195 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             take->file = version.file;
             take->sample = version.sample;
         }
+    }
+
+    bool overdubActive() const noexcept
+    {
+        if (hub == nullptr)
+            return false;
+        const auto state = static_cast<cap::OverdubState>(hub->status.overdubState.load(std::memory_order_acquire));
+        return state == cap::OverdubState::Armed || state == cap::OverdubState::Recording;
+    }
+
+    bool canOverdub() const
+    {
+        return hub != nullptr && liveOpen && sh.ctx.engine != nullptr && sh.ctx.engine->feed().playing &&
+               liveTrack >= 0 && sh.scene() == liveScene && ! liveSample.empty() && ! normalizing && ! editing &&
+               ! overdubBuilding && plays(liveScene, liveTrack, liveSample) &&
+               static_cast<cap::LiveState>(hub->status.liveState.load(std::memory_order_acquire)) == cap::LiveState::Looping;
+    }
+
+    bool toggleOverdub()
+    {
+        if (overdubActive())
+        {
+            control(ControlId::LiveOverdub, 0, false, liveScene, liveTrack);
+            return true;
+        }
+        if (! canOverdub())
+            return false;
+        if (engine::taps::isResample(static_cast<engine::taps::Source>(setting(gui::screens::kSmpSource))))
+        {
+            sh.toast("Select an input for OVERDUB. Resampling would record the playing take again.");
+            return false;
+        }
+        return bridge() != nullptr && bridge()->control(ControlId::LiveOverdub, 0, true, liveScene, liveTrack);
+    }
+
+    auto previousLayer()
+    {
+        return std::find_if(overdubLayers.rbegin(), overdubLayers.rend(),
+                            [&](const OverdubLayer& layer) { return layer.result == liveSample; });
+    }
+
+    bool undoLayer()
+    {
+        if (liveTrack < 0 || overdubBuilding || overdubActive() || normalizing || ! plays(liveScene, liveTrack, liveSample))
+            return false;
+        const auto layer = previousLayer();
+        if (layer == overdubLayers.rend())
+            return false;
+        const auto* ref = sh.project().sample(layer->previous);
+        const auto version = liveVersion(layer->previous);
+        if (ref == nullptr || version == liveVersions.end() || sh.ctx.samples == nullptr)
+            return false;
+        const auto& tracks = sh.ctx.samples->tracks();
+        const auto* sample = tracks.current(base::SceneIndex{liveScene}, base::TrackIndex{liveTrack});
+        if (sample == nullptr)
+            return false;
+        domain::SampleLoad load;
+        load.ref = *ref;
+        load.frames = sample->frames;
+        load.keepRegion = true;
+        const domain::TrackSampleLoad item {liveTrack, load, {}};
+        sh.ctx.samples->keepLiveVoiceFor(liveScene, liveTrack, load.ref.path);
+        if (! domain::assignTrackSamples(sh.bus(), liveScene, {&item, 1}, "UNDO OVERDUB LAYER"))
+        {
+            sh.ctx.samples->keepLiveVoiceFor(-1, -1, {});
+            return false;
+        }
+        selectLiveVersion(*version);
+        return true;
+    }
+
+    void buildOverdub(std::int64_t captureStart, std::int32_t nudge, int channels)
+    {
+        if (captureStart < 0 || liveTrack < 0 || liveLength <= 0 || sh.ctx.samples == nullptr ||
+            overdubBuilding || ! plays(liveScene, liveTrack, liveSample))
+            return;
+        auto& samples = *sh.ctx.samples;
+        const base::SceneIndex scene {liveScene};
+        const base::TrackIndex track {liveTrack};
+        auto sample = lib::SampleHandle::retain(samples.tracks().current(scene, track));
+        const auto dir = recordings();
+        const auto start = liveMargin + nudge;
+        if (! sample || start < 0 || liveLength > sample->frames - start || dir.empty())
+            return;
+        const auto original = liveSample;
+        const auto file = freeFile(dir, "LIVE OVERDUB");
+        const auto length = liveLength;
+        const auto generation = sh.bus().generation();
+        const auto ticket = ++overdubTicket;
+        enum class Result { Failed, Silent, Written };
+        auto result = std::make_shared<Result>(Result::Failed);
+        overdubBuilding = true;
+        hub->retain();
+        std::shared_ptr<const cap::CaptureHub> capture(hub, [](const cap::CaptureHub* held) { held->release(); });
+        samples.workers().run(
+            [capture, sample, file, result, captureStart, start, length, channels] {
+                const auto& base = *sample.get();
+                const auto outChannels = std::max(channels, static_cast<int>(base.channels));
+                bool audible = false;
+                const auto edge = std::max<std::int64_t>(
+                    1, std::min<std::int64_t>(length / 2, std::llround(base.sampleRate * 0.002)));
+                const auto written = writeWav(file, base.sampleRate, outChannels, base.frames,
+                    [&](std::int64_t at, int n, float* l, float* r) {
+                        const auto first = std::max(at, start), last = std::min(at + n, start + length);
+                        if (first < last && ! capture->ring.read(captureStart + first - start, static_cast<int>(last - first),
+                                                                 l + (first - at), r + (first - at)))
+                            return false;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const auto frame = at + i;
+                            const auto a = dsp::sampleAt(base, 0, frame);
+                            const auto b = dsp::sampleAt(base, base.channels - 1, frame);
+                            if (frame < first || frame >= last)
+                            {
+                                l[i] = a;
+                                r[i] = b;
+                                continue;
+                            }
+                            const auto distance = std::min(frame - start, start + length - 1 - frame);
+                            const float gain = static_cast<float>(std::min(distance, edge)) / static_cast<float>(edge);
+                            const float left = l[i] * gain, right = r[i] * gain;
+                            audible |= left != 0.0f || right != 0.0f;
+                            l[i] = left == 0.0f ? a : std::clamp(a + left, -1.0f, 1.0f);
+                            r[i] = right == 0.0f ? b : std::clamp(b + right, -1.0f, 1.0f);
+                        }
+                        return true;
+                    }, platform::shared::WavSampleFormat::Float32);
+                if (written && ! audible)
+                {
+                    std::error_code ec;
+                    fs::remove(file, ec);
+                    *result = Result::Silent;
+                }
+                else if (written)
+                    *result = Result::Written;
+            },
+            [weak = weak_from_this(), result, file, scene, track, original, ticket, generation] {
+                const auto owner = weak.lock();
+                if (! owner || owner->overdubTicket != ticket)
+                {
+                    std::error_code ec;
+                    fs::remove(file, ec);
+                    return;
+                }
+                if (*result != Result::Written)
+                {
+                    owner->overdubBuilding = false;
+                    owner->sh.toast(*result == Result::Silent ? "The overdub was silent" : "Overdub capture could not be saved");
+                    return;
+                }
+                owner->sh.ctx.samples->pool().request({file, base::kEngineRate, true},
+                    [weak, file, scene, track, original, ticket, generation](base::Result<lib::SampleHandle> loaded,
+                                                                            const lib::LoadInfo& info) {
+                        const auto part = weak.lock();
+                        if (part && part->overdubTicket == ticket)
+                        {
+                            part->overdubBuilding = false;
+                            if (loaded && part->sh.bus().generation() == generation &&
+                                part->liveScene == scene.value() && part->liveTrack == track.value() &&
+                                part->liveSample == original && part->plays(scene.value(), track.value(), original))
+                            {
+                                domain::SampleLoad load;
+                                load.ref = part->sh.ctx.samples->tracks().refFor(file, info);
+                                load.frames = loaded.value()->frames;
+                                load.keepRegion = true;
+                                const domain::TrackSampleLoad item {track.value(), load, {}};
+                                part->sh.ctx.samples->keepLiveVoiceFor(scene.value(), track.value(), load.ref.path);
+                                if (domain::assignTrackSamples(part->sh.bus(), scene.value(), {&item, 1}, "LIVE OVERDUB"))
+                                {
+                                    constexpr std::size_t kLayers = 8;
+                                    if (part->overdubLayers.size() >= kLayers)
+                                        part->overdubLayers.erase(part->overdubLayers.begin());
+                                    part->overdubLayers.push_back({original, load.ref.id});
+                                    part->liveVersions.push_back({load.ref.id, file});
+                                    if (part->takeOf(scene.value(), track.value()) == nullptr)
+                                        part->takes.push_back({scene.value(), track.value(), file, part->livePlayback,
+                                                               part->liveSlices, true, load.ref.id});
+                                    part->liveUnsaved = true;
+                                    part->selectLiveVersion(part->liveVersions.back());
+                                    part->sh.toast("Overdub added");
+                                    return;
+                                }
+                                part->sh.ctx.samples->keepLiveVoiceFor(-1, -1, {});
+                            }
+                        }
+                        std::error_code ec;
+                        fs::remove(file, ec);
+                    });
+            });
     }
 
     void frame()
@@ -833,7 +1148,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 tracks.path(scene, track) == ref->path)
             {
                 refreshLiveLoop = false;
-                control(ControlId::LiveTakeReady, static_cast<float>(builtLiveSeq), false, liveTrack);
+                control(ControlId::LiveTakeReady, static_cast<float>(builtLiveSeq), true, liveTrack);
             }
         }
         if (auto* host = sh.ctx.host) // the tiles' UNSAVED TAKE badge, HOME's swap guard
@@ -856,6 +1171,19 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         const auto& st = hub->status;
         const std::int64_t head = hub->ring.head();
+        if (overdubActive() && sh.scene() != liveScene)
+            control(ControlId::LiveOverdub, 0, false, liveScene, liveTrack);
+        if (static_cast<cap::OverdubState>(st.overdubState.load(std::memory_order_acquire)) == cap::OverdubState::Done)
+        {
+            const auto pass = st.overdubSeq.load(std::memory_order_relaxed);
+            if (pass != builtOverdubSeq)
+            {
+                builtOverdubSeq = pass;
+                buildOverdub(st.overdubStart.load(std::memory_order_relaxed),
+                             st.overdubNudge.load(std::memory_order_relaxed),
+                             st.overdubChannels.load(std::memory_order_relaxed));
+            }
+        }
         // SAMPLING: a take whose end is known and written.
         const auto seq = st.takeSeq.load(std::memory_order_acquire);
         if (seq != builtSeq && static_cast<cap::RecState>(st.state.load(std::memory_order_acquire)) == cap::RecState::Done)
@@ -916,7 +1244,12 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 view.unsaved |= 1u << t.track;
         view.liveTrack = liveScene == scene ? liveTrack : -1;
         view.liveUnsaved = liveUnsaved && view.liveTrack >= 0;
-        view.liveCanNormalize = view.liveTrack >= 0 && ! liveSample.empty() && ! normalizing;
+        view.liveCanNormalize = view.liveTrack >= 0 && ! liveSample.empty() && ! normalizing && ! overdubBuilding &&
+                                ! overdubActive();
+        view.liveCanOverdub = canOverdub();
+        view.overdubActive = overdubActive();
+        view.overdubBuilding = overdubBuilding;
+        view.liveCanUndoLayer = ! overdubBuilding && ! view.overdubActive && previousLayer() != overdubLayers.rend();
         view.settings = settings;
         if (sh.ctx.engine != nullptr)
         {
@@ -1012,6 +1345,23 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("sampling.trim", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::Trim);
     });
+    r.addCommand("sampling.autoTrim", [part](const gui::UiCommand& c) {
+        if (part->sh.ctx.host == nullptr || part->editing)
+            return false;
+        static constexpr gui::ColumnSpec kThreshold {.label = "THRESHOLD (dB)", .kind = gui::ColumnSpec::Kind::Integer,
+                                                      .minValue = -90, .maxValue = -12};
+        gui::SettingRequest request;
+        request.title = "AUTO TRIM";
+        request.rows.push_back({"THRESHOLD (dB)", {}, 0, &kThreshold, -48.0f});
+        request.onCommit = [part, scene = c.b, track = c.a](int, int, float db) {
+            part->edit(scene, track, SamplingPart::Edit::AutoTrim, {}, false, static_cast<int>(db));
+        };
+        part->sh.ctx.host->showSetting(std::move(request));
+        return true;
+    });
+    r.addCommand("sampling.reverse", [part](const gui::UiCommand& c) {
+        return part->edit(c.b, c.a, SamplingPart::Edit::Reverse);
+    });
     r.addCommand("sampling.fadeIn", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::FadeIn);
     });
@@ -1038,7 +1388,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("live.arm", [part](const gui::UiCommand& c) {
-        if (! part->ready())
+        if (part->overdubActive() || part->overdubBuilding || ! part->ready())
             return false;
         part->control(ControlId::LiveArm, 0, false, c.a & (base::kScenes - 1), c.b & (base::kTracks - 1));
         part->armRequested = true;
@@ -1071,6 +1421,8 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("live.normalize", [part](const gui::UiCommand&) { return part->normalizeLive(); });
+    r.addCommand("live.overdub", [part](const gui::UiCommand&) { return part->toggleOverdub(); });
+    r.addCommand("live.undoLayer", [part](const gui::UiCommand&) { return part->undoLayer(); });
     r.addCommand("live.save", [part](const gui::UiCommand&) {
         if (part->liveTrack < 0)
             return false;

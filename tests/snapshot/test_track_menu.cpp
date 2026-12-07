@@ -1,5 +1,5 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
-// default data — the SAMPLE chain with FX1 / FX2 / FX3 NONE, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
+// default data — the SAMPLE chain with FX1 / FX2 and DEVICE RACK, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
 // card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC. A long FX name on its card.
 #include "snapshot/Fixture.h"
 

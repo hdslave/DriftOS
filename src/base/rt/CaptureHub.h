@@ -35,6 +35,7 @@ enum class RecState : std::int32_t { Idle, Standby, Recording, Done, Cancelled }
 // Live sampling (SMP-020…023): Armed = waits for the next pattern-quantize boundary; Recording; Done = the window is
 // complete in the ring (end ≤ head); LoopPending = the take buffer is installed, waits for the next boundary; Looping.
 enum class LiveState : std::int32_t { Idle, Armed, Recording, Done, LoopPending, Looping };
+enum class OverdubState : std::int32_t { Idle, Armed, Recording, Done };
 
 class CaptureRing
 {
@@ -157,6 +158,11 @@ struct CaptureStatus
     std::atomic<float> liveBpm {120.0f};
     std::atomic<float> liveBars {1.0f};              // the record length in bars (1/4 … 8, or MANUAL's measure)
     std::atomic<std::int64_t> loopStartFrame {-1};   // ring frame (transport) of the last loop-after-rec trigger
+    std::atomic<std::int32_t> overdubState {0};
+    std::atomic<std::uint32_t> overdubSeq {0};
+    std::atomic<std::int64_t> overdubStart {-1};
+    std::atomic<std::int32_t> overdubNudge {0};
+    std::atomic<std::int32_t> overdubChannels {2};
     // ---- input meter (SMP-003): post-limiter peak of the last block, clip = raw input ≥ full scale ----
     std::atomic<float> peakL {0.0f}, peakR {0.0f};
     std::atomic<std::uint32_t> clips {0};            // blocks with a clipped input since the hub was installed

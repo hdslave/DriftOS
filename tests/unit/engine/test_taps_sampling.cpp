@@ -403,6 +403,56 @@ TEST_CASE("taps.live: RETRO takes the window that ends at the boundary; MANUAL r
           Catch::Approx(101.0 * kBlockFrames / kBeat / 4.0).margin(1e-4));
 }
 
+TEST_CASE("live overdub records exactly one loop from its own boundary and compensates input latency", "[overdub]")
+{
+    using base::capture::OverdubState;
+    Rig rig;
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(2);
+    live.setLoopAfterRec(true);
+    live.arm(0, 6);
+    rig.playing = true;
+    do { rig.step(); } while (live.state() == LiveState::Recording);
+    REQUIRE(live.state() == LiveState::Done);
+    live.takeReady(6, live.seq());
+    while (live.state() == LiveState::LoopPending)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    REQUIRE(live.state() == LiveState::Looping);
+    const auto loop = live.lastLoopFrame();
+    rig.st->setSource(model::input::kCodeLineL);
+    rig.st->overdub(true, 0, 6);
+    do { rig.step(); }
+    while (rig.hub->status.overdubState.load() != static_cast<int>(OverdubState::Done) &&
+           rig.head() < loop + 3 * kBeat);
+    REQUIRE(rig.hub->status.overdubState.load() == static_cast<int>(OverdubState::Done));
+    CHECK(rig.hub->status.overdubStart.load() == loop + kBeat + kBlockFrames);
+    CHECK(rig.head() >= loop + 2 * kBeat + kBlockFrames);
+    CHECK(live.state() == LiveState::Looping);
+    rig.st->setSource(model::input::kCodeLine);
+    rig.step();
+    CHECK(rig.hub->status.ringChannels.load() == 2);
+    CHECK(rig.hub->status.overdubChannels.load() == 1);
+
+    live.takeReady(6, live.seq(), true);
+    while (live.state() == LiveState::LoopPending && rig.head() < loop + 4 * kBeat)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    REQUIRE(live.state() == LiveState::Looping);
+    CHECK((live.lastLoopFrame() - loop) % kBeat == 0);
+
+    rig.st->overdub(true, 0, 6);
+    rig.step();
+    rig.playing = false;
+    rig.step();
+    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(OverdubState::Idle));
+}
+
 TEST_CASE("taps.sampling: the per-block calls do not allocate", "[engine][taps][rt]")
 {
     Rig rig;

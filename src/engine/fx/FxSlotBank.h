@@ -156,11 +156,11 @@ public:
             if (p)
                 p->setSleepWhenSilent(on);
     }
-    bool sendIdle() const noexcept { return slot(kSendSlot).idle(); }
-    bool masterIdle() const noexcept { return slot(kMasterSlot).idle(); }
+    bool sendIdle() const noexcept { return busIdle(base::kSendAFxSlots); }
+    bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
     void processInsert(int track, float* l, float* r) noexcept
     {
-        for (int unit = 0; unit < kInsertUnits; ++unit)
+        for (const int unit : insertOrder_[static_cast<std::size_t>(track)])
         {
             auto& processor = slot(insertSlot(track, unit));
             if (insertProcessesAudio(processor))
@@ -169,14 +169,11 @@ public:
     }
     bool processSend(float* l, float* r) noexcept
     {
-        auto& s = slot(kSendSlot);
-        return s.idle() ? false : s.process(l, r, ctx_);
+        return processBus(base::kSendAFxSlots, l, r);
     }
     void processMaster(float* l, float* r) noexcept
     {
-        auto& m = slot(kMasterSlot);
-        if (! m.idle())
-            m.process(l, r, ctx_);
+        processBus(base::kMasterFxSlots, l, r);
     }
     void publish(FxMeterFeed&) const noexcept;
     // Track `track`'s inserts as heard (FxInsertLive): once per period for the GUI's knob markers; −1 = none.
@@ -211,7 +208,7 @@ public:
     static ::fx::SlotKind kindOf(int s) noexcept
     {
         return s < kInsertSlots ? ::fx::SlotKind::Insert
-                                : (s == kSendSlot ? ::fx::SlotKind::Send : ::fx::SlotKind::Master);
+                                : (base::isFxSend(busAddress(s)) ? ::fx::SlotKind::Send : ::fx::SlotKind::Master);
     }
 
 private:
@@ -250,14 +247,49 @@ private:
 
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
-    std::array<Hook, base::kTracks + 2> hooks_{};
+    static constexpr int kBusHooks = 4; // SEND A, MASTER, RACK, SEND B
+    std::array<Hook, base::kTracks + kBusHooks> hooks_{};
+    bool busIdle(std::span<const base::FxSlot> addresses) const noexcept
+    {
+        for (const auto address : addresses)
+            if (! slot(busSlot(address)).idle())
+                return false;
+        return true;
+    }
+    bool processBus(std::span<const base::FxSlot> addresses, float* l, float* r) noexcept
+    {
+        bool active = false;
+        for (const auto address : addresses)
+        {
+            auto& p = slot(busSlot(address));
+            if (! p.idle())
+                active |= p.process(l, r, ctx_);
+        }
+        return active;
+    }
     ::fx::ProcessContext ctx_{44100.0, 120.0, false, 0u, {}, 0};
     std::array<SlotParams, kFxSlots> state_{};
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};
     std::array<std::int8_t, 3> pluginType_{-1, -1, -1}; // PLUGIN's type index per slot kind (Insert, Send, Master)
     std::vector<const ::fx::EffectDescriptor*> insertTypes_, sendTypes_, masterTypes_;
     std::vector<std::uint8_t> insertGlide_;     // per insert type: the knobs whose lock ends glide (build())
-    std::uint64_t gliding_ = 0;                 // bit s = slot s has a glide running
+    static constexpr std::size_t kGlideWordBits = 64;
+    std::array<std::uint64_t, (kInsertSlots + kGlideWordBits - 1) / kGlideWordBits> gliding_ {};
+    std::array<base::InsertOrder, base::kTracks> insertOrder_ = FxSlotState{}.insertOrder;
+    bool isGliding(int s) const noexcept
+    {
+        return (gliding_[static_cast<std::size_t>(s) / kGlideWordBits] &
+                (std::uint64_t{1} << (static_cast<std::size_t>(s) % kGlideWordBits))) != 0;
+    }
+    void setGliding(int s, bool on) noexcept
+    {
+        auto& word = gliding_[static_cast<std::size_t>(s) / kGlideWordBits];
+        const auto bit = std::uint64_t{1} << (static_cast<std::size_t>(s) % kGlideWordBits);
+        if (on)
+            word |= bit;
+        else
+            word &= ~bit;
+    }
     int analogControlType_ = -1;
     int analogControllerSlot_ = -1;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;

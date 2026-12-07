@@ -70,6 +70,8 @@ APP_FIELD(MidiScale, position, 2, "midi.scale.area")
 APP_FIELD(MidiScale, rootNote, 3, "midi.scale.root")
 APP_FIELD(MidiScale, drumNotes, 4, "midi.drum")
 APP_FIELD(MidiScale, degreeOffset, 5, "midi.scale.degreeOffset")
+APP_FIELD(MidiScale, drumMapName, 6, "")
+APP_FIELD(MidiScale, drumNames,   7, "")
 APP_MODEL_END(MidiScale)
 
 APP_MODEL_STRUCT(PresetMark)
@@ -235,6 +237,8 @@ APP_FIELD(Track, motion,     27, "")
 APP_FIELD(Track, masterKeyFollow, 28, "track.masterKeyFollow")
 APP_FIELD(Track, midiFx,     29, "") // MIDI FX1–FX3
 APP_FIELD(Track, directOut, 30, "track.directOut")
+APP_FIELD(Track, insertOrder, 31, "")
+APP_FIELD(Track, sendB,       32, "track.sendB")
 APP_MODEL_END(Track)
 
 APP_MODEL_STRUCT(StepCell)
@@ -305,6 +309,10 @@ APP_FIELD(Scene, routing,  8, "")
 APP_FIELD(Scene, afs,      9, "")
 APP_FIELD(Scene, stockEnvelopeTiming, 10, "")
 APP_FIELD(Scene, follow,   11, "") // FOLLOW ACTIONS: the scene's rule
+APP_FIELD(Scene, rackFx,        12, "")
+APP_FIELD(Scene, sendFxExtra,   13, "")
+APP_FIELD(Scene, sendBFx,       14, "")
+APP_FIELD(Scene, masterFxExtra, 15, "")
 APP_MODEL_END(Scene)
 
 APP_MODEL_STRUCT(ProjectSettings)

@@ -64,11 +64,12 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     deferred_ = false;
 }
 
-void TrackVoice::setSample(const SampleBuffer* buffer) noexcept
+void TrackVoice::setSample(const SampleBuffer* buffer, bool keepVoice) noexcept
 {
     if (buffer == sample_)
         return;
-    fadeHead(main_, fadeFrames_); // the sounding note keeps its own reference while it fades
+    if (! keepVoice)
+        fadeHead(main_, fadeFrames_);
     if (buffer != nullptr)
         dsp::retain(buffer);
     if (sample_ != nullptr)

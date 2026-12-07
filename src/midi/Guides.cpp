@@ -131,4 +131,52 @@ base::Result<std::vector<GuideControl>> readGuide(std::string_view data)
         return Result::failure("The MIDI guide has no supported MIDI controls");
     return controls;
 }
+
+base::Result<std::vector<DrumTrigger>> readTriggers(std::string_view data)
+{
+    using Result = base::Result<std::vector<DrumTrigger>>;
+    if (data.starts_with("\xef\xbb\xbf"))
+        data.remove_prefix(3);
+    Csv csv(data);
+    std::vector<std::string> row;
+    if (! csv.row(row))
+        return Result::failure("The drum map has no CSV header");
+    const auto column = [&](std::string_view name) {
+        return static_cast<std::size_t>(std::find(row.begin(), row.end(), name) - row.begin());
+    };
+    const auto name = column("sound_name"), def = column("note_number_default_value");
+    const auto min = column("note_number_min_value"), max = column("note_number_max_value");
+    const auto columns = row.size();
+    if (name == columns || (def == columns && min == columns))
+        return Result::failure("This is not a midi.guide trigger CSV");
+
+    std::vector<DrumTrigger> triggers;
+    while (csv.row(row))
+    {
+        const auto field = [&](std::size_t i) -> std::string_view {
+            if (i >= columns || i >= row.size())
+                return {};
+            const std::string_view cell = row[i];
+            const auto first = cell.find_first_not_of(" \t");
+            return first == std::string_view::npos ? std::string_view {}
+                   : cell.substr(first, cell.find_last_not_of(" \t") - first + 1);
+        };
+        if (field(name).empty())
+            continue;
+        auto note = dataByte(field(def));
+        if (field(def).empty())
+        {
+            const auto low = dataByte(field(min));
+            if (low && (field(max).empty() || dataByte(field(max)) == low))
+                note = low;
+        }
+        if (note && triggers.size() < 128)
+            triggers.push_back({*note, std::string(field(name))});
+    }
+    if (! csv.done())
+        return Result::failure("The drum map contains a malformed CSV row");
+    if (triggers.empty())
+        return Result::failure("The drum map has no fixed MIDI notes");
+    return triggers;
+}
 } // namespace midi

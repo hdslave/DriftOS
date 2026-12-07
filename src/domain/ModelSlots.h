@@ -47,10 +47,40 @@ inline edit::ExchangeSlot<model::Pattern> patternValue(int scene, int pattern) n
 }
 
 // One effect slot: one of a track's inserts, or the scene's SEND / MASTER.
+template <auto Member, std::size_t... I>
+inline edit::ExchangeSlot<model::EffectSlot> busDevices(int scene, std::size_t index,
+                                                       std::index_sequence<I...>) noexcept
+{
+    using Access = model::EffectSlot& (*)(model::Project&, const edit::StructuralChange&) noexcept;
+    static constexpr std::array<Access, sizeof...(I)> access{
+        +[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::EffectSlot& {
+            return (slots::sceneOf(p, w).*Member)[I];
+        }...};
+    return {access[index], slots::sceneChange(edit::Structure::Effect, scene)};
+}
+
 inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, int track) noexcept
 {
     using W = edit::StructuralChange;
     using P = model::Project;
+    const auto address = static_cast<base::FxSlot>(slot);
+    const auto scope = base::effectScope(address);
+    if (scope == base::FxScope::Rack)
+        return busDevices<&model::Scene::rackFx>(scene, static_cast<std::size_t>(address) -
+                                                static_cast<std::size_t>(base::FxSlot::Rack1),
+                                                std::make_index_sequence<base::kRackFxSlots.size()>{});
+    if (scope == base::FxScope::SendA && address != base::FxSlot::Send)
+        return busDevices<&model::Scene::sendFxExtra>(scene, static_cast<std::size_t>(address) -
+                                                     static_cast<std::size_t>(base::FxSlot::Send2),
+                                                     std::make_index_sequence<base::kSendAFxSlots.size() - 1>{});
+    if (scope == base::FxScope::SendB)
+        return busDevices<&model::Scene::sendBFx>(scene, static_cast<std::size_t>(address) -
+                                                 static_cast<std::size_t>(base::FxSlot::SendB1),
+                                                 std::make_index_sequence<base::kSendBFxSlots.size()>{});
+    if (scope == base::FxScope::Master && address != base::FxSlot::Master)
+        return busDevices<&model::Scene::masterFxExtra>(scene, static_cast<std::size_t>(address) -
+                                                       static_cast<std::size_t>(base::FxSlot::Master2),
+                                                       std::make_index_sequence<base::kMasterFxSlots.size() - 1>{});
     switch (static_cast<base::FxSlot>(slot))
     {
     case base::FxSlot::Fx1:
@@ -62,6 +92,15 @@ inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, in
     case base::FxSlot::Fx3:
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[2]; },
                 slots::trackChange(edit::Structure::Effect, scene, track)};
+    case base::FxSlot::Fx4:
+        return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[3]; },
+                slots::trackChange(edit::Structure::Effect, scene, track)};
+    case base::FxSlot::Fx5:
+        return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[4]; },
+                slots::trackChange(edit::Structure::Effect, scene, track)};
+    case base::FxSlot::Fx6:
+        return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::trackOf(p, w).insertFx[5]; },
+                slots::trackChange(edit::Structure::Effect, scene, track)};
     case base::FxSlot::Send:
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::sceneOf(p, w).sendFx; },
                 slots::sceneChange(edit::Structure::Effect, scene)};
@@ -69,6 +108,14 @@ inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, in
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::sceneOf(p, w).masterFx; },
                 slots::sceneChange(edit::Structure::Effect, scene)};
     }
+}
+
+inline edit::ExchangeSlot<base::InsertOrder> insertOrderValue(int scene, int track) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> base::InsertOrder& {
+                return slots::trackOf(p, w).insertOrder;
+            },
+            slots::trackChange(edit::Structure::Effect, scene, track)};
 }
 
 template <auto Member>
@@ -90,6 +137,14 @@ inline edit::ExchangeSlot<model::SliceSettings> sliceValue(int scene, int track)
 {
     return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::SliceSettings& {
                 return slots::trackOf(p, w).slices;
+            },
+            slots::trackChange(edit::Structure::Track, scene, track)};
+}
+
+inline edit::ExchangeSlot<model::MidiScale> midiScaleValue(int scene, int track) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::MidiScale& {
+                return slots::trackOf(p, w).midiScale;
             },
             slots::trackChange(edit::Structure::Track, scene, track)};
 }

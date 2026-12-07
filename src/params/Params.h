@@ -26,7 +26,8 @@ inline constexpr int kParamCount = static_cast<int>(ParamId::Count_);
 
 constexpr ParamId fxParamId(int unit, int knob) noexcept
 {
-    constexpr ParamId first[] = {ParamId::Fx1P1, ParamId::Fx2P1, ParamId::Fx3P1};
+    constexpr ParamId first[] = {ParamId::Fx1P1, ParamId::Fx2P1, ParamId::Fx3P1,
+                                 ParamId::Fx4P1, ParamId::Fx5P1, ParamId::Fx6P1};
     return static_cast<ParamId>(static_cast<int>(first[unit]) + knob);
 }
 

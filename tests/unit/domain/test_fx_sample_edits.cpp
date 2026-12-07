@@ -54,6 +54,22 @@ TEST_CASE("domain: SYNC moves the delay time to the sync grid and back", "[domai
     CHECK_FALSE(domain::setFxOption(bus, 1, 0, 0, "unknownOption", 1));
 }
 
+TEST_CASE("a device can move in the rack while keeping its stable parameter address", "[device-rack]")
+{
+    edit::CommandBus bus;
+    constexpr int fx6 = static_cast<int>(base::FxSlot::Fx6);
+    REQUIRE(domain::selectFxType(bus, fx6, 0, 0, EffectType::InsertDelay));
+    REQUIRE(domain::setFxKnob(bus, fx6, 0, 0, 1, 0.3));
+    REQUIRE(domain::moveFxDevice(bus, 0, 0, 5, -1));
+    const auto& track = bus.project().scenes[0].tracks[0];
+    CHECK(track.insertOrder == base::InsertOrder{0, 1, 2, 3, 5, 4});
+    CHECK(track.insertFx[5].params[1] == Catch::Approx(0.3));
+    CHECK(track.insertFx[4].type == EffectType::Off);
+    REQUIRE(bus.undo());
+    CHECK(track.insertOrder == base::kDefaultInsertOrder);
+    CHECK(track.insertFx[5].type == EffectType::InsertDelay);
+}
+
 TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
 {
     edit::CommandBus bus;

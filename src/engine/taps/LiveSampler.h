@@ -87,8 +87,13 @@ public:
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
     void stopPlayback() noexcept; // restart a playing take on the next boundary
     void setNudge(std::int32_t frames) noexcept;
+    void setOverdub(bool on, int scene, int track) noexcept;
+    bool capturingOverdub() const noexcept
+    {
+        return overdub_ == base::capture::OverdubState::Armed || overdub_ == base::capture::OverdubState::Recording;
+    }
     // A replacement buffer restarts a running loop on the next boundary.
-    void takeReady(int track, std::uint32_t seq) noexcept;
+    void takeReady(int track, std::uint32_t seq, bool atLoopWrap = false) noexcept;
     void unload(int track) noexcept; // the take's track was unloaded / replaced: no more loop triggers
 
     // ---- before the PerfStage and the router ----
@@ -97,7 +102,7 @@ public:
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
                   CaptureStatus* status) noexcept;
     // ---- after the ring write ----
-    void afterWrite(std::int64_t head, CaptureStatus* status) noexcept;
+    void afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept;
 
     LiveState state() const noexcept { return state_; }
     const LiveTake& take() const noexcept { return take_; }
@@ -122,6 +127,12 @@ private:
     std::uint32_t seq_ = 0;
     std::int64_t loopFrame_ = -1;
     std::int64_t maxFrames_ = 0;
+    base::capture::OverdubState overdub_ = base::capture::OverdubState::Idle;
+    std::int64_t overdubAt_ = -1, overdubStart_ = -1;
+    bool replaceOnWrap_ = false;
+    std::int64_t replaceAt_ = -1;
+    std::uint32_t overdubSeq_ = 0;
+    std::int32_t overdubNudge_ = 0;
     bool manual_ = false;
     bool statusDirty_ = true;
     // The loop note's locks (valid while the router uses them: this block).

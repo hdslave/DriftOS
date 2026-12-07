@@ -48,9 +48,16 @@ void SampleHost::attach(EngineHost& engine)
     engine_ = &engine;
     tracks_->onInstalled = [this](base::SceneIndex s, base::TrackIndex t, const dsp::SampleBuffer* buffer)
     {
-        if (engine_ != nullptr && ! engine_->bridge().installSample(s.value(), t.value(), buffer))
-            APP_LOG_WARN("samples", "scene %d track %d: the engine's queue is full, the sample waits for a re-sync",
-                         s.value() + 1, t.value() + 1);
+        const bool sameTrack = s.value() == liveScene_ && t.value() == liveTrack_ && ! liveReplacement_.empty();
+        const bool keepVoice = sameTrack && buffer != nullptr && tracks_->path(s, t) == liveReplacement_;
+        if (engine_ != nullptr)
+        {
+            if (! engine_->bridge().installSample(s.value(), t.value(), buffer, keepVoice))
+                APP_LOG_WARN("samples", "scene %d track %d: the engine's queue is full, the sample waits for a re-sync",
+                             s.value() + 1, t.value() + 1);
+            else if (sameTrack)
+                liveReplacement_.clear();
+        }
         installSlices(s.value(), t.value()); // the table follows the new frame count
     };
     preview_->onPlay = [this](const dsp::SampleBuffer* b) {

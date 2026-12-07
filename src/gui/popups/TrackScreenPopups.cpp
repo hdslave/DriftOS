@@ -386,9 +386,11 @@ std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h
 }
 
 constexpr std::string_view kEditRows[] = {"SAVE SELECTION", "NORMALIZE SELECTION", "NORMALIZE WHOLE SAMPLE",
-                                         "FADE IN", "FADE OUT", "ZERO SNAP", "TRIM TO SELECTION"};
+                                         "FADE IN", "FADE OUT", "ZERO SNAP", "TRIM TO SELECTION", "AUTO TRIM",
+                                         "REVERSE SELECTION"};
 constexpr std::string_view kEditCommands[] = {"", "sampling.normalize", "sampling.normalizeWhole", "sampling.fadeIn",
-                                             "sampling.fadeOut", "sampling.zeroSnap", "sampling.trim"};
+                                             "sampling.fadeOut", "sampling.zeroSnap", "sampling.trim",
+                                             "sampling.autoTrim", "sampling.reverse"};
 
 std::unique_ptr<PopupWidget> makeEditList(const PopupSpec& s, ScreenHost& h)
 {

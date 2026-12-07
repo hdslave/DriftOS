@@ -46,11 +46,11 @@ void SampleInstrument::stop() noexcept
     pending_.frame = -1;
 }
 
-void SampleInstrument::setSample(const voice::SampleBuffer* sample) noexcept
+void SampleInstrument::setSample(const voice::SampleBuffer* sample, bool keepVoice) noexcept
 {
     if (sample != voice_.sample())
         pending_.frame = -1;
-    voice_.setSample(sample);
+    voice_.setSample(sample, keepVoice);
 }
 
 void SampleInstrument::stopPlayback(bool loopsOnly) noexcept

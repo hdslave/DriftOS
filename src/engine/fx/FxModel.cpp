@@ -157,12 +157,24 @@ FxSlotState sceneState(const model::Project& p, int scene, const FxSlotBank& ban
     st.quirkMask = quirkMask;
     const auto ins = bank.types(::fx::SlotKind::Insert);
     for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& track = sc.tracks[static_cast<std::size_t>(t)];
+        st.insertOrder[static_cast<std::size_t>(t)] = base::validInsertOrder(track.insertOrder);
         for (int u = 0; u < kInsertUnits; ++u)
             st.slot[static_cast<std::size_t>(insertSlot(t, u))] =
-                settingsOf(sc.tracks[static_cast<std::size_t>(t)].insertFx[static_cast<std::size_t>(u)],
-                           ::fx::SlotKind::Insert, ins);
+                settingsOf(track.insertFx[static_cast<std::size_t>(u)], ::fx::SlotKind::Insert, ins);
+    }
     st.slot[kSendSlot] = settingsOf(sc.sendFx, ::fx::SlotKind::Send, bank.types(::fx::SlotKind::Send));
     st.slot[kMasterSlot] = settingsOf(sc.masterFx, ::fx::SlotKind::Master, bank.types(::fx::SlotKind::Master));
+    const auto fillBus = [&](const auto& addresses, const auto& devices, std::size_t offset, ::fx::SlotKind kind) {
+        const auto types = bank.types(kind);
+        for (std::size_t i = 0; i < devices.size(); ++i)
+            st.slot[static_cast<std::size_t>(busSlot(addresses[i + offset]))] = settingsOf(devices[i], kind, types);
+    };
+    fillBus(base::kRackFxSlots, sc.rackFx, 0, ::fx::SlotKind::Master);
+    fillBus(base::kSendAFxSlots, sc.sendFxExtra, 1, ::fx::SlotKind::Send);
+    fillBus(base::kSendBFxSlots, sc.sendBFx, 0, ::fx::SlotKind::Send);
+    fillBus(base::kMasterFxSlots, sc.masterFxExtra, 1, ::fx::SlotKind::Master);
     return st;
 }
 } // namespace engine::fxbank

@@ -18,6 +18,8 @@ struct BlockBuffers
     std::uint32_t activeTracks = 0;            // bit t = track t produced audio this block
     StereoBlock mainBus {}, sendBus {}, aux {}, master {};
     bool sendActive = false, auxActive = false;
+    StereoBlock sendBBus {};
+    bool sendBActive = false;
     // What only the headphones play, at unity whatever their cue: the BROWSE preview with PREVIEW MONITOR = HEADPHONES
     // (Engine::setPreviewPhonesOnly). Not in the master, so MAIN, the outputs and resampling never hear it.
     StereoBlock phonesAux {};

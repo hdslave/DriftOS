@@ -84,6 +84,7 @@ public:
     void setScreenOpen(bool open) noexcept { screenOpen_ = open; } // SMP-008 (the MIDI stage reads it)
     void setLimiter(bool on) noexcept { input_.setLimiter(on); }
     void rec(bool on, int scene, int track) noexcept;
+    void overdub(bool on, int scene, int track) noexcept;
     void drop(int scene, int track) noexcept;
     // The hub the services installed (null = none); a new hub resets the state machines. Block start.
     void install(CaptureHub* hub) noexcept;

@@ -5,6 +5,8 @@
 // The engine's slice map follows through the sample hook (app/SampleHost installSlices).
 #include "app/views/track/TrackShared.h"
 
+#include "app/SampleHost.h"
+#include "app/views/system/Chop.h"
 #include "domain/SliceEdits.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
@@ -18,7 +20,7 @@ namespace app::track
 {
 namespace
 {
-struct SlicesPart
+struct SlicesPart : std::enable_shared_from_this<SlicesPart>
 {
     explicit SlicesPart(Shared& s) : sh(s) {}
     Shared& sh;
@@ -28,6 +30,8 @@ struct SlicesPart
     std::int64_t viewedFrames = -1;
     int hitScene = -1, hitTrack = -1, hitSlice = -1;
     std::uint64_t hitSerial = 0, hitGeneration = 0;
+    int sensitivity = 50;
+    bool detecting = false;
 
     const model::SliceSettings& settings(int track) const noexcept
     {
@@ -106,6 +110,58 @@ struct SlicesPart
         const int t = c.a & (base::kTracks - 1);
         return domain::slice::movePoint(sh.bus(), sh.scene(), t, c.b, c.c, frames(t), fine ? nullptr : sh.buffer(t));
     }
+
+    bool isTarget(int scene, int track, std::uint64_t generation, const dsp::SampleBuffer* buffer,
+                  const model::SliceSettings& before)
+    {
+        return sh.ctx.host != nullptr && sh.ctx.host->current().id == "track.playback.setSlice" &&
+               sh.bus().generation() == generation && sh.scene() == scene && sh.track() == track &&
+               sh.buffer(track) == buffer && settings(track) == before;
+    }
+
+    void scan(int scene, int track, int strength)
+    {
+        if (detecting || sh.ctx.samples == nullptr)
+            return;
+        auto sample = services::library::SampleHandle::retain(sh.buffer(track));
+        if (! sample || sample->frames <= 0)
+            return;
+        const auto before = settings(track);
+        const auto generation = sh.bus().generation();
+        auto rests = std::make_shared<std::vector<std::int64_t>>();
+        detecting = true;
+        sensitivity = strength;
+        sh.ctx.samples->workers().run(
+            [sample, rests, strength, first = domain::slice::slicePoints(before, sample->frames).start(0)] {
+                *rests = chop::transientStarts(*sample.get(), first, strength, domain::slice::kMaxSlices);
+            },
+            [weak = weak_from_this(), sample, rests, before, scene, track, generation] {
+                const auto part = weak.lock();
+                if (! part)
+                    return;
+                part->detecting = false;
+                if (! part->isTarget(scene, track, generation, sample.get(), before))
+                    return;
+                if (rests->size() < 2)
+                {
+                    part->sh.toast("No additional transients found");
+                    return;
+                }
+                const auto count = domain::slice::changedSliceLocks(part->sh.project(), scene, track, *rests, sample->frames);
+                gui::MessageRequest request;
+                request.title = "AUTO SLICE";
+                request.lines.push_back("Replace the current grid with " + std::to_string(rests->size()) + " slices?");
+                if (count > 0)
+                    request.lines.push_back(std::to_string(count) + " slice step locks will follow the new boundaries.");
+                request.buttons = {{"CANCEL"}, {"APPLY", gui::ButtonStyle::Primary}};
+                request.onResult = [weak, sample, rests, before, scene, track, generation](int button) {
+                    const auto owner = weak.lock();
+                    if (button == 1 && owner && owner->isTarget(scene, track, generation, sample.get(), before))
+                        domain::slice::applyGrid(owner->sh.bus(), scene, track, *rests, sample->frames);
+                };
+                part->sh.ctx.host->showMessage(std::move(request));
+            });
+    }
 };
 } // namespace
 
@@ -137,6 +193,21 @@ void registerSlices(UiRouter& r, Shared& sh)
     r.addCommand("slice.setCount", [part](const gui::UiCommand& c) {
         const int t = c.a & (base::kTracks - 1);
         return domain::slice::setCount(part->sh.bus(), part->sh.scene(), t, c.b, part->frames(t));
+    });
+    r.addCommand("slice.auto", [part](const gui::UiCommand&) {
+        if (part->detecting || part->sh.ctx.host == nullptr || part->frames(part->sh.track()) <= 0)
+            return false;
+        static constexpr gui::ColumnSpec kSensitivity {.label = "SENSITIVITY", .kind = gui::ColumnSpec::Kind::Integer,
+                                                        .minValue = 1, .maxValue = 100};
+        gui::SettingRequest request;
+        request.title = "AUTO SLICE";
+        request.rows.push_back({"SENSITIVITY", {}, 0, &kSensitivity, static_cast<float>(part->sensitivity)});
+        request.onCommit = [part, scene = part->sh.scene(), track = part->sh.track()](int, int, float value) {
+            if (part->sh.scene() == scene && part->sh.track() == track)
+                part->scan(scene, track, static_cast<int>(value));
+        };
+        part->sh.ctx.host->showSetting(std::move(request));
+        return true;
     });
 }
 } // namespace app::track

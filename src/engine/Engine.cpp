@@ -201,7 +201,7 @@ void Engine::activateScene(int s) noexcept
     router_.setScene(s); // the new scene's track types, triggers, scales (and the MIDI stage's per-scene values)
 }
 
-void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer) noexcept
+void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool keepVoice) noexcept
 {
     s &= kScenes - 1;
     t &= kTracks - 1;
@@ -209,7 +209,9 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer) noexcept
     const voice::SampleBuffer* old = slot;
     slot = buffer;
     if (s == currentScene())
-        sources_.sample(t).setSample(buffer); // the voice retains its own reference
+        sources_.sample(t).setSample(buffer, keepVoice && buffer != nullptr && sampling_.live().scene() == s &&
+                                                sampling_.live().take().track == t &&
+                                                sampling_.live().state() == taps::LiveState::Looping);
     if (old != nullptr)
         dsp::release(old);
 }

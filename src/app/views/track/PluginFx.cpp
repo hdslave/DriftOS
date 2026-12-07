@@ -495,11 +495,7 @@ void PluginFx::frame(double now)
     if (editor_.scene < 0)
         return;
     const auto* host = sh_.ctx.host;
-    constexpr std::array<std::string_view, base::kFxSlotCount> pages{
-        "track.fx1", "track.fx2", "mixer.busFx", "mixer.busFx", "track.fx3"};
-    static_assert(std::none_of(pages.begin(), pages.end(), [](std::string_view p) { return p.empty(); }),
-                  "every FxSlot names the page its EDITOR is shown on");
-    if ((host != nullptr && host->current().id != pages[static_cast<std::size_t>(editor_.slot)]) ||
+    if ((host != nullptr && host->current().id != base::effectSlotPage(static_cast<base::FxSlot>(editor_.slot))) ||
         editor_.scene != sh_.scene() ||
         (base::insertFxUnit(static_cast<base::FxSlot>(editor_.slot)) >= 0 && editor_.track != sh_.track()))
     {

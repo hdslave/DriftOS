@@ -7,7 +7,7 @@
 // Knob k: the effect's internal index (FX-060, fx::EffectParamDef::k), not the page position.
 #pragma once
 
-#include "base/Limits.h"
+#include "base/FxSlot.h"
 
 #include <array>
 #include <cstdint>
@@ -19,8 +19,27 @@ constexpr int kInsertUnits = base::kInsertsPerTrack;
 constexpr int kInsertSlots = kInsertUnits * base::kTracks;
 constexpr int kSendSlot = kInsertSlots;
 constexpr int kMasterSlot = kInsertSlots + 1;
-constexpr int kFxSlots = kInsertSlots + 2;
+constexpr int kExtraBusFirst = kInsertSlots + 2;
+constexpr int kFxSlots = kExtraBusFirst + base::kFxSlotCount - static_cast<int>(base::FxSlot::Rack1);
 constexpr int kSlotOptions = 8;
+
+constexpr int busSlot(base::FxSlot slot) noexcept
+{
+    if (slot == base::FxSlot::Send)
+        return kSendSlot;
+    if (slot == base::FxSlot::Master)
+        return kMasterSlot;
+    return kExtraBusFirst + static_cast<int>(slot) - static_cast<int>(base::FxSlot::Rack1);
+}
+
+constexpr base::FxSlot busAddress(int slot) noexcept
+{
+    if (slot == kSendSlot)
+        return base::FxSlot::Send;
+    if (slot == kMasterSlot)
+        return base::FxSlot::Master;
+    return static_cast<base::FxSlot>(slot - kExtraBusFirst + static_cast<int>(base::FxSlot::Rack1));
+}
 
 constexpr int insertSlot(int track, int unit) noexcept
 {
@@ -43,6 +62,11 @@ struct FxSlotState
     std::uint8_t fxMode = 0;     // fx::FxMode
     std::uint32_t quirkMask = 0; // FxShell kQuirkProfile* (project-wide; repeated here so one install is complete)
     std::array<FxSlotSettings, kFxSlots> slot{};
+    std::array<base::InsertOrder, base::kTracks> insertOrder = [] {
+        std::array<base::InsertOrder, base::kTracks> order;
+        order.fill(base::kDefaultInsertOrder);
+        return order;
+    }();
 };
 
 // The FX p-locks of one step of one track (FX-078…080): bit k of mask = k locked; the
@@ -53,7 +77,11 @@ struct FxStepLocks
 {
     std::uint8_t mask[kInsertUnits]{};
     float value[kInsertUnits][base::kKnobs]{};
-    std::int8_t type[kInsertUnits]{-1, -1, -1};
+    std::array<std::int8_t, kInsertUnits> type = [] {
+        std::array<std::int8_t, kInsertUnits> result;
+        result.fill(-1);
+        return result;
+    }();
     std::uint8_t hold[kInsertUnits]{};
     std::uint8_t ring[kInsertUnits]{};
 };
@@ -74,7 +102,7 @@ struct FxMeterFeed
     std::int8_t meteredSlot = -1; // the slot whose IN/OUT peaks are measured (one panel at a time), −1 = none
     float inPeak = 0.0f, outPeak = 0.0f;
     float telemetry[2]{};                        // the metered slot's current effect: telemetry(0), telemetry(1)
-    std::uint64_t runningMask = 0;               // bit s = slot s has an effect running (not Off, not settled-disabled)
+    std::array<bool, kFxSlots> running {};       // effect running (not Off, not settled-disabled)
     std::uint32_t triggerFlash = 0;              // tracks triggered in the last block (Ducker SOURCE flash)
     std::array<std::int8_t, kFxSlots> current{}; // current type index per slot, −1 = Off
 };
@@ -85,7 +113,11 @@ struct FxMeterFeed
 struct FxInsertLive
 {
     std::int8_t track = -1;                                   // −1 = none published
-    std::array<std::int8_t, kInsertUnits> type {-1, -1, -1};  // the units' pending types (Off = −1)
+    std::array<std::int8_t, kInsertUnits> type = [] {
+        std::array<std::int8_t, kInsertUnits> result;
+        result.fill(-1);
+        return result;
+    }();
     std::array<std::array<float, base::kKnobs>, kInsertUnits> value {};
     std::array<std::uint8_t, kInsertUnits> moved {};
 };
@@ -93,5 +125,5 @@ struct FxInsertLive
 static_assert(std::is_trivially_copyable_v<FxSlotState> && std::is_trivially_copyable_v<FxStepLocks> &&
                   std::is_trivially_copyable_v<FxMeterFeed> && std::is_trivially_copyable_v<FxInsertLive>,
               "FX bank data crosses threads by copy");
-static_assert(kFxSlots <= 64, "FxMeterFeed::runningMask holds one bit per slot");
+static_assert(kFxSlots <= 128, "meteredSlot stores a signed byte");
 } // namespace engine::fxbank

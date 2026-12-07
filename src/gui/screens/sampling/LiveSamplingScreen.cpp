@@ -121,6 +121,9 @@ public:
             dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption, p.warn,
                     "UNSAVED TAKE");
         }
+        if (v != nullptr && (v->overdubActive || v->overdubBuilding))
+            dl.text(1036, CapMid{176}, Align::Right, TextStyleId::Caption, p.warn,
+                    v->overdubBuilding ? "MIXING OVERDUB" : "OVERDUB");
         TakeStrip::draw(dl, ctx, takeModel(f));
         WaveformEditor::drawZoomGauge(dl, ctx, WaveformEditor::kGaugeX, WaveformEditor::kGaugeY, 0);
     }
@@ -165,11 +168,16 @@ public:
                 ListRequest request;
                 request.title = "LAST TAKE";
                 const auto* view = settings_.view();
-                request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view != nullptr && view->liveCanNormalize}};
+                request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view != nullptr && view->liveCanNormalize},
+                                 {view != nullptr && view->overdubActive ? "CANCEL OVERDUB" : "OVERDUB", {}, {}, 2,
+                                  view != nullptr && (view->liveCanOverdub || view->overdubActive)},
+                                 {"UNDO LAYER", {}, {}, 3, view != nullptr && view->liveCanUndoLayer}};
                 auto* host = host_;
                 const int destination = static_cast<int>(std::lround(settings_.get(kLiveSaveTo)));
                 request.onChoose = [host, destination](int, const ListItem& item) {
-                    host->command({item.value == 1 ? "live.normalize" : "live.save", destination, 0, 0});
+                    constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub", "live.undoLayer"};
+                    if (item.value >= 0 && static_cast<std::size_t>(item.value) < std::size(commands))
+                        host->command({commands[item.value], destination, 0, 0});
                 };
                 host_->showList(std::move(request));
             }

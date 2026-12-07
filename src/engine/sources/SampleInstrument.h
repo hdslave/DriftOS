@@ -49,7 +49,7 @@ public:
     void exchange(SampleInstrument& o) noexcept;
 
     // ---- audio thread ----
-    void setSample(const voice::SampleBuffer* b) noexcept;
+    void setSample(const voice::SampleBuffer* b, bool keepVoice = false) noexcept;
     void setPlayback(const voice::PlaybackParams& p) noexcept; // the track's current playback parameters
     // The track's installed slice table (null = the default grid). An On with a slice lock (SLICE pad mode, a
     // sequencer step) plays [start, next start) of that slice with the track's envelope, pitch, loop and FX

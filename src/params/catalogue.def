@@ -380,9 +380,6 @@ APP_PARAM(TrackDirectOut, APP_ON(Track, Track, directOut, directOut),
 // Append FX3 ids so existing projects keep their saved modulation destinations.
 APP_FX_PARAM(Fx3P1, "fx3.p1", 2, 0) APP_FX_PARAM(Fx3P2, "fx3.p2", 2, 1) APP_FX_PARAM(Fx3P3, "fx3.p3", 2, 2)
 APP_FX_PARAM(Fx3P4, "fx3.p4", 2, 3) APP_FX_PARAM(Fx3P5, "fx3.p5", 2, 4) APP_FX_PARAM(Fx3P6, "fx3.p6", 2, 5)
-#undef APP_FX_PARAM
-
-
 APP_PARAM(ProjectMasterKey, APP_ON(Project, ProjectSettings, masterKey, settings.masterKey),
     .key = "project.masterKey", .label = "MASTER KEY", .shortLabel = "KEY", .group = "SCALE", .type = ParamType::Enum,
     .minValue = 0, .maxValue = masterKey::kLast, .enumLabels = masterKey::kLabels, .scope = ParamScope::Project)
@@ -552,3 +549,16 @@ APP_PARAM(SeqProbability, APP_ON(Track, SequencerSettings, probability, seq.prob
     .key = "seq.probability", .label = "PROBABILITY", .shortLabel = "PROB", .group = "SEQUENCE",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%",
     .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Probability)
+
+// Rack devices keep their parameter IDs when their processing order changes.
+APP_FX_PARAM(Fx4P1, "fx4.p1", 3, 0) APP_FX_PARAM(Fx4P2, "fx4.p2", 3, 1) APP_FX_PARAM(Fx4P3, "fx4.p3", 3, 2)
+APP_FX_PARAM(Fx4P4, "fx4.p4", 3, 3) APP_FX_PARAM(Fx4P5, "fx4.p5", 3, 4) APP_FX_PARAM(Fx4P6, "fx4.p6", 3, 5)
+APP_FX_PARAM(Fx5P1, "fx5.p1", 4, 0) APP_FX_PARAM(Fx5P2, "fx5.p2", 4, 1) APP_FX_PARAM(Fx5P3, "fx5.p3", 4, 2)
+APP_FX_PARAM(Fx5P4, "fx5.p4", 4, 3) APP_FX_PARAM(Fx5P5, "fx5.p5", 4, 4) APP_FX_PARAM(Fx5P6, "fx5.p6", 4, 5)
+APP_FX_PARAM(Fx6P1, "fx6.p1", 5, 0) APP_FX_PARAM(Fx6P2, "fx6.p2", 5, 1) APP_FX_PARAM(Fx6P3, "fx6.p3", 5, 2)
+APP_FX_PARAM(Fx6P4, "fx6.p4", 5, 3) APP_FX_PARAM(Fx6P5, "fx6.p5", 5, 4) APP_FX_PARAM(Fx6P6, "fx6.p6", 5, 5)
+#undef APP_FX_PARAM
+
+APP_PARAM(TrackSendB, APP_ON(Track, Track, sendB, sendB),
+    .key = "track.sendB", .label = "SEND B AMOUNT", .shortLabel = "SEND B", .group = "ROUTING",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)

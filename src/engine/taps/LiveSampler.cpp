@@ -5,6 +5,7 @@
 
 namespace engine::taps
 {
+using base::capture::OverdubState;
 namespace
 {
 constexpr double kEps = 1e-9;
@@ -108,6 +109,10 @@ void LiveSampler::reset() noexcept
     state_ = LiveState::Idle;
     take_ = {};
     loopFrame_ = -1;
+    overdub_ = OverdubState::Idle;
+    overdubAt_ = overdubStart_ = -1;
+    replaceOnWrap_ = false;
+    replaceAt_ = -1;
     manual_ = false;
     statusDirty_ = true;
 }
@@ -115,6 +120,8 @@ void LiveSampler::reset() noexcept
 void LiveSampler::setMode(bool on) noexcept
 {
     mode_ = on;
+    if (! on)
+        setOverdub(false, scene_, take_.track);
     if (! on && state_ == LiveState::Armed)
     {
         state_ = LiveState::Idle;
@@ -129,8 +136,9 @@ void LiveSampler::setLengthIndex(int index) noexcept
 
 void LiveSampler::arm(int scene, int track) noexcept
 {
-    if (state_ == LiveState::Recording)
+    if (state_ == LiveState::Recording || capturingOverdub())
         return; // one take at a time (the running one completes first)
+    setOverdub(false, scene_, take_.track);
     scene_ = scene & (kScenes - 1);
     take_.track = static_cast<std::uint8_t>(track & (kTracks - 1));
     state_ = LiveState::Armed;
@@ -148,6 +156,9 @@ void LiveSampler::disarm() noexcept
 
 void LiveSampler::stopPlayback() noexcept
 {
+    setOverdub(false, scene_, take_.track);
+    replaceOnWrap_ = false;
+    replaceAt_ = -1;
     if (state_ == LiveState::Looping)
     {
         state_ = LiveState::LoopPending;
@@ -162,6 +173,7 @@ void LiveSampler::setNudge(std::int32_t frames) noexcept
     const std::int32_t n = frames < -m ? -m : (frames > m ? m : frames);
     if (n != take_.nudge)
     {
+        setOverdub(false, scene_, take_.track);
         take_.nudge = n;
         if (state_ == LiveState::Looping)
             state_ = LiveState::LoopPending; // the loop restarts with the moved window at the next boundary
@@ -169,12 +181,24 @@ void LiveSampler::setNudge(std::int32_t frames) noexcept
     statusDirty_ = true;
 }
 
-void LiveSampler::takeReady(int track, std::uint32_t seq) noexcept
+void LiveSampler::setOverdub(bool on, int scene, int track) noexcept
+{
+    if (on && (! mode_ || state_ != LiveState::Looping || loopFrame_ < 0 || take_.length <= 0 ||
+               scene != scene_ || track != take_.track || capturingOverdub()))
+        return;
+    overdub_ = on ? OverdubState::Armed : OverdubState::Idle;
+    overdubAt_ = overdubStart_ = -1;
+    statusDirty_ = true;
+}
+
+void LiveSampler::takeReady(int track, std::uint32_t seq, bool atLoopWrap) noexcept
 {
     if ((seq & kSeqMask) != (seq_ & kSeqMask) || (track & (kTracks - 1)) != take_.track)
         return;
     if ((state_ == LiveState::Done || state_ == LiveState::Looping) && take_.loopAfterRec)
     {
+        replaceOnWrap_ = atLoopWrap && state_ == LiveState::Looping && loopFrame_ >= 0 && take_.length > 0;
+        replaceAt_ = -1;
         state_ = LiveState::LoopPending;
         statusDirty_ = true;
     }
@@ -186,6 +210,7 @@ void LiveSampler::unload(int track) noexcept
         return;
     if (state_ == LiveState::LoopPending || state_ == LiveState::Looping)
     {
+        setOverdub(false, scene_, take_.track);
         state_ = LiveState::Done;
         statusDirty_ = true;
     }
@@ -194,6 +219,38 @@ void LiveSampler::unload(int track) noexcept
 void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency,
                            notes::NoteRouter* router, CaptureStatus* status) noexcept
 {
+    if (capturingOverdub() && (! ctx.playing || ctx.stoppedThisBlock))
+        setOverdub(false, scene_, take_.track);
+    if (overdub_ == OverdubState::Armed)
+    {
+        if (overdubAt_ < 0)
+        {
+            const auto phase = (head - loopFrame_) % take_.length;
+            overdubAt_ = phase == 0 ? head : head + take_.length - phase;
+        }
+        if (overdubAt_ < head + kBlockFrames)
+        {
+            overdubStart_ = overdubAt_ + latency;
+            overdubNudge_ = take_.nudge;
+            ++overdubSeq_;
+            overdub_ = OverdubState::Recording;
+            statusDirty_ = true;
+        }
+    }
+    if (state_ == LiveState::LoopPending && replaceOnWrap_)
+    {
+        if (! ctx.playing || ctx.stoppedThisBlock)
+            replaceOnWrap_ = false;
+        else
+        {
+            if (replaceAt_ < head)
+            {
+                const auto phase = (head - loopFrame_) % take_.length;
+                replaceAt_ = phase == 0 ? head : head + take_.length - phase;
+            }
+            frame = replaceAt_ < head + kBlockFrames ? static_cast<int>(replaceAt_ - head) : -1;
+        }
+    }
     if (frame >= 0 && state_ == LiveState::Armed && mode_)
     {
         bpm_ = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
@@ -240,6 +297,7 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
         e.locks = &locks_;
         if (router->push(e))
         {
+            replaceOnWrap_ = false;
             loopFrame_ = head + frame;
             state_ = LiveState::Looping;
             statusDirty_ = true;
@@ -252,8 +310,15 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
     }
 }
 
-void LiveSampler::afterWrite(std::int64_t head, CaptureStatus* status) noexcept
+void LiveSampler::afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept
 {
+    if (overdub_ == OverdubState::Recording && head >= overdubStart_ + take_.length)
+    {
+        overdub_ = OverdubState::Done;
+        if (status != nullptr)
+            status->overdubChannels.store(channels, std::memory_order_relaxed);
+        publish(status);
+    }
     if (state_ != LiveState::Recording)
         return;
     if (take_.length < 0) // disarmed while recording: the take ends at the head (≥ 1 frame)
@@ -288,5 +353,9 @@ void LiveSampler::publish(CaptureStatus* s) const noexcept
     s->loopStartFrame.store(loopFrame_, rx);
     s->liveSeq.store(seq_, rx);
     s->liveState.store(static_cast<std::int32_t>(state_), std::memory_order_release);
+    s->overdubStart.store(overdubStart_, rx);
+    s->overdubNudge.store(overdubNudge_, rx);
+    s->overdubSeq.store(overdubSeq_, rx);
+    s->overdubState.store(static_cast<std::int32_t>(overdub_), std::memory_order_release);
 }
 } // namespace engine::taps

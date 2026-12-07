@@ -39,6 +39,10 @@ struct Scene
     std::array<Pattern, base::kPatterns> patterns;
     EffectSlot sendFx {};
     EffectSlot masterFx {};
+    std::array<EffectSlot, base::kRackFxSlots.size()> rackFx {};
+    std::array<EffectSlot, base::kSendAFxSlots.size() - 1> sendFxExtra {};
+    std::array<EffectSlot, base::kSendBFxSlots.size()> sendBFx {};
+    std::array<EffectSlot, base::kMasterFxSlots.size() - 1> masterFxExtra {};
     SceneRouting routing {};
     std::optional<AfsSettings> afs {}; // none = the project's
     std::optional<bool> stockEnvelopeTiming {}; // none = use the project origin

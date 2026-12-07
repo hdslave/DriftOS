@@ -85,6 +85,8 @@ struct Output
 };
 
 base::Result<SlicePlan> planSlices(const std::filesystem::path&, const Options&, Progress&, bool overview = false);
+std::vector<std::int64_t> transientStarts(const dsp::SampleBuffer&, std::int64_t first, int sensitivity,
+                                           std::size_t maxSlices);
 
 // Worker thread. Stages and publishes one new folder of WAV slices, leaving the input file untouched.
 base::Result<Output> exportSlices(const std::filesystem::path& input, const std::filesystem::path& directory,

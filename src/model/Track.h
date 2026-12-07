@@ -2,7 +2,7 @@
 // keeps them (0–127 volumes, cents, frames, 0–1 envelope times), defaults as a new project has them (the manual's).
 #pragma once
 
-#include "base/Limits.h"
+#include "base/FxSlot.h"
 #include "model/Enums.h"
 #include "model/Scales.h"
 #include "model/Unknown.h"
@@ -82,6 +82,8 @@ struct MidiScale // ScaleSettingMidi (MIDI / AS-1 tracks)
     int type = 0, position = 0, rootNote = 60;
     std::array<std::uint8_t, base::kPads> drumNotes = scales::kDefaultDrumNotes;
     int degreeOffset = 0; // MIDI AREA adjustment in scale degrees, added to the saved 16-pad page
+    std::string drumMapName;
+    std::array<std::string, base::kPads> drumNames {};
     Unknown unknown {};
     friend bool operator== (const MidiScale&, const MidiScale&) = default;
 };
@@ -304,6 +306,8 @@ struct Track
     PadScale padScale {};
     MidiScale midiScale {};
     std::array<EffectSlot, base::kInsertsPerTrack> insertFx {};
+    base::InsertOrder insertOrder = base::kDefaultInsertOrder;
+    int sendB = 0;
     Send send {};
     Lfo lfo {};
     MidiTrack midi {};

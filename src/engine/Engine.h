@@ -279,7 +279,7 @@ public:
     // Live edits of the mirror (scene s, track t): applied to the stage when s is current.
     // setSample adopts one reference of `buffer` (the poster retained it) and releases the one it held (RT-safe: the
     // pool frees at refs 0, never the audio thread); the engine's destructor releases what is left.
-    void setSample(int s, int t, const voice::SampleBuffer* buffer) noexcept;
+    void setSample(int s, int t, const voice::SampleBuffer* buffer, bool keepVoice = false) noexcept;
     void setPlayback(int s, int t, const voice::PlaybackParams& p) noexcept;
     void setPlaybackField(int s, int t, voice::PlaybackField f, float value) noexcept;
     void setEnvelope(int s, int t, const mod::AmpEnvParams& p) noexcept;

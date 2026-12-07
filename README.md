@@ -60,8 +60,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
 - **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
   projects with the stick’s label.
-- **FX3** is a third insert in the track chain. Its six main controls support native step locks and modulation.
-  MIDI CC 110–115 control FX3. Incoming channel and poly pressure on held MIDI notes feed the track's aftertouch routes.
+- **Device Rack** in TRACK MENU has up to six insert devices. Move a device earlier or later in the rack and its
+  step locks, motion and modulation stay with it. Open the Scene Rack, Send A, Send B or Master chain from the same
+  rack list. Send B uses each track's post-fader signal and has its own track send amount. Existing projects open in
+  their saved FX1–3 order, and MIDI CC 110–115 still control the third legacy device address. Incoming channel and
+  poly pressure on held MIDI notes feed the track's aftertouch routes.
 - **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero
   crossings, and trim to a new copy with rebased slices and region locks. Open CHOP from FILES or BROWSE to export
   equal, BPM-grid, transient, or manually timed cuts to the Samples library. CHOP retains 16-bit and 24-bit PCM and
@@ -205,6 +208,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. On SET SLICE, select a slice
   with knob 1 or hit its pad, then turn knob 6 for PAD COLOR. AUTO cycles the palette in slice order.
   Colors are saved in the project and follow the slice when cuts are moved.
+- **AUTO SLICE** in SET SLICE detects transients from the current first slice to the end. Confirm the proposed grid
+  to replace it and remap slice step locks as one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
+  selection and **REVERSE SELECTION** renders it backwards to a new file.
+- **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
+  pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
 - **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
@@ -279,7 +287,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   SHIFT or tap a focused card to configure it. Put [midi.guide](https://midi.guide) CSVs in `MIDI/Guides/<Maker>/`
   in the app library or under `PIONEER DJ SAMPLER` on a stick. Pick INSTRUMENT GUIDE in the card's settings to
   find the addresses by name.
-- **Drum Maps** are available in MIDI SET SCALE. Choose a pad with encoder 1 or touch, then set its MIDI note
+- **Drum Maps** are available in MIDI SET SCALE. MAP lists GM and device trigger CSVs in the MIDI guide folders.
+  The project keeps each pad's note and sound name. Choose a pad with encoder 1 or touch, then set its MIDI note
   with encoder 3. In SCALE pad mode it plays the assigned note.
 - **Files** in UTILITY → SYSTEM browses the library and removable storage. Mark files to copy or move them
   together. Rename and move show the affected native projects before relinking samples. Trash entries can

@@ -673,7 +673,7 @@ TEST_CASE("fx.bank: second STOP fades out, clears the effects and fades back in 
     bank.publish(feed);
     CHECK(feed.meteredSlot == kMasterSlot);
     CHECK(feed.outPeak > feed.inPeak);
-    CHECK(((feed.runningMask >> kMasterSlot) & 1u) == 1u);
+    CHECK(feed.running[kMasterSlot]);
     CHECK(feed.current[kMasterSlot] == 0);
     CHECK(feed.current[kSendSlot] == -1);
 }

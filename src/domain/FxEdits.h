@@ -45,6 +45,7 @@ struct Project;
 
 namespace domain
 {
+bool moveFxDevice(edit::CommandBus&, int scene, int track, int unit, int direction);
 // The fx::kSlot* bit of a slot (FxSlot order).
 std::uint8_t fxSlotBit(int slot) noexcept;
 const model::EffectSlot& fxSlotOf(const model::Project&, int slot, int scene, int track) noexcept;

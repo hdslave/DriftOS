@@ -101,6 +101,26 @@ TEST_CASE("mixer.transparency: volume 100, pan 0, no FX, default master is bit-t
     CHECK_FALSE(rig.m().sendReturnActive());
 }
 
+TEST_CASE("rack devices affect the stereo mix and send B takes the post-fader signal", "[mixer][device-rack]")
+{
+    mixertest::Rig rig;
+    auto p = strip();
+    p.sendB = 127;
+    rig.m().setStrip(0, 0, p, 0);
+    rig.m().prepare(44100.0, kN);
+    Scale rack(0.5f), send(0.5f), master(0.5f);
+    rig.hooks.rackFx = &rack;
+    rig.hooks.sendBFx = &send;
+    rig.hooks.masterFx = &master;
+    rig.dc(1u, 0.25f);
+    rig.dc(1u, 0.25f);
+    CHECK(rig.b->track[0].l[0] == 0.25f); // also the separate output's signal
+    CHECK(rig.b->master.l[0] == Catch::Approx(0.1875f));
+    rig.m().setGlobal(GlobalParam::SendIntoMaster, 1);
+    rig.dc(1u, 0.25f);
+    CHECK(rig.b->master.l[0] == Catch::Approx(0.125f));
+}
+
 TEST_CASE("mixer.ramps: fader, pan and send ramp exactly 100 samples from their frame; mute exactly 128", "[mixer]")
 {
     SECTION("fader 100 -> 0 at frame 10 crosses the block boundary and lands at frame 110")

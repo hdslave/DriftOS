@@ -15,7 +15,7 @@ constexpr int kKeyboardRoot = 60;          // MIDI / AS-1 tracks: the key that p
 constexpr int kMasterTempoRange = 12;      // M.TMP clamps ±12
 constexpr int kCcScene = 0, kCcPattern = 32, kCcAllNotesOff = 123, kCcAllSoundOff = 120;
 constexpr int kFxCcFirst[] = {46, 63, 110}; // each insert's knobs 1–6
-static_assert(std::size(kFxCcFirst) == base::kInsertsPerTrack);
+static_assert(std::size(kFxCcFirst) == base::kLegacyInsertsPerTrack);
 inline int clampi(int v, int lo, int hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
 // A CC whose last value is all that matters (a wheel, a fader). Not the ones whose every message counts, in order:
 // bank select (0, 32), data entry and RPN / NRPN (6, 38, 96–101), the switches (64–69: a lift, then a press,
@@ -665,7 +665,7 @@ void MidiStage::controlChange(int ch, int cc, int value, int frame) noexcept
 void MidiStage::applyCc(int scene, int t, int cc, int value) noexcept
 {
     const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {t});
-    for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
+    for (int unit = 0; unit < base::kLegacyInsertsPerTrack; ++unit)
     {
         const int k = cc - kFxCcFirst[unit];
         if (k < 0 || k >= base::kKnobs)

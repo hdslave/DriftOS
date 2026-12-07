@@ -44,7 +44,11 @@ struct FxPluginChoice
 struct FxPluginSelectView
 {
     std::span<const FxPluginChoice> plugins;
-    std::array<int, base::kFxSlotCount> current{-1, -1, -1, -1, -1}; // per FxSlot: the index of its plug-in in `plugins`, −1 = none listed
+    std::array<int, base::kFxSlotCount> current = [] {
+        std::array<int, base::kFxSlotCount> result;
+        result.fill(-1);
+        return result;
+    }(); // index of a slot's plug-in, −1 = none listed
     bool scanning = false;                      // the scan is still running: the list may grow
     std::string_view folder;                    // where to put .clap files
 };

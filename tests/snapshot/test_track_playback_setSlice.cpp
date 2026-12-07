@@ -1,4 +1,4 @@
-// Keep the original SET SLICE capture as the reference for everything outside the new PAD COLOR readout.
+// The SET SLICE capture includes the AUTO SLICE rail action. PAD COLOR is the only expected remaining difference.
 #include "snapshot/Screens.h"
 
 #include "gui/core/Layout.h"

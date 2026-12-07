@@ -47,7 +47,7 @@ int fxParamOf(int unit, int k) noexcept
     return static_cast<int>(params::fxParamId(unit, k));
 }
 
-// The insert unit (0 FX1, 1 FX2) and knob k of an FX ParamId; false for another parameter.
+// The stable insert address and knob k of an FX ParamId; false for another parameter.
 bool fxKnobOf(int id, int& unit, int& k) noexcept
 {
     for (unit = 0; unit < kFxUnits; ++unit)
@@ -72,8 +72,9 @@ struct LfoPart
 
     std::uint64_t keyOf(const model::Track& t) const noexcept
     {
-        std::uint64_t k = static_cast<std::uint64_t>(sh.scene()) << 4 | static_cast<std::uint64_t>(sh.track());
-        k = k << 8 | static_cast<std::uint64_t>(t.type);
+        // Target labels depend on the track's type and devices. Leave space for six effect types and sync bits.
+        static_assert(8 + 9 * kFxUnits + 2 <= 64);
+        std::uint64_t k = static_cast<std::uint64_t>(t.type);
         for (const auto& fx : t.insertFx)
             k = k << 9 | (static_cast<std::uint64_t>(fx.type) << 1) | (fx.sync ? 1u : 0u);
         k = k << 1 | (t.playback.stretch == model::StretchMode::Grain ? 1u : 0u); // the GRAIN knobs' rows

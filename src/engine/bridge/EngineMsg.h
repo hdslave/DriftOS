@@ -129,6 +129,7 @@ enum class ControlId : std::uint8_t
     LiveMode,             // flag = LIVE SAMPLING open (off disarms an armed track)
     LiveArm,              // a = scene, b = track
     LiveDisarm,           // Armed → Idle, Recording → stops now
+    LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
     LiveLoopAfterRec,     // flag
     LiveNudge,            // value = frames
@@ -172,6 +173,7 @@ enum class InstallKind : std::uint8_t
                    // motion sets, all applied in one block (TRACK SETTING swap)
     WaveTable,     // voice::wave::WaveTableRef of (scene, index = track): TIME STRETCH WAVE's table, null = none
     FxSpare,       // fx::EffectBase prepared for (scene = insert FX slot, index = type): its RING spare
+    LiveSample,    // Sample while the sounding take stays alive until its next loop retrigger
 };
 
 struct InstallMsg

@@ -24,7 +24,7 @@ void SamplingStage::prepare(double sampleRate) noexcept
 
 void SamplingStage::setSource(int code) noexcept
 {
-    if (! busy() && live_.state() != LiveState::Recording) // SMP-001: locked while recording
+    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
         source_ = static_cast<Source>(model::input::clampCode(code));
 }
 
@@ -48,7 +48,7 @@ void SamplingStage::rec(bool on, int scene, int track) noexcept
 {
     if (on)
     {
-        if (busy())
+        if (busy() || live_.capturingOverdub())
             return; // (without a hub the take waits in standby: the services post the hub first, same drain)
         ++seq_;
         takeSource_ = live_.state() == LiveState::Recording ? ringSource_ : source_;
@@ -71,6 +71,16 @@ void SamplingStage::rec(bool on, int scene, int track) noexcept
     }
     else if (state_ == RecState::Recording)
         stopRequested_ = true;
+}
+
+void SamplingStage::overdub(bool on, int scene, int track) noexcept
+{
+    if (! on || (! busy() && ! isResample(source_)))
+    {
+        if (on)
+            ringSource_ = source_;
+        live_.setOverdub(on, scene, track);
+    }
 }
 
 void SamplingStage::drop(int scene, int track) noexcept
@@ -118,6 +128,8 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
 {
     if (hub_ == nullptr)
         return;
+    if (live_.capturingOverdub() && (timing.scene != live_.scene() || timing.sceneChanged))
+        live_.setOverdub(false, live_.scene(), live_.take().track);
     const int frame = boundaryFrame(ctx, timing, switcher.unit(), switcher.currentLength());
     live_.schedule(ctx, frame, hub_->ring.head(), latencyFor(ringSource_), router, &hub_->status);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
@@ -136,7 +148,7 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     if (hub_ == nullptr)
         return;
     // The SOURCE block (SMP-001): fixed while a take records (sampling or live).
-    if (! busy() && live_.state() != LiveState::Recording)
+    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
         ringSource_ = source_;
     const float* l = zeros_.data();
     const float* r = zeros_.data();
@@ -230,7 +242,8 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     }
     if (statusDirty_)
         publishTake();
-    live_.afterWrite(after, &hub_->status);
+    const int channels = isMonoSource(ringSource_) ? 1 : 2;
+    live_.afterWrite(after, channels, &hub_->status);
 
     // Meters and liveness (SMP-003).
     auto& s = hub_->status;
@@ -239,7 +252,7 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     if (input_.clipped(monitorL_) || input_.clipped(monitorR_))
         s.clips.store(s.clips.load(rx) + 1, rx);
     s.latency.store(latencyFor(ringSource_), rx);
-    s.ringChannels.store(isMonoSource(ringSource_) ? 1 : 2, rx);
+    s.ringChannels.store(channels, rx);
     s.blocks.store(s.blocks.load(rx) + 1, std::memory_order_release);
 }
 } // namespace engine::taps

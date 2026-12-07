@@ -49,7 +49,7 @@ std::string_view effectName(const fx::EffectDescriptor& d, int kind) noexcept
     return kind != 0 && d.id == "delay" ? "TRACK DELAY" : d.name;
 }
 
-struct EffectsPart
+struct EffectsPart : std::enable_shared_from_this<EffectsPart>
 {
     explicit EffectsPart(Shared& s) : sh(s), keys(sh), plugins(sh) {}
     Shared& sh;
@@ -71,7 +71,7 @@ struct EffectsPart
     static int kindOf(int slot) noexcept
     {
         const auto kind = static_cast<base::FxSlot>(slot);
-        return base::insertFxUnit(kind) >= 0 ? 0 : (kind == base::FxSlot::Send ? 1 : 2);
+        return base::insertFxUnit(kind) >= 0 ? 0 : (base::isFxSend(kind) ? 1 : 2);
     }
     static fx::SlotKind slotKind(int kind) noexcept
     {
@@ -304,6 +304,148 @@ struct EffectsPart
         domain::selectFxType(sh.bus(), slot, scene, track, type);
         return true;
     }
+
+    bool rackTarget(int scene, int track, std::uint64_t generation) const
+    {
+        return sh.ctx.host != nullptr && sh.scene() == scene && sh.track() == track &&
+               sh.bus().generation() == generation;
+    }
+
+    bool showRack(base::FxScope scope = base::FxScope::Track)
+    {
+        auto* host = sh.ctx.host;
+        if (host == nullptr)
+            return false;
+        const int scene = sh.scene(), track = sh.track();
+        const auto generation = sh.bus().generation();
+        const auto& t = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        const auto order = base::validInsertOrder(t.insertOrder);
+        auto names = std::make_shared<std::array<std::string, base::kInsertsPerTrack>>();
+        gui::ListRequest list;
+        list.title = "DEVICE RACK";
+        std::span<const base::FxSlot> bus;
+        switch (scope)
+        {
+            case base::FxScope::Rack: list.title = "SCENE RACK"; bus = base::kRackFxSlots; break;
+            case base::FxScope::SendA: list.title = "SEND A"; bus = base::kSendAFxSlots; break;
+            case base::FxScope::SendB: list.title = "SEND B"; bus = base::kSendBFxSlots; break;
+            case base::FxScope::Master: list.title = "MASTER"; bus = base::kMasterFxSlots; break;
+            case base::FxScope::Track: break;
+        }
+        const bool tracks = bus.empty();
+        for (std::size_t i = 0; i < (tracks ? order.size() : bus.size()); ++i)
+        {
+            const auto slot = tracks ? base::insertFxSlot(order[i]) : bus[i];
+            const auto& state = domain::fxSlotOf(sh.project(), static_cast<int>(slot), scene, track);
+            const auto* descriptor = descriptorOf(state);
+            auto& name = (*names)[i];
+            name = std::to_string(i + 1) + "  ";
+            name += descriptor == nullptr ? "ADD DEVICE" :
+                    state.type == model::EffectType::Plugin && ! state.plugin.name.empty() ? state.plugin.name :
+                    std::string(effectName(*descriptor, kindOf(static_cast<int>(slot))));
+            list.items.push_back({name, {}, {}, static_cast<int>(slot), true, state.bypass ? "BYPASSED" : ""});
+        }
+        constexpr int kScopeOffset = base::kFxSlotCount, kAmount = kScopeOffset + 5;
+        if (tracks)
+        {
+            list.items.push_back({"SCENE RACK", {}, {}, kScopeOffset + static_cast<int>(base::FxScope::Rack)});
+            list.items.push_back({"SEND A", {}, {}, kScopeOffset + static_cast<int>(base::FxScope::SendA)});
+            list.items.push_back({"SEND B", {}, {}, kScopeOffset + static_cast<int>(base::FxScope::SendB)});
+            list.items.push_back({"MASTER", {}, {}, kScopeOffset + static_cast<int>(base::FxScope::Master)});
+        }
+        else
+        {
+            list.onBack = [weak = weak_from_this()] {
+                if (const auto part = weak.lock())
+                    part->showRack();
+            };
+            if (scope == base::FxScope::SendB)
+                list.items.push_back({"TRACK SEND B AMOUNT", {}, {}, kAmount});
+        }
+        list.onChoose = [weak = weak_from_this(), names, scene, track, generation, scope](int position, const gui::ListItem& item) {
+            (void) names; // the list rows borrow these labels
+            if (const auto part = weak.lock(); part && part->rackTarget(scene, track, generation))
+            {
+                if (item.value == kAmount)
+                    part->sendBLevel();
+                else if (item.value >= kScopeOffset)
+                    part->showRack(static_cast<base::FxScope>(item.value - kScopeOffset));
+                else
+                    part->deviceActions(static_cast<base::FxSlot>(item.value), position, scope);
+            }
+        };
+        host->showList(std::move(list));
+        return true;
+    }
+
+    void sendBLevel()
+    {
+        constexpr std::string_view key = "track.sendB";
+        auto* host = sh.ctx.host;
+        const auto scope = host->state().trackScope();
+        gui::SettingRequest request;
+        request.title = "TRACK SEND B AMOUNT";
+        request.rows.push_back({"AMOUNT", {}, 0, host->values().spec(key), host->values().get(key, scope)});
+        request.onCommit = [host, scope, key](int, int, float value) { host->values().set(key, scope, value); };
+        host->showSetting(std::move(request));
+    }
+
+    void openDevice(base::FxSlot slot, bool choose)
+    {
+        auto* host = sh.ctx.host;
+        if (slot == base::FxSlot::Send || slot == base::FxSlot::Master)
+            host->command({"mixer.busPage", slot == base::FxSlot::Master ? 1 : 0});
+        if (host->open(base::effectSlotPage(slot)) && choose)
+            host->open("fx.select");
+    }
+
+    void deviceActions(base::FxSlot slot, int position, base::FxScope scope)
+    {
+        auto* host = sh.ctx.host;
+        const int scene = sh.scene(), track = sh.track();
+        const auto generation = sh.bus().generation();
+        const int address = static_cast<int>(slot);
+        const auto& state = domain::fxSlotOf(sh.project(), address, scene, track);
+        if (state.type == model::EffectType::Off)
+        {
+            openDevice(slot, true);
+            return;
+        }
+        gui::ListRequest list;
+        list.title = "DEVICE";
+        list.items = {{"EDIT", {}, {}, 0}, {state.bypass ? "ENABLE" : "BYPASS", {}, {}, 1}};
+        if (scope == base::FxScope::Track)
+        {
+            list.items.push_back({"MOVE EARLIER", {}, {}, 2, position > 0});
+            list.items.push_back({"MOVE LATER", {}, {}, 3, position + 1 < base::kInsertsPerTrack});
+        }
+        list.items.push_back({"REMOVE", {}, {}, 4});
+        list.onBack = [weak = weak_from_this(), scope] {
+            if (const auto part = weak.lock())
+                part->showRack(scope);
+        };
+        list.onChoose = [weak = weak_from_this(), slot, address, scene, track, generation, scope](int, const gui::ListItem& item) {
+            const auto part = weak.lock();
+            if (! part || ! part->rackTarget(scene, track, generation))
+                return;
+            if (item.value == 0)
+            {
+                part->openDevice(slot, false);
+                return;
+            }
+            if (item.value == 1)
+            {
+                const auto& now = domain::fxSlotOf(part->sh.project(), address, scene, track);
+                domain::setFxBypass(part->sh.bus(), address, scene, track, ! now.bypass);
+            }
+            else if (item.value == 4)
+                domain::selectFxType(part->sh.bus(), address, scene, track, model::EffectType::Off);
+            else
+                domain::moveFxDevice(part->sh.bus(), scene, track, base::insertFxUnit(slot), item.value == 2 ? -1 : 1);
+            part->showRack(scope);
+        };
+        host->showList(std::move(list));
+    }
 };
 } // namespace
 
@@ -320,6 +462,7 @@ void registerEffects(UiRouter& r, Shared& sh)
     r.addView("fx.live", [part] { return static_cast<const void*>(part->fillLive()); });
     r.addCommand("fx.meter", [part](const gui::UiCommand& c) { return part->meter(c); });
     r.addCommand("fx.select", [part](const gui::UiCommand& c) { return part->choose(c); });
+    r.addCommand("fx.rack", [part](const gui::UiCommand&) { return part->showRack(); });
     r.addCommand("fx.toggleBypass", [part](const gui::UiCommand& c) {
         if (! base::validFxSlot(c.a))
             return false;

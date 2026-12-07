@@ -126,6 +126,39 @@ TEST_CASE("notes.router: a replacement stock sample hit gets a full lead-in", "[
     CHECK(at(*r, 0, 1, 52) == 0.5f);
 }
 
+TEST_CASE("notes.router: a live sample swap keeps the sounding voice and clears the pending stock onset", "[notes]")
+{
+    TestBuffer first(dc(10000)), next(dc(10500));
+    auto r = makeRig();
+    auto& source = r->src(0);
+    source.setSample(first.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    SECTION("the sounding voice continues until the next trigger")
+    {
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->block();
+        REQUIRE(source.voice().mainActive());
+        const auto position = source.voice().position();
+        source.setSample(next.get(), true);
+        CHECK(source.voice().sample() == next.get());
+        r->block();
+        CHECK(source.voice().mainActive());
+        CHECK(source.voice().position() > position);
+    }
+    SECTION("an onset waiting for the old sample is discarded")
+    {
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+        CHECK(r->block() == 0);
+        REQUIRE(source.hasPendingStarts());
+        source.setSample(next.get(), true);
+        CHECK_FALSE(source.hasPendingStarts());
+        CHECK(r->block() == 0);
+    }
+}
+
 TEST_CASE("notes.router: pressure belongs to the press and follows the strongest held pad", "[notes][mod-routes]")
 {
     auto r = makeRig();

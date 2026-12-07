@@ -49,7 +49,7 @@ GridRequest request(ScreenHost& h, FxSlot slot)
     auto state = std::make_shared<GridState>();
     const auto kind = view == nullptr          ? std::span<const FxChoice>(kNoneOnly)
                       : isInsert(slot)          ? view->insert
-                      : slot == FxSlot::Send    ? view->send
+                      : base::isFxSend(slot)    ? view->send
                                                 : view->master;
     state->list = kind.empty() ? std::span<const FxChoice>(kNoneOnly) : kind;
     const int track = h.state().selectedTrack;
@@ -115,10 +115,15 @@ FxSlot shownSlot(ScreenHost& h)
         if (const auto* mixer = h.viewAs<screens::MixerView>("mixer"))
             return mixer->busPage != 0 ? FxSlot::Master : FxSlot::Send;
     const auto* view = h.viewAs<FxSelectView>("fx.select");
-    return id == "track.fx3"     ? FxSlot::Fx3
-           : id == "track.fx2"     ? FxSlot::Fx2
-           : id == "mixer.busFx" ? (view != nullptr ? view->busPage : FxSlot::Send)
-                                 : FxSlot::Fx1;
+    if (id == "mixer.busFx")
+        return view != nullptr ? view->busPage : FxSlot::Send;
+    for (int address = 0; address < base::kFxSlotCount; ++address)
+    {
+        const auto slot = static_cast<FxSlot>(address);
+        if (id == base::effectSlotPage(slot))
+            return slot;
+    }
+    return FxSlot::Fx1;
 }
 
 std::unique_ptr<PopupWidget> makeSelectFx(const PopupSpec&, ScreenHost& h)

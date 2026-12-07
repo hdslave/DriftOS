@@ -27,12 +27,11 @@ inline bool appliesFxLocks(const notes::NoteEvent& e) noexcept
 }
 
 // The FxStepLocks of one step for a bank whose insert slots hold `type0` / `type1` (pending types).
-inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks, int type0, int type1, int type2 = -1) noexcept
+inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks,
+                                       const std::array<std::int8_t, fxbank::kInsertUnits>& types) noexcept
 {
     fxbank::FxStepLocks l;
-    l.type[0] = static_cast<std::int8_t>(type0);
-    l.type[1] = static_cast<std::int8_t>(type1);
-    l.type[2] = static_cast<std::int8_t>(type2);
+    l.type = types;
     if (locks == nullptr || locks->values == nullptr)
         return l;
     for (int u = 0; u < fxbank::kInsertUnits; ++u)
@@ -51,6 +50,15 @@ inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks, int type0, i
     return l;
 }
 
+inline fxbank::FxStepLocks fxStepLocks(const notes::LockSet* locks, int type0, int type1, int type2 = -1) noexcept
+{
+    auto types = fxbank::FxStepLocks{}.type;
+    types[0] = static_cast<std::int8_t>(type0);
+    types[1] = static_cast<std::int8_t>(type1);
+    types[2] = static_cast<std::int8_t>(type2);
+    return fxStepLocks(locks, types);
+}
+
 // Returns the number of steps applied. `releaseAt` ≥ 0: every LATCH lock ends at that frame of the block (another
 // pattern or scene plays from there): the bank's releaseLatches runs before the first step at or after it (the block's
 // events are in frame order), so the old pattern's last steps before it latch first and end with the rest.
@@ -67,9 +75,10 @@ template <class Bank> int applyFxLocks(const notes::NoteRouter& router, Bank& ba
             releaseAt = -1;
         }
         const int t = e.track & (kTracks - 1);
-        bank.applyStepLocks(t, fxStepLocks(e.locks, bank.slot(fxbank::insertSlot(t, 0)).pending(),
-                                           bank.slot(fxbank::insertSlot(t, 1)).pending(),
-                                           bank.slot(fxbank::insertSlot(t, 2)).pending()));
+        std::array<std::int8_t, fxbank::kInsertUnits> types;
+        for (int i = 0; i < fxbank::kInsertUnits; ++i)
+            types[static_cast<std::size_t>(i)] = static_cast<std::int8_t>(bank.slot(fxbank::insertSlot(t, i)).pending());
+        bank.applyStepLocks(t, fxStepLocks(e.locks, types));
         ++n;
     }
     if (releaseAt >= 0)
