@@ -460,7 +460,8 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
         SwitchMsg m;
         m.op = SwitchOp::ArrangerStart;
         m.value = static_cast<float>(c.a);
-        return s->ctx.engine->bridge().post(m); // UI-305: the engine cues the row (PLAY starts there)
+        m.flag = true; // The panel shortcut starts playback as well as selecting the row.
+        return s->ctx.engine->bridge().post(m);
     });
     r.addCommand("edit.undo", [s](const UiCommand&) { return s->ctx.bus->undo(); });
     r.addCommand("edit.redo", [s](const UiCommand&) { return s->ctx.bus->redo(); });

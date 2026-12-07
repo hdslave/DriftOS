@@ -114,6 +114,7 @@ void Transport::command(const TransportCmd& c) noexcept
             if (state_ == State::Playing || state_ == State::PreCount)
                 break;
             const int bars = v < 0.5 ? 0 : (v < 1.5 ? 1 : kMaxPreCountBars);
+            restartPending_ = wasPlaying_; // Pause or Stop and a new Play can arrive in the same block.
             locate(-mt::kQuartersPerBar * bars);
             startTarget_ = 0.0;
             locatedPending_ = true;

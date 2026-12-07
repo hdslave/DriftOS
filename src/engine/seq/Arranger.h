@@ -22,8 +22,8 @@
 //     are refused (refusesSwitch, ARR-007), the pattern chain is suspended, and the stopped switcher shows the cued
 //     row. Turning it on while playing enters the cued row at the next pattern end; turning it off leaves the current
 //     pattern playing.
-//   - startFrom(row) (SHIFT + push, ARR-004): stopped / paused → cue that row (PLAY / CONTINUE plays it); playing →
-//     jump to it at the next pattern end. The cue goes back to row 1 whenever the transport stops at the top.
+//   - startFrom(row, playing) (SHIFT + push, ARR-004): stopped / paused → cue that row for a transport start;
+//     playing → jump to it after the current row's repeats. STOP returns the cue to row 1.
 //   - locate16th(pos) (incoming SPP in song mode, ARR-008): the row and pass that contain pos are cued (stopped) or
 //     jumped to at the next pattern end (playing); the position snaps to that pass's start.
 //   - A new plan keeps the playing row index and its passes left (clamped to the new repeats); rows past the new end
@@ -66,7 +66,7 @@ public:
     void install(const ArrangementPlan*) noexcept;            // installed in kArrangementSlot (process() calls it)
     void setSongMode(bool) noexcept;                          // project.playArrangement (ARR-004)
     void setLoop(bool) noexcept;                              // 0 stop / 1 loop at the end (preference, ARR-005)
-    void startFrom(int row) noexcept;                         // SHIFT + push (ARR-004)
+    double startFrom(int row, bool playing) noexcept;          // returns the cued row's BPM (0 = keep tempo or jump queued)
     void locate16th(std::int64_t pos) noexcept;               // incoming SPP in song mode (ARR-008)
 
     // ---- step 5 ----
@@ -116,10 +116,11 @@ private:
 
     const ArrangementPlan* plan_ = nullptr; // the installed plan last seen (owned by the swap table)
     bool songMode_ = false, loop_ = false, active_ = false;
-    bool playing_ = false;                   // the transport played the last block (startFrom / locate: jump or cue)
+    bool playing_ = false;                   // the transport played the last block (SPP: jump or cue)
     int row_ = 0, remaining_ = 0;            // the playing row and its passes left (current included)
     int cueRow_ = 0, cueRemaining_ = 0;      // what PLAY starts from (0 = the row's repeats)
-    int jumpRow_ = -1, jumpRemaining_ = 0;   // startFrom / locate while playing: taken at the next pattern end
+    int jumpRow_ = -1, jumpRemaining_ = 0;   // startFrom / locate while playing
+    bool jumpAtRowEnd_ = false;              // SHIFT + push waits for all repeats, SPP waits for the current pass
     double passStart_ = 0.0;                 // PPQ where the current pass of the row began
     double lastPpq_ = 0.0;                   // the next block's p0 (songPosition16th)
     bool rowBegan_ = false;                  // a row began this block (afterSwitch sets its tempo)

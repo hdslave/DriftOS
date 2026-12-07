@@ -48,7 +48,7 @@ enum class SwitchOp : std::uint8_t
     Continue,        // flag
     FollowSceneBpm,  // flag
     SongMode,        // flag (project.playArrangement)
-    ArrangerStart,   // value = the arrangement row the song starts from (SHIFT + push, UI-305 / ARR-004)
+    ArrangerStart,   // value = row; flag = start the transport when idle (SHIFT + push)
     ChainNext,       // scene, pattern: SHIFT + a pattern key, the pattern chain kept (seq::ChainPlayer::setNext)
 };
 

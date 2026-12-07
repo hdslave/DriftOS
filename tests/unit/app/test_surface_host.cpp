@@ -648,6 +648,73 @@ TEST_CASE("surface in the app: ARRANGER knobs append and edit the focused song r
     CHECK(r.bus.project().settings.playArrangement);
 }
 
+TEST_CASE("surface in the app: SHIFT + selector starts or queues the focused arranger row", "[arranger]")
+{
+    enum class StartState { Stopped, Paused, PauseQueued, Playing };
+    const auto state = GENERATE(StartState::Stopped, StartState::Paused, StartState::PauseQueued, StartState::Playing);
+    CAPTURE(static_cast<int>(state));
+    auto project = model::newProject();
+    project->settings.tempo = 130.0;
+    project->settings.playArrangement = true;
+    project->scenes[0].patterns[0].length = 4;
+    project->arrangement.sections = {{0, 0, 3, {}}, {0, 1, 1, {}}, {1, 2, 2, 125.0}};
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    const auto run = [&](int blocks) {
+        engine.engine().process({.frames = blocks * engine::kBlockFrames});
+        engine.collect();
+    };
+    run(16);
+    REQUIRE(gui.shell().open("arranger"));
+    gui::DrawList dl;
+    gui.shell().frame(dl, 1000.0);
+    const auto send = [&](Kind kind, Control control, std::int16_t value = 0) {
+        gui.control({.kind = kind, .control = control, .value = value, .source = hal::kSourcePanel}, 1010.0);
+    };
+    if (state != StartState::Stopped)
+    {
+        REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+        run(100);
+        REQUIRE(engine.feed().arrangerRow == 0);
+    }
+    if (state == StartState::Paused || state == StartState::PauseQueued)
+    {
+        REQUIRE(engine.bridge().transport(engine::TransportCmd::Pause));
+        if (state == StartState::Paused)
+        {
+            run(1);
+            REQUIRE_FALSE(engine.feed().playing);
+        }
+    }
+    send(Kind::Turn, Control::Selector, 3); // END OF ARRANGEMENT, even when a previous screen remembered a row.
+    send(Kind::Turn, Control::Selector, -1);
+    send(Kind::Press, Control::Shift);
+    send(Kind::Press, Control::SelectorPush);
+    send(Kind::Release, Control::SelectorPush);
+    send(Kind::Release, Control::Shift);
+    if (state == StartState::Playing)
+    {
+        run(260); // One completed pass into the three-repeat row.
+        REQUIRE(engine.feed().arrangerRow == 0);
+        CHECK(engine.feed().arrangerRemaining == 2);
+        run(620);
+    }
+    else
+    {
+        run(1);
+        CHECK(engine.feed().patternStep == 0);
+    }
+    CHECK(engine.feed().playing);
+    CHECK(engine.feed().arrangerRow == 2);
+    CHECK(engine.feed().arrangerRemaining == 2);
+    CHECK(engine.feed().scene == 1);
+    CHECK(engine.feed().pattern == 2);
+    CHECK(engine.feed().bpm == 125.0f);
+}
+
 TEST_CASE("surface in the app: TRACK pads sound and repeat independently while the strip is held", "[track-repeat]")
 {
     const bool playing = GENERATE(false, true);

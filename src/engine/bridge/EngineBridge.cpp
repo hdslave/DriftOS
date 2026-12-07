@@ -575,7 +575,21 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
         case SwitchOp::Continue: sw.setContinue(m.flag); break;
         case SwitchOp::FollowSceneBpm: sw.setFollowSceneBpm(m.flag); break;
         case SwitchOp::SongMode: e.arranger().setSongMode(m.flag); break;
-        case SwitchOp::ArrangerStart: e.arranger().startFrom(static_cast<int>(m.value)); break;
+        case SwitchOp::ArrangerStart:
+        {
+            auto& arranger = e.arranger();
+            auto& transport = e.transport();
+            if (m.flag && ! arranger.engaged())
+                break;
+            const double bpm = arranger.startFrom(static_cast<int>(m.value), transport.playing());
+            if (m.flag && ! transport.playing() && ! transport.preCount() && ! e.midi().clockStarts())
+            {
+                if (bpm > 0.0)
+                    transport.setArrangementTempo(bpm);
+                transport.command({TransportCmd::Play, 0.0});
+            }
+            break;
+        }
         case SwitchOp::ChainNext:
             if (! e.arranger().engaged())
                 e.chain().setNext(m.scene, m.pattern);

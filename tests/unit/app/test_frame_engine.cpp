@@ -185,7 +185,6 @@ TEST_CASE("Frame area + engine: the saved selection and the arrangement")
     r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPlayArrangement, base::Scope::project(), 1.0));
     REQUIRE(r.cmd("arranger.start", 1));
     CHECK_FALSE(r.cmd("arranger.start", 5));
-    r.host.bridge().transport(engine::TransportCmd::Play);
     r.run(32);
     const auto* a = static_cast<const gui::screens::ArrangerView*>(r.router.view("arranger"));
     REQUIRE(a != nullptr);

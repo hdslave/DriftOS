@@ -497,7 +497,7 @@ private:
     {
         if (! playArrangement() || focus_ >= rowCount())
             return;
-        host_->command({"arranger.start", focus_}); // UI-305: the engine cues the row
+        host_->command({"arranger.start", focus_}); // UI-305: start or queue the focused row
     }
     void toast(std::string text)
     {
