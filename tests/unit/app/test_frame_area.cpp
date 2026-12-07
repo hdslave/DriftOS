@@ -655,8 +655,7 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
         const auto hit = std::find_if(commands.begin(), commands.end(), [](const gui::DrawCmd& c) {
             return c.op == gui::DrawCmd::Op::Fill && c.rect.x == 1130 && c.rect.y == 342 && c.rect.h == 10;
         });
-        REQUIRE(hit != commands.end());
-        return hit->rect.w;
+        return hit == commands.end() ? 0.0f : hit->rect.w;
     };
     frame();
     CHECK(triggerWidth() == 2.5f); // the last trigger on track 8
@@ -664,6 +663,13 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
         params::ParamId::PlaybackLoop, base::Scope::ofTrack(base::SceneIndex {3}, base::TrackIndex {7}), 1)));
     frame();
     CHECK(triggerWidth() == 116.0f); // only the track's loop setting changed
+    const edit::StepAt trigger {base::SceneIndex {3}, base::PatternIndex {4}, base::TrackIndex {7}, 112};
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetStepCell>(trigger, model::StepCell {})));
+    frame();
+    CHECK(triggerWidth() == 0.0f);
+    REQUIRE(r.cmd("edit.undo"));
+    frame();
+    CHECK(triggerWidth() == 116.0f);
     shell.dispatch({Turn, Knob4, 1}, ++now); // track 6
     shell.dispatch({Press, SelectorPush}, ++now);
     shell.dispatch({Turn, Selector, 2}, ++now); // track 8

@@ -234,6 +234,37 @@ TEST_CASE("scenes: pasting into an inactive bar keeps the active bar intact")
     CHECK(destination.cells[2][2 * base::kStepsPerBar].trig == model::Trig::Full);
 }
 
+TEST_CASE("scenes: step range no-ops ignore other locks and keep stored cell edits")
+{
+    auto project = model::newProject();
+    auto& target = project->scenes[0].patterns[1];
+    target.setLock({1, 3, model::LockSlot::Volume, 30.0}); // inside the wrapped part of the paste
+    target.setLock({1, 4, model::LockSlot::Volume, 40.0}); // a different track
+    target.setLock({8, 4, model::LockSlot::Volume, 50.0});
+    const model::StepCell stored {model::Trig::Off, 50};
+    target.cells[3][40] = stored;
+    edit::CommandBus bus(std::move(project));
+
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 3, 0, 4));
+    CHECK_FALSE(clip.pasteSteps(bus.project(), 0, 1, 3, 8));
+    CHECK_FALSE(clearSteps(bus.project(), 0, 1, 3, 8, 4));
+    CHECK_FALSE(bus.canUndo());
+
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 1, 3, 14)));
+    const auto& result = pattern(bus, 0, 1);
+    CHECK(result.lock(1, 3, model::LockSlot::Volume) == nullptr);
+    CHECK(result.lock(1, 4, model::LockSlot::Volume) != nullptr);
+    CHECK_FALSE(clip.pasteSteps(bus.project(), 0, 1, 3, 14));
+    REQUIRE(bus.undo());
+    CHECK(result.lock(1, 3, model::LockSlot::Volume) != nullptr);
+
+    REQUIRE(run(bus, clearSteps(bus.project(), 0, 1, 3, 40, 1)));
+    CHECK(result.cells[3][40] == model::StepCell {});
+    REQUIRE(bus.undo());
+    CHECK(result.cells[3][40] == stored);
+}
+
 TEST_CASE("scenes: an oversized paste wraps in the four- or eight-bar sequence grid")
 {
     const int grid = GENERATE(64, 128);

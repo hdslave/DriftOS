@@ -494,6 +494,12 @@ auto firstLockAt(const std::vector<model::StepLock>& locks, int step)
     return std::lower_bound(locks.begin(), locks.end(), step,
                             [](const model::StepLock& lock, int target) { return lock.step < target; });
 }
+
+bool hasLocksInRange(const Pattern& pattern, int first, int end, int firstTrack, int endTrack)
+{
+    return std::any_of(firstLockAt(pattern.locks, first), firstLockAt(pattern.locks, end),
+                       [=](const model::StepLock& lock) { return lock.track >= firstTrack && lock.track < endTrack; });
+}
 } // namespace
 
 Scene defaultScene(int scene)
@@ -737,11 +743,28 @@ std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene
         first < 0 || first >= base::kStepsPerPattern)
         return nullptr;
     const auto& original = patternOf(p, scene, pattern);
-    Pattern next = original;
     const int firstTrack = stepsTrack_ < 0 ? 0 : (track >= 0 ? track : stepsTrack_);
     const int trackCount = stepsTrack_ < 0 ? base::kTracks : 1;
-    const int firstSpan = std::min(stepsCount_, pasteWrapLength(first, stepsCount_, next.length) - first);
+    const int endTrack = firstTrack + trackCount;
+    const int firstSpan = std::min(stepsCount_, pasteWrapLength(first, stepsCount_, original.length) - first);
     const int wrappedSpan = stepsCount_ - firstSpan;
+    const auto cellsMatch = [&] {
+        for (int t = 0; t < trackCount; ++t)
+        {
+            const auto src = stepCells_.begin() + t * stepsCount_;
+            const auto& cells = original.cells[at(firstTrack + t)];
+            if (! std::equal(src, src + firstSpan, cells.begin() + first) ||
+                ! std::equal(src + firstSpan, src + stepsCount_, cells.begin()))
+                return false;
+        }
+        return true;
+    };
+    if (stepLocks_.empty() && cellsMatch() &&
+        ! hasLocksInRange(original, first, first + firstSpan, firstTrack, endTrack) &&
+        (wrappedSpan == 0 || ! hasLocksInRange(original, 0, wrappedSpan, firstTrack, endTrack)))
+        return nullptr;
+
+    Pattern next = original;
     for (int t = 0; t < trackCount; ++t)
     {
         const auto src = stepCells_.begin() + t * stepsCount_;
@@ -750,7 +773,7 @@ std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene
         std::copy_n(src + firstSpan, wrappedSpan, cells.begin());
     }
     std::erase_if(next.locks, [=](const model::StepLock& lock) {
-        return lock.track >= firstTrack && lock.track < firstTrack + trackCount &&
+        return lock.track >= firstTrack && lock.track < endTrack &&
                (lock.step < wrappedSpan || (lock.step >= first && lock.step < first + firstSpan));
     });
     if (! stepLocks_.empty())
@@ -935,17 +958,25 @@ std::unique_ptr<edit::Command> clearSteps(const Project& p, int scene, int patte
         first >= base::kStepsPerPattern || count < 1 || count > base::kStepsPerPattern - first)
         return nullptr;
     const auto& original = patternOf(p, scene, pattern);
-    Pattern next = original;
     const int firstTrack = std::max(track, 0);
     const int endTrack = track < 0 ? base::kTracks : track + 1;
     const int end = first + count;
+    const bool cellsMatch = std::all_of(original.cells.begin() + firstTrack, original.cells.begin() + endTrack,
+                                       [=](const model::TrackSteps& cells) {
+                                           return std::all_of(cells.begin() + first, cells.begin() + end,
+                                                              [](const model::StepCell& cell) {
+                                                                  return cell == model::StepCell {};
+                                                              });
+                                       });
+    if (cellsMatch && ! hasLocksInRange(original, first, end, firstTrack, endTrack))
+        return nullptr;
+
+    Pattern next = original;
     for (int t = firstTrack; t < endTrack; ++t)
         std::fill_n(next.cells[at(t)].begin() + first, count, model::StepCell {});
     std::erase_if(next.locks, [&](const model::StepLock& lock) {
         return lock.track >= firstTrack && lock.track < endTrack && lock.step >= first && lock.step < end;
     });
-    if (next == original)
-        return nullptr;
     return exchangePattern("DELETE STEPS", scene, pattern, std::move(next));
 }
 
