@@ -8,6 +8,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <utility>
+
 using namespace routingtest;
 using engine::OutPort;
 using engine::mix::RoutingParam;
@@ -130,6 +132,28 @@ TEST_CASE("routing.chain: the output trim reaches every output incl. headphones,
     CHECK(c.port(OutPort::Phones, 0)[0] == 0.5f * t);
     CHECK(c.stage->resampleTap(0)[0] == 0.5f);
     CHECK(c.port(OutPort::FilterSend, 0) == nullptr); // existing semantics: silent unless the AFS slot writes it
+}
+
+TEST_CASE("routing.chain: the MAIN pot follows the measured PHONES taper", "[routing]")
+{
+    ChainRig c;
+    assign(c, 0, 2); // OUT 3-4
+    c.stage->setHeadphoneVolume(127.0f);
+    constexpr std::pair<int, int> measured[] = {
+        {0, 0}, {3, 0}, {4, 206}, {20, 300}, {256, 1946}, {512, 6377}, {640, 8636},
+        {768, 15171}, {875, 22861}, {1005, 32767}, {1023, 32767},
+    };
+    for (const auto& [index, gain] : measured)
+    {
+        INFO("pot position " << index);
+        REQUIRE(c.stage->set(RoutingParam::MainKnob, base::Scope::project(), static_cast<float>(index)));
+        for (int b = 0; b < 4; ++b)
+            c.dc(1);
+        const float expected = 0.5f * static_cast<float>(gain) / 32767.0f;
+        CHECK(c.peak(OutPort::Phones) == Catch::Approx(expected).margin(1.0e-7));
+        CHECK(c.peak(OutPort::Out34) == Catch::Approx(expected).margin(1.0e-7));
+        CHECK(c.peak(OutPort::Main) == (gain == 0 ? 0.0f : 0.5f));
+    }
 }
 
 TEST_CASE("routing.chain: absent ports are not rendered; the headphones skip their work without the port", "[routing]")

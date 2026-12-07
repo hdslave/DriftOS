@@ -3,6 +3,7 @@
 #include "engine/ExchangeBits.h"
 #include "engine/mix/RouterKernels.h"
 
+#include <array>
 #include <cstring>
 #include <utility>
 
@@ -13,6 +14,41 @@ namespace
 constexpr int kN = kBlockFrames;
 constexpr int kPhonesBit = static_cast<int>(OutPort::Phones);
 constexpr unsigned kPairMask = (1u << kRouterPairs) - 1u; // OUT 1-2 … 7-8
+
+// Steady PHONES gain measured with a generated sine at every raw pot position.
+// Interpolate the measured response in gain units; positions below the first point are silent.
+struct OutputKnobPoint
+{
+    int position, gain;
+};
+constexpr OutputKnobPoint kOutputKnobPoints[] = {
+    {4, 206}, {10, 241}, {13, 259}, {14, 269}, {15, 271},
+    {20, 300}, {29, 353}, {30, 363}, {31, 365}, {45, 447},
+    {46, 457}, {47, 459}, {60, 535}, {62, 551}, {63, 553},
+    {76, 629}, {78, 645}, {79, 647}, {84, 676}, {91, 723},
+    {93, 739}, {94, 741}, {212, 1438}, {224, 1531}, {242, 1727},
+    {251, 1868}, {253, 1910}, {256, 1946}, {259, 2011}, {266, 2132},
+    {268, 2179}, {269, 2183}, {281, 2390}, {284, 2454}, {285, 2458},
+    {332, 3279}, {512, 6377}, {518, 6480}, {640, 8636}, {668, 9210},
+    {683, 9727}, {696, 10327}, {715, 11390}, {755, 14165}, {767, 15099},
+    {768, 15171}, {875, 22861}, {958, 29052}, {1005, 32767}, {1023, 32767},
+};
+
+constexpr auto kOutputKnobGains = [] {
+    std::array<float, 1024> gains {};
+    for (std::size_t k = 1; k < std::size(kOutputKnobPoints); ++k)
+    {
+        const auto [first, from] = kOutputKnobPoints[k - 1];
+        const auto [last, to] = kOutputKnobPoints[k];
+        const int span = last - first;
+        for (int i = first; i <= last; ++i)
+        {
+            const int gain = from + ((i - first) * (to - from) + span / 2) / span;
+            gains[static_cast<std::size_t>(i)] = static_cast<float>(gain) / 32767.0f;
+        }
+    }
+    return gains;
+}();
 
 int toIndex(float v, int lo, int hi) noexcept
 {
@@ -27,7 +63,7 @@ OutputRouterStage::OutputRouterStage() noexcept
 {
     (void) outputTrimGain(0); // the lazy table, here (message thread)
     trim_.reset(outputTrimGain(1023));
-    knob_.reset(outputTrimGain(1023));
+    knob_.reset(kOutputKnobGains.back());
     gate_.reset(1.0f);
 }
 
@@ -94,8 +130,9 @@ bool OutputRouterStage::set(RoutingParam p, base::Scope scope, float value) noex
         case RoutingParam::MainKnob:
         {
             const int i = toIndex(value, 0, 1023);
-            knob_.setTarget(outputTrimGain(i), 0);
-            gate_.setTarget(i == 0 ? 0.0f : 1.0f, 0);
+            const float gain = kOutputKnobGains[static_cast<std::size_t>(i)];
+            knob_.setTarget(gain, 0);
+            gate_.setTarget(gain > 0.0f ? 1.0f : 0.0f, 0);
             return true;
         }
         case RoutingParam::DirectAssign:
