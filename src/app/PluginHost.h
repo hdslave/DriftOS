@@ -146,6 +146,7 @@ public:
 
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
     base::Result<void> checkSelection(int scene, bool replacing) const;
+    bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
     void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan

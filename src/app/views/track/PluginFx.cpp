@@ -6,6 +6,7 @@
 
 #include "base/os/Time.h"
 #include "domain/FxEdits.h"
+#include "hal/Platform.h"
 #include "model/Project.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
@@ -378,6 +379,8 @@ const gui::screens::FxPluginView* PluginFx::fillView()
         return nullptr;
     const int scene = sh_.scene(), track = sh_.track();
     std::uint32_t h = 2166136261u;
+    const auto* platform = sh_.ctx.platform;
+    view_.centerCanvas = platform != nullptr && platform->caps().pointer;
     view_.pixels = nullptr;
     view_.width = view_.height = view_.stride = 0;
     view_.serial = 0;
@@ -518,7 +521,8 @@ void PluginFx::frame(double now)
     }
     if (sh_.screenBlank())
         return; // the screen saver: rendered when the screen wakes
-    const auto d = live(editor_.slot, editor_.scene, editor_.track).screen->frame(static_cast<std::uint32_t>(now));
+    auto* screen = live(editor_.slot, editor_.scene, editor_.track).screen;
+    const auto d = screen->frame(static_cast<std::uint32_t>(now), sh_.ctx.plugins->audioLoadHigh());
     if (d.empty())
         return;
     imageDirty_.clear(); // what this render changed: the image's next serial uploads only these

@@ -940,18 +940,22 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     REQUIRE(probe != nullptr);
     const int opens = probe->screenOpens, closes = probe->screenCloses, touches = probe->screenTouches;
     rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.mono")); // FX1 of track 1
-    auto host = rig.host();
+    float audioLoad = 0.0f;
+    auto options = rig.options();
+    options.audioLoad = [&audioLoad] { return audioLoad; };
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
     PageHost page;
     app::AppContext ctx;
     ctx.bus = &rig.bus;
-    ctx.plugins = host.get();
+    ctx.plugins = &host;
     ctx.host = &page;
     app::UiRouter router;
     page.source = &router.values();
     app::track::Shared shared(ctx);
     app::track::registerEffects(router, shared);
-    host->frame(0, 0, -1);
-    REQUIRE(host->fx().live(0, 0));
+    host.frame(0, 0, -1);
+    REQUIRE(host.fx().live(0, 0));
 
     const auto* panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     REQUIRE(panel != nullptr);
@@ -1002,8 +1006,21 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK(probe->screenRenders == renders + 1);
     ctx.power = nullptr;
 
+    // At 80% load, hold a pending redraw for 100 ms. Below that, resume the usual 33 ms cadence.
+    audioLoad = 0.8f;
+    REQUIRE(router.command({"fx.plugin.selector", 0, 1, 0}));
+    router.frame(213);
+    router.frame(279);
+    CHECK(probe->screenRenders == renders + 1);
+    router.frame(280);
+    CHECK(probe->screenRenders == renders + 2);
+    audioLoad = 0.79f;
+    REQUIRE(router.command({"fx.plugin.selector", 0, 1, 0}));
+    router.frame(313);
+    CHECK(probe->screenRenders == renders + 3);
+
     page.page.id = "track.fx2"; // leaving FX1 closes its editor even on another effect page
-    router.frame(200);
+    router.frame(330);
     CHECK(probe->screenCloses == closes + 1);
     panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     CHECK_FALSE(panel->slots[0].editor);

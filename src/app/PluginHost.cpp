@@ -71,6 +71,12 @@ std::filesystem::path PluginHost::bundleStore() const
     return b.empty() ? b : b / "plugins";
 }
 
+bool PluginHost::audioLoadHigh() const
+{
+    constexpr float kRedrawLoadThreshold = 0.8f; // start reducing UI work before the audio period is full
+    return opt_.audioLoad && opt_.audioLoad() >= kRedrawLoadThreshold;
+}
+
 base::Result<void> PluginHost::checkSelection(int scene, bool replacing) const
 {
     using R = base::Result<void>;

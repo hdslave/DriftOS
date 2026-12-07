@@ -895,7 +895,7 @@ private:
                     Align::Centre, TextStyleId::Body, p.text3, "Opening the plug-in's screen\xE2\x80\xA6");
             return;
         }
-        dl.image(pluginCanvas::rect(pv->width, pv->height), pv->image);
+        dl.image(pluginCanvas::rect(pv->width, pv->height, pv->centerCanvas), pv->image);
     }
 
     void paintKnobs(DrawList& dl, const UiContext& ctx) const
@@ -1219,7 +1219,7 @@ private:
             editorTouch_ = false;
             return false;
         }
-        const auto r = pluginCanvas::rect(pv->width, pv->height);
+        const auto r = pluginCanvas::rect(pv->width, pv->height, pv->centerCanvas);
         if (e.value == touch::kDown)
             editorTouch_ = contains(r, x, y);
         if (! editorTouch_)
