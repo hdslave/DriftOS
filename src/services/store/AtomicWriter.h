@@ -20,8 +20,8 @@
 // frees clusters), the newest complete bundle is installed as B, and the report asks for a disk check. Orphans are
 // never deleted by the app.
 //
-// On failure (not a crash) commit() undoes what it did: the old bundle stays intact, the staging folder is removed and
-// the error names the path and the OS error. Single files (sidecars, settings, resume) use writeFileAtomically:
+// Before installation, a failed commit rolls back or leaves recovery files if rollback fails. A sync failure
+// after installation keeps the new bundle and any backup or journal. Single files use writeFileAtomically:
 // <file>.tmp-<pid>-<random> → sync → rename over the target → sync the folder. Worker threads only.
 #pragma once
 
@@ -65,6 +65,8 @@ public:
     base::Result<void> linkIn(const Path& relativePath, const Path& source);
 
     base::Result<void> commit();
+    // The destination was installed. The result of commit still reports any subsequent sync error.
+    bool installed() const noexcept { return done_; }
     // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.
     base::Result<void> commitNew();
     // Publish a single staged file to the fresh target, preserving any existing file.

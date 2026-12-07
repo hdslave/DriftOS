@@ -133,8 +133,11 @@ std::string bundleManifestId(const fs::path& bundle)
     return manifest ? base::Sha256::contentId(manifest.value()) : std::string {};
 }
 
-Result<void> saveBundle(const model::Project& project, const fs::path& bundle, const SaveOptions& options)
+Result<void> saveBundle(const model::Project& project, const fs::path& bundle, const SaveOptions& options,
+                        bool* installed)
 {
+    if (installed != nullptr)
+        *installed = false;
     // What the bundle holds now: chunks that are not dirty are carried over (when they are really there).
     Manifest old;
     bool haveOld = false;
@@ -239,7 +242,10 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     const auto manifestBytes = cbor::encode(manifest);
     if (auto r = writer.writeFile(std::string(kManifest), view(manifestBytes)); ! r)
         return r;
-    return writer.commit();
+    auto result = writer.commit();
+    if (installed != nullptr)
+        *installed = writer.installed();
+    return result;
 }
 
 Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& options)

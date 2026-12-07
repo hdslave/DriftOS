@@ -86,7 +86,7 @@ struct Document::SaveJob
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
     std::uint64_t state = 0;     // the bus's state in the snapshot: the clean one once written
     store::Selection selection {};
-    bool fresh = false, as = false, written = false;
+    bool fresh = false, as = false, installed = false, replacedOpenUsb = false;
     SaveDone done;
     base::Result<void> result;
     std::atomic<bool> finished {false};
@@ -100,18 +100,21 @@ struct Document::SaveJob
         if (result && companions)
             result = checkVolume();
         if (result)
-        {
-            result = store::saveBundle(*snapshot, writeBundle, options);
-            written = result.ok();
-        }
-        if (written && volume)
+            result = store::saveBundle(*snapshot, writeBundle, options, &installed);
+        if (installed && volume)
         {
             manifest = store::bundleManifestId(writeBundle);
-            if (manifest.empty())
+            if (result && manifest.empty())
                 result = base::Result<void>::failure("Could not verify the project saved to USB", bundle.string());
         }
         if (result)
             result = checkVolume();
+        if (! result && ! manifest.empty() && sourceDirectory)
+        {
+            // SAVE TO can reach the open bundle through a different held directory on the same stick.
+            std::error_code ec;
+            replacedOpenUsb = ! as || fs::equivalent(openBundle, writeBundle, ec);
+        }
         if (result)
             (void) resume.markLoaded(bundle, selection, writeBundle, manifest);
         finished.store(true, std::memory_order_release);
@@ -350,10 +353,10 @@ base::Result<void> Document::finishSave(bool notify)
     else
     {
         bus_.restoreDirtyChunks(job->chunks);
-        // A save may have landed on the held stick immediately before the mount changed.
-        if (! job->as && job->written && ! job->manifest.empty())
+        // The bundle may already have replaced the open USB project before sync or mount verification failed.
+        if (job->replacedOpenUsb)
             usbManifest_ = std::move(job->manifest);
-        dropFresh(job->fresh && ! job->written, job->writeBundle);
+        dropFresh(job->fresh && ! job->installed, job->writeBundle);
     }
     if (notify && job->done)
         job->done(job->result);

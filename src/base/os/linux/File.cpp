@@ -123,13 +123,14 @@ Result<void> syncDirectory(const std::string& path)
             return {};
         return ioError("Could not save to the medium", path);
     }
-    // FAT (vfat), FUSE and read-only mounts may refuse fsync on a directory (EINVAL, ENOTSUP, EROFS, EBADF): the
-    // entries are written with the files' own syncs there.
-    const bool ok = ::fsync(fd) == 0 || errno == EINVAL || errno == ENOTSUP || errno == EROFS || errno == EBADF;
+    const int error = ::fsync(fd) == 0 ? 0 : errno;
     ::close(fd);
-    if (! ok)
-        return ioError("Could not save to the medium", path);
-    return {};
+    // FAT and FUSE can refuse directory sync itself. A read-only remount or I/O failure
+    // means the save could not be confirmed.
+    if (error == 0 || error == EINVAL || error == ENOTSUP || error == EBADF)
+        return {};
+    errno = error;
+    return ioError("Could not save to the medium", path);
 }
 
 Result<void> replaceFile(const std::string& from, const std::string& to)

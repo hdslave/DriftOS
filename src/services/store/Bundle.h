@@ -71,8 +71,9 @@ struct OpenedProject
 
 std::string sceneChunkName(int scene); // "scene-01.cbor" … "scene-16.cbor"
 
+// When requested, installed records whether the destination was published even if its final sync failed.
 base::Result<void> saveBundle(const model::Project& project, const std::filesystem::path& bundle,
-                              const SaveOptions& options = {});
+                              const SaveOptions& options = {}, bool* installed = nullptr);
 struct OpenOptions
 {
     int threads = 0; // scene chunks decode on up to this many threads (0: the cores, at most 4)
