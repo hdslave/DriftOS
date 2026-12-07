@@ -1129,7 +1129,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         {
             const auto& c = strip_.model().columns[static_cast<std::size_t>(dragColumn_)];
             if (c.motion != 0 && c.motionLane >= 0 &&
-                contains(ParamColumn::motionBadge(dragColumn_, ctx.palette, c.compactReadout), x, y))
+                contains(ParamColumn::motionBadge(dragColumn_, ctx.palette), x, y))
             {
                 dragColumn_ = -1;
                 log("INPUT motion badge %d", c.motionLane);

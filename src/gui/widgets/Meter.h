@@ -79,7 +79,7 @@ public:
     // look as the MIXER's bus meters (drawBusPair). The template's meter column (HOME, TRACK SETTING, ARRANGER)
     // centres them in the column (kColMid: the caption clears the content's tiles on its left).
     static constexpr float kColCentre = 28, kColMid = 44, kColScaleR = 86;
-    static void drawColumn(DrawList&, const UiContext&, float x, const MeterModel&, float centre = kColCentre);
+    static void drawColumn(DrawList&, const UiContext&, float x, const MeterModel&, float centre = kColCentre, float bottom = kBusBottom);
     // Two bars of width 8 at x and x + pitch over [top, bottom] (+ peak lines, clip caps); the fader marker right of
     // the last bar.
     static void drawBars(DrawList&, const UiContext&, float x, float top, float bottom, float pitch, const MeterModel&);

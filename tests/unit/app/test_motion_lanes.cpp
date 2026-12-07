@@ -227,7 +227,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED 
     CHECK(columns[0].motionLane == 1);
     CHECK(columns[1].motionLane == 0);
     CHECK(columns[2].motion == 0); // PITCH: no lane
-    const auto badge = gui::ParamColumn::motionBadge(0, palette, columns[0].compactReadout);
+    const auto badge = gui::ParamColumn::motionBadge(0, palette);
     tap(host, midX(badge), midY(badge), now);
     CHECK(shell.current().id == "track.motionLanes");
     const auto view = [&host] { // read again each time: the app fills it at each read

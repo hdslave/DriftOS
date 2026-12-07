@@ -8,6 +8,7 @@
 #include "snapshot/Fixture.h"
 #include "snapshot/TextAudit.h"
 
+#include "gui/core/Layout.h"
 #include "gui/render/GlyphAtlas.h"
 
 #include <catch_amalgamated.hpp>
@@ -92,4 +93,49 @@ TEST_CASE("snapshot.text: no two texts share pixels on any screen or popup", "[s
             check(spec.id, true);
     }
     CHECK(frames > 300); // the check looked at the screens (about 110 a theme)
+}
+
+TEST_CASE("snapshot.text: adjacent locked encoders fit their captions, badges and second lines on the panel",
+          "[snapshot][theme]")
+{
+    namespace audit = snapshot::textaudit;
+    gui::GlyphAtlas atlas;
+    std::string error;
+    REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", audit::kScale, error));
+    const gui::ColumnSpec spec{.label = "RETRIGGER COUNT", .lockable = true};
+    gui::ParamColumnModel column{.spec = &spec, .locked = true, .touched = true, .fine = true,
+                                 .subReadout = "USB · External performance controller",
+                                 .valueText = "ONE SHOT", .motion = 1};
+    for (const auto skin : {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::Hdslave,
+                            gui::theme::Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        gui::DrawList dl;
+        const bool classic = skin == gui::theme::Skin::Classic;
+        dl.setClassicText(classic);
+        const gui::TextMeasure measure = [&](gui::TextStyleId s, std::string_view text) {
+            return atlas.measure(classic ? gui::classicTextStyle(s) : s, text) / audit::kScale;
+        };
+        gui::FocusState focus;
+        const gui::UiContext ctx{gui::theme::palette(skin), measure, 0, focus};
+        const audit::Box strip{0, 405, 800, 480};
+        for (int i = 0; i < base::kKnobs; ++i)
+            gui::ParamColumn::draw(dl, ctx, i, column);
+        for (const auto& c : dl.commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Text)
+            {
+                CHECK(c.rect.y >= gui::layout::columnTop);
+                CHECK(c.rect.bottom() <= gui::layout::canvasH);
+                continue;
+            }
+            audit::Box ink, glyphs;
+            REQUIRE(audit::inkBox(atlas, c, dl.textOf(c), ink, glyphs));
+            CHECK(strip.holds(glyphs, 0));
+        }
+        std::string first;
+        const auto overlaps = audit::pairs(nullptr, atlas, "encoder strip", dl, {}, nullptr, &first);
+        INFO(first);
+        CHECK(overlaps == 0);
+    }
 }
