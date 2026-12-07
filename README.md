@@ -393,6 +393,7 @@ For a comparison, change one option at a time and repeat the same project and wo
 | Setting | What to compare |
 | --- | --- |
 | `audio_period=128` and `audio_periods=3` | Try the larger codec buffer against the default 64 × 2 profile. |
+| `audio_aux_headroom=1` | Try a ring of at least four periods on PHONES and FILTER SEND. Each starts with two silent periods and one rendered period queued. The default is 0. |
 | `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
@@ -401,8 +402,11 @@ Put runtime settings in `hdslaveos-sp16.conf` at the USB stick root and relaunch
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
-MAIN queue depth before writes, MAIN errors and recovery counts, capture gaps, auxiliary output drops,
-and the number of tracks rendered by the helper. Use the same project and codec buffer when
+MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered
+by the helper. PHONES and FILTER SEND each report the negotiated ring, frames queued at the last
+successful start, fallback starts, incomplete writes and underruns. A fallback uses the original
+full-ring start when the requested headroom is unavailable. LINE IN and FILTER RETURN each report
+gaps, overruns and skipped frames. Use the same project and codec buffer when
 comparing DSP modes. Run `python3 tests/bench/bench_sp16_codec.py BASELINE.log CANDIDATE.log`
 to compare the MAIN period budget, worst render-to-write times, queue depth and recovery counts.
 Use logs from the physical SP-16 for timing. See the [core 3 hardware test notes](docs/core3-ab.md).

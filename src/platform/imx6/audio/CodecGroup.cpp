@@ -20,8 +20,8 @@ namespace platform::imx6
 {
 struct CodecGroup::Pcm
 {
-    Pcm(const std::string& device, snd_pcm_stream_t direction, snd_pcm_format_t format, unsigned width)
-        : name(device), stream(direction), sampleFormat(format), channels(width)
+    Pcm(const std::string& device, snd_pcm_stream_t direction, snd_pcm_format_t format, unsigned width, bool headroom)
+        : name(device), stream(direction), sampleFormat(format), channels(width), requestHeadroom(headroom)
     {
     }
 
@@ -38,18 +38,63 @@ struct CodecGroup::Pcm
     }
 
     int open(snd_pcm_uframes_t period, unsigned periods) noexcept;
+    int configure(snd_pcm_uframes_t period, unsigned periods) noexcept;
+    int start() noexcept
+    {
+        const int e = snd_pcm_start(pcm);
+        if (e >= 0)
+        {
+            ++counts.starts;
+            counts.lastStartFrames = startFrames;
+            counts.fallbackStarts += requestHeadroom && ! usingHeadroom;
+        }
+        else
+            ++counts.startErrors;
+        return e;
+    }
+    void restartCapture() noexcept
+    {
+        restart = snd_pcm_prepare(pcm) < 0 || start() < 0;
+        counts.localRestarts += ! restart;
+    }
 
     std::string name;
     snd_pcm_stream_t stream;
     snd_pcm_format_t sampleFormat;
     unsigned channels;
+    bool requestHeadroom;
     snd_pcm_t* pcm = nullptr;
-    snd_pcm_uframes_t bufferFrames = 0;
+    snd_pcm_uframes_t bufferFrames = 0, startFrames = 0;
+    bool usingHeadroom = false;
     bool restart = false;
     bool fadeIn = true; // capture only
+    struct Counts
+    {
+        unsigned long long starts = 0, localRestarts = 0, startErrors = 0, primeErrors = 0, fallbackStarts = 0;
+        unsigned long long xruns = 0, suspends = 0, drops = 0, wouldBlock = 0, shortUnwrittenFrames = 0;
+        unsigned long long otherWriteErrors = 0, gaps = 0, skippedFrames = 0;
+        snd_pcm_uframes_t lastStartFrames = 0;
+    } counts;
 };
 
 int CodecGroup::Pcm::open(snd_pcm_uframes_t period, unsigned periods) noexcept
+{
+    const unsigned requested = requestHeadroom ? std::max(4u, periods) : periods;
+    int e = configure(period, requested);
+    usingHeadroom = requestHeadroom && e >= 0 && bufferFrames >= 4 * period;
+    // A codec may reject the larger ring or round it below the required capacity.
+    // Reopen at the original profile if it differed. A failed device open has no handle to retry.
+    if (requested != periods && ! usingHeadroom && pcm != nullptr)
+    {
+        close();
+        e = configure(period, periods);
+    }
+    if (e >= 0 && stream == SND_PCM_STREAM_PLAYBACK)
+        startFrames = usingHeadroom ? 3 * period : bufferFrames;
+    return e;
+}
+
+int CodecGroup::Pcm::configure(snd_pcm_uframes_t period, unsigned periods) noexcept
 {
     if (const int e = snd_pcm_open(&pcm, name.c_str(), stream, SND_PCM_NONBLOCK); e < 0)
     {
@@ -103,9 +148,9 @@ namespace
 {
 base::Result<std::unique_ptr<CodecGroup::Pcm>> openPcm(const std::string& name, snd_pcm_stream_t stream,
                                                        snd_pcm_format_t format, unsigned channels,
-                                                       snd_pcm_uframes_t period, unsigned periods)
+                                                       snd_pcm_uframes_t period, unsigned periods, bool headroom = false)
 {
-    auto p = std::make_unique<CodecGroup::Pcm>(name, stream, format, channels);
+    auto p = std::make_unique<CodecGroup::Pcm>(name, stream, format, channels, headroom);
     if (const int e = p->open(period, periods); e < 0)
         return base::Result<std::unique_ptr<CodecGroup::Pcm>>::failure("The internal audio device cannot be configured",
                                                                     name + ": " + snd_strerror(e));
@@ -152,7 +197,8 @@ base::Result<std::unique_ptr<CodecGroup>> CodecGroup::open(hal::AudioDeviceInfo 
                   hal::SampleFormat::S16};
     if (! options.phonesPcm.empty() && wants(request.outputChannels, io::kPhonesFirst))
     {
-        if (auto p = openPcm(options.phonesPcm, SND_PCM_STREAM_PLAYBACK, SND_PCM_FORMAT_S24_LE, 2, period, periods))
+        if (auto p = openPcm(options.phonesPcm, SND_PCM_STREAM_PLAYBACK, SND_PCM_FORMAT_S24_LE, 2, period, periods,
+                             options.auxPlaybackHeadroom))
         {
             d->phones_ = std::move(p.value());
             d->format_.outputChannels += 2;
@@ -173,7 +219,8 @@ base::Result<std::unique_ptr<CodecGroup>> CodecGroup::open(hal::AudioDeviceInfo 
     // The filter loop follows PHONES and LINE IN (its channels come after theirs).
     if (! options.loopPcm.empty() && d->phones_ && wants(request.outputChannels, io::kSendFirst))
     {
-        if (auto p = openPcm(options.loopPcm, SND_PCM_STREAM_PLAYBACK, SND_PCM_FORMAT_S24_LE, 2, period, periods))
+        if (auto p = openPcm(options.loopPcm, SND_PCM_STREAM_PLAYBACK, SND_PCM_FORMAT_S24_LE, 2, period, periods,
+                             options.auxPlaybackHeadroom))
         {
             d->send_ = std::move(p.value());
             d->format_.outputChannels += 2;
@@ -234,7 +281,9 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     mainErrors_ = recoveries_ = recoveryAttempts_ = 0;
     lastMainError_ = 0;
     lastRecoveryNs_ = 0;
-    phonesDrops_ = sendDrops_ = captureGaps_ = captureSkippedFrames_ = 0;
+    for (auto* p : {main_.get(), phones_.get(), send_.get(), lineIn_.get(), return_.get()})
+        if (p != nullptr)
+            p->counts = {};
     using base::threads::Role;
     const auto role = map_[Role::Audio];
     auto t = base::threads::spawn(
@@ -302,13 +351,11 @@ int CodecGroup::openStreams() noexcept
 int CodecGroup::primePlayback(Pcm& p) noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
-    if (const int e = snd_pcm_prepare(p.pcm); e < 0)
-        return e;
-    // Leave exactly one period for rendered audio, even if ALSA negotiated a fractional period of headroom.
-    // DMA starts only after the rendered audio has been queued.
-    auto remaining = p.bufferFrames - period;
+    int e = snd_pcm_prepare(p.pcm);
+    // One rendered period completes the target before DMA starts. MAIN uses its whole negotiated ring.
+    auto remaining = p.startFrames - period;
     int interruptions = 0;
-    while (remaining != 0)
+    while (e >= 0 && remaining != 0)
     {
         if (quit_.load(std::memory_order_acquire))
             return -ECANCELED;
@@ -317,9 +364,10 @@ int CodecGroup::primePlayback(Pcm& p) noexcept
         if (n > 0)
             remaining -= static_cast<snd_pcm_uframes_t>(n);
         else if (n != -EINTR || ++interruptions > 3)
-            return n < 0 ? static_cast<int>(n) : -EIO;
+            e = n < 0 ? static_cast<int>(n) : -EIO;
     }
-    return 0;
+    p.counts.primeErrors += e < 0;
+    return e;
 }
 
 int CodecGroup::primeStreams() noexcept
@@ -341,14 +389,14 @@ int CodecGroup::primeStreams() noexcept
 
 int CodecGroup::startStreams() noexcept
 {
-    if (const int e = snd_pcm_start(main_->pcm); e < 0)
+    if (const int e = main_->start(); e < 0)
         return e;
     for (auto* p : {phones_.get(), send_.get()})
         if (p != nullptr && ! p->restart)
-            p->restart = snd_pcm_start(p->pcm) < 0;
+            p->restart = p->start() < 0;
     for (auto* p : {lineIn_.get(), return_.get()})
         if (p != nullptr && ! p->restart)
-            p->restart = snd_pcm_start(p->pcm) < 0;
+            p->restart = p->start() < 0;
     return 0;
 }
 
@@ -403,15 +451,25 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
         // Try the tail once without waiting or queuing audio ahead of the next MAIN period.
         const auto written = static_cast<snd_pcm_uframes_t>(n);
         const auto tail = snd_pcm_writei(p.pcm, bytes + 2 * written, period - written);
+        const auto accepted = static_cast<snd_pcm_uframes_t>(std::max<snd_pcm_sframes_t>(0, tail));
+        p.counts.shortUnwrittenFrames += period - written - accepted;
+        p.counts.wouldBlock += tail == 0;
         n = tail < 0 ? tail : n + tail;
     }
     if (n == static_cast<snd_pcm_sframes_t>(period))
     {
         if (! starting && p.restart)
-            p.restart = snd_pcm_start(p.pcm) < 0;
+        {
+            p.restart = p.start() < 0;
+            p.counts.localRestarts += ! p.restart;
+        }
         return ! p.restart;
     }
     // Auxiliary outputs never wait. An underrun is re-primed on the following period.
+    p.counts.wouldBlock += n == -EAGAIN || n == 0;
+    p.counts.xruns += n == -EPIPE;
+    p.counts.suspends += n == -ESTRPIPE;
+    p.counts.otherWriteErrors += n < 0 && n != -EAGAIN && n != -EPIPE && n != -ESTRPIPE && n != -EINTR;
     p.restart = p.restart || starting || n == -EPIPE || n == -ESTRPIPE;
     return false;
 }
@@ -442,9 +500,9 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
     if (e < 0)
         return e;
     if (phones_)
-        phonesDrops_ += ! writeAux(*phones_, phonesBytes_.data(), starting);
+        phones_->counts.drops += ! writeAux(*phones_, phonesBytes_.data(), starting);
     if (send_)
-        sendDrops_ += ! writeAux(*send_, sendBytes_.data(), starting);
+        send_->counts.drops += ! writeAux(*send_, sendBytes_.data(), starting);
     if (options_.diagnostics)
         timing_.auxWrite.add(base::os::monotonicNs() - auxStart);
     if (starting)
@@ -493,7 +551,7 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     const auto period = static_cast<snd_pcm_sframes_t>(format_.periodFrames);
     snd_pcm_t* pcm = p.pcm;
     if (pcm != nullptr && p.restart)
-        p.restart = snd_pcm_prepare(pcm) < 0 || snd_pcm_start(pcm) < 0;
+        p.restartCapture();
     auto avail = pcm != nullptr && ! p.restart ? snd_pcm_avail_update(pcm) : 0;
     snd_pcm_sframes_t skipped = 0;
     if (avail > 2 * period)
@@ -501,7 +559,7 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         skipped = snd_pcm_forward(pcm, static_cast<snd_pcm_uframes_t>(avail - 2 * period));
         // Some ALSA plugins cannot forward. Still try the normal read in that case.
         if (skipped > 0)
-            captureSkippedFrames_ += static_cast<std::uint64_t>(skipped);
+            p.counts.skippedFrames += static_cast<std::uint64_t>(skipped);
     }
     auto n = avail >= period ? snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period))
                              : std::min<snd_pcm_sframes_t>(avail, 0);
@@ -545,8 +603,12 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     }
 
     if (error < 0 && error != -EAGAIN && error != -EINTR)
-        p.restart = snd_pcm_prepare(pcm) < 0 || snd_pcm_start(pcm) < 0;
-    ++captureGaps_;
+    {
+        p.counts.xruns += error == -EPIPE;
+        p.counts.suspends += error == -ESTRPIPE;
+        p.restartCapture();
+    }
+    ++p.counts.gaps;
     p.fadeIn = true;
     const int fade = std::min(kFade, static_cast<int>(period) - framesRead);
     for (int i = 0; i < fade; ++i)
@@ -592,14 +654,50 @@ void CodecGroup::reportTiming() const noexcept
     report("MAIN write and wait", timing_.mainWrite);
     report("whole period", timing_.wholePeriod);
     APP_LOG_INFO("audio", "MAIN queue: buffer_frames=%lu samples=%llu min_frames=%lld empty=%llu near_empty=%llu "
-                          "query_errors=%llu",
+                          "query_errors=%llu start_frames=%lu starts=%llu prime_errors=%llu",
                  static_cast<unsigned long>(main_->bufferFrames),
                  static_cast<unsigned long long>(timing_.queueSamples), static_cast<long long>(timing_.minQueued),
                  static_cast<unsigned long long>(timing_.emptyQueue), static_cast<unsigned long long>(timing_.nearEmptyQueue),
-                 static_cast<unsigned long long>(timing_.queueErrors));
+                 static_cast<unsigned long long>(timing_.queueErrors), main_->counts.lastStartFrames,
+                 main_->counts.starts, main_->counts.primeErrors);
+    const auto playback = [](const char* route, const Pcm* p)
+    {
+        if (p == nullptr)
+        {
+            APP_LOG_INFO("audio", "%s playback: open=0", route);
+            return;
+        }
+        const auto& c = p->counts;
+        APP_LOG_INFO("audio", "%s playback: open=%d buffer_frames=%lu start_frames=%lu starts=%llu "
+                              "fallback_starts=%llu local_restarts=%llu start_errors=%llu prime_errors=%llu drops=%llu "
+                              "would_block=%llu short_unwritten_frames=%llu underruns=%llu suspends=%llu write_errors=%llu",
+                     route, p->pcm != nullptr, p->bufferFrames, c.lastStartFrames, c.starts, c.fallbackStarts,
+                     c.localRestarts, c.startErrors, c.primeErrors, c.drops, c.wouldBlock, c.shortUnwrittenFrames, c.xruns,
+                     c.suspends, c.otherWriteErrors);
+    };
+    playback("PHONES", phones_.get());
+    playback("FILTER SEND", send_.get());
+    const auto capture = [](const char* route, const Pcm* p)
+    {
+        if (p == nullptr)
+        {
+            APP_LOG_INFO("audio", "%s capture: open=0", route);
+            return;
+        }
+        const auto& c = p->counts;
+        APP_LOG_INFO("audio", "%s capture: open=%d buffer_frames=%lu starts=%llu local_restarts=%llu start_errors=%llu "
+                              "gaps=%llu overruns=%llu suspends=%llu skipped_frames=%llu",
+                     route, p->pcm != nullptr, p->bufferFrames, c.starts, c.localRestarts, c.startErrors,
+                     c.gaps, c.xruns, c.suspends, c.skippedFrames);
+    };
+    capture("LINE IN", lineIn_.get());
+    capture("FILTER RETURN", return_.get());
+    const Pcm::Counts empty {};
+    const auto& line = lineIn_ ? lineIn_->counts : empty;
+    const auto& ret = return_ ? return_->counts : empty;
     APP_LOG_INFO("audio", "capture_gaps=%llu headphone_drops=%llu filter_send_drops=%llu capture_skipped_frames=%llu",
-                 static_cast<unsigned long long>(captureGaps_), static_cast<unsigned long long>(phonesDrops_),
-                 static_cast<unsigned long long>(sendDrops_), static_cast<unsigned long long>(captureSkippedFrames_));
+                 line.gaps + ret.gaps, phones_ ? phones_->counts.drops : 0, send_ ? send_->counts.drops : 0,
+                 line.skippedFrames + ret.skippedFrames);
 }
 
 void CodecGroup::run() noexcept

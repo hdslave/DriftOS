@@ -45,6 +45,7 @@ struct CodecOptions
     boards::TdmMap map = boards::kTdmMap;
     bool lockMemory = true;
     bool diagnostics = false;
+    bool auxPlaybackHeadroom = false;
     bool dither = false;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)
@@ -107,7 +108,6 @@ private:
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
     std::atomic<int> mainBufferFrames_ {0};
     // Only the device thread writes these; stop() reports them after joining it.
-    std::uint64_t phonesDrops_ = 0, sendDrops_ = 0, captureGaps_ = 0, captureSkippedFrames_ = 0;
     std::uint64_t mainErrors_ = 0, recoveries_ = 0, recoveryAttempts_ = 0, auxOpenErrors_ = 0;
     int lastMainError_ = 0;
     std::int64_t lastRecoveryNs_ = 0;

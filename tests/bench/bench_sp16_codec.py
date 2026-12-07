@@ -12,6 +12,7 @@ READY = re.compile(r"period ready to write: n=(\d+) p99_us=(\d+) p999_us=(\d+) m
 QUEUE = re.compile(r"MAIN queue: buffer_frames=(\d+) samples=(\d+) min_frames=(-?\d+) "
                    r"empty=(\d+) near_empty=(\d+) query_errors=(\d+)")
 RECOVERY = re.compile(r"MAIN recovery: errors=(\d+) attempts=(\d+) resumed=(\d+)")
+ROUTE = re.compile(r"audio: ((?:PHONES playback|FILTER SEND playback|LINE IN capture|FILTER RETURN capture): [^\r\n]+)")
 
 
 def report(path):
@@ -43,6 +44,8 @@ def report(path):
     print(f"  {stop[1]} periods submitted, {stop[2]} xruns")
     if recovery:
         print(f"  MAIN errors {recovery[1]}, reopen attempts {recovery[2]}, resumed {recovery[3]}")
+    for route in ROUTE.finditer(text, startup.end(), stop.start()):
+        print(f"  {route[1]}")
 
 
 def main():
