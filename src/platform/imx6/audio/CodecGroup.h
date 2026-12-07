@@ -78,7 +78,7 @@ private:
     CodecGroup(hal::AudioDeviceInfo info, const CodecOptions& options, const base::threads::ThreadMap& map);
     void run() noexcept;
     void closeStreams() noexcept;
-    int reopenStreams() noexcept;
+    int openStreams() noexcept;
     int primePlayback(Pcm& pcm) noexcept;
     int primeStreams() noexcept;
     int startStreams() noexcept;
@@ -107,8 +107,8 @@ private:
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
     std::atomic<int> mainBufferFrames_ {0};
     // Only the device thread writes these; stop() reports them after joining it.
-    std::uint64_t phonesDrops_ = 0, sendDrops_ = 0, captureGaps_ = 0;
-    std::uint64_t mainErrors_ = 0, recoveries_ = 0, recoveryAttempts_ = 0;
+    std::uint64_t phonesDrops_ = 0, sendDrops_ = 0, captureGaps_ = 0, captureSkippedFrames_ = 0;
+    std::uint64_t mainErrors_ = 0, recoveries_ = 0, recoveryAttempts_ = 0, auxOpenErrors_ = 0;
     int lastMainError_ = 0;
     std::int64_t lastRecoveryNs_ = 0;
     struct Diagnostics

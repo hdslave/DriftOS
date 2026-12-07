@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-START = re.compile(r"audio: Internal \(MAIN,.*\): (\d+) Hz, (\d+) frames x (\d+)")
+START = re.compile(r"audio: (.+): (\d+) Hz, (\d+) frames x (\d+), in \d+ out \d+")
 STOP = re.compile(r"audio: stopped after (\d+) periods, (\d+) xruns")
 READY = re.compile(r"period ready to write: n=(\d+) p99_us=(\d+) p999_us=(\d+) max_us=(\d+)")
 QUEUE = re.compile(r"MAIN queue: buffer_frames=(\d+) samples=(\d+) min_frames=(-?\d+) "
@@ -20,7 +20,7 @@ def report(path):
     end = len(text)
     for startup in reversed(list(START.finditer(text))):
         stop = STOP.search(text, startup.end(), end)
-        if stop:
+        if stop and startup[1].startswith("Internal (MAIN,"):
             break
         end = startup.start()
     else:
@@ -31,7 +31,7 @@ def report(path):
     if not ready or not queue:
         raise ValueError("last completed run needs audio_diagnostics=1")
 
-    rate, frames, periods = map(int, startup.groups())
+    rate, frames, periods = map(int, startup.groups()[1:])
     count, p99, p999, worst = map(int, ready.groups())
     capacity, samples, minimum, empty, near_empty, query_errors = map(int, queue.groups())
     recovery = RECOVERY.search(text, startup.end(), stop.start())

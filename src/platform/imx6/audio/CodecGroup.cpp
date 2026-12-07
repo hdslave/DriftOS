@@ -221,9 +221,9 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
 {
     if (thread_.joinable())
         return {};
-    if (main_->pcm == nullptr)
-        if (const int e = reopenStreams(); e < 0)
-            return base::Result<void>::failure("The internal audio device cannot restart", snd_strerror(e));
+    auxOpenErrors_ = 0;
+    if (const int e = openStreams(); e < 0)
+        return base::Result<void>::failure("The internal audio device cannot restart", snd_strerror(e));
     callback_ = &callback;
     callback.prepare(format_);
     quit_.store(false, std::memory_order_release);
@@ -234,7 +234,7 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     mainErrors_ = recoveries_ = recoveryAttempts_ = 0;
     lastMainError_ = 0;
     lastRecoveryNs_ = 0;
-    phonesDrops_ = sendDrops_ = captureGaps_ = 0;
+    phonesDrops_ = sendDrops_ = captureGaps_ = captureSkippedFrames_ = 0;
     using base::threads::Role;
     const auto role = map_[Role::Audio];
     auto t = base::threads::spawn(
@@ -258,10 +258,11 @@ void CodecGroup::stop()
         thread_.join();
         if (options_.diagnostics)
             reportTiming();
-        if (options_.diagnostics || mainErrors_ > 0)
-            APP_LOG_INFO("audio", "MAIN recovery: errors=%llu attempts=%llu resumed=%llu last_error=%d",
+        if (options_.diagnostics || mainErrors_ > 0 || auxOpenErrors_ > 0)
+            APP_LOG_INFO("audio", "MAIN recovery: errors=%llu attempts=%llu resumed=%llu last_error=%d aux_open_errors=%llu",
                          static_cast<unsigned long long>(mainErrors_), static_cast<unsigned long long>(recoveryAttempts_),
-                         static_cast<unsigned long long>(recoveries_), lastMainError_);
+                         static_cast<unsigned long long>(recoveries_), lastMainError_,
+                         static_cast<unsigned long long>(auxOpenErrors_));
     }
     for (auto* p : {return_.get(), send_.get(), lineIn_.get(), phones_.get(), main_.get()})
         if (p != nullptr && p->pcm != nullptr)
@@ -276,17 +277,24 @@ void CodecGroup::closeStreams() noexcept
             p->close();
 }
 
-int CodecGroup::reopenStreams() noexcept
+int CodecGroup::openStreams() noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     const auto periods = static_cast<unsigned>(format_.periods);
-    for (auto* p : {main_.get(), phones_.get(), lineIn_.get(), send_.get(), return_.get()})
-        if (p != nullptr)
-            if (const int e = p->open(period, periods); e < 0)
-            {
-                closeStreams();
-                return e;
-            }
+    if (main_->pcm == nullptr)
+        if (const int e = main_->open(period, periods); e < 0)
+        {
+            main_->close();
+            return e;
+        }
+    // Keep the negotiated channel layout if an optional PCM disappears. Its input reads as
+    // silence or its output drops, and the next group reopen can bring it back.
+    for (auto* p : {phones_.get(), lineIn_.get(), send_.get(), return_.get()})
+        if (p != nullptr && p->pcm == nullptr && p->open(period, periods) < 0)
+        {
+            p->close();
+            ++auxOpenErrors_;
+        }
     mainBufferFrames_.store(static_cast<int>(main_->bufferFrames), std::memory_order_relaxed);
     return 0;
 }
@@ -312,12 +320,12 @@ int CodecGroup::primeStreams() noexcept
         return e;
     for (auto* p : {phones_.get(), send_.get()})
         if (p != nullptr)
-            p->restart = primePlayback(*p) < 0;
+            p->restart = p->pcm == nullptr || primePlayback(*p) < 0;
     lastCap_.fill(0.0f);
     for (auto* p : {lineIn_.get(), return_.get()})
         if (p != nullptr)
         {
-            snd_pcm_prepare(p->pcm);
+            p->restart = p->pcm == nullptr || snd_pcm_prepare(p->pcm) < 0;
             p->fadeIn = true;
         }
     return 0;
@@ -331,8 +339,8 @@ int CodecGroup::startStreams() noexcept
         if (p != nullptr && ! p->restart)
             p->restart = snd_pcm_start(p->pcm) < 0;
     for (auto* p : {lineIn_.get(), return_.get()})
-        if (p != nullptr)
-            snd_pcm_start(p->pcm);
+        if (p != nullptr && ! p->restart)
+            p->restart = snd_pcm_start(p->pcm) < 0;
     return 0;
 }
 
@@ -341,6 +349,7 @@ int CodecGroup::writeMain() noexcept
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
     snd_pcm_uframes_t done = 0;
     std::int64_t stallDeadline = 0;
+    bool wokeReady = false;
     while (done < period)
     {
         if (quit_.load(std::memory_order_acquire))
@@ -350,6 +359,7 @@ int CodecGroup::writeMain() noexcept
         {
             done += static_cast<snd_pcm_uframes_t>(n);
             stallDeadline = 0;
+            wokeReady = false;
             continue;
         }
         if (n == -EAGAIN || n == 0 || n == -EINTR)
@@ -359,12 +369,14 @@ int CodecGroup::writeMain() noexcept
                 stallDeadline = now + 150'000'000;
             if (now >= stallDeadline)
                 return -ETIMEDOUT;
+            // Give the driver time to advance if it signalled ready but the retry still could not write.
+            if (wokeReady)
+                base::os::sleepForNs(100'000);
             if (n == -EINTR)
                 continue;
-            // A full ring waits for the period interrupt. The deadline also bounds repeated ready
-            // notifications that do not lead to a write.
             n = snd_pcm_wait(main_->pcm, 50);
-            if (n >= 0 || n == -EINTR)
+            wokeReady = n > 0;
+            if (n >= 0 || n == -EINTR || n == -EAGAIN)
                 continue;
         }
         return static_cast<int>(n);
@@ -375,7 +387,7 @@ int CodecGroup::writeMain() noexcept
 bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
-    if (p.restart && (starting || primePlayback(p) < 0))
+    if (p.pcm == nullptr || (p.restart && (starting || primePlayback(p) < 0)))
         return false;
     const auto n = snd_pcm_writei(p.pcm, bytes, period);
     if (n == static_cast<snd_pcm_sframes_t>(period))
@@ -391,6 +403,8 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
 
 int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
 {
+    if (quit_.load(std::memory_order_acquire))
+        return -ECANCELED;
     const auto auxStart = options_.diagnostics ? base::os::monotonicNs() : 0;
     if (phones_)
         phonesDrops_ += ! writeAux(*phones_, phonesBytes_.data(), starting);
@@ -411,7 +425,7 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
     const auto writeStart = options_.diagnostics ? base::os::monotonicNs() : 0;
     int e = writeMain();
     if (e >= 0 && starting)
-        e = startStreams();
+        e = quit_.load(std::memory_order_acquire) ? -ECANCELED : startStreams();
     if (options_.diagnostics)
         timing_.mainWrite.add(base::os::monotonicNs() - writeStart);
     return e;
@@ -429,11 +443,13 @@ bool CodecGroup::recoverPeriod(int error) noexcept
     // Restart behind a silence prefill and retry the whole packed period on the new handles.
     for (int attempt = 0; attempt < 3 && ! quit_.load(std::memory_order_acquire); ++attempt)
     {
-        ++recoveryAttempts_;
         closeStreams();
         if (attempt > 0 || (lastRecoveryNs_ != 0 && base::os::monotonicNs() - lastRecoveryNs_ < 100'000'000))
             base::os::sleepForNs(20'000'000);
-        int e = reopenStreams();
+        if (quit_.load(std::memory_order_acquire))
+            break;
+        ++recoveryAttempts_;
+        int e = openStreams();
         if (e >= 0)
             e = primeStreams();
         if (e >= 0)
@@ -455,29 +471,35 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
 {
     const auto period = static_cast<snd_pcm_sframes_t>(format_.periodFrames);
     snd_pcm_t* pcm = p.pcm;
-    auto avail = snd_pcm_avail_update(pcm);
-    if (avail < 0) // an overrun (or the device is gone): restart the capture
+    if (pcm != nullptr && p.restart)
+        p.restart = snd_pcm_prepare(pcm) < 0 || snd_pcm_start(pcm) < 0;
+    auto avail = pcm != nullptr && ! p.restart ? snd_pcm_avail_update(pcm) : 0;
+    snd_pcm_sframes_t skipped = 0;
+    if (avail > 2 * period)
     {
-        snd_pcm_prepare(pcm);
-        snd_pcm_start(pcm);
-        avail = 0;
+        skipped = snd_pcm_forward(pcm, static_cast<snd_pcm_uframes_t>(avail - 2 * period));
+        // Some ALSA plugins cannot forward. Still try the normal read in that case.
+        if (skipped > 0)
+            captureSkippedFrames_ += static_cast<std::uint64_t>(skipped);
     }
-    if (avail > 2 * period) // one period behind, never more than two
-        snd_pcm_forward(pcm, static_cast<snd_pcm_uframes_t>(avail - 2 * period));
     float* l = buffers_.input(firstInput);
     float* r = buffers_.input(firstInput + 1);
     constexpr int kFade = 32;
     const int fade = std::min(kFade, static_cast<int>(period));
-    if (avail >= period && snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period)) == period)
+    const float lastL = lastCap_[static_cast<std::size_t>(firstInput)];
+    const float lastR = lastCap_[static_cast<std::size_t>(firstInput + 1)];
+    const auto n = avail >= period ? snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period)) : avail;
+    if (n == period)
     {
         io::unpackS24(bytes, static_cast<int>(period), gain, l, r); // gain: the FILTER RETURN's unity calibration
-        if (p.fadeIn)
+        // A shortened queue jumps forward in the input. Bridge the seam from the last delivered sample.
+        if (p.fadeIn || skipped > 0)
         {
             for (int i = 0; i < fade; ++i)
             {
                 const float g = static_cast<float>(i + 1) / static_cast<float>(fade);
-                l[i] *= g;
-                r[i] *= g;
+                l[i] = lastL + (l[i] - lastL) * g;
+                r[i] = lastR + (r[i] - lastR) * g;
             }
             p.fadeIn = false;
         }
@@ -485,10 +507,10 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         lastCap_[static_cast<std::size_t>(firstInput + 1)] = r[period - 1];
         return;
     }
+    if (n < 0 && n != -EAGAIN && n != -EINTR)
+        p.restart = snd_pcm_prepare(pcm) < 0 || snd_pcm_start(pcm) < 0;
     ++captureGaps_;
     p.fadeIn = true;
-    const float lastL = lastCap_[static_cast<std::size_t>(firstInput)];
-    const float lastR = lastCap_[static_cast<std::size_t>(firstInput + 1)];
     for (int i = 0; i < fade; ++i)
     {
         const float g = 1.0f - static_cast<float>(i + 1) / static_cast<float>(fade);
@@ -538,9 +560,9 @@ void CodecGroup::reportTiming() const noexcept
                  static_cast<unsigned long long>(timing_.queueSamples), static_cast<long long>(timing_.minQueued),
                  static_cast<unsigned long long>(timing_.emptyQueue), static_cast<unsigned long long>(timing_.nearEmptyQueue),
                  static_cast<unsigned long long>(timing_.queueErrors));
-    APP_LOG_INFO("audio", "capture_gaps=%llu headphone_drops=%llu filter_send_drops=%llu",
+    APP_LOG_INFO("audio", "capture_gaps=%llu headphone_drops=%llu filter_send_drops=%llu capture_skipped_frames=%llu",
                  static_cast<unsigned long long>(captureGaps_), static_cast<unsigned long long>(phonesDrops_),
-                 static_cast<unsigned long long>(sendDrops_));
+                 static_cast<unsigned long long>(sendDrops_), static_cast<unsigned long long>(captureSkippedFrames_));
 }
 
 void CodecGroup::run() noexcept
