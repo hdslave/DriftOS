@@ -753,7 +753,8 @@ TEST_CASE("RECORDED MOTION: TRACK MENU's SEQUENCE card underlines the shown bar'
     REQUIRE(xs.size() == 2); // steps 1 and 4 of bar 1
     CHECK(xs[0] == Catch::Approx(ix + 2));
     CHECK(xs[1] == Catch::Approx(ix + iw * 3 / 16 + 2));
-    shell.state().shownBar = 1;
+    shell.state().bars.setCount(2);
+    shell.state().bars.select(1);
     xs = lines();
     REQUIRE(xs.size() == 1); // step 18 = step 2 of bar 2
     CHECK(xs[0] == Catch::Approx(ix + iw / 16 + 2));

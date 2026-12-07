@@ -83,7 +83,8 @@ private:
     // MOTION RECORD's clock: REC armed and the engine playing (else none); playClock: the engine playing.
     std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
     std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
-    void paintLamps(double nowMs, const engine::UiFeed* feed);
+    int playheadStep(const engine::UiFeed* feed) const noexcept;
+    void paintLamps(double nowMs, const engine::UiFeed* feed, int playStep);
     // The recorder's lane messages (MotionLive, MotionTakeOver) in order: one the bridge's queue had no room for waits
     // with those after it and is posted again each frame (a lost "ended" would leave a lane silent). `scene`: the
     // lane's; an exchange posted meanwhile reaches the engine first, so it renumbers the waiting ones of its scene.

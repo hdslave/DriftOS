@@ -755,7 +755,7 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
 {
     if (in.length)
     {
-        c.integer(in.length, out.length, 1, base::kStepsPerPattern, path + ".Length", Doc);
+        c.integer(in.length, out.length, 1, kStepCount, path + ".Length", Doc);
         if (out.length < base::kMinPatternSteps)
             c.info(path + ".Length", "int " + std::to_string(out.length), std::to_string(out.length),
                    "shorter than the minimum the unit edits (4)", Doc);
@@ -806,7 +806,7 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
         const auto kind = scene.tracks[static_cast<std::size_t>(track)].type;
         const bool midi = isMidi(kind);
         const auto rules = midi ? midiLockRules() : sampleLockRules();
-        for (int step = 0; step < base::kStepsPerPattern; ++step)
+        for (int step = 0; step < kStepCount; ++step)
         {
             const auto& rec = records.value()[recordIndex(step, track)];
             auto& cell = out.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(step)];

@@ -1081,11 +1081,11 @@ private:
         // The triggers of the shown bar come from the pattern; none are drawn here. MOTION RECORD's recorded movement
         // (ported from tristantinus's SP-16 APP, its own design): a 2 lpx accent line under each step of the shown bar
         // that holds a point of an ON lane.
-        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps != 0)
+        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps.any())
         {
-            const int bar = state().shownBar & 3;
+            const int bar = state().bars.shown();
             for (int i = 0; i < kSteps; ++i)
-                if ((mv->recordedSteps >> (bar * kSteps + i) & 1u) != 0)
+                if (mv->recordedSteps[bar * kSteps + i])
                     dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
         }
         if (focus_ == kSeqItem)
@@ -1112,10 +1112,8 @@ private:
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
         const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) : 0;
-        const std::uint64_t stepMask = mv == nullptr ? 0
-                                       : length >= base::kStepsPerPattern ? mv->stepsMask
-                                                      : mv->stepsMask & ((std::uint64_t {1} << length) - 1);
-        const int steps = std::popcount(stepMask);
+        const base::StepMask stepMask = mv != nullptr ? mv->stepsMask : base::StepMask{};
+        const auto steps = static_cast<int>(stepMask.count());
         if (params == 0)
             motionText_.set("NO MOTION");
         else
@@ -1128,7 +1126,7 @@ private:
         dl.fill({x0, cy - 1, w, 2}, p.border);
         for (int s = 0; s < length; ++s)
         {
-            if ((stepMask >> s & 1u) == 0)
+            if (! stepMask[s])
                 continue;
             const float sx = x0 + w * static_cast<float>(s) / static_cast<float>(length);
             dl.fill({sx, cy - 10, std::max(2.0f, w / static_cast<float>(length) - 2), 20}, colour, 2);

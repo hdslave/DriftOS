@@ -13,6 +13,8 @@
 // Steps are 0-based pattern steps; masks are per bar (bit n = step n of the bar). Message thread only.
 #pragma once
 
+#include "base/StepMask.h"
+
 #include "base/Types.h"
 #include "model/Enums.h"
 
@@ -43,17 +45,17 @@ struct StepRange
 };
 StepRange shiftRange(int length, int bar) noexcept;
 
-// The pattern steps of `bar` (0–3) selected by `mask` (bit n = step n of the bar), clipped to 64 steps.
-std::uint64_t barSteps(int bar, std::uint32_t mask) noexcept;
+// The pattern steps of `bar` (0–7) selected by `mask` (bit n = step n of the bar).
+base::StepMask barSteps(int bar, std::uint32_t mask) noexcept;
 
 // Triggers (non-empty cells) of the track among the pattern steps in `steps` (bit s = step s).
-int countTriggers(const model::Pattern&, int track, std::uint64_t steps) noexcept;
+int countTriggers(const model::Pattern&, int track, base::StepMask steps) noexcept;
 
 // False when nothing changed (no command was executed).
 bool shiftSteps(edit::CommandBus&, TrackPattern, int bar, int detents);
 // The number of steps cleared / quantized.
-int clearTriggers(edit::CommandBus&, TrackPattern, std::uint64_t steps);
-int quantizeOffsets(edit::CommandBus&, TrackPattern, std::uint64_t steps);
+int clearTriggers(edit::CommandBus&, TrackPattern, base::StepMask steps);
+int quantizeOffsets(edit::CommandBus&, TrackPattern, base::StepMask steps);
 // STEP entry (v1 StepController): true when a trigger was set, false when one was cleared.
 bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 
@@ -63,7 +65,7 @@ int clearLocks(edit::CommandBus&, TrackPattern, int slot, int step = -1);
 int clearAllLocks(edit::CommandBus&, TrackPattern);
 // Bit s = lock slot s holds a lock of the track on a step < length; steps: bit n = step n holds one; high: bit s − 64
 // = slot s (64–127, the GRAIN knobs) holds one.
-std::uint64_t lockedSlots(const model::Pattern&, int track, std::uint64_t* steps = nullptr,
+std::uint64_t lockedSlots(const model::Pattern&, int track, base::StepMask* steps = nullptr,
                           std::uint64_t* high = nullptr) noexcept;
 
 // POLYMETER (model::TrackLoops; ported from tristantinus's SP-16 APP): the track's loop [start, start + length) in the
@@ -72,12 +74,12 @@ std::uint64_t lockedSlots(const model::Pattern&, int track, std::uint64_t* steps
 bool setTrackLoop(edit::CommandBus&, TrackPattern, int start, int length);
 bool setTrackRate(edit::CommandBus&, TrackPattern, model::TrackRate);
 bool setLoopReset(edit::CommandBus&, TrackPattern, model::PhaseReset);
-// The stored loop a request becomes (the pure rule of setTrackLoop): start 0–63, length 1–64 within 64 steps; the
+// The stored loop a request becomes (the pure rule of setTrackLoop): start 0–127, length 1–128 within the pattern; the
 // whole pattern → {0, 0}.
 void storeLoop(model::Pattern&, int track, int start, int length) noexcept;
 
 // The pure rewrites the commands apply (tests, previews).
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;
-int clearSteps(model::Pattern&, int track, std::uint64_t steps);
-int zeroOffsets(model::Pattern&, int track, std::uint64_t steps);
+int clearSteps(model::Pattern&, int track, base::StepMask steps);
+int zeroOffsets(model::Pattern&, int track, base::StepMask steps);
 } // namespace domain

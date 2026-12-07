@@ -118,7 +118,7 @@ TEST_CASE("domain: MOTION clears a step's lock, a lane, or every lane of the tra
     pat(bus).setLock({9, 6, model::LockSlot::Volume, 3.0, {}}); // another track
     const auto before = pat(bus);
 
-    std::uint64_t steps = 0;
+    base::StepMask steps;
     const auto lanes = domain::lockedSlots(pat(bus), 5, &steps);
     CHECK(lanes == ((std::uint64_t {1} << static_cast<int>(model::LockSlot::Volume))
                     | (std::uint64_t {1} << static_cast<int>(model::LockSlot::Offset))));
@@ -147,9 +147,9 @@ TEST_CASE("domain: POLYMETER loop, RATE and RESET edits; the whole pattern is st
     const auto& p = bus.project().scenes[1].patterns[2];
     CHECK(p.loops.start[5] == 0);
     CHECK(p.loops.length[5] == 12);
-    REQUIRE(domain::setTrackLoop(bus, kAt, 4, 70)); // clamped to the 64 steps after its start
+    REQUIRE(domain::setTrackLoop(bus, kAt, 4, 130)); // clamped at the end of the eight-bar grid
     CHECK(p.loops.start[5] == 4);
-    CHECK(p.loops.length[5] == 60);
+    CHECK(p.loops.length[5] == base::kStepsPerPattern - 4);
     REQUIRE(domain::setTrackLoop(bus, kAt, 0, 16)); // the whole pattern: it follows LENGTH again
     CHECK(p.loops.length[5] == 0);
     CHECK_FALSE(domain::setTrackLoop(bus, kAt, 0, 16));
@@ -170,7 +170,8 @@ TEST_CASE("domain: MOTION lanes past slot 63 (the GRAIN knobs) go to the second 
     pat(bus).setLock({2, 5, model::LockSlot::GrainSize, 90.0, {}});   // slot 63: first word
     pat(bus).setLock({4, 5, model::LockSlot::GrainSpread, 10.0, {}});  // slot 66: second word
     pat(bus).setLock({4, 5, model::LockSlot::Volume, 1.0, {}});
-    std::uint64_t steps = 0, high = 0;
+    base::StepMask steps;
+    std::uint64_t high = 0;
     const auto lanes = domain::lockedSlots(pat(bus), 5, &steps, &high);
     constexpr int kWord = 64; // the slots of one mask word
     CHECK(lanes == ((std::uint64_t {1} << static_cast<int>(model::LockSlot::GrainSize))

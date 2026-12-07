@@ -561,6 +561,52 @@ TEST_CASE("SHIFT + PATTERN: pattern-length mode on the step and BAR keys (SCN-01
     CHECK(r.router.steps().mode() == surface::KeyMode::Off);
 }
 
+TEST_CASE("BAR and SHIFT + BAR set length, pin a page, and return to Follow")
+{
+    Rig r;
+    r.press(Control::Shift);
+    r.tap(Control::Bar1); // bar 5 is outside the initial length
+    CHECK(r.shell.barSelection().following());
+    CHECK(r.router.steps().shownBar() == 1);
+
+    r.tap(Control::Pattern);
+    r.tap(Control::Bar2);
+    CHECK(r.perf.patternLength(0, 0) == 96);
+    r.tap(Control::Bar4);
+    CHECK(r.perf.patternLength(0, 0) == 128);
+    r.release(Control::Shift);
+    r.tap(Control::Step15);
+    CHECK(r.perf.patternLength(0, 0) == 127);
+    r.tap(Control::Back);
+
+    r.router.setPlayStep(63);
+    CHECK(r.router.steps().shownBar() == 4);
+    r.router.setPlayStep(64);
+    CHECK(r.router.steps().shownBar() == 5);
+    r.press(Control::Shift);
+    r.tap(Control::Bar4);
+    r.release(Control::Shift);
+    CHECK(r.router.steps().shownBar() == 8);
+    r.router.setPlayStep(0);
+    CHECK(r.router.steps().shownBar() == 8);
+    r.tap(Control::Step15);
+    CHECK(r.perf.stepTrig(0, 0, 0, 126) == 1);
+    CHECK(r.perf.stepTrig(0, 0, 0, 14) == 0);
+    r.tap(Control::Step16);
+    CHECK(r.perf.stepTrig(0, 0, 0, 127) == 0);
+
+    r.press(Control::Shift);
+    r.tap(Control::Bar4);
+    r.release(Control::Shift);
+    CHECK(r.shell.barSelection().following());
+    CHECK(r.router.steps().shownBar() == 1);
+    r.tap(Control::Bar2);
+    r.router.setPlayStep(100);
+    CHECK(r.router.steps().shownBar() == 2);
+    r.tap(Control::Bar2);
+    CHECK(r.router.steps().shownBar() == 7);
+}
+
 TEST_CASE("step entry: press sets a trigger; hold + turn keeps the trigger; a screen may take the keys")
 {
     Rig r;

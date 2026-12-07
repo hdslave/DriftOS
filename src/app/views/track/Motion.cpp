@@ -121,12 +121,12 @@ struct MotionPart
         view.addedHi = addedHi;
         view.slots = slots;
         view.playStep = sh.playStep(pat.length);
-        view.recordedSteps = 0;
+        view.recordedSteps.reset();
         for (const auto& lane : track.motion)
             if (lane.pattern == sh.pattern() && lane.enabled)
                 for (const auto& point : lane.points)
                     if (std::isfinite(point.position) && point.position >= 0.0 && point.position < base::kStepsPerPattern)
-                        view.recordedSteps |= std::uint64_t {1} << static_cast<int>(point.position);
+                        view.recordedSteps[static_cast<int>(point.position)] = true;
         return &view;
     }
 
@@ -144,7 +144,7 @@ struct MotionPart
     }
 
     // RECORDED MOTION: the rows of the selected track's lanes in the current pattern, rebuilt at each read (a few lanes
-    // of at most 64 steps; message thread).
+    // of at most 128 steps; message thread).
     static constexpr int kBuckets = 8; // curve samples per step
     std::vector<std::array<char, 24>> laneNames;
     std::vector<float> curves;

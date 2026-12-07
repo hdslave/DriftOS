@@ -254,7 +254,7 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     f = r.frame();
     CHECK(f[Control::Step3].mode == LampMode::On);
     CHECK(f[Control::Step4].mode == LampMode::Off);
-    CHECK(f[Control::Bar1].mode == LampMode::On); // the shown bar, inside the length
+    CHECK(f[Control::BarPosition1].mode == LampMode::On); // the shown bar, inside the length
     CHECK(f[Control::Bar2].mode == LampMode::Off);
 }
 
@@ -319,25 +319,37 @@ TEST_CASE("lamp frame: PATTERN mode shows the current, pending and recorded patt
     CHECK(f[Control::Step7].mode == LampMode::Off);
 }
 
-TEST_CASE("lamp frame: bar length and playback stay visible in PATTERN and SCENE modes")
+TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGTH")
 {
     Rig r;
-    REQUIRE(r.perf.setPatternLength(0, 0, 36));
-    r.tap(Control::PadModeScale);
-    r.tap(Control::Pattern);
-    LampFrame f;
-    r.router.lamps(f, {.playing = true, .playStep = 16}, 0.0);
-    CHECK(f[Control::Bar1].mode == LampMode::On);
-    CHECK(f[Control::Bar2].mode == LampMode::Dim);
-    CHECK(f[Control::Bar3].mode == LampMode::Dim);
-    CHECK(f[Control::Bar4].mode == LampMode::Off);
-    CHECK(f[Control::BarPosition2].mode == LampMode::On);
+    REQUIRE(r.perf.setPatternLength(0, 0, 96));
+    const auto frame = [&](int step, double phase) {
+        r.router.setPlayStep(step);
+        LampFrame f;
+        r.router.lamps(f, {.playing = step >= 0, .playStep = step, .beatPhase = phase}, 0.0);
+        return f;
+    };
 
+    r.tap(Control::Bar2); // pin bar 2 while the playhead crosses from bar 4 to bar 5
+    r.tap(Control::Pattern);
+    CHECK(frame(63, 0.25)[Control::BarPosition4].mode == LampMode::On);
+    CHECK(frame(63, 0.75)[Control::BarPosition4].mode == LampMode::Off);
+    CHECK(frame(64, 0.25)[Control::Bar1].mode == LampMode::On);
+    CHECK(frame(64, 0.75)[Control::Bar1].mode == LampMode::Off);
+    CHECK(frame(64, 0.75)[Control::BarPosition2].mode == LampMode::On);
     r.tap(Control::Scene);
-    f = {};
-    r.router.lamps(f, {.playing = true, .playStep = 33}, 0.0);
-    CHECK(f[Control::Bar3].mode == LampMode::Dim);
-    CHECK(f[Control::BarPosition3].mode == LampMode::On);
+    CHECK(frame(80, 0.25)[Control::Bar2].mode == LampMode::On);
+
+    r.router.handle({.control = Control::Shift}, 0.0);
+    r.tap(Control::Pattern);
+    CHECK(r.router.steps().mode() == KeyMode::Length);
+    const auto length = frame(-1, 0.0);
+    for (const auto lamp : {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
+                            Control::BarPosition4, Control::Bar1, Control::Bar2})
+        CHECK(length[lamp].mode == LampMode::On);
+    CHECK(length[Control::Bar3].mode == LampMode::Off);
+    CHECK(length[Control::Bar4].mode == LampMode::Off);
+    CHECK(frame(80, 0.75)[Control::Bar2].mode == LampMode::Off);
 }
 
 TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layout", "[scale-lamps]")

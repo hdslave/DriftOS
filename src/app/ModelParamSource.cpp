@@ -160,10 +160,10 @@ unsigned ModelParamSource::lockEnds(std::string_view key) const
 void ModelParamSource::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
 {
     if (step >= 1 && step <= base::kStepsPerPattern)
-        setLockEnds(key, scope, std::uint64_t {1} << (step - 1), mode);
+        setLockEnds(key, scope, base::stepBit(step - 1), mode);
 }
 
-void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode)
 {
     const auto* p = params::find(key);
     if (p == nullptr)
@@ -176,9 +176,11 @@ void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, st
         return;
     const auto s = scopeOf(*p, scope);
     std::vector<std::unique_ptr<edit::Command>> edits;
-    for (; steps != 0; steps &= steps - 1)
+    for (int i = 0; i < base::kStepsPerPattern; ++i)
     {
-        const int step = std::countr_zero(steps) + 1;
+        if (! steps[i])
+            continue;
+        const int step = i + 1;
         const auto* l = lockAt(*p, scope, step);
         if (l == nullptr || model::lockend::of(l->change) == mode)
             continue;

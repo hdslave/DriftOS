@@ -331,7 +331,7 @@ float eqOutputGainDb(std::string_view effect, float outputVal01) noexcept
 }
 
 void EqDrag::start(RectF zone, int hitBand, base::FxSlot curSlot, int curScene, int curPattern, int curTrack,
-                   std::string_view curEffect, std::uint64_t curHeldSteps, std::uint32_t curPopupSerial, bool bandGain,
+                   std::string_view curEffect, base::StepMask curHeldSteps, std::uint32_t curPopupSerial, bool bandGain,
                    std::string_view fKey, std::string_view gKey, std::string_view oKey, float freqVal01,
                    float gainVal01, float outDb, float x, float y) noexcept
 {

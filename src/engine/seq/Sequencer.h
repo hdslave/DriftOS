@@ -159,7 +159,7 @@ public:
     }
 
     // ---- state (audio thread; tests after the block) ----
-    int playStep() const noexcept { return playStep_; } // 0–63 of the current pattern at p0 (the playhead feed)
+    int playStep() const noexcept { return playStep_; } // 0–127 of the current pattern at p0 (the playhead feed)
     bool armed() const noexcept { return armed_; }
     float swing() const noexcept { return static_cast<float>(swing_ / kStepPpq); } // 0–0.75 step
     model::QuantizeUnit recordQuantize() const noexcept { return quantize_; }
@@ -174,7 +174,7 @@ public:
     {
         return gate_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
     }
-    std::uint64_t recordedThisPass(int track) const noexcept
+    base::StepMask recordedThisPass(int track) const noexcept
     {
         const auto t = static_cast<std::size_t>(track & kTrackMask);
         return suppress_[t] | suppressNext_[t];
@@ -303,7 +303,7 @@ private:
     std::uint16_t erase_ = 0;
     // "Recorded this pass": bit s = step s of the track must not sound again — for grid pass supBase_ (suppress_) and
     // the one after it (suppressNext_: a hit quantised onto the next pass's step 1).
-    std::array<std::uint64_t, kTracks> suppress_ {}, suppressNext_ {};
+    std::array<base::StepMask, kTracks> suppress_ {}, suppressNext_ {};
     long long supBase_ = 0;
     // POLYMETER: an own-grid track's "recorded this pass" points (their grid times; bit i of `used` = slot i holds one),
     // and PAD STARTS SEQ's "the run's first point" (bit t of ownFirst_). A recorded point waits until it plays: at most

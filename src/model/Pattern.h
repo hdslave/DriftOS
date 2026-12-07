@@ -1,4 +1,4 @@
-// Patterns, step cells and step locks (plan §4.1). A pattern always holds 16 tracks × 64 cells; `length` only limits
+// Patterns, step cells and step locks (plan §4.1). A pattern always holds 16 tracks × 128 cells; `length` only limits
 // playback. Locks are sparse, one record per locked (step, track, slot), kept sorted.
 #pragma once
 
@@ -14,7 +14,7 @@
 
 namespace model
 {
-struct StepCell // 4 bytes: 16 × 64 cells × 16 patterns × 16 scenes = 1 MB a project
+struct StepCell // 4 bytes: 16 × 128 cells × 16 patterns × 16 scenes = 2 MiB a project
 {
     Trig trig = Trig::Off;
     std::uint8_t velocity = 127; // 1–127
@@ -51,7 +51,7 @@ inline constexpr std::array<TrackRate, base::kTracks> kSixteenthRates = [] {
 }();
 struct TrackLoops
 {
-    std::array<std::uint8_t, base::kTracks> length {}; // steps in the track's loop, 1–64; 0 = the pattern's LENGTH
+    std::array<std::uint8_t, base::kTracks> length {}; // steps in the track's loop, 1–128; 0 = the pattern's LENGTH
     std::array<std::uint8_t, base::kTracks> start {};  // the loop's first step, 0-based
     std::array<TrackRate, base::kTracks> rate = kSixteenthRates;
     PhaseReset reset = PhaseReset::Free; // when the tracks with their own loop start it again
@@ -60,7 +60,7 @@ struct TrackLoops
 
 struct Pattern
 {
-    int length = 16; // 4–64 (A p.83); files may hold 1–64
+    int length = 16; // 4–128; files may hold 1–128
     std::array<bool, base::kTracks> trackMutes {}, trackSolos {};
     std::array<TrackSteps, base::kTracks> cells {}; // cells[track][step] (track-major, as the stock StepData)
     std::vector<StepLock> locks {};                 // sorted by (step, track, slot), no duplicates
@@ -75,6 +75,7 @@ struct Pattern
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 
+    bool hasSequenceAfter(int steps) const noexcept;
     const StepLock* lock(int step, int track, LockSlot slot) const noexcept;
     void setLock(StepLock lock);
     bool clearLock(int step, int track, LockSlot slot);

@@ -35,6 +35,26 @@ TEST_CASE("seq.timing: a 16-step FULL pattern at 120 BPM / 44.1 kHz fires step n
     CHECK(r.of(NoteKind::Off).empty()); // a sample track has no gate: no Offs
 }
 
+TEST_CASE("seq.timing: steps 64, 65 and 128 play on time and an eight-bar pattern wraps to step 1", "[seq]")
+{
+    Rig r;
+    auto p = pattern(128, 0, {0, 63, 64, 127});
+    p.setLock({.step = 127, .track = 0, .slot = model::LockSlot::Volume, .value = 93.0});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(32.02);
+    const auto ons = r.of(NoteKind::On, 0);
+    REQUIRE(ons.size() == 5);
+    const std::array<double, 5> ppq {0.0, 15.75, 16.0, 31.75, 32.0};
+    for (std::size_t i = 0; i < ppq.size(); ++i)
+        CHECK(ons[i].frame == frameOf(ppq[i]));
+    REQUIRE(ons[3].e.locks != nullptr);
+    float volume = 0;
+    CHECK(ons[3].e.locks->get(static_cast<int>(model::LockSlot::Volume), volume));
+    CHECK(volume == 93.0f);
+    CHECK(r.seq.playStep() == 0);
+}
+
 TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by three quarters; 0 is straight",
           "[seq]")
 {
@@ -209,7 +229,7 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     CHECK(rec[0].offset24 == 0);
     CHECK(rec[0].value == 90);
     CHECK_FALSE(rec[0].pitched);
-    CHECK((r.seq.recordedThisPass(0) >> 4 & 1u) == 1u);
+    CHECK(r.seq.recordedThisPass(0)[4]);
     // The message thread writes the step; the new pattern object arrives before step 5 plays: it does not sound now.
     r.setPattern(0, 0, pattern(16, 0, {4})); // lint-ok: steps
     r.runUntilPpq(1.5);
@@ -405,6 +425,26 @@ TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On stil
     CHECK(ons.size() == offs.size());
 }
 
+TEST_CASE("seq.record: a bar 8 overdub suppresses the same step for the current pass", "[seq][record]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(128, 0, {}));
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.clock.play();
+    r.runUntilPpq(31.75 - 3 * engine::kBlockFrames * r.clock.ppqPerFrame());
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    const auto recorded = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(recorded.size() == 1);
+    CHECK(recorded[0].step == 127);
+    CHECK(r.seq.recordedThisPass(0)[127]);
+    r.setPattern(0, 0, pattern(128, 0, {127}));
+    r.runUntilPpq(32.02);
+    CHECK(r.of(NoteKind::On, 0).size() == 1);
+    r.runUntilPpq(64.02);
+    CHECK(r.of(NoteKind::On, 0).size() == 2);
+}
+
 TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
 {
     model::Pattern p;
@@ -422,7 +462,7 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Volume, .value = 90.0, .change = model::LockChange::Hold});
     p.setLock({.step = 9, .track = 1, .slot = model::LockSlot::Pitch, .value = -3.0});
     const auto* d = engine::seq::buildPattern(p);
-    CHECK(d->length == 64);
+    CHECK(d->length == base::kStepsPerPattern);
     CHECK(d->trackMutes == 0x0008);
     CHECK(d->trackSolos == 0x8001);
     CHECK(d->triggerMask[2] == ((1ull << 5) | (1ull << 6) | (1ull << 7)));

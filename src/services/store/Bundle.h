@@ -29,7 +29,7 @@ namespace services::store
 inline constexpr std::string_view kBundleFormat = "freesp16-bundle";
 inline constexpr int kBundleSchema = 1;  // the manifest's layout
 inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING in % of a step, 0–75)
-inline constexpr int kSceneSchema = 1;   // scene-NN.cbor
+inline constexpr int kSceneSchema = 2;   // scene-NN.cbor with steps beyond bar 4
 
 struct Dirty
 {

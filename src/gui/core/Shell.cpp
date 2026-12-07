@@ -96,27 +96,30 @@ std::string_view ParamSource::label(std::string_view key, std::uint16_t scope, c
     return n > 0 ? std::string_view(buf, static_cast<std::size_t>(std::min(n, size - 1))) : std::string_view{};
 }
 
-void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps,
+void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, base::StepMask heldSteps,
                                 const ColumnSpec& spec, int detents, bool fine)
 {
     const float trackValue = get(key, scope);
-    for (; heldSteps != 0; heldSteps &= heldSteps - 1)
+    for (int s = 0; s < base::kStepsPerPattern; ++s)
     {
-        const int step = std::countr_zero(heldSteps) + 1;
+        if (! heldSteps[s])
+            continue;
+        const int step = s + 1;
         float value = trackValue;
         lockOf(key, scope, step, value);
         setLock(key, scope, step, spec.step(value, detents, fine));
     }
 }
 
-bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps)
+bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, base::StepMask heldSteps)
 {
     const unsigned modes = lockEnds(key);
     if ((modes & ~(1u << kLockStep)) == 0)
         return false; // STEP only
     int first = -1;
-    for (auto h = heldSteps; h != 0 && first < 0; h &= h - 1)
-        first = lockEndOf(key, scope, std::countr_zero(h) + 1);
+    for (int s = 0; s < base::kStepsPerPattern && first < 0; ++s)
+        if (heldSteps[s])
+            first = lockEndOf(key, scope, s + 1);
     if (first < 0)
         return false; // no held step has a lock of the key
     int next = first;
@@ -126,14 +129,16 @@ bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, std::u
             next = m;
             break;
         }
-    std::uint64_t change = 0;
-    for (; heldSteps != 0; heldSteps &= heldSteps - 1)
+    base::StepMask change;
+    for (int s = 0; s < base::kStepsPerPattern; ++s)
     {
-        const int step = std::countr_zero(heldSteps) + 1;
+        if (! heldSteps[s])
+            continue;
+        const int step = s + 1;
         if (const int now = lockEndOf(key, scope, step); now >= 0 && now != next)
-            change |= std::uint64_t {1} << (step - 1);
+            change[s] = true;
     }
-    if (change == 0)
+    if (change.none())
         return false;
     setLockEnds(key, scope, change, next); // one undo step for the tap
     return true;

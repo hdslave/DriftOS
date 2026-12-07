@@ -9,8 +9,8 @@
 //           TRANSPOSE and MASTER KEY, and the chain's output for the track is taken after a warm-up of 16 bars (at
 //           most 40 s), so tails of the previous pass are in it, as on loop playback. FOLLOW ACTIONS are off there.
 //   Length  the fewest whole passes after which the output repeats (each note has its twin one period later, within
-//           two samples), up to 64 steps. Output that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY,
-//           DRUNK) takes as many passes as 64 steps hold: one possible take (FreezeReport::repeats = false). The
+//           two samples), within four bars or one pass of a longer pattern. Output that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY,
+//           DRUNK) takes that capture window for one possible take (FreezeReport::repeats = false). The
 //           window is cut where no note is near, so a note on the pass boundary is taken once.
 //   Fit     notes at the same time (within half an OFFSET unit, 1/48 step) with velocities within 2 and lengths within
 //           a quarter step share a step as a chord (up to four; one on AS-1); the same key twice at the same time is
@@ -78,7 +78,7 @@ struct FreezeReport
     int notes = 0;        // MIDI notes written
     int steps = 0;        // steps holding them
     int moved = 0, merged = 0, dropped = 0, shortNotes = 0;
-    bool repeats = true;  // false: the output never repeated within 64 steps (one take)
+    bool repeats = true;  // false: the output never repeated within the capture window
     // A target of several passes (MidiFxFreeze.h "Longer"):
     int resetBars = 0;    // RESET PATTERN became this many BARS
     int loopsLonger = 0;  // other tracks whose own loop now restarts with the longer pass

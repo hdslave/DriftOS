@@ -8,6 +8,8 @@
 // settings; tests use a table.
 #pragma once
 
+#include "base/StepMask.h"
+
 #include "gui/core/ColumnSpec.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenSpec.h"
@@ -35,7 +37,7 @@ public:
     virtual float get(std::string_view key, std::uint16_t scope) const = 0;
     virtual bool stockEnvelopeTiming(std::uint16_t) const noexcept { return false; }
     virtual void set(std::string_view key, std::uint16_t scope, float value) = 0;
-    // The lock at pattern step `step` (1–64) on the scope's track: false = no lock.
+    // The lock at pattern step `step` (1–128) on the scope's track: false = no lock.
     virtual bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
     {
         (void) key, (void) scope, (void) step, (void) value;
@@ -48,7 +50,7 @@ public:
     struct LockEdit
     {
         std::string_view key;
-        int step = 0; // 1–64
+        int step = 0; // 1–128
         float value = 0.0f;
     };
     // Writes one or more step locks at `scope` as a single coalescing edit; a nonzero `gesture` merges subsequent
@@ -60,7 +62,7 @@ public:
             setLock(e.key, scope, e.step, e.value);
     }
     // Apply an encoder turn to each held step, starting from its own lock or the track value.
-    void turnStepLocks(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps, const ColumnSpec&,
+    void turnStepLocks(std::string_view key, std::uint16_t scope, base::StepMask heldSteps, const ColumnSpec&,
                        int detents, bool fine);
     // Lock end modes (model/LockEnds.h: kLockStep, kLockLatch, kLockRing): the mode of the lock at `step` (−1 = no
     // lock), the modes the key's locks can take (bit m = mode m; 0 = the key has none) and a change of one lock's mode.
@@ -80,13 +82,14 @@ public:
         (void) key, (void) scope, (void) step, (void) mode;
     }
     // The locks at the steps of `steps` (bit s − 1 = step s) take `mode` as one edit (one undo step).
-    virtual void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode)
+    virtual void setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode)
     {
-        for (; steps != 0; steps &= steps - 1)
-            setLockEnd(key, scope, std::countr_zero(steps) + 1, mode);
+        for (int s = 0; s < base::kStepsPerPattern; ++s)
+            if (steps[s])
+                setLockEnd(key, scope, s + 1, mode);
     }
     // Every held step that has a lock of `key` takes the mode after the first one's: false = nothing changed.
-    bool cycleLockEnd(std::string_view key, std::uint16_t scope, std::uint64_t heldSteps);
+    bool cycleLockEnd(std::string_view key, std::uint16_t scope, base::StepMask heldSteps);
     // A column greyed by a rule of the current values (v1 ColumnRules: e.g. LOOP while TRIGGER MODE is GATE).
     virtual bool columnDisabled(std::string_view key, std::uint16_t scope) const
     {

@@ -1062,7 +1062,7 @@ private:
             const auto steps = st.heldPatternSteps();
             const bool fLock = fSpec->lockable;
             const bool gLock = gSpec != nullptr && gSpec->lockable;
-            if ((! fLock && ! gLock) || steps == 0)
+            if ((! fLock && ! gLock) || steps.none())
                 return true;
             const bool fChanged = fLock && nf != curF;
             const bool gChanged = gLock && ng != curG;
@@ -1072,9 +1072,11 @@ private:
             auto& vals = host_->values();
             std::array<ParamSource::LockEdit, base::kStepsPerPattern * 2> edits{};
             std::size_t count = 0;
-            for (auto mask = steps; mask != 0; mask &= mask - 1)
+            for (int s = 0; s < base::kStepsPerPattern; ++s)
             {
-                const int step = std::countr_zero(mask) + 1;
+                if (! steps[s])
+                    continue;
+                const int step = s + 1;
                 if (fChanged)
                     edits[count++] = {fKey, step, nf};
                 if (gChanged)

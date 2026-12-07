@@ -323,7 +323,7 @@ TEST_CASE("scene.switch.resident: per-scene and per-pattern state is addressed b
     CHECK(sw.patternMute(4, 7) == 0);
     CHECK(sw.patternSolo(4, 7) == 0);
     sw.setPatternLength(3, 7, 200);
-    CHECK(sw.patternLength(3, 7) == 64);
+    CHECK(sw.patternLength(3, 7) == base::kStepsPerPattern);
     sw.request(engine::kScenes, 0); // out of range: ignored
     CHECK(sw.state().pendingScene == -1);
 }
