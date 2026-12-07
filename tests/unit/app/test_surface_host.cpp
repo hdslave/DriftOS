@@ -201,6 +201,59 @@ TEST_CASE("surface in the app: eight-bar selection follows playback and shares s
     CHECK(shell.state().bars.shown() == 5);
 }
 
+TEST_CASE("surface in the app: Follow stays on the audible bar through wrap and redraws on external STOP")
+{
+    Rig r;
+    REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 128));
+    auto& state = r.gui.shell().state();
+    r.frame();
+
+    engine::UiFeed feed;
+    feed.playing = true;
+    feed.blocks = 100;
+    feed.ppq = 32.04;
+    feed.heardPpq = 31.96;
+    feed.patternStartPpq = 32.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 7); // the render wrapped while the output was still in bar 8
+    feed.heardPpq = 32.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 0);
+
+    feed.heardPpq = 49.0;
+    feed.ppq = 49.08;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 4);
+    feed.playing = false;
+    CHECK(r.gui.surface().frame(r.now, &feed)); // external STOP has no UI input to request a redraw
+    CHECK(state.bars.shown() == 0);
+
+    feed.playing = true;
+    feed.ppq = 50.04;
+    feed.heardPpq = 49.98;
+    feed.patternStartPpq = 46.0;
+    feed.runStartPpq = 50.0; // CONTINUE switched on bar 2 of the new pattern
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 0);
+    feed.heardPpq = 50.0;
+    r.gui.surface().frame(r.now, &feed);
+    CHECK(state.bars.shown() == 1);
+}
+
+TEST_CASE("surface in the app: BAR still selects an edit page while PATTERN takes the step keys")
+{
+    Rig r;
+    REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 128));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.sequence"));
+    r.tap(Control::Pattern);
+    r.shiftTap(Control::Bar3);
+    CHECK(shell.state().bars.shown() == 6);
+    CHECK(r.gui.surface().router().steps().mode() == surface::KeyMode::Pattern);
+    r.tap(Control::Pattern);
+    CHECK(shell.state().bars.shown() == 6);
+}
+
 TEST_CASE("surface in the app: overlapping step taps enter each trigger")
 {
     Rig r;

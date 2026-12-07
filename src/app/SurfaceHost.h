@@ -60,8 +60,7 @@ public:
     ~SurfaceHost();
 
     void control(const hal::ControlEvent& e, double nowMs);
-    // After the UI state was filled from the model and the feed (null: no engine). True: an event was handled since the
-    // last frame (the screen may show its effect: draw even when the shell saw nothing).
+    // After the UI state is filled. True requests a redraw for an input event or a change to the shown bar.
     bool frame(double nowMs, const engine::UiFeed* feed);
 
     domain::Performer& performer() noexcept { return perf_; }

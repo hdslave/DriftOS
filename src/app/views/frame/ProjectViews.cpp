@@ -37,6 +37,16 @@ namespace app::frame
 {
 namespace
 {
+std::string stockSaveMessage(const domain::packages::Saved& saved)
+{
+    std::string text = saved.omittedBars ? "Stock export omitted data after bar 4. Saved " : "Saved ";
+    text += saved.file.filename().string();
+    if (saved.missing > 0)
+        text += " (" + std::to_string(saved.missing) + " missing sample" + (saved.missing > 1 ? "s" : "") +
+                " left out)";
+    return text;
+}
+
 namespace fs = std::filesystem;
 namespace pj = domain::projects;
 namespace sp = services::interop::sp16;
@@ -230,11 +240,7 @@ public:
             [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
         if (! r)
             return done(false, r.error().message);
-        std::string text = "Saved " + r.value().file.filename().string();
-        if (r.value().missing > 0)
-            text += " (" + std::to_string(r.value().missing) + " missing sample" + (r.value().missing > 1 ? "s" : "") +
-                    " left out)";
-        done(true, text);
+        done(true, stockSaveMessage(r.value()));
     }
 
     std::string sceneExportName() const override
@@ -252,11 +258,7 @@ public:
             [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
         if (! r)
             return done(false, r.error().message);
-        std::string text = "Saved " + r.value().file.filename().string();
-        if (r.value().missing > 0)
-            text += " (" + std::to_string(r.value().missing) + " missing sample" + (r.value().missing > 1 ? "s" : "") +
-                    " left out)";
-        done(true, text);
+        done(true, stockSaveMessage(r.value()));
     }
     std::vector<ProjectEntry> scenePacks() override
     {

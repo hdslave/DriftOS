@@ -23,6 +23,7 @@ struct Saved
     int samples = 0; // packed
     int missing = 0; // used but not found: left out
     int lost = 0;    // values the stock format cannot hold (the exporter's report)
+    bool omittedBars = false; // the stock file omits data after bar four in an exported scene
 };
 
 using SampleFile = std::function<std::optional<std::filesystem::path>(const model::SampleRef&)>;

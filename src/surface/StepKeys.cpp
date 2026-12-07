@@ -185,7 +185,7 @@ bool StepKeys::barKey(int bar)
         return false;
     if (mode_ == KeyMode::Length)
         perf_.setPatternLength(perf_.currentScene(), perf_.currentPattern(), bar * kKeys);
-    else if (mode_ == KeyMode::Off || mode_ == KeyMode::TrackLength)
+    else
         shell_.barSelection().select(bar - 1);
     syncBars();
     return true;

@@ -3,6 +3,7 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
+#include "app/UiSync.h"
 #include "base/Log.h"
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
@@ -12,7 +13,6 @@
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
 #include "model/RibbonLaw.h"
-#include "model/MusicTime.h"
 #include "model/MuteLayers.h"
 #include "params/Params.h"
 
@@ -359,9 +359,10 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     if (perf_.takeArmCanceled())
         shell_.showToast("ARM CANCELED");
     const int step = playheadStep(feed);
+    const int previousBar = st.bars.shown();
     router_.setPlayStep(step);
     paintLamps(nowMs, feed, step);
-    const bool changed = changed_;
+    const bool changed = changed_ || st.bars.shown() != previousBar;
     changed_ = false;
     return changed;
 }
@@ -394,13 +395,10 @@ std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed
 
 int SurfaceHost::playheadStep(const engine::UiFeed* feed) const noexcept
 {
-    if (feed == nullptr || feed->ppq < 0.0 || feed->heardPpq < feed->patternStartPpq ||
-        (! feed->playing && perf_.transport() != domain::TransportState::Paused))
+    if (feed == nullptr || (! feed->playing && perf_.transport() != domain::TransportState::Paused))
         return -1;
     const int length = std::clamp(perf_.patternLength(feed->scene, feed->pattern), 1, base::kStepsPerPattern);
-    const double heard = feed->heardPpq - feed->patternStartPpq;
-    const auto step = static_cast<long long>(std::floor(heard * model::musictime::kStepsPerBeat));
-    return static_cast<int>(step % length);
+    return heardPatternStep(*feed, length);
 }
 
 void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playStep)

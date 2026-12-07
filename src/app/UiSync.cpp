@@ -9,6 +9,8 @@
 #include "model/Project.h"
 #include "plugin/scan/Scanner.h"
 
+#include <cmath>
+
 namespace app
 {
 namespace
@@ -95,6 +97,21 @@ void fillUiState(gui::UiState& st, const model::Project& p, const engine::UiFeed
         st.position.format("%03d:%02d:%02d", pos.bar, pos.beat, pos.step);
     }
     st.masterGain = dsp::GainLaw::gain(p.settings.masterVolume);
+}
+
+int heardPatternStep(const engine::UiFeed& feed, int length, float* fraction) noexcept
+{
+    if (fraction != nullptr)
+        *fraction = 0;
+    if (length <= 0 || feed.ppq < 0.0 || feed.heardPpq < feed.runStartPpq)
+        return -1;
+    // The rendered pass may have wrapped while the interface is still playing its predecessor.
+    const double position = (feed.heardPpq - feed.patternStartPpq) / model::musictime::kQuartersPerStep;
+    const double whole = std::floor(position);
+    if (fraction != nullptr)
+        *fraction = static_cast<float>(position - whole);
+    const int step = static_cast<int>(static_cast<long long>(whole) % length);
+    return step < 0 ? step + length : step;
 }
 
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
