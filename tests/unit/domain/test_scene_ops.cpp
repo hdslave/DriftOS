@@ -177,6 +177,56 @@ TEST_CASE("scenes: step ranges wrap at the pattern length (EDT-005)")
     CHECK(pattern(bus, 1, 0).cells[2][20].trig == model::Trig::Full); // step 13 → 21, beyond the length, kept
 }
 
+TEST_CASE("scenes: batch range paste keeps locks sorted across a wrap")
+{
+    auto project = model::newProject();
+    constexpr int bar = base::kStepsPerBar;
+    auto& source = project->scenes[0].patterns[0];
+    auto& target = project->scenes[0].patterns[1];
+    target.length = 2 * bar;
+    for (int s = 0; s < bar; ++s)
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto step = static_cast<std::uint8_t>(s);
+            const auto track = static_cast<std::uint8_t>(t);
+            source.setLock({step, track, model::LockSlot::Volume, 40.0, model::LockChange::Ring});
+            target.setLock({step, track, model::LockSlot::Pan, 10.0});
+        }
+
+    constexpr int first = 2 * bar - 2;
+    edit::CommandBus bus(std::move(project));
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, -1, 0, bar));
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 1, -1, first)));
+    const auto& result = pattern(bus, 0, 1);
+    CHECK(std::is_sorted(result.locks.begin(), result.locks.end(), model::StepLock::before));
+    CHECK(result.locks.size() == (bar + 2) * base::kTracks);
+    CHECK(result.lock(0, 0, model::LockSlot::Pan) == nullptr);
+    CHECK(result.lock(bar - 2, 0, model::LockSlot::Pan) != nullptr);
+    const auto* wrapped = result.lock(0, base::kTracks - 1, model::LockSlot::Volume);
+    REQUIRE(wrapped != nullptr);
+    CHECK(wrapped->change == model::LockChange::Ring);
+    REQUIRE(run(bus, clearSteps(bus.project(), 0, 1, 0, 0, bar)));
+    CHECK(result.lock(0, 0, model::LockSlot::Volume) == nullptr);
+    CHECK(result.lock(0, 1, model::LockSlot::Volume) != nullptr);
+    REQUIRE(bus.undo());
+    CHECK(result.lock(0, 0, model::LockSlot::Volume) != nullptr);
+}
+
+TEST_CASE("scenes: pasting into an inactive bar keeps the active bar intact")
+{
+    auto project = model::newProject();
+    project->scenes[0].patterns[0].cells[2][0].trig = model::Trig::Full;
+    edit::CommandBus bus(std::move(project));
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 2, 0, base::kStepsPerBar));
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 1, 2, 2 * base::kStepsPerBar)));
+    const auto& destination = pattern(bus, 0, 1);
+    CHECK(destination.length == base::kStepsPerBar);
+    CHECK(destination.cells[2][0].empty());
+    CHECK(destination.cells[2][2 * base::kStepsPerBar].trig == model::Trig::Full);
+}
+
 TEST_CASE("scenes: an oversized paste wraps in the four- or eight-bar sequence grid")
 {
     const int grid = GENERATE(64, 128);

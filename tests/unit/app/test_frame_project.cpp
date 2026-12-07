@@ -249,6 +249,15 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(doc.bus().project().scenes[0].name == "Intro");
     CHECK(doc.bus().canUndo());
     CHECK(fs::is_regular_file(dir / "Samples" / "[Imported]" / "Intro" / "uid.spid"));
+
+    src.importScene(packs[0], [&](bool k, std::string t) { ok = k, text = std::move(t); }, 2);
+    REQUIRE(ok);
+    CHECK(text == "Imported Intro into SCENE 3");
+    CHECK(src.sceneExportName(2) == "Intro");
+    CHECK(doc.bus().project().settings.currentScene == 0);
+    REQUIRE(doc.bus().undo());
+    CHECK(doc.bus().project().scenes[2].name.empty());
+    CHECK(doc.bus().project().scenes[0].name == "Intro");
 }
 
 TEST_CASE("Frame area: stock export warns about extended bars in the exported scenes")
@@ -282,10 +291,9 @@ TEST_CASE("Frame area: stock export warns about extended bars in the exported sc
     CHECK(text == "Saved Short Scene.scn");
 
     project = model::newProject();
-    project->settings.currentScene = 1;
     project->scenes[1].patterns[0].length = 128;
     doc.bus().replaceProject(std::move(project));
-    src.exportScene("Long Scene", done);
+    src.exportScene("Long Scene", done, 1);
     REQUIRE(ok);
     CHECK(text == "Stock export omitted data after bar 4. Saved Long Scene.scn");
 }

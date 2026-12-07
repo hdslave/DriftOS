@@ -243,18 +243,20 @@ public:
         done(true, stockSaveMessage(r.value()));
     }
 
-    std::string sceneExportName() const override
+    std::string sceneExportName(int scene) const override
     {
         const auto& p = doc_.bus().project();
-        const int s = currentScene();
+        const int s = scene < 0 || scene >= base::kScenes ? currentScene() : scene;
         const auto& name = p.scenes[static_cast<std::size_t>(s)].name;
         return name.empty() ? "SCENE " + std::to_string(s + 1) : name;
     }
-    void exportScene(const std::string& name, std::function<void(bool, std::string)> done) override
+    void exportScene(const std::string& name, std::function<void(bool, std::string)> done, int scene) override
     {
+        if (scene < 0)
+            scene = currentScene();
         const auto roots = sampleRoots();
         const auto r = domain::packages::exportScene(
-            doc_.bus().project(), currentScene(), name, scenesDir(),
+            doc_.bus().project(), scene, name, scenesDir(),
             [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
         if (! r)
             return done(false, r.error().message);
@@ -268,12 +270,15 @@ public:
         std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.modifiedKey > b.modifiedKey; });
         return out;
     }
-    void importScene(const ProjectEntry& entry, std::function<void(bool, std::string)> done) override
+    void importScene(const ProjectEntry& entry, std::function<void(bool, std::string)> done, int scene) override
     {
+        if (scene < 0)
+            scene = currentScene();
+        if (scene >= base::kScenes)
+            return done(false, "Invalid scene");
         auto im = sp::importScenePackageFile(entry.path, dataRoot());
         if (! im)
             return done(false, im.error().message);
-        const int scene = currentScene();
         bool pressureConflict = false;
         const bool changed = domain::packages::importScene(doc_.bus(), scene, *im.value().project, &pressureConflict);
         if (pressureConflict)

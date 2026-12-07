@@ -52,8 +52,17 @@ void CommandBus::publish(const ChangeSet& changes)
         return;
     if (hook_)
         hook_(changes, *project_);
-    chunks_.merge(changes.dirty());
+    recordDirty(changes.dirty());
     batch_.merge(changes);
+}
+
+void CommandBus::recordDirty(const DirtyChunks& chunks) noexcept
+{
+    chunks_.merge(chunks);
+    if (chunks.scenes.any())
+        for (std::size_t scene = 0; scene < sceneRevisions_.size(); ++scene)
+            if (chunks.scenes[scene])
+                ++sceneRevisions_[scene];
 }
 
 void CommandBus::record(std::unique_ptr<Command> inverse)

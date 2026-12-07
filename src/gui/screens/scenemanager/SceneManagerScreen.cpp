@@ -9,26 +9,22 @@
 //     at 2 Hz from the PlayheadFeed until the engine switches), immediate when stopped. Closing before a commit
 //     changes nothing. COPY / PASTE / DELETE act on the focused scene or pattern (PASTE disabled for an empty clipboard
 //     or the other kind, UI-286; the copied key carries the copy glyph); deleting a scene or the playing pattern asks
-//     (UI-287); results are toasts (UID-611). SCENE BPM (its own popup through ScreenHost::showPopup: set, OFF, USE
-//     CURRENT) and FILE (EXPORT / IMPORT SCENE, P2: disabled).
+//     (UI-287); results are toasts (UID-611). SCENE BPM (set, OFF, USE CURRENT) and FILE (EXPORT / IMPORT SCENE)
+//     apply to the focused scene.
 //     Strip `SCENE nn`: NAME (turning opens the name dialog) and COLOR of the focused scene (UID-609).
 //     FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its layout): SHIFT held shows `FOLLOW`, knobs 3–6 FOLLOW ·
 //     COUNT · CHANCE · GOTO of the focused scene while the scene row is focused (COUNT 1–64 PLAYS, then on to 1–64
 //     BARS) and of the focused pattern once you push into the patterns (command `follow.set`).
-//   SEQ.: a read-only overview of up to eight bars of one pattern for all 16 tracks (cached geometry, rebuilt on change), a
-//     selection rectangle (track row or ALL × BAR LENGTH from the start bar; a tap on a ruler bar or a drag over the
-//     rows moves the start) that COPY / PASTE / DELETE use; strip SCENE No., PATTERN No., TRACK, TRACK No., BAR LENGTH
-//     (UI state).
+//   SEQ.: select the pattern and range to edit with the knobs, touch grid or rotary selector. Press the selector
+//     to switch between moving across bars and moving down tracks. COPY / PASTE / DELETE use the selected range.
 //   TRACK: 2 × 8 scene keys and a 4 × 4 track map in pad order; a tap (or a pad) chooses the track; COPY / PASTE /
-//     DELETE disabled until one is chosen; INCLUDE SEQUENCE toggle; strip TRACK (CURRENT / ALL), then knobs 3–6 the
+//     DELETE disabled until one is chosen; INCLUDE SEQUENCE toggle; strip TRACK (1 TRACK / ALL), then knobs 3–6 the
 //     chosen track's FOLLOW ACTION in the focused scene's pattern of the playing pattern's number.
 // v2: the project data (names, content, pattern lengths, trigger steps, the queued switch) comes from the
 // "sceneManager" view (SceneManagerView.h); scene colour and scene BPM are the scene.colour / scene.bpm parameters of
 // the focused scene; the switch, COPY / PASTE / DELETE (and SHIFT + PASTE = swap) are UiCommands (Commands.md) the
-// domain applies through the session's one clipboard, one undo step each; the local Clipboard keeps only what the
-// buttons and marks show. NAME / COLOR are StripOwner columns of the focused scene. Interim: BACK always closes the
-// screen (the shell handles BACK before the body, so "BACK from the pattern row returns to the scene row" needs a
-// shell hook).
+// domain applies through the project's clipboard, one undo step each. BACK closes the screen. NAME / COLOR are
+// StripOwner columns of the focused scene.
 #include "gui/screens/scenemanager/SceneManagerColumns.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
 
@@ -39,10 +35,11 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
-#include "gui/screens/TrackInfo.h"
+#include "gui/screens/project/ProjectSource.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/ModuleCard.h"
 #include "gui/widgets/SceneKey.h"
 
 #include "base/Limits.h"
@@ -146,6 +143,7 @@ constexpr RectF trackCell(int t) noexcept // pad order: 13–16 on top
 }
 constexpr float kGx = 288, kGridW = 960, kRowY0 = 212, kRowH = 18;
 constexpr int kMinGridBars = 4, kBeatsPerBar = 4;
+enum class SeqLength { OneBar, FourBars, WholeGrid };
 constexpr const char* kNumbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
                                     "9", "10", "11", "12", "13", "14", "15", "16"};
 constexpr RailItemSpec kTabs[] = {{RailItemSpec::Kind::Button, "PATTERN"},
@@ -153,26 +151,11 @@ constexpr RailItemSpec kTabs[] = {{RailItemSpec::Kind::Button, "PATTERN"},
                                   {RailItemSpec::Kind::Button, "TRACK"}};
 
 // --- session state (remembered while the app runs, UID-600 "remembered per project session") ----------------------
-struct Clipboard
-{
-    enum class Kind : std::uint8_t
-    {
-        None,
-        Scene,
-        Pattern,
-        Sequence,
-        Track
-    } kind = Kind::None;
-    int scene = 0, pattern = 0, track = 0; // 0-based source
-    std::uint16_t trackMask = 0;           // Sequence: the tracks copied
-    int firstStep = 0, steps = 0;          // Sequence: the range copied
-    bool withSequence = false;             // Track
-};
+using ClipKind = SceneClipboard::Kind;
 struct Memory
 {
     int tab = 0;
     bool includeSequence = true;
-    Clipboard clip;
 };
 Memory& memory()
 {
@@ -364,33 +347,29 @@ public:
         {
             focusScene_ = state_->scene;
             focusPattern_ = state_->pattern;
+            seqScene_ = focusScene_ - 1;
+            seqPattern_ = focusPattern_ - 1;
+            seqTrack_ = state_->selectedTrack - 1;
         }
+        seqOpened_ = memory().tab == 1;
         hits_.reserve(1024);
-    }
-    ~SceneManagerBody() override
-    {
-        if (shell_ != nullptr)
-            shell_->bindStrip(nullptr);
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
-        const_cast<SceneManagerBody*>(this)->sync();
+        const auto& data = view();
         switch (memory().tab)
         {
-        case 0:
-            drawPatternTab(dl, ctx);
-            break;
-        case 1:
-            drawSeqTab(dl, ctx);
-            break;
-        default:
-            drawTrackTab(dl, ctx);
-            break;
+        case 0: drawPatternTab(dl, ctx, data); break;
+        case 1: drawSeqTab(dl, ctx, data); break;
+        default: drawTrackTab(dl, ctx, data); break;
         }
     }
-    bool dirty(double) const override { return pending().first > 0; }
+    bool dirty(double) const override
+    {
+        return memory().tab == 0 && view().pendingPattern >= 0;
+    }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
@@ -407,19 +386,29 @@ public:
             if (mem.tab == 0)
             {
                 if (level_ == 0)
-                    focusScene_ = std::clamp(focusScene_ + e.value, 1, base::kScenes);
+                    focusScene(std::clamp(focusScene_ + e.value, 1, base::kScenes));
                 else
                     focusPattern_ = std::clamp(focusPattern_ + e.value, 1, base::kPatterns);
                 return true;
             }
             if (mem.tab == 2)
             {
-                focusScene_ = std::clamp(focusScene_ + e.value, 1, base::kScenes);
+                if (trackFocus_ && ! trackAll_)
+                    chosenTrack_ = std::clamp(chosenTrack_ + e.value, 1, base::kTracks);
+                else
+                    focusScene(std::clamp(focusScene_ + e.value, 1, base::kScenes));
                 return true;
             }
-            if (mem.tab == 1) // the rotary moves the selection's start bar (a tap on the ruler too)
+            if (mem.tab == 1)
             {
-                seqStartBar_ = std::clamp(seqSelection().first + e.value, 0, seqBars() - 1);
+                if (seqMoveTrack_ && ! seqAll_)
+                    seqTrack_ = std::clamp(seqTrack_ + e.value, 0, base::kTracks - 1);
+                else
+                {
+                    const int bars = seqGridBars();
+                    const auto [start, length] = seqSelection(bars);
+                    seqStartBar_ = std::clamp(start + e.value, 0, bars - length);
+                }
                 return true;
             }
             return false;
@@ -429,7 +418,7 @@ public:
         if (e.kind == Kind::Press
             && (e.control == hal::Control::ExtCopy || e.control == hal::Control::ExtPaste || e.control == hal::Control::ExtClear))
         {
-            const auto b = buttons();
+            const auto b = buttons(view().clipboard);
             if (e.control == hal::Control::ExtCopy && b[0])
                 copy();
             else if (e.control == hal::Control::ExtPaste && b[1])
@@ -442,20 +431,37 @@ public:
         {
             if (mem.tab == 0)
                 enter();
+            else if (mem.tab == 1 && ! seqAll_)
+                seqMoveTrack_ = ! seqMoveTrack_;
+            else if (mem.tab == 2 && ! trackAll_)
+            {
+                trackFocus_ = ! trackFocus_;
+                if (trackFocus_ && chosenTrack_ == 0)
+                    chosenTrack_ = state_->selectedTrack;
+            }
             return true;
         }
-        if (hal::isPad(e.control) && e.kind == Kind::Press && mem.tab == 2)
+        if (hal::isPad(e.control) && e.kind == Kind::Press)
         {
-            chosenTrack_ = hal::indexOf(e.control); // a pad chooses the track (the shell still selects it)
+            if (mem.tab == 1 && ! seqAll_)
+                seqTrack_ = hal::indexOf(e.control) - 1;
+            else if (mem.tab == 2 && ! trackAll_)
+            {
+                trackFocus_ = true;
+                chosenTrack_ = hal::indexOf(e.control); // the shell still selects the pad
+            }
             return false;
         }
         if (touch::isTouch(e))
         {
             if (e.value == touch::kDown)
+            {
+                draggingSelection_ = false;
                 return tap(touch::x(e), touch::y(e));
+            }
             if (e.value == touch::kDrag && draggingSelection_)
             {
-                seqStartBar_ = std::clamp(static_cast<int>((touch::x(e) - kGx) / seqBarWidth()), 0, seqBars() - 1);
+                selectSeqCell(touch::x(e), touch::y(e));
                 return true;
             }
             draggingSelection_ = false; // up
@@ -466,75 +472,47 @@ public:
 
 private:
     // ---- state ----
-    const SceneManagerView* view() const
+    const SceneManagerView& view() const
     {
-        return shell_ != nullptr ? shell_->viewAs<SceneManagerView>("sceneManager") : nullptr;
+        static const SceneManagerView empty;
+        const auto* data = shell_ != nullptr ? shell_->viewAs<SceneManagerView>("sceneManager") : nullptr;
+        return data != nullptr ? *data : empty;
     }
-    const SceneSlot* slot(int scene0) const
+    static const SceneSlot* slot(const SceneManagerView& data, int scene0)
     {
-        const auto* v = view();
-        return v != nullptr && scene0 >= 0 && scene0 < static_cast<int>(v->scenes.size())
-                   ? &v->scenes[static_cast<std::size_t>(scene0)]
+        return scene0 >= 0 && scene0 < static_cast<int>(data.scenes.size())
+                   ? &data.scenes[static_cast<std::size_t>(scene0)]
                    : nullptr;
     }
-    const ScenePattern* patternOf(int scene0, int pattern0) const
+    static const ScenePattern* patternOf(const SceneSlot* scene, int pattern0)
     {
-        const auto* sc = slot(scene0);
-        return sc != nullptr ? &sc->patterns[static_cast<std::size_t>(pattern0 & kLastPattern)] : nullptr;
+        return scene != nullptr ? &scene->patterns[static_cast<std::size_t>(pattern0 & kLastPattern)] : nullptr;
     }
-    int patternLength(int scene0, int pattern0) const
-    {
-        const auto* pt = patternOf(scene0, pattern0);
-        return pt != nullptr ? pt->length : kStepsPerBar;
-    }
-    bool sceneHasContent(int scene0) const
-    {
-        const auto* sc = slot(scene0);
-        return sc != nullptr && sc->hasContent;
-    }
-    bool patternHasContent(int scene0, int pattern0) const
-    {
-        const auto* pt = patternOf(scene0, pattern0);
-        return pt != nullptr && pt->hasContent;
-    }
-    bool trackHasTriggers(int scene0, int pattern0, int track0) const
-    {
-        const auto* pt = patternOf(scene0, pattern0);
-        return pt != nullptr && pt->triggers[static_cast<std::size_t>(track0 & (base::kTracks - 1))].any();
-    }
+    static int patternLength(const ScenePattern* pattern) { return pattern != nullptr ? pattern->length : kStepsPerBar; }
     std::string_view sceneName(int scene0) const
     {
-        const auto* sc = slot(scene0);
+        const auto* sc = slot(view(), scene0);
         return sc != nullptr ? sc->name : std::string_view {};
     }
-    std::uint32_t revision() const
+    std::pair<int, int> pending(const SceneManagerView& data) const // 1-based scene / pattern, {0, 0} = none
     {
-        const auto* v = view();
-        return v != nullptr ? v->revision : 0;
+        if (data.pendingPattern >= 0)
+            return {(data.pendingScene >= 0 ? data.pendingScene + 1 : state_->scene), data.pendingPattern + 1};
+        return {0, 0};
     }
-    std::pair<int, int> pending() const // 1-based pending scene / pattern, {0, 0} = none
+    std::array<bool, 3> buttons(const SceneClipboard& clip) const // COPY, PASTE, DELETE enabled
     {
-        const auto* v = view();
-        if (v != nullptr && v->pendingPattern >= 0)
-            return {(v->pendingScene >= 0 ? v->pendingScene : state_->scene - 1) + 1, v->pendingPattern + 1};
-        return pending_;
-    }
-    bool queued() const
-    {
-        const auto* v = view();
-        return state_->playing && v != nullptr && v->queueHandled;
-    }
-    std::array<bool, 3> buttons() const // COPY, PASTE, DELETE enabled
-    {
-        const auto kind = memory().clip.kind;
         switch (memory().tab)
         {
         case 0:
-            return {true, kind == (level_ == 0 ? Clipboard::Kind::Scene : Clipboard::Kind::Pattern), true};
+            return {true, clip.kind == (level_ == 0 ? ClipKind::Scene : ClipKind::Pattern), true};
         case 1:
-            return {true, kind == Clipboard::Kind::Sequence, true};
+            return {true, clip.kind == ClipKind::Sequence && seqAll_ == (clip.track < 0), true};
         default:
-            return {chosenTrack_ > 0, chosenTrack_ > 0 && kind == Clipboard::Kind::Track, chosenTrack_ > 0};
+        {
+            const bool selected = trackAll_ || chosenTrack_ > 0;
+            return {selected, selected && clip.kind == ClipKind::Track && trackAll_ == (clip.track < 0), selected};
+        }
         }
     }
     // Runs `c` and toasts `text` when the domain took it (EDT-004).
@@ -543,58 +521,38 @@ private:
         if (shell_->command(c))
             toast(*shell_, text);
     }
-    float param(std::string_view id) const
-    {
-        return shell_->values().spec(id) != nullptr ? shell_->values().get(id, 0) : 0.0f;
-    }
-    void setParam(std::string_view id, float v)
-    {
-        if (shell_->values().spec(id) != nullptr)
-            shell_->values().set(id, 0, v);
-    }
     static int at(int scene0, int pattern0) noexcept { return scene0 * base::kPatterns + pattern0; }
-    int seqScene() const { return static_cast<int>(std::lround(param("sceneManager.seq.scene"))); }     // 0-based
-    int seqPattern() const { return static_cast<int>(std::lround(param("sceneManager.seq.pattern"))); } // 0-based
-    bool seqAll() const { return std::lround(param("sceneManager.seq.trackMode")) != 0; }
-    int seqTrack() const { return static_cast<int>(std::lround(param("sceneManager.seq.track"))); } // 0-based
-    int seqBars() const
+    int seqGridBars() const
     {
-        return base::barCount(patternLength(seqScene(), seqPattern()));
+        return std::max(kMinGridBars, base::barCount(patternLength(patternOf(slot(view(), seqScene_), seqPattern_))));
     }
-    int seqGridBars() const { return std::max(kMinGridBars, seqBars()); }
-    float seqBarWidth() const { return kGridW / static_cast<float>(seqGridBars()); }
-    std::pair<int, int> seqSelection() const // first bar 0-based, bar count
+    int seqEditTrack() const { return seqAll_ ? -1 : seqTrack_; }
+
+    std::pair<int, int> seqSelection(int bars) const // 0-based first bar, number of bars
     {
-        const int bars = seqBars();
-        const int start = std::clamp(seqStartBar_, 0, bars - 1);
-        const int len =
-            std::clamp(static_cast<int>(std::lround(param("sceneManager.seq.barLength"))) + 1, 1, bars - start);
-        return {start, len};
+        const int length = seqLength_ == SeqLength::OneBar ? 1
+                           : seqLength_ == SeqLength::FourBars ? kMinGridBars : bars;
+        return {std::clamp(seqStartBar_, 0, bars - length), length};
     }
 
-    // Per frame: strip binding per tab, pending resolution, TRACK No. following the selection.
-    void sync()
+    void selectSeqCell(float x, float y)
     {
-        if (shell_ == nullptr || state_ == nullptr)
-            return;
-        const int tab = memory().tab;
-        const StripSpec* want = tab == 0   ? &kPatternStrips[(focusScene_ - 1) & kLastScene]
-                                : tab == 1 ? &kSeqStrip
-                                           : &kTrackStrip;
-        if (want != boundStrip_)
+        const int bars = seqGridBars();
+        const auto length = seqSelection(bars).second;
+        const float barWidth = kGridW / static_cast<float>(bars);
+        seqStartBar_ = std::clamp(static_cast<int>((x - kGx) / barWidth), 0, bars - length);
+        if (! seqAll_ && y >= kRowY0)
+            seqTrack_ = std::clamp(static_cast<int>((y - kRowY0) / kRowH), 0, base::kTracks - 1);
+    }
+
+    const StripSpec* contextualStrip() const override
+    {
+        switch (memory().tab)
         {
-            shell_->bindStrip(nullptr); // the shell re-reads a strip only when its pointer changes
-            shell_->bindStrip(want);
-            boundStrip_ = want;
+        case 0: return &kPatternStrips[(focusScene_ - 1) & kLastScene];
+        case 1: return &kSeqStrip;
+        default: return &kTrackStrip;
         }
-        // A local pending switch is done once the app reports the new current scene / pattern.
-        if (pending_.first > 0 && state_->scene == pending_.first && state_->pattern == pending_.second)
-            pending_ = {0, 0};
-        if (tab == 1 && ! seqAll())
-            if (const int t = state_->selectedTrack - 1; t != seqTrack())
-                setParam("sceneManager.seq.track", static_cast<float>(t)); // TRACK = CURRENT follows the selection
-        if (tab == 2 && overviewRevision_ != revision() + 1000u * static_cast<unsigned>(focusScene_))
-            trackContent();
     }
 
     // --- StripOwner: FOLLOW ACTIONS of the focused scene / pattern, the chosen track ------------------------------
@@ -607,7 +565,7 @@ private:
             if (key == kTrackFollowKeys[i])
                 return &kTrackFollowColumns[i];
         }
-        return nullptr;
+        return sceneManagerColumn(key);
     }
     // What a FOLLOW column edits: the rule (−2 the focused scene's, −1 the focused pattern's, 0–15 the chosen track's,
     // −3 none: no track chosen), the field (−1 = not a FOLLOW column) and the pattern (`at`) of the command.
@@ -630,7 +588,7 @@ private:
             else if (spec == &kTrackFollowColumns[i])
             {
                 f.field = i;
-                f.rule = chosenTrack_ > 0 ? chosenTrack_ - 1 : -3;
+                f.rule = ! trackAll_ && chosenTrack_ > 0 ? chosenTrack_ - 1 : -3;
                 f.at = at(focusScene_ - 1, (state_->pattern - 1) & kLastPattern);
             }
         return f;
@@ -639,10 +597,10 @@ private:
     {
         if (f.rule == -2)
         {
-            const auto* sc = slot(focusScene_ - 1);
+            const auto* sc = slot(view(), focusScene_ - 1);
             return sc != nullptr ? sc->follow : FollowRuleView {};
         }
-        const auto* pt = patternOf(f.at / base::kPatterns, f.at & kLastPattern);
+        const auto* pt = patternOf(slot(view(), f.at / base::kPatterns), f.at & kLastPattern);
         if (pt == nullptr || f.rule < -2)
             return {};
         return f.rule < 0 ? pt->follow : pt->trackFollow[static_cast<std::size_t>(f.rule)];
@@ -726,8 +684,23 @@ private:
     // --- StripOwner: NAME / COLOR of the focused scene (UID-609) -------------------------------------------------
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
-        if (c.spec == nullptr || shell_ == nullptr || followColumnModel(c) || memory().tab != 0)
+        if (c.spec == nullptr || shell_ == nullptr || followColumnModel(c))
             return;
+        if (memory().tab == 1)
+        {
+            const int selected[] = {seqScene_, seqPattern_, seqAll_ ? 1 : 0, seqTrack_};
+            c.value = static_cast<float>(column0 == 4 ? seqSelection(seqGridBars()).second - 1 : selected[column0]);
+            c.stepped = true;
+            if (column0 == 3 && seqAll_)
+                c.disabled = true;
+            return;
+        }
+        if (memory().tab == 2)
+        {
+            c.value = trackAll_ ? 1.0f : 0.0f;
+            c.stepped = true;
+            return;
+        }
         if (column0 == kNameColumn)
         {
             const auto name = sceneName(focusScene_ - 1);
@@ -749,8 +722,35 @@ private:
             return false;
         if (followTurn(spec, detents))
             return true;
-        if (memory().tab != 0)
-            return false;
+        if (memory().tab == 1)
+        {
+            switch (column0)
+            {
+            case 0: seqScene_ = std::clamp(seqScene_ + detents, 0, kLastScene); break;
+            case 1: seqPattern_ = std::clamp(seqPattern_ + detents, 0, kLastPattern); break;
+            case 2:
+                seqAll_ = detents > 0;
+                if (seqAll_)
+                    seqMoveTrack_ = false;
+                break;
+            case 3: seqTrack_ = std::clamp(seqTrack_ + detents, 0, base::kTracks - 1); break;
+            case 4:
+            {
+                const auto last = seqGridBars() > kMinGridBars ? SeqLength::WholeGrid : SeqLength::FourBars;
+                const int index = std::min(static_cast<int>(seqLength_), static_cast<int>(last));
+                seqLength_ = static_cast<SeqLength>(std::clamp(index + detents, 0, static_cast<int>(last)));
+                break;
+            }
+            default: return false;
+            }
+            seqStartBar_ = seqSelection(seqGridBars()).first;
+            return true;
+        }
+        if (memory().tab == 2)
+        {
+            trackAll_ = detents > 0;
+            return true;
+        }
         if (column0 == kNameColumn)
         {
             askName(); // turning NAME opens the name dialog
@@ -767,8 +767,27 @@ private:
 
     void setTab(int t)
     {
-        memory().tab = t;
-        level_ = 0;
+        if (t == 1 && ! seqOpened_)
+        {
+            seqScene_ = focusScene_ - 1;
+            seqPattern_ = focusPattern_ - 1;
+            seqTrack_ = state_->selectedTrack - 1;
+            seqOpened_ = true;
+        }
+        if (memory().tab != t)
+        {
+            memory().tab = t;
+            level_ = 0;
+            trackFocus_ = false;
+        }
+    }
+
+    void focusScene(int scene)
+    {
+        if (scene == focusScene_)
+            return;
+        focusScene_ = scene;
+        focusPattern_ = scene == state_->scene ? state_->pattern : 1;
     }
 
     // ---- PATTERN tab actions ----
@@ -784,79 +803,61 @@ private:
     }
     void commit(int scene, int pattern)
     {
-        shell_->command({"scene.queue", scene - 1, pattern - 1}); // queued while playing, else at once (SCN-021)
-        if (queued())
+        if (! shell_->command({"scene.queue", scene - 1, pattern - 1}))
         {
-            if (scene == state_->scene && pattern == state_->pattern)
-                pending_ = {0, 0}; // selecting the current pattern again cancels (SCN-021)
-            else
-                pending_ = {scene, pattern};
+            toast(*shell_, "Scene or pattern switch unavailable");
             return;
         }
-        state_->scene = scene;
-        state_->pattern = pattern;
-        pending_ = {0, 0};
+        if (! state_->playing || ! view().queueHandled)
+        {
+            state_->scene = scene;
+            state_->pattern = pattern;
+        }
     }
 
     void copy()
     {
-        auto& clip = memory().clip;
-        clip = Clipboard{};
         char text[64];
         switch (memory().tab)
         {
         case 0:
             if (level_ == 0)
             {
-                clip.kind = Clipboard::Kind::Scene;
-                clip.scene = focusScene_ - 1;
                 std::snprintf(text, sizeof text, "Scene %d copied", focusScene_);
-                apply({"scene.copy", clip.scene}, text);
+                apply({"scene.copy", focusScene_ - 1}, text);
             }
             else
             {
-                clip.kind = Clipboard::Kind::Pattern;
-                clip.scene = focusScene_ - 1;
-                clip.pattern = focusPattern_ - 1;
                 std::snprintf(text, sizeof text, "Pattern %d copied", focusPattern_);
-                apply({"pattern.copy", clip.scene, clip.pattern}, text);
+                apply({"pattern.copy", focusScene_ - 1, focusPattern_ - 1}, text);
             }
             return;
         case 1:
         {
-            const auto [start, len] = seqSelection();
-            clip.kind = Clipboard::Kind::Sequence;
-            clip.scene = seqScene();
-            clip.pattern = seqPattern();
-            clip.track = seqTrack();
-            clip.trackMask = seqAll() ? 0xFFFF : static_cast<std::uint16_t>(1u << seqTrack());
-            clip.firstStep = start * kStepsPerBar;
-            clip.steps = len * kStepsPerBar;
+            const auto [start, len] = seqSelection(seqGridBars());
             std::snprintf(text, sizeof text, "%d bar%s copied", len, len == 1 ? "" : "s");
-            apply({"steps.copy", at(clip.scene, clip.pattern), seqAll() ? -1 : clip.track,
-                   clip.firstStep << 8 | clip.steps},
-                  text);
+            apply({"steps.copy", at(seqScene_, seqPattern_), seqEditTrack(),
+                   (start * kStepsPerBar << 8) | len * kStepsPerBar}, text);
             return;
         }
         default:
-            clip.kind = Clipboard::Kind::Track;
-            clip.scene = focusScene_ - 1;
-            clip.track = chosenTrack_ - 1;
-            clip.withSequence = memory().includeSequence;
-            std::snprintf(text, sizeof text, "Track %d copied%s", chosenTrack_,
-                          clip.withSequence ? " (with sequence)" : "");
-            apply({"track.copy", clip.scene, clip.track, clip.withSequence ? 1 : 0}, text);
+            if (trackAll_)
+                std::snprintf(text, sizeof text, "All tracks copied");
+            else
+                std::snprintf(text, sizeof text, "Track %d copied", chosenTrack_);
+            apply({"track.copy", focusScene_ - 1, trackAll_ ? -1 : chosenTrack_ - 1, memory().includeSequence ? 1 : 0},
+                  text);
             return;
         }
     }
 
     void paste()
     {
-        auto& clip = memory().clip;
+        const auto clip = view().clipboard;
         char text[64];
         switch (clip.kind)
         {
-        case Clipboard::Kind::Scene:
+        case ClipKind::Scene:
             if (state_->shift && clip.scene != focusScene_ - 1) // SHIFT + PASTE swaps (EDT-002; our choice)
             {
                 std::snprintf(text, sizeof text, "Scene %d swapped with scene %d", clip.scene + 1, focusScene_);
@@ -866,7 +867,7 @@ private:
             std::snprintf(text, sizeof text, "Scene %d pasted to scene %d", clip.scene + 1, focusScene_);
             apply({"scene.paste", focusScene_ - 1}, text);
             return;
-        case Clipboard::Kind::Pattern:
+        case ClipKind::Pattern:
             if (state_->shift)
             {
                 std::snprintf(text, sizeof text, "Pattern %d swapped", focusPattern_);
@@ -876,37 +877,39 @@ private:
             std::snprintf(text, sizeof text, "Pattern %d pasted to scene %d", focusPattern_, focusScene_);
             apply({"pattern.paste", focusScene_ - 1, focusPattern_ - 1}, text);
             return;
-        case Clipboard::Kind::Sequence:
+        case ClipKind::Sequence:
         {
-            const auto start = seqSelection().first;
+            const auto start = seqSelection(seqGridBars()).first;
             // One track onto another (the SEQ. track), all tracks onto all; wraps at the pattern length (EDT-005).
-            std::snprintf(text, sizeof text, "Sequence pasted to scene %d, pattern %d", seqScene() + 1,
-                          seqPattern() + 1);
-            apply({"steps.paste", at(seqScene(), seqPattern()), seqAll() ? -1 : seqTrack(), start * kStepsPerBar},
+            std::snprintf(text, sizeof text, "Sequence pasted to scene %d, pattern %d", seqScene_ + 1,
+                          seqPattern_ + 1);
+            apply({"steps.paste", at(seqScene_, seqPattern_), seqEditTrack(), start * kStepsPerBar},
                   text);
             return;
         }
-        case Clipboard::Kind::Track:
+        case ClipKind::Track:
         {
-            const int scene = focusScene_ - 1, track = chosenTrack_ - 1;
+            const int scene = focusScene_ - 1, track = trackAll_ ? -1 : chosenTrack_ - 1;
             auto go = [this, scene, track]
             {
-                char t[64];
-                std::snprintf(t, sizeof t, "Track %d pasted to scene %d", track + 1, scene + 1);
-                apply({"track.paste", scene, track, memory().clip.withSequence ? 1 : 0}, t);
+                // Paste uses the copy's INCLUDE SEQUENCE setting.
+                apply({"track.paste", scene, track, 1},
+                      track < 0 ? "All tracks pasted" : "Track pasted");
             };
-            trackContent(); // the focused scene may have changed since the last frame
-            if (trackHasContent(track))
+            if (track < 0 || trackHasContent(slot(view(), scene), track))
             {
                 char line[64];
-                std::snprintf(line, sizeof line, "Replace track %d of scene %d?", track + 1, scene + 1);
+                if (track < 0)
+                    std::snprintf(line, sizeof line, "Replace all tracks of scene %d?", scene + 1);
+                else
+                    std::snprintf(line, sizeof line, "Replace track %d of scene %d?", track + 1, scene + 1);
                 confirm("PASTE TRACK", line, "REPLACE", go);
             }
             else
                 go();
             return;
         }
-        case Clipboard::Kind::None:
+        case ClipKind::None:
             return;
         }
     }
@@ -951,21 +954,27 @@ private:
             return;
         case 1:
         {
-            const auto [start, len] = seqSelection();
-            apply({"steps.delete", at(seqScene(), seqPattern()), seqAll() ? -1 : seqTrack(),
-                   start * kStepsPerBar << 8 | len * kStepsPerBar},
+            const auto [start, len] = seqSelection(seqGridBars());
+            apply({"steps.delete", at(seqScene_, seqPattern_), seqEditTrack(),
+                   (start * kStepsPerBar << 8) | len * kStepsPerBar},
                   "Sequence deleted");
             return;
         }
         default:
         {
-            const int scene = focusScene_ - 1, track = chosenTrack_ - 1;
+            const int scene = focusScene_ - 1, track = trackAll_ ? -1 : chosenTrack_ - 1;
             const bool withSequence = memory().includeSequence;
             char line[64];
-            std::snprintf(line, sizeof line, "Reset track %d of scene %d to defaults?", track + 1, scene + 1);
+            if (track < 0)
+                std::snprintf(line, sizeof line, "Reset all tracks of scene %d?", scene + 1);
+            else
+                std::snprintf(line, sizeof line, "Reset track %d of scene %d to defaults?", track + 1, scene + 1);
             confirm("DELETE TRACK", line, "RESET",
                     [this, scene, track, withSequence]
-                    { apply({"track.delete", scene, track, withSequence ? 1 : 0}, "Track reset"); });
+                    {
+                        apply({"track.delete", scene, track, withSequence ? 1 : 0},
+                              track < 0 ? "All tracks reset" : "Track reset");
+                    });
             return;
         }
         }
@@ -1011,6 +1020,12 @@ private:
         setTab(std::clamp(index, 0, 2)); // tabs act on the first tap
         return true;
     }
+    bool railRect(int index, const RailItemSpec&, RectF& rect) const override
+    {
+        rect = kTab(index);
+        return true;
+    }
+    bool railActivationKeepsFocus() const override { return false; }
     bool railDraw(int index, const RailItemSpec& item, const RailItemState& st, DrawList& dl,
                   const UiContext& ctx) const override
     {
@@ -1029,10 +1044,65 @@ private:
 
     void file()
     {
+        const auto* project = shell_->viewAs<ProjectView>("project");
+        if (project == nullptr || project->source == nullptr)
+        {
+            toast(*shell_, "Scene storage unavailable");
+            return;
+        }
+        const int scene = focusScene_ - 1;
+        auto& source = *project->source;
         ListRequest r;
         r.title = "FILE";
-        r.items = {{"EXPORT SCENE\xE2\x80\xA6", {}, {}, 0, false},
-                   {"IMPORT SCENE\xE2\x80\xA6", {}, {}, 1, false}}; // P2
+        r.items = {{"EXPORT SCENE", {}, {}, 0}, {"IMPORT SCENE", {}, {}, 1}};
+        r.onChoose = [this, &source, scene](int, const ListItem& item)
+        {
+            if (item.value == 0)
+                exportScene(source, scene);
+            else
+                importScene(source, scene);
+        };
+        shell_->showList(std::move(r));
+    }
+
+    void exportScene(ProjectSource& source, int scene)
+    {
+        DialogRequest r;
+        r.title = "EXPORT SCENE";
+        r.prompt = "Save scene " + std::to_string(scene + 1) + " as:";
+        r.text = source.sceneExportName(scene);
+        r.buttons = {{"CANCEL", ButtonStyle::Plain}, {"EXPORT", ButtonStyle::Primary}};
+        r.validate = [&source](std::string_view name) { return source.validateName(name); };
+        r.onResult = [host = shell_, &source, scene](int button, std::string_view name)
+        {
+            if (button == 1)
+                source.exportScene(std::string(name), [host](bool, std::string message) { toast(*host, message); }, scene);
+        };
+        shell_->showDialog(std::move(r));
+    }
+
+    void importScene(ProjectSource& source, int scene)
+    {
+        auto entries = source.scenePacks();
+        if (entries.empty())
+        {
+            toast(*shell_, "No scene file to import");
+            return;
+        }
+        ListRequest r;
+        r.title = "IMPORT SCENE";
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i)
+            r.items.push_back({entries[static_cast<std::size_t>(i)].name, {}, {}, i});
+        r.onChoose = [this, &source, scene, entries = std::move(entries)](int, const ListItem& item)
+        {
+            const auto entry = entries[static_cast<std::size_t>(item.value)];
+            const std::string prompt = "Replace scene " + std::to_string(scene + 1) + " with " + entry.name + "?";
+            confirm("IMPORT SCENE", prompt, "IMPORT",
+                    [host = shell_, &source, scene, entry]
+                    {
+                        source.importScene(entry, [host](bool, std::string message) { toast(*host, message); }, scene);
+                    });
+        };
         shell_->showList(std::move(r));
     }
 
@@ -1062,22 +1132,21 @@ private:
     bool tap(float x, float y)
     {
         auto& mem = memory();
-        const auto b = buttons();
         if (contains(kCopy, x, y))
         {
-            if (b[0])
+            if (buttons(view().clipboard)[0])
                 copy();
             return true;
         }
         if (contains(kPaste, x, y))
         {
-            if (b[1])
+            if (buttons(view().clipboard)[1])
                 paste();
             return true;
         }
         if (contains(kDelete, x, y))
         {
-            if (b[2])
+            if (buttons(view().clipboard)[2])
                 remove();
             return true;
         }
@@ -1094,7 +1163,7 @@ private:
                         const bool focusedNow = level_ == row && (row == 0 ? focusScene_ : focusPattern_) == n;
                         level_ = row;
                         if (row == 0)
-                            focusScene_ = n;
+                            focusScene(n);
                         else
                             focusPattern_ = n;
                         if (focusedNow) // a tap on the focused key enters / commits (UI-284)
@@ -1105,12 +1174,13 @@ private:
         }
         if (mem.tab == 1)
         {
-            if (y >= 180 && y < 208 && x >= kGx && x < kGx + 960)
-                seqStartBar_ = static_cast<int>((x - kGx) / seqBarWidth());
-            else if (y >= kRowY0 - 16 && y < kRowY0 + base::kTracks * kRowH && x >= kGx && x < kGx + 960)
-                draggingSelection_ = true; // a drag on the overview moves the selection's start bar (‹ › handle)
-            else if (x >= 232 && x < 264 && y >= kRowY0 && y < kRowY0 + base::kTracks * kRowH)
-                setParam("sceneManager.seq.track", std::floor((y - kRowY0) / kRowH));
+            if (x >= kGx && x < kGx + kGridW && y >= 180 && y < kRowY0 + base::kTracks * kRowH)
+            {
+                selectSeqCell(x, y);
+                draggingSelection_ = true;
+            }
+            else if (! seqAll_ && x >= 232 && x < kGx && y >= kRowY0 && y < kRowY0 + base::kTracks * kRowH)
+                seqTrack_ = static_cast<int>((y - kRowY0) / kRowH);
             return true;
         }
         if (contains(kSlot5, x, y))
@@ -1121,13 +1191,18 @@ private:
         for (int n = 1; n <= base::kScenes; ++n)
             if (contains(trackTabScene(n), x, y))
             {
-                focusScene_ = n;
+                focusScene(n);
+                trackFocus_ = false;
                 return true;
             }
         for (int t = 1; t <= base::kTracks; ++t)
             if (contains(trackCell(t), x, y))
             {
-                chosenTrack_ = chosenTrack_ == t ? 0 : t;
+                if (! trackAll_)
+                {
+                    chosenTrack_ = t;
+                    trackFocus_ = true;
+                }
                 return true;
             }
         return true;
@@ -1140,9 +1215,9 @@ private:
         draw::captionLine(dl, ctx.palette, x, y, w, text, cw, ctx.palette.bg);
     }
 
-    void drawButtons(DrawList& dl, const UiContext& ctx) const
+    void drawButtons(DrawList& dl, const UiContext& ctx, const SceneClipboard& clip) const
     {
-        const auto b = buttons();
+        const auto b = buttons(clip);
         Button::draw(dl, ctx, kCopy, {"COPY", ButtonStyle::Plain, ! b[0]});
         Button::draw(dl, ctx, kPaste, {"PASTE", ButtonStyle::Plain, ! b[1]});
         Button::draw(dl, ctx, kDelete, {"DELETE", ButtonStyle::Plain, ! b[2]});
@@ -1150,66 +1225,79 @@ private:
 
     bool blinkOn(double nowMs) const { return std::fmod(nowMs, 500.0) < 250.0; } // 2 Hz (UID-602)
 
-    SceneKeyModel sceneKeyModel(int n, double nowMs, bool trackTab) const
+    SceneKeyModel sceneKeyModel(int n, double nowMs, bool trackTab, const SceneManagerView& data) const
     {
-        const auto pend = pending();
+        const auto* scene = slot(data, n - 1);
+        const auto& clip = data.clipboard;
         SceneKeyModel k;
         k.index = n;
         k.colour = sceneColour(*shell_, n - 1);
-        k.current = n == state_->scene;
-        k.hasContent = sceneHasContent(n - 1);
-        k.pending = pend.first == n && pend.first != state_->scene && blinkOn(nowMs);
-        k.copied = memory().clip.kind == Clipboard::Kind::Scene && memory().clip.scene == n - 1;
-        k.focused = trackTab ? n == focusScene_ : level_ == 0 && n == focusScene_;
+        k.current = n == (trackTab ? focusScene_ : state_->scene);
+        k.hasContent = scene != nullptr && scene->hasContent;
+        k.pending = ! trackTab && pending(data).first == n && n != state_->scene && blinkOn(nowMs);
+        k.copied = clip.kind == ClipKind::Scene && clip.scene == n - 1;
+        k.focused = n == focusScene_ && (trackTab ? ! trackFocus_ : level_ == 0);
         k.trail = ! trackTab && level_ == 1 && n == focusScene_;
         return k;
     }
-    SceneKeyModel patternKeyModel(int n, double nowMs) const
+    SceneKeyModel patternKeyModel(int n, double nowMs, const SceneSlot* scene, std::uint32_t colour,
+                                  const SceneManagerView& data) const
     {
-        const auto pend = pending();
+        const auto pend = pending(data);
+        const auto* pattern = patternOf(scene, n - 1);
+        const auto& clip = data.clipboard;
         SceneKeyModel k;
         k.index = n;
-        k.colour = sceneColour(*shell_, focusScene_ - 1);
+        k.colour = colour;
         k.current = focusScene_ == state_->scene && n == state_->pattern;
-        k.hasContent = patternHasContent(focusScene_ - 1, n - 1);
+        k.hasContent = pattern != nullptr && pattern->hasContent;
         k.pending = pend.first == focusScene_ && pend.second == n && blinkOn(nowMs);
-        k.copied = memory().clip.kind == Clipboard::Kind::Pattern && memory().clip.scene == focusScene_ - 1 &&
-                   memory().clip.pattern == n - 1;
+        k.copied = clip.kind == ClipKind::Pattern && clip.scene == focusScene_ - 1 && clip.pattern == n - 1;
         k.focused = level_ == 1 && n == focusPattern_;
         return k;
     }
 
-    void drawPatternTab(DrawList& dl, const UiContext& ctx) const
+    void drawPatternTab(DrawList& dl, const UiContext& ctx, const SceneManagerView& data) const
     {
         const auto& p = ctx.palette;
+        const auto* scene = slot(data, focusScene_ - 1);
+        const auto colour = sceneColour(*shell_, focusScene_ - 1);
         caption(dl, ctx, 224, 168, 1040, "SCENE");
         for (int n = 1; n <= base::kScenes; ++n)
-            SceneKey::draw(dl, ctx, patternKey(0, n), sceneKeyModel(n, ctx.nowMs, false));
+            SceneKey::draw(dl, ctx, patternKey(0, n), sceneKeyModel(n, ctx.nowMs, false, data));
         line_.format("PATTERN \xC2\xB7 SCENE %02d", focusScene_);
         caption(dl, ctx, 224, 304, 1040, line_.view());
         for (int n = 1; n <= base::kPatterns; ++n)
-            SceneKey::draw(dl, ctx, patternKey(1, n), patternKeyModel(n, ctx.nowMs));
+            SceneKey::draw(dl, ctx, patternKey(1, n), patternKeyModel(n, ctx.nowMs, scene, colour, data));
         // Focus info (UID-608).
-        const auto name = sceneName(focusScene_ - 1);
+        const auto name = scene != nullptr ? scene->name : std::string_view {};
         info1_.format("SCENE %02d  %.*s", focusScene_, static_cast<int>(name.size()), name.data());
         dl.text(236, 448, Align::Left, TextStyleId::BodyStrong, p.text1, info1_.view());
-        const int len = patternLength(focusScene_ - 1, focusPattern_ - 1);
+        const int len = patternLength(patternOf(scene, focusPattern_ - 1));
         const int bars = (len + kStepsPerBar - 1) / kStepsPerBar;
-        const auto pend = pending();
+        const auto pend = pending(data);
         const bool pendingHere = pend.first == focusScene_ && pend.second == focusPattern_;
         const char* when = "";
         if (pendingHere)
         {
-            const int unit = static_cast<int>(std::lround(param("project.patternQuantize")));
-            when = unit == 0   ? "  \xC2\xB7  switching at the next step"
-                   : unit == 1 ? "  \xC2\xB7  switching at the next bar"
-                               : "  \xC2\xB7  switching at the end of the pattern";
+            char label[16]; // lint-ok: temporary parameter label
+            const auto unit = shell_->values().label("project.patternQuantize", 0, label, sizeof label);
+            if (unit == "STEP")
+                when = "  \xC2\xB7  switching at the next step";
+            else if (unit == "BEAT")
+                when = "  \xC2\xB7  switching at the next beat";
+            else if (unit == "BAR")
+                when = "  \xC2\xB7  switching at the next bar";
+            else if (unit == "PATTERN")
+                when = "  \xC2\xB7  switching at the end of the pattern";
+            else
+                when = "  \xC2\xB7  switching";
         }
         info2_.format("PATTERN %02d  \xC2\xB7  %d bar%s \xC2\xB7 %d steps%s", focusPattern_, bars, bars == 1 ? "" : "s",
                       len, when);
         dl.text(236, 476, Align::Left, TextStyleId::Body, p.text2, info2_.view());
 
-        drawButtons(dl, ctx);
+        drawButtons(dl, ctx, data.clipboard);
         // SCENE BPM selector and FILE.
         dl.fill(kSlot4, p.surface2, tk::radiusM);
         dl.text(kSlot4.x + 96, kSlot4.y + 18, Align::Centre, TextStyleId::Caption, p.text2, "SCENE BPM");
@@ -1231,22 +1319,20 @@ private:
         RectF r;
         std::uint8_t track;
     };
-    void rebuildOverview() const
+    void rebuildOverview(const SceneSlot* sc, const ScenePattern* pat, float stepWidth) const
     {
-        const int scene = seqScene(), pattern = seqPattern();
-        const auto key = revision() * 256u + static_cast<unsigned>(at(scene, pattern));
+        const auto key = sc != nullptr ? std::pair {at(seqScene_, seqPattern_), sc->revision}
+                                       : std::pair {-1, std::uint64_t {}};
         if (key == overviewKey_)
             return;
         overviewKey_ = key;
         hits_.clear();
-        const auto* pat = patternOf(scene, pattern);
         if (pat == nullptr)
             return;
         const int len = std::min(pat->length, base::kStepsPerPattern);
-        const float stepWidth = seqBarWidth() / kStepsPerBar;
         for (int t = 0; t < base::kTracks; ++t)
         {
-            const bool loop = state_->tracks[static_cast<std::size_t>(t)].loopGlyph == "\xE2\x9F\xB2";
+            const bool loop = sc != nullptr && ((sc->loopingTracks >> t) & 1u) != 0;
             const float ry = kRowY0 + static_cast<float>(t) * kRowH;
             const auto& steps = pat->triggers[static_cast<std::size_t>(t)];
             for (int st = 0; st < len; ++st)
@@ -1267,10 +1353,10 @@ private:
         }
     }
 
-    void drawSeqTab(DrawList& dl, const UiContext& ctx) const
+    void drawSeqTab(DrawList& dl, const UiContext& ctx, const SceneManagerView& data) const
     {
         const auto& p = ctx.palette;
-        const int scene = seqScene(), pattern = seqPattern();
+        const int scene = seqScene_, pattern = seqPattern_;
         // Source label: a strip-tab-shaped trapezoid 216 × 24 (sloped right edge drawn in 2 lpx columns).
         dl.fill({224, 152, 200, 24}, p.surface2);
         for (int i = 0; i < 8; ++i)
@@ -1280,8 +1366,10 @@ private:
         line_.format("SCENE %02d \xC2\xB7 PATTERN %02d", scene + 1, pattern + 1);
         dl.text(236, 164, Align::Left, TextStyleId::Caption, p.text2, line_.view());
         draw::plotPanel(dl, p, {224, 176, 1040, 336}, tk::radiusM);
-        const int bars = seqBars(), gridBars = seqGridBars();
-        const float barWidth = seqBarWidth(), beatWidth = barWidth / kBeatsPerBar;
+        const auto* sc = slot(data, scene);
+        const auto* pt = patternOf(sc, pattern);
+        const int bars = base::barCount(patternLength(pt)), gridBars = std::max(kMinGridBars, bars);
+        const float barWidth = kGridW / static_cast<float>(gridBars), beatWidth = barWidth / kBeatsPerBar;
         for (int bar = 0; bar < gridBars; ++bar)
         {
             const float bx = kGx + barWidth * static_cast<float>(bar);
@@ -1300,62 +1388,80 @@ private:
             }
         }
         dl.fill({kGx + kGridW - 1, 212, 2, 288}, p.borderStrong);
+        std::array<std::uint32_t, base::kTracks> ink {};
         for (int t = 1; t <= base::kTracks; ++t)
         {
-            const float ry = kRowY0 + static_cast<float>(t - 1) * kRowH;
-            const bool has = state_->tracks[static_cast<std::size_t>(t - 1)].hasContent;
-            dl.fill({232, ry + 2, 32, 14}, has ? theme::trackColour(p, t) : theme::trackColour(p, t, true), 3);
+            const auto track = static_cast<std::size_t>(t - 1);
+            const float ry = kRowY0 + static_cast<float>(track) * kRowH;
+            const bool has = (sc != nullptr && ((sc->loadedTracks >> track) & 1u) != 0)
+                             || (pt != nullptr && pt->triggers[track].any());
+            ink[track] = trackInk(p, sc, t - 1);
+            dl.fill({232, ry + 2, 32, 14}, has ? ink[track] : trackInk(p, sc, t - 1, true), 3);
             dl.text(248, CapMid{ry + 9}, Align::Centre, TextStyleId::Caption, theme::trackLabelInk(p, ! has),
                     kNumbers[t - 1]);
             if (t % 2 == 0)
                 dl.fill({kGx, ry, kGridW, kRowH}, theme::withOpacity(p.surface2, 0.35f));
         }
-        rebuildOverview();
+        rebuildOverview(sc, pt, barWidth / kStepsPerBar);
         for (const auto& h : hits_)
-            dl.fill(h.r, theme::trackColour(p, h.track + 1), 2);
+            dl.fill(h.r, ink[h.track], 2);
         for (int bar = bars; bar < gridBars; ++bar) // beyond the pattern length: 50 % bg over the rows
             dl.fill({kGx + barWidth * static_cast<float>(bar), 212, barWidth, 288}, theme::withOpacity(p.bg, 0.5f));
-        // Selection.
-        const auto [start, len] = seqSelection();
-        const float sx = kGx + barWidth * static_cast<float>(start), sw = barWidth * static_cast<float>(len);
-        const float sy = seqAll() ? kRowY0 : kRowY0 + static_cast<float>(seqTrack()) * kRowH;
-        const float sh = seqAll() ? base::kTracks * kRowH : kRowH;
-        dl.stroke({sx - 1, sy - 1, sw + 2, sh + 2}, p.accent, 2, 3);
-        dl.fill({sx + sw - 30, sy - 14, 30, 12}, p.accent, 3);
-        dl.text(sx + sw - 15, sy - 8, Align::Centre, TextStyleId::Caption, p.onAccent, "\xE2\x80\xB9 \xE2\x80\xBA");
-        drawButtons(dl, ctx);
-    }
-
-    void trackContent()
-    {
-        trackMask_ = 0;
-        for (int t = 0; t < base::kTracks; ++t)
+        const auto [start, len] = seqSelection(gridBars);
+        const RectF selection = seqRect(static_cast<float>(start), static_cast<float>(len), barWidth, seqEditTrack());
+        dl.stroke(selection, p.accent, 2, 3);
+        dl.fill({selection.x + selection.w - 30, selection.y - 13, 30, 12}, p.accent, 3);
+        dl.text(selection.x + selection.w - 15, selection.y - 7, Align::Centre, TextStyleId::Caption, p.onAccent,
+                seqMoveTrack_ ? "\xE2\x86\x95" : "\xE2\x80\xB9 \xE2\x80\xBA");
+        const auto& clip = data.clipboard;
+        if (clip.kind == ClipKind::Sequence && clip.scene == scene && clip.pattern == pattern)
         {
-            bool has = focusScene_ == state_->scene && state_->tracks[static_cast<std::size_t>(t)].hasContent;
-            for (int pt = 0; pt < base::kPatterns && ! has; ++pt)
-                has = trackHasTriggers(focusScene_ - 1, pt, t);
-            if (has)
-                trackMask_ = static_cast<std::uint16_t>(trackMask_ | 1u << t);
+            const float first = static_cast<float>(clip.firstStep) / kStepsPerBar;
+            const float count = std::min(static_cast<float>(clip.steps) / kStepsPerBar, static_cast<float>(gridBars) - first);
+            if (count > 0)
+                ModuleCard::dashedRect(dl, seqRect(first, count, barWidth, clip.track), p.text1);
         }
-        overviewRevision_ = revision() + 1000u * static_cast<unsigned>(focusScene_);
+        drawButtons(dl, ctx, data.clipboard);
     }
-    bool trackHasContent(int track0) const { return (trackMask_ >> track0 & 1u) != 0; }
 
-    void drawTrackTab(DrawList& dl, const UiContext& ctx) const
+    static RectF seqRect(float start, float length, float width, int track)
+    {
+        const float y = track < 0 ? kRowY0 : kRowY0 + static_cast<float>(track) * kRowH;
+        const float height = track < 0 ? base::kTracks * kRowH : kRowH;
+        return {kGx + start * width, y, length * width, height};
+    }
+
+    static std::uint32_t trackInk(const tk::Palette& p, const SceneSlot* sc, int track, bool dim = false)
+    {
+        const auto i = static_cast<std::size_t>(track);
+        const int colour = sc == nullptr ? track : sc->trackColours[i];
+        return theme::trackColour(p, colour + 1, dim);
+    }
+
+    static bool trackHasContent(const SceneSlot* scene, int track)
+    {
+        return scene != nullptr && ((scene->loadedTracks | scene->tracksWithTriggers) & (1u << track)) != 0;
+    }
+
+    void drawTrackTab(DrawList& dl, const UiContext& ctx, const SceneManagerView& data) const
     {
         const auto& p = ctx.palette;
         caption(dl, ctx, 224, 312, 504, "SCENE");
         for (int n = 1; n <= base::kScenes; ++n)
-            SceneKey::draw(dl, ctx, trackTabScene(n), sceneKeyModel(n, ctx.nowMs, true));
+            SceneKey::draw(dl, ctx, trackTabScene(n), sceneKeyModel(n, ctx.nowMs, true, data));
         caption(dl, ctx, 744, 168, 520, "TRACK");
+        const auto* sc = slot(data, focusScene_ - 1);
+        const auto& clip = data.clipboard;
         for (int t = 1; t <= base::kTracks; ++t)
         {
             const auto r = trackCell(t);
-            const bool has = trackHasContent(t - 1);
-            dl.fill(r, has ? padInk(*shell_, t) : p.surface2, tk::radiusS);
+            const bool has = trackHasContent(sc, t - 1);
+            dl.fill(r, has ? trackInk(p, sc, t - 1) : p.surface2, tk::radiusS);
             dl.text(r.x + 12, r.y + 16, Align::Left, TextStyleId::BodyStrong, has ? theme::trackLabelInk(p) : p.text2,
                     kNumbers[t - 1]);
-            if (t == chosenTrack_)
+            if (clip.kind == ClipKind::Track && clip.scene == focusScene_ - 1 && (clip.track < 0 || clip.track == t - 1))
+                ModuleCard::dashedRect(dl, {r.x + 4, r.y + 4, r.w - 8, r.h - 8}, p.text1);
+            if (trackAll_ || t == chosenTrack_)
             {
                 draw::focusRing(dl, p, r, tk::radiusS);
                 dl.fill({r.x + 92, r.y + 44, 22, 20}, p.onAccent, tk::radiusXs);
@@ -1363,7 +1469,7 @@ private:
                 glyph::line(dl, r.x + 101, r.y + 58, r.x + 109, r.y + 50, 2, p.text1);
             }
         }
-        drawButtons(dl, ctx);
+        drawButtons(dl, ctx, data.clipboard);
         // INCLUDE SEQUENCE: an LED toggle with a two-line label (kit led_toggle).
         const bool on = memory().includeSequence;
         dl.fill(kSlot5, p.surface2, tk::radiusS);
@@ -1379,13 +1485,13 @@ private:
     int level_ = 0;
     int focusScene_ = 1, focusPattern_ = 1;
     int chosenTrack_ = 0;
+    bool trackAll_ = false, trackFocus_ = false;
+    int seqScene_ = 0, seqPattern_ = 0, seqTrack_ = 0;
     int seqStartBar_ = 0;
+    SeqLength seqLength_ = SeqLength::OneBar;
+    bool seqAll_ = false, seqMoveTrack_ = false, seqOpened_ = false;
     bool draggingSelection_ = false;
-    std::pair<int, int> pending_{0, 0};
-    const StripSpec* boundStrip_ = nullptr;
-    std::uint16_t trackMask_ = 0;
-    unsigned overviewRevision_ = 0;
-    mutable unsigned overviewKey_ = ~0u;
+    mutable std::pair<int, std::uint64_t> overviewKey_ {-1, 0};
     mutable std::vector<Hit> hits_;
     mutable FixedText<96> info1_, info2_, line_;
     mutable FixedText<12> bpm_, colourText_;

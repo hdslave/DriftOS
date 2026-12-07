@@ -52,6 +52,8 @@ public:
         (void)detents;
         return false;
     }
+    // Tab rails can give the rotary back to the content as soon as a tab is activated.
+    virtual bool railActivationKeepsFocus() const { return true; }
     virtual bool ownsShiftPush() const { return false; }
 };
 

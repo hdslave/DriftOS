@@ -965,8 +965,17 @@ void Shell::activateRail(int i, float x, float y)
     const auto key = spec.binds;
     const auto* p = key.empty() || values_ == nullptr ? nullptr : values_->spec(key);
     log("INPUT rail %.*s", static_cast<int>(spec.label.size()), spec.label.data());
-    if (railOwner_ != nullptr && railOwner_->railActivate(i, spec, x, y))
-        return; // the screen's own action (RailOwner)
+    if (railOwner_ != nullptr)
+    {
+        const bool keepFocus = railOwner_->railActivationKeepsFocus();
+        const auto before = nav_.changes();
+        if (railOwner_->railActivate(i, spec, x, y))
+        {
+            if (! keepFocus && nav_.changes() == before)
+                focus_.focused = -1;
+            return;
+        }
+    }
     const auto scope = state_.trackScope();
     switch (spec.kind)
     {

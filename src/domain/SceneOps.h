@@ -60,6 +60,7 @@ public:
     bool copyPattern(const model::Project&, int scene, int pattern);
     // `track` −1 = every track; steps [first, first + count) of the pattern (count ≥ 1).
     bool copySteps(const model::Project&, int scene, int pattern, int track, int first, int count);
+    // `track` −1 copies all tracks. Paste requires the same selection size.
     bool copyTrack(const model::Project&, int scene, int track, bool withSequence);
 
     // Pattern: each track's copied motion lanes, to change before pastePattern (FREEZE TO PATTERN lays them over its
@@ -68,8 +69,8 @@ public:
 
     std::unique_ptr<edit::Command> pasteScene(const model::Project&, int scene) const;
     std::unique_ptr<edit::Command> pastePattern(const model::Project&, int scene, int pattern) const;
-    // Source step first + i goes to `first` + i, wrapping at the target's length when the copied span fits in it
-    // (EDT-005), else kept at that matrix position (mod 64, EDT-006). `track` −1 = the copied tracks as they were; a
+    // Source step first + i goes to `first` + i, wrapping at the active length if the span fits and starts in it,
+    // otherwise in the four- or eight-bar grid. `track` −1 = the copied tracks as they were; a
     // single-track clip pastes onto `track` (any track when −1: its own).
     std::unique_ptr<edit::Command> pasteSteps(const model::Project&, int scene, int pattern, int track, int first) const;
     std::unique_ptr<edit::Command> pasteTrack(const model::Project&, int scene, int track, bool withSequence) const;
@@ -78,8 +79,8 @@ private:
     Kind kind_ = Kind::None;
     std::unique_ptr<model::Scene> scene_;
     std::unique_ptr<model::Pattern> pattern_;
-    std::unique_ptr<model::Track> track_;
-    std::vector<Column> columns_; // Steps: per copied track (one, or kTracks); Track with sequence: per pattern
+    std::vector<model::Track> tracks_;
+    std::vector<Column> columns_; // Steps: per copied track (one, or kTracks); Track with sequence: per pattern, then per track
     std::vector<std::vector<model::MotionLane>> motion_; // Pattern: each track's lanes of the copied pattern
     int stepsTrack_ = -1, stepsFirst_ = 0, stepsCount_ = 0;
     bool withSequence_ = false;
@@ -96,6 +97,7 @@ std::unique_ptr<edit::Command> exchangeTracks(const model::Project&, int scene, 
 std::unique_ptr<edit::Command> resetScene(const model::Project&, int scene);
 std::unique_ptr<edit::Command> resetPattern(const model::Project&, int scene, int pattern);
 std::unique_ptr<edit::Command> clearSteps(const model::Project&, int scene, int pattern, int track, int first, int count);
+// `track` −1 resets all tracks in one undo step.
 std::unique_ptr<edit::Command> resetTrack(const model::Project&, int scene, int track, bool withSequence);
 // SCENE NAME (one undo step; at most kMaxSceneName bytes are kept).
 inline constexpr std::size_t kMaxSceneName = 32; // lint-ok: a text length, not a count

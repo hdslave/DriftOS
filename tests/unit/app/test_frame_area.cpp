@@ -10,6 +10,8 @@
 #include "edit/CommandBus.h"
 #include "fx/EffectRegistryOrder.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
+#include "gui/core/Layout.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
@@ -94,10 +96,18 @@ TEST_CASE("Frame area: SCENE MANAGER commands and view")
     CHECK(v.scenes[0].patterns[0].hasContent);
     CHECK(v.scenes[0].patterns[0].triggers[3] == ((1ull << 0) | (1ull << 9)));
     CHECK_FALSE(v.scenes[1].hasContent);
+    const auto unrelatedSceneRevision = v.scenes[1].revision;
+    const auto destinationRevision = v.scenes[4].revision;
+    REQUIRE(r.cmd("scene.queue", 2, 1));
+    CHECK(r.view<gui::screens::SceneManagerView>("sceneManager").revision == revision);
 
     REQUIRE(r.cmd("scene.copy", 0));
     REQUIRE(r.cmd("scene.paste", 4));
     CHECK(r.p().scenes[4].patterns[0].cells[3][9].trig == model::Trig::Full);
+    const auto& updated = r.view<gui::screens::SceneManagerView>("sceneManager");
+    CHECK(updated.scenes[1].revision == unrelatedSceneRevision);
+    CHECK(updated.scenes[4].revision != destinationRevision);
+    CHECK(updated.scenes[4].patterns[0].triggers[3][9]);
     CHECK_FALSE(r.cmd("pattern.paste", 1, 1)); // the clipboard holds a scene
     REQUIRE(r.cmd("pattern.copy", 0, 0));
     REQUIRE(r.cmd("pattern.paste", 1, 2));
@@ -522,4 +532,161 @@ TEST_CASE("Frame area: SCENE MANAGER's FOLLOW knobs (SHIFT on the PATTERN tab, t
     CHECK(columns[2].valueText == "RANDOM");
     CHECK(columns[4].valueText == "40%");
     CHECK(columns[5].disabled); // GOTO only for GOTO
+}
+
+TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& source = project->scenes[3].patterns[4];
+    source.length = base::kStepsPerPattern;
+    source.cells[7][112].trig = model::Trig::Full;
+    source.cells[7][48].trig = model::Trig::Half;
+    source.cells[8][112].trig = model::Trig::Half;
+    source.setLock({112, 7, model::LockSlot::Volume, 30.0});
+    project->scenes[3].patterns[5].length = base::kStepsPerPattern;
+    r.bus.replaceProject(std::move(project));
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    int sceneViewReads = 0;
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &r.router.values(),
+                      .commands = [&](const gui::UiCommand& c) { return r.router.command(c); },
+                      .views = [&](std::string_view key) {
+                          if (key == "sceneManager")
+                              ++sceneViewReads;
+                          return r.router.view(key);
+                      }});
+    REQUIRE(shell.open("home"));
+    shell.state().scene = 3;
+    shell.state().pattern = 4;
+    shell.state().selectedTrack = 5;
+    double now = 1000;
+    gui::DrawList draw;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now += 20);
+    };
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    const auto tap = [&](float x, float y) {
+        const auto tx = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+        const auto ty = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+        shell.dispatch({Touch, Screen, gui::touch::kDown, 0, 0, tx, ty}, ++now);
+        shell.dispatch({Touch, Screen, gui::touch::kUp, 0, 0, tx, ty}, ++now);
+    };
+    frame();
+    const auto scene = gui::layout::menuScene;
+    tap(scene.x + scene.w / 2, scene.y + scene.h / 2);
+    REQUIRE(shell.current().id == "sceneManager");
+    const int before = sceneViewReads;
+    frame();
+    CHECK(sceneViewReads - before <= 5); // one body snapshot, with separate strip and dirty checks
+    tap(100, 320); // the displayed SEQ. tab
+    frame();
+    const auto& cols = shell.strip().model().columns;
+    CHECK(shell.strip().model().tab == "SEQ.");
+    REQUIRE(cols[0].spec != nullptr);
+    CHECK(cols[0].value == 2); // scene 3 / pattern 4 / track 5 on entry
+    CHECK(cols[1].value == 3);
+    CHECK(cols[3].value == 4);
+
+    shell.dispatch({Turn, Knob1, 1}, ++now); // scene 4
+    shell.dispatch({Turn, Knob2, 1}, ++now); // pattern 5
+    shell.dispatch({Turn, Knob4, 1}, ++now); // track 6
+    shell.dispatch({Press, SelectorPush}, ++now);
+    shell.dispatch({Turn, Selector, 2}, ++now); // track 8
+    shell.dispatch({Press, SelectorPush}, ++now);
+    shell.dispatch({Turn, Selector, 6}, ++now); // bar 7
+    shell.dispatch({Turn, Knob5, 1}, ++now); // four bars ending at bar 8
+    tap(300, 568); // COPY
+    using Clip = gui::screens::SceneClipboard;
+    const auto clip = r.view<gui::screens::SceneManagerView>("sceneManager").clipboard;
+    REQUIRE(clip.kind == Clip::Kind::Sequence);
+    CHECK(clip.scene == 3);
+    CHECK(clip.pattern == 4);
+    CHECK(clip.track == 7);
+    CHECK(clip.firstStep == 64);
+    CHECK(clip.steps == 64);
+    CHECK(shell.state().selectedTrack == 5);
+
+    shell.dispatch({Turn, Knob2, 1}, ++now); // pattern 6
+    tap(685, 376); // bar 4, track 10
+    shell.dispatch({Turn, Knob3, 1}, ++now); // ALL
+    frame();
+    CHECK(cols[3].disabled);
+    tap(520, 568);
+    const auto& destination = r.p().scenes[3].patterns[5];
+    CHECK(destination.cells[9][96].empty()); // single-track clipboard, all-track destination
+    CHECK(destination.cells[7][96].empty());
+    shell.dispatch({Turn, Knob3, -1}, ++now); // 1 TRACK
+    tap(520, 568);
+    CHECK(destination.cells[9][96].trig == model::Trig::Full);
+    REQUIRE(destination.lock(96, 9, model::LockSlot::Volume) != nullptr);
+    CHECK(destination.lock(96, 9, model::LockSlot::Volume)->value == 30.0);
+    CHECK(destination.cells[8][96].empty());
+    REQUIRE(r.cmd("edit.undo"));
+    CHECK(destination.cells[9][96].empty());
+
+    shell.dispatch({Turn, Knob2, -1}, ++now);
+    tap(1080, 348); // bar 7, track 8
+    tap(736, 568); // DELETE
+    const auto& after = r.p().scenes[3].patterns[4];
+    CHECK(after.cells[7][112].empty());
+    CHECK(after.cells[7][48].trig == model::Trig::Half);
+    CHECK(after.cells[8][112].trig == model::Trig::Half);
+    CHECK(after.lock(112, 7, model::LockSlot::Volume) == nullptr);
+    CHECK(shell.state().scene == 3);
+    CHECK(shell.state().pattern == 4);
+
+    shell.dispatch({Turn, Knob5, 1}, ++now); // all eight bars on a long pattern
+    shell.dispatch({Turn, Knob3, 1}, ++now); // ALL tracks
+    tap(300, 568);
+    const auto all = r.view<gui::screens::SceneManagerView>("sceneManager").clipboard;
+    CHECK(all.track == -1);
+    CHECK(all.firstStep == 0);
+    CHECK(all.steps == 128);
+
+    r.bus.replaceProject(model::newProject());
+    CHECK(r.view<gui::screens::SceneManagerView>("sceneManager").clipboard.kind == Clip::Kind::None);
+    CHECK_FALSE(r.cmd("steps.paste", 0, 0, 0));
+    tap(100, 200); // restore the session's PATTERN tab
+}
+
+TEST_CASE("Frame area: SCENE MANAGER can copy and reset all tracks as one edit")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& source = project->scenes[0];
+    source.tracks[0].name = "Kick";
+    source.tracks[15].name = "Hat";
+    source.patterns[2].cells[0][3].trig = model::Trig::Full;
+    source.patterns[5].cells[15][8].trig = model::Trig::Half;
+    project->scenes[1].name = "Destination";
+    project->scenes[1].patterns[2].cells[0][8].trig = model::Trig::Half;
+    r.bus.replaceProject(std::move(project));
+
+    REQUIRE(r.cmd("track.copy", 0, -1, 1));
+    CHECK_FALSE(r.cmd("track.paste", 1, 0, 1));
+    REQUIRE(r.cmd("track.paste", 1, -1, 0));
+    const auto& destination = r.p().scenes[1];
+    CHECK(destination.name == "Destination");
+    CHECK(destination.tracks[0].name == "Kick");
+    CHECK(destination.tracks[15].name == "Hat");
+    CHECK(destination.patterns[2].cells[0][3].empty());
+    CHECK(destination.patterns[2].cells[0][8].trig == model::Trig::Half);
+    REQUIRE(r.cmd("track.paste", 1, -1, 1));
+    CHECK(destination.patterns[2].cells[0][3].trig == model::Trig::Full);
+    CHECK(destination.patterns[5].cells[15][8].trig == model::Trig::Half);
+    REQUIRE(r.cmd("track.delete", 1, -1, 1));
+    CHECK(destination.tracks[0].name.empty());
+    CHECK(destination.tracks[15].name.empty());
+    CHECK(destination.patterns[2].cells[0][3].empty());
+    CHECK(destination.patterns[5].cells[15][8].empty());
+    REQUIRE(r.cmd("edit.undo"));
+    CHECK(destination.tracks[0].name == "Kick");
+    CHECK(destination.tracks[15].name == "Hat");
+    CHECK(destination.patterns[2].cells[0][3].trig == model::Trig::Full);
+    CHECK(destination.patterns[5].cells[15][8].trig == model::Trig::Half);
 }

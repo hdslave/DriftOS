@@ -39,13 +39,26 @@ struct SceneSlot
     bool hasContent = false;
     std::array<ScenePattern, base::kPatterns> patterns {};
     FollowRuleView follow {}; // FOLLOW ACTIONS: the scene's rule
+    std::uint64_t revision = ~std::uint64_t {};
+    std::uint16_t loadedTracks = 0;
+    std::uint16_t tracksWithTriggers = 0;
+    std::uint16_t loopingTracks = 0;
+    std::array<int, base::kTracks> trackColours {};
+};
+struct SceneClipboard
+{
+    enum class Kind : std::uint8_t { None, Scene, Pattern, Sequence, Track };
+    Kind kind = Kind::None;
+    int scene = 0, pattern = 0, track = -1; // 0-based, track -1 means all tracks
+    int firstStep = 0, steps = 0;
 };
 struct SceneManagerView
 {
     std::span<const SceneSlot> scenes {};
+    SceneClipboard clipboard;
     int pendingScene = -1, pendingPattern = -1; // the switch the engine has queued (0-based), -1 none
     bool queueHandled = false;                  // a commit while playing is queued by the engine (else applied now)
-    std::uint32_t revision = 0;                 // bumped on every model change (the SEQ. overview cache)
+    std::uint32_t revision = 0;                  // bumped when the scene data is refreshed
     // SCENE NAME (text, which a UiCommand cannot carry): renames scene `scene0`, one undo step.
     std::function<void(int scene0, std::string_view name)> setName;
 };

@@ -177,7 +177,7 @@ private:
 
 struct FrameState
 {
-    explicit FrameState(AppContext& c) : ctx(c), afs(c) {}
+    explicit FrameState(AppContext& c) : ctx(c), afs(c) { sceneManager.scenes = slots; }
     AppContext& ctx;
 
     arr::RowClipboard rows;
@@ -185,10 +185,9 @@ struct FrameState
     gui::screens::ArrangerView arranger;
 
     sc::Clipboard clip;
+    std::uint64_t clipGeneration = 0;
     std::array<gui::screens::SceneSlot, base::kScenes> slots {};
     gui::screens::SceneManagerView sceneManager;
-    std::uint64_t cachedState = ~0ull;
-    const model::Project* cachedProject = nullptr;
     std::uint64_t seenBlocks = 0;
     int requestedScene = -1, requestedPattern = -1; // a switch posted to the engine, not yet seen in its feed
     edit::Subscription opened;
@@ -262,6 +261,19 @@ struct FrameState
         if (changes.touches(edit::Structure::Project))
             selectSaved();
     }
+
+    sc::Clipboard& clipboard()
+    {
+        const auto generation = ctx.bus->generation();
+        if (clipGeneration != generation)
+        {
+            clip.clear();
+            sceneManager.clipboard = {};
+            clipGeneration = generation;
+        }
+        return clip;
+    }
+
     void selectSaved()
     {
         if (ctx.engine == nullptr || playing() || songMode())
@@ -317,43 +329,64 @@ struct FrameState
 
     const gui::screens::SceneManagerView* sceneManagerView()
     {
+        clipboard();
         const auto& p = project();
-        const auto state = ctx.bus->history().state();
-        if (state != cachedState || &p != cachedProject)
+        const auto& revisions = ctx.bus->sceneRevisions();
+        bool refreshed = false;
+        for (int s = 0; s < base::kScenes; ++s)
         {
-            cachedState = state;
-            cachedProject = &p;
-            ++sceneManager.revision;
-            for (int s = 0; s < base::kScenes; ++s)
+            auto& slot = slots[at(s)];
+            if (slot.revision == revisions[at(s)])
+                continue;
+            slot.revision = revisions[at(s)];
+            refreshed = true;
+            const auto& scene = p.scenes[at(s)];
+            slot.name = scene.name;
+            slot.follow = followView(scene.follow);
+            slot.loadedTracks = slot.loopingTracks = slot.tracksWithTriggers = 0;
+            for (int t = 0; t < base::kTracks; ++t)
             {
-                const auto& scene = p.scenes[at(s)];
-                auto& slot = slots[at(s)];
-                slot.name = scene.name;
-                slot.hasContent = sc::hasContent(p, s);
-                slot.follow = followView(scene.follow);
-                for (int pat = 0; pat < base::kPatterns; ++pat)
+                const auto& track = scene.tracks[at(t)];
+                if (track.type != model::TrackType::Sample || ! track.playback.sample.empty())
+                    slot.loadedTracks |= static_cast<std::uint16_t>(1u << t);
+                if (track.type == model::TrackType::Sample && track.playback.loop)
+                    slot.loopingTracks |= static_cast<std::uint16_t>(1u << t);
+                slot.trackColours[at(t)] = track.colour;
+            }
+            slot.hasContent = ! slot.name.empty() || slot.loadedTracks != 0;
+            for (int pat = 0; pat < base::kPatterns; ++pat)
+            {
+                const auto& src = scene.patterns[at(pat)];
+                auto& dst = slot.patterns[at(pat)];
+                const int length = std::clamp(src.length, 0, base::kStepsPerPattern);
+                dst.length = src.length;
+                dst.hasContent = false;
+                dst.follow = followView(src.follow);
+                for (int t = 0; t < base::kTracks; ++t)
                 {
-                    const auto& src = scene.patterns[at(pat)];
-                    auto& dst = slot.patterns[at(pat)];
-                    dst.length = src.length;
-                    dst.hasContent = false;
-                    dst.follow = followView(src.follow);
-                    for (int t = 0; t < base::kTracks; ++t)
-                        dst.trackFollow[at(t)] = followView(src.trackFollow[at(t)]);
-                    for (int t = 0; t < base::kTracks; ++t)
+                    dst.trackFollow[at(t)] = followView(src.trackFollow[at(t)]);
+                    base::StepMask bits;
+                    const auto& cells = src.cells[at(t)];
+                    for (int st = 0; st < length; ++st)
                     {
-                        base::StepMask bits;
-                        const auto& cells = src.cells[at(t)];
-                        for (int st = 0; st < std::min(src.length, base::kStepsPerPattern); ++st)
-                            if (cells[at(st)].trig == model::Trig::Full || cells[at(st)].trig == model::Trig::Half)
-                                bits[st] = true;
-                        dst.triggers[at(t)] = bits;
-                        dst.hasContent = dst.hasContent || bits.any();
+                        const auto trig = cells[at(st)].trig;
+                        bits[st] = trig == model::Trig::Full || trig == model::Trig::Half;
+                        slot.hasContent |= trig != model::Trig::Off;
+                    }
+                    if (! slot.hasContent)
+                        slot.hasContent = std::any_of(cells.begin() + length, cells.end(),
+                                                     [](const model::StepCell& cell) { return ! cell.empty(); });
+                    dst.triggers[at(t)] = bits;
+                    if (bits.any())
+                    {
+                        dst.hasContent = true;
+                        slot.tracksWithTriggers |= static_cast<std::uint16_t>(1u << t);
                     }
                 }
             }
         }
-        sceneManager.scenes = slots;
+        if (refreshed)
+            ++sceneManager.revision;
         sceneManager.pendingScene = sceneManager.pendingPattern = -1;
         sceneManager.queueHandled = ctx.engine != nullptr;
         if (ctx.engine != nullptr)
@@ -455,30 +488,51 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     const auto sceneOf = [](int at) { return (at / base::kPatterns) & (base::kScenes - 1); };
     const auto patternOf = [](int at) { return at & (base::kPatterns - 1); };
     r.addCommand("scene.queue", [s](const UiCommand& c) { return s->queue(c.a, c.b); });
-    r.addCommand("scene.copy", [s](const UiCommand& c) { return s->clip.copyScene(s->project(), c.a); });
-    r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clip.pasteScene(s->project(), c.a)); });
+    using Kind = gui::screens::SceneClipboard::Kind;
+    r.addCommand("scene.copy", [s](const UiCommand& c) {
+        if (! s->clipboard().copyScene(s->project(), c.a))
+            return false;
+        s->sceneManager.clipboard = {Kind::Scene, c.a};
+        return true;
+    });
+    r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pasteScene(s->project(), c.a)); });
     r.addCommand("scene.swap", [s](const UiCommand& c) { return s->run(sc::swapScenes(s->project(), c.a, c.b)); });
     r.addCommand("scene.delete", [s](const UiCommand& c) { return s->run(sc::resetScene(s->project(), c.a)); });
-    r.addCommand("pattern.copy", [s](const UiCommand& c) { return s->clip.copyPattern(s->project(), c.a, c.b); });
-    r.addCommand("pattern.paste", [s](const UiCommand& c) { return s->run(s->clip.pastePattern(s->project(), c.a, c.b)); });
+    r.addCommand("pattern.copy", [s](const UiCommand& c) {
+        if (! s->clipboard().copyPattern(s->project(), c.a, c.b))
+            return false;
+        s->sceneManager.clipboard = {Kind::Pattern, c.a, c.b};
+        return true;
+    });
+    r.addCommand("pattern.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pastePattern(s->project(), c.a, c.b)); });
     r.addCommand("pattern.swap", [=](const UiCommand& c) {
         return s->run(sc::swapPatterns(s->project(), sceneOf(c.a), patternOf(c.a), sceneOf(c.b), patternOf(c.b)));
     });
     r.addCommand("pattern.delete", [s](const UiCommand& c) { return s->run(sc::resetPattern(s->project(), c.a, c.b)); });
     constexpr int kByte = 8, kByteMask = 0xFF; // lint-ok: c packs first step << 8 | count
     r.addCommand("steps.copy", [=](const UiCommand& c) {
-        return s->clip.copySteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, (c.c >> kByte) & kByteMask, c.c & kByteMask);
+        const int scene = sceneOf(c.a), pattern = patternOf(c.a);
+        const int first = (c.c >> kByte) & kByteMask, count = c.c & kByteMask;
+        if (! s->clipboard().copySteps(s->project(), scene, pattern, c.b, first, count))
+            return false;
+        s->sceneManager.clipboard = {Kind::Sequence, scene, pattern, c.b, first, count};
+        return true;
     });
     r.addCommand("steps.paste", [=](const UiCommand& c) {
-        return s->run(s->clip.pasteSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, c.c));
+        return s->run(s->clipboard().pasteSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, c.c));
     });
     r.addCommand("steps.delete", [=](const UiCommand& c) {
         return s->run(sc::clearSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, (c.c >> kByte) & kByteMask,
                                      c.c & kByteMask));
     });
-    r.addCommand("track.copy", [s](const UiCommand& c) { return s->clip.copyTrack(s->project(), c.a, c.b, c.c != 0); });
+    r.addCommand("track.copy", [s](const UiCommand& c) {
+        if (! s->clipboard().copyTrack(s->project(), c.a, c.b, c.c != 0))
+            return false;
+        s->sceneManager.clipboard = {Kind::Track, c.a, 0, c.b};
+        return true;
+    });
     r.addCommand("track.paste", [s](const UiCommand& c) {
-        return s->run(s->clip.pasteTrack(s->project(), c.a, c.b, c.c != 0));
+        return s->run(s->clipboard().pasteTrack(s->project(), c.a, c.b, c.c != 0));
     });
     r.addCommand("track.exchange", [s](const UiCommand& c) { // TRACK SETTING: a = scene, b / c = the tracks
         return s->run(sc::exchangeTracks(s->project(), c.a, c.b, c.c));

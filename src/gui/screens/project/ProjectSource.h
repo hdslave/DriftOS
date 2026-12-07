@@ -82,18 +82,17 @@ public:
         (void) name;
         done(false, "SAVE AS PACKAGE is not available yet");
     }
-    // EXPORT SCENE / IMPORT SCENE (the PROJECT menu): the current scene as a stock .scn named `name`; the scene files
-    // IMPORT SCENE offers; one of them into the current scene (it replaces it). `done` gets the message to show.
-    virtual std::string sceneExportName() const { return "SCENE 1"; }
-    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done)
+    // Export or import a stock .scn. PROJECT defaults to the current scene. SCENE MANAGER passes its focused slot.
+    virtual std::string sceneExportName(int scene = -1) const { return "SCENE " + std::to_string(scene < 0 ? 1 : scene + 1); }
+    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done, int scene = -1)
     {
-        (void) name;
+        (void) name, (void) scene;
         done(false, "EXPORT SCENE is not available yet");
     }
     virtual std::vector<ProjectEntry> scenePacks() { return {}; }
-    virtual void importScene(const ProjectEntry& entry, std::function<void(bool ok, std::string message)> done)
+    virtual void importScene(const ProjectEntry& entry, std::function<void(bool ok, std::string message)> done, int scene = -1)
     {
-        (void) entry;
+        (void) entry, (void) scene;
         done(false, "IMPORT SCENE is not available yet");
     }
     virtual void cancel() {} // a running open (PRJ-051)

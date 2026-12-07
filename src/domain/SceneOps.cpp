@@ -1,5 +1,6 @@
 #include "domain/SceneOps.h"
 
+#include "base/StepMask.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
@@ -480,9 +481,9 @@ std::unique_ptr<edit::Command> finish(std::unique_ptr<edit::CommandGroup> g)
 int place(int first, int i, int count, int length) noexcept
 {
     const int len = std::clamp(length, 1, base::kStepsPerPattern);
-    if (count <= len)
+    if (count <= len && first < len)
         return (first + i) % len;
-    // An oversized clip uses the legacy edit grid when the clip and destination are both in bars 1–4.
+    // Inactive bars and oversized clips use the edit grid. Keep the four-bar wrap for legacy patterns.
     constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
     const int grid = len <= kFourBarSteps && first < kFourBarSteps && count <= kFourBarSteps
                          ? kFourBarSteps
@@ -490,10 +491,6 @@ int place(int first, int i, int count, int length) noexcept
     return (first + i) % grid;
 }
 
-void clearLocksAt(Pattern& pat, int step, int track)
-{
-    std::erase_if(pat.locks, [&](const model::StepLock& l) { return l.step == step && l.track == track; });
-}
 } // namespace
 
 Scene defaultScene(int scene)
@@ -534,16 +531,12 @@ bool hasContent(const Project& p, int scene) noexcept
     return std::any_of(s.patterns.begin(), s.patterns.end(), [](const Pattern& x) { return hasContent(x); });
 }
 
-Column columnOf(const Pattern& p, int track)
+namespace
+{
+Column columnValues(const Pattern& p, int track)
 {
     Column c;
     c.cells = p.cells[at(track)];
-    for (auto l : p.locks)
-        if (l.track == track)
-        {
-            l.track = 0;
-            c.locks.push_back(l);
-        }
     c.mute = p.trackMutes[at(track)];
     c.solo = p.trackSolos[at(track)];
     c.xfadeB = p.xfadeB[at(track)];
@@ -555,15 +548,9 @@ Column columnOf(const Pattern& p, int track)
     return c;
 }
 
-void putColumn(Pattern& p, int track, const Column& c)
+void putColumnValues(Pattern& p, int track, const Column& c)
 {
     p.cells[at(track)] = c.cells;
-    std::erase_if(p.locks, [&](const model::StepLock& l) { return l.track == track; });
-    for (auto l : c.locks)
-    {
-        l.track = static_cast<std::uint8_t>(track);
-        p.setLock(l);
-    }
     p.trackMutes[at(track)] = c.mute;
     p.trackSolos[at(track)] = c.solo;
     p.xfadeB[at(track)] = c.xfadeB;
@@ -574,13 +561,76 @@ void putColumn(Pattern& p, int track, const Column& c)
     p.midiFxOff[at(track)] = c.midiFxOff;
 }
 
+void appendColumns(const Pattern& pattern, int first, int count, std::vector<Column>& columns)
+{
+    const auto start = columns.size();
+    for (int t = first; t < first + count; ++t)
+        columns.push_back(columnValues(pattern, t));
+    for (auto lock : pattern.locks)
+        if (lock.track >= first && lock.track < first + count)
+        {
+            auto& col = columns[start + at(lock.track - first)];
+            lock.track = 0;
+            col.locks.push_back(lock);
+        }
+}
+
+void clearTrackLocks(Pattern& pattern, int first, int count)
+{
+    std::erase_if(pattern.locks, [=](const model::StepLock& lock) {
+        return lock.track >= first && lock.track < first + count;
+    });
+}
+
+void putColumns(Pattern& pattern, int first, const Column* columns, int count)
+{
+    clearTrackLocks(pattern, first, count);
+    const auto remaining = pattern.locks.size();
+    for (int i = 0; i < count; ++i)
+    {
+        const int track = first + i;
+        putColumnValues(pattern, track, columns[i]);
+        for (auto lock : columns[i].locks)
+        {
+            lock.track = static_cast<std::uint8_t>(track);
+            pattern.locks.push_back(lock);
+        }
+    }
+    if (pattern.locks.size() != remaining)
+        std::sort(pattern.locks.begin(), pattern.locks.end(), model::StepLock::before);
+}
+} // namespace
+
+Column columnOf(const Pattern& p, int track)
+{
+    auto column = columnValues(p, track);
+    for (auto lock : p.locks)
+        if (lock.track == track)
+        {
+            lock.track = 0;
+            column.locks.push_back(lock);
+        }
+    return column;
+}
+
+void putColumn(Pattern& p, int track, const Column& c)
+{
+    putColumnValues(p, track, c);
+    clearTrackLocks(p, track, 1);
+    for (auto lock : c.locks)
+    {
+        lock.track = static_cast<std::uint8_t>(track);
+        p.setLock(lock);
+    }
+}
+
 // ---- the clipboard
 void Clipboard::clear()
 {
     kind_ = Kind::None;
     scene_.reset();
     pattern_.reset();
-    track_.reset();
+    tracks_.clear();
     columns_.clear();
     motion_.clear();
 }
@@ -608,16 +658,11 @@ bool Clipboard::copyPattern(const Project& p, int scene, int pattern)
 
 bool Clipboard::copySteps(const Project& p, int scene, int pattern, int track, int first, int count)
 {
-    if (! sceneOk(scene) || ! patternOk(pattern) || (track != -1 && ! trackOk(track)) || first < 0 || count < 1 ||
-        first + count > base::kStepsPerPattern)
+    if (! sceneOk(scene) || ! patternOk(pattern) || (track != -1 && ! trackOk(track)) || first < 0 ||
+        first >= base::kStepsPerPattern || count < 1 || count > base::kStepsPerPattern - first)
         return false;
     clear();
-    const auto& pat = patternOf(p, scene, pattern);
-    if (track >= 0)
-        columns_.push_back(columnOf(pat, track));
-    else
-        for (int t = 0; t < base::kTracks; ++t)
-            columns_.push_back(columnOf(pat, t));
+    appendColumns(patternOf(p, scene, pattern), std::max(track, 0), track < 0 ? base::kTracks : 1, columns_);
     stepsTrack_ = track;
     stepsFirst_ = first;
     stepsCount_ = count;
@@ -627,14 +672,20 @@ bool Clipboard::copySteps(const Project& p, int scene, int pattern, int track, i
 
 bool Clipboard::copyTrack(const Project& p, int scene, int track, bool withSequence)
 {
-    if (! sceneOk(scene) || ! trackOk(track))
+    if (! sceneOk(scene) || (track != -1 && ! trackOk(track)))
         return false;
     clear();
-    track_ = std::make_unique<Track>(p.scenes[at(scene)].tracks[at(track)]);
+    const auto& src = p.scenes[at(scene)];
+    const int first = std::max(track, 0);
+    const int count = track < 0 ? base::kTracks : 1;
+    tracks_.assign(src.tracks.begin() + first, src.tracks.begin() + first + count);
     withSequence_ = withSequence;
     if (withSequence)
-        for (const auto& pat : p.scenes[at(scene)].patterns)
-            columns_.push_back(columnOf(pat, track));
+    {
+        columns_.reserve(at(base::kPatterns * count));
+        for (const auto& pat : src.patterns)
+            appendColumns(pat, first, count, columns_);
+    }
     kind_ = Kind::Track;
     return true;
 }
@@ -665,54 +716,82 @@ std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene
     if (kind_ != Kind::Steps || ! sceneOk(scene) || ! patternOk(pattern) || (track != -1 && ! trackOk(track)) ||
         first < 0 || first >= base::kStepsPerPattern)
         return nullptr;
-    Pattern next = patternOf(p, scene, pattern);
-    for (std::size_t k = 0; k < columns_.size(); ++k)
+    const auto& original = patternOf(p, scene, pattern);
+    Pattern next = original;
+    const int firstTrack = stepsTrack_ < 0 ? 0 : (track >= 0 ? track : stepsTrack_);
+    const int endTrack = firstTrack + static_cast<int>(columns_.size());
+    std::array<int, base::kStepsPerPattern> destination {};
+    base::StepMask replaced;
+    for (int i = 0; i < stepsCount_; ++i)
     {
-        const int src = stepsTrack_ >= 0 ? stepsTrack_ : static_cast<int>(k);
-        const int dst = stepsTrack_ >= 0 ? (track >= 0 ? track : src) : src;
-        const auto& col = columns_[k];
+        const int step = place(first, i, stepsCount_, next.length);
+        destination[at(i)] = step;
+        replaced.set(at(step));
+    }
+    std::erase_if(next.locks, [&](const model::StepLock& lock) {
+        return lock.track >= firstTrack && lock.track < endTrack &&
+               lock.step < base::kStepsPerPattern && replaced[lock.step];
+    });
+    const auto remaining = next.locks.size();
+    for (int dst = firstTrack; dst < endTrack; ++dst)
+    {
+        const auto& col = columns_[at(dst - firstTrack)];
         for (int i = 0; i < stepsCount_; ++i)
+            next.cells[at(dst)][at(destination[at(i)])] = col.cells[at(stepsFirst_ + i)];
+        for (auto lock : col.locks)
         {
-            const int from = stepsFirst_ + i, to = place(first, i, stepsCount_, next.length);
-            next.cells[at(dst)][at(to)] = col.cells[at(from)];
-            clearLocksAt(next, to, dst);
-            for (auto l : col.locks)
-                if (l.step == from)
-                {
-                    l.step = static_cast<std::uint8_t>(to);
-                    l.track = static_cast<std::uint8_t>(dst);
-                    next.setLock(l);
-                }
+            const int i = lock.step - stepsFirst_;
+            if (i >= 0 && i < stepsCount_)
+            {
+                lock.step = static_cast<std::uint8_t>(destination[at(i)]);
+                lock.track = static_cast<std::uint8_t>(dst);
+                next.locks.push_back(lock);
+            }
         }
     }
-    if (next == patternOf(p, scene, pattern))
+    if (next.locks.size() != remaining)
+        std::sort(next.locks.begin(), next.locks.end(), model::StepLock::before);
+    if (next == original)
         return nullptr;
     return exchangePattern("PASTE STEPS", scene, pattern, std::move(next));
 }
 
 std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene, int track, bool withSequence) const
 {
-    if (kind_ != Kind::Track || ! sceneOk(scene) || ! trackOk(track) || ! samplesKnown(p, *track_))
+    if (kind_ != Kind::Track || ! sceneOk(scene) || (track != -1 && ! trackOk(track)))
+        return nullptr;
+    const int first = std::max(track, 0);
+    const int count = track < 0 ? base::kTracks : 1;
+    if (tracks_.size() != at(count) ||
+        ! std::all_of(tracks_.begin(), tracks_.end(), [&](const Track& t) { return samplesKnown(p, t); }))
         return nullptr;
     const bool sequences = withSequence && withSequence_;
-    const auto& old = p.scenes[at(scene)].tracks[at(track)];
+    const auto& destination = p.scenes[at(scene)];
     auto g = std::make_unique<edit::CommandGroup>("PASTE TRACK");
-    auto next = std::make_unique<Track>(*track_);
-    if (! sequences)
-        next->motion = old.motion; // the lanes belong to the patterns: without them they stay
-    if (*next != old)
+    for (int i = 0; i < count; ++i)
     {
-        g->add(edit::makeExchange("PASTE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {track}), std::move(next)));
-        g->add(std::make_unique<Touch>(edit::StructuralChange {
-            edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track}), {}}));
+        const int t = first + i;
+        const auto& old = destination.tracks[at(t)];
+        auto next = std::make_unique<Track>(tracks_[at(i)]);
+        if (! sequences)
+            next->motion = old.motion; // the lanes belong to the patterns
+        if (*next != old)
+        {
+            const bool motionChanged = next->motion != old.motion;
+            g->add(edit::makeExchange("PASTE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {t}), std::move(next)));
+            if (motionChanged)
+                g->add(std::make_unique<Touch>(edit::StructuralChange {
+                    edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {t}), {}}));
+        }
     }
     if (sequences)
         for (int pat = 0; pat < base::kPatterns; ++pat)
         {
-            Pattern np = patternOf(p, scene, pat);
-            putColumn(np, track, columns_[at(pat)]);
-            if (np != patternOf(p, scene, pat))
-                g->add(exchangePattern("PASTE TRACK", scene, pat, std::move(np)));
+            const auto& old = destination.patterns[at(pat)];
+            Pattern next = old;
+            putColumns(next, first, columns_.data() + pat * count, count);
+            if (next != old)
+                g->add(exchangePattern("PASTE TRACK", scene, pat, std::move(next)));
         }
     return finish(std::move(g));
 }
@@ -828,49 +907,61 @@ std::unique_ptr<edit::Command> resetPattern(const Project& p, int scene, int pat
 
 std::unique_ptr<edit::Command> clearSteps(const Project& p, int scene, int pattern, int track, int first, int count)
 {
-    if (! sceneOk(scene) || ! patternOk(pattern) || (track != -1 && ! trackOk(track)) || first < 0 || count < 1 ||
-        first + count > base::kStepsPerPattern)
+    if (! sceneOk(scene) || ! patternOk(pattern) || (track != -1 && ! trackOk(track)) || first < 0 ||
+        first >= base::kStepsPerPattern || count < 1 || count > base::kStepsPerPattern - first)
         return nullptr;
-    Pattern next = patternOf(p, scene, pattern);
-    for (int t = 0; t < base::kTracks; ++t)
-    {
-        if (track >= 0 && t != track)
-            continue;
-        for (int s = first; s < first + count; ++s)
-        {
-            next.cells[at(t)][at(s)] = model::StepCell {};
-            clearLocksAt(next, s, t);
-        }
-    }
-    if (next == patternOf(p, scene, pattern))
+    const auto& original = patternOf(p, scene, pattern);
+    Pattern next = original;
+    const int firstTrack = std::max(track, 0);
+    const int endTrack = track < 0 ? base::kTracks : track + 1;
+    const int end = first + count;
+    for (int t = firstTrack; t < endTrack; ++t)
+        std::fill_n(next.cells[at(t)].begin() + first, count, model::StepCell {});
+    std::erase_if(next.locks, [&](const model::StepLock& lock) {
+        return lock.track >= firstTrack && lock.track < endTrack && lock.step >= first && lock.step < end;
+    });
+    if (next == original)
         return nullptr;
     return exchangePattern("DELETE STEPS", scene, pattern, std::move(next));
 }
 
 std::unique_ptr<edit::Command> resetTrack(const Project& p, int scene, int track, bool withSequence)
 {
-    if (! sceneOk(scene) || ! trackOk(track))
+    if (! sceneOk(scene) || (track != -1 && ! trackOk(track)))
         return nullptr;
     auto g = std::make_unique<edit::CommandGroup>("DELETE TRACK");
-    const auto& old = p.scenes[at(scene)].tracks[at(track)];
-    auto fresh = std::make_unique<Track>(defaultTrack(track));
-    if (! withSequence)
-        fresh->motion = old.motion;
-    if (*fresh != old)
+    const auto& destination = p.scenes[at(scene)];
+    const int first = std::max(track, 0);
+    const int end = track < 0 ? base::kTracks : track + 1;
+    for (int t = first; t < end; ++t)
     {
-        g->add(edit::makeExchange("DELETE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {track}), std::move(fresh)));
-        g->add(std::make_unique<Touch>(edit::StructuralChange {
-            edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track}), {}}));
+        const auto& old = destination.tracks[at(t)];
+        auto fresh = std::make_unique<Track>(defaultTrack(t));
+        if (! withSequence)
+            fresh->motion = old.motion;
+        if (*fresh != old)
+        {
+            const bool motionChanged = fresh->motion != old.motion;
+            g->add(edit::makeExchange("DELETE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {t}), std::move(fresh)));
+            if (motionChanged)
+                g->add(std::make_unique<Touch>(edit::StructuralChange {
+                    edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {t}), {}}));
+        }
     }
     if (withSequence)
         for (int pat = 0; pat < base::kPatterns; ++pat)
         {
-            Pattern np = patternOf(p, scene, pat);
-            Column cleared;
-            cleared.xfadeB = track >= base::kTracks / 2;
-            putColumn(np, track, cleared);
-            if (np != patternOf(p, scene, pat))
-                g->add(exchangePattern("DELETE TRACK", scene, pat, std::move(np)));
+            const auto& old = destination.patterns[at(pat)];
+            Pattern next = old;
+            for (int t = first; t < end; ++t)
+            {
+                Column cleared;
+                cleared.xfadeB = t >= base::kTracks / 2;
+                putColumnValues(next, t, cleared);
+            }
+            clearTrackLocks(next, first, end - first);
+            if (next != old)
+                g->add(exchangePattern("DELETE TRACK", scene, pat, std::move(next)));
         }
     return finish(std::move(g));
 }
