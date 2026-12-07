@@ -145,7 +145,9 @@ TEST_CASE("engine: PREVIEW MONITOR HEADPHONES: the headphones go silent when the
           "[engine][preview]")
 {
     const bool phonesPort = GENERATE(true, false);
+    const bool secondStop = GENERATE(true, false);
     INFO("headphone port " << phonesPort);
+    INFO("second STOP " << secondStop);
     auto e = std::make_unique<Engine>();
     engine::EngineConfig config;
     config.topology.outputs = engine::bit(engine::OutPort::Main);
@@ -170,13 +172,19 @@ TEST_CASE("engine: PREVIEW MONITOR HEADPHONES: the headphones go silent when the
     }
     else
         CHECK(playing.first > 0.05f); // MAIN, as MASTER + HEADPHONES would play it
-    REQUIRE(bridge->installPreview(nullptr));
+    if (secondStop)
+        REQUIRE(bridge->transport(engine::TransportCmd::HardStop));
+    else
+        REQUIRE(bridge->installPreview(nullptr));
     mainAndPhones(*e, 4); // the stop's fade
     const auto stopped = mainAndPhones(*e, 8);
     CHECK(stopped.first < 1e-6f);
     CHECK(stopped.second < 1e-6f); // the headphones' bus does not repeat its last block
     bridge->collect();
     CHECK(buf->refs.load() == 0);
+    REQUIRE(bridge->installPreview(buf));
+    const auto replayed = mainAndPhones(*e, 8);
+    CHECK((phonesPort ? replayed.second : replayed.first) > 0.02f);
     bridge.reset();
     e.reset();
     dsp::freeSampleBuffer(buf);

@@ -105,7 +105,7 @@ bool XyFx::prepare(double sampleRate, int maxBlock)
     ringR_.assign(ring, 0.0f);
     own_.prepare(sampleRate_);
     frame_ = anchor_ = 0;
-    running_ = false;
+    running_ = hardStopping_ = false;
     gain_ = 0.0f;
     onField(XyField::Release, releaseMs_);
     select(effect_);
@@ -137,7 +137,25 @@ void XyFx::setDisabled(bool off) noexcept
 
 bool XyFx::engaged() const noexcept
 {
-    return touch_ || stripTouch_ || nudgeFrames_ > 0 || (hold_ && latched_);
+    return ! hardStopping_ && (touch_ || stripTouch_ || nudgeFrames_ > 0 || (hold_ && latched_));
+}
+
+void XyFx::stop() noexcept
+{
+    latched_ = false;
+    nudgeFrames_ = 0;
+    hardStopping_ = running_ || touch_ || stripTouch_;
+}
+
+void XyFx::setContact(bool& contact, bool on) noexcept
+{
+    if (on)
+        latched_ = false;
+    else if (contact && hold_ && ! hardStopping_)
+        latched_ = true;
+    contact = on;
+    if (! running_ && ! touch_ && ! stripTouch_)
+        hardStopping_ = false;
 }
 
 void XyFx::select(int effect) noexcept
@@ -216,17 +234,11 @@ void XyFx::onField(XyField field, float value, int b) noexcept
         case XyField::X:
         case XyField::Y:
             (field == XyField::X ? x_ : y_) = clamp01(value);
-            if (! touch_ && ! stripTouch_) // a knob: it sounds for a moment
+            if (! touch_ && ! stripTouch_ && ! hardStopping_) // a knob: it sounds for a moment
                 nudgeFrames_ = nudgeLength_;
             pushXY();
             break;
-        case XyField::Touch:
-            if (touch_ && ! on && hold_)
-                latched_ = true; // HOLD: the last position keeps sounding
-            if (on)
-                latched_ = false;
-            touch_ = on;
-            break;
+        case XyField::Touch: setContact(touch_, on); break;
         case XyField::Hold:
             hold_ = on;
             if (! on)
@@ -273,12 +285,9 @@ void XyFx::onStrip(int position, bool contact) noexcept
     if (contact)
     {
         x_ = y_ = clamp01(static_cast<float>(position) / 127.0f); // along the diagonal
-        latched_ = false;
         pushXY();
     }
-    else if (stripTouch_ && hold_)
-        latched_ = true;
-    stripTouch_ = contact;
+    setContact(stripTouch_, contact);
 }
 
 float XyFx::looperAxis(int knob, float otherwise) const noexcept
@@ -413,6 +422,8 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
 
 void XyFx::process(float* l, float* r) noexcept
 {
+    if (hardStopping_ && ! running_ && ! touch_ && ! stripTouch_)
+        hardStopping_ = false;
     inPeak_ = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
     if (! ringL_.empty()) // LOOPER: the master's history, every block (a past beat is there when a touch comes)
     {
@@ -482,7 +493,7 @@ void XyFx::process(float* l, float* r) noexcept
             procs_[1].process(l, r, *ctx_);
     }
     float g = gain_;
-    const float down = on ? gainStep_ : releaseStep_; // released: RELEASE, the effect still running (tails ring)
+    const float down = on || hardStopping_ ? gainStep_ : releaseStep_;
     for (int n = 0; n < kBlockFrames; ++n)
     {
         g = g < target ? std::min(target, g + gainStep_) : std::max(target, g - down);

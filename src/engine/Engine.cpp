@@ -653,7 +653,10 @@ void Engine::stepTransport() noexcept
             sources_.sample(t).stopPlayback(false);
             router_.trackSilent(t);
         }
+        ribbon_.stopRepeats();
+        preview_.stop();
         fx_.silenceAndClear();
+        xyFx_.stop();
     }
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});

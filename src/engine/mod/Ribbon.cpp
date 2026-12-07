@@ -399,7 +399,7 @@ void Ribbon::stopRepeats() noexcept
 {
     if (mode_ == Mode::Repeat && effectivePosition() >= 0)
     {
-        stoppedRepeats_ = repeatTargets(held_);
+        stoppedRepeats_ = 0xffffu; // lifting a pad can redirect REPEAT to a different track
         repeatActive_ = false;
     }
     deferred_ = catchUp_ = 0;

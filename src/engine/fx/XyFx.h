@@ -156,6 +156,7 @@ public:
     // Audio thread, block start.
     void onField(XyField field, float value, int b = 0) noexcept;
     void onStrip(int position, bool contact) noexcept; // the strip stream while stripEnabled()
+    void stop() noexcept; // hard STOP: fade to dry and release the current gesture
     bool stripEnabled() const noexcept { return strip_; }
     void setContext(const ::fx::ProcessContext* ctx) noexcept { ctx_ = ctx; }
     void setBlock(const BlockContext* block) noexcept { block_ = block; } // the transport's grid (LOOPER)
@@ -207,6 +208,7 @@ private:
     bool pair() const noexcept { return ! kXyFxEffects[effect_].second.empty() && type2() >= 0; }
     void setKnob(int k, float v) noexcept; // 0–5 the first effect, 6–11 a pair's second
     void setDisabled(bool off) noexcept;   // both processors (the second idles unless a pair plays)
+    void setContact(bool& contact, bool on) noexcept;
     bool looper() const noexcept { return kXyFxEffects[effect_].looper; }
     XyOwn own() const noexcept { return kXyFxEffects[effect_].own; }
     bool processorless() const noexcept { return looper() || own() != XyOwn::None; } // XY FX's own effects
@@ -234,6 +236,7 @@ private:
     float gain_ = 0.0f, gainStep_ = 1.0f / 480.0f; // the wet share's ramp (0 = dry), per frame
     float releaseMs_ = 0.0f, releaseStep_ = 1.0f / 480.0f; // RELEASE and its fall per frame (full share → dry)
     bool running_ = false;                          // the effect processes (enabled); off once silent and settled
+    bool hardStopping_ = false;                    // until the effect fades out and the current touches lift
     float inPeak_ = 0.0f, outPeak_ = 0.0f;
     // LOOPER: the master's last kLooperSeconds (written every block), the anchor and the read head.
     std::vector<float> ringL_, ringR_; // rt-ok: sized in prepare()

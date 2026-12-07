@@ -10,7 +10,7 @@
 //   sequencer_polymeter        eight bars with short independent loops, mixed rates, swing, and step probability
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
-//   engine_hard_stop_16        hard stop on 16 ringing sample tracks with new hits arriving in the same block
+//   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
@@ -436,6 +436,7 @@ BENCH(engine_hard_stop_16, 200000)
     state.run(
         [&]
         {
+            e->preview().install(sample.get());
             e->transport().command({engine::TransportCmd::HardStop, 0.0});
             for (int t = 0; t < base::kTracks; ++t)
                 e->router().push({.track = static_cast<std::uint8_t>(t), .velocity = 100});

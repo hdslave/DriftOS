@@ -199,7 +199,7 @@ TEST_CASE("STOP twice cuts ringing one-shots and loops, and a toggle pad can pla
     Rig r;
     r.engine->sequencer().install(0, 0, &pattern);
     r.perf.setPadMode(PadMode::Play);
-    for (int t : {0, 1})
+    for (int t : {0, 1, 2})
         REQUIRE(r.bridge.installSample(0, t, sample.get()));
     auto playback = r.engine->playback(0, 1);
     playback.region.length = 256; // wraps before the next STOP
@@ -211,22 +211,64 @@ TEST_CASE("STOP twice cuts ringing one-shots and loops, and a toggle pad can pla
     r.settle();
     REQUIRE(r.perf.padPress(1, 100) > 0);
     r.perf.padRelease(1);
+    REQUIRE(r.perf.padPress(2, 100) > 0); // a live one-shot keeps playing after pad release
+    r.perf.padRelease(2);
     r.settle();
 
     r.perf.stop();
     r.settle();
     REQUIRE_FALSE(r.engine->uiFeed().playing);
-    for (int t : {0, 1})
+    for (int t : {0, 1, 2})
         REQUIRE(r.engine->uiFeed().peak[t][0] > 0.01f);
 
     r.perf.stop();
     r.settle();
-    for (int t : {0, 1})
+    for (int t : {0, 1, 2})
         CHECK(r.engine->uiFeed().peak[t][0] == 0.0f);
 
     REQUIRE(r.perf.padPress(1, 100) > 0);
     r.settle();
     CHECK(r.engine->uiFeed().peak[1][0] > 0.01f);
+}
+
+TEST_CASE("STOP twice silences held REPEAT pads until a new hit", "[stop-tails]")
+{
+    constexpr int frames = 44100;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    Rig r;
+    r.perf.setPadMode(PadMode::Play);
+    r.perf.setSelected(1);
+    REQUIRE(r.bridge.installSample(0, 0, sample.get()));
+    REQUIRE(r.bridge.installSample(0, 1, sample.get()));
+    auto& ribbon = r.engine->ribbon();
+    ribbon.setMode(engine::mod::RibbonMode::Repeat);
+    ribbon.setApplyTo(engine::mod::RibbonApplyTo::SelectedTrack);
+    ribbon.setRepeatPriority(engine::mod::Ribbon::RepeatPriority::HeldFirst);
+    r.perf.play();
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    ribbon.onStrip(127, true);
+    r.settle();
+    REQUIRE(ribbon.repeating());
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE(r.engine->uiFeed().peak[0][0] > 0.01f);
+    r.perf.stop();
+    r.settle(200);
+    CHECK_FALSE(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[0][0] == 0.0f);
+    r.perf.padRelease(0);
+    r.settle(200); // releasing the held pad must not restart REPEAT on the selected track
+    CHECK_FALSE(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[1][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    CHECK(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[0][0] > 0.01f);
 }
 
 TEST_CASE("STOP twice clears a reverb tail after its sample finishes", "[stop-tails]")

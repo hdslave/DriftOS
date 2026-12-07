@@ -98,6 +98,35 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("xyfx: second STOP fades a held effect and waits for a new touch", "[xyfx][stop-tails]")
+{
+    const bool latched = GENERATE(true, false);
+    Rig r;
+    REQUIRE(r.b->transport(engine::TransportCmd::Play));
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    r.set(XyField::Strip, 1.0f);
+    r.set(XyField::Hold, 1.0f);
+    r.set(XyField::Release, 2000.0f);
+    r.strip(80, true);
+    r.run(1024);
+    if (latched)
+        r.strip(80, false);
+    REQUIRE(r.b->transport(engine::TransportCmd::Stop, 1.0));
+    CHECK(r.peak(1024) > 0.01f);
+    REQUIRE(r.e->xyFx().engaged());
+
+    REQUIRE(r.b->transport(engine::TransportCmd::HardStop));
+    r.run(1024);
+    if (! latched)
+        r.strip(85, true); // moving the same finger must not re-engage the effect
+    CHECK(r.run(1024) == 0.0f);
+    CHECK_FALSE(r.e->xyFx().running());
+    r.strip(85, false);
+    CHECK(r.run(1024) == 0.0f); // lifting that finger must not latch the effect again
+    r.strip(80, true);
+    CHECK(r.peak(1024) > 0.01f);
+}
+
 TEST_CASE("xyfx: a touch plays the effect on the master; released it fades back to the dry master", "[xyfx]")
 {
     Rig r;
