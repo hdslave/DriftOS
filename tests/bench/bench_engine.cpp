@@ -6,6 +6,9 @@
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
+//   sequencer_sparse           eight bars on the main grid with a few triggers per track
+//   sequencer_polymeter        eight bars with short independent loops, mixed rates, swing, and step probability
+//   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks with new hits arriving in the same block
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
@@ -84,6 +87,55 @@ BENCH(plugin_half_trigger, 6000)
 namespace
 {
 constexpr int N = engine::kBlockFrames;
+
+void sequencerBench(bench::State& state, bool polymeter)
+{
+    model::Pattern pattern;
+    pattern.length = base::kStepsPerPattern;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        if (polymeter)
+        {
+            pattern.loops.length[t] = static_cast<std::uint8_t>(5 + t % 8);
+            pattern.loops.rate[t] = t % 2 == 0 ? model::TrackRate::ThirtySecond : model::TrackRate::SixteenthTriplet;
+            for (int s = 0; s < pattern.loops.length[t]; ++s)
+                pattern.cells[t][s].trig = model::Trig::Full;
+            pattern.setLock({1, static_cast<std::uint8_t>(t), model::LockSlot::Probability, 37.0});
+        }
+        else
+        {
+            for (int s = t % 4; s < pattern.length; s += base::kStepsPerBar)
+                pattern.cells[t][s].trig = model::Trig::Full;
+        }
+    }
+    const auto* data = engine::seq::buildPattern(pattern);
+    auto sequencer = std::make_unique<engine::seq::Sequencer>();
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    sequencer->prepare(base::kEngineRate);
+    sequencer->install(0, 0, data);
+    sequencer->setSwing(25);
+    router->prepare();
+    engine::BlockContext ctx {};
+    ctx.playing = ctx.startedThisBlock = true;
+    ctx.bpm = 160.0;
+    ctx.frames = N;
+    engine::BlockBuffers::Timing timing {};
+    constexpr double pass = base::kStepsPerPattern * model::musictime::kQuartersPerStep;
+    const double blockPpq = ctx.bpm * N / (60.0 * base::kEngineRate);
+    double nextPpq = 0.0;
+    state.run([&] {
+        ctx.ppqStart = nextPpq;
+        ctx.ppqEnd = ++ctx.blockIndex * blockPpq;
+        if (ctx.ppqStart >= timing.patternStartPpq + pass)
+            timing.patternStartPpq += pass;
+        sequencer->collect(ctx, timing, *router);
+        router->process();
+        bench::doNotOptimize(router->blockEvents().size());
+        nextPpq = ctx.ppqEnd;
+        ctx.startedThisBlock = false;
+    });
+    engine::seq::destroyPattern(data);
+}
 
 struct Io
 {
@@ -168,6 +220,37 @@ BENCH(engine_empty, 15000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(sequencer_sparse, 12000)
+{
+    sequencerBench(state, false);
+}
+
+BENCH(sequencer_polymeter, 18000)
+{
+    sequencerBench(state, true);
+}
+
+BENCH(sequencer_gate_offs, 10000)
+{
+    auto router = std::make_unique<engine::notes::NoteRouter>();
+    router->prepare();
+    engine::notes::NoteEvent step;
+    step.source = engine::notes::NoteSource::Sequencer;
+    step.kind = engine::notes::NoteKind::Off;
+    for (int t = 0; t < base::kTracks; ++t)
+        router->setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            step.track = static_cast<std::uint8_t>(t);
+            step.noteId = router->newNoteId();
+            router->push(step);
+        }
+        router->process();
+        bench::doNotOptimize(router->blockEvents().size());
     });
 }
 

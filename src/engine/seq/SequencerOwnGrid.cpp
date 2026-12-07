@@ -14,6 +14,7 @@
 #include "engine/seq/ScenePatternSwitcher.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::seq
@@ -44,18 +45,20 @@ Segments segmentsOf(const model::trackloop::Grid& g, model::PhaseReset reset, do
 }
 } // namespace
 
-void Sequencer::emitOwn(const Where& w, const PatternData& pd, double a, double b, bool current,
+void Sequencer::emitOwn(const Where& w, const PatternData& pd, unsigned sources, double a, double b, bool current,
                         notes::NoteRouter& router, int frameEnd) noexcept
 {
     namespace tl = model::trackloop;
-    for (int t = 0; t < kTracks; ++t)
+    for (unsigned tracks = (pd.ownGridMask & pd.tracksWithSteps) | sources; tracks != 0; tracks &= tracks - 1)
     {
+        const int t = std::countr_zero(tracks);
         const auto ti = static_cast<std::size_t>(t);
-        if (sourced(w, t))
+        const unsigned track = 1u << t;
+        if ((sources & track) != 0)
         {
             // FOLLOW ACTIONS: the source pattern's steps and loop for this track, the playing pattern's RESET.
             const PatternData* sp = installed(w.scene, src_[ti] - 1);
-            if (sp == nullptr || sp->triggerMask[ti].none())
+            if (sp == nullptr || (sp->tracksWithSteps & track) == 0)
                 continue;
             auto g = sp->grids[ti];
             g.period = tl::resetQuarters(pd.reset, pd.length);
@@ -65,8 +68,6 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, double a, double 
                      false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
             continue;
         }
-        if ((pd.ownGridMask >> t & 1u) == 0 || pd.triggerMask[ti].none())
-            continue;
         const auto& g = pd.grids[ti];
         const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
         emitGrid(w, pd, t, g, seg.base, seg.period, w.origin, a, b, current, mfxOff(w.scene, w.pattern, t), router,
@@ -79,6 +80,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                          notes::NoteRouter& router, int frameEnd) noexcept
 {
     const auto ti = static_cast<std::size_t>(t);
+    const unsigned track = 1u << t;
     if (g.step <= 0.0 || g.length < 1)
         return;
     const double lo = a - kEps, hi = b - kEps;
@@ -86,32 +88,38 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
     const double p0 = p0_, ppf = ppf_;
-    // A grid point can fire up to one 1/16 step early (OFF SET −24; a MIDI FX SHIFT up to one more) and swing + one
-    // 1/16 step late.
+    // Only reserve a 1/16 step of lookaround when OFF SET can use it. A moving SHIFT keeps the full window
+    // so the track can still catch points from before this block.
     const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
-    const double early = kStepPpq - shift, late = swingFraction * g.step + kStepPpq;
+    const bool moved = (segMoved_ & track) != 0;
+    const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
+    const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
+    const double early = offset - shift, late = swingRoom + offset;
     long long jLo = 0, jHi = 0;
     if (period > 0.0)
     {
         jLo = floorToLong((lo - late - base) / period);
         jHi = floorToLong((hi + early - base) / period);
         // Never a segment before the run's origin (or the take-over).
-        const long long jMin = ceilToLong((firstAt - base) / period - 1e-6);
+        const auto jMin = ceilToLong((firstAt - base) / period - 1e-6);
         jLo = std::max(jLo, jMin);
         jHi = std::min(jHi, jLo + kMaxOwnSegments - 1);
     }
-    for (long long j = jLo; j <= jHi; ++j)
+    for (auto j = jLo; j <= jHi; ++j)
     {
         const double origin = base + static_cast<double>(j) * period;
-        long long kLo = std::max(0LL, ceilToLong((lo - late - origin) / g.step - 1e-9));
-        long long kHi = ceilToLong((hi + early - origin) / g.step); // exclusive
+        const auto kLo = std::max(0LL, ceilToLong((lo - late - origin) / g.step - 1e-9));
+        auto kHi = ceilToLong((hi + early - origin) / g.step); // exclusive
         if (g.points > 0)
             kHi = std::min(kHi, g.points);
         kHi = std::min(kHi, kLo + kMaxOwnPoints);
-        for (long long k = kLo; k < kHi; ++k)
+        if (kLo >= kHi)
+            continue;
+        const int last = g.start + g.length - 1;
+        int s = g.stepOf(kLo);
+        for (auto k = kLo; k < kHi; ++k, s = s == last ? g.start : s + 1)
         {
-            const int s = g.stepOf(k);
-            if (! pd.triggerMask[ti][s])
+            if ((pd.stepTracks[static_cast<std::size_t>(s)] & track) == 0)
                 continue;
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
@@ -119,7 +127,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const int off = c.ownOffset() ? c.offset24 : offsets[ti];
             const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
             double at = u + shift;
-            if ((segMoved_ >> t & 1u) == 0)
+            if (! moved)
             {
                 if (at < lo || at >= hi)
                     continue;
@@ -130,18 +138,18 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (live)
             {
-                const auto bit = static_cast<std::uint16_t>(1u << t);
-                if ((ownFirst_ & bit) != 0 && k == 0 && std::fabs(origin - w.origin) < 1e-7)
+                if ((ownFirst_ & track) != 0 && k == 0 && std::fabs(origin - w.origin) < 1e-7)
                 {
-                    ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~bit); // PAD STARTS SEQ sounded it
+                    ownFirst_ = static_cast<std::uint16_t>(ownFirst_ & ~track); // PAD STARTS SEQ sounded it
                     continue;
                 }
                 auto& waiting = ownSuppress_[ti];
                 int slot = -1;
-                for (int i = 0; i < kOwnWaiting && slot < 0; ++i)
+                for (unsigned used = waiting.used; used != 0 && slot < 0; used &= used - 1)
                 {
+                    const int i = std::countr_zero(used);
                     const double recorded = waiting.at[static_cast<std::size_t>(i)];
-                    if ((waiting.used >> i & 1u) != 0 && std::fabs(gridAt - recorded) < 1e-7)
+                    if (std::fabs(gridAt - recorded) < 1e-7)
                         slot = i;
                 }
                 if (slot >= 0)
@@ -161,7 +169,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto* locks = pd.lockOf(c);
             // STEP PROBABILITY: rolled on the grid point's place since the start, in 1/24 steps (every RATE's points
             // fall on whole ones), so each point of the track's own grid has its own roll.
-            if (! chanceWins(seed_, starts_, std::llround(gridAt / kOffsetPpq), t, chanceOf(t, w.scene, locks)))
+            if (! stepWins(w.scene, t, locks, gridAt, kOffsetPpq))
             {
                 ++chanceSkipped_;
                 continue; // this pass the step stays silent: no note, no locks, no Off
@@ -212,17 +220,50 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
     }
     else if (seg.period > 0.0)
         segOrigin = seg.base + static_cast<double>(floorToLong((hitPpq - seg.base) / seg.period + 1e-9)) * seg.period;
-    long long k = std::max(0LL, floorToLong((hitPpq - segOrigin) / g.step + 0.5));
-    if (g.points > 0 && k >= g.points)
+    auto k = std::max(0LL, floorToLong((hitPpq - segOrigin) / g.step + 0.5));
+    const double nextOrigin = segOrigin + seg.period;
+    // A reset can cut the last grid interval short. Compare its first point to the last point of this segment.
+    const bool nearReset = g.points > 0 && k >= g.points - 1;
+    if (nearReset && (k >= g.points || nextOrigin - hitPpq <= hitPpq - (segOrigin + static_cast<double>(k) * g.step)))
     {
-        segOrigin += seg.period; // the next segment's first point
+        segOrigin = nextOrigin;
         k = 0;
     }
+    const bool unquantized = quantize_ == model::QuantizeUnit::Off;
+    const double swingDelay = g.swings ? swing_ / kStepPpq * g.step : 0.0;
+    const auto swungAt = [&](double start, long long point) {
+        return start + static_cast<double>(point) * g.step + ((point & 1) != 0 ? swingDelay : 0.0);
+    };
+    if (unquantized && swingDelay > 0.0)
+    {
+        // The offset can reach only one sixteenth note. Use the closest swung point, including a delayed point
+        // from just before a reset, to give the recorded timing the most room.
+        const double straightOrigin = segOrigin;
+        const auto straightPoint = k;
+        double best = std::fabs(hitPpq - swungAt(straightOrigin, straightPoint));
+        const auto consider = [&](double start, long long point) {
+            const double distance = std::fabs(hitPpq - swungAt(start, point));
+            if (distance < best)
+            {
+                best = distance;
+                segOrigin = start;
+                k = point;
+            }
+        };
+        if (straightPoint > 0)
+            consider(straightOrigin, straightPoint - 1);
+        if (g.points > 1 && straightOrigin - seg.period >= w.origin - kEps)
+            consider(straightOrigin - seg.period, g.points - 1);
+        if (g.points == 0 || straightPoint + 1 < g.points)
+            consider(straightOrigin, straightPoint + 1);
+        else
+            consider(straightOrigin + seg.period, 0);
+    }
     const double gridAt = segOrigin + static_cast<double>(k) * g.step;
-    const double swung = gridAt + (g.swings && (k & 1) != 0 ? swing_ / kStepPpq * g.step : 0.0);
+    const double swung = swungAt(segOrigin, k);
     // PAD QUANTIZE OFF keeps the timing as the step's offset (1/24 of a 1/16 step, ±24); any grid snaps to the point.
     int offset24 = 0;
-    if (quantize_ == model::QuantizeUnit::Off)
+    if (unquantized)
         offset24 = std::clamp(static_cast<int>(std::lround((hitPpq - swung) / kOffsetPpq)), -kOffsetsPerStep,
                               kOffsetsPerStep);
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];

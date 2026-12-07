@@ -126,6 +126,23 @@ TEST_CASE("poly: a loop of steps 5–8 plays only those steps; swing and triplet
     }
 }
 
+TEST_CASE("poly: track and step offsets play across the fast grid's lookaround window", "[seq][poly]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {2, 6}); // lint-ok: steps
+    p.cells[0][2].offset = -24;
+    p.cells[0][6].offset = 24;
+    p.cells[1][4].trig = model::Trig::Full;
+    p.loops.rate[0] = p.loops.rate[1] = model::TrackRate::ThirtySecond;
+    p.loops.reset = model::PhaseReset::Pattern;
+    r.seq.setTrackOffset(0, 1, -24);
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(4.01);
+    CHECK(onFrames(r, 0) == framesAt({0.0, 1.0, 2.0, 3.0, 4.0}));
+    CHECK(onFrames(r, 1) == framesAt({0.25, 2.25}));
+}
+
 TEST_CASE("poly: a PATTERN switch starts the new pattern's own loops at the boundary", "[seq][poly]")
 {
     Rig r;
@@ -168,6 +185,57 @@ TEST_CASE("poly: recording on an own-grid track uses its grid; the hit does not 
         if (h.e.source == NoteSource::Sequencer)
             seqOns.push_back(h.frame);
     CHECK(seqOns == framesAt({6.0}));
+}
+
+TEST_CASE("poly: recording snaps to an early pattern reset when it is the nearest grid point", "[seq][poly][record]")
+{
+    const auto [hit, expected] = GENERATE(table<double, int>({{1.10, 1}, {1.20, 0}}));
+    Rig r;
+    auto p = pattern(5, 0, {});
+    p.loops.rate[0] = model::TrackRate::Quarter;
+    p.loops.reset = model::PhaseReset::Pattern;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.clock.play();
+    r.runUntilPpq(hit);
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == expected); // the last quarter at 1.0, or the next pass's start at 1.25
+    CHECK(rec[0].offset24 == 0);
+    p.cells[0][expected].trig = model::Trig::Full;
+    r.setPattern(0, 0, p);
+    r.runUntilPpq(2.52);
+    const double next = expected == 0 ? 2.5 : 2.25;
+    REQUIRE(r.of(NoteKind::On, 0).size() == 2);
+    CHECK(r.of(NoteKind::On, 0).back().frame == frameOf(next));
+}
+
+TEST_CASE("poly: unquantized recording can pick a closer swung point across a reset", "[seq][poly][record]")
+{
+    const auto [reset, length, ppq] = GENERATE(table<model::PhaseReset, int, double>({
+        {model::PhaseReset::Free, 16, 1.625}, // lint-ok: steps
+        {model::PhaseReset::Pattern, 5, 1.625},
+        {model::PhaseReset::Pattern, 5, 1.8}
+    }));
+    Rig r;
+    auto p = pattern(length, 0, {});
+    p.loops.rate[0] = model::TrackRate::Quarter;
+    p.loops.reset = reset;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Off);
+    r.seq.setSwing(75);
+    r.clock.play();
+    r.runUntilPpq(ppq);
+    const double hit = r.clock.ppqAt(r.clock.block);
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    CHECK(rec[0].step == 1); // swung to 1.75, even across the short pattern's reset at 1.25
+    constexpr double offsetUnit = engine::seq::Sequencer::kStepPpq / engine::seq::kOffsetsPerStep;
+    CHECK(1.75 + rec[0].offset24 * offsetUnit == Catch::Approx(hit).margin(offsetUnit / 2));
 }
 
 TEST_CASE("poly: hits recorded before the points they land on play (OFF SET late) each sound once", "[seq][poly][record]")

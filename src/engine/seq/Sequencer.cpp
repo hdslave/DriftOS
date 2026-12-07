@@ -6,6 +6,7 @@
 #include "engine/seq/ScenePatternSwitcher.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace engine::seq
@@ -57,12 +58,14 @@ bool Sequencer::chanceWins(std::uint64_t seed, std::uint64_t starts, long long g
     return ((h >> 32) * kAlways >> 32) < static_cast<std::uint64_t>(percent); // a uniform 0–99 below the chance
 }
 
-int Sequencer::chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept
+bool Sequencer::stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept
 {
     float locked = 0.0f;
+    int chance = prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
     if (locks != nullptr && locks->values != nullptr && locks->get(static_cast<int>(model::LockSlot::Probability), locked))
-        return locked == locked ? std::clamp(static_cast<int>(std::lround(locked)), 0, kAlways) : kAlways;
-    return prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+        chance = locked == locked ? base::lroundExact(std::clamp(locked, 0.0f, static_cast<float>(kAlways))) : kAlways;
+    return chance >= kAlways ||
+           (chance > 0 && chanceWins(seed_, starts_, std::llround(gridPpq / gridUnit), track, chance));
 }
 
 void Sequencer::setTrackProbability(int scene, int track, int percent) noexcept
@@ -451,6 +454,10 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     }
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
+    const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
+    const unsigned ownTracks = pd->ownGridMask & pd->tracksWithSteps;
+    const unsigned mainTracks = pd->tracksWithSteps & ~(pd->ownGridMask | sources);
+    const auto dryTracks = midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)];
     // MIDI FX SHIFT: each track's steps from where the segment before took them to (decided_), when this one continues it.
     const bool carry = decidedValid_ && w.scene == decidedScene_ && w.pattern == decidedPattern_ &&
                        std::fabs(a - decidedEnd_) < kEpsPpq;
@@ -459,7 +466,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     for (int t = 0; t < kTracks; ++t)
     {
         const auto i = static_cast<std::size_t>(t);
-        shift[i] = shiftOf(w, t);
+        shift[i] = anyEarly_ ? shiftOf(w, t) : 0.0;
         segFrom_[i] = a - shift[i];
         if (carry && decidedSrc_[i] == src_[i] && std::fabs(decided_[i] - segFrom_[i]) > kEpsPpq)
         {
@@ -482,20 +489,26 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const double offsetPpq = kStepPpq / kOffsetsPerStep;
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
-    base::StepMask noBits;
 
-    for (int n = nLo; n < nHi; ++n)
+    for (int n = nLo; mainTracks != 0 && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
-        const double grid = w.start + n * kStepPpq + ((s & 1) != 0 ? swing_ : 0.0);
+        unsigned tracks = pd->stepTracks[static_cast<std::size_t>(s)] & mainTracks;
+        if (tracks == 0)
+            continue;
+        const double gridAt = w.start + n * kStepPpq;
+        const double grid = gridAt + ((s & 1) != 0 ? swing_ : 0.0);
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
-        for (int t = 0; t < kTracks; ++t)
+        const long long pass = current ? w.pass + floorDiv(static_cast<long long>(n), len) : 0;
+        auto* suppress = ! current ? nullptr
+                         : pass == supBase_ ? &suppress_
+                         : pass == supBase_ + 1 ? &suppressNext_ : nullptr;
+        for (; tracks != 0; tracks &= tracks - 1)
         {
-            if (! pd->triggerMask[static_cast<std::size_t>(t)][s] || ownGrid(pd, t) || sourced(w, t))
-                continue;
+            const int t = std::countr_zero(tracks);
             const StepCell& c = row[static_cast<std::size_t>(t)];
             const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
-            const bool dry = (midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)] >> t & 1u) != 0;
+            const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
             if ((segMoved_ >> t & 1u) == 0)
@@ -509,13 +522,9 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (current)
             {
-                const long long pass = w.pass + floorDiv(static_cast<long long>(n), len);
-                auto& rec = pass == supBase_       ? suppress_[static_cast<std::size_t>(t)]
-                            : pass == supBase_ + 1 ? suppressNext_[static_cast<std::size_t>(t)]
-                                                   : noBits;
-                if (rec[s])
+                if (suppress != nullptr && (*suppress)[static_cast<std::size_t>(t)][s])
                 {
-                    rec[s] = false; // the live hit already sounded this pass
+                    (*suppress)[static_cast<std::size_t>(t)][s] = false; // the live hit already sounded this pass
                     continue;
                 }
                 if ((erase_ >> t & 1u) != 0)
@@ -528,14 +537,10 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
             const auto* locks = pd->lockOf(c);
-            if (const int chance = chanceOf(t, w.scene, locks); chance < kAlways)
+            if (! stepWins(w.scene, t, locks, gridAt, kStepPpq))
             {
-                const auto place = std::llround((w.start + n * kStepPpq) / kStepPpq); // the step's place since the start
-                if (! chanceWins(seed_, starts_, place, t, chance))
-                {
-                    ++chanceSkipped_;
-                    continue; // this pass the step stays silent: no note, no locks, no Off
-                }
+                ++chanceSkipped_;
+                continue; // this pass the step stays silent: no note, no locks, no Off
             }
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
@@ -564,8 +569,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             }
         }
     }
-    if (pd->ownGridMask != 0 || (srcMask_ != 0 && w.scene == srcScene_ && w.pattern == srcPattern_))
-        emitOwn(w, *pd, a, b, current, router, frameEnd); // POLYMETER, FOLLOW ACTIONS' track sources
+    if ((ownTracks | sources) != 0)
+        emitOwn(w, *pd, sources, a, b, current, router, frameEnd); // POLYMETER, FOLLOW ACTIONS' track sources
     for (int t = 0; t < kTracks; ++t)
     {
         const auto i = static_cast<std::size_t>(t);

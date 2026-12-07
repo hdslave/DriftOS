@@ -105,7 +105,13 @@ const PatternData* buildPattern(const model::Pattern& in)
                      : m.trig == model::Trig::Param ? notes::NoteKind::LockOnly
                                                     : notes::NoteKind::On;
             if (s < d.length) // steps kept beyond LENGTH cannot play or attract a follow action
-                d.triggerMask[static_cast<std::size_t>(t)][s] = true;
+            {
+                const auto track = static_cast<std::uint16_t>(1u << t);
+                d.stepTracks[static_cast<std::size_t>(s)] |= track;
+                d.tracksWithSteps |= track;
+                if (c.offset24 != 0)
+                    d.stepOffsetTracks |= track;
+            }
         }
 
     // POLYMETER: the tracks with a loop or rate of their own.
@@ -129,8 +135,6 @@ const PatternData* buildPattern(const model::Pattern& in)
         if (r.action == model::FollowAction::Stop)
             r.action = model::FollowAction::Off;
         d.trackFollow[i] = r;
-        if (d.triggerMask[i].any())
-            d.tracksWithSteps = static_cast<std::uint16_t>(d.tracksWithSteps | (1u << t));
     }
     return p;
 }

@@ -193,7 +193,7 @@ private:
     };
     static constexpr std::size_t kHeldStepNotes = kTracks * 16; // the sequencer's pending Off capacity
     std::array<StepNote, kHeldStepNotes> stepNotes_{};
-    std::size_t nextStepNote_ = 0;
+    std::size_t nextStepNote_ = 0, numStepNotes_ = 0;
 
     struct HeldMidi
     {
