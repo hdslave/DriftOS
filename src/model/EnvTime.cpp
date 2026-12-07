@@ -19,23 +19,25 @@ constexpr const char* kSyncLabels[kSyncSteps] = {
     "1/64", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8",   "1/4T",
     "1/8D", "1/4",  "1/4D",  "1/2",  "1/2D", "1 BAR", "2 BAR", "4 BAR",
 };
-// HOLD and RELEASE from stock 1.60 audio measurements with generated tones. The two stages
-// share the curve. SYNC stretches it by the ratio between the reference tempo and the current tempo.
-constexpr struct { int index, milliseconds; } kStockTiming[] = {
+// Timing fitted to stock audio measurements with generated tones.
+struct TimingPoint { int index, milliseconds; };
+constexpr TimingPoint kStockTiming[] = {
     {0, 0}, {20, 125}, {30, 250}, {60, 1000}, {92, 2000}, {96, 2250}, {110, 4000}, {126, 8000},
 };
 
-double stockSeconds(std::uint8_t index) noexcept
+// The observed attack and hold/release lengths diverge above 96.
+constexpr TimingPoint kStockAttackTail[] = {{96, 2250}, {105, 3250}, {119, 6000}, {127, 8000}};
+
+template <std::size_t N> double secondsAt(const TimingPoint (&points)[N], int index) noexcept
 {
-    const int i = std::min<int>(index, kStockTiming[std::size(kStockTiming) - 1].index);
-    for (std::size_t k = 1; k < std::size(kStockTiming); ++k)
+    for (std::size_t k = 1; k < N; ++k)
     {
-        const auto [a, x] = kStockTiming[k - 1];
-        const auto [b, y] = kStockTiming[k];
-        if (i <= b)
-            return (x + static_cast<double>((i - a) * (y - x)) / (b - a)) / 1000.0;
+        const auto [a, x] = points[k - 1];
+        const auto [b, y] = points[k];
+        if (index <= b)
+            return (x + static_cast<double>((index - a) * (y - x)) / (b - a)) / 1000.0;
     }
-    return static_cast<double>(kStockTiming[std::size(kStockTiming) - 1].milliseconds) / 1000.0;
+    return points[N - 1].milliseconds / 1000.0;
 }
 } // namespace
 
@@ -68,8 +70,13 @@ double envSecondsExact(EnvStage s, std::uint8_t index, bool sync, double bpm, bo
 {
     if (isInfinite(s, index))
         return std::numeric_limits<double>::infinity();
-    if (stockTiming && hasInfinity(s))
-        return stockSeconds(index) * (sync ? 120.0 / std::clamp(bpm, 20.0, 999.0) : 1.0);
+    if (stockTiming)
+    {
+        const double seconds = s == EnvStage::Attack && index > kStockAttackTail[0].index
+                                   ? secondsAt(kStockAttackTail, index)
+                                   : secondsAt(kStockTiming, index);
+        return seconds * (sync ? 120.0 / std::clamp(bpm, 20.0, 999.0) : 1.0);
+    }
     if (index > kMaxFiniteIndex)
         index = kMaxFiniteIndex;
     if (sync)
@@ -133,12 +140,13 @@ double decaySeconds(int index) noexcept
     return index <= 0 ? 0.0 : 0.01 * std::pow(1000.0, (std::min(index, 127) - 1) / 126.0);
 }
 
-int formatEnvTime(EnvStage s, std::uint8_t index, bool sync, char* buf, int bufSize, bool stockTiming, double bpm) noexcept
+int formatEnvTime(EnvStage s, std::uint8_t index, bool sync, char* buf, int bufSize, bool stockTiming,
+                  double bpm) noexcept
 {
     const auto n = static_cast<std::size_t>(bufSize > 0 ? bufSize : 0);
     if (isInfinite(s, index))
         return std::snprintf(buf, n, "INF");
-    if (sync && (! stockTiming || ! hasInfinity(s)))
+    if (sync && ! stockTiming)
         return std::snprintf(buf, n, "%s", syncLabel(syncStep(index)));
     const double t = envSecondsExact(s, index, sync, bpm, stockTiming);
     if (t < 0.01)

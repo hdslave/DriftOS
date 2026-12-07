@@ -487,7 +487,7 @@ void Shell::updateStripModel(double nowMs)
             c.hasLive = state_.stepHeld == 0;
             c.live = now;
         }
-        if ((key == "env.hold" || key == "env.release") && values_->stockEnvelopeTiming(scope))
+        if ((key == "env.attack" || key == "env.hold" || key == "env.release") && values_->stockEnvelopeTiming(scope))
         {
             namespace env = params::display::ampenv;
             const auto stage = key == "env.hold" ? env::EnvStage::Hold : env::EnvStage::Release;

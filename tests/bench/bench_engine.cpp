@@ -58,6 +58,40 @@
 using engine::Engine;
 using params::ParamId;
 
+BENCH(stock_sample_onsets, 120000)
+{
+    constexpr auto frames = engine::kBlockFrames;
+    auto sources = std::make_unique<engine::sources::SourceBank>();
+    sources->prepare(base::kEngineRate, frames);
+    auto* sample = dsp::allocateSampleBuffer(frames, 1, base::kEngineRate);
+    std::fill_n(dsp::writableChannel(sample, 0), frames, 0.5f);
+    engine::mod::AmpEnvParams env;
+    env.stockTiming = true;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        sources->sample(t).setSample(sample);
+        sources->envelopes().setParams(t, env, 120.0);
+    }
+    std::array<float, frames> l{}, r{};
+    {
+        base::rt::ScopedRealtimeThread rt;
+        state.run(
+            [&]
+            {
+                for (int t = 0; t < base::kTracks; ++t)
+                {
+                    sources->sample(t).push({.track = static_cast<std::uint8_t>(t), .velocity = 127, .frame = 32});
+                    sources->sample(t).render(l.data(), r.data());
+                    sources->sample(t).render(l.data(), r.data());
+                    sources->sample(t).render(l.data(), r.data());
+                }
+                bench::doNotOptimize(l.data());
+            });
+    }
+    sources.reset();
+    dsp::freeSampleBuffer(sample);
+}
+
 BENCH(plugin_half_trigger, 6000)
 {
     struct Instrument final : engine::sources::InstrumentSource

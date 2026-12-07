@@ -298,6 +298,7 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     callback.prepare(format_);
     quit_.store(false, std::memory_order_release);
     lost_.store(false, std::memory_order_release);
+    phonesOutput_.reset();
     if (options_.diagnostics || ! options_.pcmTraceDirectory.empty())
         trace_ = std::make_unique<CodecTrace>(format_.periodFrames, ! options_.pcmTraceDirectory.empty());
     if (options_.lockMemory)
@@ -960,10 +961,11 @@ void CodecGroup::run() noexcept
         }
         const auto packedStart = base::os::monotonicNs();
         const auto spent = packedStart - begin;
-        io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data(), dither);
+        // The DAC outputs use negative sample polarity. The filter send keeps the engine polarity.
+        io::packTdm(logical, frames, options_.map, -options_.mainGain, tdm_.data(), dither);
         if (phones_)
-            io::packS24(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
-                        options_.phonesGain, phonesBytes_.data(), dither);
+            phonesOutput_.pack(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
+                               -options_.phonesGain, phonesBytes_.data(), dither);
         if (send_)
             io::packS24(buffers_.output(io::kSendFirst), buffers_.output(io::kSendFirst + 1), frames,
                         options_.sendGain, sendBytes_.data(), dither);

@@ -1,5 +1,5 @@
-// The codec conversions' vector code (platform/imx6/io/CodecMap over base/simd/Pcm.h) against the per-sample code it
-// replaced, kept here verbatim as the reference: the same bits for every length 0…70 (the four-frame steps and the
+// The codec conversions' vector code (platform/imx6/io/CodecMap over base/simd/Pcm.h) against the per-sample code
+// implementation used here as a reference: the same bits for every length 0…70 (the four-frame steps and the
 // remainder), gains 0…3, values beyond full scale, signed zeros, subnormals and the rounding boundaries, the default
 // map and maps with shared or missing slots, and S24 words with garbage in the padding byte. Output buffers start
 // filled with a pattern, so a slot the vector code forgot to write fails too. scripts/armel-check.sh runs this on the
@@ -27,20 +27,26 @@ void refPackTdm(std::span<const float* const> logical, int frames, const boards:
                 std::int16_t* out)
 {
     std::memset(out, 0, sizeof(std::int16_t) * static_cast<std::size_t>(frames * kCh));
-    for (int p = 0; p < kTdmPairs; ++p)
-    {
-        const auto& slot = map[static_cast<std::size_t>(p)];
-        for (int side = 0; side < 2; ++side)
+    const auto store = [out](int frame, int slot, std::int16_t value) { out[frame * kCh + slot] = value; };
+    // Write the implicit low halves first, then explicit slots, so a custom map can reserve an odd slot.
+    for (const bool lowHalf : {true, false})
+        for (int c = 0; c < static_cast<int>(logical.size()); ++c)
         {
-            const auto c = static_cast<std::size_t>(2 * p + side);
-            const int dst = side == 0 ? slot.left : slot.right;
-            const float* src = c < logical.size() ? logical[c] : nullptr;
-            if (src == nullptr || dst < 0)
+            const auto& pair = map[static_cast<std::size_t>(c / 2)];
+            const int slot = c % 2 == 0 ? pair.left : pair.right;
+            const float* src = logical[static_cast<std::size_t>(c)];
+            if (src == nullptr || slot < 0 || (lowHalf && slot % 2 != 0))
                 continue;
             for (int i = 0; i < frames; ++i)
-                out[i * kCh + dst] = shared::toS16(src[i] * gain);
+            {
+                const float x = src[i] * gain;
+                const auto word =
+                    x >= 1.0f ? INT32_MAX
+                              : (x < -1.0f ? -INT32_MAX
+                                           : static_cast<std::int32_t>(std::llrint(static_cast<double>(x) * 0x1p31)));
+                store(i, slot + static_cast<int>(lowHalf), static_cast<std::int16_t>(lowHalf ? word : word >> 16));
+            }
         }
-    }
 }
 
 void refPackS24(const float* l, const float* r, int frames, float gain, std::int32_t* out)
@@ -98,7 +104,7 @@ bool sameBits(const float* a, const float* b, int n)
     return true;
 }
 
-const float kGains[] = {0.0f, 0.5f, 1.0f, 0.70710678f, 1.9952623f, 3.0f};
+const float kGains[] = {0.0f, 0.5f, -1.0f, 1.0f, 0.70710678f, 1.9952623f, 3.0f};
 } // namespace
 
 TEST_CASE("imx6 codec simd: packTdm gives the per-sample code's bits for every length, gain and map",

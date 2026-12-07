@@ -824,7 +824,7 @@ private:
             const double bpm = std::max(20.0, std::strtod(st.bpm.text, nullptr));
             auto& e = m.envelope;
             e.sync = sync;
-            e.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm);
+            e.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm, stockTiming);
             e.holdInf = env::isInfinite(env::EnvStage::Hold, ih);
             e.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
             e.holdS = e.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm, stockTiming);

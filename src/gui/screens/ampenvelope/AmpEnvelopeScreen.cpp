@@ -208,7 +208,7 @@ private:
         const auto ih = env::clampIndex(env::EnvStage::Hold, get("env.hold", 128));
         const auto ir = env::clampIndex(env::EnvStage::Release, get("env.release", 0));
         m.sync = sync;
-        m.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm);
+        m.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm, stockTiming);
         m.holdInf = env::isInfinite(env::EnvStage::Hold, ih);
         m.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
         m.holdS = m.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm, stockTiming);
@@ -249,7 +249,7 @@ private:
         const bool stockTiming = host_->values().stockEnvelopeTiming(host_->state().trackScope(t));
         if (h == 0)
         {
-            setTrackParam(*host_, "env.attack", t, indexFor(env::EnvStage::Attack, s, m.sync, bpm, false));
+            setTrackParam(*host_, "env.attack", t, indexFor(env::EnvStage::Attack, s, m.sync, bpm, false, stockTiming));
             const float level = std::clamp((plot.bottom() - y) / plot.h, 0.0f, 1.0f);
             if (y < plot.y + plot.h * 0.9f)
                 setTrackParam(*host_, "env.velocity", t, std::round(level * 127));

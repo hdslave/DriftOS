@@ -122,6 +122,7 @@ private:
     {
         Const,
         Linear,
+        LinearRelease,
         Geo
     };
     enum EventType : std::uint8_t

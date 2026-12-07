@@ -112,6 +112,7 @@ private:
     std::vector<std::int16_t> tdm_;
     std::vector<std::int32_t> silence_, phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
     shared::PlanarBuffers buffers_;
+    io::PhonesOutput phonesOutput_;
     io::Dither dither_;
     std::array<float, 4> lastCap_ {};
     hal::AudioCallback* callback_ = nullptr;

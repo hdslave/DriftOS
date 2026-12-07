@@ -27,6 +27,49 @@ APP_ALWAYS_INLINE I32x4 quantize(F32x4 x, F32x4 gain, F32x4 fullScale) noexcept
     return truncToInt(s + select(greaterEqual(s, F32x4::zero()), F32x4::splat(0.5f), F32x4::splat(-0.5f)));
 }
 
+// Round an in-range PCM word to nearest even without a per-sample libm call.
+// NEON also saturates out-of-range results and converts NaN to zero.
+APP_ALWAYS_INLINE I32x4 roundEvenToInt(F32x4 scaled) noexcept
+{
+#if APP_SIMD_NEON
+    // ARMv7 NEON arithmetic rounds to nearest even. Applying the signed 2^23 bias
+    // aligns a binary32's least significant bit with the integer's least significant bit.
+    // Larger values already have no fractional bits.
+    const auto magnitude = F32x4::splat(0x1p23f);
+    const auto offset = select(lessThan(scaled, F32x4::zero()), F32x4::splat(-0x1p23f), magnitude);
+    const auto rounded = (scaled + offset) - offset;
+    return truncToInt(select(lessThan(abs(scaled), magnitude), rounded, scaled));
+#else
+    const auto whole = truncToInt(scaled);
+    const auto wholeFloat = toFloat(whole);
+    const auto half = truncToInt(wholeFloat * F32x4::splat(0.5f));
+    const auto even = equal(whole - half - half, I32x4::splat(0));
+    const auto fraction = abs(scaled - wholeFloat);
+    const auto halfway = F32x4::splat(0.5f);
+    const auto keep = lessThan(fraction, halfway) | (lessEqual(fraction, halfway) & even);
+    const auto step = select(lessThan(scaled, F32x4::zero()), I32x4::splat(-1), I32x4::splat(1));
+    return whole + select(keep, I32x4::splat(0), step);
+#endif
+}
+
+// Split a PCM word into two signed lanes with the same bits as its high and low 16-bit halves.
+APP_ALWAYS_INLINE void splitS32(I32x4 word, I32x4& high, I32x4& low) noexcept
+{
+#if APP_SIMD_NEON
+    high = {vshrq_n_s32(word.v, 16)};
+    low = {vshrq_n_s32(vshlq_n_s32(word.v, 16), 16)};
+#elif APP_SIMD_SSE2
+    high = {_mm_srai_epi32(word.v, 16)};
+    low = {_mm_srai_epi32(_mm_slli_epi32(word.v, 16), 16)};
+#else
+    for (int k = 0; k < 4; ++k)
+    {
+        high.v[k] = word.v[k] >> 16;
+        low.v[k] = static_cast<std::int16_t>(word.v[k]);
+    }
+#endif
+}
+
 APP_ALWAYS_INLINE void storeInterleaved(int* p, I32x4 a, I32x4 b) noexcept
 {
 #if APP_SIMD_NEON

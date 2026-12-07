@@ -52,6 +52,80 @@ TEST_CASE("notes.router: pad 5 in PLAY mode starts track 5 at the block's frame 
     CHECK(r->src(4).voice().mainActive());
 }
 
+TEST_CASE("notes.router: the stock sample onset crosses a block without consuming the envelope", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    std::array<float, model::kLockSlotCount> values{};
+    constexpr auto attack = static_cast<int>(model::LockSlot::Attack);
+    values[attack] = 20.0f;
+    LockSet locks;
+    locks.values = values.data();
+    locks.set(attack);
+    auto on = Rig::event(0, NoteKind::On, 55);
+    on.locks = &locks;
+    REQUIRE(r->router.push(on));
+    CHECK(r->block() == 0);
+    values[attack] = 0.0f; // the producer may reuse the previous block's lock storage
+    r->block();
+    CHECK(at(*r, 0, 1, 34) == 0.0f);
+    CHECK(at(*r, 0, 1, 35) == Catch::Approx(0.5f / 5512.0f));
+    CHECK(at(*r, 0, 1, 36) == Catch::Approx(1.0f / 5512.0f));
+
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 12)));
+    r->block();
+    const float before = at(*r, 0, 2, 11);
+    CHECK(before < 0.01f);
+    // The new note's de-click ramp begins right at the retrigger frame.
+    CHECK(at(*r, 0, 2, 12) > before + 0.01f);
+}
+
+TEST_CASE("notes.router: cancel a pending stock sample hit before its onset", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+    CHECK(r->block() == 0);
+    CHECK(r->src(0).hasPendingStarts());
+    r->src(0).choke(10);
+    CHECK(r->block() == 0);
+    CHECK_FALSE(r->src(0).hasPendingStarts());
+
+    r->param(0, TrackField::TriggerMode, 1.0f);
+    REQUIRE(r->router.pushLive(live(0, 127, 60, 0)));
+    REQUIRE(r->router.pushLive(live(0, 0, 60, 0)));
+    CHECK(r->block() == 0);
+    CHECK_FALSE(r->src(0).hasPendingStarts());
+}
+
+TEST_CASE("notes.router: a replacement stock sample hit gets a full lead-in", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+    CHECK(r->block() == 0);
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 8)));
+    r->block();
+    CHECK(at(*r, 0, 1, 40) == 0.0f); // discarded hit's former onset
+    CHECK(at(*r, 0, 1, 51) == 0.0f);
+    CHECK(at(*r, 0, 1, 52) == 0.5f);
+}
+
 TEST_CASE("notes.router: pressure belongs to the press and follows the strongest held pad", "[notes][mod-routes]")
 {
     auto r = makeRig();

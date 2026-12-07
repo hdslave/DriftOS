@@ -48,20 +48,27 @@ double maxStep(const std::vector<float>& g, std::size_t from, std::size_t to)
 }
 } // namespace
 
-TEST_CASE("ampenv: stock-format Hold and Release use the measured timing", "[ampenv]")
+TEST_CASE("ampenv: stock-format Attack, Hold and Release round half samples to even", "[ampenv]")
 {
     engine::mod::AmpEnvTables tables;
     tables.prepare(kRate);
-    auto verify = [&](std::uint8_t index, double seconds) {
-        CHECK(tables.hold(index, false, true) == framesOf(seconds));
-        CHECK(tables.release(index, false, true).frames == framesOf(seconds));
+    auto verify = [&](std::uint8_t index, int frames)
+    {
+        CHECK(tables.hold(index, false, true) == frames);
+        CHECK(tables.release(index, false, true).frames == frames);
     };
-    verify(18, 0.1125);
-    verify(25, 0.1875);
-    verify(53, 0.825);
-    verify(93, 2.0625);
-    verify(119, 6.25);
-    verify(126, 8.0);
+    verify(18, 4961);
+    verify(20, 5512); // 5512.5 rounds down to the even integer
+    verify(25, 8269);
+    verify(45, 27562);
+    verify(53, 36382);
+    verify(93, 90956);
+    verify(119, 275625);
+    verify(126, 352800);
+    CHECK(tables.attack(20, false, true).frames == 5512);
+    CHECK(tables.attack(60, false, true).frames == 44100);
+    CHECK(tables.attack(105, false, true).frames == 143325);
+    CHECK(tables.attack(119, false, true).frames == 264600);
     CHECK(tables.hold(128, false, true) == engine::mod::AmpEnvTables::kInfinite);
     CHECK(tables.release(128, false, true).frames == engine::mod::AmpEnvTables::kInfinite);
     tables.setTempo(60.0);
@@ -70,18 +77,18 @@ TEST_CASE("ampenv: stock-format Hold and Release use the measured timing", "[amp
     CHECK(tables.hold(25, false) == framesOf(0.006129));
     CHECK(tables.release(25, false).frames == framesOf(0.007028));
 
-    auto params = envParams(0, 25, 25);
+    auto params = envParams(0, 25, 45);
     params.stockTiming = true;
     auto env = make(params);
     env.trigger(hit(0), false);
     std::vector<float> gain;
-    const auto holdFrames = static_cast<std::size_t>(framesOf(0.1875));
-    const auto end = holdFrames * 2;
+    constexpr std::size_t holdFrames = 8269, releaseFrames = 27562, end = holdFrames + releaseFrames;
     render(env, gain, static_cast<int>(end / kBlock) + 2);
     CHECK(gain[holdFrames - 1] == 1.0f);
-    CHECK(gain[holdFrames] < 1.0f);
-    CHECK(gain[end - 2] > 0.0f);
-    CHECK(gain[end] == 0.0f);
+    CHECK(gain[holdFrames + releaseFrames / 2 - 1] == 0.5f);
+    CHECK(gain[end - 2] == 1.0f / releaseFrames);
+    CHECK(gain[end - 1] == 0.0f);
+    CHECK(firstAt(gain, 0.0f) == end - 1);
 }
 
 TEST_CASE("ampenv: velocity gain follows stock with Drive at zero", "[ampenv]")

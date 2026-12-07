@@ -3,7 +3,8 @@
 // allocation-free and lock-free; one per track, a plain member array of the SourceBank.
 //
 // Per block (the NoteRouter pushes in frame order, then the bank renders):
-//   On        envelope trigger (gate as the router resolved it) + voice start at the event frame with the step's
+//   On        envelope trigger (gate as the router resolved it) + voice start at the event frame with a 1 ms onset
+//   delay on idle stock-format tracks, the step's
 //             playback locks (SEQ-021) and the pad-scale / MIDI note offset in cents (PLY-022)
 //   Half      envelope trigger only, and only while the voice sounds (SEQ-011: the sample is not restarted)
 //   LockOnly  the locks only (envelope release lock, playback locks of the sounding note)
@@ -48,7 +49,7 @@ public:
     void exchange(SampleInstrument& o) noexcept;
 
     // ---- audio thread ----
-    void setSample(const voice::SampleBuffer* b) noexcept { voice_.setSample(b); }
+    void setSample(const voice::SampleBuffer* b) noexcept;
     void setPlayback(const voice::PlaybackParams& p) noexcept; // the track's current playback parameters
     // The track's installed slice table (null = the default grid). An On with a slice lock (SLICE pad mode, a
     // sequencer step) plays [start, next start) of that slice with the track's envelope, pitch, loop and FX
@@ -60,7 +61,7 @@ public:
     // Collect sequenced pad flashes during NoteRouter::process, using the selected SAMPLE track's scale.
     void beginScalePadHits(std::span<const std::int8_t> pads) noexcept;
     std::uint16_t endScalePadHits() noexcept;
-    void stopPlayback(bool loopsOnly) noexcept { voice_.stopPlayback(loopsOnly); }
+    void stopPlayback(bool loopsOnly) noexcept;
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
     void stop() noexcept;           // TRK-002 (type change): the sounding note fades out over 2 ms
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
@@ -70,7 +71,7 @@ public:
     bool hasSample() const noexcept { return voice_.sample() != nullptr; }
     bool sounding() const noexcept { return voice_.active(); }
     // Note starts queued for this block's render (the track sounds from this block on, though not active yet).
-    bool hasPendingStarts() const noexcept { return numStarts_ != 0; }
+    bool hasPendingStarts() const noexcept { return numStarts_ != 0 || pending_.frame >= 0; }
     float playPosition() const noexcept { return voice_.playPosition(); } // PlayheadFeed (PLY-045)
     voice::TrackVoice& voice() noexcept { return voice_; }
     const voice::TrackVoice& voice() const noexcept { return voice_; }
@@ -94,6 +95,18 @@ private:
         std::int8_t slice; // −1 = the track's region
     };
 
+    struct PendingStart
+    {
+        Start start{};
+        notes::NoteEvent event{};
+        std::array<float, model::kLockSlotCount> lockValues{};
+        std::uint64_t lockMask = 0, lockMaskHi = 0;
+        int frame = -1;
+    };
+    void queueStart(notes::NoteEvent, Start) noexcept;
+    void startPendingThrough(int frame) noexcept;
+    void releasePending(std::int32_t noteId) noexcept;
+
     int resolveSlice(const notes::NoteEvent& e, std::uint64_t mask, const float* values,
                      const std::uint8_t* change) noexcept;
     voice::PlaybackParams withNoteSlice(voice::PlaybackParams p) const noexcept; // the sounding slice's region
@@ -108,6 +121,8 @@ private:
     float basePitch_ = 0.0f;
     std::array<Start, kMaxStarts> starts_; // written before read
     int numStarts_ = 0;
+    int onsetFrames_ = 44;
+    PendingStart pending_;
     std::span<const std::int8_t> scalePads_ {};
     std::uint16_t scalePadHits_ = 0;
     const voice::SliceMap* sliceMap_ = nullptr;

@@ -309,7 +309,7 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     }
     const auto attack = tables_.attack(
         static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Attack, e.lockAttack >= 0 ? e.lockAttack : p.attack)),
-        p.sync);
+        p.sync, p.stockTiming);
     startAttack(lane, peak, attack, hold);
 }
 
@@ -435,7 +435,11 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
     else if (! (from > 0.0f))
         setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
     else if (p.releaseCurve == EnvCurve::Linear)
+    {
         setLinear(lane, AmpEnvStage::Release, from, 0.0f, seg.frames);
+        if (p.stockTiming)
+            shape_[i] = LinearRelease;
+    }
     else
         setGeo(lane, AmpEnvStage::Release, 0.0f, static_cast<double>(from), seg.rho, 0.0f, seg.frames, true);
 }
@@ -497,6 +501,10 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     break;
                 case Linear:
                     k_->fillLinear(g, m, a_[i], d_[i], static_cast<float>(pos_[i] + 1));
+                    break;
+                case LinearRelease:
+                    // Count down the remaining frames so the gain stays positive through frame N - 1.
+                    k_->fillLinear(g, m, 0.0f, d_[i], static_cast<float>(pos_[i] + 1 - len_[i]));
                     break;
                 default:
                 {

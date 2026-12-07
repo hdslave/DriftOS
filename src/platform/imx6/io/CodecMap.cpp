@@ -6,7 +6,8 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cstring>
+#include <cmath>
+#include <limits>
 
 namespace platform::imx6::io
 {
@@ -44,58 +45,143 @@ bool parseTdmMap(std::string_view text, boards::TdmMap& base) noexcept
     return true;
 }
 
+namespace
+{
+using base::simd::F32x4;
+using base::simd::I32x4;
+constexpr auto kS32Max = std::numeric_limits<std::int32_t>::max();
+constexpr float kS32Scale = 0x1p31f, kS24Scale = 0x1p23f;
+
+std::int32_t roundEven(float scaled) noexcept
+{
+    const auto whole = static_cast<std::int32_t>(scaled);
+    const auto fraction = scaled - static_cast<float>(whole);
+    const float magnitude = std::abs(fraction);
+    if (magnitude > 0.5f || (magnitude == 0.5f && whole % 2 != 0))
+        return whole + (fraction < 0.0f ? -1 : 1);
+    return whole;
+}
+
+std::int32_t tdmWord(float sample) noexcept
+{
+    if (sample >= 1.0f)
+        return kS32Max;
+    if (sample < -1.0f)
+        return -kS32Max;
+    return sample == sample ? roundEven(sample * kS32Scale) : 0;
+}
+
+I32x4 tdmWords(F32x4 sample) noexcept
+{
+    using namespace base::simd;
+    const auto negativeClip = lessThan(sample, F32x4::splat(-1.0f));
+    const auto scale = F32x4::splat(kS32Scale);
+#if APP_SIMD_NEON
+    // NEON's float-to-int conversion already supplies positive saturation and NaN silence.
+    const auto word = roundEvenToInt(sample * scale);
+#else
+    const auto positiveClip = greaterEqual(sample, F32x4::splat(1.0f));
+    const auto inRange = greaterEqual(sample, F32x4::splat(-1.0f)) & lessThan(sample, F32x4::splat(1.0f));
+    const auto safe = select(inRange, sample, F32x4::zero());
+    const auto word = select(positiveClip, I32x4::splat(kS32Max), roundEvenToInt(safe * scale));
+#endif
+    return select(negativeClip, I32x4::splat(-kS32Max), word);
+}
+
+float dithered(float sample, Dither* dither, float scale) noexcept
+{
+    return dither != nullptr && sample != 0.0f ? sample + dither->lsb() / scale : sample;
+}
+
+std::int32_t phonesWord(float sample) noexcept
+{
+    if (sample >= 1.0f)
+        return 8388607;
+    if (sample <= -1.0f)
+        return -8388608;
+    return sample == sample ? std::min(8388607, roundEven(sample * kS24Scale)) : 0;
+}
+} // namespace
+
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
              std::int16_t* out, Dither* dither) noexcept
 {
     constexpr int ch = boards::kMainPcmChannels;
     static_assert(ch == 16, "the vector path stores the frame as two groups of eight channels");
-    if (dither != nullptr)
+    const float* slots[ch]{};
+    int destination[2 * kTdmPairs];
+    for (int c = 0; c < 2 * kTdmPairs; ++c)
     {
-        // Keep the channel-major draw order, including samples from mappings overwritten by a later channel.
-        std::memset(out, 0, sizeof(std::int16_t) * static_cast<std::size_t>(frames) * ch);
-        for (int p = 0; p < kTdmPairs; ++p)
-            for (int side = 0; side < 2; ++side)
+        const auto& pair = map[static_cast<std::size_t>(c / 2)];
+        const int dst = c % 2 == 0 ? pair.left : pair.right;
+        const float* src =
+            static_cast<std::size_t>(c) < logical.size() ? logical[static_cast<std::size_t>(c)] : nullptr;
+        destination[c] = src != nullptr && dst >= 0 && dst < ch ? dst : -1;
+        if (destination[c] >= 0)
+            slots[dst] = src;
+    }
+    // An explicit mapping to an odd slot takes precedence over the adjacent word's low half.
+    int i = 0;
+    if (dither == nullptr)
+    {
+        const auto g = F32x4::splat(gain);
+        const auto silence = I32x4::splat(0);
+        for (; i + 4 <= frames; i += 4)
+        {
+            I32x4 cols[ch];
+            for (int s = 0; s < ch; s += 2)
             {
-                const auto c = static_cast<std::size_t>(2 * p + side);
-                const int dst = side == 0 ? map[static_cast<std::size_t>(p)].left : map[static_cast<std::size_t>(p)].right;
-                if (c >= logical.size() || logical[c] == nullptr || dst < 0 || dst >= ch)
-                    continue;
-                for (int i = 0; i < frames; ++i)
+                const auto word = slots[s] != nullptr ? tdmWords(F32x4::load(slots[s] + i) * g) : silence;
+                base::simd::splitS32(word, cols[s], cols[s + 1]);
+                if (slots[s + 1] != nullptr)
                 {
-                    const float x = logical[c][i] * gain;
-                    out[i * ch + dst] = shared::toS16(x != 0.0f ? x + dither->lsb() / 32767.0f : x);
+                    I32x4 unused;
+                    base::simd::splitS32(tdmWords(F32x4::load(slots[s + 1] + i) * g), cols[s + 1], unused);
                 }
             }
-        return;
-    }
-    // Each TDM slot's source (null = silent). Where two logical channels share a slot the later one that has a source
-    // wins, as in the per-channel passes this replaces.
-    const float* slot[ch] = {};
-    for (int p = 0; p < kTdmPairs; ++p)
-        for (int side = 0; side < 2; ++side)
-        {
-            const auto c = static_cast<std::size_t>(2 * p + side);
-            const int dst = side == 0 ? map[static_cast<std::size_t>(p)].left : map[static_cast<std::size_t>(p)].right;
-            const float* src = c < logical.size() ? logical[c] : nullptr;
-            if (src != nullptr && dst >= 0 && dst < ch)
-                slot[dst] = src;
+            auto* row = out + static_cast<std::size_t>(i) * ch;
+            base::simd::storeS16Transposed(cols, row, ch);
+            base::simd::storeS16Transposed(cols + 8, row + 8, ch);
         }
-    // Four frames at a time, written whole (no clearing pass, no strided stores), then the remainder per sample.
-    const auto g = base::simd::F32x4::splat(gain), fullScale = base::simd::F32x4::splat(32767.0f);
-    int i = 0;
-    for (; i + 4 <= frames; i += 4)
-    {
-        base::simd::I32x4 cols[ch];
-        for (int s = 0; s < ch; ++s)
-            cols[s] = slot[s] != nullptr ? base::simd::quantize(base::simd::F32x4::load(slot[s] + i), g, fullScale)
-                                         : base::simd::I32x4::splat(0);
-        std::int16_t* row = out + static_cast<std::size_t>(i) * ch;
-        base::simd::storeS16Transposed(cols, row, ch);
-        base::simd::storeS16Transposed(cols + 8, row + 8, ch);
     }
-    for (; i < frames; ++i)
-        for (int s = 0; s < ch; ++s)
-            out[i * ch + s] = slot[s] != nullptr ? shared::toS16(slot[s][i] * gain) : 0;
+    std::fill(out + i * ch, out + frames * ch, std::int16_t{0});
+    // Channel-major draws preserve the sequence for opt-in dither, including overlapping mappings.
+    for (int c = 0; c < 2 * kTdmPairs; ++c)
+    {
+        const int dst = destination[c];
+        if (dst < 0)
+            continue;
+        const bool hasLowHalf = dst % 2 == 0 && slots[dst + 1] == nullptr;
+        for (int f = i; f < frames; ++f)
+        {
+            const auto word = tdmWord(dithered(logical[static_cast<std::size_t>(c)][f] * gain, dither, 32768.0f));
+            auto* row = out + f * ch;
+            row[dst] = static_cast<std::int16_t>(word >> 16);
+            if (hasLowHalf)
+                row[dst + 1] = static_cast<std::int16_t>(word);
+        }
+    }
+}
+
+void PhonesOutput::reset() noexcept
+{
+    history_ = {};
+    cursor_ = 0;
+}
+
+void PhonesOutput::pack(const float* left, const float* right, int frames, float gain, std::int32_t* out,
+                        Dither* dither) noexcept
+{
+    for (int i = 0; i < frames; ++i)
+    {
+        const auto previous = history_[cursor_];
+        const float l = left != nullptr ? left[i] * gain : 0.0f;
+        const float r = right != nullptr ? right[i] * gain : 0.0f;
+        history_[cursor_] = {phonesWord(dithered(l, dither, kS24Scale)), phonesWord(dithered(r, dither, kS24Scale))};
+        out[2 * i] = previous[0];
+        out[2 * i + 1] = previous[1];
+        cursor_ = (cursor_ + 1) % kDelayFrames;
+    }
 }
 
 void packS24(const float* l, const float* r, int frames, float gain, std::int32_t* out, Dither* dither) noexcept

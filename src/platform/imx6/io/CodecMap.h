@@ -9,6 +9,7 @@
 
 #include "platform/imx6/boards/Sp16Board.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -47,10 +48,25 @@ private:
     std::uint32_t state_ = 0x17AD541Du;
 };
 
-// The logical pairs → the 16-channel interleaved S16 TDM frame (unused channels 0), × gain.
+// The logical pairs → 32-bit DAC words split high-half first across pairs of S16 TDM channels, × gain.
+// Explicit odd-slot mappings take priority over low halves. Unused channels are zero.
 // `logical` holds kTdmPairs·2 channel pointers (null = silent). The undithered conversions use SIMD.
 void packTdm(std::span<const float* const> logical, int frames, const boards::TdmMap& map, float gain,
              std::int16_t* interleaved, Dither* dither = nullptr) noexcept;
+// The PHONES codec stream carries S24_LE after a fixed 64-frame delay, independent of the ALSA period.
+class PhonesOutput
+{
+public:
+    static constexpr unsigned kDelayFrames = 64;
+    void reset() noexcept;
+    void pack(const float* left, const float* right, int frames, float gain, std::int32_t* out,
+              Dither* dither = nullptr) noexcept;
+
+private:
+    std::array<std::array<std::int32_t, 2>, kDelayFrames> history_{};
+    unsigned cursor_ = 0;
+};
+
 // A stereo pair → interleaved S24_LE (low-aligned in 32 bits) × gain; null = silence.
 void packS24(const float* left, const float* right, int frames, float gain, std::int32_t* interleaved,
              Dither* dither = nullptr) noexcept;

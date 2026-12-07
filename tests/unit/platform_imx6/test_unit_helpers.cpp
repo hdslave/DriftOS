@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <vector>
 
 using namespace platform::imx6::io;
@@ -28,45 +29,71 @@ fs::path tempDir(const char* name)
 }
 } // namespace
 
-TEST_CASE("imx6 codec: the TDM map puts each logical pair on its even slots, the rest is zero")
+TEST_CASE("imx6 codec: the TDM map carries both halves of the DAC words")
 {
-    constexpr int frames = 3;
-    std::vector<std::vector<float>> ch(8, std::vector<float>(frames));
-    std::vector<const float*> ptr;
-    for (int c = 0; c < 8; ++c)
+    const float main[] = {0.5f, -1.0f, 1.25f, -1.25f, 0x1p-31f, 0x1.8p-31f, 0x1p-32f, -0x1.8p-31f,
+                          std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                          -std::numeric_limits<float>::infinity(), 0.0f, 0x1.8p-31f};
+    const float out3[std::size(main)] = {0.25f, 0.5f, -0.25f};
+    const std::array<const float*, 3> channels{main, nullptr, out3};
+    std::array<std::int16_t, std::size(main) * 16> out{};
+    packTdm(channels, static_cast<int>(std::size(main)), platform::imx6::boards::kTdmMap, 1.0f, out.data());
+    auto word = [&](int frame, int slot)
     {
-        for (int i = 0; i < frames; ++i)
-            ch[static_cast<std::size_t>(c)][static_cast<std::size_t>(i)] = 0.01f * static_cast<float>(c + 1) * (i + 1);
-        ptr.push_back(ch[static_cast<std::size_t>(c)].data());
+        const auto i = static_cast<std::size_t>(frame * 16 + slot);
+        return (static_cast<std::uint32_t>(static_cast<std::uint16_t>(out[i])) << 16) |
+               static_cast<std::uint16_t>(out[i + 1]);
+    };
+    CHECK(word(0, 12) == 0x40000000u);
+    CHECK(word(1, 12) == 0x80000000u);
+    CHECK(word(2, 12) == 0x7FFFFFFFu);
+    CHECK(word(3, 12) == 0x80000001u);
+    CHECK(word(4, 12) == 1);
+    CHECK(word(5, 12) == 2);
+    CHECK(word(6, 12) == 0);
+    CHECK(word(7, 12) == 0xFFFFFFFEu);
+    CHECK(word(8, 12) == 0);
+    CHECK(word(9, 12) == 0x7FFFFFFFu);
+    CHECK(word(10, 12) == 0x80000001u);
+    CHECK(word(12, 12) == 2); // same tie in the scalar remainder
+    CHECK(word(0, 8) == 0x20000000u);
+    CHECK(word(2, 8) == 0xE0000000u);
+    CHECK(word(0, 14) == 0);
+}
+
+TEST_CASE("imx6 codec: PHONES clips to S24 and trails by 64 frames across unequal periods")
+{
+    PhonesOutput phones;
+    const float left[] = {1.25f, -1.25f, 0.5f, -0.5f, 0x1p-24f, 0x1.8p-23f};
+    std::array<std::int32_t, 2 * 71> out{};
+    phones.pack(left, nullptr, 6, 1.0f, out.data());
+    phones.pack(nullptr, nullptr, 43, 1.0f, out.data() + 12);
+    phones.pack(nullptr, nullptr, 22, 1.0f, out.data() + 98);
+    CHECK(std::all_of(out.begin(), out.begin() + 128, [](auto word) { return word == 0; }));
+    const std::array<std::int32_t, 6> expected{8388607, -8388608, 4194304, -4194304, 0, 2};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+    {
+        CHECK(out[128 + 2 * i] == expected[i]);
+        CHECK(out[129 + 2 * i] == 0);
     }
-    std::vector<std::int16_t> out(frames * 16);
-    packTdm(ptr, frames, platform::imx6::boards::kTdmMap, 1.0f, out.data());
-    auto at = [&](int frame, int slot) { return out[static_cast<std::size_t>(frame * 16 + slot)]; };
-    CHECK(at(0, 12) == platform::shared::toS16(0.01f)); // MAIN L
-    CHECK(at(0, 14) == platform::shared::toS16(0.02f)); // MAIN R
-    CHECK(at(1, 8) == platform::shared::toS16(0.06f));  // OUT 3, frame 1
-    CHECK(at(2, 2) == platform::shared::toS16(0.24f));  // OUT 8, frame 2
-    for (int slot : {1, 3, 5, 7, 9, 11, 13, 15})
-        CHECK(at(1, slot) == 0);
-    // −6 dB and silent pairs.
-    ptr[2] = ptr[3] = nullptr;
-    packTdm(ptr, frames, platform::imx6::boards::kTdmMap, 0.5f, out.data());
-    CHECK(at(0, 12) == platform::shared::toS16(0.005f));
-    CHECK(at(0, 8) == 0);
+    phones.pack(left, left, 6, 1.0f, out.data());
+    phones.reset();
+    phones.pack(nullptr, nullptr, 71, 1.0f, out.data());
+    CHECK(std::all_of(out.begin(), out.end(), [](auto word) { return word == 0; }));
 }
 
 TEST_CASE("imx6 codec: output dither leaves digital silence exact")
 {
     constexpr int frames = 128;
-    std::array<float, frames> quiet {};
-    std::array<const float*, 2> pointers {quiet.data(), quiet.data()};
-    std::array<std::int16_t, frames * platform::imx6::boards::kMainPcmChannels> out {};
+    std::array<float, frames> quiet{};
+    std::array<const float*, 2> pointers{quiet.data(), quiet.data()};
+    std::array<std::int16_t, frames * platform::imx6::boards::kMainPcmChannels> out{};
     Dither dither;
     packTdm(pointers, frames, platform::imx6::boards::kTdmMap, 1.0f, out.data(), &dither);
     CHECK(std::all_of(out.begin(), out.end(), [](auto word) { return word == 0; }));
     quiet.fill(0.49f / 32767.0f);
     packTdm(pointers, frames, platform::imx6::boards::kTdmMap, 1.0f, out.data(), &dither);
-    CHECK(std::any_of(out.begin(), out.end(), [](auto word) { return word == 1; }));
+    CHECK(std::any_of(out.begin(), out.end(), [](auto word) { return word != 0; }));
 }
 
 TEST_CASE("imx6 codec: audio_map corrects the slots; bad text leaves the map alone")

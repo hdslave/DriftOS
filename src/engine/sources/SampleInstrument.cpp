@@ -29,6 +29,8 @@ void SampleInstrument::prepare(double sampleRate, int maxBlock)
     voice_.prepare(sampleRate, maxBlock);
     locks_.reset();
     numStarts_ = 0;
+    pending_.frame = -1;
+    onsetFrames_ = static_cast<int>(std::lround((sampleRate > 0.0 ? sampleRate : base::kEngineRate) * 0.001));
 }
 
 void SampleInstrument::attach(mod::AmpEnvelopeBank* bank, int lane) noexcept
@@ -41,6 +43,21 @@ void SampleInstrument::stop() noexcept
 {
     voice_.stop(0, kFadeMs); // the sounding note fades out (the envelope keeps applying while it does)
     numStarts_ = 0;
+    pending_.frame = -1;
+}
+
+void SampleInstrument::setSample(const voice::SampleBuffer* sample) noexcept
+{
+    if (sample != voice_.sample())
+        pending_.frame = -1;
+    voice_.setSample(sample);
+}
+
+void SampleInstrument::stopPlayback(bool loopsOnly) noexcept
+{
+    if (pending_.frame >= 0 && (! loopsOnly || pending_.start.params.region.loop))
+        pending_.frame = -1;
+    voice_.stopPlayback(loopsOnly);
 }
 
 void SampleInstrument::exchange(SampleInstrument& o) noexcept
@@ -52,6 +69,8 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
     swap(basePitch_, o.basePitch_);
     swap(starts_, o.starts_);
     swap(numStarts_, o.numStarts_);
+    swap(pending_, o.pending_);
+    swap(onsetFrames_, o.onsetFrames_);
     swap(sliceMap_, o.sliceMap_);
     swap(heldSlice_, o.heldSlice_);
     swap(liveSlice_, o.liveSlice_);
@@ -133,11 +152,41 @@ void SampleInstrument::recordScaleHit(const notes::NoteEvent& e, float relativeC
     }
 }
 
+void SampleInstrument::queueStart(notes::NoteEvent e, Start start) noexcept
+{
+    e.track = static_cast<std::uint8_t>(lane_);
+    e.frame = start.frame;
+    bank_->trigger(e, e.gate);
+    if (numStarts_ == kMaxStarts)
+        --numStarts_; // TrackVoice also keeps eight events per block
+    starts_[static_cast<std::size_t>(numStarts_++)] = start;
+}
+
+void SampleInstrument::startPendingThrough(int frame) noexcept
+{
+    if (pending_.frame < 0 || pending_.frame > frame)
+        return;
+    // The event may cross a block boundary. Its lock view must use our own values.
+    const notes::LockSet locks{pending_.lockMask, pending_.lockValues.data(), nullptr, pending_.lockMaskHi};
+    auto event = pending_.event;
+    event.locks = locks.any() ? &locks : nullptr;
+    pending_.start.frame = static_cast<std::uint8_t>(pending_.frame);
+    queueStart(event, pending_.start);
+    pending_.frame = -1;
+}
+
+void SampleInstrument::releasePending(std::int32_t noteId) noexcept
+{
+    if (pending_.frame >= 0 && pending_.event.gate && (noteId == notes::kNoNote || pending_.event.noteId == noteId))
+        pending_.frame = -1;
+}
+
 void SampleInstrument::push(const notes::NoteEvent& e) noexcept
 {
     if (bank_ == nullptr)
         return;
     const int frame = clampFrame(e.frame);
+    startPendingThrough(frame);
     const std::uint64_t mask = e.locks != nullptr ? e.locks->mask : 0;
     const std::uint64_t maskHi = e.locks != nullptr ? e.locks->maskHi : 0; // the GRAIN knobs past slot 63
     const float* values = e.locks != nullptr ? e.locks->values : nullptr;
@@ -151,15 +200,28 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             const int slice = resolveSlice(e, mask, values, change);
             if (! applySlice(params, slice))
                 return; // the slice does not exist on this grid: no note
-            bank_->trigger(e, e.gate);
-            if (numStarts_ == kMaxStarts)
-                --numStarts_; // the last one is replaced (TrackVoice keeps 8 events per block too)
-            Start& s = starts_[static_cast<std::size_t>(numStarts_++)];
-            s.frame = static_cast<std::uint8_t>(frame);
-            s.cents = static_cast<float>(e.semitones) * voice::kPitchCentsPerUnit;
-            s.params = params;
-            s.slice = static_cast<std::int8_t>(slice);
-            recordScaleHit(e, params.pitchCents - base_.pitchCents + s.cents);
+            const Start start{static_cast<std::uint8_t>(frame),
+                              static_cast<float>(e.semitones) * voice::kPitchCentsPerUnit, params,
+                              static_cast<std::int8_t>(slice)};
+            const bool idle =
+                (! voice_.mainActive() || bank_->stage(lane_) == mod::AmpEnvStage::Idle) && ! voice_.deferred() && numStarts_ == 0;
+            if (pending_.frame >= 0 ||
+                (bank_->params(lane_).stockTiming && idle && voice_.hasSampleForStarts() && ! params.bypass))
+            {
+                // A replacement hit still starts from silence, so it gets its own lead-in.
+                pending_.frame = frame + onsetFrames_;
+                pending_.start = start;
+                pending_.event = e;
+                pending_.event.locks = nullptr;
+                pending_.lockMask = mask;
+                pending_.lockMaskHi = maskHi;
+                if (e.locks != nullptr)
+                    for (int slot = 0; slot < model::kLockSlotCount; ++slot)
+                        e.locks->get(slot, pending_.lockValues[static_cast<std::size_t>(slot)]);
+            }
+            else
+                queueStart(e, start);
+            recordScaleHit(e, params.pitchCents - base_.pitchCents + start.cents);
             return;
         }
         case NoteKind::Half: // SEQ-011: the envelope restarts on the sounding voice, the sample continues
@@ -189,7 +251,10 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             }
             return;
         case NoteKind::Off:
-        case NoteKind::AllOff: bank_->trigger(e, false); return; // ignored unless that note was started gated
+        case NoteKind::AllOff:
+            releasePending(e.kind == NoteKind::Off ? e.noteId : notes::kNoNote);
+            bank_->trigger(e, false); // ignored unless that note was started gated
+            return;
         case NoteKind::Choke: choke(frame); return;
         case NoteKind::Bend:
         case NoteKind::Pressure:
@@ -203,12 +268,19 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
 void SampleInstrument::allNotesOff(int frame) noexcept
 {
     if (bank_ != nullptr)
-        bank_->release(lane_, clampFrame(frame));
+    {
+        const int f = clampFrame(frame);
+        startPendingThrough(f);
+        releasePending(notes::kNoNote);
+        bank_->release(lane_, f);
+    }
 }
 
 void SampleInstrument::choke(int frame) noexcept
 {
     const int f = clampFrame(frame);
+    startPendingThrough(f);
+    pending_.frame = -1;
     int kept = 0; // starts at or before the choke frame never sound; later ones (a re-hit) still do
     for (int i = 0; i < numStarts_; ++i)
         if (starts_[static_cast<std::size_t>(i)].frame > f)
@@ -223,6 +295,9 @@ int SampleInstrument::masterTempoStarts() const noexcept
     int n = voice_.masterTempoStarts();
     if (! voice_.hasSampleForStarts())
         return n;
+    if (pending_.frame >= 0 && pending_.frame < kBlockFrames &&
+        pending_.start.params.stretch == voice::StretchMode::MasterTempo)
+        ++n;
     for (int i = 0; i < numStarts_; ++i)
     {
         const auto& p = starts_[static_cast<std::size_t>(i)].params;
@@ -234,6 +309,9 @@ int SampleInstrument::masterTempoStarts() const noexcept
 
 bool SampleInstrument::render(float* l, float* r) noexcept
 {
+    startPendingThrough(kBlockFrames - 1);
+    if (pending_.frame >= 0)
+        pending_.frame -= kBlockFrames;
     if (numStarts_ != 0 && voice_.sample() == nullptr && ! voice_.active())
         numStarts_ = 0; // nothing to play (no sample): the track stays silent (and inactive) this block
     // A deferred MASTER TEMPO start (the priming budget was spent) plays at frame 0 of this block: the track is voiced.
