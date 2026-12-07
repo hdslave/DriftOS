@@ -1,5 +1,5 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
-// step) and the commands seq.showBar, seq.triggerType, seq.shift, seq.confirmClear, seq.quantize, and POLYMETER's
+// step) and the commands seq.triggerType, seq.shift, seq.confirmClear, seq.quantize, and POLYMETER's
 // seq.loop, seq.rate, seq.reset over domain/StepEdits.
 #include "app/views/track/TrackShared.h"
 
@@ -110,7 +110,7 @@ struct SequencePart
     bool confirmClear(const gui::UiCommand& c)
     {
         const auto where = at(c.a);
-        const int bar = std::clamp(c.b, 0, 3);
+        const int bar = std::clamp(c.b, 0, base::kBarsPerPattern - 1);
         const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
         const auto steps = domain::barSteps(bar, mask);
         const auto& pat = sh.project().scenes[static_cast<std::size_t>(where.scene)]
@@ -147,19 +147,13 @@ void registerSequence(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SequencePart>(sh);
     r.addView("sequence", [part] { return static_cast<const void*>(part->fill()); });
-    r.addCommand("seq.showBar", [part](const gui::UiCommand& c) {
-        part->sh.shownBar = std::clamp(c.a, 0, 3);
-        if (part->sh.ctx.host != nullptr)
-            part->sh.ctx.host->state().shownBar = part->sh.shownBar;
-        return true;
-    });
     r.addCommand("seq.triggerType", [part](const gui::UiCommand& c) {
         if (auto* host = part->sh.ctx.host)
             host->state().stepEntry = std::clamp(c.a, 0, 2);
         return true;
     });
     r.addCommand("seq.shift", [part](const gui::UiCommand& c) {
-        domain::shiftSteps(part->sh.bus(), part->at(c.a), c.b < 0 ? -1 : std::clamp(c.b, 0, 3), c.c);
+        domain::shiftSteps(part->sh.bus(), part->at(c.a), c.b < 0 ? -1 : std::clamp(c.b, 0, base::kBarsPerPattern - 1), c.c);
         return true;
     });
     r.addCommand("seq.loop", [part](const gui::UiCommand& c) { // POLYMETER
@@ -177,7 +171,7 @@ void registerSequence(UiRouter& r, Shared& sh)
     r.addCommand("seq.confirmClear", [part](const gui::UiCommand& c) { return part->confirmClear(c); });
     r.addCommand("seq.quantize", [part](const gui::UiCommand& c) {
         const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
-        domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, 3), mask));
+        domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
     });
 }

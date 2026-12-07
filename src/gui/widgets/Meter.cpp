@@ -1,7 +1,9 @@
 #include "gui/widgets/Meter.h"
 
+#include "gui/core/Layout.h"
 #include "gui/core/UiState.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/Draw.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +57,8 @@ float meterY(float db, float top, float bottom, float topDb) noexcept
 
 std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
 {
+    if (p.outlined) // LIGHT: the saturated meter inks must stay legible on white.
+        return db >= kRedDb ? p.meterHigh : (db >= kOrangeDb ? p.meterMid : p.meterLow);
     if (db >= kRedDb)
         return theme::mix(0xffec6b65u, p.meterHigh, 0.25f);
     if (db >= kOrangeDb)
@@ -97,7 +101,10 @@ void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, flo
     for (int ch = 0; ch < 2; ++ch)
     {
         const float bx = x + pitch * static_cast<float>(ch);
-        dl.fill({bx, top, 8, bottom - top}, p.surface3, 2);
+        if (p.outlined)
+            draw::controlFace(dl, p, {bx, top, 8, bottom - top}, p.surface2, 2);
+        else
+            dl.fill({bx, top, 8, bottom - top}, p.surface3, 2);
         const float db = std::clamp(m.db[ch], -120.0f, m.topDb);
         if (db > -119.0f)
         {
@@ -149,23 +156,25 @@ void drawScale(DrawList& dl, const UiContext& ctx, float right, float top, float
 }
 } // namespace
 
-void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterModel& m, float centre)
+void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterModel& m, float centre, float bottom)
 {
     const float cx = x + centre;
     dl.text(cx, 160, Align::Centre, TextStyleId::Caption, ctx.palette.text2, m.caption);
     if (m.scale)
-        drawScale(dl, ctx, x + kColScaleR, kBusTop, kBusBottom);
+        drawScale(dl, ctx, x + kColScaleR, kBusTop, bottom);
     auto mm = m;
     mm.markerOver = true;
-    drawBars(dl, ctx, cx - 9, kBusTop, kBusBottom, 10, mm);
+    drawBars(dl, ctx, cx - 9, kBusTop, bottom, 10, mm);
 }
 
 void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, const MeterModel& m,
                                  std::uint32_t washedColour)
 {
-    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave);
+    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave), lightRamp(theme::lightMixer),
+        darkRamp(theme::darkMixer);
     const auto& p = ctx.palette;
-    const auto& ramp = p.hdslave ? hdslaveRamp : classicRamp;
+    const auto& ramp = p.customTrackColours ? (p.hdslave ? hdslaveRamp : classicRamp)
+                                           : (p.outlined ? lightRamp : darkRamp);
     constexpr float pixel = 1.6f; // one pixel on the 800-wide display
     constexpr float gap = 2 * pixel, pointerW = 4 * pixel;
     const float top = well.y + kClassicPadding, bottom = well.bottom() - kClassicPadding;
@@ -173,14 +182,17 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     const auto rampRow = [&](float y)
     { return std::clamp(static_cast<int>((y - top) / (bottom - top) * 255), 0, 255); };
     const auto tint = theme::withOpacity(p.playhead, m.dim ? 0.4f : 1.0f);
-    const bool mutedPanel = p.hdslave && m.dim && washedColour == 0;
+    const bool mutedPanel = (p.hdslave || p.outlined) && m.dim && washedColour == 0;
     const auto mutedFace = (p.bg & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.55f) & 0xffffffu);
-    dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
+    if (p.outlined)
+        draw::controlFace(dl, p, well, mutedPanel ? p.bg : (m.dim ? p.surface1 : p.surface2), 2);
+    else
+        dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
     for (int ch = 0; ch < 2; ++ch)
     {
         const float x = well.x + kClassicPadding + ch * (barW + gap);
         const RectF lane{x, top, barW, bottom - top};
-        dl.fill(lane, mutedPanel ? p.surface1 : p.surface3);
+        dl.fill(lane, p.outlined && m.dim ? p.bg : (mutedPanel ? p.surface1 : p.surface3));
         if (washedColour)
             dl.fill(lane, theme::withOpacity(washedColour, 0.16f));
         if (m.db[ch] > -55)
@@ -231,7 +243,8 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
 
 void Meter::drawClassicBusPair(DrawList& dl, const UiContext& ctx, const MeterModel& send, const MeterModel& master)
 {
-    constexpr RectF sendWell{1148.8f, 217.6f, 32, 393.6f}, masterWell{1219.2f, 217.6f, 32, 393.6f};
+    constexpr float top = 217.6f, height = layout::stripY - 12.8f - top;
+    constexpr RectF sendWell{1148.8f, top, 32, height}, masterWell{1219.2f, top, 32, height};
     for (int i = 0; i < 2; ++i)
     {
         const auto& well = i == 0 ? sendWell : masterWell;
@@ -338,7 +351,7 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
     if (ctx.palette.classic && column_.x == 1176) // lint-ok: the right meter column (layout::bodyRects meterR)
     {
         // The Classic geometry's master meter: the stock display's taller bars with a dB scale on their left.
-        constexpr float top = 221, bottom = 606;
+        constexpr float top = 221, bottom = layout::contentBottom - 2;
         const float x = column_.x;
         dl.text(x + 38, 183, Align::Centre, TextStyleId::ValueS, ctx.palette.text2, m.caption);
         for (const int db : {3, 0, -10, -20, -30, -40, -50})
@@ -352,7 +365,7 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
         drawBars(dl, ctx, x + 38, top, bottom, 16, m);
         return;
     }
-    drawColumn(dl, ctx, column_.x, m, kColMid);
+    drawColumn(dl, ctx, column_.x, m, kColMid, column_.bottom() - 2);
 }
 
 bool Meter::dirty(double nowMs) const
@@ -363,7 +376,7 @@ bool Meter::dirty(double nowMs) const
 bool MeterRedraw::dirty(const EngineFeeds::Level& level, double nowMs) const noexcept
 {
     // Poll clears an expired peak during the last redraw, including after a delayed frame.
-    return level.hasSignalOrHeldPeak() || drawnClip_[0] != clipped(level, 0, nowMs) ||
+    return level.peakNeedsRedraw() || drawnClip_[0] != clipped(level, 0, nowMs) ||
            drawnClip_[1] != clipped(level, 1, nowMs);
 }
 

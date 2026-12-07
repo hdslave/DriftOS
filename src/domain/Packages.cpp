@@ -9,6 +9,7 @@
 #include "edit/SetValue.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/ProjectSidecar.h"
+#include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockPackage.h"
 #include "services/library/Decoder.h"
 
@@ -65,6 +66,12 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
         return ex.error();
     Saved out;
     out.lost = ex.value().report.count(sp::Severity::Lost);
+    const auto extended = [](const model::Scene& candidate) {
+        return std::any_of(candidate.patterns.begin(), candidate.patterns.end(),
+                           [](const model::Pattern& pattern) { return pattern.hasSequenceAfter(sp::kStepCount); });
+    };
+    out.omittedBars = scene >= 0 ? extended(project.scenes[static_cast<std::size_t>(scene)])
+                                 : std::any_of(project.scenes.begin(), project.scenes.end(), extended);
     std::optional<base::Error> readError;
     auto packed = sp::packTree(
         ex.value().tree, name,

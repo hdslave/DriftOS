@@ -2,6 +2,7 @@
 // skin → palette mapping, the HDSLAVE track inks, the square-cornered DrawList, the artwork images and the Classic
 // header's two glyphs.
 #include "gui/render/DrawList.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
 #include "gui/theme/ThemeArt.h"
@@ -23,14 +24,37 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(skinFromPreference(9) == Skin::Dark);
     CHECK(skinFromPreference(-1) == Skin::Dark);
     CHECK(&palette(Skin::Dark) == &tk::dark);
-    CHECK(&palette(Skin::Light) == &tk::light);
+    CHECK(&palette(Skin::Light) == &tk::lightContrast);
     CHECK(&palette(Skin::Hdslave) == &tk::hdslave);
     CHECK(&palette(Skin::Classic) == &tk::classic);
-    CHECK(&palette(true) == &tk::dark); // the spec's dark / light choice is unchanged
+    CHECK(&palette(true) == &tk::dark);
+    CHECK(&palette(false) == &tk::lightContrast);
     // The palettes' geometry: the spec's are the token look, HDSLAVE is its inks on the Classic geometry.
     CHECK_FALSE(tk::dark.classic);
     CHECK_FALSE(tk::dark.hdslave);
-    CHECK_FALSE(tk::light.classic);
+    CHECK_FALSE(tk::lightContrast.classic);
+    CHECK_FALSE(tk::lightContrast.hdslave);
+    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").classic);
+    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").outlined);
+    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").bg == tk::lightContrast.bg);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "home").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "mixer.output").classic);
+    CHECK(gui::theme::screenPalette(Skin::Dark, "mixer").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer").outlined);
+    CHECK(gui::theme::screenPalette(Skin::Dark, "mixer").bg == tk::dark.bg);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "home").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer.output").classic);
+    CHECK_FALSE(gui::theme::darkMixer.customTrackColours);
+    CHECK_FALSE(gui::theme::lightMixer.customTrackColours);
+    CHECK(tk::classic.customTrackColours);
+    CHECK(tk::hdslave.customTrackColours);
+    CHECK(&gui::theme::screenPalette(Skin::Classic, "mixer") == &gui::theme::classicMixer);
+    CHECK(tk::lightContrast.outlined);
+    CHECK_FALSE(tk::dark.outlined);
+    CHECK_FALSE(tk::hdslave.outlined);
+    CHECK_FALSE(tk::classic.outlined);
+    CHECK(gui::theme::trackLabelInk(tk::lightContrast) == tk::lightContrast.text1);
+    CHECK(gui::theme::trackLabelInk(tk::lightContrast, true) == tk::lightContrast.onAccent);
     CHECK(tk::hdslave.classic);
     CHECK(tk::hdslave.hdslave);
     CHECK(tk::classic.classic); // SP-16 CLASSIC: the geometry without HDSLAVE's inks
@@ -47,7 +71,11 @@ TEST_CASE("theme.skins: HDSLAVE and SP-16 CLASSIC have their own track inks; the
     for (int t = 1; t <= 16; ++t)
     {
         CHECK(trackColour(tk::dark, t) == trackColour(t));
-        CHECK(trackColour(tk::light, t, true) == trackColour(t, true));
+        CHECK(trackColour(gui::theme::darkMixer, t) == trackColour(t));
+        CHECK(trackColour(gui::theme::darkMixer, t, true) == trackColour(t, true));
+        CHECK(trackColour(tk::lightContrast, t, true) == trackColour(t, true));
+        CHECK(trackColour(gui::theme::lightMixer, t) == trackColour(t));
+        CHECK(trackColour(gui::theme::lightMixer, t, true) == trackColour(t, true));
         CHECK(trackIndicator(tk::dark, t) == trackColour(t));
         CHECK(trackIndicator(tk::hdslave, t) == trackColour(tk::hdslave, t));
         CHECK(trackColour(tk::hdslave, t) != trackColour(t));
@@ -100,7 +128,7 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
     gui::DrawList dl;
     gui::theme::drawFlare(dl, {0, 0, 1280, 768});
     CHECK(dl.commands().size() == 1);
-    gui::theme::drawKnobWash(dl, {0, 624, 1280, 144});
+    gui::theme::drawKnobWash(dl, {0, 648, 1280, 120});
     CHECK(dl.commands().size() == 2);
     gui::theme::drawSelectionInk(dl, {29, 173, 272, 102}, 0x80020004u);
     gui::theme::drawSelectionInk(dl, {311, 173, 272, 102}, 0xFF020004u); // the same size: the same crop
@@ -117,7 +145,7 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
     CHECK(flare.height == 480);
     CHECK((flare.pixels[0] >> 24) == 0xFFu); // opaque art
     CHECK(c[1].image->width == 800);
-    CHECK(c[1].image->height == 90);
+    CHECK(c[1].image->height == 75);
     CHECK(c[2].image->width == 170); // 272 × 102 lpx at 0.625
     CHECK(c[2].image->height == 64);
     CHECK(c[2].image->stride == 800); // a crop of the 800-wide print
@@ -128,7 +156,7 @@ TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and
     // Drawn again: the same images (the renderers keep a texture or a damage entry per image).
     gui::DrawList again;
     gui::theme::drawFlare(again, {0, 0, 1280, 768});
-    gui::theme::drawKnobWash(again, {0, 624, 1280, 144});
+    gui::theme::drawKnobWash(again, {0, 648, 1280, 120});
     CHECK(again.commands()[0].image == c[0].image);
     CHECK(again.commands()[1].image == c[1].image);
     // The wash is a ramp quantised to RGB565 levels (the unit's panel): every channel is a 5-6-5 code's expansion.

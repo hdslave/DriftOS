@@ -480,7 +480,14 @@ std::unique_ptr<edit::Command> finish(std::unique_ptr<edit::CommandGroup> g)
 int place(int first, int i, int count, int length) noexcept
 {
     const int len = std::clamp(length, 1, base::kStepsPerPattern);
-    return count <= len ? (first + i) % len : (first + i) & (base::kStepsPerPattern - 1);
+    if (count <= len)
+        return (first + i) % len;
+    // An oversized clip uses the legacy edit grid when the clip and destination are both in bars 1–4.
+    constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
+    const int grid = len <= kFourBarSteps && first < kFourBarSteps && count <= kFourBarSteps
+                         ? kFourBarSteps
+                         : base::kStepsPerPattern;
+    return (first + i) % grid;
 }
 
 void clearLocksAt(Pattern& pat, int step, int track)

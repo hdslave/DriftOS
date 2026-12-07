@@ -181,6 +181,7 @@ struct UiFeed
     // Every track's VOLUME, PAN, SEND and PITCH as heard (the docks' and the MIXER strips' live marks; TrackLive).
     mix::TrackLive trackLive {};
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
+    std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 

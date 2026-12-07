@@ -22,6 +22,7 @@
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Plugin.h"
+#include "gui/core/UiState.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/widgets/EffectIcon.h"
@@ -55,6 +56,7 @@ struct EffectsPart
     FxKeys keys;
     PluginFx plugins;
     gui::screens::FxSlotsView slots;
+    gui::FixedText<48> analogOwnerText;
     gui::popups::FxSelectView select;
     // SELECT FX lists per slot kind (insert, send, master): NONE, built-in effects in catalog order, PLUGIN.
     std::array<std::vector<const fx::EffectDescriptor*>, 3> lists;
@@ -157,6 +159,39 @@ struct EffectsPart
         }
     }
 
+    void fillAnalogStatus(int scene, int track)
+    {
+        const auto enabled = [](const FxSlotView& v) { return v.effect == "afsControl" && ! v.bypass; };
+        if (sh.ctx.engine == nullptr || std::none_of(slots.slots.begin(), slots.slots.end(), enabled))
+            return;
+        const auto feed = sh.ctx.engine->feed();
+        if (feed.blocks == 0)
+            return;
+        const int owner = feed.afsFx.slot;
+        if (owner >= 0)
+        {
+            int ownerSlot, ownerTrack;
+            domain::fxSlotOfEngine(owner, ownerSlot, ownerTrack);
+            const auto tab = base::effectSlotTab(static_cast<base::FxSlot>(ownerSlot));
+            analogOwnerText.format("CONTROLLED BY TRACK %d · %.*s", ownerTrack + 1, static_cast<int>(tab.size()),
+                                   tab.data());
+        }
+        for (int s = 0; s < kSlots; ++s)
+        {
+            auto& v = slots.slots[static_cast<std::size_t>(s)];
+            if (! enabled(v))
+                continue;
+            if (feed.scene != scene)
+                v.status = "SCENE INACTIVE";
+            else if (owner < 0)
+                v.status = "CONTROLLER INACTIVE";
+            else if (owner != domain::fxEngineSlot(s, track))
+                v.status = analogOwnerText.view();
+            else
+                v.status = feed.afsLoop ? "CONTROLLING ANALOG FILTER" : "NO ANALOG LOOP";
+        }
+    }
+
     const gui::screens::FxSlotsView* fillSlots()
     {
         const int scene = sh.scene(), track = sh.track();
@@ -172,6 +207,7 @@ struct EffectsPart
                 h = (h ^ plugins.changes(s)) * 16777619u;
             }
         }
+        fillAnalogStatus(scene, track);
         h = (h ^ static_cast<std::uint32_t>(scene << 4 | track)) * 16777619u;
         slots.changes = h;
         slots.mode =

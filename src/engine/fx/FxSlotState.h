@@ -64,6 +64,7 @@ struct AnalogFilterControls
     int highpass = -1;
     int drive = 0;
     bool active = false;
+    int slot = -1; // winning engine insert slot, or manual control
 };
 
 // Effect panel feed (UID-834), published once per period with the engine's other feeds.

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "gui/core/ScreenSpec.h"
+#include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
 #include "gui/theme/Theme.h"
 
@@ -23,9 +24,9 @@ inline constexpr float gap = tk::space[2]; // 8: gaps between context-bar slots 
 // The four regions (UID-001, UID-110).
 inline constexpr float statusY = 0, statusH = tk::sizeStatusRow;               // 0–40
 inline constexpr float contextY = statusH, contextH = tk::sizeContextBar;      // 40–136
-inline constexpr float stripH = tk::sizeKnobStrip, stripY = canvasH - stripH;  // 624–768
-inline constexpr float bodyY = contextY + contextH, bodyH = stripY - bodyY;    // 136–624
-inline constexpr float contentTop = bodyY + pad, contentBottom = stripY - pad; // 152–608
+inline constexpr float stripH = tk::sizeKnobStrip, stripY = canvasH - stripH;  // 648–768
+inline constexpr float bodyY = contextY + contextH, bodyH = stripY - bodyY;    // 136–648
+inline constexpr float contentTop = bodyY + pad, contentBottom = stripY - pad; // 152–632
 inline constexpr RectF statusRow{0, statusY, canvasW, statusH};
 inline constexpr RectF contextBar{0, contextY, canvasW, contextH};
 inline constexpr RectF body{0, bodyY, canvasW, bodyH};
@@ -65,7 +66,7 @@ struct BodyRects
 {
     RectF rail{}, content{}, meter{}, meter2{};
 };
-inline constexpr float contentH = contentBottom - contentTop; // 456
+inline constexpr float contentH = contentBottom - contentTop; // 480
 inline constexpr float railNarrowW = 144; // the MIXER / OUTPUT SETTING rail (hardware feedback: room for the strips)
 constexpr BodyRects bodyRects(BodyTemplate t) noexcept
 {
@@ -126,23 +127,36 @@ constexpr RectF railItem(int i, bool compact = false, float w = railW) noexcept
                    : RectF{16, contentTop + (railItemH + pad) * static_cast<float>(i), w, railItemH};
 }
 
-// Knob strip: tab x 0–248 at y 624–648; columns x = 16 + 208·(n−1); caption y 660, value 704, track 740 (UID-120).
+// The tab and six encoder columns share a 75-pixel strip on the native display.
 inline constexpr float tabW = 248, tabTopW = 224, tabH = 24;
 inline constexpr float columnX0 = pad, columnW = 208;
-inline constexpr float columnCaptionY = 660, columnValueY = 704, columnTrackY = 739, columnSubY = 754;
-inline constexpr float columnUnderlineY = 720, separatorY0 = 656, separatorY1 = 752;
+inline constexpr float columnTop = stripY + tabH, columnH = stripH - tabH;
+inline constexpr float columnCaptionY = columnTop + 12, columnValueY = columnTop + 44;
+inline constexpr float columnTrackY = columnTop + 73, columnTrackTightY = columnTop + 66, columnSubY = columnTop + 84;
+inline constexpr float columnUnderlineY = columnValueY + 16, separatorY0 = columnTop + 4, separatorY1 = canvasH - 4;
 constexpr float columnX(int n0) noexcept
 {
     return columnX0 + columnW * static_cast<float>(n0);
 }
 constexpr RectF column(int n0) noexcept
 {
-    return {columnX(n0), stripY + tabH, columnW, stripH - tabH};
+    return {columnX(n0), columnTop, columnW, columnH};
 }
 
-// Track tile grid (HOME, TRACK SETTING): 278 × 102 in pad order (UID-005, UID-500).
-inline constexpr float tileW = 278, tileH = 102;
+// HOME pads in hardware order: 6 panel pixels between cards and 11 to the header and footer.
 constexpr RectF trackTile(int track1Based) noexcept
+{
+    const int col = (track1Based - 1) % 4, row = 3 - (track1Based - 1) / 4;
+    constexpr float px = touch::kToCanvas;
+    const int x = 18 + 176 * col, y = 96 + 76 * row;
+    // Convert both edges like an incoming touch, including the first pixel of the gutter.
+    const float left = x * px, top = y * px;
+    return {left, top, (x + 170) * px - left, (y + 70) * px - top};
+}
+
+// TRACK SETTING's grid in the token themes.
+inline constexpr float tileW = 278, tileH = 102;
+constexpr RectF settingTile(int track1Based) noexcept
 {
     const int row = 3 - (track1Based - 1) / 4, col = (track1Based - 1) % 4;
     return {16.0f + (tileW + pad) * static_cast<float>(col), contentTop + (tileH + pad) * static_cast<float>(row),

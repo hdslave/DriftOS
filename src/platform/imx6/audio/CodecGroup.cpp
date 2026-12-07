@@ -286,6 +286,11 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     auxOpenErrors_ = 0;
     if (const int e = openStreams(); e < 0)
         return base::Result<void>::failure("The internal audio device cannot restart", snd_strerror(e));
+    if (options_.loop != nullptr)
+    {
+        options_.loop->setRouting(false); // keep the analog send and return connected before streaming
+        options_.loop->setLimiter(true);
+    }
     callback_ = &callback;
     callback.prepare(format_);
     quit_.store(false, std::memory_order_release);
@@ -380,12 +385,15 @@ void CodecGroup::requestRepair(Pcm& p) noexcept
 int CodecGroup::serviceGroup(GroupWork work) noexcept
 {
     // MAIN is already stopped. The same worker that owns a lost auxiliary serializes group close/open.
+    const auto deadline = base::os::monotonicNs() + 2'000'000'000;
     groupWork_.store(work, std::memory_order_release);
     wakeRepair();
     while (groupWork_.load(std::memory_order_acquire) != Idle)
     {
         if (quit_.load(std::memory_order_acquire))
             return -ECANCELED;
+        if (base::os::monotonicNs() >= deadline)
+            return -ETIMEDOUT; // worker still owns the handles; only stop/join may take them back
         base::os::waitWhileEqual(groupWork_, work, 5'000'000);
     }
     return groupResult_;
@@ -467,7 +475,7 @@ int CodecGroup::openStreams() noexcept
             return e;
         }
     // Keep the negotiated channel layout if an optional PCM disappears. Its input reads as
-    // silence or its output drops, and the next group reopen can bring it back.
+    // silence or its output drops until the route worker can reattach it.
     for (auto* p : {phones_.get(), lineIn_.get(), send_.get(), return_.get()})
         if (p != nullptr && p->pcm == nullptr && p->open(period, periods) < 0)
         {
@@ -704,14 +712,22 @@ bool CodecGroup::recoverPeriod(int error) noexcept
     {
         if (attempt > 0 || (lastRecoveryNs_ != 0 && base::os::monotonicNs() - lastRecoveryNs_ < 100'000'000))
         {
-            if (serviceGroup(Close) < 0)
-                break;
+            if (const int closed = serviceGroup(Close); closed < 0)
+            {
+                lastMainError_ = closed;
+                return false;
+            }
             base::os::sleepForNs(20'000'000);
         }
         if (quit_.load(std::memory_order_acquire))
             break;
         ++recoveryAttempts_;
         int e = serviceGroup(Reopen);
+        if (e == -ETIMEDOUT || e == -ECANCELED)
+        {
+            lastMainError_ = e;
+            return false;
+        }
         if (e >= 0)
             e = primeStreams();
         if (e >= 0)

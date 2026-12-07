@@ -227,6 +227,18 @@ TEST_CASE("afs.loop: MEASURE finds the loop's latency (its own plus the engine's
     CHECK(dry->analogFilter().measuredLatency() == -1);
 }
 
+TEST_CASE("afs.loop: a constant return without the click fails MEASURE", "[engine][afs]")
+{
+    auto e = makeEngine({.active = true});
+    run(*e, 1024, kBlockFrames, true);
+    REQUIRE(e->analogFilter().looping());
+
+    e->analogFilter().ping();
+    run(*e, 16384, kBlockFrames, true); // the return stays at kReturn, with no copy of the click
+    CHECK(e->analogFilter().pingCount() == 1);
+    CHECK(e->analogFilter().measuredLatency() == -1);
+}
+
 TEST_CASE("afs.scene: the stock DaveSmith settings resolve to the slot's point", "[engine][afs]")
 {
     using model::AfsRouteMode;
@@ -315,7 +327,10 @@ struct InvertingDelayLoopRig
     std::size_t writeIdx = 0;
     std::int64_t framePos = 0;
 
-    explicit InvertingDelayLoopRig(int latencyFrames = kProphetLoopLatency)
+    int deviceLag;
+
+    explicit InvertingDelayLoopRig(int latencyFrames = kProphetLoopLatency, int deviceLagFrames = kProphetLoopLatency)
+        : deviceLag(deviceLagFrames)
     {
         engine = std::make_unique<Engine>();
         engine::EngineConfig cfg;
@@ -349,13 +364,13 @@ struct InvertingDelayLoopRig
         for (int b = 0; b < blocks; ++b)
         {
             const std::size_t readBase =
-                (writeIdx + kDelayRingFrames - static_cast<std::size_t>(kProphetLoopLatency)) % kDelayRingFrames;
+                (writeIdx + kDelayRingFrames - static_cast<std::size_t>(deviceLag)) % kDelayRingFrames;
             for (int i = 0; i < kBlockFrames; ++i)
             {
                 const float x = gen(framePos + i);
                 inL[static_cast<std::size_t>(i)] = x;
                 inR[static_cast<std::size_t>(i)] = x;
-                // Simulated Prophet-6 loop: 804-frame round-trip delay + 180-degree phase inversion.
+                // Simulated device round trip with inverted polarity.
                 const std::size_t idx = (readBase + static_cast<std::size_t>(i)) % kDelayRingFrames;
                 retL[static_cast<std::size_t>(i)] = -ringL[idx];
                 retR[static_cast<std::size_t>(i)] = -ringR[idx];
@@ -480,10 +495,11 @@ TEST_CASE("afs.crossfade: primed ACTIVE OFF -> ON -> OFF with 804-frame invertin
     const float bypassMaxStep = maxSampleStep(bypass.main, engage.main.back());
     CHECK(bypassMaxStep <= 1.5f * cleanMaxStep + 1e-4f);
 
-    // FilterSend ramps smoothly to 0 during the first 128 samples of CrossfadeOut and remains 0 afterwards.
+    // FilterSend stays live through the blend, then ramps down smoothly.
     const std::int64_t bypassStartFrame = (20 + 24) * kBlockFrames;
     float prevOutGain = 1.0f;
-    for (int i = 0; i < engine::afs::ExternalLoop::kSendFade; ++i)
+    for (int i = engine::afs::kCrossfadeSamples;
+         i < engine::afs::kCrossfadeSamples + engine::afs::ExternalLoop::kSendFade; ++i)
     {
         const float dry = sine100(bypassStartFrame + i - kBlockFrames);
         if (std::fabs(dry) > 0.05f)
@@ -494,7 +510,7 @@ TEST_CASE("afs.crossfade: primed ACTIVE OFF -> ON -> OFF with 804-frame invertin
             prevOutGain = g;
         }
     }
-    for (std::size_t i = engine::afs::ExternalLoop::kSendFade; i < bypass.send.size(); ++i)
+    for (std::size_t i = engine::afs::kCrossfadeSamples + engine::afs::ExternalLoop::kSendFade; i < bypass.send.size(); ++i)
         CHECK(bypass.send[i] == 0.0f);
 
     CHECK_FALSE(rig.engine->analogFilter().active());
@@ -528,15 +544,18 @@ TEST_CASE("afs.crossfade: FilterSend exact ramp and rapid mid-prime ON -> OFF re
     CHECK(rig.engine->analogFilter().active());
     CHECK_FALSE(rig.engine->analogFilter().crossfading());
 
-    // Bypass: FilterSend ramps monotonically down (127/128 .. 0) over 128 samples before sent_ clears.
+    // Feed the loop until the audible blend completes, then ramp the send down before clearing it.
     rig.engine->analogFilter().setConfig({.active = false, .track = -1});
-    const auto bypass = rig.stepBlocks(6, dc);
+    const auto bypass = rig.stepBlocks(7, dc);
+    for (int i = 0; i < engine::afs::kCrossfadeSamples; ++i)
+        CHECK(bypass.send[static_cast<std::size_t>(i)] == kLevel);
     for (int i = 0; i < engine::afs::ExternalLoop::kSendFade; ++i)
     {
         const float expectedSend = kLevel * static_cast<float>(127 - i) / 128.0f;
-        CHECK(bypass.send[static_cast<std::size_t>(i)] == Catch::Approx(expectedSend).margin(1e-6f));
+        CHECK(bypass.send[static_cast<std::size_t>(i + engine::afs::kCrossfadeSamples)] ==
+              Catch::Approx(expectedSend).margin(1e-6f));
     }
-    for (std::size_t i = engine::afs::ExternalLoop::kSendFade; i < bypass.send.size(); ++i)
+    for (std::size_t i = engine::afs::kCrossfadeSamples + engine::afs::ExternalLoop::kSendFade; i < bypass.send.size(); ++i)
         CHECK(bypass.send[i] == 0.0f);
     for (float y : bypass.main)
         CHECK(y == Catch::Approx(kLevel).margin(1e-5f));
@@ -568,6 +587,125 @@ TEST_CASE("afs.crossfade: FilterSend exact ramp and rapid mid-prime ON -> OFF re
     CHECK_FALSE(rig.engine->analogFilter().active());
     CHECK_FALSE(rig.engine->analogFilter().crossfading());
     CHECK_FALSE(rig.engine->analogFilter().dipping());
+}
+
+TEST_CASE("afs.crossfade: measuring a short internal loop enables the same-route blend", "[engine][afs]")
+{
+    constexpr int kDeviceLag = 80;
+    constexpr float kLevel = 0.25f;
+    const auto dc = [](std::int64_t) { return kLevel; };
+    InvertingDelayLoopRig rig(0, kDeviceLag);
+    auto& afs = rig.engine->analogFilter();
+    rig.stepBlocks(4, dc);
+
+    afs.setConfig({.active = true});
+    CHECK(afs.dipping()); // before calibration
+    rig.stepBlocks(12, dc);
+    REQUIRE(afs.looping());
+    afs.ping();
+    rig.stepBlocks(160, dc);
+    REQUIRE(afs.measuredLatency() == kDeviceLag + kBlockFrames);
+
+    afs.setConfig({.active = false});
+    REQUIRE(afs.crossfading());
+    CHECK_FALSE(afs.dipping());
+    const auto bypass = rig.stepBlocks(8, dc);
+    for (float y : bypass.main)
+        CHECK(y == Catch::Approx(kLevel).margin(1e-5f));
+    CHECK_FALSE(afs.active());
+
+    afs.ping(); // a failed re-measurement while OFF leaves the previous calibration usable
+    REQUIRE(afs.measuredLatency() == -1);
+    afs.setConfig({.active = true});
+    REQUIRE(afs.priming());
+    const auto engage = rig.stepBlocks(12, dc);
+    for (float y : engage.main)
+        CHECK(y == Catch::Approx(kLevel).margin(1e-5f));
+    REQUIRE(afs.active());
+
+    afs.setConfig({.active = false});
+    rig.stepBlocks(1, dc);
+    REQUIRE(afs.wetGain() == 0.75f);
+    afs.setConfig({.active = true});
+    CHECK_FALSE(afs.priming()); // the send was held at full level throughout the blend
+    rig.stepBlocks(1, dc);
+    CHECK(afs.wetGain() == 1.0f);
+
+    // Losing the ports invalidates the session's calibration, even when the filter is later reconnected.
+    run(*rig.engine, 1024, kBlockFrames, false);
+    CHECK(afs.measuredLatency() == 0);
+    rig.stepBlocks(12, dc);
+    afs.setConfig({.active = false});
+    CHECK(afs.dipping());
+}
+
+TEST_CASE("afs.crossfade: a route change keeps the previous source out of the new route", "[engine][afs]")
+{
+    constexpr float kLevel = 0.125f;
+    const auto dc = [](std::int64_t) { return kLevel; };
+    InvertingDelayLoopRig rig;
+    auto& afs = rig.engine->analogFilter();
+    rig.stepBlocks(4, dc);
+    afs.setConfig({.active = true}); // MASTER carries the LINE IN track
+    rig.stepBlocks(24, dc);
+    REQUIRE(afs.looping());
+
+    afs.setConfig({.active = true, .track = 1}); // move to a silent track with the old return still in flight
+    rig.stepBlocks(2, dc); // dip-down at the old point
+    const auto transition = rig.stepBlocks(10, dc);
+    REQUIRE(afs.route() == engine::afs::Route::TrackPreFx);
+    REQUIRE(afs.priming());
+    for (std::size_t i = 2 * kBlockFrames; i < transition.main.size(); ++i)
+        CHECK(transition.main[i] == Catch::Approx(kLevel).margin(1e-5f));
+
+    const auto settled = rig.stepBlocks(24, dc);
+    CHECK(afs.looping());
+    CHECK(settled.main.back() == Catch::Approx(kLevel).margin(1e-5f));
+}
+
+TEST_CASE("afs.crossfade: a track send and the dry master share the DRIVE ramp", "[engine][afs]")
+{
+    constexpr float kLevel = 0.125f;
+    const auto dc = [](std::int64_t) { return kLevel; };
+    InvertingDelayLoopRig rig;
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.track = 0}); // the LINE IN track
+    rig.stepBlocks(4, dc);
+    afs.setDrive(1023);
+    afs.setConfig({.active = true, .track = 0});
+
+    const auto prime = rig.stepBlocks(2, dc);
+    REQUIRE(afs.priming());
+    for (int i = 0; i < engine::afs::ExternalLoop::kSendFade; ++i)
+    {
+        const float drive = 1.0f + 3.0f * static_cast<float>(std::min(i + 1, 100)) / 100.0f;
+        const float sendRamp = static_cast<float>(i + 1) / engine::afs::ExternalLoop::kSendFade;
+        CHECK(prime.send[static_cast<std::size_t>(i)] == Catch::Approx(kLevel * drive * sendRamp).margin(1e-5f));
+        CHECK(prime.main[static_cast<std::size_t>(i)] == Catch::Approx(kLevel * drive).margin(1e-5f));
+    }
+}
+
+TEST_CASE("afs.crossfade: a track at maximum DRIVE does not gain level during the blend", "[engine][afs]")
+{
+    constexpr float kLevel = 0.125f;
+    const auto dc = [](std::int64_t) { return kLevel; };
+    InvertingDelayLoopRig rig;
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.track = 0});
+    afs.setDrive(1023);
+    rig.stepBlocks(6, dc);
+    afs.setConfig({.active = true, .track = 0});
+
+    const auto engage = rig.stepBlocks(24, dc);
+    REQUIRE(afs.looping());
+    for (float y : engage.main)
+        CHECK(y == Catch::Approx(4.0f * kLevel).margin(1e-5f));
+
+    afs.setConfig({.active = false, .track = 0});
+    const auto bypass = rig.stepBlocks(8, dc);
+    CHECK_FALSE(afs.active());
+    for (float y : bypass.main)
+        CHECK(y == Catch::Approx(4.0f * kLevel).margin(1e-5f));
 }
 
 TEST_CASE("afs.controller: a silent track controls the board and restores panel settings on bypass", "[engine][afs-control]")
@@ -639,6 +777,7 @@ TEST_CASE("afs.controller: one insert owns the board across locks, track swaps a
     bank.setKnob(first, type, 0, 0.25f);
     bank.setKnob(second, type, 0, 1.0f);
     CHECK(bank.analogFilterControls().highpass == 256);
+    CHECK(bank.analogFilterControls().slot == first);
     CHECK(bank.insertIdle(1)); // a control-only track needs no audio work, including for silent steps
     CHECK(bank.insertIdle(2));
     engine::fxbank::FxStepLocks locks;
@@ -651,6 +790,7 @@ TEST_CASE("afs.controller: one insert owns the board across locks, track swaps a
     CHECK(bank.analogFilterControls().highpass == 1023);
     bank.setBypass(first, true);
     CHECK(bank.analogFilterControls().highpass == 512);
+    CHECK(bank.analogFilterControls().slot == second);
     // The old controller has no audio tail. Replacing it must let a real effect start.
     const int filter = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "filter");
     REQUIRE(filter >= 0);

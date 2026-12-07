@@ -47,6 +47,15 @@ double pulse(double nowMs) noexcept // 0 … 1 … 0 over kPulseMs, the same pha
     return 0.5 - 0.5 * std::cos(kTwoPi * std::fmod(std::max(0.0, nowMs), kPulseMs) / kPulseMs);
 }
 
+bool animating(const LampState& s, double nowMs) noexcept
+{
+    if (s.mode == LampMode::Flash && nowMs - s.sinceMs < kFlashMs)
+        return true;
+    const auto mode = s.mode == LampMode::Flash ? s.settle : s.mode;
+    return s.rgb != 0 && (mode == LampMode::BlinkSlow || mode == LampMode::BlinkFast ||
+                         (mode == LampMode::Pulse && s.level < 255));
+}
+
 int steadyLevel(const LampState& s, double nowMs) noexcept // every state but Flash, unscaled
 {
     switch (s.mode)
@@ -70,9 +79,8 @@ LampState faint(std::uint32_t rgb) noexcept { return {LampMode::Faint, rgb, 0}; 
 LampState lit(bool b, std::uint32_t rgb) noexcept { return b ? on(rgb) : LampState {}; }
 
 constexpr Control kModeKeys[] = {Control::PadModeTrack, Control::PadModeMute, Control::PadModeSlice, Control::PadModeScale};
-constexpr Control kBarKeys[] = {Control::Bar1, Control::Bar2, Control::Bar3, Control::Bar4};
-constexpr Control kBarPosition[] = {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
-                                    Control::BarPosition4};
+constexpr Control kBarLamps[] = {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
+                                 Control::BarPosition4, Control::Bar1, Control::Bar2, Control::Bar3, Control::Bar4};
 constexpr int kStripLeds = 8;
 } // namespace
 
@@ -101,19 +109,23 @@ LampOutput resolve(const LampState& s, double nowMs, LampBrightness b) noexcept
     return {level == 0 ? 0u : rgb, static_cast<std::uint8_t>(level)};
 }
 
-void apply(const LampFrame& frame, double nowMs, LampBrightness b, hal::Panel& panel)
+bool apply(const LampFrame& frame, double nowMs, LampBrightness b, hal::Panel& panel)
 {
+    bool active = false;
     for (std::size_t i = 0; i < hal::kControlCount; ++i)
     {
         const auto c = static_cast<Control>(i);
         if (hal::info(c).lamp == hal::LampKind::None)
             continue;
-        const auto out = resolve(frame.lamps[i], nowMs, b);
+        const auto& state = frame.lamps[i];
+        active = active || animating(state, nowMs);
+        const auto out = resolve(state, nowMs, b);
         panel.setLamp(c, hal::Rgb {static_cast<std::uint8_t>(out.rgb >> 16), static_cast<std::uint8_t>(out.rgb >> 8),
                                    static_cast<std::uint8_t>(out.rgb)},
                       out.level);
     }
     panel.commitLamps();
+    return active;
 }
 
 void modeLamps(const ModeLamps& m, LampFrame& f) noexcept
@@ -225,12 +237,10 @@ void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const std::ui
     }
 }
 
-void lengthModeLamps(int bars, LampFrame& f) noexcept
+void lengthModeLamps(LampFrame& f) noexcept
 {
     for (int i = 1; i <= base::kPads; ++i)
         f[hal::step(i)] = on(lampcolour::white);
-    for (int i = 0; i < 4; ++i)
-        f[kBarKeys[i]] = lit(i < bars, lampcolour::blue);
 }
 
 void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t trackRgb, LampFrame& f) noexcept
@@ -241,14 +251,14 @@ void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t tr
                                                         : LampState {};
 }
 
-void barLamps(int lengthBars, int shownBar, int playingBar, bool playing, double beatPhase, LampFrame& f) noexcept
+void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame& f) noexcept
 {
-    for (int i = 0; i < 4; ++i)
+    for (int bar = 1; bar <= base::kBarsPerPattern; ++bar)
     {
-        const int bar = i + 1;
-        const LampState key = bar == shownBar ? on(lampcolour::white) : dim(lampcolour::white);
-        f[kBarKeys[i]] = bar > lengthBars ? LampState {} : key;
-        f[kBarPosition[i]] = lit(playing && bar == playingBar && beatPhase < 0.5, lampcolour::green);
+        const auto lamp = kBarLamps[bar - 1];
+        const auto colour = bar <= 4 ? lampcolour::green : lampcolour::blue;
+        const bool active = bar == playingBar ? beatPhase < 0.5 : lengthMode ? bar <= lengthBars : bar == shownBar;
+        f[lamp] = lit(active, colour);
     }
 }
 } // namespace surface

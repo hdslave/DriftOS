@@ -98,8 +98,8 @@ struct LampFrame
     const LampState& operator[] (hal::Control c) const noexcept { return lamps[static_cast<std::size_t>(c)]; }
 };
 
-// Resolves every lamp control and stages it on the panel, then commitLamps().
-void apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
+// Resolves and commits the panel lamps. Returns true while any lamp has a timed animation.
+bool apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
 
 // ---- rules ----
 
@@ -151,11 +151,11 @@ enum class SlotState : std::uint8_t { Empty, Recorded, Current, Pending, Chained
 void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const std::uint32_t, 16> rgb,
                    LampFrame&) noexcept;
 // UI-154 pattern-length mode: every step key white, BAR keys 1…bars blue.
-void lengthModeLamps(int bars, LampFrame&) noexcept;
+void lengthModeLamps(LampFrame&) noexcept;
 // POLYMETER's TRACK LENGTH mode: the shown bar's steps inside the selected track's loop in the track colour, its first
 // and last step white (bit k = step key k + 1), the others off.
 void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t trackRgb, LampFrame&) noexcept;
 // UI-155: BAR keys lit inside the pattern length, the shown bar brighter; the position lamp shows the playing bar and
 // pulses on the beat (beatPhase 0…1, on for the first half).
-void barLamps(int lengthBars, int shownBar, int playingBar, bool playing, double beatPhase, LampFrame&) noexcept;
+void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame&) noexcept;
 } // namespace surface

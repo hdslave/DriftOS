@@ -245,10 +245,10 @@ int run(hal::PlatformSettings settings)
     const auto channelMap = audio && audio->analogLoop() != nullptr ? EngineHost::ChannelMap::UnitCodecs
                                                                     : EngineHost::ChannelMap::Desktop;
     const double loopLatency = getNumber(settings, "afs_loop_latency_frames", 0.0);
-    const int externalLoopLatency = loopLatency > 0 && loopLatency <= 65536 ? static_cast<int>(loopLatency) : 0;
+    const int loopLatencyFrames = loopLatency > 0 && loopLatency <= 65536 ? static_cast<int>(loopLatency) : 0;
     engine = std::make_unique<EngineHost>(audio ? format.outputChannels : 2, audio ? format.inputChannels : 0,
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
-                                          channelMap, externalLoopLatency);
+                                          channelMap, loopLatencyFrames);
     if (convert)
     {
         converter = std::make_unique<audio::MasterRateConverter>(*engine);
@@ -477,7 +477,7 @@ int run(hal::PlatformSettings settings)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
         loop.setTouchHook([&gui, now](const hal::TouchEvent& t) { gui->touch(t, now()); });
         loop.setDrawHook([&gui, now](hal::RenderSurface& s) { return gui->frame(s, now()); });
-        loop.setIdlePredicate([&gui] { return ! gui->shell().textScrollPending(); });
+        loop.setIdlePredicate([&gui] { return gui->canIdle(); });
         gui->shell().setDspLoadSource(
             [&audio]
             {

@@ -24,6 +24,7 @@
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -74,8 +75,10 @@ enum Zone : int
 constexpr int kRailAnalog = 0, kRailMode = 1, kRailType = 2, kRailXfader = 3, kRailOutput = 4;
 constexpr int kBusSend = 0, kBusMaster = 1; // the "mixer.busPage" command's slot
 
-constexpr RectF stockFilter{28.8f, 172.8f, 179.2f, 102.4f}, stockFx{28.8f, 286.4f, 179.2f, 214.4f},
-    stockXfader{28.8f, 508.8f, 179.2f, 48.0f}, stockOutput{28.8f, 563.2f, 179.2f, 48.0f};
+constexpr float stockFxTop = 286.4f;
+constexpr RectF stockOutput{28.8f, L::stripY - 60.8f, 179.2f, 48.0f},
+    stockXfader{28.8f, stockOutput.y - 54.4f, 179.2f, 48.0f},
+    stockFilter{28.8f, 172.8f, 179.2f, 102.4f}, stockFx{28.8f, stockFxTop, 179.2f, stockXfader.y - 8 - stockFxTop};
 // The Classic rail is laid out in panel pixels (1.6 lpx on the 800-wide display), so its wells keep sharp edges and
 // its margins come out even: the FX card's TYPE rows start 59 pixels below its top.
 constexpr float stockPx = 1.6f;
@@ -120,7 +123,7 @@ public:
         auto& h = *host_;
         const auto& s = h.state().tracks[static_cast<std::size_t>((t - 1) & (kTracks - 1))];
         const int colour = padColour(h, t);
-        const auto& palette = theme::palette(h.state().skin);
+        const auto& palette = theme::mixerPalette(h.state().skin);
         m.colour = theme::trackColour(palette, colour);
         m.colourDim = theme::trackColour(palette, colour, true);
         m.hasContent = s.hasContent;
@@ -237,14 +240,12 @@ public:
         if (sendRedraw_.dirty(f.send(), nowMs) || masterRedraw_.dirty(f.master(), nowMs))
             return true;
         // A peak readout changed (still falling after the bars went silent).
-        if (f.send().holdDb != drawnHold_[kTracks] || f.master().holdDb != drawnHold_[kTracks + 1])
+        if (f.peakReadoutUpdatePending() || f.send().holdDb != drawnHold_[kTracks] ||
+            f.master().holdDb != drawnHold_[kTracks + 1])
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
+            if (f.track(t).peakNeedsRedraw() || f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
                 f.midi(t) != drawnMidi_[static_cast<std::size_t>(t - 1)])
-                return true;
-        for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).hasSignalOrHeldPeak())
                 return true;
         return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
@@ -353,7 +354,7 @@ public:
 private:
     bool wideMixer() const noexcept
     {
-        return host_ && theme::palette(host_->state().skin).classic;
+        return host_ && theme::mixerPalette(host_->state().skin).classic;
     }
 
     int soloCount() const noexcept
@@ -432,7 +433,7 @@ private:
             stockValue(dl, ctx, {stockFx.x + 12.8f, top + row * px, stockFx.w - 25.6f, rows * px}, value, st.pressed,
                        compact);
         };
-        const auto cardFill = p.hdslave ? p.surface2 : p.surface1;
+        const auto cardFill = p.hdslave || p.outlined ? p.surface2 : p.surface1;
         RectF focus;
         if (index == kRailAnalog)
         {
@@ -465,10 +466,9 @@ private:
             if (mode == 0)
             {
                 // Keep both routable effects visible in the same TYPE area when the project enables both buses.
-                // SEND's caption and well from row 62, MASTER's from row 97: 7 pixels stay under the last well.
                 for (const auto slot : {kBusSend, kBusMaster})
                 {
-                    const float row = slot == kBusSend ? 62.0f : 97.0f;
+                    const float row = slot == kBusSend ? 65.0f : 106.0f;
                     dl.text(cx, CapMid{stockFx.y + (row + 3) * px}, Align::Centre, TextStyleId::Caption, p.text2,
                             slot == kBusSend ? "SEND" : "MASTER");
                     well(stockFx.y, row + 9, 21, busEffectName(slot), true);

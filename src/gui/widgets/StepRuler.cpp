@@ -7,10 +7,13 @@ namespace gui
 namespace
 {
 namespace tk = ::gui::tokens;
-constexpr const char* kBeatLabels[4][4] = {{"1.1", "1.2", "1.3", "1.4"},
-                                           {"2.1", "2.2", "2.3", "2.4"},
-                                           {"3.1", "3.2", "3.3", "3.4"},
-                                           {"4.1", "4.2", "4.3", "4.4"}};
+constexpr auto kBeatLabels = [] {
+    std::array<std::array<char, 4>, base::kBarsPerPattern * 4> labels {};
+    for (int bar = 0; bar < base::kBarsPerPattern; ++bar)
+        for (int beat = 0; beat < 4; ++beat)
+            labels[bar * 4 + beat] = {static_cast<char>('1' + bar), '.', static_cast<char>('1' + beat), '\0'};
+    return labels;
+}();
 } // namespace
 
 void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
@@ -62,9 +65,9 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         dl.fill(
             {kX0 + StepGrid::kPitch * (static_cast<float>(m.playStep - 1) + m.playFraction) - 1, kTop, 2, kBase - kTop},
             p.playhead);
-    const auto& labels = kBeatLabels[std::clamp(m.bar, 1, 4) - 1];
+    const int firstLabel = (std::clamp(m.bar, 1, base::kBarsPerPattern) - 1) * 4;
     for (int k = 0; k < 4; ++k)
         dl.text(kX0 + StepGrid::kPitch * 4 * static_cast<float>(k), 466, Align::Left,
-                p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3, labels[k]);
+                p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3, kBeatLabels[firstLabel + k].data());
 }
 } // namespace gui

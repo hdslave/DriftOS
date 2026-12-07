@@ -45,6 +45,7 @@ public:
     void touch(const hal::TouchEvent& e, double nowMs);
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
+    bool canIdle() const noexcept;
 
     gui::Shell& shell() noexcept { return *shell_; }
     UiRouter& router() noexcept { return router_; }

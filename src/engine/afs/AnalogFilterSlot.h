@@ -17,25 +17,19 @@
 // ACTIVE off bypasses every stage, except the DRIVE gain, which stays on the master output as on the reference (F107;
 // unity at DRIVE 0, so bit-transparent there).
 //
-// A change of the point, ACTIVE or the loop's presence dips the signal 128 samples down and 128 up (AFS-006, F187),
+// A change of the point or loop ports, or ACTIVE with unknown lag, dips the signal 128 samples down and 128 up,
 // at every path the change touches (the old and the new point); the switch happens at the block boundary where the gain
 // reached 0. A switch to the loop fades the send in over 128 samples, so its return starts from silence.
 //
-// Clickless primed crossfade (the unit: AudioTopology::analogLoopLatencyFrames > 0, the loop's measured round-trip lag,
-// 804 frames on the Prophet-6 board): an ACTIVE toggle at the same point with the loop present in both states does not
-// dip. ACTIVE on: Prime for ceil((lag + 64 + 128) / 64) blocks (16 at 804: the lag, the engine's one-block input
-// latency of the return and the send's fade-in; the output stays the dry signal, the FilterSend carries the driven
-// signal faded in over 128 samples, so the loop fills with program), then CrossfadeIn over 256 samples
-// (out = dry·(1−a) + wet·a, wet = the return, inverted when invertReturn). ACTIVE off: CrossfadeOut over 256 samples
-// (out = wet·(1−a) + dry·a) while the send fades to 0 over 128 samples (no DC step into the resonant filter); the send
-// stops when both ramps end. Re-toggles mid-transition reverse from the gains reached (ON during CrossfadeOut primes
-// again while the wet part fades out; OFF during Prime fades the send out, the output stays dry). On MASTER dry is the
-// driven master (one drive per block at the point); on a track point dry is the undriven track, the send carries it
-// driven at the block's drive gain, and the master's drive gain blends from DRIVE to unity with the wet weight, so the
-// end states match the steady ones exactly. Lag 0 (computers, tests), a point change or the loop coming / going keeps
-// the dip. The ramps are computed once per block in beginBlock (fixed buffers, no allocation, no locks).
+// With a configured loop lag or a successful internal-loop MEASURE, toggling ACTIVE at the same point primes the
+// return for the round trip plus the 128-sample send fade, keeping the output dry. It then blends dry and wet over
+// 256 samples. Bypass blends to dry first, then ramps the send down over 128 samples so even a short loop is fed
+// throughout the blend. A reversal during the blend starts at the wet weight already reached. If the send has
+// started fading out, engaging primes the loop again. On MASTER dry is the driven master. At a track point, dry
+// is the undriven track, the send follows the DRIVE ramp, and the master's drive blends from DRIVE
+// to unity with the wet weight. The ramps are computed once per block in beginBlock (fixed buffers).
 //
-// Latency (AFS-005): ping() mutes the send for 2176 frames (the loop empties of program), sends a −20 dBFS click (an
+// Latency (AFS-005): ping() mutes the send to flush the loop, sends a −20 dBFS click (an
 // 8-sample Hann burst) and captures 4096 frames of the return; the lag of the cross-correlation maximum (computed in
 // 512-lag slices per block) is measuredLatency() in frames (the engine's 64-frame input block included; −1 = failed).
 //
@@ -80,13 +74,14 @@ class ExternalLoop
 {
 public:
     static constexpr int kPingFrames = 4096;
-    static constexpr int kFlushFrames = 2048 + 2 * kBlockFrames; // the longest loop the measurement accepts, emptied
+    static constexpr int kFlushFrames = kPingFrames + 2 * kBlockFrames; // empty the full range we can measure
     static constexpr int kSendFade = 128;
     static constexpr int kClickLength = 8;
     static constexpr int kLagsPerBlock = 512;
 
-    void prepare() noexcept; // settled: no fade-in
-    void reset() noexcept;   // the send fades in from silence; a running measurement fails
+    void prepare() noexcept;       // settled: no fade-in
+    void reset(bool fadeSend) noexcept; // clear send and abort a running measurement
+    void forgetLatency() noexcept; // the ports disconnected or the device was prepared again
     void setInvertReturn(bool invert) noexcept { invertReturn_ = invert; }
     // l / r: the driven signal in, the return out (silence when there is no return this block).
     void process(float* l, float* r) noexcept;
@@ -106,6 +101,7 @@ public:
     void advance() noexcept; // once per block (process() calls it): the measurement keeps time / captures / analyses
     int measuredLatency() const noexcept { return latency_.load(std::memory_order_acquire); } // −1 failed, 0 none
     std::uint32_t pingCount() const noexcept { return pings_.load(std::memory_order_acquire); }
+    int lastGoodLatency() const noexcept { return lastGoodLatency_; } // audio thread; includes the input block
 
     // The cross-correlation lag of `click` in `captured` over [fromLag, toLag) into bestValue / bestLag.
     static void correlate(const float* captured, int n, const float* click, int clickLen, int fromLag, int toLag,
@@ -125,6 +121,7 @@ private:
     int healthMix_ = kHealthFade, badBlocks_ = 0, goodFrames_ = 0;
     bool healthy_ = true;
     float best_ = 0.0f;
+    int lastGoodLatency_ = 0;
     bool clickSent_ = false, ticked_ = false, invertReturn_ = false;
     alignas(16) float capture_[kPingFrames] {};
     std::atomic<int> latency_ {0};
@@ -139,8 +136,8 @@ public:
     // ---- message thread ----
     void prepare(double sampleRate) noexcept; // the configuration settles at once, the drive at its target
     void setInvertReturn(bool invert) noexcept { loop_.setInvertReturn(invert); }
-    // The loop's round-trip lag in frames (AudioTopology::analogLoopLatencyFrames): > 0 enables the primed crossfade.
-    void setLoopLatencyFrames(int frames) noexcept;
+    // A configured device lag excludes the one-block engine input latency. The fixed internal loop can also use MEASURE.
+    void setLoopLatencyFrames(int frames, bool useMeasuredLatency) noexcept;
     // Lock-free reads (any thread).
     float overLevel() const noexcept { return overLevel_.load(std::memory_order_relaxed); } // the drive out's held peak
     bool over() const noexcept { return overLevel() >= kOverThreshold; }                      // the OVER lamp
@@ -209,6 +206,7 @@ private:
     Point wanted() const noexcept; // the point the settings and the ports ask for
     void request() noexcept;       // compare wanted() with the target; start or extend the dip
     void switchPoint() noexcept;
+    int primeLatencyFrames() const noexcept; // including the engine's input block, 0 if unknown
     bool crossfades(const Point& w) const noexcept; // a same-point ACTIVE toggle with a live loop and a known lag
     void steer(bool on) noexcept;                   // start or reverse the primed crossfade toward ACTIVE `on`
     void cancelCrossfade() noexcept;
@@ -221,6 +219,7 @@ private:
     }
     void run(float* l, float* r) noexcept;   // drive → OVER → loop, at the current point
     void rampDriveTo(int index1023) noexcept;
+    void fillDriveGain() noexcept; // advance the ramp once and retain this block's gain curve
     void drive(float* l, float* r) noexcept; // the drive gain and its ramp
     void meterOver(const float* l, const float* r) noexcept;
     void applyDip(float* l, float* r) const noexcept;
@@ -238,7 +237,8 @@ private:
     alignas(16) float dipGain_[kBlockFrames] {};
     bool dipBlock_ = false; // this block's dip gain is not all 1
 
-    int loopLatencyFrames_ = 0; // 0: ACTIVE toggles dip (AFS-006)
+    int loopLatencyFrames_ = 0; // configured device lag
+    bool useMeasuredLatency_ = false;
     Xfade xf_ = Xfade::None;
     int primeLeft_ = 0;       // Prime blocks still to run
     int mix_ = 0;             // wet weight = mix / 256

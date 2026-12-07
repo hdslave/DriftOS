@@ -254,7 +254,7 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     f = r.frame();
     CHECK(f[Control::Step3].mode == LampMode::On);
     CHECK(f[Control::Step4].mode == LampMode::Off);
-    CHECK(f[Control::Bar1].mode == LampMode::On); // the shown bar, inside the length
+    CHECK(f[Control::BarPosition1].mode == LampMode::On); // the shown bar, inside the length
     CHECK(f[Control::Bar2].mode == LampMode::Off);
 }
 
@@ -319,25 +319,37 @@ TEST_CASE("lamp frame: PATTERN mode shows the current, pending and recorded patt
     CHECK(f[Control::Step7].mode == LampMode::Off);
 }
 
-TEST_CASE("lamp frame: bar length and playback stay visible in PATTERN and SCENE modes")
+TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGTH")
 {
     Rig r;
-    REQUIRE(r.perf.setPatternLength(0, 0, 36));
-    r.tap(Control::PadModeScale);
-    r.tap(Control::Pattern);
-    LampFrame f;
-    r.router.lamps(f, {.playing = true, .playStep = 16}, 0.0);
-    CHECK(f[Control::Bar1].mode == LampMode::On);
-    CHECK(f[Control::Bar2].mode == LampMode::Dim);
-    CHECK(f[Control::Bar3].mode == LampMode::Dim);
-    CHECK(f[Control::Bar4].mode == LampMode::Off);
-    CHECK(f[Control::BarPosition2].mode == LampMode::On);
+    REQUIRE(r.perf.setPatternLength(0, 0, 96));
+    const auto frame = [&](int step, double phase) {
+        r.router.setPlayStep(step);
+        LampFrame f;
+        r.router.lamps(f, {.playing = step >= 0, .playStep = step, .beatPhase = phase}, 0.0);
+        return f;
+    };
 
+    r.tap(Control::Bar2); // pin bar 2 while the playhead crosses from bar 4 to bar 5
+    r.tap(Control::Pattern);
+    CHECK(frame(63, 0.25)[Control::BarPosition4].mode == LampMode::On);
+    CHECK(frame(63, 0.75)[Control::BarPosition4].mode == LampMode::Off);
+    CHECK(frame(64, 0.25)[Control::Bar1].mode == LampMode::On);
+    CHECK(frame(64, 0.75)[Control::Bar1].mode == LampMode::Off);
+    CHECK(frame(64, 0.75)[Control::BarPosition2].mode == LampMode::On);
     r.tap(Control::Scene);
-    f = {};
-    r.router.lamps(f, {.playing = true, .playStep = 33}, 0.0);
-    CHECK(f[Control::Bar3].mode == LampMode::Dim);
-    CHECK(f[Control::BarPosition3].mode == LampMode::On);
+    CHECK(frame(80, 0.25)[Control::Bar2].mode == LampMode::On);
+
+    r.router.handle({.control = Control::Shift}, 0.0);
+    r.tap(Control::Pattern);
+    CHECK(r.router.steps().mode() == KeyMode::Length);
+    const auto length = frame(-1, 0.0);
+    for (const auto lamp : {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
+                            Control::BarPosition4, Control::Bar1, Control::Bar2})
+        CHECK(length[lamp].mode == LampMode::On);
+    CHECK(length[Control::Bar3].mode == LampMode::Off);
+    CHECK(length[Control::Bar4].mode == LampMode::Off);
+    CHECK(frame(80, 0.75)[Control::Bar2].mode == LampMode::Off);
 }
 
 TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layout", "[scale-lamps]")
@@ -376,11 +388,31 @@ TEST_CASE("apply stages every lamp control on the panel and commits once")
     Panel panel;
     LampFrame f;
     f[Control::Play] = {LampMode::On, lampcolour::green};
-    apply(f, 0.0, LampBrightness::Normal, panel);
+    CHECK_FALSE(apply(f, 0.0, LampBrightness::Normal, panel));
     CHECK(panel.commits == 1);
     REQUIRE(panel.lamps.count(Control::Play) == 1);
     CHECK(panel.lamps[Control::Play].first == hal::Rgb {0x28, 0xF0, 0x3C});
     CHECK(panel.lamps[Control::Play].second == 255);
     CHECK(panel.lamps.count(Control::Knob1) == 0); // no lamp
     CHECK(panel.lamps.count(Control::BarPosition2) == 1);
+}
+
+TEST_CASE("apply reports timed lamp work until a flash settles")
+{
+    Panel panel;
+    LampFrame f;
+    constexpr double start = 100;
+    const auto active = [&](double ms) { return apply(f, ms, LampBrightness::Normal, panel); };
+
+    f[Control::Play] = {LampMode::BlinkFast, lampcolour::green, start};
+    CHECK(active(start + 100)); // the blink is in its off phase but still needs updates
+    CHECK(panel.lamps[Control::Play].second == 0);
+
+    f[Control::Play] = {LampMode::Flash, lampcolour::green, start};
+    CHECK(active(start + kFlashMs - 1));
+    CHECK_FALSE(active(start + kFlashMs));
+
+    f[Control::Play].settle = LampMode::Pulse;
+    f[Control::Play].level = kDimLevel;
+    CHECK(active(start + kFlashMs));
 }

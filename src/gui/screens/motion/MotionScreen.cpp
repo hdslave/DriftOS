@@ -47,7 +47,7 @@ using Kind = hal::ControlEvent::Kind;
 constexpr int kSlots = MotionView::kSlotBits; // the lock slots MotionView can name (two 64-bit words)
 constexpr int kSteps = base::kStepsPerPattern;
 constexpr int kVisibleLanes = 5;
-constexpr int kBeatSteps = 4, kBarSteps = base::kStepsPerPattern / 4;
+constexpr int kBeatSteps = 4, kBarSteps = base::kStepsPerBar;
 constexpr float kLaneY = 208, kLaneH = 64, kLaneGap = 0;
 constexpr float kNameX = 32, kPlotX = 264, kPlotR = 1240, kPlotPad = 8;
 constexpr RectF kRecToggle {1056, 152, 208, 48};

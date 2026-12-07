@@ -210,7 +210,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED 
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
-    shell.state().skin = gui::theme::Skin::Dark; // the token geometry
+    shell.state().skin = gui::theme::Skin::Dark; // token HOME, shared wide MIXER
     auto& lanes = doc(bus).scenes[0].tracks[0].motion;
     lanes.push_back(lane("track.pan", 0, {{0, 10, {}}}));
     lanes.push_back(lane("track.volume", 0, {{0, 10, {}}, {4, 90, {}}}));
@@ -227,7 +227,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED 
     CHECK(columns[0].motionLane == 1);
     CHECK(columns[1].motionLane == 0);
     CHECK(columns[2].motion == 0); // PITCH: no lane
-    const auto badge = gui::ParamColumn::motionBadge(0, palette, columns[0].compactReadout);
+    const auto badge = gui::ParamColumn::motionBadge(0, palette);
     tap(host, midX(badge), midY(badge), now);
     CHECK(shell.current().id == "track.motionLanes");
     const auto view = [&host] { // read again each time: the app fills it at each read
@@ -250,7 +250,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED 
     // MIXER: the strip's badge over the meter's foot; SHIFT + tap asks first, CLEAR removes VOLUME's lane.
     REQUIRE(shell.open("mixer"));
     shell.frame(draw, ++now);
-    const auto strip = gui::ChannelStrip::motionBadge(1, false, true);
+    const auto strip = gui::ChannelStrip::motionBadge(1, true, true);
     host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
     tap(host, midX(strip), midY(strip), now);
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
@@ -753,7 +753,8 @@ TEST_CASE("RECORDED MOTION: TRACK MENU's SEQUENCE card underlines the shown bar'
     REQUIRE(xs.size() == 2); // steps 1 and 4 of bar 1
     CHECK(xs[0] == Catch::Approx(ix + 2));
     CHECK(xs[1] == Catch::Approx(ix + iw * 3 / 16 + 2));
-    shell.state().shownBar = 1;
+    shell.state().bars.setCount(2);
+    shell.state().bars.select(1);
     xs = lines();
     REQUIRE(xs.size() == 1); // step 18 = step 2 of bar 2
     CHECK(xs[0] == Catch::Approx(ix + iw / 16 + 2));

@@ -50,7 +50,7 @@ std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
 // ORDER are the model's analog filter send of the current scene (domain::frame::afsOf; the engine reads them from the
 // scene images: engine::scene::afsConfigOf). DRIVE and HP CUTOFF follow the panel's pots (kept for the session, as on
 // the reference: the pots are the values): DRIVE goes to the engine, HP CUTOFF to the board's DAC. afs.ping asks the
-// engine to measure the loop; afs.latency is its last result. frame(): the board's routing, limiter and HP CUTOFF CV.
+// engine to measure the loop; afs.latency is its last result. frame() writes HP CUTOFF CV if there is no CV worker.
 // The SP-16 keeps its selector in the normal send/return position while the engine handles ACTIVE. On a computer, use the
 // interface pairs of AFS SEND / AFS RETURN (UTILITY › OUTPUT CHANNEL MAP).
 class AfsValues final : public gui::ParamSource
@@ -152,12 +152,6 @@ public:
         control_ = feed.afsFx;
         if (auto* board = c_.analogLoop)
         {
-            if (! limiterSet_)
-            {
-                board->setLimiter(true);
-                limiterSet_ = true;
-            }
-            board->setRouting(feed.afsLooping);
             if (c_.analogCv == nullptr)
             {
                 // Encoders edit the panel setting even while the insert owns the DAC.
@@ -179,7 +173,6 @@ private:
     AppContext& c_;
     engine::fxbank::AnalogFilterControls control_ {};
     std::map<std::string, float, std::less<>> memory_;
-    bool limiterSet_ = false;
 };
 
 struct FrameState
@@ -349,13 +342,13 @@ struct FrameState
                         dst.trackFollow[at(t)] = followView(src.trackFollow[at(t)]);
                     for (int t = 0; t < base::kTracks; ++t)
                     {
-                        std::uint64_t bits = 0;
+                        base::StepMask bits;
                         const auto& cells = src.cells[at(t)];
-                        for (int st = 0; st < base::kStepsPerPattern; ++st)
+                        for (int st = 0; st < std::min(src.length, base::kStepsPerPattern); ++st)
                             if (cells[at(st)].trig == model::Trig::Full || cells[at(st)].trig == model::Trig::Half)
-                                bits |= std::uint64_t {1} << st;
+                                bits[st] = true;
                         dst.triggers[at(t)] = bits;
-                        dst.hasContent = dst.hasContent || bits != 0;
+                        dst.hasContent = dst.hasContent || bits.any();
                     }
                 }
             }

@@ -201,7 +201,7 @@ LoopResult Loop::run()
                 r.signal = sig;
                 break;
             }
-        if (endNs != 0 && clock.monotonicNs() >= endNs)
+        if (quit_.load(std::memory_order_relaxed) || (endNs != 0 && clock.monotonicNs() >= endNs))
             break;
         if (wake != nullptr && presented_ && ! input && ! held.any() && ! drew && idlePredicate_())
             quietFrames = std::min(quietFrames + 1, quietFramesBeforeIdle);

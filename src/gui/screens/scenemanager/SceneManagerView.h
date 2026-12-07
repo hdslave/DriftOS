@@ -5,6 +5,8 @@
 // / scene.bpm parameters (scene scope).
 #pragma once
 
+#include "base/StepMask.h"
+
 #include "base/Limits.h"
 
 #include <array>
@@ -27,7 +29,7 @@ struct ScenePattern
 {
     int length = 16;      // steps
     bool hasContent = false;
-    std::array<std::uint64_t, base::kTracks> triggers {}; // bit s: step s of the track has a trigger (steps 0–63)
+    std::array<base::StepMask, base::kTracks> triggers {}; // bit s: step s of the track has a trigger (steps 0–127)
     FollowRuleView follow {};                              // FOLLOW ACTIONS: the pattern's rule
     std::array<FollowRuleView, base::kTracks> trackFollow {}; // … and each track's
 };

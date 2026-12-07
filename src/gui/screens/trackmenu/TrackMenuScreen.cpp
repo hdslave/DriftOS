@@ -75,6 +75,7 @@ namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
 constexpr int kCards = base::kKnobs + 1; // the longest module chain
+constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
@@ -304,8 +305,11 @@ public:
         if (fxDirty(nowMs))
             return true;
         const auto& st = host_->state();
-        if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
-            mixerLevel() != drawnMixerLevel_ || host_->feeds().midi(st.selectedTrack) != drawnMidi_)
+        const auto& feeds = host_->feeds();
+        const auto& level = feeds.track(st.selectedTrack);
+        const bool audioMeterMoving = mode_ != 1 && mode_ != 3 && level.levelNeedsRedraw(kMixerFloorDb);
+        if (feeds.position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
+            audioMeterMoving || mixerLevel() != drawnMixerLevel_ || feeds.midi(st.selectedTrack) != drawnMidi_)
             return true;
         if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
             return true; // the MIDI FX tiles
@@ -390,7 +394,7 @@ private:
     std::array<int, 2> mixerLevel() const noexcept
     {
         const auto& level = host_->feeds().track(state().selectedTrack);
-        const auto halfDb = [](float db) { return static_cast<int>(std::lround(2 * std::clamp(db, -60.0f, 0.0f))); };
+        const auto halfDb = [](float db) { return static_cast<int>(std::lround(2 * std::clamp(db, kMixerFloorDb, 0.0f))); };
         return {halfDb(level.db[0]), halfDb(level.db[1])};
     }
 
@@ -850,12 +854,12 @@ private:
         dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", t);
-        dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
-        float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, p.onAccent, 0);
+        dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
+        float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, theme::trackLabelInk(p), 0);
         if (mode_ == 0 && s.hasContent)
         {
             x = badge(x, s.stretchBadge, p.surface3, p.text2, 0);
-            x = badge(x, s.loopGlyph, p.surface3, colour, 32);
+            x = badge(x, s.loopGlyph, p.surface3, p.outlined ? padInk(*host_, t, true) : colour, 32);
         }
         if (mode_ == 2) // THRU input meters (horizontal, L / R), up to the MUTE MODE button
         {
@@ -1081,11 +1085,11 @@ private:
         // The triggers of the shown bar come from the pattern; none are drawn here. MOTION RECORD's recorded movement
         // (ported from tristantinus's SP-16 APP, its own design): a 2 lpx accent line under each step of the shown bar
         // that holds a point of an ON lane.
-        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps != 0)
+        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps.any())
         {
-            const int bar = state().shownBar & 3;
+            const int bar = state().bars.shown();
             for (int i = 0; i < kSteps; ++i)
-                if ((mv->recordedSteps >> (bar * kSteps + i) & 1u) != 0)
+                if (mv->recordedSteps[bar * kSteps + i])
                     dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
         }
         if (focus_ == kSeqItem)
@@ -1112,10 +1116,8 @@ private:
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
         const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) : 0;
-        const std::uint64_t stepMask = mv == nullptr ? 0
-                                       : length >= base::kStepsPerPattern ? mv->stepsMask
-                                                      : mv->stepsMask & ((std::uint64_t {1} << length) - 1);
-        const int steps = std::popcount(stepMask);
+        const base::StepMask stepMask = mv != nullptr ? mv->stepsMask : base::StepMask{};
+        const auto steps = static_cast<int>(stepMask.count());
         if (params == 0)
             motionText_.set("NO MOTION");
         else
@@ -1128,7 +1130,7 @@ private:
         dl.fill({x0, cy - 1, w, 2}, p.border);
         for (int s = 0; s < length; ++s)
         {
-            if ((stepMask >> s & 1u) == 0)
+            if (! stepMask[s])
                 continue;
             const float sx = x0 + w * static_cast<float>(s) / static_cast<float>(length);
             dl.fill({sx, cy - 10, std::max(2.0f, w / static_cast<float>(length) - 2), 20}, colour, 2);

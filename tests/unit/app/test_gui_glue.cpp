@@ -2,6 +2,7 @@
 // command bus (catalogue reads, undoable writes, the settings fallback) and the HOME summaries from the model.
 #include "app/GuiHost.h"
 #include "app/ModelParamSource.h"
+#include "app/PowerHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
 
@@ -120,6 +121,102 @@ TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-
 
     CHECK(draw(5000)); // the clip indicator still clears after a delayed display frame
     CHECK_FALSE(draw(5020));
+}
+
+TEST_CASE("GuiHost: hidden meters do not redraw Utility", "[meter-redraw]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    REQUIRE(host.shell().open("utility"));
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+    const auto quietFrames = surface.frames();
+
+    gui::MeterSnapshot meters;
+    for (int frame = 1; frame <= 60; ++frame)
+    {
+        const float peak = frame % 2 == 0 ? 0.2f : 0.1f;
+        meters.trackPeak[0][0] = meters.masterPeak[0] = meters.sendPeak[0] = peak;
+        meters.masterHold[0] = peak;
+        feeds.supply(meters, {});
+        CHECK_FALSE(host.frame(surface, 2000.0 + frame * (1000.0 / 60.0)));
+    }
+    CHECK(surface.frames() == quietFrames);
+
+    REQUIRE(host.shell().open("home"));
+    REQUIRE(host.frame(surface, 3100));
+    CHECK(feeds.master().db[0] > gui::EngineFeeds::kSilenceFloorDb);
+}
+
+TEST_CASE("GuiHost: held peak readouts wake only Mixer", "[meter-redraw]")
+{
+    const std::string_view screen = GENERATE("home", "mixer", "mixer.output");
+    CAPTURE(screen);
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    if (screen != "home")
+        REQUIRE(host.shell().open(screen));
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+
+    gui::MeterSnapshot meters;
+    meters.trackHold[0][0] = 0.5f;
+    meters.masterHold[0] = 0.5f;
+    meters.sendHold[0] = 0.5f;
+    feeds.supply(meters, {});
+    CHECK(host.frame(surface, 2010) == (screen == "mixer"));
+    CHECK_FALSE(host.frame(surface, 2030));
+}
+
+TEST_CASE("GuiHost: Track Menu wakes for its selected audio meter", "[meter-redraw]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    REQUIRE(host.shell().open("track.menu"));
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+
+    gui::MeterSnapshot meters;
+    meters.trackPeak[1][0] = 0.5f; // the other track's meter is off screen
+    feeds.supply(meters, {});
+    CHECK_FALSE(host.frame(surface, 2010));
+    meters.trackPeak[0][0] = 0.5f;
+    feeds.supply(meters, {});
+    CHECK(host.frame(surface, 2030));
+}
+
+TEST_CASE("GuiHost: a blank screen can idle with text scrolling pending")
+{
+    edit::CommandBus bus;
+    auto project = model::newProject();
+    project->samples.push_back({"sha256:tone", "$Lib/Samples/tone.wav", "Wavetable Synthesizer Performance Edition", {}});
+    project->scenes[0].tracks[0].playback.sample = "sha256:tone";
+    bus.replaceProject(std::move(project));
+    app::SettingsValues settings;
+    app::PowerHost power {nullptr, &settings, 0};
+    app::AppContext context;
+    context.power = &power;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas", {}, context};
+    platform::shared::MemorySurface surface({800, 480});
+
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE(host.shell().textScrollPending());
+    CHECK_FALSE(host.canIdle());
+
+    REQUIRE(host.frame(surface, 301000));
+    REQUIRE(power.dimmed());
+    CHECK(host.shell().textScrollPending());
+    CHECK(host.canIdle());
+
+    CHECK_FALSE(power.operation(302000));
+    REQUIRE(host.frame(surface, 302000));
+    CHECK_FALSE(host.canIdle());
 }
 
 TEST_CASE("ModelParamSource: catalogue values through the bus, settings through the fallback")

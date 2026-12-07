@@ -28,7 +28,7 @@ void drawChip(DrawList& dl, const UiContext& ctx, float x, float y, const ListCh
     dl.fill({x, y, 32, 24}, theme::trackColour(p, colour, c.dim), tk::radiusXs);
     static constexpr const char* numbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
                                               "9", "10", "11", "12", "13", "14", "15", "16"};
-    dl.text(x + 16, CapMid{y + 12}, Align::Centre, TextStyleId::BodyStrong, c.dim ? p.text1 : p.onAccent,
+    dl.text(x + 16, CapMid{y + 12}, Align::Centre, TextStyleId::BodyStrong, theme::trackLabelInk(p, c.dim),
             numbers[(c.track - 1) & (base::kTracks - 1)]);
     if (c.muted)
         dl.fill({x + 22, y, 10, 10}, p.surface3, tk::radiusXs);

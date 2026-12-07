@@ -77,7 +77,10 @@ public:
             const auto& c = kCategories[static_cast<std::size_t>(i)];
             const auto r = tile(i);
             const bool focused = i == focus_;
-            dl.fill(r, focused ? p.surface3 : p.surface2, tk::radiusL);
+            if (p.outlined)
+                draw::controlFace(dl, p, r, focused ? p.surface3 : p.surface2, tk::radiusL);
+            else
+                dl.fill(r, focused ? p.surface3 : p.surface2, tk::radiusL);
             if (focused)
                 draw::focusRing(dl, p, r, tk::radiusL);
             glyph::draw(dl, c.icon, r.x + (r.w - kIcon) / 2, r.y + 28, kIcon, focused ? p.accent : p.text1);

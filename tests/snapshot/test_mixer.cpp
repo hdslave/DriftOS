@@ -1,5 +1,5 @@
-// MIXER against v1's frame (tests/snapshot/v1/mixer.dl): the 16 ChannelStrips, the SEND / MASTER bus pair, the narrow
-// rail (ANALOG FILTER, the FX SETTING card, OUTPUT SETTING) and the MIXER strip, opened from HOME.
+// MIXER: the shared wide layout in all four themes (the original narrow v1 mixer reference stays in
+// tests/snapshot/v1/mixer.dl). Sixteen ChannelStrips, the SEND / MASTER bus pair, rail, touch faders and solo states.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Touch.h"
@@ -17,17 +17,23 @@
 #include <string>
 #include <vector>
 
-TEST_CASE("snapshot.mixer: the default MIXER matches the reference frame", "[snapshot]")
-{
-    snapshot::ShellFixture fx;
-    REQUIRE(fx.shell->open("mixer"));
-    const auto d = fx.against("mixer");
-    INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
-    CHECK(d.same());
-}
-
 namespace
 {
+gui::RectF wideChip(int t)
+{
+    const auto well = gui::ChannelStrip::classicWell(t, true);
+    return {well.x, gui::ChannelStrip::mixerLayout(t, true).mute.y + 4.8f, well.w, 32};
+}
+
+bool filled(const gui::DrawList& dl, gui::RectF r, std::uint32_t ink)
+{
+    return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
+    {
+        return c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.x == r.x && c.rect.y == r.y &&
+               c.rect.w == r.w && c.rect.h == r.h;
+    });
+}
+
 // A touch down at canvas (x, y0) on the open screen, dragged to y1 and released there; then the volume of track t.
 float dragVolume(snapshot::ShellFixture& fx, int t, float x, float y0, float y1)
 {
@@ -50,6 +56,29 @@ float dragVolume(snapshot::ShellFixture& fx, int t, float x, float y0, float y1)
 }
 } // namespace
 
+TEST_CASE("snapshot.mixer: DARK keeps its palette and draws all sixteen wide channel strips", "[snapshot][wide-mixer]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("mixer"));
+    const auto& dl = fx.settle();
+    const auto& p = gui::theme::mixerPalette(gui::theme::Skin::Dark);
+    CHECK(p.bg == gui::tokens::dark.bg);
+    CHECK(p.surface1 == gui::tokens::dark.surface1);
+    CHECK(p.meterLow == gui::tokens::dark.meterLow);
+    for (int t = 1; t <= base::kTracks; ++t)
+    {
+        CAPTURE(t);
+        const auto ink = fx.shell->state().tracks[t - 1].hasContent ? gui::theme::trackColour(t) : p.text3;
+        CHECK(filled(dl, wideChip(t), ink));
+        if (t != 10) // MIDI activity rather than stereo audio meters
+            CHECK(filled(dl, gui::ChannelStrip::classicWell(t, true), p.surface1));
+    }
+    CHECK(std::none_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
+    {
+        return c.op == gui::DrawCmd::Op::Text && (dl.textOf(c) == "MUTE" || dl.textOf(c) == "SOLO");
+    }));
+}
+
 TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range", "[snapshot]")
 {
     snapshot::ShellFixture fx;
@@ -58,7 +87,8 @@ TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range",
         INFO(screen);
         REQUIRE(fx.shell->open(screen));
         fx.settle();
-        const auto r = gui::ChannelStrip::meterRect(3);
+        const bool wide = std::string_view(screen) == "mixer";
+        const auto r = gui::ChannelStrip::mixerLayout(3, wide, wide).meter;
         const float cx = r.x + r.w / 2;
         const float mid = r.y + r.h / 2;
         CHECK(dragVolume(fx, 3, cx, mid, r.y - 20) == 127); // the top was stuck at 113 (+3 dB, the bus meters' top)
@@ -112,7 +142,7 @@ TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
 
 TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light, gui::theme::Skin::Dark})
     {
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
@@ -161,7 +191,7 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
 
 TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light, gui::theme::Skin::Dark})
     {
         snapshot::ShellFixture fx;
         auto& state = fx.shell->state();
@@ -220,8 +250,7 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 }
             }
             const auto meter = gui::ChannelStrip::mixerLayout(2, true, true).meter;
-            const auto& palette = skin == gui::theme::Skin::Classic ? gui::theme::classicMixer
-                                                                   : gui::theme::palette(skin);
+            const auto& palette = gui::theme::mixerPalette(skin);
             for (const float db : {-12.0f, -3.0f, 0.0f})
             {
                 CAPTURE(skin, solo, db);
@@ -234,8 +263,55 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
             CHECK(scales == 1);
             CHECK(outlines == (solo ? 13 : 0));
             CHECK(soloTab == solo);
+            if (skin == gui::theme::Skin::Light)
+            {
+                // The new layout must retain LIGHT's clear white meter wells, and distinguish the three
+                // solo states: a coloured solo face, an outlined washed chip, and the explicitly muted chip.
+                CHECK(filled(dl, gui::ChannelStrip::classicWell(2, true), palette.surface2));
+                CHECK(filled(dl, wideChip(6), palette.borderStrong));
+                if (solo)
+                {
+                    const auto colour = gui::theme::trackColour(palette, 2);
+                    CHECK(filled(dl, gui::ChannelStrip::mixerLayout(2, true, true).strip,
+                                 gui::theme::mix(palette.surface2, colour, 0.35f)));
+                    CHECK(filled(dl, wideChip(1), gui::theme::mix(gui::theme::trackColour(palette, 1), palette.bg, 0.88f)));
+                    const auto excludedMeter = gui::ChannelStrip::classicWell(1, true);
+                    CHECK(filled(dl, excludedMeter, palette.surface1));
+                    const auto dimInk = gui::theme::withOpacity(palette.meterLow, 0.4f);
+                    CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
+                    {
+                        return c.op == gui::DrawCmd::Op::Fill && c.argb == dimInk &&
+                               c.rect.x >= excludedMeter.x && c.rect.right() <= excludedMeter.right() &&
+                               c.rect.y >= excludedMeter.y && c.rect.bottom() <= excludedMeter.bottom();
+                    }));
+                }
+            }
+            if (skin == gui::theme::Skin::Dark)
+            {
+                CHECK(filled(dl, gui::ChannelStrip::classicWell(2, true), palette.surface1));
+                CHECK(filled(dl, wideChip(6), palette.border)); // explicitly muted is not a solo-excluded chip
+                if (solo)
+                {
+                    const auto colour = gui::theme::trackColour(palette, 2);
+                    CHECK(filled(dl, gui::ChannelStrip::mixerLayout(2, true, true).strip,
+                                 gui::theme::mix(palette.bg, colour, 0.14f)));
+                    const auto washed = gui::theme::mix(gui::theme::trackColour(palette, 1),
+                        gui::theme::mix(palette.text3, palette.text1, 0.20f), 0.82f);
+                    CHECK(filled(dl, wideChip(1), washed));
+                    const auto excludedMeter = gui::ChannelStrip::classicWell(1, true);
+                    const auto dimInk = gui::theme::withOpacity(gui::Meter::trackLevelColour(palette, -18), 0.4f);
+                    CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
+                    {
+                        return c.op == gui::DrawCmd::Op::Fill && c.argb == dimInk &&
+                               c.rect.x >= excludedMeter.x && c.rect.right() <= excludedMeter.right() &&
+                               c.rect.y >= excludedMeter.y && c.rect.bottom() <= excludedMeter.bottom();
+                    }));
+                }
+            }
             const auto frame = snapshot::render(dl, 800, 480);
-            const char* theme = skin == gui::theme::Skin::Classic ? "classic" : "hdslave";
+            const char* theme = skin == gui::theme::Skin::Light ? "light" :
+                                skin == gui::theme::Skin::Dark ? "dark" :
+                                skin == gui::theme::Skin::Classic ? "classic" : "hdslave";
             snapshot::writePpm(frame, std::string(APP_ARTIFACT_DIR) + "/" + theme +
                                       (solo ? "-wide-mixer-solo.ppm" : "-wide-mixer.ppm"));
         }

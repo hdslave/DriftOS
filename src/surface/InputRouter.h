@@ -67,6 +67,7 @@ struct LampFeed
     int scaleScene = -1, scaleTrack = -1;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
+    std::optional<std::uint8_t> scratchStripLeds {};
 };
 
 class InputRouter
@@ -83,6 +84,7 @@ public:
     void setDirectPads(bool on) noexcept;
     bool directPads() const noexcept { return direct_; }
     void frame(double nowMs);
+    void setPlayStep(int step) noexcept { steps_.setPlayStep(step); }
     void lamps(LampFrame& f, const LampFeed& feed, double nowMs) const;
 
     // One line per decision (emulator traces), e.g. "SURFACE chord shift+scene -> sceneManager (freesp16)".

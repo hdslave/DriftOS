@@ -15,6 +15,15 @@ namespace model
 #undef APP_FIELD
 #undef APP_MODEL_END
 
+bool Pattern::hasSequenceAfter(int steps) const noexcept
+{
+    if (length > steps || (! locks.empty() && locks.back().step >= steps))
+        return true;
+    return std::any_of(cells.begin(), cells.end(), [steps](const TrackSteps& track) {
+        return std::any_of(track.begin() + steps, track.end(), [](const StepCell& cell) { return cell != StepCell{}; });
+    });
+}
+
 const StepLock* Pattern::lock(int step, int track, LockSlot slot) const noexcept
 {
     const StepLock key {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(track), slot, 0.0, {}};

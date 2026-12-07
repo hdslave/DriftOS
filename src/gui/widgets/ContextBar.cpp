@@ -155,9 +155,10 @@ HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLa
     return t;
 }
 
-void splitItem(DrawList& dl, const tk::Palette& p, const RectF& r, const SplitText& text, HeaderType type,
+void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitText& text, HeaderType type,
                bool selected, bool dim, int pressedHalf)
 {
+    const auto& p = ctx.palette;
     draw::controlFace(dl, p, r, itemFill(p, selected, pressedHalf >= 0), tk::radiusM, selected);
     if (selected)
         selectedBar(dl, p, r);
@@ -170,7 +171,9 @@ void splitItem(DrawList& dl, const tk::Palette& p, const RectF& r, const SplitTe
         if (rows.wellH > 0) // HDSLAVE: surface-1, square; the stock display's: bg
             dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
                     p.hdslave ? p.surface1 : p.bg, p.hdslave ? 0 : 2);
-        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, i == 0 ? text.capA : text.capB);
+        const auto caption = i == 0 ? text.capA : text.capB;
+        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption,
+                labelSpacing(ctx.measure, type.caption, caption, r.w / 2 - 12).tracking);
         dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
     }
 }
@@ -203,13 +206,13 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
     const bool trackChip = c.presetChip.empty();
     const auto colour = trackChip ? theme::trackColour(c.track) : p.borderStrong;
     dl.fill(r, c.pressed == ContextBar::PresetCard ? p.surface3 : p.surface2, tk::radiusM);
-    dl.stroke(r, colour, tk::borderTrackFrame, tk::radiusM);
+    dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
     // The chip 40 × 40 at x + 16: the track's, or the bus's (neutral).
     dl.fill({r.x + 16, mid - 20, 40, 40}, trackChip ? colour : p.surface3, tk::radiusXs);
     char number[8];
     std::snprintf(number, sizeof number, "%d", c.track);
     if (trackChip)
-        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, p.onAccent, number);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
     else
         dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Caption, p.text1, c.presetChip);
     const auto prev = slots.presetPrev(), next = slots.presetNext();
@@ -223,7 +226,7 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
     {
         const auto k = slots.presetKey();
         dl.fill(k, c.pressed == ContextBar::PresetKey ? p.surface1 : p.surface3, tk::radiusS);
-        dl.text(k.x + k.w / 2, k.y + k.h / 2, Align::Centre,
+        dl.text(k.x + k.w / 2, CapMid{k.y + k.h / 2}, Align::Centre,
                 fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, c.presetKey, k.w - 12), p.text1, c.presetKey);
         textRight = k.x - 8;
     }
@@ -301,8 +304,8 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 
     const SplitText tempo{"BPM", m.bpm, "QUANTIZE", m.quantize}, scene{"SCENE", m.scene, "PATTERN", m.pattern};
     const auto type = headerType(p, ctx.measure, slots, tempo, scene);
-    splitItem(dl, p, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize ? 0 : -1);
-    splitItem(dl, p, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
+    splitItem(dl, ctx, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize ? 0 : -1);
+    splitItem(dl, ctx, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
               m.pressed == Scene || m.pressed == Pattern ? 0 : -1);
     // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs.
     const auto& rows = keyRows(p);
@@ -348,9 +351,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
                 selectedBar(dl, p, r);
             glyph::draw(dl, icons[i], r.x + (r.w - tk::sizeIcon) / 2, r.y + 12, tk::sizeIcon,
                         sel ? p.accent : p.text1);
-            dl.text(r.x + r.w / 2, r.y + 54, Align::Centre,
-                    fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, captions[i], r.w - 8),
-                    sel ? p.accent : p.text1, captions[i]);
+            const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, captions[i], r.w - 8);
+            dl.text(r.x + r.w / 2, CapMid{r.y + 53}, Align::Centre, style, sel ? p.accent : p.text1, captions[i],
+                    labelSpacing(ctx.measure, style, captions[i], r.w - 8).tracking);
         }
         break;
     }
@@ -361,12 +364,12 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         const float mid = r.y + r.h / 2;
         const auto colour = theme::trackIndicator(p, m.track);
         dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, tk::radiusM);
-        dl.stroke(r, colour, tk::borderTrackFrame, tk::radiusM);
+        dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
         // TrackChip 40 × 40 at x + 16.
         dl.fill({r.x + 16, mid - 20, 40, 40}, colour, tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", m.track);
-        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, p.onAccent, number);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
         float nameX = r.x + 72;
         if (m.missing) // ⚠ before the name (popups-and-feedback.md "Missing-sample warning")
         {
@@ -403,7 +406,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         const auto b = slots.bypass();
         draw::controlFace(dl, p, b, m.pressed == Bypass ? p.surface3 : p.surface2, tk::radiusS);
         dl.fill({b.x + 16, b.y + 8, b.w - 32, 4}, m.bypass ? p.warn : p.borderStrong, 2);
-        dl.text(b.x + b.w / 2, b.y + b.h / 2 + 4, Align::Centre, TextStyleId::Label, p.text1, "BYPASS");
+        dl.text(b.x + b.w / 2, CapMid{b.y + b.h / 2 + 6}, Align::Centre, TextStyleId::Label, p.text1, "BYPASS");
         break;
     }
     case ContextBarKind::None:

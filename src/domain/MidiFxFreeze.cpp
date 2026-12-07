@@ -637,7 +637,9 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
     }
 
     const int length = std::clamp(src.length, 1, kMaxSteps);
-    const int maxPasses = std::max(1, kMaxSteps / length);
+    // Keep the existing four-bar capture window for shorter patterns. A longer source takes one full pass.
+    constexpr int kCaptureSteps = 4 * base::kStepsPerBar;
+    const int maxPasses = std::max(1, kCaptureSteps / length);
     const double bpm = tempoOf(p, scene);
     const double warmLimit = std::min(kWarmSteps, kWarmSeconds * bpm / 15.0);
     const int warmPasses = std::max(1, static_cast<int>(std::ceil(warmLimit / length)));

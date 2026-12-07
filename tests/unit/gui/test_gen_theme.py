@@ -35,9 +35,11 @@ failures = []
 ok = run(tokens)
 if ok.returncode != 0 or "elevation2Shadow" not in ok.header or "motionEase" not in ok.header or "light" not in ok.header \
         or "Palette hdslave" not in ok.header or "Palette classic" not in ok.header \
+        or "Palette lightContrast" not in ok.header or "bool outlined = false;" not in ok.header \
+        or "bool customTrackColours = false;" not in ok.header \
         or "bool hdslave = false;" not in ok.header:
     failures.append(f"pinned tokens must generate: {ok.stderr}")
-if {"hdslave", "classic"} & set(tokens["color"]):
+if {"hdslave", "classic", "light-contrast"} & set(tokens["color"]):
     failures.append("tokens.json has an app palette: the app's palettes belong in app-tokens.json")
 if run(tokens, {}).returncode == 0:
     failures.append("spec tokens without the app palettes: generator accepted it")
@@ -50,6 +52,32 @@ if run(tokens, a).returncode == 0:
 a = copy.deepcopy(app_tokens); a["color"]["sepia"] = copy.deepcopy(a["color"]["hdslave"])
 if run(tokens, a).returncode == 0:
     failures.append("an app palette no skin draws: generator accepted it")
+
+# LIGHT must separate outlines from both the panel and its surrounding background, and keep even smaller
+# labels legible at the SP-16's native display size. The track chips keep the stock track colours.
+def luminance(value):
+    components = [int(value[i:i+2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in components]
+    return sum(c * w for c, w in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def contrast(a, b):
+    lighter, darker = sorted((luminance(a), luminance(b)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+light = {k: v["$value"] for k, v in app_tokens["color"]["light-contrast"].items()}
+for surface in ("bg", "surface-1", "surface-2"):
+    if contrast(light["border"], light[surface]) < 3:
+        failures.append(f"LIGHT: insufficient panel border contrast on {surface}")
+for surface in ("bg", "surface-1", "surface-2", "surface-3"):
+    for ink in ("text-1", "text-2", "text-3"):
+        if contrast(light[ink], light[surface]) < 4.5:
+            failures.append(f"LIGHT: insufficient {ink} contrast on {surface}")
+for n in range(1, 17):
+    track = tokens["color"]["track"][str(n)]
+    if contrast(light["text-1"], track["$value"]) < 4.5 or contrast(light["on-accent"], track["dim"]) < 4.5:
+        failures.append(f"LIGHT: insufficient track {n} number contrast")
 
 cases = []
 t = copy.deepcopy(tokens); t["color"]["dark"]["surface-9"] = {"$value": "#000000"}; cases.append(("unknown colour", t))

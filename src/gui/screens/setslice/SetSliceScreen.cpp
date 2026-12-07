@@ -41,7 +41,7 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kPlot {232, 152, 944, 360};
-constexpr int kMaxSlices = base::kStepsPerPattern; // up to 64 slices (SLC-001)
+constexpr int kMaxSlices = base::kSlices; // up to 64 slices (SLC-001)
 constexpr std::int64_t kCoarseDetents = 128;       // PLY-002: a POSITION detent = frames / 128
 constexpr float kMaxExactFrames = 16777215.0f;     // 2^24 − 1 (v1's slice.start / slice.end span)
 

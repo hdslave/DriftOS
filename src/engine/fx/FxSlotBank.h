@@ -259,7 +259,7 @@ private:
     std::vector<std::uint8_t> insertGlide_;     // per insert type: the knobs whose lock ends glide (build())
     std::uint64_t gliding_ = 0;                 // bit s = slot s has a glide running
     int analogControlType_ = -1;
-    const ::fx::FxShell* analogController_ = nullptr;
+    int analogControllerSlot_ = -1;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;
     std::uint16_t midiMask_ = 0;
     std::uint32_t triggerFlash_ = 0;

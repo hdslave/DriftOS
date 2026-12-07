@@ -64,7 +64,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         {
             char buf[16]; // lint-ok: text buffer size
             std::snprintf(buf, sizeof buf, "\xC3\x97%d", c.retrigCount);
-            dl.text(cx, r.y + 18, Align::Centre, TextStyleId::Caption, c.kind == StepKind::Param ? p.text1 : p.onAccent,
+            dl.text(cx, r.y + 18, Align::Centre, TextStyleId::Caption, c.kind == StepKind::Param ? p.text1 : theme::trackLabelInk(p),
                     buf);
         }
         if ((m.outside >> (n - 1) & 1u) != 0) // POLYMETER: not in the track's loop

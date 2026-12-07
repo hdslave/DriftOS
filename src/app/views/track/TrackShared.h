@@ -50,8 +50,6 @@ struct Shared
     // The screen saver has blanked the screen (nothing drawn is seen: a plug-in's canvas need not render).
     bool screenBlank() const noexcept;
 
-    // SEQUENCE: the bar the step keys address (seq.showBar).
-    int shownBar = 0;
     // The effects' key layer (set by registerEffects): MOTION and LFO name FX knobs with it.
     const FxKeys* fx = nullptr;
 };

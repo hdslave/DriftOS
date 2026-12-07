@@ -160,8 +160,15 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                           cbor::encode(toCbor<model::Project, kScenesTag>(project))});
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
-            chunks.push_back({sceneChunkName(s), kSceneSchema,
-                              cbor::encode(toCbor(project.scenes[static_cast<std::size_t>(s)]))});
+        {
+            const auto& scene = project.scenes[static_cast<std::size_t>(s)];
+            // A four-bar scene keeps its original schema. Older builds open scenes with eight-bar data read-only.
+            const bool extended = std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const auto& pattern) {
+                constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
+                return pattern.hasSequenceAfter(kFourBarSteps);
+            });
+            chunks.push_back({sceneChunkName(s), extended ? kSceneSchema : 1, cbor::encode(toCbor(scene))});
+        }
 
     // A first save into a folder that does not exist yet (Projects/ on a new stick): create it, durably.
     if (const auto parent = bundle.parent_path(); ! parent.empty() && ! fs::is_directory(parent))

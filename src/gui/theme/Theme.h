@@ -1,7 +1,7 @@
 // The active theme: generated token constants (tools/gen/gen_theme.py <- resources/design/tokens.json and the app's
 // palettes in resources/design/app-tokens.json) plus the THEME choice and the motion helpers. Components reference
-// token names only (UID-050, UID-230); no colour, size or duration is written in a component. Dark and light are the
-// spec's palettes (UID-051, UID-017), HDSLAVE and SP-16 CLASSIC are the app's. The choice reaches every widget through
+// token names only (UID-050, UID-230); no colour, size or duration is written in a component. DARK is the spec's palette
+// (UID-051, UID-017); LIGHT, HDSLAVE and SP-16 CLASSIC use the app's palettes. The choice reaches every widget through
 // UiContext::palette, whose flags (Palette::classic, Palette::hdslave) select the geometry a skin draws. Ported from
 // v1 ui/theme/Theme.h.
 #pragma once
@@ -20,7 +20,7 @@ namespace tk = ::gui::tokens;
 
 inline const tk::Palette& palette(bool dark = true) noexcept
 {
-    return dark ? tk::dark : tk::light;
+    return dark ? tk::dark : tk::lightContrast;
 }
 
 inline const tk::Palette& palette(Skin skin) noexcept
@@ -28,7 +28,7 @@ inline const tk::Palette& palette(Skin skin) noexcept
     switch (skin)
     {
     case Skin::Light:
-        return tk::light;
+        return tk::lightContrast;
     case Skin::Hdslave:
         return tk::hdslave;
     case Skin::Classic:
@@ -36,6 +36,12 @@ inline const tk::Palette& palette(Skin skin) noexcept
     default:
         return tk::dark;
     }
+}
+
+// LIGHT uses dark lettering on pastel track plates, and white on their dark (empty) variants.
+inline std::uint32_t trackLabelInk(const tk::Palette& p, bool dim = false) noexcept
+{
+    return (dim != p.outlined) ? p.text1 : p.onAccent;
 }
 
 inline const tk::TextStyle& textStyle(TextStyleId id) noexcept
@@ -54,12 +60,12 @@ inline std::uint32_t trackColour(int track1Based, bool dim = false) noexcept
     return dim ? t.dim : t.base;
 }
 
-// The track colour as the palette draws it: the token colours (above) in the spec's palettes; in the Classic geometry
-// saturated strips for the same sixteen pad assignments, HDSLAVE's own sixteen inks in its skin. In pad order, each dim
+// The track colour as the palette draws it: token colours (above) in DARK and LIGHT, independent of geometry;
+// in SP-16 CLASSIC saturated strips for the same sixteen pad assignments, HDSLAVE's own sixteen inks in its skin. In pad order, each dim
 // variant at half brightness; the alpha follows the palette's (a faded screen).
 inline std::uint32_t trackColour(const tk::Palette& p, int track1Based, bool dim = false) noexcept
 {
-    if (! p.classic)
+    if (! p.customTrackColours)
         return trackColour(track1Based, dim);
     static constexpr std::uint32_t classicColours[] = {0xf04a3a, 0xf2672b, 0xf5822a, 0xf8a82c, 0xf6cd36, 0xe8e64b,
                                                        0xaeed4a, 0x60e05a, 0x24db98, 0x22ced7, 0x329eef, 0x657bef,

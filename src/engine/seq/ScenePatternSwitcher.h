@@ -32,7 +32,7 @@
 //     anchors the pass at PPQ 0; Continue keeps the pass phase; a locate backwards steps back whole passes.
 //
 // Mute latch (freesp16): the UI arms per-track mutes / unmutes (setMuteArm, bridge::MuteArmMsg); they land at the end of
-// the playing pass, whatever the pattern length (4–64 steps), or at an earlier queued switch (PATTERN QUANTIZE STEP /
+// the playing pass, whatever the pattern length (4–128 steps), or at an earlier queued switch (PATTERN QUANTIZE STEP /
 // BEAT / BAR, a chain step), in the scene that plays from that frame. SwitchResult::latched carries them (the engine
 // sets the mixer strips' mute at r.frame, the 128-sample mute ramp starts there) and process() pushes EngineEvent
 // MuteLatch (kLatchLanded) so the message thread writes the same mutes into the model. Arming while
@@ -134,7 +134,7 @@ public:
     void setContinue(bool) noexcept;                              // SCN-025: false = RESTART (default)
     void setSceneBpm(int scene, float bpmOrZero) noexcept;        // SCN-004: 0 = the scene has no BPM
     void setFollowSceneBpm(bool) noexcept;                        // policy APPLY (ASK / IGNORE: false)
-    void setPatternLength(int scene, int pattern, int steps) noexcept; // 1–64 (the UI enforces 4–64)
+    void setPatternLength(int scene, int pattern, int steps) noexcept; // 1–128 (the UI enforces 4–128)
     void setPatternMuteSolo(int scene, int pattern, std::uint16_t mute, std::uint16_t solo) noexcept; // SCN-011/012
     void armMute(int track, int action) noexcept; // mute latch: a kMuteArm* action for track 0–15
     void setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute, bool toPattern = false) noexcept;

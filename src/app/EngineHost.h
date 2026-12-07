@@ -42,7 +42,7 @@ public:
     };
     // The engine is prepared for `outputChannels` / `inputChannels` device channels (the topology).
     EngineHost(int outputChannels, int inputChannels, double rate, ChannelMap map = ChannelMap::Desktop,
-               int externalLoopLatency = 0);
+               int loopLatencyFrames = 0);
     ~EngineHost() override;
 
     engine::Engine& engine() noexcept { return *engine_; }

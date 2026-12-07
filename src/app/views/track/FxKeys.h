@@ -46,7 +46,7 @@ public:
     int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
     unsigned lockEnds(std::string_view key) const override;
     void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
-    void setLockEnds(std::string_view key, std::uint16_t scope, std::uint64_t steps, int mode) override;
+    void setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode) override;
     // An insert knob of the track the engine reports (its selected one) in the current scene: the value its effect
     // hears now (UiFeed::fxInserts). Read from the engine's feed at most every kLivePollMs, and only when asked (a knob
     // or column on screen asks); liveSerial() counts the changes seen, liveSerialOf() those of a key's insert unit.

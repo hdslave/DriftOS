@@ -4,6 +4,8 @@
 // hit testing, and coordinate-to-parameter inversion stay locked to the exact same pixel grid.
 #pragma once
 
+#include "base/StepMask.h"
+
 #include "base/FxSlot.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
@@ -73,7 +75,7 @@ struct EqDrag
     int pattern = -1;
     int track = -1;
     std::string_view effect{};
-    std::uint64_t heldSteps = 0;
+    base::StepMask heldSteps = 0;
     std::uint64_t gesture = 0; // monotonic nonzero id for this drag session (coalesces multi-axis step locks)
     std::uint32_t popupSerial = 0;
     bool hasGain = true;
@@ -87,7 +89,7 @@ struct EqDrag
     void end() noexcept { *this = {}; }
 
     bool matches(base::FxSlot curSlot, int curScene, int curPattern, int curTrack, std::string_view curEffect,
-                 std::uint64_t curHeldSteps, std::uint32_t curPopupSerial) const noexcept
+                 base::StepMask curHeldSteps, std::uint32_t curPopupSerial) const noexcept
     {
         return active() && curSlot == slot && curScene == scene && curPattern == pattern && curTrack == track &&
                curEffect == effect && curHeldSteps == heldSteps && curPopupSerial == popupSerial;
@@ -109,7 +111,7 @@ struct EqDrag
     }
 
     void start(RectF zone, int hitBand, base::FxSlot curSlot, int curScene, int curPattern, int curTrack,
-               std::string_view curEffect, std::uint64_t curHeldSteps, std::uint32_t curPopupSerial, bool bandGain,
+               std::string_view curEffect, base::StepMask curHeldSteps, std::uint32_t curPopupSerial, bool bandGain,
                std::string_view fKey, std::string_view gKey, std::string_view oKey, float freqVal01, float gainVal01,
                float outDb, float x, float y) noexcept;
 

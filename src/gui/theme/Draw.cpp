@@ -26,7 +26,10 @@ void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
     // Both inks fade with the screen: mix their colours and keep the panel's transition alpha.
     const auto fill =
         p.hdslave ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
-    dl.fill(r, fill, radius);
+    if (p.outlined)
+        controlFace(dl, p, r, fill, radius);
+    else
+        dl.fill(r, fill, radius);
 }
 
 void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)

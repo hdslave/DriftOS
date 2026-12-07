@@ -13,7 +13,7 @@ using Kind = ColumnSpec::Kind;
 constexpr std::string_view kNumbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
                                          "9", "10", "11", "12", "13", "14", "15", "16"};
 constexpr std::string_view kTrackMode[] = {"CURRENT", "ALL"};
-constexpr std::string_view kBarLength[] = {"1 Bar", "2 Bars", "3 Bars", "4 Bars"};
+constexpr std::string_view kBarLength[] = {"1 Bar", "2 Bars", "3 Bars", "4 Bars", "5 Bars", "6 Bars", "7 Bars", "8 Bars"};
 struct Labels
 {
     std::span<const std::string_view> numbers {kNumbers}, trackMode {kTrackMode}, barLength {kBarLength};

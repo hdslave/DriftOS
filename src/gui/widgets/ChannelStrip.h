@@ -10,6 +10,7 @@
 // RECORD's M badge (MotionBadge.h) over the meter's foot.
 #pragma once
 
+#include "gui/core/Layout.h"
 #include "gui/core/Widget.h"
 #include "gui/core/Feeds.h"
 
@@ -84,7 +85,9 @@ public:
             return {rect(t), muteRect(t), soloRect(t), meterRect(t, hold)};
         constexpr float pitch = 57.6f, w = pitch - 1.6f;
         const float x = 219.2f + pitch * (t - 1);
-        return {{x, 168, w, 452.8f}, {x, 574.4f, w, 46.4f}, {}, {x, hold ? 284.8f : 262.4f, w, hold ? 286.4f : 308.8f}};
+        constexpr float bottom = layout::stripY - 3.2f, muteTop = bottom - 46.4f;
+        const float meterTop = hold ? 284.8f : 262.4f;
+        return {{x, 168, w, bottom - 168}, {x, muteTop, w, 46.4f}, {}, {x, meterTop, w, muteTop - 3.2f - meterTop}};
     }
     // The Classic strip's meter well (Meter::drawClassicMixerBars): 28 pixels of the strip's 35 on the 800-wide panel,
     // so it cannot stand in the strip's middle and keep sharp edges. Its middle is the strip's axis: the rings, the

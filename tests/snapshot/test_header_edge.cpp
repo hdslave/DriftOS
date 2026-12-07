@@ -1,6 +1,6 @@
 // The Classic geometry's left edge (ScreenSpec::classicLayout): the breadcrumb and the header's first key start where
 // the screen's body does: 29 lpx in on HOME, TRACK SETTING and the wide MIXER (the stock display's places), at the
-// 16 lpx margin on every other screen. The key's touch area is its face. DARK and LIGHT keep the margin everywhere.
+// 16 lpx margin on every other screen. The key's touch area is its face. DARK and LIGHT use the Classic header only on MIXER.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
@@ -107,4 +107,26 @@ TEST_CASE("snapshot.header: the Classic header starts at the body's left edge", 
             tap(fx, 20, keyMidY);
             CHECK(fx.shell->current().id == "project");
         }
+}
+
+
+TEST_CASE("snapshot.header: DARK and LIGHT use the wide header and matching touch regions only on MIXER",
+          "[snapshot][wide-mixer]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = GENERATE(gui::theme::Skin::Light, gui::theme::Skin::Dark);
+    for (const bool onRelease : {false, true})
+    {
+        fx.values.set("ui.touchRelease", 0, onRelease ? 1.0f : 0.0f);
+        fx.shell->home();
+        CHECK(edges(fx.settle(), gui::layout::ctlY).key == gui::layout::slotA.x);
+        REQUIRE(fx.shell->open("mixer"));
+        const auto e = edges(fx.settle(), 58);
+        CHECK(e.crumb == 29);
+        CHECK(e.key == 29);
+        tap(fx, 20, 97);
+        CHECK(fx.shell->current().id == "mixer");
+        tap(fx, 40, 97);
+        CHECK(fx.shell->current().id == "project");
+    }
 }

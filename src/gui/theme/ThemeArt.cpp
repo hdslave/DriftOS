@@ -39,7 +39,7 @@ static_assert(std::endian::native == std::endian::little, "the backdrop's words 
 constexpr int kPanelW = 800, kPanelH = 480;     // the canvas at the unit's 0.625
 constexpr float kPanelScale = 800.0f / 1280.0f; // lint-ok: canvas lpx → panel pixels
 constexpr int kPrintW = 800, kPrintH = 160, kPrintMiddle = 43;
-constexpr int kWashW = 800, kWashH = 90;
+constexpr int kWashW = kPanelW, kWashH = static_cast<int>(tk::sizeKnobStrip * kPanelScale);
 
 // A colour ramp: stops at positions 0..1, straight interpolation between them.
 struct Stop

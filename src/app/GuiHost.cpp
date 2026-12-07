@@ -268,6 +268,7 @@ bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)
 bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
 {
     auto& state = shell_->state();
+    const bool wasPlaying = state.playing;
     engine::UiFeed feed {};
     const bool live = engine_ != nullptr;
     if (live)
@@ -300,14 +301,14 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     if (blank && blanked_)
         return false;
     const bool unblank = ! blank && blanked_;
-    const bool moving = live && feed.playing;
+    const bool moving = live && (feed.playing || wasPlaying); // draw the frame that clears playback
     // Count opportunities before the dirty check. A delayed UI loop cannot skip pixels to catch up.
     const auto scrollTick = textScrollCadence_.atFrame(visibleFrame_);
     if (! blank)
         ++visibleFrame_;
     // A completed scan can resolve a HOME plug-in name while the display is idle.
     if (! blank && ! unblank && pluginScan == drawnPluginScan_ && ! shell_->dirty(nowMs, scrollTick) && ! moving &&
-        ! input && ! shell_->feeds().meterUpdatePending() && drawn_ > 0)
+        ! input && drawn_ > 0)
         return false;
     std::string error;
     if (! ensureRenderer(surface, error))
@@ -336,6 +337,11 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         drawnPluginScan_ = pluginScan;
     ++drawn_;
     return true;
+}
+
+bool GuiHost::canIdle() const noexcept
+{
+    return ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
 }
 
 bool GuiHost::writeScreenshot(const std::string& path) const // rt-ok: message thread, on request

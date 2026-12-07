@@ -194,9 +194,12 @@ public:
             const float speed = source.get("lfo.speed", scope);
             if (state.stepHeld > 0)
             {
-                for (auto steps = state.heldPatternSteps(); steps != 0; steps &= steps - 1)
+                const auto steps = state.heldPatternSteps();
+                for (int i = 0; i < base::kStepsPerPattern; ++i)
                 {
-                    const int step = std::countr_zero(steps) + 1;
+                    if (! steps[i])
+                        continue;
+                    const int step = i + 1;
                     float locked = speed;
                     source.lockOf("lfo.speed", scope, step, locked);
                     source.setLock("lfo.speed", scope, step, stepSpeed(locked));

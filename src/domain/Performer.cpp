@@ -34,8 +34,7 @@ static_assert(static_cast<int>(PadMode::Scale) == static_cast<int>(engine::notes
               static_cast<int>(PadMode::Slice) == static_cast<int>(engine::notes::PadMode::Slice));
 
 constexpr std::string_view kRecordLabel = "RECORD"; // edit::CommandGroup's recording-pass label
-// The panel's range: 4 steps to 4 bars (manual A p.83, the correction of p.10: "a minimum of 4 steps", not 8; SCN-011).
-// Files hold 1–64.
+// The panel range is 4 steps through eight bars. Native files may hold 1–128 steps.
 constexpr int kMinLength = 4, kMaxLength = base::kStepsPerPattern;
 
 int wrap(int v, int n) noexcept { return ((v % n) + n) % n; }
@@ -567,11 +566,27 @@ bool Performer::setPatternLength(int scene, int pattern, int steps)
     if (src.length == n)
         return false;
     auto copy = std::make_unique<model::Pattern>(src);
-    // Longer: the new bars repeat the pattern so far, as the panel's length mode does (SCN-011).
-    if (n > src.length && src.length > 0)
+    // The added steps repeat the active pattern, including the locks attached to each step.
+    const int length = src.length;
+    if (n > length && length > 0)
+    {
         for (auto& cells : copy->cells)
-            for (int s = src.length; s < n; ++s)
-                cells[static_cast<std::size_t>(s)] = cells[static_cast<std::size_t>(s % src.length)];
+            for (int s = length; s < n; ++s)
+                cells[static_cast<std::size_t>(s)] = cells[static_cast<std::size_t>(s % length)];
+
+        // Keep the original prefix and any stored locks beyond the new end. Replace the filled span in step order.
+        const auto prefixEnd = std::ranges::lower_bound(src.locks, length, {}, &model::StepLock::step);
+        const auto tail = std::ranges::lower_bound(src.locks, n, {}, &model::StepLock::step);
+        copy->locks.resize(static_cast<std::size_t>(prefixEnd - src.locks.begin()));
+        for (int first = length; first < n; first += length)
+            for (auto lock = src.locks.begin(); lock != prefixEnd && first + lock->step < n; ++lock)
+            {
+                auto repeated = *lock;
+                repeated.step = static_cast<std::uint8_t>(first + lock->step);
+                copy->locks.push_back(repeated);
+            }
+        copy->locks.insert(copy->locks.end(), tail, src.locks.end());
+    }
     copy->length = n;
     bus_.execute(edit::makeExchange("PATTERN LENGTH", edit::patternSlot(sceneOf(scene), patternOf(pattern)), std::move(copy)));
     return true;

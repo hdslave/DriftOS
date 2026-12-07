@@ -13,6 +13,7 @@
 #include "domain/FxEdits.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "fx/EffectRegistryOrder.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
@@ -116,7 +117,6 @@ TEST_CASE("track area: SEQUENCE view and commands edit the current pattern", "[a
     CHECK_FALSE(a.cmd("seq.confirmClear", 0, 0, 0b110)); // nothing left to clear: the screen's toast
     REQUIRE(a.bus.undo());
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].trig == model::Trig::Full);
-    CHECK(a.cmd("seq.showBar", 2));
     CHECK(a.cmd("seq.triggerType", 1));
 }
 
@@ -1156,9 +1156,19 @@ TEST_CASE("track area: the analog filter controller shows its knobs without comp
 {
     edit::CommandBus bus;
     REQUIRE(domain::selectFxType(bus, 0, 0, 0, model::EffectType::AnalogFilterControl));
-    app::GuiHost guiHost {bus, nullptr, ""};
+    REQUIRE(domain::selectFxType(bus, 1, 0, 0, model::EffectType::AnalogFilterControl));
+    app::EngineHost host(2, 0, 44100.0);
+    auto& engine = host.engine();
+    const int type = fx::typeIndexOf(engine.fx().types(fx::SlotKind::Insert), "afsControl");
+    REQUIRE(type >= 0);
+    engine.setFxType(0, 0, type);
+    engine.setFxType(0, 1, type);
+    engine::AudioIO period {};
+    period.frames = engine::kBlockFrames;
+    engine.process(period);
+    app::GuiHost guiHost {bus, &host, ""};
     auto& shell = guiHost.shell();
-    REQUIRE(shell.open("track.fx1"));
+    REQUIRE(shell.open("track.fx2"));
     gui::DrawList draw;
     shell.frame(draw, 1000);
     draw.clear();
@@ -1172,8 +1182,16 @@ TEST_CASE("track area: the analog filter controller shows its knobs without comp
     CHECK(drew("HP CUTOFF"));
     CHECK(drew("DRIVE"));
     CHECK(drew("ACTIVE"));
+    CHECK(drew("CONTROLLED BY TRACK 1 · FX1"));
     CHECK_FALSE(drew("TRANSFER"));
     CHECK_FALSE(drew("GR"));
+
+    engine.setFxBypass(0, 0, true);
+    engine.process(period);
+    draw.clear();
+    shell.frame(draw, 3000);
+    CHECK(drew("NO ANALOG LOOP"));
+    CHECK_FALSE(drew("CONTROLLED BY TRACK 1 · FX1"));
 }
 
 TEST_CASE("track area: BROWSE dispatches Trash for the selected file and refreshes the list", "[app][track]")

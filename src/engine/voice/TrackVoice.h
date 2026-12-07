@@ -115,7 +115,7 @@ public:
     // ---- state ----
     bool active() const noexcept // anything sounding
     {
-        return main_.active || tail_.active || cut_.active || stretch_.tailActive() || resynth_.tailActive();
+        return main_.active || tail_.head.active || cut_.head.active || stretch_.tailActive() || resynth_.tailActive();
     }
     bool hasPendingEvents() const noexcept { return numEvents_ != 0 || deferred_; }
     bool mainActive() const noexcept { return main_.active; }
@@ -154,7 +154,21 @@ private:
     InterpolatorKind quality_ = InterpolatorKind::Hermite4;
     const SampleBuffer* sample_ = nullptr; // the track's buffer (one reference)
 
-    Head main_, tail_, cut_;
+    struct ScratchFade
+    {
+        std::array<float, 2> from {};
+        int remaining = 0;
+        void start(const std::array<float, 2>& sample) noexcept;
+        void apply(float* const out[2], int frames) noexcept;
+    };
+    struct Tail
+    {
+        Head head;
+        dsp::stretch::ScratchScrubber scrubber;
+        ScratchFade scratchFade;
+    };
+    Head main_;
+    Tail tail_, cut_;
     PlaybackParams note_ {};  // the sounding note's parameters (with its locks)
     std::array<float, static_cast<int>(ModSource::Count)> mod_ {};
     mod::ModValue pitchModulation_ {};
@@ -172,11 +186,10 @@ private:
         float position = 0;
         bool active = false, contact = false, hold = false, direct = false;
     } scratchInput_;
-    std::array<float, 2> lastMainSample_ {}, scratchFadeFrom_ {};
-    int scratchFadeLeft_ = 0;
+    std::array<float, 2> lastMainSample_ {};
+    ScratchFade scratchFade_;
     bool resumeStretch_ = false;
     void updateScratch() noexcept;
-    void fadeScratchTransition() noexcept;
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget

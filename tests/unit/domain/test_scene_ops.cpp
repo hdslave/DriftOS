@@ -152,7 +152,7 @@ TEST_CASE("scenes: step ranges wrap at the pattern length (EDT-005)")
     const auto original = bus.project();
     Clipboard clip;
     REQUIRE(clip.copySteps(bus.project(), 0, 0, 2, 4, 4)); // steps 5–8 of track 3: a trigger and a lock on step 5
-    CHECK_FALSE(clip.copySteps(bus.project(), 0, 0, 2, 62, 4)); // past the matrix
+    CHECK_FALSE(clip.copySteps(bus.project(), 0, 0, 2, base::kStepsPerPattern - 2, 4)); // past the matrix
     REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 0, 5, 14))); // onto track 6 from step 15: wraps to 15, 16, 1, 2
     const auto& p = pattern(bus, 0, 0);
     CHECK(p.cells[5][14].trig == model::Trig::Full);
@@ -175,6 +175,31 @@ TEST_CASE("scenes: step ranges wrap at the pattern length (EDT-005)")
     REQUIRE(run(bus, clip.pasteSteps(bus.project(), 1, 0, -1, 8)));
     CHECK(pattern(bus, 1, 0).cells[2][8].trig == model::Trig::Full);
     CHECK(pattern(bus, 1, 0).cells[2][20].trig == model::Trig::Full); // step 13 → 21, beyond the length, kept
+}
+
+TEST_CASE("scenes: an oversized paste wraps in the four- or eight-bar sequence grid")
+{
+    const int grid = GENERATE(64, 128);
+    const int destinationLength = grid - 32;
+    constexpr int first = base::kStepsPerBar;
+    auto project = model::newProject();
+    auto& source = project->scenes[0].patterns[0];
+    source.length = grid;
+    source.cells[0][grid - first].trig = model::Trig::Full;
+    source.setLock({static_cast<std::uint8_t>(grid - first), 0, model::LockSlot::Volume, 30.0});
+    project->scenes[0].patterns[1].length = destinationLength;
+    edit::CommandBus bus(std::move(project));
+
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 0, 0, grid));
+    REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 1, 0, first)));
+    const auto& pasted = pattern(bus, 0, 1);
+    CHECK(pasted.length == destinationLength);
+    CHECK(pasted.cells[0][0].trig == model::Trig::Full);
+    CHECK(pasted.cells[0][64].empty());
+    const auto* lock = pasted.lock(0, 0, model::LockSlot::Volume);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == 30.0);
 }
 
 TEST_CASE("scenes: tracks with and without their sequence, the pool check")

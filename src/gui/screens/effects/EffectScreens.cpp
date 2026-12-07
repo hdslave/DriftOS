@@ -225,6 +225,8 @@ public:
             return true; // a knob's live value moved (polled while this page is shown)
         const auto* v = view();
         const auto* pv = pluginView();
+        if (key_.effect == "afsControl" && fxSlotOf(v, slot_).status != paintedStatus_.view())
+            return true;
         return (v != nullptr ? v->changes : 0) != key_.changes ||
                (pv != nullptr ? pv->changes : 0) != key_.pluginChanges;
     }
@@ -797,9 +799,14 @@ private:
 
     void paintVisual(DrawList& dl, const UiContext& ctx) const
     {
-        if (! visual_)
-            return;
         const auto& sv = slot();
+        if (! visual_)
+        {
+            paintedStatus_.set(sv.status);
+            if (! sv.status.empty())
+                dl.text(40, kOptionY + 30, Align::Left, TextStyleId::Body, ctx.palette.text2, sv.status);
+            return;
+        }
         const auto& st = host_->state();
         const auto opts = currentOptions();
         if (eqDrag_.active())
@@ -1062,7 +1069,7 @@ private:
             const auto steps = st.heldPatternSteps();
             const bool fLock = fSpec->lockable;
             const bool gLock = gSpec != nullptr && gSpec->lockable;
-            if ((! fLock && ! gLock) || steps == 0)
+            if ((! fLock && ! gLock) || steps.none())
                 return true;
             const bool fChanged = fLock && nf != curF;
             const bool gChanged = gLock && ng != curG;
@@ -1072,9 +1079,11 @@ private:
             auto& vals = host_->values();
             std::array<ParamSource::LockEdit, base::kStepsPerPattern * 2> edits{};
             std::size_t count = 0;
-            for (auto mask = steps; mask != 0; mask &= mask - 1)
+            for (int s = 0; s < base::kStepsPerPattern; ++s)
             {
-                const int step = std::countr_zero(mask) + 1;
+                if (! steps[s])
+                    continue;
+                const int step = s + 1;
                 if (fChanged)
                     edits[count++] = {fKey, step, nf};
                 if (gChanged)
@@ -1309,6 +1318,7 @@ private:
     mutable bool wasPlaying_ = false;
     mutable std::size_t stripIndex_ = 0;
     mutable FixedText<40> caption_, mixText_, pageText_;
+    mutable FixedText<48> paintedStatus_;
     mutable std::array<char, 128> titleText_{};
     mutable std::uint64_t paintedSerial_ = 0;
     mutable bool liveShown_ = false;      // a knob of this page has a live value (the engine reports it)

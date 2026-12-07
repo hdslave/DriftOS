@@ -14,8 +14,9 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     if (m.header)
     {
         dl.fill(r, p.surface3);
-        dl.text(r.x + tk::space[4], CapMid{cy}, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Caption,
-                p.classic ? p.text1 : p.text2, m.label);
+        const auto style = p.classic ? TextStyleId::Value : TextStyleId::Caption;
+        dl.text(r.x + tk::space[4], CapMid{cy}, Align::Left, style, p.classic ? p.text1 : p.text2, m.label,
+                labelSpacing(ctx.measure, style, m.label, r.w - 2 * tk::space[4]).tracking);
         return;
     }
     dl.fill(r, m.zebra % 2 == 0 ? p.surface2 : p.surface1);

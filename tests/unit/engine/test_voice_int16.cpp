@@ -335,3 +335,21 @@ TEST_CASE("voice: scratching past the end of a slice does not hold a DC level", 
     CHECK(scrubber.positionFrames() == 2999);
     CHECK(std::all_of(left.begin(), left.end(), [](float x) { return x == 0; }));
 }
+
+TEST_CASE("voice: retriggering a stationary scratch keeps both outgoing tails silent", "[voice][scratch-retrigger]")
+{
+    const TestBuffer sample(std::vector<float>(8192, 0.5f), std::vector<float>(8192, -0.25f));
+    TrackVoice voice;
+    voice.prepare(kRate, kBlockFrames);
+    voice.setSample(sample.get());
+    const auto signal = run(voice, 6, [&](int block) {
+        voice.setScratch(block > 0, 0.5f, true, true, false);
+        if (block == 0 || block == 3 || block == 4)
+            voice.start(playback(), 0.0f, block == 3 ? 17 : 0, 1.0f);
+    });
+    REQUIRE(signal.mainL[kBlockFrames - 1] == 0.5f);
+    CHECK(signal.mainL[3 * kBlockFrames + 16] == 0.0f);
+    const auto silent = [](float x) { return x == 0.0f; };
+    CHECK(std::all_of(signal.tailL.begin(), signal.tailL.end(), silent));
+    CHECK(std::all_of(signal.tailR.begin(), signal.tailR.end(), silent));
+}

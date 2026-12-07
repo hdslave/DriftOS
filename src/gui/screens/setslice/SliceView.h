@@ -24,6 +24,6 @@ struct SliceView
     int lastPadSlice = -1;                 // the slice a pad hit last played (SLICE mode), −1 none
     std::uint64_t hitSerial = 0;           // a new hit selects its slice
     std::uint64_t colourOverrides = 0;     // bit k: slice k has a manual colour
-    std::array<std::int8_t, base::kStepsPerPattern> colours {}; // resolved LED palette indices
+    std::array<std::int8_t, base::kSlices> colours {}; // resolved LED palette indices
 };
 } // namespace gui::screens

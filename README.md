@@ -37,7 +37,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside freesp16's DARK and LIGHT ([below](#themes)).
+- **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in FX1,
   FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3
@@ -50,7 +50,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   **HP CUTOFF**, **DRIVE** and **ACTIVE**. Select any of the three on that track’s LFO destination page, or hold
   steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
   priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
-  settings. Bypassing or removing all controllers returns the filter to those settings.
+  settings. Bypassing or removing all controllers returns the filter to those settings. The FX page shows which
+  insert controls the board and flags a missing send/return loop.
 - **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in FX1, FX2, FX3, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
 - **PING PONG DELAY** is available in FX1, FX2, FX3, SEND and MASTER. Its repeats alternate stereo sides in
@@ -105,6 +106,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   undoes as one. Recording into a lane that is OFF turns it ON; with UTILITY › PLAYBACK › SEQUENCE › REC INTO OFF
   LANE at LEAVE OFF it stays OFF and keeps what you recorded for when you turn it ON. A new TRACK TYPE drops the
   track's lanes in that scene.
+- **Eight-bar sequencer.** Patterns can run for up to 128 steps. BAR 1–4 selects bars 1–4, and SHIFT + BAR 1–4 selects
+  bars 5–8. The numbered indicators show bars 1–4 and the lights inside the buttons show bars 5–8. The edit bar lights
+  steadily and the playing bar flashes. Press the same bar again to follow playback. In LENGTH mode (SHIFT + PATTERN),
+  use the same buttons to set the pattern length. Increasing LENGTH fills the added space by repeating the current
+  pattern's steps and their parameter locks. Native projects save all eight bars. Stock exports include the first four
+  and report any omitted sequence data.
 - **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
@@ -310,10 +317,22 @@ UTILITY › DISPLAY › THEME offers four looks:
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
   as the backdrop.
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
-- **DARK** and **LIGHT**: freesp16's own themes. A theme saved before stays as it was.
+- **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
+- **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
+  Its Mixer shares the HDSLAVE and SP-16 CLASSIC layout, with dimmed channels in solo view.
 
-In the HDSLAVE and SP-16 CLASSIC Mixers, tap a track number to mute it. Hold the number or tap it with
-**SHIFT** to solo it.
+Previously saved theme selections are kept.
+
+In all four themes, tap a Mixer track number to mute it. Hold the number or tap it with
+**SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
+
+| Light Mixer (normal playback) | Light Mixer (solo view) |
+| --- | --- |
+| ![Light Mixer during playback](.github/screenshots/light-mixer.png) | ![Light Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/light-mixer-solo.png) |
+
+| Dark Mixer (normal playback) | Dark Mixer (solo view) |
+| --- | --- |
+| ![Dark Mixer during playback](.github/screenshots/dark-mixer.png) | ![Dark Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/dark-mixer-solo.png) |
 
 The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 
@@ -433,8 +452,9 @@ samples. The manifest distinguishes evicted pre-trigger history and recorder ove
 faults. Leaving the setting unset disables PCM capture.
 
 On the native SP-16 display, the UI checks for updates at 12 Hz after a quiet half-second.
-The panel, touch screen and touch strip wake it immediately. Held controls, playback and scheduled text scrolling
-keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle comparison.
+The panel, touch screen and touch strip wake it immediately. Held controls, playback, animated panel lamps and
+visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
+comparison.
 
 ## Install CLAP plug-ins
 
@@ -484,9 +504,20 @@ they were.
 
 The same app runs natively on Linux x86-64 in an 800 × 480 window, with ALSA audio (PipeWire and PulseAudio work
 through `default`), the computer keyboard laid out like the panel and the mouse as the touch screen. See the
-[Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings. For an external analog
-filter whose send and return stay connected, set `afs_loop_latency_frames` to its measured round-trip lag in
-44.1 kHz engine frames to crossfade when toggling ACTIVE.
+[Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings.
+
+### Analog filter switching
+
+On the SP-16, open the low-pass cutoff, turn down resonance and high-pass cutoff, and leave **ACTIVE** on.
+Run **MEASURE** under **MIXER › ANALOG FILTER SETTING › PROCESSOR › EXTERNAL**. The measurement briefly
+interrupts the filter's audio. A successful measurement enables primed ACTIVE crossfades at the same route
+for the current audio session. Route changes use the short fade and let the new route fill the loop before
+its return is heard. Other mixer paths stay at their usual latency.
+Very short ACTIVE pulses can end before the loop finishes priming.
+
+For a fixed external loop or to override the session measurement, set `afs_loop_latency_frames` to the device's
+round-trip lag in 44.1 kHz frames. If using the mixer's MEASURE readout for this setting, subtract 64 frames for
+the input block the engine adds itself.
 
 ## Build
 

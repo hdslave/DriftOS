@@ -55,7 +55,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, double a, double 
         {
             // FOLLOW ACTIONS: the source pattern's steps and loop for this track, the playing pattern's RESET.
             const PatternData* sp = installed(w.scene, src_[ti] - 1);
-            if (sp == nullptr || sp->triggerMask[ti] == 0)
+            if (sp == nullptr || sp->triggerMask[ti].none())
                 continue;
             auto g = sp->grids[ti];
             g.period = tl::resetQuarters(pd.reset, pd.length);
@@ -65,7 +65,7 @@ void Sequencer::emitOwn(const Where& w, const PatternData& pd, double a, double 
                      false, mfxOff(w.scene, src_[ti] - 1, t), router, frameEnd);
             continue;
         }
-        if ((pd.ownGridMask >> t & 1u) == 0 || pd.triggerMask[ti] == 0)
+        if ((pd.ownGridMask >> t & 1u) == 0 || pd.triggerMask[ti].none())
             continue;
         const auto& g = pd.grids[ti];
         const auto seg = segmentsOf(g, pd.reset, w.start, w.origin);
@@ -111,7 +111,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         for (long long k = kLo; k < kHi; ++k)
         {
             const int s = g.stepOf(k);
-            if ((pd.triggerMask[ti] >> s & 1u) == 0)
+            if (! pd.triggerMask[ti][s])
                 continue;
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
