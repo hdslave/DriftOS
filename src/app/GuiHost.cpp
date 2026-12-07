@@ -307,7 +307,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         ++visibleFrame_;
     // A completed scan can resolve a HOME plug-in name while the display is idle.
     if (! blank && ! unblank && pluginScan == drawnPluginScan_ && ! shell_->dirty(nowMs, scrollTick) && ! moving &&
-        ! input && drawn_ > 0)
+        ! input && ! shell_->feeds().meterUpdatePending() && drawn_ > 0)
         return false;
     std::string error;
     if (! ensureRenderer(surface, error))

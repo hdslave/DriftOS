@@ -30,6 +30,36 @@ std::unique_ptr<linux_x11::X11Window> openTestWindow(int width = 160, int height
     auto w = linux_x11::X11Window::open(o);
     return w ? std::move(w.value()) : nullptr;
 }
+
+class GeometrySurface final : public hal::RenderSurface
+{
+public:
+    GeometrySurface(hal::RenderSurface& surface, std::string_view path)
+        : surface_(surface), api_(*surface.gles())
+    {
+        if (path == "indexed-client")
+            api_.genBuffers = nullptr;
+        if (path == "triangles")
+            api_.drawElements = nullptr;
+        if (path == "upload-error")
+        {
+            nativeUpload_ = api_.bufferSubData;
+            api_.bufferSubData = [](unsigned target, std::ptrdiff_t, std::ptrdiff_t size, const void* vertices)
+            {
+                nativeUpload_(target, -1, size, vertices); // Mesa returns GL_INVALID_VALUE.
+            };
+        }
+    }
+    hal::RenderBackend backend() const noexcept override { return surface_.backend(); }
+    hal::Size size() const noexcept override { return surface_.size(); }
+    bool makeCurrent() noexcept override { return surface_.makeCurrent(); }
+    const hal::Gles2Api* gles() const noexcept override { return &api_; }
+    void present(std::span<const hal::Rect> damage) override { surface_.present(damage); }
+private:
+    hal::RenderSurface& surface_;
+    hal::Gles2Api api_;
+    static inline thread_local decltype(hal::Gles2Api::bufferSubData) nativeUpload_ = nullptr;
+};
 } // namespace
 
 TEST_CASE("x11 soft surface presents")
@@ -121,6 +151,43 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     // Nothing changed: neither drawn nor presented.
     REQUIRE(gles->render(dl, t));
     REQUIRE(t.damagedPixels == 0);
+}
+
+TEST_CASE("gles2 indexed quads keep their order across index ranges and buffer rotations")
+{
+    const std::string_view path = GENERATE("indexed-vbo", "indexed-client", "triangles", "upload-error");
+    auto window = openTestWindow(800, 480);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    GeometrySurface s(*surface.value(), path);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, rendertest::atlas(0.625f), error);
+    INFO(error);
+    REQUIRE(renderer);
+    if (path == "triangles")
+        CHECK(renderer->describe().find("indexed-") == std::string::npos);
+    else
+        CHECK(renderer->describe().find(path == "upload-error" ? "indexed-vbo" : path) != std::string::npos);
+    renderer->setDamageTracking(false);
+    for (const auto colour : {0xff806040u, 0xff204060u, 0xff604020u, 0xff406080u})
+    {
+        gui::DrawList list;
+        list.fill({0, 0, 1280, 768}, 0xff000000u);
+        for (int i = 0; i < 4100; ++i)
+            list.fill({0, 0, 4, 4}, 0xff404040u);
+        list.fill({160, 160, 64, 64}, colour);
+        gui::FrameTiming timing;
+        REQUIRE(renderer->render(list, timing));
+        if (path == "upload-error")
+            CHECK(renderer->describe().find("indexed-client") != std::string::npos);
+        std::vector<std::uint32_t> pixels;
+        REQUIRE(renderer->readPixels(pixels));
+        CHECK((pixels[110 * 800 + 110] & 0xffffffu) == (colour & 0xffffffu));
+        CHECK(s.gles()->getError() == hal::gl::kNoError);
+    }
 }
 
 TEST_CASE("gles2 retained scrolling names match full frames through scene changes")

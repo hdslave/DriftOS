@@ -37,6 +37,26 @@ struct Vertex
     float pad;
 };
 
+constexpr int kQuadVertices = 4;
+constexpr int kQuadIndices = 6;
+constexpr int kIndexedQuads = 4096; // each draw can reuse the same bounded 16-bit index range
+constexpr auto kQuadIndexBuffer = []
+{
+    std::array<std::uint16_t, kIndexedQuads * kQuadIndices> indices {};
+    for (int q = 0; q < kIndexedQuads; ++q)
+    {
+        const auto vertex = static_cast<std::uint16_t>(q * kQuadVertices);
+        const auto i = static_cast<std::size_t>(q * kQuadIndices);
+        indices[i] = vertex;
+        indices[i + 1] = vertex + 1;
+        indices[i + 2] = vertex + 2;
+        indices[i + 3] = vertex + 2;
+        indices[i + 4] = vertex + 1;
+        indices[i + 5] = vertex + 3;
+    }
+    return indices;
+}();
+
 constexpr const char* kVertexShader = R"(
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_shape; attribute vec2 a_rs; attribute vec4 a_col;
 uniform vec2 u_scale;
@@ -106,6 +126,12 @@ public:
                 api_->deleteFramebuffers(1, &backingFbo_);
             if (backingTex_ != 0)
                 api_->deleteTextures(1, &backingTex_);
+            if (api_->deleteBuffers != nullptr)
+            {
+                api_->deleteBuffers(static_cast<int>(vbos_.size()), vbos_.data());
+                if (indexBuffer_ != 0)
+                    api_->deleteBuffers(1, &indexBuffer_);
+            }
         }
     }
 
@@ -146,6 +172,7 @@ public:
         g.blendFunc(gl::kSrcAlpha, gl::kOneMinusSrcAlpha);
         verts_.reserve(16384);
         batches_.reserve(4);
+        initGeometryBuffers();
         const auto* renderer = reinterpret_cast<const char*>(g.getString(gl::kRenderer));
         const auto* version = reinterpret_cast<const char*>(g.getString(gl::kVersion));
         char info[320];
@@ -159,7 +186,10 @@ public:
     std::string_view name() const noexcept override { return "gles2"; }
     int width() const noexcept override { return w_; }
     int height() const noexcept override { return h_; }
-    std::string describe() const override { return info_; }
+    std::string describe() const override
+    {
+        return info_ + (streamVertices_ ? " indexed-vbo" : indexed_ ? " indexed-client" : "");
+    }
     void setDamageTracking(bool on) override { damage_.setEnabled(on); }
     void invalidate() override { damage_.forceFull(); }
 
@@ -385,6 +415,78 @@ private:
         g.useProgram(program_);
     }
 
+    void initGeometryBuffers()
+    {
+        const auto& g = *api_;
+        indexed_ = g.drawElements != nullptr && g.bindBuffer != nullptr;
+        if (! indexed_ || g.genBuffers == nullptr || g.deleteBuffers == nullptr || g.bufferData == nullptr ||
+            g.bufferSubData == nullptr || g.getError == nullptr)
+            return;
+        g.genBuffers(static_cast<int>(vbos_.size()), vbos_.data());
+        streamVertices_ = std::ranges::all_of(vbos_, [](unsigned buffer) { return buffer != 0; });
+        g.genBuffers(1, &indexBuffer_);
+        if (indexBuffer_ != 0)
+        {
+            g.bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
+            g.bufferData(gl::kElementArrayBuffer, sizeof(kQuadIndexBuffer), kQuadIndexBuffer.data(), gl::kStaticDraw);
+            g.bindBuffer(gl::kElementArrayBuffer, 0);
+            if (g.getError() != gl::kNoError)
+            {
+                g.deleteBuffers(1, &indexBuffer_);
+                indexBuffer_ = 0;
+            }
+        }
+    }
+
+    bool uploadVertices()
+    {
+        constexpr std::size_t maxBytes = 4 * 1024 * 1024; // bounded GPU storage per slot
+        const auto bytes = verts_.size() * sizeof(Vertex);
+        if (! streamVertices_ || bytes > maxBytes)
+            return false;
+        const auto& g = *api_;
+        const auto useClientVertices = [&]
+        {
+            g.bindBuffer(gl::kArrayBuffer, 0);
+            g.deleteBuffers(static_cast<int>(vbos_.size()), vbos_.data());
+            vbos_.fill(0);
+            streamVertices_ = false;
+            return false;
+        };
+        vboIndex_ = (vboIndex_ + 1) % vbos_.size();
+        g.bindBuffer(gl::kArrayBuffer, vbos_[vboIndex_]);
+        auto& capacity = vboCapacity_[vboIndex_];
+        if (bytes > capacity)
+        {
+            const auto requested = std::min(maxBytes, std::max(bytes, capacity * 2));
+            g.bufferData(gl::kArrayBuffer, static_cast<std::ptrdiff_t>(requested), nullptr, gl::kStreamDraw);
+            if (g.getError() != gl::kNoError)
+                return useClientVertices();
+            capacity = requested;
+        }
+        g.bufferSubData(gl::kArrayBuffer, 0, static_cast<std::ptrdiff_t>(bytes), verts_.data());
+        if (g.getError() != gl::kNoError)
+            return useClientVertices();
+        return true;
+    }
+
+    void bindVertices(int first, bool buffered)
+    {
+        const auto& g = *api_;
+        const auto* base = reinterpret_cast<const char*>(verts_.data() + first);
+        const auto pointer = [&](std::size_t member) -> const void*
+        {
+            return buffered ? reinterpret_cast<const void*>(static_cast<std::size_t>(first) * sizeof(Vertex) + member)
+                            : base + member;
+        };
+        constexpr int stride = static_cast<int>(sizeof(Vertex));
+        g.vertexAttribPointer(0, 2, gl::kFloat, 0, stride, pointer(offsetof(Vertex, x)));
+        g.vertexAttribPointer(1, 2, gl::kFloat, 0, stride, pointer(offsetof(Vertex, u)));
+        g.vertexAttribPointer(2, 4, gl::kFloat, 0, stride, pointer(offsetof(Vertex, lx)));
+        g.vertexAttribPointer(3, 2, gl::kFloat, 0, stride, pointer(offsetof(Vertex, radius)));
+        g.vertexAttribPointer(4, 4, gl::kUnsignedByte, 1, stride, pointer(offsetof(Vertex, rgba)));
+    }
+
     void draw(bool clear = true)
     {
         const auto& g = *api_;
@@ -396,21 +498,46 @@ private:
         }
         if (verts_.empty())
             return;
-        const auto* base = reinterpret_cast<const char*>(verts_.data());
-        constexpr int stride = static_cast<int>(sizeof(Vertex));
-        g.vertexAttribPointer(0, 2, gl::kFloat, 0, stride, base + offsetof(Vertex, x));
-        g.vertexAttribPointer(1, 2, gl::kFloat, 0, stride, base + offsetof(Vertex, u));
-        g.vertexAttribPointer(2, 4, gl::kFloat, 0, stride, base + offsetof(Vertex, lx));
-        g.vertexAttribPointer(3, 2, gl::kFloat, 0, stride, base + offsetof(Vertex, radius));
-        g.vertexAttribPointer(4, 4, gl::kUnsignedByte, 1, stride, base + offsetof(Vertex, rgba));
+        const bool buffered = uploadVertices();
+        if (indexBuffer_ != 0)
+            g.bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
+        bindVertices(0, buffered);
+        int vertexBase = 0;
         for (const auto& b : batches_)
         {
             if (b.count <= 0)
                 continue;
             if (b.image != nullptr)
                 upload(*b.image);
-            g.drawArrays(gl::kTriangles, b.first, b.count);
+            if (! indexed_)
+            {
+                g.drawArrays(gl::kTriangles, b.first, b.count);
+                continue;
+            }
+            // Large lists reuse the indices with an offset vertex binding, preserving painter order across batches.
+            constexpr int chunkVertices = kIndexedQuads * kQuadVertices;
+            const int end = b.first + b.count;
+            for (int first = b.first; first < end;)
+            {
+                const int chunk = first - first % chunkVertices;
+                if (chunk != vertexBase)
+                {
+                    bindVertices(chunk, buffered);
+                    vertexBase = chunk;
+                }
+                const int count = std::min(end, chunk + chunkVertices) - first;
+                const auto index = static_cast<std::size_t>((first - chunk) / kQuadVertices * kQuadIndices);
+                const void* indices = indexBuffer_ != 0
+                                          ? reinterpret_cast<const void*>(index * sizeof(std::uint16_t))
+                                          : kQuadIndexBuffer.data() + index;
+                g.drawElements(gl::kTriangles, count / kQuadVertices * kQuadIndices, gl::kUnsignedShort, indices);
+                first += count;
+            }
         }
+        if (indexBuffer_ != 0)
+            g.bindBuffer(gl::kElementArrayBuffer, 0);
+        if (buffered)
+            g.bindBuffer(gl::kArrayBuffer, 0); // the backing-copy triangle still uses a client pointer
     }
 
     // Brings the image texture to `img`'s serial: nothing when it holds it, its dirty rectangles when it holds the
@@ -547,12 +674,17 @@ private:
     {
         const std::uint8_t c[4] = {static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8),
                                    static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24)};
-        constexpr int kQuad = 6; // lint-ok: two triangles
-        const float xs[kQuad] = {x0, x1, x0, x0, x1, x1}, ys[kQuad] = {y0, y0, y1, y1, y0, y1};
-        const float us[kQuad] = {u0, u1, u0, u0, u1, u1}, vs[kQuad] = {v0, v0, v1, v1, v0, v1};
-        for (int k = 0; k < kQuad; ++k)
+        const float xs[kQuadVertices] = {x0, x1, x0, x1}, ys[kQuadVertices] = {y0, y0, y1, y1};
+        const float us[kQuadVertices] = {u0, u1, u0, u1}, vs[kQuadVertices] = {v0, v0, v1, v1};
+        const int count = indexed_ ? kQuadVertices : kQuadIndices;
+        // Client triangles need the same diagonal and winding as the indexed path.
+        constexpr int fallback[kQuadIndices] = {0, 1, 2, 2, 1, 3};
+        for (int i = 0; i < count; ++i)
+        {
+            const int k = indexed_ ? i : fallback[i];
             verts_.push_back({xs[k], ys[k], us[k], vs[k], xs[k] - cx, ys[k] - cy, hw, hh, r, sw,
                               {c[0], c[1], c[2], c[3]}, 0});
+        }
     }
 
     struct Batch
@@ -670,6 +802,11 @@ private:
     const hal::Gles2Api* api_ = nullptr;
     int w_ = 0, h_ = 0;
     unsigned program_ = 0, atlasTex_ = 0, imageTex_ = 0;
+    std::array<unsigned, 3> vbos_ {};
+    std::array<std::size_t, 3> vboCapacity_ {};
+    std::size_t vboIndex_ = 0;
+    unsigned indexBuffer_ = 0;
+    bool indexed_ = false, streamVertices_ = false;
     std::vector<Vertex> verts_;
     std::vector<Batch> batches_;
     const std::uint32_t* texPixels_ = nullptr; // what the image texture holds

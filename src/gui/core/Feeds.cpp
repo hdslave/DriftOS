@@ -14,18 +14,31 @@ namespace tk = ::gui::tokens;
 constexpr float kFlashRiseDb = 6.0f; // UID-503: a rise of ≥ 6 dB within one frame above −40 dB = a trigger
 constexpr float kFlashFloorDb = -40.0f;
 constexpr float kClipDb = -0.05f; // ≥ −0.05 dBFS counts as clipped
+constexpr float kSilenceFloorLinear = 1e-6f;
+
+bool meterChanged(const std::array<float, 2>& old, const std::array<float, 2>& next) noexcept
+{
+    for (std::size_t ch = 0; ch < next.size(); ++ch)
+        if (old[ch] != next[ch] && (old[ch] > kSilenceFloorLinear || next[ch] > kSilenceFloorLinear))
+            return true;
+    return false;
+}
 
 void decay(EngineFeeds::Level& l, const float in[2], double nowMs, double frameMs) noexcept
 {
+    constexpr float floor = EngineFeeds::kSilenceFloorDb;
     const float fall = 20.0f * static_cast<float>(frameMs) / static_cast<float>(tk::motionMeterReleaseMs);
     for (int ch = 0; ch < 2; ++ch)
     {
         l.db[ch] = std::max(in[ch], l.db[ch] - fall);
-        if (in[ch] >= l.peakDb[ch] || nowMs - l.peakAtMs[ch] > tk::motionPeakHoldMs)
+        const bool holdExpired = nowMs - l.peakAtMs[ch] > tk::motionPeakHoldMs;
+        if (in[ch] > floor && (in[ch] >= l.peakDb[ch] || holdExpired))
         {
             l.peakDb[ch] = in[ch];
             l.peakAtMs[ch] = nowMs;
         }
+        else if (holdExpired && l.peakDb[ch] > floor)
+            l.peakDb[ch] = floor;
         if (in[ch] >= kClipDb)
             l.clipAtMs[ch] = nowMs;
     }
@@ -34,7 +47,21 @@ void decay(EngineFeeds::Level& l, const float in[2], double nowMs, double frameM
 
 float toDb(float linear) noexcept
 {
-    return linear > 1e-6f ? 20.0f * std::log10(linear) : -120.0f;
+    return linear > kSilenceFloorLinear ? 20.0f * std::log10(linear) : EngineFeeds::kSilenceFloorDb;
+}
+
+void EngineFeeds::supply(const MeterSnapshot& m, const PlayheadSnapshot& p) noexcept
+{
+    meterUpdatePending_ = meterUpdatePending_ || meterChanged(supplied_.masterPeak, m.masterPeak) ||
+                          meterChanged(supplied_.sendPeak, m.sendPeak) ||
+                          meterChanged(supplied_.masterHold, m.masterHold) ||
+                          meterChanged(supplied_.sendHold, m.sendHold);
+    for (std::size_t t = 0; t < m.trackPeak.size() && ! meterUpdatePending_; ++t)
+        meterUpdatePending_ = meterChanged(supplied_.trackPeak[t], m.trackPeak[t]) ||
+                              meterChanged(supplied_.trackHold[t], m.trackHold[t]);
+    supplied_ = m;
+    suppliedPlayhead_ = p;
+    live_ = true;
 }
 
 void EngineFeeds::pollMidi(double nowMs) noexcept
@@ -70,6 +97,7 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
     pollMidi(nowMs);
     if (live_)
     {
+        meterUpdatePending_ = false;
         playhead_ = suppliedPlayhead_;
         const auto& m = supplied_;
         for (std::size_t t = 0; t < base::kTracks; ++t)

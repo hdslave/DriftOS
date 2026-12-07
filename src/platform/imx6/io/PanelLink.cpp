@@ -151,8 +151,12 @@ void PanelLink::run() noexcept
                         dropped_.fetch_add(1, std::memory_order_relaxed);
                 if (touch_.calibration_.fresh())
                     touchDecoder_.setCalibration(touch_.calibration_.read());
-                if (hal::TouchEvent e; touchDecoder_.decode(frame, t, e) && ! touch_.queue_.push(e))
+                hal::TouchEvent touch;
+                const bool hasTouch = touchDecoder_.decode(frame, t, touch);
+                if (hasTouch && ! touch_.queue_.push(touch))
                     dropped_.fetch_add(1, std::memory_order_relaxed);
+                if (options_.inputWake != nullptr && (batch_.count != 0 || hasTouch))
+                    options_.inputWake->signal();
             }
         }
         sendDue(waitNs);

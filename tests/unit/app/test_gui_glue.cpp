@@ -10,6 +10,7 @@
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
 #include "model/Project.h"
+#include "platform/shared/display/MemorySurface.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -71,6 +72,54 @@ TEST_CASE("GuiHost: THEME starts as saved, HDSLAVE when nothing is saved")
     }
     app::GuiHost saved {bus, nullptr, "", file};
     CHECK(saved.shell().state().skin == gui::theme::Skin::Light);
+}
+
+TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-redraw]")
+{
+    const std::string_view screen = GENERATE("home", "mixer", "mixer.output");
+    CAPTURE(screen);
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    gui::MeterSnapshot meters;
+    const bool send = screen == "mixer";
+    auto& input = send ? meters.sendPeak : meters.masterPeak;
+    const auto level = [&]() -> const gui::EngineFeeds::Level& { return send ? feeds.send() : feeds.master(); };
+    const auto draw = [&](double nowMs)
+    {
+        feeds.supply(meters, {});
+        return host.frame(surface, nowMs);
+    };
+    constexpr float floor = gui::EngineFeeds::kSilenceFloorDb;
+
+    if (screen != "home")
+        REQUIRE(host.shell().open(screen));
+    REQUIRE(draw(1000));
+    const auto quietFrames = surface.frames();
+    CHECK_FALSE(draw(2000));
+    input[1] = 5e-7f;
+    CHECK_FALSE(draw(2010));
+    CHECK(surface.frames() == quietFrames);
+
+    input[1] = 1.0f;
+    REQUIRE(draw(2020));
+    CHECK(level().peakDb[0] == floor);
+    CHECK(level().peakDb[1] == 0.0f);
+    CHECK(level().clipAtMs[1] == 2020);
+
+    input[1] = 0.0f;
+    REQUIRE(draw(2120));
+    CHECK(level().peakDb[1] == 0.0f);
+    for (int elapsed = 200; elapsed <= 1900; elapsed += 100)
+        draw(2020 + elapsed);
+    CHECK(level().db[1] == floor);
+    CHECK(level().peakDb[1] == floor);
+    CHECK(level().peakAtMs[1] == 2020);
+    CHECK_FALSE(draw(3970));
+
+    CHECK(draw(5000)); // the clip indicator still clears after a delayed display frame
+    CHECK_FALSE(draw(5020));
 }
 
 TEST_CASE("ModelParamSource: catalogue values through the bus, settings through the fallback")

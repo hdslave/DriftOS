@@ -83,17 +83,17 @@ public:
         drawnLiveSerial_ = liveStripSerial(host_->values());
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         if (host_ == nullptr)
             return false;
         if (popups::usbOutputCount(sources()) != drawnUsbOutputs_)
             return true;
         const auto& f = host_->feeds();
-        if (f.master().db[0] > -120.0f)
+        if (masterRedraw_.dirty(f.master(), nowMs))
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
+            if (f.track(t).hasSignalOrHeldPeak())
                 return true;
         return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
@@ -283,6 +283,7 @@ private:
     MeterModel bus(const UiContext& ctx, std::string_view level) const
     {
         auto m = Meter::bus("master", &host_->feeds(), &host_->state(), ctx.nowMs);
+        masterRedraw_.record(m);
         m.faderDb = volumeDb(trackParam(*host_, level, 1, 100));
         return m;
     }
@@ -414,6 +415,7 @@ private:
     std::string groupText_, internalText_;
     mutable std::array<std::array<char, 16>, base::kTracks> outText_ {};
     mutable int drawnUsbOutputs_ = 0;
+    mutable MeterRedraw masterRedraw_;
     mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 

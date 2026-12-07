@@ -405,6 +405,10 @@ comparing DSP modes. Run `python3 tests/bench/bench_sp16_codec.py BASELINE.log C
 to compare the MAIN period budget, worst render-to-write times, queue depth and recovery counts.
 Use logs from the physical SP-16 for timing. See the [core 3 hardware test notes](docs/core3-ab.md).
 
+On the native SP-16 display, the UI checks for updates at 12 Hz after a quiet half-second.
+The panel, touch screen and touch strip wake it immediately. Held controls, playback and scheduled text scrolling
+keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle comparison.
+
 ## Install CLAP plug-ins
 
 Stick packages built from this revision install the four SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.
