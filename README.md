@@ -12,7 +12,7 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 [Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md)
 
-![SP-16 Classic Home with the 16-track pad grid](.github/screenshots/classic-home.png)
+![Home screen cycling through the HDSLAVE, SP-16 Classic, Dark and Light themes](.github/screenshots/home-themes.gif)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |
 | --- | --- |
