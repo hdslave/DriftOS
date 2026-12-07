@@ -16,6 +16,11 @@
 #include <string>
 #include <string_view>
 
+namespace base::os
+{
+class Event;
+}
+
 namespace hal
 {
 // key=value settings the platform reads (hdslaveos-sp16.conf on the unit, the command line / config file on the desktop).
@@ -45,6 +50,8 @@ public:
     virtual TouchInput* touch() noexcept { return nullptr; }
     virtual Panel* panel() noexcept { return nullptr; }
     virtual Strip* strip() noexcept { return nullptr; }
+    // Optional wake for every queued control, strip or touch report on this platform.
+    virtual base::os::Event* inputWake() noexcept { return nullptr; }
     virtual Network* network() noexcept { return nullptr; }
     virtual KeyBindings* keyBindings() noexcept { return nullptr; } // KEYBOARD MAP (a desktop's keyboard)
 

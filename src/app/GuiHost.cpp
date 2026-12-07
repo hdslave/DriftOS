@@ -338,6 +338,11 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     return true;
 }
 
+bool GuiHost::canIdle() const noexcept
+{
+    return ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
+}
+
 bool GuiHost::writeScreenshot(const std::string& path) const // rt-ok: message thread, on request
 {
     if (! renderer_ || drawn_ == 0)

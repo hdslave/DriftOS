@@ -402,6 +402,11 @@ MAIN queue depth before writes, capture gaps, auxiliary output drops, and the nu
 actually rendered by the helper. Diagnostics can also run with the helper off. Use the same
 project and negotiated codec buffer for both runs. See the [core 3 hardware test notes](docs/core3-ab.md).
 
+On the native SP-16 display, the UI checks for updates at 12 Hz after a quiet half-second.
+The panel, touch screen and touch strip wake it immediately. Held controls, playback, animated panel lamps and
+visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
+comparison.
+
 ## Install CLAP plug-ins
 
 Stick packages built from this revision install the four SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.

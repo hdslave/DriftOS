@@ -37,6 +37,7 @@
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mod/ModMatrix.h"
+#include "engine/mod/LfoStage.h"
 #include "engine/mod/PressureFollow.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/sources/SourceBank.h"
@@ -167,6 +168,23 @@ BENCH(engine_empty, 15000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(engine_lfo_sparse_routes, 12000)
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(base::kEngineRate);
+    engine::mod::ModMatrix matrix;
+    engine::mod::LfoParams p;
+    p.destination = params::ParamId::TrackPan;
+    stage->setParams(0, 0, p);
+    engine::BlockContext context {};
+    context.bpm = 120.0;
+    stage->process(context, 0, {}, matrix);
+    state.run([&] {
+        stage->process(context, 0, {}, matrix);
+        bench::doNotOptimize(stage->amount(0));
     });
 }
 

@@ -124,6 +124,7 @@ const char* usage() noexcept
            "  plugins=0             no CLAP plug-ins (PLUGIN tracks stay silent)\n"
            "  console=1             developer console on standard input (type help)\n"
            "  render=soft|gles2     the renderer (default gles2 on SP-16, soft elsewhere)\n"
+           "  ui_idle=0|1          slow the native SP-16 UI when idle, with panel wake-up (default 1)\n"
            "  gui=0                 no GUI (a plain frame; the engine and the document still run)\n"
            "  screenshot=<file>     write the last GUI frame (PPM) at quit\n"
            "  resources=<dir>       where atlas/ is (default: next to or above the program)\n"

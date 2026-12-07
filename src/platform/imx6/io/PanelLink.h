@@ -10,6 +10,7 @@
 // Only one process may own the link: this replaces the stock application. Never open M1 (/dev/subucom_spi0.0).
 #pragma once
 
+#include "base/os/Event.h"
 #include "base/os/Thread.h"
 #include "base/rt/SpscQueue.h"
 #include "base/rt/TripleBuffer.h"
@@ -36,6 +37,7 @@ struct PanelLinkOptions
     int adoptFd = -1; // tests: run over this descriptor instead of opening `device`
     DecoderConfig decoder {};
     TouchContact touch {};
+    base::os::Event* inputWake = nullptr; // UI wake, owned by the platform
     // Called on the starting thread once the driver's timer runs (the unit pins the driver's kthread then). May be null.
     std::function<void()> afterStart;
 };

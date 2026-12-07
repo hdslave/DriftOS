@@ -1,5 +1,7 @@
 #include "app/Loop.h"
 
+#include "base/os/Event.h"
+#include "platform/shared/display/MemorySurface.h"
 #include "platform/shared/input/QueuedPanel.h"
 #include "platform/shared/system/VirtualClock.h"
 
@@ -59,11 +61,15 @@ public:
     hal::Panel* panel() noexcept override { return &keys; }
     hal::Strip* strip() noexcept override { return &ribbon; }
     hal::TouchInput* touch() noexcept override { return &screen; }
+    hal::Display* display() noexcept override { return surface; }
+    base::os::Event* inputWake() noexcept override { return wake; }
 
     platform::shared::VirtualClock time {0};
     platform::shared::QueuedPanel keys;
     Strip ribbon;
     Touch screen;
+    platform::shared::MemoryDisplay* surface = nullptr;
+    base::os::Event* wake = nullptr;
 };
 } // namespace
 
@@ -137,4 +143,39 @@ TEST_CASE("loop: reports arriving during dispatch reach the current frame", "[ap
     loop.run();
 
     CHECK(delivered == std::vector<C> {C::Shift, C::Strip, C::Screen, C::Shift});
+}
+
+TEST_CASE("loop: queued input wakes an idle wait and a held button keeps the active cadence", "[app][loop]")
+{
+    const bool held = GENERATE(false, true);
+    using Kind = hal::ControlEvent::Kind;
+    Platform platform;
+    platform::shared::MemoryDisplay display;
+    base::os::Event wake;
+    REQUIRE(wake.valid());
+    platform.surface = &display;
+    platform.wake = &wake;
+    app::Loop loop(platform, {}, nullptr);
+    loop.setIdlePredicate([] { return true; });
+    int frame = 0;
+    std::int64_t queuedAt = -1, deliveredAt = -1;
+    if (held)
+        REQUIRE(platform.keys.inject({Kind::Press, hal::Control::Shift, 127, hal::kSourcePanel, 0}));
+    loop.setFrameHook([&] {
+        ++frame;
+        if (frame == 31)
+        {
+            queuedAt = platform.time.monotonicNs();
+            REQUIRE(platform.keys.inject({held ? Kind::Release : Kind::Press, hal::Control::Shift, 127,
+                                          hal::kSourcePanel, queuedAt}));
+            wake.signal();
+        }
+        if (frame == 32)
+            loop.quit();
+    });
+    loop.setDrawHook([&](hal::RenderSurface&) { return frame == 1; });
+    loop.setControlHook([&](const hal::ControlEvent&) { deliveredAt = platform.time.monotonicNs(); });
+    CHECK(loop.run().panelEvents == (held ? 2 : 1));
+    CHECK(deliveredAt == queuedAt + (held ? 1'000 * kMs / 60 : 0));
+    CHECK(platform.time.monotonicNs() == deliveredAt); // quit during a frame skips the next wait
 }

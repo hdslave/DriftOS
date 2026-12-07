@@ -70,6 +70,7 @@ public:
     hal::TouchInput* touch() noexcept override { return touch_.present() ? &touch_ : nullptr; }
     hal::Panel* panel() noexcept override { return panel_.get(); }
     hal::Strip* strip() noexcept override { return strip_.get(); }
+    base::os::Event* inputWake() noexcept override { return inputWakeSource_; }
 
 private:
     hal::PlatformSettings settings_;
@@ -82,6 +83,8 @@ private:
     shared::linux_sys::SysfsSensors sensors_;
     hal::Network network_;
     Imx6Display display_;
+    base::os::Event inputReady_;
+    base::os::Event* inputWakeSource_;
     std::unique_ptr<io::PanelLink> panel_;
     std::unique_ptr<io::CdcStrip> strip_;
     Imx6Power power_;

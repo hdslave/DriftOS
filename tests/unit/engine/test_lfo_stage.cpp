@@ -115,6 +115,35 @@ TEST_CASE("lfo.stage: second routing shares the waveform and clears independentl
     CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
 }
 
+TEST_CASE("lfo.stage: an unrouted oscillator advances and can acquire and clear a route", "[lfo]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    LfoParams p;
+    p.mode = model::LfoTriggerMode::Free;
+    p.shape = LfoShape::Random;
+    p.depth = 127;
+    stage->setParams(0, 0, p);
+    p.destination = ParamId::TrackPan;
+    stage->setParams(0, 1, p);
+    for (int i = 0; i < 1200; ++i)
+        stage->process(stopped(), 0, {}, matrix);
+
+    CHECK(stage->lfo(0).phase() == stage->lfo(1).phase());
+    CHECK(stage->lfo(0).value() == stage->lfo(1).value());
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::Lfo) == stage->lfo(1).value());
+    p.bypass = true;
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+    CHECK(stage->lfo(0).phase() == stage->lfo(1).phase());
+}
+
 TEST_CASE("modulation routes: envelope retriggers and pad pressure springs back", "[mod-routes]")
 {
     auto stage = std::make_unique<engine::mod::LfoStage>();

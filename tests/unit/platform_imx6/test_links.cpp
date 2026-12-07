@@ -161,8 +161,11 @@ TEST_CASE("imx6 links: the panel link decodes frames, fast-paths pads, sends lam
     Pair pair;
     const auto map = base::threads::desktopThreadMap();
     PanelLinkOptions o;
+    base::os::Event wake;
+    REQUIRE(wake.valid());
     o.ioctl = &fakeIoctl;
     o.adoptFd = pair.dev;
+    o.inputWake = &wake;
     PanelLink link(map, o);
     Sink sink;
     REQUIRE(link.start(&sink));
@@ -196,6 +199,7 @@ TEST_CASE("imx6 links: the panel link decodes frames, fast-paths pads, sends lam
     }
     CHECK(play);
     CHECK(pad);
+    REQUIRE(waitFor([&] { return wake.consume() != 0; }));
 
     // A corrupt frame is counted and ignored.
     f.b[3] ^= 0xff;
@@ -204,6 +208,7 @@ TEST_CASE("imx6 links: the panel link decodes frames, fast-paths pads, sends lam
     f.b[3] ^= 0xff;
 
     // Touch: four stable samples → Down on the touch queue.
+    wake.consume();
     auto [rx, ry] = paneltest::rawTouch(123, 321);
     f.touch(rx, ry);
     for (int i = 0; i < 4; ++i)
@@ -213,6 +218,7 @@ TEST_CASE("imx6 links: the panel link decodes frames, fast-paths pads, sends lam
     CHECK(te.kind == hal::TouchEvent::Kind::Down);
     CHECK(te.x == 123);
     CHECK(te.y == 321);
+    REQUIRE(waitFor([&] { return wake.consume() != 0; }));
 
     // Lamps: staged on the UI thread, sent by the reader.
     link.setLamp(hal::pad(1), {255, 0, 0}, 255);
@@ -249,7 +255,9 @@ TEST_CASE("imx6 links: the strip link turns CDC frames into strip events")
     gDriver.reset();
     Pair pair;
     const auto map = base::threads::desktopThreadMap();
-    CdcStrip strip(map, "/dev/null", &fakeIoctl, pair.dev);
+    base::os::Event wake;
+    REQUIRE(wake.valid());
+    CdcStrip strip(map, "/dev/null", &fakeIoctl, pair.dev, {}, &wake);
     REQUIRE(strip.start());
     const std::uint8_t touch[4] = {static_cast<std::uint8_t>(0x7f - 33), 0x80, 0, 0};
     const std::uint8_t lift[4] = {0x7f, 0x00, 0, 0};
@@ -264,6 +272,11 @@ TEST_CASE("imx6 links: the strip link turns CDC frames into strip events")
     }));
     CHECK((events[0].contact && events[0].position == 33));
     CHECK((! events[1].contact && events[1].position == 33));
+    std::uint64_t wakeCount = 0;
+    CHECK(waitFor([&] {
+        wakeCount += wake.consume();
+        return wakeCount == 2;
+    }));
     strip.stop();
     std::lock_guard lock(gDriver.mutex);
     CHECK_FALSE(gDriver.timerOn);

@@ -89,6 +89,7 @@ void LfoStage::prepare(double sampleRate) noexcept
         decayFactor_[i] = static_cast<float>(std::pow(0.001, blockSeconds / seconds)); // rt-ok: prepare only
     }
     dirty_ = 0xFFFF;
+    routed_ = 0;
 }
 
 void LfoStage::setParams(int scene, int track, const LfoParams& p) noexcept
@@ -135,6 +136,12 @@ void LfoStage::configure(int track, const LfoParams& p) noexcept
     l.setPhaseOffset(model::lfo::phase01(phase));
     l.setSeed(model::lfo::seedOf(p.randomStart));
     l.setOneShot(p.mode == model::LfoTriggerMode::OneShot);
+    const bool routed = (! p.bypass && ((p.destination < kNoDest && l.depth() > 0.0f) ||
+                                        (p.destination2 < kNoDest && p.depth2 != 0))) ||
+                        (p.envelopeDestination < kNoDest && p.envelopeDepth != 0) ||
+                        (p.aftertouchDestination < kNoDest && p.aftertouchDepth != 0);
+    const auto bit = static_cast<std::uint16_t>(1u << track);
+    routed_ = static_cast<std::uint16_t>(routed ? routed_ | bit : routed_ & ~bit);
 }
 
 // SEQ-021: the step's LFO locks apply from its trigger; the others revert unless their last lock held.
@@ -186,7 +193,6 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
     }
     const auto& sp = params_[static_cast<std::size_t>(scene)];
     const bool start = ctx.startedThisBlock;
-    const double ppqPerFrame = ctx.frames > 0 ? (ctx.ppqEnd - ctx.ppqStart) / ctx.frames : 0.0;
 
     // Triggers in frame order: locks of sequencer steps (repeats and Offs re-apply nothing), restarts (LFO-007).
     std::uint16_t restart = 0;
@@ -215,18 +221,28 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         }
     }
 
+    const double ppqPerFrame = restart != 0 && ctx.frames > 0 ? (ctx.ppqEnd - ctx.ppqStart) / ctx.frames : 0.0;
     for (int t = 0; t < kTracks; ++t)
     {
         const auto i = static_cast<std::size_t>(t);
         auto& l = lfo_[i];
         const LfoParams& p = sp[i];
-        if (((dirty_ >> t) & 1u) != 0)
+        const auto bit = 1u << t;
+        const bool reconfigured = (dirty_ & bit) != 0;
+        if (reconfigured)
             configure(t, p);
         if (start) // every mode restarts with the transport (FREE "runs from transport start"; renders repeat)
             l.restartAt(ctx.ppqStart);
         if (((restart >> t) & 1u) != 0)
             l.restartAt(ctx.ppqStart + ppqPerFrame * frame[i]);
         const float v = l.advanceBlock(ctx.bpm, ctx.ppqStart, ctx.playing);
+
+        // Unrouted oscillators still advance. A reconfigured track also clears any previous routes.
+        if (! reconfigured && (routed_ & bit) == 0)
+        {
+            envelope_[i] = 0.0f;
+            continue;
+        }
 
         const bool active = ! p.bypass && p.destination < kNoDest && l.depth() > 0.0f; // LFO-009
         const params::ParamId dest = active ? p.destination : kNoDest;
@@ -357,6 +373,7 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(amount_[i], amount_[j]);
     std::swap(speedSet_[i], speedSet_[j]);
     dirty_ = exchangeBits(dirty_, static_cast<int>(i), static_cast<int>(j));
+    routed_ = exchangeBits(routed_, static_cast<int>(i), static_cast<int>(j));
 }
 
 } // namespace engine::mod

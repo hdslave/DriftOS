@@ -15,6 +15,11 @@ namespace
 namespace tk = ::gui::tokens;
 constexpr double kClipLatchMs = EngineFeeds::kClipLatchMs;
 
+bool clipped(const EngineFeeds::Level& level, int channel, double nowMs) noexcept
+{
+    return nowMs - level.clipAtMs[channel] < kClipLatchMs;
+}
+
 // Immutable cropped views keep a given dB level the same colour as the meter rises or falls.
 struct MeterRamp
 {
@@ -323,7 +328,7 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
     {
         m.db[ch] = l.db[ch];
         m.peakDb[ch] = l.peakDb[ch];
-        m.clip[ch] = nowMs - l.clipAtMs[ch] < kClipLatchMs;
+        m.clip[ch] = clipped(l, ch, nowMs);
     }
     m.holdDb = l.holdDb;
     m.faderDb = 0;
@@ -335,6 +340,7 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
 void Meter::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto m = bus(binds_, feeds_, state_, ctx.nowMs);
+    redraw_.record(m);
     if (ctx.palette.classic && column_.x == 1176) // lint-ok: the right meter column (layout::bodyRects meterR)
     {
         // The Classic geometry's master meter: the stock display's taller bars with a dB scale on their left.
@@ -357,11 +363,14 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
 
 bool Meter::dirty(double nowMs) const
 {
-    if (feeds_ == nullptr)
-        return false;
-    const auto& l = binds_ == "send" ? feeds_->send() : feeds_->master();
-    return l.db[0] > -120.0f || l.db[1] > -120.0f || nowMs - l.peakAtMs[0] < tk::motionPeakHoldMs + 20 ||
-           nowMs - l.clipAtMs[0] < kClipLatchMs + 20 || nowMs - l.clipAtMs[1] < kClipLatchMs + 20;
+    return feeds_ != nullptr && redraw_.dirty(binds_ == "send" ? feeds_->send() : feeds_->master(), nowMs);
+}
+
+bool MeterRedraw::dirty(const EngineFeeds::Level& level, double nowMs) const noexcept
+{
+    // Poll clears an expired peak during the last redraw, including after a delayed frame.
+    return level.peakNeedsRedraw() || drawnClip_[0] != clipped(level, 0, nowMs) ||
+           drawnClip_[1] != clipped(level, 1, nowMs);
 }
 
 } // namespace gui

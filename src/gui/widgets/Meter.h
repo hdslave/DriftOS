@@ -39,6 +39,16 @@ struct MeterModel
     float holdDb = -120.0f;    // the recent held peak (EngineFeeds::Level::holdDb)
 };
 
+class MeterRedraw
+{
+public:
+    void record(const MeterModel& model) noexcept { drawnClip_ = {model.clip[0], model.clip[1]}; }
+    bool dirty(const EngineFeeds::Level& level, double nowMs) const noexcept;
+
+private:
+    std::array<bool, 2> drawnClip_ {};
+};
+
 class Meter final : public Widget
 {
 public:
@@ -90,5 +100,6 @@ private:
     std::string_view binds_;
     const UiState* state_;
     const EngineFeeds* feeds_;
+    mutable MeterRedraw redraw_;
 };
 } // namespace gui

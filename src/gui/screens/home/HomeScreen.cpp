@@ -133,7 +133,7 @@ bool TrackGrid::dirty(double nowMs) const
         const auto& s = state.tracks[static_cast<std::size_t>(t - 1)];
         if (nowMs - std::max(s.lastHitMs, feeds.lastHitMs(t)) < tk::motionPadFlashMs + 20)
             return true;
-        if (feeds.track(t).db[0] > -120.0f || feeds.track(t).db[1] > -120.0f || s.loading >= 0)
+        if (feeds.track(t).levelNeedsRedraw() || s.loading >= 0)
             return true;
     }
     return false;

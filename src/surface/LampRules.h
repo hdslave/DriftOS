@@ -98,8 +98,8 @@ struct LampFrame
     const LampState& operator[] (hal::Control c) const noexcept { return lamps[static_cast<std::size_t>(c)]; }
 };
 
-// Resolves every lamp control and stages it on the panel, then commitLamps().
-void apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
+// Resolves and commits the panel lamps. Returns true while any lamp has a timed animation.
+bool apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
 
 // ---- rules ----
 

@@ -477,6 +477,7 @@ int run(hal::PlatformSettings settings)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
         loop.setTouchHook([&gui, now](const hal::TouchEvent& t) { gui->touch(t, now()); });
         loop.setDrawHook([&gui, now](hal::RenderSurface& s) { return gui->frame(s, now()); });
+        loop.setIdlePredicate([&gui] { return gui->canIdle(); });
         gui->shell().setDspLoadSource(
             [&audio]
             {

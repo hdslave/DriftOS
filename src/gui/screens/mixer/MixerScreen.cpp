@@ -226,7 +226,7 @@ public:
         return soloTab_.view();
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         if (host_ == nullptr)
             return false;
@@ -234,17 +234,15 @@ public:
             drawnUsbOutputs_)
             return true;
         const auto& f = host_->feeds();
-        if (f.master().db[0] > -120.0f || f.send().db[0] > -120.0f)
+        if (sendRedraw_.dirty(f.send(), nowMs) || masterRedraw_.dirty(f.master(), nowMs))
             return true;
         // A peak readout changed (still falling after the bars went silent).
-        if (f.send().holdDb != drawnHold_[kTracks] || f.master().holdDb != drawnHold_[kTracks + 1])
+        if (f.peakReadoutUpdatePending() || f.send().holdDb != drawnHold_[kTracks] ||
+            f.master().holdDb != drawnHold_[kTracks + 1])
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
+            if (f.track(t).peakNeedsRedraw() || f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
                 f.midi(t) != drawnMidi_[static_cast<std::size_t>(t - 1)])
-                return true;
-        for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).db[0] > -120.0f || f.track(t).db[1] > -120.0f)
                 return true;
         return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }
@@ -553,6 +551,7 @@ private:
         m.faderDb = volumeDb(volume);
         m.volume01 = volume / 127;
         m.showHold = true;
+        (binds == "send" ? sendRedraw_ : masterRedraw_).record(m);
         drawnHold_[binds == "send" ? kTracks : kTracks + 1] = m.holdDb;
         return m;
     }
@@ -774,6 +773,7 @@ private:
     mutable FixedText<32> soloTab_;
     mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
+    mutable MeterRedraw sendRedraw_, masterRedraw_;
     mutable std::array<FixedText<8>, base::kTracks> outText_ {};
     mutable int drawnUsbOutputs_ = 0;
     mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
