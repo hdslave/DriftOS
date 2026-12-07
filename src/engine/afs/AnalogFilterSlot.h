@@ -99,6 +99,7 @@ public:
     const float* sendL() const noexcept { return send_.l; }
     const float* sendR() const noexcept { return send_.r; }
     void scaleSend(const float* gain) noexcept; // this block's send *= gain[i] (the slot's crossfade send ramp)
+    void transportHealth(bool healthy, int loopDelayFrames) noexcept;
     void startPing() noexcept;
     void failPing() noexcept;
     bool pinging() const noexcept { return ping_ != Ping::Idle; }
@@ -119,6 +120,10 @@ private:
     const float* retR_ = nullptr;
     Ping ping_ = Ping::Idle;
     int flushed_ = 0, captured_ = 0, nextLag_ = 0, bestLag_ = -1, sendRamp_ = 0;
+    // Only transport faults engage dry fallback. The driven dry signal has unity round-trip gain.
+    static constexpr int kHealthFade = 128;
+    int healthMix_ = kHealthFade, badBlocks_ = 0, goodFrames_ = 0;
+    bool healthy_ = true;
     float best_ = 0.0f;
     bool clickSent_ = false, ticked_ = false, invertReturn_ = false;
     alignas(16) float capture_[kPingFrames] {};
@@ -155,7 +160,7 @@ public:
     // Block, in this order: beginBlock before the tracks (the ports of this block: the FilterSend output present, the
     // return inputs or null); keepAliveMask and wrapHooks after FxSlotBank::fillHooks; processMaster after step 11;
     // routeOutputs after the output stage wrote the ports; endBlock last.
-    void beginBlock(bool sendPort, const float* returnL, const float* returnR) noexcept;
+    void beginBlock(bool sendPort, const float* returnL, const float* returnR, bool transportHealthy = true) noexcept;
     std::uint32_t keepAliveMask() const noexcept;
     std::uint32_t wrapHooks(mix::Hooks& h) noexcept; // tracks using the shared analog filter this block
     void processAt(Route, int track, float* l, float* r) noexcept; // called at the matching point

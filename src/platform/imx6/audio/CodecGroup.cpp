@@ -4,6 +4,7 @@
 #include "base/Log.h"
 #include "base/os/Memory.h"
 #include "base/os/Time.h"
+#include "base/os/WaitWord.h"
 #include "base/rt/RealtimeContract.h"
 #include "base/threads/Spawn.h"
 #include "platform/imx6/audio/AnalogLoop.h"
@@ -65,8 +66,14 @@ struct CodecGroup::Pcm
     bool requestHeadroom;
     snd_pcm_t* pcm = nullptr;
     snd_pcm_uframes_t bufferFrames = 0, startFrames = 0;
+    CodecRoute route = CodecRoute::Main;
     bool usingHeadroom = false;
     bool restart = false;
+    // Audio releases the handle to the repair thread and skips I/O until the worker hands it back.
+    std::atomic<bool> repairing{false};
+    unsigned hardErrors = 0;
+    std::int64_t retryAt = 0, retryDelay = 0; // repair thread only while running
+    unsigned repairAttempts = 0, reopens = 0;
     bool fadeIn = true; // capture only
     struct Counts
     {
@@ -238,6 +245,14 @@ base::Result<std::unique_ptr<CodecGroup>> CodecGroup::open(hal::AudioDeviceInfo 
         else
             d->note_ += "FILTER RETURN unavailable (" + c.error().detail + "); ";
     }
+    if (d->phones_)
+        d->phones_->route = CodecRoute::Phones;
+    if (d->send_)
+        d->send_->route = CodecRoute::Send;
+    if (d->lineIn_)
+        d->lineIn_->route = CodecRoute::Line;
+    if (d->return_)
+        d->return_->route = CodecRoute::Return;
     for (int c = 0; c < d->format_.outputChannels; ++c)
         d->outputNames_.push_back({kOutputNames[c]});
     for (int c = 0; c < d->format_.inputChannels; ++c)
@@ -275,6 +290,8 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     callback.prepare(format_);
     quit_.store(false, std::memory_order_release);
     lost_.store(false, std::memory_order_release);
+    if (options_.diagnostics || ! options_.pcmTraceDirectory.empty())
+        trace_ = std::make_unique<CodecTrace>(format_.periodFrames, ! options_.pcmTraceDirectory.empty());
     if (options_.lockMemory)
         (void) base::os::lockCurrentMemory();
     timing_ = {};
@@ -283,8 +300,19 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
     lastRecoveryNs_ = 0;
     for (auto* p : {main_.get(), phones_.get(), send_.get(), lineIn_.get(), return_.get()})
         if (p != nullptr)
+        {
             p->counts = {};
+            p->repairing.store(false);
+            p->hardErrors = p->repairAttempts = p->reopens = 0;
+            p->retryAt = p->retryDelay = 0;
+        }
+    sendHealthy_ = true;
+    groupWork_.store(Idle);
     using base::threads::Role;
+    auto worker = base::threads::spawn(map_, Role::Worker, [this] { repairLoop(); }, "codec-repair");
+    if (! worker)
+        return base::Result<void>::failure("The codec repair thread cannot start", worker.error().detail);
+    repairThread_ = std::move(worker.value());
     const auto role = map_[Role::Audio];
     auto t = base::threads::spawn(
         map_, Role::Audio, [this] { run(); }, "audio",
@@ -294,7 +322,12 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
                                         applied.priority == role.priority);
         });
     if (! t)
+    {
+        quit_.store(true, std::memory_order_release);
+        wakeRepair();
+        repairThread_.join();
         return base::Result<void>::failure("The audio thread cannot start", t.error().detail);
+    }
     thread_ = std::move(t.value());
     return {};
 }
@@ -302,11 +335,19 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
 void CodecGroup::stop()
 {
     quit_.store(true, std::memory_order_release);
+    wakeRepair();
     if (thread_.joinable())
     {
         thread_.join();
+        repairThread_.join();
         if (options_.diagnostics)
+        {
             reportTiming();
+            trace_->report();
+        }
+        if (trace_ && ! options_.pcmTraceDirectory.empty() && ! trace_->save(options_.pcmTraceDirectory, options_.map))
+            APP_LOG_WARN("audio", "Could not finish PCM trace in %s", options_.pcmTraceDirectory.c_str());
+        trace_.reset();
         if (options_.diagnostics || mainErrors_ > 0 || auxOpenErrors_ > 0)
             APP_LOG_INFO("audio", "MAIN recovery: errors=%llu attempts=%llu resumed=%llu last_error=%d aux_open_errors=%llu",
                          static_cast<unsigned long long>(mainErrors_), static_cast<unsigned long long>(recoveryAttempts_),
@@ -315,7 +356,96 @@ void CodecGroup::stop()
     }
     for (auto* p : {return_.get(), send_.get(), lineIn_.get(), phones_.get(), main_.get()})
         if (p != nullptr && p->pcm != nullptr)
-            snd_pcm_drop(p->pcm);
+        {
+            if (p->repairing.load(std::memory_order_relaxed))
+                p->close();
+            else
+                snd_pcm_drop(p->pcm);
+        }
+}
+
+void CodecGroup::wakeRepair() noexcept
+{
+    repairEpoch_.fetch_add(1, std::memory_order_release);
+    base::os::wakeOne(repairEpoch_);
+}
+
+void CodecGroup::requestRepair(Pcm& p) noexcept
+{
+    p.hardErrors = 0;
+    p.repairing.store(true, std::memory_order_release);
+    wakeRepair();
+}
+
+int CodecGroup::serviceGroup(GroupWork work) noexcept
+{
+    // MAIN is already stopped. The same worker that owns a lost auxiliary serializes group close/open.
+    groupWork_.store(work, std::memory_order_release);
+    wakeRepair();
+    while (groupWork_.load(std::memory_order_acquire) != Idle)
+    {
+        if (quit_.load(std::memory_order_acquire))
+            return -ECANCELED;
+        base::os::waitWhileEqual(groupWork_, work, 5'000'000);
+    }
+    return groupResult_;
+}
+
+void CodecGroup::repairLoop() noexcept
+{
+    while (! quit_.load(std::memory_order_acquire))
+    {
+        const auto epoch = repairEpoch_.load(std::memory_order_acquire);
+        if (quit_.load(std::memory_order_acquire))
+            break;
+        const auto group = groupWork_.load(std::memory_order_acquire);
+        if (group != Idle)
+        {
+            closeStreams();
+            groupResult_ = group == Reopen ? openStreams() : 0;
+            for (auto* p : {phones_.get(), lineIn_.get(), send_.get(), return_.get()})
+                if (p)
+                {
+                    p->hardErrors = 0;
+                    p->repairing.store(false, std::memory_order_release);
+                }
+            groupWork_.store(Idle, std::memory_order_release);
+            base::os::wakeOne(groupWork_);
+            continue;
+        }
+        std::int64_t next = 0;
+        for (auto* p : {phones_.get(), lineIn_.get(), send_.get(), return_.get()})
+        {
+            if (! p || ! p->repairing.load(std::memory_order_acquire))
+                continue;
+            const auto now = base::os::monotonicNs();
+            if (now >= p->retryAt)
+            {
+                p->close();
+                ++p->repairAttempts;
+                const int err =
+                    p->open(static_cast<unsigned long>(format_.periodFrames), static_cast<unsigned>(format_.periods));
+                // Keep the backoff through short-lived successful opens.
+                if (now - p->retryAt > 10'000'000'000LL || p->retryDelay == 0)
+                    p->retryDelay = 100'000'000;
+                else
+                    p->retryDelay = std::min<std::int64_t>(5'000'000'000LL, 2 * p->retryDelay);
+                p->retryAt = base::os::monotonicNs() + p->retryDelay;
+                if (err >= 0)
+                {
+                    ++p->reopens;
+                    p->restart = true; // prime/start on the next service of this route
+                    p->repairing.store(false, std::memory_order_release);
+                    continue;
+                }
+                p->close();
+            }
+            if (next == 0 || p->retryAt < next)
+                next = p->retryAt;
+        }
+        const auto wait = next ? std::max<std::int64_t>(0, next - base::os::monotonicNs()) : -1;
+        base::os::waitWhileEqual(repairEpoch_, epoch, wait);
+    }
 }
 
 void CodecGroup::closeStreams() noexcept
@@ -362,7 +492,11 @@ int CodecGroup::primePlayback(Pcm& p) noexcept
         // The source is silence, so the same one-period buffer serves partial writes.
         const auto n = snd_pcm_writei(p.pcm, silence_.data(), std::min(remaining, period));
         if (n > 0)
+        {
+            if (trace_)
+                trace_->accepted(p.route, silence_.data(), static_cast<unsigned>(n), true);
             remaining -= static_cast<snd_pcm_uframes_t>(n);
+        }
         else if (n != -EINTR || ++interruptions > 3)
             e = n < 0 ? static_cast<int>(n) : -EIO;
     }
@@ -391,12 +525,16 @@ int CodecGroup::startStreams() noexcept
 {
     if (const int e = main_->start(); e < 0)
         return e;
-    for (auto* p : {phones_.get(), send_.get()})
-        if (p != nullptr && ! p->restart)
-            p->restart = p->start() < 0;
-    for (auto* p : {lineIn_.get(), return_.get()})
-        if (p != nullptr && ! p->restart)
-            p->restart = p->start() < 0;
+    for (auto* p : {phones_.get(), send_.get(), lineIn_.get(), return_.get()})
+        if (p != nullptr)
+        {
+            if (! p->restart)
+                p->restart = p->start() < 0;
+            if (p->restart && trace_)
+                trace_->fault(p->route);
+        }
+    if (send_ && send_->restart)
+        sendHealthy_ = false;
     return 0;
 }
 
@@ -413,6 +551,9 @@ int CodecGroup::writeMain() noexcept
         auto n = snd_pcm_writei(main_->pcm, tdm_.data() + done * boards::kMainPcmChannels, period - done);
         if (n > 0)
         {
+            if (trace_)
+                trace_->accepted(CodecRoute::Main, tdm_.data() + done * boards::kMainPcmChannels,
+                                 static_cast<unsigned>(n));
             done += static_cast<snd_pcm_uframes_t>(n);
             stallDeadline = 0;
             wokeReady = false;
@@ -443,15 +584,25 @@ int CodecGroup::writeMain() noexcept
 bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noexcept
 {
     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
-    if (p.pcm == nullptr || (p.restart && (starting || primePlayback(p) < 0)))
+    if (p.repairing.load(std::memory_order_acquire))
         return false;
+    if (p.pcm == nullptr || (p.restart && (starting || primePlayback(p) < 0)))
+    {
+        if (! starting && (p.pcm == nullptr || ++p.hardErrors >= 3))
+            requestRepair(p);
+        return false;
+    }
     auto n = snd_pcm_writei(p.pcm, bytes, period);
+    if (n > 0 && trace_)
+        trace_->accepted(p.route, bytes, static_cast<unsigned>(n));
     if (n > 0 && static_cast<snd_pcm_uframes_t>(n) < period)
     {
         // Try the tail once without waiting or queuing audio ahead of the next MAIN period.
         const auto written = static_cast<snd_pcm_uframes_t>(n);
         const auto tail = snd_pcm_writei(p.pcm, bytes + 2 * written, period - written);
         const auto accepted = static_cast<snd_pcm_uframes_t>(std::max<snd_pcm_sframes_t>(0, tail));
+        if (accepted && trace_)
+            trace_->accepted(p.route, bytes + 2 * written, static_cast<unsigned>(accepted));
         p.counts.shortUnwrittenFrames += period - written - accepted;
         p.counts.wouldBlock += tail == 0;
         n = tail < 0 ? tail : n + tail;
@@ -463,14 +614,24 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
             p.restart = p.start() < 0;
             p.counts.localRestarts += ! p.restart;
         }
+        if (! p.restart)
+            p.hardErrors = 0;
+        else if (! starting && ++p.hardErrors >= 3)
+        {
+            requestRepair(p);
+            return false;
+        }
         return ! p.restart;
     }
     // Auxiliary outputs never wait. An underrun is re-primed on the following period.
     p.counts.wouldBlock += n == -EAGAIN || n == 0;
     p.counts.xruns += n == -EPIPE;
     p.counts.suspends += n == -ESTRPIPE;
-    p.counts.otherWriteErrors += n < 0 && n != -EAGAIN && n != -EPIPE && n != -ESTRPIPE && n != -EINTR;
+    const bool hard = n < 0 && n != -EAGAIN && n != -EPIPE && n != -ESTRPIPE && n != -EINTR;
+    p.counts.otherWriteErrors += hard;
     p.restart = p.restart || starting || n == -EPIPE || n == -ESTRPIPE;
+    if (! starting && hard && ++p.hardErrors >= 3)
+        requestRepair(p);
     return false;
 }
 
@@ -496,15 +657,34 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
     const int e = writeMain();
     const auto auxStart = options_.diagnostics ? base::os::monotonicNs() : 0;
     if (options_.diagnostics)
+    {
         timing_.mainWrite.add(auxStart - writeStart);
+        trace_->current.mainNs += auxStart - writeStart;
+    }
     if (e < 0)
         return e;
     if (phones_)
-        phones_->counts.drops += ! writeAux(*phones_, phonesBytes_.data(), starting);
+    {
+        if (! writeAux(*phones_, phonesBytes_.data(), starting))
+        {
+            ++phones_->counts.drops;
+            if (trace_)
+                trace_->fault(CodecRoute::Phones);
+        }
+    }
     if (send_)
-        send_->counts.drops += ! writeAux(*send_, sendBytes_.data(), starting);
+    {
+        sendHealthy_ = writeAux(*send_, sendBytes_.data(), starting);
+        send_->counts.drops += ! sendHealthy_;
+        if (! sendHealthy_ && trace_)
+            trace_->fault(CodecRoute::Send);
+    }
     if (options_.diagnostics)
-        timing_.auxWrite.add(base::os::monotonicNs() - auxStart);
+    {
+        const auto ns = base::os::monotonicNs() - auxStart;
+        timing_.auxWrite.add(ns);
+        trace_->current.auxNs += ns;
+    }
     if (starting)
         return quit_.load(std::memory_order_acquire) ? -ECANCELED : startStreams();
     return 0;
@@ -522,13 +702,16 @@ bool CodecGroup::recoverPeriod(int error) noexcept
     // Restart behind a silence prefill and retry the whole packed period on the new handles.
     for (int attempt = 0; attempt < 3 && ! quit_.load(std::memory_order_acquire); ++attempt)
     {
-        closeStreams();
         if (attempt > 0 || (lastRecoveryNs_ != 0 && base::os::monotonicNs() - lastRecoveryNs_ < 100'000'000))
+        {
+            if (serviceGroup(Close) < 0)
+                break;
             base::os::sleepForNs(20'000'000);
+        }
         if (quit_.load(std::memory_order_acquire))
             break;
         ++recoveryAttempts_;
-        int e = openStreams();
+        int e = serviceGroup(Reopen);
         if (e >= 0)
             e = primeStreams();
         if (e >= 0)
@@ -542,14 +725,15 @@ bool CodecGroup::recoverPeriod(int error) noexcept
         if (e != -ECANCELED)
             lastMainError_ = e;
     }
-    closeStreams();
+    (void)serviceGroup(Close);
     return false;
 }
 
-void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float gain) noexcept
+bool CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float gain) noexcept
 {
     const auto period = static_cast<snd_pcm_sframes_t>(format_.periodFrames);
-    snd_pcm_t* pcm = p.pcm;
+    const bool owned = ! p.repairing.load(std::memory_order_acquire);
+    snd_pcm_t* pcm = owned ? p.pcm : nullptr;
     if (pcm != nullptr && p.restart)
         p.restartCapture();
     auto avail = pcm != nullptr && ! p.restart ? snd_pcm_avail_update(pcm) : 0;
@@ -559,15 +743,23 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
         skipped = snd_pcm_forward(pcm, static_cast<snd_pcm_uframes_t>(avail - 2 * period));
         // Some ALSA plugins cannot forward. Still try the normal read in that case.
         if (skipped > 0)
+        {
             p.counts.skippedFrames += static_cast<std::uint64_t>(skipped);
+            if (trace_)
+                trace_->fault(p.route);
+        }
     }
     auto n = avail >= period ? snd_pcm_readi(pcm, bytes, static_cast<snd_pcm_uframes_t>(period))
                              : std::min<snd_pcm_sframes_t>(avail, 0);
+    if (n > 0 && trace_)
+        trace_->accepted(p.route, bytes, static_cast<unsigned>(n));
     auto error = std::min<snd_pcm_sframes_t>(n, 0);
     if (n > 0 && n < period)
     {
         // One nonblocking retry can complete the block. Keep any samples already captured.
         const auto tail = snd_pcm_readi(pcm, bytes + 2 * n, static_cast<snd_pcm_uframes_t>(period - n));
+        if (tail > 0 && trace_)
+            trace_->accepted(p.route, bytes + 2 * n, static_cast<unsigned>(tail));
         error = std::min<snd_pcm_sframes_t>(tail, 0);
         n += std::max<snd_pcm_sframes_t>(tail, 0);
     }
@@ -599,15 +791,25 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     if (framesRead == period)
     {
         p.fadeIn = false;
-        return;
+        p.hardErrors = 0;
+        return skipped <= 0;
     }
 
-    if (error < 0 && error != -EAGAIN && error != -EINTR)
+    if (owned)
     {
-        p.counts.xruns += error == -EPIPE;
-        p.counts.suspends += error == -ESTRPIPE;
-        p.restartCapture();
+        const bool xrun = error == -EPIPE || error == -ESTRPIPE;
+        if (xrun)
+        {
+            p.counts.xruns += error == -EPIPE;
+            p.counts.suspends += error == -ESTRPIPE;
+            p.restartCapture();
+        }
+        const bool hard = error < 0 && ! xrun && error != -EAGAIN && error != -EINTR;
+        if (pcm == nullptr || ((hard || p.restart) && ++p.hardErrors >= 3))
+            requestRepair(p);
     }
+    if (trace_)
+        trace_->fault(p.route);
     ++p.counts.gaps;
     p.fadeIn = true;
     const int fade = std::min(kFade, static_cast<int>(period) - framesRead);
@@ -620,6 +822,7 @@ void CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     std::fill(l + framesRead + fade, l + period, 0.0f);
     std::fill(r + framesRead + fade, r + period, 0.0f);
     lastL = lastR = 0.0f;
+    return false;
 }
 
 void CodecGroup::recordQueue() noexcept
@@ -631,6 +834,7 @@ void CodecGroup::recordQueue() noexcept
         return;
     }
     const auto queued = static_cast<std::int64_t>(main_->bufferFrames) - avail;
+    trace_->current.queued = static_cast<long>(queued);
     if (timing_.queueSamples++ == 0 || queued < timing_.minQueued)
         timing_.minQueued = queued;
     timing_.emptyQueue += queued <= 0;
@@ -692,6 +896,10 @@ void CodecGroup::reportTiming() const noexcept
     };
     capture("LINE IN", lineIn_.get());
     capture("FILTER RETURN", return_.get());
+    for (auto* p : {phones_.get(), send_.get(), lineIn_.get(), return_.get()})
+        if (p && p->repairAttempts)
+            APP_LOG_INFO("audio", "%s %s repair attempts=%u reopens=%u", p->name.c_str(),
+                         p->stream == SND_PCM_STREAM_PLAYBACK ? "playback" : "capture", p->repairAttempts, p->reopens);
     const Pcm::Counts empty {};
     const auto& line = lineIn_ ? lineIn_->counts : empty;
     const auto& ret = return_ ? return_->counts : empty;
@@ -722,13 +930,15 @@ void CodecGroup::run() noexcept
             buffers_.clearInputs();
         if (started && lineIn_)
             readCapture(*lineIn_, lineBytes_.data(), 0, 1.0f);
+        auto periodIo = buffers_.io(index, wake);
         if (started && return_)
-            readCapture(*return_, returnBytes_.data(), 2, options_.returnGain);
+            periodIo.filterTransportHealthy =
+                readCapture(*return_, returnBytes_.data(), 2, options_.returnGain) && sendHealthy_;
         // The audio callback fills every output sample.
         const std::int64_t begin = base::os::monotonicNs();
         {
             const base::rt::ScopedRealtimeThread realtime;
-            callback_->process(buffers_.io(index, wake));
+            callback_->process(periodIo);
         }
         const auto packedStart = base::os::monotonicNs();
         const auto spent = packedStart - begin;
@@ -742,6 +952,9 @@ void CodecGroup::run() noexcept
         if (options_.diagnostics)
         {
             const auto ready = base::os::monotonicNs();
+            trace_->current.captureNs = begin - periodStart;
+            trace_->current.renderNs = spent;
+            trace_->current.packNs = ready - packedStart;
             timing_.capture.add(begin - periodStart);
             timing_.callback.add(spent);
             timing_.packing.add(ready - packedStart);
@@ -752,14 +965,26 @@ void CodecGroup::run() noexcept
         {
             if (quit_.load(std::memory_order_acquire))
                 break;
+            if (trace_)
+            {
+                trace_->fault(CodecRoute::Main);
+                trace_->retry = true;
+            }
             if (! recoverPeriod(e))
             {
                 if (quit_.load(std::memory_order_acquire))
                     break;
+                if (trace_)
+                    trace_->finishPeriod();
                 lost_.store(true, std::memory_order_release);
                 callback_->stopped();
                 return;
             }
+        }
+        if (trace_)
+        {
+            trace_->retry = false;
+            trace_->finishPeriod();
         }
         started = true;
         startupStatus = 0;

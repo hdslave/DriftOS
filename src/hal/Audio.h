@@ -93,6 +93,7 @@ struct AudioIO
     int frames = 0;
     std::uint64_t periodIndex = 0;         // periods since start
     std::int64_t wakeNs = 0;               // monotonic time the period thread woke for this period (DLL input)
+    bool filterTransportHealthy = true;    // internal codec send and return completed their I/O
 };
 
 class AudioCallback

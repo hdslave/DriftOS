@@ -115,6 +115,7 @@ const char* usage() noexcept
            "  dsp_adaptive=0|1      cost-based track scheduling on SP-16 internal audio (default 1 there)\n"
            "  dither=0|1            SP-16 internal playback dither (default 0)\n"
            "  audio_diagnostics=0|1  log SP-16 period, queue and DSP timings at exit (default 0)\n"
+           "  audio_pcm_trace=<dir>  export a short SP-16 route recording to an existing directory at exit\n"
            "  audio_inputs=<n>      input channels to open (-1 = all; default: all on the unit, 0 on a desktop)\n"
            "  test_tone=<hz>        play a sine on MAIN instead of the engine (diagnostics)\n"
            "  run_seconds=<s>       quit after s seconds (smoke tests)\n"

@@ -5,6 +5,7 @@ app_module(platform_imx6_io
     SOURCES
         CdcStrip.cpp
         CodecMap.cpp
+        CodecTrace.cpp
         IrqPlan.cpp
         LampSchedule.cpp
         PanelCodec.cpp

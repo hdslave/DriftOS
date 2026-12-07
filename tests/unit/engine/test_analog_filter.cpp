@@ -48,10 +48,11 @@ struct Run
 
 // `frames` device frames in periods of `period`: LINE IN = inputAt, the return = kReturn when `loop` (with the FILTER
 // SEND port), else no return input and no send port.
-Run run(Engine& e, std::int64_t frames, int period, bool loop)
+Run run(Engine& e, std::int64_t frames, int period, bool loop, bool transportHealthy = true,
+        float returnValue = kReturn)
 {
     Run out;
-    std::vector<float> inL(static_cast<std::size_t>(period)), inR(inL), ret(inL.size(), kReturn);
+    std::vector<float> inL(static_cast<std::size_t>(period)), inR(inL), ret(inL.size(), returnValue);
     std::vector<float> oL(inL.size()), oR(inL.size()), sL(inL.size()), sR(inL.size());
     std::array<const float*, 4> in {inL.data(), inR.data(), ret.data(), ret.data()};
     std::array<float*, Engine::kOutputs> outs {};
@@ -75,6 +76,7 @@ Run run(Engine& e, std::int64_t frames, int period, bool loop)
         io.out = outs.data();
         io.numOut = Engine::kOutputs;
         io.frames = n;
+        io.filterTransportHealthy = transportHealthy;
         {
             base::rt::ScopedRealtimeThread rt;
             e.process(io);
@@ -105,6 +107,34 @@ TEST_CASE("afs.engine: MASTER through the loop: the send carries the master, the
         CHECK(feed.afsLooping);
         CHECK(e->analogFilter().route() == engine::afs::Route::Master);
     }
+}
+
+TEST_CASE("afs.engine: transport loss fades to dry while the send continues, then re-primes", "[engine][afs]")
+{
+    for (int track : {-1, 0})
+        for (bool post : {false, true})
+        {
+            auto e = makeEngine({.active = true, .track = static_cast<std::int8_t>(track), .postFx = post});
+            thru(*e, 0);
+            // A deliberately silent return with a live send must remain silent even after a long quiet passage.
+            auto quiet = run(*e, 4096, 64, true, true, 0);
+            REQUIRE(quiet.main.back() == 0);
+            REQUIRE(std::abs(quiet.send.back()) > 0.001f);
+            auto single = run(*e, 64, 64, true, false, 0);
+            REQUIRE(single.main.back() == 0);
+            run(*e, 64, 64, true, true, 0);
+            auto loss = run(*e, 1024, 64, true, false, 0);
+            REQUIRE(loss.main[64] == Catch::Approx(loss.send[64] / 128).margin(1e-6));
+            for (std::size_t i = 256; i < loss.main.size(); ++i)
+                REQUIRE(loss.main[i] == Catch::Approx(loss.send[i]).margin(1e-6));
+            auto returning = run(*e, 8 * 64, 64, true, true, kReturn);
+            REQUIRE(returning.main.back() == Catch::Approx(returning.send.back()).margin(1e-6));
+            // A loss during the fill resets it. The wet signal enters only after a continuous clean window.
+            run(*e, 64, 64, true, false, 0);
+            returning = run(*e, 20 * 64, 64, true, true, kReturn);
+            REQUIRE(returning.main[14 * 64] == Catch::Approx(returning.send[14 * 64]).margin(1e-6));
+            REQUIRE(returning.main.back() == Catch::Approx(kReturn).margin(1e-6));
+        }
 }
 
 TEST_CASE("afs.engine: without a loop (no send port, no return) ACTIVE passes the master through", "[engine][afs]")

@@ -744,3 +744,21 @@ BENCH(engine_plugin_midi_chord, 35000)
         bench::doNotOptimize(e->router().blockEvents().size());
     });
 }
+
+BENCH(afs_transport_fade, 6000)
+{
+    engine::afs::ExternalLoop loop;
+    loop.prepare();
+    std::array<float, engine::kBlockFrames> l{}, r{}, ret{};
+    unsigned block = 0;
+    state.run(
+        [&]
+        {
+            l.fill(0.125f);
+            r.fill(0.25f);
+            loop.setReturn(ret.data(), ret.data());
+            loop.transportHealth((++block % 20) >= 2, 0);
+            loop.process(l.data(), r.data());
+            bench::doNotOptimize(l);
+        });
+}

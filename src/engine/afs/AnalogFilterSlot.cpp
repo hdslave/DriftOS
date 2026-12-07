@@ -37,6 +37,9 @@ const float* ExternalLoop::click() noexcept
 
 void ExternalLoop::prepare() noexcept
 {
+    healthMix_ = kHealthFade;
+    healthy_ = true;
+    badBlocks_ = goodFrames_ = 0;
     reset();
     sendRamp_ = kSendFade; // prepare() settles: no fade-in
 }
@@ -47,6 +50,29 @@ void ExternalLoop::reset() noexcept
     sendRamp_ = 0; // the send fades in over 128 samples: the return then starts from silence, whatever its latency
     if (ping_ != Ping::Idle)
         failPing(); // a change of the point interrupted the measurement
+}
+
+void ExternalLoop::transportHealth(bool healthy, int loopDelayFrames) noexcept
+{
+    if (! healthy)
+    {
+        goodFrames_ = 0;
+        badBlocks_ = std::min(badBlocks_ + 1, 2);
+        if (badBlocks_ == 2)
+        {
+            healthy_ = false;
+            if (pinging())
+                failPing();
+        }
+        return;
+    }
+    badBlocks_ = 0;
+    if (! healthy_)
+    {
+        // Keep sending program while dry. Allow the round trip to fill before bringing wet back.
+        goodFrames_ += kBlockFrames;
+        healthy_ = goodFrames_ >= std::max(1024, std::max(loopDelayFrames, measuredLatency()) + kBlockFrames);
+    }
 }
 
 void ExternalLoop::startPing() noexcept
@@ -92,7 +118,23 @@ void ExternalLoop::process(float* l, float* r) noexcept
         std::memcpy(send_.l, l, kBlockBytes);
         std::memcpy(send_.r, r, kBlockBytes);
     }
-    if (retL_ != nullptr)
+    if (retL_ != nullptr && (! healthy_ || healthMix_ < kHealthFade))
+    {
+        // The send was captured above, before the blend. Flat, calibrated wet and dry have the same gain.
+        const int target = healthy_ ? kHealthFade : 0;
+        if (healthMix_ != 0 || target != 0)
+        {
+            const float sign = invertReturn_ ? -1.0f : 1.0f;
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                healthMix_ += (healthMix_ < target) - (healthMix_ > target);
+                const float wet = static_cast<float>(healthMix_) / kHealthFade;
+                l[i] = l[i] * (1.0f - wet) + sign * retL_[i] * wet;
+                r[i] = r[i] * (1.0f - wet) + sign * retR_[i] * wet;
+            }
+        }
+    }
+    else if (retL_ != nullptr)
     {
         if (invertReturn_)
         {
@@ -414,8 +456,10 @@ void AnalogFilterSlot::switchPoint() noexcept
         loop_.reset(); // the send fades in (its return then starts from silence)
 }
 
-void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const float* returnR) noexcept
+void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const float* returnR,
+                                  bool transportHealthy) noexcept
 {
+    loop_.transportHealth(transportHealthy, loopLatencyFrames_);
     const bool ret = returnL != nullptr && returnR != nullptr;
     loop_.setReturn(ret ? returnL : nullptr, ret ? returnR : nullptr);
     if (sendPort != sendPort_ || ret != returnPort_)

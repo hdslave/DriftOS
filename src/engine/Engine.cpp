@@ -418,6 +418,7 @@ void Engine::process(const AudioIO& io) noexcept
         outputs_.setTopology(topology);
     }
     constexpr int fsPort = 2 * static_cast<int>(OutPort::FilterSend);
+    filterTransportHealthy_ = io.filterTransportHealthy;
     filterSendPort_ =
         io.out != nullptr && numOut > fsPort + 1 && io.out[fsPort] != nullptr && io.out[fsPort + 1] != nullptr;
     int done = 0;
@@ -816,7 +817,7 @@ void Engine::stepTracks() noexcept
     feedAcc_.afsFx = control;
     const bool hasController = control.highpass >= 0;
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
-    afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR]);
+    afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR], filterTransportHealthy_);
     slots_.setSerialTracks(afs_.wrapHooks(hooks_));
     hooks_.xyFx = &xyFx_;
     {

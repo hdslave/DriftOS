@@ -24,6 +24,7 @@
 #include "hal/Audio.h"
 #include "platform/imx6/boards/Sp16Board.h"
 #include "platform/imx6/io/CodecMap.h"
+#include "platform/imx6/io/CodecTrace.h"
 #include "platform/shared/audio/PlanarBuffers.h"
 
 #include <array>
@@ -45,6 +46,7 @@ struct CodecOptions
     boards::TdmMap map = boards::kTdmMap;
     bool lockMemory = true;
     bool diagnostics = false;
+    std::string pcmTraceDirectory; // optional USB folder, written after stop
     bool auxPlaybackHeadroom = false;
     bool dither = false;
     float mainGain = 0.5f, phonesGain = 0.5f;
@@ -87,9 +89,19 @@ private:
     int writePeriod(bool starting, std::int64_t periodStart = 0) noexcept;
     bool recoverPeriod(int error) noexcept;
     bool writeAux(Pcm& pcm, const std::int32_t* bytes, bool starting) noexcept;
+    void requestRepair(Pcm& pcm) noexcept;
+    void repairLoop() noexcept;
+    void wakeRepair() noexcept;
+    enum GroupWork : std::uint32_t
+    {
+        Idle,
+        Reopen,
+        Close
+    };
+    int serviceGroup(GroupWork work) noexcept;
     void recordQueue() noexcept;
     void reportTiming() const noexcept;
-    void readCapture(Pcm& pcm, std::int32_t* bytes, int firstInput, float gain) noexcept;
+    bool readCapture(Pcm& pcm, std::int32_t* bytes, int firstInput, float gain) noexcept;
 
     hal::AudioDeviceInfo info_;
     CodecOptions options_;
@@ -103,7 +115,10 @@ private:
     io::Dither dither_;
     std::array<float, 4> lastCap_ {};
     hal::AudioCallback* callback_ = nullptr;
-    base::os::Thread thread_;
+    base::os::Thread thread_, repairThread_;
+    std::atomic<std::uint32_t> repairEpoch_{0}, groupWork_{Idle};
+    int groupResult_ = 0;
+    bool sendHealthy_ = true;
     std::atomic<bool> quit_ {false}, lost_ {false};
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
     std::atomic<int> mainBufferFrames_ {0};
@@ -117,6 +132,7 @@ private:
         std::uint64_t queueSamples = 0, emptyQueue = 0, nearEmptyQueue = 0, queueErrors = 0;
         std::int64_t minQueued = 0;
     } timing_;
+    std::unique_ptr<CodecTrace> trace_;
     hal::LoadMeter load_;
     std::string note_;
 };

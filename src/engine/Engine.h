@@ -92,6 +92,7 @@ struct AudioIO
     // tests) and the frames until the period's first output frame is heard (0 = unknown: two periods).
     std::int64_t timeNs = 0;
     int outputLatencyFrames = 0;
+    bool filterTransportHealthy = true;
 };
 
 // The engine's events to the message thread (lossless as long as the UI drains them; a full queue counts drops).
@@ -430,6 +431,7 @@ private:
     std::atomic<int> analogFxHighpass_ {-1};
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     std::uint8_t directPresent_ = 0;
+    bool filterTransportHealthy_ = true;
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
     DspTiming dspTiming_;
