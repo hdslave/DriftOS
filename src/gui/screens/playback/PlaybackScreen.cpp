@@ -94,9 +94,11 @@ public:
         return s == kStretchGrain ? &kGrainStrip : (s == kStretchWave ? &kWaveStrip : nullptr);
     }
 
-    // The rail (SET SLICE · SET SCALE · REVERSE · GRID SNAP) is the shell's; the rotary zooms the waveform (UI-237), so
-    // the rail gets the focus with SHIFT + push (Shell) and turning past GRID SNAP returns it here.
-    bool railFocusEnter(int) override { return true; }
+    // Turning past GRID SNAP gives the rotary back to waveform zoom only when there is a sample.
+    bool railFocusEnter(int) override
+    {
+        return host_ != nullptr && ! sampleOf(*host_, host_->state().selectedTrack).empty();
+    }
 
     explicit PlaybackBody(const BodyArgs& a) noexcept : host_(a.host) {}
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
@@ -204,10 +206,7 @@ public:
         if (host_ == nullptr)
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
-        {
-            zoom(e.value, host_->state().shift);
-            return true;
-        }
+            return zoom(e.value, host_->state().shift);
         if (touch::isTouch(e))
             return touchAt(e);
         return false;
@@ -252,21 +251,22 @@ private:
         const double maxZoom = std::max(2.0, static_cast<double>(view_.frames) / 944.0);
         return static_cast<float>(std::log2(zoomX_) / std::log2(maxZoom));
     }
-    void zoom(int detents, bool vertical)
+    bool zoom(int detents, bool vertical)
     {
-        if (vertical)
-        {
-            zoomY_ = std::clamp(zoomY_ * std::pow(2.0, detents / 4.0), 1.0, 8.0);
-            return;
-        }
         const auto m = model();
-        const double maxZoom = std::max(1.0, static_cast<double>(m.frames) / 944.0);
-        zoomX_ = std::clamp(zoomX_ * std::pow(2.0, detents / 2.0), 1.0, maxZoom);
-        if (m.frames > 0) // zoom about the active cursor (UI-237)
+        if (m.overview == nullptr)
+            return false; // Let the shell move focus onto the rail on an empty pad.
+        if (vertical)
+            zoomY_ = std::clamp(zoomY_ * std::pow(2.0, detents / 4.0), 1.0, 8.0);
+        else
         {
+            const double maxZoom = std::max(1.0, static_cast<double>(m.frames) / 944.0);
+            zoomX_ = std::clamp(zoomX_ * std::pow(2.0, detents / 2.0), 1.0, maxZoom);
+            // Zoom about the active cursor (UI-237).
             const std::int64_t at = active_ == 0 ? m.start : active_ == 1 ? m.loopStart : m.end;
             centre_ = static_cast<double>(at) / static_cast<double>(m.frames);
         }
+        return true;
     }
     bool touchAt(const hal::ControlEvent& e)
     {
