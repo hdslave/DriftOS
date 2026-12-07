@@ -69,6 +69,7 @@ public:
     void frame(DrawList&, double nowMs, float textScale = 0.625f, std::optional<TextScrollTick> scrollTick = {});
     void dispatch(const hal::ControlEvent&, double nowMs);
     bool dirty(double nowMs, std::optional<TextScrollTick> scrollTick = {}) const;
+    bool textScrollPending() const noexcept { return animateTrackText_ && trackTextWakeStep_ != kNoTextWake; }
 
     Navigator& navigator() noexcept { return nav_; }
     FocusState& focus() noexcept { return focus_; }

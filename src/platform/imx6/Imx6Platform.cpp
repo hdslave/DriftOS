@@ -17,11 +17,12 @@ namespace platform::imx6
 namespace
 {
 std::unique_ptr<io::PanelLink> makePanel(const hal::PlatformSettings& s, const base::threads::ThreadMap& map,
-                                         Imx6Tuning& tuning)
+                                         Imx6Tuning& tuning, base::os::Event* inputWake)
 {
     if (! shared::settingBool(s, "panel", true))
         return nullptr;
     io::PanelLinkOptions o;
+    o.inputWake = inputWake;
     o.decoder.powerActiveLow = shared::setting(s, "power_key") != "high";
     // The driver's transfer kthread exists once its timer runs: beside the panel thread.
     o.afterStart = [&tuning, &map] { (void) tuning.pinInputDriverThreads(map[base::threads::Role::Panel].cores); };
@@ -29,12 +30,13 @@ std::unique_ptr<io::PanelLink> makePanel(const hal::PlatformSettings& s, const b
 }
 
 std::unique_ptr<io::CdcStrip> makeStrip(const hal::PlatformSettings& s, const base::threads::ThreadMap& map,
-                                        Imx6Tuning& tuning)
+                                        Imx6Tuning& tuning, base::os::Event* inputWake)
 {
     if (! shared::settingBool(s, "strip", true))
         return nullptr;
     return std::make_unique<io::CdcStrip>(map, io::kStripDevice, &io::systemIoctl, -1, [&tuning, &map]
-                                          { (void) tuning.pinInputDriverThreads(map[base::threads::Role::Strip].cores); });
+                                          { (void) tuning.pinInputDriverThreads(map[base::threads::Role::Strip].cores); },
+                                          inputWake);
 }
 
 } // namespace
@@ -91,8 +93,11 @@ void UnitTouch::setCalibration(const hal::TouchCalibration& c)
 
 Imx6Platform::Imx6Platform(const hal::PlatformSettings& settings)
     : settings_(settings), map_(base::threads::unitThreadMap()), tuning_(settings), audio_(map_, settings),
-      storage_(settings), display_(settings), panel_(makePanel(settings, map_, tuning_)),
-      strip_(makeStrip(settings, map_, tuning_)), power_(panel_.get(), &display_),
+      storage_(settings), display_(settings),
+      inputWakeSource_(! display_.onX11() && inputReady_.valid() && shared::settingBool(settings, "ui_idle", true)
+                           ? &inputReady_ : nullptr),
+      panel_(makePanel(settings, map_, tuning_, inputWakeSource_)),
+      strip_(makeStrip(settings, map_, tuning_, inputWakeSource_)), power_(panel_.get(), &display_),
       touch_(panel_.get(), display_, storage_.paths().config)
 {
     // brightness=<0…1>: the backlight at start; without it the system's level stays.

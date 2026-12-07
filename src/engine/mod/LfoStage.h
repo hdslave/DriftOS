@@ -113,6 +113,7 @@ private:
     std::array<float, kTracks> amount_ {};
     std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (the law only on change)
     std::uint16_t dirty_ = 0xFFFF;                     // bit t = reconfigure LFO t at the next process()
+    std::uint16_t routed_ = 0;                         // tracks with any configured modulation destination
     int scene_ = -1;
     model::lfo::SyncTable table_ = model::lfo::SyncTable::Steps;
 };

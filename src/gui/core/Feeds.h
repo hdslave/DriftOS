@@ -57,27 +57,30 @@ struct PlayheadSnapshot
 class EngineFeeds
 {
 public:
+    static constexpr float kSilenceFloorDb = -120.0f;
     static constexpr double kClipLatchMs = 2000; // UI-216: the clip indicator latches 2 s (no token)
 
     // The app (or a test): this frame's snapshots, read by the next poll.
-    void supply(const MeterSnapshot& m, const PlayheadSnapshot& p) noexcept
-    {
-        supplied_ = m;
-        suppliedPlayhead_ = p;
-        live_ = true;
-    }
+    void supply(const MeterSnapshot& m, const PlayheadSnapshot& p) noexcept;
     void reset() noexcept { *this = EngineFeeds {}; }
 
     // Once per frame (a second call with the same nowMs does nothing). `state` may be null.
     void pollMidi(double nowMs) noexcept; // advance low-rate activity even while the display is idle
     void poll(double nowMs, const UiState* state) noexcept;
     bool live() const noexcept { return live_; }
+    // A changed level can wake the display before the next draw polls the feed.
+    bool meterUpdatePending() const noexcept { return meterUpdatePending_; }
 
     struct Level
     {
-        float db[2] = {-120.0f, -120.0f}, peakDb[2] = {-120.0f, -120.0f};
+        float db[2] = {kSilenceFloorDb, kSilenceFloorDb}, peakDb[2] = {kSilenceFloorDb, kSilenceFloorDb};
         double peakAtMs[2] = {-1e9, -1e9}, clipAtMs[2] = {-1e9, -1e9};
-        float holdDb = -120.0f; // the readout's recent peak (both channels' max; held 2 s, then falling 20 dB/s)
+        float holdDb = kSilenceFloorDb; // the readout's recent peak (both channels' max; held 2 s, then falling 20 dB/s)
+        bool hasSignalOrHeldPeak() const noexcept
+        {
+            return db[0] > kSilenceFloorDb || db[1] > kSilenceFloorDb ||
+                   peakDb[0] > kSilenceFloorDb || peakDb[1] > kSilenceFloorDb;
+        }
     };
     const Level& track(int track1Based) const noexcept
     {
@@ -104,6 +107,7 @@ private:
     MeterSnapshot supplied_ {};
     PlayheadSnapshot suppliedPlayhead_ {}, playhead_ {};
     bool live_ = false;
+    bool meterUpdatePending_ = false;
     double lastPollMs_ = -1e18;
     std::uint64_t polls_ = 0;
     std::array<Level, base::kTracks> tracks_ {};

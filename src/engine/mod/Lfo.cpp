@@ -29,11 +29,8 @@ double frac(double x) noexcept
 {
     return x - static_cast<double>(floorToInt(x));
 }
-} // namespace
-
-float lfoShapeValue(LfoShape shape, double phase) noexcept
+float shapeAtPhase(LfoShape shape, double p) noexcept
 {
-    const double p = frac(fold(phase));
     switch (shape)
     {
         case LfoShape::Sine: return sinTurns(p);
@@ -47,6 +44,12 @@ float lfoShapeValue(LfoShape shape, double phase) noexcept
         case LfoShape::Random: break;
     }
     return 0.0f;
+}
+} // namespace
+
+float lfoShapeValue(LfoShape shape, double phase) noexcept
+{
+    return shapeAtPhase(shape, frac(fold(phase)));
 }
 
 void Lfo::prepare(double sampleRate) noexcept
@@ -176,7 +179,7 @@ float Lfo::advanceBlock(double bpm, double ppq, bool running) noexcept
         cycle_ = cycle;
     }
 
-    raw_ = shape_ == LfoShape::Random ? held_ : lfoShapeValue(shape_, phase_);
+    raw_ = shape_ == LfoShape::Random ? held_ : shapeAtPhase(shape_, phase_);
     if (lfoShapeSmoothed(shape_))
         smoothY_ += smoothK_ * (raw_ - smoothY_); // LFO-011
     else

@@ -9,8 +9,9 @@
 namespace platform::imx6::io
 {
 CdcStrip::CdcStrip(const base::threads::ThreadMap& map, std::string device, IoctlFn ioctl, int adoptFd,
-                   std::function<void()> afterStart)
-    : map_(map), device_("touch strip", std::move(device), ioctl, adoptFd), afterStart_(std::move(afterStart))
+                   std::function<void()> afterStart, base::os::Event* inputWake)
+    : map_(map), device_("touch strip", std::move(device), ioctl, adoptFd), afterStart_(std::move(afterStart)),
+      inputWake_(inputWake)
 {
 }
 
@@ -55,8 +56,8 @@ void CdcStrip::run() noexcept
         const int timeoutMs = held < 0 ? 100 : static_cast<int>(held / 1'000'000) + 1;
         if (::poll(&p, 1, timeoutMs) <= 0)
         {
-            if (hal::StripEvent event; decoder_.expire(base::os::monotonicNs(), event) && ! queue_.push(event))
-                dropped_.fetch_add(1, std::memory_order_relaxed);
+            if (hal::StripEvent event; decoder_.expire(base::os::monotonicNs(), event))
+                publish(event);
             continue;
         }
         const int n = device_.read(frame, kStripFrameBytes);
@@ -67,8 +68,16 @@ void CdcStrip::run() noexcept
             continue;
         }
         frames_.fetch_add(1, std::memory_order_relaxed);
-        if (hal::StripEvent e; decoder_.decode(frame, base::os::monotonicNs(), e) && ! queue_.push(e))
-            dropped_.fetch_add(1, std::memory_order_relaxed);
+        if (hal::StripEvent e; decoder_.decode(frame, base::os::monotonicNs(), e))
+            publish(e);
     }
+}
+
+void CdcStrip::publish(const hal::StripEvent& event) noexcept
+{
+    if (! queue_.push(event))
+        dropped_.fetch_add(1, std::memory_order_relaxed);
+    else if (inputWake_ != nullptr)
+        inputWake_->signal();
 }
 } // namespace platform::imx6::io

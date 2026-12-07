@@ -1,6 +1,12 @@
 #include "app/Loop.h"
 
 #include "base/Log.h"
+#include "base/os/Event.h"
+#include "base/os/Poller.h"
+
+#include <algorithm>
+#include <bitset>
+#include <optional>
 
 namespace app
 {
@@ -79,7 +85,15 @@ bool Loop::drawFrame(std::uint64_t frame)
     return true;
 }
 
-void Loop::drainInput(hal::Panel* panel, LoopResult& result)
+struct Loop::HeldInput
+{
+    std::bitset<hal::kControlCount> controls;
+    bool touch = false, strip = false;
+
+    bool any() const noexcept { return controls.any() || touch || strip; }
+};
+
+bool Loop::drainInput(hal::Panel* panel, LoopResult& result, HeldInput& held)
 {
     auto* strip = platform_.strip();
     auto* touch = platform_.touch();
@@ -89,6 +103,7 @@ void Loop::drainInput(hal::Panel* panel, LoopResult& result)
     bool havePanel = false;
     bool haveStrip = false;
     bool haveTouch = false;
+    bool received = false;
 
     // Recheck empty queues after each callback. A device can publish while a different device's report is handled.
     // Ties keep panel, strip, touch order.
@@ -101,12 +116,17 @@ void Loop::drainInput(hal::Panel* panel, LoopResult& result)
         if (! haveTouch && touch != nullptr)
             haveTouch = touch->pop(touchEvent);
         if (! havePanel && ! haveStrip && ! haveTouch)
-            return;
+            return received;
+        received = true;
 
         if (havePanel && (! haveStrip || control.timeNs <= stripEvent.timeNs)
             && (! haveTouch || control.timeNs <= touchEvent.timeNs))
         {
             ++result.panelEvents;
+            const auto button = static_cast<std::size_t>(control.control);
+            using Kind = hal::ControlEvent::Kind;
+            if (button < held.controls.size() && (control.kind == Kind::Press || control.kind == Kind::Release))
+                held.controls.set(button, control.kind == Kind::Press);
             APP_LOG_DEBUG("input", "%s %.*s %d (source %u)", hal::kindName(control.kind).data(),
                           static_cast<int>(hal::nameOf(control.control).size()), hal::nameOf(control.control).data(),
                           control.value, control.source);
@@ -116,6 +136,7 @@ void Loop::drainInput(hal::Panel* panel, LoopResult& result)
         }
         else if (haveStrip && (! haveTouch || stripEvent.timeNs <= touchEvent.timeNs))
         {
+            held.strip = stripEvent.contact;
             hal::ControlEvent event;
             if (stripInput_.translate(stripEvent, event))
             {
@@ -128,6 +149,7 @@ void Loop::drainInput(hal::Panel* panel, LoopResult& result)
         }
         else
         {
+            held.touch = touchEvent.kind != hal::TouchEvent::Kind::Up;
             if (touchHook_)
                 touchHook_(touchEvent);
             haveTouch = false;
@@ -144,17 +166,29 @@ LoopResult Loop::run()
     const auto endNs = options_.runSeconds > 0 ? start + static_cast<std::int64_t>(options_.runSeconds * 1e9) : 0;
     auto next = start;
     auto* panel = platform_.panel();
+    auto* wake = idlePredicate_ && endNs == 0 ? platform_.inputWake() : nullptr;
+    std::optional<base::os::Poller> inputPoll;
+    if (wake != nullptr && ! inputPoll.emplace().add(wake->nativeHandle(), base::os::kReadable, 0))
+        wake = nullptr;
+    constexpr int quietFramesBeforeIdle = 30;
+    constexpr auto idleTickNs = 1'000'000'000 / 12;
+    int quietFrames = 0;
+    bool idle = false;
+    HeldInput held;
     while (! quit_.load(std::memory_order_relaxed))
     {
+        if (idle && wake != nullptr)
+            wake->consume(); // before draining, so an event queued during the frame still wakes the next wait
         if (! platform_.pumpEvents())
         {
             r.windowClosed = true;
             break;
         }
-        drainInput(panel, r);
+        const bool input = drainInput(panel, r, held);
         if (frameHook_)
             frameHook_();
-        if (drawFrame(r.frames++) && ! presented_)
+        const bool drew = drawFrame(r.frames++);
+        if (drew && ! presented_)
         {
             presented_ = true;
             if (firstFrameHook_)
@@ -169,10 +203,27 @@ LoopResult Loop::run()
             }
         if (endNs != 0 && clock.monotonicNs() >= endNs)
             break;
-        next += frameNs;
+        if (wake != nullptr && presented_ && ! input && ! held.any() && ! drew && idlePredicate_())
+            quietFrames = std::min(quietFrames + 1, quietFramesBeforeIdle);
+        else
+            quietFrames = 0;
+        const bool wasIdle = idle;
+        idle = quietFrames == quietFramesBeforeIdle;
         const auto now = clock.monotonicNs();
+        if (idle != wasIdle)
+            next = now;
+        next += idle ? std::max<std::int64_t>(frameNs, idleTickNs) : frameNs;
         if (next <= now)
             next = now; // Resume immediately and give the following update a full frame period.
+        else if (idle && wake != nullptr)
+        {
+            base::os::PollReady ready;
+            const int result = inputPoll->wait({&ready, 1}, next - now);
+            if (result != 0)
+                next = clock.monotonicNs();
+            if (result < 0)
+                wake = nullptr; // keep the active cadence if the OS wait failed
+        }
         else
             clock.sleepUntilNs(next);
     }
