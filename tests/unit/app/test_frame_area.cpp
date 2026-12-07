@@ -654,6 +654,56 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
     tap(100, 200); // restore the session's PATTERN tab
 }
 
+TEST_CASE("Frame area: SCENE MANAGER redraws queued keys at blink edges and on cancellation")
+{
+    Rig r;
+    gui::screens::SceneManagerView sceneView;
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &r.router.values(),
+                      .views = [&](std::string_view key) -> const void* {
+                          return key == "sceneManager" ? &sceneView : nullptr;
+                      }});
+    REQUIRE(shell.open("sceneManager"));
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    shell.dispatch({Press, Shift}, 1000);
+    shell.dispatch({Turn, Selector, -1}, 1001);
+    shell.dispatch({Turn, Selector, -1}, 1002);
+    shell.dispatch({Release, Shift}, 1003);
+
+    gui::DrawList draw;
+    const auto frame = [&](double time) {
+        draw.clear();
+        shell.frame(draw, time);
+    };
+    frame(2000);
+    REQUIRE(shell.strip().model().tab == "SCENE 01");
+    CHECK_FALSE(shell.dirty(2001));
+
+    sceneView.pendingScene = 1;
+    sceneView.pendingPattern = 2;
+    CHECK(shell.dirty(2002));
+    frame(2002);
+    CHECK_FALSE(shell.dirty(2010));
+    CHECK_FALSE(shell.dirty(2249));
+    CHECK(shell.dirty(2250));
+    frame(2250);
+    CHECK_FALSE(shell.dirty(2260));
+    CHECK(shell.dirty(2500));
+    frame(2500);
+    CHECK_FALSE(shell.dirty(2510));
+
+    sceneView.pendingPattern = 3;
+    CHECK(shell.dirty(2520));
+    frame(2520);
+    sceneView.pendingScene = sceneView.pendingPattern = -1;
+    CHECK(shell.dirty(2530));
+    frame(2530);
+    CHECK_FALSE(shell.dirty(2750));
+}
+
 TEST_CASE("Frame area: SCENE MANAGER can copy and reset all tracks as one edit")
 {
     Rig r;

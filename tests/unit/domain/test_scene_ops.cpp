@@ -183,25 +183,32 @@ TEST_CASE("scenes: batch range paste keeps locks sorted across a wrap")
     constexpr int bar = base::kStepsPerBar;
     auto& source = project->scenes[0].patterns[0];
     auto& target = project->scenes[0].patterns[1];
-    target.length = 2 * bar;
+    source.length = target.length = 2 * bar;
+    source.setLock({0, 0, model::LockSlot::Volume, 55.0});
+    source.cells[0][bar + 2].trig = model::Trig::Full;
     for (int s = 0; s < bar; ++s)
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto step = static_cast<std::uint8_t>(s);
             const auto track = static_cast<std::uint8_t>(t);
-            source.setLock({step, track, model::LockSlot::Volume, 40.0, model::LockChange::Ring});
+            source.setLock({static_cast<std::uint8_t>(bar + step), track, model::LockSlot::Volume, 40.0,
+                            model::LockChange::Ring});
             target.setLock({step, track, model::LockSlot::Pan, 10.0});
         }
 
     constexpr int first = 2 * bar - 2;
     edit::CommandBus bus(std::move(project));
     Clipboard clip;
-    REQUIRE(clip.copySteps(bus.project(), 0, 0, -1, 0, bar));
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, -1, bar, bar));
     REQUIRE(run(bus, clip.pasteSteps(bus.project(), 0, 1, -1, first)));
     const auto& result = pattern(bus, 0, 1);
     CHECK(std::is_sorted(result.locks.begin(), result.locks.end(), model::StepLock::before));
     CHECK(result.locks.size() == (bar + 2) * base::kTracks);
+    CHECK(result.cells[0][0].trig == model::Trig::Full);
     CHECK(result.lock(0, 0, model::LockSlot::Pan) == nullptr);
+    const auto* atDestination = result.lock(first, 0, model::LockSlot::Volume);
+    REQUIRE(atDestination != nullptr);
+    CHECK(atDestination->value == 40.0);
     CHECK(result.lock(bar - 2, 0, model::LockSlot::Pan) != nullptr);
     const auto* wrapped = result.lock(0, base::kTracks - 1, model::LockSlot::Volume);
     REQUIRE(wrapped != nullptr);

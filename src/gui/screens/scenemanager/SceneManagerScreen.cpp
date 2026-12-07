@@ -366,9 +366,9 @@ public:
         default: drawTrackTab(dl, ctx, data); break;
         }
     }
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
-        return memory().tab == 0 && view().pendingPattern >= 0;
+        return memory().tab == 0 && pendingSwitch(view(), nowMs) != drawnSwitch_;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -494,12 +494,21 @@ private:
         const auto* sc = slot(view(), scene0);
         return sc != nullptr ? sc->name : std::string_view {};
     }
-    std::pair<int, int> pending(const SceneManagerView& data) const // 1-based scene / pattern, {0, 0} = none
+    struct PendingSwitch
     {
-        if (data.pendingPattern >= 0)
-            return {(data.pendingScene >= 0 ? data.pendingScene + 1 : state_->scene), data.pendingPattern + 1};
-        return {0, 0};
+        int scene = 0, pattern = 0; // 1-based, zero when there is no switch queued
+        bool lit = false;
+        bool operator==(const PendingSwitch&) const = default;
+    };
+
+    PendingSwitch pendingSwitch(const SceneManagerView& data, double nowMs) const
+    {
+        if (data.pendingPattern < 0)
+            return {};
+        return {data.pendingScene >= 0 ? data.pendingScene + 1 : state_->scene, data.pendingPattern + 1,
+                std::fmod(nowMs, 500.0) < 250.0}; // 2 Hz (UID-602)
     }
+
     std::array<bool, 3> buttons(const SceneClipboard& clip) const // COPY, PASTE, DELETE enabled
     {
         switch (memory().tab)
@@ -1223,9 +1232,7 @@ private:
         Button::draw(dl, ctx, kDelete, {"DELETE", ButtonStyle::Plain, ! b[2]});
     }
 
-    bool blinkOn(double nowMs) const { return std::fmod(nowMs, 500.0) < 250.0; } // 2 Hz (UID-602)
-
-    SceneKeyModel sceneKeyModel(int n, double nowMs, bool trackTab, const SceneManagerView& data) const
+    SceneKeyModel sceneKeyModel(int n, bool trackTab, const SceneManagerView& data) const
     {
         const auto* scene = slot(data, n - 1);
         const auto& clip = data.clipboard;
@@ -1234,16 +1241,15 @@ private:
         k.colour = sceneColour(*shell_, n - 1);
         k.current = n == (trackTab ? focusScene_ : state_->scene);
         k.hasContent = scene != nullptr && scene->hasContent;
-        k.pending = ! trackTab && pending(data).first == n && n != state_->scene && blinkOn(nowMs);
+        k.pending = ! trackTab && drawnSwitch_.lit && drawnSwitch_.scene == n && n != state_->scene;
         k.copied = clip.kind == ClipKind::Scene && clip.scene == n - 1;
         k.focused = n == focusScene_ && (trackTab ? ! trackFocus_ : level_ == 0);
         k.trail = ! trackTab && level_ == 1 && n == focusScene_;
         return k;
     }
-    SceneKeyModel patternKeyModel(int n, double nowMs, const SceneSlot* scene, std::uint32_t colour,
+    SceneKeyModel patternKeyModel(int n, const SceneSlot* scene, std::uint32_t colour,
                                   const SceneManagerView& data) const
     {
-        const auto pend = pending(data);
         const auto* pattern = patternOf(scene, n - 1);
         const auto& clip = data.clipboard;
         SceneKeyModel k;
@@ -1251,7 +1257,7 @@ private:
         k.colour = colour;
         k.current = focusScene_ == state_->scene && n == state_->pattern;
         k.hasContent = pattern != nullptr && pattern->hasContent;
-        k.pending = pend.first == focusScene_ && pend.second == n && blinkOn(nowMs);
+        k.pending = drawnSwitch_.lit && drawnSwitch_.scene == focusScene_ && drawnSwitch_.pattern == n;
         k.copied = clip.kind == ClipKind::Pattern && clip.scene == focusScene_ - 1 && clip.pattern == n - 1;
         k.focused = level_ == 1 && n == focusPattern_;
         return k;
@@ -1259,24 +1265,24 @@ private:
 
     void drawPatternTab(DrawList& dl, const UiContext& ctx, const SceneManagerView& data) const
     {
+        drawnSwitch_ = pendingSwitch(data, ctx.nowMs);
         const auto& p = ctx.palette;
         const auto* scene = slot(data, focusScene_ - 1);
         const auto colour = sceneColour(*shell_, focusScene_ - 1);
         caption(dl, ctx, 224, 168, 1040, "SCENE");
         for (int n = 1; n <= base::kScenes; ++n)
-            SceneKey::draw(dl, ctx, patternKey(0, n), sceneKeyModel(n, ctx.nowMs, false, data));
+            SceneKey::draw(dl, ctx, patternKey(0, n), sceneKeyModel(n, false, data));
         line_.format("PATTERN \xC2\xB7 SCENE %02d", focusScene_);
         caption(dl, ctx, 224, 304, 1040, line_.view());
         for (int n = 1; n <= base::kPatterns; ++n)
-            SceneKey::draw(dl, ctx, patternKey(1, n), patternKeyModel(n, ctx.nowMs, scene, colour, data));
+            SceneKey::draw(dl, ctx, patternKey(1, n), patternKeyModel(n, scene, colour, data));
         // Focus info (UID-608).
         const auto name = scene != nullptr ? scene->name : std::string_view {};
         info1_.format("SCENE %02d  %.*s", focusScene_, static_cast<int>(name.size()), name.data());
         dl.text(236, 448, Align::Left, TextStyleId::BodyStrong, p.text1, info1_.view());
         const int len = patternLength(patternOf(scene, focusPattern_ - 1));
         const int bars = (len + kStepsPerBar - 1) / kStepsPerBar;
-        const auto pend = pending(data);
-        const bool pendingHere = pend.first == focusScene_ && pend.second == focusPattern_;
+        const bool pendingHere = drawnSwitch_.scene == focusScene_ && drawnSwitch_.pattern == focusPattern_;
         const char* when = "";
         if (pendingHere)
         {
@@ -1448,7 +1454,7 @@ private:
         const auto& p = ctx.palette;
         caption(dl, ctx, 224, 312, 504, "SCENE");
         for (int n = 1; n <= base::kScenes; ++n)
-            SceneKey::draw(dl, ctx, trackTabScene(n), sceneKeyModel(n, ctx.nowMs, true, data));
+            SceneKey::draw(dl, ctx, trackTabScene(n), sceneKeyModel(n, true, data));
         caption(dl, ctx, 744, 168, 520, "TRACK");
         const auto* sc = slot(data, focusScene_ - 1);
         const auto& clip = data.clipboard;
@@ -1491,6 +1497,7 @@ private:
     SeqLength seqLength_ = SeqLength::OneBar;
     bool seqAll_ = false, seqMoveTrack_ = false, seqOpened_ = false;
     bool draggingSelection_ = false;
+    mutable PendingSwitch drawnSwitch_;
     mutable std::pair<int, std::uint64_t> overviewKey_ {-1, 0};
     mutable std::vector<Hit> hits_;
     mutable FixedText<96> info1_, info2_, line_;

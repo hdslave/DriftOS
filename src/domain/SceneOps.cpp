@@ -1,12 +1,12 @@
 #include "domain/SceneOps.h"
 
-#include "base/StepMask.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -477,20 +477,23 @@ std::unique_ptr<edit::Command> finish(std::unique_ptr<edit::CommandGroup> g)
     return g;
 }
 
-// EDT-005 / EDT-006: where copied step i (of `count`) lands.
-int place(int first, int i, int count, int length) noexcept
+// EDT-005 / EDT-006: paste uses the active length or the corresponding four- or eight-bar edit grid.
+int pasteWrapLength(int first, int count, int length) noexcept
 {
     const int len = std::clamp(length, 1, base::kStepsPerPattern);
     if (count <= len && first < len)
-        return (first + i) % len;
-    // Inactive bars and oversized clips use the edit grid. Keep the four-bar wrap for legacy patterns.
+        return len;
     constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
-    const int grid = len <= kFourBarSteps && first < kFourBarSteps && count <= kFourBarSteps
-                         ? kFourBarSteps
-                         : base::kStepsPerPattern;
-    return (first + i) % grid;
+    return len <= kFourBarSteps && first < kFourBarSteps && count <= kFourBarSteps
+               ? kFourBarSteps
+               : base::kStepsPerPattern;
 }
 
+auto firstLockAt(const std::vector<model::StepLock>& locks, int step)
+{
+    return std::lower_bound(locks.begin(), locks.end(), step,
+                            [](const model::StepLock& lock, int target) { return lock.step < target; });
+}
 } // namespace
 
 Scene defaultScene(int scene)
@@ -633,6 +636,8 @@ void Clipboard::clear()
     tracks_.clear();
     columns_.clear();
     motion_.clear();
+    stepCells_.clear();
+    stepLocks_.clear();
 }
 
 bool Clipboard::copyScene(const Project& p, int scene)
@@ -662,9 +667,24 @@ bool Clipboard::copySteps(const Project& p, int scene, int pattern, int track, i
         first >= base::kStepsPerPattern || count < 1 || count > base::kStepsPerPattern - first)
         return false;
     clear();
-    appendColumns(patternOf(p, scene, pattern), std::max(track, 0), track < 0 ? base::kTracks : 1, columns_);
+    const auto& src = patternOf(p, scene, pattern);
+    const int firstTrack = std::max(track, 0);
+    const int trackCount = track < 0 ? base::kTracks : 1;
+    stepCells_.reserve(at(trackCount * count));
+    for (int t = firstTrack; t < firstTrack + trackCount; ++t)
+    {
+        const auto begin = src.cells[at(t)].begin() + first;
+        stepCells_.insert(stepCells_.end(), begin, begin + count);
+    }
+    const auto end = firstLockAt(src.locks, first + count);
+    for (auto it = firstLockAt(src.locks, first); it != end; ++it)
+        if (it->track >= firstTrack && it->track < firstTrack + trackCount)
+        {
+            auto lock = *it;
+            lock.step = static_cast<std::uint8_t>(lock.step - first);
+            stepLocks_.push_back(lock);
+        }
     stepsTrack_ = track;
-    stepsFirst_ = first;
     stepsCount_ = count;
     kind_ = Kind::Steps;
     return true;
@@ -719,38 +739,42 @@ std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene
     const auto& original = patternOf(p, scene, pattern);
     Pattern next = original;
     const int firstTrack = stepsTrack_ < 0 ? 0 : (track >= 0 ? track : stepsTrack_);
-    const int endTrack = firstTrack + static_cast<int>(columns_.size());
-    std::array<int, base::kStepsPerPattern> destination {};
-    base::StepMask replaced;
-    for (int i = 0; i < stepsCount_; ++i)
+    const int trackCount = stepsTrack_ < 0 ? base::kTracks : 1;
+    const int firstSpan = std::min(stepsCount_, pasteWrapLength(first, stepsCount_, next.length) - first);
+    const int wrappedSpan = stepsCount_ - firstSpan;
+    for (int t = 0; t < trackCount; ++t)
     {
-        const int step = place(first, i, stepsCount_, next.length);
-        destination[at(i)] = step;
-        replaced.set(at(step));
+        const auto src = stepCells_.begin() + t * stepsCount_;
+        auto& cells = next.cells[at(firstTrack + t)];
+        std::copy_n(src, firstSpan, cells.begin() + first);
+        std::copy_n(src + firstSpan, wrappedSpan, cells.begin());
     }
-    std::erase_if(next.locks, [&](const model::StepLock& lock) {
-        return lock.track >= firstTrack && lock.track < endTrack &&
-               lock.step < base::kStepsPerPattern && replaced[lock.step];
+    std::erase_if(next.locks, [=](const model::StepLock& lock) {
+        return lock.track >= firstTrack && lock.track < firstTrack + trackCount &&
+               (lock.step < wrappedSpan || (lock.step >= first && lock.step < first + firstSpan));
     });
-    const auto remaining = next.locks.size();
-    for (int dst = firstTrack; dst < endTrack; ++dst)
+    if (! stepLocks_.empty())
     {
-        const auto& col = columns_[at(dst - firstTrack)];
-        for (int i = 0; i < stepsCount_; ++i)
-            next.cells[at(dst)][at(destination[at(i)])] = col.cells[at(stepsFirst_ + i)];
-        for (auto lock : col.locks)
+        const auto remaining = next.locks.size();
+        next.locks.reserve(remaining + stepLocks_.size());
+        const auto pivot = firstLockAt(stepLocks_, firstSpan);
+        const auto append = [&](auto begin, auto end, int offset)
         {
-            const int i = lock.step - stepsFirst_;
-            if (i >= 0 && i < stepsCount_)
+            for (; begin != end; ++begin)
             {
-                lock.step = static_cast<std::uint8_t>(destination[at(i)]);
-                lock.track = static_cast<std::uint8_t>(dst);
+                auto lock = *begin;
+                lock.step = static_cast<std::uint8_t>(lock.step + offset);
+                if (stepsTrack_ >= 0)
+                    lock.track = static_cast<std::uint8_t>(firstTrack);
                 next.locks.push_back(lock);
             }
-        }
+        };
+        // The wrapped portion comes first in step order, so both sides of the merge are already sorted.
+        append(pivot, stepLocks_.end(), -firstSpan);
+        append(stepLocks_.begin(), pivot, first);
+        std::inplace_merge(next.locks.begin(), next.locks.begin() + static_cast<std::ptrdiff_t>(remaining),
+                           next.locks.end(), model::StepLock::before);
     }
-    if (next.locks.size() != remaining)
-        std::sort(next.locks.begin(), next.locks.end(), model::StepLock::before);
     if (next == original)
         return nullptr;
     return exchangePattern("PASTE STEPS", scene, pattern, std::move(next));

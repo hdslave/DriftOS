@@ -80,9 +80,11 @@ private:
     std::unique_ptr<model::Scene> scene_;
     std::unique_ptr<model::Pattern> pattern_;
     std::vector<model::Track> tracks_;
-    std::vector<Column> columns_; // Steps: per copied track (one, or kTracks); Track with sequence: per pattern, then per track
+    std::vector<Column> columns_; // Track with sequence: per pattern, then per track
     std::vector<std::vector<model::MotionLane>> motion_; // Pattern: each track's lanes of the copied pattern
-    int stepsTrack_ = -1, stepsFirst_ = 0, stepsCount_ = 0;
+    std::vector<model::StepCell> stepCells_; // Steps: only the selected range, track-major
+    std::vector<model::StepLock> stepLocks_; // Steps: step offsets within the range, in StepLock order
+    int stepsTrack_ = -1, stepsCount_ = 0;
     bool withSequence_ = false;
 };
 
