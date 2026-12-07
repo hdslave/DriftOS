@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
@@ -35,8 +36,9 @@ TEST_CASE("preset files: save, list, read, replace, delete and rename in one fam
 
     // The file: SPEC 8.3's layout with "effect" as the id member.
     std::ifstream in(root / "delay" / "p-Zed.preset", std::ios::binary);
-    const std::string text((std::istreambuf_iterator<char>(in)), {});
-    CHECK(text ==
+    std::ostringstream text;
+    text << in.rdbuf();
+    CHECK(text.str() ==
           "{\r\n  \"version\": 1,\r\n  \"effect\": \"delay\",\r\n  \"state\": \"fx-v1;effect=delay;time=375\"\r\n}");
 
     CHECK_FALSE(lib.save("delay", "ZED", "x", false).value()); // the same name, case ignored: asks first

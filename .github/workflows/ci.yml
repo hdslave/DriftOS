@@ -15,6 +15,7 @@ permissions:
 
 env:
   SP16_RELEASE_SUFFIX: ${{ github.ref_type == 'tag' && endsWith(github.ref_name, '-experimental') && '-experimental' || '' }}
+  FULL_TEST_SUITE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -42,8 +43,6 @@ jobs:
       matrix:
         preset: [linux-gcc, linux-clang, headless]
     runs-on: ubuntu-24.04
-    env:
-      FULL_TEST_SUITE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -102,6 +101,9 @@ jobs:
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
       - name: ARM runtime smoke (Cortex-A9 under QEMU)
         run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
+      - name: Full ARM suite (QEMU)
+        if: env.FULL_TEST_SUITE == 'true'
+        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13
       - name: Stick package (scripts/stick-package.sh)
         run: scripts/stick-package.sh
       - name: Archive the matching source for a version tag
