@@ -59,6 +59,9 @@ struct CodecGroup::Pcm
         counts.localRestarts += ! restart;
     }
 
+    // A successful prepare/start can still leave the same handle unable to transfer audio.
+    bool recordTransferFault() noexcept { return ++faultsSinceTransfer >= 3; }
+
     std::string name;
     snd_pcm_stream_t stream;
     snd_pcm_format_t sampleFormat;
@@ -71,7 +74,7 @@ struct CodecGroup::Pcm
     bool restart = false;
     // Audio releases the handle to the repair thread and skips I/O until the worker hands it back.
     std::atomic<bool> repairing{false};
-    unsigned hardErrors = 0;
+    unsigned faultsSinceTransfer = 0;
     std::int64_t retryAt = 0, retryDelay = 0; // repair thread only while running
     unsigned repairAttempts = 0, reopens = 0;
     bool fadeIn = true; // capture only
@@ -308,7 +311,7 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
         {
             p->counts = {};
             p->repairing.store(false);
-            p->hardErrors = p->repairAttempts = p->reopens = 0;
+            p->faultsSinceTransfer = p->repairAttempts = p->reopens = 0;
             p->retryAt = p->retryDelay = 0;
         }
     sendHealthy_ = true;
@@ -339,26 +342,13 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
 
 void CodecGroup::stop()
 {
+    if (! thread_.joinable())
+        return;
     quit_.store(true, std::memory_order_release);
     wakeRepair();
-    if (thread_.joinable())
-    {
-        thread_.join();
-        repairThread_.join();
-        if (options_.diagnostics)
-        {
-            reportTiming();
-            trace_->report();
-        }
-        if (trace_ && ! options_.pcmTraceDirectory.empty() && ! trace_->save(options_.pcmTraceDirectory, options_.map))
-            APP_LOG_WARN("audio", "Could not finish PCM trace in %s", options_.pcmTraceDirectory.c_str());
-        trace_.reset();
-        if (options_.diagnostics || mainErrors_ > 0 || auxOpenErrors_ > 0)
-            APP_LOG_INFO("audio", "MAIN recovery: errors=%llu attempts=%llu resumed=%llu last_error=%d aux_open_errors=%llu",
-                         static_cast<unsigned long long>(mainErrors_), static_cast<unsigned long long>(recoveryAttempts_),
-                         static_cast<unsigned long long>(recoveries_), lastMainError_,
-                         static_cast<unsigned long long>(auxOpenErrors_));
-    }
+    thread_.join();
+    repairThread_.join();
+    // Stop DMA before diagnostics can block on the log or USB storage.
     for (auto* p : {return_.get(), send_.get(), lineIn_.get(), phones_.get(), main_.get()})
         if (p != nullptr && p->pcm != nullptr)
         {
@@ -367,6 +357,19 @@ void CodecGroup::stop()
             else
                 snd_pcm_drop(p->pcm);
         }
+    if (options_.diagnostics)
+    {
+        reportTiming();
+        trace_->report();
+    }
+    if (trace_ && ! options_.pcmTraceDirectory.empty() && ! trace_->save(options_.pcmTraceDirectory, options_.map))
+        APP_LOG_WARN("audio", "Could not finish PCM trace in %s", options_.pcmTraceDirectory.c_str());
+    trace_.reset();
+    if (options_.diagnostics || mainErrors_ > 0 || auxOpenErrors_ > 0)
+        APP_LOG_INFO("audio", "MAIN recovery: errors=%llu attempts=%llu resumed=%llu last_error=%d aux_open_errors=%llu",
+                     static_cast<unsigned long long>(mainErrors_), static_cast<unsigned long long>(recoveryAttempts_),
+                     static_cast<unsigned long long>(recoveries_), lastMainError_,
+                     static_cast<unsigned long long>(auxOpenErrors_));
 }
 
 void CodecGroup::wakeRepair() noexcept
@@ -377,7 +380,7 @@ void CodecGroup::wakeRepair() noexcept
 
 void CodecGroup::requestRepair(Pcm& p) noexcept
 {
-    p.hardErrors = 0;
+    p.faultsSinceTransfer = 0;
     p.repairing.store(true, std::memory_order_release);
     wakeRepair();
 }
@@ -414,7 +417,7 @@ void CodecGroup::repairLoop() noexcept
             for (auto* p : {phones_.get(), lineIn_.get(), send_.get(), return_.get()})
                 if (p)
                 {
-                    p->hardErrors = 0;
+                    p->faultsSinceTransfer = 0;
                     p->repairing.store(false, std::memory_order_release);
                 }
             groupWork_.store(Idle, std::memory_order_release);
@@ -596,7 +599,7 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
         return false;
     if (p.pcm == nullptr || (p.restart && (starting || primePlayback(p) < 0)))
     {
-        if (! starting && (p.pcm == nullptr || ++p.hardErrors >= 3))
+        if (! starting && (p.pcm == nullptr || p.recordTransferFault()))
             requestRepair(p);
         return false;
     }
@@ -623,8 +626,8 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
             p.counts.localRestarts += ! p.restart;
         }
         if (! p.restart)
-            p.hardErrors = 0;
-        else if (! starting && ++p.hardErrors >= 3)
+            p.faultsSinceTransfer = 0;
+        else if (! starting && p.recordTransferFault())
         {
             requestRepair(p);
             return false;
@@ -635,10 +638,11 @@ bool CodecGroup::writeAux(Pcm& p, const std::int32_t* bytes, bool starting) noex
     p.counts.wouldBlock += n == -EAGAIN || n == 0;
     p.counts.xruns += n == -EPIPE;
     p.counts.suspends += n == -ESTRPIPE;
-    const bool hard = n < 0 && n != -EAGAIN && n != -EPIPE && n != -ESTRPIPE && n != -EINTR;
-    p.counts.otherWriteErrors += hard;
-    p.restart = p.restart || starting || n == -EPIPE || n == -ESTRPIPE;
-    if (! starting && hard && ++p.hardErrors >= 3)
+    const bool xrun = n == -EPIPE || n == -ESTRPIPE;
+    const bool fault = n < 0 && n != -EAGAIN && n != -EINTR;
+    p.counts.otherWriteErrors += fault && ! xrun;
+    p.restart = p.restart || starting || xrun;
+    if (! starting && fault && p.recordTransferFault())
         requestRepair(p);
     return false;
 }
@@ -807,22 +811,20 @@ bool CodecGroup::readCapture(Pcm& p, std::int32_t* bytes, int firstInput, float 
     if (framesRead == period)
     {
         p.fadeIn = false;
-        p.hardErrors = 0;
+        p.faultsSinceTransfer = 0;
         return skipped <= 0;
     }
 
     if (owned)
     {
         const bool xrun = error == -EPIPE || error == -ESTRPIPE;
-        if (xrun)
-        {
-            p.counts.xruns += error == -EPIPE;
-            p.counts.suspends += error == -ESTRPIPE;
-            p.restartCapture();
-        }
-        const bool hard = error < 0 && ! xrun && error != -EAGAIN && error != -EINTR;
-        if (pcm == nullptr || ((hard || p.restart) && ++p.hardErrors >= 3))
+        p.counts.xruns += error == -EPIPE;
+        p.counts.suspends += error == -ESTRPIPE;
+        const bool fault = error < 0 && error != -EAGAIN && error != -EINTR;
+        if (pcm == nullptr || ((fault || p.restart) && p.recordTransferFault()))
             requestRepair(p);
+        else if (xrun)
+            p.restartCapture();
     }
     if (trace_)
         trace_->fault(p.route);
