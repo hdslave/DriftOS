@@ -65,6 +65,7 @@
 // Real-time: index arithmetic only, no search, no allocation, lock sets by pointer.
 #pragma once
 
+#include "base/StepMask.h"
 #include "engine/BlockBuffers.h"
 #include "engine/BlockContext.h"
 #include "engine/EngineEvent.h"
@@ -231,8 +232,8 @@ private:
     void clearSuppress() noexcept;
     void advancePass(long long pass) noexcept;
     // POLYMETER (SequencerOwnGrid.cpp): the own-grid tracks of a segment, and a hit recorded on one.
-    void emitOwn(const Where& w, const PatternData& pd, double a, double b, bool current, notes::NoteRouter& router,
-                 int frameEnd) noexcept;
+    void emitOwn(const Where& w, const PatternData& pd, unsigned sources, double a, double b, bool current,
+                 notes::NoteRouter& router, int frameEnd) noexcept;
     int recordOwn(int track, int velocity, double hitPpq, const Where& w, const PatternData& pd, bool current,
                   std::uint8_t origin, RecordPitch pitch) noexcept; // the step recorded, or -1
     bool ownGrid(const PatternData* pd, int track) const noexcept
@@ -266,7 +267,7 @@ private:
     void clearSources() noexcept;
 
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
-    int chanceOf(int track, int scene, const notes::LockSet* locks) const noexcept;
+    bool stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
     bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;

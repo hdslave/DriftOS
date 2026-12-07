@@ -194,7 +194,7 @@ TEST_CASE("STOP twice cuts ringing one-shots and loops, and a toggle pad can pla
     std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
     engine::seq::PatternData pattern;
     pattern.cells[0][0].velocity = 100;
-    pattern.triggerMask[0] = 1;
+    pattern.stepTracks[0] = 1;
     pattern.tracksWithSteps = 1;
     Rig r;
     r.engine->sequencer().install(0, 0, &pattern);

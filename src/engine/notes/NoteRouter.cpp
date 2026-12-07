@@ -27,6 +27,8 @@ void NoteRouter::prepare()
 {
     heldPads_.fill(HeldPad {});
     heldMidi_.fill(HeldMidi {});
+    stepNotes_.fill(StepNote {});
+    nextStepNote_ = numStepNotes_ = 0;
     pressuredMidi_ = 0;
     retryMidiOffs_ = false;
     latch_.fill(kNoNote);
@@ -569,6 +571,8 @@ void NoteRouter::process() noexcept
                         break;
                     }
                 }
+                if (stepNotes_[slot].id == kNoNote)
+                    ++numStepNotes_;
                 stepNotes_[slot] = {e.noteId, e.semitones};
                 nextStepNote_ = (slot + 1) % stepNotes_.size();
             }
@@ -581,13 +585,14 @@ void NoteRouter::process() noexcept
                 e.gate = e.gate || gate;
             }
         }
-        else if (e.kind == NoteKind::Off && step && e.noteId != kNoNote)
+        else if (numStepNotes_ != 0 && e.kind == NoteKind::Off && step && e.noteId != kNoNote)
         {
             for (auto& note : stepNotes_)
                 if (note.id == e.noteId)
                 {
                     e.semitones = note.semitones;
                     note = {};
+                    --numStepNotes_;
                     break;
                 }
         }

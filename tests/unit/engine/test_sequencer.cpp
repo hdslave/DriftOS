@@ -465,8 +465,11 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     CHECK(d->length == base::kStepsPerPattern);
     CHECK(d->trackMutes == 0x0008);
     CHECK(d->trackSolos == 0x8001);
-    CHECK(d->triggerMask[2] == ((1ull << 5) | (1ull << 6) | (1ull << 7)));
-    CHECK(d->triggerMask[1] == 0); // a lock without a trigger is no content
+    CHECK(d->stepTracks[5] == (1u << 2));
+    CHECK(d->stepTracks[6] == (1u << 2));
+    CHECK(d->stepTracks[7] == (1u << 2));
+    CHECK(d->stepTracks[9] == 0); // a lock without a trigger is no content
+    CHECK(d->tracksWithSteps == (1u << 2));
     const auto& half = d->cells[5][2];
     CHECK(half.kind == engine::notes::NoteKind::Half);
     CHECK(half.velocity == 1);
@@ -614,6 +617,22 @@ TEST_CASE("seq.chance: the track's PROBABILITY applies to steps without a lock; 
     CHECK(ons[1] == 24); // lint-ok: step 9 of the second pass
     r.seq.setTrackProbability(0, 2, -7); // clamped
     CHECK(r.seq.trackProbability(0, 2) == 0);
+}
+
+TEST_CASE("seq.chance: out-of-range lock values clamp before rounding on either grid", "[seq][chance]")
+{
+    const bool polymeter = GENERATE(false, true);
+    auto p = pattern(16, 0, {0, 4});
+    if (polymeter)
+        p.loops.rate[0] = model::TrackRate::Eighth;
+    p.setLock({.step = 0, .track = 0, .slot = model::LockSlot::Probability, .value = 1e20});
+    p.setLock({.step = 4, .track = 0, .slot = model::LockSlot::Probability, .value = -1e20});
+    Rig r;
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(2.02);
+    CHECK(onSteps(r, 0) == std::vector<long long> {0});
+    CHECK(r.seq.chanceSkipped() == 1);
 }
 
 TEST_CASE("seq.chance: 50 % repeats from a fresh start (a render), rolls anew on the next start and lands near half",

@@ -299,17 +299,21 @@ TEST_CASE("notes.plugin: a sequencer note's Off gets its On's semitones (the key
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].semitones == 8);
+    r->param(5, TrackField::Transpose, -2.0f); // an edit while the note is held leaves its key alone
     auto off = Rig::event(5, NoteKind::Off, 4, NoteSource::Sequencer);
     off.noteId = 77;
     r->router.push(off);
     auto stray = Rig::event(5, NoteKind::Off, 5, NoteSource::Sequencer); // an Off whose On is gone: as it is
     stray.noteId = 78;
     r->router.push(stray);
+    stray.frame = 3; // a miss before the matching Off leaves its pitch entry intact
+    r->router.push(stray);
     r->block();
     const auto ev = r->router.blockEvents();
-    REQUIRE(ev.size() == 2);
-    CHECK(ev[0].semitones == 8); // key 68 off, as key 68 on
-    CHECK(ev[1].semitones == 0);
+    REQUIRE(ev.size() == 3);
+    CHECK(ev[0].semitones == 0);
+    CHECK(ev[1].semitones == 8); // key 68 off, as key 68 on
+    CHECK(ev[2].semitones == 0);
 }
 
 TEST_CASE("notes.slice: SLICE pads carry their slice as a lock; the lock banks flip per block", "[notes]")
