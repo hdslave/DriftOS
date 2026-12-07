@@ -36,6 +36,7 @@ ok = run(tokens)
 if ok.returncode != 0 or "elevation2Shadow" not in ok.header or "motionEase" not in ok.header or "light" not in ok.header \
         or "Palette hdslave" not in ok.header or "Palette classic" not in ok.header \
         or "Palette lightContrast" not in ok.header or "bool outlined = false;" not in ok.header \
+        or "bool customTrackColours = false;" not in ok.header \
         or "bool hdslave = false;" not in ok.header:
     failures.append(f"pinned tokens must generate: {ok.stderr}")
 if {"hdslave", "classic", "light-contrast"} & set(tokens["color"]):

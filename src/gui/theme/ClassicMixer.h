@@ -16,8 +16,13 @@ inline constexpr tokens::Palette classicMixer = [] {
     p.meterHigh = 0xfff33921u;
     return p;
 }();
-// LIGHT shares the wide mixer and its matching header, but keeps its own high-contrast white palette.
-// The geometry is screen-local: HOME, OUTPUT SETTING and all other LIGHT screens keep their existing layout.
+// DARK and LIGHT share the wide mixer and its matching header, but keep their own colours. The geometry is
+// screen-local: HOME, OUTPUT SETTING and every other screen retain the skin's original layout.
+inline constexpr tokens::Palette darkMixer = [] {
+    auto p = tokens::dark;
+    p.classic = true;
+    return p;
+}();
 inline constexpr tokens::Palette lightMixer = [] {
     auto p = tokens::lightContrast;
     p.classic = true;
@@ -30,6 +35,8 @@ inline const tokens::Palette& mixerPalette(Skin skin) noexcept
         return classicMixer;
     if (skin == Skin::Light)
         return lightMixer;
+    if (skin == Skin::Dark)
+        return darkMixer;
     return palette(skin);
 }
 

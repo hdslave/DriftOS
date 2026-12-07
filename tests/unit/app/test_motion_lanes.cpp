@@ -210,7 +210,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED 
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
-    shell.state().skin = gui::theme::Skin::Dark; // the token geometry
+    shell.state().skin = gui::theme::Skin::Dark; // token HOME, shared wide MIXER
     auto& lanes = doc(bus).scenes[0].tracks[0].motion;
     lanes.push_back(lane("track.pan", 0, {{0, 10, {}}}));
     lanes.push_back(lane("track.volume", 0, {{0, 10, {}}, {4, 90, {}}}));
@@ -250,7 +250,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED 
     // MIXER: the strip's badge over the meter's foot; SHIFT + tap asks first, CLEAR removes VOLUME's lane.
     REQUIRE(shell.open("mixer"));
     shell.frame(draw, ++now);
-    const auto strip = gui::ChannelStrip::motionBadge(1, false, true);
+    const auto strip = gui::ChannelStrip::motionBadge(1, true, true);
     host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
     tap(host, midX(strip), midY(strip), now);
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);

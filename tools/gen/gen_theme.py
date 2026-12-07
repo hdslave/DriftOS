@@ -29,9 +29,10 @@ GROUPS = ["meta", "color", "font", "space", "radius", "border", "elevation", "mo
 COLOUR_GROUPS = ["dark", "light", "track", "scene"]
 # The app's palettes (app-tokens.json) and the Palette flags each sets: classic = the SP-16 Classic control geometry
 # (square keys, the stock header and pad grid), hdslave = the HDSLAVE inks and backdrop, outlined = LIGHT's
-# high-contrast rounded panel edges.
-APP_PALETTES = {"hdslave": ["classic", "hdslave"], "classic": ["classic"], "light-contrast": ["outlined"]}
-FLAGS = ["classic", "hdslave", "outlined"]
+# high-contrast rounded panel edges. customTrackColours selects app-specific track inks, independent of geometry.
+APP_PALETTES = {"hdslave": ["classic", "hdslave", "customTrackColours"],
+                "classic": ["classic", "customTrackColours"], "light-contrast": ["outlined"]}
+FLAGS = ["classic", "hdslave", "outlined", "customTrackColours"]
 FONT_GROUPS = ["family", "feature", "style"]
 ELEVATIONS = ["0", "1", "2"]
 SHADOW = re.compile(r"(-?\d+)(?:px)?\s+(-?\d+)(?:px)?\s+(\d+)(?:px)?\s+(?:(\d+)(?:px)?\s+)?(#[0-9A-Fa-f]{6,8})")

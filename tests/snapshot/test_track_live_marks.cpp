@@ -1,8 +1,8 @@
 // The heard VOLUME, PAN, SEND and PITCH of a track (ParamSource::liveOf; in the app the engine's UiFeed::trackLive)
 // in the theme's accent beside the set values, which stay the readouts: the docks' value tracks (HOME, PLAYBACK,
 // TRACK MENU MIXER) get the tick ParamColumn draws, the MIXER and OUTPUT SETTING strips a cap across the meter at the
-// heard volume and a dot on the S and P rings, for any of the 16 tracks, in the default and the wide (Classic,
-// HDSLAVE, LIGHT) mixers. Nothing is drawn while a heard value equals its set one, nor on a MIDI strip (its midi.mix values);
+// heard volume and a dot on the S and P rings, for any of the 16 tracks, in the wide mixers of all four themes
+// and narrower OUTPUT SETTING strips. Nothing is drawn while a heard value equals its set one, nor on a MIDI strip (its midi.mix values);
 // a change of the live serial redraws. No reference frame changes: without live values nothing is added.
 #include "snapshot/Fixture.h"
 
@@ -114,14 +114,14 @@ TEST_CASE("track live marks: the MIXER and OUTPUT SETTING strips mark the heard 
     fx.settle();
     for (int t = 1; t <= base::kTracks; ++t)
     {
-        const auto m = stripMarks(fx, t, false);
+        const auto m = stripMarks(fx, t, true);
         CHECK(m.cap + m.dots == 0); // no live values: the strips as before
     }
 
     live(fx, "track.volume", 3, 100.0f); // live, on the set values: nothing
     live(fx, "track.pan", 3, 0.0f);
     fx.settle();
-    CHECK(stripMarks(fx, 3, false).cap + stripMarks(fx, 3, false).dots == 0);
+    CHECK(stripMarks(fx, 3, true).cap + stripMarks(fx, 3, true).dots == 0);
     CHECK_FALSE(fx.shell->dirty(fx.now + 1000));
 
     live(fx, "track.volume", 3, 60.0f);
@@ -132,12 +132,12 @@ TEST_CASE("track live marks: the MIXER and OUTPUT SETTING strips mark the heard 
     live(fx, "track.pan", 10, 50.0f);
     CHECK(fx.shell->dirty(fx.now + 1000));
     fx.settle();
-    CHECK(stripMarks(fx, 3, false).cap == 1);
-    CHECK(stripMarks(fx, 3, false).dots == 2); // S and P
-    CHECK(stripMarks(fx, 16, false).cap == 1);
-    CHECK(stripMarks(fx, 16, false).dots == 0);
-    CHECK(stripMarks(fx, 10, false).cap + stripMarks(fx, 10, false).dots == 0);
-    CHECK(stripMarks(fx, 2, false).cap + stripMarks(fx, 2, false).dots == 0);
+    CHECK(stripMarks(fx, 3, true).cap == 1);
+    CHECK(stripMarks(fx, 3, true).dots == 2); // S and P
+    CHECK(stripMarks(fx, 16, true).cap == 1);
+    CHECK(stripMarks(fx, 16, true).dots == 0);
+    CHECK(stripMarks(fx, 10, true).cap + stripMarks(fx, 10, true).dots == 0);
+    CHECK(stripMarks(fx, 2, true).cap + stripMarks(fx, 2, true).dots == 0);
     CHECK(dockTicks(fx, true) == 0); // the MIXER dock shows the selected track (1): nothing heard elsewhere there
 
     // OUTPUT SETTING: the fader and PAN (it has no SEND ring).
@@ -220,7 +220,7 @@ TEST_CASE("track live marks: MIXER and OUTPUT SETTING redraw for each heard valu
 
 TEST_CASE("track live marks: the wide mixer's strips", "[snapshot][track-live][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light, gui::theme::Skin::Dark})
     {
         CAPTURE(skin);
         snapshot::ShellFixture fx;

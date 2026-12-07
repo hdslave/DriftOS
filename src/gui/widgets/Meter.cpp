@@ -169,9 +169,11 @@ void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterM
 void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, const MeterModel& m,
                                  std::uint32_t washedColour)
 {
-    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave), lightRamp(theme::lightMixer);
+    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave), lightRamp(theme::lightMixer),
+        darkRamp(theme::darkMixer);
     const auto& p = ctx.palette;
-    const auto& ramp = p.outlined ? lightRamp : (p.hdslave ? hdslaveRamp : classicRamp);
+    const auto& ramp = p.customTrackColours ? (p.hdslave ? hdslaveRamp : classicRamp)
+                                           : (p.outlined ? lightRamp : darkRamp);
     constexpr float pixel = 1.6f; // one pixel on the 800-wide display
     constexpr float gap = 2 * pixel, pointerW = 4 * pixel;
     const float top = well.y + kClassicPadding, bottom = well.bottom() - kClassicPadding;

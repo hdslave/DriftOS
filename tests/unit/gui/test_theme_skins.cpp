@@ -39,7 +39,15 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(gui::theme::screenPalette(Skin::Light, "mixer").bg == tk::lightContrast.bg);
     CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "home").classic);
     CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "mixer.output").classic);
-    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer").classic);
+    CHECK(gui::theme::screenPalette(Skin::Dark, "mixer").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer").outlined);
+    CHECK(gui::theme::screenPalette(Skin::Dark, "mixer").bg == tk::dark.bg);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "home").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer.output").classic);
+    CHECK_FALSE(gui::theme::darkMixer.customTrackColours);
+    CHECK_FALSE(gui::theme::lightMixer.customTrackColours);
+    CHECK(tk::classic.customTrackColours);
+    CHECK(tk::hdslave.customTrackColours);
     CHECK(&gui::theme::screenPalette(Skin::Classic, "mixer") == &gui::theme::classicMixer);
     CHECK(tk::lightContrast.outlined);
     CHECK_FALSE(tk::dark.outlined);
@@ -63,6 +71,8 @@ TEST_CASE("theme.skins: HDSLAVE and SP-16 CLASSIC have their own track inks; the
     for (int t = 1; t <= 16; ++t)
     {
         CHECK(trackColour(tk::dark, t) == trackColour(t));
+        CHECK(trackColour(gui::theme::darkMixer, t) == trackColour(t));
+        CHECK(trackColour(gui::theme::darkMixer, t, true) == trackColour(t, true));
         CHECK(trackColour(tk::lightContrast, t, true) == trackColour(t, true));
         CHECK(trackColour(gui::theme::lightMixer, t) == trackColour(t));
         CHECK(trackColour(gui::theme::lightMixer, t, true) == trackColour(t, true));

@@ -317,18 +317,22 @@ UTILITY › DISPLAY › THEME offers four looks:
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
   as the backdrop.
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
-- **DARK**: freesp16's dark theme.
+- **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
 - **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
   Its Mixer shares the HDSLAVE and SP-16 CLASSIC layout, with dimmed channels in solo view.
 
 Previously saved theme selections are kept.
 
-In the HDSLAVE, SP-16 CLASSIC and LIGHT Mixers, tap a track number to mute it. Hold the number or tap it with
-**SHIFT** to solo it.
+In all four themes, tap a Mixer track number to mute it. Hold the number or tap it with
+**SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
 
 | Light Mixer (normal playback) | Light Mixer (solo view) |
 | --- | --- |
 | ![Light Mixer during playback](.github/screenshots/light-mixer.png) | ![Light Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/light-mixer-solo.png) |
+
+| Dark Mixer (normal playback) | Dark Mixer (solo view) |
+| --- | --- |
+| ![Dark Mixer during playback](.github/screenshots/dark-mixer.png) | ![Dark Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/dark-mixer-solo.png) |
 
 The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 
