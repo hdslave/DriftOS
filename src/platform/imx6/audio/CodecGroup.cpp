@@ -305,10 +305,17 @@ int CodecGroup::primePlayback(Pcm& p) noexcept
     if (const int e = snd_pcm_prepare(p.pcm); e < 0)
         return e;
     // Leave room for the first rendered period. DMA starts only after it has been queued.
-    for (auto remaining = p.bufferFrames / period - 1; remaining > 0; --remaining)
+    auto remaining = (p.bufferFrames / period - 1) * period;
+    int interruptions = 0;
+    while (remaining != 0)
     {
-        const auto n = snd_pcm_writei(p.pcm, silence_.data(), period);
-        if (n != static_cast<snd_pcm_sframes_t>(period))
+        if (quit_.load(std::memory_order_acquire))
+            return -ECANCELED;
+        // The source is silence, so the same one-period buffer serves partial writes.
+        const auto n = snd_pcm_writei(p.pcm, silence_.data(), std::min(remaining, period));
+        if (n > 0)
+            remaining -= static_cast<snd_pcm_uframes_t>(n);
+        else if (n != -EINTR || ++interruptions > 3)
             return n < 0 ? static_cast<int>(n) : -EIO;
     }
     return 0;
@@ -405,15 +412,9 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
 {
     if (quit_.load(std::memory_order_acquire))
         return -ECANCELED;
-    const auto auxStart = options_.diagnostics ? base::os::monotonicNs() : 0;
-    if (phones_)
-        phonesDrops_ += ! writeAux(*phones_, phonesBytes_.data(), starting);
-    if (send_)
-        sendDrops_ += ! writeAux(*send_, sendBytes_.data(), starting);
     if (options_.diagnostics)
     {
         const auto ready = base::os::monotonicNs();
-        timing_.auxWrite.add(ready - auxStart);
         if (periodStart != 0)
             timing_.ready.add(ready - periodStart);
         if (! starting)
@@ -422,13 +423,25 @@ int CodecGroup::writePeriod(bool starting, std::int64_t periodStart) noexcept
             timing_.queueProbe.add(base::os::monotonicNs() - ready);
         }
     }
+    // MAIN paces all the codecs. Give it the period before trying the nonblocking outputs, so
+    // they get serviced after MAIN's wait for playback to make room. On startup all writes
+    // still happen before any playback stream starts.
     const auto writeStart = options_.diagnostics ? base::os::monotonicNs() : 0;
-    int e = writeMain();
-    if (e >= 0 && starting)
-        e = quit_.load(std::memory_order_acquire) ? -ECANCELED : startStreams();
+    const int e = writeMain();
+    const auto auxStart = options_.diagnostics ? base::os::monotonicNs() : 0;
     if (options_.diagnostics)
-        timing_.mainWrite.add(base::os::monotonicNs() - writeStart);
-    return e;
+        timing_.mainWrite.add(auxStart - writeStart);
+    if (e < 0)
+        return e;
+    if (phones_)
+        phonesDrops_ += ! writeAux(*phones_, phonesBytes_.data(), starting);
+    if (send_)
+        sendDrops_ += ! writeAux(*send_, sendBytes_.data(), starting);
+    if (options_.diagnostics)
+        timing_.auxWrite.add(base::os::monotonicNs() - auxStart);
+    if (starting)
+        return quit_.load(std::memory_order_acquire) ? -ECANCELED : startStreams();
+    return 0;
 }
 
 bool CodecGroup::recoverPeriod(int error) noexcept
@@ -546,7 +559,7 @@ void CodecGroup::reportTiming() const noexcept
                      static_cast<unsigned long long>(h.count()), static_cast<unsigned long long>(h.percentileUs(990)),
                      static_cast<unsigned long long>(h.percentileUs(999)), static_cast<unsigned long long>(h.maxUs()));
     };
-    report("capture and clear", timing_.capture);
+    report("input capture", timing_.capture);
     report("engine callback", timing_.callback);
     report("output packing", timing_.packing);
     report("auxiliary writes", timing_.auxWrite);
@@ -571,6 +584,9 @@ void CodecGroup::run() noexcept
     bool started = false;
     const int frames = format_.periodFrames;
     std::array<const float*, 2 * io::kTdmPairs> logical {};
+    for (int c = 0; c < 2 * io::kTdmPairs; ++c)
+        logical[static_cast<std::size_t>(c)] = buffers_.output(c);
+    auto* dither = options_.dither ? &dither_ : nullptr;
     std::uint64_t index = 0;
     std::int64_t wake = base::os::monotonicNs();
     // A period's length for the load meter, at the device's rate, worked out once.
@@ -586,11 +602,7 @@ void CodecGroup::run() noexcept
             readCapture(*lineIn_, lineBytes_.data(), 0, 1.0f);
         if (started && return_)
             readCapture(*return_, returnBytes_.data(), 2, options_.returnGain);
-        for (int c = 0; c < format_.outputChannels; ++c)
-        {
-            float* out = const_cast<float*>(buffers_.output(c));
-            std::fill(out, out + frames, 0.0f);
-        }
+        // The audio callback fills every output sample.
         const std::int64_t begin = base::os::monotonicNs();
         {
             const base::rt::ScopedRealtimeThread realtime;
@@ -598,9 +610,6 @@ void CodecGroup::run() noexcept
         }
         const auto packedStart = base::os::monotonicNs();
         const auto spent = packedStart - begin;
-        for (int c = 0; c < 2 * io::kTdmPairs; ++c)
-            logical[static_cast<std::size_t>(c)] = buffers_.output(c);
-        auto* dither = options_.dither ? &dither_ : nullptr;
         io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data(), dither);
         if (phones_)
             io::packS24(buffers_.output(io::kPhonesFirst), buffers_.output(io::kPhonesFirst + 1), frames,
