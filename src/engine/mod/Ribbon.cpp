@@ -99,7 +99,7 @@ void Ribbon::deferPress(const BlockContext& ctx, const notes::NoteEvent& e) noex
     const double p0 = ctx.ppqStart;
     const double ppf = (ctx.ppqEnd - p0) / (ctx.frames > 0 ? ctx.frames : kBlockFrames);
     const double bpm = ctx.bpm > 0.0 ? ctx.bpm : 120.0;
-    const double q = model::ribbon::repeatQuarters(model::ribbon::repeatZone(effectivePosition()));
+    const double q = repeatQuartersAt(effectivePosition());
     const double heard = p0 + (e.frame + e.recordFrames) * ppf; // where the press was heard (Engine::heardOffset)
     const double late = std::fmin(0.25 * q, kLateMs / 1000.0 * bpm / 60.0);
     const double last = gridBefore(heard, q);
@@ -358,7 +358,12 @@ int Ribbon::effectivePosition() const noexcept
 std::uint8_t Ribbon::ledMask() const noexcept
 {
     const int p = effectivePosition();
-    return model::ribbon::ledMask(mode_, p < 0 ? 0 : p, p >= 0);
+    return model::ribbon::ledMask(mode_, p < 0 ? 0 : p, p >= 0, repeatZones_);
+}
+
+double Ribbon::repeatQuartersAt(int position) const noexcept
+{
+    return model::ribbon::repeatQuarters(model::ribbon::repeatZone(position, repeatZones_), repeatZones_);
 }
 
 double Ribbon::repeatIntervalFrames(double bpm) const noexcept
@@ -367,7 +372,7 @@ double Ribbon::repeatIntervalFrames(double bpm) const noexcept
     if (mode_ != Mode::Repeat || p < 0)
         return 0.0;
     const double b = bpm > 0.0 ? bpm : 120.0;
-    return model::ribbon::repeatQuarters(model::ribbon::repeatZone(p)) * 60.0 / b * sampleRate_;
+    return repeatQuartersAt(p) * 60.0 / b * sampleRate_;
 }
 
 float Ribbon::pitchCents() const noexcept
@@ -376,26 +381,25 @@ float Ribbon::pitchCents() const noexcept
     return p < 0 ? 0.0f : model::ribbon::pitchCents(p, bottomCents_, topCents_);
 }
 
-std::uint16_t Ribbon::repeatTargets() const noexcept
+std::uint16_t Ribbon::repeatTargets(std::uint16_t held) const noexcept
 {
-    if (held_ != 0)
-        return held_;
-    if (hold_) // HOLD retains the rate; only a held pad can use it.
-        return 0;
+    if (repeatPriority_ == RepeatPriority::HeldFirst && held != 0)
+        return held;
+    std::uint16_t targets = 0;
     switch (applyTo_)
     {
-        case ApplyTo::HeldPads: return 0;
-        case ApplyTo::SelectedTrack: return static_cast<std::uint16_t>(1u << selected_);
-        case ApplyTo::AllTracks: return 0xFFFFu;
+        case ApplyTo::HeldPads: return held;
+        case ApplyTo::SelectedTrack: targets = static_cast<std::uint16_t>(1u << selected_); break;
+        case ApplyTo::AllTracks: targets = 0xffffu; break;
     }
-    return 0;
+    return hold_ ? static_cast<std::uint16_t>(targets & held) : targets;
 }
 
 void Ribbon::stopRepeats() noexcept
 {
     if (mode_ == Mode::Repeat && effectivePosition() >= 0)
     {
-        stoppedRepeats_ = repeatTargets();
+        stoppedRepeats_ = repeatTargets(held_);
         repeatActive_ = false;
     }
     deferred_ = catchUp_ = 0;
@@ -410,7 +414,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
         s += kBlockFrames;
     if (! ctx.playing) // a quantised press waits for the running transport's grid only
         deferred_ = catchUp_ = 0;
-    const auto repeatTracks = static_cast<std::uint16_t>(engaged ? repeatTargets() & ~stoppedRepeats_ : 0);
+    const auto repeatTracks = static_cast<std::uint16_t>(engaged ? repeatTargets(held_) & ~stoppedRepeats_ : 0);
     const auto fire = static_cast<std::uint16_t>(repeatTracks | deferred_);
     if (fire == 0)
     {
@@ -423,7 +427,7 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
         phase_ = 0.0; // free run: the first repeat one interval after REPEAT became active
     }
     if (engaged)
-        lastQuarters_ = model::ribbon::repeatQuarters(model::ribbon::repeatZone(p));
+        lastQuarters_ = repeatQuartersAt(p);
     const double bpm = ctx.bpm > 0.0 ? ctx.bpm : 120.0;
     const double quarters = lastQuarters_;
     const double interval = quarters * 60.0 / bpm * sampleRate_;
@@ -547,7 +551,7 @@ void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadS
         if (heldCount_[static_cast<std::size_t>(t)] > 0)
             held = static_cast<std::uint16_t>(held | (1u << t));
     held_ = held;
-    selected_ = static_cast<std::uint8_t>(pads.selected & (kTracks - 1));
+    setSelectedTrack(pads.selected);
 
     std::uint16_t targets = 0;
     if (effectivePosition() >= 0 && mode_ != Mode::Repeat)

@@ -149,6 +149,19 @@ TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad 
     CHECK(pad2().mode == surface::LampMode::Off);
 }
 
+TEST_CASE("surface in the app: REPEAT ZONES changes the lamps for the current strip position", "[ribbon]")
+{
+    Rig r;
+    r.tap(Control::StripMode);
+    r.ev(Kind::Touch, Control::Strip, 112);
+    r.frame();
+    const auto& performer = r.gui.surface().performer();
+    CHECK(performer.stripLeds() == 0xc0);
+    r.gui.shell().values().set("ribbon.repeatZones", 0, 2);
+    r.frame();
+    CHECK(performer.stripLeds() == 0x80);
+}
+
 TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys enter triggers")
 {
     Rig r;

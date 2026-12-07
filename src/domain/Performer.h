@@ -143,6 +143,7 @@ public:
     void toggleStripHold() noexcept;
     void strip(int position, bool contact) noexcept; // position 0…127 (bottom → top)
     void setStripApplyTo(int applyTo) noexcept;      // model::ribbon::ApplyTo; posted when it changes
+    void setStripRepeatZones(int zones) noexcept;   // panel LEDs; UtilitySync sends the setting to the engine
     void setMainVolume(int value) noexcept;          // 0–1023: PHONES + OUT 3–8 level, the MAIN gate
     int stripMode() const noexcept { return stripMode_; } // model::ribbon::Mode: 0 PITCH … 4 SCRATCH
     bool stripScratch() const noexcept;
@@ -242,6 +243,7 @@ private:
     int chainNext_ = -1;                                     // chainNext's pattern until it plays (−1 none)
     std::unique_ptr<model::musictime::TapTempo> tap_;
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
+    int stripRepeatZones_ = 0;
     bool stripHold_ = false, stripContact_ = false;
     std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
     model::mutes::Memory memory_ = model::mutes::Memory::Scene;

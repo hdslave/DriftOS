@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <map>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -361,6 +362,69 @@ TEST_CASE("ribbon.publish: unchanged output costs no matrix call; a refused set 
     idle(r);
     r.publish(m);
     CHECK(m.count() == 2);
+}
+
+TEST_CASE("ribbon.repeat: expanded layouts map each boundary to the rate and LEDs", "[ribbon]")
+{
+    namespace rb = model::ribbon;
+    using Zones = rb::RepeatZones;
+    struct Zone
+    {
+        int start;
+        const char* name;
+        double quarters;
+        std::uint8_t leds;
+    };
+    constexpr Zone six[] {{0, "1/4", 1.0, 0x01}, {22, "1/8", 0.5, 0x02}, {43, "1/8T", 1.0 / 3.0, 0x0c},
+                          {64, "1/16", 0.25, 0x30}, {86, "1/16T", 1.0 / 6.0, 0x40}, {107, "1/32", 0.125, 0x80}};
+    constexpr Zone eight[] {{0, "1/2", 2.0, 0x01}, {16, "1/4", 1.0, 0x02}, {32, "1/8", 0.5, 0x04},
+                            {48, "1/8T", 1.0 / 3.0, 0x08}, {64, "1/16", 0.25, 0x10}, {80, "1/16T", 1.0 / 6.0, 0x20},
+                            {96, "1/32", 0.125, 0x40}, {112, "1/64", 0.0625, 0x80}};
+    auto check = [](Zones layout, std::span<const Zone> zones) {
+        auto r = makeRibbon();
+        r.setMode(Mode::Repeat);
+        r.setRepeatZones(layout);
+        for (int i = 0; i < static_cast<int>(zones.size()); ++i)
+        {
+            const auto& zone = zones[static_cast<std::size_t>(i)];
+            CAPTURE(i, zone.start, zone.name);
+            CHECK(rb::repeatZone(zone.start, layout) == i);
+            if (i > 0)
+                CHECK(rb::repeatZone(zone.start - 1, layout) == i - 1);
+            CHECK(std::string_view(rb::repeatName(i, layout)) == zone.name);
+            r.onStrip(zone.start, true);
+            CHECK(r.repeatIntervalFrames(120.0) == Catch::Approx(22050.0 * zone.quarters));
+            CHECK(r.ledMask() == zone.leds);
+        }
+    };
+    check(Zones::Six, six);
+    check(Zones::Eight, eight);
+}
+
+TEST_CASE("ribbon.repeat: expanded rates quantize the first pad hit and later repeats to the same grid", "[ribbon]")
+{
+    const bool triplet = GENERATE(false, true);
+    constexpr double rate = 48000.0;
+    const long interval = triplet ? 8000 : 1500;
+    auto r = makeRibbon(rate);
+    r.setMode(Mode::Repeat);
+    r.setRepeatZones(triplet ? Ribbon::RepeatZones::Six : Ribbon::RepeatZones::Eight);
+    r.onStrip(triplet ? 43 : 127, true);
+    std::vector<long> hits;
+    for (long n = 0; n <= 2 * interval / engine::kBlockFrames; ++n)
+    {
+        auto ctx = block(n, 120.0, true, rate);
+        Pending router;
+        if (n == 20) // after the late-press window and before either layout's first line
+            router.events.push_back(padEvent(4, true));
+        r.quantizePadHits(ctx, router);
+        REQUIRE(router.events.empty());
+        Hits h;
+        r.collect(ctx, h);
+        for (const auto& e : h.events)
+            hits.push_back(at(n, e));
+    }
+    CHECK(hits == std::vector<long> {interval, 2 * interval});
 }
 
 TEST_CASE("ribbon.repeat: hits sit on the 1/4 … 1/32 transport grid sample-accurately", "[ribbon]")
@@ -1024,6 +1088,55 @@ TEST_CASE("ribbon.repeat: ApplyTo::SelectedTrack gives priority to held pad over
         CHECK(e.semitones == 0);
         CHECK(e.locks == nullptr);
     }
+}
+
+TEST_CASE("ribbon.repeat: configured priority uses STRIP ACTS ON despite a held pad", "[ribbon]")
+{
+    const auto scope = GENERATE(ApplyTo::HeldPads, ApplyTo::SelectedTrack, ApplyTo::AllTracks);
+    const bool hold = GENERATE(false, true);
+    auto r = makeRibbon();
+    r.setMode(Mode::Repeat);
+    r.setApplyTo(scope);
+    r.setRepeatPriority(Ribbon::RepeatPriority::ModeOnly);
+    r.setHold(hold);
+    r.onStrip(127, true);
+    if (hold)
+        r.onStrip(127, false);
+    engine::notes::PadState pads;
+    pads.selected = 12;
+    const auto on = padEvent(3, true);
+    r.observe(std::span<const NoteEvent>(&on, 1), pads);
+
+    Hits hits;
+    for (long n = 0; n < 100; ++n)
+        r.collect(block(n, 120.0, false), hits);
+    std::uint16_t mask = 0;
+    for (const auto& e : hits.events)
+        mask = static_cast<std::uint16_t>(mask | (1u << e.track));
+    switch (scope)
+    {
+        case ApplyTo::HeldPads: CHECK(mask == (1u << 3)); break;
+        case ApplyTo::SelectedTrack: CHECK(mask == (hold ? 0 : 1u << 12)); break;
+        case ApplyTo::AllTracks: CHECK(mask == (hold ? 1u << 3 : 0xffffu)); break;
+    }
+}
+
+TEST_CASE("ribbon.repeat: STRIP ACTS ON priority leaves unrelated pad presses unquantized", "[ribbon]")
+{
+    auto r = makeRibbon();
+    r.setMode(Mode::Repeat);
+    r.setApplyTo(ApplyTo::SelectedTrack);
+    r.setRepeatPriority(Ribbon::RepeatPriority::ModeOnly);
+    r.onStrip(40, true);
+    engine::notes::PadState pads;
+    pads.selected = 12;
+    r.observe({}, pads);
+    Pending router;
+    router.events = {padEvent(3, true), padEvent(12, true)};
+    r.quantizePadHits(block(100, 120.0, true), router);
+    REQUIRE(router.events.size() == 1);
+    CHECK(router.events.front().track == 3);
+    CHECK(r.heldTracks() == (1u << 12));
 }
 
 TEST_CASE("ribbon.repeat: ApplyTo::AllTracks with no pad held fires across all 16 tracks at velocity 100", "[ribbon]")

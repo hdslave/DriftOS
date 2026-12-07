@@ -721,6 +721,8 @@ std::uint16_t Engine::stepProducers() noexcept
 {
     auto& b = *b_;
     const auto& tm = b.timing;
+    const auto& pads = router_.padState();
+    ribbon_.setSelectedTrack(pads.selected);
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
@@ -728,7 +730,6 @@ std::uint16_t Engine::stepProducers() noexcept
     sequencer_.collect(ctx_, b.timing, router_);
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
-    const auto& pads = router_.padState();
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
                             ? &sources_.sample(pads.selected)
                             : nullptr;

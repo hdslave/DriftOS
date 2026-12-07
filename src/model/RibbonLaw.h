@@ -5,7 +5,9 @@
 
 #include "model/Project.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <span>
 
 namespace model::ribbon
 {
@@ -17,6 +19,19 @@ enum class Mode : std::uint8_t
     User2,
     Scratch
 }; // MODE cycles Pitch..User2 in order (RIB-001), PITCH at start-up; Scratch via SHIFT+MODE
+enum class RepeatZones : std::uint8_t { Four, Six, Eight };
+enum class RepeatPriority : std::uint8_t { HeldFirst, ModeOnly };
+
+constexpr RepeatZones repeatZonesOf(int value) noexcept
+{
+    return static_cast<RepeatZones>(std::clamp(value, 0, static_cast<int>(RepeatZones::Eight)));
+}
+
+constexpr RepeatPriority repeatPriorityOf(int value) noexcept
+{
+    return value > 0 ? RepeatPriority::ModeOnly : RepeatPriority::HeldFirst;
+}
+
 constexpr int kModes = 4;
 constexpr int kUserSets = kRibbonUserSets, kUserItems = kRibbonItems; // USER1/USER2 × 8 items (RIB-004, M p.43)
 constexpr int kPositions = 128;              // 0 bottom … 127 top
@@ -58,15 +73,55 @@ constexpr float bendCents(int value14, int bottomCents, int topCents) noexcept
                      : static_cast<float>(bottomCents) * static_cast<float>(8192 - v) / 8192.0f;
 }
 
-// RIB-003 / OQ-21 (our choice): four equal zones from the bottom, 0 = 1/4 … 3 = 1/32 note.
-constexpr int repeatZone(int position) noexcept { return clampPosition(position) / 32; }
-constexpr double repeatQuarters(int zone) noexcept // the interval in quarter notes
+// RIB-003: the LiveSP16 layouts in bottom-to-top order. The interval, label and LEDs share one mapping.
+namespace detail
 {
-    return zone <= 0 ? 1.0 : zone == 1 ? 0.5 : zone == 2 ? 0.25 : 0.125;
+struct RepeatRate
+{
+    const char* name;
+    double quarters;
+    std::uint8_t leds;
+};
+
+inline constexpr RepeatRate kFour[] {{"1/4", 1.0, 0x03}, {"1/8", 0.5, 0x0c},
+                                     {"1/16", 0.25, 0x30}, {"1/32", 0.125, 0xc0}};
+inline constexpr RepeatRate kSix[] {{"1/4", 1.0, 0x01}, {"1/8", 0.5, 0x02}, {"1/8T", 1.0 / 3.0, 0x0c},
+                                    {"1/16", 0.25, 0x30}, {"1/16T", 1.0 / 6.0, 0x40}, {"1/32", 0.125, 0x80}};
+inline constexpr RepeatRate kEight[] {{"1/2", 2.0, 0x01}, {"1/4", 1.0, 0x02}, {"1/8", 0.5, 0x04},
+                                      {"1/8T", 1.0 / 3.0, 0x08}, {"1/16", 0.25, 0x10},
+                                      {"1/16T", 1.0 / 6.0, 0x20}, {"1/32", 0.125, 0x40}, {"1/64", 0.0625, 0x80}};
+
+constexpr std::span<const RepeatRate> repeatRates(RepeatZones zones) noexcept
+{
+    switch (zones)
+    {
+        case RepeatZones::Four: return kFour;
+        case RepeatZones::Six: return kSix;
+        case RepeatZones::Eight: return kEight;
+    }
+    return kFour;
 }
-constexpr const char* repeatName(int zone) noexcept
+
+constexpr const RepeatRate& repeatRate(int zone, RepeatZones zones) noexcept
 {
-    return zone <= 0 ? "1/4" : zone == 1 ? "1/8" : zone == 2 ? "1/16" : "1/32";
+    const auto rates = repeatRates(zones);
+    return rates[static_cast<std::size_t>(std::clamp(zone, 0, static_cast<int>(rates.size()) - 1))];
+}
+} // namespace detail
+
+constexpr int repeatZone(int position, RepeatZones zones = RepeatZones::Four) noexcept
+{
+    return clampPosition(position) * static_cast<int>(detail::repeatRates(zones).size()) / kPositions;
+}
+
+constexpr double repeatQuarters(int zone, RepeatZones zones = RepeatZones::Four) noexcept
+{
+    return detail::repeatRate(zone, zones).quarters;
+}
+
+constexpr const char* repeatName(int zone, RepeatZones zones = RepeatZones::Four) noexcept
+{
+    return detail::repeatRate(zone, zones).name;
 }
 
 // RIB-004: an item maps the position linearly from BOTTOM VALUE (0) to TOP VALUE (127), normalised 0–1.
@@ -76,21 +131,21 @@ constexpr float userValue(int position, float bottom01, float top01) noexcept
 }
 
 // RIB-006 / UI-157: bit i = LED i (bottom → top). PITCH and USER light up to the touched segment (position / 16);
-// REPEAT lights its rate zone (two LEDs). shown = touched, or HOLD keeps a value.
+// REPEAT lights its rate zone. shown = touched, or HOLD keeps a value.
 constexpr int ledSegment(int position) noexcept { return clampPosition(position) * kLeds / kPositions; }
-constexpr std::uint8_t ledMask(Mode m, int position, bool shown) noexcept
+constexpr std::uint8_t ledMask(Mode m, int position, bool shown, RepeatZones zones = RepeatZones::Four) noexcept
 {
     if (! shown)
         return 0;
     if (m == Mode::Scratch)
         return static_cast<std::uint8_t>(1u << ledSegment(position));
     if (m == Mode::Repeat)
-        return static_cast<std::uint8_t>(3u << (2 * repeatZone(position)));
+        return detail::repeatRate(repeatZone(position, zones), zones).leds;
     return static_cast<std::uint8_t>((2u << ledSegment(position)) - 1u);
 }
 
 // Where PITCH and USER act (our preference ribbon.applyTo, RIB-002): the held pads' tracks (the reference), the
-// selected track or every track. REPEAT always repeats the held pads.
+// selected track or every track. REPEAT can also use this scope.
 enum class ApplyTo : std::uint8_t
 {
     HeldPads,

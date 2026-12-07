@@ -95,6 +95,8 @@ enum class ControlId : std::uint8_t
     RibbonMode,       // value = mod::RibbonMode
     RibbonHold,       // flag
     RibbonApplyTo,    // value = mod::RibbonApplyTo
+    RibbonRepeatZones,    // value = model::ribbon::RepeatZones
+    RibbonRepeatPriority, // value = model::ribbon::RepeatPriority
     RibbonStrip,      // value = position, flag = contact
     RibbonItemTarget, // a = USER set, b = place, value = the target's ParamId (−1 = none)
     RibbonItemRange,  // a = USER set, b = place, flag = TOP (else BOTTOM), value 0–1

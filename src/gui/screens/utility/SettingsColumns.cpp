@@ -139,6 +139,10 @@ APP_LABELS(lTheme, kTheme)
 APP_LABELS(lSwitchMode, kSwitchMode)
 APP_LABELS(lSongEnd, kSongEnd)
 APP_LABELS(lApplyTo, kApplyTo)
+constexpr std::string_view kRepeatZones[] = {"4 (1/4-1/32)", "6 (+TRIPLETS)", "8 (1/2-1/64)"};
+APP_LABELS(lRepeatZones, kRepeatZones)
+constexpr std::string_view kRepeatPriority[] = {"HELD PADS", "STRIP ACTS ON"};
+APP_LABELS(lRepeatPriority, kRepeatPriority)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
 APP_LABELS(lStretch, kStretch)
@@ -283,6 +287,8 @@ constexpr Setting kSettings[] = {
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
+    choice("ribbon.repeatZones", "REPEAT ZONES", lRepeatZones, 0),
+    choice("ribbon.repeatPriority", "REPEAT PRIORITY", lRepeatPriority, 0),
     choice("ribbon.scratchLaw", "SCRATCH LAW", lScratchLaw, 0),
     choice("fx.restartLfoOnPlay", "RESTART FX LFOS ON PLAY", lOffOn, 1, Kind::Bool),
     // MUTE / SOLO MEMORY (after tristantinus's SP-16 APP; model/MuteLayers.h): mutes and solos kept per pattern or per

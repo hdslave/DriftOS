@@ -10,8 +10,8 @@
 //                                        playback.pitch, USER items = Override on their targets, of the target tracks;
 //                                        incoming pitch bend (PITCH mode only, RIB-007) = ModSource::PitchBend Offset
 //
-// Laws (model/RibbonLaw.h): PITCH centre 64 = 0, linear to bottomCent / topCent (−200 / +200, RIB-002); REPEAT zones 1/4 …
-// 1/32 from the bottom (RIB-003, our choice); USER value = bottom + (top − bottom) · position / 127 (RIB-004).
+// Laws (model/RibbonLaw.h): PITCH centre 64 = 0, linear to bottomCent / topCent (−200 / +200, RIB-002);
+// REPEAT has four, six or eight rate zones; USER value = bottom + (top − bottom) · position / 127 (RIB-004).
 //
 // Targets (our choices where the spec is silent):
 //   - The strip acts while a pad is held (RIB-010); touching first and pressing a pad later applies too. A held pad =
@@ -24,8 +24,8 @@
 //     it even when their pads are released, and pads pressed later receive it too. HOLD off releases everything; a
 //     MODE change cancels HOLD (and the UI turns the HOLD lamp off).
 //   - REPEAT repeats the held pads (RIB-003, preserving pressure, scale semitones, and slice locks). HOLD keeps
-//     the rate available for later pad presses. With HOLD off and the strip touched, REPEAT can instead fall back
-//     to the selected track or all tracks according to ribbon.applyTo. Running:
+//     the rate available for later pad presses. STRIP ACTS ON sets the fallback target when no pad is held. The
+//     REPEAT PRIORITY setting can give that scope precedence over held pads. Running:
 //     hits on the pattern's grid (k · interval from the pass start, every pass start a grid line: odd lengths,
 //     CONTINUE switches; the sequencer's frame rounding); stopped: free-running from the moment REPEAT became active
 //     (first hit one interval later; the pad hit itself is the first note). A rate change applies from the last hit.
@@ -70,8 +70,10 @@ class Ribbon
 public:
     using Mode = RibbonMode;
     using ApplyTo = RibbonApplyTo;
+    using RepeatZones = model::ribbon::RepeatZones;
+    using RepeatPriority = model::ribbon::RepeatPriority;
     using UserItem = RibbonItem;
-    static constexpr int kMaxHits = kTracks; // REPEAT: ≤ 1 hit per track per block (1/32 at 300 BPM = 1102 frames)
+    static constexpr int kMaxHits = kTracks; // REPEAT: ≤ 1 hit per track per block (1/64 at 300 BPM ≈ 551 frames)
     static constexpr int kMaxOut = 1 + model::ribbon::kUserItems; // per track: the pitch offset or 8 USER items
 
     // ---- message thread (engine set-up) ----
@@ -87,6 +89,9 @@ public:
     void setMode(Mode) noexcept;                        // a change cancels HOLD (RIB-005)
     void setHold(bool) noexcept;
     void setApplyTo(ApplyTo) noexcept;
+    void setSelectedTrack(int track) noexcept { selected_ = static_cast<std::uint8_t>(track & (kTracks - 1)); }
+    void setRepeatZones(RepeatZones zones) noexcept { repeatZones_ = zones; }
+    void setRepeatPriority(RepeatPriority priority) noexcept { repeatPriority_ = priority; }
     void setPitchRange(int bottomCents, int topCents) noexcept;
     void setItem(int set, int item, const UserItem&) noexcept;
     // The AT MAPPINGS of the enabled tracks (ModSource::AftertouchMappings): pressure 0–127 per track with the
@@ -98,8 +103,8 @@ public:
     // Step 5's timing (BlockBuffers::timing; the current pattern's pass length in quarters): the grid REPEAT follows
     // while running. Never called (tests): the plain PPQ grid from 0.
     void setGrid(double patternStartPpq, double lengthQuarters, bool boundary, double boundaryPpq, bool preCount) noexcept;
-    // Step 6, before collect: with REPEAT engaged and the transport running, takes this block's pad presses out of the
-    // router (Router: NoteRouter's takePending) — each one's first note becomes its track's next grid hit.
+    // Step 6, before collect: with REPEAT engaged and the transport running, takes REPEAT-targeted pad presses out
+    // of the router (Router: NoteRouter's takePending). Each first note becomes its track's next grid hit.
     template <class Router>
     void quantizePadHits(const BlockContext& ctx, Router& router) noexcept
     {
@@ -107,6 +112,9 @@ public:
             return;
         router.takePending([&](const notes::NoteEvent& e) {
             if (e.source != notes::NoteSource::Pad || e.kind != notes::NoteKind::On || e.track >= kTracks)
+                return false;
+            const auto pressed = static_cast<std::uint16_t>(1u << e.track);
+            if ((repeatTargets(static_cast<std::uint16_t>(held_ | pressed)) & pressed) == 0)
                 return false;
             deferPress(ctx, e);
             return true;
@@ -142,6 +150,7 @@ public:
     std::uint16_t targetTracks() const noexcept { return targets_; } // PITCH / USER act on these
     std::uint8_t ledMask() const noexcept;                            // RIB-006 (model::ribbon::ledMask)
     bool repeating() const noexcept { return repeatActive_; }
+    RepeatPriority repeatPriority() const noexcept { return repeatPriority_; }
     double repeatIntervalFrames(double bpm) const noexcept; // the current zone's interval (0 = not REPEAT)
     float pitchCents() const noexcept;                       // the PITCH law at the effective position
     const UserItem& item(int set, int item) const noexcept
@@ -178,7 +187,8 @@ private:
     };
     // The wanted contributions of every target track (≤ kMaxOut), from mode / position / items.
     int wanted(std::array<Out, kMaxOut>& out) const noexcept;
-    std::uint16_t repeatTargets() const noexcept;
+    std::uint16_t repeatTargets(std::uint16_t held) const noexcept;
+    double repeatQuartersAt(int position) const noexcept;
     void changed() noexcept { dirty_ = true; }
     bool quantizing(const BlockContext&) const noexcept;
     void deferPress(const BlockContext&, const notes::NoteEvent&) noexcept;
@@ -191,6 +201,8 @@ private:
 
     Mode mode_ = Mode::Pitch;
     ApplyTo applyTo_ = ApplyTo::HeldPads;
+    RepeatZones repeatZones_ = RepeatZones::Four;
+    RepeatPriority repeatPriority_ = RepeatPriority::HeldFirst;
     bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false;
     int position_ = model::ribbon::kCentre, latchedPosition_ = model::ribbon::kCentre;
     int bottomCents_ = -200, topCents_ = 200;

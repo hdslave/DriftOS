@@ -37,6 +37,8 @@ UtilitySync::Config UtilitySync::wanted() const
     }
     c.atAttackMs = model::aftertouch::attackMs(static_cast<int>(std::lround(settings_.get("pads.atAttack", 0))));
     c.applyTo = static_cast<int>(std::lround(settings_.get("ribbon.applyTo", model::ribbon::kDefaultApplyTo)));
+    c.repeatZones = static_cast<int>(std::lround(settings_.get("ribbon.repeatZones", 0)));
+    c.repeatPriority = static_cast<int>(std::lround(settings_.get("ribbon.repeatPriority", 0)));
     c.scratchDirect = settings_.get("ribbon.scratchLaw", 0) >= 0.5f;
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
@@ -69,6 +71,10 @@ void UtilitySync::frame()
         }
     if (all || c.applyTo != old.applyTo)
         post(ControlId::RibbonApplyTo, static_cast<float>(c.applyTo));
+    if (all || c.repeatZones != old.repeatZones)
+        post(ControlId::RibbonRepeatZones, static_cast<float>(c.repeatZones));
+    if (all || c.repeatPriority != old.repeatPriority)
+        post(ControlId::RibbonRepeatPriority, static_cast<float>(c.repeatPriority));
     if (all || c.scratchDirect != old.scratchDirect)
         post(ControlId::RibbonScratchLaw, 0, c.scratchDirect);
     if (all || c.metronomeVolume != old.metronomeVolume)

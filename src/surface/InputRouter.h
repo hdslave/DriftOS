@@ -53,6 +53,7 @@ struct SurfaceOptions
     std::uint8_t mutedPadLevel = 0;
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
+    int stripRepeatZones = 0; // REPEAT ZONES (model::ribbon::RepeatZones), for the panel lamps
     domain::PressureFeel pressureFeel {}; // AFTERTOUCH FEEL: SENSITIVITY, CURVE, THRESHOLD of the pad pressure
 };
 

@@ -46,6 +46,7 @@ void InputRouter::setOptions(const SurfaceOptions& o)
     perf_.setPressureFeel(o.pressureFeel);
     perf_.setPreCountBars(o.preCountBars);
     perf_.setStripApplyTo(o.stripApplyTo);
+    perf_.setStripRepeatZones(o.stripRepeatZones);
     pads_.setModeHoldMs(o.modeHoldMs);
 }
 

@@ -267,6 +267,7 @@ void SurfaceHost::readSettings()
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
     o.preCountBars = get("transport.preCount");
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
+    o.stripRepeatZones = get("ribbon.repeatZones");
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
@@ -307,8 +308,10 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     nowMs_ = std::max(nowMs_, nowMs);
     if (! lanes_.empty())
         flushLanes();
-    if (nowMs - settingsReadMs_ >= kSettingsEveryMs)
+    const auto revision = settings_ != nullptr ? settings_->revision() : 0;
+    if (revision != settingsReadRevision_ || nowMs - settingsReadMs_ >= kSettingsEveryMs)
     {
+        settingsReadRevision_ = revision;
         settingsReadMs_ = nowMs;
         readSettings();
     }

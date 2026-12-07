@@ -100,6 +100,7 @@ private:
     std::unique_ptr<Port> port_;
     surface::InputRouter router_;
     double settingsReadMs_ = -1e12, lampsMs_ = -1e12;
+    std::uint64_t settingsReadRevision_ = 0;
     double lampFeedAtMs_ = 0.0;
     double nowMs_ = 0.0; // the latest input or frame time (MOTION RECORD's moves)
     std::uint64_t lampFeedBlock_ = 0;

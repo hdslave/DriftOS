@@ -209,6 +209,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
   chooses held pads, the selected track or all tracks. XFADER and XY FX take priority when assigned to the strip.
+- **Touch-strip REPEAT layouts** from LiveSP16. In UTILITY › PADS › TOUCH STRIP, REPEAT ZONES offers the original
+  four rates, six rates with 1/8 and 1/16 triplets, or eight rates from 1/2 to 1/64. REPEAT PRIORITY defaults to
+  HELD PADS. Choose STRIP ACTS ON to give the configured target precedence. HOLD keeps the rate for held pads.
 - **Aftertouch feel** from tristantinus's SP-16 APP, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
   FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
   UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a

@@ -629,6 +629,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         }
         case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
         case ControlId::RibbonApplyTo: e.ribbon().setApplyTo(static_cast<mod::RibbonApplyTo>(v)); break;
+        case ControlId::RibbonRepeatZones: e.ribbon().setRepeatZones(model::ribbon::repeatZonesOf(v)); break;
+        case ControlId::RibbonRepeatPriority: e.ribbon().setRepeatPriority(model::ribbon::repeatPriorityOf(v)); break;
         case ControlId::RibbonStrip:
             if (e.xfader().stripEnabled()) // XFADER plays the strip instead of the ribbon (freesp16)
                 e.xfader().onStrip(v, m.flag);

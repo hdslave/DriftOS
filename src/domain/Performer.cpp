@@ -118,6 +118,11 @@ bool Performer::stripScratch() const noexcept
     return stripMode_ == static_cast<int>(model::ribbon::Mode::Scratch);
 }
 
+void Performer::setStripRepeatZones(int zones) noexcept
+{
+    stripRepeatZones_ = static_cast<int>(model::ribbon::repeatZonesOf(zones));
+}
+
 void Performer::setMainVolume(int value) noexcept
 {
     const int v = std::clamp(value, 0, 1023);
@@ -136,7 +141,8 @@ int Performer::stripPosition() const noexcept
 std::uint8_t Performer::stripLeds() const noexcept
 {
     const int p = stripPosition();
-    return model::ribbon::ledMask(static_cast<model::ribbon::Mode>(stripMode_), p < 0 ? 0 : p, p >= 0);
+    return model::ribbon::ledMask(static_cast<model::ribbon::Mode>(stripMode_), p < 0 ? 0 : p, p >= 0,
+                                  static_cast<model::ribbon::RepeatZones>(stripRepeatZones_));
 }
 
 // ---- pads ---------------------------------------------------------------------------------------------------------
