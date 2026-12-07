@@ -47,7 +47,7 @@ struct CodecOptions
     bool lockMemory = true;
     bool diagnostics = false;
     std::string pcmTraceDirectory; // optional USB folder, written after stop
-    bool auxPlaybackHeadroom = false;
+    bool auxPlaybackHeadroom = true;
     bool dither = false;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)

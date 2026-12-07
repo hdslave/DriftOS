@@ -51,7 +51,7 @@ Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal:
     codec_.lockMemory = shared::settingBool(settings, "lock_memory", true);
     codec_.diagnostics = shared::setting(settings, "audio_diagnostics") == "1";
     codec_.pcmTraceDirectory = shared::setting(settings, "audio_pcm_trace");
-    codec_.auxPlaybackHeadroom = shared::settingBool(settings, "audio_aux_headroom", false);
+    codec_.auxPlaybackHeadroom = shared::settingBool(settings, "audio_aux_headroom", codec_.auxPlaybackHeadroom);
     codec_.mainGain = gainSetting(settings, "main_gain");
     codec_.phonesGain = gainSetting(settings, "phones_gain");
     // The analog loop's unity round-trip calibration (CodecOptions::sendGain / returnGain).

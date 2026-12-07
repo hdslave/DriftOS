@@ -9,7 +9,8 @@ Note the commit in the run log, because a kit from an older commit lacks later e
 ## Run the comparison
 
 Use the same binary, test stick, saved project, and workload in A, B, and a repeat of A.
-Keep the SP-16 internal codec configuration at 44.1 kHz, 64 frames × 2 periods. Copy the settings from
+Keep MAIN and capture at 44.1 kHz, 64 frames × 2 periods. Use the same PHONES and FILTER SEND
+setting in both runs (64 × 4 by default). Copy the settings from
 [A · one core](core3-ab/A-one-core.conf) or [B · core 3 helper](core3-ab/B-core-3-helper.conf)
 into the existing `hdslaveos-sp16.conf`. Keep the project's data location and other settings.
 The two configurations differ only in `dsp_threads`. Relaunch between runs. Use a warmed-up unit. Repeat with a

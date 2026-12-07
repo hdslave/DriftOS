@@ -395,11 +395,12 @@ those shared locations.
 
 ### SP-16 audio optimization defaults
 
-The internal codecs default to 64 frames × 2 periods at 44.1 kHz, the profile verified on hardware
-with earlier builds. The optional 128 frames × 3 profile gives MAIN about 8.7 ms of buffer capacity and is
-available for hardware comparisons. MAIN starts after the first rendered period is queued. If the
-stream underruns or stalls, the app reopens the codecs and retries the rendered period after
-priming the new streams.
+MAIN, LINE IN and FILTER RETURN default to 64 frames × 2 periods at 44.1 kHz, the profile verified on hardware
+with earlier builds. PHONES and FILTER SEND now request 64 × 4 by default for hardware testing. Each starts
+with two silent periods and one rendered period queued. The optional 128 frames × 3 profile gives MAIN
+about 8.7 ms of buffer capacity for hardware comparisons. MAIN starts after the first rendered period is
+queued. If the stream underruns or stalls, the app reopens the codecs and retries the rendered period
+after priming the new streams.
 
 Internal audio defaults to adaptive Core 3 track scheduling and undithered SIMD playback packing. The
 adaptive split activates only when the audio and helper threads get their separate cores and real-time
@@ -411,8 +412,8 @@ For a comparison, change one option at a time and repeat the same project and wo
 
 | Setting | What to compare |
 | --- | --- |
-| `audio_period=128` and `audio_periods=3` | Try the larger codec buffer against the default 64 × 2 profile. |
-| `audio_aux_headroom=1` | Try a ring of at least four periods on PHONES and FILTER SEND. Each starts with two silent periods and one rendered period queued. The default is 0. |
+| `audio_period=128` and `audio_periods=3` | Try a 128-frame period and three periods on MAIN and capture. PHONES and FILTER SEND still request at least four periods when headroom is enabled. |
+| `audio_aux_headroom=0` | Use the configured period count on PHONES and FILTER SEND (64 × 2 with the defaults) for comparison. |
 | `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
