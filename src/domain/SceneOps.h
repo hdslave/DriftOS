@@ -1,7 +1,7 @@
 // The SCENE MANAGER's edits (EDT-001…012, SCN-021; v1 core/edit/EditOps + EditCommands ported): copy / paste / swap /
-// delete of scenes, patterns, step ranges and tracks, the scene name, and the current scene / pattern. Every edit is
-// one undo step built from edit::Exchange (undo by exchange: bit-exact, nothing copied on undo) in an edit::CommandGroup
-// where it touches several slots; domain::EngineSync re-installs what each exchange names.
+// delete of scenes, patterns, step ranges and tracks, the scene name, and the current scene / pattern. Edits are one
+// undo step, grouped where they touch several slots. Whole slots use edit::Exchange; step ranges exchange the selected
+// cells and locks. domain::EngineSync re-installs what each exchange names.
 //
 // The session's one clipboard (EDT-010) holds the last COPY of any kind; a paste of another kind is refused. A scene or
 // track clip carries sample references by id: it pastes only where the project's pool knows those ids (EDT-011).

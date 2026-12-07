@@ -290,6 +290,51 @@ TEST_CASE("scenes: an oversized paste wraps in the four- or eight-bar sequence g
     CHECK(lock->value == 30.0);
 }
 
+TEST_CASE("scenes: wrapped step edits retain only the affected cells and locks for undo")
+{
+    auto project = model::newProject();
+    auto& source = project->scenes[0].patterns[0];
+    auto& target = project->scenes[0].patterns[1];
+    source.cells[2][0].trig = target.cells[6][14].trig = model::Trig::Full;
+    source.cells[2][2].trig = target.cells[6][0].trig = model::Trig::Param;
+    source.setLock({0, 2, model::LockSlot::Volume, 30.0});
+    source.setLock({2, 2, model::LockSlot::Pan, 20.0});
+    target.setLock({14, 6, model::LockSlot::Volume, 30.0});
+    target.setLock({0, 6, model::LockSlot::Pan, 20.0});
+    target.setLock({15, 6, model::LockSlot::Pan, 40.0}); // extra lock after the clip's last lock
+    target.setLock({14, 7, model::LockSlot::Volume, 50.0});
+    target.setLock({7, 6, model::LockSlot::Volume, 60.0});
+    target.setLock({40, 6, model::LockSlot::Volume, 70.0});
+    target.cells[6][40].trig = model::Trig::Half;
+    target.trackMutes[6] = true;
+    const auto original = target;
+    edit::CommandBus bus(std::move(project));
+
+    Clipboard clip;
+    REQUIRE(clip.copySteps(bus.project(), 0, 0, 2, 0, 4));
+    const auto paste = [&] { return clip.pasteSteps(bus.project(), 0, 1, 6, 14); };
+    REQUIRE(run(bus, paste()));
+    REQUIRE(bus.history().undoDepth() == 1);
+    CHECK(bus.history().bytes() < sizeof(model::Pattern));
+    auto pasted = original;
+    CHECK(pasted.clearLock(15, 6, model::LockSlot::Pan));
+    CHECK(pattern(bus, 0, 1) == pasted);
+    CHECK_FALSE(paste());
+    REQUIRE(bus.undo());
+    CHECK(pattern(bus, 0, 1) == original);
+    REQUIRE(bus.redo());
+    CHECK(pattern(bus, 0, 1) == pasted);
+
+    REQUIRE(run(bus, clearSteps(bus.project(), 0, 1, 6, 0, 2)));
+    REQUIRE(bus.undo());
+    CHECK(pattern(bus, 0, 1) == pasted);
+    REQUIRE(bus.redo());
+    auto cleared = pasted;
+    cleared.cells[6][0] = {};
+    CHECK(cleared.clearLock(0, 6, model::LockSlot::Pan));
+    CHECK(pattern(bus, 0, 1) == cleared);
+}
+
 TEST_CASE("scenes: tracks with and without their sequence, the pool check")
 {
     edit::CommandBus bus(sample());
