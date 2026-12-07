@@ -1,10 +1,12 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
-// step) and the commands seq.triggerType, seq.shift, seq.confirmClear, seq.quantize, and POLYMETER's
+// step) and the commands seq.triggerType, seq.shift, seq.confirmClear, seq.quantize, seq.randomizeSlices, and POLYMETER's
 // seq.loop, seq.rate, seq.reset over domain/StepEdits.
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
+#include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
+#include "dsp/SampleBuffer.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/sequence/SequenceView.h"
@@ -44,13 +46,23 @@ struct SequencePart
     Shared& sh;
     gui::screens::SequenceView view;
 
+    int sliceCount(int t, const model::Track& track) const noexcept
+    {
+        const auto* buffer = sh.buffer(t);
+        return track.type == model::TrackType::Sample && buffer != nullptr
+                   ? domain::slice::slicePoints(track.slices, buffer->frames).count
+                   : 0;
+    }
+
     const gui::screens::SequenceView* fill()
     {
         const auto& p = sh.project();
         const auto& scene = p.scenes[static_cast<std::size_t>(sh.scene())];
         const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
         const int t = sh.track();
-        const auto& seq = scene.tracks[static_cast<std::size_t>(t)].seq;
+        const auto& track = scene.tracks[static_cast<std::size_t>(t)];
+        const auto& seq = track.seq;
+        int slices = -1;
         view.length = std::clamp(pat.length, base::kMinPatternSteps, base::kStepsPerPattern);
         const auto& cells = pat.cells[static_cast<std::size_t>(t)];
         for (int s = 0; s < base::kStepsPerPattern; ++s)
@@ -69,14 +81,20 @@ struct SequencePart
                 continue;
             auto& v = view.cells[l.step & (base::kStepsPerPattern - 1)];
             v.locked = true;
-            const int value = static_cast<int>(std::lround(l.value));
             if (l.slot == model::LockSlot::Offset)
-                v.offset24 = value;
+                v.offset24 = static_cast<int>(std::lround(l.value));
             else if (l.slot == model::LockSlot::RetriggerCount)
-                v.retrigCount = value;
+                v.retrigCount = static_cast<int>(std::lround(l.value));
             else if (l.slot == model::LockSlot::RetriggerSpeed)
-                v.retrigSpeed = value;
+                v.retrigSpeed = static_cast<int>(std::lround(l.value));
+            else if (l.slot == model::LockSlot::Slice)
+            {
+                if (slices < 0)
+                    slices = sliceCount(t, track);
+                v.slice = domain::sequencedSlice(pat, l, slices);
+            }
         }
+        view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
         fillLoop(pat, t);
         return &view;
@@ -105,6 +123,22 @@ struct SequencePart
     domain::TrackPattern at(int track) const noexcept
     {
         return {sh.scene(), sh.pattern(), track & (base::kTracks - 1)};
+    }
+
+    bool randomizeSlices(const gui::UiCommand& c)
+    {
+        const auto where = at(c.a);
+        const auto& track = sh.project().scenes[static_cast<std::size_t>(where.scene)]
+                                .tracks[static_cast<std::size_t>(where.track)];
+        const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
+        const auto steps = domain::barSteps(c.b, mask);
+        const int n = domain::randomizeSlices(sh.bus(), where, steps, sliceCount(where.track, track));
+        if (n == 0)
+            return false;
+        char text[48];
+        std::snprintf(text, sizeof text, "Randomized %d slice%s", n, n == 1 ? "" : "s");
+        sh.toast(text);
+        return true;
     }
 
     bool confirmClear(const gui::UiCommand& c)
@@ -169,6 +203,7 @@ void registerSequence(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("seq.confirmClear", [part](const gui::UiCommand& c) { return part->confirmClear(c); });
+    r.addCommand("seq.randomizeSlices", [part](const gui::UiCommand& c) { return part->randomizeSlices(c); });
     r.addCommand("seq.quantize", [part](const gui::UiCommand& c) {
         const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));

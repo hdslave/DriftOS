@@ -28,6 +28,7 @@ class CommandBus;
 namespace model
 {
 struct Pattern;
+struct StepLock;
 }
 
 namespace domain
@@ -56,6 +57,10 @@ bool shiftSteps(edit::CommandBus&, TrackPattern, int bar, int detents);
 // The number of steps cleared / quantized.
 int clearTriggers(edit::CommandBus&, TrackPattern, base::StepMask steps);
 int quantizeOffsets(edit::CommandBus&, TrackPattern, base::StepMask steps);
+// Slice index selected by a valid slice lock on a playing FULL step, or -1.
+int sequencedSlice(const model::Pattern&, const model::StepLock&, int sliceCount) noexcept;
+// Replace only existing slice numbers. All replacements in a bar share one undo step.
+int randomizeSlices(edit::CommandBus&, TrackPattern, base::StepMask steps, int sliceCount);
 // STEP entry (v1 StepController): true when a trigger was set, false when one was cleared.
 bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 

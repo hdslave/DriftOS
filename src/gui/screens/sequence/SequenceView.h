@@ -17,6 +17,7 @@ struct SequenceView
     std::array<StepCellView, base::kStepsPerPattern> cells {}; // the selected track's steps (0-based)
     int playStep = 0;                                          // 1–128 while the transport plays this pattern, 0 = none
     float playFraction = 0;                                    // position inside the playing step 0–1
+    int sliceCount = 0;                                        // playable slices in the selected sample
     // POLYMETER: the selected track's loop (first step 0-based, steps), RATE (0 1/32 … 5 1/4, 2 = 1/16) and the
     // pattern's RESET (0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS). playStep follows the track's own loop.
     int loopStart = 0, loopLength = kStepsPerBar, rate = 2, reset = 0;

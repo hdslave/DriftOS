@@ -210,10 +210,34 @@ TEST_CASE("surface in the app: eight-bar selection follows playback and shares s
     r.shiftTap(Control::Bar4); // return to the currently playing bar 6
     CHECK(shell.state().bars.shown() == 5);
 
+    gui::DrawList draw;
+    const auto paint = [&] {
+        draw.clear();
+        shell.frame(draw, r.now);
+    };
+    paint();
     r.touch(780, 550); // BAR 5 on the touch screen
     CHECK(shell.state().bars.shown() == 4);
     r.touch(780, 550);
     CHECK(shell.state().bars.shown() == 5);
+
+    r.ev(Kind::Press, Control::Shift);
+    r.touch(570, 550); // the last painted frame still shows BAR2 here
+    CHECK(shell.state().bars.shown() == 1);
+    paint();
+    r.touch(570, 550); // the first on-screen button now selects BAR5
+    CHECK(shell.state().bars.shown() == 4);
+    r.touch(900, 550); // the fourth one selects BAR8
+    CHECK(shell.state().bars.shown() == 7);
+    r.touch(570, 550);
+    REQUIRE(shell.state().bars.shown() == 4);
+    paint();
+    r.ev(Kind::Release, Control::Shift, 0);
+    r.touch(900, 550); // BAR8 is still visible until the next frame
+    CHECK(shell.state().bars.shown() == 7);
+    paint();
+    r.touch(530, 550);
+    CHECK(shell.state().bars.shown() == 0);
 }
 
 TEST_CASE("surface in the app: Follow stays on the audible bar through wrap and redraws on external STOP")

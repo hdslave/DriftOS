@@ -2,11 +2,13 @@
 
 #include "domain/ModelSlots.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
 
 #include <algorithm>
 #include <array>
+#include <random>
 #include <vector>
 
 namespace domain
@@ -150,6 +152,45 @@ int quantizeOffsets(edit::CommandBus& bus, TrackPattern at, base::StepMask steps
         return 0;
     commit(bus, at, std::move(next), "QUANTIZE", edit::Coalesce::No);
     return n;
+}
+
+int sequencedSlice(const model::Pattern& pattern, const model::StepLock& lock, int sliceCount) noexcept
+{
+    if (lock.slot != model::LockSlot::Slice || lock.step >= pattern.length || lock.step >= base::kStepsPerPattern ||
+        lock.track >= base::kTracks || pattern.cells[lock.track][lock.step].trig != model::Trig::Full)
+        return -1;
+    // Match the sample instrument's rounding and leave missing slices silent.
+    const float value = static_cast<float>(lock.value);
+    return value >= 0.0f && value + 0.5f < static_cast<float>(sliceCount) ? static_cast<int>(value + 0.5f) : -1;
+}
+
+int randomizeSlices(edit::CommandBus& bus, TrackPattern at, base::StepMask steps, int sliceCount)
+{
+    if (sliceCount < 2 || sliceCount > base::kSlices || steps.none())
+        return 0;
+    const auto& now = patternOf(bus.project(), at);
+    edit::StepAt where {base::SceneIndex {at.scene & (base::kScenes - 1)},
+                        base::PatternIndex {at.pattern & (base::kPatterns - 1)},
+                        base::TrackIndex {at.track & (base::kTracks - 1)}, 0};
+    auto command = std::make_unique<edit::CommandGroup>("RANDOMIZE SLICES");
+    std::uniform_int_distribution<int> different(1, sliceCount - 1);
+    for (const auto& lock : now.locks)
+    {
+        if (lock.track != where.track.value() || lock.step >= base::kStepsPerPattern || ! steps[lock.step])
+            continue;
+        const int slice = sequencedSlice(now, lock, sliceCount);
+        if (slice < 0)
+            continue;
+        static thread_local std::mt19937 random {std::random_device {}()};
+        where.step = lock.step;
+        const auto replacement = static_cast<double>((slice + different(random)) % sliceCount);
+        command->add(std::make_unique<edit::SetStepLock>(where, lock.slot,
+                                                        edit::SetStepLock::Lock {replacement, lock.change},
+                                                        edit::Coalesce::No));
+    }
+    // Publish lock changes together, so the engine refreshes the pattern without reinstalling the scene.
+    const int n = static_cast<int>(command->size());
+    return n > 0 && bus.execute(std::move(command)) ? n : 0;
 }
 
 int clearLocks(edit::CommandBus& bus, TrackPattern at, int slot, int step)
