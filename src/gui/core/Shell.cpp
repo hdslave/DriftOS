@@ -856,6 +856,8 @@ void Shell::buildPopups(DrawList& dl, const tokens::Palette& base, UiContext& ct
 
 bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
 {
+    if (nav_.changes() != seenChanges_)
+        return true;
     if (animateTrackText_ && trackTextWakeStep_ != kNoTextWake)
     {
         const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);

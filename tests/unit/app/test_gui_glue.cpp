@@ -123,6 +123,74 @@ TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-
     CHECK_FALSE(draw(5020));
 }
 
+TEST_CASE("GuiHost: hidden meters do not redraw Utility", "[meter-redraw]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    REQUIRE(host.shell().open("utility"));
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+    const auto quietFrames = surface.frames();
+
+    gui::MeterSnapshot meters;
+    for (int frame = 1; frame <= 60; ++frame)
+    {
+        const float peak = frame % 2 == 0 ? 0.2f : 0.1f;
+        meters.trackPeak[0][0] = meters.masterPeak[0] = meters.sendPeak[0] = peak;
+        meters.masterHold[0] = peak;
+        feeds.supply(meters, {});
+        CHECK_FALSE(host.frame(surface, 2000.0 + frame * (1000.0 / 60.0)));
+    }
+    CHECK(surface.frames() == quietFrames);
+
+    REQUIRE(host.shell().open("home"));
+    REQUIRE(host.frame(surface, 3100));
+    CHECK(feeds.master().db[0] > gui::EngineFeeds::kSilenceFloorDb);
+}
+
+TEST_CASE("GuiHost: held peak readouts wake only Mixer", "[meter-redraw]")
+{
+    const std::string_view screen = GENERATE("home", "mixer", "mixer.output");
+    CAPTURE(screen);
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    if (screen != "home")
+        REQUIRE(host.shell().open(screen));
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+
+    gui::MeterSnapshot meters;
+    meters.trackHold[0][0] = 0.5f;
+    meters.masterHold[0] = 0.5f;
+    meters.sendHold[0] = 0.5f;
+    feeds.supply(meters, {});
+    CHECK(host.frame(surface, 2010) == (screen == "mixer"));
+    CHECK_FALSE(host.frame(surface, 2030));
+}
+
+TEST_CASE("GuiHost: Track Menu wakes for its selected audio meter", "[meter-redraw]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
+    platform::shared::MemorySurface surface({800, 480});
+    auto& feeds = host.shell().feeds();
+    REQUIRE(host.shell().open("track.menu"));
+    REQUIRE(host.frame(surface, 1000));
+    REQUIRE_FALSE(host.frame(surface, 2000));
+
+    gui::MeterSnapshot meters;
+    meters.trackPeak[1][0] = 0.5f; // the other track's meter is off screen
+    feeds.supply(meters, {});
+    CHECK_FALSE(host.frame(surface, 2010));
+    meters.trackPeak[0][0] = 0.5f;
+    feeds.supply(meters, {});
+    CHECK(host.frame(surface, 2030));
+}
+
 TEST_CASE("GuiHost: a blank screen can idle with text scrolling pending")
 {
     edit::CommandBus bus;

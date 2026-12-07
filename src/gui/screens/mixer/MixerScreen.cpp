@@ -237,14 +237,12 @@ public:
         if (sendRedraw_.dirty(f.send(), nowMs) || masterRedraw_.dirty(f.master(), nowMs))
             return true;
         // A peak readout changed (still falling after the bars went silent).
-        if (f.send().holdDb != drawnHold_[kTracks] || f.master().holdDb != drawnHold_[kTracks + 1])
+        if (f.peakReadoutUpdatePending() || f.send().holdDb != drawnHold_[kTracks] ||
+            f.master().holdDb != drawnHold_[kTracks + 1])
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
+            if (f.track(t).peakNeedsRedraw() || f.track(t).holdDb != drawnHold_[static_cast<std::size_t>(t - 1)] ||
                 f.midi(t) != drawnMidi_[static_cast<std::size_t>(t - 1)])
-                return true;
-        for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).hasSignalOrHeldPeak())
                 return true;
         return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }

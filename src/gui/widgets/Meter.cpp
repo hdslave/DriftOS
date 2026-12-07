@@ -363,7 +363,7 @@ bool Meter::dirty(double nowMs) const
 bool MeterRedraw::dirty(const EngineFeeds::Level& level, double nowMs) const noexcept
 {
     // Poll clears an expired peak during the last redraw, including after a delayed frame.
-    return level.hasSignalOrHeldPeak() || drawnClip_[0] != clipped(level, 0, nowMs) ||
+    return level.peakNeedsRedraw() || drawnClip_[0] != clipped(level, 0, nowMs) ||
            drawnClip_[1] != clipped(level, 1, nowMs);
 }
 

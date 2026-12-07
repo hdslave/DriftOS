@@ -93,7 +93,7 @@ public:
         if (masterRedraw_.dirty(f.master(), nowMs))
             return true;
         for (int t = 1; t <= kTracks; ++t)
-            if (f.track(t).hasSignalOrHeldPeak())
+            if (f.track(t).peakNeedsRedraw())
                 return true;
         return liveStripSerial(host_->values()) != drawnLiveSerial_; // a heard value moved (the strips' live marks)
     }

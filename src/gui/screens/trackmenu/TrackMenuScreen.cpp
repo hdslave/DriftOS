@@ -75,6 +75,7 @@ namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
 constexpr int kCards = base::kKnobs + 1; // the longest module chain
+constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
 constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
@@ -304,8 +305,11 @@ public:
         if (fxDirty(nowMs))
             return true;
         const auto& st = host_->state();
-        if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
-            mixerLevel() != drawnMixerLevel_ || host_->feeds().midi(st.selectedTrack) != drawnMidi_)
+        const auto& feeds = host_->feeds();
+        const auto& level = feeds.track(st.selectedTrack);
+        const bool audioMeterMoving = mode_ != 1 && mode_ != 3 && level.levelNeedsRedraw(kMixerFloorDb);
+        if (feeds.position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
+            audioMeterMoving || mixerLevel() != drawnMixerLevel_ || feeds.midi(st.selectedTrack) != drawnMidi_)
             return true;
         if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
             return true; // the MIDI FX tiles
@@ -390,7 +394,7 @@ private:
     std::array<int, 2> mixerLevel() const noexcept
     {
         const auto& level = host_->feeds().track(state().selectedTrack);
-        const auto halfDb = [](float db) { return static_cast<int>(std::lround(2 * std::clamp(db, -60.0f, 0.0f))); };
+        const auto halfDb = [](float db) { return static_cast<int>(std::lround(2 * std::clamp(db, kMixerFloorDb, 0.0f))); };
         return {halfDb(level.db[0]), halfDb(level.db[1])};
     }
 

@@ -16,16 +16,14 @@ constexpr float kFlashFloorDb = -40.0f;
 constexpr float kClipDb = -0.05f; // ≥ −0.05 dBFS counts as clipped
 constexpr float kSilenceFloorLinear = 1e-6f;
 
-bool meterChanged(const std::array<float, 2>& old, const std::array<float, 2>& next) noexcept
+bool meterChanged(float old, float next) noexcept
 {
-    for (std::size_t ch = 0; ch < next.size(); ++ch)
-        if (old[ch] != next[ch] && (old[ch] > kSilenceFloorLinear || next[ch] > kSilenceFloorLinear))
-            return true;
-    return false;
+    return old != next && (old > kSilenceFloorLinear || next > kSilenceFloorLinear);
 }
 
 void decay(EngineFeeds::Level& l, const float in[2], double nowMs, double frameMs) noexcept
 {
+    l.peakUpdatePending = false;
     constexpr float floor = EngineFeeds::kSilenceFloorDb;
     const float fall = 20.0f * static_cast<float>(frameMs) / static_cast<float>(tk::motionMeterReleaseMs);
     for (int ch = 0; ch < 2; ++ch)
@@ -52,13 +50,24 @@ float toDb(float linear) noexcept
 
 void EngineFeeds::supply(const MeterSnapshot& m, const PlayheadSnapshot& p) noexcept
 {
-    meterUpdatePending_ = meterUpdatePending_ || meterChanged(supplied_.masterPeak, m.masterPeak) ||
-                          meterChanged(supplied_.sendPeak, m.sendPeak) ||
-                          meterChanged(supplied_.masterHold, m.masterHold) ||
-                          meterChanged(supplied_.sendHold, m.sendHold);
-    for (std::size_t t = 0; t < m.trackPeak.size() && ! meterUpdatePending_; ++t)
-        meterUpdatePending_ = meterChanged(supplied_.trackPeak[t], m.trackPeak[t]) ||
-                              meterChanged(supplied_.trackHold[t], m.trackHold[t]);
+    const auto noteUpdate = [](Level& level, const std::array<float, 2>& old, const std::array<float, 2>& next)
+    {
+        level.peakUpdatePending =
+            level.peakUpdatePending || meterChanged(old[0], next[0]) || meterChanged(old[1], next[1]);
+    };
+    const auto readoutChanged = [](const std::array<float, 2>& old, const std::array<float, 2>& next)
+    {
+        return meterChanged(std::max(old[0], old[1]), std::max(next[0], next[1]));
+    };
+    noteUpdate(master_, supplied_.masterPeak, m.masterPeak);
+    noteUpdate(send_, supplied_.sendPeak, m.sendPeak);
+    peakReadoutUpdatePending_ = peakReadoutUpdatePending_ || readoutChanged(supplied_.masterHold, m.masterHold) ||
+                                readoutChanged(supplied_.sendHold, m.sendHold);
+    for (std::size_t t = 0; t < m.trackPeak.size(); ++t)
+    {
+        noteUpdate(tracks_[t], supplied_.trackPeak[t], m.trackPeak[t]);
+        peakReadoutUpdatePending_ = peakReadoutUpdatePending_ || readoutChanged(supplied_.trackHold[t], m.trackHold[t]);
+    }
     supplied_ = m;
     suppliedPlayhead_ = p;
     live_ = true;
@@ -97,7 +106,7 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
     pollMidi(nowMs);
     if (live_)
     {
-        meterUpdatePending_ = false;
+        peakReadoutUpdatePending_ = false;
         playhead_ = suppliedPlayhead_;
         const auto& m = supplied_;
         for (std::size_t t = 0; t < base::kTracks; ++t)
