@@ -711,8 +711,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     touchOnRelease_ = values_ != nullptr && values_->spec("ui.touchRelease") != nullptr &&
                       values_->get("ui.touchRelease", 0) >= 0.5f;
 
-    const auto& base = state_.skin == theme::Skin::Classic && current().id == "mixer" ? theme::classicMixer
-                                                                                       : theme::palette(state_.skin);
+    const auto& base = theme::screenPalette(state_.skin, current().id);
     const bool classic = base.classic && ! base.hdslave;
     // A modal owns the display while it is visible or fading. Background names sit still until it closes.
     const bool modal = std::any_of(stack_.begin(), stack_.end(),
@@ -1221,7 +1220,7 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
     changedSinceFrame_ = true;
     interruptAnimations();
     eraseClosedPopups();
-    auto ctx = context(theme::palette(state_.skin), nowMs_);
+    auto ctx = context(theme::screenPalette(state_.skin, current().id), nowMs_);
 
     if (e.control == Control::Shift && (e.kind == Kind::Press || e.kind == Kind::Release))
     {

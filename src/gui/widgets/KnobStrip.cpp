@@ -29,7 +29,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     if (p.hdslave) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, L::knobStrip);
     else
-        dl.fill(L::knobStrip, p.classic ? p.bg : p.surface1);
+        dl.fill(L::knobStrip, p.classic && ! p.outlined ? p.bg : p.surface1);
     draw::hline(dl, 0, L::canvasW, L::stripY, p.border);
 
     const bool step = model_.stepHeld > 0;

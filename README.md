@@ -319,11 +319,16 @@ UTILITY › DISPLAY › THEME offers four looks:
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
 - **DARK**: freesp16's dark theme.
 - **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
+  Its Mixer shares the HDSLAVE and SP-16 CLASSIC layout, with dimmed channels in solo view.
 
 Previously saved theme selections are kept.
 
-In the HDSLAVE and SP-16 CLASSIC Mixers, tap a track number to mute it. Hold the number or tap it with
+In the HDSLAVE, SP-16 CLASSIC and LIGHT Mixers, tap a track number to mute it. Hold the number or tap it with
 **SHIFT** to solo it.
+
+| Light Mixer (normal playback) | Light Mixer (solo view) |
+| --- | --- |
+| ![Light Mixer during playback](.github/screenshots/light-mixer.png) | ![Light Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/light-mixer-solo.png) |
 
 The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 

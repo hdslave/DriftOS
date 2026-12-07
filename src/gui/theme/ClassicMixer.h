@@ -1,6 +1,8 @@
 #pragma once
 
-#include "gui/ThemeTokens.h"
+#include "gui/theme/Theme.h"
+
+#include <string_view>
 
 namespace gui::theme
 {
@@ -14,4 +16,26 @@ inline constexpr tokens::Palette classicMixer = [] {
     p.meterHigh = 0xfff33921u;
     return p;
 }();
+// LIGHT shares the wide mixer and its matching header, but keeps its own high-contrast white palette.
+// The geometry is screen-local: HOME, OUTPUT SETTING and all other LIGHT screens keep their existing layout.
+inline constexpr tokens::Palette lightMixer = [] {
+    auto p = tokens::lightContrast;
+    p.classic = true;
+    return p;
+}();
+
+inline const tokens::Palette& mixerPalette(Skin skin) noexcept
+{
+    if (skin == Skin::Classic)
+        return classicMixer;
+    if (skin == Skin::Light)
+        return lightMixer;
+    return palette(skin);
+}
+
+// Draw and input dispatch must use the same palette so the header and the wide mixer share their hit geometry.
+inline const tokens::Palette& screenPalette(Skin skin, std::string_view screen) noexcept
+{
+    return screen == "mixer" ? mixerPalette(skin) : palette(skin);
+}
 } // namespace gui::theme

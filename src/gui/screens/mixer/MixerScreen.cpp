@@ -24,6 +24,7 @@
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -120,7 +121,7 @@ public:
         auto& h = *host_;
         const auto& s = h.state().tracks[static_cast<std::size_t>((t - 1) & (kTracks - 1))];
         const int colour = padColour(h, t);
-        const auto& palette = theme::palette(h.state().skin);
+        const auto& palette = theme::mixerPalette(h.state().skin);
         m.colour = theme::trackColour(palette, colour);
         m.colourDim = theme::trackColour(palette, colour, true);
         m.hasContent = s.hasContent;
@@ -351,7 +352,7 @@ public:
 private:
     bool wideMixer() const noexcept
     {
-        return host_ && theme::palette(host_->state().skin).classic;
+        return host_ && theme::mixerPalette(host_->state().skin).classic;
     }
 
     int soloCount() const noexcept
@@ -430,7 +431,7 @@ private:
             stockValue(dl, ctx, {stockFx.x + 12.8f, top + row * px, stockFx.w - 25.6f, rows * px}, value, st.pressed,
                        compact);
         };
-        const auto cardFill = p.hdslave ? p.surface2 : p.surface1;
+        const auto cardFill = p.hdslave || p.outlined ? p.surface2 : p.surface1;
         RectF focus;
         if (index == kRailAnalog)
         {

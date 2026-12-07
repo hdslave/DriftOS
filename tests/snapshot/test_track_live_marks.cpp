@@ -2,7 +2,7 @@
 // in the theme's accent beside the set values, which stay the readouts: the docks' value tracks (HOME, PLAYBACK,
 // TRACK MENU MIXER) get the tick ParamColumn draws, the MIXER and OUTPUT SETTING strips a cap across the meter at the
 // heard volume and a dot on the S and P rings, for any of the 16 tracks, in the default and the wide (Classic,
-// HDSLAVE) mixers. Nothing is drawn while a heard value equals its set one, nor on a MIDI strip (its midi.mix values);
+// HDSLAVE, LIGHT) mixers. Nothing is drawn while a heard value equals its set one, nor on a MIDI strip (its midi.mix values);
 // a change of the live serial redraws. No reference frame changes: without live values nothing is added.
 #include "snapshot/Fixture.h"
 
@@ -26,7 +26,7 @@ void live(snapshot::ShellFixture& fx, std::string_view key, int track, float v)
 std::uint32_t accentOf(const snapshot::ShellFixture& fx, bool mixer)
 {
     const auto skin = fx.shell->state().skin;
-    return (mixer && skin == gui::theme::Skin::Classic ? gui::theme::classicMixer : gui::theme::palette(skin)).accent;
+    return (mixer ? gui::theme::mixerPalette(skin) : gui::theme::palette(skin)).accent;
 }
 
 // Accent fills w × h (to 0.01) inside x0 … x1, with their top inside y0 … y1.
@@ -220,7 +220,7 @@ TEST_CASE("track live marks: MIXER and OUTPUT SETTING redraw for each heard valu
 
 TEST_CASE("track live marks: the wide mixer's strips", "[snapshot][track-live][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light})
     {
         CAPTURE(skin);
         snapshot::ShellFixture fx;

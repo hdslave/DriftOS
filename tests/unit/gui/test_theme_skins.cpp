@@ -2,6 +2,7 @@
 // skin → palette mapping, the HDSLAVE track inks, the square-cornered DrawList, the artwork images and the Classic
 // header's two glyphs.
 #include "gui/render/DrawList.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
 #include "gui/theme/ThemeArt.h"
@@ -33,6 +34,13 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK_FALSE(tk::dark.hdslave);
     CHECK_FALSE(tk::lightContrast.classic);
     CHECK_FALSE(tk::lightContrast.hdslave);
+    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").classic);
+    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").outlined);
+    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").bg == tk::lightContrast.bg);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "home").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "mixer.output").classic);
+    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer").classic);
+    CHECK(&gui::theme::screenPalette(Skin::Classic, "mixer") == &gui::theme::classicMixer);
     CHECK(tk::lightContrast.outlined);
     CHECK_FALSE(tk::dark.outlined);
     CHECK_FALSE(tk::hdslave.outlined);
@@ -56,6 +64,8 @@ TEST_CASE("theme.skins: HDSLAVE and SP-16 CLASSIC have their own track inks; the
     {
         CHECK(trackColour(tk::dark, t) == trackColour(t));
         CHECK(trackColour(tk::lightContrast, t, true) == trackColour(t, true));
+        CHECK(trackColour(gui::theme::lightMixer, t) == trackColour(t));
+        CHECK(trackColour(gui::theme::lightMixer, t, true) == trackColour(t, true));
         CHECK(trackIndicator(tk::dark, t) == trackColour(t));
         CHECK(trackIndicator(tk::hdslave, t) == trackColour(tk::hdslave, t));
         CHECK(trackColour(tk::hdslave, t) != trackColour(t));

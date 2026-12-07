@@ -169,9 +169,9 @@ void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterM
 void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, const MeterModel& m,
                                  std::uint32_t washedColour)
 {
-    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave);
+    static const MeterRamp classicRamp(theme::classicMixer), hdslaveRamp(tk::hdslave), lightRamp(theme::lightMixer);
     const auto& p = ctx.palette;
-    const auto& ramp = p.hdslave ? hdslaveRamp : classicRamp;
+    const auto& ramp = p.outlined ? lightRamp : (p.hdslave ? hdslaveRamp : classicRamp);
     constexpr float pixel = 1.6f; // one pixel on the 800-wide display
     constexpr float gap = 2 * pixel, pointerW = 4 * pixel;
     const float top = well.y + kClassicPadding, bottom = well.bottom() - kClassicPadding;
@@ -179,14 +179,17 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     const auto rampRow = [&](float y)
     { return std::clamp(static_cast<int>((y - top) / (bottom - top) * 255), 0, 255); };
     const auto tint = theme::withOpacity(p.playhead, m.dim ? 0.4f : 1.0f);
-    const bool mutedPanel = p.hdslave && m.dim && washedColour == 0;
+    const bool mutedPanel = (p.hdslave || p.outlined) && m.dim && washedColour == 0;
     const auto mutedFace = (p.bg & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.55f) & 0xffffffu);
-    dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
+    if (p.outlined)
+        draw::controlFace(dl, p, well, mutedPanel ? p.bg : (m.dim ? p.surface1 : p.surface2), 2);
+    else
+        dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
     for (int ch = 0; ch < 2; ++ch)
     {
         const float x = well.x + kClassicPadding + ch * (barW + gap);
         const RectF lane{x, top, barW, bottom - top};
-        dl.fill(lane, mutedPanel ? p.surface1 : p.surface3);
+        dl.fill(lane, p.outlined && m.dim ? p.bg : (mutedPanel ? p.surface1 : p.surface3));
         if (washedColour)
             dl.fill(lane, theme::withOpacity(washedColour, 0.16f));
         if (m.db[ch] > -55)

@@ -112,7 +112,7 @@ TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
 
 TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light})
     {
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
@@ -161,7 +161,7 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
 
 TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light})
     {
         snapshot::ShellFixture fx;
         auto& state = fx.shell->state();
@@ -220,8 +220,7 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 }
             }
             const auto meter = gui::ChannelStrip::mixerLayout(2, true, true).meter;
-            const auto& palette = skin == gui::theme::Skin::Classic ? gui::theme::classicMixer
-                                                                   : gui::theme::palette(skin);
+            const auto& palette = gui::theme::mixerPalette(skin);
             for (const float db : {-12.0f, -3.0f, 0.0f})
             {
                 CAPTURE(skin, solo, db);
@@ -234,8 +233,45 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
             CHECK(scales == 1);
             CHECK(outlines == (solo ? 13 : 0));
             CHECK(soloTab == solo);
+            if (skin == gui::theme::Skin::Light)
+            {
+                // The new layout must retain LIGHT's clear white meter wells, and distinguish the three
+                // solo states: a coloured solo face, an outlined washed chip, and the explicitly muted chip.
+                const auto filled = [&](gui::RectF r, std::uint32_t ink)
+                {
+                    return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
+                    {
+                        return c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.x == r.x &&
+                               c.rect.y == r.y && c.rect.w == r.w && c.rect.h == r.h;
+                    });
+                };
+                const auto chip = [](int t)
+                {
+                    const auto well = gui::ChannelStrip::classicWell(t, true);
+                    return gui::RectF{well.x, 579.2f, well.w, 32};
+                };
+                CHECK(filled(gui::ChannelStrip::classicWell(2, true), palette.surface2));
+                CHECK(filled(chip(6), palette.borderStrong));
+                if (solo)
+                {
+                    const auto colour = gui::theme::trackColour(palette, 2);
+                    CHECK(filled(gui::ChannelStrip::mixerLayout(2, true, true).strip,
+                                 gui::theme::mix(palette.surface2, colour, 0.35f)));
+                    CHECK(filled(chip(1), gui::theme::mix(gui::theme::trackColour(palette, 1), palette.bg, 0.88f)));
+                    const auto excludedMeter = gui::ChannelStrip::classicWell(1, true);
+                    CHECK(filled(excludedMeter, palette.surface1));
+                    const auto dimInk = gui::theme::withOpacity(palette.meterLow, 0.4f);
+                    CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
+                    {
+                        return c.op == gui::DrawCmd::Op::Fill && c.argb == dimInk &&
+                               c.rect.x >= excludedMeter.x && c.rect.right() <= excludedMeter.right() &&
+                               c.rect.y >= excludedMeter.y && c.rect.bottom() <= excludedMeter.bottom();
+                    }));
+                }
+            }
             const auto frame = snapshot::render(dl, 800, 480);
-            const char* theme = skin == gui::theme::Skin::Classic ? "classic" : "hdslave";
+            const char* theme = skin == gui::theme::Skin::Light ? "light" :
+                                skin == gui::theme::Skin::Classic ? "classic" : "hdslave";
             snapshot::writePpm(frame, std::string(APP_ARTIFACT_DIR) + "/" + theme +
                                       (solo ? "-wide-mixer-solo.ppm" : "-wide-mixer.ppm"));
         }

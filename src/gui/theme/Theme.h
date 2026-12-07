@@ -65,7 +65,7 @@ inline std::uint32_t trackColour(int track1Based, bool dim = false) noexcept
 // variant at half brightness; the alpha follows the palette's (a faded screen).
 inline std::uint32_t trackColour(const tk::Palette& p, int track1Based, bool dim = false) noexcept
 {
-    if (! p.classic)
+    if (! p.classic || p.outlined) // LIGHT retains the token track colours in its wide mixer.
         return trackColour(track1Based, dim);
     static constexpr std::uint32_t classicColours[] = {0xf04a3a, 0xf2672b, 0xf5822a, 0xf8a82c, 0xf6cd36, 0xe8e64b,
                                                        0xaeed4a, 0x60e05a, 0x24db98, 0x22ced7, 0x329eef, 0x657bef,
