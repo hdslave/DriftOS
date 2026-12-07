@@ -39,6 +39,25 @@ struct Doubler final : engine::mix::BusInsert // a Master FX that changes the ma
 void assign(ChainRig& c, int track, int index) { c.stage->set(RoutingParam::OutAssign, routingtest::trackScope(0, track), static_cast<float>(index)); }
 } // namespace
 
+TEST_CASE("routing.chain: the assign mode fade includes audio produced by XY FX", "[routing][xyfx]")
+{
+    ChainRig c;
+    Reverb tail;
+    const auto block = [&] {
+        c.stage->process(*c.b, *c.mixer, &tail, 2); // OUT 3-4, with no dry tracks feeding it
+        c.stage->output(*c.b);
+        const float* const samples = c.port(OutPort::Out34, 0);
+        REQUIRE(samples != nullptr);
+        return samples;
+    };
+    REQUIRE(block()[kN - 1] == Catch::Approx(0.3f));
+    c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(0), 1.0f);
+    CHECK(block()[kN - 1] < 0.16f); // first half of the fade out
+    CHECK(block()[kN - 1] < 0.004f);
+    CHECK(block()[0] < 0.004f); // new mode enters from the bottom of the dip
+    CHECK(block()[kN - 1] == Catch::Approx(0.3f).margin(0.004f));
+}
+
 TEST_CASE("routing.chain: a reverb-only send gives silence on OUT 3-4; Send/Master FX stay in the master (FX-012)",
           "[routing]")
 {

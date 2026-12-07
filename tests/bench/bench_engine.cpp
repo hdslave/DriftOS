@@ -814,6 +814,27 @@ BENCH(engine_xyfx_reverb, 37000)
     });
 }
 
+// The same effect through a routed output: includes the jack's level tap.
+BENCH(engine_xyfx_reverb_individual_out, 42000)
+{
+    auto e = std::make_unique<Engine>();
+    engine::EngineConfig config;
+    config.topology.outputs |= engine::bit(engine::OutPort::Out34);
+    e->prepare(config);
+    using F = engine::fxbank::XyField;
+    e->xyFx().onField(F::Output, 2.0f);
+    e->xyFx().onField(F::Effect, static_cast<float>(engine::fxbank::xyIndexOf("REVERB")));
+    Io io;
+    e->process(io.io); // select OUT 3-4 before starting the gesture
+    e->xyFx().onField(F::Touch, 1.0f);
+    for (int i = 0; i < 8; ++i)
+        e->process(io.io);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[2][3]);
+    });
+}
+
 // XY FX's LOOPER (freesp16): engine_empty with the LOOPER played at 0.5× (the slowest read: interpolated, the wrap
 // crossfade every quarter beat): the ring write and the loop read on the master bus.
 BENCH(engine_xyfx_looper, 19500)

@@ -328,9 +328,10 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
     static const EngineFeeds silent{};
     const auto& f = feeds != nullptr ? *feeds : silent;
     const bool send = binds == "send";
-    const auto& l = send ? f.send() : f.master();
+    const bool xy = binds == "xy";
+    const auto& l = xy ? f.xy() : (send ? f.send() : f.master());
     MeterModel m;
-    m.caption = send ? std::string_view("SEND") : std::string_view("MASTER");
+    m.caption = xy ? kXyOutputLabels[f.xyOutput()] : (send ? "SEND" : "MASTER");
     for (int ch = 0; ch < 2; ++ch)
     {
         m.db[ch] = l.db[ch];
@@ -339,7 +340,9 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
     }
     m.holdDb = l.holdDb;
     m.faderDb = 0;
-    if (! send && state != nullptr)
+    if (xy && (f.xyOutput() != 0 || ! f.xyAvailable(0)))
+        m.faderDb = -120.0f;
+    else if (! send && state != nullptr)
         m.faderDb = state->masterGain > 0 ? 20.0f * std::log10(state->masterGain) : -120.0f;
     return m;
 }
@@ -347,6 +350,11 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
 void Meter::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto m = bus(binds_, feeds_, state_, ctx.nowMs);
+    if (binds_ == "xy" && feeds_ != nullptr)
+    {
+        drawnXyOutput_ = feeds_->xyOutput();
+        drawnXyAvailable_ = feeds_->xyAvailable(drawnXyOutput_);
+    }
     redraw_.record(m);
     if (ctx.palette.classic && column_.x == 1176) // lint-ok: the right meter column (layout::bodyRects meterR)
     {
@@ -370,7 +378,12 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
 
 bool Meter::dirty(double nowMs) const
 {
-    return feeds_ != nullptr && redraw_.dirty(binds_ == "send" ? feeds_->send() : feeds_->master(), nowMs);
+    if (feeds_ == nullptr)
+        return false;
+    if (binds_ == "xy")
+        return drawnXyOutput_ != feeds_->xyOutput() || drawnXyAvailable_ != feeds_->xyAvailable(drawnXyOutput_) ||
+               redraw_.dirty(feeds_->xy(), nowMs);
+    return redraw_.dirty(binds_ == "send" ? feeds_->send() : feeds_->master(), nowMs);
 }
 
 bool MeterRedraw::dirty(const EngineFeeds::Level& level, double nowMs) const noexcept

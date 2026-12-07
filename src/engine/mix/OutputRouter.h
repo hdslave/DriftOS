@@ -110,6 +110,8 @@ struct OutputBuffers
     bool pairActive(int p) const noexcept { return ch[static_cast<std::size_t>(2 * p)] != nullptr; }
 };
 
+class BusInsert;
+
 class OutputRouter
 {
 public:
@@ -129,7 +131,8 @@ public:
     void setReferenceQuirk(bool on) noexcept { quirk_ = on; } // FX-052 reference profile: the F209 mode re-select quirk
 
     // Step 12. master = the mixer's master (BlockBuffers::master: post master fader, pre trim), two channels.
-    void process(const TrackOutputs& tracks, const float* const* master, OutputBuffers& out) noexcept;
+    void process(const TrackOutputs& tracks, const float* const* master, OutputBuffers& out, BusInsert* xy = nullptr,
+                 int xyOutput = 0) noexcept;
 
     const float* resampleTap(int ch) const noexcept { return ch == 1 ? tapR_ : tapL_; } // REN-007 / SMP-001
 
@@ -160,6 +163,7 @@ private:
         routing::SelectorFade fade;
     };
     void addTrack(int track, const StereoBlock& b, const float* gain) noexcept;
+    void processXyOutput(BusInsert& xy, int index) noexcept;
     bool resolve(OutAssign a, int& pair, int& mono) const noexcept; // false = not routed (master only)
     float* pairFor(int pair) noexcept;                              // the pair's block, cleared on first use
     float* directFor(int pair) noexcept;                            // the same for direct pair 0…3
@@ -183,6 +187,7 @@ private:
     const float* tapL_ = nullptr;
     const float* tapR_ = nullptr;
     alignas(16) float pairBuf_[kRouterPairs][2][kBlockFrames] {};
+    alignas(16) float xyMono_[kBlockFrames] {};
     alignas(16) float directBuf_[kDirectChannels / 2][2][kBlockFrames]{};
     alignas(16) float modeGain_[kBlockFrames] {};
     alignas(16) float trackGain_[kBlockFrames] {};

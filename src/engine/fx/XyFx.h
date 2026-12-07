@@ -1,6 +1,4 @@
-// XY FX (freesp16): a live master effect played on an X/Y pad, as on a Kaoss Pad — one of the master-capable effects
-// (kXyFxEffects), its X and Y moving two of its knobs, between the send return + input monitor and the master fader
-// (mix::Hooks::xyFx), independent of the Master FX slot.
+// XY FX: one live X/Y effect on the master before its fader, or on an individual output before headphone cue and trim.
 //
 // It sounds while it is played: a finger on the pad (Touch), the touch strip in XY mode (Strip on; position 0–127 = X
 // and Y together along the diagonal, contact = touch), or for kNudgeSeconds after X or Y changed without a touch (a
@@ -140,6 +138,7 @@ enum class XyField : std::uint8_t
     Release, // ms, 0 … kXyReleaseMaxMs: how long the effect rings out after the release (global)
     Option,  // b = effect × 16 + which (0–7: the first effect's descriptor option, 8–15: a pair's second's), value
     Reverse, // 0 / 1: LOOPER plays backwards
+    Output,  // OutputAssign index: 0 MASTER, 1–4 stereo pairs, 5–12 single jacks
     Count
 };
 
@@ -157,6 +156,10 @@ public:
     void onField(XyField field, float value, int b = 0) noexcept;
     void onStrip(int position, bool contact) noexcept; // the strip stream while stripEnabled()
     void stop() noexcept; // hard STOP: fade to dry and release the current gesture
+    void routeOutput(std::uint16_t available) noexcept; // once per block, before any output is processed
+    int output() const noexcept { return output_; }
+    int routedOutput() const noexcept { return routedOutput_; } // −1: the selected output is unavailable
+    void skipOutputBlock() noexcept { frame_ += kBlockFrames; }
     bool stripEnabled() const noexcept { return strip_; }
     void setContext(const ::fx::ProcessContext* ctx) noexcept { ctx_ = ctx; }
     void setBlock(const BlockContext* block) noexcept { block_ = block; } // the transport's grid (LOOPER)
@@ -164,10 +167,10 @@ public:
     bool reversed() const noexcept { return reverse_; }
     double loopHead() const noexcept { return head_; } // LOOPER: frames into the loop (tests)
 
-    // mix::BusInsert: one 64-frame block of the master bus, in place.
+    // mix::BusInsert: one 64-frame block of the selected bus, in place.
     void process(float* l, float* r) noexcept override;
 
-    // The last block's master before / after XY FX (linear peaks, both channels' max).
+    // The selected bus before / after XY FX (linear peaks, both channels' max).
     float inPeak() const noexcept { return inPeak_; }
     float outPeak() const noexcept { return outPeak_; }
 
@@ -229,6 +232,7 @@ private:
     const ::fx::ProcessContext* ctx_ = nullptr;
     double sampleRate_ = 48000.0; // lint-ok: until prepare
     int effect_ = 0, xParam_ = -1, yParam_ = -1;
+    int output_ = 0, routedOutput_ = 0;
     int appliedKx_ = -1, appliedKy_ = -1;
     float x_ = 0.5f, y_ = 0.5f, mix_ = 1.0f;
     bool touch_ = false, stripTouch_ = false, hold_ = false, latched_ = false, strip_ = false;
@@ -241,6 +245,7 @@ private:
     // LOOPER: the master's last kLooperSeconds (written every block), the anchor and the read head.
     std::vector<float> ringL_, ringR_; // rt-ok: sized in prepare()
     std::int64_t frame_ = 0, anchor_ = 0; // absolute frames: the block start, the loop's first frame
+    std::int64_t historyStart_ = 0;      // samples before the latest output change belong to the old bus
     base::SteppedRemainder ringPlace_;    // frame_ % the ring's size, a block on from the last block written
     double head_ = 0.0;                    // frames into the loop
     int loopLen_ = 0;

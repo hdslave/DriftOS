@@ -2,6 +2,7 @@
 
 #include "base/os/Time.h"
 
+#include "dsp/BlockOps.h"
 #include "dsp/SampleBuffer.h"
 #include "fx/FxMode.h"
 
@@ -490,6 +491,22 @@ void Engine::accumulateFeed() noexcept
         for (int c = 0; c < 2; ++c)
             feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
     feedAcc_.clip |= m.clip;
+    const int xy = xyFx_.output();
+    if (feedAcc_.xyOutput != xy)
+        feedAcc_.xyPeak = {};
+    feedAcc_.xyOutput = static_cast<std::uint8_t>(xy);
+    if (xy > 0 && xyFx_.routedOutput() == xy)
+    {
+        const auto assign = mix::outAssignFromIndex(xy);
+        const bool mono = assign.mono >= 0;
+        const int first = mono ? assign.mono : 2 * assign.pair;
+        for (int c = 0; c < (mono ? 1 : 2); ++c)
+        {
+            const float* p = b_->port[static_cast<std::size_t>(first + c)];
+            if (p != nullptr)
+                feedAcc_.xyPeak[c] = std::max(feedAcc_.xyPeak[c], dsp::peakAbs(p, kBlockFrames));
+        }
+    }
     feedFrames_ += kBlockFrames;
 }
 
@@ -545,6 +562,8 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsPings = afs_.pingCount();
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
+    feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
+    feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && xyFx_.engaged();
     fx_.publish(feedAcc_.fx);
     fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
     mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
@@ -568,6 +587,7 @@ void Engine::publishFeed() noexcept
             feedAcc_.peakHold[k][c] = peakHold_.value(k, c);
     feed_.store(feedAcc_);
     feedAcc_.clip = 0;
+    feedAcc_.xyPeak = {};
     for (auto& k : feedAcc_.peak)
         k[0] = k[1] = 0.0f;
 }
@@ -840,7 +860,6 @@ void Engine::stepTracks() noexcept
     afs_.setFxControls(hasController ? control.drive : -1, hasController ? static_cast<int>(control.active) : -1);
     afs_.beginBlock(filterSendPort_, b.inputs[kInReturnL], b.inputs[kInReturnR], filterTransportHealthy_);
     slots_.setSerialTracks(afs_.wrapHooks(hooks_, mixer_));
-    hooks_.xyFx = &xyFx_;
     {
         const int ps = b.timing.scene, pp = b.timing.pattern;
         xfader_.beginBlock(ps, pp, ctx_, static_cast<double>(switcher_.patternLength(ps, pp)) * seq::kQuartersPerStep);
@@ -855,6 +874,8 @@ void Engine::stepSend() noexcept { mixer_.processSend(*b_, hooks_); }
 void Engine::stepMaster() noexcept
 {
     auto& b = *b_;
+    xyFx_.routeOutput(outputs_.xyOutputs(outputs_.router().mode()));
+    hooks_.xyFx = xyFx_.routedOutput() == 0 ? &xyFx_ : nullptr;
     outputs_.monitor(b, mixer_);
     // PREVIEW MONITOR = HEADPHONES: the headphones' own bus; with no headphone port (the desktop), MAIN as MASTER.
     if (preview_.active() && previewPhonesOnly_ && outputs_.hasPhones())
@@ -875,7 +896,13 @@ void Engine::stepMaster() noexcept
     afs_.processMaster(b); // MASTER → ANALOG FILTER → MAIN OUT (and the DRIVE gain on the master with ACTIVE off)
 }
 
-void Engine::stepOutputs() noexcept { outputs_.process(*b_, mixer_); }
+void Engine::stepOutputs() noexcept
+{
+    const int xy = xyFx_.routedOutput();
+    outputs_.process(*b_, mixer_, &xyFx_, xy);
+    if (xy < 0 || (xy > 0 && (outputs_.xyOutputs(outputs_.router().mode()) & (1u << xy)) == 0))
+        xyFx_.skipOutputBlock();
+}
 
 void Engine::stepTaps() noexcept
 {

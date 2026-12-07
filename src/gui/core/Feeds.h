@@ -13,12 +13,16 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace gui
 {
 struct UiState;
 
 float toDb(float linear) noexcept; // linear peak → dBFS, −120 for silence
+inline constexpr std::array<std::string_view, 13> kXyOutputLabels = {
+    "MASTER", "OUT 1-2", "OUT 3-4", "OUT 5-6", "OUT 7-8", "OUT 1", "OUT 2",
+    "OUT 3", "OUT 4", "OUT 5", "OUT 6", "OUT 7", "OUT 8"};
 
 struct MidiMeter
 {
@@ -33,6 +37,10 @@ struct MeterSnapshot
     std::array<base::MidiActivity, base::kTracks> midi {};
     bool playing = false;
     std::array<float, 2> masterPeak {}, sendPeak {};
+    std::array<float, 2> xyPeak {};
+    std::uint16_t xyOutputs = 1;
+    std::uint8_t xyOutput = 0;
+    bool xyActive = false;
     // MIXER's peak readouts (freesp16): the engine's held peaks (linear), engine::UiFeed::peakHold.
     std::array<std::array<float, 2>, base::kTracks> trackHold {};
     std::array<float, 2> masterHold {}, sendHold {};
@@ -93,6 +101,14 @@ public:
     const MidiMeter& midi(int track1Based) const noexcept { return midi_[static_cast<std::size_t>(track1Based - 1)]; }
     const Level& master() const noexcept { return master_; }
     const Level& send() const noexcept { return send_; }
+    const Level& xy() const noexcept { return supplied_.xyOutput == 0 && xyAvailable(0) ? master_ : xy_; }
+    std::uint8_t xyOutput() const noexcept { return supplied_.xyOutput; }
+    bool xyAvailable(int output) const noexcept
+    {
+        return output >= 0 && output < static_cast<int>(kXyOutputLabels.size()) &&
+               (supplied_.xyOutputs & (1u << output)) != 0;
+    }
+    bool xyActive() const noexcept { return supplied_.xyActive; }
     double lastHitMs(int track1Based) const noexcept
     {
         return hitMs_[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
@@ -121,6 +137,6 @@ private:
     std::array<double, base::kTracks> velocityAt_ {}, stoppedSince_ {};
     bool wasPlaying_ = false;
     double nextMidiPoll_ = -1;
-    Level master_ {}, send_ {};
+    Level master_ {}, send_ {}, xy_ {};
 };
 } // namespace gui
