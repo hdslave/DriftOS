@@ -67,17 +67,26 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float fineWidth = fineFlag && ctx.measure ? ctx.measure(TextStyleId::Caption, "FINE") + 6 : 0;
     const float captionInset = std::max(24.0f, 8 + fineWidth + (c.locked ? 24.0f : 0.0f));
     const float captionRoom = 2 * (halfRoom - captionInset);
-    const auto captionStyle = p.classic
-        ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
-        : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
+    const auto captionStyle = c.mappedName ? TextStyleId::BodyStrong
+        : p.classic
+            ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
+            : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
+    const bool scrollCaption = c.mappedName && ctx.scrollNames &&
+                               spacedTextWidth(ctx.measure, captionStyle, s.label) > captionRoom;
     char labelBuf[96];
-    const auto label = TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
-    const float labelWidth = ctx.measure ? ctx.measure(captionStyle, label) : 0;
+    const auto label = scrollCaption ? s.label
+        : TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
+    const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label);
     constexpr float captionY = L::columnCaptionY;
     if (s.lockable && ! p.classic)
         dl.fill({cx - labelWidth / 2 - 13, captionY - 3, 6, 6}, p.mod, 3);
     const auto captionInk = p.classic && s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
-    dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, grey ? p.text3 : captionInk, label);
+    const auto labelInk = c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
+    if (scrollCaption)
+        TrackTile::drawName(dl, ctx, cx - captionRoom / 2, captionY + capMidAboveCentre(captionStyle), captionRoom,
+                            captionStyle, labelInk, label);
+    else
+        dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, labelInk, label);
     if (c.locked)
         glyph::draw(dl, glyph::Kind::Lock, cx + labelWidth / 2 + 6, captionY - 6, 12, p.mod);
     if (fineFlag)

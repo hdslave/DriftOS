@@ -22,7 +22,7 @@ struct ParamColumnModel
     bool locked = false;           // value locked on the held step (UID-166)
     bool touched = false;          // within 600 ms of the last change (UID-160)
     bool readOnly = false;         // no value track, encoder does nothing
-    bool inactive = false;         // text-3 but still editable
+    bool inactive = false;         // dimmed value, still editable
     bool fine = false;             // SHIFT held: FINE caption (UID-161)
     std::string_view subReadout{}; // second line below the value track
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
@@ -34,6 +34,7 @@ struct ParamColumnModel
     float live = 0;
     std::uint8_t motion = 0;       // MOTION RECORD's M badge (MotionMark: 0 none, 1 ON, 2 OFF, 3 recording, 4 taken over)
     int motionLane = -1;           // the badge's lane (UiCommand motion.open's b)
+    bool mappedName = false;       // named MIDI assignment, shown at full caption size
 };
 
 class ParamColumn final : public Widget

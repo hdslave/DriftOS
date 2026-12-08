@@ -102,7 +102,10 @@ void MidiCcStrip::column(int page, int index, ParamColumnModel& c, const SynthCc
     auto& spec = specs_[i];
     spec = *c.spec;
     if (names != nullptr && ! (*names)[static_cast<std::size_t>(page - 1)][i].empty())
+    {
         spec.label = (*names)[static_cast<std::size_t>(page - 1)][i];
+        c.mappedName = true;
+    }
     else if (showAddress && ! numberKey(page, index).empty())
     {
         auto& label = labels_[i];
