@@ -197,7 +197,8 @@ UiContext Shell::context(const tokens::Palette& p, double nowMs)
                      animateTrackText_ ? &trackTextWakeStep_ : nullptr,
                      waveStyle_,
                      scrollNames_,
-                     touchOnRelease_};
+                     touchOnRelease_,
+                     true};
 }
 
 // --- navigation ------------------------------------------------------------------------------------------------------
@@ -785,7 +786,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                 const auto clip =
                     c.textClip.active() ? TextClip{c.textClip.left + slide, c.textClip.right + slide} : TextClip{};
                 dl.text(r.x, r.y, c.align, c.style, c.argb, slideList_.textOf(c), c.tracking, clip, c.scrollPixels,
-                        c.marquee);
+                        c.marquee, c.scrollTravelPixels);
             }
         }
     }
@@ -800,6 +801,21 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     if (! covered)
         strip_.build(dl, ctx);
     buildPopups(dl, base, ctx, nowMs);
+    // The longest visible label sets the cycle. Shorter labels hold at their own end until it restarts.
+    const int visibleTravel = dl.maxTextScrollTravel();
+    if (! modal && trackTextTravelPixels_ != visibleTravel)
+    {
+        trackTextTravelPixels_ = visibleTravel;
+        trackTextStep_ = 0;
+    }
+    if (visibleTravel > 0)
+    {
+        const int cycleTravel = trackTextTravelPixels_ > 0 ? trackTextTravelPixels_ : visibleTravel;
+        const auto position = textScrollPosition(trackTextStep_, trackTextHoldSteps_, cycleTravel);
+        dl.setSharedTextScrollOffset(position.pixels);
+        if (animate)
+            trackTextWakeStep_ = position.nextChange;
+    }
     changedSinceFrame_ = false;
 }
 

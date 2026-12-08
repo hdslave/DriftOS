@@ -13,6 +13,25 @@ struct TextScrollTick
     unsigned holdSteps = 36;
 };
 
+struct TextScrollPosition
+{
+    int pixels = 0;
+    std::uint64_t nextChange = 0;
+};
+
+inline TextScrollPosition textScrollPosition(std::uint64_t step, unsigned holdSteps, int travelPixels) noexcept
+{
+    if (travelPixels <= 0)
+        return {};
+    const auto hold = static_cast<std::uint64_t>(holdSteps);
+    const auto end = hold + static_cast<std::uint64_t>(travelPixels);
+    const auto cycle = end + hold;
+    const auto phase = step % cycle;
+    const int pixels = phase <= hold ? 0 : static_cast<int>(std::min(phase, end) - hold);
+    const auto wait = phase <= hold ? hold + 1 - phase : (phase < end ? 1 : cycle - phase);
+    return {pixels, step + wait};
+}
+
 class TextScrollCadence
 {
 public:

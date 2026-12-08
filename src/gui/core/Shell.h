@@ -189,6 +189,7 @@ private:
     static constexpr auto kNoTextWake = std::numeric_limits<std::uint64_t>::max();
     std::uint64_t trackTextStep_ = 0, trackTextLastTick_ = 0, trackTextWakeStep_ = kNoTextWake;
     unsigned trackTextHoldSteps_ = 0;
+    int trackTextTravelPixels_ = 0;
     float textScale_ = 0.625f;
     bool animateTrackText_ = false, restartTrackText_ = true;
     int screenDirection_ = 0;

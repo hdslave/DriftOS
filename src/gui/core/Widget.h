@@ -77,6 +77,7 @@ struct UiContext
     // acts on the touch; true = ON RELEASE, it lights on the touch and acts on the lift inside it (the header, the rail
     // and Message's buttons; screen bodies, lists, tiles and drags act on the touch either way).
     bool touchOnRelease = false;
+    bool sharedTextScroll = false; // resolve offsets after the visible names have been drawn
 };
 
 class Widget

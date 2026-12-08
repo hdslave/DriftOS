@@ -23,6 +23,7 @@
 
 #include "gui/ThemeTokens.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -144,6 +145,7 @@ struct DrawCmd
     float tracking = 0;                // Op::Text: extra lpx between adjacent glyphs
     TextClip textClip{};               // Op::Text: optional horizontal viewport
     int scrollPixels = 0;              // Op::Text: shift left after snapping glyphs to surface pixels
+    int scrollTravelPixels = 0;        // Op::Text: maximum shift when using the screen's shared scroll cycle
 };
 
 class DrawList
@@ -162,6 +164,7 @@ public:
         damage_.clear();
         damageAll_ = false;
         scrollingText_ = false;
+        maxTextScrollTravel_ = 0;
     }
 
     // Explicit damage in canvas lpx, redrawn even when the commands there did not change.
@@ -179,6 +182,15 @@ public:
     bool squareCorners() const noexcept { return squareCorners_; }
     void setClassicText(bool classic) noexcept { classicText_ = classic; }
     bool scrollingText() const noexcept { return scrollingText_; }
+    int maxTextScrollTravel() const noexcept { return maxTextScrollTravel_; }
+    void setSharedTextScrollOffset(int pixels) noexcept
+    {
+        if (maxTextScrollTravel_ == 0)
+            return;
+        for (auto& cmd : cmds_)
+            if (cmd.scrollTravelPixels > 0)
+                cmd.scrollPixels = std::min(pixels, cmd.scrollTravelPixels);
+    }
 
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
@@ -200,10 +212,12 @@ public:
             cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, false, r, 0, 0, argb, 0, 0, &img});
     }
     void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
-              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false)
+              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false,
+              int scrollTravelPixels = 0)
     {
         marquee = marquee && clip.active();
         scrollingText_ |= marquee;
+        maxTextScrollTravel_ = std::max(maxTextScrollTravel_, scrollTravelPixels);
         const auto offset = static_cast<std::uint32_t>(text_.size());
         text_.insert(text_.end(), utf8.begin(), utf8.end());
         cmds_.push_back({DrawCmd::Op::Text,
@@ -219,7 +233,8 @@ public:
                          nullptr,
                          tracking,
                          clip,
-                         scrollPixels});
+                         scrollPixels,
+                         scrollTravelPixels});
     }
 
     // The same with y as the middle of the text's capitals and figures (CapMid).
@@ -244,6 +259,7 @@ private:
     bool squareCorners_ = false;
     bool classicText_ = false;
     bool scrollingText_ = false;
+    int maxTextScrollTravel_ = 0;
 };
 
 // Decodes one UTF-8 code point and advances i; invalid bytes decode as U+FFFD.

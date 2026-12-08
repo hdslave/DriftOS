@@ -1,5 +1,7 @@
 #include "gui/widgets/TrackTile.h"
 
+#include "gui/core/TextScroll.h"
+
 #include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
@@ -192,26 +194,20 @@ void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, f
         return;
     if (ctx.scrollNames) // SCROLL NAMES: clipped to its room and scrolled, in every theme
     {
-        int scrollPixels = 0;
         const float advance = ctx.measure ? spacedTextWidth(ctx.measure, style, name, tracking) : textW(ctx, style, name);
         const float distance = advance - width;
-        const bool marquee = distance > 0 && ctx.trackTextWakeStep != nullptr;
-        if (distance > 0 && (marquee || ctx.trackTextStep != 0))
+        const int travel = distance > 0 ? static_cast<int>(std::ceil(distance * ctx.textScale)) : 0;
+        const bool marquee = travel > 0 && ctx.trackTextWakeStep != nullptr;
+        int scrollPixels = 0;
+        if (! ctx.sharedTextScroll && travel > 0 && (marquee || ctx.trackTextStep != 0))
         {
-            const auto pixels = static_cast<unsigned>(std::ceil(distance * ctx.textScale));
-            const auto hold = static_cast<std::uint64_t>(ctx.trackTextHoldSteps);
-            const auto end = hold + pixels;
-            const auto cycle = end + hold;
-            const auto phase = ctx.trackTextStep % cycle;
-            if (phase > hold)
-                scrollPixels = static_cast<int>(std::min<std::uint64_t>(pixels, phase - hold));
+            const auto scroll = textScrollPosition(ctx.trackTextStep, ctx.trackTextHoldSteps, travel);
+            scrollPixels = scroll.pixels;
             if (marquee)
-            {
-                const auto until = phase <= hold ? hold + 1 - phase : (phase < end ? 1 : cycle - phase);
-                *ctx.trackTextWakeStep = std::min(*ctx.trackTextWakeStep, ctx.trackTextStep + until);
-            }
+                *ctx.trackTextWakeStep = std::min(*ctx.trackTextWakeStep, scroll.nextChange);
         }
-        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels, marquee);
+        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels, marquee,
+                ctx.sharedTextScroll ? travel : 0);
         return;
     }
     char buf[96];
