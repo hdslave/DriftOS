@@ -101,6 +101,7 @@ public:
     void bindStrip(const StripSpec*) override;
     void showToast(std::string_view text) override;
     Toast* showToast(ToastRequest) override;
+    void restartTextScroll() override { restartTrackText_ = true; }
     void requestRedraw() override { changedSinceFrame_ = true; }
     void showList(ListRequest) override;
     void showOptionList(std::string_view key) override;
@@ -167,6 +168,7 @@ private:
     std::function<bool(const UiCommand&)> commands_;
     std::function<const void*(std::string_view)> views_;
     Navigator nav_;
+    int mixerReturnTrack_ = 0;
     UiState state_{};
     EngineFeeds feeds_{};
     FocusState focus_{};

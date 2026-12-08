@@ -18,6 +18,8 @@ struct ListRowModel
     int zebra = 0;     // row index for the zebra fill
     bool header = false, focused = false, current = false, disabled = false, opens = false, editing = false;
     float indent = 0;  // TreeRow / grouped list indentation
+    float trailingValueWidth = 0; // space occupied by a warning after the value
+    bool scrollValue = false;
     float labelX = 24; // 72 with an icon column
 };
 
@@ -28,6 +30,8 @@ public:
     ListRowModel& model() noexcept { return model_; }
     RectF bounds() const noexcept override { return rect_; }
     void build(DrawList& dl, const UiContext& ctx) const override { draw(dl, ctx, rect_, model_); }
+    static void drawValue(DrawList&, const UiContext&, float left, float right, float midY, TextStyleId,
+                          std::uint32_t ink, std::string_view value, bool scroll);
     static void draw(DrawList&, const UiContext&, RectF, const ListRowModel&);
 
 private:

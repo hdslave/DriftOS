@@ -736,11 +736,30 @@ public:
             m.labelX = 40;
             m.valueX = kCellX + 8 - kX; // the editing cell starts 8 lpx before this (x 648)
             const bool editingHere = editing_ && i == focus_;
-            char* buf = text_[static_cast<std::size_t>(shown % kMaxShown)];
-            int len = 0;
-            if (! head)
-                len = valueText(row, editingHere ? editValue_ : currentValue(row), buf, kTextN);
-            const std::string_view value(buf, static_cast<std::size_t>(std::clamp(len, 0, kTextN - 1)));
+            const float setting = editingHere ? editValue_ : (head ? 0 : currentValue(row));
+            const auto formatValue = [&] {
+                return valueText(row, setting, valueBuffer_.data(), static_cast<int>(valueBuffer_.size()));
+            };
+            const int len = head ? 0 : std::max(0, formatValue());
+            if (len >= static_cast<int>(valueBuffer_.size()))
+            {
+                valueBuffer_.resize(static_cast<std::size_t>(len) + 1);
+                formatValue();
+            }
+            const std::string_view value(valueBuffer_.data(), static_cast<std::size_t>(len));
+            char senderText[32]{};
+            std::string_view warning;
+            if (! head && experimental(row, setting))
+                warning = "EXPERIMENTAL";
+            else if (const int sender = head ? 0 : sendsHere(row, setting); sender > 0)
+            {
+                std::snprintf(senderText, sizeof senderText, "TRACK %d SENDS HERE", sender);
+                warning = senderText;
+            }
+            if (! warning.empty())
+                m.trailingValueWidth = 16 + (ctx.measure ? ctx.measure(TextStyleId::Caption, warning)
+                                                         : 12.0f * static_cast<float>(warning.size()));
+            m.scrollValue = true;
             if (editingHere)
             {
                 m.editing = true;
@@ -753,17 +772,12 @@ public:
                 if (! editingHere)
                     draw::vline(dl, kDividerX, y + 8, y + h - 8, p.border);
             if (! editingHere && ! value.empty())
-                dl.text(kValueX, CapMid{y + h / 2}, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Body,
-                        m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value);
-            if (! head && experimental(row, editingHere ? editValue_ : currentValue(row)))
-                dl.text(kX + kW - 24, CapMid{y + h / 2}, Align::Right, TextStyleId::Caption, p.warn, "EXPERIMENTAL");
-            if (const int sender = head ? 0 : sendsHere(row, editingHere ? editValue_ : currentValue(row)); sender > 0)
-            {
-                char* warn = warnText_[static_cast<std::size_t>(shown % kMaxShown)];
-                const int n = std::snprintf(warn, kWarnN, "TRACK %d SENDS HERE", sender);
-                dl.text(kX + kW - 24, CapMid{y + h / 2}, Align::Right, TextStyleId::Caption, p.warn,
-                        std::string_view(warn, static_cast<std::size_t>(std::clamp(n, 0, kWarnN - 1))));
-            }
+                ListRow::drawValue(dl, ctx, kValueX, r.right() - (m.opens ? 48 : 24) - m.trailingValueWidth, y + h / 2,
+                                   p.classic ? TextStyleId::Value : TextStyleId::Body,
+                                   m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value, m.focused);
+            if (! warning.empty())
+                dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
+                        p.warn, warning);
             if (row.track > 0)
                 dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, row.track), 2);
             y += h;
@@ -813,7 +827,7 @@ public:
                 push(); // a tap on the focused row = push (on its value: enter editing)
             else
             {
-                focus_ = i;
+                focusRow(i);
                 scroll();
             }
             return true;
@@ -832,8 +846,6 @@ public:
     }
 
 private:
-    static constexpr int kMaxShown = 12, kTextN = 96, kWarnN = 24;
-
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }
     ParamSource& values() const { return host_->values(); }
     // The EXPERIMENTAL tag (v2) at the right of the value, in the warning colour, also while the value is edited:
@@ -1262,6 +1274,7 @@ private:
     {
         const auto& row = rows_[static_cast<std::size_t>(focus_)];
         editValue_ = stepValue(row, editValue_, detents, fine);
+        host_->restartTextScroll();
         if (! commitOnly(row))
             write(row, editValue_); // live preview (BACK restores)
     }
@@ -1299,6 +1312,12 @@ private:
                 return i;
         return -1;
     }
+    void focusRow(int row)
+    {
+        if (focus_ != row)
+            host_->restartTextScroll();
+        focus_ = row;
+    }
     void moveFocus(int detents)
     {
         const int dir = detents > 0 ? 1 : -1;
@@ -1307,7 +1326,7 @@ private:
             const int n = next(focus_, dir);
             if (n < 0)
                 break;
-            focus_ = n;
+            focusRow(n);
         }
         scroll();
     }
@@ -1326,7 +1345,7 @@ private:
                     --h;
                 if (next(h, 1) != focus_ && h >= 0)
                 {
-                    focus_ = next(h, 1);
+                    focusRow(next(h, 1));
                     continue;
                 }
                 --h;
@@ -1334,7 +1353,7 @@ private:
                     --h;
                 const int n = next(std::max(-1, h), 1);
                 if (n >= 0)
-                    focus_ = n;
+                    focusRow(n);
             }
             else
             {
@@ -1343,7 +1362,7 @@ private:
                     ++h;
                 const int n = next(h, 1);
                 if (n >= 0)
-                    focus_ = n;
+                    focusRow(n);
             }
         }
         scroll();
@@ -1419,6 +1438,7 @@ private:
         // Inline editing: the value cell becomes the inset box (UID-877).
         savedValue_ = editValue_ = currentValue(row);
         editing_ = true;
+        host_->restartTextScroll();
     }
 
     // Actions ask the popup layer (their questions are its popups) and the domain (Commands.md).
@@ -1472,8 +1492,7 @@ private:
     mutable double drawnDisk_ = -1;
     mutable std::string drawnLive_;
     mutable std::uint16_t drawnNoteTracks_ = 0;
-    mutable char text_[kMaxShown][kTextN] {};
-    mutable char warnText_[kMaxShown][kWarnN] {}; // CHANNEL MAPPING (MIDI IN)'s "TRACK n SENDS HERE"
+    mutable std::string valueBuffer_ = std::string(96, '\0'); // DrawList copies each formatted value
     mutable FixedText<48> note_;
 };
 

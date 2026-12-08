@@ -31,11 +31,12 @@ public:
     explicit Navigator(const ScreenRegistry& screens);
     void setPresenter(PopupPresenter* p) noexcept { presenter_ = p; }
 
-    bool open(std::string_view screenId); // false: unknown screen (and not a popup the presenter knows)
+    bool open(std::string_view screenId, bool returnToCurrent = false); // false: unknown screen (and not a popup the presenter knows)
     void back();                          // closes the top popup first, then one level up
     void home();
 
     const ScreenSpec& current() const;
+    bool hasCaller() const noexcept { return caller_ != nullptr; }
     bool hasCurrent() const noexcept { return current_ != nullptr; }
     std::span<const std::string_view> breadcrumb() const noexcept { return {titles_.data(), depth_}; }
     std::span<const std::string_view> path() const noexcept { return {ids_.data(), depth_}; }
@@ -49,6 +50,9 @@ public:
 private:
     void setCurrent(const ScreenSpec*, int direction);
 
+    const ScreenSpec* parentOf(const ScreenSpec*) const;
+    const ScreenSpec* caller_ = nullptr;
+    const ScreenSpec* called_ = nullptr;
     const ScreenRegistry& screens_;
     PopupPresenter* presenter_ = nullptr;
     const ScreenSpec* current_ = nullptr;

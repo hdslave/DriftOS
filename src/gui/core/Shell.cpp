@@ -270,11 +270,14 @@ bool Shell::open(std::string_view id)
         ! leaveGuard_->mayLeave(id))
         return true;
     nav_.rememberFocus(focus_.focused);
-    if (! nav_.open(id))
+    const bool fromTrack = id == "mixer" && nav_.current().id == "track.menu";
+    if (! nav_.open(id, fromTrack))
     {
         log("NAV %.*s not registered", static_cast<int>(id.size()), id.data());
         return false;
     }
+    if (fromTrack)
+        mixerReturnTrack_ = state_.selectedTrack;
     return true;
 }
 
@@ -284,7 +287,10 @@ void Shell::back()
         return;
     if (! popupOpen())
         nav_.rememberFocus(focus_.focused);
+    const bool leavingMixer = ! popupOpen() && nav_.current().id == "mixer";
     nav_.back();
+    if (leavingMixer && nav_.current().id == "track.menu")
+        selectTrack(mixerReturnTrack_);
 }
 
 void Shell::home()
@@ -608,8 +614,8 @@ void Shell::updateFrameModels(double nowMs)
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
-    cb.back =
-        s.contextBar == ContextBarKind::TrackContext || s.contextBar == ContextBarKind::TrackTypeBypass || projectPage;
+    cb.back = s.contextBar == ContextBarKind::TrackContext || s.contextBar == ContextBarKind::TrackTypeBypass ||
+              projectPage || nav_.hasCaller();
     cb.bpm = state_.bpm.view();
     cb.quantize = state_.quantize.view();
     sceneText_.format("%02d", state_.scene);
@@ -720,7 +726,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                        std::any_of(closing_.begin(), closing_.end(),
                                    [nowMs](const auto& p) { return p->modal() && nowMs - p->closedMs < tk::motionBaseMs; });
     const auto tick = scrollTick ? *scrollTick : TextScrollCadence::atTime(nowMs);
-    const bool enabled = scrollNames_ && ! state_.reduceMotion; // REDUCE MOTION holds names at their start
+    const bool enabled = (scrollNames_ || current().bodyComponent == "SettingsList") && ! state_.reduceMotion;
     const bool animate = enabled && ! modal;
     if (restartTrackText_ || ! enabled || tick.step < trackTextLastTick_ || tick.holdSteps != trackTextHoldSteps_ ||
         (animateTrackText_ && trackTextWakeStep_ == kNoTextWake))

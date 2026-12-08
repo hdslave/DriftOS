@@ -1595,6 +1595,7 @@ TEST_CASE("track area: the MIXER card binds the track controls before opening MI
     edit::CommandBus bus;
     app::GuiHost guiHost {bus, nullptr, ""};
     auto& shell = guiHost.shell();
+    shell.selectTrack(7);
     REQUIRE(shell.open("track.menu"));
     gui::DrawList draw;
     shell.frame(draw, 1000);
@@ -1612,10 +1613,40 @@ TEST_CASE("track area: the MIXER card binds the track controls before opening MI
     REQUIRE(shell.strip().model().columns[0].spec != nullptr);
     CHECK(shell.strip().model().columns[0].spec->label == "VOLUME");
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, 1005);
-    CHECK(bus.project().scenes[0].tracks[0].volume == 99);
+    CHECK(bus.project().scenes[0].tracks[6].volume == 99);
 
     tap(1006);
-    CHECK(shell.current().id == "mixer");
+    REQUIRE(shell.current().id == "mixer");
+    draw.clear();
+    shell.frame(draw, 1100);
+    CHECK(shell.navigator().path()[shell.navigator().path().size() - 2] == "track.menu");
+    shell.selectTrack(12);
+    REQUIRE(shell.open("mixer.output"));
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, 1150);
+    REQUIRE(shell.current().id == "mixer");
+    CHECK(shell.state().selectedTrack == 12);
+
+    // Use the on-screen Back arrow for the return to the calling track.
+    constexpr auto x = static_cast<std::int16_t>(70 / gui::touch::kToCanvas);
+    constexpr auto y = static_cast<std::int16_t>(100 / gui::touch::kToCanvas);
+    draw.clear();
+    shell.frame(draw, 1300);
+    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, x, y}, 1301);
+    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kUp, 0, 0, x, y}, 1302);
+    CHECK(shell.current().id == "track.menu");
+    CHECK(shell.state().selectedTrack == 7);
+    draw.clear();
+    shell.frame(draw, 1400);
+    CHECK(shell.strip().model().tab == "MIXER");
+
+    // HOME abandons a track's return path. A fresh top-level MIXER goes back to HOME.
+    REQUIRE(shell.open("mixer"));
+    shell.home();
+    shell.selectTrack(4);
+    REQUIRE(shell.open("mixer"));
+    shell.back();
+    CHECK(shell.current().id == "home");
+    CHECK(shell.state().selectedTrack == 4);
 }
 
 TEST_CASE("track area: analog filter controller knobs are the three named LFO destinations", "[app][afs-control]")

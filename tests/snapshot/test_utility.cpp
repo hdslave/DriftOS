@@ -139,6 +139,51 @@ TEST_CASE("snapshot.utility: UTILITY is a panel of categories; BACK returns to t
     CHECK(fx.shell->current().id == "utility.info");
 }
 
+TEST_CASE("snapshot.utility: only the focused overflowing value scrolls within its cell", "[snapshot][utility-marquee]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.audioDevice = "Internal (MAIN, OUT 3-8, PHONES, LINE IN, FILTER LOOP)";
+    view.audioFormat = std::string(110, 'X') + " END";
+    fx.views[std::string(u::kUtilityView)] = &view;
+    fx.values.set("ui.scrollNames", 0, 0);
+    fx.shell->state().skin = gui::theme::Skin::Classic;
+    REQUIRE(fx.shell->open("utility.audio"));
+    fx.settle();
+    const auto find = [&](std::string_view text) -> gui::DrawCmd {
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text)
+                return c;
+        FAIL("Missing Utility text " << text);
+        return {};
+    };
+    const auto device = find(view.audioDevice);
+    CHECK(device.textClip.left == 664);
+    CHECK(device.textClip.right == 1232);
+    tap(fx, 700, device.rect.y);
+    REQUIRE(find(view.audioDevice).marquee);
+    CHECK_FALSE(find(view.audioFormat).marquee);
+    const int travel = find(view.audioDevice).scrollTravelPixels;
+    REQUIRE(travel > 0);
+    for (int i = 0; i < travel + 90 && find(view.audioDevice).scrollPixels != travel; ++i)
+    {
+        fx.now += 1000.0 / 30;
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now);
+    }
+    CHECK(find(view.audioDevice).scrollPixels == travel);
+    turn(fx, 1);
+    CHECK_FALSE(find(view.audioDevice).marquee);
+    CHECK(find(view.audioDevice).scrollPixels == 0);
+    REQUIRE(find(view.audioFormat).marquee);
+    CHECK(find(view.audioFormat).scrollPixels == 0);
+    turn(fx, -1);
+    CHECK(find(view.audioDevice).scrollPixels == 0);
+    CHECK_FALSE(find(view.audioFormat).marquee);
+}
+
 TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[snapshot]")
 {
     namespace u = gui::screens::utility;

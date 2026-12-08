@@ -21,6 +21,21 @@ void rowText(DrawList& dl, const UiContext& ctx, float x, float right, float y, 
 }
 } // namespace
 
+void ListRow::drawValue(DrawList& dl, const UiContext& ctx, float left, float right, float midY, TextStyleId style,
+                        std::uint32_t ink, std::string_view value, bool scroll)
+{
+    if (left >= right || value.empty())
+        return;
+    if (scroll)
+    {
+        auto valueCtx = ctx;
+        valueCtx.scrollNames = true;
+        TrackTile::drawName(dl, valueCtx, left, midY + capMidAboveCentre(style), right - left, style, ink, value);
+    }
+    else
+        dl.text(left, CapMid{midY}, Align::Left, style, ink, value, 0, {left, right});
+}
+
 void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowModel& m)
 {
     const auto& p = ctx.palette;
@@ -58,7 +73,11 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
         dl.fill(cell, p.surface1, tk::radiusS);
         dl.stroke(cell, p.accent, 1.5f, tk::radiusS);
         dl.text(cell.x + 16, cy, Align::Centre, TextStyleId::Title, p.accent, "\xE2\x80\xB9");
-        rowText(dl, ctx, cell.x + 40, cell.right() - 36, cy, labelStyle, p.text1, m.value);
+        if (m.scrollValue)
+            drawValue(dl, ctx, cell.x + 40, cell.right() - 36 - m.trailingValueWidth, cy, labelStyle, p.text1, m.value,
+                      m.focused);
+        else
+            rowText(dl, ctx, cell.x + 40, cell.right() - 36, cy, labelStyle, p.text1, m.value);
         dl.text(cell.x + cell.w - 16, cy, Align::Centre, TextStyleId::Title, p.accent, "\xE2\x80\xBA");
     }
     else if (! m.value.empty())
