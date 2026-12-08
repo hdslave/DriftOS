@@ -55,6 +55,13 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
         host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
         draw();
     };
+    const auto drag = [&](float fromX, float fromY, float toX, float toY) {
+        const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+        host.touch({hal::TouchEvent::Kind::Down, point(fromX), point(fromY)}, ++now);
+        host.touch({hal::TouchEvent::Kind::Move, point(toX), point(toY)}, ++now);
+        host.touch({hal::TouchEvent::Kind::Up, point(toX), point(toY)}, ++now);
+        draw();
+    };
     const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;
     REQUIRE(inserts[0].type == EffectType::PlateReverb);
     REQUIRE(inserts[1].type == EffectType::Chorus);
@@ -79,6 +86,7 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     CHECK_FALSE(drew("SEND B"));
     CHECK_FALSE(drew("SEND A"));
     CHECK_FALSE(drew("RACK"));
+    CHECK_FALSE(drew("TRACK 01 SEND"));
     tap(638, 174); // move earlier
     const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
     REQUIRE(view()->trackOrder[0] == FxSlot::Fx2);
@@ -105,6 +113,36 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     CHECK(inserts[1].type == EffectType::Chorus);
     tap(225, 174);
     REQUIRE(shell.state().rackSlot == FxSlot::Send);
+    REQUIRE(drew("TRACK 01 SEND"));
+    tap(1190, 218); // upper end of the send fader
+    CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
+    shell.selectTrack(2);
+    draw();
+    REQUIRE(drew("TRACK 02 SEND"));
+    CHECK(shell.state().rackSlot == FxSlot::Send);
+    tap(1099, 218);
+    CHECK(bus.project().scenes[0].tracks[1].send.amount == 64);
+    CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
+    REQUIRE(drew("64"));
+    shell.values().set("send.amount", shell.state().trackScope(), 42);
+    draw();
+    CHECK(drew("42"));
+    drag(1099, 218, 982, 244); // follow the drag outside the rail, clamped at zero
+    CHECK(bus.project().scenes[0].tracks[1].send.amount == 0);
+    CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
+    tap(922, 218); // open the precise amount editor from the track label
+    REQUIRE(shell.popupDepth() == 1);
+    using Kind = hal::ControlEvent::Kind;
+    host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Turn, hal::Control::Selector, 1}, ++now);
+    host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+    CHECK(bus.project().scenes[0].tracks[1].send.amount == 1);
+    shell.back();
+    shell.selectTrack(1);
+    draw();
+    CHECK(drew("127"));
     tap(450, 218); // third Send device
     REQUIRE(shell.state().rackSlot == FxSlot::Send3);
     REQUIRE(shell.popupDepth() == 1);
@@ -112,6 +150,7 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     CHECK_FALSE(gui::screens::fxIsNone(gui::screens::fxSlotOf(view(), FxSlot::Send3).effect));
     tap(450, 174);
     REQUIRE(shell.state().rackSlot == FxSlot::Master);
+    CHECK_FALSE(drew("TRACK 01 SEND"));
     CHECK(inserts[1].type == EffectType::Chorus);
     REQUIRE(shell.open("track.menu"));
     draw();
@@ -119,13 +158,6 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     CHECK(shell.state().rackSlot == FxSlot::Fx2);
     REQUIRE(shell.open("track.menu"));
     draw();
-    const auto drag = [&](float fromX, float fromY, float toX, float toY) {
-        const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
-        host.touch({hal::TouchEvent::Kind::Down, point(fromX), point(fromY)}, ++now);
-        host.touch({hal::TouchEvent::Kind::Move, point(toX), point(toY)}, ++now);
-        host.touch({hal::TouchEvent::Kind::Up, point(toX), point(toY)}, ++now);
-        draw();
-    };
     const auto before = view()->trackOrder;
     drag(425, 328, 665, 328); // grip across two devices
     CHECK(shell.current().id == "track.menu");

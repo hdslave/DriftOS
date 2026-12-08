@@ -70,6 +70,10 @@ using Control = FxOptionView::Control;
 constexpr int kKnobs = base::kKnobs;
 constexpr int kMaxSegments = 8; // a Segmented option shows at most this many items
 
+constexpr std::string_view kSendAmount = "send.amount";
+constexpr RectF kRackSendAmount{848, 198, 406, 40}; // beside the four shared Send devices
+constexpr RectF kSendRail{kRackSendAmount.x + 160, kRackSendAmount.y + 17, 180, 6};
+
 constexpr RectF kPanel {16, 152, 1248, 456};
 constexpr RectF kBanner {24, 240, 1216, 80};
 constexpr RectF kBannerButton {1032, 252, 192, 56};
@@ -262,6 +266,9 @@ public:
         const auto* pv = pluginView();
         if (pv != nullptr && pv->slots[static_cast<std::size_t>(slot_)].editor && pv->serial != paintedSerial_)
             return true;
+        if (rack_ && base::isFxSend(slot_) && (track() != key_.track || scene() != key_.scene ||
+                                             value(kSendAmount) != paintedSend_))
+            return true;
         if (liveShown_ && liveSerialShown() != paintedLive_)
             return true; // a knob's live value moved (polled while this page is shown)
         const auto* v = view();
@@ -283,6 +290,8 @@ public:
             endEqDrag();
             return false;
         }
+        if (rack_ && touch::isTouch(e) && sendFaderTouch(e))
+            return true;
         if (rack_ && touch::isTouch(e) && isPlugin() && plugin().editor && fxActive(slot_, mode()) && editorInput(e))
             return true;
         if (rack_ && rackInput(e))
@@ -640,9 +649,11 @@ private:
     }
 
     // Scope and chain rows occupy the original header. Every device keeps its address when it moves.
-    enum RackKey { Track, Send, Master, Earlier, Later, Choose, Remove, Device };
+    enum RackKey { Track, Send, Master, Earlier, Later, Choose, Remove, SendAmount, Device };
     static constexpr RectF rackKeyRect(int key) noexcept
     {
+        if (key == SendAmount)
+            return kRackSendAmount;
         if (key >= Device)
             return {24 + 206.0f * static_cast<float>(key - Device), 198, 200, 40};
         return {24 + 176.0f * static_cast<float>(key), 154, 170, 40};
@@ -654,6 +665,8 @@ private:
             return occupied && fxIsInsert(slot_) && slot_ != (key == Earlier ? slots.front() : slots.back());
         if (key == Remove)
             return occupied;
+        if (key == SendAmount)
+            return base::isFxSend(slot_);
         return true;
     }
     void paintRack(DrawList& dl, const UiContext& ctx) const
@@ -664,13 +677,15 @@ private:
         const auto scope = base::effectScope(slot_);
         const auto slots = deviceChain(v, scope);
         const auto& selected = fxSlotOf(v, slot_);
-        for (int key = Track; key < Device; ++key)
+        for (int key = Track; key < SendAmount; ++key)
         {
             const bool enabled = rackKeyEnabled(key, slots, selected);
             const auto style = key == static_cast<int>(scope) ? ButtonStyle::Primary :
                                key == Remove ? ButtonStyle::Destructive : ButtonStyle::Plain;
             Button::draw(dl, ctx, rackKeyRect(key), {labels[key], style, ! enabled, false, rackFocus_ == key});
         }
+        if (scope == base::FxScope::Send)
+            paintSendAmount(dl, ctx);
         for (std::size_t i = 0; i < slots.size(); ++i)
         {
             const auto slot = slots[i];
@@ -695,10 +710,73 @@ private:
                     sv.bypass ? "OFF" : "ON");
         }
     }
+    void paintSendAmount(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        paintedSend_ = value(kSendAmount);
+        FixedText<24> label, amount;
+        label.format("TRACK %02d SEND", track());
+        amount.format("%d", static_cast<int>(paintedSend_));
+        const auto r = kRackSendAmount;
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusS, false);
+        dl.text(r.x + 12, r.y + 20, Align::Left, TextStyleId::Label, p.text1, label.view());
+        dl.fill(kSendRail, p.surface1, 3);
+        const float width = kSendRail.w * paintedSend_ / 127.0f;
+        if (width > 0)
+            dl.fill({kSendRail.x, kSendRail.y, width, kSendRail.h}, p.accent, 3);
+        dl.fill({kSendRail.x + width - 3, kSendRail.y - 6, 6, 18}, p.text1, 2);
+        dl.text(r.right() - 12, r.y + 20, Align::Right, TextStyleId::ValueS, p.text1, amount.view());
+        if (rackFocus_ == SendAmount)
+            draw::focusRing(dl, p, r, tk::radiusS);
+    }
+    bool sendFaderTouch(const hal::ControlEvent& e)
+    {
+        const auto& st = host_->state();
+        const auto x = touch::x(e);
+        if (e.value == touch::kDown)
+        {
+            sendDragScope_ = -1;
+            if (! base::isFxSend(slot_) || ! contains(kRackSendAmount, x, touch::y(e)) ||
+                x < kSendRail.x - 8 || x > kSendRail.right() + 8)
+                return false;
+            rackFocus_ = SendAmount;
+            focus_ = -1;
+            sendDragScope_ = st.trackScope();
+            sendDragPopup_ = st.popupSerial;
+        }
+        if (sendDragScope_ < 0)
+            return false;
+        if (sendDragScope_ == st.trackScope() && sendDragPopup_ == st.popupSerial && base::isFxSend(slot_))
+        {
+            const auto pos = std::clamp((x - kSendRail.x) / kSendRail.w, 0.0f, 1.0f);
+            const float amount = std::round(pos * 127.0f);
+            if (value(kSendAmount) != amount)
+                setValue(kSendAmount, amount);
+        }
+        else
+            sendDragScope_ = -1;
+        if (e.value == touch::kUp)
+            sendDragScope_ = -1;
+        return true;
+    }
     void activateRack(int key, std::span<const FxSlot> slots, bool toggle)
     {
         if (! rackKeyEnabled(key, slots, slot()))
             return;
+        if (key == SendAmount)
+        {
+            if (const auto* spec = host_->values().spec(kSendAmount))
+            {
+                SettingRequest edit;
+                edit.title = "TRACK SEND AMOUNT";
+                edit.rows.push_back({"AMOUNT", {}, 0, spec, value(kSendAmount)});
+                edit.onCommit = [host = host_, scope = host_->state().trackScope()](int, int, float v) {
+                    host->values().set(kSendAmount, scope, v);
+                };
+                host_->showSetting(std::move(edit));
+            }
+            return;
+        }
         if (key <= Master)
             slot_ = deviceChain(view(), static_cast<base::FxScope>(key)).front();
         else if (key >= Device)
@@ -728,7 +806,7 @@ private:
         {
             const float x = touch::x(e), y = touch::y(e);
             for (int key = 0; key < keys; ++key)
-                if (const auto r = rackKeyRect(key); contains(r, x, y))
+                if (const auto r = rackKeyRect(key); (key != SendAmount || base::isFxSend(slot_)) && contains(r, x, y))
                 {
                     rackFocus_ = key;
                     activateRack(key, slots, x >= r.right() - 44);
@@ -1557,6 +1635,9 @@ private:
     FxSlot slot_;
     bool rack_;
     int rackFocus_ = -1;
+    int sendDragScope_ = -1;
+    std::uint32_t sendDragPopup_ = 0;
+    mutable float paintedSend_ = 0;
     int focus_ = -1;
     mutable Key key_{};
     mutable bool bound_ = false;
