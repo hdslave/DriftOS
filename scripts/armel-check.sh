@@ -17,6 +17,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CHECK_MODE="$mode" "$image" sh -ec '
   trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless" EXIT
   cmake --preset armel-headless >/dev/null
+  command -v qemu-arm >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends qemu-user >/dev/null; } # images before v2
+  export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=/opt/sp16/sysroot
   if [ "$CHECK_MODE" = --smoke ]; then
     unit=deliverables/unit-armel/driftos
     test -x "$unit" || { echo "Run scripts/unit-build.sh first" >&2; exit 1; }
@@ -25,7 +27,13 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
     qemu-arm -L "$sysroot" "$unit" --help >/tmp/driftos-unit-help.txt
     grep "^usage: driftos " /tmp/driftos-unit-help.txt
 
-    cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6
+    cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6 sp16_example_synth
+    scan_dir=$(mktemp -d)
+    mkdir "$scan_dir/Plugins"
+    cp build/armel-headless/tests/clap-fixtures/sp16_example_synth.clap "$scan_dir/Plugins/"
+    XDG_CACHE_HOME="$scan_dir/cache" qemu-arm -L "$sysroot" "$unit" --clap-scan "$scan_dir/Plugins" >"$scan_dir/result"
+    grep -F "1 usable plug-ins, 1 probed now" "$scan_dir/result"
+
     os_tests=build/armel-headless/tests/tests_base_os
     panel_tests=build/armel-headless/tests/tests_platform_imx6
     sh toolchain/check-glibc.sh "$os_tests" "$panel_tests"
@@ -35,11 +43,8 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
   fi
   cmake --build --preset armel-headless
   sh toolchain/check-glibc.sh build/armel-headless/src/app/driftos
-  command -v qemu-arm >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends qemu-user >/dev/null; } # images before v2
   status=0
   ulimit -c 0 # the crash-isolation tests crash a probe on purpose: no qemu core files in the tree
-  # The CLAP scanner tests spawn the probe as a child: under qemu-user it runs through the emulator.
-  export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=/opt/sp16/sysroot
   # tests_golden runs every committed golden case bit-exact (parity) on the NEON build.
   for t in build/armel-headless/tests/tests_* build/armel-headless/tests/golden/tests_golden; do
     case "$t" in *.cmake) continue;; esac

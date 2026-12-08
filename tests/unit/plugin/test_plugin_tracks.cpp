@@ -264,7 +264,7 @@ TEST_CASE("plugin tracks: a project's reference resolves through the scanner; au
     fs::remove_all(dir);
     fs::create_directories(dir);
     plugin::scan::ScanOptions o;
-    plugintest::setProbe(o, CLAP_PROBE_TOOL);
+    o.probeExe = CLAP_PROBE_TOOL;
     o.workDir = dir;
     plugin::scan::Scanner scanner(o);
     const std::string synth = fs::weakly_canonical(plugintest::behaviourFixture()).string();

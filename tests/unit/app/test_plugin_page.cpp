@@ -76,7 +76,7 @@ struct Rig
     std::unique_ptr<app::PluginHost> host()
     {
         app::PluginHost::Options o;
-        plugintest::setProbe(o.scan, CLAP_PROBE_TOOL);
+        o.scan.probeExe = CLAP_PROBE_TOOL;
         o.scan.workDir = dir.string();
         o.searchPaths = {clapDir.string()};
         o.background = false;

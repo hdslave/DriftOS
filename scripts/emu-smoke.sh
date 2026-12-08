@@ -43,6 +43,7 @@ docker run --rm -v "$root":/w:ro -v "$emu":/emu:ro -v "$out":/out -e SECS="$secs
     printf "tap 5 4\n" >&3; sleep 2 # POWER (byte 5 bit 4, held 150 ms): the app saves, writes the receipt, quits
   ) &
   cd /tmp
+  export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=$SYS
   qemu-arm -L $SYS -E LD_PRELOAD=/out/libdjsdev.so -E BOOTMENU_STANDBY_READY=/tmp/bootmenu-power/ready \
     /w/build/unit-armel/src/app/driftos --run_seconds="$SECS" --log_level=debug $APP_ARGS >/out/run.log 2>&1 \
     || echo "exit status $?" >>/out/run.log

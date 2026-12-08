@@ -88,7 +88,7 @@ struct Rig
     app::PluginHost::Options options(bool background = false) const
     {
         app::PluginHost::Options o;
-        plugintest::setProbe(o.scan, CLAP_PROBE_TOOL); // through qemu-arm in the armel check
+        o.scan.probeExe = CLAP_PROBE_TOOL;
         o.scan.workDir = dir.string();
         o.searchPaths = {clapDir.string()};
         o.background = background;
