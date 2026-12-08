@@ -361,6 +361,8 @@ and unzip it at the root of a FAT32 USB stick. Starting with 0.0.3, the ZIP also
 stick ZIP, also copy `autoexec.bin` from
 [`hdslaveos-sp16-vhs-bootmenu.zip`](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-vhs-bootmenu.zip) to the stick root.
 
+The [refreshed 0.0.3 stick ZIP](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.3/hdslaveos-sp16-0.0.3-reverie-sp16.25-stick.zip) bundles Reverie 0.4.4-sp16.25 with the released 0.0.3 sampler.
+
 To keep a boot menu that is already on a stick, skip `autoexec.bin` when unzipping. The transition plays only with
 the VHS boot menu, and rear POWER shutdown needs
 [Boot menu v1.3.0 or later](https://github.com/freesp16/bootmenu/releases). For an app-only update, use the
@@ -494,7 +496,7 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 |---|---|---|
 | Anvil | [0.11.4](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.4) | Percussion synth |
 | Cortex Filter | [0.3.9](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.9) | Stereo filter effect |
-| Reverie | [0.4.4-sp16.24](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.24) | Pad and chord synth |
+| Reverie | [0.4.4-sp16.25](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.25) | Pad and chord synth |
 | Slink | [0.9.23](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.23) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
