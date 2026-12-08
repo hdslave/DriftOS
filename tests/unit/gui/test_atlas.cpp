@@ -56,10 +56,18 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
                 CHECK(a.find(st, cp) != a.find(st, 0x1F600)); // every symbol present (U+1F600 is not: falls back)
             CHECK(a.find(st, 0x1F600) == a.find(st, U'?'));
         }
-        CHECK(a.measure(gui::TextStyleId::Body, "ab") ==
-              a.find(gui::TextStyleId::Body, U'a')->advance + a.find(gui::TextStyleId::Body, U'b')->advance);
+        for (const auto style : {gui::TextStyleId::Body, gui::TextStyleId::ClassicTitle})
+        {
+            const auto kern = a.kerning(style, U'A', U'V');
+            CHECK(kern < 0);
+            CHECK(a.kerning(style, U'T', U'o') < 0);
+            const float plain = a.find(style, U'A')->advance + a.find(style, U'V')->advance;
+            CHECK(a.measure(style, "AV") == Catch::Approx(plain + kern));
+            CHECK(rendertest::atlas(scale, rendertest::v1AtlasDir()).kerning(style, U'A', U'V') == 0);
+        }
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") < a.measure(gui::TextStyleId::Value, "100"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") == a.measure(gui::TextStyleId::ClassicValue, "119"));
+        CHECK(a.measure(gui::TextStyleId::ClassicValue, "11:11") == a.measure(gui::TextStyleId::ClassicValue, "99:99"));
     }
 }
 

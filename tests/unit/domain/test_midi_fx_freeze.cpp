@@ -146,9 +146,9 @@ TEST_CASE("FREEZE TO PATTERN: refusals", "[domain][midi-fx][freeze]")
     p->scenes[0].tracks[0].midiFx[0].bypass = true;
     CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "NO MIDI FX ON THIS TRACK"); // bypassed only
     p->scenes[0].tracks[0].midiFx[0].bypass = false;
-    CHECK(mfx::freezeToPattern(*p, 0, 0, 1).why == "MIDI / AS-1 TRACKS ONLY"); // a SAMPLE track
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 1).why == "MIDI / EXTERNAL SYNTH TRACKS ONLY"); // a SAMPLE track
     p->scenes[0].tracks[1].type = model::TrackType::Plugin;
-    CHECK(mfx::freezeToPattern(*p, 0, 0, 1).why == "MIDI / AS-1 TRACKS ONLY");
+    CHECK(mfx::freezeToPattern(*p, 0, 0, 1).why == "MIDI / EXTERNAL SYNTH TRACKS ONLY");
     CHECK(mfx::freezeToPattern(*p, 0, 1, 0).why == "NO STEPS ON THIS TRACK");
     p->scenes[0].patterns[0].midiFxOff[0] = true;
     CHECK(mfx::freezeToPattern(*p, 0, 0, 0).why == "THIS PATTERN'S MIDI FX ARE OFF");

@@ -40,6 +40,7 @@ enum class Structure : std::uint8_t
     Arrangement,  // the arranger
     Ribbon,       // touch strip user sets
     MidiSettings, // MIDI channels and filters
+    MidiControls, // one track's CC assignments and synth profile
     MidiLearn,    // learnt controls
     Masks,        // a pattern's track mute / solo masks only (MUTE / SOLO MEMORY): set without installing the scene
 };

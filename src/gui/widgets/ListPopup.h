@@ -18,17 +18,20 @@ class ListPopup final : public PopupWidget
 {
 public:
     explicit ListPopup(ListRequest request);
+    ~ListPopup() override;
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool textKey(TextKey) override;
     bool text(std::string_view utf8) override;
+    bool coversStrip() const override;
+    bool dirty(double) const override;
     void cancel() override;
     void back() override;
 
     int focusedItem() const noexcept; // index into the request's items, -1 = none
     int firstVisibleRow() const noexcept { return first_; }
-    int rowCount() const noexcept { return static_cast<int>(rows_.size()); }
+    int rowCount() const noexcept;
     void choose();
 
 private:
@@ -37,6 +40,8 @@ private:
         int item; // -1 = group header
         std::string_view label;
     };
+    bool filtered() const noexcept;
+    Row row(int index) const noexcept;
     bool focusable(int row) const noexcept;
     bool hasChip(int item) const noexcept
     {
@@ -47,10 +52,17 @@ private:
     void scrollToFocus();
     void notifyFocus(int before);
     int rowAt(float x, float y) const noexcept;
+    int visibleRows() const noexcept;
+    float rowsTop() const noexcept;
+    void buildBrowseRows();
+    void updateSearch();
+    bool searchTouch(float x, float y, UiContext& ctx);
 
+    struct Search;
     ListRequest req_;
+    std::unique_ptr<Search> search_;
     std::vector<Row> rows_;
-    int focus_ = -1, first_ = 0;
+    int browseFocus_ = -1, focus_ = -1, first_ = 0;
     bool chosen_ = false;
 };
 } // namespace gui

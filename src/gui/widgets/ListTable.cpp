@@ -95,24 +95,27 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     if (r.kind == TreeRowModel::Kind::File)
     {
         constexpr std::string_view previewLabel = "\xE2\x96\xB6 PREVIEW";
-        std::string_view name = r.name;
-        if (p.hdslave)
-        {
-            const float right = ! r.value.empty() ? kX + 520 : kX + kW - (r.assigned ? 88 : (r.usb ? 64 : 16));
-            const float previewWidth = focused && previewing ? textW(ctx, TextStyleId::Caption, previewLabel) + 16 : 0;
-            name = TrackTile::middleTruncate(name, right - (ix + 28) - 12 - previewWidth, style, ctx.measure, fit,
-                                             sizeof fit);
-        }
+        const float badgeLeft = kX + kW - (r.assigned ? 100.0f : r.usb ? 64.0f : 16.0f);
+        const float textRight = r.value.empty() ? badgeLeft : kX + 520 - 12;
+        const float previewWidth = focused && previewing ? textW(ctx, TextStyleId::Caption, previewLabel) + 16 : 0;
+        const auto name = TrackTile::middleTruncate(r.name, textRight - (ix + 28) - previewWidth, style,
+                                                    ctx.measure, fit, sizeof fit);
         fileIcon(dl, ix, ry + 12, r.assigned ? p.accent : p.text2);
-        dl.text(ix + 28, CapMid{ry + 22}, Align::Left, style, r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1),
-                name);
+        if (ix + 28 < textRight)
+            dl.text(ix + 28, CapMid{ry + 22}, Align::Left, style,
+                    r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1), name, 0, {ix + 28, textRight});
         if (r.assigned)
             glyph::draw(dl, glyph::Kind::Check, kX + kW - 80 - 8, ry + 14, tk::sizeIconS, p.accent);
-        if (focused && previewing)
+        if (previewWidth > 0 && ix + 28 + previewWidth <= textRight)
             dl.text(ix + 28 + textW(ctx, style, name) + 16, CapMid{ry + 22}, Align::Left, TextStyleId::Caption, p.play,
-                    previewLabel);
+                    previewLabel, 0, {ix + 28, textRight});
         if (! r.value.empty())
-            dl.text(kX + 520, CapMid{ry + 22}, Align::Left, TextStyleId::Body, p.text2, r.value);
+        {
+            constexpr float kValueX = kX + 520;
+            const auto value = TrackTile::middleTruncate(r.value, badgeLeft - kValueX, TextStyleId::Body,
+                                                        ctx.measure, fit, sizeof fit);
+            dl.text(kValueX, CapMid{ry + 22}, Align::Left, TextStyleId::Body, p.text2, value);
+        }
         if (r.usb)
             dl.text(kX + kW - 28, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, "USB");
         return;
@@ -123,8 +126,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     const float badgeWidth = r.badge.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.badge) + 16;
     const float countWidth = r.value.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.value) + 20;
     const float room = kX + kW - 16 - (ix + 32) - (r.badge.empty() ? 0 : badgeWidth + 12) - countWidth;
-    const auto name = p.hdslave || ! r.value.empty()
-        ? TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit) : r.name;
+    const auto name = TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit);
     dl.text(ix + 32, CapMid{ry + 22}, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
     if (! r.value.empty())
         dl.text(kX + kW - 20, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, r.value);
@@ -144,7 +146,8 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     dl.fill({kX, 188, kW, 12}, p.surface2);
     dl.text(kX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
     dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
-    dl.text(kX + kW - 80, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
+    const float freeSpaceRight = std::min(kX + kW - 80, kX + kW - 36 - textW(ctx, TextStyleId::Caption, m.sort));
+    dl.text(freeSpaceRight, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
     const int count = static_cast<int>(m.rows.size());
     for (int i = 0; i < kVisible; ++i)
     {

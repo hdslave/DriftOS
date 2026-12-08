@@ -1,7 +1,7 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
 // default data — the SAMPLE chain with FX1 / FX2 and DEVICE RACK, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
 // card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC. A long FX name on its card.
-#include "snapshot/Fixture.h"
+#include "snapshot/Screens.h"
 
 #include "gui/core/Touch.h"
 #include "gui/widgets/Meter.h"
@@ -242,6 +242,29 @@ void tapAt(snapshot::ShellFixture& fx, float x, float y)
     fx.settle();
 }
 } // namespace
+
+TEST_CASE("snapshot.track_menu: CC pages are reached from a MIDI track's module cards", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto hasLabel = [&](std::string_view label) {
+        const auto& frame = fx.settle();
+        return std::any_of(frame.commands().begin(), frame.commands().end(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && frame.textOf(cmd) == label;
+        });
+    };
+    REQUIRE(hasLabel("PLAYBACK"));
+    CHECK_FALSE(hasLabel("CC2"));
+
+    snapshot::selectFixtureTrack(fx, "track.cc2");
+    REQUIRE(hasLabel("CC2"));
+    const auto card = gui::ModuleCard::rect(2, true);
+    tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
+    tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
+    CHECK(fx.shell->current().id == "track.cc2");
+    CHECK(hasLabel("MIDI CH.10"));
+    CHECK(fx.shell->state().tracks[0].typeBadge == "SMPL");
+}
 
 TEST_CASE("snapshot.track_menu: a tap on the name row opens TRACK NAME; OK renames the track (freesp16)", "[snapshot]")
 {

@@ -109,6 +109,8 @@ struct ListRequest
     std::function<void(const ListItem&)> onFocus; // called when the focused row changes
     std::function<std::string_view(int)> rowDetail {}; // queried for visible rows only
     std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
+    // Optional live search. The provider returns indices into items in display order.
+    std::function<void(std::string_view, std::vector<int>&)> search {};
 };
 
 struct SettingRow
@@ -119,7 +121,8 @@ struct SettingRow
     const ColumnSpec* spec = nullptr; // numeric rows: formatted and stepped by the spec instead
     float value = 0;
     bool disabled = false;
-    bool action = false; // an action row (`›`, SAVE SELECTION): push commits at once, no value side
+    bool action = false; // an action row (`›`, SAVE SELECTION): tap or push commits at once
+    bool closeOnAction = false;
 };
 struct SettingRequest
 {

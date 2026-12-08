@@ -76,13 +76,17 @@ inline bool inkBox(const gui::GlyphAtlas& atlas, const gui::DrawCmd& c, std::str
     }
     const float baseline = c.rect.y * kScale + m.baselineBelowCentre();
     bool any = false;
+    char32_t previous = 0;
     for (std::size_t i = 0; i < s.size();)
     {
-        const auto* g = atlas.find(c.style, gui::nextCodepoint(s, i));
+        const auto cp = gui::nextCodepoint(s, i);
+        pen += atlas.kerning(c.style, previous, cp);
+        previous = cp;
+        const auto* g = atlas.find(c.style, cp);
         int ink[4];
         if (g->w != 0 && inkOf(atlas, *g, ink))
         {
-            const auto gx = static_cast<float>(std::lround(pen + g->left));
+            const auto gx = static_cast<float>(std::lround(pen + g->left) - c.scrollPixels);
             const auto top = static_cast<float>(std::lround(baseline + g->top));
             const float a = gx + static_cast<float>(ink[0]), b = gx + static_cast<float>(ink[1]);
             const float ya = top + static_cast<float>(ink[2]), yb = top + static_cast<float>(ink[3]);

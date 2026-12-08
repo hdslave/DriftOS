@@ -22,13 +22,19 @@
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/lfo/LfoView.h"
+#include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/popups/MidiChannelsView.h"
 #include "gui/screens/sequence/SequenceView.h"
+#include "gui/widgets/CcCard.h"
 #include "gui/widgets/ListPopup.h"
+#include "gui/widgets/ModuleCard.h"
+#include "gui/widgets/SettingPopup.h"
+#include "gui/widgets/Progress.h"
+#include "gui/widgets/SoftwareKeyboard.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -118,6 +124,295 @@ TEST_CASE("track area: SEQUENCE view and commands edit the current pattern", "[a
     REQUIRE(a.bus.undo());
     CHECK(a.bus.project().scenes[0].patterns[0].cells[0][1].trig == model::Trig::Full);
     CHECK(a.cmd("seq.triggerType", 1));
+}
+
+TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app][track][midi-guide]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-presets";
+    fs::create_directories(dir);
+    app::AppContext context;
+    context.synthPresetFile = dir / "presets.tsv";
+    std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
+                                            "@Maker/Device\n"
+                                            "0\t0\t0\tGlobal\tBank Select\n"
+                                            "0\t74\t42\tFilter\tCutoff\n"
+                                            "1\t1\t1024\tModulation\tMod Wheel\n"
+                                            "2\t800\t100\tOscillator\tShape\n";
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, "", {}, context};
+    auto& shell = host.shell();
+    const auto scope = shell.state().trackScope();
+    const auto& track = bus.project().scenes[0].tracks[0];
+    const auto originalType = track.type;
+    const auto originalMidi = track.midi;
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::As1));
+    REQUIRE(track.type == model::TrackType::As1);
+    CHECK(track.midi.synthPreset == model::kAs1SynthPreset);
+    CHECK(track.usesAs1());
+    CHECK(track.midi.cc1[0] == model::MidiCc {70, 64, false, {}});
+    CHECK(track.midi.cc2[0] == model::MidiCc {47, 64, false, {}});
+    const auto before = track.midi;
+    REQUIRE(bus.undo());
+    CHECK(track.type == originalType);
+    CHECK(track.midi == originalMidi);
+    REQUIRE(bus.redo());
+    CHECK(track.type == model::TrackType::As1);
+    CHECK(track.midi == before);
+    REQUIRE(shell.open("track.menu"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    host.control({Turn, Selector, -1}, 1001);
+    host.control({Press, SelectorPush}, 1002);
+    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
+    auto* picker = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+    REQUIRE(picker != nullptr);
+    CHECK(picker->coversStrip());
+    REQUIRE(shell.typeText("missing"));
+    CHECK(picker->rowCount() == 0);
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    CHECK(shell.topPopup() == picker);
+    for (std::size_t i = 0; i < std::string_view("missing").size(); ++i)
+        REQUIRE(shell.textKey(gui::TextKey::Backspace));
+    gui::SoftwareKeyboard keyboard;
+    int m = 0;
+    while (m < keyboard.kKeyCount && keyboard.key(m).text != "m")
+        ++m;
+    REQUIRE(m < keyboard.kKeyCount);
+    const auto tapKey = [&](int index, double now) {
+        const auto key = keyboard.key(index).rect;
+        const auto panel = [](float px) { return static_cast<int>(px / gui::touch::kToCanvas); };
+        const int x = panel(key.x + key.w / 2), y = panel(key.y + key.h / 2);
+        host.touch({hal::TouchEvent::Kind::Down, x, y}, now);
+        host.touch({hal::TouchEvent::Kind::Up, x, y}, now + 1);
+    };
+    tapKey(m, 1003);
+    REQUIRE(shell.typeText("AKER dev"));
+    CHECK(picker->rowCount() == 1);
+    draw.clear();
+    shell.frame(draw, 1005);
+    const auto visible = [&](std::string_view text) {
+        return std::any_of(draw.commands().begin(), draw.commands().end(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    CHECK(visible("Device"));
+    CHECK(visible("Maker"));
+    CHECK_FALSE(picker->dirty(1005));
+    CHECK(picker->dirty(1100)); // the key highlight expires
+    draw.clear();
+    shell.frame(draw, 1100);
+    CHECK_FALSE(picker->dirty(1100));
+    CHECK(picker->dirty(1510)); // the caret blinks
+    int done = 0;
+    while (done < keyboard.kKeyCount && keyboard.key(done).kind != gui::SoftwareKeyboard::KeyKind::Done)
+        ++done;
+    REQUIRE(done < keyboard.kKeyCount);
+    tapKey(done, 1511);
+    CHECK_FALSE(picker->coversStrip());
+    CHECK(picker->rowCount() == 1);
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(track.midi.synthPreset == "Maker/Device");
+    CHECK_FALSE(track.usesAs1());
+    CHECK(track.midi.cc1[0] == model::MidiCc {74, 42, false, {}});
+    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Cc14, 1, 1024, false, {}});
+    CHECK(track.midi.cc3[1] == model::MidiControl {model::MidiControlMode::Nrpn, 800, 100, false, {}});
+    const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
+    REQUIRE(names != nullptr);
+    CHECK((*names)[0][2] == "Cutoff");
+    CHECK((*names)[2][1] == "Shape");
+    REQUIRE(shell.open("track.note"));
+    draw.clear();
+    shell.frame(draw, 1513);
+    REQUIRE(shell.strip().model().columns[3].spec != nullptr);
+    CHECK(shell.strip().model().columns[3].spec->label == "NOTE 2");
+    REQUIRE(bus.undo());
+    CHECK(track.midi == before);
+    REQUIRE(bus.redo());
+    CHECK(track.midi.synthPreset == "Maker/Device");
+
+    auto& values = shell.values();
+    values.set("midi.cc3.p1.active", scope, 1);
+    const auto edited = track.midi;
+    REQUIRE(shell.command({gui::screens::kSynthPresetCommand}));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    CHECK(track.midi == edited); // picking the current device preserves knob edits
+
+    REQUIRE(shell.command({gui::screens::kSynthParameterCommand, 3, 0}));
+    host.control({Turn, Selector, 3}, 1514);
+    host.control({Press, SelectorPush}, 1515);
+    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 800, 100, false, {}});
+    REQUIRE(bus.undo());
+    CHECK(track.midi == edited);
+}
+
+TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions assign a controller", "[app][track][midi-guide]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "cc-strip";
+    fs::create_directories(dir);
+    app::AppContext context;
+    context.synthPresetFile = dir / "presets.tsv";
+    std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
+                                            "@Maker/Device\n"
+                                            "0\t74\t42\tFilter\tCutoff\n"
+                                            "2\t800\t100\tOscillator\tShape\n";
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, "", {}, context};
+    auto& shell = host.shell();
+    auto& values = shell.values();
+    const auto scope = shell.state().trackScope();
+    values.set("track.type", scope, static_cast<float>(model::TrackType::As1));
+    const auto& track = bus.project().scenes[0].tracks[0];
+    REQUIRE(shell.open("track.menu"));
+    gui::DrawList draw;
+    double now = 1000;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now);
+        now += 300;
+    };
+    const auto tap = [&](float x, float y) {
+        const int px = static_cast<int>(x / gui::touch::kToCanvas);
+        const int py = static_cast<int>(y / gui::touch::kToCanvas);
+        host.touch({hal::TouchEvent::Kind::Down, px, py}, now++);
+        host.touch({hal::TouchEvent::Kind::Up, px, py}, now++);
+        frame();
+    };
+    frame();
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    for (int page = 1; page <= 4; ++page)
+    {
+        CAPTURE(page);
+        const auto card = gui::ModuleCard::rect(page, true);
+        tap(card.x + card.w / 2, card.y + card.h / 2);
+        REQUIRE(shell.current().id == "track.menu");
+        CHECK(shell.strip().model().tab == ("CC" + std::to_string(page)));
+        REQUIRE(shell.strip().model().columns[2].spec != nullptr);
+        if (page == 1)
+            CHECK(shell.strip().model().columns[2].spec->label == "Osc1 Shape");
+        host.control({Turn, Knob3, 1}, now++);
+        frame();
+    }
+    CHECK(track.midi.cc1[0].value == 65);
+    CHECK(track.midi.cc2[2].value == 1);
+    CHECK(track.midi.cc3[2].value == 1);
+    CHECK(track.midi.cc4[2].value == 1);
+    const auto card = gui::ModuleCard::rect(3, true);
+    tap(card.x + card.w / 2, card.y + card.h / 2);
+    tap(card.x + card.w / 2, card.y + card.h / 2);
+    REQUIRE(shell.current().id == "track.cc3");
+    const auto cc = gui::CcCard::card(0);
+    tap(cc.x + cc.w / 2, cc.y + cc.h / 2);
+    const auto* settings = dynamic_cast<gui::SettingPopup*>(shell.topPopup());
+    REQUIRE(settings != nullptr);
+    const auto popup = settings->bounds();
+    const auto row = [&](int index) {
+        return popup.y + gui::layout::popupTitleH + gui::layout::rowH * (static_cast<float>(index) + 0.5f);
+    };
+    tap(popup.x + 40, row(2)); // the row label is an action target
+    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
+    REQUIRE(shell.typeText("maker device"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
+    REQUIRE(shell.textKey(gui::TextKey::Down));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.topPopup() == nullptr);
+    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 800, 100, false, {}});
+    CHECK(track.midi.synthPreset == model::kAs1SynthPreset);
+
+    tap(cc.x + cc.w / 2, cc.y + cc.h / 2);
+    settings = dynamic_cast<gui::SettingPopup*>(shell.topPopup());
+    REQUIRE(settings != nullptr);
+    tap(settings->bounds().x + 40, row(3));
+    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.topPopup() == nullptr);
+    CHECK(track.midi.cc3[0].mode == model::MidiControlMode::Cc7);
+    CHECK(track.midi.cc3[0].number == 3);
+
+    REQUIRE(bus.undo());
+    REQUIRE(shell.open("track.menu"));
+    frame();
+    REQUIRE(shell.strip().model().tab == "CC3");
+    host.control({Turn, Knob1, 1}, now++);
+    CHECK(track.midi.cc3[0].value == 228);
+    host.control({Press, Shift}, now++);
+    host.control({Turn, Knob1, 1}, now++);
+    host.control({Release, Shift}, now++);
+    CHECK(track.midi.cc3[0].value == 229);
+}
+
+TEST_CASE("External Synth can cancel or finish a cold catalog load", "[app][track][midi-guide]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-catalog-load";
+    fs::create_directories(dir);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [] { return fs::path {}; });
+    app::AppContext context;
+    context.samples = &samples;
+    context.synthPresetFile = dir / "presets.tsv";
+    std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
+                                            "@Manufacturer/Model-8\n"
+                                            "0\t74\t42\tFilter\tCutoff\n";
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::As1;
+    project->scenes[0].tracks[1].type = model::TrackType::As1;
+    edit::CommandBus bus {std::move(project)};
+    app::GuiHost host {bus, nullptr, "", {}, context};
+    auto& shell = host.shell();
+    using gui::screens::kSynthPresetCommand;
+
+    REQUIRE(shell.command({kSynthPresetCommand}));
+    REQUIRE(dynamic_cast<gui::Progress*>(shell.topPopup()) != nullptr);
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    REQUIRE(shell.topPopup() == nullptr);
+    SECTION("canceling never reopens the picker")
+    {
+        samples.workers().drain();
+        CHECK(shell.topPopup() == nullptr);
+        REQUIRE(shell.command({kSynthPresetCommand}));
+    }
+    SECTION("the picker opens on worker completion")
+    {
+        REQUIRE(shell.command({kSynthPresetCommand}));
+        REQUIRE(dynamic_cast<gui::Progress*>(shell.topPopup()) != nullptr);
+        samples.workers().drain();
+    }
+    SECTION("switching tracks discards the pending picker")
+    {
+        REQUIRE(shell.command({kSynthPresetCommand}));
+        shell.selectTrack(2);
+        REQUIRE(shell.state().selectedTrack == 2);
+        samples.workers().drain();
+        CHECK(shell.topPopup() == nullptr);
+        REQUIRE(shell.command({kSynthPresetCommand}));
+    }
+    auto* picker = dynamic_cast<gui::ListPopup*>(shell.topPopup());
+    REQUIRE(picker != nullptr);
+    REQUIRE(shell.typeText("model8 manu"));
+    REQUIRE(picker->rowCount() == 1);
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    const auto track = static_cast<std::size_t>(shell.state().selectedTrack - 1);
+    CHECK(bus.project().scenes[0].tracks[track].midi.synthPreset == "Manufacturer/Model-8");
+}
+
+TEST_CASE("External Synth retains a stock AS-1 profile when switching track types", "[app][track][midi-guide]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::As1;
+    project->scenes[0].tracks[0].midi.cc1[0] = {70, 80, true, {}};
+    edit::CommandBus bus {std::move(project)};
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    const auto scope = shell.state().trackScope();
+    const auto& track = bus.project().scenes[0].tracks[0];
+    REQUIRE(track.usesAs1());
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    REQUIRE(track.type == model::TrackType::Midi);
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::As1));
+    CHECK(track.usesAs1());
+    CHECK(track.midi.cc1[0] == model::MidiCc {70, 80, true, {}});
 }
 
 TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[app][track]")

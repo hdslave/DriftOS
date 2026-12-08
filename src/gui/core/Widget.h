@@ -31,25 +31,17 @@ inline TextStyleId fitStyle(const TextMeasure& m, std::initializer_list<TextStyl
     return *(styles.end() - 1);
 }
 
-// A little extra air in short control legends (up to a quarter pixel per gap on the panel).
-// Keep the fitted word and its adjacent icons inside the available width.
-struct LabelSpacing
+inline float textGaps(std::string_view text) noexcept
 {
-    float width = 0, tracking = 0;
-};
-inline LabelSpacing labelSpacing(const TextMeasure& measure, TextStyleId style, std::string_view text, float room)
-{
-    if (! measure || text.empty())
-        return {};
-    const float width = measure(style, text);
     int characters = 0;
     for (std::size_t i = 0; i < text.size(); ++characters)
         nextCodepoint(text, i);
-    if (characters < 2 || width >= room)
-        return {width, 0};
-    const float gaps = static_cast<float>(characters - 1);
-    const float tracking = std::min(0.4f, (room - width) / gaps);
-    return {width + gaps * tracking, tracking};
+    return static_cast<float>(std::max(0, characters - 1));
+}
+
+inline float spacedTextWidth(const TextMeasure& measure, TextStyleId style, std::string_view text, float tracking = 0)
+{
+    return measure ? measure(style, text) + (tracking != 0 ? tracking * textGaps(text) : 0) : 0;
 }
 
 // Focus and two-tap state of the current screen (UID-150…181).

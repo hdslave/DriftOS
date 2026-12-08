@@ -41,7 +41,7 @@ void trackTypes(std::string_view, std::vector<ListItem>& out)
     out.push_back({"SAMPLE", {}, {}, 0});
     out.push_back({"THRU", {}, {}, 1});
     out.push_back({"MIDI", {}, {}, 2});
-    out.push_back({"TORAIZ AS-1", {}, {}, 3});
+    out.push_back({"EXTERNAL SYNTH", {}, {}, 3});
     out.push_back({"PLUGIN", {}, {}, 4});
 }
 constexpr ListSpec kTrackTypeList {

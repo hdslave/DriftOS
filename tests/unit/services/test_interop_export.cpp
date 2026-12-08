@@ -406,6 +406,40 @@ TEST_CASE("export: stock length distinguishes empty arrangements from an authore
     CHECK(imported->arrangement == p->arrangement);
 }
 
+TEST_CASE("external synths export as stock MIDI and recover their preset from the sidecar", "[services][interop][sp16x]")
+{
+    auto source = model::newProject();
+    auto& tracks = source->scenes[0].tracks;
+    tracks[0].type = model::TrackType::As1;
+    tracks[0].midi.synthPreset = "KORG/minilogue xd";
+    tracks[0].midi.cc1[0] = {16, 40, true, {}};
+    tracks[0].midi.cc3[0] = {model::MidiControlMode::Nrpn, 1024, 8, true, {}};
+    tracks[0].midi.notes[1] = 7;
+    tracks[1].type = model::TrackType::As1;
+    tracks[1].midi.bankLsb = 5;
+    tracks[2].type = model::TrackType::Midi;
+    tracks[2].midi.synthPreset = "KORG/minilogue xd"; // dormant when the track type is MIDI
+
+    const auto stock = exportOf(*source, nullptr);
+    auto imported = importOf(stock.tree);
+    const auto& result = imported->scenes[0].tracks;
+    CHECK(result[0].type == model::TrackType::Midi);
+    CHECK(result[0].midi.notes[1] == 7);
+    CHECK(result[0].midi.cc1[0] == tracks[0].midi.cc1[0]);
+    CHECK(result[1].usesAs1());
+    CHECK(result[1].midi.bankLsb == 5);
+    const auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *imported));
+    CHECK(result[0].type == model::TrackType::As1);
+    CHECK_FALSE(result[0].usesAs1());
+    CHECK(result[0].midi.synthPreset == tracks[0].midi.synthPreset);
+    CHECK(result[0].midi.cc3[0] == tracks[0].midi.cc3[0]);
+    CHECK(result[1].usesAs1());
+    CHECK(result[2].type == model::TrackType::Midi);
+    CHECK(result[2].midi.synthPreset == tracks[2].midi.synthPreset);
+}
+
 TEST_CASE("stock project sidecar restores extra settings without changing stock fields", "[services][interop][sp16x]")
 {
     auto source = model::newProject();

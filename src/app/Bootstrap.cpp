@@ -458,7 +458,13 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<GuiHost> gui;
     if (get(settings, "gui", "1") != "0")
     {
+        const auto atlas = atlasDirectory(settings);
         AppContext context;
+        const auto packagedPresets = std::filesystem::path(paths.data) / "MIDI" / "presets.tsv";
+        std::error_code presetError;
+        context.synthPresetFile = ! paths.data.empty() && std::filesystem::is_regular_file(packagedPresets, presetError)
+                                      ? packagedPresets
+                                      : std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
         context.samples = &samples;
         context.document = document.get();
         context.platform = &platform;
@@ -477,7 +483,7 @@ int run(hal::PlatformSettings settings)
         context.analogCv = hasCvWriter ? &filterCv : nullptr;
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
-        gui = std::make_unique<GuiHost>(bus, engine.get(), atlasDirectory(settings), settingsFile, context);
+        gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });

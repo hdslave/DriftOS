@@ -1,0 +1,33 @@
+MIDI Guide by Pencil Research and contributors
+https://midi.guide/
+https://github.com/pencilresearch/midi/tree/215c64e8d3b33e0b248f62f75531b409a002ea2f
+
+The bundled presets.tsv data is adapted from the linked MIDI Guide revision and is licensed under
+Creative Commons Attribution-ShareAlike 4.0 International (https://creativecommons.org/licenses/by-sa/4.0/).
+The conversion keeps device names, sections, parameter names, supported addresses and default values.
+It combines the device CSVs, removes duplicate controller addresses, and includes a precomputed name search index.
+The app supplies its own dedicated TORAIZ AS-1 profile.
+
+The Access Virus A map comes from MIDI Guide. The other Access maps use the Page A controller
+addresses in the following references. Parameter labels and the initial knob order are supplied
+by hdslaveOS-SP16. The TI-series bank A table identifies the TI, TI2 and Snow protocol; the
+parameter reference describes Snow's controls. The original Rack shares the documented B-series
+CC addresses for the features covered in its manual.
+
+Access Virus Owner's Manual, OS4, pp. 258–263 (Virus B, KB and Indigo)
+https://deepsonic.ch/deep/docs_manuals/access_virus_b_os4_manual.pdf#page=260
+Access Virus Classic User Manual, MIDI Controller Parameters
+https://manualzz.com/doc/1778965/access-virus-classic-user-manual
+Access Virus Rack User Manual, pp. 95–149 and System Exclusive Implementation
+https://www.polynominal.com/Access-virus-rack-classic/access-virus-rack-classic.pdf
+Access Virus C Series User Manual, OS5, pp. 166–170 (Virus C, KC and Indigo 2)
+https://analogpolyphonic.com/public/files/access-virus-c-owners-manual.pdf#page=168
+Access Virus Rack XL User Manual, OS5, pp. 162–166
+https://medias.audiofanzine.com/files/access-virus-rack-xl-eng-unlocked-470480.pdf#page=162
+Access Virus TI User Manual, p. 157, and Access Virus TI MIDI implementation, Bank A
+https://c3.zzounds.com/media/AccessVirusTIManual-bcb23552ec691aedabb6e06f54640f7f.pdf#page=157
+https://www.elektronauts.com/t/the-virus-ti2-desktop-made-me-sell-all-my-synths/48984/729
+Access Virus TI Snow Parameter Reference
+https://manualzz.com/doc/1747481/access-virus-ti-snow-synthesizer-parameter-reference-manual
+
+To regenerate from the source revision, run `python3 tools/gen/gen_midi_presets.py <midi checkout> resources/midi-guide/presets.tsv`.

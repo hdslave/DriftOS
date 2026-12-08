@@ -228,9 +228,9 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
         return static_cast<const void*>(&drums->view);
     });
     router.addCommand("midi.drumMap", [drums](const gui::UiCommand&) { return drums->open(); });
-    router.addCommand("midi.guide", [&sh](const gui::UiCommand& command) {
+    router.addCommand("midi.guideFiles", [&sh](const gui::UiCommand& command) {
         auto* host = sh.ctx.host;
-        if (host == nullptr || sh.ctx.document == nullptr || command.a < 1 || command.a > 4 ||
+        if (host == nullptr || command.a < 1 || command.a > 4 ||
             command.b < 0 || command.b >= base::kKnobs || (command.a == 1 && command.b < 2))
             return false;
 
@@ -241,7 +241,7 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
             return true;
         }
         gui::ListRequest request;
-        request.title = "INSTRUMENT GUIDE";
+        request.title = "LIBRARY / USB GUIDES";
         request.grouped = true;
         for (std::size_t i = 0; i < guides->size(); ++i)
             request.items.push_back({(*guides)[i].name, (*guides)[i].maker, {}, static_cast<int>(i)});

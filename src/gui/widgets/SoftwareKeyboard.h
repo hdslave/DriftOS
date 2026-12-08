@@ -41,6 +41,7 @@ public:
 
     int keyAt(float x, float y) const noexcept; // canvas lpx → key index, -1 = none
     Key key(int index) const noexcept;
+    int highlightedKey(double nowMs) const noexcept;
     // Applies a key: returns the text to type (Char / Space), or an empty view for the control keys (the dialog handles
     // Backspace, Done, Left, Right through `kind`).
     std::string_view press(int index) noexcept;

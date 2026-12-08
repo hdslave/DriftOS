@@ -1,0 +1,120 @@
+cc	section	pre_ti	ti
+40	Filter	Filter 1 Cutoff	=
+42	Filter	Filter 1 Resonance	=
+41	Filter	Filter 2 Cutoff / Offset	=
+43	Filter	Filter 2 Resonance	=
+17	Oscillators	Osc 1 Shape	Osc 1 Shape / Density / Index
+22	Oscillators	Osc 2 Shape	Osc 2 Shape / Density / Index
+33	Mixer	Osc Balance	=
+26	Oscillators	Osc 2 Fine Tune	=
+34	Mixer	Sub Osc Level	=
+49	Filter	Saturation Type	=
+59	Amp Envelope	Amp Attack	=
+60	Amp Envelope	Amp Decay	=
+61	Amp Envelope	Amp Sustain	=
+63	Amp Envelope	Amp Release	=
+44	Filter	Filter 1 Env Amount	=
+54	Filter Envelope	Filter Attack	=
+55	Filter Envelope	Filter Decay	=
+56	Filter Envelope	Filter Sustain	=
+58	Filter Envelope	Filter Release	=
+67	LFO	LFO 1 Rate	=
+79	LFO	LFO 2 Rate	=
+113	Effects	Delay / Reverb Send	Delay Send
+0	Performance	Bank Select MSB	=
+1	Performance	Mod Wheel	=
+2	Performance	Breath	=
+3	Performance	CC 3	=
+4	Performance	Foot Controller	=
+5	Voice	Portamento Time	=
+6	Performance	Data Entry	=
+7	Performance	Channel Volume	=
+8	Performance	Balance	=
+9	Performance	CC 9	=
+10	Performance	Pan	=
+11	Performance	Expression	=
+12	Performance	CC 12	=
+13	Performance	CC 13	=
+14	Performance	CC 14	=
+15	Performance	CC 15	=
+16	Performance	CC 16	=
+18	Oscillators	Osc 1 Pulse Width	Osc 1 Pulse Width / Detune
+19	Oscillators	Osc 1 Wave Select	Osc 1 Wave / Wavetable
+20	Oscillators	Osc 1 Semitone	=
+21	Oscillators	Osc 1 Key Tracking	=
+23	Oscillators	Osc 2 Pulse Width	Osc 2 Pulse Width / Detune
+24	Oscillators	Osc 2 Wave Select	Osc 2 Wave / Wavetable
+25	Oscillators	Osc 2 Semitone	=
+27	Oscillators	Osc FM Amount	FM Amount / Sync Offset
+28	Oscillators	Osc Sync	=
+29	Oscillators	Filter Env to Osc 2 Pitch	=
+30	Oscillators	Filter Env to FM Amount	Filter Env to FM / Sync
+31	Oscillators	Osc 2 Key Tracking	=
+32	Performance	Bank Select LSB	=
+35	Oscillators	Sub Osc Shape	=
+36	Mixer	Osc Section Level	=
+37	Mixer	Noise Level	=
+38	Mixer	Ring Mod Level	-
+39	Mixer	Noise Color	=
+45	Filter	Filter 2 Env Amount	=
+46	Filter	Filter 1 Key Tracking	=
+47	Filter	Filter 2 Key Tracking	=
+48	Filter	Filter Balance	=
+50	Mixer	-	Ring Mod Level
+51	Filter	Filter 1 Mode	=
+52	Filter	Filter 2 Mode	=
+53	Filter	Filter Routing	=
+57	Filter Envelope	Filter Sustain Slope	=
+62	Amp Envelope	Amp Sustain Slope	=
+64	Performance	Sustain Pedal	=
+65	Performance	Portamento Pedal	=
+66	Performance	Sostenuto Pedal	=
+68	LFO	LFO 1 Waveform	=
+69	LFO	LFO 1 Env Mode	=
+70	LFO	LFO 1 Mode	=
+71	LFO	LFO 1 Symmetry	=
+72	LFO	LFO 1 Key Tracking	=
+73	LFO	LFO 1 Restart Phase	=
+74	LFO	LFO 1 to Osc 1 Pitch	=
+75	LFO	LFO 1 to Osc 2 Pitch	=
+76	LFO	LFO 1 to Pulse Width	=
+77	LFO	LFO 1 to Resonance	=
+78	LFO	LFO 1 to Filter Env Gain	=
+80	LFO	LFO 2 Waveform	=
+81	LFO	LFO 2 Env Mode	=
+82	LFO	LFO 2 Mode	=
+83	LFO	LFO 2 Symmetry	=
+84	LFO	LFO 2 Key Tracking	=
+85	LFO	LFO 2 Restart Phase	=
+86	LFO	LFO 2 to Osc Shape	=
+87	LFO	LFO 2 to FM Amount	=
+88	LFO	LFO 2 to Filter 1 Cutoff	=
+89	LFO	LFO 2 to Filter 2 Cutoff	=
+90	LFO	LFO 2 to Pan	=
+91	Voice	Patch Volume	=
+93	Voice	Patch Transpose	=
+94	Voice	Voice Mode	=
+97	Voice	Unison Mode	-
+98	Voice	Unison Detune	-
+99	Voice	Unison Pan Spread	-
+100	Voice	Unison LFO Phase	-
+101	Voice	Input Mode	-
+102	Voice	Input Select	-
+103	Chorus	-	Chorus Type
+104	Chorus	-	Chorus Mix
+105	Chorus	Chorus Mix	Classic Chorus Mix
+106	Chorus	Chorus Rate	Chorus Rate / Speed
+107	Chorus	Chorus Depth	Chorus Depth / Distance
+108	Chorus	Chorus Delay	Chorus Delay / Amount / Mic Angle
+109	Chorus	Chorus Feedback	Chorus Feedback / Balance
+110	Chorus	Chorus LFO Shape	=
+111	Chorus	-	Chorus Crossover
+112	Effects	Delay / Reverb Mode	Delay Mode
+114	Effects	Delay Time / Reverb Predelay	Delay Time
+115	Effects	Delay / Reverb Feedback	Delay Feedback
+116	Effects	Delay Mod Rate / Reverb Decay	Delay LFO Rate
+117	Effects	Delay Mod Depth / Reverb Room Size	Delay LFO Depth / Tape Modulation
+118	Effects	Delay LFO Shape / Reverb Damping	Delay LFO Shape
+119	Effects	Delay Color / Reverb Color	Delay Color / Tape Frequency
+122	Performance	Keyboard Local	=
+123	Performance	All Notes Off	=

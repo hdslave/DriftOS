@@ -16,6 +16,17 @@ inline void v1PlaybackDefaults(ShellFixture& fx)
     fx.values.set("playback.length", fx.shell->state().trackScope(1), 16777215.0f);
 }
 
+inline void selectFixtureTrack(ShellFixture& fx, std::string_view screen)
+{
+    if (screen.starts_with("track.cc") || screen == "track.note" || screen == "track.midiFx" ||
+        screen == "track.setScaleMidi")
+    {
+        // Use the fixture's dedicated MIDI track so the header and the underlying parameter mode agree.
+        fx.shell->selectTrack(10);
+        fx.values.set("track.type", fx.shell->state().trackScope(), 2);
+    }
+}
+
 // Opens `id` from HOME (as v1's capture did), settles and compares with golden `name`.
 inline void checkScreen(ShellFixture& fx, std::string_view id, std::string_view name)
 {

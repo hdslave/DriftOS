@@ -6,6 +6,7 @@
 #include "unit/gui/RenderFixtures.h"
 #include "gui/render/GlyphAtlas.h"
 #include "gui/render/Renderer.h"
+#include "gui/widgets/TextField.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -173,5 +174,91 @@ TEST_CASE("render text: a scrolling glyph run translates without re-rasterising 
             CHECK(identical);
             CHECK(timing.damagedPixels < w * h);
         }
+    }
+}
+
+TEST_CASE("text input keeps the caret and selection aligned with spaced UTF-8 text", "[render][text]")
+{
+    constexpr gui::RectF bounds {20, 20, 180, 52};
+    constexpr std::string_view name = "AWä";
+    for (const float scale : gui::GlyphAtlas::kScales)
+    {
+        const auto& atlas = rendertest::atlas(scale);
+        const auto& palette = gui::theme::palette(gui::theme::Skin::Classic);
+        const gui::TextMeasure measure = [&](gui::TextStyleId style, std::string_view text) {
+            return atlas.measure(gui::classicTextStyle(style), text) / scale;
+        };
+        gui::FocusState focus;
+        gui::UiContext ctx {palette, measure, 0, focus};
+        ctx.textScale = scale;
+        gui::DrawList dl;
+        dl.setClassicText(true);
+        gui::TextField field {bounds};
+
+        field.setText(name, false);
+        field.build(dl, ctx);
+        REQUIRE(dl.commands().size() == 4);
+        const auto& text = dl.commands()[2];
+        CHECK(dl.textOf(text) == name);
+        CHECK(text.style == gui::TextStyleId::ClassicTitle);
+        REQUIRE(text.tracking > 0);
+        const float tracking = text.tracking;
+        const float end = dl.commands().back().rect.x;
+        field.moveCaret(-1);
+        dl.clear();
+        field.build(dl, ctx);
+        CHECK(end - dl.commands().back().rect.x ==
+              Catch::Approx(measure(gui::TextStyleId::Title, "ä") + tracking));
+
+        field.setText(name, true);
+        dl.clear();
+        field.build(dl, ctx);
+        REQUIRE(dl.commands().size() == 4);
+        CHECK(dl.commands()[2].argb == palette.accentWeak);
+        CHECK(dl.commands()[2].rect.w == Catch::Approx(measure(gui::TextStyleId::Title, name) + 2 * tracking + 4));
+        CHECK(dl.commands().back().op == gui::DrawCmd::Op::Text);
+
+        field.setText("Wide title and a longer name with several words", false);
+        dl.clear();
+        field.build(dl, ctx);
+        REQUIRE(dl.commands().size() == 4);
+        const auto clip = dl.commands()[2].textClip;
+        REQUIRE(dl.commands()[2].scrollPixels > 0);
+        const auto caret = dl.commands().back().rect;
+        CHECK(caret.x >= clip.left);
+        CHECK(caret.right() <= clip.right);
+        CHECK(clip.right - caret.right() < 1.0f / scale);
+    }
+}
+
+TEST_CASE("render text: the glyph run uses the same kerning as text measurement", "[render][text]")
+{
+    using gui::Align;
+    using gui::TextStyleId;
+    constexpr auto style = TextStyleId::ClassicValue;
+    constexpr float origin = 128.0f, y = 96.0f;
+    constexpr float tracking = 0.5f;
+    constexpr std::uint32_t ink = 0xffffffffu;
+    for (const float scale : gui::GlyphAtlas::kScales)
+    {
+        CAPTURE(scale);
+        const auto& atlas = rendertest::atlas(scale);
+        const int width = static_cast<int>(1280 * scale), height = static_cast<int>(768 * scale);
+        auto renderer = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(width, height), &atlas);
+        gui::FrameTiming timing;
+        gui::DrawList combined, separate;
+        for (auto* list : {&combined, &separate})
+            list->fill({0, 0, 1280, 768}, 0xff000000u);
+        combined.text(origin, y, Align::Left, style, ink, "AV", tracking);
+        separate.text(origin, y, Align::Left, style, ink, "A");
+        const float pen = (atlas.measure(style, "AV", tracking * scale) - atlas.measure(style, "V")) / scale;
+        REQUIRE(atlas.kerning(style, U'A', U'V') < -0.5f);
+        separate.text(origin + pen, y, Align::Left, style, ink, "V");
+        std::vector<std::uint32_t> actual, expected;
+        REQUIRE(renderer->render(combined, timing));
+        REQUIRE(renderer->readPixels(actual));
+        REQUIRE(renderer->render(separate, timing));
+        REQUIRE(renderer->readPixels(expected));
+        CHECK(actual == expected);
     }
 }

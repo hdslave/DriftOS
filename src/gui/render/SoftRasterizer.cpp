@@ -214,9 +214,13 @@ private:
         const std::uint32_t rgb = c.argb & 0x00FFFFFFu, alpha = c.argb >> 24;
         const std::uint8_t* atlasPx = atlas_.pixels();
         const int aw = atlas_.width();
+        char32_t previous = 0;
         for (std::size_t i = 0; i < s.size();)
         {
-            const auto* g = atlas_.find(c.style, nextCodepoint(s, i));
+            const auto cp = nextCodepoint(s, i);
+            pen += atlas_.kerning(c.style, previous, cp);
+            previous = cp;
+            const auto* g = atlas_.find(c.style, cp);
             if (g->w != 0)
             {
                 const int gx = static_cast<int>(std::lround(pen + g->left)) - c.scrollPixels;

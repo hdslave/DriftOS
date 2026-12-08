@@ -8,17 +8,14 @@ font engine runs at run time.
 | `atlas-inter-4.1-0.625.bin` | 0.625 | the unit's 800 × 480 panel (1280 × 768 canvas × 0.625) |
 | `atlas-inter-4.1-1.bin` | 1.0 | the full canvas (desktop window, snapshot tests) |
 
-Format 4 extends the original format 3 with a second set of text styles for SP-16 Classic. Both formats store the
-`SXATLAS` header, metrics, per-style glyph tables, coverage pixels and an FNV-1a checksum. Format 3 atlases still
-load with their original styles.
+Format 5 adds a compact table of Inter's pair adjustments for printable ASCII after each style's glyph table.
+The loader supports formats 3 and 4 with the spacing stored in those files. The software and GLES renderers use
+the same advances and pair adjustments as text measurement. Numeric styles keep their tabular digit advances.
 
-The generator `tools/gen/gen_atlas.py` uses Python 3, Pillow and FreeType. It reads the text styles in
-`resources/design/tokens.json` (`font.style`) and applies its Classic style overrides. It renders the Inter 4.1 (OFL
-1.1) and DejaVu Sans 2.37 symbol (Bitstream Vera) subsets in `resources/fonts/`, where their licences are included. The script follows v1's atlas builder (one Inter face per
-weight, the symbol font for what Inter lacks, unhinted advances plus tracking, emulated tabular digits, a 1 px margin,
-shelf packing) and rasterises each glyph 8× supersampled; with v1's styles it reproduces v1's metrics and advances, and
-its glyphs differ from v1's by at most a pixel of anti-aliasing. These files are font renderings under the same licences
-as the fonts.
+The generator `tools/gen/gen_atlas.py` uses Python 3 and Pillow with FreeType and Raqm. The text styles come from
+`resources/design/tokens.json`. SP-16 Classic uses the same spacing with lighter captions and slightly narrower
+large readouts. The Inter 4.1 and DejaVu Sans 2.37 subsets and their licenses are in `resources/fonts/`.
+The generator rasterizes glyphs at 8× resolution and stores the coverage and spacing in the atlas for offline use.
 
 Changing a font, a text style or the charset means running `tools/gen/gen_atlas.py` again and committing both files;
 the unit's build embeds the 0.625 one. v1's own atlases stay in `tests/fixtures/atlas-v1/` for the renderer's pixel

@@ -49,6 +49,6 @@ public:
     // Copies `name` into `out` (capacity n) middle-truncated with "…" so it fits `maxW` lpx in `style`; returns the
     // view.
     static std::string_view middleTruncate(std::string_view name, float maxW, TextStyleId style,
-                                           const TextMeasure& measure, char* out, std::size_t n);
+                                           const TextMeasure& measure, char* out, std::size_t n, float tracking = 0);
 };
 } // namespace gui

@@ -77,6 +77,7 @@ struct AppContext
     std::string fxPresetsFolder;           // the built-in effects' user presets (<shared>/Presets/FX; "" = none)
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
     AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started
+    std::filesystem::path synthPresetFile;
     gui::ScreenHost* host = nullptr;
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.

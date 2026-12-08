@@ -62,18 +62,21 @@ void CcCard::draw(DrawList& dl, const UiContext& ctx, const CcCardModel& m)
     const auto r = card(m.index);
     dl.fill(r, p.surface2, tk::radiusM);
     char text[24];
-    std::snprintf(text, sizeof text, "PARAMETER%d", (m.index & 7) + 1);
-    dl.text(r.x + 100, r.y + 20, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption, p.text2,
-            text);
+    std::snprintf(text, sizeof text, "PARAMETER %d", (m.index & 7) + 1);
+    dl.text(r.x + 100, CapMid{r.y + 20}, Align::Centre, TextStyleId::BodyStrong, p.text2, text);
     draw::plotPanel(dl, p, {r.x + 12, r.y + 40, 176, 268}, tk::radiusS);
     if (m.cc >= 0)
     {
         std::snprintf(text, sizeof text, "%.*s #%d", static_cast<int>(m.numberLabel.size()), m.numberLabel.data(), m.cc);
-        dl.text(r.x + 100, r.y + 96, Align::Centre, TextStyleId::ValueS, p.text1, text);
+        dl.text(r.x + 100, CapMid{r.y + 96}, Align::Centre, TextStyleId::ValueS, p.text1, text);
     }
-    dl.text(r.x + 100, r.y + 164, Align::Centre, TextStyleId::Title, p.text1, m.name1);
-    if (! m.name2.empty())
-        dl.text(r.x + 100, r.y + 188, Align::Centre, TextStyleId::Title, p.text1, m.name2);
+    const float cx = r.x + 100;
+    const TextClip nameClip {cx - kNameWidth / 2, cx + kNameWidth / 2};
+    const bool twoLines = ! m.name2.empty();
+    dl.text(cx, CapMid{r.y + (twoLines ? 162.0f : 176.0f)}, Align::Centre, TextStyleId::Title,
+            p.text1, m.name1, 0, nameClip);
+    if (twoLines)
+        dl.text(cx, CapMid{r.y + 190}, Align::Centre, TextStyleId::Title, p.text1, m.name2, 0, nameClip);
     if (m.locked)
         dl.stroke(r, p.mod, 1.5f, tk::radiusM);
     if (m.focused)

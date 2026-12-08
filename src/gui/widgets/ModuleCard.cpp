@@ -92,6 +92,8 @@ void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::str
     const float room = r.w - 2 * tk::space[2];
     if (nameAt == 0 || nameAt >= title.size() || ! ctx.measure || ctx.measure(style, title) <= room)
     {
+        char fitted[96];
+        title = TrackTile::middleTruncate(title, room, style, ctx.measure, fitted, sizeof fitted);
         dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, style, ink, title);
         return;
     }

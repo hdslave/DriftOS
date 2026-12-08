@@ -207,6 +207,14 @@ struct MidiControl
     friend bool operator== (const MidiControl&, const MidiControl&) = default;
 };
 
+inline constexpr std::string_view kAs1SynthPreset = "toraiz-as1";
+inline constexpr std::string_view kGenericSynthPreset = "generic";
+
+constexpr bool isAs1SynthPreset(std::string_view key) noexcept
+{
+    return key.empty() || key == kAs1SynthPreset;
+}
+
 struct MidiTrack // MidiTrackData (plan §9.5)
 {
     // NOTE 0–119 (C0–B9), then NOTE2–4 as semitones from it (−127…+127, 0 = OFF).
@@ -231,6 +239,8 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     std::array<int, 3> mixCc {7, 10, 91};       // volume, pan, reverb send; -1 disables a control
     int bankMsb = 0, bankLsb = 0, program = 0; // 0–127, always sent (no OFF, as the firmware)
     Unknown unknown {};
+    // Stable manufacturer/device key. An empty key on an External Synth track means the stock TORAIZ AS-1.
+    std::string synthPreset {};
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
 };
 
@@ -316,6 +326,7 @@ struct Track
     Unknown unknown {};
     int masterKeyFollow = 0; // Auto, Follow, Off
     std::array<MidiFxSlot, kMidiFxSlots> midiFx {}; // MIDI FX1–FX3 (empty: the notes play as they are)
+    bool usesAs1() const noexcept { return type == TrackType::As1 && isAs1SynthPreset(midi.synthPreset); }
     friend bool operator== (const Track&, const Track&) = default;
 };
 } // namespace model

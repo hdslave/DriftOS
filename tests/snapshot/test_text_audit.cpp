@@ -5,11 +5,12 @@
 //
 // The states this test does not open (a loaded effect, a long name, a dialog) are in the other tests: run the whole
 // suite with SNAPSHOT_TEXT_AUDIT set (Fixture.h) to measure every frame they settle.
-#include "snapshot/Fixture.h"
+#include "snapshot/Screens.h"
 #include "snapshot/TextAudit.h"
 
 #include "gui/core/Layout.h"
 #include "gui/render/GlyphAtlas.h"
+#include "gui/widgets/ListRow.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -39,6 +40,7 @@ TEST_CASE("snapshot.text audit: where every text stands on its panel", "[.][text
         {
             snapshot::ShellFixture fx;
             fx.shell->state().skin = skin;
+            snapshot::selectFixtureTrack(fx, spec.id);
             if (spec.id != "home" && ! fx.shell->open(spec.id))
                 continue;
             snapshot::textaudit::rows(f, atlas, spec.id, fx.settle());
@@ -79,6 +81,7 @@ TEST_CASE("snapshot.text: no two texts share pixels on any screen or popup", "[s
         {
             snapshot::ShellFixture fx;
             fx.shell->state().skin = skin;
+            snapshot::selectFixtureTrack(fx, id);
             if (id != "home" && ! fx.shell->open(id))
                 return; // a screen that needs a context the fixture lacks
             std::string first;
@@ -137,5 +140,43 @@ TEST_CASE("snapshot.text: adjacent locked encoders fit their captions, badges an
         const auto overlaps = audit::pairs(nullptr, atlas, "encoder strip", dl, {}, nullptr, &first);
         INFO(first);
         CHECK(overlaps == 0);
+    }
+}
+
+TEST_CASE("snapshot.text: long labels and details fit in their list columns", "[snapshot][theme]")
+{
+    namespace audit = snapshot::textaudit;
+    using gui::theme::Skin;
+    gui::GlyphAtlas atlas;
+    std::string error;
+    REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", audit::kScale, error));
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        const bool classic = skin == Skin::Classic;
+        const gui::TextMeasure measure = [&](gui::TextStyleId style, std::string_view text) {
+            return atlas.measure(classic ? gui::classicTextStyle(style) : style, text) / audit::kScale;
+        };
+        gui::FocusState focus;
+        gui::UiContext ctx {gui::theme::palette(skin), measure, 0, focus};
+        gui::DrawList dl;
+        dl.setClassicText(classic);
+        const gui::ListRowModel row {.label = "Édition Montréal — External Performance Controller",
+                                    .value = "External USB Audio Interface, Channels 15 and 16",
+                                    .valueX = 292, .focused = true, .current = true};
+        gui::ListRow::draw(dl, ctx, {80, 80, 480, 44}, row);
+        int texts = 0;
+        for (const auto& c : dl.commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Text)
+                continue;
+            const auto text = dl.textOf(c);
+            CHECK(text.find("…") != text.npos);
+            CHECK(c.textClip.active());
+            CHECK(measure(c.style, text) + c.tracking * gui::textGaps(text) <= c.textClip.right - c.textClip.left + 0.01f);
+            ++texts;
+        }
+        CHECK(texts == 2);
+        CHECK(audit::pairs(nullptr, atlas, "long list row", dl) == 0);
     }
 }

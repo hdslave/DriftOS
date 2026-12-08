@@ -119,12 +119,10 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     {
         constexpr float width = 44 * kPanelPixel;
         // Leave the period and neighbouring strokes distinct in the five-character stretch modes.
-        const float tracking = label.size() > 4 ? 0.25f * kPanelPixel : 0;
-        const float gaps = label.empty() ? 0 : static_cast<float>(label.size() - 1);
         const auto style = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::BodyStrong, TextStyleId::Body},
-                                    label, width - 6 * kPanelPixel - gaps * tracking);
+                                    label, width - 6 * kPanelPixel);
         dl.fill({x, chip.y, width, chip.h}, fill, 1);
-        dl.text(x + width / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, style, p.onAccent, label, tracking);
+        dl.text(x + width / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, style, p.onAccent, label);
         x += width + kPanelPixel;
     };
     homeLabel(s.typeBadge, strip);
@@ -157,9 +155,11 @@ int TrackTile::levelSegments(float db) noexcept
 }
 
 std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, TextStyleId style,
-                                           const TextMeasure& measure, char* out, std::size_t n)
+                                           const TextMeasure& measure, char* out, std::size_t n, float tracking)
 {
-    if (name.empty() || ! measure || measure(style, name) <= maxW)
+    if (maxW <= 0)
+        return {};
+    if (name.empty() || ! measure || spacedTextWidth(measure, style, name, tracking) <= maxW)
         return name;
     // Keep head and tail halves, drop characters from the middle until it fits (UTF-8 safe on code point bounds).
     std::size_t keep = n < 4 ? 0 : std::min(name.size(), n - 3);
@@ -176,7 +176,7 @@ std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, Te
         std::memcpy(out + head, "\xE2\x80\xA6", 3);
         std::memcpy(out + head + 3, name.data() + from, name.size() - from);
         const std::string_view v{out, head + 3 + name.size() - from};
-        if (measure(style, v) <= maxW)
+        if (spacedTextWidth(measure, style, v, tracking) <= maxW)
             return v;
     }
     std::size_t firstEnd = 0;
@@ -188,12 +188,13 @@ std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, Te
 void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, float width, TextStyleId style,
                          std::uint32_t ink, std::string_view name, float tracking)
 {
+    if (width <= 0 || name.empty())
+        return;
     if (ctx.scrollNames) // SCROLL NAMES: clipped to its room and scrolled, in every theme
     {
-        if (width <= 0)
-            return;
         int scrollPixels = 0;
-        const float distance = textW(ctx, style, name) - width;
+        const float advance = ctx.measure ? spacedTextWidth(ctx.measure, style, name, tracking) : textW(ctx, style, name);
+        const float distance = advance - width;
         const bool marquee = distance > 0 && ctx.trackTextWakeStep != nullptr;
         if (distance > 0 && (marquee || ctx.trackTextStep != 0))
         {
@@ -214,7 +215,8 @@ void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, f
         return;
     }
     char buf[96];
-    dl.text(x, y, Align::Left, style, ink, middleTruncate(name, width, style, ctx.measure, buf, sizeof buf), tracking);
+    const auto fitted = middleTruncate(name, width, style, ctx.measure, buf, sizeof buf, tracking);
+    dl.text(x, y, Align::Left, style, ink, fitted, tracking, {x, x + width});
 }
 
 void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTileModel& m)
@@ -306,17 +308,10 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             nameW -= w + 8;
         }
         const auto style = p.hdslave || sample ? TextStyleId::Value : TextStyleId::Title;
-        float tracking = 0;
-        if (stock && ! setting && s.typeBadge == "MIDI" && ctx.measure && name.size() > 1)
-        {
-            // Spend spare width on the name. The byte count also leaves enough room for multibyte characters.
-            const float spare = nameW - ctx.measure(style, name);
-            tracking = std::clamp(spare / static_cast<float>(name.size() - 1), 0.0f, 1.6f);
-        }
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
                                                    - (stockHome && ! sample ? 2 * kPanelPixel : 0);
-        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, name, tracking);
+        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, name);
     }
 
     if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row

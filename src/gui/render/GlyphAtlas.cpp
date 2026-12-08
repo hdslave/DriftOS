@@ -10,7 +10,8 @@ namespace gui
 namespace
 {
 constexpr std::uint32_t kLegacyFormat = 3;
-constexpr std::uint32_t kFormat = 4;
+constexpr std::uint32_t kClassicFormat = 4;
+constexpr std::uint32_t kFormat = 5;
 constexpr char kMagic[8] = {'S', 'X', 'A', 'T', 'L', 'A', 'S', '\0'};
 constexpr std::size_t kStyles = static_cast<std::size_t>(TextStyleId::Count);
 static_assert(std::is_trivially_copyable_v<GlyphAtlas::Glyph> && sizeof(GlyphAtlas::Glyph) == 20);
@@ -91,7 +92,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     float fileScale = 0;
     std::int32_t w = 0, h = 0;
     if (in.size() < 8 + 8 + 8 || ! get(magic, 8) || std::memcmp(magic, kMagic, 8) != 0 || ! get(&format, 4) ||
-        (format != kLegacyFormat && format != kFormat) || ! get(&endian, 4) || endian != 0x01020304u)
+        (format < kLegacyFormat || format > kFormat) || ! get(&endian, 4) || endian != 0x01020304u)
         return error = "atlas " + path + ": not an atlas of this format", false;
     std::uint64_t stored = 0;
     std::memcpy(&stored, in.data() + in.size() - 8, 8);
@@ -101,7 +102,8 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         return error = "atlas " + path + ": written for another scale", false;
     std::array<StyleMetrics, kStyles> metrics{};
     std::array<StyleGlyphs, kStyles> styles{};
-    const std::size_t styleCount = format == kFormat ? kStyles : kBaseTextStyles;
+    const bool classicStyles = format >= kClassicFormat;
+    const std::size_t styleCount = classicStyles ? kStyles : kBaseTextStyles;
     if (! get(&w, 4) || ! get(&h, 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
         ! get(metrics.data(), styleCount * sizeof(StyleMetrics)))
         return error = "atlas " + path + ": truncated", false;
@@ -122,6 +124,24 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         if (! std::is_sorted(st.symbols.begin(), st.symbols.end(),
                              [](const auto& a, const auto& b) { return a.first < b.first; }))
             return error = "atlas " + path + ": symbols not sorted", false;
+        if (format >= kFormat)
+        {
+            constexpr auto kPairCount = kKernLetters * kKernLetters;
+            std::uint32_t pairs = 0;
+            if (! get(&pairs, sizeof pairs) || pairs > kPairCount)
+                return error = "atlas " + path + ": invalid kerning table size", false;
+            if (pairs != 0)
+                st.kerning.resize(kPairCount);
+            for (std::uint32_t p = 0; p < pairs; ++p)
+            {
+                std::uint16_t index = 0;
+                std::int8_t adjustment = 0;
+                if (! get(&index, sizeof index) || ! get(&adjustment, sizeof adjustment) ||
+                    index >= kPairCount || adjustment == 0 || st.kerning[index] != 0)
+                    return error = "atlas " + path + ": invalid kerning pair", false;
+                st.kerning[index] = adjustment;
+            }
+        }
     }
     const auto count = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
     if (at + count + 8 != in.size())
@@ -139,7 +159,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     metrics_ = metrics;
     width_ = w;
     height_ = h;
-    hasClassicStyles_ = format == kFormat;
+    hasClassicStyles_ = classicStyles;
     scale_ = fileScale;
     key_ = key;
     path_ = path;
@@ -161,11 +181,15 @@ const GlyphAtlas::Glyph* GlyphAtlas::find(TextStyleId style, char32_t cp) const 
 float GlyphAtlas::measure(TextStyleId style, std::string_view utf8, float trackingPx) const noexcept
 {
     float w = 0;
+    char32_t previous = 0;
     for (std::size_t i = 0; i < utf8.size();)
     {
-        if (i != 0)
-            w += trackingPx;
-        w += find(style, nextCodepoint(utf8, i))->advance;
+        const bool first = i == 0;
+        const auto cp = nextCodepoint(utf8, i);
+        if (! first)
+            w += trackingPx + kerning(style, previous, cp);
+        w += find(style, cp)->advance;
+        previous = cp;
     }
     return w;
 }

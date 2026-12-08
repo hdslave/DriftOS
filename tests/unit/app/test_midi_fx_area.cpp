@@ -85,7 +85,7 @@ TEST_CASE("midi fx area: the view follows the track; the commands edit it, one u
     CHECK_FALSE(a.view().freezable);
     REQUIRE(a.cmd("midiFx.setType", 0, kPitch));
     CHECK_FALSE(a.cmd("midiFx.freeze"));
-    CHECK(a.view().freeze.why == "MIDI / AS-1 TRACKS ONLY");
+    CHECK(a.view().freeze.why == "MIDI / EXTERNAL SYNTH TRACKS ONLY");
 }
 
 TEST_CASE("midi fx area: FREEZE TO PATTERN reports, refuses, and replaces the shown pattern on request",

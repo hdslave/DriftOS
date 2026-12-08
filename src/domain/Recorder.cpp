@@ -207,8 +207,9 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     const auto& project = bus_.project();
     const auto scope = base::Scope::ofTrack(s, t);
     const auto& sc = project.scenes[static_cast<std::size_t>(scene)];
-    const auto type = sc.tracks[static_cast<std::size_t>(t.value())].type;
-    const bool mono = type == model::TrackType::As1;
+    const auto& track = sc.tracks[static_cast<std::size_t>(t.value())];
+    const auto type = track.type;
+    const bool mono = track.usesAs1();
     // The NOTE that replays the key as heard: the track's NOTE + the key's semitones (a live key is not transposed),
     // less the TRANSPOSE that playback adds to steps.
     const double heard = params::get(project, params::ParamId::MidiNote, scope).value_or(kDefaultNote) + e.semitones;

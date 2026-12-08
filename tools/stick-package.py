@@ -334,6 +334,8 @@ NOTICES = {
     "licenses/ABLETON-LINK-LICENSE.txt": "third_party/ableton-link/LICENSE.md",
     "licenses/ABLETON-LINK-GPL-2.0.txt": "third_party/ableton-link/GNU-GPL-v2.0.md",
     "licenses/ASIO-LICENSE.txt": "third_party/ableton-link/modules/asio-standalone/LICENSE_1_0.txt",
+    "licenses/MIDI-GUIDE-LICENSE.txt": "resources/midi-guide/LICENSE.txt",
+    "MIDI-GUIDE.txt": "resources/midi-guide/NOTICE.txt",
     "licenses/FDLIBM-LICENSE.txt": "licenses/FDLIBM-LICENSE.txt",
     "licenses/BOOTMENU-LICENSE.txt": "licenses/BOOTMENU-LICENSE.txt",
     "licenses/DEJAVU-LICENSE.txt": "resources/fonts/DEJAVU-LICENSE.txt",
@@ -376,6 +378,7 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
     for path, source in NOTICES.items():
         files[f"{docs}/{path}"] = ((ROOT / source).read_bytes(), 0o644)
 
+    files[f"{name}-data/{name}/MIDI/presets.tsv"] = ((ROOT / "resources/midi-guide/presets.tsv").read_bytes(), 0o644)
     files[f"{docs}/PLUGINS.txt"] = (add_plugins(files).encode(), 0o644)
     bootmenu = add_bootmenu(files, docs, ident)
 

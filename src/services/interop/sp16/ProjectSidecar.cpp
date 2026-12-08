@@ -117,6 +117,12 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         to.ampEnv.sustain = from.ampEnv.sustain;
         to.lfo.useAftertouchMappings = from.lfo.useAftertouchMappings;
     }
+    if (! from.midi.synthPreset.empty())
+    {
+        to.midi.synthPreset = from.midi.synthPreset;
+        if (from.type == model::TrackType::As1)
+            to.type = model::TrackType::As1; // the stock file represents other synth profiles as generic MIDI
+    }
     to.midi.padAftertouchMode = from.midi.padAftertouchMode;
     if (parts.midiMixer)
     {

@@ -20,7 +20,7 @@ void Toggle::draw(DrawList& dl, const UiContext& ctx, RectF r, const ToggleModel
         draw::toggleLamp(dl, p, slot, m.on, onColour, m.disabled);
     const auto style = controlLabelStyle(ctx, m.label, r.w);
     dl.text(r.x + r.w / 2, CapMid{(slot.bottom() + r.bottom()) / 2}, Align::Centre, style,
-            m.disabled ? p.text3 : p.text1, m.label, labelSpacing(ctx.measure, style, m.label, slot.w).tracking);
+            m.disabled ? p.text3 : p.text1, m.label);
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusS);
 }

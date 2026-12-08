@@ -581,7 +581,8 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
     }
     const auto* name = textCmd(dl, "MIDI CH.10");
     REQUIRE(name != nullptr);
-    CHECK(name->tracking > 0);
+    CHECK(name->style == gui::TextStyleId::ClassicTitle);
+    CHECK(name->tracking == 0);
 
     const std::string longName(120, 'W');
     fx.shell->state().tracks[9].name = longName;

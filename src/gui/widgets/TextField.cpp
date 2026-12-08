@@ -2,6 +2,7 @@
 
 #include "gui/theme/Theme.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace gui
@@ -9,6 +10,10 @@ namespace gui
 namespace tk = ::gui::tokens;
 namespace
 {
+constexpr auto kInputStyle = TextStyleId::Title;
+constexpr float kTracking = 1.0f; // extra room for the caret in editable text
+constexpr float kCaretWidth = 2.0f;
+
 bool continuation(char c) noexcept
 {
     return (static_cast<unsigned char>(c) & 0xC0u) == 0x80u;
@@ -106,6 +111,11 @@ void TextField::moveWord(int words) noexcept
     }
 }
 
+bool TextField::caretVisible(double nowMs) const noexcept
+{
+    return focused && ! selectAll_ && theme::blinkOn(nowMs - caretSinceMs, tk::motionBlinkSlowMs);
+}
+
 void TextField::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
@@ -113,25 +123,43 @@ void TextField::build(DrawList& dl, const UiContext& ctx) const
     dl.fill(r, p.surface1, tk::radiusS);
     const auto edge = invalid ? p.rec : (focused ? p.accent : p.borderStrong);
     dl.stroke(r, edge, focused || invalid ? 2.0f : 1.0f, tk::radiusS);
-    const float tx = r.x + tk::space[4], cy = r.y + r.h / 2;
+    const float x = r.x + tk::space[5], right = r.right() - tk::space[5], cy = r.y + r.h / 2;
+    const TextClip viewport {x, right};
     const auto t = text();
+    const auto prefix = t.substr(0, caret_);
+    float caretX = x + spacedTextWidth(ctx.measure, kInputStyle, prefix, kTracking);
+    if (! prefix.empty())
+    {
+        caretX += kTracking / 2;
+        if (caret_ < t.size() && ctx.measure)
+        {
+            // The inserted caret shares the boundary of the two glyphs, including their kerning.
+            std::size_t end = caret_;
+            nextCodepoint(t, end);
+            const float throughNext = ctx.measure(kInputStyle, t.substr(0, end));
+            caretX = x + throughNext - ctx.measure(kInputStyle, t.substr(caret_, end - caret_))
+                       + kTracking * (textGaps(prefix) + 0.5f);
+        }
+    }
+    // Move the whole run by device pixels so letters retain their spacing while scrolling.
+    const float scale = ctx.textScale;
+    const int scrollPixels = static_cast<int>(std::ceil(std::max(0.0f, caretX + kCaretWidth - right) * scale));
+    const float scroll = static_cast<float>(scrollPixels) / scale;
+    constexpr float kLineHeight = tk::title.line;
+
     if (t.empty())
-        dl.text(tx, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, placeholder);
+        dl.text(x + tk::space[2], CapMid{cy}, Align::Left, kInputStyle, p.text2, placeholder, kTracking, viewport);
     else
     {
         if (selectAll_ && ctx.measure)
-            dl.fill({tx - 2, r.y + 12, ctx.measure(TextStyleId::Body, t) + 4, r.h - 24}, p.accentWeak, 2);
-        dl.text(tx, CapMid{cy}, Align::Left, TextStyleId::Body, p.text1, t);
+        {
+            const float left = x - 2;
+            const float end = std::min(right, x - scroll + spacedTextWidth(ctx.measure, kInputStyle, t, kTracking) + 2);
+            dl.fill({left, cy - kLineHeight / 2 - 2, end - left, kLineHeight + 4}, p.accentWeak, 2);
+        }
+        dl.text(x, CapMid{cy}, Align::Left, kInputStyle, p.text1, t, kTracking, viewport, scrollPixels);
     }
-    if (! focused)
-        return;
-    const bool on = ctx.nowMs - caretSinceMs < tk::motionBlinkSlowMs / 2.0 ||
-                    theme::blinkOn(ctx.nowMs - caretSinceMs, tk::motionBlinkSlowMs);
-    if (on)
-    {
-        const float cx =
-            tx + (ctx.measure ? ctx.measure(TextStyleId::Body, t.substr(0, caret_)) : 0) + (t.empty() ? 0 : 3);
-        dl.fill({cx, r.y + 14, 2, r.h - 28}, p.accent);
-    }
+    if (caretVisible(ctx.nowMs))
+        dl.fill({caretX - scroll, cy - kLineHeight / 2, kCaretWidth, kLineHeight}, p.accent);
 }
 } // namespace gui

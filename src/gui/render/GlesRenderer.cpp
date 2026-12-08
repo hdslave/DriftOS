@@ -759,9 +759,13 @@ private:
                 if (clipped && ! visible(clipLeft, centreY - 2 * m.sizePx, clipRight, centreY + 2 * m.sizePx))
                     continue;
                 const float baseline = centreY + m.baselineBelowCentre();
+                char32_t previous = 0;
                 for (std::size_t i = 0; i < text.size();)
                 {
-                    const auto* g = atlas_.find(c.style, nextCodepoint(text, i));
+                    const auto cp = nextCodepoint(text, i);
+                    pen += atlas_.kerning(c.style, previous, cp);
+                    previous = cp;
+                    const auto* g = atlas_.find(c.style, cp);
                     if (g == nullptr)
                         continue;
                     if (g->w != 0)

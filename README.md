@@ -20,7 +20,7 @@ from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). 
 
 In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and a pale outline marks the other unmuted tracks.
 
-- Sixteen tracks: Sample, Thru (the audio input through the track's effects), MIDI and TORAIZ AS-1 tracks.
+- Sixteen tracks: Sample, Thru (the audio input through the track's effects), MIDI and External Synth tracks.
 - A step sequencer with parameter locks, retriggers, micro-offsets, swing and real-time recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.
@@ -84,21 +84,21 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
-- **MIDI mixer**. On MIDI and AS-1 tracks, the first three MIXER encoders send volume, pan and send over MIDI.
+- **MIDI mixer**. On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send over MIDI.
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
   active pitches. Mirrored DIN and USB output counts once. The note bar turns red after four seconds held while stopped.
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
-  solo. Muting a MIDI or AS-1 track in STOP SOUND mode ends its external notes immediately, as does soloing another
+  solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
   pairs. In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
   insert delay adapted to the bus.
 - **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
-  AS-1 track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
+  External Synth track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
   writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
-  rests while you move the control, so you hear what you play. On a MIDI or AS-1 track a PITCH BEND, AFTER TOUCH or CC
+  rests while you move the control, so you hear what you play. On a MIDI or External Synth track a PITCH BEND, AFTER TOUCH or CC
   row goes out with the track's triggers: a turn is heard at the next trigger, and the strip's moves on those rows only
   when the lane plays back. An M badge in the theme's accent marks anything with a lane in the current pattern: knob
   columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane is OFF and red while recording. Tap
@@ -136,7 +136,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **STEP PROBABILITY** from tristantinus's SP-16 APP, ported with the author's permission: each step can have a chance
   to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
   With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
-  track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, AS-1
+  track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, External Synth
   and PLUGIN tracks, and on a POLYMETER track's own steps. Every start rolls again. RENDER AUDIO rolls the same way on
   every render, so stems match the mix. Both values are saved in native projects and in a stock package's sidecar.
 - **Lock end modes** from tristantinus's SP-16 APP, ported with the author's permission: hold a step and tap a locked
@@ -151,8 +151,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
   the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track
   also clears its pattern mutes in that scene. Mute and solo show what actually plays.
-- **MIDI IN to MIDI and AS-1 tracks** from tristantinus's SP-16 APP, ported with the author's permission. A keyboard on
-  a MIDI or AS-1 track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
+- **MIDI IN to MIDI and External Synth tracks** from tristantinus's SP-16 APP, ported with the author's permission. A keyboard on
+  a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
   length you held them, and they follow QUANTIZE. A key whose NOTE would fall outside C0–B9 plays but is not recorded.
@@ -167,7 +167,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   under **CONTROLLERS**. In **UTILITY → MIDI → PROJECT SETTING (MIDI IN)** turn **NOTE/CC** on and set the track's
   **CHANNEL MAPPING** to the keyboard's channel: track 1 defaults to channel 1, track 2 to channel 2, and so on, and
   OFF stops it. The instrument decides how many voices sound. On such a channel notes 0–15 trigger no track and CC0 /
-  CC32 select no scene or pattern; a SAMPLE, MIDI or AS-1 track on the same channel still gets its own notes. A held
+  CC32 select no scene or pattern; a SAMPLE, MIDI or External Synth track on the same channel still gets its own notes. A held
   key keeps playing through a scene switch until you let go, and the sustain pedal is lifted on the instrument you
   leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
 - **Notes on PLUGIN tracks.** A PLUGIN track's steps play notes the way a MIDI track's do: NOTE, up to three more
@@ -177,13 +177,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   the loudest velocity and the length you held them; a pad played in SCALE pad mode is recorded with its note. The
   notes a MIDI file import writes on the track's steps play too. NOTE2–4 play on pads as well; a MIDI IN key plays
   alone.
-- **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, AS-1
+- **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, External Synth
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
   SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
-  current pattern's steps dry. FREEZE TO PATTERN (MIDI and AS-1 tracks) writes what the effects play into the next
+  current pattern's steps dry. FREEZE TO PATTERN (MIDI and External Synth tracks) writes what the effects play into the next
   empty pattern as steps and locks, and queues it. UNDO in its report restores both. With no empty pattern, or with
-  SHIFT held, it asks before replacing the shown pattern. Live MIDI IN keys on a MIDI or AS-1 track play through its
+  SHIFT held, it asks before replacing the shown pattern. Live MIDI IN keys on a MIDI or External Synth track play through its
   effects too; REC records the keys as you played them. MIDI FX are saved in native projects and in the sidecar of
   SP-16 projects, and SP-16 APP's MIDI FX load with its projects.
 - **TIME STRETCH GRAIN and WAVE** from tristantinus's SP-16 APP, ported with the author's permission. Set TIME STRETCH
@@ -266,7 +266,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   DESTINATION 2 and DEPTH 2.
 - **Envelope and aftertouch routing** lives under LFO → SETTING. Audio tracks have ENV DEST and AT DEST
   with independent bipolar depths. ENV DECAY sets a retriggered decay time or follows the sample amp envelope at AMP.
-  MIDI and AS-1 tracks offer live pad pressure under AT MODE (OFF, CHANNEL, or POLY).
+  MIDI and External Synth tracks offer live pad pressure under AT MODE (OFF, CHANNEL, or POLY).
 - **TRACK MENU MIXER** shows the track meter and puts VOLUME, PAN and SEND on the encoders. Tap the focused
   card to open MIXER.
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
@@ -283,10 +283,27 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FLAC and MP3** can be browsed, previewed, and loaded alongside WAV and AIFF. Stock package export converts
   these compressed samples to WAV.
 - **Ableton Link** is in UTILITY → SYNC. Select it for network tempo and phase, then enable start/stop sync if wanted.
+- **External Synth presets**. Set TRACK TYPE to EXTERNAL SYNTH, then choose SYNTH PRESET in TRACK MENU. The offline
+  catalog includes 473 device profiles sourced from MIDI Guide and Access Virus controller tables. New External
+  Synth tracks start with the dedicated TORAIZ AS-1 profile. Search for `Access Virus` to find the A, B, Classic,
+  C, Rack, Rack XL, Indigo, TI, TI2 and Snow families and their keyboard and limited editions. The Virus presets
+  use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
+  Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
+  narrow the results. The app uses a bundled search index and filters while you type. Turn the selector to browse, or
+  hold SHIFT while turning it to jump between manufacturers with the search field empty.
+  A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
+  bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
+  the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and
+  NRPN. Stock AS-1 tracks open with their existing mappings, monophonic notes, and bank/program behavior. Other synth
+  presets support chords and standard bank/program messages. The selected preset and addresses save with the track.
+
+  A possible future extension would let device profiles specify RPN, other MIDI 1.0 channel messages, and
+  manufacturer-specific SysEx parameter writes. Encode these on the MIDI writer thread, budget DIN traffic
+  alongside notes and clock, and measure CPU use and MIDI timing on the SP-16 under dense automation.
 - **MIDI CC3 and CC4** each have six assignable controls for 7-bit CC, 14-bit CC, or NRPN. Press the selector with
-  SHIFT or tap a focused card to configure it. Put [midi.guide](https://midi.guide) CSVs in `MIDI/Guides/<Maker>/`
-  in the app library or under `PIONEER DJ SAMPLER` on a stick. Pick INSTRUMENT GUIDE in the card's settings to
-  find the addresses by name.
+  SHIFT or tap a focused card to configure it. INSTRUMENT GUIDE searches the bundled device profiles and assigns one
+  control at a time. For custom [midi.guide](https://midi.guide) CSVs, choose LIBRARY / USB GUIDES and place the files in
+  `MIDI/Guides/<Maker>/` in the app library or under `PIONEER DJ SAMPLER` on a stick.
 - **Drum Maps** are available in MIDI SET SCALE. MAP lists GM and device trigger CSVs in the MIDI guide folders.
   The project keeps each pad's note and sound name. Choose a pad with encoder 1 or touch, then set its MIDI note
   with encoder 3. In SCALE pad mode it plays the assigned note.

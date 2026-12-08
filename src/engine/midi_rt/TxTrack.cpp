@@ -26,6 +26,7 @@ constexpr int kNoteMax = 119, kValueMax = 127, kBendMin = -8192, kBendMax = 8191
 TxTrack txTrackOf(const model::MidiTrack& m) noexcept
 {
     TxTrack t;
+    t.as1Profile = model::isAs1SynthPreset(m.synthPreset);
     t.notes[0] = clampTo<std::int16_t>(m.notes[0], 0, kNoteMax);
     for (std::size_t i = 1; i < t.notes.size(); ++i)
         t.notes[i] = clampTo<std::int16_t>(m.notes[i], -kValueMax, kValueMax);

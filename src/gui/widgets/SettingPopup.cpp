@@ -5,6 +5,7 @@
 #include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 
@@ -47,8 +48,9 @@ void SettingPopup::push()
     auto& r = req_.rows[static_cast<std::size_t>(focus_)];
     if (r.disabled)
         return;
-    if (r.action) // an action row runs at once
+    if (r.action)
     {
+        closed = r.closeOnAction;
         if (req_.onCommit)
             req_.onCommit(focus_, r.current, r.value);
         return;
@@ -159,14 +161,15 @@ bool SettingPopup::handle(const hal::ControlEvent& e, UiContext&)
         const int r = static_cast<int>((y - b.y - L::popupTitleH) / L::rowH);
         if (r < 0 || r >= static_cast<int>(req_.rows.size()) || req_.rows[static_cast<std::size_t>(r)].disabled)
             return true;
-        if (r != focus_)
+        const bool wasFocused = r == focus_;
+        if (! wasFocused)
         {
             if (editing_)
                 back();
             focus_ = r;
         }
-        else if (x >= b.x + b.w / 2)
-            push(); // focused value cell → enter / confirm
+        if (req_.rows[static_cast<std::size_t>(r)].action || (wasFocused && x >= b.x + b.w / 2))
+            push(); // action row or focused value cell
         return true;
     }
     return false;
@@ -233,8 +236,13 @@ void SettingPopup::build(DrawList& dl, const UiContext& ctx) const
         if (f) // focused value cell: a second accent-weak layer, the value in text-1 and a › (kit_track setting_popup)
         {
             dl.fill({b.x + half, rr.y, half, L::rowH}, p.accentWeak);
-            dl.text(b.x + half + tk::space[5], CapMid{rr.y + L::rowH / 2}, Align::Left,
-                    editing_ ? TextStyleId::BodyStrong : TextStyleId::Body, p.text1, valueText(r, buf, sizeof buf));
+            const float x = b.x + half + tk::space[5];
+            const float right = b.right() - (editing_ ? 76.0f : 48.0f);
+            const auto style = editing_ ? TextStyleId::BodyStrong : TextStyleId::Body;
+            char fitted[96];
+            const auto value = TrackTile::middleTruncate(valueText(r, buf, sizeof buf), right - x, style, ctx.measure,
+                                                         fitted, sizeof fitted);
+            dl.text(x, CapMid{rr.y + L::rowH / 2}, Align::Left, style, p.text1, value, 0, {x, right});
             if (editing_)
             {
                 dl.stroke({b.x + half + 2, rr.y + 2, half - 4, L::rowH - 4}, p.accent, tk::borderFocus, tk::radiusXs);

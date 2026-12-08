@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/theme/Draw.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <utility>
@@ -14,7 +15,7 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr int kMaxLines = 9; // FREEZE TO PATTERN's longest report; 9 rows fit the canvas
-constexpr float kTextX = 72; // the title's and the lines' left edge
+constexpr float kTextX = 72, kBodyTop = 88, kLinePitch = 26;
 
 // `line` broken at spaces into lines no wider than `width` (a word wider than that stays whole).
 std::vector<std::string> wrap(const std::string& line, float width, const TextMeasure& measure)
@@ -63,7 +64,7 @@ Message::Message(MessageRequest request, const TextMeasure& measure)
 
 RectF Message::bounds() const noexcept
 {
-    const float h = 72 + 20 * static_cast<float>(req_.lines.size()) + 24 + L::buttonH + 24;
+    const float h = 80 + kLinePitch * static_cast<float>(req_.lines.size()) + 24 + L::buttonH + 24;
     return place(L::centred(L::popupW, h));
 }
 
@@ -172,13 +173,21 @@ void Message::build(DrawList& dl, const UiContext& ctx) const
     const auto fits = [&](TextStyleId style, std::string_view text, float inset)
     { return p.hdslave && ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
     const auto titleStyle = fits(TextStyleId::Value, req_.title, 72) ? TextStyleId::Value : TextStyleId::Title;
-    dl.text(b.x + kTextX, b.y + 36, Align::Left, titleStyle, p.text1, req_.title);
+    char fitted[192];
+    const auto title = TrackTile::middleTruncate(req_.title, b.w - kTextX - margin, titleStyle,
+                                                ctx.measure, fitted, sizeof fitted);
+    dl.text(b.x + kTextX, CapMid{b.y + 36}, Align::Left, titleStyle, p.text1, title);
     // Use a single size throughout the paragraph, including messages with long filenames.
     const bool largeBody = std::all_of(req_.lines.begin(), req_.lines.end(),
                                        [&](const auto& line) { return fits(TextStyleId::ValueS, line, bodyInset); });
+    const auto bodyStyle = largeBody ? TextStyleId::ValueS : TextStyleId::Body;
+    const float bodyWidth = b.w - bodyInset - margin;
     for (std::size_t i = 0; i < req_.lines.size(); ++i)
-        dl.text(b.x + bodyInset, b.y + 80 + 20 * static_cast<float>(i), Align::Left,
-                largeBody ? TextStyleId::ValueS : TextStyleId::Body, p.text2, req_.lines[i]);
+    {
+        const auto line = TrackTile::middleTruncate(req_.lines[i], bodyWidth, bodyStyle, ctx.measure, fitted, sizeof fitted);
+        dl.text(b.x + bodyInset, CapMid{b.y + kBodyTop + kLinePitch * static_cast<float>(i)}, Align::Left,
+                bodyStyle, p.text2, line);
+    }
     if (p.hdslave)
     {
         const float footerY = buttonRect(0, ctx.measure).y - tk::space[3];

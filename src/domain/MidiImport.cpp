@@ -262,11 +262,12 @@ base::Result<MidiImportStats> importMidiFile(edit::CommandBus& bus, std::span<co
         track < 0 || track >= base::kTracks)
         return R::failure("Select an import destination first");
     const auto& dest = bus.project().scenes[static_cast<std::size_t>(scene)];
-    const auto type = dest.tracks[static_cast<std::size_t>(track)].type;
+    const auto& target = dest.tracks[static_cast<std::size_t>(track)];
+    const auto type = target.type;
     const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1 || type == model::TrackType::Plugin;
-    const bool polyphonic = midi && type != model::TrackType::As1;
+    const bool polyphonic = midi && ! target.usesAs1();
     if (! midi && type != model::TrackType::Sample)
-        return R::failure("Select a sample, MIDI, AS-1, or plug-in track");
+        return R::failure("Select a sample, MIDI, External Synth, or plug-in track");
     auto parsed = readSong(bytes);
     if (! parsed)
         return parsed.error();

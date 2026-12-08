@@ -104,7 +104,7 @@ struct MotionPart
             const bool midiKey = spec->key.substr(0, 5) == "midi.";
             const bool chordNote = s >= static_cast<int>(model::LockSlot::Note2) &&
                                    s <= static_cast<int>(model::LockSlot::Note4);
-            if (midiKey != midi || (chordNote && track.type == model::TrackType::As1))
+            if (midiKey != midi || (chordNote && track.usesAs1()))
                 continue;
             if (spec->group == "GRAIN" && ! grain && ! view.lane(s)) // the GRAIN knobs: on GRAIN tracks (or recorded)
                 continue;

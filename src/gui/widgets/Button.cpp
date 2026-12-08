@@ -13,7 +13,7 @@ TextStyleId controlLabelStyle(const UiContext& ctx, std::string_view legend, flo
 {
     const float room = keyWidth - 2 * tk::space[3];
     if (ctx.palette.classic && ! ctx.palette.hdslave)
-        return fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, legend, room);
+        return fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, legend, room);
     if (! ctx.palette.hdslave || ! ctx.measure)
         return TextStyleId::Label;
     for (const auto style : {TextStyleId::ValueS, TextStyleId::Body})
@@ -36,14 +36,21 @@ void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel
                                            : (m.style == ButtonStyle::Destructive ? p.rec : p.text1));
     const float room = r.w - 2 * tk::space[3];
     const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    auto style = controlLabelStyle(ctx, m.label, r.w);
+    if (! m.line2.empty())
+    {
+        const auto second = controlLabelStyle(ctx, m.line2, r.w);
+        if (theme::textStyle(second).size < theme::textStyle(style).size)
+            style = second;
+    }
     const auto line = [&](float y, std::string_view text)
     {
-        const auto style = controlLabelStyle(ctx, text, r.w);
         char clipped[96];
         text = TrackTile::middleTruncate(text, room, style, ctx.measure, clipped, sizeof clipped);
-        dl.text(cx, CapMid{y}, Align::Centre, style, ink, text, labelSpacing(ctx.measure, style, text, room).tracking);
+        dl.text(cx, CapMid{y}, Align::Centre, style, ink, text);
     };
-    const float offset = m.line2.empty() ? 0.0f : (p.hdslave ? 12.0f : 10.0f);
+    const float lineHeight = std::clamp(theme::textStyle(style).line, 20.0f, std::max(20.0f, r.h - 20));
+    const float offset = m.line2.empty() ? 0.0f : lineHeight / 2;
     line(cy - offset, m.label);
     if (! m.line2.empty())
         line(cy + offset, m.line2);

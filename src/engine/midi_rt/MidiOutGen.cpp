@@ -145,7 +145,7 @@ void MidiStage::sendBankProgram(int scene, std::uint16_t mask, std::uint32_t por
         const auto ch = static_cast<std::size_t>(outChannel_[ti] - 1);
         const auto bit = 1u << ch;
         const auto& tx = tracks_[static_cast<std::size_t>(scene)][ti];
-        const bool as1 = engine_->router().settings(scene, t).type == model::TrackType::As1;
+        const bool as1 = tx.as1Profile && engine_->router().settings(scene, t).type == model::TrackType::As1;
         const auto& profile = as1 ? kAs1Tx : kGenericTx;
         // One synth channel can hold one program. Avoid intermediate AS-1 recalls on automatic changes.
         const bool automaticAs1 = as1 && recall && !force;
@@ -416,7 +416,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
 MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept
 {
     const auto& s = tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(e.track & kTracksMask)];
-    const bool mono = engine_ != nullptr && engine_->router().settings(scene, e.track).type == model::TrackType::As1;
+    const bool mono = s.as1Profile && engine_ != nullptr &&
+                      engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
     const int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
@@ -686,7 +687,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
-        for (const int note : pitchesOf(e, tx, settings.type == model::TrackType::As1))
+        for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)
                 keys[static_cast<std::size_t>(note / kKeysPerWord)] |= std::uint64_t {1} << (note % kKeysPerWord);
     }

@@ -68,7 +68,7 @@ inline int trackMode(ScreenHost& host, int track) noexcept
             return t < 5 ? kFromType[t] : 0;
     }
     const auto badge = host.state().tracks[static_cast<std::size_t>((track - 1) & (base::kTracks - 1))].typeBadge;
-    return badge == "MIDI" ? 1 : badge == "THRU" ? 2 : badge == "AS-1" ? 3 : badge == "PLUG" ? 4 : 0;
+    return badge == "MIDI" ? 1 : badge == "THRU" ? 2 : (badge == "SYNTH" || badge == "AS-1") ? 3 : badge == "PLUG" ? 4 : 0;
 }
 
 // MOTION RECORD's M badge over several of a track's parameters (a mixer strip's VOLUME / PAN / SEND): the first

@@ -48,6 +48,8 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/MidiCcStrip.h"
+#include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/mixer/MidiMix.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
@@ -86,6 +88,7 @@ constexpr RectF midiFxTile(int slot) noexcept
 {
     return {616 + 208 * static_cast<float>(slot), 448, 200, 88};
 }
+constexpr RectF kSynthPreset {156, 168, 284, 32};
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
@@ -106,8 +109,7 @@ constexpr StripSpec kAmpStrip {
     .shiftColumns = {"", "", "env.decay", "env.sustain", "lfo.envelopeDecay", "lfo.envelopeDepth"},
     .shiftTab = "AMP ENVELOPE SHIFT"};
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
-    kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}},
-    kCc3Strip {"CC3", {}}, kCc4Strip {"CC4", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+    kNoteStrip {"NOTE", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
     // The MIDI track's BANK SELECT / PROG CHANGE values (midi.*)
@@ -165,10 +167,10 @@ constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
 constexpr Card kMidiMixer {"mixer", "MIDI MIXER", Thumb::Mixer, "mixer", &kMidiMixStrip};
 constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
 constexpr Card kNote {"note", "NOTE", Thumb::Keys, "track.note", &kNoteStrip};
-constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &kCc1Strip, false, 1};
-constexpr Card kCc2 {"cc2", "CC2", Thumb::Port, "track.cc2", &kCc2Strip, false, 2};
-constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &kCc3Strip, false, 3};
-constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &kCc4Strip, false, 4};
+constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &MidiCcStrip::page(1), false, 1};
+constexpr Card kCc2 {"cc2", "CC2", Thumb::Port, "track.cc2", &MidiCcStrip::page(2), false, 2};
+constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &MidiCcStrip::page(3), false, 3};
+constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &MidiCcStrip::page(4), false, 4};
 constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Keys, "track.plugin", &kPluginStrip};
 
 // By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4).
@@ -221,7 +223,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "OPEN UI", "track.plugin", {}, &kPluginStrip}},
      2},
 };
-constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "AS-1", "PLUG"};
+constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "SYNTH", "PLUG"};
 constexpr int modeIndex(int mode) noexcept
 {
     return mode >= 0 && mode < kModes ? mode : 0;
@@ -235,18 +237,19 @@ constexpr int kAs1Programs = 99;
 // Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, the MUTE MODE button and the name row. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1;
-constexpr int kMidiFx0 = kNameItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
-constexpr int kFocusOrder[] = {kMuteItem, kNameItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
+constexpr int kSynthItem = kNameItem + 1, kMidiFx0 = kSynthItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
+constexpr int kFocusOrder[] = {kMuteItem, kNameItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
                                kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
 public:
-    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host)
+    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host), ccStrip_(a.host)
     {
         if (host_ != nullptr)
         {
             mode_ = trackMode(*host_, host_->state().selectedTrack);
+            as1_ = mode_ == 3 && usesAs1(*host_);
             focus_ = s_returnFocus >= 0 && focusable(s_returnFocus) ? s_returnFocus : chain().openFocus;
             s_returnFocus = -1;
             boundFocus_ = -2;
@@ -262,15 +265,20 @@ public:
         const auto& p = ctx.palette;
         const int t = h.state().selectedTrack;
         const int mode = trackMode(h, t);
-        if (mode != mode_)
+        const bool as1 = mode == 3 && usesAs1(h);
+        if (mode != mode_ || as1 != as1_)
         {
+            const bool modeChanged = mode != mode_;
             mode_ = mode;
-            focus_ = chain().openFocus;
+            as1_ = as1;
+            if (modeChanged)
+                focus_ = chain().openFocus;
             boundFocus_ = -2;
         }
         if (const auto* v = mode_ == kPluginMode ? h.viewAs<PluginPageView>("plugin.page") : nullptr)
             pluginChanges_ = v->changes; // drawn with these values (the strip too, whatever holds the focus)
         bindFocused();
+        ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
         dl.fill({16, 152, 1248, 456}, p.classic ? p.bg : p.surface1, p.classic ? 2 : tk::radiusM);
         dl.stroke({16, 152, 1248, 456}, colour, tk::borderTrackFrame, p.classic ? 2 : tk::radiusM);
@@ -326,7 +334,9 @@ public:
     {
         if (midiFxKnobs_.stripColumn(c))
             return;
-        if (boundStrip_ == &kMidiMixStrip)
+        if (const int page = focusedCcPage(); page > 0)
+            ccStrip_.column(page, column0, c, ccNames_, true);
+        else if (boundStrip_ == &kMidiMixStrip)
             midiMixReadout(*host_, column0, c, mixLabels_);
         else
             knobs_.stripColumn(column0, c);
@@ -335,6 +345,8 @@ public:
     {
         if (midiFxKnobs_.stripTurn(spec, detents, fine))
             return true;
+        if (const int page = focusedCcPage(); page > 0)
+            return ccStrip_.turn(page, column0, detents, fine);
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
     }
 
@@ -360,7 +372,7 @@ public:
             if (focusable(i) && contains(itemRect(i), x, y))
             {
                 // The MOTION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem;
+                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem;
                 if (toggleBypass(i))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -386,7 +398,14 @@ private:
                    : std::string_view {};
     }
 
-    const Chain& chain() const noexcept { return kChains[modeIndex(mode_)]; }
+    int focusedCcPage() const noexcept
+    {
+        return boundFocus_ >= kCard0 && boundFocus_ < kSeqItem
+                   ? chain().cards[static_cast<std::size_t>(boundFocus_ - kCard0)].port
+                   : 0;
+    }
+
+    const Chain& chain() const noexcept { return kChains[mode_ == 3 && ! as1_ ? 1 : modeIndex(mode_)]; }
     UiState& state() const noexcept { return host_->state(); }
     bool compactCards() const noexcept { return ! chain().cards.back().id.empty(); }
     int cardCount() const noexcept { return compactCards() ? kCards : kCards - 1; }
@@ -406,6 +425,7 @@ private:
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
                : i == kNameItem   ? kNameHit
+               : i == kSynthItem  ? kSynthPreset
                                   : ModuleCard::rect(i - kCard0, compactCards());
     }
     bool focusable(int i) const noexcept
@@ -415,6 +435,8 @@ private:
             return false;
         if (i == kMuteItem || i == kNameItem)
             return true;
+        if (i == kSynthItem)
+            return mode_ == 3;
         if (i >= kMidiFx0)
             return midiFx() != nullptr;
         if (i < kCard0)
@@ -467,6 +489,8 @@ private:
             return &kMuteModeStrip;
         if (i == kNameItem)
             return &kNameStrip;
+        if (i == kSynthItem)
+            return nullptr;
         if (i >= kMidiFx0)
             return midiFxKnobs_.strip(i - kMidiFx0);
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
@@ -603,6 +627,11 @@ private:
         if (i == kNameItem)
         {
             askName();
+            return;
+        }
+        if (i == kSynthItem)
+        {
+            host_->command({kSynthPresetCommand});
             return;
         }
         if (i >= kMidiFx0) // the MIDI FX page on this slot
@@ -872,6 +901,22 @@ private:
             for (int k = 0; k < 2; ++k)
                 dl.fill({x, 174 + 12.0f * static_cast<float>(k), w, 6}, p.surface3, 3);
             dl.text(x + w + 8, 183, Align::Left, TextStyleId::Caption, p.text3, "IN");
+        }
+        if (mode_ == 3)
+        {
+            const auto* v = host_->viewAs<SynthPresetView>(kSynthPresetView);
+            const auto name = v != nullptr ? v->name : std::string_view("TORAIZ AS-1");
+            constexpr std::string_view label = "SYNTH PRESET";
+            const auto roomForName = kSynthPreset.w - textW(label) - 36;
+            char nameBuffer[128];
+            const auto shortName = TrackTile::middleTruncate(name, roomForName, TextStyleId::Caption, ctx.measure,
+                                                           nameBuffer, sizeof nameBuffer);
+            const bool focused = focus_ == kSynthItem;
+            draw::controlFace(dl, p, kSynthPreset, p.surface2, tk::radiusS, focused);
+            dl.text(kSynthPreset.x + 10, CapMid{184}, Align::Left, TextStyleId::Caption, p.text2, label);
+            dl.text(kSynthPreset.x + kSynthPreset.w - 14, CapMid{184}, Align::Right, TextStyleId::Caption, p.text1, shortName);
+            if (focused)
+                draw::focusRing(dl, p, kSynthPreset, tk::radiusS);
         }
         muteModeButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
@@ -1260,6 +1305,9 @@ private:
     ScreenHost* host_;
     PluginKnobs knobs_;
     MidiFxKnobs midiFxKnobs_;
+    MidiCcStrip ccStrip_;
+    mutable const SynthCcNames* ccNames_ = nullptr;
+    mutable bool as1_ = false;
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
     mutable std::uint32_t boundFx_ = 0;
     mutable const StripSpec* boundPlugin_ = nullptr;

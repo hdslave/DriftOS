@@ -67,17 +67,19 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float fineWidth = fineFlag && ctx.measure ? ctx.measure(TextStyleId::Caption, "FINE") + 6 : 0;
     const float captionInset = std::max(24.0f, 8 + fineWidth + (c.locked ? 24.0f : 0.0f));
     const float captionRoom = 2 * (halfRoom - captionInset);
-    const auto captionStyle = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
+    const auto captionStyle = p.classic
+        ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
+        : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
     char labelBuf[96];
     const auto label = TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
-    const auto spacing = labelSpacing(ctx.measure, captionStyle, label, captionRoom);
+    const float labelWidth = ctx.measure ? ctx.measure(captionStyle, label) : 0;
     constexpr float captionY = L::columnCaptionY;
     if (s.lockable && ! p.classic)
-        dl.fill({cx - spacing.width / 2 - 13, captionY - 3, 6, 6}, p.mod, 3);
+        dl.fill({cx - labelWidth / 2 - 13, captionY - 3, 6, 6}, p.mod, 3);
     const auto captionInk = p.classic && s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
-    dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, grey ? p.text3 : captionInk, label, spacing.tracking);
+    dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, grey ? p.text3 : captionInk, label);
     if (c.locked)
-        glyph::draw(dl, glyph::Kind::Lock, cx + spacing.width / 2 + 6, captionY - 6, 12, p.mod);
+        glyph::draw(dl, glyph::Kind::Lock, cx + labelWidth / 2 + 6, captionY - 6, 12, p.mod);
     if (fineFlag)
         dl.text(cx + halfRoom - 8, CapMid{captionY}, Align::Right, TextStyleId::Caption, p.accent, "FINE");
 

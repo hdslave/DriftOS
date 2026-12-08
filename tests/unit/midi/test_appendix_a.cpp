@@ -1659,6 +1659,34 @@ TEST_CASE("A congested AS-1 port retries the entire program without recalling th
     CHECK(r.sent(0xc0, 1).empty());
 }
 
+TEST_CASE("external synth preset uses chords and skips the AS-1 bank preamble", "[midi-guide]")
+{
+    Rig r;
+    model::MidiTrack setup;
+    setup.synthPreset = "KORG/minilogue xd";
+    r.midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
+    setup.notes[1] = 7;
+    setup.bankLsb = 2;
+    setup.cc1[0] = {16, 40, true, {}};
+    midiTrack(r, 0, engine::midi_rt::txTrackOf(setup), TrackType::As1);
+    r.blocks(1);
+    const auto bank = r.sent(0xB0);
+    REQUIRE(bank.size() == 2);
+    CHECK(bank[0].bytes[1] == 0);
+    CHECK(bank[1].bytes[1] == 32);
+    CHECK(bank[1].bytes[2] == 2);
+    r.press(0, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    const auto notes = r.sent(0x90);
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].bytes[1] == 60);
+    CHECK(notes[1].bytes[1] == 67);
+    const auto cc = r.sent(0xB0);
+    REQUIRE(cc.size() == 3);
+    CHECK(cc.back().bytes[1] == 16);
+    CHECK(cc.back().bytes[2] == 40);
+}
+
 TEST_CASE("A.4 Clock: 24 PPQN; FA from top; F2 + FB resume; FC stop; regenerated when slaved")
 {
     Rig r;

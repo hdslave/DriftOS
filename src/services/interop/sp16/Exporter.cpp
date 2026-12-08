@@ -461,11 +461,13 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         c2.active[k] = m.cc2[k].active;
     }
     auto& o = out.midiOther ? *out.midiOther : out.midiOther.emplace();
+    if (in.type == TrackType::As1 && ! in.usesAs1())
+        c.lost(path + kArrow + "Synth preset", m.synthPreset, "MIDI", "the preset name and CC3/CC4 use the project sidecar", As);
     o.bankMsb = m.bankMsb;
     o.bankLsb = m.bankLsb;
     o.program = m.program;
     auto& mm = out.midiMode ? *out.midiMode : out.midiMode.emplace();
-    mm.mode = in.type == TrackType::As1 ? 1 : in.type == TrackType::Midi ? 0 : -1;
+    mm.mode = in.usesAs1() ? 1 : isMidi(in.type) ? 0 : -1;
 }
 
 // ── patterns ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -939,7 +941,12 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
                 case model::TrackType::Sample: ++n.sampleTracks; break;
                 case model::TrackType::Thru: ++n.thruTracks; break;
                 case model::TrackType::Midi: ++n.midiTracks; break;
-                case model::TrackType::As1: ++n.as1Tracks; break;
+                case model::TrackType::As1:
+                    if (tr.usesAs1())
+                        ++n.as1Tracks;
+                    else
+                        ++n.midiTracks;
+                    break;
                 default: break;
             }
             if (! tr.playback.sample.empty())

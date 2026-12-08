@@ -2,10 +2,13 @@
 
 #include "base/Limits.h"
 #include "gui/core/Layout.h"
+#include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
 #include "gui/widgets/Scrollbar.h"
+#include "gui/widgets/SoftwareKeyboard.h"
+#include "gui/widgets/TextField.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +21,10 @@ namespace
 namespace L = layout;
 namespace tk = ::gui::tokens;
 using Kind = hal::ControlEvent::Kind;
+constexpr float kSearchPanelX = 192, kSearchPanelY = 80, kSearchPanelW = 896;
+constexpr float kSearchHeader = 68;
+constexpr RectF kSearchField {kSearchPanelX + 16, kSearchPanelY + L::popupTitleH + 8, kSearchPanelW - 32, 52};
+constexpr int kTypingRows = 7, kBrowsingRows = 10;
 
 // TrackChip, inline variant (components/visuals.md): 32 × 24, radius 4, track-colour fill, body-strong number in
 // on-accent; an empty track uses the colour's dim variant (number in text-1), a muted one gets a 10 lpx corner mark.
@@ -35,54 +42,137 @@ void drawChip(DrawList& dl, const UiContext& ctx, float x, float y, const ListCh
 }
 } // namespace
 
+struct ListPopup::Search
+{
+    TextField field {kSearchField};
+    SoftwareKeyboard keyboard;
+    std::vector<int> matches;
+    bool keyboardOpen = true;
+    bool drawnCaret = false;
+    int drawnPress = -1;
+};
+
 ListPopup::ListPopup(ListRequest request) : PopupWidget(PopupSpec::Kind::List), req_(std::move(request))
 {
-    std::string_view group{};
+    if (req_.search)
+    {
+        search_ = std::make_unique<Search>();
+        search_->field.placeholder = "Manufacturer or device";
+        search_->keyboard.doneLabel = "RESULTS";
+        search_->matches.reserve(req_.items.size());
+    }
+    buildBrowseRows();
+}
+
+ListPopup::~ListPopup() = default;
+
+void ListPopup::buildBrowseRows()
+{
+    std::string_view group;
+    rows_.reserve(req_.items.size());
     for (int i = 0; i < static_cast<int>(req_.items.size()); ++i)
     {
         const auto& it = req_.items[static_cast<std::size_t>(i)];
         if (req_.grouped && it.group != group && ! it.group.empty())
             rows_.push_back({-1, it.group});
         group = it.group;
+        if (it.enabled && (browseFocus_ < 0 || i == req_.current))
+            browseFocus_ = static_cast<int>(rows_.size());
         rows_.push_back({i, it.label});
     }
-    for (int r = 0; r < rowCount(); ++r)
-        if (rows_[static_cast<std::size_t>(r)].item == req_.current && req_.current >= 0)
-            focus_ = r;
-    if (focus_ < 0 || ! focusable(focus_))
-        for (int r = 0; r < rowCount() && focus_ < 0; ++r)
-            if (focusable(r))
-                focus_ = r;
+    focus_ = browseFocus_;
     scrollToFocus();
+}
+
+bool ListPopup::filtered() const noexcept
+{
+    return search_ && ! search_->field.text().empty();
+}
+
+int ListPopup::rowCount() const noexcept
+{
+    return static_cast<int>(filtered() ? search_->matches.size() : rows_.size());
+}
+
+ListPopup::Row ListPopup::row(int index) const noexcept
+{
+    const auto i = static_cast<std::size_t>(index);
+    if (! filtered())
+        return rows_[i];
+    const int item = search_->matches[i];
+    return {item, req_.items[static_cast<std::size_t>(item)].label};
+}
+
+int ListPopup::visibleRows() const noexcept
+{
+    return search_ ? (search_->keyboardOpen ? kTypingRows : kBrowsingRows) : L::listVisibleRows;
+}
+
+float ListPopup::rowsTop() const noexcept
+{
+    return L::popupTitleH + (search_ ? kSearchHeader : 0);
+}
+
+bool ListPopup::coversStrip() const
+{
+    return search_ && search_->keyboardOpen;
+}
+
+bool ListPopup::dirty(double nowMs) const
+{
+    return search_ && (search_->drawnCaret != search_->field.caretVisible(nowMs) ||
+        (search_->keyboardOpen && search_->drawnPress != search_->keyboard.highlightedKey(nowMs)));
+}
+
+void ListPopup::updateSearch()
+{
+    first_ = 0;
+    if (filtered())
+    {
+        req_.search(search_->field.text(), search_->matches);
+        focus_ = 0;
+        while (focus_ < rowCount() && ! focusable(focus_))
+            ++focus_;
+        if (focus_ == rowCount())
+            focus_ = -1;
+    }
+    else
+        focus_ = browseFocus_;
+    scrollToFocus();
+    if (host != nullptr)
+        host->requestRedraw();
 }
 
 bool ListPopup::focusable(int r) const noexcept
 {
     if (r < 0 || r >= rowCount())
         return false;
-    const auto item = rows_[static_cast<std::size_t>(r)].item;
+    const auto item = row(r).item;
     return item >= 0 && req_.items[static_cast<std::size_t>(item)].enabled;
 }
 
 int ListPopup::focusedItem() const noexcept
 {
-    return focus_ >= 0 ? rows_[static_cast<std::size_t>(focus_)].item : -1;
+    return focus_ >= 0 ? row(focus_).item : -1;
 }
 
 RectF ListPopup::bounds() const noexcept
 {
-    const int n = std::min(rowCount(), L::listVisibleRows);
-    return place(L::centred(L::popupW, L::popupTitleH + L::rowH * static_cast<float>(n)));
+    if (search_)
+        return place({kSearchPanelX, kSearchPanelY, kSearchPanelW, rowsTop() + L::rowH * static_cast<float>(visibleRows())});
+    const int n = std::min(rowCount(), visibleRows());
+    return place(L::centred(L::popupW, rowsTop() + L::rowH * static_cast<float>(n)));
 }
 
 void ListPopup::scrollToFocus()
 {
-    const int visible = L::listVisibleRows;
+    const int visible = visibleRows();
     if (rowCount() <= visible || focus_ < 0)
     {
         first_ = 0;
         return;
     }
+    first_ = std::min(first_, rowCount() - visible);
     // One row of context above and below the focus (UID-170).
     if (focus_ - 1 < first_)
         first_ = std::max(0, focus_ - 1);
@@ -100,7 +190,7 @@ void ListPopup::moveFocus(int detents, bool byGroup)
         if (byGroup) // next / previous group header, then the first focusable row below it
         {
             auto header = [&](int row)
-            { return row >= 0 && row < rowCount() && rows_[static_cast<std::size_t>(row)].item < 0; };
+            { return row >= 0 && row < rowCount() && this->row(row).item < 0; };
             int h = -1;
             if (dir > 0)
             {
@@ -168,18 +258,61 @@ void ListPopup::cancel()
 int ListPopup::rowAt(float x, float y) const noexcept
 {
     const auto b = bounds();
-    if (x < b.x || x >= b.x + b.w || y < b.y + L::popupTitleH || y >= b.y + b.h)
+    if (x < b.x || x >= b.x + b.w || y < b.y + rowsTop() || y >= b.y + b.h)
         return -1;
-    const int r = first_ + static_cast<int>((y - b.y - L::popupTitleH) / L::rowH);
+    const int r = first_ + static_cast<int>((y - b.y - rowsTop()) / L::rowH);
     return r < rowCount() ? r : -1;
 }
 
-bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
+bool ListPopup::searchTouch(float x, float y, UiContext& ctx)
+{
+    if (contains(place(kSearchField), x, y))
+    {
+        search_->keyboardOpen = true;
+        search_->field.focused = true;
+        search_->field.caretSinceMs = ctx.nowMs;
+        search_->field.moveCaret(static_cast<int>(TextField::kMaxBytes));
+        scrollToFocus();
+        return true;
+    }
+    if (! search_->keyboardOpen || ! contains(search_->keyboard.bounds(), x, y))
+        return false;
+    auto& keyboard = search_->keyboard;
+    const int index = keyboard.keyAt(x, y);
+    if (index < 0)
+        return true;
+    keyboard.pressedKey = index;
+    keyboard.pressedAtMs = ctx.nowMs;
+    search_->field.caretSinceMs = ctx.nowMs;
+    using Key = SoftwareKeyboard::KeyKind;
+    switch (const auto kind = keyboard.key(index).kind)
+    {
+    case Key::Done:
+        search_->keyboardOpen = false;
+        search_->field.focused = false;
+        scrollToFocus();
+        break;
+    case Key::Backspace: textKey(TextKey::Backspace); break;
+    case Key::Left: textKey(TextKey::Left); break;
+    case Key::Right: textKey(TextKey::Right); break;
+    default:
+        if (const auto entry = keyboard.press(index); ! entry.empty())
+        {
+            text(entry);
+            if (kind == Key::Char)
+                keyboard.shift = false;
+        }
+        break;
+    }
+    return true;
+}
+
+bool ListPopup::handle(const hal::ControlEvent& e, UiContext& ctx)
 {
     const bool shift = state != nullptr && state->shift;
     if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
     {
-        moveFocus(e.value, shift);
+        moveFocus(e.value, shift && ! filtered());
         return true;
     }
     if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -195,6 +328,8 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
     if (touch::isTouch(e) && e.value == touch::kDown)
     {
         const float x = touch::x(e), y = touch::y(e);
+        if (search_ && searchTouch(x, y, ctx))
+            return true;
         const auto b = bounds();
         if (! contains(b, x, y)) // click outside: close, no change
         {
@@ -207,11 +342,11 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
                 cancel();
             return true;
         }
-        if (rowCount() > L::listVisibleRows && x >= b.right() - L::rowH / 2)
+        if (rowCount() > visibleRows() && x >= b.right() - L::rowH / 2)
         {
             // Tap the upper or lower half of the scrollbar to page through an overflowing list.
-            const bool pageUp = y < b.y + (L::popupTitleH + b.h) / 2;
-            moveFocus(pageUp ? -L::listVisibleRows : L::listVisibleRows, false);
+            const bool pageUp = y < b.y + (rowsTop() + b.h) / 2;
+            moveFocus(pageUp ? -visibleRows() : visibleRows(), false);
             return true;
         }
         const int r = rowAt(x, y);
@@ -235,6 +370,23 @@ bool ListPopup::handle(const hal::ControlEvent& e, UiContext&)
 
 bool ListPopup::textKey(TextKey k)
 {
+    if (search_)
+    {
+        if (host != nullptr)
+            host->requestRedraw();
+        switch (k)
+        {
+        case TextKey::Backspace:
+            search_->field.backspace();
+            updateSearch();
+            return true;
+        case TextKey::Left: search_->field.moveCaret(-1); return true;
+        case TextKey::Right: search_->field.moveCaret(1); return true;
+        case TextKey::WordLeft: search_->field.moveWord(-1); return true;
+        case TextKey::WordRight: search_->field.moveWord(1); return true;
+        default: break;
+        }
+    }
     switch (k)
     {
     case TextKey::Up:
@@ -244,10 +396,10 @@ bool ListPopup::textKey(TextKey k)
         moveFocus(1, false);
         return true;
     case TextKey::PageUp:
-        moveFocus(-L::listVisibleRows, false);
+        moveFocus(-visibleRows(), false);
         return true;
     case TextKey::PageDown:
-        moveFocus(L::listVisibleRows, false);
+        moveFocus(visibleRows(), false);
         return true;
     case TextKey::Home:
         moveFocus(-rowCount(), false);
@@ -270,11 +422,17 @@ bool ListPopup::text(std::string_view s)
 {
     if (s.empty())
         return false;
+    if (search_)
+    {
+        search_->field.insert(s);
+        updateSearch();
+        return true;
+    }
     const auto want = std::toupper(static_cast<unsigned char>(s[0]));
     for (int k = 1; k <= rowCount(); ++k) // the next row starting with the letter, wrapping
     {
         const int r = (std::max(focus_, 0) + k) % rowCount();
-        const auto label = rows_[static_cast<std::size_t>(r)].label;
+        const auto label = row(r).label;
         if (focusable(r) && ! label.empty() && std::toupper(static_cast<unsigned char>(label[0])) == want)
         {
             const int before = focus_;
@@ -293,37 +451,49 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
     const auto b = bounds();
     draw::panel(dl, p, b);
     draw::titleBand(dl, p, b, L::popupTitleH, req_.title, false, true, false);
-    const int n = std::min(rowCount(), L::listVisibleRows);
+    if (search_)
+    {
+        search_->field.setBounds(place(kSearchField));
+        search_->field.build(dl, ctx);
+        search_->drawnCaret = search_->field.caretVisible(ctx.nowMs);
+        search_->drawnPress = search_->keyboard.highlightedKey(ctx.nowMs);
+        if (rowCount() == 0)
+            dl.text(b.x + b.w / 2, CapMid{b.y + rowsTop() + L::rowH / 2}, Align::Centre, TextStyleId::Body,
+                    p.text2, "No matching devices");
+        if (search_->keyboardOpen)
+            search_->keyboard.build(dl, ctx);
+    }
+    const int n = std::min(rowCount(), visibleRows());
     for (int i = 0; i < n; ++i)
     {
         const int r = first_ + i;
-        const auto& row = rows_[static_cast<std::size_t>(r)];
-        const RectF rr{b.x, b.y + L::popupTitleH + L::rowH * static_cast<float>(i), b.w, L::rowH};
+        const auto entry = row(r);
+        const RectF rr{b.x, b.y + rowsTop() + L::rowH * static_cast<float>(i), b.w, L::rowH};
         ListRowModel m;
-        m.label = row.label;
+        m.label = entry.label;
         m.zebra = r;
-        if (row.item < 0)
+        if (entry.item < 0)
             m.header = true;
         else
         {
-            const auto& it = req_.items[static_cast<std::size_t>(row.item)];
+            const auto& it = req_.items[static_cast<std::size_t>(entry.item)];
             m.focused = r == focus_;
-            m.current = row.item == req_.current;
+            m.current = entry.item == req_.current;
             m.disabled = ! it.enabled;
-            m.value = req_.rowDetail ? req_.rowDetail(row.item) : it.detail;
+            m.value = req_.rowDetail ? req_.rowDetail(entry.item) : it.detail;
             if (! m.value.empty())
-                m.valueX = b.w - 160.0f;
+                m.valueX = b.w - (search_ ? 312.0f : 160.0f);
             m.indent = req_.grouped ? 16.0f : 0.0f;
-            m.labelX = it.icon.empty() && ! hasChip(row.item) ? 24.0f : 72.0f;
+            m.labelX = it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
         }
         ListRow::draw(dl, ctx, rr, m);
-        if (row.item >= 0 && hasChip(row.item)) // UID-842: the track's chip before the name
+        if (entry.item >= 0 && hasChip(entry.item)) // UID-842: the track's chip before the name
             drawChip(dl, ctx, rr.x + 24 + m.indent, rr.y + (L::rowH - 24) / 2,
-                     req_.chips[static_cast<std::size_t>(row.item)]);
+                     req_.chips[static_cast<std::size_t>(entry.item)]);
     }
-    if (rowCount() > L::listVisibleRows)
+    if (rowCount() > visibleRows())
         Scrollbar::draw(
-            dl, ctx, {b.x + b.w - 8, b.y + L::popupTitleH + 4, 4, b.h - L::popupTitleH - 8},
-            {static_cast<float>(rowCount()), static_cast<float>(L::listVisibleRows), static_cast<float>(first_)});
+            dl, ctx, {b.x + b.w - 8, b.y + rowsTop() + 4, 4, b.h - rowsTop() - 8},
+            {static_cast<float>(rowCount()), static_cast<float>(visibleRows()), static_cast<float>(first_)});
 }
 } // namespace gui

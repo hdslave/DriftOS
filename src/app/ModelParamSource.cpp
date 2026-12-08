@@ -1,11 +1,15 @@
 #include "app/ModelParamSource.h"
 
+#include "app/MidiPresetDefaults.h"
+
 #include "base/Log.h"
 #include "domain/FrameOps.h"
+#include "domain/ModelSlots.h"
 #include "domain/MuteMemory.h"
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 #include "gui/core/Columns.h"
 #include "model/LockEnds.h"
 #include "model/Project.h"
@@ -104,11 +108,31 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
     {
         // A new TRACK TYPE drops the track's MOTION RECORD lanes in the scene (they hold the old type's parameters):
         // one undo step with the type, logged.
+        const int scene = s.scene.value(), track = s.track.value();
+        const auto& current = bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
         int dropped = 0;
-        if (auto edit = domain::scenes::changeTrackType(bus_.project(), s.scene.value(), s.track.value(), v, dropped))
+        auto typeEdit = domain::scenes::changeTrackType(bus_.project(), scene, track, v, dropped);
+        if (dropped > 0)
+            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, track + 1);
+        if (current.midi.synthPreset.empty() &&
+            (current.usesAs1() || v == static_cast<double>(model::TrackType::As1)))
         {
-            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, s.track.value() + 1);
-            bus_.execute(std::move(edit));
+            if (! typeEdit)
+                typeEdit = std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No);
+            auto next = current.midi;
+            next.synthPreset = model::kAs1SynthPreset;
+            // A stock AS-1 track already has its saved assignments.
+            if (! current.usesAs1())
+                applyCcDefaults(next, midi::toraizAs1());
+            auto change = std::make_unique<edit::CommandGroup>("TRACK TYPE");
+            change->add(std::move(typeEdit));
+            change->add(edit::makeSetValue("SYNTH PRESET", domain::midiControlsValue(scene, track),
+                                          std::move(next), edit::Coalesce::No));
+            typeEdit = std::move(change);
+        }
+        if (typeEdit)
+        {
+            bus_.execute(std::move(typeEdit));
             return;
         }
     }

@@ -112,6 +112,8 @@ class PackageTest(unittest.TestCase):
             "licenses/ABLETON-LINK-LICENSE.txt": "third_party/ableton-link/LICENSE.md",
             "licenses/ABLETON-LINK-GPL-2.0.txt": "third_party/ableton-link/GNU-GPL-v2.0.md",
             "licenses/ASIO-LICENSE.txt": "third_party/ableton-link/modules/asio-standalone/LICENSE_1_0.txt",
+            "licenses/MIDI-GUIDE-LICENSE.txt": "resources/midi-guide/LICENSE.txt",
+            "MIDI-GUIDE.txt": "resources/midi-guide/NOTICE.txt",
             "licenses/FDLIBM-LICENSE.txt": "licenses/FDLIBM-LICENSE.txt",
             "licenses/BOOTMENU-LICENSE.txt": "licenses/BOOTMENU-LICENSE.txt",
             "licenses/DEJAVU-LICENSE.txt": "resources/fonts/DEJAVU-LICENSE.txt",
@@ -119,7 +121,9 @@ class PackageTest(unittest.TestCase):
             "licenses/JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",
         }
         with zipfile.ZipFile(self.output / ZIP_NAME) as z:
-            names = [NAME, BOOT_IMAGE, f"{DOCS}/INSTALL.txt", f"{DOCS}/PLUGINS.txt", f"{DOCS}/BOOTMENU.txt",
+            presets = f"{NAME}-data/{NAME}/MIDI/presets.tsv"
+            self.assertEqual(z.read(presets), (ROOT / "resources/midi-guide/presets.tsv").read_bytes())
+            names = [NAME, BOOT_IMAGE, presets, f"{DOCS}/INSTALL.txt", f"{DOCS}/PLUGINS.txt", f"{DOCS}/BOOTMENU.txt",
                      *(f"{DOCS}/{p}" for p in expected)]
             self.assertCountEqual(z.namelist(),
                                   [*names, "Plugins/Test.clap", "Plugins/Test-docs/README.md", self.license_path])

@@ -1,6 +1,14 @@
 #include "midi/Guides.h"
+#include "midi/PresetCatalog.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 
 using Type = midi::GuideControl::Type;
 
@@ -43,4 +51,96 @@ TEST_CASE("MIDI trigger CSV keeps fixed drum notes and names in file order", "[m
     CHECK(map.value()[2].note == 127);
     CHECK_FALSE(midi::readTriggers("parameter_name,cc_msb\nKick,2\n"));
     CHECK_FALSE(midi::readTriggers("sound_name,note_number_default_value\n\"Kick,36\n"));
+}
+
+TEST_CASE("bundled synth name index finds partial manufacturer and device terms", "[midi-guide]")
+{
+    std::ifstream resource(APP_SOURCE_DIR "/resources/midi-guide/presets.tsv", std::ios::binary);
+    REQUIRE(resource.good());
+    midi::PresetCatalog catalog {std::string(std::istreambuf_iterator<char>(resource), {})};
+    REQUIRE(catalog.devices().size() == 473);
+    std::vector<int> hits;
+    const auto expectDevice = [&](std::string_view query, std::string_view key) {
+        catalog.search(query, hits);
+        REQUIRE(hits.size() == 1);
+        REQUIRE(hits.front() >= midi::PresetCatalog::kFirstDeviceItem);
+        CHECK(catalog.devices()[static_cast<std::size_t>(hits.front() - midi::PresetCatalog::kFirstDeviceItem)].key == key);
+    };
+    expectDevice("XD korG minilo", "KORG/minilogue xd");
+    expectDevice("ROLAND sh01a", "Roland/SH-01A");
+    expectDevice("perkons ERICA", "Erica Synths/PĒRKONS HD-01");
+    expectDevice("Flame MÄANDER", "Flame/Mäander");
+    expectDevice("ACCESS snow", "Access/Virus TI Snow");
+    expectDevice("indigo2 redback", "Access/Virus Indigo 2 Redback");
+    expectDevice("virusti2 desktop", "Access/Virus TI2");
+    expectDevice("TI2 Polar", "Access/Virus TI2 Polar");
+    expectDevice("access rack classic", "Access/Virus Rack Classic");
+
+    catalog.search("pioneer as-1", hits);
+    CHECK(hits == std::vector<int> {midi::PresetCatalog::kAs1Item});
+    catalog.search("generic midi", hits);
+    REQUIRE_FALSE(hits.empty());
+    CHECK(hits.front() == midi::PresetCatalog::kGenericItem);
+    catalog.search("roland minilogue", hits);
+    CHECK(hits.empty());
+    catalog.search("", hits);
+    CHECK(hits.size() == catalog.devices().size() + midi::PresetCatalog::kFirstDeviceItem);
+}
+
+TEST_CASE("bundled Virus profiles map Page A controls for each hardware model", "[midi-guide]")
+{
+    std::ifstream resource(APP_SOURCE_DIR "/resources/midi-guide/presets.tsv", std::ios::binary);
+    REQUIRE(resource.good());
+    midi::PresetCatalog catalog {std::string(std::istreambuf_iterator<char>(resource), {})};
+    constexpr std::array models {
+        "A", "B", "C", "Classic", "Indigo", "Indigo 2", "Indigo 2 Redback", "KB", "KC",
+        "Rack Classic", "Rack XL", "TI", "TI Keyboard", "TI Polar", "TI Snow",
+        "TI2", "TI2 Darkstar", "TI2 Keyboard", "TI2 Polar",
+    };
+    std::vector<int> hits;
+    catalog.search("access virus", hits);
+    REQUIRE(hits.size() == models.size());
+    for (const std::string_view model : models)
+    {
+        CAPTURE(model);
+        const auto* device = catalog.find("Access/Virus " + std::string(model));
+        REQUIRE(device != nullptr);
+        const auto controls = catalog.controls(*device);
+        const auto label = [&](int cc) -> std::string_view {
+            const auto found = std::find_if(controls.begin(), controls.end(), [cc](const auto& control) {
+                return control.type == Type::Cc7 && control.number == cc;
+            });
+            return found == controls.end() ? std::string_view {} : found->name;
+        };
+        REQUIRE(controls.size() >= 90);
+        if (model == "A")
+        {
+            CHECK(label(40) == "Cutoff");
+            CHECK(label(39).empty());
+            continue;
+        }
+        CHECK(controls.front().number == 40);
+        CHECK(controls[1].number == 42);
+        CHECK(label(40) == "Filter 1 Cutoff");
+        CHECK(label(42) == "Filter 1 Resonance");
+        if (model.starts_with("TI"))
+        {
+            CHECK(label(38).empty());
+            CHECK(label(50) == "Ring Mod Level");
+            CHECK(label(97).empty());
+            CHECK(label(113) == "Delay Send");
+            CHECK(label(116) == "Delay LFO Rate");
+        }
+        else
+        {
+            CHECK(label(38) == "Ring Mod Level");
+            CHECK(label(50).empty());
+            CHECK(label(97) == "Unison Mode");
+            CHECK(label(113) == "Delay / Reverb Send");
+        }
+        if (model == "KB" || model == "TI2 Darkstar")
+            CHECK(label(122) == "Keyboard Local");
+        if (model == "Rack Classic" || model == "TI Snow")
+            CHECK(label(122).empty());
+    }
 }

@@ -172,8 +172,7 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
             dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
                     p.hdslave ? p.surface1 : p.bg, p.hdslave ? 0 : 2);
         const auto caption = i == 0 ? text.capA : text.capB;
-        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption,
-                labelSpacing(ctx.measure, type.caption, caption, r.w / 2 - 12).tracking);
+        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption);
         dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
     }
 }
@@ -352,8 +351,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             glyph::draw(dl, icons[i], r.x + (r.w - tk::sizeIcon) / 2, r.y + 12, tk::sizeIcon,
                         sel ? p.accent : p.text1);
             const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, captions[i], r.w - 8);
-            dl.text(r.x + r.w / 2, CapMid{r.y + 53}, Align::Centre, style, sel ? p.accent : p.text1, captions[i],
-                    labelSpacing(ctx.measure, style, captions[i], r.w - 8).tracking);
+            dl.text(r.x + r.w / 2, CapMid{r.y + 53}, Align::Centre, style, sel ? p.accent : p.text1, captions[i]);
         }
         break;
     }

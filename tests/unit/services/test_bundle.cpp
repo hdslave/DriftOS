@@ -44,6 +44,8 @@ std::unique_ptr<model::Project> sampleProject()
     t.type = model::TrackType::As1;
     t.midi.notes = {48, 7, 0, -12};
     t.midi.bankLsb = 3;
+    t.midi.synthPreset = "KORG/minilogue xd";
+    t.midi.cc1[0] = {16, 40, true, {}};
     auto& slices = p->scenes[2].tracks[3].slices;
     slices.gridCount = 32;
     slices.padOffset = 5;

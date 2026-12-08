@@ -38,9 +38,9 @@ void check(const snapshot::Diff& d)
 }
 } // namespace
 
-TEST_CASE("snapshot.popup track.type: v1's frame pixel for pixel", "[snapshot][popup]")
+TEST_CASE("snapshot.popup track.type: the picker matches its reference frame", "[snapshot][popup]")
 {
-    check(popupDiff("track.type")); // v1's four rows and PLUGIN
+    check(popupDiff("track.type"));
 }
 
 TEST_CASE("snapshot.popup track.type: v1's rows in v1's order, then PLUGIN", "[snapshot][popup]")
@@ -51,12 +51,12 @@ TEST_CASE("snapshot.popup track.type: v1's rows in v1's order, then PLUGIN", "[s
     std::vector<std::string> rows;
     for (const auto& c : mine.commands())
         if (c.op == gui::DrawCmd::Op::Text)
-            for (const char* want : {"SAMPLE", "THRU", "MIDI", "TORAIZ AS-1", "PLUGIN"})
+            for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"})
                 if (mine.textOf(c) == want)
                     rows.emplace_back(want);
     REQUIRE(rows.size() >= 5); // HOME behind the popup draws type badges too: the popup's rows come last
     CHECK(std::vector<std::string>(rows.end() - 5, rows.end()) ==
-          std::vector<std::string> {"SAMPLE", "THRU", "MIDI", "TORAIZ AS-1", "PLUGIN"});
+          std::vector<std::string> {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"});
     CHECK(std::count(rows.begin(), rows.end(), "PLUGIN") == 1);
 }
 

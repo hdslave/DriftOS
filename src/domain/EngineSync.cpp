@@ -272,6 +272,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 sampleTracks[static_cast<std::size_t>(s)] |= static_cast<std::uint16_t>(1u << c.scope.track.value());
             break;
         case Structure::Effect:
+        case Structure::MidiControls:
         case Structure::LfoTarget:
             scenes |= sceneBit;
             break;

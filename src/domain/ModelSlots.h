@@ -133,6 +133,14 @@ inline edit::ExchangeSlot<std::string> lfoDestination(int scene, int track, base
     return {access[static_cast<std::size_t>(route)], slots::trackChange(edit::Structure::LfoTarget, scene, track)};
 }
 
+inline edit::ExchangeSlot<model::MidiTrack> midiControlsValue(int scene, int track) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::MidiTrack& {
+                return slots::trackOf(p, w).midi;
+            },
+            slots::trackChange(edit::Structure::MidiControls, scene, track)};
+}
+
 inline edit::ExchangeSlot<model::SliceSettings> sliceValue(int scene, int track) noexcept
 {
     return {[](model::Project& p, const edit::StructuralChange& w) noexcept -> model::SliceSettings& {

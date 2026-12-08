@@ -1,5 +1,5 @@
 // TextField (components/controls.md "TextField", screens/project.md "SAVE AS"): 768 × 56 inset with a 1 lpx
-// border-strong edge (accent and 2 lpx when focused; rec when invalid), body text at x + 16, a 2 lpx accent caret
+// border-strong edge (accent and 2 lpx when focused; rec when invalid), spaced title text and a 2 lpx accent caret
 // blinking 1 Hz (blink-slow). When the whole text is selected (dialog open, UID-905 "existing text selected"), typing
 // replaces it. Holds its own UTF-8 text in a fixed buffer (64 characters max, PRJ-004), so editing never allocates.
 #pragma once
@@ -18,6 +18,7 @@ public:
 
     explicit TextField(RectF r = {}) noexcept : rect_(r) {}
     RectF bounds() const noexcept override { return rect_; }
+    void setBounds(RectF r) noexcept { rect_ = r; }
     void build(DrawList&, const UiContext&) const override;
     bool dirty(double) const override { return focused; } // caret blink
 
@@ -30,6 +31,7 @@ public:
     void moveCaret(int chars) noexcept; // ± characters, clears the selection
     void moveWord(int words) noexcept;  // SHIFT + turn: caret by word
     std::size_t characters() const noexcept;
+    bool caretVisible(double nowMs) const noexcept;
 
     bool focused = true;
     bool invalid = false;

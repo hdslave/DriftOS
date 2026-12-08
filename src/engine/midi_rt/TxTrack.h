@@ -43,6 +43,7 @@ struct TxTrack
     std::array<std::array<TxControl, base::kKnobs>, 2> extraCc {};
     std::array<bool, 2> extraCcBypass {};
     std::array<std::int8_t, 3> mixValue {-1, -1, -1}, mixCc {7, 10, 91};
+    bool as1Profile = true; // only relevant when the router has an External Synth track
     std::uint8_t bankMsb = 0, bankLsb = 0, program = 0; // zero is a valid bank/program (A.4)
 };
 

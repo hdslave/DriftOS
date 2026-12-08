@@ -607,7 +607,7 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
     const auto& src = sc.patterns[at(pattern)];
     if (tr.type != model::TrackType::Midi && tr.type != model::TrackType::As1)
     {
-        f.why = "MIDI / AS-1 TRACKS ONLY";
+        f.why = "MIDI / EXTERNAL SYNTH TRACKS ONLY";
         return f;
     }
     if (! activeChain(tr))
@@ -670,7 +670,7 @@ Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int trac
         f.why = "THE MIDI FX PLAY NO NOTES";
         return f;
     }
-    const bool as1 = tr.type == model::TrackType::As1;
+    const bool as1 = tr.usesAs1();
     auto chords = fit(std::move(notes), steps, heard.swing, as1 ? 1 : kChordMax, f.report);
 
     // The target: the source with the track's column replaced (the other tracks' repeated over the passes).

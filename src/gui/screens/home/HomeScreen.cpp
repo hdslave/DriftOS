@@ -9,6 +9,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/widgets/Button.h"
 
 #include <algorithm>
@@ -94,7 +95,8 @@ void TrackGrid::bindStripForMode() const
 {
     if (host_ == nullptr || variant_ != TrackTileModel::Variant::Home)
         return;
-    const int mode = trackMode(*host_, host_->state().selectedTrack);
+    const int track = trackMode(*host_, host_->state().selectedTrack);
+    const int mode = track == 3 && ! usesAs1(*host_) ? 1 : track;
     if (mode == boundMode_)
         return;
     boundMode_ = mode;
