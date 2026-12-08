@@ -622,20 +622,16 @@ TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps"
     p->scenes[0].patterns[0].cells[0][8].trig = model::Trig::Full;
     r.bus.replaceProject(std::move(p));
     auto& shell = r.gui.shell();
-    shell.state().skin = GENERATE(gui::theme::Skin::Dark, gui::theme::Skin::Classic);
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic);
+    CAPTURE(static_cast<int>(skin));
+    shell.state().skin = skin;
     REQUIRE(shell.open("trackSetting"));
-    if (shell.state().skin == gui::theme::Skin::Classic)
+    for (const int t : {1, 2})
     {
-        r.touch(150, 550);
-        r.touch(440, 550);
-    }
-    else
-    {
-        for (const int t : {1, 2})
-        {
-            const auto b = gui::layout::trackTile(t);
-            r.touch(b.x + b.w / 2, b.y + b.h / 2);
-        }
+        const auto b = gui::layout::trackTile(t);
+        // Near the lower edge of the pad, below both of the old Track Setting grids.
+        r.touch(b.x + b.w / 2, b.bottom() - 2 * gui::touch::kToCanvas);
     }
     const auto& sc = r.bus.project().scenes[0];
     CHECK(sc.tracks[0].type == model::TrackType::Sample);

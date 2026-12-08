@@ -143,7 +143,7 @@ constexpr RectF column(int n0) noexcept
     return {columnX(n0), columnTop, columnW, columnH};
 }
 
-// HOME pads in hardware order: 6 panel pixels between cards and 11 to the header and footer.
+// HOME and TRACK SETTING pads in hardware order: 6 panel pixels between cards and 11 to the header and footer.
 constexpr RectF trackTile(int track1Based) noexcept
 {
     const int col = (track1Based - 1) % 4, row = 3 - (track1Based - 1) / 4;
@@ -152,15 +152,6 @@ constexpr RectF trackTile(int track1Based) noexcept
     // Convert both edges like an incoming touch, including the first pixel of the gutter.
     const float left = x * px, top = y * px;
     return {left, top, (x + 170) * px - left, (y + 70) * px - top};
-}
-
-// TRACK SETTING's grid in the token themes.
-inline constexpr float tileW = 278, tileH = 102;
-constexpr RectF settingTile(int track1Based) noexcept
-{
-    const int row = 3 - (track1Based - 1) / 4, col = (track1Based - 1) % 4;
-    return {16.0f + (tileW + pad) * static_cast<float>(col), contentTop + (tileH + pad) * static_cast<float>(row),
-            tileW, tileH};
 }
 
 // Popups (03-layout-grid.md "Popups and modals", popups-and-feedback.md "Catalogue").

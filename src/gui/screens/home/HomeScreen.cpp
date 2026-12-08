@@ -22,15 +22,6 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
-RectF padRect(int track, const tk::Palette& palette, TrackTileModel::Variant variant)
-{
-    if (variant == TrackTileModel::Variant::Home)
-        return L::trackTile(track);
-    if (! palette.classic)
-        return L::settingTile(track);
-    const int col = (track - 1) % 4, row = 3 - (track - 1) / 4;
-    return {29.0f + 282 * static_cast<float>(col), 173.0f + 112 * static_cast<float>(row), 272, 102};
-}
 constexpr int kTracks = base::kTracks;
 
 constexpr StripSpec kHomeStrip {
@@ -111,7 +102,7 @@ void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
     bindStripForMode();
     for (int t = 1; t <= kTracks; ++t)
-        TrackTile::draw(dl, ctx, padRect(t, ctx.palette, variant_), model(t, ctx));
+        TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
 }
 
 bool TrackGrid::dirty(double nowMs) const
@@ -180,7 +171,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= kTracks; ++t)
-            if (const auto pad = padRect(t, ctx.palette, variant_); contains(pad, touch::x(e), touch::y(e)))
+            if (const auto pad = L::trackTile(t); contains(pad, touch::x(e), touch::y(e)))
             {
                 const auto& summary = state.tracks[static_cast<std::size_t>(t - 1)];
                 if (home && summary.motion != 0 && summary.loading < 0 &&
