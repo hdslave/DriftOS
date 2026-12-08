@@ -10,8 +10,9 @@
 
 #include <cstdio>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -19,7 +20,10 @@ namespace
 std::vector<char> readAll(const std::string& p)
 {
     std::ifstream f(p, std::ios::binary);
-    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    std::ostringstream text;
+    text << f.rdbuf();
+    const std::string bytes = std::move(text).str();
+    return {bytes.begin(), bytes.end()};
 }
 std::string writeTemp(const std::vector<char>& bytes, const char* name)
 {
