@@ -1,4 +1,4 @@
-// POLYMETER (ported from tristantinus's SP-16 APP, its own design; reimplemented here on hdslaveOS's sequencer): the
+// POLYMETER (ported from tristantinus's SP-16 APP, its own design; reimplemented here on DriftOS's sequencer): the
 // arithmetic of a track's own loop, shared by the engine's sequencer, the playhead views and the tests. Pure,
 // header-only, RT-safe.
 //

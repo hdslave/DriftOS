@@ -109,7 +109,7 @@ std::string atlasDirectory(const hal::PlatformSettings& settings)
         auto dir = fs::path(exe).parent_path();
         for (int up = 0; up < 5 && ! dir.empty(); ++up, dir = dir.parent_path())
         {
-            for (const char* sub : {"resources/atlas", "share/hdslaveos-sp16/resources/atlas"})
+            for (const char* sub : {"resources/atlas", "share/driftos/resources/atlas"})
                 if (fs::is_directory(dir / sub, ec))
                     return (dir / sub).string();
             if (dir == dir.parent_path())
@@ -127,16 +127,11 @@ int run(hal::PlatformSettings settings)
         std::fputs(usage(), stdout);
         return 0;
     }
-    // HDSLAVEOS_SP16_<KEY> variables (the boot menu's prefix for the app's id when it started us), under the command line.
-    {
-        const auto appId = base::os::environment("BOOTMENU_APP_ID");
-        const auto prefix = environmentPrefix(appId && ! appId->empty() ? *appId : "hdslaveos-sp16");
-        mergeEnvironment(base::os::environmentWithPrefix(prefix), prefix, settings);
-    }
+    mergeSettingsEnvironment(settings);
     if (const auto config = get(settings, "config"); ! config.empty())
         if (auto r = mergeConfigFile(config, settings); ! r)
         {
-            std::fprintf(stderr, "hdslaveos-sp16: %s: %s\n", r.error().message.c_str(), config.c_str());
+            std::fprintf(stderr, "driftos: %s: %s\n", r.error().message.c_str(), config.c_str());
             return 2;
         }
 
@@ -156,9 +151,9 @@ int run(hal::PlatformSettings settings)
     auto& platform = *created.value();
     const auto paths = platform.storage().paths();
     if (! paths.logs.empty() && settings.contains("log_file"))
-        log.openFile(get(settings, "log_file") == "1" ? paths.logs + "/hdslaveos-sp16.log" : get(settings, "log_file"));
+        log.openFile(get(settings, "log_file") == "1" ? paths.logs + "/driftos.log" : get(settings, "log_file"));
 
-    APP_LOG_INFO("app", "hdslaveOS-SP16 %s on %s: %s", APP_VERSION, base::os::osName(), platform.describe().c_str());
+    APP_LOG_INFO("app", "DriftOS %s on %s: %s", APP_VERSION, base::os::osName(), platform.describe().c_str());
     APP_LOG_INFO("app", "cpu: %s, %d cores, simd %s", base::os::cpuModel().c_str(), base::os::coreCount(),
                  base::simd::backendName());
 
@@ -460,11 +455,16 @@ int run(hal::PlatformSettings settings)
     {
         const auto atlas = atlasDirectory(settings);
         AppContext context;
-        const auto packagedPresets = std::filesystem::path(paths.data) / "MIDI" / "presets.tsv";
+        const auto guide = std::filesystem::path("MIDI") / "presets.tsv";
+        const auto packagedPresets = std::filesystem::path(paths.data) / guide;
+        const auto upgradePresets = std::filesystem::path(bootStick) / "driftos-data" / "driftos" / guide;
         std::error_code presetError;
-        context.synthPresetFile = ! paths.data.empty() && std::filesystem::is_regular_file(packagedPresets, presetError)
-                                      ? packagedPresets
-                                      : std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
+        if (! paths.data.empty() && std::filesystem::is_regular_file(packagedPresets, presetError))
+            context.synthPresetFile = packagedPresets;
+        else if (unit && ! bootStick.empty() && std::filesystem::is_regular_file(upgradePresets, presetError))
+            context.synthPresetFile = upgradePresets;
+        else
+            context.synthPresetFile = std::filesystem::path(atlas).parent_path() / "midi-guide" / "presets.tsv";
         context.samples = &samples;
         context.document = document.get();
         context.platform = &platform;

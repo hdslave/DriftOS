@@ -4,7 +4,7 @@
   tools/gen/gen_theme.py <tokens.json> <out.h> [<app-tokens.json> ...]
       (the build runs it: src/gui/CMakeLists.txt → <build>/generated/gui/ThemeTokens.h)
 
-tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the HDSLAVE and SP-16 Classic
+tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the DRIFTOS and SP-16 Classic
 skins and the contrast-refined LIGHT, resources/design/app-tokens.json); it may not redefine a spec palette,
 so the pinned tokens stay intact. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
 
@@ -28,11 +28,11 @@ BORDERS = ["hairline", "focus", "track-frame"]
 GROUPS = ["meta", "color", "font", "space", "radius", "border", "elevation", "motion", "size"]
 COLOUR_GROUPS = ["dark", "light", "track", "scene"]
 # The app's palettes (app-tokens.json) and the Palette flags each sets: classic = the SP-16 Classic control geometry
-# (square keys, the stock header and pad grid), hdslave = the HDSLAVE inks and backdrop, outlined = LIGHT's
+# (square keys, the stock header and pad grid), driftos = the DRIFTOS inks and backdrop, outlined = LIGHT's
 # high-contrast rounded panel edges. customTrackColours selects app-specific track inks, independent of geometry.
-APP_PALETTES = {"hdslave": ["classic", "hdslave", "customTrackColours"],
+APP_PALETTES = {"driftos": ["classic", "driftos", "customTrackColours"],
                 "classic": ["classic", "customTrackColours"], "light-contrast": ["outlined"]}
-FLAGS = ["classic", "hdslave", "outlined", "customTrackColours"]
+FLAGS = ["classic", "driftos", "outlined", "customTrackColours"]
 FONT_GROUPS = ["family", "feature", "style"]
 ELEVATIONS = ["0", "1", "2"]
 SHADOW = re.compile(r"(-?\d+)(?:px)?\s+(-?\d+)(?:px)?\s+(\d+)(?:px)?\s+(?:(\d+)(?:px)?\s+)?(#[0-9A-Fa-f]{6,8})")

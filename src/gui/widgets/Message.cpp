@@ -169,9 +169,9 @@ void Message::build(DrawList& dl, const UiContext& ctx) const
     const auto ink = req_.icon == glyph::Kind::Caution ? p.warn : (req_.icon == glyph::Kind::Error ? p.rec : p.accent);
     glyph::draw(dl, req_.icon, b.x + tk::space[5], b.y + 20, 32, ink);
     const float margin = tk::space[5];
-    const float bodyInset = p.hdslave ? margin : 72;
+    const float bodyInset = p.driftos ? margin : 72;
     const auto fits = [&](TextStyleId style, std::string_view text, float inset)
-    { return p.hdslave && ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
+    { return p.driftos && ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
     const auto titleStyle = fits(TextStyleId::Value, req_.title, 72) ? TextStyleId::Value : TextStyleId::Title;
     char fitted[192];
     const auto title = TrackTile::middleTruncate(req_.title, b.w - kTextX - margin, titleStyle,
@@ -188,7 +188,7 @@ void Message::build(DrawList& dl, const UiContext& ctx) const
         dl.text(b.x + bodyInset, CapMid{b.y + kBodyTop + kLinePitch * static_cast<float>(i)}, Align::Left,
                 bodyStyle, p.text2, line);
     }
-    if (p.hdslave)
+    if (p.driftos)
     {
         const float footerY = buttonRect(0, ctx.measure).y - tk::space[3];
         dl.fill({b.x + 2, footerY, b.w - 4, b.bottom() - footerY - 2}, p.surface1);

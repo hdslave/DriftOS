@@ -59,7 +59,7 @@ constexpr IconPart kDucker[] = {{K::Path, "M 7 3 V 21", {}, 0, 0, 0, 0, 0.4f},
 constexpr IconPart kVpitch[] = {
     {K::Path, "M 2 19 L 9.5 6 V 19 L 17 6 V 19 L 22 10.5"},
     {K::Path, "M 2 12.5 L 5.75 6 V 19 L 13.25 6 V 19 L 20.75 6 V 19", {}, 0, 0, 0, 0, 0.35f}};
-// The effects from tristantinus's SP-16 APP (hdslaveOS's own drawings):
+// The effects from tristantinus's SP-16 APP (DriftOS's own drawings):
 // limiter: a signal pushed up against a brick wall (the ceiling it never crosses)
 constexpr IconPart kLimiter[] = {{K::Path, "M 18 3 V 21"},
                                  {K::Path, "M 21 3 V 21", {}, 0, 0, 0, 0, 0.4f},

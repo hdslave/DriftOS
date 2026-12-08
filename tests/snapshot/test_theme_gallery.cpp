@@ -11,7 +11,7 @@ TEST_CASE("snapshot.theme gallery: every screen in every skin at the unit's reso
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::Hdslave, "hdslave"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::screens::registerAll(screens, bodies);

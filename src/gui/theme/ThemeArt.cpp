@@ -1,5 +1,5 @@
-// The HDSLAVE artwork (gui/theme/ThemeArt.h). The backdrop is hdslave's picture, carried in the program as raw pixels
-// (APP_HDSLAVE_FLARE names the file src/gui/CMakeLists.txt makes from resources/theme/hdslave-flare.png); the
+// The DRIFTOS artwork (gui/theme/ThemeArt.h). The backdrop is hdslave's picture, carried in the program as raw pixels
+// (APP_DRIFTOS_FLARE names the file src/gui/CMakeLists.txt makes from resources/theme/driftos-flare.png); the
 // selection print and the knob wash are drawn here, once, by a small anti-aliased stroker (the coverage of a line of
 // width w at distance d from its centre line is about w / 2 + 0.5 − d, at most w) and colour ramps.
 #include "gui/theme/ThemeArt.h"
@@ -15,13 +15,13 @@
 
 // The labels are global and hidden, so the code addresses them directly (as local labels, reached through the GOT,
 // their size check failed in the arm64 headless build: no picture).
-#if defined(APP_HDSLAVE_FLARE)
+#if defined(APP_DRIFTOS_FLARE)
 asm(".section .rodata\n"
     ".balign 16\n"
     ".globl freesp16_flare_begin\n"
     ".hidden freesp16_flare_begin\n"
     "freesp16_flare_begin:\n"
-    ".incbin \"" APP_HDSLAVE_FLARE "\"\n"
+    ".incbin \"" APP_DRIFTOS_FLARE "\"\n"
     ".globl freesp16_flare_end\n"
     ".hidden freesp16_flare_end\n"
     "freesp16_flare_end:\n"
@@ -177,7 +177,7 @@ std::vector<std::uint32_t> knobWash()
                 0xFF000000u | channel(16, 5) | channel(8, 6) | channel(0, 5);
         }
     }
-    const auto& p = tk::hdslave;
+    const auto& p = tk::driftos;
     constexpr float twoPi = 6.28318531f;
     for (int ring = 0; ring < 28; ++ring)
     {
@@ -235,7 +235,7 @@ struct PrintCrops
 
 void drawFlare(DrawList& dl, RectF bounds)
 {
-#if defined(APP_HDSLAVE_FLARE)
+#if defined(APP_DRIFTOS_FLARE)
     static const Image flare = [] {
         const auto words = static_cast<std::size_t>(freesp16_flare_end - freesp16_flare_begin);
         if (words != static_cast<std::size_t>(kPanelW) * kPanelH)

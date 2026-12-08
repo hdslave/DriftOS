@@ -23,7 +23,7 @@ class Event;
 
 namespace hal
 {
-// key=value settings the platform reads (hdslaveos-sp16.conf on the unit, the command line / config file on the desktop).
+// key=value settings the platform reads (driftos.conf on the unit, the command line / config file on the desktop).
 using PlatformSettings = std::map<std::string, std::string>;
 
 class Platform

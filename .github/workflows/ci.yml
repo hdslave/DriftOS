@@ -56,7 +56,7 @@ jobs:
           if [ "$FULL_TEST_SUITE" = true ]; then
             cmake --build --preset ${{ matrix.preset }}
           else
-            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin tests_sync
+            cmake --build --preset ${{ matrix.preset }} --target driftos tests_app tests_plugin tests_sync
           fi
       - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
@@ -66,7 +66,7 @@ jobs:
         run: ctest --preset ${{ matrix.preset }}
       - name: Boot smoke (2 s, tone into a WAV file)
         # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
-        run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/hdslaveos-sp16 --display=none --dbus_library=off
+        run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/driftos --display=none --dbus_library=off
 
   sdk:
     name: CLAP SDK example

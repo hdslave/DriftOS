@@ -122,9 +122,9 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     const bool dis = m.state == ModuleCardModel::State::Disabled;
     draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
     drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
-    // The thumbnail's well: bg in the Classic geometry (HDSLAVE keeps surface-1 on its darker panel).
+    // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
     const RectF t{r.x + 16, r.y + 44, r.w - 32, 88};
-    dl.fill(t, dis || (p.classic && ! p.hdslave) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
+    dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
     if (! dis)
         switch (m.thumb)
         {

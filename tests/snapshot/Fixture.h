@@ -1,7 +1,7 @@
 // The v2 side of the snapshot comparison: a Shell with every screen, a table ParamSource over the parameter catalogue
 // (catalogue defaults and the default project's pad colours, as v1's fixture read its ParamRegistry defaults) and v1's
 // demo tracks (v1 tests/snapshot/frame/Fixture.h homeTracks), settled with two frames one second apart as v1's capture
-// did. The reference frames are the DARK theme's: the fixture starts with THEME set to DARK (HDSLAVE is the default),
+// did. The reference frames are the DARK theme's: the fixture starts with THEME set to DARK (DRIFTOS is the default),
 // unless a test asks for the default.
 #pragma once
 

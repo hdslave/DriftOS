@@ -748,7 +748,7 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
     };
 
     const auto setSkin = [](Bench& b, gui::theme::Skin skin) {
-        const float pref = skin == gui::theme::Skin::Classic ? 3.0f : (skin == gui::theme::Skin::Hdslave ? 2.0f : 0.0f);
+        const float pref = skin == gui::theme::Skin::Classic ? 3.0f : (skin == gui::theme::Skin::DriftOS ? 2.0f : 0.0f);
         b.host.router().values().set("ui.theme", 0, pref);
         b.shell().state().skin = skin;
     };
@@ -803,10 +803,10 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
         b.up(xm + 70.0f, ym - 24.0f);
     }
 
-    // 4. HDSLAVE: CHANNEL EQ active drag (verify round circles + sharp pill contrast)
+    // 4. DRIFTOS: CHANNEL EQ active drag (verify round circles + sharp pill contrast)
     {
         Bench b;
-        setSkin(b, gui::theme::Skin::Hdslave);
+        setSkin(b, gui::theme::Skin::DriftOS);
         REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ChannelEq));
         domain::setFxKnob(b.bus, 0, 0, 0, 0, 0.35);
         domain::setFxKnob(b.bus, 0, 0, 0, 1, 0.70);
@@ -817,7 +817,7 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
         REQUIRE(b.findZoneText("M", xm, ym));
         b.down(xm, ym);
         b.move(xm - 90.0f, ym - 22.0f);
-        save(b.render(), "eq-hdslave-channeleq-drag");
+        save(b.render(), "eq-driftos-channeleq-drag");
         b.up(xm - 90.0f, ym - 22.0f);
     }
 }

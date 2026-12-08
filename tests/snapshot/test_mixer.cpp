@@ -142,7 +142,7 @@ TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
 
 TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light, gui::theme::Skin::Dark})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light, gui::theme::Skin::Dark})
     {
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
@@ -191,7 +191,7 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
 
 TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light, gui::theme::Skin::Dark})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light, gui::theme::Skin::Dark})
     {
         snapshot::ShellFixture fx;
         auto& state = fx.shell->state();
@@ -311,7 +311,7 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
             const auto frame = snapshot::render(dl, 800, 480);
             const char* theme = skin == gui::theme::Skin::Light ? "light" :
                                 skin == gui::theme::Skin::Dark ? "dark" :
-                                skin == gui::theme::Skin::Classic ? "classic" : "hdslave";
+                                skin == gui::theme::Skin::Classic ? "classic" : "driftos";
             snapshot::writePpm(frame, std::string(APP_ARTIFACT_DIR) + "/" + theme +
                                       (solo ? "-wide-mixer-solo.ppm" : "-wide-mixer.ppm"));
         }

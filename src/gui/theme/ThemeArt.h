@@ -1,5 +1,5 @@
-// The HDSLAVE skin's artwork, drawn as DrawList images (Op::Image): the panel-sized backdrop (hdslave's flare,
-// resources/theme/hdslave-flare.png, converted by tools/gen/gen_image.py and carried in the program), the selection
+// The DRIFTOS skin's artwork, drawn as DrawList images (Op::Image): the panel-sized backdrop (hdslave's flare,
+// resources/theme/driftos-flare.png, converted by tools/gen/gen_image.py and carried in the program), the selection
 // print a selected key or row shows a crop of (fine contour lines on a violet paper) and the knob strip's wash (one
 // dithered ramp behind the six readouts, with fine wire rings along its top edge). All three are at the unit's panel
 // resolution (the 1280 × 768 canvas at 0.625: 800 × 480 pixels), so on the unit an image pixel is a screen pixel.

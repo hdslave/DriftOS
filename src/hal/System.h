@@ -14,7 +14,7 @@ namespace hal
 {
 struct StoragePaths
 {
-    std::string data;    // projects, samples, rendered audio (the unit: <stick>/hdslaveos-sp16-data; desktop: XDG data)
+    std::string data;    // projects, samples, rendered audio (the unit: <stick>/driftos-data; desktop: XDG data)
     std::string config;  // machine settings, controller profiles
     std::string cache;   // plugin scan cache, waveform peaks
     std::string logs;

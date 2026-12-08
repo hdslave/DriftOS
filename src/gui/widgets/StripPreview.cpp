@@ -24,7 +24,7 @@ void StripPreview::draw(DrawList& dl, const UiContext& ctx, const StripPreviewMo
     const float cx = kPanel.x + kPanel.w / 2;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.text(cx, 172, Align::Centre, TextStyleId::Caption, p.text2, "STRIP PREVIEW");
-    dl.text(cx, 204, Align::Centre, p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3,
+    dl.text(cx, 204, Align::Centre, p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3,
             "TOP");
     dl.text(cx, 226, Align::Centre, TextStyleId::ValueS, m.empty ? p.text3 : p.text1, m.topText);
     const int live = m.livePosition >= 0 ? std::clamp(m.livePosition * 8 / 128, 0, 7) : -1;
@@ -45,7 +45,7 @@ void StripPreview::draw(DrawList& dl, const UiContext& ctx, const StripPreviewMo
     }
     if (live >= 0) // 2 lpx playhead line on the touched zone's top edge
         dl.fill({cx - 32, zone(live).y - 4, 64, 2}, p.playhead);
-    dl.text(cx, 564, Align::Centre, p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3,
+    dl.text(cx, 564, Align::Centre, p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3,
             "BOTTOM");
     dl.text(cx, 586, Align::Centre, TextStyleId::ValueS, m.empty ? p.text3 : p.text1, m.bottomText);
 }

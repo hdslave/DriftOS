@@ -505,7 +505,7 @@ private:
         if (rs == RecState::Recording && hb != nullptr && span_ > 0)
         {
             const float cy = y + 32 + (h - 64) / 2, half = (h - 64) / 2 * 0.92f;
-            const float columnWidth = p.hdslave ? 3.0f : 1.8f;
+            const float columnWidth = p.driftos ? 3.0f : 1.8f;
             for (int i = 0; i < filled_; ++i)
             {
                 const float xx = kPlotX + 3.0f * static_cast<float>(i) + 1.5f;

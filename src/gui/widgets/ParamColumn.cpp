@@ -45,7 +45,7 @@ float readoutHalf(float cx) noexcept
 
 RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
 {
-    const bool classic = p.classic && ! p.hdslave;
+    const bool classic = p.classic && ! p.driftos;
     const float cx = readoutX(index0, classic);
     return MotionBadge::at(cx + readoutHalf(cx) - 6, L::columnValueY - MotionBadge::kH / 2);
 }
@@ -56,7 +56,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         return; // empty: nothing drawn (UID-003 keeps the column's place, UID-311 keeps the strip)
     const auto& p = ctx.palette;
     const auto& s = *c.spec;
-    const bool classic = p.classic && ! p.hdslave;
+    const bool classic = p.classic && ! p.driftos;
     const float cx = readoutX(index0, classic);
     const float halfRoom = readoutHalf(cx);
     const bool grey = c.disabled || c.inactive;

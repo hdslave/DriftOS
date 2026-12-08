@@ -26,7 +26,7 @@ namespace sp = services::interop::sp16;
 namespace store = services::store;
 using base::Result;
 
-constexpr std::string_view kTrash = ".hdslave-trash";
+constexpr std::string_view kTrash = ".hdslave-trash"; // persistent on-volume location, also used by prior releases
 constexpr std::string_view kOrigin = "original-path";
 constexpr std::string_view kData = "file";
 

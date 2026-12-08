@@ -131,7 +131,7 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
         else
         {
             dl.fill(c, p.surface2, tk::radiusM);
-            dl.fill(c, theme::withOpacity(m.colour, p.hdslave ? 0.18f : 0.35f), tk::radiusM);
+            dl.fill(c, theme::withOpacity(m.colour, p.driftos ? 0.18f : 0.35f), tk::radiusM);
             dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.text1, label, 0, labelClip);
         }
         if (! drums && degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption

@@ -4,8 +4,8 @@
 // one as a new project (its samples into Samples/[Imported]/<name>/), and the stock .prj / .tpkg files of the unit's
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
-// stock source again. SAVE TO USB saves the bundle into <stick>/hdslaveos-sp16-projects (the open file from then on),
-// and OPEN lists the bundles there with the stick's badge. SAVE and SAVE AS write in the background (Document::
+// stock source again. SAVE TO USB saves the bundle into <stick>/driftos-projects (the open file from then on), and OPEN
+// lists both current and older USB bundles with the stick's badge. SAVE and SAVE AS write in the background (Document::
 // saveInBackground: their completion runs from a later frame); the other jobs finish at once, inside the call. OPEN and
 // CREATE NEW are refused while the sampling session
 // holds the project (AppContext::projectChangeBlocked: a live take not saved or unloaded, a take still recording).
@@ -53,8 +53,6 @@ namespace sp = services::interop::sp16;
 using gui::screens::ProjectEntry;
 using gui::screens::ProjectSort;
 using gui::screens::SaveTarget;
-
-constexpr const char* kUsbProjectsFolder = "hdslaveos-sp16-projects"; // SAVE TO USB, at the stick's root
 
 std::int64_t nowSeconds()
 {
@@ -409,8 +407,7 @@ private:
         return out;
     }
 
-    // SAVE TO USB's places: <stick>/hdslaveos-sp16-projects on each removable volume (beside the boot menu's
-    // hdslaveos-sp16-data; not PIONEER DJ SAMPLER/Projects, where the stock firmware keeps its .prj files).
+    // SAVE TO USB's places: <stick>/driftos-projects on each removable volume, beside the boot menu's driftos-data.
     struct UsbProjects
     {
         fs::path folder;
@@ -457,7 +454,7 @@ private:
                 continue;
             seen.push_back(identity.device);
             out.push_back(
-                {fs::path(v.mountPoint) / kUsbProjectsFolder, v.label.empty() ? "USB" : v.label, identity, v.readOnly});
+                {fs::path(v.mountPoint) / pj::kUsbProjectsFolder, v.label.empty() ? "USB" : v.label, identity, v.readOnly});
         }
         return out;
     }
@@ -482,19 +479,20 @@ private:
     {
         std::vector<ProjectEntry> out;
         for (const auto& usb : usbVolumes())
-            for (auto& info : pj::list(usb.folder))
-            {
-                ProjectEntry e;
-                e.name = info.name;
-                e.modified = pj::modifiedText(info.modifiedSeconds, now);
-                e.modifiedKey = info.modifiedSeconds;
-                e.scenes = info.scenesWithContent;
-                e.path = info.path.string();
-                e.external = true;
-                e.v1 = info.v1.has_value();
-                e.location = info.v1 ? std::string("V1") : usb.badge;
-                out.push_back(std::move(e));
-            }
+            for (const auto& folder : {usb.folder, usb.folder.parent_path() / pj::kLegacyUsbProjectsFolder})
+                for (auto& info : pj::list(folder))
+                {
+                    ProjectEntry e;
+                    e.name = info.name;
+                    e.modified = pj::modifiedText(info.modifiedSeconds, now);
+                    e.modifiedKey = info.modifiedSeconds;
+                    e.scenes = info.scenesWithContent;
+                    e.path = info.path.string();
+                    e.external = true;
+                    e.v1 = info.v1.has_value();
+                    e.location = info.v1 ? std::string("V1") : usb.badge;
+                    out.push_back(std::move(e));
+                }
         return out;
     }
 

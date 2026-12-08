@@ -18,6 +18,8 @@
 namespace domain::projects
 {
 inline constexpr std::string_view kExtension = ".sixteen";
+inline constexpr std::string_view kUsbProjectsFolder = "driftos-projects";
+inline constexpr std::string_view kLegacyUsbProjectsFolder = "hdslaveos-sp16-projects";
 
 // True when `path`'s extension is `ext` (".prj"), ASCII case ignored: FAT sticks show "BASIC.PRJ".
 bool extensionIs(const std::filesystem::path& path, std::string_view ext);

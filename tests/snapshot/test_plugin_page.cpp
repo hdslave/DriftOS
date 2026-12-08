@@ -115,7 +115,7 @@ struct PageFixture
     {
         gui::screens::registerAll(screens, bodies);
         gui::screens::registerPopups(popups);
-        values.set("ui.theme", 0, 0); // DARK: the frame's only image is the plug-in's (HDSLAVE draws its own)
+        values.set("ui.theme", 0, 0); // DARK: the frame's only image is the plug-in's (DRIFTOS draws its own)
         gui::ShellConfig cfg;
         cfg.screens = &screens;
         cfg.bodies = &bodies;
@@ -591,7 +591,7 @@ TEST_CASE("track menu: OPEN UI and the PLUGIN card open the plug-in page; the ca
 TEST_CASE("track menu: a focused card's scrolling plug-in name is drawn over the stored screen",
           "[snapshot][plugin][trackmenu]")
 {
-    const auto skin = GENERATE(gui::theme::Skin::Hdslave, gui::theme::Skin::Dark, gui::theme::Skin::Classic);
+    const auto skin = GENERATE(gui::theme::Skin::DriftOS, gui::theme::Skin::Dark, gui::theme::Skin::Classic);
     CAPTURE(static_cast<int>(skin));
     PageFixture fx;
     fx.shell->state().skin = skin;

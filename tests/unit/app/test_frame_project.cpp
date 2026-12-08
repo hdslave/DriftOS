@@ -444,18 +444,27 @@ TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists w
     rig.src->chooseUsbTarget(1);
     std::string error;
     REQUIRE(rig.save("Live Set", error));
-    const auto bundle = sticks[1] / "hdslaveos-sp16-projects" / "Live Set.sixteen";
+    const auto bundle = sticks[1] / "driftos-projects" / "Live Set.sixteen";
     CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
-    CHECK_FALSE(fs::exists(sticks[0] / "hdslaveos-sp16-projects"));
+    CHECK_FALSE(fs::exists(sticks[0] / "driftos-projects"));
     CHECK(rig.doc->bundle() == bundle); // the open file: SAVE writes there from now on
     CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveTo, "Live Set")); // the open bundle
     CHECK_FALSE(rig.src->wouldReplace(gui::screens::SaveTarget::SaveAs, "Live Set")); // no internal copy
+    const auto legacy = sticks[1] / "hdslaveos-sp16-projects" / "Earlier Set.sixteen";
+    fs::create_directories(legacy.parent_path());
+    fs::copy(bundle, legacy, fs::copy_options::recursive);
     const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
     const auto row = std::find_if(rows.begin(), rows.end(), [](const auto& e) { return e.name == "Live Set"; });
     REQUIRE(row != rows.end());
     CHECK(row->external);
     CHECK(row->location == "STICK 2");
     CHECK(fs::path(row->path) == bundle);
+    const auto earlier = std::find_if(rows.begin(), rows.end(), [](const auto& e) { return e.name == "Earlier Set"; });
+    REQUIRE(earlier != rows.end());
+    CHECK(earlier->external);
+    CHECK(earlier->location == "STICK 2");
+    CHECK(fs::path(earlier->path) == legacy);
+    REQUIRE(rig.doc->open(legacy));
     for (const auto& s : sticks)
         fs::remove_all(s);
 }
@@ -472,7 +481,7 @@ TEST_CASE("Frame area: SAVE TO USB refuses a read-only stick, and the stick the 
         UsbRig rig("save-to-usb-ro", sticks, true);
         CHECK_FALSE(rig.save("Live Set", error));
         CHECK(error == "The USB stick is read-only");
-        CHECK_FALSE(fs::exists(sticks[0] / "hdslaveos-sp16-projects"));
+        CHECK_FALSE(fs::exists(sticks[0] / "driftos-projects"));
         fs::remove_all(sticks[0]);
     }
     SECTION("the projects' own stick (the boot menu's): SAVE already writes there")
@@ -589,7 +598,7 @@ TEST_CASE("Frame area: plain SAVE refuses a vanished USB project volume", "[usb-
     UsbRig rig("usb-disconnected", {mount});
     std::string error;
     REQUIRE(rig.save("Live Set", error));
-    const auto projectPath = fs::path("hdslaveos-sp16-projects") / "Live Set.sixteen";
+    const auto projectPath = fs::path("driftos-projects") / "Live Set.sixteen";
     REQUIRE(fs::is_regular_file(devices.front() / projectPath / "manifest.cbor"));
     fs::remove(mount);
     fs::create_directory(mount);

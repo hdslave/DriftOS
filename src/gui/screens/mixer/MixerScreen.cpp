@@ -91,7 +91,7 @@ void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view 
                 bool compact = false)
 {
     const auto& p = ctx.palette;
-    dl.fill(box, pressed ? p.surface3 : (p.hdslave ? p.surface1 : p.bg), 3);
+    dl.fill(box, pressed ? p.surface3 : (p.driftos ? p.surface1 : p.bg), 3);
     const float room = box.w - 8;
     auto style = TextStyleId::Value;
     for (const auto candidate : {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption})
@@ -433,7 +433,7 @@ private:
             stockValue(dl, ctx, {stockFx.x + 12.8f, top + row * px, stockFx.w - 25.6f, rows * px}, value, st.pressed,
                        compact);
         };
-        const auto cardFill = p.hdslave || p.outlined ? p.surface2 : p.surface1;
+        const auto cardFill = p.driftos || p.outlined ? p.surface2 : p.surface1;
         RectF focus;
         if (index == kRailAnalog)
         {

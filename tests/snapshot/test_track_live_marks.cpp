@@ -220,7 +220,7 @@ TEST_CASE("track live marks: MIXER and OUTPUT SETTING redraw for each heard valu
 
 TEST_CASE("track live marks: the wide mixer's strips", "[snapshot][track-live][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::Hdslave, gui::theme::Skin::Light, gui::theme::Skin::Dark})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light, gui::theme::Skin::Dark})
     {
         CAPTURE(skin);
         snapshot::ShellFixture fx;

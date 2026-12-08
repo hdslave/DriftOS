@@ -10,7 +10,7 @@ The app supplies its own dedicated TORAIZ AS-1 profile.
 
 The Access Virus A map comes from MIDI Guide. The other Access maps use the Page A controller
 addresses in the following references. Parameter labels and the initial knob order are supplied
-by hdslaveOS-SP16. The TI-series bank A table identifies the TI, TI2 and Snow protocol; the
+by DriftOS. The TI-series bank A table identifies the TI, TI2 and Snow protocol; the
 parameter reference describes Snow's controls. The original Rack shares the documented B-series
 CC addresses for the features covered in its manual.
 

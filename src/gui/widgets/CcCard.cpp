@@ -82,7 +82,7 @@ void CcCard::draw(DrawList& dl, const UiContext& ctx, const CcCardModel& m)
     if (m.focused)
     {
         draw::focusRing(dl, p, r, tk::radiusM);
-        if (! p.hdslave)
+        if (! p.driftos)
             ModuleCard::cornerTriangle(dl, r, p.accent);
     }
     // ACTIVE toggle (controls.md Toggle): surface-2, LED 168 × 4 at y + 8, label centred.

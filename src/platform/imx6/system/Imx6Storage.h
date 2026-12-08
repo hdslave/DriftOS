@@ -4,9 +4,9 @@
 // unmount here (no udisks on the unit).
 //
 // Settings: data_dir=<dir> (default /root/data/<id>), internal_disk=<dir> (default /mnt/emmc). <id> is the boot menu's
-// id for the program file (BOOTMENU_APP_ID, its name on the stick without .bin/.elf/.app/.enc), else hdslaveos-sp16: the
-// folder the menu creates in <stick>/<id>-data/, which it binds over /root/data (github.com/freesp16/bootmenu,
-// docs/apps.md).
+// id for the program file (BOOTMENU_APP_ID, its name on the stick without .bin/.elf/.app/.enc), else driftos. The
+// menu creates this folder in <stick>/<id>-data/, which it binds over /root/data. On an upgrade the menu can bind
+// the previous data directory and set BOOTMENU_STORAGE_ID=hdslaveos-sp16 to keep the existing project paths.
 #pragma once
 
 #include "hal/Platform.h"

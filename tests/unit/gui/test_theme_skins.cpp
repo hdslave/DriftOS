@@ -1,5 +1,5 @@
 // The THEME skins' building blocks (gui/theme/Skin.h, Theme.h, ThemeArt.h, DrawList square corners): the saved value →
-// skin → palette mapping, the HDSLAVE track inks, the square-cornered DrawList, the artwork images and the Classic
+// skin → palette mapping, the DRIFTOS track inks, the square-cornered DrawList, the artwork images and the Classic
 // header's two glyphs.
 #include "gui/render/DrawList.h"
 #include "gui/theme/ClassicMixer.h"
@@ -18,22 +18,22 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     using gui::theme::skinFromPreference;
     CHECK(skinFromPreference(0) == Skin::Dark);
     CHECK(skinFromPreference(1) == Skin::Light);
-    CHECK(skinFromPreference(2) == Skin::Hdslave);
-    CHECK(skinFromPreference(1.6f) == Skin::Hdslave); // the nearest option
+    CHECK(skinFromPreference(2) == Skin::DriftOS);
+    CHECK(skinFromPreference(1.6f) == Skin::DriftOS); // the nearest option
     CHECK(skinFromPreference(3) == Skin::Classic);
     CHECK(skinFromPreference(9) == Skin::Dark);
     CHECK(skinFromPreference(-1) == Skin::Dark);
     CHECK(&palette(Skin::Dark) == &tk::dark);
     CHECK(&palette(Skin::Light) == &tk::lightContrast);
-    CHECK(&palette(Skin::Hdslave) == &tk::hdslave);
+    CHECK(&palette(Skin::DriftOS) == &tk::driftos);
     CHECK(&palette(Skin::Classic) == &tk::classic);
     CHECK(&palette(true) == &tk::dark);
     CHECK(&palette(false) == &tk::lightContrast);
-    // The palettes' geometry: the spec's are the token look, HDSLAVE is its inks on the Classic geometry.
+    // The palettes' geometry: the spec's are the token look, DRIFTOS is its inks on the Classic geometry.
     CHECK_FALSE(tk::dark.classic);
-    CHECK_FALSE(tk::dark.hdslave);
+    CHECK_FALSE(tk::dark.driftos);
     CHECK_FALSE(tk::lightContrast.classic);
-    CHECK_FALSE(tk::lightContrast.hdslave);
+    CHECK_FALSE(tk::lightContrast.driftos);
     CHECK(gui::theme::screenPalette(Skin::Light, "mixer").classic);
     CHECK(gui::theme::screenPalette(Skin::Light, "mixer").outlined);
     CHECK(gui::theme::screenPalette(Skin::Light, "mixer").bg == tk::lightContrast.bg);
@@ -47,24 +47,24 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK_FALSE(gui::theme::darkMixer.customTrackColours);
     CHECK_FALSE(gui::theme::lightMixer.customTrackColours);
     CHECK(tk::classic.customTrackColours);
-    CHECK(tk::hdslave.customTrackColours);
+    CHECK(tk::driftos.customTrackColours);
     CHECK(&gui::theme::screenPalette(Skin::Classic, "mixer") == &gui::theme::classicMixer);
     CHECK(tk::lightContrast.outlined);
     CHECK_FALSE(tk::dark.outlined);
-    CHECK_FALSE(tk::hdslave.outlined);
+    CHECK_FALSE(tk::driftos.outlined);
     CHECK_FALSE(tk::classic.outlined);
     CHECK(gui::theme::trackLabelInk(tk::lightContrast) == tk::lightContrast.text1);
     CHECK(gui::theme::trackLabelInk(tk::lightContrast, true) == tk::lightContrast.onAccent);
-    CHECK(tk::hdslave.classic);
-    CHECK(tk::hdslave.hdslave);
-    CHECK(tk::classic.classic); // SP-16 CLASSIC: the geometry without HDSLAVE's inks
-    CHECK_FALSE(tk::classic.hdslave);
+    CHECK(tk::driftos.classic);
+    CHECK(tk::driftos.driftos);
+    CHECK(tk::classic.classic); // SP-16 CLASSIC: the geometry without DRIFTOS's inks
+    CHECK_FALSE(tk::classic.driftos);
     CHECK(tk::classic.bg == 0xFF080B0Du);
-    CHECK(tk::hdslave.bg == 0xFF020004u); // app-tokens.json color.hdslave
-    CHECK(tk::hdslave.accent == 0xFFD398FFu);
+    CHECK(tk::driftos.bg == 0xFF020004u); // app-tokens.json color.driftos
+    CHECK(tk::driftos.accent == 0xFFD398FFu);
 }
 
-TEST_CASE("theme.skins: HDSLAVE and SP-16 CLASSIC have their own track inks; the spec's keep the tokens", "[ui][theme]")
+TEST_CASE("theme.skins: DRIFTOS and SP-16 CLASSIC have their own track inks; the spec's keep the tokens", "[ui][theme]")
 {
     using gui::theme::trackColour;
     using gui::theme::trackIndicator;
@@ -77,14 +77,14 @@ TEST_CASE("theme.skins: HDSLAVE and SP-16 CLASSIC have their own track inks; the
         CHECK(trackColour(gui::theme::lightMixer, t) == trackColour(t));
         CHECK(trackColour(gui::theme::lightMixer, t, true) == trackColour(t, true));
         CHECK(trackIndicator(tk::dark, t) == trackColour(t));
-        CHECK(trackIndicator(tk::hdslave, t) == trackColour(tk::hdslave, t));
-        CHECK(trackColour(tk::hdslave, t) != trackColour(t));
+        CHECK(trackIndicator(tk::driftos, t) == trackColour(tk::driftos, t));
+        CHECK(trackColour(tk::driftos, t) != trackColour(t));
     }
-    CHECK(trackColour(tk::hdslave, 1) == 0xFFD398FFu);
-    CHECK(trackColour(tk::hdslave, 2) == 0xFFCEF855u);
-    CHECK(trackColour(tk::hdslave, 16) == 0xFFC1BBD4u);
-    CHECK(trackColour(tk::hdslave, 1, true) == 0xFF694C7Fu);                    // dim: half brightness
-    CHECK(trackColour(gui::theme::faded(tk::hdslave, 0.5f), 1) >> 24 == 0x80u); // fades with the screen
+    CHECK(trackColour(tk::driftos, 1) == 0xFFD398FFu);
+    CHECK(trackColour(tk::driftos, 2) == 0xFFCEF855u);
+    CHECK(trackColour(tk::driftos, 16) == 0xFFC1BBD4u);
+    CHECK(trackColour(tk::driftos, 1, true) == 0xFF694C7Fu);                    // dim: half brightness
+    CHECK(trackColour(gui::theme::faded(tk::driftos, 0.5f), 1) >> 24 == 0x80u); // fades with the screen
     // SP-16 CLASSIC: saturated strips for the same pads; its markers keep the token colours.
     CHECK(trackColour(tk::classic, 1) == 0xFFF04A3Au);
     CHECK(trackColour(tk::classic, 16) == 0xFFF33E75u);
@@ -123,7 +123,7 @@ TEST_CASE("theme.skins: a square-cornered DrawList keeps only circles round", "[
     CHECK(s[3].radius == 0);
 }
 
-TEST_CASE("theme.skins: the HDSLAVE artwork is made once at panel resolution and reused", "[ui][theme]")
+TEST_CASE("theme.skins: the DRIFTOS artwork is made once at panel resolution and reused", "[ui][theme]")
 {
     gui::DrawList dl;
     gui::theme::drawFlare(dl, {0, 0, 1280, 768});

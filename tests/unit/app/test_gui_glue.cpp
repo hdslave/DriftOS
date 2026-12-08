@@ -59,12 +59,12 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
     }
 }
 
-TEST_CASE("GuiHost: THEME starts as saved, HDSLAVE when nothing is saved")
+TEST_CASE("GuiHost: THEME starts as saved, DRIFTOS when nothing is saved")
 {
     edit::CommandBus bus;
     {
         app::GuiHost fresh {bus, nullptr, ""}; // no settings file: the defaults
-        CHECK(fresh.shell().state().skin == gui::theme::Skin::Hdslave);
+        CHECK(fresh.shell().state().skin == gui::theme::Skin::DriftOS);
     }
     const auto file = scratch("theme") / "settings.txt";
     {

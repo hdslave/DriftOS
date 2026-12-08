@@ -1061,6 +1061,10 @@ private:
                                               root / "TORAIZ" / "Projects", root / "Projects"})
                     if (fs::is_directory(candidate, ec))
                         c.nativeRoots.push_back(candidate);
+                if (volume.removable)
+                    for (const auto folder : {domain::projects::kUsbProjectsFolder, domain::projects::kLegacyUsbProjectsFolder})
+                        if (const auto candidate = root / folder; fs::is_directory(candidate, ec))
+                            c.nativeRoots.push_back(candidate);
                 c.stockRoots.push_back(root);
             }
         return c;

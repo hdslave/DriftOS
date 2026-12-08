@@ -49,7 +49,7 @@ void write(const fs::path& p, const std::string& text)
 
 fs::path tempTree(const char* name)
 {
-    const auto root = fs::temp_directory_path() / (std::string("hdslaveos-sp16-test-") + name + "-" + std::to_string(::getpid()));
+    const auto root = fs::temp_directory_path() / (std::string("driftos-test-") + name + "-" + std::to_string(::getpid()));
     fs::remove_all(root);
     return root;
 }
@@ -94,10 +94,24 @@ TEST_CASE("the desktop storage: XDG paths, the data volume first, a quiet change
     ::setenv("XDG_DATA_HOME", (root / "data").c_str(), 1);
     ::setenv("XDG_CONFIG_HOME", (root / "config").c_str(), 1);
     ::setenv("XDG_CACHE_HOME", (root / "cache").c_str(), 1);
+    const bool existingInstall = GENERATE(false, true);
+    if (existingInstall)
+    {
+        fs::create_directories(root / "data/hdslaveos-sp16");
+        fs::create_directories(root / "config/hdslaveos-sp16");
+        const auto paths = platform::shared::xdgPaths();
+        CHECK(paths.data == (root / "data/hdslaveos-sp16").string());
+        CHECK(paths.config == (root / "config/hdslaveos-sp16").string());
+        CHECK(paths.shared == paths.data);
+        CHECK(paths.cache == (root / "cache/driftos").string());
+        CHECK(platform::shared::xdgPaths("/explicit").data == "/explicit");
+        fs::create_directories(root / "data/driftos");
+        fs::create_directories(root / "config/driftos");
+    }
     {
         sys::LinuxStorage storage(platform::shared::xdgPaths());
-        CHECK(storage.paths().data == (root / "data/hdslaveos-sp16").string());
-        CHECK(storage.paths().config == (root / "config/hdslaveos-sp16").string());
+        CHECK(storage.paths().data == (root / "data/driftos").string());
+        CHECK(storage.paths().config == (root / "config/driftos").string());
         CHECK(storage.paths().shared == storage.paths().data); // Plugins/ in the data folder on the desktop
         CHECK(fs::is_directory(storage.paths().cache));
         const auto v = storage.volumes();
@@ -126,7 +140,7 @@ TEST_CASE("a mount makes the storage's change handle readable (private mount nam
             ::_exit(77);
         ::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr);
         sys::LinuxStorage storage({});
-        const auto dir = fs::temp_directory_path() / ("hdslaveos-sp16-mnt-" + std::to_string(::getpid()));
+        const auto dir = fs::temp_directory_path() / ("driftos-mnt-" + std::to_string(::getpid()));
         fs::create_directories(dir);
         if (::mount("none", dir.c_str(), "tmpfs", 0, nullptr) != 0)
             ::_exit(77);
@@ -391,8 +405,8 @@ TEST_CASE("the idle inhibitor asks the screensaver service and gives its cookie 
         CHECK(inhibitor.set(true)); // already held: no second call
         CHECK_FALSE(inhibitor.set(false));
         const std::vector<std::string> expected {
-            "/org/freedesktop/ScreenSaver Inhibit s:hdslaveos-sp16 s:Playing",
-            "/ScreenSaver Inhibit s:hdslaveos-sp16 s:Playing",
+            "/org/freedesktop/ScreenSaver Inhibit s:driftos s:Playing",
+            "/ScreenSaver Inhibit s:driftos s:Playing",
             "/ScreenSaver UnInhibit u:42",
         };
         CHECK(fake.calls == expected);
@@ -428,7 +442,7 @@ TEST_CASE("the logind delay inhibitor turns PrepareForShutdown into a terminatio
         REQUIRE(fake.matches.size() == 1);
         CHECK(fake.matches[0].find("member='PrepareForShutdown'") != std::string::npos);
         CHECK(fake.calls == std::vector<std::string> {
-                                "/org/freedesktop/login1 Inhibit s:shutdown s:hdslaveos-sp16 s:Saving the project s:delay"});
+                                "/org/freedesktop/login1 Inhibit s:shutdown s:driftos s:Saving the project s:delay"});
         inhibitor.poll();
         CHECK(shutdowns == 0);
         // Another signal, a cancelled shutdown (false), then the real one.

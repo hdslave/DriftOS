@@ -26,14 +26,14 @@ RectF KnobStrip::bounds() const noexcept
 void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    if (p.hdslave) // one continuous wash behind all six readouts
+    if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, L::knobStrip);
     else
         dl.fill(L::knobStrip, p.classic && ! p.outlined ? p.bg : p.surface1);
     draw::hline(dl, 0, L::canvasW, L::stripY, p.border);
 
     const bool step = model_.stepHeld > 0;
-    if (! p.hdslave) // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands
+    if (! p.driftos) // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands
     {
         const auto fill = step ? p.mod : p.surface2;
         dl.fill({0, L::stripY, L::tabTopW, L::tabH}, fill);
@@ -48,13 +48,13 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         const int n = std::snprintf(tab, sizeof tab, "STEP %d", model_.stepHeld);
         label = std::string_view(tab, static_cast<std::size_t>(n > 0 ? n : 0));
     }
-    // HDSLAVE: no tab; the label on the wash, a held step in the mod ink.
+    // DRIFTOS: no tab; the label on the wash, a held step in the mod ink.
     dl.text(tk::space[4], CapMid{L::stripY + L::tabH / 2}, Align::Left,
             fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, L::tabTopW - 2 * tk::space[4]),
-            p.hdslave ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1), label);
+            p.driftos ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1), label);
 
     for (int n = 1; n < base::kKnobs; ++n)
-        if (! p.hdslave && (model_.groupMask & (1u << n)))
+        if (! p.driftos && (model_.groupMask & (1u << n)))
             draw::vline(dl, L::columnX(n), L::separatorY0, L::separatorY1, p.borderStrong);
     for (int n = 0; n < base::kKnobs; ++n)
         ParamColumn::draw(dl, ctx, n, model_.columns[static_cast<std::size_t>(n)]);

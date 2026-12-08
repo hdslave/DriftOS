@@ -37,7 +37,7 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     if (p.classic)
         draw::hline(dl, r.x, r.right(), r.bottom() - 1, p.border);
     const bool split = p.classic && m.valueX >= 0;
-    const bool litLabel = split && m.focused && ! p.hdslave;
+    const bool litLabel = split && m.focused && ! p.driftos;
     if (m.focused)
     {
         draw::selectedRow(dl, p, r);

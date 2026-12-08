@@ -25,7 +25,7 @@ TEST_CASE("snapshot.text audit: where every text stands on its panel", "[.][text
     std::string error;
     REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", snapshot::textaudit::kScale, error));
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::Hdslave, "hdslave"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::PopupRegistry popups;
@@ -76,7 +76,7 @@ TEST_CASE("snapshot.text: no two texts share pixels on any screen or popup", "[s
     gui::screens::registerAll(screens, bodies);
     gui::screens::registerPopups(popups);
     int frames = 0;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
     {
         const auto check = [&](std::string_view id, bool popup)
         {
@@ -110,7 +110,7 @@ TEST_CASE("snapshot.text: adjacent locked encoders fit their captions, badges an
     gui::ParamColumnModel column{.spec = &spec, .locked = true, .touched = true, .fine = true,
                                  .subReadout = "USB · External performance controller",
                                  .valueText = "ONE SHOT", .motion = 1};
-    for (const auto skin : {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::Hdslave,
+    for (const auto skin : {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::DriftOS,
                             gui::theme::Skin::Classic})
     {
         CAPTURE(static_cast<int>(skin));
@@ -151,7 +151,7 @@ TEST_CASE("snapshot.text: long labels and details fit in their list columns", "[
     gui::GlyphAtlas atlas;
     std::string error;
     REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", audit::kScale, error));
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
     {
         CAPTURE(static_cast<int>(skin));
         const bool classic = skin == Skin::Classic;

@@ -36,9 +36,9 @@ public:
     {
         const auto& p = ctx.palette;
         const bool loop = afsValue(host_, "afs.loop") >= 0.5f;
-        if (p.hdslave) // the page on a recessed panel, its captions one size up
+        if (p.driftos) // the page on a recessed panel, its captions one size up
             draw::plotPanel(dl, p, bounds_, tokens::radiusM);
-        const auto caption = p.hdslave ? TextStyleId::ValueS : TextStyleId::Label;
+        const auto caption = p.driftos ? TextStyleId::ValueS : TextStyleId::Label;
         dl.text(kCaptionX, CapMid{kExternal.y + kExternal.h / 2}, Align::Left, caption, p.text2, "PROCESSOR");
         Button::draw(dl, ctx, kExternal, {"EXTERNAL", ButtonStyle::Primary});
         dl.text(kCaptionX, CapMid{kLoopState.y + kLoopState.h / 2}, Align::Left, caption, p.text2, "SEND/RETURN");

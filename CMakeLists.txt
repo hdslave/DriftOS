@@ -1,4 +1,4 @@
-# hdslaveOS-SP16 build.
+# DriftOS build.
 #
 # One target platform per build tree, chosen at configure time (plan §13, §15):
 #   APP_PLATFORM = imx6      the TORAIZ SP-16 (armel, glibc 2.13; toolchain/cross.cmake)
@@ -8,7 +8,7 @@
 # The platform implies the operating system (APP_OS) whose base/os implementation is compiled.
 cmake_minimum_required(VERSION 3.25)
 
-project(hdslaveos-sp16 VERSION 0.0.3 LANGUAGES C CXX)
+project(driftos VERSION 0.0.3 LANGUAGES C CXX)
 set(app_release_suffix "$ENV{SP16_RELEASE_SUFFIX}")
 if(NOT app_release_suffix STREQUAL "" AND NOT app_release_suffix STREQUAL "-experimental")
     message(FATAL_ERROR "SP16_RELEASE_SUFFIX must be empty or -experimental")
@@ -16,8 +16,8 @@ endif()
 set(APP_VERSION "${PROJECT_VERSION}${app_release_suffix}")
 
 # The boot menu displays the name and icon from the app-info note.
-set(APP_DISPLAY_NAME "hdslaveOS-SP16")
-set(APP_INFO_ID "io.github.hdslave.hdslaveos-sp16")
+set(APP_DISPLAY_NAME "DriftOS")
+set(APP_INFO_ID "io.github.hdslave.driftos")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -54,7 +54,7 @@ TEST_CASE("snapshot.header: the Classic header starts at the body's left edge", 
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
-    for (const auto skin : {Skin::Classic, Skin::Hdslave})
+    for (const auto skin : {Skin::Classic, Skin::DriftOS})
     {
         CAPTURE(static_cast<int>(skin));
         for (const std::string_view stockPlaces : {"home", "trackSetting", "mixer"})

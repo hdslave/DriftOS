@@ -146,7 +146,7 @@ def fetch_release(pin: dict[str, str], local: pathlib.Path | None, cache: pathli
     else:
         if os.environ.get("OFFLINE") == "1":
             raise Refused(f"{pin['plugin']}: {name} is missing from {local_from} and the cache")
-        request = Request(release_url(pin, name), headers={"User-Agent": "hdslaveos-sp16-stick-package"})
+        request = Request(release_url(pin, name), headers={"User-Agent": "driftos-stick-package"})
         with urlopen(request, timeout=120) as response:
             data = response.read(MAX_RELEASE_BYTES + 1)
     if len(data) > MAX_RELEASE_BYTES or hashlib.sha256(data).hexdigest() != expected:
@@ -306,9 +306,9 @@ application has reached its home screen. Selecting {display} plays the VHS trans
 while the sampler starts, then static and a fade into HOME once its first frame is ready. It needs no setting.
 Rear POWER saves the session, and the boot menu unmounts the stick before it asks for power-off.
 
-This is the freesp16 boot menu (https://github.com/freesp16/bootmenu) with the VHS launch transition of
-{display} added. The transition plays only with this {BOOT_IMAGE}. To keep another boot menu that is
-already on a stick, leave its {BOOT_IMAGE} in place when unzipping this package.
+This is the freesp16 boot menu (https://github.com/freesp16/bootmenu) with the {display} VHS launch transition.
+Use this {BOOT_IMAGE} for the {display} transition. To keep another compatible boot menu, leave its
+{BOOT_IMAGE} in place when unzipping this package.
 
 {BOOT_IMAGE}  SHA-256 {pin['autoexec_sha256']}
 {pin['asset']}  SHA-256 {pin['zip_sha256']}
@@ -354,8 +354,14 @@ Start the SP-16 without the stick, wait for the stock application to reach its h
 stick and select {display}. The boot menu plays the VHS transition while the sampler starts and handles
 rear POWER shutdown. BOOTMENU.txt beside this file gives its version, source and license.
 
-Unzipping over a stick that already has a boot menu replaces its {BOOT_IMAGE}. To keep the old one, skip that
-file: the VHS transition then does not play, and rear POWER shutdown needs Boot menu v1.3.0 or later.
+Back up your stick before upgrading from hdslaveOS-SP16. Move the old hdslaveos-sp16 executable off the stick
+so the boot menu shows one sampler entry. Leave hdslaveos-sp16-data/ and hdslaveos-sp16.conf in place. The
+bundled boot menu uses that data until you set up a separate {name}-data/{name}/ library, and reads the old
+configuration when {name}.conf is absent.
+
+Unzipping over a stick that already has a boot menu replaces its {BOOT_IMAGE}. If you keep an earlier boot
+menu, see the project README for keeping your existing data and settings. The {display} VHS transition needs
+the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later.
 
 The app stores its projects, samples, and settings under {name}-data/. For optional boot-menu settings,
 put key=value lines in {name}.conf. Anvil, Cortex Filter, Reverie, and Slink are installed in
@@ -364,7 +370,8 @@ PLUGINS.txt lists the bundled versions and license paths.
 Plug-in user presets are stored in Presets/Plugins/.
 
 Build instructions, migration help, and corresponding source:
-https://github.com/hdslave/hdslaveOS-SP16/releases/tag/v{version}
+https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick
+https://github.com/hdslave/DriftOS/releases/tag/v{version}
 """
 
 

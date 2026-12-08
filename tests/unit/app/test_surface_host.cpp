@@ -623,7 +623,7 @@ TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps"
     r.bus.replaceProject(std::move(p));
     auto& shell = r.gui.shell();
     using gui::theme::Skin;
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic);
     CAPTURE(static_cast<int>(skin));
     shell.state().skin = skin;
     REQUIRE(shell.open("trackSetting"));

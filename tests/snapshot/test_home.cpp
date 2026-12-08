@@ -40,7 +40,7 @@ TEST_CASE("snapshot.home: MUTE shows a status badge without the default STOP SOU
 TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long names", "[snapshot][plugin]")
 {
     snapshot::ShellFixture fx;
-    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Hdslave);
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS);
     CAPTURE(static_cast<int>(skin));
     auto& state = fx.shell->state();
     state.skin = skin;

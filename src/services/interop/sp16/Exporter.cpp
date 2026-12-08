@@ -62,7 +62,7 @@ bool irMidi(const std::optional<ir::Track>& t)
 std::int64_t packed(int hi, int lo) { return (static_cast<std::int64_t>(hi) << 16) | lo; } // lint-ok: a 16-bit half
 
 // ── effects ──────────────────────────────────────────────────────────────────────────────────────────────────────
-// The effects from tristantinus's SP-16 APP (hdslaveOS's track inserts): their names, "" for every other type.
+// The effects from tristantinus's SP-16 APP (DriftOS's track inserts): their names, "" for every other type.
 std::string_view sp16AppEffectName(model::EffectType t) noexcept
 {
     switch (t)

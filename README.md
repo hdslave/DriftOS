@@ -1,18 +1,18 @@
-# hdslaveOS-SP16
+# DriftOS
 
 > **Work in progress.**
 
-hdslaveOS-SP16 is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16 and Linux. The
-application and its artwork are AGPL-3.0-only. On the SP-16 it runs
-from a USB stick through the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code from
+DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for the Pioneer DJ TORAIZ SP-16
+and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
+the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code from
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
 
-[Releases](https://github.com/hdslave/hdslaveOS-SP16/releases) ·
-[USB flash drive setup](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md) ·
-[Issues](https://github.com/hdslave/hdslaveOS-SP16/issues) · [Contributing](CONTRIBUTING.md) ·
+[Releases](https://github.com/hdslave/DriftOS/releases) ·
+[USB flash drive setup](#run-on-the-sp-16) ·
+[Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md)
 
-![Home screen cycling through the HDSLAVE, SP-16 Classic, Dark and Light themes](.github/screenshots/home-themes.gif)
+![DriftOS Home screen in the SP-16 Classic theme](.github/screenshots/classic-home.png)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |
 | --- | --- |
@@ -37,7 +37,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **Themes**: HDSLAVE, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
+- **Themes**: DRIFTOS, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in FX1,
   FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3
@@ -331,7 +331,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   catch-up ticks and pauses in the clock; a MIDI port that stops taking data no longer plays its queued notes all at
   once when it comes back, and its Stop and Note-Offs still go out.
 - **LiveSP16 v2 core**: labestiaroot's audio and display fixes, touch-strip REPEAT targeting, MIDI queue
-  handoff, and return to the boot menu, adapted for hdslaveOS-SP16.
+  handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
 - **Shutdown through the boot menu**: rear POWER saves the open project for the next start, checks the writes, and
   lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
@@ -344,82 +344,97 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 UTILITY › DISPLAY › THEME offers four looks:
 
-- **HDSLAVE** (the default on a fresh start): hdslave's skin for the SP-16 display, on the stock display's layout
+- **DRIFTOS** (the default on a fresh start): hdslave's skin for the SP-16 display, on the stock display's layout
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
   as the backdrop.
 - **SP-16 CLASSIC**: a grey-blue theme with muted accents.
 - **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
 - **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
-  Its Mixer shares the HDSLAVE and SP-16 CLASSIC layout, with dimmed channels in solo view.
+  Its Mixer shares the DRIFTOS and SP-16 CLASSIC layout, with dimmed channels in solo view.
 
-Previously saved theme selections are kept.
+DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 
 In all four themes, tap a Mixer track number to mute it. Hold the number or tap it with
 **SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
 
-| Light Mixer (normal playback) | Light Mixer (solo view) |
-| --- | --- |
-| ![Light Mixer during playback](.github/screenshots/light-mixer.png) | ![Light Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/light-mixer-solo.png) |
-
-| Dark Mixer (normal playback) | Dark Mixer (solo view) |
-| --- | --- |
-| ![Dark Mixer during playback](.github/screenshots/dark-mixer.png) | ![Dark Mixer with tracks 2 and 11 soloed and track 6 muted](.github/screenshots/dark-mixer-solo.png) |
-
-The HDSLAVE backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
+The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 
 ## Run on the SP-16
 
-To install hdslaveOS-SP16 alongside freesp16, LiveSP16 or Track16 on one stick, see the
-[shared USB flash drive setup guide](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md). It explains FAT32 formatting, the boot menu,
-app downloads, folder layout, plug-ins and safe updates.
-
-Download the stick ZIP from the [latest release](https://github.com/hdslave/hdslaveOS-SP16/releases/latest)
-and unzip it at the root of a FAT32 USB stick. Starting with 0.0.3, the ZIP also installs the VHS boot menu as
-`autoexec.bin`. A blank stick then needs nothing else, and the launch transition plays with no setting. With a 0.0.2
-stick ZIP, also copy `autoexec.bin` from
-[`hdslaveos-sp16-vhs-bootmenu.zip`](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.2/hdslaveos-sp16-vhs-bootmenu.zip) to the stick root.
-
-The [refreshed 0.0.3 stick ZIP](https://github.com/hdslave/hdslaveOS-SP16/releases/download/v0.0.3/hdslaveos-sp16-0.0.3-reverie-sp16.25-stick.zip) bundles Reverie 0.4.4-sp16.25 with the released 0.0.3 sampler.
-
-To keep a boot menu that is already on a stick, skip `autoexec.bin` when unzipping. The transition plays only with
-the VHS boot menu, and rear POWER shutdown needs
-[Boot menu v1.3.0 or later](https://github.com/freesp16/bootmenu/releases). For an app-only update, use the
-release's `hdslaveos-sp16` executable in place of the stick ZIP.
+Extract the DriftOS stick ZIP (`driftos-*-stick.zip`) to the root of a FAT32 USB stick. It contains the
+sampler, the VHS boot menu (`autoexec.bin`), and the bundled plug-ins. For an existing stick, back up
+`autoexec.bin` before replacing it. Other boot menus can launch DriftOS with their usual splash. The VHS
+transition uses the menu bundled with DriftOS, and rear **POWER** shutdown needs boot menu v1.3.0 or later.
+[Releases](https://github.com/hdslave/DriftOS/releases) · [Build the stick ZIP](#build) · [Boot menu releases](https://github.com/freesp16/bootmenu/releases)
 
 ```text
 USB stick/
 ├── autoexec.bin               the VHS boot menu
-├── hdslaveos-sp16
-├── hdslaveos-sp16.conf        optional boot-menu settings
-├── hdslaveos-sp16-data/
-│   ├── hdslaveos-sp16/       projects, samples, and app settings
-│   └── hdslaveos-sp16-docs/  app documentation
+├── driftos
+├── driftos.conf               optional boot-menu settings
+├── driftos-data/
+│   ├── driftos/               projects, samples, and app settings
+│   └── driftos-docs/          app documentation
 ├── Plugins/                   optional CLAP plug-ins
 ├── PluginDocs/                shared plug-in manuals and licenses
 └── Presets/Plugins/           shared plug-in user presets
 ```
 
 1. Start the SP-16 without the stick and wait for the stock software to reach its home screen.
-2. Insert the stick. When the boot menu appears, turn **SELECT** to **hdslaveOS-SP16** and press it to launch.
+2. Insert the stick. When the boot menu appears, turn **SELECT** to **DriftOS** and press it to launch.
 
-The boot menu uses the executable's filename as the app ID, so `freesp16` and `hdslaveos-sp16` can sit side by
-side on one stick and open separate projects and settings. It reads `hdslaveos-sp16.conf` as `key=value` lines
-and passes those settings as `HDSLAVEOS_SP16_<KEY>` environment variables. The ELF note supplies the displayed
-name, version, and icon. See the [boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md).
+The boot menu uses the executable's filename as the app ID, so `freesp16` and `driftos` can sit side by
+side on one stick and open separate projects and settings. It reads `driftos.conf` as `key=value` lines
+and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note supplies the displayed
+name, version, and icon. For multi-app setup and boot menu options, see the shared guides.
+[USB flash drive setup](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md) · [Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
 
-To update, replace `hdslaveos-sp16` on the stick with the new executable. Press the rear **POWER** button to save
-the current session and shut down. The boot menu unmounts the stick before asking the panel to cut power.
+Press the rear **POWER** button to save the current session and shut down. The boot menu unmounts the stick
+before asking the panel to cut power.
 If a save or the unmount fails, the unit stays on and reports the reason. The boot stick counts as a connected
 USB device, so **AUTO STANDBY** is inhibited while the stick is inserted. To save and return to the boot menu,
 choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**
 or hold **SHIFT + USB STOP** for 1.5 seconds. **USB STOP** still ejects other removable media and protects the
 stick the app is running from.
 
+### Upgrade an hdslaveOS-SP16 stick
+
+1. Back up the stick with the SP-16 off. Extract the DriftOS stick ZIP at its root, including the new `autoexec.bin`.
+2. Launch **DriftOS**. The bundled boot menu reuses `hdslaveos-sp16-data/hdslaveos-sp16/` when the new data tree
+   contains only the bundled files. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
+   a DriftOS library on the stick, the menu opens that library.
+3. Verify your projects and settings. Move the old `hdslaveos-sp16` executable off the stick when you no longer
+   need its separate boot menu entry. The bundled menu resolves a saved `hdslaveos-sp16` selection to `driftos`
+   once the old executable is absent. Shared plug-ins and user presets stay under `Plugins/` and `Presets/Plugins/`.
+
+If you keep an older boot menu, copy the old projects, samples and settings into `driftos-data/driftos/` and
+copy `hdslaveos-sp16.conf` to `driftos.conf` before launching. Open the copied project again in DriftOS if
+it was set to resume from the old path. Keep externally linked samples in place, or relink them after copying.
+
+An older boot menu can also use the library and settings in place. Create `driftos.ini` alongside the `driftos`
+executable with these settings.
+
+```ini
+data=hdslaveos-sp16-data
+conf=hdslaveos-sp16.conf
+args=--data_dir=/root/data/hdslaveos-sp16
+```
+
+If your previous configuration uses a custom `data_dir`, put that path in the `args` line.
+
+For later app-only updates, replace `driftos` on the stick with the new executable. Use the full stick ZIP to
+update the boot menu or bundled plug-ins. New **SAVE TO USB** exports go to `driftos-projects/` on the destination
+drive. **OPEN** also lists exports in `hdslaveos-sp16-projects/`.
+
+Earlier hdslaveOS-SP16 releases keep their original filenames. The v0.0.2 stick ZIP takes a separate
+`autoexec.bin`, and the refreshed v0.0.3 stick ZIP bundles Reverie 0.4.4-sp16.25.
+[v0.0.2 VHS boot menu](https://github.com/hdslave/DriftOS/releases/download/v0.0.2/hdslaveos-sp16-vhs-bootmenu.zip) · [Refreshed v0.0.3 stick ZIP](https://github.com/hdslave/DriftOS/releases/download/v0.0.3/hdslaveos-sp16-0.0.3-reverie-sp16.25-stick.zip)
+
 ### Move projects from hdslaveOS-16
 
 With the instrument off, back up the stick. Copy v2 projects and samples from `freesp16-data/freesp16/` into
-`hdslaveos-sp16-data/hdslaveos-sp16/`. Copy any boot-menu settings you want to reuse from `freesp16.conf` into
-`hdslaveos-sp16.conf`. Export v1 projects as SP-16 `.prj` files from the old app and import them here. If a project
+`driftos-data/driftos/`. Copy any boot-menu settings you want to reuse from `freesp16.conf` into
+`driftos.conf`. Export v1 projects as SP-16 `.prj` files from the old app and import them here. If a project
 uses externally linked samples, keep those files in place or relink them after copying.
 
 Plug-ins and their presets can stay in the shared `Plugins/` and `Presets/Plugins/` at the stick root. For an
@@ -451,7 +466,8 @@ For a comparison, change one option at a time and repeat the same project and wo
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
 
-Put runtime settings in `hdslaveos-sp16.conf` at the USB stick root and relaunch the app between runs.
+Put runtime settings in `driftos.conf` at the USB stick root and relaunch the app between runs. If the stick
+still uses `hdslaveos-sp16.conf`, copy it to `driftos.conf` before changing its settings.
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
@@ -519,7 +535,7 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
 in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.
-`hdslaveos-sp16-data/hdslaveos-sp16-docs/PLUGINS.txt` lists the bundled versions and license paths.
+`driftos-data/driftos-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.
 
@@ -576,13 +592,16 @@ desktop build on Debian / Ubuntu: `libasound2-dev libx11-dev libxext-dev libxi-d
 also `libwayland-dev libxkbcommon-dev wayland-protocols`).
 
 ```bash
-git clone https://github.com/hdslave/hdslaveOS-SP16.git
-cd hdslaveOS-SP16
+git clone https://github.com/hdslave/DriftOS.git
+cd DriftOS
 cmake --preset linux-gcc
 cmake --build --preset linux-gcc -j8
 ctest --preset linux-gcc -j8
-deliverables/linux-gcc/hdslaveos-sp16
+deliverables/linux-gcc/driftos
 ```
+
+For an existing checkout, run `git remote set-url origin https://github.com/hdslave/DriftOS.git` to update
+its GitHub remote.
 
 Build and package for the SP-16 with the cross-toolchain image described in [toolchain/Dockerfile](toolchain/Dockerfile).
 
@@ -599,15 +618,19 @@ The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
-An experimental tag such as `v0.0.3-experimental` produces a draft prerelease with the suffix in the app
-and package names. To reproduce it locally, set `SP16_RELEASE_SUFFIX=-experimental` for both the unit
-build and the stick packager.
+An experimental tag such as `v0.0.3-experimental` produces a draft prerelease with the suffix in the app's
+version and versioned package filenames. The stick layout still uses the `driftos` executable and paths.
+To reproduce it locally, set `SP16_RELEASE_SUFFIX=-experimental` for both the unit build and the stick packager.
 
 ### Desktop settings
 
-Use `--key=value`, environment variables such as `HDSLAVEOS_SP16_WINDOW_SCALE=1.6`, or a settings file
-passed as `--config=/path/to/hdslaveos-sp16.conf`. Run `hdslaveos-sp16 --help` for the full list. Desktop
-projects and settings use the `hdslaveos-sp16` subdirectory of the corresponding XDG data and config paths.
+Use `--key=value`, environment variables such as `DRIFTOS_WINDOW_SCALE=1.6`, or a settings file
+passed as `--config=/path/to/driftos.conf`. Run `driftos --help` for the full list. Desktop
+projects and settings use the `driftos` subdirectory of the corresponding XDG data and config paths.
+If the new subdirectory does not exist, DriftOS uses an existing `hdslaveos-sp16` data or config subdirectory.
+Existing `HDSLAVEOS_SP16_*` variables also work. A `DRIFTOS_*` setting takes precedence over its old name.
+The default JACK and ALSA sequencer client name is `driftos`. Set `jack_client=hdslaveos-sp16` to keep JACK
+connections that use the old client name.
 
 | Setting | Values |
 |---|---|
@@ -643,15 +666,15 @@ real-time rules of the audio thread.
 
 ## Contributing
 
-Report bugs and propose changes in [this project's issues](https://github.com/hdslave/hdslaveOS-SP16/issues).
+Report bugs and propose changes in [this project's issues](https://github.com/hdslave/DriftOS/issues).
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Contributors
 
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
-- [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for hdslaveOS-SP16. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
-- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed SP-16 APP and gave permission for its features to be ported to hdslaveOS-SP16: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN and WAVE time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
-- [hdslave](https://github.com/hdslave) created the HDSLAVE theme and app artwork.
+- [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
+- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed SP-16 APP and gave permission for its features to be ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN and WAVE time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
+- [hdslave](https://github.com/hdslave) created the DRIFTOS theme and original app artwork.
 
 ## License
 

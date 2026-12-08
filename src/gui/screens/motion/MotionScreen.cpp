@@ -586,13 +586,13 @@ private:
         dl.fill(r, selected ? p.surface2 : p.surface1, tk::radiusS);
 
         // Name and the cursor step's value.
-        dl.text(kNameX, r.y + 20, Align::Left, p.hdslave ? TextStyleId::ValueS : TextStyleId::Label, p.text1,
+        dl.text(kNameX, r.y + 20, Align::Left, p.driftos ? TextStyleId::ValueS : TextStyleId::Label, p.text1,
                 spec.label);
         const bool locked = cursorText(i, valueText_[static_cast<std::size_t>(row)], false);
         dl.text(kNameX, r.y + 42, Align::Left, TextStyleId::Caption, locked ? colour : p.text3,
                 valueText_[static_cast<std::size_t>(row)].view());
 
-        if (p.hdslave)
+        if (p.driftos)
             draw::plotPanel(dl, p, listPlot(r), 0);
         drawPlot(dl, ctx, listPlot(r), i, colour, selected, false);
         if (i == focus_)
@@ -618,7 +618,7 @@ private:
         dl.text(r.right() - 16, r.y + 24, Align::Right, TextStyleId::Caption, p.text3, "BACK: ALL PARAMETERS");
 
         const auto plot = zoomPlot();
-        if (p.hdslave)
+        if (p.driftos)
             draw::plotPanel(dl, p, plot, 0);
         // Value scale: top, middle, bottom of the parameter's range, level with the grid lines of drawPlot.
         for (int k = 0; k < 3; ++k)

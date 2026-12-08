@@ -22,13 +22,13 @@ bool stepperShown(const BigValueModel& m) noexcept
 void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigValueModel& m)
 {
     const auto& p = ctx.palette;
-    if (p.hdslave)
+    if (p.driftos)
         draw::plotPanel(dl, p, r, tk::radiusM);
     else
         dl.fill(r, p.surface2, tk::radiusM);
     const float cy = r.y + 84;
     // Classic centres the whole readout as a group and reserves space for the stepper before it gains focus.
-    const bool classic = p.classic && ! p.hdslave;
+    const bool classic = p.classic && ! p.driftos;
     const float gap = classic ? 4.0f : m.fractionGap;
     float right = r.x + m.split;
     if (classic && ctx.measure)
@@ -38,7 +38,7 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
         const float room = r.w - (m.editable && ! m.disabled ? 64.0f : 0.0f);
         right = r.x + (room + wholeW - fractionW) / 2;
     }
-    else if (p.hdslave && ctx.measure)
+    else if (p.driftos && ctx.measure)
         right = r.x + 32 + ctx.measure(TextStyleId::Display, m.whole);
     dl.text(right, cy, Align::Right, TextStyleId::Display, m.disabled ? p.text2 : p.text1, m.whole);
     if (! m.fraction.empty())
@@ -50,7 +50,7 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
         dl.fill({r.x + 12, r.y + 12, w, 22}, p.surface3, tk::radiusXs);
         dl.text(r.x + 12 + w / 2, CapMid{r.y + 23}, Align::Centre, TextStyleId::Caption, p.text1, m.badge);
     }
-    if (stepperShown(m) && p.hdslave)
+    if (stepperShown(m) && p.driftos)
     {
         const float x = r.right() - 64;
         dl.fill({x, r.y + 4, 60, r.h - 8}, p.surface2);
@@ -82,7 +82,7 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
     }
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusM);
-    else if (p.hdslave)
+    else if (p.driftos)
         dl.stroke(r, p.border, 1.6f, tk::radiusM);
 }
 

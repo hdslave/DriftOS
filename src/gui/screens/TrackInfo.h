@@ -49,7 +49,7 @@ inline int padColour(ScreenHost& host, int track) noexcept
 }
 
 // Track t's pad colour as the current skin draws it (theme::trackColour of the THEME's palette): the track's ink on
-// its screens (waveforms, envelopes, frames), so HDSLAVE shows its own inks.
+// its screens (waveforms, envelopes, frames), so DRIFTOS shows its own inks.
 inline std::uint32_t padInk(ScreenHost& host, int track, bool dim = false) noexcept
 {
     return theme::trackColour(theme::palette(host.state().skin), padColour(host, track), dim);

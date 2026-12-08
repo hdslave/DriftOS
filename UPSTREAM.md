@@ -1,20 +1,20 @@
 # LiveSP16 v2 core tracking
 
-hdslaveOS-SP16 incorporates selected AGPL-3.0-only core changes from
+DriftOS incorporates selected AGPL-3.0-only core changes from
 [LiveSP16](https://github.com/labestiaroot/livesp16) by labestiaroot.
 
 The hardware bring-up review used [LiveSP16 main at `9e6190e5`](https://github.com/labestiaroot/livesp16/commit/9e6190e5fbcb389adbcae0e390c1707c6978b90a).
 The December 6, 2026 feature comparison used [LiveSP16 main at `506e3fca`](https://github.com/labestiaroot/livesp16/commit/506e3fcab274fd28136abea13f8e9ef5a6ad1f51).
 The common freesp16 v2 baseline is `af377017`.
 
-| LiveSP16 change | Status in hdslaveOS-SP16 |
+| LiveSP16 change | Status in DriftOS |
 | --- | --- |
 | [MIDI queue handoff](https://github.com/labestiaroot/livesp16/commit/3da23791) and [Pro DJ Link test timing](https://github.com/labestiaroot/livesp16/commit/657fcb7c) | Ported. MIDI merge queues are drained before the new writer starts. |
 | [Hardware bring-up](https://github.com/labestiaroot/livesp16/pull/2) | Ported ALSA unlink and teardown order, playback prefill, capture gap fade, return polarity and send/return gain, current-page memory locking, UI affinity, GLES2 with software fallback, framebuffer and backlight handling, ribbon REPEAT targeting, and return to boot menu with boot-stick eject protection. |
 | [Latency-primed filter crossfade](https://github.com/labestiaroot/livesp16/commit/6a4af079) | Available for continuously connected external loops when their measured latency is configured. The built-in loop uses its existing relay and short dip. |
 | Hardware-specific settings traced to stock disassembly | The fixed relay level, replacement strip SPI setup, and stock ALSA silence parameters are pending independent evidence. |
 | [Slice pad colors](https://github.com/labestiaroot/livesp16/commit/72274904) and [touch-strip SCRATCH](https://github.com/labestiaroot/livesp16/commit/2bec4919) | Adapted from labestiaroot's LiveSP16. Colors use an unused hdslaveOS field tag alongside stock AREA. The scratch reader supports float, 16-bit PCM and packed 24-bit PCM. |
-| [Touch-strip REPEAT settings](https://github.com/labestiaroot/livesp16/commit/72274904) | Adapted. The 4-, 6- and 8-zone layouts share one rate and lamp table. The target-priority setting keeps hdslaveOS-SP16's HOLD behavior. |
+| [Touch-strip REPEAT settings](https://github.com/labestiaroot/livesp16/commit/72274904) | Adapted. The 4-, 6- and 8-zone layouts share one rate and lamp table. The target-priority setting keeps DriftOS's HOLD behavior. |
 | [Silent meter redraw fix](https://github.com/labestiaroot/livesp16/commit/cf870625) | Adapted. Silence stops refreshing stereo peak holds. New meter data wakes the display, and expired peak and clip markers get a final redraw. |
 | [Idle UI cadence](https://github.com/labestiaroot/livesp16/commit/4433745a), [indexed GLES2](https://github.com/labestiaroot/livesp16/commit/459930c5), and [inactive LFO gating](https://github.com/labestiaroot/livesp16/commit/63ceb203) | Adapted. Native input interrupts the idle wait. Indexed geometry uses rotating buffers in the existing renderer, and an unrouted LFO keeps advancing while its modulation publishing is skipped. |
 | LiveSP16 branding, packaging and fork CI | Outside the v2 core sync. |
@@ -27,7 +27,7 @@ The performance commits behind labestia's hardware optimization roadmap were rev
 (PR-06 to PR-09) are not part of this review, and the general sync above stays at `9e6190e5`. Each port gives the same
 output bits as the code it replaces unless its row says otherwise. None has been measured on the unit yet.
 
-| LiveSP16 change | Status in hdslaveOS-SP16 |
+| LiveSP16 change | Status in DriftOS |
 | --- | --- |
 | [NEON codec conversions](https://github.com/labestiaroot/livesp16/commit/f457abd6) and [transposed TDM packing](https://github.com/labestiaroot/livesp16/commit/4be2b552) | TDM and S24 playback packing use four-frame SIMD with dither off, the SP-16 default. S24 capture unpacking uses SIMD and applies the return gain during conversion. |
 | [Engine output fast path](https://github.com/labestiaroot/livesp16/commit/4be2b552) | Adapted. Whole aligned engine blocks are written straight into the device buffers. |
@@ -54,7 +54,7 @@ labestia's comparison of freesp16 and LiveSP16 was checked against this tree wit
 [`21460690`](https://github.com/labestiaroot/livesp16/commit/21460690), which adds no performance code after
 `a4189766`. It names no further speed or memory change to port. What it lists beyond the table above is hardening:
 
-| Comparison item | Status in hdslaveOS-SP16 |
+| Comparison item | Status in DriftOS |
 | --- | --- |
 | Playback prefill, capture de-click fade, bounded wait on MAIN, display restore on exit, backlight path guard, write-only GPIO, boot-stick eject protection, EXIT TO BOOTMENU, glibc and float-ABI checks | Already here, some in another form. |
 | Skipping the core 3 wake for an empty track set | Covered by the adaptive split: the helper is woken only when it has tracks or had them in the last block. |

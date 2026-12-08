@@ -85,7 +85,7 @@ public:
         dl.fill({kListX, 152, kListW, 48}, p.surface1, tk::radiusM);
         dl.fill({kListX, 192, kListW, 8}, p.surface1);
         draw::hline(dl, kListX, kListX + kListW, 200, p.border);
-        dl.text(kListX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1,
+        dl.text(kListX + 24, CapMid{176}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1,
                 set_ == kAftertouchMappingBank ? "AFTERTOUCH" : (set_ == 0 ? "USER1" : "USER2"));
         if (const auto* v = view(); v != nullptr && v->scratchMode && set_ != kAftertouchMappingBank)
         {
@@ -104,9 +104,9 @@ public:
         dl.fill({kListX, 200, kListW, 36}, p.surface3);
         const bool at = set_ == kAftertouchMappingBank;
         const Columns& cols = at ? kAtColumns : kUserColumns;
-        // One size for the row of headings: HDSLAVE's is a size up where the widest of them clears the next column
+        // One size for the row of headings: DRIFTOS's is a size up where the widest of them clears the next column
         // (AFTERTOUCH's three value columns stand closer than USER's two).
-        const auto caption = p.hdslave ? fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption},
+        const auto caption = p.driftos ? fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption},
                                                   "BOTTOM VALUE", cols.top - cols.bottom - 16)
                                        : TextStyleId::Caption;
         dl.text(kListX + 24, CapMid{218}, Align::Left, caption, p.text2, "#");

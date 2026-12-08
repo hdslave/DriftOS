@@ -221,7 +221,7 @@ private:
         const auto& p = ctx.palette;
         const auto r = rowRect(row);
         dl.fill(r, p.surface1, tk::radiusS); // the focus ring marks the selection: the controls keep their faces
-        dl.text(kNameX, r.y + 28, Align::Left, p.hdslave ? TextStyleId::ValueS : TextStyleId::Label,
+        dl.text(kNameX, r.y + 28, Align::Left, p.driftos ? TextStyleId::ValueS : TextStyleId::Label,
                 lane.on ? p.text1 : p.text3, lane.name);
         auto& sub = sub_[static_cast<std::size_t>(row)];
         if (lane.recording)

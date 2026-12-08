@@ -174,7 +174,7 @@ TEST_CASE("wave style: the tones of a colour, mirrored on a light plot, in every
     gui::FocusState focus;
     const gui::TextMeasure measure = &snapshot::measure;
     for (const auto skin :
-         {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::Hdslave, gui::theme::Skin::Classic})
+         {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::DriftOS, gui::theme::Skin::Classic})
     {
         INFO(static_cast<int>(skin));
         gui::UiContext ctx {gui::theme::palette(skin), measure, 0, focus};

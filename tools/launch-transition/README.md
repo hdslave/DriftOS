@@ -1,7 +1,7 @@
 # VHS launch transition
 
-A renderer for launchers that start hdslaveOS-SP16, and the handoff that tells them when to lift it. The app itself does not
-use the renderer; `tests/unit/app/test_launch_transition.cpp` checks it.
+A renderer for launchers that start DriftOS, and the handoff that tells them when to lift it.
+`tests/unit/app/test_launch_transition.cpp` checks the renderer.
 
 A compatible launcher captures its selected menu at 800 × 480. While the sampler starts, a rolling tracking band bends
 the menu lettering, drags lines out of place and sheds white dropout streaks. After the first live frame and at least
@@ -12,13 +12,14 @@ fades over the live interface in 0.54 seconds.
 
 The stick package installs it: `scripts/stick-package.sh` puts the prebuilt menu's `autoexec.bin` at the root of
 the stick ZIP, so unzipping that ZIP on a FAT32 stick is the whole installation. The transition needs no setting. The
-menu plays it for an app whose app-info note carries the hdslaveOS-SP16 name and ID and the first-frame flag, and
-the packager refuses an app or a menu that would not match.
+menu checks for the first-frame flag and the DriftOS name and ID (`io.github.hdslave.driftos`) in the app-info note.
+It also plays the transition for the supported hdslaveOS-SP16 and hdslaveOS-16 builds. The stick packager checks
+that the DriftOS build and the menu match.
 
-To change only the boot menu on an existing stick, download `hdslaveos-sp16-vhs-bootmenu.zip` from the
-[hdslaveOS-SP16 release](https://github.com/hdslave/hdslaveOS-SP16/releases). Back up the stick's existing
+To change only the boot menu on an existing stick, download `driftos-vhs-bootmenu.zip`, back up the stick's existing
 `autoexec.bin`, then copy the ZIP's `autoexec.bin` to the root of the stick. The release also carries the
-corresponding `hdslaveos-sp16-vhs-bootmenu-source.tar.gz`.
+corresponding `driftos-vhs-bootmenu-source.tar.gz`.
+[DriftOS VHS boot menu release](https://github.com/hdslave/DriftOS/releases/tag/bootmenu-v1.3.0-driftos-vhs)
 
 [The pin](../bundled-bootmenu.tsv) names the published release that holds both files, their SHA-256 digests, the
 digest of `autoexec.bin` and the app the menu was built for. The packager downloads the two files, checks all three
@@ -28,16 +29,16 @@ release of this repository, then change every field of the pin together.
 
 ## Build the VHS boot menu
 
-From the root of this hdslaveOS-SP16 checkout, apply the [VHS patch](bootmenu-v1.3.0.patch) to a fresh checkout of
+From the root of a DriftOS checkout, apply the [VHS patch](bootmenu-v1.3.0.patch) to a fresh checkout of
 boot menu v1.3.0 (`6c3b07151277bc3523e49edaa56e7eab9c28fe69`). The launcher checks for any remaining mounts of the
-boot filesystem by device number before and after unmount. The patch enables the animation for hdslaveOS-SP16
-and for hdslaveOS-16 builds with the first-frame flag.
+boot filesystem by device number before and after unmount. It also recognizes older hdslaveOS-SP16 USB data and
+settings when launching DriftOS. See the [USB upgrade instructions](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 
 ```sh
 git clone --depth 1 --branch v1.3.0 https://github.com/freesp16/bootmenu.git ../bootmenu-vhs
 git -C ../bootmenu-vhs apply "$PWD/tools/launch-transition/bootmenu-v1.3.0.patch"
 cp tools/launch-transition/vhs.c tools/launch-transition/vhs.h ../bootmenu-vhs/src/
-(cd ../bootmenu-vhs && BM_VERSION=1.3.0-hdslaveos-vhs tools/build.sh)
+(cd ../bootmenu-vhs && BM_VERSION=1.3.0-driftos-vhs tools/build.sh)
 ```
 
 Follow the [boot-menu build instructions](https://github.com/freesp16/bootmenu/tree/v1.3.0#building) to create

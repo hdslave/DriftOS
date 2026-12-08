@@ -148,7 +148,7 @@ void GridPopup::build(DrawList& dl, const UiContext& ctx) const
         const auto c = cell(s);
         const bool cur = item == req_.current;
         dl.fill(c, p.surface2, tk::radiusM);
-        if (p.hdslave && idx == focus_)
+        if (p.driftos && idx == focus_)
             theme::drawSelectionInk(dl, c, p.bg);
         if (cur)
             dl.stroke(c, p.accent, tk::borderFocus, tk::radiusM);

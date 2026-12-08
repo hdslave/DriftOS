@@ -125,7 +125,7 @@ struct ProjectOrigin
     std::string contentId {}; // "sha256:<hex>" of the source's bytes
     int sourceVersion = 0, sourceMinorVersion = 0;
     int importer = 0; // the importer's version
-    bool nativeEnvelopeTiming = false; // an hdslaveOS package can carry native timing
+    bool nativeEnvelopeTiming = false; // a DriftOS package can carry native timing
     Unknown unknown {};
     friend bool operator== (const ProjectOrigin&, const ProjectOrigin&) = default;
     bool imported() const noexcept { return ! format.empty(); }

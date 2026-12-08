@@ -1,6 +1,6 @@
 // PLATE REVERB — ported from tristantinus's SP-16 APP, its own code: J. Dattorro's published figure-8 plate ("Effect
 // Design, Part 1", JAES 1997, its public delay lengths at 29761 Hz scaled to the sample rate) with the original's
-// hardening. hdslaveOS's FDN REVERB stays as it is; this is a second, brighter and denser reverb beside it.
+// hardening. DriftOS's FDN REVERB stays as it is; this is a second, brighter and denser reverb beside it.
 //
 //   in → mono → PRE DELAY → TONE (input bandwidth low-pass) → four series diffusion allpasses (0.75 0.75 0.625 0.625)
 //   tank, per branch: [+ the other branch × decay] → modulated allpass (0.7, ±16 samples by a 1 Hz triangle) → delay

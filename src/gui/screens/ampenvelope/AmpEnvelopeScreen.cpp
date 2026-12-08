@@ -182,7 +182,7 @@ public:
             return false;
         for (int h = 0; h < 3; ++h)
         {
-            const auto r = EnvelopeEditor::handleRect(m, h, ctx.palette.hdslave);
+            const auto r = EnvelopeEditor::handleRect(m, h, ctx.palette.driftos);
             if (contains({r.x - 12, r.y - 12, r.w + 24, r.h + 24}, x, y))
             {
                 active_ = drag_ = h;

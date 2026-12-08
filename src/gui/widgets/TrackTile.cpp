@@ -27,19 +27,19 @@ float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
 }
 
 // A header badge 28 tall at y + 12, its text in Label (Caption when Label overflows); w = 0 sizes it to the text + 16
-// (+ 12 on the HDSLAVE panel). `large`: HDSLAVE sets the text one size up (Body Strong) when it fits. Returns the
+// (+ 12 on the DRIFTOS panel). `large`: DRIFTOS sets the text one size up (Body Strong) when it fits. Returns the
 // next x.
 float badge(DrawList& dl, const UiContext& ctx, float x, float y, std::string_view text, std::uint32_t fill,
             std::uint32_t ink, float w, bool large = false)
 {
-    const bool big = large && ctx.palette.hdslave;
+    const bool big = large && ctx.palette.driftos;
     const auto style =
         w > 0 ? (big ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text,
                                 w - 8)
                      : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, text, w - 8))
               : TextStyleId::Label;
     if (w <= 0)
-        w = textW(ctx, style, text) + (ctx.palette.hdslave ? 12 : 16);
+        w = textW(ctx, style, text) + (ctx.palette.driftos ? 12 : 16);
     dl.fill({x, y + 12, w, 28}, fill, tk::radiusXs);
     dl.text(x + w / 2, CapMid{y + 26}, Align::Centre, style, ink, text);
     return x + w + 6;
@@ -146,7 +146,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
 
 RectF TrackTile::motionBadge(RectF b, const tokens::Palette& p, const TrackSummary& s)
 {
-    const bool classic = p.classic && ! p.hdslave; // the Classic geometry: no mini level on the right
+    const bool classic = p.classic && ! p.driftos; // the Classic geometry: no mini level on the right
     const float right = classic ? b.right() - kHomeInset - (s.missing ? 28.0f : 0.0f) : b.x + b.w - 20 - 8;
     return MotionBadge::at(right, b.y + (b.h + 40) / 2 - MotionBadge::kH / 2);
 }
@@ -223,13 +223,13 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     const int colourIndex = m.colour > 0 ? m.colour : m.track;
     const auto colour = theme::trackColour(p, colourIndex);
     const bool setting = m.variant == TrackTileModel::Variant::Setting;
-    const bool stock = p.classic && ! p.hdslave;
+    const bool stock = p.classic && ! p.driftos;
     const bool stockHome = stock && ! setting;
 
-    // HDSLAVE: an empty pad's face lets the backdrop through; a selected or focused pad carries the selection print.
-    const auto face = p.hdslave && ! s.hasContent ? theme::withOpacity(p.surface2, 0.76f) : p.surface2;
+    // DRIFTOS: an empty pad's face lets the backdrop through; a selected or focused pad carries the selection print.
+    const auto face = p.driftos && ! s.hasContent ? theme::withOpacity(p.surface2, 0.76f) : p.surface2;
     draw::controlFace(dl, p, b, s.muted && ! stockHome ? theme::withOpacity(p.surface2, 0.4f) : face, tk::radiusM);
-    if (p.hdslave && (m.selected || m.focused))
+    if (p.driftos && (m.selected || m.focused))
         theme::drawSelectionInk(dl, b, s.muted ? theme::withOpacity(p.bg, 0.4f) : p.bg);
     if (m.flash > 0) // hit: fill flashes to the track colour at 30 % and decays (motion.pad-flash)
         dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), p.classic ? 2 : tk::radiusM);
@@ -238,12 +238,12 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
 
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    const RectF plate {b.x + (p.hdslave ? 16.0f : 12.0f), b.y + 12, p.hdslave ? 32.0f : 36.0f, 28};
+    const RectF plate {b.x + (p.driftos ? 16.0f : 12.0f), b.y + 12, p.driftos ? 32.0f : 36.0f, 28};
     if (! stock)
     {
         draw::labelPlate(dl, p, plate, s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true));
         dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre,
-                p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
+                p.driftos ? TextStyleId::BodyStrong : TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
     }
 
     // The mini level: a vertical bar of 10 segments along the right edge (lit from the bottom), so the header badges
@@ -303,7 +303,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             badge(dl, ctx, nameX + nameW - w, b.y + (sample ? 50 : 45), kUnsaved, p.surface1, p.warn, w);
             nameW -= w + 8;
         }
-        const auto style = p.hdslave || sample ? TextStyleId::Value : TextStyleId::Title;
+        const auto style = p.driftos || sample ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
                                                    - (stockHome && ! sample ? 2 * kPanelPixel : 0);

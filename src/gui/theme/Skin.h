@@ -12,7 +12,7 @@ enum class Skin : std::uint8_t
 {
     Dark,
     Light,
-    Hdslave,
+    DriftOS,
     Classic,
 };
 
@@ -24,7 +24,7 @@ inline Skin skinFromPreference(float value) noexcept
     case 1:
         return Skin::Light;
     case 2:
-        return Skin::Hdslave;
+        return Skin::DriftOS;
     case 3:
         return Skin::Classic;
     default:

@@ -680,8 +680,8 @@ public:
             drawnNoteTracks_ = v->noteTracks;
         }
         // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The Classic
-        // geometry sets the name and the values in Value, its title band in the accent wash (HDSLAVE: surface-2).
-        const auto titleFill = p.classic && ! p.hdslave ? p.accentWeak : p.surface2;
+        // geometry sets the name and the values in Value, its title band in the accent wash (DRIFTOS: surface-2).
+        const auto titleFill = p.classic && ! p.driftos ? p.accentWeak : p.surface2;
         dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
         dl.fill({kX, 192, kTitleW, 8}, titleFill);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
@@ -723,7 +723,7 @@ public:
                 m.value = value;
             }
             ListRow::draw(dl, ctx, r, m);
-            if (p.hdslave && ! m.focused && ! editingHere && ! value.empty()) // the value sits in a darker cell
+            if (p.driftos && ! m.focused && ! editingHere && ! value.empty()) // the value sits in a darker cell
                 dl.fill({kDividerX + 1, y + 1, r.right() - kDividerX - 2, h - 3}, theme::withOpacity(p.bg, 0.28f));
             if (row.kind == SettingsRow::Kind::Value || row.kind == SettingsRow::Kind::Info)
                 if (! editingHere)

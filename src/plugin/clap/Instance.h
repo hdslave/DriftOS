@@ -86,9 +86,9 @@ enum class Lifecycle : std::uint8_t { Created, Inited, Activated, Processing };
 
 struct HostInfo
 {
-    std::string name = "hdslaveOS-SP16";
+    std::string name = "DriftOS";
     std::string vendor = "hdslave";
-    std::string url = "https://github.com/hdslave/hdslaveOS-SP16";
+    std::string url = "https://github.com/hdslave/DriftOS";
     std::string version = "2.0.0";
 };
 

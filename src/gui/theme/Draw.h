@@ -3,7 +3,7 @@
 // and the section caption on a hairline. Every colour comes from the palette passed in; sizes from the tokens. The
 // skins' own faces (a key, a toggle lamp, a plot's recess, a selected row) are here too, so each widget asks for the
 // part and the palette's flags choose its look: the token look, the SP-16 Classic geometry (Palette::classic) or the
-// HDSLAVE inks on that geometry (Palette::hdslave).
+// DRIFTOS inks on that geometry (Palette::driftos).
 #pragma once
 
 #include "gui/render/DrawList.h"
@@ -24,16 +24,16 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
             compactPair ? -2.4f : 0.0f);
 }
 
-// A key's face: `fill` at the token radius; square with an edge in the Classic geometry. HDSLAVE adds a light top edge
+// A key's face: `fill` at the token radius; square with an edge in the Classic geometry. DRIFTOS adds a light top edge
 // and a dark foot (a key stands apart from the flat panels behind it) and prints a selected key with its selection ink.
 // LIGHT retains rounded corners and adds a one-device-pixel edge at the SP-16's native resolution.
 inline void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius,
                         bool selected = false)
 {
     dl.fill(r, fill, p.classic ? 2 : radius);
-    if (p.hdslave && selected)
+    if (p.driftos && selected)
         theme::drawSelectionInk(dl, r, p.bg);
-    if (p.hdslave)
+    if (p.driftos)
     {
         dl.stroke({r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f}, p.border, 1.6f);
         dl.fill({r.x + 1.6f, r.y, r.w - 3.2f, 1.6f}, selected ? p.accent : p.borderStrong);
@@ -45,19 +45,19 @@ inline void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32
         dl.stroke({r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f}, p.border, 1.6f, radius);
 }
 
-// A toggle's lamp in its slot. HDSLAVE tells on from off by length as well as colour (a short low bar when off).
+// A toggle's lamp in its slot. DRIFTOS tells on from off by length as well as colour (a short low bar when off).
 void toggleLamp(DrawList&, const tk::Palette&, RectF slot, bool on, std::uint32_t onColour, bool disabled = false);
 
-// The recessed surface behind a signal or a step grid (surface-1; HDSLAVE: darker, between bg and surface-1).
+// The recessed surface behind a signal or a step grid (surface-1; DRIFTOS: darker, between bg and surface-1).
 void plotPanel(DrawList&, const tk::Palette&, RectF, float radius);
 
-// A focused list row: the accent-weak wash; HDSLAVE prints it with the selection ink and rings it.
+// A focused list row: the accent-weak wash; DRIFTOS prints it with the selection ink and rings it.
 void selectedRow(DrawList&, const tk::Palette&, RectF);
 
-// A number plate (a track chip): the token chip; on the HDSLAVE panel a plate with two opposite corners cut.
+// A number plate (a track chip): the token chip; on the DRIFTOS panel a plate with two opposite corners cut.
 inline void labelPlate(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t ink)
 {
-    if (! p.hdslave)
+    if (! p.driftos)
     {
         dl.fill(r, ink, tk::radiusXs);
         return;
@@ -78,7 +78,7 @@ void classicFocusRing(DrawList&, RectF, std::uint32_t ink);
 // 2 lpx accent ring, 2 lpx outside the item, radius = item radius + 2 (UID-150; mock.py focus()).
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
-    if (p.hdslave) // two rings inside the item: accent, then a fine strong border
+    if (p.driftos) // two rings inside the item: accent, then a fine strong border
     {
         dl.stroke({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, p.accent, 2);
         dl.stroke({r.x + 4, r.y + 4, r.w - 8, r.h - 8}, p.borderStrong, 1);

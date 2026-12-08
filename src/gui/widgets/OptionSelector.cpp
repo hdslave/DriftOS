@@ -12,7 +12,7 @@ void OptionSelector::draw(DrawList& dl, const UiContext& ctx, RectF r, const Opt
 {
     const auto& p = ctx.palette;
     draw::controlFace(dl, p, r, m.pressed ? p.surface3 : p.surface2, tk::radiusM, m.focused);
-    const bool classic = p.classic && ! p.hdslave;
+    const bool classic = p.classic && ! p.driftos;
     const RectF box{r.x + tk::space[3], r.y + r.h - 48, r.w - 2 * tk::space[3], 36};
     const float centre = r.x + r.w / 2;
     const auto captionStyle =

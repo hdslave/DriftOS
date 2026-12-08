@@ -39,7 +39,7 @@ private:
     ButtonModel model_;
 };
 
-// A key's legend style: Label, or on the HDSLAVE panel the largest of Value S and Body whose measured ink fits the key
+// A key's legend style: Label, or on the DRIFTOS panel the largest of Value S and Body whose measured ink fits the key
 // with a 12 lpx inset on either side (Label when neither does).
 TextStyleId controlLabelStyle(const UiContext&, std::string_view legend, float keyWidth);
 

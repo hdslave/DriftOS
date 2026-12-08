@@ -289,7 +289,7 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
             std::snprintf(lab, sizeof lab, "%g s", static_cast<double>(std::round(s * 10) / 10));
         // The last label ends at the plot's edge: centred on its tick it ran past the panel's.
         dl.text(xx, plot.bottom() + 24, k == 5 ? Align::Right : Align::Centre, // lint-ok: the last of the six ticks
-                p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3, lab);
+                p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3, lab);
     }
     draw::hline(dl, plot.x, plot.right(), plot.bottom(), p.borderStrong);
     char vel[8];
@@ -305,7 +305,7 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         if (y < plot.bottom() - 0.5f)
             dl.fill({x, y, 2, plot.bottom() - y}, fill);
     }
-    stroke(dl, poly, p.hdslave ? 2.6f : 2.0f, m.colour);
+    stroke(dl, poly, p.driftos ? 2.6f : 2.0f, m.colour);
     if (m.gate && ! m.holdInf) // GATE: dashed "pad release" marker at the end of hold
     {
         Poly marker;
@@ -326,9 +326,9 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         const float y = yAt(poly, x);
         dl.fill({x - 7, y - 7, 14, 14}, p.playhead, 7);
     }
-    handle(dl, ctx, handleRect(m, 0, p.hdslave), "A", false, m.activeHandle == 0);
-    handle(dl, ctx, handleRect(m, 1, p.hdslave), "H", m.holdInf, m.activeHandle == 1);
-    handle(dl, ctx, handleRect(m, 2, p.hdslave), "R", m.releaseInf, m.activeHandle == 2);
+    handle(dl, ctx, handleRect(m, 0, p.driftos), "A", false, m.activeHandle == 0);
+    handle(dl, ctx, handleRect(m, 1, p.driftos), "H", m.holdInf, m.activeHandle == 1);
+    handle(dl, ctx, handleRect(m, 2, p.driftos), "R", m.releaseInf, m.activeHandle == 2);
 }
 
 void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext&, RectF r, const EnvelopeModel& m)

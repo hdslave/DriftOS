@@ -18,12 +18,12 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
   trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless" EXIT
   cmake --preset armel-headless >/dev/null
   if [ "$CHECK_MODE" = --smoke ]; then
-    unit=deliverables/unit-armel/hdslaveos-sp16
+    unit=deliverables/unit-armel/driftos
     test -x "$unit" || { echo "Run scripts/unit-build.sh first" >&2; exit 1; }
     export QEMU_CPU=cortex-a9
     sysroot=/opt/sp16/sysroot
-    qemu-arm -L "$sysroot" "$unit" --help >/tmp/hdslaveos-unit-help.txt
-    grep "^usage: hdslaveos-sp16 " /tmp/hdslaveos-unit-help.txt
+    qemu-arm -L "$sysroot" "$unit" --help >/tmp/driftos-unit-help.txt
+    grep "^usage: driftos " /tmp/driftos-unit-help.txt
 
     cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6
     os_tests=build/armel-headless/tests/tests_base_os
@@ -34,7 +34,7 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
     exit 0
   fi
   cmake --build --preset armel-headless
-  sh toolchain/check-glibc.sh build/armel-headless/src/app/hdslaveos-sp16
+  sh toolchain/check-glibc.sh build/armel-headless/src/app/driftos
   command -v qemu-arm >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends qemu-user >/dev/null; } # images before v2
   status=0
   ulimit -c 0 # the crash-isolation tests crash a probe on purpose: no qemu core files in the tree
@@ -47,7 +47,7 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
     printf "%-48s " "$t"
     qemu-arm -L /opt/sp16/sysroot "$t" >/tmp/out.txt 2>&1 && grep -E "^(All tests passed|test cases:)" /tmp/out.txt || { status=1; cat /tmp/out.txt; }
   done
-  if qemu-arm -L /opt/sp16/sysroot build/armel-headless/src/app/hdslaveos-sp16 --run_seconds=1 --audio_device=null >/tmp/out.txt 2>&1; then
+  if qemu-arm -L /opt/sp16/sysroot build/armel-headless/src/app/driftos --run_seconds=1 --audio_device=null >/tmp/out.txt 2>&1; then
     tail -1 /tmp/out.txt
   else
     cat /tmp/out.txt

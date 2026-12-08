@@ -66,8 +66,8 @@ public:
         const bool external = host_ != nullptr && ! host_->state().syncBadge.empty();
         publish();
         // Centred title (bpm-quantize.md "Title bar"): the Modal draws it at the left; repaint the band's text area.
-        // HDSLAVE keeps the Modal's own title.
-        if (! p.hdslave)
+        // DRIFTOS keeps the Modal's own title.
+        if (! p.driftos)
         {
             const auto panel = layout::modalPanel;
             dl.fill({panel.x + 12, panel.y + 8, 360, 40}, p.classic ? p.accentWeak : p.surface2); // the band's colour
@@ -75,14 +75,14 @@ public:
                     "BPM/QUANTIZE");
         }
 
-        const float tempoCaptionX = p.hdslave ? kBpm.x : kTap.x;
+        const float tempoCaptionX = p.driftos ? kBpm.x : kTap.x;
         caption(dl, ctx, tempoCaptionX, 148, kBpm.right() - tempoCaptionX, "BPM");
         caption(dl, ctx, 824, 148, 336, "SWING");
         const auto v = view();
         const bool flash = ctx.nowMs - tapAtMs_ < tk::motionFastMs;
         const std::string_view tapLabel = v.audioSync ? "BEAT 1" : "TAP";
         const bool tapOff = ! tapEnabled(v, external);
-        if (p.hdslave) // TAP: its own raised key, lit in the accent while a tap flashes
+        if (p.driftos) // TAP: its own raised key, lit in the accent while a tap flashes
         {
             const auto face = tapOff ? p.surface1 : (flash ? p.accent : p.surface3);
             draw::controlFace(dl, p, kTap, face, tk::radiusS);
@@ -116,7 +116,7 @@ public:
 
         caption(dl, ctx, 120, 356, kAudio.w, "AUDIO INPUT BPM");
         caption(dl, ctx, 472, 356, 568, "NUDGE");
-        if (p.hdslave)
+        if (p.driftos)
         {
             caption(dl, ctx, kMetronome.x, 356, kMetronome.w, "METRONOME");
             draw::plotPanel(dl, p, kAudio, tk::radiusM);
@@ -144,7 +144,7 @@ public:
         Button::draw(dl, ctx, kFaster, {"\xE2\x96\xB6", ButtonStyle::Plain, external, held_ > 0});
         // Metronome: LED toggle with the metronome icon (UID-634).
         const bool on = view().metronome;
-        if (p.hdslave)
+        if (p.driftos)
             draw::controlFace(dl, p, kMetronome, on ? p.surface3 : p.surface2, tk::radiusS);
         else
             dl.fill(kMetronome, p.surface2, tk::radiusS);
@@ -159,7 +159,7 @@ public:
         caption(dl, ctx, 120, 500, 1040, "QUANTIZE");
         SegmentedModel q {kQuantizeLabels, quantize(), 0, {}, p.surface1, focus_ == 2};
         Segmented::draw(dl, ctx, kQuantize, q);
-        if (p.hdslave)
+        if (p.driftos)
         {
             if (! q.focused)
                 dl.stroke(kQuantize, p.border, 1.6f);
@@ -168,7 +168,7 @@ public:
         const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];
         masterKeyText_.format("KEY  %.*s", static_cast<int>(key.size()), key.data());
         Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 3});
-        dl.text(120, 664, Align::Left, TextStyleId::Body, p.hdslave ? p.text2 : p.text3,
+        dl.text(120, 664, Align::Left, TextStyleId::Body, p.driftos ? p.text2 : p.text3,
                 "SHIFT + turn for 0.1 BPM \xC2\xB7 BACK closes");
     }
     // The AUDIO INPUT BPM reading refreshes four times per second (domain/InputBpm polls as the view is read).
@@ -311,7 +311,7 @@ private:
     }
     void caption(DrawList& dl, const UiContext& ctx, float x, float y, float w, std::string_view text) const
     {
-        if (ctx.palette.hdslave)
+        if (ctx.palette.driftos)
         {
             constexpr auto style = TextStyleId::BodyStrong;
             const float width = ctx.measure ? ctx.measure(style, text) : 9.0f * static_cast<float>(text.size());

@@ -1,5 +1,5 @@
 diff --git a/image/launcher.sh b/image/launcher.sh
-index acc56e0..0078cd8 100644
+index acc56e0..16b0ecc 100644
 --- a/image/launcher.sh
 +++ b/image/launcher.sh
 @@ -470,24 +470,38 @@ after_app() {
@@ -43,16 +43,70 @@ index acc56e0..0078cd8 100644
        touch "$STAGE/runner.done"
        echo standby > "$STAGE/state"
        echo "runner: standby: the stick is unmounted; asking the panel for standby"
-@@ -665,6 +679,8 @@ launch_app() {
+@@ -601,6 +615,36 @@ seed_official_data() {
+   touch "$1/.bootmenu-seeded"
+ }
+
++# The DriftOS stick ZIP adds only its MIDI preset to the sampler directory. Keep using any old data
++# until a new sampler directory has user data of its own. Inspect only the two levels the package uses.
++driftos_data_uninitialized() {
++  [ ! -L "$1" ] || return 1
++  [ ! -e "$1" ] || [ -d "$1" ] || return 1
++  for entry in "$1"/* "$1"/.[!.]* "$1"/..?* "$1"/MIDI/* "$1"/MIDI/.[!.]* "$1"/MIDI/..?*; do
++    [ ! -L "$entry" ] || return 1
++    [ -e "$entry" ] || continue
++    case "$entry" in
++      "$1"/MIDI) [ -d "$entry" ] || return 1 ;;
++      "$1"/.DS_Store|"$1"/._MIDI|"$1"/MIDI/.DS_Store|"$1"/MIDI/._presets.tsv|"$1"/MIDI/presets.tsv)
++        [ -f "$entry" ] || return 1 ;;
++      *) return 1 ;;
++    esac
++  done
++}
++
++choose_app_storage() {
++  STORAGE_ID="$BM_ID"
++  [ "$BM_ID" = driftos ] && [ "$BM_AS_OFFICIAL" != 1 ] && [ "$BM_OFFICIAL_BUILD" != 1 ] || return 0
++  if [ "$BM_DATA" = driftos-data ] && [ -d "$USB_RUN/hdslaveos-sp16-data/hdslaveos-sp16" ] &&
++     driftos_data_uninitialized "$USB_RUN/driftos-data/driftos"; then
++    BM_DATA=hdslaveos-sp16-data
++  fi
++  if [ "$BM_DATA" = hdslaveos-sp16-data ]; then STORAGE_ID=hdslaveos-sp16; fi
++  if [ "$BM_CONF" = driftos.conf ] && [ ! -e "$USB_RUN/$BM_CONF" ] && [ -f "$USB_RUN/hdslaveos-sp16.conf" ]; then
++    BM_CONF=hdslaveos-sp16.conf
++  fi
++}
++
+ # Starts the chosen app (choice.sh is sourced) in the background; APP_PID = its pid.
+ launch_app() {
+   LAUNCH_ERR=""
+@@ -630,11 +674,12 @@ launch_app() {
+   stop_official
+   [ "$BM_AS_OFFICIAL" = 1 ] && announce_stick
+   log_holders "before launching $BM_ID"
++  choose_app_storage
+   DATA=""; RECEIPT_DIR=""; persistent=1
+   if [ "$BM_DATA" != none ] && [ -n "$BM_DATA" ]; then
+     DATA="$USB_RUN/$BM_DATA"
+     # the official application keeps its files straight in /root/data; other apps in /root/data/<id>
+-    sub="/$BM_ID"; [ "$BM_OFFICIAL_BUILD" = 1 ] && sub=""
++    sub="/$STORAGE_ID"; [ "$BM_OFFICIAL_BUILD" = 1 ] && sub=""
+     if ! mkdir -p "$DATA$sub" 2>/dev/null; then
+       DATA="$STAGE/data/$BM_ID"; mkdir -p "$DATA$sub"
+       echo "runner: WARNING could not create $USB_RUN/$BM_DATA, using RAM ($DATA); data is lost on exit"
+@@ -664,7 +709,11 @@ launch_app() {
+     cd "$RUN_DIR" 2>/dev/null || cd /tmp
      [ -n "$BM_CONF" ] && read_conf "$USB_RUN/$BM_CONF" "$BM_PREFIX" && echo "runner: $BM_CONF -> ${BM_PREFIX}*"
      export BOOTMENU_STICK="$USB_RUN" BOOTMENU_APP_DIR="$BM_DIR" BOOTMENU_APP_ID="$BM_ID" BOOTMENU_UNIT="$UNIT_KEY"
++    unset BOOTMENU_STORAGE_ID
++    [ "$STORAGE_ID" = "$BM_ID" ] || export BOOTMENU_STORAGE_ID="$STORAGE_ID"
      export BOOTMENU_STANDBY_READY="${RECEIPT_DIR:+$RECEIPT_DIR/ready}"
 +    unset BOOTMENU_FRAME_READY
 +    [ -n "$TAPE_PID" ] && export BOOTMENU_FRAME_READY="$TAPE_DIR/ready"
      # the official application keeps the home the unit gave it
      [ "$BM_AS_OFFICIAL" = 1 ] || export HOME="${DATA:-$STAGE}"
      # env=KEY=value lines of the entry, ${STICK} and ${APP_DIR} in their values replaced
-@@ -706,12 +722,23 @@ launch_app() {
+@@ -706,12 +755,23 @@ launch_app() {
    return 0
  }
 
@@ -77,7 +131,7 @@ index acc56e0..0078cd8 100644
      ${MSG:+--message "$MSG"} </dev/null &
    echo $! > "$STAGE/child.pid"; wait $!; rc=$?
    rm -f "$STAGE/child.pid"
-@@ -722,6 +749,7 @@ menu_failed() { # the renderer could not draw (2) or crashed, and nothing else h
+@@ -722,6 +782,7 @@ menu_failed() { # the renderer could not draw (2) or crashed, and nothing else h
    [ ! -f "$STAGE/choice.sh" ] && [ ! -f "$STAGE/request" ] && [ ! -f "$STAGE/gone" ] && { [ $rc -eq 2 ] || [ $rc -ge 128 ]; }
  }
  run_menu() {
@@ -85,7 +139,7 @@ index acc56e0..0078cd8 100644
    rm -f "$STAGE/choice.sh"
    echo "runner: menu${MSG:+ (message: $MSG)}"
    FALLBACK=""
-@@ -818,6 +846,7 @@ WATCHER_PID=$!
+@@ -818,6 +879,7 @@ WATCHER_PID=$!
  # ctl writes $STAGE/request ("menu", "run SPEC", "official", "stop") and stops the current child.
  wait_for_official
  capture_official
@@ -93,7 +147,7 @@ index acc56e0..0078cd8 100644
  NEXT=menu; MSG=""; RUN_SPEC=""; FALLBACK=""
  while :; do
    [ -f "$STAGE/gone" ] && break
-@@ -829,6 +858,7 @@ while :; do
+@@ -829,6 +891,7 @@ while :; do
        run) NEXT=run; RUN_SPEC="$arg";;
      esac
    fi
@@ -101,7 +155,7 @@ index acc56e0..0078cd8 100644
    echo "$NEXT" > "$STAGE/state"
    case "$NEXT" in
      menu)
-@@ -855,11 +885,25 @@ while :; do
+@@ -855,11 +918,25 @@ while :; do
      app)
        echo "app $BM_ID" > "$STAGE/state"
        t0=$(cut -d. -f1 /proc/uptime)
@@ -127,7 +181,7 @@ index acc56e0..0078cd8 100644
        rm -f "$STAGE/child.pid"
        if [ -n "$RECEIPT_DIR" ]; then
          saved=0; [ -f "$RECEIPT_DIR/ready" ] && saved=1
-@@ -891,6 +935,7 @@ while :; do
+@@ -891,6 +968,7 @@ while :; do
    esac
  done
 
@@ -136,10 +190,10 @@ index acc56e0..0078cd8 100644
  [ -f "$STAGE/gone" ] && exec >>"$STAGE/end.log" 2>&1 && echo "runner: $(now_s) s: the stick is gone"
  after_app
 diff --git a/src/apps.c b/src/apps.c
-index 85a5991..9598421 100644
+index 85a5991..0297386 100644
 --- a/src/apps.c
 +++ b/src/apps.c
-@@ -198,6 +198,14 @@ int elf_appinfo(App *a) {
+@@ -198,6 +198,16 @@ int elf_appinfo(App *a) {
                      if (src_read(&src, d, sizeof d, (off_t)desc) == (ssize_t)sizeof d && !memcmp(d, "AINF", 4) &&
                          le16(d + 4) == 1) {
                          uint16_t hdr = le16(d + 6), w = le16(d + 120), ht = le16(d + 122);
@@ -148,12 +202,46 @@ index 85a5991..9598421 100644
 +                            (!memcmp(d+8, "hdslaveOS-16", sizeof "hdslaveOS-16") &&
 +                             !memcmp(d+80, "org.freesp16.app", sizeof "org.freesp16.app")) ||
 +                            (!memcmp(d+8, "hdslaveOS-SP16", sizeof "hdslaveOS-SP16") &&
-+                             !memcmp(d+80, "io.github.hdslave.hdslaveos-sp16", sizeof "io.github.hdslave.hdslaveos-sp16"));
++                             !memcmp(d+80, "io.github.hdslave.hdslaveos-sp16", sizeof "io.github.hdslave.hdslaveos-sp16")) ||
++                            (!memcmp(d+8, "DriftOS", sizeof "DriftOS") &&
++                             !memcmp(d+80, "io.github.hdslave.driftos", sizeof "io.github.hdslave.driftos"));
 +                        a->tape_launch = known_app && hdr >= 132 && hdr <= descsz &&
 +                            src_read(&src, cap, sizeof cap, (off_t)desc+128) == sizeof cap && !memcmp(cap, "FRM1", 4);
                          found = 1;
                          if (!strcmp(a->name, a->id)) fixed_string(a->name, sizeof a->name, d + 8, 48);
                          fixed_string(a->version, sizeof a->version, d + 56, 24);
+@@ -507,8 +517,8 @@ static void consider(AppList *l, AppSource src, const char *id, const char *dir,
+                    model ? model->name : "(model unknown)", a->encrypted ? " (encrypted)" : "",
+                    v ? v : "unknown version", elf_bytes, a->size, *a->unavailable ? ": not for this unit" : "");
+         } else if (elf_appinfo(a)) {
+-            bm_log("apps: %s: app info \"%s\" %s, icon %dx%d%s", a->exe, a->name, a->version, a->icon_w, a->icon_h,
+-                   a->encrypted ? " (encrypted)" : "");
++            bm_log("apps: %s: app info \"%s\" %s, icon %dx%d%s%s", a->exe, a->name, a->version, a->icon_w, a->icon_h,
++                   a->encrypted ? " (encrypted)" : "", a->tape_launch ? " (VHS)" : "");
+         } else if (a->encrypted) {
+             bm_log("apps: %s: encrypted program", a->exe);
+         }
+@@ -659,12 +669,17 @@ int apps_find(const AppList *l, const char *spec) {
+     }
+     if (!strcmp(id, "stock")) copy(id, sizeof id, "official"); /* the name before 1.1 (bootmenu.last, conf) */
+     if (!strcmp(id, "official")) want = SRC_OFFICIAL;
++    const char *alias = !strcmp(id, "hdslaveos-sp16") ? "driftos" : NULL;
++    int fallback = -1;
+     for (int pass = 0; pass < 3; pass++) {
+         if (want >= 0 && pass != want) continue;
+-        for (int i = 0; i < l->n; i++)
+-            if ((int)l->app[i].source == pass && !strcmp(l->app[i].id, id)) return i;
++        for (int i = 0; i < l->n; i++) {
++            if ((int)l->app[i].source != pass) continue;
++            if (!strcmp(l->app[i].id, id)) return i;
++            if (alias && fallback < 0 && !strcmp(l->app[i].id, alias)) fallback = i;
++        }
+     }
+-    return -1;
++    return fallback;
+ }
+
+ int apps_default(const AppList *l, const Config *c) {
 diff --git a/src/bm.h b/src/bm.h
 index 192d542..95ee510 100644
 --- a/src/bm.h

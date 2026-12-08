@@ -67,11 +67,11 @@ find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info: hdslaveOS-SP16 ${APP_VERSION} \\(io[.]github[.]hdslave[.]hdslaveos-sp16\\), icon 128 x 128, first-frame")
+                     "app-info: DriftOS ${APP_VERSION} \\(io[.]github[.]hdslave[.]driftos\\), icon 128 x 128, first-frame")
 add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info icon: sha256 73672db0cceaba3b54d528a5acc6e9ec270e748638bb1489f37f67d340aa3cfe")
+                     "app-info icon: sha256 37d7b2deb8a5783af3846475d53290bd75fe6689b137df6dac04c0b4e6c08027")
 
 # CLAP host (src/plugin): the test plug-ins are built as .clap modules next to each other; the tests load them.
 set(APP_CLAP_FIXTURE_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-fixtures)
@@ -90,7 +90,7 @@ app_clap_fixture(clap_screen1_fixture fixtures/clap/Screen1Fixture.cpp)
 app_clap_fixture(clap_crash_fixture fixtures/clap/BadFixture.cpp)
 target_compile_definitions(clap_crash_fixture PRIVATE FIXTURE_CRASH=1)
 app_clap_fixture(clap_hang_fixture fixtures/clap/BadFixture.cpp)
-# The scanner's probe process (as `hdslaveos-sp16 --clap-probe`), for tests/unit/plugin/test_clap_scanner.
+# The scanner's probe process (as `driftos --clap-probe`), for tests/unit/plugin/test_clap_scanner.
 add_executable(clap_probe_tool fixtures/clap/ProbeTool.cpp)
 target_link_libraries(clap_probe_tool PRIVATE app::plugin)
 app_target_defaults(clap_probe_tool)

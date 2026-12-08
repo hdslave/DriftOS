@@ -1,6 +1,7 @@
 #include "app/Settings.h"
 
 #include "base/os/File.h"
+#include "base/os/Process.h"
 
 namespace app
 {
@@ -89,6 +90,20 @@ void mergeEnvironment(std::span<const std::pair<std::string, std::string>> vars,
     }
 }
 
+void mergeSettingsEnvironment(hal::PlatformSettings& out)
+{
+    constexpr std::string_view currentPrefix = "DRIFTOS_";
+    constexpr std::string_view previousPrefix = "HDSLAVEOS_SP16_";
+    if (const auto id = base::os::environment("BOOTMENU_APP_ID"); id && ! id->empty())
+    {
+        const auto prefix = environmentPrefix(*id);
+        if (prefix != currentPrefix && prefix != previousPrefix)
+            mergeEnvironment(base::os::environmentWithPrefix(prefix), prefix, out);
+    }
+    mergeEnvironment(base::os::environmentWithPrefix(currentPrefix), currentPrefix, out);
+    mergeEnvironment(base::os::environmentWithPrefix(previousPrefix), previousPrefix, out);
+}
+
 base::Result<void> mergeConfigFile(const std::string& path, hal::PlatformSettings& settings)
 {
     auto text = base::os::readFile(path, 1 << 20);
@@ -101,10 +116,9 @@ base::Result<void> mergeConfigFile(const std::string& path, hal::PlatformSetting
 
 const char* usage() noexcept
 {
-    return "usage: hdslaveos-sp16 [--config=<file>] [--<key>=<value>] ...\n"
-           "  or HDSLAVEOS_SP16_<KEY>=<value> in the environment (the command line wins, then the environment, then "
-           "the\n"
-           "  config file)\n"
+    return "usage: driftos [--config=<file>] [--<key>=<value>] ...\n"
+           "  or DRIFTOS_<KEY>=<value> in the environment. The command line takes precedence,\n"
+           "  then the environment, then the config file.\n"
            "\n"
            "  audio_device=<id>     null | offline | file:<out.wav> | jack | a device id from --list_audio\n"
            "  audio_rate=<hz>       44100 (default)\n"

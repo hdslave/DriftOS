@@ -23,11 +23,13 @@ namespace sys = shared::linux_sys;
 
 namespace
 {
-// The boot menu's id for this program, when it is a plain folder name, else hdslaveos-sp16.
-std::string appId()
+// The boot menu binds app storage over /root/data. An upgrade can keep the older folder and absolute project paths.
+std::string storageId()
 {
     const auto id = base::os::environment("BOOTMENU_APP_ID");
     if (! id || id->empty() || *id == "." || *id == ".." || id->find('/') != std::string::npos)
+        return "driftos";
+    if (*id == "driftos" && base::os::environment("BOOTMENU_STORAGE_ID") == "hdslaveos-sp16")
         return "hdslaveos-sp16";
     return *id;
 }
@@ -35,11 +37,11 @@ std::string appId()
 hal::StoragePaths unitPaths(const hal::PlatformSettings& settings)
 {
     hal::StoragePaths p;
-    p.data = shared::setting(settings, "data_dir", "/root/data/" + appId());
+    p.data = shared::setting(settings, "data_dir", "/root/data/" + storageId());
     p.config = p.data + "/config";
     p.cache = p.data + "/cache";
     p.logs = p.data + "/logs";
-    p.temp = "/tmp/hdslaveos-sp16"; // tmpfs
+    p.temp = "/tmp/driftos"; // tmpfs
     p.shared = shared::unitSharedFolder(base::os::environment("BOOTMENU_STICK"));
     return p;
 }

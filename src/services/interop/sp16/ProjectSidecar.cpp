@@ -19,7 +19,7 @@ using model::EffectSlot;
 using model::EffectType;
 using Bytes = std::vector<std::byte>;
 
-constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1";
+constexpr std::string_view kFormat = "hdslaveOS-SP16/stock-extras/1"; // on-disk format shared with prior releases
 
 Result<std::string> stockFingerprint(const Node& tree, model::Project& project, bool legacySwing = false)
 {

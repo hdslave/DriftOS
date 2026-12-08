@@ -9,7 +9,7 @@ namespace gui::draw
 {
 void toggleLamp(DrawList& dl, const tk::Palette& p, RectF slot, bool on, std::uint32_t onColour, bool disabled)
 {
-    if (p.hdslave)
+    if (p.driftos)
     {
         const float width = std::min(slot.w, on ? 40.0f : 14.0f);
         slot.x += (slot.w - width) / 2;
@@ -17,7 +17,7 @@ void toggleLamp(DrawList& dl, const tk::Palette& p, RectF slot, bool on, std::ui
         if (! on)
             slot.h = 2;
     }
-    const auto offColour = disabled || p.hdslave ? p.border : p.borderStrong;
+    const auto offColour = disabled || p.driftos ? p.border : p.borderStrong;
     dl.fill(slot, on ? onColour : offColour, slot.h / 2);
 }
 
@@ -25,7 +25,7 @@ void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
 {
     // Both inks fade with the screen: mix their colours and keep the panel's transition alpha.
     const auto fill =
-        p.hdslave ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
+        p.driftos ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
     if (p.outlined)
         controlFace(dl, p, r, fill, radius);
     else
@@ -35,7 +35,7 @@ void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
 void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
 {
     dl.fill(r, p.accentWeak);
-    if (p.hdslave)
+    if (p.driftos)
     {
         theme::drawSelectionInk(dl, r, p.bg);
         focusRing(dl, p, r, 0);
@@ -81,7 +81,7 @@ void classicFocusRing(DrawList& dl, RectF r, std::uint32_t ink)
 
 void panel(DrawList& dl, const tk::Palette& p, RectF r)
 {
-    if (p.hdslave)
+    if (p.driftos)
     {
         dl.fill(r, p.surface2);
         dl.stroke(r, p.borderStrong, 2);

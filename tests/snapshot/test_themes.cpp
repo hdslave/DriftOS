@@ -1,5 +1,5 @@
 // The THEME skins on whole frames (gui/theme/Skin.h, resources/design/app-tokens.json): UTILITY › DISPLAY › THEME
-// offers them (HDSLAVE, SP-16 CLASSIC) and the frame follows at once; HOME or the pads, a TRACK MENU and a popup are
+// offers them (DRIFTOS, SP-16 CLASSIC) and the frame follows at once; HOME or the pads, a TRACK MENU and a popup are
 // drawn with the skin's tokens, its geometry and its artwork. The checks read the frame's commands (which colour,
 // where, which image) and, for the artwork, the rendered pixels at the unit's 800 × 480.
 #include "snapshot/Fixture.h"
@@ -74,7 +74,7 @@ const DrawCmd* textCmd(const gui::DrawList& dl, std::string_view text)
             return &d;
     return nullptr;
 }
-// No rounded rectangle except circles (indicator dots, round knobs): the HDSLAVE panel is square-cornered.
+// No rounded rectangle except circles (indicator dots, round knobs): the DRIFTOS panel is square-cornered.
 bool squareCorners(const gui::DrawList& dl)
 {
     for (const auto& d : dl.commands())
@@ -85,15 +85,15 @@ bool squareCorners(const gui::DrawList& dl)
 }
 } // namespace
 
-TEST_CASE("snapshot.theme: a fresh start is HDSLAVE; a saved THEME is kept", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: a fresh start is DRIFTOS; a saved THEME is kept", "[snapshot][theme]")
 {
     {
         snapshot::ShellFixture fx(false); // nothing saved: the setting's default
         CHECK(fx.values.get("ui.theme", 0) == 2);
-        CHECK(fx.shell->state().skin == Skin::Hdslave);
+        CHECK(fx.shell->state().skin == Skin::DriftOS);
         const auto& dl = fx.settle();
         REQUIRE_FALSE(dl.commands().empty());
-        CHECK(dl.commands()[0].argb == gui::tokens::hdslave.bg);
+        CHECK(dl.commands()[0].argb == gui::tokens::driftos.bg);
         CHECK(imageAt(dl, L::canvas) != nullptr);
     }
     for (const auto& [saved, skin] : {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}})
@@ -114,10 +114,10 @@ TEST_CASE("snapshot.theme: a fresh start is HDSLAVE; a saved THEME is kept", "[s
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
-    CHECK(textCmd(fx.settle(), "HDSLAVE") != nullptr);
+    CHECK(textCmd(fx.settle(), "DRIFTOS") != nullptr);
 }
 
-TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once", "[snapshot][theme]")
 {
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx; // a saved DARK
@@ -131,17 +131,17 @@ TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once",
     CHECK(images(fx.dl) == 0);
 
     push(fx);                                        // edit THEME
-    send(fx, Kind::Turn, hal::Control::Selector, 2); // DARK → LIGHT → HDSLAVE, live
-    CHECK(fx.shell->state().skin == Skin::Hdslave);
+    send(fx, Kind::Turn, hal::Control::Selector, 2); // DARK → LIGHT → DRIFTOS, live
+    CHECK(fx.shell->state().skin == Skin::DriftOS);
     push(fx); // commit
     CHECK(fx.values.get("ui.theme", 0) == 2);
-    REQUIRE(fx.shell->state().skin == Skin::Hdslave);
+    REQUIRE(fx.shell->state().skin == Skin::DriftOS);
     const auto& dl = fx.settle();
-    REQUIRE(textCmd(dl, "HDSLAVE") != nullptr); // the row shows the choice
+    REQUIRE(textCmd(dl, "DRIFTOS") != nullptr); // the row shows the choice
     const auto cmds = dl.commands();
     REQUIRE(cmds.size() > 2);
     CHECK(cmds[0].op == DrawCmd::Op::Fill);
-    CHECK(cmds[0].argb == gui::tokens::hdslave.bg);
+    CHECK(cmds[0].argb == gui::tokens::driftos.bg);
     // The backdrop straight after the background: the whole canvas, one 800 × 480 picture.
     REQUIRE(cmds[1].op == DrawCmd::Op::Image);
     CHECK(same(cmds[1].rect, L::canvas));
@@ -158,19 +158,19 @@ TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once",
     CHECK(images(fx.settle()) == 0);
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks and the shared pad grid",
+TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks and the shared pad grid",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->state().skin = Skin::DriftOS;
     fx.shell->selectTrack(1);
     const auto& dl = fx.settle();
     REQUIRE(fx.shell->current().id == "home");
-    const auto& p = gui::tokens::hdslave;
+    const auto& p = gui::tokens::driftos;
     const auto* flare = imageAt(dl, L::canvas);
     REQUIRE(flare != nullptr);
 
-    // The pads on the Home grid, square, surface-2 (track 1 has a sample); track 1's plate in HDSLAVE's first ink.
+    // The pads on the Home grid, square, surface-2 (track 1 has a sample); track 1's plate in DRIFTOS's first ink.
     CHECK(hasFill(dl, L::trackTile(1), p.surface2));
     CHECK(hasFill(dl, L::trackTile(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
     CHECK(hasFillColour(dl, 0xFFD398FFu));
@@ -199,14 +199,14 @@ TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks 
     CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 405));
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->state().skin = Skin::DriftOS;
     REQUIRE(fx.shell->open("track.menu"));
     const auto& dl = fx.settle();
     REQUIRE(fx.shell->current().id == "track.menu");
-    const auto& p = gui::tokens::hdslave;
+    const auto& p = gui::tokens::driftos;
     CHECK(imageAt(dl, L::canvas) != nullptr);
     const gui::RectF frame {16, 152, 1248, 456};
     CHECK(hasFill(dl, frame, p.bg)); // the Classic geometry: the frame's inside in bg, square
@@ -226,15 +226,15 @@ TEST_CASE("snapshot.theme: HDSLAVE draws the TRACK MENU in the track's ink on th
     CHECK(squareCorners(dl));
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws a modal popup with its title band, square, over its scrim",
+TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band, square, over its scrim",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->state().skin = Skin::DriftOS;
     REQUIRE(fx.shell->open("bpmQuantize"));
     const auto& dl = fx.settle();
-    const auto& p = gui::tokens::hdslave;
-    CHECK(hasFill(dl, L::canvas, p.overlay));      // the scrim in the HDSLAVE overlay
+    const auto& p = gui::tokens::driftos;
+    CHECK(hasFill(dl, L::canvas, p.overlay));      // the scrim in the DRIFTOS overlay
     CHECK(hasFill(dl, L::modalPanel, p.surface1)); // the body
     CHECK(hasFill(dl, {L::modalPanel.x, L::modalPanel.y, L::modalPanel.w, L::modalTitleH}, p.surface3));
     const auto* title = textCmd(dl, "BPM/QUANTIZE");
@@ -255,7 +255,7 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
     REQUIRE(fx.shell->open("utility.display"));
     fx.settle();
     push(fx);
-    send(fx, Kind::Turn, hal::Control::Selector, 3); // DARK → LIGHT → HDSLAVE → SP-16 CLASSIC
+    send(fx, Kind::Turn, hal::Control::Selector, 3); // DARK → LIGHT → DRIFTOS → SP-16 CLASSIC
     push(fx);
     CHECK(fx.values.get("ui.theme", 0) == 3);
     REQUIRE(fx.shell->state().skin == Skin::Classic);
@@ -272,7 +272,7 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
 
 TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[snapshot][theme]")
 {
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -285,7 +285,7 @@ TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[s
             {
                 CAPTURE(track);
                 const auto& summary = fx.shell->state().tracks[static_cast<std::size_t>(track - 1)];
-                const auto fill = p.hdslave && ! summary.hasContent ? gui::theme::withOpacity(p.surface2, 0.76f)
+                const auto fill = p.driftos && ! summary.hasContent ? gui::theme::withOpacity(p.surface2, 0.76f)
                                                                   : p.surface2;
                 CHECK(hasFill(dl, L::trackTile(track), fill));
             }
@@ -677,7 +677,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
     REQUIRE(s != nullptr);
     CHECK(s->column.label == "SCROLL NAMES");
     CHECK(s->defaultValue == 1.0f);
-    for (const auto skin : {Skin::Hdslave, Skin::Dark, Skin::Light, Skin::Classic})
+    for (const auto skin : {Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -719,7 +719,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
 TEST_CASE("snapshot.theme: HOME's scrolling names, the selected track's too, are drawn over the stored screen",
           "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::Hdslave, Skin::Dark, Skin::Light, Skin::Classic);
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic);
     CAPTURE(static_cast<int>(skin));
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();

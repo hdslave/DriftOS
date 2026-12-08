@@ -118,7 +118,8 @@ bool LinuxPlatform::openX11(double scale)
     o.managed = true;
     o.width = windowPixels(kLogicalWidth, scale);
     o.height = windowPixels(kLogicalHeight, scale);
-    o.title = "hdslaveOS-SP16";
+    o.title = "DriftOS";
+    o.appId = "driftos";
     auto w = shared::linux_x11::X11Window::open(o);
     if (! w)
     {
@@ -141,7 +142,7 @@ bool LinuxPlatform::openWayland(double scale, bool forced)
     WaylandWindowOptions o;
     o.width = windowPixels(kLogicalWidth, scale);
     o.height = windowPixels(kLogicalHeight, scale);
-    o.title = "hdslaveOS-SP16";
+    o.title = "DriftOS";
     auto input = std::make_unique<WaylandInput>(scale, panel_, touch_);
     auto w = WaylandWindow::open(o, input.get());
     if (! w)

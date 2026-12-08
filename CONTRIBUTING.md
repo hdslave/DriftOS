@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports, ideas and pull requests are welcome. Open an issue in this repository to discuss larger changes.
+Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in this repository to discuss larger changes.
 
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
   For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.

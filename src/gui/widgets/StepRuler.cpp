@@ -68,6 +68,6 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
     const int firstLabel = (std::clamp(m.bar, 1, base::kBarsPerPattern) - 1) * 4;
     for (int k = 0; k < 4; ++k)
         dl.text(kX0 + StepGrid::kPitch * 4 * static_cast<float>(k), 466, Align::Left,
-                p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3, kBeatLabels[firstLabel + k].data());
+                p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3, kBeatLabels[firstLabel + k].data());
 }
 } // namespace gui

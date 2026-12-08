@@ -439,7 +439,7 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
     const int columns = static_cast<int>(plot.w / 3);
     const double ws = windowStart(m), wl = windowLength(m);
     const std::int64_t in0 = m.slices > 0 ? 0 : m.start, in1 = m.slices > 0 ? m.frames : m.end;
-    drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, p.hdslave ? 3.0f : 1.8f, cy,
+    drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, p.driftos ? 3.0f : 1.8f, cy,
                 bandH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col, WaveLook::of(ctx, 0.012f));
     draw::hline(dl, plot.x, plot.right(), cy, p.border);
 
@@ -583,7 +583,7 @@ void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, c
             dl.fill({a, r.y + 4, b - a, r.h - 8}, theme::withOpacity(m.colour, 0.12f));
     }
     const int columns = static_cast<int>(iw / 2);
-    drawColumns(dl, *m.overview, 0, frames, columns, ix, 2, p.hdslave ? 2.0f : 1.2f, r.y + r.h / 2,
+    drawColumns(dl, *m.overview, 0, frames, columns, ix, 2, p.driftos ? 2.0f : 1.2f, r.y + r.h / 2,
                 (r.h - 12) / 2 * 0.85f, 0, m.frames, p.classic ? p.accent : m.colour, WaveLook::of(ctx, 0.03f));
     draw::hline(dl, ix, ix + iw, r.y + r.h / 2, p.border);
     if (m.slices > 0 && ! m.slicePoints.empty()) // a tick per slice start at its frame

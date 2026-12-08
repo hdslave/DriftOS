@@ -3,8 +3,8 @@
 The application source, documentation, and project-owned artwork and design files are licensed under the
 GNU Affero General Public License, version 3 only (AGPL-3.0-only). See [LICENSE](LICENSE) for the license text.
 
-The [app icon](resources/icons/app-icon.png) and [HDSLAVE backdrop](resources/theme/hdslave-flare.png) are
-copyright © 2026 hdslave and are available under AGPL-3.0-only. The PNGs in this repository are the editable
+The [app icon](resources/icons/app-icon.png) and [DRIFTOS backdrop](resources/theme/driftos-flare.png) are
+available under AGPL-3.0-only. The backdrop is copyright © 2026 hdslave. The PNGs in this repository are the
 artwork used by the build.
 
 The project started from the v2 line of [freesp16](https://github.com/freesp16/freesp16) under its AGPL option.
@@ -19,6 +19,6 @@ source revision for an older release.
 - Third-party components keep the licenses listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 - The four bundled CLAP plug-ins are separate programs under the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
-Each release includes the corresponding hdslaveOS-SP16 source archive, with the build scripts, editable
+Each release includes the corresponding DriftOS source archive, with the build scripts, editable
 resources, and license notices. See [LICENSE](LICENSE) for source obligations when distributing
 modified builds or offering network access to a modified version.

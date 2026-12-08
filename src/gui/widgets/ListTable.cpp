@@ -89,7 +89,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         draw::vline(dl, ix - 14, ry - (zebra == 0 ? 0 : 8), ry + 22, p.borderStrong);
         draw::hline(dl, ix - 14, ix - 4, ry + 22, p.borderStrong);
     }
-    const auto style = p.hdslave ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
+    const auto style = p.driftos ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
                                  : (focused ? TextStyleId::BodyStrong : TextStyleId::Body);
     char fit[512];
     if (r.kind == TreeRowModel::Kind::File)
@@ -144,7 +144,7 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.fill({kX, 152, kW, 48}, p.surface2, tk::radiusM);
     dl.fill({kX, 188, kW, 12}, p.surface2);
-    dl.text(kX + 24, CapMid{176}, Align::Left, p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
+    dl.text(kX + 24, CapMid{176}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
     dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
     const float freeSpaceRight = std::min(kX + kW - 80, kX + kW - 36 - textW(ctx, TextStyleId::Caption, m.sort));
     dl.text(freeSpaceRight, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
@@ -155,7 +155,7 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         const int k = m.first + i;
         if (k >= count)
         {
-            if (! p.hdslave)
+            if (! p.driftos)
                 dl.fill({kX, ry, kW, kRowH}, i % 2 == 0 ? p.surface2 : p.surface1);
             continue;
         }

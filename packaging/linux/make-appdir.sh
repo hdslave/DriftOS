@@ -2,7 +2,7 @@
 # Builds the AppDir of the Linux desktop build (plan §13.2 "Packaging") and, when appimagetool is on PATH, the
 # AppImage from it:
 #   packaging/linux/make-appdir.sh <build dir> <AppDir> [<output .AppImage>]
-# Layout: usr/bin/hdslaveos-sp16, usr/share/hdslaveos-sp16/resources/{atlas,controllers,fonts,icons,midi-guide} (the program finds them
+# Layout: usr/bin/driftos, usr/share/driftos/resources/{atlas,controllers,fonts,icons,midi-guide} (the program finds them
 # from its own path, see app/Bootstrap.cpp), the .desktop file and the icon at the top and under usr/share, AppRun.
 # Nothing is bundled: besides the C and C++ runtimes the program links libasound, libX11 and (with APP_LINUX_WAYLAND)
 # libwayland-client + libxkbcommon, which every desktop distribution has; libjack and libdbus are loaded with dlopen.
@@ -18,24 +18,24 @@ build=$1
 appdir=$2
 here=$(cd "$(dirname "$0")" && pwd)
 source=$(cd "$here/../.." && pwd)
-program="$build/src/app/hdslaveos-sp16"
+program="$build/src/app/driftos"
 if [ ! -x "$program" ]; then
     echo "$program not found: build the app first" >&2
     exit 1
 fi
 
 rm -rf "$appdir"
-mkdir -p "$appdir/usr/bin" "$appdir/usr/share/hdslaveos-sp16/resources" "$appdir/usr/share/applications" \
+mkdir -p "$appdir/usr/bin" "$appdir/usr/share/driftos/resources" "$appdir/usr/share/applications" \
     "$appdir/usr/share/icons/hicolor/512x512/apps"
-cp "$program" "$appdir/usr/bin/hdslaveos-sp16"
+cp "$program" "$appdir/usr/bin/driftos"
 for dir in atlas controllers fonts icons midi-guide; do
-    cp -R "$source/resources/$dir" "$appdir/usr/share/hdslaveos-sp16/resources/"
+    cp -R "$source/resources/$dir" "$appdir/usr/share/driftos/resources/"
 done
-cp "$here/hdslaveos-sp16.desktop" "$appdir/usr/share/applications/hdslaveos-sp16.desktop"
-cp "$here/hdslaveos-sp16.desktop" "$appdir/hdslaveos-sp16.desktop"
-cp "$source/resources/icons/app-icon.png" "$appdir/usr/share/icons/hicolor/512x512/apps/hdslaveos-sp16.png"
-cp "$source/resources/icons/app-icon.png" "$appdir/hdslaveos-sp16.png"
-docs=$appdir/usr/share/doc/hdslaveos-sp16
+cp "$here/driftos.desktop" "$appdir/usr/share/applications/driftos.desktop"
+cp "$here/driftos.desktop" "$appdir/driftos.desktop"
+cp "$source/resources/icons/app-icon.png" "$appdir/usr/share/icons/hicolor/512x512/apps/driftos.png"
+cp "$source/resources/icons/app-icon.png" "$appdir/driftos.png"
+docs=$appdir/usr/share/doc/driftos
 mkdir -p "$docs"
 cp "$source/LICENSE" "$source/LICENSING.md" "$source/THIRD_PARTY.md" "$docs/"
 cp "$source/third_party/clap/LICENSE" "$docs/CLAP-LICENSE.txt"
@@ -44,7 +44,7 @@ cp "$source/licenses/FDLIBM-LICENSE.txt" "$docs/"
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
-exec "$here/usr/bin/hdslaveos-sp16" "$@"
+exec "$here/usr/bin/driftos" "$@"
 EOF
 chmod +x "$appdir/AppRun"
 

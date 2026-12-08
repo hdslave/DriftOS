@@ -966,7 +966,7 @@ private:
         const bool steps = trackFlag(*host_, "track.muteMode", t);
         const auto& r = kMuteMode;
         dl.fill(r, p.surface2, tk::radiusS);
-        if (p.hdslave && focus_ == kMuteItem)
+        if (p.driftos && focus_ == kMuteItem)
             theme::drawSelectionInk(dl, r, p.bg);
         if (steps)
             dl.stroke(r, p.accent, 1, tk::radiusS);
@@ -995,7 +995,7 @@ private:
             return;
         case AK::Button:
             Button::draw(dl, ctx, r, {a.label, ButtonStyle::Plain, false, false, focused});
-            if (focused && ! p.hdslave)
+            if (focused && ! p.driftos)
                 ModuleCard::cornerTriangle(dl, r, p.accent);
             return;
         case AK::Value:
@@ -1021,7 +1021,7 @@ private:
             if (a.binds == "track.motionRec") // MOTION RECORD: the label raised, ENABLED (rec) / DISABLED under it
             {
                 Toggle::draw(dl, ctx, r, {{}, on, false, false, focused, p.rec}, Toggle::Lamp::FullWidth);
-                dl.text(r.x + r.w / 2, r.y + (p.hdslave ? 34 : 36), Align::Centre, controlLabelStyle(ctx, a.label, r.w),
+                dl.text(r.x + r.w / 2, r.y + (p.driftos ? 34 : 36), Align::Centre, controlLabelStyle(ctx, a.label, r.w),
                         p.text1, a.label);
                 dl.text(r.x + r.w / 2, r.y + 56, Align::Centre, TextStyleId::Caption, on ? p.rec : p.text3,
                         on ? "ENABLED" : "DISABLED");

@@ -19,7 +19,7 @@ void DataTable::drawFrame(DrawList& dl, const UiContext& ctx, const DataTableMod
     draw::plotPanel(dl, p, r, tk::radiusM);
     dl.fill({r.x, r.y, r.w, m.headerH}, p.surface3, tk::radiusM);
     dl.fill({r.x, r.y + m.headerH - 8, r.w, 8}, p.surface3);
-    const auto caption = p.hdslave ? TextStyleId::Label : TextStyleId::Caption;
+    const auto caption = p.driftos ? TextStyleId::Label : TextStyleId::Caption;
     for (const auto& c : m.columns)
     {
         const float cx = r.x + c.x + c.w / 2;

@@ -32,7 +32,7 @@ void Modal::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto b = bounds();
     const auto& p = ctx.palette;
-    if (p.hdslave)
+    if (p.driftos)
     {
         dl.fill(b, p.surface1);
         dl.fill({b.x, b.y, b.w, L::modalTitleH}, p.surface3);

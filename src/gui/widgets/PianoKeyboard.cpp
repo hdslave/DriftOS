@@ -43,11 +43,11 @@ void PianoKeyboard::draw(DrawList& dl, const UiContext& ctx, const PianoKeyboard
                 if (m.notes[static_cast<std::size_t>(k)] == note && mark < 0)
                     mark = k;
             const float x = ox + 88 * static_cast<float>(i) + 2;
-            const auto fill = mark < 0 ? (p.hdslave ? p.text2 : p.text1)
+            const auto fill = mark < 0 ? (p.driftos ? p.text2 : p.text1)
                                        : (mark == 0 ? m.colour : theme::withOpacity(m.colour, 0.6f));
             dl.fill({x, kKeyY, kWhiteW, kWhiteH}, fill, tk::radiusS);
             std::snprintf(text, sizeof text, "%s%d", kWhiteNames[i], octave);
-            dl.text(x + 42, 470, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption, p.onAccent,
+            dl.text(x + 42, 470, Align::Centre, p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption, p.onAccent,
                     text);
             if (mark >= 0)
             {

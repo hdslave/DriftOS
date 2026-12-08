@@ -34,22 +34,22 @@ def run(t: dict, app=None) -> subprocess.CompletedProcess:
 failures = []
 ok = run(tokens)
 if ok.returncode != 0 or "elevation2Shadow" not in ok.header or "motionEase" not in ok.header or "light" not in ok.header \
-        or "Palette hdslave" not in ok.header or "Palette classic" not in ok.header \
+        or "Palette driftos" not in ok.header or "Palette classic" not in ok.header \
         or "Palette lightContrast" not in ok.header or "bool outlined = false;" not in ok.header \
         or "bool customTrackColours = false;" not in ok.header \
-        or "bool hdslave = false;" not in ok.header:
+        or "bool driftos = false;" not in ok.header:
     failures.append(f"pinned tokens must generate: {ok.stderr}")
-if {"hdslave", "classic", "light-contrast"} & set(tokens["color"]):
+if {"driftos", "classic", "light-contrast"} & set(tokens["color"]):
     failures.append("tokens.json has an app palette: the app's palettes belong in app-tokens.json")
 if run(tokens, {}).returncode == 0:
     failures.append("spec tokens without the app palettes: generator accepted it")
 a = copy.deepcopy(app_tokens); a["color"]["dark"] = tokens["color"]["dark"]
 if run(tokens, a).returncode == 0:
     failures.append("app palette replacing color.dark: generator accepted it")
-a = copy.deepcopy(app_tokens); del a["color"]["hdslave"]["meter-high"]
+a = copy.deepcopy(app_tokens); del a["color"]["driftos"]["meter-high"]
 if run(tokens, a).returncode == 0:
     failures.append("app palette without meter-high: generator accepted it")
-a = copy.deepcopy(app_tokens); a["color"]["sepia"] = copy.deepcopy(a["color"]["hdslave"])
+a = copy.deepcopy(app_tokens); a["color"]["sepia"] = copy.deepcopy(a["color"]["driftos"])
 if run(tokens, a).returncode == 0:
     failures.append("an app palette no skin draws: generator accepted it")
 

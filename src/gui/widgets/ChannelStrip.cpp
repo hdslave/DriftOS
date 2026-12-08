@@ -35,14 +35,14 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     const auto colour = (p.bg & 0xff000000u) | (m.colour & 0x00ffffffu);
     const auto mixInk = [](std::uint32_t base, std::uint32_t tint, float amount)
     { return (base & 0xff000000u) | (theme::mix(base, tint, amount) & 0x00ffffffu); };
-    const auto mutedFace = p.hdslave ? mixInk(p.bg, p.surface1, 0.55f) : p.surface1;
+    const auto mutedFace = p.driftos ? mixInk(p.bg, p.surface1, 0.55f) : p.surface1;
     auto face = m.mute ? mutedFace : p.bg;
-    auto pad = m.mute ? (p.hdslave ? p.surface1 : p.border) : (m.hasContent ? colour : p.text3);
+    auto pad = m.mute ? (p.driftos ? p.surface1 : p.border) : (m.hasContent ? colour : p.text3);
     std::uint32_t washedColour = 0;
-    auto numberInk = m.mute ? (p.hdslave ? p.text3 : p.text2) : p.onAccent;
-    auto ringWell = m.mute ? theme::withOpacity(p.surface3, p.hdslave ? 0.45f : 0.6f) : p.surface3;
+    auto numberInk = m.mute ? (p.driftos ? p.text3 : p.text2) : p.onAccent;
+    auto ringWell = m.mute ? theme::withOpacity(p.surface3, p.driftos ? 0.45f : 0.6f) : p.surface3;
     auto dialInk = m.mute ? p.text3 : p.text1;
-    auto label = m.mute && p.hdslave ? p.text3 : p.text2;
+    auto label = m.mute && p.driftos ? p.text3 : p.text2;
     if (p.outlined) // LIGHT: same wide mixer states, on the cooler, white surfaces.
     {
         pad = m.hasContent ? colour : p.surface3;
@@ -91,7 +91,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     else if (m.otherSolo)
     {
-        if (! (p.hdslave && m.mute))
+        if (! (p.driftos && m.mute))
             washedColour = mixInk(colour, mixInk(p.text3, p.text1, 0.20f), 0.82f);
         if (! m.mute && m.hasContent)
             pad = washedColour;
@@ -102,7 +102,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     const auto ring = [&](float cy, float amount, bool bipolar, std::string_view letter)
     {
         constexpr float radius = 13.4f;
-        if (p.hdslave)
+        if (p.driftos)
             arc(dl, cx, cy, radius, 0.75f * kPi, 2.25f * kPi, 3.2f, ringWell);
         else
         {
@@ -156,7 +156,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    if (p.hdslave)
+    if (p.driftos)
         dl.text(cx, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::ValueS, numberInk, number);
     else
         draw::classicTrackNumber(dl, chip, numberInk, number);
@@ -201,7 +201,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     if (output)
     {
         dl.fill({x, 152, kW, 28}, m.usbOut ? p.accentWeak : p.surface2, tk::radiusXs);
-        dl.text(cx, CapMid{166}, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption,
+        dl.text(cx, CapMid{166}, Align::Centre, p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption,
                 m.usbOut ? usbInk : (assigned ? p.text1 : p.text3), m.outAssign);
     }
     else
@@ -227,7 +227,7 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
             else
                 dl.fill({x, t.y, kW, 44}, p.surface2, tk::radiusS);
             draw::toggleLamp(dl, p, {x + 8, t.y + 6, kW - 16, 3}, t.on, t.c);
-            dl.text(cx, t.y + 26, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
+            dl.text(cx, t.y + 26, Align::Centre, p.driftos ? TextStyleId::Label : TextStyleId::Caption,
                     t.on ? p.text1 : p.text2, t.label);
         }
     }

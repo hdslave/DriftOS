@@ -12,9 +12,9 @@ namespace tk = ::gui::tokens;
 TextStyleId controlLabelStyle(const UiContext& ctx, std::string_view legend, float keyWidth)
 {
     const float room = keyWidth - 2 * tk::space[3];
-    if (ctx.palette.classic && ! ctx.palette.hdslave)
+    if (ctx.palette.classic && ! ctx.palette.driftos)
         return fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, legend, room);
-    if (! ctx.palette.hdslave || ! ctx.measure)
+    if (! ctx.palette.driftos || ! ctx.measure)
         return TextStyleId::Label;
     for (const auto style : {TextStyleId::ValueS, TextStyleId::Body})
         if (ctx.measure(style, legend) <= room)
@@ -26,13 +26,13 @@ void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel
 {
     const auto& p = ctx.palette;
     const bool primary = m.style == ButtonStyle::Primary && ! m.disabled;
-    // HDSLAVE: a primary key is a raised face with text-1, not an accent fill.
+    // DRIFTOS: a primary key is a raised face with text-1, not an accent fill.
     const auto fill = m.disabled
                           ? p.surface1
-                          : (primary ? (p.hdslave ? p.surface3 : p.accent) : (m.pressed ? p.surface3 : p.surface2));
+                          : (primary ? (p.driftos ? p.surface3 : p.accent) : (m.pressed ? p.surface3 : p.surface2));
     draw::controlFace(dl, p, r, fill, tk::radiusS, m.focused);
     const auto ink = m.disabled ? p.text3
-                                : (primary ? (p.hdslave ? p.text1 : p.onAccent)
+                                : (primary ? (p.driftos ? p.text1 : p.onAccent)
                                            : (m.style == ButtonStyle::Destructive ? p.rec : p.text1));
     const float room = r.w - 2 * tk::space[3];
     const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;

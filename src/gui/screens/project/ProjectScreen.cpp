@@ -100,7 +100,7 @@ void panelTitle(DrawList& dl, const UiContext& ctx, std::string_view title, std:
     dl.fill({kTitle.x, kTitle.y + kTitle.h - 8, kTitle.w, 8}, p.surface2);
     draw::hline(dl, kTitle.x, kTitle.x + kTitle.w, kTitle.y + kTitle.h, p.border);
     dl.text(kTitle.x + 24, CapMid{kTitle.y + kTitle.h / 2}, Align::Left,
-            p.hdslave ? TextStyleId::Value : TextStyleId::Title, p.text1, title);
+            p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1, title);
     if (! right.empty())
         dl.text(kTitle.x + kTitle.w - 24, CapMid{kTitle.y + kTitle.h / 2}, Align::Right, TextStyleId::Body, p.text2,
                 right);
@@ -434,7 +434,7 @@ public:
         panelTitle(dl, ctx, importing_ ? "IMPORT SCENE" : (deleting_ ? "DELETE PROJECT" : "OPEN PROJECT"),
                    summary_.view());
         dl.fill({16, 200, 1248, 48}, p.surface3);
-        const auto caption = p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption;
+        const auto caption = p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption;
         dl.text(56, CapMid{224}, Align::Left, caption, byName ? p.text1 : p.text2,
                 byName ? "NAME \xE2\x8C\x84" : "NAME");
         dl.text(716, CapMid{224}, Align::Left, caption, byName ? p.text2 : p.text1,
@@ -463,13 +463,13 @@ public:
                 dl.fill({16, y, 3, kRowH}, p.accent);
             }
             const float cy = y + kRowH / 2;
-            // HDSLAVE: the names one size up, a long one shortened in the middle to keep its "open" mark in view.
-            const auto style = p.hdslave ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
+            // DRIFTOS: the names one size up, a long one shortened in the middle to keep its "open" mark in view.
+            const auto style = p.driftos ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
                                          : (focused ? TextStyleId::BodyStrong : TextStyleId::Body);
             constexpr std::string_view openLabel = "\xE2\x9C\x93 open";
             char fit[512];
             std::string_view name = r.name;
-            if (p.hdslave && ctx.measure)
+            if (p.driftos && ctx.measure)
             {
                 const float openWidth = open ? ctx.measure(TextStyleId::Body, openLabel) + 16 : 0;
                 name = TrackTile::middleTruncate(name, 716 - 56 - 16 - openWidth, style, ctx.measure, fit, sizeof fit);

@@ -12,7 +12,7 @@
 // redraw only what changed. invalidate()/invalidateAll() add explicit damage on top (the shell forwards Widget::dirty
 // rects, or forces a full redraw); clear() drops it with the commands.
 //
-// Square corners (setSquareCorners, a skin's choice, the HDSLAVE theme's): every rounded rectangle appended after it is
+// Square corners (setSquareCorners, a skin's choice, the DRIFTOS theme's): every rounded rectangle appended after it is
 // square, except a circle (a square rect with a radius of half its side or more: indicator dots, round knobs).
 //
 // Images (Op::Image, a CLAP plug-in's canvas, a skin's artwork): the list holds a pointer to the producer's Image,

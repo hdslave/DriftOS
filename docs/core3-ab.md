@@ -12,16 +12,16 @@ Use the same binary, test stick, saved project, and workload in A, B, and a repe
 Keep MAIN and capture at 44.1 kHz, 64 frames × 2 periods. Use the same PHONES and FILTER SEND
 setting in both runs (64 × 4 by default). Copy the settings from
 [A · one core](core3-ab/A-one-core.conf) or [B · core 3 helper](core3-ab/B-core-3-helper.conf)
-into the existing `hdslaveos-sp16.conf`. Keep the project's data location and other settings.
+into the existing `driftos.conf`. Keep the project's data location and other settings.
 The two configurations differ only in `dsp_threads`. Relaunch between runs. Use a warmed-up unit. Repeat with a
 light project and a busy project with sample tracks and built-in effects. Keep plug-in load,
 scene changes, recording, and pad and MIDI activity consistent between runs.
 Hosted plug-ins, the analog filter track, SEND, and MASTER run on core 1.
 
 Exit through **UTILITY → SYSTEM → EXIT TO BOOTMENU** after each run so the app writes
-the timing summary. On a default boot-menu stick the log is at
-`hdslaveos-sp16-data/hdslaveos-sp16/logs/hdslaveos-sp16.log`; with a custom data location,
-use its `logs/` directory. Save the startup and shutdown lines for each run.
+the timing summary. On a fresh DriftOS stick the log is at `driftos-data/driftos/logs/driftos.log`.
+When using an existing library or a custom data location, look for `logs/driftos.log` inside that data directory.
+Save the startup and shutdown lines for each run.
 Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B on the busy project.
 `helper active (alternating)` means adaptive scheduling did not activate.
 

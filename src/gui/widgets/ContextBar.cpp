@@ -110,10 +110,10 @@ struct KeyRows
 };
 constexpr KeyRows tokenRows{18.5f, 49.0f, 0, 0, 0};     // the mockups' two lines (y + 20, y + 52 by their x-height)
 constexpr KeyRows stockRows{17.0f, 49.5f, 6, 32, 35};   // the stock display's black well
-constexpr KeyRows hdslaveRows{18.0f, 51.5f, 8, 34, 35}; // a recessed well under the caption
+constexpr KeyRows driftosRows{18.0f, 51.5f, 8, 34, 35}; // a recessed well under the caption
 constexpr const KeyRows& keyRows(const tk::Palette& p) noexcept
 {
-    return p.hdslave ? hdslaveRows : (p.classic ? stockRows : tokenRows);
+    return p.driftos ? driftosRows : (p.classic ? stockRows : tokenRows);
 }
 
 // The type of the header's captions and of its readouts: one size for all of them, the largest in which every one
@@ -131,7 +131,7 @@ struct SplitText
 HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLayout& slots, const SplitText& tempo,
                       const SplitText& scene)
 {
-    const bool stock = p.classic && ! p.hdslave;
+    const bool stock = p.classic && ! p.driftos;
     const auto& rows = keyRows(p);
     const auto caption = [&](std::string_view text, float room)
     {
@@ -162,15 +162,15 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
     draw::controlFace(dl, p, r, itemFill(p, selected, pressedHalf >= 0), tk::radiusM, selected);
     if (selected)
         selectedBar(dl, p, r);
-    draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.hdslave ? p.border : p.borderStrong);
+    draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.driftos ? p.border : p.borderStrong);
     const auto cap = dim ? p.text3 : p.text2, val = dim ? p.text3 : p.text1;
     const auto& rows = keyRows(p);
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
-        if (rows.wellH > 0) // HDSLAVE: surface-1, square; the stock display's: bg
+        if (rows.wellH > 0) // DRIFTOS: surface-1, square; the stock display's: bg
             dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
-                    p.hdslave ? p.surface1 : p.bg, p.hdslave ? 0 : 2);
+                    p.driftos ? p.surface1 : p.bg, p.driftos ? 0 : 2);
         const auto caption = i == 0 ? text.capA : text.capB;
         dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption);
         dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
@@ -285,7 +285,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     const auto& p = ctx.palette;
     const auto& m = model_;
     const auto& slots = headerLayout(m, p.classic);
-    if (! p.hdslave) // HDSLAVE: the keys stand on the backdrop
+    if (! p.driftos) // DRIFTOS: the keys stand on the backdrop
         dl.fill(L::contextBar, p.classic ? p.bg : p.surface1);
     if (! p.classic)
         draw::hline(dl, 0, L::canvasW, L::contextY + L::contextH, p.border);
@@ -340,7 +340,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
             if (p.classic) // the stock header: icons only, ARRANGER a note on a staff, UTILITY a gear
             {
-                if (p.hdslave && sel)
+                if (p.driftos && sel)
                     draw::focusRing(dl, p, r, 0);
                 const auto icon = i == 3 ? glyph::Kind::Score : (i == 4 ? glyph::Kind::Gear : icons[i]);
                 glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
@@ -394,7 +394,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         draw::controlFace(dl, p, t, m.pressed == TrackType ? p.surface3 : p.surface2, tk::radiusM);
         if (rows.wellH > 0)
             dl.fill({t.x + rows.wellInset, t.y + rows.wellTop, t.w - 2 * rows.wellInset, rows.wellH},
-                    p.hdslave ? p.surface1 : p.bg, p.hdslave ? 0 : 2);
+                    p.driftos ? p.surface1 : p.bg, p.driftos ? 0 : 2);
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.captionMid}, Align::Centre, type.caption, p.text2, "TRACK TYPE");
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.valueMid}, Align::Centre,
                 smaller(type.value, fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType,

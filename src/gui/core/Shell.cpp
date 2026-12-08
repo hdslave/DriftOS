@@ -186,7 +186,7 @@ void Shell::log(const char* fmt, ...) const
 
 UiContext Shell::context(const tokens::Palette& p, double nowMs)
 {
-    const bool classic = p.classic && ! p.hdslave;
+    const bool classic = p.classic && ! p.driftos;
     return UiContext{p,
                      classic ? classicMeasure_ : measure_,
                      nowMs,
@@ -713,7 +713,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                       values_->get("ui.touchRelease", 0) >= 0.5f;
 
     const auto& base = theme::screenPalette(state_.skin, current().id);
-    const bool classic = base.classic && ! base.hdslave;
+    const bool classic = base.classic && ! base.driftos;
     // A modal owns the display while it is visible or fading. Background names sit still until it closes.
     const bool modal = std::any_of(stack_.begin(), stack_.end(),
                                    [nowMs](const auto& p) { return p->modal() && p->visibleAt(nowMs); }) ||
@@ -734,10 +734,10 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     animateTrackText_ = animate;
     trackTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
-    dl.setSquareCorners(base.hdslave);
+    dl.setSquareCorners(base.driftos);
     dl.setClassicText(classic);
     dl.fill(L::canvas, base.bg);
-    if (base.hdslave) // the panel-sized backdrop under everything, never faded
+    if (base.driftos) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
 
     // Body, with the screen push/pop transition: cross-fade + 16 lpx slide in the direction of travel (motion.slow).
@@ -753,7 +753,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     if (slide != 0)
     {
         slideList_.clear();
-        slideList_.setSquareCorners(base.hdslave);
+        slideList_.setSquareCorners(base.driftos);
         slideList_.setClassicText(classic);
     }
     for (std::size_t i = 0; i < rail_.size(); ++i)

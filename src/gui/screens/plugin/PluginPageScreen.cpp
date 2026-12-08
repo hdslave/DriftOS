@@ -328,7 +328,7 @@ private:
         knobText_[i].format("K%d", col + 1);
         dl.text(r.x + 14, r.y + 22, Align::Left, TextStyleId::Caption, colour, knobText_[i].view());
         char name[64];
-        const auto nameStyle = p.hdslave ? TextStyleId::ValueS : TextStyleId::Label;
+        const auto nameStyle = p.driftos ? TextStyleId::ValueS : TextStyleId::Label;
         dl.text(r.x + r.w * 0.5f, r.y + 72, Align::Centre, nameStyle, p.text2,
                 TrackTile::middleTruncate(k.name, r.w - 16, nameStyle, ctx.measure, name, sizeof name));
         dl.text(

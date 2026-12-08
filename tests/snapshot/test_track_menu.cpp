@@ -353,10 +353,10 @@ TEST_CASE("snapshot.track_menu: a long FX name keeps FX1 in place and stays insi
         CHECK(t[1].cmd.rect.x == t[0].cmd.rect.x + measure(t[0].cmd.style, "FX1 : "));
         CHECK(t[1].cmd.rect.x + measure(t[1].cmd.style, t[1].text) <= card.right());
     }
-    SECTION("SCROLL NAMES ON: the name scrolls inside the card in HDSLAVE; FX1 stays put")
+    SECTION("SCROLL NAMES ON: the name scrolls inside the card in DRIFTOS; FX1 stays put")
     {
         std::uint64_t wake = ~std::uint64_t {0};
-        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Hdslave), measure, 0, focus, 0, 36, 0.625f, &wake};
+        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::DriftOS), measure, 0, focus, 0, 36, 0.625f, &wake};
         ctx.scrollNames = true;
         gui::DrawList dl;
         gui::ModuleCard::draw(dl, ctx, m);
@@ -385,7 +385,7 @@ TEST_CASE("snapshot.track_menu: a long FX name keeps FX1 in place and stays insi
             CAPTURE(fits);
             m.title = fits;
             std::uint64_t wake = ~std::uint64_t {0};
-            gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Hdslave), measure, 0, focus, 40, 36, 0.625f,
+            gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::DriftOS), measure, 0, focus, 40, 36, 0.625f,
                                &wake};
             ctx.scrollNames = true;
             gui::DrawList dl;

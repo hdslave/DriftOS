@@ -1,6 +1,6 @@
 // The send hint: a track whose SEND AMOUNT something modulates while its send cannot be heard in the scene (ported
 // from tristantinus's SP-16 APP, its own code: the idea and the once-per-change monitor; the rules here are
-// hdslaveOS's FX modes and send taps).
+// DriftOS's FX modes and send taps).
 //
 //   modulated    the track's LFO DEST, DEST 2, ENV DEST or AT DEST is SEND AMOUNT; or it is a sample track using
 //                AT MAPPINGS and an AFTERTOUCH SETTING place targets SEND AMOUNT; or a touch strip USER row targets

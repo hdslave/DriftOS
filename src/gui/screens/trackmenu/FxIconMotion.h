@@ -1,7 +1,7 @@
 // ANIMATED FX ICONS (UTILITY › DISPLAY, ON by default): the TRACK MENU's FX cards move their effect's icon while the
 // track plays or within half a second of it sounding, at the effect's own rate and depth; a bypassed effect's icon
-// stays still and dimmed. Ported from tristantinus's SP-16 APP (its animated FX tiles, his own idea) as hdslaveOS's
-// own motions on hdslaveOS's own drawings (gui/widgets/EffectIcon.h IconMotion): modulation effects sweep a light
+// stays still and dimmed. Ported from tristantinus's SP-16 APP (its animated FX tiles, his own idea) as DriftOS's
+// own motions on DriftOS's own drawings (gui/widgets/EffectIcon.h IconMotion): modulation effects sweep a light
 // across, TREMOLO swells, AUTO PAN swings its source, delays light their repeats in turn, reverbs send rings out,
 // dynamics squash or push with the track's level, curves glow with it, distortion jitters, a transient flashes.
 //

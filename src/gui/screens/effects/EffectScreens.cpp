@@ -580,15 +580,15 @@ private:
         const auto target = focusTarget();
         const std::string_view effect = fxIsNone(s.effect) ? std::string_view("none") : s.effect;
         EffectIcon::draw(dl, s.icon.empty() ? iconIdFor(effect) : s.icon, 40, 168, 40, p.text1);
-        dl.text(96, 174, Align::Left, p.hdslave ? TextStyleId::Body : TextStyleId::Caption,
+        dl.text(96, 174, Align::Left, p.driftos ? TextStyleId::Body : TextStyleId::Caption,
                 isPlugin() && ! plugin().loaded ? p.warn : p.text2, caption_.view());
         std::string_view title = fxIsNone(s.effect) ? std::string_view("NONE") : (s.name.empty() ? s.effect : s.name);
         if (isPlugin() && ! plugin().name.empty()) // the plug-in's name, short of the PRESETS room
             title = TrackTile::middleTruncate(plugin().name, kPresets.x - 16 - 96, TextStyleId::Title, ctx.measure,
                                               titleText_.data(), titleText_.size());
-        // HDSLAVE: the effect's name one size up when it fits before the mix hint.
+        // DRIFTOS: the effect's name one size up when it fits before the mix hint.
         const auto titleStyle =
-            p.hdslave && ! isPlugin() && ctx.measure && ctx.measure(TextStyleId::Value, title) <= kMixHint.x - 112
+            p.driftos && ! isPlugin() && ctx.measure && ctx.measure(TextStyleId::Value, title) <= kMixHint.x - 112
                 ? TextStyleId::Value
                 : TextStyleId::Title;
         dl.text(96, 200, Align::Left, titleStyle, p.text1, title);
