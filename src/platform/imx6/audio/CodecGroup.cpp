@@ -240,7 +240,8 @@ base::Result<std::unique_ptr<CodecGroup>> CodecGroup::open(hal::AudioDeviceInfo 
     }
     if (! options.loopPcm.empty() && d->lineIn_ && wants(request.inputChannels, 2))
     {
-        if (auto c = openPcm(options.loopPcm, SND_PCM_STREAM_CAPTURE, SND_PCM_FORMAT_S24_LE, 2, period, periods))
+        if (auto c = openPcm(options.loopPcm, SND_PCM_STREAM_CAPTURE, SND_PCM_FORMAT_S24_LE, 2, period, periods,
+                             options.filterReturnHeadroom))
         {
             d->return_ = std::move(c.value());
             d->format_.inputChannels += 2;
@@ -909,9 +910,9 @@ void CodecGroup::reportTiming() const noexcept
         }
         const auto& c = p->counts;
         APP_LOG_INFO("audio", "%s capture: open=%d buffer_frames=%lu starts=%llu local_restarts=%llu start_errors=%llu "
-                              "gaps=%llu overruns=%llu suspends=%llu skipped_frames=%llu",
+                              "gaps=%llu overruns=%llu suspends=%llu skipped_frames=%llu fallback_starts=%llu",
                      route, p->pcm != nullptr, p->bufferFrames, c.starts, c.localRestarts, c.startErrors,
-                     c.gaps, c.xruns, c.suspends, c.skippedFrames);
+                     c.gaps, c.xruns, c.suspends, c.skippedFrames, c.fallbackStarts);
     };
     capture("LINE IN", lineIn_.get());
     capture("FILTER RETURN", return_.get());

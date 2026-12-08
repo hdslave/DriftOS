@@ -300,19 +300,28 @@ int run(hal::PlatformSettings settings)
 
     if (audio)
     {
+        const bool timing = internalCodecs && get(settings, "audio_diagnostics", "0") == "1";
+        const char* renderMode = "test tone";
         if (toneHz <= 0)
         {
-            const bool timing = internalCodecs && get(settings, "audio_diagnostics", "0") == "1";
+            renderMode = "engine, helper off";
             engine->engine().setDspTiming(timing);
             const bool helperPinned = map[base::threads::Role::Dsp].cores != 0;
             if (getNumber(settings, "dsp_threads", unit && helperPinned ? 1.0 : 0.0) >= 1.0)
             {
                 const bool adaptiveCompatible = internalCodecs && ! converter;
                 const bool adaptive = get(settings, "dsp_adaptive", adaptiveCompatible ? "1" : "0") == "1";
-                if (! engine->startDspHelper(map, adaptive && adaptiveCompatible, timing))
+                if (engine->startDspHelper(map, adaptive && adaptiveCompatible, timing))
+                {
+                    renderMode = "engine, helper started";
+                    if (adaptive && ! adaptiveCompatible)
+                        APP_LOG_INFO("dsp", "adaptive scheduling unavailable for this audio device; using the alternating split");
+                }
+                else
+                {
+                    renderMode = "engine, helper unavailable";
                     APP_LOG_WARN("dsp", "track render helper unavailable; rendering on one core");
-                else if (adaptive && ! adaptiveCompatible)
-                    APP_LOG_INFO("dsp", "adaptive scheduling unavailable for this audio device; using the alternating split");
+                }
             }
         }
         hal::AudioCallback& callback = toneHz > 0   ? static_cast<hal::AudioCallback&>(tone)
@@ -322,6 +331,8 @@ int run(hal::PlatformSettings settings)
         {
             APP_LOG_INFO("audio", "%s: %.0f Hz, %d frames x %d, in %d out %d", audio->info().name.c_str(),
                          format.rate, format.periodFrames, format.periods, format.inputChannels, format.outputChannels);
+            if (timing)
+                APP_LOG_INFO("audio", "diagnostic render: %s", renderMode);
             // The frames from a rendered frame to the speaker: the playhead and a pad hit's recorded step use it.
             engine->setOutputLatency(static_cast<int>(audio->stats().outputLatencyFrames));
         }

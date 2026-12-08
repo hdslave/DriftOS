@@ -367,6 +367,7 @@ The app stores its projects, samples, and settings under {name}-data/. For optio
 put key=value lines in {name}.conf. Anvil, Cortex Filter, Reverie, and Slink are installed in
 Plugins/ by this package. Their documentation and licenses are in {PLUGIN_DOCS}/ at the root of the stick.
 PLUGINS.txt lists the bundled versions and license paths.
+For audio troubleshooting, see audio-check/core3-ab.md beside this file.
 Plug-in user presets are stored in Presets/Plugins/.
 
 Build instructions, migration help, and corresponding source:
@@ -384,6 +385,12 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict) -> None:
     files = {name: (app, 0o755), f"{docs}/INSTALL.txt": (install_text(ident).encode(), 0o644)}
     for path, source in NOTICES.items():
         files[f"{docs}/{path}"] = ((ROOT / source).read_bytes(), 0o644)
+
+    checks = f"{docs}/audio-check"
+    files[f"{checks}/core3-ab.md"] = ((ROOT / "docs/core3-ab.md").read_bytes(), 0o644)
+    files[f"{checks}/bench_sp16_codec.py"] = ((ROOT / "tests/bench/bench_sp16_codec.py").read_bytes(), 0o644)
+    for profile in sorted((ROOT / "docs/core3-ab").glob("*.conf")):
+        files[f"{checks}/core3-ab/{profile.name}"] = (profile.read_bytes(), 0o644)
 
     files[f"{name}-data/{name}/MIDI/presets.tsv"] = ((ROOT / "resources/midi-guide/presets.tsv").read_bytes(), 0o644)
     files[f"{docs}/PLUGINS.txt"] = (add_plugins(files).encode(), 0o644)
