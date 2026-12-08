@@ -24,8 +24,7 @@ struct FxChoice
 {
     std::string_view label; // the grid label (PanelHints::gridLabel, else the effect's name)
     std::string_view icon;  // the EffectIcon id ("chorus", "ext" …)
-    bool extension = false; // a P3 extension: the EXT badge
-    bool picker = false;    // PLUGIN: choosing it opens SELECT EFFECT PLUGIN (the plug-in is the choice)
+    bool picker = false;    // The EXT badge identifies the plug-in picker.
 };
 
 struct FxSelectView

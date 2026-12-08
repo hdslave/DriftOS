@@ -636,7 +636,7 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; its c
 {
     Panel p;
     static constexpr gui::popups::FxChoice kInserts[] = {
-        {"NONE", "none"}, {"CHORUS", "chorus"}, {"PLUGIN", "ext", true, true}};
+        {"NONE", "none"}, {"CHORUS", "chorus"}, {"PLUGIN", "ext", true}};
     static constexpr gui::popups::FxPluginChoice kPlugins[] = {{"test.mono", "Mono gain", "test"},
                                                                {"test.stereo", "Stereo gain", "test"}};
     gui::popups::FxSelectView grid{kInserts, {}, {}, {0, 0, 0, 0}};
@@ -886,7 +886,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     Panel p;
     FxDemoPresets fx1;
     static constexpr gui::popups::FxChoice kInserts[] = {
-        {"NONE", "none"}, {"CHORUS", "chorus"}, {"PLUGIN", "ext", true, true}};
+        {"NONE", "none"}, {"CHORUS", "chorus"}, {"PLUGIN", "ext", true}};
     gui::popups::FxSelectView grid{kInserts, {}, {}, {0, 0, 0, 0}};
     p.views["fx.select"] = &grid;
     auto& v = p.plugin.slots[0];

@@ -136,7 +136,7 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
     choices.fill({"DELAY", "delay"});
     choices.front() = {"FIRST EFFECT", "delay"};
     choices[15] = {"SECOND PAGE", "delay"};
-    choices.back() = {"LAST EFFECT", "delay"};
+    choices.back() = {"PLUGIN", "ext", true};
     const gui::popups::FxSelectView view{choices, {}, {}, {}};
     snapshot::ShellFixture fx;
     fx.views["fx.select"] = &view;
@@ -157,6 +157,7 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
         };
         CHECK(shown(count) == 1);
         CHECK(shown(effect) == 1);
+        CHECK(shown("EXT") == (effect == "PLUGIN" ? 1 : 0));
     };
     checkPage("1 / 3", "FIRST EFFECT");
     tap(626, 425); // previous on the first page
@@ -164,9 +165,9 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
     tap(731, 425);
     checkPage("2 / 3", "SECOND PAGE");
     tap(731, 425);
-    checkPage("3 / 3", "LAST EFFECT");
+    checkPage("3 / 3", "PLUGIN");
     tap(731, 425); // next on the partial last page
-    checkPage("3 / 3", "LAST EFFECT");
+    checkPage("3 / 3", "PLUGIN");
     tap(626, 425);
     checkPage("2 / 3", "SECOND PAGE");
     tap(626, 425);

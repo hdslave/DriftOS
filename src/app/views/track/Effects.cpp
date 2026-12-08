@@ -44,9 +44,11 @@ using gui::screens::FxSlotView;
 
 constexpr int kSlots = base::kFxSlotCount;
 
-std::string_view effectName(const fx::EffectDescriptor& d, int kind) noexcept
+// Older projects can hold the insert processor on a bus. It shares the DELAY choice
+// there, while the saved processor and its parameter layout stay intact.
+model::EffectType pickerType(model::EffectType type, int kind) noexcept
 {
-    return kind != 0 && d.id == "delay" ? "TRACK DELAY" : d.name;
+    return kind != 0 && type == model::EffectType::InsertDelay ? model::EffectType::SendDelay : type;
 }
 
 struct EffectsPart
@@ -89,16 +91,15 @@ struct EffectsPart
             c.clear();
             l.push_back(nullptr); // NONE
             c.push_back({"NONE", "none", false});
-            const auto order = fx::referenceOrder(slotKind(k));
             auto effects = fx::listFor(reg, slotKind(k));
             std::stable_partition(effects.begin(), effects.end(), [](const auto* d) { return ! fx::isPluginEffect(*d); });
             for (const auto* d : effects)
             {
-                if (d == nullptr || d->id == "none" || engine::fxbank::effectTypeOf(d->id) == model::EffectType::Off)
-                    continue; // the model cannot keep an effect without a model type (yet)
+                const auto type = engine::fxbank::effectTypeOf(d->id);
+                if (type == model::EffectType::Off || pickerType(type, k) != type)
+                    continue;
                 l.push_back(d);
-                const bool extension = d->id != "vpitch" && std::find(order.begin(), order.end(), d->id) == order.end();
-                c.push_back({effectName(*d, k), gui::iconIdFor(d->id), extension, fx::isPluginEffect(*d)});
+                c.push_back({d->name, gui::iconIdFor(d->id), fx::isPluginEffect(*d)});
             }
         }
         select.insert = choices[0];
@@ -106,9 +107,9 @@ struct EffectsPart
         select.master = choices[2];
     }
 
-    const fx::EffectDescriptor* descriptorOf(const model::EffectSlot& s) const noexcept
+    const fx::EffectDescriptor* descriptorOf(model::EffectType type) const noexcept
     {
-        const auto id = engine::fxbank::effectIdOf(s.type);
+        const auto id = engine::fxbank::effectIdOf(type);
         return id.empty() ? nullptr : fx::EffectRegistry::builtin().find(id);
     }
 
@@ -118,11 +119,11 @@ struct EffectsPart
         const auto& s = domain::fxSlotOf(sh.project(), slot, scene, track);
         v.bypass = s.bypass;
         v.sync = s.sync;
-        const auto* d = descriptorOf(s);
+        const auto* d = descriptorOf(s.type);
         if (d == nullptr)
             return;
         v.effect = d->id;
-        v.name = effectName(*d, kindOf(slot));
+        v.name = d->name;
         v.icon = gui::iconIdFor(d->id);
         if (fx::isPluginEffect(*d))
         {
@@ -279,8 +280,10 @@ struct EffectsPart
         const int scene = sh.scene(), track = sh.track();
         for (int s = 0; s < kSlots; ++s)
         {
-            const auto& l = lists[static_cast<std::size_t>(kindOf(s))];
-            const auto* d = descriptorOf(domain::fxSlotOf(sh.project(), s, scene, track));
+            const auto kind = kindOf(s);
+            const auto& l = lists[static_cast<std::size_t>(kind)];
+            const auto& saved = domain::fxSlotOf(sh.project(), s, scene, track);
+            const auto* d = descriptorOf(pickerType(saved.type, kind));
             const auto it = std::find(l.begin(), l.end(), d);
             select.current[static_cast<std::size_t>(s)] = it == l.end() ? -1 : static_cast<int>(it - l.begin());
         }
@@ -301,7 +304,7 @@ struct EffectsPart
         const auto type = l[static_cast<std::size_t>(c.c)] == nullptr
                               ? model::EffectType::Off
                               : engine::fxbank::effectTypeOf(l[static_cast<std::size_t>(c.c)]->id);
-        if (domain::fxSlotOf(sh.project(), slot, scene, track).type == type)
+        if (pickerType(domain::fxSlotOf(sh.project(), slot, scene, track).type, kindOf(slot)) == type)
             return true;
         return selectType(slot, scene, track, type);
     }

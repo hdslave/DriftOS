@@ -816,7 +816,7 @@ TEST_CASE("export: third inserts and incompatible bus effects are reported", "[s
     const auto e = exportOf(*p, nullptr);
     const auto report = e.report.toText();
     CHECK(report.find("FX3") != std::string::npos);
-    CHECK(report.find("TRACK DELAY") != std::string::npos);
+    CHECK(report.find("DELAY") != std::string::npos);
     CHECK(report.find("DUCKER") != std::string::npos);
     const auto decoded = importTree(e.tree).value();
     CHECK(decoded.project->scenes[0].tracks[0].insertFx[0].type == model::EffectType::Chorus);

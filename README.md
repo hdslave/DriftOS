@@ -99,8 +99,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
   solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
-  pairs. In MIXER, SEND and MASTER keep their existing effects and also offer the track effects. TRACK DELAY is the
-  insert delay adapted to the bus.
+  pairs. SELECT FX offers one DELAY per slot. The EXT badge identifies the PLUGIN entry for loading a hosted effect.
 - **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
   External Synth track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH

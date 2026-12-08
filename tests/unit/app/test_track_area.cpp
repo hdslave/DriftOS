@@ -607,7 +607,18 @@ TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[a
         CHECK(list.back().picker);
         const auto pitch = std::ranges::find(list, "VINTAGE PITCH", &gui::popups::FxChoice::label);
         REQUIRE(pitch != list.end());
-        CHECK_FALSE(pitch->extension);
+        CHECK(std::ranges::count(list, true, &gui::popups::FxChoice::picker) == 1);
+        CHECK(std::ranges::count(list, "DELAY", &gui::popups::FxChoice::label) == 1);
+        CHECK(std::ranges::find(list, "TRACK DELAY", &gui::popups::FxChoice::label) == list.end());
+    }
+    for (const auto bus : {base::FxSlot::Send, base::FxSlot::Master})
+    {
+        const int address = static_cast<int>(bus);
+        const auto list = bus == base::FxSlot::Send ? sel->send : sel->master;
+        const auto it = std::ranges::find(list, "DELAY", &gui::popups::FxChoice::label);
+        REQUIRE(it != list.end());
+        CHECK(a.cmd("fx.select", address, 0, static_cast<int>(it - list.begin())));
+        CHECK(domain::fxSlotOf(a.bus.project(), address, 0, 0).type == model::EffectType::SendDelay);
     }
     // Pick the insert list's delay (FX1 of track 1, scene 1).
     int delay = -1;
@@ -859,7 +870,7 @@ TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effe
         const int i = at(sel->insert, ids[k]);
         REQUIRE(i == reverb + 1 + static_cast<int>(k));
         CHECK(sel->insert[static_cast<std::size_t>(i)].label == names[k]);
-        CHECK_FALSE(sel->insert[static_cast<std::size_t>(i)].extension);
+        CHECK_FALSE(sel->insert[static_cast<std::size_t>(i)].picker);
         CHECK(at(sel->send, ids[k]) > at(sel->send, "phaser"));
         CHECK(at(sel->master, ids[k]) > at(sel->master, "phaser"));
     }
@@ -1565,7 +1576,15 @@ TEST_CASE("track area: FX3 has its own panel, locks and LFO targets; bus effects
     CHECK(view->slots[send].columns[0] == "send.channeleq.locut");
     CHECK(view->slots[send].shiftColumns[0] == "send.channeleq.hicut");
     CHECK(values.get("send.channeleq.hicut", 0) == 1.0f);
-    CHECK(view->slots[master].name == "TRACK DELAY");
+    CHECK(view->slots[master].name == "DELAY");
+    const auto* picker = a.view<gui::popups::FxSelectView>("fx.select");
+    REQUIRE(picker != nullptr);
+    const int selected = picker->current[master];
+    REQUIRE(selected >= 0);
+    REQUIRE(picker->master[static_cast<std::size_t>(selected)].label == "DELAY");
+    const auto saved = a.bus.project().scenes[0].masterFx;
+    CHECK(a.cmd("fx.select", master, 0, selected));
+    CHECK(a.bus.project().scenes[0].masterFx == saved);
     CHECK(view->slots[master].effect == "delay");
     CHECK_FALSE(a.cmd("fx.select", base::kFxSlotCount, 0, 0));
 }

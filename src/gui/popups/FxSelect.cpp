@@ -1,7 +1,7 @@
 // SELECT FX (v1 ui/widgets/FxGrid.cpp + EffectPanel.cpp makeSelectFx; screens/effects.md "SELECT FX (grid popup)";
 // UID-831…833, UI-262, FX-011): the slot's effect list in SELECT FX order, five cells per row, three rows per page,
-// opening on the current effect; one tap or turn + push selects and closes, BACK cancels. Extensions carry an EXT
-// badge. The popup is a GridPopup; this file builds its request and draws, through the request's cell hook, what
+// opening on the current effect; one tap or turn + push selects and closes, BACK cancels. The PLUGIN choice carries the
+// EXT badge. The popup is a GridPopup; this file builds its request and draws, through the request's cell hook, what
 // GridPopup does not know: the effect icons, the EXT badge, the slot note after the title ("FX1 · TRACK 5",
 // "SEND FX"). GridPopup owns page navigation.
 //
@@ -75,7 +75,7 @@ GridRequest request(ScreenHost& h, FxSlot slot)
             return;
         const auto& p = c.palette != nullptr ? *c.palette : theme::palette(true);
         const float cx = c.cell.x, cy = c.cell.y;
-        if (state->list[static_cast<std::size_t>(c.item)].extension)
+        if (state->list[static_cast<std::size_t>(c.item)].picker)
         {
             dl.fill({cx + 12, cy + 10, 40, 22}, p.surface3, 4);
             dl.text(cx + 32, CapMid{cy + 21}, Align::Centre, TextStyleId::Caption, p.text2, "EXT");

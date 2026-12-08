@@ -133,7 +133,7 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     }
     else if (! insert && (in.type == model::EffectType::InsertDelay || in.type == model::EffectType::Ducker))
     {
-        const auto busName = in.type == model::EffectType::InsertDelay ? "TRACK DELAY" : "DUCKER";
+        const auto busName = in.type == model::EffectType::InsertDelay ? "DELAY" : "DUCKER";
         c.lost(path + ".effectType", busName, "Off", "the stock bus cannot run this insert", As);
         out.type = "Off";
     }

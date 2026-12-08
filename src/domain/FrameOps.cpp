@@ -102,8 +102,6 @@ void followKey(edit::CommandGroup& edits, const model::Track& t, base::Scope whe
 
 std::string_view effectName(model::EffectType t) noexcept
 {
-    if (t == model::EffectType::InsertDelay)
-        return "TRACK DELAY";
     const auto id = engine::fxbank::effectIdOf(t);
     if (id.empty())
         return "NONE";
