@@ -76,9 +76,10 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
             px = qx;
             py = qy;
         }
-        dl.text(r.x + 304, r.y + 42, Align::Centre, TextStyleId::Title, p.text2, "+");
-        dl.text(r.x + 304, r.y + 80, Align::Centre, TextStyleId::Title, m.focused ? p.accent : p.text2, "\xE2\x86\x95");
-        dl.text(r.x + 304, r.y + 118, Align::Centre, TextStyleId::Title, p.text2, "\xE2\x88\x92");
+        const float marksX = r.x + 286; // one column inside the arc, clear of the stroke at + and −
+        dl.text(marksX, r.y + 46, Align::Centre, TextStyleId::Title, p.text2, "+");
+        dl.text(marksX, r.y + 80, Align::Centre, TextStyleId::Title, p.accent, "\xE2\x86\x95");
+        dl.text(marksX, r.y + 114, Align::Centre, TextStyleId::Title, p.text2, "\xE2\x88\x92");
     }
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusM);
