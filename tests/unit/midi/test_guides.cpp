@@ -34,6 +34,22 @@ TEST_CASE("MIDI guide CSV resolves CC, paired CC, and NRPN addresses", "[midi-gu
     CHECK_FALSE(midi::readGuide("parameter_name,cc_msb\nTest,2\n\""));
 }
 
+TEST_CASE("MIDI guide CSV labels fit a single-line readout and keep whole UTF-8 characters", "[midi-guide]")
+{
+    const std::string longPrefix(255, 'X');
+    const auto guide = midi::readGuide(
+        "section,parameter_name,cc_msb\r\n"
+        "\" Filter\r\n Envelope \",\"  Attack\t time  \",16\r\n"
+        "Filter," + longPrefix + "é and release,17\r\n"
+        "Filter,\"   \",18");
+    REQUIRE(guide);
+    REQUIRE(guide.value().size() == 2);
+    CHECK(guide.value()[0].section == "Filter Envelope");
+    CHECK(guide.value()[0].name == "Attack time");
+    CHECK(guide.value()[1].name == longPrefix);
+    CHECK(guide.value()[1].number == 17);
+}
+
 TEST_CASE("MIDI trigger CSV keeps fixed drum notes and names in file order", "[midi-guide]")
 {
     const auto map = midi::readTriggers(
