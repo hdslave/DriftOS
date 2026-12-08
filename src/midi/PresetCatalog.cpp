@@ -92,6 +92,11 @@ void PresetCatalog::prepareSearch()
     candidates_.resize((searchNames_.size() + kWordBits - 1) / kWordBits);
     postings_.resize(candidates_.size());
     term_.reserve(256);
+    searchModels_.reserve(searchNames_.size());
+    searchModels_.push_back("toraizas1");
+    searchModels_.push_back("genericmidi");
+    for (const auto& device : devices_)
+        searchName(device.name, searchModels_.emplace_back());
 }
 
 bool PresetCatalog::readSearchIndex(std::string_view rows)
@@ -160,6 +165,7 @@ void PresetCatalog::search(std::string_view query, std::vector<int>& matches)
 {
     prepareSearch();
     matches.clear();
+    const auto fullQuery = query;
     std::fill(candidates_.begin(), candidates_.end(), ~std::uint64_t {0});
     while (! query.empty())
     {
@@ -185,6 +191,9 @@ void PresetCatalog::search(std::string_view query, std::vector<int>& matches)
         if (! any)
             return;
     }
+    searchName(fullQuery, term_);
+    if (! fullQuery.empty() && term_.empty())
+        return;
     matches.reserve(searchNames_.size());
     for (std::size_t i = 0; i < candidates_.size(); ++i)
         for (auto bits = candidates_[i]; bits != 0; bits &= bits - 1)
@@ -193,6 +202,34 @@ void PresetCatalog::search(std::string_view query, std::vector<int>& matches)
             if (item < searchNames_.size())
                 matches.push_back(static_cast<int>(item));
         }
+    if (matches.size() < 2 || term_.empty())
+        return;
+
+    // Promote only the recommendation. The other rows stay in catalog order.
+    const auto rank = [&](int item) -> std::pair<int, std::size_t> {
+        const auto index = static_cast<std::size_t>(item);
+        const auto name = searchNames_[index];
+        const auto& model = searchModels_[index];
+        if (name == term_ || model == term_)
+            return {0, model.size()};
+        if (name.starts_with(term_) || model.starts_with(term_))
+            return {1, model.size()};
+        if (name.find(term_) != name.npos)
+            return {2, model.size()};
+        return {3, model.size()};
+    };
+    auto best = matches.begin();
+    auto bestRank = rank(*best);
+    for (auto it = best + 1; it != matches.end(); ++it)
+    {
+        const auto candidateRank = rank(*it);
+        if (candidateRank < bestRank)
+        {
+            best = it;
+            bestRank = candidateRank;
+        }
+    }
+    std::rotate(matches.begin(), best, best + 1);
 }
 
 std::vector<PresetControl> PresetCatalog::controls(const Device& device)

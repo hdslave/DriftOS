@@ -289,8 +289,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   C, Rack, Rack XL, Indigo, TI, TI2 and Snow families and their keyboard and limited editions. The Virus presets
   use standard MIDI CC. Set MIDI CONTROL LoPage to CONTR on older models or Page A to Controller Data on the TI series.
   Type any part of the manufacturer or device name on the on-screen keyboard. Separate terms with spaces to
-  narrow the results. The app uses a bundled search index and filters while you type. Turn the selector to browse, or
-  hold SHIFT while turning it to jump between manufacturers with the search field empty.
+  narrow the results. The app uses a bundled search index and highlights the best match while you type. Press ENTER
+  to select it. Turn the selector to highlight another result, or hold SHIFT while turning it to jump between
+  manufacturers with the search field empty.
   A preset fills CC1–CC4 and names the assigned controls. Tap a CC page in TRACK MENU to put its controls on the
   bottom strip. Tap it again for controller settings and ACTIVE switches. To change an assignment, use SHIFT plus
   the selector (or tap a focused parameter card) and choose SYNTH PARAMETERS. CC3 and CC4 also take 14-bit CC and

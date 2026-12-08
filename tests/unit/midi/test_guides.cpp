@@ -76,6 +76,19 @@ TEST_CASE("bundled synth name index finds partial manufacturer and device terms"
     expectDevice("TI2 Polar", "Access/Virus TI2 Polar");
     expectDevice("access rack classic", "Access/Virus Rack Classic");
 
+    for (const auto query : {"Virus TI", "Access Virus TI Desktop", "Virus TI2"})
+    {
+        CAPTURE(query);
+        const auto key = std::string_view(query).ends_with("2") ? "Access/Virus TI2" : "Access/Virus TI";
+        const auto* device = catalog.find(key);
+        REQUIRE(device != nullptr);
+        catalog.search(query, hits);
+        REQUIRE(hits.size() > 1);
+        CHECK(hits.front() == (device - catalog.devices().data()) + midi::PresetCatalog::kFirstDeviceItem);
+    }
+
+    catalog.search("- /", hits);
+    CHECK(hits.empty());
     catalog.search("pioneer as-1", hits);
     CHECK(hits == std::vector<int> {midi::PresetCatalog::kAs1Item});
     catalog.search("generic midi", hits);

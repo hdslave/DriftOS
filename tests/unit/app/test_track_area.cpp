@@ -133,6 +133,8 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
     app::AppContext context;
     context.synthPresetFile = dir / "presets.tsv";
     std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
+                                            "@Maker/Device Pro\n"
+                                            "0\t20\t15\tFilter\tResonance\n"
                                             "@Maker/Device\n"
                                             "0\t0\t0\tGlobal\tBank Select\n"
                                             "0\t74\t42\tFilter\tCutoff\n"
@@ -169,12 +171,6 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
     auto* picker = dynamic_cast<gui::ListPopup*>(shell.topPopup());
     REQUIRE(picker != nullptr);
     CHECK(picker->coversStrip());
-    REQUIRE(shell.typeText("missing"));
-    CHECK(picker->rowCount() == 0);
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    CHECK(shell.topPopup() == picker);
-    for (std::size_t i = 0; i < std::string_view("missing").size(); ++i)
-        REQUIRE(shell.textKey(gui::TextKey::Backspace));
     gui::SoftwareKeyboard keyboard;
     int m = 0;
     while (m < keyboard.kKeyCount && keyboard.key(m).text != "m")
@@ -187,11 +183,21 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
         host.touch({hal::TouchEvent::Kind::Down, x, y}, now);
         host.touch({hal::TouchEvent::Kind::Up, x, y}, now + 1);
     };
-    tapKey(m, 1003);
+    int done = 0;
+    while (done < keyboard.kKeyCount && keyboard.key(done).kind != gui::SoftwareKeyboard::KeyKind::Done)
+        ++done;
+    REQUIRE(done < keyboard.kKeyCount);
+    REQUIRE(shell.typeText("missing"));
+    CHECK(picker->rowCount() == 0);
+    tapKey(done, 1003);
+    CHECK(shell.topPopup() == picker);
+    for (std::size_t i = 0; i < std::string_view("missing").size(); ++i)
+        REQUIRE(shell.textKey(gui::TextKey::Backspace));
+    tapKey(m, 1005);
     REQUIRE(shell.typeText("AKER dev"));
-    CHECK(picker->rowCount() == 1);
+    CHECK(picker->rowCount() == 2);
     draw.clear();
-    shell.frame(draw, 1005);
+    shell.frame(draw, 1007);
     const auto visible = [&](std::string_view text) {
         return std::any_of(draw.commands().begin(), draw.commands().end(), [&](const auto& cmd) {
             return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
@@ -199,20 +205,15 @@ TEST_CASE("External Synth preset fills named CC pages and can be undone", "[app]
     };
     CHECK(visible("Device"));
     CHECK(visible("Maker"));
-    CHECK_FALSE(picker->dirty(1005));
+    CHECK(visible("ENTER"));
+    CHECK_FALSE(picker->dirty(1007));
     CHECK(picker->dirty(1100)); // the key highlight expires
     draw.clear();
     shell.frame(draw, 1100);
     CHECK_FALSE(picker->dirty(1100));
     CHECK(picker->dirty(1510)); // the caret blinks
-    int done = 0;
-    while (done < keyboard.kKeyCount && keyboard.key(done).kind != gui::SoftwareKeyboard::KeyKind::Done)
-        ++done;
-    REQUIRE(done < keyboard.kKeyCount);
     tapKey(done, 1511);
-    CHECK_FALSE(picker->coversStrip());
-    CHECK(picker->rowCount() == 1);
-    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.topPopup() == nullptr);
     REQUIRE(track.midi.synthPreset == "Maker/Device");
     CHECK_FALSE(track.usesAs1());
     CHECK(track.midi.cc1[0] == model::MidiCc {74, 42, false, {}});

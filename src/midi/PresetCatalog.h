@@ -32,7 +32,8 @@ public:
     const std::vector<Device>& devices() const noexcept { return devices_; }
     static std::vector<PresetControl> controls(const Device& device);
 
-    // Search list row numbers. The two built-ins precede the catalog's devices in browse order.
+    // Item indices in browse order, with the best match first for a nonempty query.
+    // The two built-ins precede the catalog's devices in browse order.
     static constexpr int kAs1Item = 0, kGenericItem = 1, kFirstDeviceItem = 2;
     void prepareSearch();
     void search(std::string_view query, std::vector<int>& matches);
@@ -55,6 +56,7 @@ private:
     std::string_view suppliedIndex_;
     std::vector<std::string> foldedNames_; // backing storage only for catalogs without an index
     std::vector<std::string_view> searchNames_;
+    std::vector<std::string> searchModels_;
     std::vector<Suffix> suffixes_;
     std::vector<std::uint64_t> candidates_, postings_;
     std::string term_;

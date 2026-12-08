@@ -24,7 +24,7 @@ using Kind = hal::ControlEvent::Kind;
 constexpr float kSearchPanelX = 192, kSearchPanelY = 80, kSearchPanelW = 896;
 constexpr float kSearchHeader = 68;
 constexpr RectF kSearchField {kSearchPanelX + 16, kSearchPanelY + L::popupTitleH + 8, kSearchPanelW - 32, 52};
-constexpr int kTypingRows = 7, kBrowsingRows = 10;
+constexpr int kSearchRows = 7;
 
 // TrackChip, inline variant (components/visuals.md): 32 × 24, radius 4, track-colour fill, body-strong number in
 // on-accent; an empty track uses the colour's dim variant (number in text-1), a muted one gets a 10 lpx corner mark.
@@ -47,7 +47,6 @@ struct ListPopup::Search
     TextField field {kSearchField};
     SoftwareKeyboard keyboard;
     std::vector<int> matches;
-    bool keyboardOpen = true;
     bool drawnCaret = false;
     int drawnPress = -1;
 };
@@ -58,7 +57,7 @@ ListPopup::ListPopup(ListRequest request) : PopupWidget(PopupSpec::Kind::List), 
     {
         search_ = std::make_unique<Search>();
         search_->field.placeholder = "Manufacturer or device";
-        search_->keyboard.doneLabel = "RESULTS";
+        search_->keyboard.doneLabel = "ENTER";
         search_->matches.reserve(req_.items.size());
     }
     buildBrowseRows();
@@ -105,7 +104,7 @@ ListPopup::Row ListPopup::row(int index) const noexcept
 
 int ListPopup::visibleRows() const noexcept
 {
-    return search_ ? (search_->keyboardOpen ? kTypingRows : kBrowsingRows) : L::listVisibleRows;
+    return search_ ? kSearchRows : L::listVisibleRows;
 }
 
 float ListPopup::rowsTop() const noexcept
@@ -115,13 +114,13 @@ float ListPopup::rowsTop() const noexcept
 
 bool ListPopup::coversStrip() const
 {
-    return search_ && search_->keyboardOpen;
+    return search_ != nullptr;
 }
 
 bool ListPopup::dirty(double nowMs) const
 {
     return search_ && (search_->drawnCaret != search_->field.caretVisible(nowMs) ||
-        (search_->keyboardOpen && search_->drawnPress != search_->keyboard.highlightedKey(nowMs)));
+                       search_->drawnPress != search_->keyboard.highlightedKey(nowMs));
 }
 
 void ListPopup::updateSearch()
@@ -268,14 +267,12 @@ bool ListPopup::searchTouch(float x, float y, UiContext& ctx)
 {
     if (contains(place(kSearchField), x, y))
     {
-        search_->keyboardOpen = true;
-        search_->field.focused = true;
         search_->field.caretSinceMs = ctx.nowMs;
         search_->field.moveCaret(static_cast<int>(TextField::kMaxBytes));
         scrollToFocus();
         return true;
     }
-    if (! search_->keyboardOpen || ! contains(search_->keyboard.bounds(), x, y))
+    if (! contains(search_->keyboard.bounds(), x, y))
         return false;
     auto& keyboard = search_->keyboard;
     const int index = keyboard.keyAt(x, y);
@@ -287,11 +284,7 @@ bool ListPopup::searchTouch(float x, float y, UiContext& ctx)
     using Key = SoftwareKeyboard::KeyKind;
     switch (const auto kind = keyboard.key(index).kind)
     {
-    case Key::Done:
-        search_->keyboardOpen = false;
-        search_->field.focused = false;
-        scrollToFocus();
-        break;
+    case Key::Done: choose(); break;
     case Key::Backspace: textKey(TextKey::Backspace); break;
     case Key::Left: textKey(TextKey::Left); break;
     case Key::Right: textKey(TextKey::Right); break;
@@ -460,8 +453,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
         if (rowCount() == 0)
             dl.text(b.x + b.w / 2, CapMid{b.y + rowsTop() + L::rowH / 2}, Align::Centre, TextStyleId::Body,
                     p.text2, "No matching devices");
-        if (search_->keyboardOpen)
-            search_->keyboard.build(dl, ctx);
+        search_->keyboard.build(dl, ctx);
     }
     const int n = std::min(rowCount(), visibleRows());
     for (int i = 0; i < n; ++i)
