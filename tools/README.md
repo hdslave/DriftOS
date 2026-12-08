@@ -5,7 +5,7 @@ run everything from the repository root.
 
 | Folder | What |
 | --- | --- |
-| `lint/` | CI checks: `check-deps.py` (layer rules), `lint-specifics.py` (OS headers, OS macros, literal counts), `rt-lint.py` (real-time rules) |
+| `lint/` | CI checks: `check-deps.py` (layer rules), `lint-specifics.py` (OS headers, OS macros, literal counts), `rt-lint.py` (real-time rules), `check-readme-themes.py` (the README opens on one Home frame per theme) |
 | `gen/` | generators: `gen_theme.py` (theme header from the spec's and the app's tokens, run by the build), `gen_app_info.py` (app-info note, run by the build), `gen_image.py` (a PNG as raw pixels the program carries: the DRIFTOS backdrop, run by the build), `gen_atlas.py` (glyph atlases in `resources/atlas/`, run by hand) |
 | `launch-transition/` | the VHS transition a launcher can play while DriftOS starts, and the first-frame handoff (`README.md`; C, built for its test only) |
 | `prj-dump/` | reference project reader / synthesiser (the interop tests' fixtures) |

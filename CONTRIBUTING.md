@@ -13,6 +13,8 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.
 - **Modules:** a module only depends on the modules below it (`tools/lint/check-deps.py`). New screens, effects and
   controllers register themselves instead of editing shared files.
+- **README:** the opening image stays `.github/screenshots/home-themes.gif`, one Home frame for every theme in
+  `kTheme`. `tools/lint/check-readme-themes.py` checks this.
 - **Commit messages:** an imperative subject of at most 72 characters; the body says why.
 - **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
   derived from disassembly. Test data is generated.

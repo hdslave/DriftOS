@@ -12,7 +12,7 @@ the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code 
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md)
 
-![DriftOS Home screen in the SP-16 Classic theme](.github/screenshots/classic-home.png)
+![Home screen cycling through every theme: DARK, LIGHT, DRIFTOS and SP-16 CLASSIC](.github/screenshots/home-themes.gif)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |
 | --- | --- |
@@ -349,7 +349,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## Themes
 
-UTILITY › DISPLAY › THEME offers four looks:
+UTILITY › DISPLAY › THEME offers four looks. The picture at the top of this page cycles the Home screen through them, one frame each:
 
 - **DRIFTOS** (the default on a fresh start): hdslave's skin for the SP-16 display, on the stock display's layout
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
