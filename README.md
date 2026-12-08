@@ -534,7 +534,7 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 | Anvil | [0.11.4](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.4) | Percussion synth |
 | Cortex Filter | [0.3.9](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.9) | Stereo filter effect |
 | Reverie | [0.4.4-sp16.25](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.25) | Pad and chord synth |
-| Slink | [0.9.23](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.23) | Acid bass synth and step sequencer |
+| Slink | [0.9.25](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.25) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
 in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.
@@ -621,9 +621,9 @@ The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
-An experimental tag such as `v0.0.3-experimental` produces a draft prerelease with the suffix in the app's
-version and versioned package filenames. The stick layout still uses the `driftos` executable and paths.
-To reproduce it locally, set `SP16_RELEASE_SUFFIX=-experimental` for both the unit build and the stick packager.
+Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
+the tag's version. For example, to reproduce `v0.0.4-alpha` locally, export `SP16_RELEASE_SUFFIX=-alpha`
+before running the unit build and stick packager. The stick uses the `driftos` executable and paths.
 
 ### Desktop settings
 

@@ -166,13 +166,19 @@ class PackageTest(unittest.TestCase):
         self.assertEqual((self.output / ZIP_NAME).read_bytes(), first)
 
     def test_experimental_package_matches_its_executable_and_release_tag(self):
-        self.env["SP16_RELEASE_SUFFIX"] = "-experimental"
+        self.check_prerelease_package("-experimental")
+
+    def test_alpha_package_matches_its_executable_and_release_tag(self):
+        self.check_prerelease_package("-alpha")
+
+    def check_prerelease_package(self, suffix):
+        self.env["SP16_RELEASE_SUFFIX"] = suffix
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("app-info says", result.stderr)
         self.assertFalse(self.output.exists())
 
-        version = f"{VERSION}-experimental"
+        version = VERSION + suffix
         app = app_elf(version=version)
         result = self.package(app)
         self.assertEqual(result.returncode, 0, result.stderr)
