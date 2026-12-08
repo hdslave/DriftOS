@@ -150,6 +150,7 @@ target_link_libraries(launch_transition PUBLIC m)
 app_unit_tests(app DEPS app::app launch_transition)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)
+    add_dependencies(tests_app lv2_fixture_reindexed)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).
     add_dependencies(tests_app clap_behaviour_fixture clap_effect_fixture sp16_example_synth clap_screen1_fixture

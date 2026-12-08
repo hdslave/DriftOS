@@ -228,9 +228,10 @@ base::Result<int> PluginFxSlots::saveDirty(const clap::StateStore& store, bool s
             if (s.node != nullptr && s.phase == Phase::Live)
             {
                 auto& inst = s.node->instance();
-                if ((inst.stateDirty() || (settle && inst.snapshotStateOnDemand())) && inst.canSaveState())
+                const bool capture = settle && (inst.snapshotStateOnDemand() || s.controls->hasPendingPad());
+                if ((inst.stateDirty() || capture) && inst.canSaveState())
                 {
-                    auto st = settle ? inst.saveSettledState() : inst.saveState();
+                    auto st = settle ? s.controls->saveSettledState() : inst.saveState();
                     if (! st)
                     {
                         if (! failed)
@@ -270,6 +271,15 @@ void PluginFxSlots::exchange(int scene, int a, int b) noexcept
     {
         Slot& x = at(scene, engine::fxbank::insertSlot(a, u));
         Slot& y = at(scene, engine::fxbank::insertSlot(b, u));
+        // The live instances move. Close any touch from the old track while their controllers still own it.
+        if (x.controls)
+            x.controls->releasePad();
+        if (y.controls)
+            y.controls->releasePad();
+        if (x.screen)
+            x.screen->close();
+        if (y.screen)
+            y.screen->close();
         std::swap(x, y);
         x.generation = y.generation = std::max(x.generation, y.generation) + 1; // differs from both slots' before
     }
@@ -382,11 +392,13 @@ void PluginFxSlots::beginDown(int scene, int slot)
     Slot& s = at(scene, slot);
     if (s.node == nullptr)
         return;
+    s.screen->releaseTouch(); // include controls that commit on finger-up in the saved state
     // The state now, while the instance is whole, with the edits still queued for it (the engine may have stopped
     // running it: they would never be delivered). An unmount drops the slot: no state kept.
     auto& inst = s.node->instance();
-    if (! s.unmountWhenDown && (inst.stateDirty() || inst.snapshotStateOnDemand() || s.state.empty()))
-        if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
+    if (! s.unmountWhenDown &&
+        (inst.stateDirty() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad() || s.state.empty()))
+        if (auto st = s.controls->saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
         {
             s.state = std::move(st.value());
             s.stateUnsaved = true;
@@ -442,8 +454,8 @@ base::Result<std::vector<std::byte>> PluginFxSlots::stateNow(int scene, int slot
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto& inst = s.node->instance();
-        if (inst.stateDirty() || inst.snapshotStateOnDemand())
-            if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
+        if (inst.stateDirty() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad())
+            if (auto st = s.controls->saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
             {
                 s.state = std::move(st.value());
                 s.stateUnsaved = true;
@@ -459,7 +471,7 @@ base::Result<std::vector<std::byte>> PluginFxSlots::state(int scene, int slot)
     Slot& s = at(scene, slot);
     if (s.node != nullptr && s.phase == Phase::Live)
     {
-        auto st = s.node->instance().saveSettledState();
+        auto st = s.controls->saveSettledState();
         if (st)
             s.state = st.value();
         return st;

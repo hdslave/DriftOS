@@ -46,6 +46,8 @@ public:
     void invalidate() noexcept { full_ = true; } // the next frame repaints everything (lost surface)
 
     bool touch(std::int32_t phase, std::int32_t x, std::int32_t y);
+    bool touchHeld() const noexcept { return touchHeld_; }
+    void releaseTouch(); // an interrupted contact ends at its last delivered pixel
     bool selectorTurn(std::int32_t delta);
     bool selectorPush();
 
@@ -58,6 +60,7 @@ public:
 
 private:
     std::span<const sixteen_screen_rect_t> frameV1(std::uint32_t nowMs, bool audioLoadHigh);
+    bool sendTouch(std::int32_t phase, std::int32_t x, std::int32_t y);
     template <typename Fn> bool inputV1(Fn&& call);
 
     Instance& inst_;
@@ -71,6 +74,8 @@ private:
     bool open_ = false, full_ = true, pending_ = true;
     std::uint32_t lastRenderMs_ = 0;
     bool rendered_ = false;
+    bool touchHeld_ = false;
+    std::int32_t touchX_ = 0, touchY_ = 0;
     std::uint64_t serial_ = 0, renders_ = 0;
 };
 } // namespace plugin::clap

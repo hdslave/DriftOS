@@ -18,6 +18,13 @@ base::Result<std::unique_ptr<Instance>> freshCopy(const Instance& live)
 }
 } // namespace
 
+base::Result<std::vector<std::byte>> PresetSlot::captureState()
+{
+    if (auto* live = instance())
+        return live->saveSettledState();
+    return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
+}
+
 std::vector<PluginPresets::Entry> PluginPresets::entries(PresetSlot& slot) const
 {
     std::vector<Entry> out;
@@ -76,7 +83,7 @@ base::Result<bool> PluginPresets::save(PresetSlot& slot, const std::string& name
         return R::failure("No plug-in is loaded");
     if (! replace && users_.exists(live->info().id, name))
         return false; // asked before the state is taken (save() checks again under the folder's lock)
-    auto state = live->saveSettledState();
+    auto state = slot.captureState();
     if (! state)
         return state.error();
     auto r = users_.save(live->info().id, name, state.value(), replace, live->hasNativeState());
@@ -202,7 +209,7 @@ base::Result<void> PluginPresets::load(PresetSlot& slot, const Entry& entry) con
     // What undo brings back: the live state with every edit still queued in it (none: a plug-in that cannot save
     // its state; undo then gives the state the project named).
     std::vector<std::byte> before;
-    if (auto st = live->saveSettledState(); st)
+    if (auto st = slot.captureState(); st)
         before = std::move(st.value());
     model::PresetMark mark;
     mark.name = entry.kind == Kind::Init ? std::string("INIT") : entry.name;

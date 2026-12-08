@@ -169,6 +169,32 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     CHECK(bank.fxMode() == FxMode::Master);
 }
 
+TEST_CASE("legacy scene rack devices stay out of the live track and bus slots", "[fx][bank][device-rack]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    for (auto& retired : scene.rackFx)
+        retired.type = model::EffectType::Compressor;
+    scene.sendFxExtra.back().type = model::EffectType::Chorus;
+    scene.sendBFx.back().type = model::EffectType::Chorus;
+    scene.masterFxExtra.back().type = model::EffectType::Chorus;
+    const auto state = sceneState(*project, 0, bank, kQuirkProfileReference);
+    int active = 0;
+    for (const auto& settings : state.slot)
+        active += settings.type >= 0;
+    CHECK(active == 3);
+    for (auto address : {base::FxSlot::Send4, base::FxSlot::SendB4, base::FxSlot::Master6})
+    {
+        const int index = busSlot(address);
+        const int chorus = typeIndexOf(bank.types(FxSlotBank::kindOf(index)), "chorus");
+        REQUIRE(chorus >= 0);
+        CHECK(busAddress(index) == address);
+        CHECK(state.slot[static_cast<std::size_t>(index)].type == chorus);
+    }
+}
+
 TEST_CASE("fx.model: the SP-16 APP effects run in inserts and buses; CLIP and SYNC reach their option", "[fx][bank]")
 {
     FxSlotBank bank;

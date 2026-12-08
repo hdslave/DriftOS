@@ -380,15 +380,27 @@ void PluginHost::keepFxState(int scene, int engineSlot, int slot, int track)
         domain::recordFxPluginState(bus_, slot, scene, track, id);
 }
 
+bool PluginHost::Mounted::matchesFx(const model::EffectSlot& fx) const
+{
+    return ! failed && ! id.empty() && fx.type == model::EffectType::Plugin && fx.plugin.id == id &&
+           fx.plugin.state == state && (! state.empty() || fx.plugin.preset == preset);
+}
+
+bool PluginHost::currentFx(int scene, int slot, int track) const
+{
+    if (project_ != bus_.generation() || scene < 0 || scene >= base::kScenes || ! base::validFxSlot(slot))
+        return false;
+    const int e = domain::fxEngineSlot(slot, track);
+    if (! fx_.live(scene, e))
+        return false;
+    const auto& m = mountedFx_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(e)];
+    return m.matchesFx(domain::fxSlotOf(bus_.project(), slot, scene, track));
+}
+
 void PluginHost::keepFxState(int scene, int slot, int track)
 {
-    if (scene < 0 || scene >= base::kScenes || ! base::validFxSlot(slot))
-        return;
-    const int e = domain::fxEngineSlot(slot, track);
-    const auto& m = mountedFx_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(e)];
-    const auto& fx = domain::fxSlotOf(bus_.project(), slot, scene, track);
-    if (! m.id.empty() && ! m.failed && fx.type == model::EffectType::Plugin && fx.plugin.id == m.id)
-        keepFxState(scene, e, slot, track);
+    if (currentFx(scene, slot, track))
+        keepFxState(scene, domain::fxEngineSlot(slot, track), slot, track);
 }
 
 void PluginHost::keepTrackState(int scene, int track)
@@ -433,9 +445,8 @@ void PluginHost::recordFxStates()
                 continue;
             int slot = 0, track = 0;
             domain::fxSlotOfEngine(e, slot, track);
-            // The project changed since the last frame (a save right after CREATE NEW / OPEN): not this slot's now.
-            const auto& fx = domain::fxSlotOf(bus_.project(), slot, s, track);
-            if (fx.type != model::EffectType::Plugin || fx.plugin.id != m.id)
+            // Undo can select another sound of this same plug-in before the host's next frame.
+            if (! m.matchesFx(domain::fxSlotOf(bus_.project(), slot, s, track)))
                 continue;
             m.state = ref->stateFile; // before the project changes: not a reason to mount again
             domain::recordFxPluginState(bus_, slot, s, track, ref->stateFile);
@@ -566,15 +577,24 @@ private:
 class PluginHost::FxSlot final : public PresetSlot
 {
 public:
-    FxSlot(PluginHost& host, int scene, int engineSlot) : host_(host), scene_(scene), e_(engineSlot)
+    FxSlot(PluginHost& host, int scene, int engineSlot)
+        : host_(host), scene_(scene), e_(engineSlot), project_(host.bus_.generation()),
+          mount_(host.fx_.generation(scene, engineSlot))
     {
         domain::fxSlotOfEngine(e_, slot_, track_);
     }
     plugin::clap::Instance* instance() override
     {
-        auto& fx = host_.fx_;
-        auto* node = fx.live(scene_, e_) ? fx.node(scene_, e_) : nullptr;
-        return node != nullptr ? &node->instance() : nullptr;
+        if (project_ != host_.bus_.generation() || mount_ != host_.fx_.generation(scene_, e_) ||
+            ! host_.currentFx(scene_, slot_, track_))
+            return nullptr;
+        return &host_.fx_.node(scene_, e_)->instance();
+    }
+    base::Result<std::vector<std::byte>> captureState() override
+    {
+        if (! instance())
+            return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
+        return host_.fx_.state(scene_, e_);
     }
     std::string presetRef() const override
     {
@@ -615,16 +635,14 @@ public:
 private:
     PluginHost& host_;
     int scene_, e_, slot_ = 0, track_ = 0;
+    const std::uint64_t project_, mount_;
 };
 
 std::unique_ptr<PresetSlot> PluginHost::presetFxSlot(int scene, int slot, int track)
 {
-    if (scene < 0 || scene >= base::kScenes)
+    if (! currentFx(scene, slot, track))
         return nullptr;
-    const int e = domain::fxEngineSlot(slot, track);
-    if (! fx_.live(scene, e))
-        return nullptr;
-    return std::make_unique<FxSlot>(*this, scene, e);
+    return std::make_unique<FxSlot>(*this, scene, domain::fxEngineSlot(slot, track));
 }
 
 base::Result<void> PluginHost::commitFxPreset(int scene, int engineSlot, std::vector<std::byte> before,
@@ -739,7 +757,7 @@ domain::render::Plugins PluginHost::forRender(model::Project& copy)
             domain::fxSlotOfEngine(e, slot, track);
             auto& fx = const_cast<model::EffectSlot&>(domain::fxSlotOf(copy, slot, s, track)); // the caller's copy
             const auto& m = mountedFx_[static_cast<std::size_t>(s)][static_cast<std::size_t>(e)];
-            if (fx.type != model::EffectType::Plugin || ! current(m, fx.plugin.id, fx.plugin.state))
+            if (! same || ! m.matchesFx(fx))
                 continue;
             take(fx.plugin.state, fx_.stateNow(s, e));
             if (const auto ref = fx_.ref(s, e))

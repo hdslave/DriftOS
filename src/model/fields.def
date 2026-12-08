@@ -98,6 +98,8 @@ APP_FIELD(PluginFx, path,  3, "")
 APP_FIELD(PluginFx, state, 4, "")
 APP_FIELD(PluginFx, preset, 5, "")
 APP_FIELD(PluginFx, mark,   6, "")
+APP_FIELD(PluginFx, xyParams, 7, "")
+APP_FIELD(PluginFx, xySymbols, 8, "")
 APP_MODEL_END(PluginFx)
 
 APP_MODEL_STRUCT(EffectSlot)

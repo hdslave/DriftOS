@@ -125,6 +125,13 @@ TEST_CASE("screen v1: input, and the values the plug-in changes on its own scree
     CHECK(fx.values[0] == touched);
     CHECK(fx.valueEvents[0] >= 2); // the turn, then the touch
     CHECK(h.inst->value(kCutoff) == touched);
+    const int touches = fx.touches;
+    screen.close(); // /1 receives a final UP even when the page goes away while the finger is down
+    CHECK(fx.touches == touches + 1);
+    REQUIRE(screen.open());
+    CHECK_FALSE(screen.touch(SIXTEEN_TOUCH_V1_MOVE, 430, 5));
+    CHECK_FALSE(screen.touch(SIXTEEN_TOUCH_V1_UP, 430, 5));
+    CHECK(fx.touches == touches + 1);
     rc.endGestures();
     h.block();
     CHECK(h.inst->hostThreadViolations() == 0);

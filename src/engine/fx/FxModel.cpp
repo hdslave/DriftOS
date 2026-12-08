@@ -171,7 +171,6 @@ FxSlotState sceneState(const model::Project& p, int scene, const FxSlotBank& ban
         for (std::size_t i = 0; i < devices.size(); ++i)
             st.slot[static_cast<std::size_t>(busSlot(addresses[i + offset]))] = settingsOf(devices[i], kind, types);
     };
-    fillBus(base::kRackFxSlots, sc.rackFx, 0, ::fx::SlotKind::Master);
     fillBus(base::kSendAFxSlots, sc.sendFxExtra, 1, ::fx::SlotKind::Send);
     fillBus(base::kSendBFxSlots, sc.sendBFx, 0, ::fx::SlotKind::Send);
     fillBus(base::kMasterFxSlots, sc.masterFxExtra, 1, ::fx::SlotKind::Master);

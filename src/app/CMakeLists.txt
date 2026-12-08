@@ -11,7 +11,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       views/track/Shared.cpp views/track/Sequence.cpp views/track/Effects.cpp views/track/FxKeys.cpp
                       views/track/Browse.cpp views/track/Motion.cpp views/track/Slices.cpp views/track/Lfo.cpp
                       views/track/TrackMisc.cpp views/track/MidiGuides.cpp views/track/SynthPresets.cpp views/track/Sampling.cpp views/track/Plugins.cpp
-                      views/track/PluginPage.cpp views/track/PluginFx.cpp views/track/MidiFx.cpp views/track/SendHint.cpp views/track/TrackLive.cpp
+                      views/track/PluginPage.cpp views/track/PluginFx.cpp views/track/PluginXy.cpp views/track/MidiFx.cpp views/track/SendHint.cpp views/track/TrackLive.cpp
            DEPS app::platform app::services app::edit app::params app::domain app::surface app::gui app::engine
                 app::midi app::sync app::audio app::plugin)
 target_link_libraries(app_app PRIVATE Ableton::Link)

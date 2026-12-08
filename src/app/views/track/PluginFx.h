@@ -22,6 +22,7 @@
 #include "gui/core/ScreenHost.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/PluginXy.h"
 
 #include <array>
 #include <cstdint>
@@ -47,7 +48,7 @@ namespace app::track
 {
 struct Shared;
 
-class PluginFx final : public gui::ParamSource
+class PluginFx final : public gui::ParamSource, public gui::screens::PluginXySource
 {
 public:
     explicit PluginFx(Shared& shared);
@@ -97,7 +98,36 @@ private:
     void frame(double nowMs);
     void closeEditor();
     bool editorOpen() const;
+    bool usesPanelKnobs(int slot) const;
     bool editorOf(int slot, int scene, int track) const; // the open EDITOR is this slot's (a bus slot's: any track)
+
+    struct TouchOrigin
+    {
+        std::string_view page;
+        std::uint32_t popupSerial = 0;
+        bool operator==(const TouchOrigin&) const = default;
+    };
+    TouchOrigin touchOrigin() const;
+    bool touchInterrupted(TouchOrigin origin) const;
+    TouchOrigin editorTouchOrigin_;
+
+    using XyTarget = gui::screens::PluginXyTarget;
+    XyTarget bind(int slot, int scope) const override;
+    std::uint64_t revision(XyTarget) const override;
+    gui::screens::PluginXyState read(XyTarget) const override;
+    std::vector<gui::screens::PluginXyChoice> choices(XyTarget) const override;
+    bool assign(XyTarget, int axis, std::uint32_t id) override;
+    void touchPad(XyTarget, int phase, float x, float y) override;
+    plugin::clap::Instance* xyInstance(XyTarget, bool requireSelected = true) const;
+    void endPadGesture();
+    gui::screens::PluginXyView xyView_{this};
+    struct PadGesture
+    {
+        XyTarget target;
+        std::array<std::uint32_t, 2> ids{UINT32_MAX, UINT32_MAX};
+        TouchOrigin origin;
+    };
+    PadGesture padGesture_;
 
     Shared& sh_;
     mutable std::map<std::string, Key, std::less<>> keys_;

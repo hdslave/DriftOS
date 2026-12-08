@@ -76,8 +76,11 @@ struct clap_plugin_tail;
 struct clap_plugin_timer_support;
 struct clap_plugin_render;
 
+namespace plugin::lv2 { struct Description; }
+
 namespace plugin::clap
 {
+struct ParamValue;
 class DsoRegistry;
 class Dso;
 
@@ -162,7 +165,16 @@ public:
     bool beginEdit(clap_id id) noexcept;
     bool edit(clap_id id, double value) noexcept;
     bool endEdit(clap_id id) noexcept;
-    bool setValue(clap_id id, double value) noexcept { return beginEdit(id) && edit(id, value) && endEdit(id); }
+    bool setValue(clap_id id, double value) noexcept
+    {
+        return hasEditRoom(3) && beginEdit(id) && edit(id, value) && endEdit(id);
+    }
+    const lv2::Description* lv2Description() const noexcept { return lv2Description_; }
+    // Main-thread producer: the audio thread can only increase the room left during a batch of edits.
+    bool hasEditRoom(std::size_t count) const noexcept
+    {
+        return ! activated_ || count <= toAudio_.capacity() - toAudio_.sizeApprox();
+    }
     bool editsPending() const noexcept { return toAudio_.sizeApprox() != 0; }
     std::uint32_t paramsChanged() const noexcept { return paramsSerial_; } // bumps on rescans and value changes
     // The plug-in's own values (params.get_value; the cache where it gives none), in params() order.
@@ -182,7 +194,9 @@ public:
     // deliver the undelivered ones, else saves through a temporary inactive instance. Blocks the calling (main)
     // thread for at most `waitMs` plus that instance's creation; returns at once when nothing is undelivered.
     static constexpr std::uint32_t kSettleWaitMs = 50; // ≈ 34 blocks of 64 frames at 44.1 kHz
-    base::Result<std::vector<std::byte>> saveSettledState(std::uint32_t waitMs = kSettleWaitMs);
+    // A surface can supply its last absolute values if the audio queue has yet to admit them.
+    base::Result<std::vector<std::byte>> saveSettledState(std::uint32_t waitMs = kSettleWaitMs,
+                                                         std::span<const ParamValue> finalValues = {});
     // Host edits queued and not yet delivered by a process() or flush() that returned (State).
     bool editsUndelivered() const noexcept { return delivered_.load(std::memory_order_acquire) != queued_; }
     base::Result<void> loadState(std::span<const std::byte> bytes);
@@ -267,11 +281,12 @@ private:
     void queryNotePorts();
     void queryLatency();
     void refreshParams();
-    base::Result<std::vector<std::byte>> saveParamsState();
+    base::Result<std::vector<std::byte>> saveParamsState(std::span<const ParamValue> finalValues = {});
     // state.save; `delivered` = the edits delivered before it was called (an edit delivered during it may or may not
     // be in it).
     base::Result<std::vector<std::byte>> saveClapState(std::uint64_t& delivered);
-    base::Result<std::vector<std::byte>> saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered);
+    base::Result<std::vector<std::byte>> saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered,
+                                                        std::span<const ParamValue> finalValues);
     void checkMain(const char* what) const noexcept;
     void checkAudio(const char* what) const noexcept;
     bool detachForMainThread() noexcept; // true when the audio side is detached (may need further idle() calls)
@@ -313,6 +328,7 @@ private:
 
     bool inited_ = false, activated_ = false;
     bool offline_ = false; // clap.render set to offline before activation
+    const lv2::Description* lv2Description_ = nullptr; // valid for the lifetime of the adapter
     bool receivesTransport_ = true; // native CLAP receives transport, LV2 needs a time:Position input
     double sampleRate_ = 0.0;
     std::uint32_t maxFrames_ = engine::kBlockFrames;

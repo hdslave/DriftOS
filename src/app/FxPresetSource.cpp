@@ -46,7 +46,6 @@ std::string_view chipOf(int slot) noexcept
         case base::FxScope::SendA: return "SEND";
         case base::FxScope::SendB: return "SEND B";
         case base::FxScope::Master: return "MST";
-        case base::FxScope::Rack: return "RACK";
         default: return {};
     }
 }
@@ -113,11 +112,15 @@ bool FxPresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& toke
     out.clear();
     entries_.clear();
     ++token_;
+    project_ = bus_.generation();
     pluginList_ = false;
     if (auto* p = plugin(); p != nullptr)
     {
         pluginList_ = true;
-        return p->list(out, token);
+        if (! p->list(out, pluginToken_))
+            return false;
+        token = token_;
+        return true;
     }
     if (where_)
         where_(scene_, track_);
@@ -146,11 +149,19 @@ bool FxPresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& toke
 
 bool FxPresetSource::bound(std::uint64_t token, std::string& message) const
 {
+    if (token != token_ || project_ != bus_.generation())
+    {
+        message = "Effect selection changed";
+        return false;
+    }
+    if (pluginList_)
+        return true; // the plug-in source also checks the listed instance
     int scene = 0, track = 0;
     if (where_)
         where_(scene, track);
     const auto& s = domain::fxSlotOf(bus_.project(), slot_, scene, track);
-    if (token != token_ || scene != scene_ || track != track_ || domain::fxPresetFamily(s.type) != family_)
+    const bool trackSlot = base::effectScope(static_cast<base::FxSlot>(slot_)) == base::FxScope::Track;
+    if (scene != scene_ || (trackSlot && track != track_) || domain::fxPresetFamily(s.type) != family_)
     {
         message = "Effect selection changed";
         return false;
@@ -168,10 +179,10 @@ std::string FxPresetSource::validateName(std::string_view utf8) const
 FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::string& name, bool replace,
                                            std::string& message)
 {
-    if (pluginList_)
-        return plugin_ != nullptr ? plugin_->save(token, name, replace, message) : Saved::Failed;
     if (! bound(token, message))
         return Saved::Failed;
+    if (pluginList_)
+        return plugin_->save(pluginToken_, name, replace, message);
     if (! files_.usable())
     {
         message = "No data drive to save presets on";
@@ -197,10 +208,10 @@ FxPresetSource::Saved FxPresetSource::save(std::uint64_t token, const std::strin
 
 bool FxPresetSource::load(std::uint64_t token, std::size_t index, std::string& message)
 {
-    if (pluginList_)
-        return plugin_ != nullptr && plugin_->load(token, index, message);
     if (! bound(token, message))
         return false;
+    if (pluginList_)
+        return plugin_->load(pluginToken_, index, message);
     if (index >= entries_.size())
     {
         message = "Effect selection changed";
@@ -232,10 +243,10 @@ bool FxPresetSource::load(std::uint64_t token, std::size_t index, std::string& m
 
 bool FxPresetSource::remove(std::uint64_t token, std::size_t index, std::string& message)
 {
-    if (pluginList_)
-        return plugin_ != nullptr && plugin_->remove(token, index, message);
     if (! bound(token, message))
         return false;
+    if (pluginList_)
+        return plugin_->remove(pluginToken_, index, message);
     if (index >= entries_.size() || entries_[index].kind != Kind::User)
     {
         message = "Only your own presets can be deleted";
@@ -250,10 +261,10 @@ bool FxPresetSource::remove(std::uint64_t token, std::size_t index, std::string&
 FxPresetSource::Saved FxPresetSource::rename(std::uint64_t token, std::size_t index, const std::string& to,
                                              std::string& message)
 {
-    if (pluginList_)
-        return plugin_ != nullptr ? plugin_->rename(token, index, to, message) : Saved::Failed;
     if (! bound(token, message))
         return Saved::Failed;
+    if (pluginList_)
+        return plugin_->rename(pluginToken_, index, to, message);
     if (index >= entries_.size() || entries_[index].kind != Kind::User)
     {
         message = "Only your own presets can be renamed";

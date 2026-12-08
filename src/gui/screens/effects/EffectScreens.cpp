@@ -21,13 +21,13 @@
 //     panel asks the engine to meter (command `fx.meter` on every rebind).
 // Rotary focus order: SELECT FX → BYPASS → MASTER | SEND → option cells left to right; push activates.
 //
-// External CLAP and LV2 effects use the slot header and a dedicated controls panel. SELECT PLUGIN opens the
-// effect-only picker; REMOVE PLUGIN (beside it, and in the editor's FX MENU) empties the slot. A plug-in with a device
-// editor uses the instrument-sized canvas as its slot page, with an FX key (SELECT FX) on the context bar's PRESET
-// card (PresetOwner::presetKey) and the slot's other actions in its FX MENU. BACK leaves the slot.
+// The device chain fits the selected plug-in's screen alongside its controls. The corner arrows expand it to
+// native size. The plug key opens the effect picker and the cross empties the slot. In the expanded view the
+// context bar has SELECT FX and the strip's FX MENU holds the other slot actions.
 // Screenless effects use parameter cards. The app supplies each encoder binding in fx.slots.
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/screens/plugin/PluginCanvas.h"
@@ -76,8 +76,44 @@ constexpr RectF kBannerButton {1032, 252, 192, 56};
 constexpr RectF kSelectFx {1056, 160, 192, 56}, kBypass {896, 160, 144, 56}, kBusPage {640, 160, 240, 56};
 constexpr RectF kMixHint {400, 172, 224, 32};
 constexpr RectF kPresets{312, 160, 144, 56};
-constexpr RectF kAssignPlugin{496, 420, 288, 64};
-constexpr RectF kPluginPage{24, 240, 400, 80}, kSelectPlugin{1016, 248, 224, 56}, kRemovePlugin{776, 248, 224, 56};
+constexpr RectF kAssignPlugin{600, 412, 80, 80}, kInlineCanvas{44, 264, 864, 316};
+struct PluginControls
+{
+    RectF page, presets, xy, select, remove;
+};
+constexpr PluginControls kControlsRow{{24, 240, 400, 80}, {432, 248, 152, 56}, {672, 242, 180, 72},
+                                      {1064, 242, 88, 72}, {1168, 242, 88, 72}};
+constexpr PluginControls kControlsRail{{950, 246, 306, 80}, {950, 336, 306, 72}, {950, 418, 306, 80},
+                                       {950, 508, 147, 90}, {1109, 508, 147, 90}};
+
+constexpr float kExpandSize = 44;
+constexpr RectF kRowExpand{600, 248, kExpandSize, kExpandSize};
+
+RectF panelFrame(RectF image) noexcept
+{
+    constexpr float pad = 18;
+    const float w = std::max(image.w + 2 * pad, kExpandSize + 4);
+    const float h = std::max(image.h + 2 * pad, kExpandSize + 4);
+    return {image.x - (w - image.w) / 2, image.y - (h - image.h) / 2, w, h};
+}
+
+RectF cornerExpandKey(RectF frame) noexcept
+{
+    return {frame.right() - kExpandSize - 2, frame.y + 2, kExpandSize, kExpandSize};
+}
+
+RectF panelRect(const FxPluginView* pv, bool inChain) noexcept
+{
+    if (pv == nullptr || pv->width <= 0 || pv->height <= 0)
+        return inChain ? kInlineCanvas : pluginCanvas::body;
+    const auto native = pluginCanvas::rect(pv->width, pv->height, pv->centerCanvas);
+    if (! inChain)
+        return native;
+    const float scale = std::min({1.0f, kInlineCanvas.w / native.w, kInlineCanvas.h / native.h});
+    const float w = native.w * scale, h = native.h * scale;
+    return {kInlineCanvas.x + (kInlineCanvas.w - w) / 2, kInlineCanvas.y + (kInlineCanvas.h - h) / 2, w, h};
+}
+
 constexpr RectF pluginCard(int column) noexcept
 {
     return {24.0f + 208.0f * static_cast<float>(column), 336, 192, 248};
@@ -167,11 +203,13 @@ public:
         Presets,   // PLUGIN: PRESETS
         PluginPage, // PLUGIN: the encoders' page
         SelectPlugin,
+        DeviceEditor,
+        PluginXy,
         RemovePlugin, // PLUGIN: empties the slot (one undo step, as NONE in either picker)
         Mix
     };
 
-    EffectPanel(const BodyArgs& a, FxSlot slot) : host_(a.host), slot_(slot)
+    EffectPanel(const BodyArgs& a, FxSlot slot, bool rack = false) : host_(a.host), slot_(slot), rack_(rack)
     {
         EffectIcon::warm();
         (void)arcTable();
@@ -191,13 +229,16 @@ public:
             return;
         }
         draw::plotPanel(dl, p, kPanel, tk::radiusM);
-        paintHeader(dl, ctx);
+        if (rack_)
+            paintRack(dl, ctx);
+        else
+            paintHeader(dl, ctx);
         if (fxIsNone(slot().effect))
         {
             dl.text(640, 380, Align::Centre, TextStyleId::Body, p.text3,
-                    "No effect in this slot. SELECT FX to choose one.");
+                    rack_ ? "Choose an empty device to add an effect." : "No effect in this slot. SELECT FX to choose one.");
             if (canAssignPlugin())
-                paintSelectPlugin(dl, ctx, kAssignPlugin);
+                paintPluginKey(dl, ctx, kAssignPlugin, Target::SelectPlugin);
             return;
         }
         if (isPlugin())
@@ -216,15 +257,14 @@ public:
     {
         if (host_ == nullptr)
             return false;
-        if (visual_ && visual_->dirty(nowMs) && ! editing()) // animating: the LFO scroll, live meters, the splice clock
+        if (visual_ && visual_->dirty(nowMs)) // animating: the LFO scroll, live meters, the splice clock
             return true;
-        if (editing())
-            if (const auto* pv = pluginView(); pv != nullptr && pv->pixels != nullptr && pv->serial != paintedSerial_)
-                return true;
-        if (! editing() && liveShown_ && liveSerialShown() != paintedLive_)
+        const auto* pv = pluginView();
+        if (pv != nullptr && pv->slots[static_cast<std::size_t>(slot_)].editor && pv->serial != paintedSerial_)
+            return true;
+        if (liveShown_ && liveSerialShown() != paintedLive_)
             return true; // a knob's live value moved (polled while this page is shown)
         const auto* v = view();
-        const auto* pv = pluginView();
         if (key_.effect == "afsControl" && fxSlotOf(v, slot_).status != paintedStatus_.view())
             return true;
         return (v != nullptr ? v->changes : 0) != key_.changes ||
@@ -243,7 +283,11 @@ public:
             endEqDrag();
             return false;
         }
-        if (isPlugin() && touch::isTouch(e) && e.value == touch::kDown)
+        if (rack_ && touch::isTouch(e) && isPlugin() && plugin().editor && fxActive(slot_, mode()) && editorInput(e))
+            return true;
+        if (rack_ && rackInput(e))
+            return true;
+        if (! rack_ && isPlugin() && touch::isTouch(e) && e.value == touch::kDown)
         {
             const float x = touch::x(e), y = touch::y(e);
             if (contains(hitArea(kPresets), x, y))
@@ -277,9 +321,9 @@ public:
         if (eqDrag_.active())
             endEqDrag();
         const bool bus = ! fxIsInsert(slot_);
-        if (contains(hitArea(kSelectFx), x, y))
+        if (! rack_ && contains(hitArea(kSelectFx), x, y))
             return activate(0), true;
-        if (contains(hitArea(kBypass), x, y))
+        if (! rack_ && contains(hitArea(kBypass), x, y))
             return activate(1), true;
         if (legacyBusPage() && contains(hitArea(kBusPage), x, y))
             return activate(2, x), true;
@@ -293,12 +337,22 @@ public:
         }
         if (isPlugin())
         {
-            if (showsPage() && contains(kPluginPage, x, y))
+            const bool embedded = rack_ && plugin().editor;
+            const auto& controls = embedded ? kControlsRail : kControlsRow;
+            if (rack_ && contains(controls.presets, x, y))
+                return activateTarget(Target::Presets), true;
+            if (hasRackXy() && contains(controls.xy, x, y))
+                return runTarget(Target::PluginXy), true;
+            if (! embedded && hasRackEditor() && contains(kRowExpand, x, y))
+                return runTarget(Target::DeviceEditor), true;
+            if (showsPage() && contains(controls.page, x, y))
                 return activateTarget(Target::PluginPage), true;
-            if (contains(hitArea(kSelectPlugin), x, y))
+            if (contains(hitArea(controls.select), x, y))
                 return host_->open("fx.pluginSelect"), true;
-            if (contains(hitArea(kRemovePlugin), x, y))
+            if (contains(hitArea(controls.remove), x, y))
                 return removePlugin(host_->state().trackScope()), true;
+            if (embedded)
+                return false;
             const auto& specs = shiftPage() ? shiftColumns_ : columns_;
             for (int n = 0; n < kKnobs; ++n)
                 if (specs[static_cast<std::size_t>(n)] != nullptr && contains(pluginCard(n), x, y))
@@ -397,12 +451,14 @@ public:
     }
 
 private:
-    bool legacyBusPage() const noexcept { return slot_ == FxSlot::Send || slot_ == FxSlot::Master; }
+    bool legacyBusPage() const noexcept { return host_->current().id == "mixer.busFx"; }
     const FxPluginView* pluginView() const noexcept { return host_->viewAs<FxPluginView>("fx.plugin"); }
     bool isPlugin() const noexcept { return slot().effect == "plugin"; }
     const FxPluginSlotView& plugin() const noexcept { return fxPluginOf(pluginView(), static_cast<int>(slot_)); }
     bool canAssignPlugin() const noexcept { return fxIsNone(slot().effect) && pluginView() != nullptr; }
-    bool editing() const noexcept { return isPlugin() && plugin().screen && plugin().editor; }
+    bool hasRackXy() const noexcept { return rack_ && isPlugin() && plugin().loaded && fxActive(slot_, mode()); }
+    bool hasRackEditor() const noexcept { return rack_ && isPlugin() && plugin().screen && fxActive(slot_, mode()); }
+    bool editing() const noexcept { return ! rack_ && isPlugin() && plugin().screen && plugin().editor; }
     bool showsPage() const noexcept // the PAGE cell: a plug-in with pages, in an active slot, not editing
     {
         return isPlugin() && ! editing() && plugin().pageCount > 0 && (fxIsInsert(slot_) || fxActive(slot_, mode()));
@@ -418,7 +474,7 @@ private:
             ++n;
         if (isPlugin() && fxActive(slot_, mode()))
             ++n; // REMOVE PLUGIN
-        return n;
+        return n + static_cast<int>(hasRackEditor()) + static_cast<int>(hasRackXy());
     }
     const FxSlotView& slot() const noexcept { return fxSlotOf(view(), slot_); }
     // What changes when a live value of this page's knobs (either page of the SHIFT tab) may have changed, not a
@@ -444,17 +500,24 @@ private:
     {
         const auto* v = view();
         const auto* pv = pluginView();
-        return {slot_, scene(), track(), slot().effect, v != nullptr ? v->changes : 0, pv != nullptr ? pv->changes : 0};
+        return {slot_, scene(), track(), fxSlotOf(v, slot_).effect, v != nullptr ? v->changes : 0, pv != nullptr ? pv->changes : 0};
     }
     void refresh() const
     {
         auto k = currentKey();
         if (bound_ && k == key_)
             return;
-        if (k.effect == "plugin" && plugin().screen && ! plugin().editor)
+        if (k.slot != key_.slot || k.scene != key_.scene || (fxIsInsert(k.slot) && k.track != key_.track) ||
+            k.effect != key_.effect)
+            editorTouch_ = false;
+        if (k.effect == "plugin" && plugin().screen)
         {
-            host_->command({"fx.plugin.editor", static_cast<int>(slot_), host_->state().trackScope(), 1});
-            k = currentKey(); // opening the editor also rebinds the encoder page
+            const bool show = ! rack_ || fxActive(slot_, mode());
+            if (show != plugin().editor)
+            {
+                host_->command({"fx.plugin.editor", static_cast<int>(slot_), host_->state().trackScope(), show ? 1 : 0});
+                k = currentKey();
+            }
         }
         rebind(k);
     }
@@ -502,12 +565,12 @@ private:
         // Knob strip (UID-125): the slot's six columns; double-buffered so the shell sees a new source each time.
         stripIndex_ ^= 1;
         auto& strip = strips_[stripIndex_];
-        strip.tab = editing() ? std::string_view{"FX MENU"} : fxTab(slot_);
+        strip.tab = editing() ? std::string_view{"FX MENU"} : (rack_ ? std::string_view{"DEVICE"} : fxTab(slot_));
         strip.groupMask = 0;
         strip.columns = s.columns;
         strip.shiftColumns = s.shiftColumns;
         const bool hasShift = std::any_of(shiftColumns_.begin(), shiftColumns_.end(), [](auto* spec) { return spec != nullptr; });
-        strip.shiftTab = hasShift ? fxShiftTab(slot_) : std::string_view {};
+        strip.shiftTab = hasShift ? (rack_ ? std::string_view{"DEVICE · SHIFT"} : fxShiftTab(slot_)) : std::string_view {};
         strip.shiftFine = hasShift ? s.shiftFine : std::uint8_t {0};
         host_->bindStrip(&strip);
         // Visual: keep the renderer while the kind is unchanged (CHORUS → PHASER keeps the lfoCurve).
@@ -563,13 +626,149 @@ private:
             return Target::Presets;
         if (showsPage() && i-- == 0)
             return Target::PluginPage;
+        if (hasRackXy() && i-- == 0)
+            return Target::PluginXy;
         if ((canAssignPlugin() || (isPlugin() && fxActive(slot_, mode()))) && i-- == 0)
             return Target::SelectPlugin;
         if (isPlugin() && fxActive(slot_, mode()) && i-- == 0)
             return Target::RemovePlugin;
+        if (hasRackEditor() && i-- == 0)
+            return Target::DeviceEditor;
         if (! fxIsInsert(slot_) && ! fxActive(slot_, mode()))
             return Target::Banner;
         return Target::OptionCell;
+    }
+
+    // Scope and chain rows occupy the original header. Every device keeps its address when it moves.
+    enum RackKey { Track, SendA, SendB, Master, Earlier, Later, Choose, Remove, Extra, Device };
+    static constexpr RectF rackKeyRect(int key) noexcept
+    {
+        if (key >= Device)
+            return {24 + 206.0f * static_cast<float>(key - Device), 198, 200, 40};
+        return {24 + 137.0f * static_cast<float>(key), 154, 131, 40};
+    }
+    bool rackKeyEnabled(int key, std::span<const FxSlot> slots, const FxSlotView& selected) const
+    {
+        const bool occupied = ! fxIsNone(selected.effect);
+        if (key == Earlier || key == Later)
+            return occupied && fxIsInsert(slot_) && slot_ != (key == Earlier ? slots.front() : slots.back());
+        if (key == Remove)
+            return occupied;
+        if (key == Extra)
+            return base::effectScope(slot_) == base::FxScope::SendB;
+        return true;
+    }
+    void paintRack(DrawList& dl, const UiContext& ctx) const
+    {
+        constexpr std::string_view labels[] = {"TRACK", "SEND A", "SEND B", "MASTER", "< MOVE", "MOVE >", "FX", "DEL"};
+        const auto& p = ctx.palette;
+        const auto* v = view();
+        const auto scope = base::effectScope(slot_);
+        const auto slots = deviceChain(v, scope);
+        const auto& selected = fxSlotOf(v, slot_);
+        for (int key = Track; key < Device; ++key)
+        {
+            const bool enabled = rackKeyEnabled(key, slots, selected);
+            if (key == Extra && ! enabled)
+                continue;
+            const auto label = key == Extra ? "AMOUNT" : labels[key];
+            const auto style = key == static_cast<int>(scope) ? ButtonStyle::Primary :
+                               key == Remove ? ButtonStyle::Destructive : ButtonStyle::Plain;
+            Button::draw(dl, ctx, rackKeyRect(key), {label, style, ! enabled, false, rackFocus_ == key});
+        }
+        for (std::size_t i = 0; i < slots.size(); ++i)
+        {
+            const auto slot = slots[i];
+            const auto& sv = fxSlotOf(v, slot);
+            const auto r = rackKeyRect(Device + static_cast<int>(i));
+            const bool empty = fxIsNone(sv.effect);
+            const bool active = slot == slot_;
+            draw::controlFace(dl, p, r, active ? p.surface3 : p.surface2, tk::radiusS, active);
+            if (active)
+                dl.stroke(r, ink(p), 2, tk::radiusS);
+            if (rackFocus_ == Device + static_cast<int>(i))
+                draw::focusRing(dl, p, r, tk::radiusS);
+            if (empty)
+            {
+                dl.text(r.x + r.w / 2, r.y + 20, Align::Centre, TextStyleId::Label, p.text3, "+");
+                continue;
+            }
+            const auto text = sv.bypass ? p.text3 : p.text1;
+            TrackTile::drawName(dl, ctx, r.x + 8, r.y + 20, r.w - 55, TextStyleId::Caption, text,
+                                sv.name.empty() ? sv.effect : sv.name);
+            dl.text(r.right() - 22, r.y + 20, Align::Centre, TextStyleId::Caption, sv.bypass ? p.warn : p.accent,
+                    sv.bypass ? "OFF" : "ON");
+        }
+    }
+    void activateRack(int key, std::span<const FxSlot> slots, bool toggle)
+    {
+        if (! rackKeyEnabled(key, slots, slot()))
+            return;
+        if (key <= Master)
+            slot_ = deviceChain(view(), static_cast<base::FxScope>(key)).front();
+        else if (key >= Device)
+            slot_ = slots[static_cast<std::size_t>(key - Device)];
+        host_->state().rackSlot = slot_;
+        focus_ = -1;
+        if (key == Earlier || key == Later)
+            host_->command({"fx.moveDevice", static_cast<int>(slot_), key == Earlier ? -1 : 1});
+        else if (key == Remove)
+            host_->command({"fx.removeDevice", static_cast<int>(slot_)});
+        else if (key == Extra)
+            host_->command({"fx.sendBAmount"});
+        else if (key == Choose || (key >= Device && fxIsNone(slot().effect)))
+            host_->open("fx.select");
+        else if (key >= Device && toggle)
+            host_->command({"fx.toggleBypass", static_cast<int>(slot_), scene() - 1, track() - 1});
+    }
+    bool rackInput(const hal::ControlEvent& e)
+    {
+        const bool turn = e.control == hal::Control::Selector && e.kind == Kind::Turn;
+        const bool push = e.control == hal::Control::SelectorPush && e.kind == Kind::Press;
+        const bool down = touch::isTouch(e) && e.value == touch::kDown;
+        if (! turn && ! push && ! down)
+            return false;
+        const auto* v = view();
+        const auto slots = deviceChain(v, base::effectScope(slot_));
+        const int keys = Device + static_cast<int>(slots.size());
+        if (down)
+        {
+            const float x = touch::x(e), y = touch::y(e);
+            for (int key = 0; key < keys; ++key)
+                if (const auto r = rackKeyRect(key); contains(r, x, y))
+                {
+                    rackFocus_ = key;
+                    activateRack(key, slots, x >= r.right() - 44);
+                    return true;
+                }
+            rackFocus_ = -1;
+            return false;
+        }
+        // After the rack keys, the selector reaches the effect options and plug-in controls.
+        const int bodyStart = 2; // SELECT FX and BYPASS are on the rack itself.
+        const int last = keys + focusCount() - bodyStart - 1;
+        int at = rackFocus_ >= 0 ? rackFocus_ : focus_ >= bodyStart ? keys + focus_ - bodyStart :
+                 Device + static_cast<int>(std::find(slots.begin(), slots.end(), slot_) - slots.begin());
+        if (turn)
+        {
+            const int direction = e.value < 0 ? -1 : 1;
+            for (int n = 0; n < std::abs(e.value); ++n)
+            {
+                int next = at + direction;
+                while (next >= 0 && next < Device && ! rackKeyEnabled(next, slots, fxSlotOf(v, slot_)))
+                    next += direction;
+                if (next < 0 || next > last)
+                    break;
+                at = next;
+            }
+            rackFocus_ = at < keys ? at : -1;
+            focus_ = at < keys ? -1 : bodyStart + at - keys;
+        }
+        else if (at < keys)
+            activateRack(at, slots, host_->state().shift);
+        else
+            activate(bodyStart + at - keys);
+        return true;
     }
 
     // --- paint ---
@@ -669,30 +868,67 @@ private:
         Button::draw(dl, ctx, kBannerButton, fix);
     }
 
-    void paintSelectPlugin(DrawList& dl, const UiContext& ctx, RectF rect) const
+    void paintPluginKey(DrawList& dl, const UiContext& ctx, RectF rect, Target target) const
     {
-        ButtonModel select;
-        select.label = "SELECT PLUGIN";
-        select.focused = focus_ >= 0 && focusTarget() == Target::SelectPlugin;
-        Button::draw(dl, ctx, rect, select);
+        const bool remove = target == Target::RemovePlugin;
+        const bool focused = focus_ >= 0 && focusTarget() == target;
+        const float size = remove ? 46.0f : 50.0f;
+        const auto& p = ctx.palette;
+        draw::controlFace(dl, p, rect, p.surface2, tk::radiusS, focused);
+        glyph::draw(dl, remove ? glyph::Kind::Close : glyph::Kind::Plug,
+                    rect.x + (rect.w - size) / 2, rect.y + (rect.h - size) / 2, size, remove ? p.rec : p.text1);
+        if (focused)
+            draw::focusRing(dl, p, rect, tk::radiusS);
+    }
+
+    void paintExpandKey(DrawList& dl, const UiContext& ctx, RectF rect) const
+    {
+        const auto& p = ctx.palette;
+        const bool focused = focus_ >= 0 && focusTarget() == Target::DeviceEditor;
+        draw::controlFace(dl, p, rect, p.surface3, tk::radiusS, focused);
+        const float cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+        // Two outward-facing arrows on the diagonal.
+        for (float direction : {-1.0f, 1.0f})
+        {
+            const float x = cx + direction * 12, y = cy - direction * 12;
+            glyph::line(dl, cx + direction * 2, cy - direction * 2, x, y, 3, p.accent);
+            glyph::line(dl, x - direction * 10, y, x, y, 3, p.accent);
+            glyph::line(dl, x, y + direction * 10, x, y, 3, p.accent);
+        }
+        if (focused)
+            draw::focusRing(dl, p, rect, tk::radiusS);
     }
 
     void paintPluginControls(DrawList& dl, const UiContext& ctx) const
     {
         const auto& p = ctx.palette;
+        const bool embedded = rack_ && plugin().editor;
+        const auto& controls = embedded ? kControlsRail : kControlsRow;
         if (showsPage())
         {
             OptionSelectorModel page;
             page.caption = "PAGE";
             page.value = pageText_.view();
             page.focused = focus_ >= 0 && focusTarget() == Target::PluginPage;
-            OptionSelector::draw(dl, ctx, kPluginPage, page);
+            OptionSelector::draw(dl, ctx, controls.page, page);
         }
-        paintSelectPlugin(dl, ctx, kSelectPlugin);
-        ButtonModel remove;
-        remove.label = "REMOVE PLUGIN";
-        remove.focused = focus_ >= 0 && focusTarget() == Target::RemovePlugin;
-        Button::draw(dl, ctx, kRemovePlugin, remove);
+        if (rack_)
+        {
+            Button::draw(dl, ctx, controls.presets,
+                         {"PRESETS", ButtonStyle::Plain, false, false, focus_ >= 0 && focusTarget() == Target::Presets});
+            if (hasRackXy())
+                Button::draw(dl, ctx, controls.xy,
+                             {"XY PAD", ButtonStyle::Plain, false, false, focus_ >= 0 && focusTarget() == Target::PluginXy});
+            if (! embedded && hasRackEditor())
+                paintExpandKey(dl, ctx, kRowExpand);
+        }
+        paintPluginKey(dl, ctx, controls.select, Target::SelectPlugin);
+        paintPluginKey(dl, ctx, controls.remove, Target::RemovePlugin);
+        if (embedded)
+        {
+            paintEditor(dl, ctx);
+            return;
+        }
         const auto& sv = slot();
         const auto& keys = shiftPage() ? sv.shiftColumns : sv.columns;
         const auto& specs = shiftPage() ? shiftColumns_ : columns_;
@@ -886,16 +1122,24 @@ private:
     void paintEditor(DrawList& dl, const UiContext& ctx) const
     {
         const auto& p = ctx.palette;
-        dl.fill(pluginCanvas::body, p.bg);
+        const RectF area = rack_ ? kInlineCanvas : pluginCanvas::body;
+        dl.fill(area, p.bg);
         const auto* pv = pluginView();
         paintedSerial_ = pv != nullptr ? pv->serial : 0;
-        if (pv == nullptr || pv->pixels == nullptr)
+        const auto image = panelRect(pv, rack_);
+        const auto frame = panelFrame(image);
+        if (rack_)
         {
-            dl.text(pluginCanvas::body.x + pluginCanvas::body.w / 2, pluginCanvas::body.y + pluginCanvas::body.h / 2,
-                    Align::Centre, TextStyleId::Body, p.text3, "Opening the plug-in's screen\xE2\x80\xA6");
-            return;
+            dl.fill(frame, p.surface2, tk::radiusS);
+            dl.stroke(frame, p.borderStrong, 1, tk::radiusS);
         }
-        dl.image(pluginCanvas::rect(pv->width, pv->height, pv->centerCanvas), pv->image);
+        if (pv != nullptr && pv->pixels != nullptr && pv->width > 0 && pv->height > 0)
+            dl.image(image, pv->image);
+        else
+            dl.text(area.x + area.w / 2, area.y + area.h / 2,
+                    Align::Centre, TextStyleId::Body, p.text3, "Opening the plug-in's screen\xE2\x80\xA6");
+        if (rack_)
+            paintExpandKey(dl, ctx, cornerExpandKey(frame));
     }
 
     void paintKnobs(DrawList& dl, const UiContext& ctx) const
@@ -1214,19 +1458,25 @@ private:
             return false;
         const auto* pv = pluginView();
         const float x = touch::x(e), y = touch::y(e);
+        const auto r = panelRect(pv, rack_);
+        if (rack_ && e.value == touch::kDown && contains(cornerExpandKey(panelFrame(r)), x, y))
+        {
+            editorTouch_ = false;
+            runTarget(Target::DeviceEditor);
+            return true;
+        }
         if (pv == nullptr || pv->pixels == nullptr || pv->width <= 0 || pv->height <= 0)
         {
             editorTouch_ = false;
             return false;
         }
-        const auto r = pluginCanvas::rect(pv->width, pv->height, pv->centerCanvas);
         if (e.value == touch::kDown)
             editorTouch_ = contains(r, x, y);
         if (! editorTouch_)
             return false;
         const int phase = e.value == touch::kDown ? 0 : (e.value == touch::kDrag ? 1 : 2);
-        const int px = pluginCanvas::pixel(x, r.x, pv->width);
-        const int py = pluginCanvas::pixel(y, r.y, pv->height);
+        const int px = pluginCanvas::pixel(x, r.x, pv->width, r.w / static_cast<float>(pv->width));
+        const int py = pluginCanvas::pixel(y, r.y, pv->height, r.h / static_cast<float>(pv->height));
         host_->command({"fx.plugin.touch", phase, px, py});
         editorTouch_ = phase != 2;
         return true;
@@ -1263,6 +1513,12 @@ private:
             return;
         case Target::PluginPage:
             host_->command({"fx.plugin.page", static_cast<int>(slot_), host_->state().trackScope(), 1});
+            return;
+        case Target::PluginXy:
+            host_->open("track.rack.xy");
+            return;
+        case Target::DeviceEditor:
+            host_->open("track.rack.editor");
             return;
         case Target::SelectPlugin:
             host_->open("fx.pluginSelect");
@@ -1306,6 +1562,8 @@ private:
 
     ScreenHost* host_;
     FxSlot slot_;
+    bool rack_;
+    int rackFocus_ = -1;
     int focus_ = -1;
     mutable Key key_{};
     mutable bool bound_ = false;
@@ -1324,7 +1582,7 @@ private:
     mutable std::uint64_t paintedSerial_ = 0;
     mutable bool liveShown_ = false;      // a knob of this page has a live value (the engine reports it)
     mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
-    bool editorTouch_ = false;
+    mutable bool editorTouch_ = false;
     mutable fxvis::EqDrag eqDrag_{};
     mutable FixedText<64> bannerText_;
     mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_{};
@@ -1334,6 +1592,8 @@ private:
 
 std::unique_ptr<Widget> makeEffectPanel(const ScreenSpec& s, const BodyArgs& a)
 {
+    if (s.id == "track.rack" || s.id == "track.rack.editor")
+        return std::make_unique<EffectPanel>(a, a.host ? a.host->state().rackSlot : FxSlot::Fx1, s.id == "track.rack");
     if (s.id == "mixer.busFx" && a.host != nullptr) // the page MIXER asked for ("mixer.busPage"), else the last shown
         if (const auto* v = a.host->viewAs<MixerView>("mixer"))
             busPage() = v->busPage != 0 ? FxSlot::Master : FxSlot::Send;
@@ -1351,7 +1611,14 @@ std::unique_ptr<Widget> makeEffectPanel(const ScreenSpec& s, const BodyArgs& a)
 
 void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
 {
+    registerPluginXy(screens, bodies);
     bodies.add("EffectPanel", &makeEffectPanel);
+    screens.add(ScreenSpec {.id = "track.rack", .title = "DEVICE CHAIN", .parent = "track.menu",
+                            .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
+                            .rail = {}, .bodyComponent = "EffectPanel", .strip = {"DEVICE", {}}});
+    screens.add(ScreenSpec {.id = "track.rack.editor", .title = "DEVICE PANEL", .parent = "track.rack",
+                            .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
+                            .rail = {}, .bodyComponent = "EffectPanel", .strip = {"DEVICE", {}}});
     for (int address = 0; address < base::kFxSlotCount; ++address)
     {
         const auto slot = static_cast<FxSlot>(address);

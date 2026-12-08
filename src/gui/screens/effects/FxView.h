@@ -1,8 +1,5 @@
-// What the effect screens and TRACK MENU's FX cards know about the effect slots (v1 ui/screens/effects/FxSlots.h
-// FxSlotAccess, read through fx::environment()): view "fx.slots" — the four slots of the selected track in the
-// current scene (FX1 / FX2 inserts, the scene's SEND and MASTER), each with the effect it holds, its name and icon,
-// its bypass and the six knob keys its strip binds. The app fills it from the model's effect slots and the effect
-// descriptors; null = every slot NONE (v1's fresh slots). Edits go through UiCommands (Commands.md).
+// Device chain and effect editor view for the selected track and scene. Slot addresses own their
+// parameter keys and presets. The track order gives their positions in the serial signal path.
 #pragma once
 
 #include "base/FxSlot.h"
@@ -12,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <string_view>
+#include <span>
 
 namespace gui
 {
@@ -60,8 +58,7 @@ constexpr bool fxIsInsert(FxSlot s) noexcept
 }
 constexpr bool fxActive(FxSlot s, FxMode m) noexcept // the slot runs in FX mode m
 {
-    const auto scope = base::effectScope(s);
-    return fxIsInsert(s) || scope == base::FxScope::Rack || m == FxMode::Both ||
+    return fxIsInsert(s) || m == FxMode::Both ||
            base::isFxSend(s) == (m == FxMode::Send);
 }
 constexpr std::string_view fxModeName(FxMode m) noexcept
@@ -107,9 +104,22 @@ struct FxSlotView
 struct FxSlotsView
 {
     std::array<FxSlotView, base::kFxSlotCount> slots {}; // by FxSlot
+    std::array<FxSlot, base::kInsertsPerTrack> trackOrder = base::kInsertFxSlots;
     FxMode mode = FxMode::Both;         // the current scene's FX mode (the bus page)
     std::uint32_t changes = 0;          // bumps on every change (strips rebind)
 };
+
+inline std::span<const FxSlot> deviceChain(const FxSlotsView* view, base::FxScope scope) noexcept
+{
+    switch (scope)
+    {
+    case base::FxScope::SendA: return base::kSendAFxSlots;
+    case base::FxScope::SendB: return base::kSendBFxSlots;
+    case base::FxScope::Master: return base::kMasterFxSlots;
+    case base::FxScope::Track: break;
+    }
+    return view ? view->trackOrder : base::kInsertFxSlots;
+}
 
 // View "fx.live": the live telemetry of the slot the panel metered with command `fx.meter` (UID-834; the engine
 // measures one slot at a time). Null or !valid = none (no engine, or another slot is metered): the visual draws idle.

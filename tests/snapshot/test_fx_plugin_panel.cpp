@@ -11,6 +11,7 @@
 
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -202,6 +203,187 @@ TEST_CASE("fx plugin panel: the header names the plug-in or says it is unavailab
     CHECK(p.drew("Stereo gain"));
 }
 
+TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK returns to its device", "[snapshot][device-rack]")
+{
+    Panel p;
+    const auto slot = base::FxSlot::Fx6;
+    const auto index = static_cast<std::size_t>(slot);
+    p.slots.slots[index] = p.slots.slots[0];
+    auto& plug = p.plugin.slots[index];
+    plug.name = "Screen FX";
+    plug.loaded = true;
+    plug.screen = true;
+    p.shell->state().rackSlot = slot;
+    REQUIRE(p.shell->open("track.rack"));
+    p.settle();
+    CHECK_FALSE(p.drew("PANEL"));
+    CHECK(p.count("fx.plugin.editor") == 1);
+    static const std::uint32_t pixels[780 * 285]{};
+    p.plugin.pixels = pixels;
+    p.plugin.width = p.plugin.stride = 780;
+    p.plugin.height = 285;
+    p.plugin.image = {pixels, 780, 285, 780, 1, {}};
+    p.changed();
+    REQUIRE(p.image() != nullptr);
+    const auto compact = p.image()->rect;
+    CHECK(compact.w == Catch::Approx(540 * gui::touch::kToCanvas));
+    CHECK(compact.w / compact.h == Catch::Approx(780.0 / 285.0));
+    p.touch(compact.x + compact.w / 2, compact.y + compact.h / 2, gui::touch::kDown);
+    const auto* touch = p.last("fx.plugin.touch");
+    REQUIRE(touch != nullptr);
+    CHECK(touch->a == 0);
+    CHECK(std::abs(touch->b - 390) <= 1);
+    CHECK(std::abs(touch->c - 142) <= 1);
+    p.touch(compact.right() + 80, compact.bottom() + 2, gui::touch::kDrag);
+    CHECK(p.last("fx.plugin.touch")->b == 779);
+    p.touch(compact.right() + 80, compact.bottom() + 2, gui::touch::kUp);
+    CHECK(p.last("fx.plugin.touch")->a == 2);
+    // The top-right edge of the plug-in remains playable, including a drag across the expand control.
+    p.touch(compact.right() - 3, compact.y + 38, gui::touch::kDown);
+    REQUIRE(p.last("fx.plugin.touch")->a == 0);
+    CHECK(p.last("fx.plugin.touch")->b >= 775);
+    p.touch(compact.right() + 1, compact.y + 8, gui::touch::kDrag);
+    p.touch(compact.right() + 1, compact.y + 8, gui::touch::kUp);
+    CHECK(p.last("fx.plugin.touch")->b == 779);
+    CHECK(p.last("fx.plugin.touch")->a == 2);
+    REQUIRE(p.shell->current().id == "track.rack");
+    const auto touchCount = p.count("fx.plugin.touch");
+    REQUIRE(p.drew("XY PAD"));
+    p.tap(1190, 456);
+    REQUIRE(p.shell->current().id == "track.rack.xy");
+    p.shell->back();
+    p.settle();
+    CHECK(p.shell->state().rackSlot == slot);
+    p.tap(1088, 580); // newly enlarged plug key
+    REQUIRE(p.drew("SELECT EFFECT PLUGIN"));
+    p.shell->back();
+    p.settle();
+    p.tap(compact.right() - 4, compact.y + 4); // arrows overlay the preview corner
+    REQUIRE(p.shell->current().id == "track.rack.editor");
+    p.settle();
+    REQUIRE(p.image() != nullptr);
+    CHECK(p.image()->rect.w == 780 * gui::touch::kToCanvas);
+    CHECK(p.count("fx.plugin.editor") == 1);
+    p.shell->back();
+    p.settle();
+    CHECK(p.shell->current().id == "track.rack");
+    CHECK(p.shell->state().rackSlot == slot);
+    REQUIRE(p.image() != nullptr);
+    CHECK(p.image()->rect.w == compact.w);
+    // Smaller native panels stay centred, and the arrows follow their actual corner.
+    p.plugin.width = p.plugin.stride = 64;
+    p.plugin.height = 32;
+    p.plugin.image = {pixels, 64, 32, 64, 2, {}};
+    p.changed();
+    REQUIRE(p.image() != nullptr);
+    const auto small = p.image()->rect;
+    CHECK(small.w == Catch::Approx(64 * gui::touch::kToCanvas));
+    p.tap(compact.right() - 4, compact.y + 4);
+    REQUIRE(p.shell->current().id == "track.rack");
+    p.tap(small.right() - 4, small.y + 4);
+    REQUIRE(p.shell->current().id == "track.rack.editor");
+    p.shell->back();
+    p.settle();
+    p.tap(1120, 580); // newly enlarged × key
+    REQUIRE(p.last("fx.pluginSelect") != nullptr);
+    CHECK(p.last("fx.pluginSelect")->a == static_cast<int>(slot));
+    CHECK(p.last("fx.pluginSelect")->c == -1);
+    CHECK(p.count("fx.plugin.touch") == touchCount);
+}
+
+TEST_CASE("rack panel touch follows shared effects across a performance pad press", "[snapshot][device-rack]")
+{
+    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::SendB3, base::FxSlot::Master2);
+    const auto page = GENERATE("track.rack", "track.rack.editor");
+    Panel p;
+    const auto index = static_cast<std::size_t>(slot);
+    p.slots.slots[index] = p.slots.slots[0];
+    auto& plugin = p.plugin.slots[index];
+    plugin.loaded = plugin.screen = true;
+    static const std::uint32_t pixels[64 * 32]{};
+    p.plugin.pixels = pixels;
+    p.plugin.width = p.plugin.stride = 64;
+    p.plugin.height = 32;
+    p.plugin.image = {pixels, 64, 32, 64, 1, {}};
+    p.shell->state().rackSlot = slot;
+    REQUIRE(p.shell->open(page));
+    p.settle();
+    REQUIRE(p.image());
+    const auto panel = p.image()->rect;
+    p.touch(panel.x + 8, panel.y + 26, gui::touch::kDown);
+    REQUIRE(p.count("fx.plugin.touch") == 1);
+    p.shell->selectTrack(3);
+    REQUIRE(p.shell->state().selectedTrack == 3);
+    p.touch(panel.x + 12, panel.y + 32, gui::touch::kDrag);
+    p.touch(panel.x + 14, panel.y + 35, gui::touch::kUp);
+    CHECK(p.count("fx.plugin.touch") == 3);
+    CHECK(p.last("fx.plugin.touch")->a == 2);
+}
+
+TEST_CASE("fx plugin panel: XY touches use the selected slot, increase upwards and clamp during a drag",
+          "[snapshot][device-rack][plugin-xy]")
+{
+    using namespace gui::screens;
+    struct Pad final : PluginXySource
+    {
+        PluginXyTarget bind(int slot, int scope) const override { return {slot, 0, scope, 7}; }
+        std::uint64_t revision(PluginXyTarget) const override { return 1; }
+        PluginXyState read(PluginXyTarget) const override { return {"XY fixture", {}}; }
+        std::vector<PluginXyChoice> choices(PluginXyTarget) const override { return {{0, "Cutoff", "Filter"}}; }
+        bool assign(PluginXyTarget target, int axis, std::uint32_t id) override
+        {
+            selection = target;
+            assigned = axis;
+            return id == 0;
+        }
+        void touchPad(PluginXyTarget target, int nextPhase, float x, float y) override
+        {
+            selection = target;
+            phase = nextPhase;
+            pos = {x, y};
+        }
+        PluginXyTarget selection;
+        int phase = -1, assigned = -1;
+        std::array<float, 2> pos{};
+    } pad;
+    Panel p;
+    PluginXyView view{&pad};
+    p.views["fx.plugin.xy"] = &view;
+    p.shell->state().rackSlot = base::FxSlot::Master2;
+    REQUIRE(p.shell->open("track.rack.xy"));
+    p.settle();
+    REQUIRE(p.drew("X PARAMETER"));
+    REQUIRE(p.drew("Y PARAMETER"));
+    p.touch(430, 378, gui::touch::kDown);
+    REQUIRE(pad.phase == 0);
+    CHECK(pad.selection.slot == static_cast<int>(base::FxSlot::Master2));
+    CHECK(pad.pos[0] == Catch::Approx(0.5f).margin(0.01));
+    CHECK(pad.pos[1] == Catch::Approx(0.5f).margin(0.01));
+    p.touch(880, 158, gui::touch::kDrag);
+    CHECK(pad.phase == 1);
+    CHECK(pad.pos == std::array<float, 2>{1, 1});
+    p.touch(880, 598, gui::touch::kUp);
+    CHECK(pad.phase == 2);
+    CHECK(pad.pos == std::array<float, 2>{1, 0});
+    p.tap(1024, 462); // Y selector
+    REQUIRE(p.drew("Cutoff"));
+    p.send({Kind::Turn, Control::Selector, 1});
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(pad.assigned == 1);
+    CHECK(pad.phase == 2);
+    p.shell->selectTrack(2);
+    CHECK(p.shell->state().selectedTrack == 2); // a master device is shared by all tracks
+
+    p.shell->back();
+    p.settle();
+    p.shell->state().rackSlot = base::FxSlot::Fx2;
+    REQUIRE(p.shell->open("track.rack.xy"));
+    p.settle();
+    p.shell->selectTrack(3); // playing another pad keeps this insert on screen
+    CHECK(p.shell->state().selectedTrack == 2);
+    CHECK(p.shell->current().id == "track.rack.xy");
+}
+
 TEST_CASE("fx plugin panel: the native editor is the slot screen and BACK leaves in one press", "[snapshot][fx][plugin]")
 {
     Panel p;
@@ -357,7 +539,7 @@ TEST_CASE("Switching between the compressor and an external effect replaces its 
     p.changed();
     CHECK(p.drew("LV2 Gain"));
     CHECK(p.drew("FX1 · LV2"));
-    CHECK(p.drew("SELECT PLUGIN"));
+    CHECK_FALSE(p.drew("SELECT PLUGIN"));
     CHECK_FALSE(p.drew("TRANSFER"));
     CHECK_FALSE(p.drew("GR"));
     CHECK_FALSE(p.drew("EDITOR"));
@@ -430,7 +612,7 @@ TEST_CASE("An empty Master slot opens the external picker directly and keeps its
     p.views["fx.pluginSelect"] = &list;
     REQUIRE(p.shell->open("mixer.busFx"));
     p.settle();
-    CHECK(p.drew("SELECT PLUGIN"));
+    CHECK_FALSE(p.drew("SELECT PLUGIN"));
     p.tap(640, 450);
     CHECK(p.drew("SELECT EFFECT PLUGIN"));
     const auto scope = p.shell->state().trackScope();
@@ -619,8 +801,8 @@ TEST_CASE("fx plugin panel: REMOVE PLUGIN empties the slot from the parameter pa
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
     const auto scope = p.shell->state().trackScope();
-    CHECK(p.drew("REMOVE PLUGIN"));
-    p.tap(888, 276); // beside SELECT PLUGIN
+    CHECK_FALSE(p.drew("REMOVE PLUGIN"));
+    p.tap(1232, 276); // cross beside the plug icon
     const auto* removed = p.last("fx.pluginSelect");
     REQUIRE(removed != nullptr);
     CHECK(removed->a == 0);

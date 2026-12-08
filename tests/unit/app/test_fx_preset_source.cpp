@@ -131,6 +131,10 @@ TEST_CASE("app: an FX slot's user presets: save, replace, rename, delete", "[app
     REQUIRE(rig.source.info(info));
     CHECK(info.name == "Big Room"); // the file keeps its name
 
+    // The send belongs to the scene even if a performance pad selects another track.
+    rig.track = 9;
+    REQUIRE(rig.source.load(token, 0, message));
+
     // Load it back after a change.
     REQUIRE(domain::setFxKnob(rig.bus, 2, 0, 0, 0, 0.1));
     items = rig.list(token);

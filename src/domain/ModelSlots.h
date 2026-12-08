@@ -65,10 +65,6 @@ inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, in
     using P = model::Project;
     const auto address = static_cast<base::FxSlot>(slot);
     const auto scope = base::effectScope(address);
-    if (scope == base::FxScope::Rack)
-        return busDevices<&model::Scene::rackFx>(scene, static_cast<std::size_t>(address) -
-                                                static_cast<std::size_t>(base::FxSlot::Rack1),
-                                                std::make_index_sequence<base::kRackFxSlots.size()>{});
     if (scope == base::FxScope::SendA && address != base::FxSlot::Send)
         return busDevices<&model::Scene::sendFxExtra>(scene, static_cast<std::size_t>(address) -
                                                      static_cast<std::size_t>(base::FxSlot::Send2),

@@ -1,5 +1,5 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
-// default data — the SAMPLE chain with FX1 / FX2 and DEVICE RACK, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
+// default data — the SAMPLE track with its inline device chain, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
 // card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC. A long FX name on its card.
 #include "snapshot/Screens.h"
 
@@ -26,6 +26,35 @@ TEST_CASE("snapshot.track_menu: TRACK MENU matches its reference frame", "[snaps
     CHECK(d.same());
 }
 
+
+TEST_CASE("snapshot.track_menu: the device chain spans the old three inserts with MIXER and LFO on its right", "[snapshot][device-rack]")
+{
+    for (const int mode : {0, 1, 4}) // track.type values for SAMPLE, THRU and PLUGIN
+    {
+        CAPTURE(mode);
+        snapshot::ShellFixture fx;
+        fx.values.set("track.type", fx.shell->state().trackScope(), static_cast<float>(mode));
+        REQUIRE(fx.shell->open("track.menu"));
+        const auto& dl = fx.settle();
+        const int first = mode == 4 ? 1 : 2;
+        const auto start = gui::ModuleCard::rect(first, true);
+        const auto end = gui::ModuleCard::rect(first + 2, true);
+        const auto cmds = dl.commands();
+        CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x == start.x && c.rect.right() == end.right() &&
+                   c.rect.y == start.y && c.rect.h == start.h;
+        }));
+        const auto hasLabel = [&](std::string_view label, gui::RectF card) {
+            return std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == label && c.rect.x >= card.x &&
+                       c.rect.x < card.right() && c.rect.y >= card.y && c.rect.y < card.bottom();
+            });
+        };
+        CHECK(hasLabel("DEVICE CHAIN", start));
+        CHECK(hasLabel("MIXER", gui::ModuleCard::rect(first + 3, true)));
+        CHECK(hasLabel("LFO", gui::ModuleCard::rect(first + 4, true)));
+    }
+}
 
 TEST_CASE("snapshot.track_menu: track meters show green, orange and red as the signal rises", "[snapshot]")
 {

@@ -29,7 +29,7 @@ FxSlotBank::FxSlotBank()
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         slots_[static_cast<std::size_t>(i)].store(o.get(), std::memory_order_relaxed);
     }
-    constexpr int buses[] {kSendSlot, kMasterSlot, busSlot(base::FxSlot::Rack1), busSlot(base::FxSlot::SendB1)};
+    constexpr int buses[] {kSendSlot, kMasterSlot, busSlot(base::FxSlot::SendB1)};
     for (int i = 0; i < base::kTracks + kBusHooks; ++i)
     {
         auto& h = hooks_[static_cast<std::size_t>(i)];
@@ -54,8 +54,6 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
             std::memset(r, 0, sizeof(float) * base::kBlockFrames);
         }
     }
-    else if (which == busSlot(base::FxSlot::Rack1))
-        bank->processBus(base::kRackFxSlots, l, r);
     else
         bank->processMaster(l, r);
 }
@@ -66,8 +64,7 @@ void FxSlotBank::fillHooks(mix::Hooks& h) noexcept
         h.insert[static_cast<std::size_t>(t)] = insertIdle(t) ? nullptr : &hooks_[static_cast<std::size_t>(t)];
     h.sendFx = sendIdle() ? nullptr : &hooks_[base::kTracks];
     h.masterFx = masterIdle() ? nullptr : &hooks_[base::kTracks + 1];
-    h.rackFx = busIdle(base::kRackFxSlots) ? nullptr : &hooks_[base::kTracks + 2];
-    h.sendBFx = busIdle(base::kSendBFxSlots) ? nullptr : &hooks_[base::kTracks + 3];
+    h.sendBFx = busIdle(base::kSendBFxSlots) ? nullptr : &hooks_[base::kTracks + 2];
 }
 
 std::uint32_t FxSlotBank::claimTailTracks(BlockBuffers& b) noexcept

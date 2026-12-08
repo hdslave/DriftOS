@@ -114,13 +114,74 @@ private:
 bool commit(edit::CommandBus& bus, int slot, int scene, int track, model::EffectSlot next, std::string_view label,
             edit::Coalesce c, bool ofPlugin = false)
 {
-    if (next == fxSlotOf(bus.project(), slot, scene, track))
+    const auto& old = fxSlotOf(bus.project(), slot, scene, track);
+    if (next == old)
         return false;
-    bus.execute(std::make_unique<SetEffectSlot>(label, effectValue(slot, scene, track), std::move(next), c, ofPlugin));
-    return true;
+    const int unit = base::insertFxUnit(static_cast<base::FxSlot>(slot));
+    const bool removing = unit >= 0 && next.type == model::EffectType::Off && old.type != model::EffectType::Off;
+    auto change = std::make_unique<SetEffectSlot>(label, effectValue(slot, scene, track), std::move(next), c, ofPlugin);
+    if (removing)
+    {
+        const auto& t = bus.project().scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
+                                     .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
+        auto order = base::validInsertOrder(t.insertOrder);
+        auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
+        auto last = std::find_if(order.rbegin(), order.rend(), [&](auto i) { return t.insertFx[i].type != model::EffectType::Off; }).base();
+        // Keep the surviving devices together without moving their parameters or automation to other addresses.
+        if (from < last && last - from > 1)
+        {
+            for (auto i = from; i + 1 != last; ++i)
+                std::iter_swap(i, i + 1);
+            auto group = std::make_unique<edit::CommandGroup>("REMOVE DEVICE");
+            group->add(std::move(change));
+            group->add(edit::makeSetValue("DEVICE ORDER", insertOrderValue(scene, track), order, edit::Coalesce::No));
+            return bus.execute(std::move(group));
+        }
+    }
+    return bus.execute(std::move(change));
 }
 
-// The autosave's record of a hosted plug-in's state: no undo step (domain/PluginState's RecordState for FX slots).
+// Undo just the assignment, preserving later autosaves of the plug-in's sound.
+class AssignFxAxis final : public edit::Command
+{
+public:
+    AssignFxAxis(edit::ExchangeSlot<model::EffectSlot> slot, int axis, std::uint32_t id, std::string_view symbol)
+        : Command(edit::CommandKind::Other), slot_(slot), axis_(axis), id_(id), symbol_(symbol) {}
+    std::string_view label() const override { return "PLUGIN XY ASSIGN"; }
+    void apply(model::Project& p) override
+    {
+        auto& plugin = slot_.get(p, slot_.where).plugin;
+        const auto i = static_cast<std::size_t>(axis_);
+        if (i < plugin.xySymbols.size() || ! symbol_.empty())
+        {
+            if (plugin.xySymbols.size() <= i)
+                plugin.xySymbols.resize(i + 1);
+            plugin.xySymbols[i] = symbol_;
+            while (! plugin.xySymbols.empty() && plugin.xySymbols.back().empty())
+                plugin.xySymbols.pop_back();
+        }
+        plugin.xyParams[i] = id_;
+    }
+    std::unique_ptr<edit::Command> inverse(const model::Project& p) const override
+    {
+        const auto& fx = slot_.get(const_cast<model::Project&>(p), slot_.where);
+        return std::make_unique<AssignFxAxis>(slot_, axis_, fx.plugin.xyParams[axis_], fx.plugin.xySymbol(axis_));
+    }
+    void collectChanges(edit::ChangeSet& c) const override
+    {
+        auto where = slot_.where;
+        where.kind = edit::Structure::PluginXy;
+        c.add(where);
+    }
+    std::size_t sizeBytes() const override { return sizeof(*this) + symbol_.capacity(); }
+private:
+    edit::ExchangeSlot<model::EffectSlot> slot_;
+    int axis_;
+    std::uint32_t id_;
+    std::string symbol_;
+};
+
+// The autosave's record of a hosted plug-in's state: no undo step.
 class RecordFxState final : public edit::Command
 {
 public:
@@ -168,20 +229,35 @@ std::uint8_t fxSlotBit(int slot) noexcept
     return base::isFxSend(kind) ? fx::kSlotSend : fx::kSlotMaster;
 }
 
+bool placeFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int destinationUnit)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks ||
+        unit < 0 || unit >= base::kInsertsPerTrack || destinationUnit < 0 ||
+        destinationUnit >= base::kInsertsPerTrack || unit == destinationUnit)
+        return false;
+    const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+    auto order = base::validInsertOrder(t.insertOrder);
+    const auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
+    const auto to = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(destinationUnit));
+    if (from == order.end() || to == order.end())
+        return false;
+    const int direction = from < to ? 1 : -1;
+    for (auto position = from; position != to; position += direction)
+        std::iter_swap(position, position + direction);
+    return bus.execute(edit::makeSetValue("MOVE DEVICE", insertOrderValue(scene, track), order, edit::Coalesce::No));
+}
+
 bool moveFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int direction)
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks ||
         unit < 0 || unit >= base::kInsertsPerTrack || (direction != -1 && direction != 1))
         return false;
     const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-    auto order = base::validInsertOrder(t.insertOrder);
+    const auto order = base::validInsertOrder(t.insertOrder);
     const auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
-    const auto pos = static_cast<int>(from - order.begin());
-    const int to = pos + direction;
-    if (to < 0 || to >= base::kInsertsPerTrack)
-        return false;
-    std::swap(*from, order[static_cast<std::size_t>(to)]);
-    return bus.execute(edit::makeSetValue("MOVE DEVICE", insertOrderValue(scene, track), order, edit::Coalesce::No));
+    const auto to = (from - order.begin()) + direction;
+    return to >= 0 && to < base::kInsertsPerTrack &&
+           placeFxDevice(bus, scene, track, unit, order[static_cast<std::size_t>(to)]);
 }
 
 const model::EffectSlot& fxSlotOf(const model::Project& p, int slot, int scene, int track) noexcept
@@ -345,6 +421,21 @@ bool selectFxPlugin(edit::CommandBus& bus, int slot, int scene, int track, const
     next.plugin.name = name;
     next.plugin.path = path;
     return commit(bus, slot, scene, track, std::move(next), "SELECT PLUGIN", edit::Coalesce::No, true);
+}
+
+bool assignFxPluginAxis(edit::CommandBus& bus, int slot, int scene, int track, int axis, std::uint32_t id,
+                        std::string_view symbol)
+{
+    if (! base::validFxSlot(slot) || axis < 0 || axis > 1)
+        return false;
+    const auto& fx = fxSlotOf(bus.project(), slot, scene, track);
+    const auto& axes = fx.plugin.xyParams;
+    const auto otherSymbol = fx.plugin.xySymbol(1 - axis);
+    const bool sameOther = ! symbol.empty() && ! otherSymbol.empty() ? otherSymbol == symbol : axes[1 - axis] == id;
+    if (fx.type != model::EffectType::Plugin || fx.plugin.id.empty() ||
+        (axes[axis] == id && fx.plugin.xySymbol(axis) == symbol) || (id != UINT32_MAX && sameOther))
+        return false;
+    return bus.execute(std::make_unique<AssignFxAxis>(effectValue(slot, scene, track), axis, id, symbol));
 }
 
 bool recordFxPluginState(edit::CommandBus& bus, int slot, int scene, int track, const std::string& stateId)

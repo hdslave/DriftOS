@@ -10,6 +10,7 @@
 #pragma once
 
 #include "plugin/clap/Instance.h"
+#include "plugin/clap/ParamsState.h"
 #include "plugin/clap/ScreenExt.h"
 
 #include "base/Limits.h"
@@ -67,8 +68,25 @@ public:
     // 1/kFineFactor of that when fine). False when the encoder has no parameter or the edit was refused.
     bool turn(int knob, bool shift, int detents, std::uint32_t nowMs, bool fine = false);
     void endGestures();
+    // The device XY surface edits both axes as one contact, independent of the encoder page.
+    void movePad(const std::array<clap_id, 2>& ids, const std::array<double, 2>& values);
+    void releasePad();
+    bool hasPendingPad() const noexcept { return pad_.pending; }
+    base::Result<std::vector<std::byte>> saveSettledState();
 
 private:
+    struct Gesture;
+    bool endGesture(Gesture& gesture);
+    bool flushPad();
+    void writePadValue(clap_id& open, clap_id id, double value, bool release);
+    struct Pad
+    {
+        std::array<clap_id, 2> ids{CLAP_INVALID_ID, CLAP_INVALID_ID}, open{CLAP_INVALID_ID, CLAP_INVALID_ID};
+        std::array<double, 2> values{};
+        // Only used if the axes change before the previous contact reached the audio queue.
+        std::vector<ParamValue> displaced;
+        bool pending = false, released = true;
+    } pad_;
     void buildFallback();
     bool readBank(ControlPage& out) const; // the /1 bank the plug-in offers now (false: none)
     clap_id idFor(int knob, bool shift) const noexcept;
@@ -83,6 +101,7 @@ private:
     {
         clap_id id = CLAP_INVALID_ID;
         std::uint32_t lastMs = 0;
+        bool closing = false;
     };
     std::array<Gesture, base::kKnobs> gestures_ {};
 };

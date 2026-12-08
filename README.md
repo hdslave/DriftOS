@@ -60,10 +60,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
 - **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
   projects with the stick’s label.
-- **Device Rack** in TRACK MENU has up to six insert devices. Move a device earlier or later in the rack and its
-  step locks, motion and modulation stay with it. Open the Scene Rack, Send A, Send B or Master chain from the same
-  rack list. Send B uses each track's post-fader signal and has its own track send amount. Existing projects open in
-  their saved FX1–3 order, and MIDI CC 110–115 still control the third legacy device address. Incoming channel and
+- **Device Rack** replaces the audio insert cards on TRACK MENU. It spans the former FX1–3 positions, with Mixer and LFO on its right.
+  Swipe the chain to see more devices. Drag a device by its grip to reorder it in one undo step. Tap its name to edit,
+  its indicator to bypass, or **+ ADD** to choose an effect. A track holds six devices. The move arrows change
+  playback order while each device keeps its step locks, motion, modulation and MIDI address. Stock FX1 and FX2
+  open as the first two devices. An SP-16 APP project with a third insert opens it as device three. MIDI CC 110–115
+  still control that insert after a move.
+  A plug-in with a touch panel opens inside the chain. Tap the outward arrows at its upper-right corner for the full-size view, the plug icon
+  to choose another plug-in, or **×** to remove it. **XY PAD** opens a touch pad for this device. Tap **X PARAMETER**
+  or **Y PARAMETER** to assign a control. Each device saves its own assignments with the project. BACK returns from the full-size panel to the same device.
+  The editor also opens the Send A, Send B and Master FX chains. Send B has a per-track post-fader amount.
+  Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
+  Incoming channel and
   poly pressure on held MIDI notes feed the track's aftertouch routes.
 - **Sample editing and CHOP**: SAMPLING/EDIT can normalize the whole file or selection, snap playback markers to zero
   crossings, and trim to a new copy with rebased slices and region locks. Open CHOP from FILES or BROWSE to export
@@ -243,9 +251,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
 - **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
-  track's sample name or the effect or plug-in on a TRACK MENU card, scrolls after a short hold, while the FX1, FX2,
-  FX3 or PLUGIN caption before it stays put. Long encoder values, including plug-in filter names, scroll within
-  their own column. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
+  track's sample or plug-in name, scrolls after a short hold. The PLUGIN card keeps its caption in place.
+  Long encoder values, including plug-in filter names, scroll within their own column. OFF shortens long names
+  in the middle instead. REDUCE MOTION holds them at
   their start.
 - **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's SP-16 APP): ON TOUCH, the default, makes the
   header keys, the side buttons and a message's buttons act as soon as you touch them. ON RELEASE lights them on the
@@ -501,7 +509,7 @@ Quiet audio on a working return stays filtered.
 
 Each track silences individual non-finite channel samples from its source or inserts before they
 reach the mix or the analog filter send. The exit log identifies affected tracks and sample counts.
-Active SEND, SEND B, Device Rack and MASTER effects also report and silence invalid samples before their output joins the next bus.
+Active SEND A, SEND B and MASTER effects also report and silence invalid samples before their output joins the next bus.
 Changing SEND RETURN between AFTER MASTER FX and INTO MASTER FX fades the return over 10 ms.
 
 For an arranger performance with AS-1 tracks, `as1_scene_program=changed` is the default.

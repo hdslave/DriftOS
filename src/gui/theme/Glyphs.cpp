@@ -129,6 +129,12 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.l(12, 9, 12, 14);
         p.dot(12, 17.5f, 1.3f);
         break;
+    case Kind::Plug:
+        p.l(8, 2, 8, 8);
+        p.l(16, 2, 16, 8);
+        p.poly({5, 8, 19, 8, 19, 12, 15, 16, 9, 16, 5, 12}, true);
+        p.poly({12, 16, 12, 20, 14, 22, 18, 22});
+        break;
     case Kind::Usb:
         p.poly({7, 3, 17, 3, 17, 12, 7, 12}, true);
         p.poly({5, 12, 19, 12, 19, 21, 5, 21}, true);

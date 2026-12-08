@@ -35,6 +35,7 @@ enum class Structure : std::uint8_t
     Name,         // a scene or track name
     Sample,       // the sample a track plays, or the pool
     Effect,       // an FX slot's type or settings
+    PluginXy,     // per-device touch assignments, stored without reinstalling the audio scene
     LfoTarget,    // an LFO destination
     Motion,       // motion lanes of a track
     Arrangement,  // the arranger

@@ -77,6 +77,15 @@ void sceneTrackOf(int scope, int& scene, int& track) noexcept
 
 PluginFx::PluginFx(Shared& shared) : sh_(shared) {}
 
+PluginFx::XyTarget PluginFx::bind(int slot, int scope) const
+{
+    int scene = 0, track = 0;
+    sceneTrackOf(scope, scene, track);
+    if (! base::validFxSlot(slot))
+        return {};
+    return {slot, scene, track, live(slot, scene, track).generation};
+}
+
 bool PluginFx::parse(std::string_view key, int& slot, int& control) noexcept
 {
     for (int s = 0; s < base::kFxSlotCount; ++s)
@@ -101,15 +110,10 @@ PluginFx::Live PluginFx::live(int slot, int scene, int track) const
 {
     Live l;
     auto* host = sh_.ctx.plugins;
-    if (host == nullptr)
+    if (! host || ! host->currentFx(scene, slot, track))
         return l;
     const int e = domain::fxEngineSlot(slot, track);
     auto& fx = host->fx();
-    if (! fx.live(scene, e))
-        return l;
-    const auto& assigned = domain::fxSlotOf(sh_.project(), slot, scene, track);
-    if (assigned.type != model::EffectType::Plugin || assigned.plugin.id != fx.node(scene, e)->instance().info().id)
-        return l; // the message-thread host can still be replacing the previous assignment
     l.controls = fx.controls(scene, e);
     l.screen = fx.screen(scene, e);
     l.instance = &fx.node(scene, e)->instance();
@@ -120,7 +124,8 @@ PluginFx::Live PluginFx::live(int slot, int scene, int track) const
 bool PluginFx::editorOf(int slot, int scene, int track) const
 {
     // SEND and MASTER belong to no track: their EDITOR is the same whichever track is selected.
-    return editorOpen() && editor_.slot == slot && editor_.scene == scene && (base::insertFxUnit(static_cast<base::FxSlot>(slot)) < 0 || editor_.track == track);
+    return editor_.slot == slot && editor_.scene == scene &&
+           (base::insertFxUnit(static_cast<base::FxSlot>(slot)) < 0 || editor_.track == track) && editorOpen();
 }
 
 std::uint8_t shiftFallback(const std::array<std::string_view, 6>& columns,
@@ -138,10 +143,17 @@ std::uint8_t shiftFallback(const std::array<std::string_view, 6>& columns,
     return fine;
 }
 
+// The chain keeps its slot MIX encoder. The expanded panel gives all six encoders to the plug-in.
+bool PluginFx::usesPanelKnobs(int slot) const
+{
+    return editorOf(slot, sh_.scene(), sh_.track()) &&
+           (sh_.ctx.host == nullptr || sh_.ctx.host->current().id != "track.rack");
+}
+
 std::uint8_t PluginFx::columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out,
                                std::array<std::string_view, 6>& shifted) const
 {
-    const bool open = editorOf(slot, sh_.scene(), sh_.track());
+    const bool open = usesPanelKnobs(slot);
     const auto& names = keyNames()[static_cast<std::size_t>(slot)];
     std::copy_n(names.begin(), out.size(), out.begin());
     shifted = {};
@@ -174,7 +186,7 @@ std::uint32_t PluginFx::changes(int slot) const
             for (auto id : p->params)
                 h = mix(h, id);
     }
-    h = mix(h, editorOf(slot, sh_.scene(), sh_.track()) ? 1u : 0u);
+    h = mix(h, usesPanelKnobs(slot) ? 1u : 0u);
     return h;
 }
 
@@ -473,11 +485,29 @@ bool PluginFx::page(const gui::UiCommand& c)
     return l.controls->selectPage(((l.controls->pageIndex() + c.c) % n + n) % n);
 }
 
+PluginFx::TouchOrigin PluginFx::touchOrigin() const
+{
+    auto* host = sh_.ctx.host;
+    return host ? TouchOrigin{host->current().id, host->state().popupSerial} : TouchOrigin{};
+}
+
+bool PluginFx::touchInterrupted(TouchOrigin origin) const
+{
+    return origin != touchOrigin() || (sh_.ctx.host && sh_.ctx.host->popupOpen()) || sh_.screenBlank();
+}
+
 bool PluginFx::touch(const gui::UiCommand& c)
 {
-    if (! editorOpen())
+    if (! editorOf(editor_.slot, sh_.scene(), sh_.track()))
         return false;
     const auto l = live(editor_.slot, editor_.scene, editor_.track);
+    if (c.a == SIXTEEN_TOUCH_DOWN)
+        editorTouchOrigin_ = touchOrigin();
+    if (touchInterrupted(editorTouchOrigin_))
+    {
+        l.screen->releaseTouch();
+        return false;
+    }
     const bool used = l.screen->touch(c.a, c.b, c.c);
     l.controls->syncScreenBank(); // a /1 plug-in may name other knobs after an input
     return used;
@@ -495,10 +525,18 @@ bool PluginFx::selector(const gui::UiCommand& c)
 
 void PluginFx::frame(double now)
 {
+    if (editor_.scene < 0 && padGesture_.target.slot < 0)
+        return;
+    auto* host = sh_.ctx.host;
+    const bool padPage = host && host->current().id == "track.rack.xy";
+    if (padGesture_.target.slot >= 0 && (touchInterrupted(padGesture_.origin) || ! xyInstance(padGesture_.target)))
+        endPadGesture();
     if (editor_.scene < 0)
         return;
-    const auto* host = sh_.ctx.host;
-    if ((host != nullptr && host->current().id != base::effectSlotPage(static_cast<base::FxSlot>(editor_.slot))) ||
+    const auto slot = static_cast<base::FxSlot>(editor_.slot);
+    const bool rackEditor = host && (host->current().id == "track.rack" || host->current().id == "track.rack.editor" || padPage) &&
+                            host->state().rackSlot == slot;
+    if ((host != nullptr && ! rackEditor && host->current().id != base::effectSlotPage(slot)) ||
         editor_.scene != sh_.scene() ||
         (base::insertFxUnit(static_cast<base::FxSlot>(editor_.slot)) >= 0 && editor_.track != sh_.track()))
     {
@@ -519,9 +557,11 @@ void PluginFx::frame(double now)
         imageSerial_ += 2; // drawn and uploaded whole
         imageDirty_.clear();
     }
-    if (sh_.screenBlank())
-        return; // the screen saver: rendered when the screen wakes
     auto* screen = live(editor_.slot, editor_.scene, editor_.track).screen;
+    if (screen->touchHeld() && touchInterrupted(editorTouchOrigin_))
+        screen->releaseTouch();
+    if (padPage || sh_.screenBlank())
+        return;
     const auto d = screen->frame(static_cast<std::uint32_t>(now), sh_.ctx.plugins->audioLoadHigh());
     if (d.empty())
         return;
@@ -534,6 +574,7 @@ void PluginFx::frame(double now)
 void PluginFx::registerWith(UiRouter& r)
 {
     r.addValues(this);
+    r.addView("fx.plugin.xy", [this] { return static_cast<const void*>(&xyView_); });
     r.addView("fx.pluginSelect", [this] { return static_cast<const void*>(fillSelect()); });
     r.addView("fx.plugin", [this] { return static_cast<const void*>(fillView()); });
     r.addCommand("fx.pluginSelect", [this](const gui::UiCommand& c) { return choose(c); });
