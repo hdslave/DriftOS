@@ -223,9 +223,10 @@ const sixteen_plugin_screen_t screen{
         dirty[0] = {0, 0, s->width, s->height};
         return 1;
     },
-    [](const void*, int32_t, int32_t x, int32_t y)
+    [](const void*, int32_t phase, int32_t x, int32_t y)
     {
         ++probe.screenTouches;
+        probe.touchPhase = phase;
         probe.touchX = x;
         probe.touchY = y;
         return true;

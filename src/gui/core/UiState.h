@@ -7,6 +7,7 @@
 
 #include "base/BarSelection.h"
 #include "base/Compiler.h"
+#include "base/FxSlot.h"
 #include "base/StepMask.h"
 #include "gui/theme/Skin.h"
 
@@ -77,6 +78,7 @@ struct UiState
     };
 
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
+    base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor
     int scene = 1, pattern = 1;
     bool playing = false, recArmed = false, dirty = false;
     bool shift = false; // SHIFT held: fine steps or the strip's SHIFT page (UID-161)

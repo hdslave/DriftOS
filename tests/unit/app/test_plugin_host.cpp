@@ -32,6 +32,7 @@
 #include "gui/popups/FxSelectView.h"
 #include "gui/popups/PluginSelectView.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/FxView.h"
 #include "model/Project.h"
 #include "params/Params.h"
@@ -39,6 +40,7 @@
 
 #include "fixtures/clap/FixtureProbe.h"
 
+#include "plugin/clap/RemoteControls.h"
 #include "plugin/clap/StateFiles.h"
 
 #include <catch_amalgamated.hpp>
@@ -753,7 +755,7 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
           "[track-exchange]")
 {
     FxRig rig;
-    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, kTrack, "test.stereo")); // FX1
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, kTrack, "test.mono")); // FX1
     rig.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { rig.engine.sync().apply(c, p); });
     auto host = rig.host();
     const int hook = rig.engine.sync().addExchangeHook([&](int s, int a, int b) { host->exchange(s, a, b); });
@@ -768,6 +770,10 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     REQUIRE(node != nullptr);
     REQUIRE(rig.engine.engine().fx().plugin(from) == node);
     const auto generation = fx.generation(0, from);
+    auto* screen = fx.screen(0, from);
+    REQUIRE(screen);
+    REQUIRE(screen->open());
+    REQUIRE(screen->touch(SIXTEEN_TOUCH_DOWN, 10, 12));
 
     auto swap = domain::scenes::exchangeTracks(rig.bus.project(), 0, kTrack, kOther);
     REQUIRE(swap != nullptr);
@@ -777,6 +783,11 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     host->frame(now += 16, 0, -1);
     CHECK(fx.node(0, to) == node); // the same instance: not mounted again
     CHECK(fx.live(0, to));
+    REQUIRE(fx.screen(0, to) == screen);
+    CHECK_FALSE(screen->isOpen());
+    CHECK_FALSE(screen->touchHeld());
+    REQUIRE(screen->open());
+    CHECK_FALSE(screen->touch(SIXTEEN_TOUCH_UP, 12, 14));
     CHECK_FALSE(fx.mounted(0, from));
     CHECK(fx.generation(0, to) != generation);
     CHECK(rig.engine.engine().fxPlugin(0, to) == node);
@@ -930,6 +941,350 @@ struct PageHost final : gui::ScreenHost
 };
 } // namespace
 
+TEST_CASE("Plugin XY edits only the assigned device and rejects a stale pad", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    auto project = withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo");
+    rig.bus.replaceProject(withFxPlugin(*project, 1, 0, 0, "test.stereo"));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, rig.options());
+    PageHost page;
+    page.page.id = "track.rack.xy";
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = &host;
+    ctx.host = &page;
+    app::UiRouter router;
+    page.source = &router.values();
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    host.frame(0, 0, -1);
+    const auto* view = static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"));
+    REQUIRE(view);
+    auto& pad = *view->source;
+    const auto first = pad.bind(0, 0);
+    REQUIRE(pad.choices(first).size() == 1);
+    const auto id = pad.choices(first).front().id;
+    CHECK(pad.read(first).axes[0].id == UINT32_MAX);
+    REQUIRE(pad.assign(first, 0, id));
+    host.frame(8, 0, -1);
+    CHECK(pad.bind(0, 0) == first);
+    CHECK_FALSE(pad.assign(first, 1, id));
+    CHECK_FALSE(pad.assign(first, 1, 999));
+    pad.touchPad(first, 0, 0.1f, 0.5f);
+    pad.touchPad(first, 1, 0.756f, 0.9f);
+    CHECK(host.fx().node(0, 0)->instance().value(id) == 76);
+    pad.touchPad(first, 2, 0.8f, 0.9f);
+    CHECK(host.fx().node(0, 0)->instance().value(id) == 80);
+    REQUIRE(rig.bus.undo());
+    CHECK(pad.read(first).axes[0].id == UINT32_MAX);
+    REQUIRE(rig.bus.redo());
+    REQUIRE(pad.read(first).axes[0].id == id);
+
+    page.ui.rackSlot = base::FxSlot::Fx2;
+    const auto second = pad.bind(1, 0);
+    CHECK(pad.read(second).axes[0].id == UINT32_MAX);
+    REQUIRE(pad.assign(second, 1, id));
+    pad.touchPad(second, 0, 1, 0.1f);
+    pad.touchPad(second, 2, 1, 0.1f);
+    CHECK(host.fx().node(0, domain::fxEngineSlot(1, 0))->instance().value(id) == 10);
+    CHECK(host.fx().node(0, 0)->instance().value(id) == 80);
+    CHECK_FALSE(pad.assign(first, 0, UINT32_MAX));
+
+    REQUIRE(domain::selectFxPlugin(rig.bus, 1, 0, 0, "test.mono", "Mono", {}));
+    host.frame(20, 0, -1);
+    CHECK(pad.read(second).plugin.empty());
+    pad.touchPad(second, 0, 0, 0);
+    CHECK_FALSE(pad.assign(second, 0, id));
+    const auto replacement = pad.bind(1, 0);
+    CHECK(pad.read(replacement).axes[1].id == UINT32_MAX);
+    CHECK(host.fx().node(0, domain::fxEngineSlot(1, 0))->instance().value(id) == 25);
+
+    // OPEN replaced the model, but this frame still holds the old instance at the same address.
+    auto oldPreset = host.presetFxSlot(0, 1, 0);
+    REQUIRE(oldPreset);
+    auto next = withFxPlugin(*model::newProject(), 1, 0, 0, "test.mono");
+    next->scenes[0].tracks[0].insertFx[1].plugin.xyParams[0] = id;
+    rig.bus.replaceProject(std::move(next));
+    CHECK(pad.read(replacement).plugin.empty());
+    pad.touchPad(replacement, 0, 0.9f, 0.1f);
+    pad.touchPad(replacement, 2, 0.9f, 0.1f);
+    CHECK(host.fx().node(0, domain::fxEngineSlot(1, 0))->instance().value(id) == 25);
+    CHECK_FALSE(pad.assign(replacement, 0, UINT32_MAX));
+    CHECK(rig.fx(1, 0, 0).plugin.xyParams[0] == id);
+    host.keepFxState(0, 1, 0);
+    CHECK(rig.fx(1, 0, 0).plugin.state.empty());
+    CHECK_FALSE(host.presetFxSlot(0, 1, 0));
+    CHECK_FALSE(oldPreset->instance());
+    host.frame(40, 0, -1);
+    rig.block();
+    host.frame(60, 0, -1);
+    REQUIRE(host.presetFxSlot(0, 1, 0));
+    CHECK_FALSE(oldPreset->instance());
+}
+
+TEST_CASE("shared rack XY stays on its bus and discards a touch interrupted by a popup or scene change",
+          "[device-rack][plugin-xy]")
+{
+    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::SendB3, base::FxSlot::Master2);
+    const auto index = static_cast<int>(slot);
+    FxRig rig;
+    auto first = withFxPlugin(rig.bus.project(), index, 0, 0, "test.stereo");
+    rig.bus.replaceProject(withFxPlugin(*first, index, 1, 0, "test.stereo"));
+    auto host = rig.host();
+    host->frame(0, 0, 1);
+    PageHost page;
+    page.page.id = "track.rack.xy";
+    page.ui.rackSlot = slot;
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = host.get();
+    ctx.host = &page;
+    app::UiRouter router;
+    page.source = &router.values();
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+    const auto target = pad.bind(index, page.ui.trackScope());
+    REQUIRE(pad.assign(target, 0, 42));
+    auto* a = host->fx().node(0, domain::fxEngineSlot(index, 0));
+    auto* b = host->fx().node(1, domain::fxEngineSlot(index, 0));
+    REQUIRE(a);
+    REQUIRE(b);
+    pad.touchPad(target, 0, 0.2f, 0);
+    page.ui.selectedTrack = 4;
+    pad.touchPad(target, 1, 0.4f, 0);
+    REQUIRE(a->instance().value(42) == 40);
+    SECTION("a modal opened and closed before the next frame")
+    {
+        ++page.ui.popupSerial;
+        pad.touchPad(target, 2, 0.8f, 0);
+        CHECK(a->instance().value(42) == 40);
+        pad.touchPad(target, 0, 0.6f, 0);
+        pad.touchPad(target, 2, 0.7f, 0);
+        CHECK(a->instance().value(42) == 70);
+    }
+    SECTION("a scene switch leaves the identically addressed plug-in alone")
+    {
+        page.ui.scene = 2;
+        router.frame(30);
+        pad.touchPad(target, 2, 0.8f, 0);
+        CHECK(a->instance().value(42) == 40);
+        CHECK(b->instance().value(42) == 25);
+        const auto next = pad.bind(index, page.ui.trackScope());
+        REQUIRE(pad.assign(next, 1, 42));
+        pad.touchPad(next, 0, 0, 0.3f);
+        pad.touchPad(next, 2, 0, 0.6f);
+        CHECK(a->instance().value(42) == 40);
+        CHECK(b->instance().value(42) == 60);
+    }
+}
+
+TEST_CASE("reordered copies of a plug-in keep separate XY mappings and sounds on a cold reopen",
+          "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    for (bool reopen : {false, true})
+    {
+        app::Document document({.dataDir = rig.dir, .resume = false, .autosave = false});
+        auto& bus = document.bus();
+        if (reopen)
+            REQUIRE(document.open(rig.bundle));
+        else
+            for (int slot : {0, 1})
+                REQUIRE(domain::selectFxPlugin(bus, slot, 0, 0, "test.stereo", "Gain", {}));
+        auto options = rig.options();
+        if (reopen)
+            options.sessionFolder = (rig.dir / "new-session").string();
+        app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100, bus,
+                             [&] { return document.bundle(); }, std::move(options));
+        host.attach(document);
+        app::AppContext ctx;
+        ctx.bus = &bus;
+        ctx.plugins = &host;
+        app::UiRouter router;
+        app::track::Shared shared(ctx);
+        app::track::registerEffects(router, shared);
+        host.frame(0, 0, -1);
+        auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+        for (int slot : {0, 1})
+        {
+            CAPTURE(reopen, slot);
+            const auto target = pad.bind(slot, 0);
+            REQUIRE(pad.choices(target).size() == 1);
+            const auto id = pad.choices(target).front().id;
+            if (! reopen)
+            {
+                REQUIRE(pad.assign(target, slot, id));
+                pad.touchPad(target, 0, 0.15f, 0.85f);
+                pad.touchPad(target, 2, 0.31f, 0.79f);
+            }
+            const auto state = pad.read(target);
+            CHECK(state.axes[slot].id == id);
+            CHECK(state.axes[1 - slot].id == UINT32_MAX);
+            CHECK(host.fx().node(0, domain::fxEngineSlot(slot, 0))->instance().value(id) == (slot == 0 ? 31 : 79));
+        }
+        if (! reopen)
+        {
+            REQUIRE(domain::moveFxDevice(bus, 0, 0, 1, -1));
+            REQUIRE(document.saveAs(rig.bundle));
+        }
+        const auto& order = bus.project().scenes[0].tracks[0].insertOrder;
+        CHECK(order[0] == 1);
+        CHECK(order[1] == 0);
+        host.detach(document);
+    }
+}
+
+TEST_CASE("Plugin XY: saving immediately after a preset undo keeps the restored sound", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    const plugin::clap::StateStore session(rig.options().sessionFolder);
+    const auto before = session.put(std::array{std::byte{31}});
+    const auto after = session.put(std::array{std::byte{72}});
+    REQUIRE(before);
+    REQUIRE(after);
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo", before.value()));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, rig.options());
+    REQUIRE(domain::setFxPluginState(rig.bus, 0, 0, 0, after.value()));
+    host.frame(0, 0, -1);
+    auto* controls = host.fx().controls(0, 0);
+    REQUIRE(controls);
+    controls->movePad({42, CLAP_INVALID_ID}, {91, 0});
+    controls->releasePad();
+    REQUIRE(rig.bus.undo());
+    REQUIRE(rig.fx(0, 0, 0).plugin.state == before.value());
+    REQUIRE(host.saveFor(rig.bundle));
+    CHECK(rig.fx(0, 0, 0).plugin.state == before.value());
+}
+
+TEST_CASE("Plugin XY delivers its release point after the audio edit queue fills", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo"));
+    auto options = rig.options();
+    options.presetsFolder = (rig.dir / "presets").string();
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, std::move(options));
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = &host;
+    app::UiRouter router;
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    host.frame(0, 0, -1);
+    auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+    const auto target = pad.bind(0, 0);
+    REQUIRE(pad.assign(target, 0, 42));
+    auto& inst = host.fx().node(0, 0)->instance();
+    for (bool pressWhileFull : {false, true})
+    {
+        if (! pressWhileFull)
+            pad.touchPad(target, 0, 0.2f, 0);
+        int queued = 0;
+        while (queued < 2048 && inst.edit(42, 40))
+            ++queued;
+        REQUIRE(queued > 0);
+        REQUIRE(queued < 2048);
+        REQUIRE_FALSE(inst.edit(42, 47));
+        CHECK(inst.value(42) == 40);
+        if (pressWhileFull)
+            pad.touchPad(target, 0, 0.2f, 0);
+        pad.touchPad(target, 1, 0.75f, 0);
+        pad.touchPad(target, 2, 0.91f, 0);
+        // Both the slot snapshot and the PRESETS browser must take the finger's final value before the next block.
+        auto presetSlot = host.presetFxSlot(0, 0, 0);
+        REQUIRE(presetSlot);
+        auto saved = host.presets().save(*presetSlot, "XY Release", true);
+        REQUIRE(saved);
+        REQUIRE(saved.value());
+        const auto preset = host.presets().users().read("test.stereo", "XY Release");
+        REQUIRE(preset);
+        CHECK(preset.value().bytes == std::vector<std::byte>{std::byte{91}});
+        const auto snapshot = host.fx().state(0, 0);
+        REQUIRE(snapshot);
+        CHECK(snapshot.value() == std::vector<std::byte>{std::byte{91}});
+        rig.block();
+        host.frame(100, 0, -1);
+        router.frame(100);
+        rig.block();
+        std::vector<double> values;
+        inst.pluginValues(values);
+        REQUIRE(values.size() == 1);
+        CHECK(values[0] == 91);
+    }
+
+    // Loading another preset takes an undo snapshot through the same user-facing path.
+    int queued = 0;
+    while (queued < 2048 && inst.edit(42, 32))
+        ++queued;
+    REQUIRE(queued > 0);
+    REQUIRE(queued < 2048);
+    pad.touchPad(target, 0, 0.83f, 0);
+    pad.touchPad(target, 2, 0.83f, 0);
+    auto slot = host.presetFxSlot(0, 0, 0);
+    REQUIRE(slot);
+    app::PluginPresets::Entry init;
+    init.kind = app::PluginPresets::Entry::Kind::Init;
+    REQUIRE(host.presets().load(*slot, init));
+    REQUIRE(rig.bus.undo());
+    const plugin::clap::StateStore session(rig.options().sessionFolder);
+    const auto restored = session.get(rig.fx(0, 0, 0).plugin.state);
+    REQUIRE(restored);
+    CHECK(restored.value() == std::vector<std::byte>{std::byte{83}});
+}
+
+TEST_CASE("Plugin XY retains the LV2 control when a bundle renumbers its ports", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "lv2:urn:hdslave:test:gain"));
+    for (bool reindexed : {false, true})
+    {
+        auto opts = rig.options();
+        const fs::path original = LV2_FIXTURE_DIR;
+        const auto bundle = reindexed ? original.parent_path() / "reindexed.lv2" : original;
+        opts.lv2Paths = {bundle.string()};
+        app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                             [&] { return rig.bundle; }, std::move(opts));
+        app::AppContext ctx;
+        ctx.bus = &rig.bus;
+        ctx.plugins = &host;
+        app::UiRouter router;
+        app::track::Shared shared(ctx);
+        app::track::registerEffects(router, shared);
+        host.frame(0, 0, -1);
+        auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+        const auto target = pad.bind(0, 0);
+        REQUIRE(pad.choices(target).size() == 1);
+        const auto id = pad.choices(target).front().id;
+        REQUIRE(id == (reindexed ? 5u : 4u));
+        if (! reindexed)
+            REQUIRE(pad.assign(target, 0, id));
+        REQUIRE(pad.read(target).axes[0].name == "Gain");
+        CHECK(pad.read(target).axes[0].id == id);
+        CHECK_FALSE(pad.assign(target, 1, id));
+        pad.touchPad(target, 0, 0.875f, 0);
+        pad.touchPad(target, 2, 0.875f, 0);
+        CHECK(host.fx().node(0, 0)->instance().value(id) == 0.875);
+        if (reindexed)
+        {
+            REQUIRE(pad.assign(target, 0, UINT32_MAX));
+            CHECK(rig.fx(0, 0, 0).plugin.xySymbols.empty());
+            REQUIRE(rig.bus.undo());
+            CHECK(pad.read(target).axes[0].id == id);
+            REQUIRE(domain::assignFxPluginAxis(rig.bus, 0, 0, 0, 0, id, "removed_gain"));
+            CHECK(pad.read(target).axes[0].unavailable);
+            CHECK(pad.read(target).axes[0].id == UINT32_MAX);
+            pad.touchPad(target, 0, 0.1f, 0);
+            pad.touchPad(target, 2, 0.1f, 0);
+            CHECK(host.fx().node(0, 0)->instance().value(id) == 0.875);
+            REQUIRE(pad.assign(target, 1, id));
+            CHECK(pad.read(target).axes[1].id == id);
+        }
+    }
+}
+
 TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, renders, takes its input, closes when no "
           "effect page shows it")
 {
@@ -940,18 +1295,22 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     REQUIRE(probe != nullptr);
     const int opens = probe->screenOpens, closes = probe->screenCloses, touches = probe->screenTouches;
     rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.mono")); // FX1 of track 1
-    auto host = rig.host();
+    float audioLoad = 0.0f;
+    auto options = rig.options();
+    options.audioLoad = [&audioLoad] { return audioLoad; };
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
     PageHost page;
     app::AppContext ctx;
     ctx.bus = &rig.bus;
-    ctx.plugins = host.get();
+    ctx.plugins = &host;
     ctx.host = &page;
     app::UiRouter router;
     page.source = &router.values();
     app::track::Shared shared(ctx);
     app::track::registerEffects(router, shared);
-    host->frame(0, 0, -1);
-    REQUIRE(host->fx().live(0, 0));
+    host.frame(0, 0, -1);
+    REQUIRE(host.fx().live(0, 0));
 
     const auto* panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     REQUIRE(panel != nullptr);
@@ -1002,8 +1361,34 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK(probe->screenRenders == renders + 1);
     ctx.power = nullptr;
 
+    page.page.id = "track.rack";
+    page.ui.rackSlot = base::FxSlot::Fx1;
+    router.frame(185);
+    panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
+    REQUIRE(panel->slots[0].editor);
+    slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
+    CHECK(slots->slots[0].columns[5] == "fx1.plugin.mix");
+    // Keep the chain responsive to the audio budget while the inline panel animates.
+    audioLoad = 0.8f;
+    REQUIRE(router.command({"fx.plugin.selector", 0, 1, 0}));
+    router.frame(213);
+    router.frame(279);
+    CHECK(probe->screenRenders == renders + 1);
+    router.frame(280);
+    CHECK(probe->screenRenders == renders + 2);
+    audioLoad = 0.79f;
+    REQUIRE(router.command({"fx.plugin.selector", 0, 1, 0}));
+    router.frame(313);
+    CHECK(probe->screenRenders == renders + 3);
+
+    page.page.id = "track.rack.editor";
+    router.frame(320);
+    slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
+    CHECK(slots->slots[0].columns[5] == "fx1.plugin.c6");
+    CHECK(probe->screenOpens == opens + 1);
+    CHECK(probe->screenCloses == closes);
     page.page.id = "track.fx2"; // leaving FX1 closes its editor even on another effect page
-    router.frame(200);
+    router.frame(330);
     CHECK(probe->screenCloses == closes + 1);
     panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     CHECK_FALSE(panel->slots[0].editor);
@@ -1015,6 +1400,57 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 0})); // SLOT MIX
     CHECK(probe->screenCloses == closes + 2);
+}
+
+TEST_CASE("rack editor releases the original contact when interrupted", "[device-rack][plugin][editor]")
+{
+    FxRig rig;
+    auto lib = base::os::DynLib::open((rig.clapDir / "effects.clap").string());
+    REQUIRE(lib);
+    auto* probe = lib.value().function<ClapFixtureProbeFn>("clap_fixture_probe")();
+    REQUIRE(probe);
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.mono"));
+    auto host = rig.host();
+    PageHost page;
+    page.page.id = "track.rack";
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = host.get();
+    ctx.host = &page;
+    app::UiRouter router;
+    page.source = &router.values();
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    host->frame(0, 0, -1);
+    REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
+    REQUIRE(router.command({"fx.plugin.touch", 0, 6, 4}));
+    REQUIRE(router.command({"fx.plugin.touch", 1, 16, 14}));
+    const int touches = probe->screenTouches;
+    SECTION("modal or navigation ends the contact on its last pixel")
+    {
+        SECTION("popup between frames") { ++page.ui.popupSerial; }
+        SECTION("same device opened full size") { page.page.id = "track.rack.editor"; }
+        router.frame(20);
+        CHECK(probe->screenTouches == touches + 1);
+        CHECK(probe->touchPhase == 2);
+        CHECK(probe->touchX == 16);
+        CHECK(probe->touchY == 14);
+    }
+    SECTION("a preset put a fresh instance in the same rack slot")
+    {
+        auto slot = host->presetFxSlot(0, 0, 0);
+        REQUIRE(slot);
+        const app::PluginPresets::Entry init{app::PluginPresets::Entry::Kind::Init, "INIT", {}, {}};
+        REQUIRE(host->presets().load(*slot, init));
+        router.frame(20);
+    }
+    const int after = probe->screenTouches;
+    CHECK_FALSE(router.command({"fx.plugin.touch", 1, 42, 20}));
+    CHECK_FALSE(router.command({"fx.plugin.touch", 2, 42, 20}));
+    CHECK(probe->screenTouches == after);
+    REQUIRE(router.command({"fx.plugin.touch", 0, 26, 12}));
+    REQUIRE(router.command({"fx.plugin.touch", 2, 32, 18}));
+    CHECK(probe->screenTouches == after + 2);
 }
 
 TEST_CASE("PluginFx: once SHIFT has a plug-in control of its own, its other knobs keep theirs, turned finely",

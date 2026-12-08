@@ -688,8 +688,6 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
-    if (h.rackFx != nullptr)
-        processBusFx(*h.rackFx, b.mainBus, invalidRack_);
     const StereoBlock* wet = returnActive_ ? &return_ : nullptr;
     if (h.sendBFx != nullptr)
     {

@@ -17,6 +17,7 @@
 #include "engine/fx/FxSlotState.h"
 #include "engine/scene/SceneImage.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/FxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "model/Project.h"
 #include "plugin/clap/StateFiles.h"
@@ -209,6 +210,59 @@ TEST_CASE("fx presets: a user preset saved from FX1 loads into FX2 as one undo s
     CHECK_FALSE(rig.source(kFx2).load(token, 0, why));
     CHECK(why == "Plugin selection changed");
     CHECK(rig.source(kFx2).save(token, "Other", false, why) == Saved::Failed);
+}
+
+TEST_CASE("rack preset lists stay bound to their effect and instance", "[device-rack][presets]")
+{
+    Rig rig;
+    const auto* view = static_cast<const gui::screens::FxPresetsView*>(rig.router->view("fx.presets"));
+    REQUIRE(view);
+    auto& browser = *view->slots[kFx1];
+    std::uint64_t oldToken = 0;
+    std::string why;
+    REQUIRE(domain::selectFxType(rig.bus, kFx1, 0, 0, model::EffectType::InsertDelay));
+    listOf(browser, oldToken);
+
+    SECTION("a new document contains the same built-in effect")
+    {
+        rig.bus.replaceProject(std::make_unique<model::Project>(rig.bus.project()));
+        CHECK(browser.save(oldToken, "Stale", false, why) == Saved::Failed);
+        why.clear();
+        CHECK_FALSE(browser.load(oldToken, 0, why));
+        CHECK(rig.fx(kFx1).preset.name.empty());
+    }
+    SECTION("an older built-in list cannot act on plug-in presets")
+    {
+        REQUIRE(domain::selectFxPlugin(rig.bus, kFx1, 0, 0, "test.stereo", "Gain", ""));
+        rig.settle();
+        std::uint64_t current = 0;
+        listOf(browser, current);
+        CHECK(current != oldToken);
+        CHECK(browser.save(oldToken, "Stale", false, why) == Saved::Failed);
+        CHECK_FALSE(rig.host->presets().users().exists("test.stereo", "Stale"));
+        REQUIRE(browser.save(current, "Current", false, why) == Saved::Done);
+        const auto items = listOf(browser, current);
+        const int item = indexOf(items, "Current");
+        REQUIRE(item >= 0);
+        why.clear();
+        CHECK_FALSE(browser.load(oldToken, item, why));
+        CHECK(browser.rename(oldToken, item, "Wrong", why) == Saved::Failed);
+        CHECK_FALSE(browser.remove(oldToken, item, why));
+        REQUIRE(rig.host->presets().users().exists("test.stereo", "Current"));
+        REQUIRE(browser.load(current, item, why));
+    }
+    SECTION("removing and restoring the same plug-in invalidates its old list")
+    {
+        REQUIRE(domain::selectFxPlugin(rig.bus, kFx1, 0, 0, "test.stereo", "Gain", ""));
+        rig.settle();
+        listOf(browser, oldToken);
+        REQUIRE(domain::selectFxType(rig.bus, kFx1, 0, 0, model::EffectType::Off));
+        rig.settle();
+        REQUIRE(rig.bus.undo());
+        rig.settle();
+        CHECK(browser.save(oldToken, "Stale", false, why) == Saved::Failed);
+        CHECK_FALSE(rig.host->presets().users().exists("test.stereo", "Stale"));
+    }
 }
 
 TEST_CASE("fx presets: an open EDITOR stays open across a preset load (on the new instance)",

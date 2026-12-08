@@ -49,6 +49,8 @@ public:
     virtual ~PresetSlot() = default;
     // The live instance (null: nothing runs there).
     virtual plugin::clap::Instance* instance() = 0;
+    // Includes pending controls owned by this slot, for SAVE PRESET and the undo of a preset load.
+    virtual base::Result<std::vector<std::byte>> captureState();
     // The bundled preset the project says the slot's state came from (clap::presetRef form; "" = none).
     virtual std::string presetRef() const = 0;
     // The preset the project says the slot names (model::PresetMark), and its state's content id ("" = defaults).

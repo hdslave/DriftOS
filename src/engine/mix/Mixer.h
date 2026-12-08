@@ -46,7 +46,6 @@ struct Hooks // null = no FX; the FX slot bank installs them (virtual per block 
     BusInsert* masterFx = nullptr;             // null = pass-through
     BusInsert* xyFx = nullptr;                 // XY FX (freesp16): after return + monitor, before the fader
     Xfader* xfader = nullptr;            // XFADER (freesp16): per track after its insert, before its fader
-    BusInsert* rackFx = nullptr;         // scene rack's stereo main mix before MASTER
     BusInsert* sendBFx = nullptr;        // second send return, after the tracks' faders
 };
 
@@ -218,7 +217,6 @@ public:
     }
     std::uint64_t invalidSendSamples() const noexcept { return invalidSend_; }
     std::uint64_t invalidSendBSamples() const noexcept { return invalidSendB_; }
-    std::uint64_t invalidRackSamples() const noexcept { return invalidRack_; }
     std::uint64_t invalidMasterSamples() const noexcept { return invalidMaster_; }
     const auto& invalidSamples() const noexcept { return invalidSamples_; }
 
@@ -304,7 +302,7 @@ private:
     bool trimInMaster_ = true;               // false = the output stage trims
 
     std::array<std::uint64_t, kTracks> invalidSamples_{};
-    std::uint64_t invalidSend_ = 0, invalidSendB_ = 0, invalidRack_ = 0, invalidMaster_ = 0;
+    std::uint64_t invalidSend_ = 0, invalidSendB_ = 0, invalidMaster_ = 0;
     MeterBlock meters_ {};
     std::array<TrackResult, kTracks> result_ {};
     alignas(16) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)

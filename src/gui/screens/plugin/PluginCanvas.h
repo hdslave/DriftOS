@@ -17,9 +17,9 @@ constexpr RectF rect(int width, int height) noexcept
             static_cast<float>(height) * touch::kToCanvas};
 }
 
-inline int pixel(float point, float origin, int size) noexcept
+inline int pixel(float point, float origin, int size, float scale = touch::kToCanvas) noexcept
 {
     // Touch coordinates have made a round trip through logical pixels.
-    return std::clamp(static_cast<int>(std::floor((point - origin) / touch::kToCanvas + 1e-3f)), 0, size - 1);
+    return std::clamp(static_cast<int>(std::floor((point - origin) / scale + 1e-3f)), 0, size - 1);
 }
 } // namespace gui::screens::pluginCanvas

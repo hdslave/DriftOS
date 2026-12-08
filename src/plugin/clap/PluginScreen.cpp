@@ -65,6 +65,7 @@ void PluginScreen::close()
 {
     if (! open_)
         return;
+    releaseTouch();
     open_ = false;
     if (v1_ != nullptr)
     {
@@ -149,9 +150,30 @@ std::span<const sixteen_screen_rect_t> PluginScreen::frame(std::uint32_t nowMs, 
 
 bool PluginScreen::touch(std::int32_t phase, std::int32_t x, std::int32_t y)
 {
-    if (open_ && v1_ != nullptr)
+    if (! open_ || (phase != SIXTEEN_TOUCH_DOWN && ! touchHeld_))
+        return false;
+    if (phase == SIXTEEN_TOUCH_DOWN)
+        releaseTouch();
+    touchHeld_ = phase != SIXTEEN_TOUCH_UP;
+    touchX_ = x;
+    touchY_ = y;
+    return sendTouch(phase, x, y);
+}
+
+void PluginScreen::releaseTouch()
+{
+    if (touchHeld_)
+    {
+        touchHeld_ = false;
+        sendTouch(SIXTEEN_TOUCH_UP, touchX_, touchY_);
+    }
+}
+
+bool PluginScreen::sendTouch(std::int32_t phase, std::int32_t x, std::int32_t y)
+{
+    if (v1_ != nullptr)
         return v1_->touch != nullptr && inputV1([&] { return v1_->touch(inst_.plugin(), phase, x, y); });
-    if (! open_ || ext_->struct_size < offsetof(sixteen_plugin_screen_t, touch) + sizeof(ext_->touch) ||
+    if (ext_->struct_size < offsetof(sixteen_plugin_screen_t, touch) + sizeof(ext_->touch) ||
         ext_->touch == nullptr)
         return false;
     const bool used = ext_->touch(inst_.plugin(), phase, x, y);

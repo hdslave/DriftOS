@@ -46,7 +46,7 @@ float alphaOf(const DrawCmd& c)
     return static_cast<float>(c.argb >> 24) / 255.0f;
 }
 
-// The TRACK MENU on track 1 (SAMPLE: PLAYBACK, AMP ENVELOPE, FX1 …) with `effect` in FX1, its first two knobs at
+// The TRACK MENU on sample track 1 with `effect` in FX1, its first two knobs at
 // their top (CHORUS: the fastest RATE, the widest WIDTH).
 struct Menu
 {
@@ -70,18 +70,18 @@ struct Menu
         REQUIRE(fx.shell->open("track.menu"));
         fx.settle();
     }
-    // The frame at `nowMs`: the commands inside the FX1 card (its full or compact width).
+    // The frame at `nowMs`: the commands inside the first device chip.
     std::vector<DrawCmd> card(double nowMs)
     {
         fx.now = nowMs;
         fx.dl.clear();
         fx.shell->frame(fx.dl, nowMs);
-        const auto wide = gui::ModuleCard::rect(2, false), compact = gui::ModuleCard::rect(2, true);
-        const float x0 = std::min(wide.x, compact.x), x1 = std::max(wide.x + wide.w, compact.x + compact.w);
+        const auto fx1 = gui::ModuleCard::rect(2, true);
+        const gui::RectF chip {fx1.x + 8, fx1.y + 42, 112, 96};
         std::vector<DrawCmd> out;
         for (const auto& c : fx.dl.commands())
-            if (c.op != DrawCmd::Op::Text && c.rect.x >= x0 && c.rect.x < x1 && c.rect.y >= wide.y &&
-                c.rect.y < wide.y + wide.h)
+            if (c.op != DrawCmd::Op::Text && c.rect.x >= chip.x && c.rect.x < chip.right() && c.rect.y >= chip.y &&
+                c.rect.y < chip.bottom())
                 out.push_back(c);
         return out;
     }

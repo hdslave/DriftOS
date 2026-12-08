@@ -70,6 +70,7 @@ class CommandBus;
 }
 namespace model
 {
+struct EffectSlot;
 struct Project;
 }
 namespace engine::bridge
@@ -138,6 +139,8 @@ public:
     // the turns since the last autosave, recorded in the project without an undo step, so the step that replaces it
     // brings them back. (A TRACK TYPE or FX type change does the same by itself: the slot keeps its plug-in.)
     void keepTrackState(int scene, int track);
+    // True while the live effect still matches the current document and its requested sound.
+    bool currentFx(int scene, int slot, int track) const;
     void keepFxState(int scene, int slot, int track); // FxSlot order: FX1, FX2, SEND, MASTER
     // Tracks `a` and `b` of `scene` exchanged lanes (EngineSync's exchange hook): their mounted plug-ins, instrument and
     // FX1 / FX2 effects, move with them (PluginTracks::exchange, PluginFxSlots::exchange), so the next reconcile finds
@@ -146,6 +149,7 @@ public:
 
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
     base::Result<void> checkSelection(int scene, bool replacing) const;
+    bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
     void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
@@ -172,6 +176,7 @@ private:
         std::uint64_t scan = 0;
         bool bypass = false; // the BYPASS the slot has (a change alone does not mount again)
         std::string preset;  // the preset reference it has (a change alone mounts again only without a state)
+        bool matchesFx(const model::EffectSlot& fx) const;
     };
     class TrackSlot;
     class FxSlot;

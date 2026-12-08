@@ -214,7 +214,7 @@ TEST_CASE("mixer.transparency: volume 100, pan 0, no FX, default master is bit-t
     CHECK_FALSE(rig.m().sendReturnActive());
 }
 
-TEST_CASE("rack devices affect the stereo mix and send B takes the post-fader signal", "[mixer][device-rack]")
+TEST_CASE("both post-fader sends mix with the dry signal before or after master FX", "[mixer][device-rack]")
 {
     const bool useSendA = GENERATE(false, true);
     mixertest::Rig rig;
@@ -222,8 +222,7 @@ TEST_CASE("rack devices affect the stereo mix and send B takes the post-fader si
     p.sendB = 127;
     rig.m().setStrip(0, 0, p, 0);
     rig.m().prepare(44100.0, kN);
-    Scale rack(0.5f), send(0.5f), sendA(0.5f), master(0.5f);
-    rig.hooks.rackFx = &rack;
+    Scale send(0.5f), sendA(0.5f), master(0.5f);
     rig.hooks.sendBFx = &send;
     rig.hooks.sendFx = useSendA ? &sendA : nullptr;
     rig.hooks.masterFx = &master;
@@ -231,7 +230,7 @@ TEST_CASE("rack devices affect the stereo mix and send B takes the post-fader si
     rig.dc(1u, 0.25f);
     CHECK(rig.b->track[0].l[0] == 0.25f); // also the separate output's signal
     const float wet = useSendA ? 0.25f : 0.125f;
-    CHECK(rig.b->master.l[0] == Catch::Approx(0.0625f + wet));
+    CHECK(rig.b->master.l[0] == Catch::Approx(0.125f + wet));
     constexpr int fadeFrames = static_cast<int>(base::kEngineRate / 100);
     rig.m().setGlobal(GlobalParam::SendIntoMaster, 1, 7);
     for (int block = 0; block < 8; ++block)
@@ -241,37 +240,34 @@ TEST_CASE("rack devices affect the stereo mix and send B takes the post-fader si
         for (int i = 0; i < kN; ++i)
         {
             const float serial = std::clamp(static_cast<float>(block * kN + i - 7) / fadeFrames, 0.0f, 1.0f);
-            CHECK(rig.b->master.l[i] == Catch::Approx(0.0625f + wet * (1.0f - 0.5f * serial)).margin(2e-6));
+            CHECK(rig.b->master.l[i] == Catch::Approx(0.125f + wet * (1.0f - 0.5f * serial)).margin(2e-6));
         }
     }
 }
 
-TEST_CASE("rack and send B faults preserve the other routes", "[mixer][device-rack]")
+TEST_CASE("a fault on either send preserves the dry mix and the other return", "[mixer][device-rack]")
 {
     struct Fault final : engine::mix::BusInsert
     {
         int frame = 0;
         void process(float* left, float*) noexcept override { left[frame] = std::numeric_limits<float>::infinity(); }
-    } rack, sendB;
-    rack.frame = 4;
+    } sendA, sendB;
+    sendA.frame = 4;
     sendB.frame = 5;
     mixertest::Rig rig;
     auto p = strip(100, 0, 127);
     p.sendB = 127;
     rig.m().setStrip(0, 0, p, 0);
     rig.m().prepare(base::kEngineRate, kN);
-    Scale sendA(1.0f);
     rig.hooks.sendFx = &sendA;
-    rig.hooks.rackFx = &rack;
     rig.hooks.sendBFx = &sendB;
     rig.dc(1u, 0.25f);
     rig.dc(1u, 0.25f);
-    CHECK(rig.b->master.l[4] == Catch::Approx(0.5f)); // both returns survive the rack fault
+    CHECK(rig.b->master.l[4] == Catch::Approx(0.5f)); // dry and send B survive the send A fault
     CHECK(rig.b->master.l[5] == Catch::Approx(0.5f)); // dry and send A survive the send B fault
     CHECK(rig.b->master.r[5] == Catch::Approx(0.75f));
-    CHECK(rig.m().invalidRackSamples() == 2);
     CHECK(rig.m().invalidSendBSamples() == 2);
-    CHECK(rig.m().invalidSendSamples() == 0);
+    CHECK(rig.m().invalidSendSamples() == 2);
     CHECK(rig.m().invalidMasterSamples() == 0);
 }
 

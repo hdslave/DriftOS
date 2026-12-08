@@ -70,6 +70,7 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
             return made.error();
         inst->plugin_ = made.value().plugin;
         inst->receivesTransport_ = made.value().receivesTransport;
+        inst->lv2Description_ = made.value().description;
         desc = inst->plugin_->desc;
     }
     else
@@ -657,9 +658,14 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         v = std::clamp(v, p.minValue, p.maxValue);
         if (p.stepped())
             v = std::round(v);
+    }
+    if (activated_ && ! toAudio_.push({kind, id, v}))
+        return false;
+    if (kind == OutputEvents::Param::Value)
+    {
         values_[it->second] = v;
         ++paramsSerial_;
-        dirty_.store(true, std::memory_order_release); // the plug-in's state changes with it
+        dirty_.store(true, std::memory_order_release);
     }
     if (! activated_)
     {
@@ -673,8 +679,6 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         }
         return true;
     }
-    if (! toAudio_.push({kind, id, v}))
-        return false;
     ++queued_;
     if (kind == OutputEvents::Param::Value)
     {
@@ -776,11 +780,12 @@ base::Result<std::vector<std::byte>> Instance::saveState()
     return saveClapState(delivered);
 }
 
-base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t waitMs)
+base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t waitMs,
+                                                              std::span<const ParamValue> finalValues)
 {
     checkMain("state.save");
     if (stateExt_ == nullptr)
-        return saveParamsState();
+        return saveParamsState(finalValues);
     // The audio thread takes queued edits at its next block: wait for it while it can (active and attached).
     const std::uint64_t target = queued_;
     if (activated_ && delivered_.load(std::memory_order_acquire) != target &&
@@ -792,12 +797,13 @@ base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t wa
     }
     std::uint64_t delivered = 0;
     auto live = saveClapState(delivered);
-    if (! live || delivered == target)
+    if (! live || (delivered == target && finalValues.empty()))
         return live;
-    return saveThroughCopy(live.value(), delivered);
+    return saveThroughCopy(live.value(), delivered, finalValues);
 }
 
-base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered)
+base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered,
+                                                            std::span<const ParamValue> finalValues)
 {
     // A temporary inactive instance: the live state, then every value queued after the first `delivered` events (an
     // edit delivered while the live state was saved is applied again: the same absolute value), then its state. The
@@ -819,6 +825,9 @@ base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const s
     for (const auto& q : undelivered_)
         if (q.seq > delivered)
             c.queueParam(OutputEvents::Param::Value, q.id, q.value); // inactive: a main-thread flush
+    for (const auto& v : finalValues)
+        if (! c.edit(v.id, v.value))
+            return base::Result<std::vector<std::byte>>::failure("Could not save the pending parameter", info_.id);
     std::uint64_t ignored = 0;
     return c.saveClapState(ignored);
 }
@@ -885,7 +894,7 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     return {};
 }
 
-base::Result<std::vector<std::byte>> Instance::saveParamsState()
+base::Result<std::vector<std::byte>> Instance::saveParamsState(std::span<const ParamValue> finalValues)
 {
     using R = base::Result<std::vector<std::byte>>;
     // Only a plug-in that can take the values back (flush) is given a params-v1 state, as in PR #16.
@@ -896,6 +905,9 @@ base::Result<std::vector<std::byte>> Instance::saveParamsState()
     for (std::size_t k = 0; k < params_.size(); ++k)
         if (! params_[k].readOnly())
             values.push_back({params_[k].id, values_[k]}); // the cache: host edits not yet processed included
+    for (const auto& v : finalValues)
+        if (auto it = std::ranges::find(values, v.id, &ParamValue::id); it != values.end())
+            it->value = v.value;
     const std::string text = encodeParamsState(values);
     const auto* b = reinterpret_cast<const std::byte*>(text.data());
     clearDirty();

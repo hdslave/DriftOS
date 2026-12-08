@@ -247,7 +247,7 @@ private:
 
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
-    static constexpr int kBusHooks = 4; // SEND A, MASTER, RACK, SEND B
+    static constexpr int kBusHooks = 3; // SEND A, MASTER, SEND B
     std::array<Hook, base::kTracks + kBusHooks> hooks_{};
     bool busIdle(std::span<const base::FxSlot> addresses) const noexcept
     {

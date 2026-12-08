@@ -55,7 +55,9 @@ GridRequest request(ScreenHost& h, FxSlot slot)
     const int track = h.state().selectedTrack;
     char note[48];
     const auto tab = slotTab(slot);
-    if (isInsert(slot))
+    if (h.current().id == "track.rack" && isInsert(slot))
+        std::snprintf(note, sizeof note, "DEVICE CHAIN · TRACK %d", track);
+    else if (isInsert(slot))
         std::snprintf(note, sizeof note, "%.*s \xC2\xB7 TRACK %d", static_cast<int>(tab.size()), tab.data(), track);
     else
         std::snprintf(note, sizeof note, "%.*s", static_cast<int>(tab.size()), tab.data());
@@ -111,6 +113,8 @@ GridRequest request(ScreenHost& h, FxSlot slot)
 FxSlot shownSlot(ScreenHost& h)
 {
     const auto id = h.current().id;
+    if (id == "track.rack" || id == "track.rack.editor")
+        return h.state().rackSlot;
     if (id == "mixer.busFx")
         if (const auto* mixer = h.viewAs<screens::MixerView>("mixer"))
             return mixer->busPage != 0 ? FxSlot::Master : FxSlot::Send;

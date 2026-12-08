@@ -135,6 +135,38 @@ TEST_CASE("model codec: a PLUGIN FX slot's plug-in round-trips (EffectSlot tag 9
     const auto slot = toCbor(fx);
     REQUIRE(slot.find(9) != nullptr);
     CHECK(slot.find(9)->find(4)->asText() == "sha256:0123");
+    CHECK(slot.find(9)->find(7) == nullptr); // an older project has no XY assignments
+    CHECK(slot.find(9)->find(8) == nullptr);
+    CHECK(back->scenes[3].tracks[7].insertFx[1].plugin.xyParams == std::array<std::uint32_t, 2>{UINT32_MAX, UINT32_MAX});
+    fx.plugin.xyParams = {0xF1234567u, 0};
+    CHECK(roundTrip(*p, report)->scenes[3].tracks[7].insertFx[1].plugin.xyParams == fx.plugin.xyParams);
+    CHECK(toCbor(fx).find(9)->find(8) == nullptr);
+    fx.plugin.id = "lv2:urn:example:gain";
+    fx.plugin.xyParams = {UINT32_MAX, 4};
+    fx.plugin.xySymbols = {"", "gain"};
+    const auto lv2 = roundTrip(*p, report);
+    CHECK(lv2->scenes[3].tracks[7].insertFx[1] == fx);
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("old native scenes keep their rack, send and master fields at their original tags", "[services][codec][device-rack]")
+{
+    using model::EffectType;
+    const auto device = [](int index, EffectType type) -> cbor::Value {
+        return cbor::Map{{index, cbor::Map{{1, static_cast<int>(type)}}}};
+    };
+    const cbor::Value saved = cbor::Map{
+        {12, device(2, EffectType::Distortion)}, {13, device(0, EffectType::Chorus)},
+        {14, device(2, EffectType::Compressor)}, {15, device(4, EffectType::Flanger)}};
+    auto scene = std::make_unique<model::Scene>();
+    DecodeReport report;
+    fromCbor(saved, *scene, report);
+    REQUIRE(report.warnings.empty());
+    CHECK(scene->rackFx[2].type == EffectType::Distortion);
+    CHECK(scene->sendFxExtra[0].type == EffectType::Chorus);
+    CHECK(scene->sendBFx[2].type == EffectType::Compressor);
+    CHECK(scene->masterFxExtra[4].type == EffectType::Flanger);
+    CHECK(cbor::encode(toCbor(*scene)) == cbor::encode(saved));
 }
 
 TEST_CASE("model codec: a PLUGIN FX slot's preset reference round-trips (PluginFx tag 5), left out when empty",

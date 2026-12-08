@@ -1067,6 +1067,27 @@ TEST_CASE("Tristan MIDI mixer preserves unset values, signed pan and disabled CC
     CHECK(restored->scenes[0].tracks[0].midi.mixCc == tracks[0].midi.mixCc);
 }
 
+TEST_CASE("stock sidecars keep old rack data separate from both sends and master", "[services][sp16x][device-rack]")
+{
+    auto source = model::newProject();
+    auto& scene = source->scenes[0];
+    scene.rackFx[2].type = model::EffectType::Distortion;
+    scene.rackFx[2].params[3] = 0.625;
+    scene.sendFxExtra[0].type = model::EffectType::Chorus;
+    scene.sendBFx[2].type = model::EffectType::Compressor;
+    scene.masterFxExtra[4].type = model::EffectType::Flanger;
+    auto stock = exportOf(*source, nullptr);
+    auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    const auto& restored = project->scenes[0];
+    CHECK(restored.rackFx == scene.rackFx);
+    CHECK(restored.sendFxExtra == scene.sendFxExtra);
+    CHECK(restored.sendBFx == scene.sendBFx);
+    CHECK(restored.masterFxExtra == scene.masterFxExtra);
+}
+
 TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][interop][sp16x]")
 {
     auto source = model::newProject();

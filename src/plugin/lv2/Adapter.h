@@ -11,10 +11,12 @@
 
 namespace plugin::lv2
 {
+struct Description;
 struct AdaptedPlugin
 {
     const clap_plugin_t* plugin;
     bool receivesTransport;
+    const Description* description; // immutable port metadata, owned by plugin
 };
 
 base::Result<AdaptedPlugin> create(const std::string& bundle, const std::string& id, const clap_host_t& host);

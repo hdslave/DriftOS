@@ -62,7 +62,7 @@ private:
     WhereFn where_;
     gui::PresetSource* plugin_;
     bool pluginList_ = false; // the last list was the plug-in's
-    std::uint64_t token_ = 0;
+    std::uint64_t token_ = 0, project_ = 0, pluginToken_ = 0;
     int scene_ = 0, track_ = 0;
     std::string family_;
     std::vector<Entry> entries_;

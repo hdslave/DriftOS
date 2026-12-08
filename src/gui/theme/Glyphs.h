@@ -27,6 +27,7 @@ enum class Kind : std::uint8_t
     Caution,
     Error,
     Usb,
+    Plug,
     Project, // context bar slot A icons (frame.md ContextItem)
     Back,
     Tracks, // menu button icons

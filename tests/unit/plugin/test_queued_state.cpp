@@ -10,6 +10,7 @@
 #include "engine/bridge/EngineBridge.h"
 #include "model/Enums.h"
 #include "plugin/clap/StateFiles.h"
+#include "plugin/clap/RemoteControls.h"
 #include "plugin/host/PluginTracks.h"
 
 #include "base/os/DynLib.h"
@@ -137,6 +138,18 @@ TEST_CASE("queued state: a plug-in without clap.state saves the queued turn from
     REQUIRE(st);
     CHECK(std::string(reinterpret_cast<const char*>(st.value().data()), st.value().size()) == "params-v1:[[42, 80]]");
     CHECK_FALSE(h.inst->stateDirty());
+
+    plugin::clap::RemoteControls controls(*h.inst);
+    unsigned count = 0;
+    while (count < 2048 && h.inst->edit(42, 60.0))
+        ++count;
+    REQUIRE(count < 2048);
+    controls.movePad({42, CLAP_INVALID_ID}, {93.0, 0});
+    controls.releasePad();
+    auto saved = controls.saveSettledState();
+    REQUIRE(saved);
+    CHECK(std::string(reinterpret_cast<const char*>(saved.value().data()), saved.value().size()) == "params-v1:[[42, 93]]");
+    CHECK(h.inst->value(42) == 60.0);
 }
 
 TEST_CASE("queued state: a save right after the plug-in changed a value itself has the new value",

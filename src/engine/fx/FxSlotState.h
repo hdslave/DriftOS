@@ -2,7 +2,7 @@
 // sequencer's lock applier passes, and the meter feed the effect panels read. Trivially copyable, fixed size, no
 // engine state: prepared off the audio thread and installed (copy) at a block start.
 //
-// Slot index: each track's three inserts in track order, followed by Send and Master.
+// Slot index: each track's six inserts, then the Send A, Send B and Master devices (see busSlot).
 // Type index: the position in the slot kind's list (fx/EffectRegistryOrder.h engineTypes), −1 = Off.
 // Knob k: the effect's internal index (FX-060, fx::EffectParamDef::k), not the page position.
 #pragma once
@@ -20,7 +20,7 @@ constexpr int kInsertSlots = kInsertUnits * base::kTracks;
 constexpr int kSendSlot = kInsertSlots;
 constexpr int kMasterSlot = kInsertSlots + 1;
 constexpr int kExtraBusFirst = kInsertSlots + 2;
-constexpr int kFxSlots = kExtraBusFirst + base::kFxSlotCount - static_cast<int>(base::FxSlot::Rack1);
+constexpr int kFxSlots = kExtraBusFirst + base::kFxSlotCount - static_cast<int>(base::FxSlot::Send2);
 constexpr int kSlotOptions = 8;
 
 constexpr int busSlot(base::FxSlot slot) noexcept
@@ -29,7 +29,7 @@ constexpr int busSlot(base::FxSlot slot) noexcept
         return kSendSlot;
     if (slot == base::FxSlot::Master)
         return kMasterSlot;
-    return kExtraBusFirst + static_cast<int>(slot) - static_cast<int>(base::FxSlot::Rack1);
+    return kExtraBusFirst + static_cast<int>(slot) - static_cast<int>(base::FxSlot::Send2);
 }
 
 constexpr base::FxSlot busAddress(int slot) noexcept
@@ -38,7 +38,7 @@ constexpr base::FxSlot busAddress(int slot) noexcept
         return base::FxSlot::Send;
     if (slot == kMasterSlot)
         return base::FxSlot::Master;
-    return static_cast<base::FxSlot>(slot - kExtraBusFirst + static_cast<int>(base::FxSlot::Rack1));
+    return static_cast<base::FxSlot>(slot - kExtraBusFirst + static_cast<int>(base::FxSlot::Send2));
 }
 
 constexpr int insertSlot(int track, int unit) noexcept

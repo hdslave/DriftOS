@@ -135,7 +135,13 @@ struct PluginFx
     // as PluginInstrument::preset: a plug-in without a state loads it when mounted.
     std::string preset{};
     PresetMark mark{}; // the preset the state came from, for the screens (any origin, user presets too)
+    std::array<std::uint32_t, 2> xyParams{UINT32_MAX, UINT32_MAX}; // CLAP IDs or the last known LV2 port indices
     Unknown unknown{};
+    std::vector<std::string> xySymbols{}; // LV2 port symbols by axis; empty for native CLAP and older projects
+    std::string_view xySymbol(std::size_t axis) const noexcept
+    {
+        return axis < xySymbols.size() ? std::string_view{xySymbols[axis]} : std::string_view{};
+    }
     friend bool operator==(const PluginFx&, const PluginFx&) = default;
 };
 

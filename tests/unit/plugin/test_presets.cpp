@@ -20,8 +20,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,7 +75,9 @@ std::string fromHex(std::string_view hex)
 std::string readAll(const std::string& path)
 {
     std::ifstream f(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    std::ostringstream contents;
+    contents << f.rdbuf();
+    return contents.str();
 }
 void writeAll(const std::string& path, std::string_view data)
 {

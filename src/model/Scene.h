@@ -39,7 +39,7 @@ struct Scene
     std::array<Pattern, base::kPatterns> patterns;
     EffectSlot sendFx {};
     EffectSlot masterFx {};
-    std::array<EffectSlot, base::kRackFxSlots.size()> rackFx {};
+    std::array<EffectSlot, 4> rackFx {}; // Legacy scene tag 12, retained for project round-trips only.
     std::array<EffectSlot, base::kSendAFxSlots.size() - 1> sendFxExtra {};
     std::array<EffectSlot, base::kSendBFxSlots.size()> sendBFx {};
     std::array<EffectSlot, base::kMasterFxSlots.size() - 1> masterFxExtra {};

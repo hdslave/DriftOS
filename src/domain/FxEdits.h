@@ -45,6 +45,7 @@ struct Project;
 
 namespace domain
 {
+bool placeFxDevice(edit::CommandBus&, int scene, int track, int unit, int destinationUnit);
 bool moveFxDevice(edit::CommandBus&, int scene, int track, int unit, int direction);
 // The fx::kSlot* bit of a slot (FxSlot order).
 std::uint8_t fxSlotBit(int slot) noexcept;
@@ -71,6 +72,9 @@ bool setFxOption(edit::CommandBus&, int slot, int scene, int track, std::string_
 // SELECT EFFECT PLUGIN: `id` "" = NONE (the slot goes Off). False when unchanged (the slot already hosts `id`).
 bool selectFxPlugin(edit::CommandBus&, int slot, int scene, int track, const std::string& id, const std::string& name,
                     const std::string& path);
+// Assign a parameter to X (0) or Y (1). LV2 stores its stable port symbol as well. UINT32_MAX clears the axis.
+bool assignFxPluginAxis(edit::CommandBus&, int slot, int scene, int track, int axis, std::uint32_t id,
+                        std::string_view symbol = {});
 // False when the slot keeps no plug-in, or already holds `stateId` (a slot that holds another type now keeps it too).
 bool recordFxPluginState(edit::CommandBus&, int slot, int scene, int track, const std::string& stateId);
 // `presetRef`: the bundled preset the state came from ("" = none: a user preset, INIT, a state). False when the slot
