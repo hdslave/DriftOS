@@ -10,12 +10,14 @@ TEST_CASE("model: the reflection table covers every struct with unique, stable t
 {
     STATIC_REQUIRE(model::reflectionComplete<model::Project>());
     STATIC_REQUIRE(model::reflectionComplete<model::Track>());
-    STATIC_REQUIRE(model::fieldCount<model::Track>() == 30);
+    STATIC_REQUIRE(model::fieldCount<model::Track>() == 32);
     std::set<std::string_view> names;
     model::forEachField<model::Track>([&](const auto& f) { names.insert(f.name); });
     CHECK(names.size() == model::fieldCount<model::Track>());
     CHECK(names.contains("directOut"));
     CHECK(names.contains("insertFx"));
+    CHECK(names.contains("insertOrder"));
+    CHECK(names.contains("sendB"));
     CHECK(names.contains("masterKeyFollow"));
     CHECK(names.contains("midiFx"));
     CHECK(model::structName<model::Scene>() == "Scene");
