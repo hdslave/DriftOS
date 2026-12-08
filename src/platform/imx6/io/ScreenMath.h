@@ -17,6 +17,15 @@ inline int framebufferPageCount(std::uint32_t height, std::uint32_t virtualHeigh
     return std::min(virtualHeight, rowsInMemory) / 2 >= height ? 2 : 1;
 }
 
+inline bool rgb565FrameFits(std::uint32_t width, std::uint32_t height, std::uint32_t stride,
+                            std::uint32_t allocatedBytes) noexcept
+{
+    constexpr auto pixelBytes = sizeof(std::uint16_t);
+    if (width == 0 || height == 0 || stride % pixelBytes != 0 || width > stride / pixelBytes)
+        return false;
+    return height <= allocatedBytes / stride;
+}
+
 inline void toRgb565(const std::uint32_t* from, std::uint16_t* to, int pixels) noexcept
 {
     for (int i = 0; i < pixels; ++i)

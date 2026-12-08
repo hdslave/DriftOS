@@ -24,6 +24,19 @@ TEST_CASE("The Vivante framebuffer uses only pages that fit the existing mode an
     CHECK(framebufferPageCount(height, 2 * height, 0, 2 * pageBytes, false) == 1);
 }
 
+TEST_CASE("An RGB565 frame fits only in aligned rows backed by framebuffer memory")
+{
+    CHECK(rgb565FrameFits(800, 480, 1600, 768000));
+    CHECK(rgb565FrameFits(800, 480, 1632, 783360));
+    CHECK_FALSE(rgb565FrameFits(800, 480, 1600, 4096));
+    CHECK_FALSE(rgb565FrameFits(800, 480, 1632, 783359));
+    CHECK_FALSE(rgb565FrameFits(800, 480, 1598, 768000));
+    CHECK_FALSE(rgb565FrameFits(800, 480, 1601, 783360));
+    CHECK_FALSE(rgb565FrameFits(800, 480, 0, 768000));
+    CHECK_FALSE(rgb565FrameFits(0, 480, 1600, 768000));
+    CHECK_FALSE(rgb565FrameFits(800, 0, 1600, 768000));
+}
+
 TEST_CASE("XRGB8888 rows convert to RGB565 by dropping the low bits")
 {
     const std::array<std::uint32_t, 5> in {0x00ffffffu, 0x00000000u, 0x00ff0000u, 0x0000ff00u, 0xff0000ffu};

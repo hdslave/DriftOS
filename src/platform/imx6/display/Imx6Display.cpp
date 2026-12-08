@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <vector>
 
 namespace platform::imx6
@@ -60,8 +61,8 @@ FbApi& fbApi()
 class FbSoftSurface final : public hal::RenderSurface
 {
 public:
-    FbSoftSurface(int fd, void* map, std::size_t mapBytes, int strideBytes, hal::Size size)
-        : fd_(fd), map_(static_cast<std::uint16_t*>(map)), mapBytes_(mapBytes), stridePixels_(strideBytes / 2), size_(size),
+    FbSoftSurface(int fd, void* map, std::size_t mapBytes, int stridePixels, hal::Size size)
+        : fd_(fd), map_(static_cast<std::uint16_t*>(map)), mapBytes_(mapBytes), stridePixels_(stridePixels), size_(size),
           pixels_(static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height))
     {
         back_.pixels = pixels_.data();
@@ -239,6 +240,13 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSoft()
         return R::failure("Cannot read the frame buffer's mode", fbDevice_);
     if (var.bits_per_pixel != 16)
         return R::failure("The frame buffer is not RGB565", std::to_string(var.bits_per_pixel) + " bits per pixel");
+    if (! io::rgb565FrameFits(var.xres, var.yres, fix.line_length, fix.smem_len))
+        return R::failure("The frame buffer cannot fit an RGB565 frame", fbDevice_);
+    constexpr auto maxBackBufferWidth = std::numeric_limits<int>::max() / sizeof(std::uint32_t);
+    const auto backBufferPixels = static_cast<std::uint64_t>(var.xres) * var.yres;
+    if (var.xres > maxBackBufferWidth || backBufferPixels > std::vector<std::uint32_t>().max_size())
+        return R::failure("The frame buffer is too large for the software renderer", fbDevice_);
+
     if (var.xoffset != 0 || var.yoffset != 0)
     {
         var.xoffset = 0;
@@ -248,9 +256,10 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSoft()
     void* map = ::mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_, 0);
     if (map == MAP_FAILED)
         return R::failure("Cannot map the frame buffer", fbDevice_);
+    size_ = {static_cast<int>(var.xres), static_cast<int>(var.yres)};
     note_ = "soft RGB565";
     return std::unique_ptr<hal::RenderSurface>(std::make_unique<FbSoftSurface>(
-        fb_, map, fix.smem_len, static_cast<int>(fix.line_length), size_));
+        fb_, map, fix.smem_len, static_cast<int>(fix.line_length / sizeof(std::uint16_t)), size_));
 }
 
 void Imx6Display::setBacklight(float level01)
