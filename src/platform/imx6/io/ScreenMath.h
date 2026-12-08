@@ -1,5 +1,4 @@
-// The unit's screen arithmetic (pure; host-tested): the soft surface's XRGB8888 → RGB565 row conversion and the
-// backlight's raw value for a level.
+// The unit's screen arithmetic (pure; host-tested).
 #pragma once
 
 #include <algorithm>
@@ -8,6 +7,16 @@
 
 namespace platform::imx6::io
 {
+// Request two pages only if they fit in both the current virtual mode and the backing memory.
+inline int framebufferPageCount(std::uint32_t height, std::uint32_t virtualHeight, std::uint32_t stride,
+                                std::uint32_t allocatedBytes, bool singlePageRequested) noexcept
+{
+    if (singlePageRequested || height == 0 || stride == 0)
+        return 1;
+    const auto rowsInMemory = allocatedBytes / stride;
+    return std::min(virtualHeight, rowsInMemory) / 2 >= height ? 2 : 1;
+}
+
 inline void toRgb565(const std::uint32_t* from, std::uint16_t* to, int pixels) noexcept
 {
     for (int i = 0; i < pixels; ++i)

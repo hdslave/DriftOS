@@ -12,9 +12,11 @@
 #include <linux/fb.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +30,7 @@ namespace gl = shared::linux_gl;
 namespace
 {
 constexpr gl::GlDriver kVivanteFb {"vivante-fb", "libGAL-fb.so", "libEGL-fb.so", "libGLESv2-fb.so.2.0.0"};
+constexpr char kPrimaryFb[] = "/dev/fb0";
 
 int readInt(const std::string& path, int fallback)
 {
@@ -102,7 +105,7 @@ private:
 } // namespace
 
 Imx6Display::Imx6Display(const hal::PlatformSettings& settings)
-    : fbDevice_(shared::setting(settings, "fb_device", "/dev/fb0")),
+    : fbDevice_(shared::setting(settings, "fb_device", kPrimaryFb)),
       backlightDir_(shared::setting(settings, "backlight", "/sys/class/backlight/pwm-backlight.1"))
 {
     fb_ = ::open(fbDevice_.c_str(), O_RDWR | O_CLOEXEC);
@@ -167,10 +170,28 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSurface(hal
 base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createGles2()
 {
     using R = base::Result<std::unique_ptr<hal::RenderSurface>>;
-    // Two pages when the frame buffer has room: eglSwapBuffers pans between them instead of copying.
+    if (fb_ < 0)
+        return R::failure("No frame buffer", fbDevice_);
+    if (fbDevice_ != kPrimaryFb)
+    {
+        // Vivante opens index 0 separately. Only accept another path if it refers to the same device.
+        struct stat selected {}, primary {};
+        if (::fstat(fb_, &selected) != 0 || ::stat(kPrimaryFb, &primary) != 0 ||
+            ! S_ISCHR(selected.st_mode) || ! S_ISCHR(primary.st_mode) || selected.st_rdev != primary.st_rdev)
+            return R::failure("Vivante GLES2 requires the primary frame buffer", fbDevice_);
+    }
+    // Pin the page count before loading Vivante so EGL can use the existing framebuffer allocation.
     fb_var_screeninfo var {};
-    if (fb_ >= 0 && ::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0 && var.yres_virtual >= 2 * var.yres)
-        ::setenv("FB_MULTI_BUFFER", "2", 0);
+    fb_fix_screeninfo fix {};
+    int pages = 1;
+    if (::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0 && ::ioctl(fb_, FBIOGET_FSCREENINFO, &fix) == 0)
+    {
+        const char* requested = std::getenv("FB_MULTI_BUFFER");
+        const bool singlePageRequested = requested != nullptr && std::strcmp(requested, "1") == 0;
+        pages = io::framebufferPageCount(var.yres, var.yres_virtual, fix.line_length, fix.smem_len, singlePageRequested);
+    }
+    if (::setenv("FB_MULTI_BUFFER", pages == 2 ? "2" : "1", 1) != 0)
+        return R::failure("Cannot configure the frame buffer for GLES2", std::strerror(errno));
     auto& api = fbApi();
     if (! api.egl.loaded())
     {
@@ -203,7 +224,7 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createGles2()
     target.rgb565 = true;
     auto s = gl::makeEglSurface(target, kVivanteFb);
     if (s)
-        note_ = std::string("GLES2 ") + kVivanteFb.flavour + (std::getenv("FB_MULTI_BUFFER") ? ", 2 pages" : "");
+        note_ = std::string("GLES2 ") + kVivanteFb.flavour + (pages == 2 ? ", 2 pages" : ", 1 page");
     return s;
 }
 

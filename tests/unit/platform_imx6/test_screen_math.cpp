@@ -1,4 +1,4 @@
-// The unit's screen arithmetic: RGB565 conversion of the soft surface and the backlight's raw values.
+// The unit's screen arithmetic and touch calibration.
 #include "platform/imx6/io/ScreenMath.h"
 
 #include <catch_amalgamated.hpp>
@@ -6,6 +6,23 @@
 #include <array>
 
 using namespace platform::imx6::io;
+
+TEST_CASE("The Vivante framebuffer uses only pages that fit the existing mode and allocation")
+{
+    constexpr std::uint32_t height = 480;
+    constexpr std::uint32_t stride = 1600;
+    constexpr auto pageBytes = height * stride;
+    CHECK(framebufferPageCount(height, height, stride, pageBytes, false) == 1);
+    CHECK(framebufferPageCount(height, 2 * height, stride, 2 * pageBytes, false) == 2);
+    CHECK(framebufferPageCount(height, 2 * height, stride, 2 * pageBytes, true) == 1);
+    CHECK(framebufferPageCount(height, height, stride, 2 * pageBytes, false) == 1);
+    CHECK(framebufferPageCount(height, 2 * height, stride, pageBytes, false) == 1);
+    CHECK(framebufferPageCount(height, 2 * height, stride, 2 * pageBytes - 1, false) == 1);
+    CHECK(framebufferPageCount(height, 2 * height, stride + 32, 2 * pageBytes, false) == 1);
+    CHECK(framebufferPageCount(height, 3 * height, stride, 3 * pageBytes, false) == 2);
+    CHECK(framebufferPageCount(0, 2 * height, stride, 2 * pageBytes, false) == 1);
+    CHECK(framebufferPageCount(height, 2 * height, 0, 2 * pageBytes, false) == 1);
+}
 
 TEST_CASE("XRGB8888 rows convert to RGB565 by dropping the low bits")
 {
