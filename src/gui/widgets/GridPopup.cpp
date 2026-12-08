@@ -13,6 +13,14 @@ namespace
 namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
+constexpr float kPageButtonW = 76, kPageButtonH = 56, kPageCountW = 92;
+
+RectF pageButton(RectF b, bool next) noexcept
+{
+    const float right = b.right() - 24;
+    const float x = right - kPageButtonW - (next ? 0.0f : kPageCountW + kPageButtonW);
+    return {x, b.bottom() - 12 - kPageButtonH, kPageButtonW, kPageButtonH};
+}
 } // namespace
 
 GridPopup::GridPopup(GridRequest request) : PopupWidget(PopupSpec::Kind::Grid), req_(std::move(request))
@@ -86,6 +94,15 @@ bool GridPopup::handle(const hal::ControlEvent& e, UiContext&)
             cancel();
             return true;
         }
+        if (pages() > 1)
+            for (const bool next : {false, true})
+                if (contains(pageButton(b, next), x, y))
+                {
+                    const int targetPage = page() + (next ? 1 : -1);
+                    if (targetPage >= 0 && targetPage < pages())
+                        focus_ = std::min(targetPage * kPerPage + focus_ % kPerPage, n - 1);
+                    return true;
+                }
         for (int s = 0; s < kPerPage; ++s)
         {
             const int idx = page() * kPerPage + s;
@@ -189,9 +206,21 @@ void GridPopup::build(DrawList& dl, const UiContext& ctx) const
             "Turn to move \xC2\xB7 push or tap again to choose \xC2\xB7 BACK cancels");
     if (pages() > 1)
     {
-        for (int k = 0; k < pages(); ++k)
-            dl.fill({b.x + 1028 + 16 * static_cast<float>(k), b.y + 632, 8, 8}, k == page() ? p.accent : p.borderStrong,
-                    4);
+        const auto prev = pageButton(b, false);
+        const auto next = pageButton(b, true);
+        FixedText<32> count;
+        count.format("%d / %d", page() + 1, pages());
+        dl.text((prev.right() + next.x) / 2, CapMid{prev.y + prev.h / 2}, Align::Centre,
+                TextStyleId::Label, p.text1, count.view());
+        for (const bool forward : {false, true})
+        {
+            const auto r = forward ? next : prev;
+            const bool enabled = forward ? page() + 1 < pages() : page() > 0;
+            draw::controlFace(dl, p, r, enabled ? p.surface3 : p.surface1, tk::radiusS, false);
+            constexpr float size = 32;
+            glyph::draw(dl, forward ? glyph::Kind::ArrowRight : glyph::Kind::ArrowLeft,
+                        r.x + (r.w - size) / 2, r.y + (r.h - size) / 2, size, enabled ? p.text1 : p.text3);
+        }
     }
 }
 } // namespace gui

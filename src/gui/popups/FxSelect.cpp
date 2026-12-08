@@ -3,7 +3,7 @@
 // opening on the current effect; one tap or turn + push selects and closes, BACK cancels. Extensions carry an EXT
 // badge. The popup is a GridPopup; this file builds its request and draws, through the request's cell hook, what
 // GridPopup does not know: the effect icons, the EXT badge, the slot note after the title ("FX1 · TRACK 5",
-// "SEND FX") and the ‹ › n / N pager.
+// "SEND FX"). GridPopup owns page navigation.
 //
 // By id (open("fx.select"), a rail item or TRACK MENU's FX card): the slot shown — FX2 on its page, the bus page last
 // shown under MASTER/SEND FX, else FX1 of the selected track.
@@ -32,8 +32,8 @@ namespace gui::popups
 namespace
 {
 // Popup-relative geometry of the mockup (_tools/screens/effects.py select_fx, popup at 48, 48): the note after the
-// title (after the Title-style "SELECT FX", 113 lpx), the pager.
-constexpr float kNoteX = 152, kNoteY = 29, kPagerY = 636, kPrevX = 1000, kDotsX = 1032, kCountX = 1144;
+// title (after the Title-style "SELECT FX", 113 lpx).
+constexpr float kNoteX = 152, kNoteY = 29;
 
 constexpr FxChoice kNoneOnly[] = {{"NONE", "none", false}};
 
@@ -82,19 +82,9 @@ GridRequest request(ScreenHost& h, FxSlot slot)
         }
         if (c.slotOnPage != 0)
             return;
-        // Once per page (drawn with its first cell): the note after the title and the pager.
+        // Once per page (drawn with its first cell): the note after the title.
         const float bx = c.popup.x, by = c.popup.y; // the popup's top-left (follows its open animation)
         dl.text(bx + kNoteX, by + kNoteY, Align::Left, TextStyleId::Caption, p.text2, state->note);
-        const int pages = c.pages;
-        if (pages > 1)
-        {
-            char count[32];
-            std::snprintf(count, sizeof count, "%d / %d", c.page + 1, pages);
-            dl.text(bx + kPrevX, by + kPagerY, Align::Centre, TextStyleId::Title, p.text2, "\xE2\x80\xB9");
-            dl.text(bx + kDotsX + 16 * static_cast<float>(pages) - 8, by + kPagerY, Align::Centre, TextStyleId::Title,
-                    p.text2, "\xE2\x80\xBA");
-            dl.text(bx + kCountX, by + kPagerY, Align::Right, TextStyleId::Caption, p.text2, count);
-        }
     };
     const auto scope = h.state().trackScope();
     r.onChoose = [&h, slot, scope, state](int index)

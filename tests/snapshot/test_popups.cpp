@@ -8,12 +8,14 @@
 // - MIDI: v2 shows "000" where v1 showed "---".
 // - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
 //   by name.
+#include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -126,4 +128,49 @@ TEST_CASE("snapshot.popup fx.select: v1's frame pixel for pixel", "[snapshot][po
         {"VINTAGE PITCH", "vpitch"}};
     static const gui::popups::FxSelectView view {inserts, {}, {}, {0, 0, 0, 0}};
     check(popupDiff("fx.select", [](auto& fx) { fx.views["fx.select"] = &view; }));
+}
+
+TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing an effect", "[snapshot][popup]")
+{
+    std::array<gui::popups::FxChoice, 31> choices;
+    choices.fill({"DELAY", "delay"});
+    choices.front() = {"FIRST EFFECT", "delay"};
+    choices[15] = {"SECOND PAGE", "delay"};
+    choices.back() = {"LAST EFFECT", "delay"};
+    const gui::popups::FxSelectView view{choices, {}, {}, {}};
+    snapshot::ShellFixture fx;
+    fx.views["fx.select"] = &view;
+    REQUIRE(fx.shell->open("fx.select"));
+    fx.settle();
+    const auto tap = [&](std::int16_t x, std::int16_t y) {
+        using Kind = hal::ControlEvent::Kind;
+        for (const auto phase : {gui::touch::kDown, gui::touch::kUp})
+            fx.shell->dispatch({Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, ++fx.now);
+        fx.settle();
+    };
+    const auto checkPage = [&](std::string_view count, std::string_view effect) {
+        REQUIRE(fx.shell->popupDepth() == 1);
+        const auto shown = [&](std::string_view label) {
+            return std::ranges::count_if(fx.dl.commands(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label;
+            });
+        };
+        CHECK(shown(count) == 1);
+        CHECK(shown(effect) == 1);
+    };
+    checkPage("1 / 3", "FIRST EFFECT");
+    tap(626, 425); // previous on the first page
+    checkPage("1 / 3", "FIRST EFFECT");
+    tap(731, 425);
+    checkPage("2 / 3", "SECOND PAGE");
+    tap(731, 425);
+    checkPage("3 / 3", "LAST EFFECT");
+    tap(731, 425); // next on the partial last page
+    checkPage("3 / 3", "LAST EFFECT");
+    tap(626, 425);
+    checkPage("2 / 3", "SECOND PAGE");
+    tap(626, 425);
+    checkPage("1 / 3", "FIRST EFFECT");
+    tap(100, 120); // only tapping a cell chooses and closes
+    CHECK(fx.shell->popupDepth() == 0);
 }
