@@ -275,7 +275,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly_)
-        return base::Result<void>::failure("This project is read-only (saved by a newer freesp16)");
+        return base::Result<void>::failure("This project is read-only because it was saved by a newer version");
     auto job = std::make_unique<SaveJob>();
     job->as = as;
     job->bundle = as ? bundle : bundle_;

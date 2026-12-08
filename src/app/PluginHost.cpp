@@ -47,7 +47,7 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
 {
     if (opt_.sessionFolder.empty()) // tools and tests without one: a folder of this process in the temp directory
         opt_.sessionFolder = (std::filesystem::path(base::os::tempDirectory()) /
-                              ("freesp16-plugin-session-" + std::to_string(base::os::processId())))
+                              ("driftos-plugin-session-" + std::to_string(base::os::processId())))
                                  .string();
 }
 

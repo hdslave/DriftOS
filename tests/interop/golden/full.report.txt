@@ -1,9 +1,9 @@
 Imported 16 scenes, 256 tracks (1 MIDI, 0 AS-1), 1 note, 11 locks, 5 samples (5 missing); 7 values approximated, 8 values lost.
-info  Scene * › Track * › MidiTrackData › MidiCc1Data.bPitchBend: false (not used by freesp16 (kept in the source); documented) ×256
-info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccNo1: int 71 (not used by freesp16 (kept in the source); documented) ×256
-info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccValue1: int 0 (not used by freesp16 (kept in the source); documented) ×256
-info  Scene 1 › Track 6.futureField: int64 123456789012 (not used by freesp16 (kept in the source); documented)
-info  Project › MysteryData: 2 properties (node not used by freesp16 (kept in the source); documented)
+info  Scene * › Track * › MidiTrackData › MidiCc1Data.bPitchBend: false (unused by DriftOS (kept in the source); documented) ×256
+info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccNo1: int 71 (unused by DriftOS (kept in the source); documented) ×256
+info  Scene * › Track * › MidiTrackData › MidiCc2Data.ccValue1: int 0 (unused by DriftOS (kept in the source); documented) ×256
+info  Scene 1 › Track 6.futureField: int64 123456789012 (unused by DriftOS (kept in the source); documented)
+info  Project › MysteryData: 2 properties (node unused by DriftOS (kept in the source); documented)
 approx  Project.monitorVolume: int 300 → 127 (clamped to 0…127; documented)
 approx  Project.swingRate: 16 → 16 % (read as the shown 0–75; assumed)
 info  Scene * › Track *.midimode: int 0 (ignored on a Sample track; firmware) ×254

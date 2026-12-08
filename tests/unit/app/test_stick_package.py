@@ -56,6 +56,9 @@ class PackageTest(unittest.TestCase):
         self.env = {**os.environ, "PACKAGE_DIR": str(self.output), "SOURCE_DATE_EPOCH": "1767225600",
                     "PLUGINS_FROM": str(self.root), "PINS": str(self.pins), "OFFLINE": "1",
                     "BOOTMENU_FROM": str(self.root), "BOOTMENU_PIN": str(self.boot_pin), "SP16_RELEASE_SUFFIX": ""}
+        self.env.pop("GITHUB_REPOSITORY", None)
+        self.env.pop("GITHUB_REF", None)
+        self.env.pop("GITHUB_SHA", None)
         self.set_release()
         self.set_bootmenu()
 
@@ -149,7 +152,7 @@ class PackageTest(unittest.TestCase):
             install = z.read(f"{DOCS}/INSTALL.txt").decode()
             self.assertIn(f"{DISPLAY} {VERSION}", install)
             self.assertIn(BOOT_IMAGE, install)
-            self.assertIn(f"/releases/tag/v{VERSION}", install)
+            self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftOS\n", install)
             for relative, source in expected.items():
                 self.assertEqual(z.read(f"{DOCS}/{relative}"), (ROOT / source).read_bytes())
         self.assertEqual((self.output / NAME).read_bytes(), app)
@@ -165,6 +168,16 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(self.package(app).returncode, 0)
         self.assertEqual((self.output / ZIP_NAME).read_bytes(), first)
 
+    def test_ci_package_links_to_its_source_commit(self):
+        revision = "0123456789abcdef" * 2 + "01234567"
+        self.env.update(GITHUB_REPOSITORY="owner/DriftOS", GITHUB_REF="refs/heads/main", GITHUB_SHA=revision)
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            install = archive.read(f"{DOCS}/INSTALL.txt").decode()
+            self.assertIn(f"Find the source code at\nhttps://github.com/owner/DriftOS/tree/{revision}\n", install)
+            self.assertNotIn("/releases/tag/", install)
+
     def test_experimental_package_matches_its_executable_and_release_tag(self):
         self.check_prerelease_package("-experimental")
 
@@ -179,6 +192,7 @@ class PackageTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
         version = VERSION + suffix
+        self.env["GITHUB_REF"] = f"refs/tags/v{version}"
         app = app_elf(version=version)
         result = self.package(app)
         self.assertEqual(result.returncode, 0, result.stderr)

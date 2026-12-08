@@ -19,6 +19,6 @@ source revision for an older release.
 - Third-party components keep the licenses listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 - The four bundled CLAP plug-ins are separate programs under the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 
-Each release includes the corresponding DriftOS source archive, with the build scripts, editable
+Each sampler release includes the corresponding DriftOS source archive, with the build scripts, editable
 resources, and license notices. See [LICENSE](LICENSE) for source obligations when distributing
 modified builds or offering network access to a modified version.

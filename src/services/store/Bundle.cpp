@@ -69,7 +69,7 @@ base::Result<Manifest> readManifest(const fs::path& bundle)
     const auto& root = v.value();
     const auto* format = root.find(1);
     if (format == nullptr || format->asText() != kBundleFormat)
-        return base::Result<Manifest>::failure("This is not a freesp16 project", (bundle / kManifest).string());
+        return base::Result<Manifest>::failure("This project bundle uses an unsupported format", (bundle / kManifest).string());
     Manifest m;
     m.schema = static_cast<int>(root.find(2) ? root.find(2)->asInt() : 0);
     m.app = root.find(3) ? root.find(3)->asText() : std::string();
@@ -266,7 +266,7 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     const auto newer = [&](const std::string& what)
     {
         if (! out.readOnly)
-            out.readOnly = true, out.readOnlyReason = "This project was saved by a newer freesp16 (" +
+            out.readOnly = true, out.readOnlyReason = "This project was saved by a newer version (" +
                                                       (m.app.empty() ? std::string("unknown version") : m.app) +
                                                       "): it opens read-only (" + what + ")";
     };

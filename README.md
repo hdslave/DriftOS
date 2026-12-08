@@ -361,11 +361,16 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
-Extract the DriftOS stick ZIP (`driftos-*-stick.zip`) to the root of a FAT32 USB stick. It contains the
-sampler, the VHS boot menu (`autoexec.bin`), and the bundled plug-ins. For an existing stick, back up
-`autoexec.bin` before replacing it. Other boot menus can launch DriftOS with their usual splash. The VHS
-transition uses the menu bundled with DriftOS, and rear **POWER** shutdown needs boot menu v1.3.0 or later.
-[Releases](https://github.com/hdslave/DriftOS/releases) · [Build the stick ZIP](#build) · [Boot menu releases](https://github.com/freesp16/bootmenu/releases)
+For a DriftOS build from `main`, open a successful GitHub Actions run and download its `stick-package` artifact.
+GitHub requires sign-in for the download. Inside it, use `driftos-*-stick.zip`. The sampler releases published
+before the rename use the hdslaveOS-SP16 name.
+[Sampler releases](https://github.com/hdslave/DriftOS/releases) · [Builds on main](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) · [Build the stick ZIP](#build)
+
+Extract the stick ZIP to the root of a FAT32 USB stick. It contains the sampler, the VHS boot menu
+(`autoexec.bin`), and the bundled plug-ins. For an existing stick, back up `autoexec.bin` before replacing it.
+Other boot menus can launch DriftOS with their usual splash. The VHS transition uses the menu bundled
+with DriftOS, and rear **POWER** shutdown needs boot menu v1.3.0 or later.
+[Boot menu releases](https://github.com/freesp16/bootmenu/releases)
 
 ```text
 USB stick/
@@ -386,8 +391,8 @@ USB stick/
 The boot menu uses the executable's filename as the app ID, so `freesp16` and `driftos` can sit side by
 side on one stick and open separate projects and settings. It reads `driftos.conf` as `key=value` lines
 and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note supplies the displayed
-name, version, and icon. For multi-app setup and boot menu options, see the shared guides.
-[USB flash drive setup](https://github.com/hdslave/sp16-projects/blob/main/USB-SETUP.md) · [Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
+name, version, and icon. The boot menu documentation covers multi-app setup and per-app options.
+[Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
 
 Press the rear **POWER** button to save the current session and shut down. The boot menu unmounts the stick
 before asking the panel to cut power.

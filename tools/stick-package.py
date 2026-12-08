@@ -346,6 +346,16 @@ NOTICES = {
 
 def install_text(ident: dict) -> str:
     name, display, version = ident["NAME"], ident["DISPLAY_NAME"], ident["VERSION"]
+    repo = "https://github.com/hdslave/DriftOS"
+    github_repo = os.environ.get("GITHUB_REPOSITORY", "hdslave/DriftOS")
+    build_repo = f"https://github.com/{github_repo}"
+    release_tag = f"v{version}"
+    revision = os.environ.get("GITHUB_SHA", "")
+    source_url = repo
+    if os.environ.get("GITHUB_REF") == f"refs/tags/{release_tag}":
+        source_url = f"{build_repo}/releases/tag/{release_tag}"
+    elif re.fullmatch(r"[0-9a-f]{40}", revision):
+        source_url = f"{build_repo}/tree/{revision}"
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
 Unzip this archive at the root of a FAT32 USB stick. It installs the boot menu ({BOOT_IMAGE}), the {name}
@@ -370,9 +380,11 @@ PLUGINS.txt lists the bundled versions and license paths.
 For audio troubleshooting, see audio-check/core3-ab.md beside this file.
 Plug-in user presets are stored in Presets/Plugins/.
 
-Build instructions, migration help, and corresponding source:
-https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick
-https://github.com/hdslave/DriftOS/releases/tag/v{version}
+See the build and upgrade instructions at
+{repo}#upgrade-an-hdslaveos-sp16-stick
+
+Find the source code at
+{source_url}
 """
 
 

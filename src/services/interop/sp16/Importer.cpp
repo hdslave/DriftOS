@@ -274,9 +274,9 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
 {
     c.named(in.type, out.type, kEffects, {"FxType_", "EffectType_"}, path + ".effectType", Ob);
     if (in.type && out.type == EffectType::VintagePitch)
-        c.approx(path + ".effectType", "string \"" + *in.type + "\"", "VINTAGE PITCH", "freesp16's own effect", As);
+        c.approx(path + ".effectType", "string \"" + *in.type + "\"", "VINTAGE PITCH", "DriftOS effect", As);
     if (in.type && out.type == EffectType::PingPong)
-        c.approx(path + ".effectType", "string \"" + *in.type + "\"", "PING PONG DELAY", "freesp16's own effect", As);
+        c.approx(path + ".effectType", "string \"" + *in.type + "\"", "PING PONG DELAY", "DriftOS effect", As);
     if (in.type && insert && out.type == EffectType::Reverb)
     {
         // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.

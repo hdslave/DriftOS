@@ -5,7 +5,7 @@
 //
 // The generic walker (readProps) looks every property of a node up in its table — by the observed (real 1.6x file)
 // name or the documented alias — checks its var type and stores it in the IR member. A property no row names is
-// reported automatically ("not used by freesp16", the value stays in source/original.prj), a wrong var type is
+// reported automatically ("unused by DriftOS", the value stays in source/original.prj), a wrong var type is
 // reported and the member stays absent. Hit counts per row feed the coverage test (every row has a fixture value).
 #pragma once
 
@@ -131,7 +131,7 @@ void readProps(const Node& node, Ir& ir, std::span<const PropDesc<Ir>> table, Mi
             }
         if (d == nullptr)
         {
-            report.add(Severity::Info, where + "." + name, describe(value), "", "not used by freesp16 (kept in the source)",
+            report.add(Severity::Info, where + "." + name, describe(value), "", "unused by DriftOS (kept in the source)",
                        Evidence::Documented);
             continue;
         }

@@ -4,11 +4,11 @@
 //   - over the original (source/original.prj) when the project was imported: the original is imported again (the
 //     reference) and everywhere the project still equals the reference, the original's own value is kept — what was
 //     not edited leaves the file as it came (clamped values, guesses, unknown properties and nodes, locks in slots
-//     freesp16 does not know, the step blobs byte for byte). Edited properties are written in the var type and
+//     DriftOS does not read, the step blobs byte for byte). Edited properties are written in the var type and
 //     spelling the original uses for them; edited patterns are merged record by record into the original's steps.
 //   - else into a fresh tree in the observed 1.6x schema (every node and property a real project has).
 //
-// What the stock format cannot hold (PLUGIN tracks, freesp16's own settings, locks without a stock slot, samples not
+// What the stock format cannot hold (PLUGIN tracks, DriftOS settings, locks without a stock slot, samples not
 // on the stock disk, the arranger whose record layout is not confirmed) is in the report. Its items read
 // "path: the model's value → what the file got (rule; evidence)". Pure (no file access). Worker threads only.
 #pragma once
@@ -43,7 +43,7 @@ struct Exported
     MigrationReport report;
 };
 
-// `original`: the stock tree the project was imported from, or null (a project made in freesp16).
+// `original`: the stock tree the project was imported from, or null (a project made in DriftOS).
 Result<Exported> exportTree(const model::Project& project, const Node* original, const ExportOptions& options = {});
 // The .prj bytes ("vltrgzip" container); `original`: the original .prj's bytes, or empty.
 Result<std::vector<std::byte>> exportPrj(const model::Project& project, std::span<const std::byte> original,

@@ -272,7 +272,7 @@ struct Reader
     void unknownNode(const Node& n, const std::string& where)
     {
         report.add(Severity::Info, where + " › " + n.type, std::to_string(n.props.size()) + " properties", "",
-                   "node not used by freesp16 (kept in the source)", Evidence::Documented);
+                   "node unused by DriftOS (kept in the source)", Evidence::Documented);
     }
 
     void misplaced(const Node& n, const std::string& where, const std::string& why)

@@ -53,7 +53,7 @@ std::string projectState(const model::Project& project);
 
 enum class Refresh : std::uint8_t
 {
-    NotImported, // made in freesp16
+    NotImported, // made in DriftOS
     Current,     // imported by this importer (or a newer one)
     ReadOnly,    // opened read-only: not touched
     Edited,      // changed since the import: kept as it is

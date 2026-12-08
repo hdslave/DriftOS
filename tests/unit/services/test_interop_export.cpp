@@ -303,7 +303,7 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     for (const char* rule :
          {"no stock counterpart", "the stock has no track names", "effect has no stock counterpart", "a hosted CLAP effect",
           "the stock has 127 steps", "no stock destination id", "sample not on the stock disk",
-          "no stock slot for this parameter", "value-change field", "per-step velocity", "freesp16's own step settings",
+          "no stock slot for this parameter", "value-change field", "per-step velocity", "these step settings have no stock counterpart",
           "MIDI learn"})
     {
         INFO(rule);

@@ -238,10 +238,10 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     auto& tp = out.props;
     const char* mode = in.type == TrackType::Thru ? "Thru" : isMidi(in.type) ? "Midi" : "Sample";
     if (in.type == TrackType::Plugin)
-        c.lost(path + ".trackMode", "PLUGIN", "Sample", "no stock counterpart (the plugin stays in freesp16)", As);
+        c.lost(path + ".trackMode", "PLUGIN", "Sample", "no stock counterpart (the plug-in stays in the DriftOS project)", As);
     tp.trackMode = styled(mode, "TrackMode_", orig.props.trackMode, false);
     if (in.triggerMode == model::TriggerMode::Toggle)
-        c.lost(path + ".triggerMode", "TOGGLE", "OneShot", "freesp16's own trigger mode", As);
+        c.lost(path + ".triggerMode", "TOGGLE", "OneShot", "TOGGLE has no stock counterpart", As);
     tp.triggerMode = styled(*spelling(in.triggerMode == model::TriggerMode::Toggle ? model::TriggerMode::OneShot
                                                                                    : in.triggerMode,
                                       kTriggerModes),
@@ -256,14 +256,14 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     if (orig.props.assignableOutCh) // the routing table holds the output; TrackData only where the original had it
         tp.assignableOutCh = std::string(*spelling(in.output, kOutputs));
     if (in.muteMode != model::MuteMode::Sound)
-        c.lost(path + ".muteMode", "STEPS", "", "freesp16's own mute mode", As);
+        c.lost(path + ".muteMode", "STEPS", "", "STEPS mute has no stock counterpart", As);
     if (! in.name.empty())
         c.lost(path + ".name", "\"" + in.name + "\"", "", "the stock has no track names", Doc);
     if (in.type == TrackType::Thru && (in.inputSource != 0 || in.thruBypass))
         c.lost(path + ".inputSource", std::to_string(in.inputSource), "", "THRU input settings not in the stock file",
                As);
     if (! in.motion.empty())
-        c.lost(path + ".motion", std::to_string(in.motion.size()) + " lanes", "", "freesp16's motion lanes", As);
+        c.lost(path + ".motion", std::to_string(in.motion.size()) + " lanes", "", "motion lanes have no stock counterpart", As);
 
     auto& pb = out.playback ? *out.playback : out.playback.emplace();
     pb.start = in.playback.start;
@@ -734,7 +734,7 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
     pp.versionNo = 3;
     pp.minorVersionNo = orig.props.minorVersionNo ? *orig.props.minorVersionNo : 1;
     if (s.recQuantize != model::QuantizeUnit::Off)
-        c.lost("Project.recQuantize", "on", "", "freesp16's own REC QUANTIZE", As);
+        c.lost("Project.recQuantize", "on", "", "REC QUANTIZE has no stock counterpart", As);
 
     for (int si = 0; si < base::kScenes; ++si)
     {
@@ -900,7 +900,7 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
     port(p.midi.input, out.midiIn, "MIDI › Input");
     port(p.midi.output, out.midiOut, "MIDI › Output");
     if (! p.midiLearn.empty())
-        c.lost("MIDI learn", std::to_string(p.midiLearn.size()) + " controls", "", "freesp16's MIDI learn", As);
+        c.lost("MIDI learn", std::to_string(p.midiLearn.size()) + " controls", "", "MIDI learn mappings have no stock counterpart", As);
     return out;
 }
 
@@ -918,7 +918,7 @@ void reportTally(Ctx& c, const Tally& t)
                "the stock keeps no per-step velocity there", Fw);
     if (t.cellExtras > 0)
         c.lost("Steps", std::to_string(t.cellExtras) + " micro-timing / per-step retrigger values", "",
-               "freesp16's own step settings", As);
+               "these step settings have no stock counterpart", As);
     if (t.clamped > 0)
         c.approx("Step locks", std::to_string(t.clamped) + " values", "nearest stock value",
                  "outside the stock encoding", Fw);
