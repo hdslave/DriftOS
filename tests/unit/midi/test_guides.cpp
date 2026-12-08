@@ -6,11 +6,23 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 #include <string>
 #include <vector>
 
 using Type = midi::GuideControl::Type;
+
+namespace
+{
+std::string readPresetIndex()
+{
+    std::ifstream resource(APP_SOURCE_DIR "/resources/midi-guide/presets.tsv", std::ios::binary);
+    REQUIRE(resource.good());
+    std::ostringstream text;
+    text << resource.rdbuf();
+    return text.str();
+}
+} // namespace
 
 TEST_CASE("MIDI guide CSV resolves CC, paired CC, and NRPN addresses", "[midi-guide]")
 {
@@ -71,9 +83,7 @@ TEST_CASE("MIDI trigger CSV keeps fixed drum notes and names in file order", "[m
 
 TEST_CASE("bundled synth name index finds partial manufacturer and device terms", "[midi-guide]")
 {
-    std::ifstream resource(APP_SOURCE_DIR "/resources/midi-guide/presets.tsv", std::ios::binary);
-    REQUIRE(resource.good());
-    midi::PresetCatalog catalog {std::string(std::istreambuf_iterator<char>(resource), {})};
+    midi::PresetCatalog catalog {readPresetIndex()};
     REQUIRE(catalog.devices().size() == 473);
     std::vector<int> hits;
     const auto expectDevice = [&](std::string_view query, std::string_view key) {
@@ -118,9 +128,7 @@ TEST_CASE("bundled synth name index finds partial manufacturer and device terms"
 
 TEST_CASE("bundled Virus profiles map Page A controls for each hardware model", "[midi-guide]")
 {
-    std::ifstream resource(APP_SOURCE_DIR "/resources/midi-guide/presets.tsv", std::ios::binary);
-    REQUIRE(resource.good());
-    midi::PresetCatalog catalog {std::string(std::istreambuf_iterator<char>(resource), {})};
+    midi::PresetCatalog catalog {readPresetIndex()};
     constexpr std::array models {
         "A", "B", "C", "Classic", "Indigo", "Indigo 2", "Indigo 2 Redback", "KB", "KC",
         "Rack Classic", "Rack XL", "TI", "TI Keyboard", "TI Polar", "TI Snow",
