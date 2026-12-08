@@ -4,7 +4,8 @@
 //
 //   before step 11  monitor(b, mixer)   InputMonitor → MonitorBuses::input and Mixer::setMonitorInput (master)
 //   step 12         process(b, m)       OutputRouter (Main / OUT 3-4 / 5-6 / 7-8 from the master and the strips'
-//                                       post-fader blocks), HeadphoneRouter (cue + aux + monitor × level)
+//                                       post-fader blocks, optional XY FX on a selected jack), then HeadphoneRouter
+//                                       (cue + aux + monitor × level)
 //   step 13         output(b)           output trim (MIX-060, every logical output incl. headphones, MIX-023) and the
 //                                       mute-all fade → BlockBuffers::port. FilterSend keeps its existing semantics:
 //                                       null (silent) unless the analog-filter slot writes b.port[FilterSend] after
@@ -75,7 +76,7 @@ public:
     }
 
     void monitor(BlockBuffers& b, Mixer& m) noexcept;                       // before step 11
-    void process(BlockBuffers& b, const Mixer& m) noexcept; // step 12
+    void process(BlockBuffers& b, const Mixer& m, BusInsert* xy = nullptr, int xyOutput = 0) noexcept; // step 12
     void output(BlockBuffers& b) noexcept;              // step 13
 
     // Thru BYPASS of the current scene (bit t), for the engine's FX bypass override.
@@ -94,6 +95,10 @@ public:
     const OutputBuffers& outputs() const noexcept { return outputs_; }
     const float* resampleTap(int ch) const noexcept { return router_.resampleTap(ch); }
     int scene() const noexcept { return scene_; }
+    std::uint16_t xyOutputs(AssignMode mode) const noexcept
+    {
+        return mode == AssignMode::MasterPlus6 ? xyMasterPlus6_ : xyEightChannel_;
+    }
     // Track exchange (Engine::exchangeTracks): the scene's OUT ASSIGN and THRU BYPASS of tracks a and b, and, when
     // `live`, the router's selectors.
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
@@ -115,6 +120,7 @@ private:
     int scene_ = 0;
     bool bypassDirty_ = true;
     std::uint8_t present_ = 1; // OutPort bits
+    std::uint16_t xyMasterPlus6_ = 1, xyEightChannel_ = (1u << 1) | (3u << 5);
 
     MonitorBuses buses_ {};
     OutputBuffers outputs_ {};

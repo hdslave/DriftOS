@@ -101,5 +101,7 @@ private:
     const UiState* state_;
     const EngineFeeds* feeds_;
     mutable MeterRedraw redraw_;
+    mutable std::uint8_t drawnXyOutput_ = 0;
+    mutable bool drawnXyAvailable_ = true;
 };
 } // namespace gui

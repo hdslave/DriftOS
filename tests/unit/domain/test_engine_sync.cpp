@@ -6,6 +6,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
 #include "domain/MuteMemory.h"
+#include "domain/StepEdits.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
@@ -166,6 +167,53 @@ TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")
     r.settle();
     CHECK(r.engine->sequencer().installed(1, 4) != old);
     CHECK(r.engine->sequencer().installed(1, 4) != nullptr);
+}
+
+TEST_CASE("domain.sync: RANDOMIZE SLICES preserves the active FX latch through undo and redo", "[slice-reroll]")
+{
+    Rig r;
+    auto project = model::newProject();
+    project->scenes[0].tracks[1].insertFx[0].type = model::EffectType::InsertDelay;
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.cells[0][1].trig = model::Trig::Full;
+    pattern.setLock({0, 0, model::LockSlot::Slice, 0.0});
+    pattern.setLock({1, 0, model::LockSlot::Slice, 1.0});
+    r.bus.replaceProject(std::move(project));
+    r.settle(32);
+
+    auto& fx = r.engine->fx();
+    const int slot = engine::fxbank::insertSlot(1, 0);
+    const int type = fx.slot(slot).pending();
+    REQUIRE(type >= 0);
+    engine::fxbank::FxStepLocks locks;
+    locks.type[0] = static_cast<std::int8_t>(type);
+    locks.mask[0] = locks.hold[0] = 1;
+    locks.value[0][0] = 0.8f;
+    fx.applyStepLocks(1, locks);
+    REQUIRE(fx.latchMask(slot) == 1);
+
+    const auto before = r.sync.stats();
+    const auto check = [&](std::uint64_t installs, double first, double second) {
+        r.settle();
+        CHECK(r.sync.stats().scenes == before.scenes);
+        CHECK(r.sync.stats().patterns == before.patterns + installs);
+        CHECK(fx.latchMask(slot) == 1);
+        CHECK(fx.effective(slot, 0) == Catch::Approx(0.8f));
+        const auto& p = r.bus.project().scenes[0].patterns[0];
+        REQUIRE(p.lock(0, 0, model::LockSlot::Slice) != nullptr);
+        REQUIRE(p.lock(1, 0, model::LockSlot::Slice) != nullptr);
+        CHECK(p.lock(0, 0, model::LockSlot::Slice)->value == first);
+        CHECK(p.lock(1, 0, model::LockSlot::Slice)->value == second);
+    };
+
+    REQUIRE(domain::randomizeSlices(r.bus, {0, 0, 0}, domain::barSteps(0, 0b11), 2) == 2);
+    CHECK(r.bus.history().undoDepth() == 1);
+    check(1, 1.0, 0.0);
+    REQUIRE(r.bus.undo());
+    check(2, 0.0, 1.0);
+    REQUIRE(r.bus.redo());
+    check(3, 1.0, 0.0);
 }
 
 TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the pattern's masks, not a scene install",

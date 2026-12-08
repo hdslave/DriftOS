@@ -416,6 +416,107 @@ TEST_CASE("External Synth retains a stock AS-1 profile when switching track type
     CHECK(track.midi.cc1[0] == model::MidiCc {70, 80, true, {}});
 }
 
+TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the displayed bar", "[app][track][slice]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "randomize-slices";
+    fs::create_directories(lib);
+    const auto file = lib / "loop.wav";
+    writeWav(file, 4410);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+
+    Area a(&samples);
+    auto& scene = a.edit().scenes[0];
+    scene.tracks[0].slices.gridCount = 2;
+    const model::StepCell full {model::Trig::Full, 92, -5, 3};
+    auto& pattern = scene.patterns[0];
+    pattern.length = 32;
+    pattern.cells[0][0] = full; // whole sample
+    pattern.cells[0][16] = full;
+    pattern.cells[0][17] = full;
+    pattern.cells[0][19] = {model::Trig::Half};
+    pattern.cells[0][20] = full; // slice that does not exist
+    pattern.cells[0][32] = full; // past pattern length
+    pattern.cells[1][16] = full; // another track
+    using enum model::LockSlot;
+    pattern.setLock({16, 0, Slice, 0.0});
+    pattern.setLock({16, 0, RetriggerSpeed, 4.0});
+    pattern.setLock({17, 0, Slice, 1.0});
+    pattern.setLock({18, 0, Slice, 0.0}); // dormant lock on a rest
+    pattern.setLock({19, 0, Slice, 0.0});
+    pattern.setLock({20, 0, Slice, 2.0});
+    pattern.setLock({32, 0, Slice, 0.0});
+    pattern.setLock({16, 1, Slice, 0.0});
+    const auto before = pattern;
+
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &a.router.values(),
+                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    REQUIRE(shell.open("track.sequence"));
+    double now = 1000;
+    gui::DrawList draw;
+    const auto hasRandomize = [&] {
+        draw.clear();
+        shell.frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == "RANDOMIZE";
+        });
+    };
+    const auto tap = [&](float x, float y) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.x = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+        e.y = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+        e.value = gui::touch::kDown;
+        shell.dispatch(e, ++now);
+        e.value = gui::touch::kUp;
+        shell.dispatch(e, ++now);
+    };
+
+    CHECK_FALSE(hasRandomize());
+    tap(660, 550); // BAR2
+    REQUIRE(shell.state().bars.shown() == 1);
+    CHECK_FALSE(hasRandomize()); // the sample is still unavailable
+    samples.tracks().loadFile(base::SceneIndex {0}, base::TrackIndex {0}, file, base::kEngineRate);
+    samples.workers().drain();
+    samples.frame();
+    REQUIRE(samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0}) != nullptr);
+    CHECK(shell.dirty(now + 1000)); // the button appears even with the transport stopped
+    CHECK(hasRandomize());
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
+    CHECK(hasRandomize()); // draw the disabled upper bank
+    tap(480, 550); // BAR5 is outside this pattern
+    CHECK(shell.state().bars.shown() == 1);
+    shell.dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
+    CHECK(hasRandomize());
+    tap(243, 230);  // target only the rest
+    tap(1180, 550);
+    CHECK(pattern == before);
+    CHECK(a.bus.history().undoDepth() == 0);
+    tap(243, 230);
+    tap(98, 230);   // target the first step of BAR2
+    tap(1180, 550); // RANDOMIZE SLICES
+    auto expected = before;
+    expected.setLock({16, 0, Slice, 1.0});
+    CHECK(pattern == expected);
+    CHECK(a.bus.history().undoDepth() == 1);
+    REQUIRE(a.bus.undo());
+    CHECK(pattern == before);
+
+    tap(98, 230); // clear the target and reroll the bar
+    tap(1180, 550);
+    expected.setLock({17, 0, Slice, 0.0});
+    CHECK(pattern == expected);
+    REQUIRE(a.bus.undo());
+    CHECK(pattern == before);
+    tap(480, 550); // BAR1 has only a whole-sample trigger
+    CHECK(shell.state().bars.shown() == 0);
+    CHECK_FALSE(hasRandomize());
+}
+
 TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[app][track]")
 {
     Area a;

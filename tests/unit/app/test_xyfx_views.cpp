@@ -23,7 +23,10 @@ struct Rig
     explicit Rig(std::string_view effect = {})
     {
         if (! effect.empty())
+        {
             settings.setText("xy.effect", std::string(effect)); // a preference from an earlier run
+            settings.setText("xy.output", "2");
+        }
         context.bus = &bus;
         context.settings = &settings;
         app::registerFrameArea(router, context);
@@ -39,15 +42,19 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     REQUIRE(v.spec("xy.x") != nullptr);
     CHECK(v.get("xy.mix", 0) == 100.0f); // DRY / WET at 100 % by default
     CHECK(v.get("xy.xParam", 0) == -1.0f); // the effect's own pair
+    CHECK(v.get("xy.output", 0) == 0.0f);  // default: MASTER
     v.set("xy.effect", 0, 2.0f);
     v.set("xy.x", 0, 1.7f); // clamped
+    v.set("xy.output", 0, 7.0f);
     CHECK(v.get("xy.effect", 0) == 2.0f);
     CHECK(v.get("xy.x", 0) == 1.0f);
     CHECK(r.settings.text("xy.effect") == "2"); // a preference
     CHECK(r.settings.text("xy.x").empty());     // the pad's position is not
+    CHECK(r.settings.text("xy.output") == "7");
 
     Rig again("3"); // a new start reads the preferences back
     CHECK(again.router.values().get("xy.effect", 0) == 3.0f);
+    CHECK(again.router.values().get("xy.output", 0) == 2.0f);
 
     const auto* view = static_cast<const gui::screens::XyFxView*>(r.router.view(gui::screens::kXyFxView));
     REQUIRE(view != nullptr);

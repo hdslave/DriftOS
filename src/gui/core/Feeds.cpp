@@ -61,6 +61,9 @@ void EngineFeeds::supply(const MeterSnapshot& m, const PlayheadSnapshot& p) noex
     };
     noteUpdate(master_, supplied_.masterPeak, m.masterPeak);
     noteUpdate(send_, supplied_.sendPeak, m.sendPeak);
+    if (supplied_.xyOutput != m.xyOutput || supplied_.xyOutputs != m.xyOutputs)
+        xy_ = {};
+    noteUpdate(xy_, supplied_.xyPeak, m.xyPeak);
     peakReadoutUpdatePending_ = peakReadoutUpdatePending_ || readoutChanged(supplied_.masterHold, m.masterHold) ||
                                 readoutChanged(supplied_.sendHold, m.sendHold);
     for (std::size_t t = 0; t < m.trackPeak.size(); ++t)
@@ -126,6 +129,11 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
         const float send[2] = {toDb(m.sendPeak[0]), toDb(m.sendPeak[1])};
         decay(master_, master, nowMs, frameMs);
         decay(send_, send, nowMs, frameMs);
+        if (m.xyOutput != 0)
+        {
+            const float xy[2] = {toDb(m.xyPeak[0]), toDb(m.xyPeak[1])};
+            decay(xy_, xy, nowMs, frameMs);
+        }
     }
     else if (state != nullptr) // no feed: the shell's master meter
         for (int ch = 0; ch < 2; ++ch)

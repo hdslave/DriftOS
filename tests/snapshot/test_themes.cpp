@@ -83,12 +83,6 @@ bool squareCorners(const gui::DrawList& dl)
             return false;
     return true;
 }
-// SP-16 Classic TRACK SETTING geometry (track 1 bottom left).
-constexpr gui::RectF classicPad(int track)
-{
-    return {29.0f + 282 * static_cast<float>((track - 1) % 4), 173.0f + 112 * static_cast<float>(3 - (track - 1) / 4),
-            272, 102};
-}
 } // namespace
 
 TEST_CASE("snapshot.theme: a fresh start is HDSLAVE; a saved THEME is kept", "[snapshot][theme]")
@@ -276,7 +270,33 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
     CHECK(hasFill(dl, L::statusRow, gui::tokens::classic.surface1));
 }
 
-TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with saturated track strips",
+TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[snapshot][theme]")
+{
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = skin;
+        const auto checkPads = [&]
+        {
+            const auto& dl = fx.settle();
+            const auto& p = gui::theme::palette(skin);
+            for (int track = 1; track <= base::kTracks; ++track)
+            {
+                CAPTURE(track);
+                const auto& summary = fx.shell->state().tracks[static_cast<std::size_t>(track - 1)];
+                const auto fill = p.hdslave && ! summary.hasContent ? gui::theme::withOpacity(p.surface2, 0.76f)
+                                                                  : p.surface2;
+                CHECK(hasFill(dl, L::trackTile(track), fill));
+            }
+        };
+        checkPads();
+        REQUIRE(fx.shell->open("trackSetting"));
+        checkPads();
+    }
+}
+
+TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated track strips",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
@@ -286,9 +306,9 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with
     const auto& dl = fx.settle();
     const auto& p = gui::tokens::classic;
     CHECK(images(dl) == 0);
-    // The header's PROJECT/BACK key and the pads in the stock display's places, square-ish (radius 2).
+    // The header's PROJECT/BACK key and pad faces have radius 2.
     const auto cmds = dl.commands();
-    const auto pad = classicPad(1);
+    const auto pad = L::trackTile(1);
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, {29, 58, 113, 78}) && d.radius == 2; }));
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
@@ -300,11 +320,10 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with
     const auto img = snapshot::render(dl, 800, 480);
     const auto pixel = [&](int x, int y) { return img.px[static_cast<std::size_t>(y * img.w + x)]; };
     const auto ring = p.text1 & 0xffffffu;
-    CHECK(pixel(22, 319) == ring);
-    CHECK(pixel(182, 375) == ring);
-    CHECK(pixel(186, 380) != ring);
-    CHECK(pixel(170, 380) == ring);
-    CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
+    CHECK(pixel(22, 325) == ring);
+    CHECK(pixel(187, 370) == ring);
+    CHECK(pixel(186, 392) != ring);
+    CHECK(pixel(170, 392) == ring);
 }
 
 TEST_CASE("snapshot.theme: Classic stretch labels keep side padding on HOME", "[snapshot][theme]")
@@ -589,7 +608,7 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
     const auto* renamed = textCmd(fx.settle(), longName);
     REQUIRE(renamed != nullptr);
     REQUIRE(renamed->textClip.active());
-    CHECK(renamed->textClip.right - renamed->textClip.left <= classicPad(10).w - 24);
+    CHECK(renamed->textClip.right - renamed->textClip.left <= L::trackTile(10).w - 24);
 }
 
 TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")

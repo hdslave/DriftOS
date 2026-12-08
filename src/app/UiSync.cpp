@@ -117,6 +117,10 @@ int heardPatternStep(const engine::UiFeed& feed, int length, float* fraction) no
 void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
 {
     gui::MeterSnapshot m;
+    m.xyOutput = feed.xyOutput;
+    m.xyOutputs = feed.xyOutputs;
+    m.xyActive = feed.xyActive;
+    m.xyPeak = feed.xyPeak;
     m.midi = feed.midiActivity;
     m.playing = feed.playing;
     for (int t = 0; t < base::kTracks; ++t)

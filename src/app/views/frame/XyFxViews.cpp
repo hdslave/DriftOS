@@ -1,7 +1,7 @@
 // XY FX (freesp16; engine/fx/XyFx.h, gui/screens/xyfx): the xy.* values and the view "xyfx".
 //
 //   xy.effect, xy.mix, xy.hold, xy.xParam, xy.yParam, xy.strip,  preferences (the settings file, text values "xy.*")
-//   xy.release
+//   xy.release, xy.output
 //   xy.x, xy.y, xy.touch, xy.reverse                             the pad's position, the finger, LOOPER's REVERSE
 //                                                                (this session)
 //   xy.<effect>[+<second>].<option>                              the effects' options (FILTER TYPE / SLOPE, DELAY
@@ -22,6 +22,7 @@
 #include "fx/EffectRegistry.h"
 #include "fx/Knobs.h"
 #include "gui/core/ColumnSpec.h"
+#include "gui/core/Feeds.h"
 #include "gui/screens/xyfx/XyFxView.h"
 
 #include <algorithm>
@@ -57,12 +58,19 @@ constexpr Key kKeys[] = {
     {"xy.xParam", XyField::XParam, true, -1.0f}, {"xy.yParam", XyField::YParam, true, -1.0f},
     {"xy.strip", XyField::Strip, true, 0.0f},    {"xy.release", XyField::Release, true, 10.0f},
     {"xy.reverse", XyField::Reverse, false, 0.0f}, // LOOPER's REVERSE (this session)
+    {"xy.output", XyField::Output, true, 0.0f},
 };
 constexpr int kKeyCount = static_cast<int>(std::size(kKeys));
 
 int formatPercent(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%ld %%", std::lround(v * 100.0f));
+}
+int formatOutput(const void*, float v, char* buf, int n) noexcept
+{
+    const auto label = gui::kXyOutputLabels[static_cast<std::size_t>(std::lround(v))];
+    return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%.*s", static_cast<int>(label.size()),
+                         label.data());
 }
 int formatMix(const void*, float v, char* buf, int n) noexcept
 {
@@ -126,7 +134,9 @@ public:
                          &formatKnob),
                   column("TOUCH STRIP", K::Enum, 0, 1, 1, 1, &formatStrip),
                   column("RELEASE", K::Integer, 10, engine::fxbank::kXyReleaseMaxMs, 50, 10, &formatRelease),
-                  column("REVERSE", K::Bool, 0, 1, 1, 1, &formatOnOff)};
+                  column("REVERSE", K::Bool, 0, 1, 1, 1, &formatOnOff),
+                  column("OUTPUT", K::Enum, 0, engine::mix::kOutAssigns - 1, 1, 1, &formatOutput)};
+        static_assert(gui::kXyOutputLabels.size() == engine::mix::kOutAssigns);
         for (int i = 0; i < kKeyCount; ++i)
         {
             values_[static_cast<std::size_t>(i)] = kKeys[i].def;

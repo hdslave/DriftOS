@@ -31,7 +31,7 @@ struct Rig
         std::vector<std::vector<float>>(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
     std::array<float*, engine::Engine::kOutputs> out {};
 
-    Rig()
+    explicit Rig(engine::AudioTopology topology = {})
     {
         // A looping 441 Hz sine at 0.25 on track 1.
         buf = dsp::allocateSampleBuffer(44100, 2, 44100.0);
@@ -42,7 +42,9 @@ struct Rig
                 x[i] = 0.25f * std::sin(2.0f * 3.14159265f * 441.0f * static_cast<float>(i) / 44100.0f);
         }
         e = std::make_unique<engine::Engine>();
-        e->prepare(engine::EngineConfig {});
+        engine::EngineConfig config;
+        config.topology = topology;
+        e->prepare(config);
         b = std::make_unique<engine::bridge::EngineBridge>(*e);
         for (int c = 0; c < engine::Engine::kOutputs; ++c)
             out[static_cast<std::size_t>(c)] = bufs[static_cast<std::size_t>(c)].data();
@@ -63,8 +65,8 @@ struct Rig
         e.reset();
         dsp::freeSampleBuffer(buf);
     }
-    // Renders `frames`; the peak of the main output's left channel over them.
-    float run(int frames)
+    // Renders `frames`; the peak of one output channel over them.
+    float run(int frames, int channel = 0)
     {
         float p = 0.0f;
         for (int k = 0; k < frames / engine::kBlockFrames; ++k)
@@ -77,7 +79,7 @@ struct Rig
                 base::rt::ScopedRealtimeThread rt;
                 e->process(io);
             }
-            for (const float v : bufs[0])
+            for (const float v : bufs[static_cast<std::size_t>(channel)])
             {
                 REQUIRE(std::isfinite(v));
                 p = std::max(p, std::fabs(v));
@@ -85,10 +87,10 @@ struct Rig
         }
         return p;
     }
-    float peak(int frames = 4410) // after 2048 frames to settle
+    float peak(int frames = 4410, int channel = 0) // after 2048 frames to settle
     {
         run(2048);
-        return run(frames);
+        return run(frames, channel);
     }
     void set(XyField f, float v) { REQUIRE(b->control(ControlId::Xy, v, false, static_cast<int>(f))); }
     void strip(int position, bool contact)
@@ -97,6 +99,74 @@ struct Rig
     }
 };
 } // namespace
+
+TEST_CASE("xyfx: a stereo pair or single jack gets XY FX before headphone cue", "[xyfx]")
+{
+    const int target = GENERATE(2, 7); // OUT 3-4 or OUT 3
+    Rig r({engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34) |
+           engine::bit(engine::OutPort::Phones)});
+    const auto scene = base::Scope::ofScene(base::SceneIndex {0});
+    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(r.b->setParam(params::ParamId::TrackOutput, track, 2.0f));
+    REQUIRE(r.b->setParam(params::ParamId::RoutingHeadphone, scene, static_cast<float>(target)));
+    const float dry = r.peak();
+    REQUIRE(dry > 0.05f);
+    CHECK(r.peak(4410, 2) == Catch::Approx(dry).epsilon(0.03));
+    const int phones = 2 * static_cast<int>(engine::OutPort::Phones);
+    REQUIRE(r.peak(4410, phones) > 0.05f);
+
+    r.set(XyField::Output, static_cast<float>(target));
+    r.run(1024);
+    r.set(XyField::X, 0.05f);
+    r.set(XyField::Y, 0);
+    r.set(XyField::Touch, 1);
+    CHECK(r.peak(4410, 2) < dry * 0.5f);
+    if (target == 2)
+        CHECK(r.peak(4410, 3) < dry * 0.5f);
+    else
+        CHECK(r.peak(4410, 3) == Catch::Approx(dry).epsilon(0.03));
+    CHECK(r.peak(4410, phones) < dry * 0.5f);
+    CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
+    CHECK(r.e->uiFeed().xyOutput == target);
+    CHECK(r.e->uiFeed().xyActive);
+}
+
+TEST_CASE("xyfx: a held effect fades on its old output and waits for a new touch", "[xyfx]")
+{
+    Rig r({engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34) |
+           engine::bit(engine::OutPort::Out56)});
+    r.set(XyField::Output, 2);
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    r.set(XyField::Hold, 1);
+    r.run(1024); // set up the route
+    r.set(XyField::Touch, 1);
+    r.set(XyField::Touch, 0);
+    REQUIRE(r.peak(1024, 2) > 0.01f);
+    r.set(XyField::Output, 3);
+    CHECK(r.run(1024, 4) == 0.0f); // the old effect cannot emit onto OUT 5-6
+    CHECK(r.e->xyFx().routedOutput() == 3);
+    CHECK_FALSE(r.e->xyFx().engaged());
+    CHECK(r.run(1024, 2) == 0.0f);
+    r.set(XyField::Touch, 1);
+    CHECK(r.peak(1024, 4) > 0.01f);
+
+    r.set(XyField::Touch, 0);
+    r.set(XyField::Output, 10); // OUT 6, with neither jack fed by a track
+    r.run(1024);
+    r.set(XyField::Touch, 1);
+    CHECK(r.peak(1024, 5) > 0.01f);
+    CHECK(r.peak(1024, 4) == 0.0f);
+
+    r.set(XyField::Output, 1); // OUT 1-2 is reserved for MASTER in M + 6CH
+    r.run(1024);
+    CHECK(r.e->xyFx().routedOutput() == -1);
+    CHECK(r.e->uiFeed().xyOutput == 1); // the choice is retained while unavailable
+    CHECK((r.e->uiFeed().xyOutputs & (1u << 1)) == 0);
+    REQUIRE(r.b->setParam(params::ParamId::RoutingAssign, base::Scope::ofScene(base::SceneIndex {0}), 1.0f));
+    r.run(1024);
+    CHECK(r.e->xyFx().routedOutput() == 1);
+    CHECK_FALSE(r.e->xyFx().engaged()); // availability does not re-engage the previous touch
+}
 
 TEST_CASE("xyfx: second STOP fades a held effect and waits for a new touch", "[xyfx][stop-tails]")
 {

@@ -1,19 +1,18 @@
-// XY FX (freesp16): a live master effect played on an X/Y pad, as on a Kaoss Pad (engine/fx/XyFx.h). Context bar
-// menu (XY FX between MIXER and ARRANGER), template content+meter (the MASTER meter, as on HOME / ARRANGER):
+// XY FX: a live effect played on an X/Y pad. The destination is the master, a stereo output pair or a single jack.
 //   - left, the effects (the view "xyfx", XyFxView.h); a tap, or a rotary turn, picks one (its X / Y knobs back to
 //     the effect's own pair);
 //   - centre, the pad (600 × 480, an 8 × 8 grid): a finger on it plays the effect, X right and Y up; the crosshair, a
 //     ring and a fading trail follow it, the values ride next to the finger; lifted, the effect fades out unless
 //     HOLD keeps the last position;
-//   - right, what the pad does: the effect and its state, the X / Y knobs with their values (the Master FX texts:
+//   - right, the output picker and the effect's X / Y knobs and their values (the Master FX texts:
 //     "2.4 kHz"), the effect's options (FILTER TYPE LPF / HPF / BPF and SLOPE 12 / 24 dB/Oct, DELAY SYNC; kept per
 //     effect), DRY / WET and RELEASE (how long the effect rings out after the release, global; tap or drag the bars),
 //     HOLD and STRIP (OFF / XY: the touch strip plays X and Y together along the diagonal, from any screen; tap to
 //     toggle).
-//   - LOOPER: a REVERSE button in the options' place plays the loop backwards (the badge reads REVERSE).
+//   - LOOPER: a REVERSE button in the options' place plays the loop backwards.
 //   - two boxes take the rotary, framed in accent like the pad under a finger: EFFECT (the default: turn = the
-//     effect, push = HOLD; turning on past the last effect moves to the other box) and XY FX → MASTER (turn = its
-//     rows — the options, REVERSE, DRY / WET, RELEASE, HOLD, STRIP — with a focus ring, push = set: a toggle flips,
+//     effect, push = HOLD; turning on past the last effect moves to the other box) and the settings (turn = its rows,
+//     starting at OUTPUT, push = set: a toggle flips,
 //     a value is edited by the turn until the next push, a long option list opens as a list; turning back
 //     before its first row returns to EFFECT). A tap on a box takes the focus there.
 //   - knob strip: X, Y (each with its knob's name under the value), DRY / WET, RELEASE | X PARAM, Y PARAM (OFF,
@@ -46,6 +45,7 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kList{16, L::contentTop, 232, L::contentH}, kPad{264, L::contentTop, 600, L::contentH},
     kInfo{880, L::contentTop, 280, L::contentH};
+constexpr RectF kOutputRow{896, 160, 248, 38};
 constexpr RectF kHoldRow{896, 536, 120, 44}, kStripRow{1024, 536, 120, 44};
 // The info column's rows: X / Y (one line each), up to three options (segments, or ‹ value › past 4 values or when
 // the labels do not fit; the same three places for every effect, so nothing moves when the effect changes), the
@@ -65,18 +65,25 @@ constexpr float kRowY0 = 184, kRowPitch = 48, kRowH = 44;
 constexpr int kListRows = 1 + static_cast<int>((L::contentBottom - 12 - kRowY0 - kRowH) / kRowPitch);
 constexpr float kScrollStep = kRowPitch, kTapSlop = 12; // a drag past kTapSlop scrolls instead of picking
 constexpr double kTrailMs = 450;
+constexpr std::uint64_t kPadTickMs = 40, kPulseTicks = 40;
 
 RectF listRow(int i) noexcept // the i-th visible row
 {
     return {24, kRowY0 + kRowPitch * static_cast<float>(i), 216, kRowH};
 }
 
-class XyFxPanel final : public Widget, public StripOwner
+class XyFxPanel final : public Widget, public StripOwner, public LeaveGuard
 {
 public:
     explicit XyFxPanel(const BodyArgs& a) noexcept : host_(a.host) {}
 
-    RectF bounds() const noexcept override { return {16, L::contentTop, 1144, L::contentH}; } // + the MASTER meter
+    RectF bounds() const noexcept override { return {16, L::contentTop, 1144, L::contentH}; }
+
+    bool mayLeave(std::string_view) override
+    {
+        releasePad();
+        return true;
+    }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -89,9 +96,9 @@ public:
 
     bool dirty(double nowMs) const override
     {
-        if (touching_ || nowMs - lastMoveMs_ < kTrailMs + 20 || first_ != drawnFirst_)
-            return true;
-        return false; // the MASTER meter is the template's
+        return host_ != nullptr &&
+               (first_ != drawnFirst_ || pulse(nowMs) != drawnPulse_ || trailTick(nowMs) != drawnTrailTick_ ||
+                outputAvailable() != drawnOutputAvailable_);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -140,13 +147,7 @@ public:
         }
         if (e.value == touch::kUp)
         {
-            if (touching_)
-            {
-                touching_ = false;
-                set("xy.touch", 0.0f);
-                if (get("xy.hold") >= 0.5f)
-                    latched_ = true;
-            }
+            releasePad();
             return true;
         }
         if (e.value == touch::kDrag)
@@ -183,6 +184,9 @@ public:
                 const auto& row = rs[static_cast<std::size_t>(i)];
                 switch (row.kind)
                 {
+                case RowKind::Output:
+                    openOutputList();
+                    break;
                 case RowKind::Option:
                     tapOption(row.option, x);
                     break;
@@ -255,9 +259,10 @@ public:
     }
 
 private:
-    // The XY FX → MASTER box's rows the rotary walks (and a tap hits), top to bottom.
+    // The settings rows the rotary walks (and a tap hits), top to bottom.
     enum class RowKind : std::uint8_t
     {
+        Output,
         Option,
         Reverse,
         Mix,
@@ -271,10 +276,11 @@ private:
         int option = 0;
         RectF r{};
     };
-    static constexpr int kMaxRows = 8;
+    static constexpr int kMaxRows = 1 + kOptRows + 4;
     int rows(std::array<Row, kMaxRows>& out) const
     {
         int n = 0;
+        out[static_cast<std::size_t>(n++)] = {RowKind::Output, 0, kOutputRow};
         const auto* e = info();
         if (e != nullptr && e->hasReverse)
             out[static_cast<std::size_t>(n++)] = {RowKind::Reverse, 0, kOptRow[0]};
@@ -304,7 +310,7 @@ private:
         if (! infoFocus_)
         {
             const int next = effect() + detents;
-            if (next >= count() && count() > 0) // on past the last effect: the XY FX → MASTER box
+            if (next >= count() && count() > 0) // on past the last effect: the settings
             {
                 selectEffect(count() - 1);
                 focusInfo(0);
@@ -342,6 +348,9 @@ private:
         const auto& row = rs[static_cast<std::size_t>(row_)];
         switch (row.kind)
         {
+        case RowKind::Output:
+            openOutputList();
+            break;
         case RowKind::Reverse:
             toggle("xy.reverse");
             break;
@@ -407,6 +416,37 @@ private:
         req.current = v->option(effect(), i);
         const int fx = effect();
         req.onChoose = [v, fx, i](int, const ListItem& it) { v->setOption(fx, i, it.value); };
+        releasePad();
+        host_->showList(std::move(req));
+    }
+
+    int output() const
+    {
+        return std::clamp(static_cast<int>(std::lround(get("xy.output"))), 0,
+                          static_cast<int>(kXyOutputLabels.size()) - 1);
+    }
+    bool outputAvailable() const { return host_->feeds().xyAvailable(output()); }
+    void openOutputList()
+    {
+        ListRequest req;
+        req.title = "XY FX OUTPUT";
+        req.grouped = true;
+        const int selected = output();
+        for (int i = 0; i < static_cast<int>(kXyOutputLabels.size()); ++i)
+        {
+            const bool available = host_->feeds().xyAvailable(i);
+            if (! available && i != selected)
+                continue;
+            if (i == selected)
+                req.current = static_cast<int>(req.items.size());
+            const auto label = i == 0 && available ? std::string_view("MASTER (OUT 1-2)") : kXyOutputLabels[i];
+            req.items.push_back({label, i <= 4 ? "STEREO" : "SINGLE JACK", {}, i, available});
+        }
+        req.onChoose = [host = host_](int, const ListItem& it) {
+            if (host->feeds().xyAvailable(it.value))
+                host->values().set("xy.output", 0, static_cast<float>(it.value));
+        };
+        releasePad();
         host_->showList(std::move(req));
     }
 
@@ -507,6 +547,14 @@ private:
         trailAt_ = (trailAt_ + 1) % trail_.size();
         lastMoveMs_ = nowMs;
     }
+    void releasePad()
+    {
+        if (! touching_)
+            return;
+        touching_ = false;
+        set("xy.touch", 0.0f);
+        latched_ = get("xy.hold") >= 0.5f;
+    }
     std::string_view knobLabel(int k) const
     {
         if (k == kXyAxisOff)
@@ -530,7 +578,32 @@ private:
             n = std::snprintf(buf.data(), buf.size(), "%ld %%", std::lround(v * 100.0f));
         return {buf.data(), static_cast<std::size_t>(std::clamp(n, 0, static_cast<int>(buf.size()) - 1))};
     }
-    bool active() const { return touching_ || (latched_ && get("xy.hold") >= 0.5f); }
+    bool active() const
+    {
+        if (! outputAvailable())
+            return false;
+        const auto& f = host_->feeds();
+        return f.live() ? f.xyOutput() == output() && f.xyActive()
+                        : touching_ || (latched_ && get("xy.hold") >= 0.5f);
+    }
+
+    static std::uint64_t padTick(double nowMs)
+    {
+        return static_cast<std::uint64_t>(std::max(0.0, nowMs)) / kPadTickMs;
+    }
+    int pulse(double nowMs) const
+    {
+        if (! active())
+            return 0;
+        if (host_->state().reduceMotion)
+            return 6;
+        const auto step = padTick(nowMs) % kPulseTicks;
+        return 1 + static_cast<int>(std::min(step, kPulseTicks - step) / 2);
+    }
+    std::uint64_t trailTick(double nowMs) const
+    {
+        return nowMs - lastMoveMs_ < kTrailMs ? padTick(nowMs) : noTrail;
+    }
 
     void drawList(DrawList& dl, const UiContext& ctx) const
     {
@@ -566,8 +639,12 @@ private:
     void drawPad(DrawList& dl, const UiContext& ctx) const
     {
         const auto& p = ctx.palette;
+        drawnPulse_ = pulse(ctx.nowMs);
+        drawnTrailTick_ = trailTick(ctx.nowMs);
+        const bool on = drawnPulse_ != 0;
+        const float glow = static_cast<float>(drawnPulse_) * 0.01f;
         dl.fill(kPad, p.surface1, tk::radiusM);
-        dl.stroke(kPad, active() ? p.accent : p.border, 1, tk::radiusM);
+        dl.stroke(kPad, on ? p.accent : p.border, 1, tk::radiusM);
         for (int i = 1; i < 8; ++i)
         {
             const float gx = kPad.x + kPad.w * static_cast<float>(i) / 8;
@@ -600,12 +677,17 @@ private:
         }
         const float x = get("xy.x"), y = get("xy.y");
         const float fx = kPad.x + x * kPad.w, fy = kPad.y + (1 - y) * kPad.h;
-        const bool on = active();
         const auto ink = on ? p.accent : p.text3;
         dl.fill({kPad.x + 1, fy - 0.5f, kPad.w - 2, 1}, theme::withOpacity(ink, 0.35f));
         dl.fill({fx - 0.5f, kPad.y + 1, 1, kPad.h - 2}, theme::withOpacity(ink, 0.35f));
         if (on)
-            dl.fill({fx - 44, fy - 44, 88, 88}, theme::withOpacity(p.accent, 0.12f), 44);
+        {
+            // Pulse only this small fill. Changing the outline would invalidate the whole pad on each tick.
+            constexpr float r = 44.0f;
+            const float cx = std::clamp(fx, kPad.x + r, kPad.x + kPad.w - r);
+            const float cy = std::clamp(fy, kPad.y + r, kPad.y + kPad.h - r);
+            dl.fill({cx - r, cy - r, 2 * r, 2 * r}, theme::withOpacity(p.accent, 0.07f + glow), r);
+        }
         dl.stroke({fx - 30, fy - 30, 60, 60}, ink, 2, 30);
         dl.fill({fx - 9, fy - 9, 18, 18}, ink, 9);
         if (on) // the values ride next to the finger (inside the pad)
@@ -631,21 +713,15 @@ private:
         dl.fill(kInfo, p.surface1, tk::radiusM);
         if (infoFocus_)
             dl.stroke(kInfo, p.accent, 1, tk::radiusM);
-        dl.text(896, 176, Align::Left, TextStyleId::Caption, p.text2, "XY FX \xE2\x86\x92 MASTER");
-        const bool on = active();
+        drawnOutputAvailable_ = outputAvailable();
+        draw::controlFace(dl, p, kOutputRow, p.surface3, tk::radiusS);
+        dl.text(908, CapMid{179}, Align::Left, TextStyleId::Caption, p.text2, "OUTPUT");
+        dl.text(1114, CapMid{179}, Align::Right, TextStyleId::Label, drawnOutputAvailable_ ? p.text1 : p.warn,
+                kXyOutputLabels[output()]);
+        dl.text(1133, CapMid{179}, Align::Right, TextStyleId::Caption, p.accent, "\xE2\x96\xBE");
         const auto* e = info();
-        // LOOPER backwards: its REVERSE button, or (played) the axis on DIRECTION (knob 1) in its upper half.
-        const auto axisBack = [&](int k, std::string_view key) { return k == 1 && get(key) >= 0.5f; };
-        const bool reverse = e != nullptr && e->hasReverse &&
-                             (get("xy.reverse") >= 0.5f ||
-                              (on && (axisBack(knobX(), "xy.x") || axisBack(knobY(), "xy.y"))));
-        const std::string_view state = reverse ? "REVERSE" : on ? "ACTIVE" : get("xy.hold") >= 0.5f ? "HOLD" : "READY";
-        const float bw = ctx.measure ? ctx.measure(TextStyleId::Caption, state) + 20 : 84;
-        dl.fill({1144 - bw, 165, bw, 22}, reverse ? p.warn : on ? p.accent : p.surface3, tk::radiusXs);
-        dl.text(1144 - bw / 2, CapMid{176}, Align::Centre, TextStyleId::Caption, reverse || on ? p.onAccent : p.text2,
-                state);
-        dl.text(896, 206, Align::Left, TextStyleId::Title, p.text1, e != nullptr ? e->name : std::string_view("--"));
-        draw::hline(dl, 896, 1144, 228, p.border);
+        dl.text(896, CapMid{220}, Align::Left, TextStyleId::Title, p.text1, e != nullptr ? e->name : std::string_view("--"));
+        draw::hline(dl, 896, 1144, 234, p.border);
         const struct
         {
             std::string_view axis;
@@ -699,10 +775,14 @@ private:
             else
                 draw::focusRing(dl, p, rr, tk::radiusS);
         }
-        const std::string_view hint = ! infoFocus_ ? "TURN = EFFECT \xC2\xB7 PUSH = HOLD"
-                                      : editing_   ? "TURN = VALUE \xC2\xB7 PUSH = DONE"
-                                                   : "TURN = SELECT \xC2\xB7 PUSH = SET";
-        dl.text(896, CapMid{kHintY}, Align::Left, TextStyleId::Caption, p.text3, hint);
+        std::string_view hint = "TURN = SELECT \xC2\xB7 PUSH = SET";
+        if (! drawnOutputAvailable_)
+            hint = "OUTPUT UNAVAILABLE";
+        else if (! infoFocus_)
+            hint = "TURN = EFFECT \xC2\xB7 PUSH = HOLD";
+        else if (editing_)
+            hint = "TURN = VALUE \xC2\xB7 PUSH = DONE";
+        dl.text(896, CapMid{kHintY}, Align::Left, TextStyleId::Caption, drawnOutputAvailable_ ? p.text3 : p.warn, hint);
     }
 
     // A caption, its value on the right, the bar under them (fraction f lit).
@@ -819,7 +899,11 @@ private:
     int pressFirst_ = 0;
     mutable std::array<bool, kOptRows> asList_ {}; // the options drawn as ‹ value › (drawOptions decides)
     bool infoFocus_ = false, editing_ = false; // the rotary's box (EFFECT by default), a value being edited
-    int row_ = 0;                              // the XY FX → MASTER row the rotary is on
+    int row_ = 0;                              // the settings row the rotary is on
+    static constexpr auto noTrail = static_cast<std::uint64_t>(-1);
+    mutable std::uint64_t drawnTrailTick_ = noTrail;
+    mutable int drawnPulse_ = 0;
+    mutable bool drawnOutputAvailable_ = true;
     std::array<TrailPoint, 16> trail_{};
     std::size_t trailAt_ = 0;
     double lastMoveMs_ = -1e9;
@@ -845,6 +929,6 @@ void registerXyFx(ScreenRegistry& screens, BodyRegistry& bodies)
                            .strip = {"XY FX",
                                      {"xy.x", "xy.y", "xy.mix", "xy.release", "xy.xParam", "xy.yParam"},
                                      static_cast<std::uint8_t>(1u << 4)},
-                           .meter = "master"});
+                           .meter = "xy"});
 }
 } // namespace gui::screens

@@ -291,6 +291,25 @@ TEST_CASE("fx plugin panel: the native editor is the slot screen and BACK leaves
     CHECK(t->b == 16);
     CHECK(t->c == 16);
     p.touch(img->rect.x + img->rect.w / 4, img->rect.y + img->rect.h / 2, gui::touch::kUp);
+    // On desktop, center inside the 780 × 285 viewport and route touch through the new origin.
+    p.plugin.centerCanvas = true;
+    p.changed();
+    img = p.image();
+    REQUIRE(img != nullptr);
+    CHECK(img->rect.x == r.x + 358 * gui::touch::kToCanvas);
+    CHECK(img->rect.y == r.y + 126 * gui::touch::kToCanvas);
+    const auto desktop = img->rect;
+    CHECK(desktop.w == 64 * gui::touch::kToCanvas);
+    CHECK(desktop.h == 32 * gui::touch::kToCanvas);
+    const auto desktopTouches = p.count("fx.plugin.touch");
+    p.tap(r.x + 8, r.y + 8); // the top-left gutter is outside the canvas
+    CHECK(p.count("fx.plugin.touch") == desktopTouches);
+    p.tap(desktop.x + desktop.w / 4, desktop.y + desktop.h / 2);
+    REQUIRE(p.count("fx.plugin.touch") == desktopTouches + 2);
+    t = p.last("fx.plugin.touch");
+    CHECK(t->b == 16);
+    CHECK(t->c == 16);
+
     p.send({Kind::Turn, Control::Selector, -2});
     const auto* sel = p.last("fx.plugin.selector");
     REQUIRE(sel != nullptr);

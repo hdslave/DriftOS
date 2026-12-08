@@ -1,6 +1,6 @@
 // SEQUENCE (07-ui-design/screens/sequence.md; UI-245…249, UI-345, UID-750…761; v1 ui/screens/sequence). Template
 // grid, context bar trackContext, no rail: StepGrid + StepRuler of the selected track's shown bar, then TRIGGER TYPE
-// (seq.triggerType), BAR (follows the bar keys; bars past the pattern length disabled), CLEAR TRIGGERS and QUANTIZE;
+// (seq.triggerType), BAR, CLEAR TRIGGERS, QUANTIZE and RANDOMIZE SLICES when the bar has sequenced slices;
 // knob strip OFF SET · RETRIGGER CNT · RETRIGGER SPD | SHIFT · SHIFT AREA · TRANSPOSE (separator after column 3).
 // With SHIFT held the strip's page SEQUENCE SHIFT puts PROBABILITY (seq.probability, the chance a step plays; after
 // tristantinus's SP-16 APP) in column 3: held step = that step's lock, targets = their locks, else the track's default;
@@ -28,6 +28,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/setslice/SliceView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ParamColumn.h"
@@ -48,11 +49,22 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
-constexpr RectF kTriggerType {16, 512, 472, 88}, kBar {504, 512, 488, 88}, kClear {1008, 512, 120, 88},
-    kQuantize {1144, 512, 120, 88};
+struct BottomRow
+{
+    RectF triggerType, bar, clear, quantize;
+};
+struct BarButtons
+{
+    int first = 0, count = 0, available = 0;
+};
+constexpr BottomRow kBottomRow {{16, 512, 472, 88}, {504, 512, 488, 88}, {1008, 512, 120, 88}, {1144, 512, 120, 88}};
+constexpr BottomRow kSliceRow {{16, 512, 400, 88}, {432, 512, 376, 88}, {824, 512, 128, 88}, {968, 512, 128, 88}};
+constexpr RectF kRandomize {1112, 512, 152, 88};
 constexpr std::string_view kTypes[] = {"FULL", "HALF", "PARAM"};
-constexpr std::string_view kShortBars[] = {"BAR1", "BAR2", "BAR3", "BAR4"};
-constexpr std::string_view kBars[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+constexpr std::string_view kLowerBars[] = {"BAR1", "BAR2", "BAR3", "BAR4"};
+constexpr std::string_view kUpperBars[] = {"BAR5", "BAR6", "BAR7", "BAR8"};
+constexpr std::string_view kAllBars[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+constexpr int kBarsPerBank = base::kBarsPerPattern / 2;
 constexpr std::string_view kColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed"};
 constexpr std::string_view kShiftColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.probability"};
 constexpr int kTargetColumns = 3, kColShift = 3;
@@ -119,23 +131,38 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const_cast<SequenceBody*>(this)->sync(ctx.nowMs);
-        const auto& m = model(ctx.nowMs);
+        const auto& v = view();
+        const auto& m = model(ctx.nowMs, v);
         StepGrid::draw(dl, ctx, m);
         StepRuler::draw(dl, ctx, m);
 
+        const auto slices = sliceSteps(v);
+        drawnSliceCount_ = sliceGridSize();
+        drewSliceRow_ = slices != 0;
+        const auto& row = slices != 0 ? kSliceRow : kBottomRow;
+        const bool canRandomize = v.sliceCount > 1 && (slices & barSteps()) != 0;
         SegmentedModel type {kTypes, triggerType(), 0, "TRIGGER TYPE", 0, focus_ == 0};
-        Segmented::draw(dl, ctx, kTriggerType, type);
+        Segmented::draw(dl, ctx, row.triggerType, type);
         const int count = base::barCount(m.length);
-        const auto items = barLabels(count);
-        const auto disabled = (1u << items.size()) - (1u << count);
+        const int bank = barBankStart();
+        const auto items = barLabels(count, bank);
+        const auto available = std::max(0, count - bank);
+        drawnBars_ = {bank, static_cast<int>(items.size()), available};
+        const auto disabled = (1u << items.size()) - (1u << available);
         const bool follow = host_ != nullptr && host_->state().playing && host_->state().bars.following();
-        SegmentedModel page {items, bar(), disabled, follow ? "BAR / FOLLOW" : "BAR", 0, focus_ == 1};
-        Segmented::draw(dl, ctx, kBar, page);
-        Button::draw(dl, ctx, kClear, {"CLEAR", ButtonStyle::Plain, false, pressed_ == 2, focus_ == 2, "TRIGGERS"});
-        Button::draw(dl, ctx, kQuantize, {"QUANTIZE", ButtonStyle::Plain, false, pressed_ == 3, focus_ == 3});
+        SegmentedModel page {items, bar() - bank, disabled, follow ? "BAR / FOLLOW" : "BAR", 0, focus_ == 1};
+        Segmented::draw(dl, ctx, row.bar, page);
+        Button::draw(dl, ctx, row.clear, {"CLEAR", ButtonStyle::Plain, false, pressed_ == 2, focus_ == 2, "TRIGGERS"});
+        Button::draw(dl, ctx, row.quantize, {"QUANTIZE", ButtonStyle::Plain, false, pressed_ == 3, focus_ == 3});
+        if (slices != 0)
+            Button::draw(dl, ctx, kRandomize, {"RANDOMIZE", ButtonStyle::Plain, ! canRandomize, pressed_ == 4,
+                                              focus_ == 4 && canRandomize, "SLICES"});
     }
 
-    bool dirty(double) const override { return targets_.any() || (host_ != nullptr && host_->state().playing); }
+    bool dirty(double) const override
+    {
+        return targets_.any() || (host_ != nullptr && host_->state().playing) || sliceGridSize() != drawnSliceCount_;
+    }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
@@ -148,12 +175,14 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            focus_ = std::clamp(focus_ + e.value, 0, 3); // TRIGGER TYPE → BAR → CLEAR → QUANTIZE
+            const int last = canRandomizeSlices() ? 4 : 3;
+            focus_ = std::clamp(focus_ + e.value, 0, last);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            activate(focus_, -1);
+            if (focus_ != 4 || canRandomizeSlices())
+                activate(focus_, -1);
             return true;
         }
         if (touch::isTouch(e))
@@ -234,6 +263,12 @@ public:
     }
 
 private:
+    std::size_t sliceGridSize() const
+    {
+        const auto* slices = host_ != nullptr ? host_->viewAs<SliceView>("slices") : nullptr;
+        return slices != nullptr ? slices->starts.size() : 0;
+    }
+
     // POLYMETER's SHIFT columns: the value from the view; a turn sends the pattern's new RESET or the track's RATE /
     // loop length.
     bool loopColumn(ParamColumnModel& c) const
@@ -278,11 +313,14 @@ private:
         return v != nullptr ? *v : kEmpty;
     }
     int barCount() const noexcept { return base::barCount(view().length); }
-    static std::span<const std::string_view> barLabels(int count) noexcept
+    int barBankStart() const noexcept { return host_ != nullptr && host_->state().shift ? kBarsPerBank : 0; }
+    static std::span<const std::string_view> barLabels(int count, int bank) noexcept
     {
-        if (count <= static_cast<int>(std::size(kShortBars)))
-            return kShortBars;
-        return kBars;
+        if (bank != 0)
+            return kUpperBars;
+        if (count <= kBarsPerBank)
+            return kLowerBars;
+        return kAllBars;
     }
     int bar() const noexcept
     {
@@ -306,14 +344,13 @@ private:
     }
 
     // The grid model now.
-    const StepGridModel& model(double nowMs) const
+    const StepGridModel& model(double nowMs, const SequenceView& v) const
     {
         auto& m = model_;
         if (host_ == nullptr)
             return m;
         auto& h = *host_;
         const auto& st = h.state();
-        const auto& v = view();
         const int t = st.selectedTrack;
         m.track = t;
         m.length = v.length;
@@ -391,13 +428,25 @@ private:
             setTriggerType(segment >= 0 ? segment : (triggerType() + 1) % 3);
             break;
         case 1:
-            selectBar(segment >= 0 ? segment : (bar() + 1) % barCount());
+        {
+            const int bank = barBankStart();
+            const int available = barCount() - bank;
+            if (available > 0)
+            {
+                const int current = bar() - bank;
+                const int next = current < 0 ? 0 : (current + 1) % available;
+                selectBar(bank + next);
+            }
             break;
+        }
         case 2:
             askClear();
             break;
         case 3:
             quantize();
+            break;
+        case 4:
+            host_->command({"seq.randomizeSlices", host_->state().selectedTrack - 1, bar(), barSteps()});
             break;
         default:
             break;
@@ -410,6 +459,22 @@ private:
     {
         const auto shown = base::stepKeyBits(targets_, firstStep());
         return shown != 0 ? shown : kBarMask;
+    }
+
+    std::uint16_t sliceSteps(const SequenceView& v) const noexcept
+    {
+        const int first = firstStep();
+        std::uint16_t mask = 0;
+        for (int n = 0; n < kStepsPerBar; ++n)
+            if (v.cells[static_cast<std::size_t>(first + n)].slice >= 0)
+                mask = static_cast<std::uint16_t>(mask | (1u << n));
+        return mask;
+    }
+
+    bool canRandomizeSlices() const
+    {
+        const auto& v = view();
+        return v.sliceCount > 1 && (sliceSteps(v) & barSteps()) != 0;
     }
 
     void askClear()
@@ -473,19 +538,41 @@ private:
             heldByTouch_ = false;
             return true;
         }
-        if (const int seg = segmentAt(kTriggerType, 3, x, y); seg >= 0)
+        const auto& row = drewSliceRow_ ? kSliceRow : kBottomRow;
+        // SHIFT and sample loads can change the next frame's buttons before the current frame leaves the display.
+        if (const int b = segmentAt(row.bar, drawnBars_.count, x, y); b >= 0)
+        {
+            if (b < drawnBars_.available)
+            {
+                selectBar(drawnBars_.first + b);
+                focus_ = 1;
+            }
+            return true;
+        }
+        const auto& v = view();
+        const auto slices = sliceSteps(v);
+        // The sample can finish loading between the last frame and a tap. Wait for the new button layout.
+        if ((slices != 0) != drewSliceRow_)
+            return false;
+        if (const int seg = segmentAt(row.triggerType, static_cast<int>(std::size(kTypes)), x, y); seg >= 0)
             activate(0, seg);
-        else if (const int b = segmentAt(kBar, static_cast<int>(barLabels(barCount()).size()), x, y); b >= 0)
-            activate(1, b);
-        else if (contains(kClear, x, y))
+        else if (contains(row.clear, x, y))
         {
             pressed_ = 2;
             activate(2, -1);
         }
-        else if (contains(kQuantize, x, y))
+        else if (contains(row.quantize, x, y))
         {
             pressed_ = 3;
             activate(3, -1);
+        }
+        else if (slices != 0 && contains(kRandomize, x, y))
+        {
+            if (v.sliceCount > 1 && (slices & barSteps()) != 0)
+            {
+                pressed_ = 4;
+                activate(4, -1);
+            }
         }
         else
             return false;
@@ -513,6 +600,9 @@ private:
     int touchStep_ = 0;
     double touchAtMs_ = 0;
     bool heldByTouch_ = false;
+    mutable std::size_t drawnSliceCount_ = 0;
+    mutable bool drewSliceRow_ = false;
+    mutable BarButtons drawnBars_ {};
     mutable std::array<std::array<char, 24>, kTargetColumns> columnText_ {};
     mutable std::array<char, 24> loopText_ {};
 };

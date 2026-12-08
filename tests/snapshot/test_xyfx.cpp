@@ -27,6 +27,18 @@ void touch(snapshot::ShellFixture& fx, int phase, float x, float y)
     e.value = static_cast<std::int16_t>(phase);
     fx.shell->dispatch(e, fx.now);
 }
+
+struct PadContact final : gui::ParamSource
+{
+    const gui::ColumnSpec* spec(std::string_view) const override { return nullptr; }
+    float get(std::string_view, std::uint16_t) const override { return 0; }
+    void set(std::string_view key, std::uint16_t, float value) override
+    {
+        if (key == "xy.touch")
+            down = value != 0;
+    }
+    bool down = false;
+};
 } // namespace
 
 TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MASTER (freesp16)", "[snapshot]")
@@ -55,7 +67,9 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     CHECK(has("FILTER"));    // the list
     CHECK(has("REVERB"));
     CHECK(has("X \xC2\xB7 CUT OFF")); // the pad's axes
-    CHECK(has("MASTER")); // the template's MASTER meter (as on HOME / ARRANGER)
+    CHECK(has("MASTER")); // the destination and the meter
+    CHECK(has("OUTPUT"));
+    CHECK_FALSE(has("READY"));
     CHECK(has("TURN = EFFECT \xC2\xB7 PUSH = HOLD")); // the EFFECT box has the rotary by default
 
     // The rotary on past the last effect moves to the XY FX → MASTER box; back before its first row, to EFFECT.
@@ -77,6 +91,94 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     CHECK(shows("TURN = SELECT \xC2\xB7 PUSH = SET"));
     turn(-1);
     CHECK(shows("TURN = EFFECT \xC2\xB7 PUSH = HOLD"));
+}
+
+TEST_CASE("snapshot.xyfx: output opens a mode-aware picker and the active halo pulses", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("xyfx"));
+    gui::MeterSnapshot levels;
+    levels.xyOutputs = (1u << 0) | (1u << 2) | (1u << 7);
+    fx.shell->feeds().supply(levels, {});
+    fx.settle();
+    touch(fx, gui::touch::kDown, 1020, 179);
+    touch(fx, gui::touch::kUp, 1020, 179);
+    const auto& popup = fx.settle();
+    const auto shows = [&](std::string_view label) {
+        return std::any_of(popup.commands().begin(), popup.commands().end(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && popup.textOf(cmd) == label;
+        });
+    };
+    CHECK(shows("XY FX OUTPUT"));
+    CHECK(shows("MASTER (OUT 1-2)"));
+    CHECK(shows("OUT 3-4"));
+    CHECK(shows("OUT 3"));
+    CHECK_FALSE(shows("OUT 1"));
+    CHECK_FALSE(shows("OUT 5-6"));
+
+    fx.shell->back();
+    REQUIRE(fx.shell->open("home"));
+    REQUIRE(fx.shell->open("xyfx"));
+    fx.settle();
+    gui::DrawList frame;
+    const auto halo = [&](double ms) {
+        frame.clear();
+        fx.shell->frame(frame, ms);
+        const auto cmds = frame.commands();
+        const auto it = std::find_if(cmds.begin(), cmds.end(), [](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.w == 88 && cmd.rect.h == 88 && cmd.radius == 44;
+        });
+        return it == cmds.end() ? 0u : it->argb;
+    };
+    const auto start = (std::floor(fx.now / 1600.0) + 1) * 1600.0;
+    CHECK(halo(start) == 0u);
+    levels.xyActive = true;
+    fx.shell->feeds().supply(levels, {});
+    gui::FrameDamage damage;
+    const auto low = halo(start + 1600);
+    REQUIRE(low != 0u);
+    damage.compute(frame, 800, 480, false);
+    CHECK(halo(start + 2400) != low);
+    CHECK(damage.compute(frame, 800, 480, false) == gui::FrameDamage::Kind::Partial);
+    CHECK(damage.pixels() < 4000); // only the 55 × 55 device-pixel halo, with damage padding
+    fx.shell->state().reduceMotion = true;
+    const auto still = halo(start + 3200);
+    damage.compute(frame, 800, 480, false);
+    CHECK(halo(start + 4000) == still);
+    CHECK(damage.compute(frame, 800, 480, false) == gui::FrameDamage::Kind::None);
+}
+
+TEST_CASE("snapshot.xyfx: opening the output picker or leaving the page releases pad contact", "[snapshot]")
+{
+    PadContact contact;
+    snapshot::ShellFixture fx;
+    gui::ShellConfig cfg;
+    cfg.screens = &fx.screens;
+    cfg.bodies = &fx.bodies;
+    cfg.popups = &fx.popups;
+    cfg.values = &contact;
+    cfg.measure = &snapshot::measure;
+    fx.shell = std::make_unique<gui::Shell>(std::move(cfg));
+    REQUIRE(fx.shell->open("xyfx"));
+    fx.settle();
+
+    touch(fx, gui::touch::kDown, 500, 400);
+    REQUIRE(contact.down);
+    REQUIRE(fx.shell->open("home"));
+    CHECK_FALSE(contact.down);
+
+    REQUIRE(fx.shell->open("xyfx"));
+    fx.settle();
+    touch(fx, gui::touch::kDown, 1020, 179); // focus the OUTPUT row
+    fx.shell->back();
+    fx.settle();
+    touch(fx, gui::touch::kDown, 500, 400);
+    REQUIRE(contact.down);
+    hal::ControlEvent select;
+    select.kind = hal::ControlEvent::Kind::Press;
+    select.control = hal::Control::SelectorPush; // opens OUTPUT while the finger is on the pad
+    fx.shell->dispatch(select, fx.now);
+    CHECK_FALSE(contact.down);
 }
 
 TEST_CASE("snapshot.xyfx: the effect list scrolls by rows; a tap still picks (freesp16)", "[snapshot]")

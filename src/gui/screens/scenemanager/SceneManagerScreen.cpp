@@ -146,6 +146,12 @@ constexpr int kMinGridBars = 4, kBeatsPerBar = 4;
 enum class SeqLength { OneBar, FourBars, WholeGrid };
 constexpr const char* kNumbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
                                     "9", "10", "11", "12", "13", "14", "15", "16"};
+constexpr std::string_view kBeatLabels[][kBeatsPerBar] = {
+    {"1.1", "1.2", "1.3", "1.4"}, {"2.1", "2.2", "2.3", "2.4"}, {"3.1", "3.2", "3.3", "3.4"},
+    {"4.1", "4.2", "4.3", "4.4"}, {"5.1", "5.2", "5.3", "5.4"}, {"6.1", "6.2", "6.3", "6.4"},
+    {"7.1", "7.2", "7.3", "7.4"}, {"8.1", "8.2", "8.3", "8.4"},
+};
+static_assert(std::size(kBeatLabels) == base::kBarsPerPattern);
 constexpr RailItemSpec kTabs[] = {{RailItemSpec::Kind::Button, "PATTERN"},
                                   {RailItemSpec::Kind::Button, "SEQ."},
                                   {RailItemSpec::Kind::Button, "TRACK"}};
@@ -352,7 +358,6 @@ public:
             seqTrack_ = state_->selectedTrack - 1;
         }
         seqOpened_ = memory().tab == 1;
-        hits_.reserve(1024);
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 
@@ -1319,11 +1324,11 @@ private:
         Button::draw(dl, ctx, kSlot5, {"FILE"});
     }
 
-    // The overview's trigger bars, rebuilt when the pattern or the model changes (up to 128 steps per track, plan "Performance").
-    struct Hit
+    // Each row keeps its trigger geometry until its steps, looping state or the pattern length change.
+    struct OverviewRow
     {
-        RectF r;
-        std::uint8_t track;
+        base::StepMask steps;
+        std::vector<RectF> hits;
     };
     struct OverviewKey
     {
@@ -1339,17 +1344,25 @@ private:
                                sc != nullptr ? sc->loopingTracks : std::uint16_t {}};
         if (key == overviewKey_)
             return;
+        const int length = pat != nullptr ? std::clamp(pat->length, 0, base::kStepsPerPattern) : 0;
+        const bool lengthChanged = length != overviewLength_;
+        const auto changedLoops = key.loopingTracks ^ overviewKey_.loopingTracks;
         overviewKey_ = key;
-        hits_.clear();
-        if (pat == nullptr)
-            return;
-        const int len = std::min(pat->length, base::kStepsPerPattern);
-        for (int t = 0; t < base::kTracks; ++t)
+        overviewLength_ = length;
+        for (std::size_t track = 0; track < overviewRows_.size(); ++track)
         {
-            const bool loop = (key.loopingTracks & (1u << t)) != 0;
-            const float ry = kRowY0 + static_cast<float>(t) * kRowH;
-            const auto& steps = pat->triggers[static_cast<std::size_t>(t)];
-            for (int st = 0; st < len; ++st)
+            auto& row = overviewRows_[track];
+            const auto steps = pat != nullptr ? pat->triggers[track] : base::StepMask {};
+            const auto bit = 1u << track;
+            if (! lengthChanged && (changedLoops & bit) == 0 && steps == row.steps)
+                continue;
+            row.steps = steps;
+            row.hits.clear();
+            if (steps.none())
+                continue;
+            const bool loop = (key.loopingTracks & bit) != 0;
+            const float ry = kRowY0 + static_cast<float>(track) * kRowH;
+            for (int st = 0; st < length; ++st)
             {
                 if (! steps[st])
                     continue;
@@ -1357,12 +1370,11 @@ private:
                 if (loop) // loops and long notes span to the next trigger (or the pattern end)
                 {
                     int next = st + 1;
-                    while (next < len && ! steps[next])
+                    while (next < length && ! steps[next])
                         ++next;
                     w = static_cast<float>(next - st) * stepWidth - 4;
                 }
-                hits_.push_back(
-                    {{kGx + static_cast<float>(st) * stepWidth + 2, ry + 4, w, 10}, static_cast<std::uint8_t>(t)});
+                row.hits.push_back({kGx + static_cast<float>(st) * stepWidth + 2, ry + 4, w, 10});
             }
         }
     }
@@ -1391,10 +1403,9 @@ private:
             dl.fill({bx, 180, barWidth, 28}, lit ? p.surface3 : p.surface2);
             for (int beat = 0; beat < kBeatsPerBar; ++beat)
             {
-                line_.format("%d.%d", bar + 1, beat + 1);
                 const float lx = bx + beatWidth * static_cast<float>(beat);
                 dl.text(lx + 6, 194, Align::Left, TextStyleId::Caption,
-                        lit ? (beat == 0 ? p.text1 : p.text2) : p.text3, line_.view());
+                        lit ? (beat == 0 ? p.text1 : p.text2) : p.text3, kBeatLabels[bar][beat]);
                 if (beat == 0)
                     dl.fill({lx - 1, 212, 2, 288}, p.borderStrong);
                 else
@@ -1417,8 +1428,9 @@ private:
                 dl.fill({kGx, ry, kGridW, kRowH}, theme::withOpacity(p.surface2, 0.35f));
         }
         rebuildOverview(sc, pt, barWidth / kStepsPerBar);
-        for (const auto& h : hits_)
-            dl.fill(h.r, ink[h.track], 2);
+        for (std::size_t track = 0; track < overviewRows_.size(); ++track)
+            for (const auto& hit : overviewRows_[track].hits)
+                dl.fill(hit, ink[track], 2);
         for (int bar = bars; bar < gridBars; ++bar) // beyond the pattern length: 50 % bg over the rows
             dl.fill({kGx + barWidth * static_cast<float>(bar), 212, barWidth, 288}, theme::withOpacity(p.bg, 0.5f));
         const auto [start, len] = seqSelection(gridBars);
@@ -1507,7 +1519,8 @@ private:
     bool draggingSelection_ = false;
     mutable PendingSwitch drawnSwitch_;
     mutable OverviewKey overviewKey_;
-    mutable std::vector<Hit> hits_;
+    mutable int overviewLength_ = 0;
+    mutable std::array<OverviewRow, base::kTracks> overviewRows_ {};
     mutable FixedText<96> info1_, info2_, line_;
     mutable FixedText<12> bpm_, colourText_;
     mutable std::array<FixedText<12>, 4> followText_ {}; // FOLLOW ACTIONS' value texts, per field ("64 PLAYS")

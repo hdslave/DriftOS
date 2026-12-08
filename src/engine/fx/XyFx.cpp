@@ -1,5 +1,7 @@
 #include "engine/fx/XyFx.h"
 
+#include "engine/mix/OutputRouter.h"
+
 #include "base/NearMath.h"
 #include "dsp/BlockOps.h"
 #include "engine/fx/FxModel.h"
@@ -104,7 +106,8 @@ bool XyFx::prepare(double sampleRate, int maxBlock)
     ringL_.assign(ring, 0.0f);
     ringR_.assign(ring, 0.0f);
     own_.prepare(sampleRate_);
-    frame_ = anchor_ = 0;
+    frame_ = anchor_ = historyStart_ = 0;
+    routedOutput_ = 0;
     running_ = hardStopping_ = false;
     gain_ = 0.0f;
     onField(XyField::Release, releaseMs_);
@@ -145,6 +148,23 @@ void XyFx::stop() noexcept
     latched_ = false;
     nudgeFrames_ = 0;
     hardStopping_ = running_ || touch_ || stripTouch_;
+}
+
+void XyFx::routeOutput(std::uint16_t available) noexcept
+{
+    const int next = (available & (1u << output_)) != 0 ? output_ : -1;
+    if (next == routedOutput_)
+        return;
+    stop();
+    if (running_ && routedOutput_ >= 0 && (available & (1u << routedOutput_)) != 0)
+        return; // finish the short fade on the previous output before moving the processor
+    if (running_ && ! processorless())
+        setDisabled(true);
+    running_ = wasOn_ = false;
+    hardStopping_ = touch_ || stripTouch_;
+    gain_ = 0.0f;
+    historyStart_ = frame_;
+    routedOutput_ = next;
 }
 
 void XyFx::setContact(bool& contact, bool on) noexcept
@@ -276,6 +296,7 @@ void XyFx::onField(XyField field, float value, int b) noexcept
             break;
         }
         case XyField::Reverse: reverse_ = value >= 0.5f; break;
+        case XyField::Output: output_ = std::clamp(roundInt(value), 0, mix::kOutAssigns - 1); break;
         case XyField::Count: break;
     }
 }
@@ -373,7 +394,7 @@ void XyFx::startLoop() noexcept
     const double nearest = std::round(block_->ppqStart);
     const auto offset = static_cast<std::int64_t>(std::llround((nearest - block_->ppqStart) / ppqPerFrame));
     const auto history = static_cast<std::int64_t>(ringL_.size()) - 2 * kBlockFrames;
-    anchor_ = frame_ + std::max(offset, -history);
+    anchor_ = std::max(historyStart_, frame_ + std::max(offset, -history));
 }
 
 void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) noexcept
@@ -381,7 +402,8 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
     const auto size = static_cast<std::int64_t>(ringL_.size());
     loopLen_ = length;
     const double len = loopLen_;
-    const int fade = std::min(256, loopLen_ / 4); // the crossfade at the wrap (from the frames before the anchor)
+    // The wrap blends only as much pre-roll as this output has recorded.
+    const int fade = static_cast<int>(std::min<std::int64_t>({256, loopLen_ / 4, anchor_ - historyStart_}));
     const auto at = [&](const std::vector<float>& ring, double pos) // pos: absolute frames, linear interpolation
     {
         const auto i = base::floorToInt64(pos); // as in tapeBlock: no library call, no division
@@ -400,7 +422,7 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
         {
             float vl = at(ringL_, pos), vr = at(ringR_, pos);
             const double toEnd = len - head_;
-            if (fade > 0 && toEnd < fade) // the end blends into what came before the anchor: no click at the wrap
+            if (fade > 0 && toEnd < fade)
             {
                 const float w = static_cast<float>(toEnd / fade);
                 vl = vl * w + at(ringL_, pos - len) * (1.0f - w);
@@ -425,7 +447,7 @@ void XyFx::process(float* l, float* r) noexcept
     if (hardStopping_ && ! running_ && ! touch_ && ! stripTouch_)
         hardStopping_ = false;
     inPeak_ = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
-    if (! ringL_.empty()) // LOOPER: the master's history, every block (a past beat is there when a touch comes)
+    if (! ringL_.empty()) // LOOPER: keep the selected bus's history before a touch arrives
     {
         // frame_ % size (the ring is a whole number of blocks): a block on from the last one, without the 64-bit
         // division (base/IntMath.h).

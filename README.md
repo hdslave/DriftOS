@@ -244,7 +244,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   effects stay still; choose OFF for still icons.
 - **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
   track's sample name or the effect or plug-in on a TRACK MENU card, scrolls after a short hold, while the FX1, FX2,
-  FX3 or PLUGIN caption before it stays put. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
+  FX3 or PLUGIN caption before it stays put. Long encoder values, including plug-in filter names, scroll within
+  their own column. OFF shortens long names in the middle instead. REDUCE MOTION holds them at
   their start.
 - **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's SP-16 APP): ON TOUCH, the default, makes the
   header keys, the side buttons and a message's buttons act as soon as you touch them. ON RELEASE lights them on the

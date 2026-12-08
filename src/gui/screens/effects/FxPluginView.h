@@ -50,6 +50,7 @@ struct FxPluginView
     std::uint64_t serial = 0; // bumps when the plug-in drew something
     // The same screen as the DrawList image the EDITOR draws: its own serial and the rectangles each render changed.
     Image image{};
+    bool centerCanvas = false; // desktop effect editors center the canvas inside the plug-in body
 };
 
 inline const FxPluginSlotView& fxPluginOf(const FxPluginView* v, int slot) noexcept

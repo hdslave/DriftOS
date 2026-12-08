@@ -92,7 +92,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     if (fineFlag)
         dl.text(cx + halfRoom - 8, CapMid{captionY}, Align::Right, TextStyleId::Caption, p.accent, "FINE");
 
-    char buf[32];
+    char buf[64]; // includes the full value text supplied by the plug-in host
     const int len = c.valueText.empty()
                         ? std::clamp(s.formatValue(c.value, buf, sizeof buf), 0, static_cast<int>(sizeof buf) - 1)
                         : 0;
@@ -105,11 +105,21 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         compactValue
             ? fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, value, room)
             : fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, value, room);
-    char valueBuf[96];
-    const auto readout =
-        TrackTile::middleTruncate(value, room, valueStyle, ctx.measure, valueBuf, sizeof valueBuf);
-    dl.text(cx, CapMid{L::columnValueY}, Align::Centre, valueStyle,
-            c.locked ? p.mod : (grey ? p.text3 : p.text1), readout);
+    const auto valueInk = c.locked ? p.mod : (grey ? p.text3 : p.text1);
+    if (ctx.scrollNames && ctx.measure && ctx.measure(valueStyle, value) > room)
+    {
+        const auto scrollStyle = compactValue ? TextStyleId::Value : TextStyleId::ValueL;
+        TrackTile::drawName(dl, ctx, cx - room / 2, L::columnValueY + capMidAboveCentre(scrollStyle), room,
+                            scrollStyle, valueInk, value);
+    }
+    else
+    {
+        char valueBuf[96];
+        const auto readout = ctx.scrollNames ? value
+                                             : TrackTile::middleTruncate(value, room, valueStyle, ctx.measure, valueBuf,
+                                                                         sizeof valueBuf);
+        dl.text(cx, CapMid{L::columnValueY}, Align::Centre, valueStyle, valueInk, readout);
+    }
     if (c.motion != 0)
         MotionBadge::draw(dl, ctx, motionBadge(index0, p), static_cast<MotionMark>(c.motion));
     if (c.touched)

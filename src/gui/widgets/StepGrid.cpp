@@ -64,8 +64,14 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         {
             char buf[16]; // lint-ok: text buffer size
             std::snprintf(buf, sizeof buf, "\xC3\x97%d", c.retrigCount);
-            dl.text(cx, r.y + 18, Align::Centre, TextStyleId::Caption, c.kind == StepKind::Param ? p.text1 : theme::trackLabelInk(p),
-                    buf);
+            dl.text(cx, r.y + (c.slice >= 0 ? 68 : 18), Align::Centre, TextStyleId::Caption,
+                    c.kind == StepKind::Param ? p.text1 : theme::trackLabelInk(p), buf);
+        }
+        if (c.slice >= 0)
+        {
+            char buf[16]; // lint-ok: text buffer size
+            std::snprintf(buf, sizeof buf, "%02d", c.slice + 1);
+            dl.text(cx, CapMid{r.y + 34}, Align::Centre, TextStyleId::ValueS, theme::trackLabelInk(p), buf);
         }
         if ((m.outside >> (n - 1) & 1u) != 0) // POLYMETER: not in the track's loop
             dl.fill(r, theme::withOpacity(p.bg, 0.6f), tk::radiusS);

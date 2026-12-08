@@ -210,10 +210,34 @@ TEST_CASE("surface in the app: eight-bar selection follows playback and shares s
     r.shiftTap(Control::Bar4); // return to the currently playing bar 6
     CHECK(shell.state().bars.shown() == 5);
 
+    gui::DrawList draw;
+    const auto paint = [&] {
+        draw.clear();
+        shell.frame(draw, r.now);
+    };
+    paint();
     r.touch(780, 550); // BAR 5 on the touch screen
     CHECK(shell.state().bars.shown() == 4);
     r.touch(780, 550);
     CHECK(shell.state().bars.shown() == 5);
+
+    r.ev(Kind::Press, Control::Shift);
+    r.touch(570, 550); // the last painted frame still shows BAR2 here
+    CHECK(shell.state().bars.shown() == 1);
+    paint();
+    r.touch(570, 550); // the first on-screen button now selects BAR5
+    CHECK(shell.state().bars.shown() == 4);
+    r.touch(900, 550); // the fourth one selects BAR8
+    CHECK(shell.state().bars.shown() == 7);
+    r.touch(570, 550);
+    REQUIRE(shell.state().bars.shown() == 4);
+    paint();
+    r.ev(Kind::Release, Control::Shift, 0);
+    r.touch(900, 550); // BAR8 is still visible until the next frame
+    CHECK(shell.state().bars.shown() == 7);
+    paint();
+    r.touch(530, 550);
+    CHECK(shell.state().bars.shown() == 0);
 }
 
 TEST_CASE("surface in the app: Follow stays on the audible bar through wrap and redraws on external STOP")
@@ -598,20 +622,16 @@ TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps"
     p->scenes[0].patterns[0].cells[0][8].trig = model::Trig::Full;
     r.bus.replaceProject(std::move(p));
     auto& shell = r.gui.shell();
-    shell.state().skin = GENERATE(gui::theme::Skin::Dark, gui::theme::Skin::Classic);
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Hdslave, Skin::Classic);
+    CAPTURE(static_cast<int>(skin));
+    shell.state().skin = skin;
     REQUIRE(shell.open("trackSetting"));
-    if (shell.state().skin == gui::theme::Skin::Classic)
+    for (const int t : {1, 2})
     {
-        r.touch(150, 550);
-        r.touch(440, 550);
-    }
-    else
-    {
-        for (const int t : {1, 2})
-        {
-            const auto b = gui::layout::trackTile(t);
-            r.touch(b.x + b.w / 2, b.y + b.h / 2);
-        }
+        const auto b = gui::layout::trackTile(t);
+        // Near the lower edge of the pad, below both of the old Track Setting grids.
+        r.touch(b.x + b.w / 2, b.bottom() - 2 * gui::touch::kToCanvas);
     }
     const auto& sc = r.bus.project().scenes[0];
     CHECK(sc.tracks[0].type == model::TrackType::Sample);

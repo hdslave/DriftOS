@@ -3,7 +3,7 @@
 // breadcrumb HOME › MIXER › OUTPUT SETTING. The routing values are parameters (routing.assign, routing.headphone per
 // scene; track.output, track.thruBypass per track).
 //   - 16 ChannelStrips in the output variant (OUT ASSIGN badge at y 152); the HP and MASTER bus meters at the right.
-//     The permanent note in rail slot 2 says bus FX process the master only (UI-278, not focusable).
+//     The note in rail slot 2 describes the bus FX and links the XY FX destination to its own page.
 //   - ASSIGN MODE and HP CUE open ListPopups (UI-275); the cue list holds only the entries valid in the current mode
 //     (UI-276); a mode change that invalidates the cue sets it to MASTER with a Toast (MIX-040, UID-562).
 //   - Knobs VOLUME · PAN · OUT ASSIGN | HEADPHONES · — · MASTER (UID-558). OUT ASSIGN walks the mode's list (UI-277).
@@ -272,8 +272,8 @@ private:
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kInfo, tk::radiusM);
         dl.stroke(kInfo, p.border, tk::borderHairline, tk::radiusM);
-        static constexpr std::string_view lines[] = {"Send and master", "FX process the", "master only.",
-                                                     "Direct outputs", "are dry."};
+        static constexpr std::string_view lines[] = {"Send and Master", "FX feed MASTER.", "Set the XY FX",
+                                                     "destination on", "the XY FX page."};
         for (int i = 0; i < 5; ++i)
             dl.text(28, 285 + 18.0f * static_cast<float>(i), Align::Left, TextStyleId::Caption, p.text2, lines[i]);
     }

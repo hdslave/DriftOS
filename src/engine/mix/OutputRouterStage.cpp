@@ -178,6 +178,11 @@ void OutputRouterStage::setTopology(const AudioTopology& t) noexcept
     {
         present_ = portMask;
         router_.setPresent(static_cast<std::uint8_t>(present_ & kPairMask));
+        xyEightChannel_ = 0;
+        for (int p = 0; p < kRouterPairs; ++p)
+            if ((present_ & (1u << p)) != 0)
+                xyEightChannel_ |= static_cast<std::uint16_t>((1u << (p + 1)) | (3u << (2 * p + 5)));
+        xyMasterPlus6_ = static_cast<std::uint16_t>((xyEightChannel_ & ~((1u << 1) | (3u << 5))) | 1u);
     }
     if (t.direct != directPresent_)
     {
@@ -198,11 +203,11 @@ void OutputRouterStage::monitor(BlockBuffers& b, Mixer& m) noexcept
     m.setMonitorInput(buses_.inputL, buses_.inputR);
 }
 
-void OutputRouterStage::process(BlockBuffers& b, const Mixer& m) noexcept
+void OutputRouterStage::process(BlockBuffers& b, const Mixer& m, BusInsert* xy, int xyOutput) noexcept
 {
     const TrackOutputs tracks {b.track.data(), m.stripOutputMask()};
     const float* master[2] = {b.master.l, b.master.r};
-    router_.process(tracks, master, outputs_);
+    router_.process(tracks, master, outputs_, xy, xyOutput);
     if (((present_ >> kPhonesBit) & 1u) == 0)
         return; // no headphone port: nothing to compute
     buses_.auxL = b.auxActive ? b.aux.l : nullptr;
