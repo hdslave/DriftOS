@@ -139,6 +139,37 @@ TEST_CASE("snapshot.utility: UTILITY is a panel of categories; BACK returns to t
     CHECK(fx.shell->current().id == "utility.info");
 }
 
+TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[snapshot]")
+{
+    namespace u = gui::screens::utility;
+    u::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    u::UtilityView view;
+    view.unitAudio = true;
+    view.audioOverrides.emplace("dither", "0");
+    fx.views[std::string(u::kUtilityView)] = &view;
+    REQUIRE(fx.shell->open("utility.audio"));
+    fx.settle();
+    shiftTurn(fx, 2); // DEVICE → OUTPUT CHANNEL MAP → SP-16 AUDIO
+    for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
+    {
+        CAPTURE(key);
+        REQUIRE(fx.values.get(key, 0) == 1);
+        push(fx);
+        turn(fx, -1);
+        push(fx);
+        CHECK(fx.values.get(key, 0) == 0);
+        turn(fx, 1);
+    }
+    push(fx); // the CONFIG dither row is informational, so turning moves to diagnostics
+    turn(fx, 1);
+    push(fx);
+    turn(fx, 1);
+    push(fx);
+    CHECK(fx.values.get("dither", 0) == 0);
+    CHECK(fx.values.get("audio_diagnostics", 0) == 1);
+}
+
 TEST_CASE("snapshot.utility: a tap on a tile opens its category", "[snapshot]")
 {
     gui::screens::utility::forgetUtilityFocus();
@@ -184,7 +215,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     namespace u = gui::screens::utility;
     snapshot::TableSource values;
     u::UtilityView view; // a unit with a keyboard: every platform row offered
-    view.backlight = view.standby = view.touchCalibration = view.temperature = true;
+    view.backlight = view.standby = view.touchCalibration = view.temperature = view.unitAudio = true;
     using List = std::vector<std::string>;
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
@@ -204,7 +235,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN"}},
+          "HEADPHONES", "AFS SEND", "AFS RETURN", "FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM",
+          "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE", "TOUCH PANEL CALIBRATION"}},

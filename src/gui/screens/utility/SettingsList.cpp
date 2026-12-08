@@ -95,6 +95,7 @@ struct SectionSpec
 {
     std::string_view title; // empty: no header
     std::span<const RowSpec> rows;
+    bool unitAudio = false;
 };
 constexpr auto kValue = RowSpec::Kind::Value;
 constexpr auto kAction = RowSpec::Kind::Action;
@@ -256,7 +257,16 @@ constexpr RowSpec kDevice[] = {
     {kValue, "INPUT LATENCY", "live.inputLatency"},
     {kValue, "STRETCH ENGINE", "audio.stretchBackend"},
 };
-constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}};
+constexpr RowSpec kInternalAudio[] = {
+    {kValue, "FILTER RETURN HEADROOM", "audio_filter_return_headroom"},
+    {kValue, "PHONES / SEND HEADROOM", "audio_aux_headroom"},
+    {kValue, "DSP HELPER", "dsp_threads"},
+    {kValue, "ADAPTIVE DSP SPLIT", "dsp_adaptive"},
+    {kValue, "PLAYBACK DITHER", "dither"},
+    {kValue, "AUDIO DIAGNOSTICS", "audio_diagnostics"},
+};
+constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
+constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}, kInternalSection};
 
 constexpr RowSpec kPorts[] = {
     {kValue, "MAIN", "audio.out.main"},           {kValue, "ASSIGN 3/4", "audio.out.assign34"},
@@ -266,7 +276,7 @@ constexpr RowSpec kPorts[] = {
 };
 constexpr SectionSpec kOutputMap[] = {{{}, kPorts}};
 // AUDIO: the AUDIO DEVICE and OUTPUT CHANNEL MAP rows on one page (both pages stay for a direct open).
-constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}};
+constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kInternalSection};
 
 std::span<const SectionSpec> categorySections(std::string_view page) noexcept
 {
@@ -451,6 +461,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
 {
     for (const auto& s : sections)
     {
+        if (s.unitAudio && (view == nullptr || ! view->unitAudio))
+            continue;
         std::vector<SettingsRow> rows;
         for (const auto& spec : s.rows)
         {
@@ -478,6 +490,18 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue;
             SettingsRow r;
             r.label = std::string(spec.label);
+            if (s.unitAudio)
+            {
+                const auto it = view->audioOverrides.find(spec.binds);
+                if (it != view->audioOverrides.end())
+                {
+                    r.kind = SettingsRow::Kind::Info;
+                    const auto& value = it->second;
+                    r.info = "=CONFIG " + (value == "1" ? "ON" : value == "0" ? "OFF" : value);
+                    rows.push_back(std::move(r));
+                    continue;
+                }
+            }
             switch (spec.kind)
             {
             case RowSpec::Kind::Value:

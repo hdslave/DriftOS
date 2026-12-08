@@ -11,13 +11,14 @@ Keep a copy of the active stick configuration. Use the same executable for every
 from the package checksum. For a stick using the older `hdslaveos-sp16.conf`, first copy it to `driftos.conf`
 if the new file is absent. In that stick-root file, **replace** existing values for the keys listed in each
 profile and add any missing keys once. Preserve the other settings, including the data path. Restore the
-saved configuration when finished.
+saved configuration when finished. Individual switches are also available in **UTILITY → AUDIO → SP-16 AUDIO
+(AFTER RELAUNCH)**. Rows marked CONFIG follow an explicit launch setting until it is removed.
 
 Check MAIN on a cold launch, then warm the unit for comparisons. Use the same saved project, output jack,
 routing, gain and trigger for A → B → A. Record the output externally and note the time of each click.
 For the helper comparison use [A · one core](core3-ab/A-one-core.conf) and
-[B · core 3 helper](core3-ab/B-core-3-helper.conf). Both set MAIN and capture to 44.1 kHz, 64 × 2,
-and request 64 × 4 for PHONES and FILTER SEND.
+[B · core 3 helper](core3-ab/B-core-3-helper.conf). Both set MAIN and LINE IN to 44.1 kHz, 64 × 2,
+and request 64 × 4 for FILTER RETURN, PHONES and FILTER SEND.
 The two configurations differ only in `dsp_threads`. Relaunch between runs. Repeat with a
 light project and a busy project with sample tracks and built-in effects. Keep plug-in load,
 scene changes, recording, and pad and MIDI activity consistent between runs.
@@ -63,10 +64,10 @@ Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B o
   [128 × 3](core3-ab/D-main-128x3.conf) separately. Its interval is 2.90 ms. Record a pulse through the physical
   path to measure its latency.
 - **FILTER RETURN alone reports overruns.** Keep the helper and MAIN profile fixed. Compare
-  `audio_filter_return_headroom=0` → [four-period minimum](core3-ab/E-filter-return.conf) → `0`.
+  the default four-period minimum → [configured period count](core3-ab/E-filter-return.conf) → four-period minimum.
   The codec still reads the return every period. Check its negotiated `buffer_frames`, `fallback_starts`,
   `gaps`, `overruns` and `skipped_frames`, and listen to the routed filter loop. At 64 × 2 the expected
-  capacities with the trial on are MAIN 128, LINE IN 128 and FILTER RETURN 256 frames. When more than two
+  capacities with headroom on are MAIN 128, LINE IN 128 and FILTER RETURN 256 frames. When more than two
   periods accumulate, the reader can skip stale frames to bound latency. Check skipped frames and the recorded
   return as well as overruns.
 - **PHONES alone crackles.** Use a project routed to PHONES. Check its drops, short writes and underruns.

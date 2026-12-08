@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +42,8 @@ struct UtilityView
     std::string interfaceKey; // the preference "audio.interface" (the chosen option's key; "" = INTERNAL)
     std::vector<std::string> midiPorts; // output port names, port 1 first (MIDI PORTS, SYNC SOURCE)
     int controllers = -1;               // connected controllers (−1 = unknown, "—")
+    bool unitAudio = false;
+    std::map<std::string, std::string, std::less<>> audioOverrides; // explicit launch values shown by the SP-16 menu
     bool keyboard = true;               // a computer keyboard drives this platform: the KEYBOARD MAP row is offered
     bool backlight = false;             // the platform drives the display's backlight: LCD BRIGHTNESS is offered
     bool standby = false;               // the platform has a standby: AUTO STANDBY is offered

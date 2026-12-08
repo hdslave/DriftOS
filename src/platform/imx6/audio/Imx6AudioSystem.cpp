@@ -47,12 +47,9 @@ Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal:
     codec_.phonesPcm = pcmSetting(settings, "phones_pcm", boards::kPhonesPcm);
     codec_.lineInPcm = pcmSetting(settings, "line_in_pcm", boards::kPhonesPcm);
     codec_.loopPcm = pcmSetting(settings, "filter_loop", boards::kLoopPcm);
-    codec_.dither = shared::settingBool(settings, "dither", codec_.dither);
+    configure(settings);
     codec_.lockMemory = shared::settingBool(settings, "lock_memory", true);
-    codec_.diagnostics = shared::setting(settings, "audio_diagnostics") == "1";
     codec_.pcmTraceDirectory = shared::setting(settings, "audio_pcm_trace");
-    codec_.auxPlaybackHeadroom = shared::settingBool(settings, "audio_aux_headroom", codec_.auxPlaybackHeadroom);
-    codec_.filterReturnHeadroom = shared::settingBool(settings, "audio_filter_return_headroom", codec_.filterReturnHeadroom);
     codec_.mainGain = gainSetting(settings, "main_gain");
     codec_.phonesGain = gainSetting(settings, "phones_gain");
     // The analog loop's unity round-trip calibration (CodecOptions::sendGain / returnGain).
@@ -65,6 +62,14 @@ Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal:
         loop_ = std::make_unique<Imx6AnalogLoop>();
         codec_.loop = loop_.get();
     }
+}
+
+void Imx6AudioSystem::configure(const hal::PlatformSettings& settings)
+{
+    codec_.dither = shared::settingBool(settings, "dither", codec_.dither);
+    codec_.diagnostics = shared::setting(settings, "audio_diagnostics") == "1";
+    codec_.auxPlaybackHeadroom = shared::settingBool(settings, "audio_aux_headroom", codec_.auxPlaybackHeadroom);
+    codec_.filterReturnHeadroom = shared::settingBool(settings, "audio_filter_return_headroom", codec_.filterReturnHeadroom);
 }
 
 hal::AudioDeviceInfo Imx6AudioSystem::internal() const

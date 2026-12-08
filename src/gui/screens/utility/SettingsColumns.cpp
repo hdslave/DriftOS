@@ -304,6 +304,12 @@ constexpr Setting kSettings[] = {
     choice("audio.parityMode", "PARITY MODE", lOffOn, 0),
     integer("live.inputLatency", "INPUT LATENCY", 0, 8192, 0, &formatSamples),
     choice("audio.stretchBackend", "STRETCH ENGINE", lStretch, 0),
+    choice("audio_filter_return_headroom", "FILTER RETURN HEADROOM", lOffOn, 1),
+    choice("audio_aux_headroom", "PHONES / SEND HEADROOM", lOffOn, 1),
+    choice("dsp_threads", "DSP HELPER", lOffOn, 1),
+    choice("dsp_adaptive", "ADAPTIVE DSP SPLIT", lOffOn, 1),
+    choice("dither", "PLAYBACK DITHER", lOffOn, 0),
+    choice("audio_diagnostics", "AUDIO DIAGNOSTICS", lOffOn, 0),
     // ---- OUTPUT CHANNEL MAP (MIX-032): the interface channel pair of each port
     choice("audio.out.main", "MAIN", lPairs, 1),
     choice("audio.out.assign34", "ASSIGN 3/4", lPairs, 2),

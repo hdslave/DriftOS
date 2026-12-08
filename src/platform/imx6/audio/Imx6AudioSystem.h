@@ -20,6 +20,7 @@ class Imx6AudioSystem final : public hal::AudioSystem
 {
 public:
     Imx6AudioSystem(const base::threads::ThreadMap& map, const hal::PlatformSettings& settings);
+    void configure(const hal::PlatformSettings& settings);
     std::vector<hal::AudioDeviceInfo> list() override;
     base::Result<std::unique_ptr<hal::AudioDevice>> open(const hal::AudioRequest& request) override;
     int changeHandle() const noexcept override { return watch_.handle(); }

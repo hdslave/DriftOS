@@ -58,6 +58,7 @@ public:
     const hal::BoardProfile& board() const noexcept override;
 
     hal::Clock& clock() noexcept override { return clock_; }
+    void configureInternalAudio(const hal::PlatformSettings& options) override { audio_.configure(options); }
     hal::AudioSystem& audio() noexcept override { return audio_; }
     hal::MidiSystem& midi() noexcept override { return midi_; }
     hal::Storage& storage() noexcept override { return storage_; }

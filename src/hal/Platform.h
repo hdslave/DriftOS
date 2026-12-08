@@ -37,6 +37,8 @@ public:
     virtual const BoardProfile& board() const noexcept = 0;
 
     virtual Clock& clock() noexcept = 0;
+    // Apply the machine audio preferences after storage is available and before opening the internal device.
+    virtual void configureInternalAudio(const PlatformSettings&) {}
     virtual AudioSystem& audio() noexcept = 0;
     virtual MidiSystem& midi() noexcept = 0;
     virtual Storage& storage() noexcept = 0;

@@ -82,6 +82,7 @@ struct AppContext
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
+    std::map<std::string, std::string, std::less<>> audioOverrides;
     std::function<void()> exitToBootmenu;
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
     std::function<bool(const std::filesystem::path&)> openChop;

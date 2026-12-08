@@ -150,6 +150,34 @@ int run(hal::PlatformSettings settings)
     }
     auto& platform = *created.value();
     const auto paths = platform.storage().paths();
+    // The UTILITY settings (machine preferences; the project-stored ones through the bus), shared by the GUI and the
+    // subsystems that follow them (read before the audio opens: AFS RETURN asks for inputs).
+    const auto settingsFile = paths.data.empty() || get(settings, "document", "1") == "0"
+                                  ? std::filesystem::path {}
+                                  : std::filesystem::path(paths.data) / "System" / "settings.txt"; // document=0: none
+    SettingsValues utility(settingsFile);
+
+    const bool unit = platform.id() == "imx6";
+    std::map<std::string, std::string, std::less<>> audioOverrides;
+    if (unit)
+    {
+        for (const std::string key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads",
+                                      "dsp_adaptive", "dither", "audio_diagnostics"})
+        {
+            if (const auto it = settings.find(key); it != settings.end())
+                audioOverrides.emplace(key, it->second);
+            else
+            {
+                const bool enabled = utility.get(key, 0) >= 0.5f;
+                // ON permits the normal pinned-core / compatible-device policy for the helper and adaptive split.
+                if (! enabled || (key != "dsp_threads" && key != "dsp_adaptive"))
+                    settings.emplace(key, enabled ? "1" : "0");
+            }
+        }
+        platform.configureInternalAudio(settings);
+    }
+    if (unit && get(settings, "audio_diagnostics") == "1")
+        settings.try_emplace("log_file", "1");
     if (! paths.logs.empty() && settings.contains("log_file"))
         log.openFile(get(settings, "log_file") == "1" ? paths.logs + "/driftos.log" : get(settings, "log_file"));
 
@@ -186,15 +214,7 @@ int run(hal::PlatformSettings settings)
     }
     APP_LOG_DEBUG("tuning", "thread map: %s", map.describe().c_str());
 
-    // The UTILITY settings (machine preferences; the project-stored ones through the bus), shared by the GUI and the
-    // subsystems that follow them (read before the audio opens: AFS RETURN asks for inputs).
-    const auto settingsFile = paths.data.empty() || get(settings, "document", "1") == "0"
-                                  ? std::filesystem::path {}
-                                  : std::filesystem::path(paths.data) / "System" / "settings.txt"; // document=0: none
-    SettingsValues utility(settingsFile);
-
     // Audio.
-    const bool unit = platform.id() == "imx6";
     hal::AudioRequest request;
     request.id = get(settings, "audio_device", defaultAudioDevice(platform));
     // Keep the hardware-tested buffer profile for the internal codecs. Larger profiles are explicit settings.
@@ -480,6 +500,7 @@ int run(hal::PlatformSettings settings)
         context.document = document.get();
         context.platform = &platform;
         context.settings = &utility;
+        context.audioOverrides = std::move(audioOverrides);
         context.midi = midi.get();
         context.extAudio = extAudio.get();
         context.controllers = &controllers;

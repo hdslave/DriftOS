@@ -91,6 +91,8 @@ class SystemArea
 public:
     explicit SystemArea(AppContext& c) : ctx_(c), temperature_(c.platform != nullptr ? &c.platform->sensors() : nullptr)
     {
+        utility_.unitAudio = c.platform != nullptr && c.platform->id() == "imx6";
+        utility_.audioOverrides = c.audioOverrides;
         for (const auto& p : params::catalogue())
         {
             if (p.has(params::kStripTarget))

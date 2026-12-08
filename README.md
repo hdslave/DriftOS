@@ -443,9 +443,9 @@ those shared locations.
 
 ### SP-16 audio optimization defaults
 
-MAIN, LINE IN and FILTER RETURN default to 64 frames × 2 periods at 44.1 kHz, the profile verified on hardware
-with earlier builds. PHONES and FILTER SEND now request 64 × 4 by default for hardware testing. Each starts
-with two silent periods and one rendered period queued. At 64 × 3 MAIN gains 1.45 ms of buffer capacity at the
+MAIN and LINE IN default to 64 frames × 2 periods at 44.1 kHz. FILTER RETURN requests at least four capture
+periods and is read every period. PHONES and FILTER SEND also request at least four periods. Playback on
+those two routes starts with two silent periods and one rendered period queued. At 64 × 3 MAIN gains 1.45 ms of buffer capacity at the
 same callback interval. The optional 128 × 3 profile gives MAIN about 8.7 ms of capacity. MAIN starts after the first rendered period is
 queued. If the stream underruns or stalls, the app reopens the codecs and retries the rendered period
 after priming the new streams.
@@ -460,15 +460,19 @@ For a comparison, change one option at a time and repeat the same project and wo
 
 | Setting | What to compare |
 | --- | --- |
-| `audio_period=64` and `audio_periods=3` | Check MAIN queue margin at the same callback interval. LINE IN and FILTER RETURN also request three periods by default. |
-| `audio_filter_return_headroom=1` | Request at least four periods for FILTER RETURN capture only. Use for isolated return overruns. The default is 0. |
-| `audio_period=128` and `audio_periods=3` | Try a 128-frame period and three periods on MAIN and capture. PHONES and FILTER SEND still request at least four periods when headroom is enabled. |
+| `audio_period=64` and `audio_periods=3` | Check MAIN queue margin at the same callback interval. LINE IN also requests three periods. FILTER RETURN still requests four. |
+| `audio_filter_return_headroom=0` | Compare FILTER RETURN capture at the configured period count. Headroom is ON by default and requests at least four periods. |
+| `audio_period=128` and `audio_periods=3` | Try a 128-frame period and three periods on MAIN and LINE IN. FILTER RETURN, PHONES and FILTER SEND still request at least four periods with headroom enabled. |
 | `audio_aux_headroom=0` | Use the configured period count on PHONES and FILTER SEND (64 × 2 with the defaults) for comparison. |
 | `dsp_adaptive=0` | Restore the alternating track split to check for dropouts or scheduling problems. `dsp_threads=0` also allows a one-core comparison. |
 | `dither=1` | Restore dithered playback packing to check changes in playback noise or output conversion. |
 | `-DAPP_LTO=OFF` | Rebuild without LTO to isolate a SP-16 Release build or runtime issue. Pass the option to `cmake --preset unit-armel` in the cross-toolchain container before building. |
 
-Put runtime settings in `driftos.conf` at the USB stick root and relaunch the app between runs. If the stick
+On the unit, open **UTILITY → AUDIO → SP-16 AUDIO (AFTER RELAUNCH)**. FILTER RETURN HEADROOM, PHONES / SEND
+HEADROOM, DSP HELPER and ADAPTIVE DSP SPLIT default to ON. PLAYBACK DITHER and AUDIO DIAGNOSTICS default to OFF.
+Press the selector on a row, turn it to ON or OFF, and press to save. Relaunch DriftOS to apply the selection.
+A row marked **CONFIG** shows an explicit launch setting. Remove that key from the stick configuration, command
+line or environment and relaunch to edit the row in UTILITY. Buffer sizes remain available in `driftos.conf`. If the stick
 still uses `hdslaveos-sp16.conf`, copy it to `driftos.conf` before changing its settings.
 When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP_LTO=ON` to enable it.
 
