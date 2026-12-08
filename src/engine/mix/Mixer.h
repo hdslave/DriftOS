@@ -46,7 +46,6 @@ struct Hooks // null = no FX; the FX slot bank installs them (virtual per block 
     BusInsert* masterFx = nullptr;             // null = pass-through
     BusInsert* xyFx = nullptr;                 // XY FX (freesp16): after return + monitor, before the fader
     Xfader* xfader = nullptr;            // XFADER (freesp16): per track after its insert, before its fader
-    BusInsert* sendBFx = nullptr;        // second send return, after the tracks' faders
 };
 
 struct StripParams // per [scene][track]
@@ -59,7 +58,6 @@ struct StripParams // per [scene][track]
     // sounds; the sequencer's steps of the track are skipped while mute / solo would silence it, TriggerRouter)
     bool stopSteps = false;
     bool sendPostFader = false;
-    std::uint8_t sendB = 0;
 
     friend bool operator== (const StripParams&, const StripParams&) = default;
 };
@@ -216,7 +214,6 @@ public:
             invalidSamples_[static_cast<std::size_t>(track & (kTracks - 1))] += repaired;
     }
     std::uint64_t invalidSendSamples() const noexcept { return invalidSend_; }
-    std::uint64_t invalidSendBSamples() const noexcept { return invalidSendB_; }
     std::uint64_t invalidMasterSamples() const noexcept { return invalidMaster_; }
     const auto& invalidSamples() const noexcept { return invalidSamples_; }
 
@@ -296,13 +293,12 @@ private:
     std::uint16_t stripOut_ = 0;             // tracks whose post-fader block is valid
     std::uint32_t mainExcluded_ = 0;         // tracks on a direct output: out of the main bus
     std::array<float, kTracks> mainGain_{};  // each track's main-bus share now (1 in, 0 out), ramping to its target
-    std::array<float, kTracks> sendBGain_ {};
     const float* monitorL_ = nullptr;        // input monitor (step 11)
     const float* monitorR_ = nullptr;
     bool trimInMaster_ = true;               // false = the output stage trims
 
     std::array<std::uint64_t, kTracks> invalidSamples_{};
-    std::uint64_t invalidSend_ = 0, invalidSendB_ = 0, invalidMaster_ = 0;
+    std::uint64_t invalidSend_ = 0, invalidMaster_ = 0;
     MeterBlock meters_ {};
     std::array<TrackResult, kTracks> result_ {};
     alignas(16) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)

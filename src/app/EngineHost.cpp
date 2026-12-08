@@ -169,10 +169,9 @@ void EngineHost::reportDspTiming() const noexcept
             APP_LOG_WARN("dsp", "track %u invalid channel samples silenced=%llu", static_cast<unsigned>(t + 1),
                          static_cast<unsigned long long>(invalid[t]));
     const auto& mixer = engine_->mixer();
-    if (mixer.invalidSendSamples() || mixer.invalidSendBSamples() || mixer.invalidMasterSamples())
-        APP_LOG_WARN("dsp", "invalid FX channel samples silenced: SEND=%llu SEND_B=%llu MASTER=%llu",
+    if (mixer.invalidSendSamples() || mixer.invalidMasterSamples())
+        APP_LOG_WARN("dsp", "invalid FX channel samples silenced: SEND=%llu MASTER=%llu",
                      static_cast<unsigned long long>(mixer.invalidSendSamples()),
-                     static_cast<unsigned long long>(mixer.invalidSendBSamples()),
                      static_cast<unsigned long long>(mixer.invalidMasterSamples()));
     const auto& timing = engine_->dspTiming();
     report("tracks", timing.tracks);

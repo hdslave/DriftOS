@@ -49,7 +49,6 @@ bool strip(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::TrackSolo: p.solo = on(v); break;
         case ParamId::TrackMuteMode: p.stopSteps = roundi(v) == static_cast<int>(model::MuteMode::Steps); break;
         case ParamId::SendAmount: p.send = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob range
-        case ParamId::TrackSendB: p.sendB = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob range
         case ParamId::SendChannel: p.sendChannel = clampTo<std::uint8_t>(v, 0, 1); break;
         case ParamId::SendPostFader: p.sendPostFader = on(v); break;
         default: return false;
@@ -136,7 +135,6 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::TrackSolo:
         case ParamId::TrackMuteMode:
         case ParamId::SendAmount:
-        case ParamId::TrackSendB:
         case ParamId::SendChannel:
         case ParamId::SendPostFader: return t.ok && strip(e, t, id, v);
 

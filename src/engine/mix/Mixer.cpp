@@ -467,7 +467,6 @@ bool Mixer::finishLanes(int track, const float* acc) noexcept
 void Mixer::beginTracks(BlockBuffers& b) noexcept
 {
     b.mainBus.clear();
-    b.sendBActive = false;
     sendUsed_ = false; // the send bus is cleared by its first tap (or by processSend): most blocks have no send
     stripOut_ = 0;
     std::memset(&meters_, 0, sizeof meters_);
@@ -594,7 +593,6 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         if (! res.out) // silent: its main-bus share settles at once
         {
             mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
-            sendBGain_[ti] = sendGain(params_[static_cast<std::size_t>(scene_)][ti].sendB);
             continue;
         }
         const auto& blk = b.track[ti];
@@ -630,22 +628,6 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             dsp::add(b.sendBus.l, sendTap_[ti].l, kN);
             dsp::add(b.sendBus.r, sendTap_[ti].r, kN);
         }
-        const auto sendBTarget = sendGain(params_[static_cast<std::size_t>(scene_)][ti].sendB);
-        auto& sendBGain = sendBGain_[ti];
-        if (sendBGain != 0.0f || sendBTarget != 0.0f)
-        {
-            if (! b.sendBActive)
-                b.sendBBus.clear();
-            b.sendBActive = true;
-            const auto step = (sendBTarget - sendBGain) / static_cast<float>(kN);
-            for (int i = 0; i < kN; ++i)
-            {
-                sendBGain += step;
-                b.sendBBus.l[i] += blk.l[i] * sendBGain;
-                b.sendBBus.r[i] += blk.r[i] * sendBGain;
-            }
-        }
-        sendBGain = sendBTarget;
         storeMeter(meters_, t, res.meter);
         stripOut_ = static_cast<std::uint16_t>(stripOut_ | 1u << t); // the assign feed is valid
     }
@@ -689,18 +671,6 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
     const StereoBlock* wet = returnActive_ ? &return_ : nullptr;
-    if (h.sendBFx != nullptr)
-    {
-        if (! b.sendBActive)
-            b.sendBBus.clear(); // advance the tail even without a new tap
-        processBusFx(*h.sendBFx, b.sendBBus, invalidSendB_);
-        if (wet != nullptr)
-        {
-            dsp::add(b.sendBBus.l, wet->l, kN);
-            dsp::add(b.sendBBus.r, wet->r, kN);
-        }
-        wet = &b.sendBBus;
-    }
     auto& m = b.master;
     if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
     {

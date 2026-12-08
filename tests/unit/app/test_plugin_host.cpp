@@ -1026,7 +1026,7 @@ TEST_CASE("Plugin XY edits only the assigned device and rejects a stale pad", "[
 TEST_CASE("shared rack XY stays on its bus and discards a touch interrupted by a popup or scene change",
           "[device-rack][plugin-xy]")
 {
-    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::SendB3, base::FxSlot::Master2);
+    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::Master2);
     const auto index = static_cast<int>(slot);
     FxRig rig;
     auto first = withFxPlugin(rig.bus.project(), index, 0, 0, "test.stereo");

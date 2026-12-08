@@ -321,18 +321,6 @@ struct EffectsPart
         return domain::selectFxType(sh.bus(), slot, scene, track, type);
     }
 
-    void sendBLevel()
-    {
-        constexpr std::string_view key = "track.sendB";
-        auto* host = sh.ctx.host;
-        const auto scope = host->state().trackScope();
-        gui::SettingRequest request;
-        request.title = "TRACK SEND B AMOUNT";
-        request.rows.push_back({"AMOUNT", {}, 0, host->values().spec(key), host->values().get(key, scope)});
-        request.onCommit = [host, scope, key](int, int, float value) { host->values().set(key, scope, value); };
-        host->showSetting(std::move(request));
-    }
-
 };
 } // namespace
 
@@ -364,12 +352,6 @@ void registerEffects(UiRouter& r, Shared& sh)
     });
     r.addCommand("fx.removeDevice", [part](const gui::UiCommand& c) {
         return base::validFxSlot(c.a) && part->selectType(c.a, part->sh.scene(), part->sh.track(), model::EffectType::Off);
-    });
-    r.addCommand("fx.sendBAmount", [part](const gui::UiCommand&) {
-        if (! part->sh.ctx.host)
-            return false;
-        part->sendBLevel();
-        return true;
     });
     r.addCommand("fx.toggleBypass", [part](const gui::UiCommand& c) {
         if (! base::validFxSlot(c.a))

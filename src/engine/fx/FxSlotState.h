@@ -2,7 +2,7 @@
 // sequencer's lock applier passes, and the meter feed the effect panels read. Trivially copyable, fixed size, no
 // engine state: prepared off the audio thread and installed (copy) at a block start.
 //
-// Slot index: each track's six inserts, then the Send A, Send B and Master devices (see busSlot).
+// Slot index: each track's six inserts, then the Send and Master devices (see busSlot).
 // Type index: the position in the slot kind's list (fx/EffectRegistryOrder.h engineTypes), −1 = Off.
 // Knob k: the effect's internal index (FX-060, fx::EffectParamDef::k), not the page position.
 #pragma once

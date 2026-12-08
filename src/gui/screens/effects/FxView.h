@@ -113,8 +113,7 @@ inline std::span<const FxSlot> deviceChain(const FxSlotsView* view, base::FxScop
 {
     switch (scope)
     {
-    case base::FxScope::SendA: return base::kSendAFxSlots;
-    case base::FxScope::SendB: return base::kSendBFxSlots;
+    case base::FxScope::Send: return base::kSendFxSlots;
     case base::FxScope::Master: return base::kMasterFxSlots;
     case base::FxScope::Track: break;
     }

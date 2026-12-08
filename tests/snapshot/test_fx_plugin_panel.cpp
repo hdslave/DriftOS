@@ -293,7 +293,7 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
 
 TEST_CASE("rack panel touch follows shared effects across a performance pad press", "[snapshot][device-rack]")
 {
-    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::SendB3, base::FxSlot::Master2);
+    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::Master2);
     const auto page = GENERATE("track.rack", "track.rack.editor");
     Panel p;
     const auto index = static_cast<std::size_t>(slot);

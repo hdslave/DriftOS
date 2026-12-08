@@ -249,7 +249,7 @@ APP_FIELD(Track, masterKeyFollow, 28, "track.masterKeyFollow")
 APP_FIELD(Track, midiFx,     29, "") // MIDI FX1–FX3
 APP_FIELD(Track, directOut, 30, "track.directOut")
 APP_FIELD(Track, insertOrder, 31, "")
-APP_FIELD(Track, sendB,       32, "track.sendB")
+APP_FIELD(Track, sendB,       32, "")
 APP_MODEL_END(Track)
 
 APP_MODEL_STRUCT(StepCell)

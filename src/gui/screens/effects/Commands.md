@@ -3,8 +3,7 @@
 TRACK MENU opens `track.rack` on the stable address of the tapped device. Both effect pickers use that address.
 Dragging a grip in TRACK MENU sends `fx.placeDevice` with the source and destination addresses.
 The TRACK row follows the track’s insert order. `fx.moveDevice` takes the address and direction (−1 or +1).
-`fx.removeDevice` clears the addressed effect in one undo step. The SEND B scope opens its track amount with
-`fx.sendBAmount`. The chain fits the plug-in’s touch panel beside its controls. The upper-right expand arrows open it at native size. XY PAD opens the selected device’s own pad. The X and Y selectors list its visible, writable parameters. Lifting a finger leaves the values in place. Assignments are saved with the project and follow the device when it moves. LV2 assignments use the control’s port symbol across plug-in updates. Playing another track pad keeps the current insert’s XY pad open.
+`fx.removeDevice` clears the addressed effect in one undo step. The chain fits the plug-in’s touch panel beside its controls. The upper-right expand arrows open it at native size. XY PAD opens the selected device’s own pad. The X and Y selectors list its visible, writable parameters. Lifting a finger leaves the values in place. Assignments are saved with the project and follow the device when it moves. LV2 assignments use the control’s port symbol across plug-in updates. Playing another track pad keeps the current insert’s XY pad open.
 BACK returns to the same device. The plug icon opens the picker and × removes the selected plug-in.
 
 - `fx.toggleBypass` — a = FX slot (FxSlot: 0 FX1, 1 FX2, 2 SEND, 3 MASTER, 4 FX3), b = scene 0–15, c = track 0–15: flips the slot's bypass (SetFxBypass, FX-044). Shared with TRACK MENU's FX cards.

@@ -156,7 +156,7 @@ public:
             if (p)
                 p->setSleepWhenSilent(on);
     }
-    bool sendIdle() const noexcept { return busIdle(base::kSendAFxSlots); }
+    bool sendIdle() const noexcept { return busIdle(base::kSendFxSlots); }
     bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
     void processInsert(int track, float* l, float* r) noexcept
     {
@@ -169,7 +169,7 @@ public:
     }
     bool processSend(float* l, float* r) noexcept
     {
-        return processBus(base::kSendAFxSlots, l, r);
+        return processBus(base::kSendFxSlots, l, r);
     }
     void processMaster(float* l, float* r) noexcept
     {
@@ -247,7 +247,7 @@ private:
 
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
-    static constexpr int kBusHooks = 3; // SEND A, MASTER, SEND B
+    static constexpr int kBusHooks = 2; // SEND and MASTER
     std::array<Hook, base::kTracks + kBusHooks> hooks_{};
     bool busIdle(std::span<const base::FxSlot> addresses) const noexcept
     {

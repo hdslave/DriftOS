@@ -640,12 +640,12 @@ private:
     }
 
     // Scope and chain rows occupy the original header. Every device keeps its address when it moves.
-    enum RackKey { Track, SendA, SendB, Master, Earlier, Later, Choose, Remove, Extra, Device };
+    enum RackKey { Track, Send, Master, Earlier, Later, Choose, Remove, Device };
     static constexpr RectF rackKeyRect(int key) noexcept
     {
         if (key >= Device)
             return {24 + 206.0f * static_cast<float>(key - Device), 198, 200, 40};
-        return {24 + 137.0f * static_cast<float>(key), 154, 131, 40};
+        return {24 + 176.0f * static_cast<float>(key), 154, 170, 40};
     }
     bool rackKeyEnabled(int key, std::span<const FxSlot> slots, const FxSlotView& selected) const
     {
@@ -654,13 +654,11 @@ private:
             return occupied && fxIsInsert(slot_) && slot_ != (key == Earlier ? slots.front() : slots.back());
         if (key == Remove)
             return occupied;
-        if (key == Extra)
-            return base::effectScope(slot_) == base::FxScope::SendB;
         return true;
     }
     void paintRack(DrawList& dl, const UiContext& ctx) const
     {
-        constexpr std::string_view labels[] = {"TRACK", "SEND A", "SEND B", "MASTER", "< MOVE", "MOVE >", "FX", "DEL"};
+        constexpr std::string_view labels[] = {"TRACK", "SEND", "MASTER", "< MOVE", "MOVE >", "FX", "DEL"};
         const auto& p = ctx.palette;
         const auto* v = view();
         const auto scope = base::effectScope(slot_);
@@ -669,12 +667,9 @@ private:
         for (int key = Track; key < Device; ++key)
         {
             const bool enabled = rackKeyEnabled(key, slots, selected);
-            if (key == Extra && ! enabled)
-                continue;
-            const auto label = key == Extra ? "AMOUNT" : labels[key];
             const auto style = key == static_cast<int>(scope) ? ButtonStyle::Primary :
                                key == Remove ? ButtonStyle::Destructive : ButtonStyle::Plain;
-            Button::draw(dl, ctx, rackKeyRect(key), {label, style, ! enabled, false, rackFocus_ == key});
+            Button::draw(dl, ctx, rackKeyRect(key), {labels[key], style, ! enabled, false, rackFocus_ == key});
         }
         for (std::size_t i = 0; i < slots.size(); ++i)
         {
@@ -714,8 +709,6 @@ private:
             host_->command({"fx.moveDevice", static_cast<int>(slot_), key == Earlier ? -1 : 1});
         else if (key == Remove)
             host_->command({"fx.removeDevice", static_cast<int>(slot_)});
-        else if (key == Extra)
-            host_->command({"fx.sendBAmount"});
         else if (key == Choose || (key >= Device && fxIsNone(slot().effect)))
             host_->open("fx.select");
         else if (key >= Device && toggle)

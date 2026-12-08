@@ -74,8 +74,10 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
             return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
         });
     };
-    for (auto label : {"TRACK", "SEND A", "SEND B", "MASTER"})
+    for (auto label : {"TRACK", "SEND", "MASTER"})
         CHECK(drew(label));
+    CHECK_FALSE(drew("SEND B"));
+    CHECK_FALSE(drew("SEND A"));
     CHECK_FALSE(drew("RACK"));
     tap(638, 174); // move earlier
     const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
@@ -90,12 +92,12 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     tap(400, 200); // second entry in the actual effect picker
     REQUIRE(shell.popupDepth() == 0);
     REQUIRE(inserts[5].type != EffectType::Off);
-    tap(1070, 174); // delete selected device
+    tap(1160, 174); // delete selected device
     CHECK(inserts[5].type == EffectType::Off);
     REQUIRE(bus.undo());
     CHECK(inserts[5].type != EffectType::Off);
     tap(75, 218); // first device is the original chorus after the move
-    tap(1070, 174);
+    tap(1160, 174);
     CHECK(inserts[1].type == EffectType::Off);
     CHECK(view()->trackOrder.front() == FxSlot::Fx1);
     REQUIRE(bus.undo());
@@ -103,15 +105,13 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     CHECK(inserts[1].type == EffectType::Chorus);
     tap(225, 174);
     REQUIRE(shell.state().rackSlot == FxSlot::Send);
-    tap(500, 174);
-    REQUIRE(shell.state().rackSlot == FxSlot::Master);
-    tap(360, 174); // Send B chain
-    CHECK(shell.state().rackSlot == FxSlot::SendB1);
-    tap(450, 218); // third Send B device
-    REQUIRE(shell.state().rackSlot == FxSlot::SendB3);
+    tap(450, 218); // third Send device
+    REQUIRE(shell.state().rackSlot == FxSlot::Send3);
     REQUIRE(shell.popupDepth() == 1);
     tap(400, 200);
-    CHECK_FALSE(gui::screens::fxIsNone(gui::screens::fxSlotOf(view(), FxSlot::SendB3).effect));
+    CHECK_FALSE(gui::screens::fxIsNone(gui::screens::fxSlotOf(view(), FxSlot::Send3).effect));
+    tap(450, 174);
+    REQUIRE(shell.state().rackSlot == FxSlot::Master);
     CHECK(inserts[1].type == EffectType::Chorus);
     REQUIRE(shell.open("track.menu"));
     draw();

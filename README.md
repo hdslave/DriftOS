@@ -69,7 +69,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   A plug-in with a touch panel opens inside the chain. Tap the outward arrows at its upper-right corner for the full-size view, the plug icon
   to choose another plug-in, or **×** to remove it. **XY PAD** opens a touch pad for this device. Tap **X PARAMETER**
   or **Y PARAMETER** to assign a control. Each device saves its own assignments with the project. BACK returns from the full-size panel to the same device.
-  The editor also opens the Send A, Send B and Master FX chains. Send B has a per-track post-fader amount.
+  The rack editor offers Track, Send and Master. Send has four device slots and Master has six.
   Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
   Incoming channel and
   poly pressure on held MIDI notes feed the track's aftertouch routes.
@@ -509,7 +509,7 @@ Quiet audio on a working return stays filtered.
 
 Each track silences individual non-finite channel samples from its source or inserts before they
 reach the mix or the analog filter send. The exit log identifies affected tracks and sample counts.
-Active SEND A, SEND B and MASTER effects also report and silence invalid samples before their output joins the next bus.
+Active SEND and MASTER effects also report and silence invalid samples before their output joins the next bus.
 Changing SEND RETURN between AFTER MASTER FX and INTO MASTER FX fades the return over 10 ms.
 
 For an arranger performance with AS-1 tracks, `as1_scene_program=changed` is the default.

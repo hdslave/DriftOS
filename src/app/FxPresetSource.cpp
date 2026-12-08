@@ -43,8 +43,7 @@ std::string_view chipOf(int slot) noexcept
     const auto kind = base::effectScope(static_cast<base::FxSlot>(slot));
     switch (kind)
     {
-        case base::FxScope::SendA: return "SEND";
-        case base::FxScope::SendB: return "SEND B";
+        case base::FxScope::Send: return "SEND";
         case base::FxScope::Master: return "MST";
         default: return {};
     }

@@ -558,7 +558,3 @@ APP_FX_PARAM(Fx5P4, "fx5.p4", 4, 3) APP_FX_PARAM(Fx5P5, "fx5.p5", 4, 4) APP_FX_P
 APP_FX_PARAM(Fx6P1, "fx6.p1", 5, 0) APP_FX_PARAM(Fx6P2, "fx6.p2", 5, 1) APP_FX_PARAM(Fx6P3, "fx6.p3", 5, 2)
 APP_FX_PARAM(Fx6P4, "fx6.p4", 5, 3) APP_FX_PARAM(Fx6P5, "fx6.p5", 5, 4) APP_FX_PARAM(Fx6P6, "fx6.p6", 5, 5)
 #undef APP_FX_PARAM
-
-APP_PARAM(TrackSendB, APP_ON(Track, Track, sendB, sendB),
-    .key = "track.sendB", .label = "SEND B AMOUNT", .shortLabel = "SEND B", .group = "ROUTING",
-    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)

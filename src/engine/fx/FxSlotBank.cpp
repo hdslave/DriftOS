@@ -29,7 +29,7 @@ FxSlotBank::FxSlotBank()
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         slots_[static_cast<std::size_t>(i)].store(o.get(), std::memory_order_relaxed);
     }
-    constexpr int buses[] {kSendSlot, kMasterSlot, busSlot(base::FxSlot::SendB1)};
+    constexpr int buses[] {kSendSlot, kMasterSlot};
     for (int i = 0; i < base::kTracks + kBusHooks; ++i)
     {
         auto& h = hooks_[static_cast<std::size_t>(i)];
@@ -45,10 +45,9 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
 {
     if (which < base::kTracks)
         bank->processInsert(which, l, r);
-    else if (which == kSendSlot || which == busSlot(base::FxSlot::SendB1))
+    else if (which == kSendSlot)
     {
-        const bool active = which == kSendSlot ? bank->processSend(l, r) : bank->processBus(base::kSendBFxSlots, l, r);
-        if (! active) // idle between fillHooks and now: keep the contract (silence)
+        if (! bank->processSend(l, r)) // idle between fillHooks and now: keep the contract (silence)
         {
             std::memset(l, 0, sizeof(float) * base::kBlockFrames);
             std::memset(r, 0, sizeof(float) * base::kBlockFrames);
@@ -64,7 +63,6 @@ void FxSlotBank::fillHooks(mix::Hooks& h) noexcept
         h.insert[static_cast<std::size_t>(t)] = insertIdle(t) ? nullptr : &hooks_[static_cast<std::size_t>(t)];
     h.sendFx = sendIdle() ? nullptr : &hooks_[base::kTracks];
     h.masterFx = masterIdle() ? nullptr : &hooks_[base::kTracks + 1];
-    h.sendBFx = busIdle(base::kSendBFxSlots) ? nullptr : &hooks_[base::kTracks + 2];
 }
 
 std::uint32_t FxSlotBank::claimTailTracks(BlockBuffers& b) noexcept
@@ -498,9 +496,7 @@ void FxSlotBank::setFxMode(::fx::FxMode m) noexcept
 {
     mode_ = m;
     const auto f = ::fx::flagsFor(mode_);
-    for (const auto address : base::kSendAFxSlots)
-        slot(busSlot(address)).setDisabled(f.sendDisabled);
-    for (const auto address : base::kSendBFxSlots)
+    for (const auto address : base::kSendFxSlots)
         slot(busSlot(address)).setDisabled(f.sendDisabled);
     for (const auto address : base::kMasterFxSlots)
         slot(busSlot(address)).setDisabled(f.masterDisabled);

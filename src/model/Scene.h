@@ -40,8 +40,8 @@ struct Scene
     EffectSlot sendFx {};
     EffectSlot masterFx {};
     std::array<EffectSlot, 4> rackFx {}; // Legacy scene tag 12, retained for project round-trips only.
-    std::array<EffectSlot, base::kSendAFxSlots.size() - 1> sendFxExtra {};
-    std::array<EffectSlot, base::kSendBFxSlots.size()> sendBFx {};
+    std::array<EffectSlot, base::kSendFxSlots.size() - 1> sendFxExtra {};
+    std::array<EffectSlot, 4> sendBFx {}; // Retired send devices stored by older projects.
     std::array<EffectSlot, base::kMasterFxSlots.size() - 1> masterFxExtra {};
     SceneRouting routing {};
     std::optional<AfsSettings> afs {}; // none = the project's

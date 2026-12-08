@@ -368,8 +368,6 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
                    "stock projects have two insert slots", As);
     if (base::validInsertOrder(in.insertOrder) != base::kDefaultInsertOrder)
         c.lost(path + kArrow + "Device order", "custom order", "", "device order uses the native sidecar", As);
-    if (in.sendB != 0)
-        c.lost(path + kArrow + "SEND B", "active send", "", "SEND B uses the native sidecar", As);
     auto& sd = out.send ? *out.send : out.send.emplace();
     sd.channel = in.send.channel;
     sd.amount = in.send.amount;

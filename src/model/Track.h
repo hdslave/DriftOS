@@ -334,7 +334,7 @@ struct Track
     MidiScale midiScale {};
     std::array<EffectSlot, base::kInsertsPerTrack> insertFx {};
     base::InsertOrder insertOrder = base::kDefaultInsertOrder;
-    int sendB = 0;
+    int sendB = 0; // Retained for round-tripping older projects.
     Send send {};
     Lfo lfo {};
     MidiTrack midi {};

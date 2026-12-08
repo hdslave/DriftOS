@@ -214,22 +214,20 @@ TEST_CASE("mixer.transparency: volume 100, pan 0, no FX, default master is bit-t
     CHECK_FALSE(rig.m().sendReturnActive());
 }
 
-TEST_CASE("both post-fader sends mix with the dry signal before or after master FX", "[mixer][device-rack]")
+TEST_CASE("the send return mixes with the dry signal before or after master FX", "[mixer][device-rack]")
 {
-    const bool useSendA = GENERATE(false, true);
+    const bool useSend = GENERATE(false, true);
     mixertest::Rig rig;
     auto p = strip(100, 0, 127);
-    p.sendB = 127;
     rig.m().setStrip(0, 0, p, 0);
     rig.m().prepare(44100.0, kN);
-    Scale send(0.5f), sendA(0.5f), master(0.5f);
-    rig.hooks.sendBFx = &send;
-    rig.hooks.sendFx = useSendA ? &sendA : nullptr;
+    Scale send(0.5f), master(0.5f);
+    rig.hooks.sendFx = useSend ? &send : nullptr;
     rig.hooks.masterFx = &master;
     rig.dc(1u, 0.25f);
     rig.dc(1u, 0.25f);
     CHECK(rig.b->track[0].l[0] == 0.25f); // also the separate output's signal
-    const float wet = useSendA ? 0.25f : 0.125f;
+    const float wet = useSend ? 0.125f : 0.0f;
     CHECK(rig.b->master.l[0] == Catch::Approx(0.125f + wet));
     constexpr int fadeFrames = static_cast<int>(base::kEngineRate / 100);
     rig.m().setGlobal(GlobalParam::SendIntoMaster, 1, 7);
@@ -245,28 +243,24 @@ TEST_CASE("both post-fader sends mix with the dry signal before or after master 
     }
 }
 
-TEST_CASE("a fault on either send preserves the dry mix and the other return", "[mixer][device-rack]")
+TEST_CASE("a fault on the send preserves the dry mix and the healthy return samples", "[mixer][device-rack]")
 {
     struct Fault final : engine::mix::BusInsert
     {
         int frame = 0;
         void process(float* left, float*) noexcept override { left[frame] = std::numeric_limits<float>::infinity(); }
-    } sendA, sendB;
-    sendA.frame = 4;
-    sendB.frame = 5;
+    } send;
+    send.frame = 4;
     mixertest::Rig rig;
     auto p = strip(100, 0, 127);
-    p.sendB = 127;
     rig.m().setStrip(0, 0, p, 0);
     rig.m().prepare(base::kEngineRate, kN);
-    rig.hooks.sendFx = &sendA;
-    rig.hooks.sendBFx = &sendB;
+    rig.hooks.sendFx = &send;
     rig.dc(1u, 0.25f);
     rig.dc(1u, 0.25f);
-    CHECK(rig.b->master.l[4] == Catch::Approx(0.5f)); // dry and send B survive the send A fault
-    CHECK(rig.b->master.l[5] == Catch::Approx(0.5f)); // dry and send A survive the send B fault
-    CHECK(rig.b->master.r[5] == Catch::Approx(0.75f));
-    CHECK(rig.m().invalidSendBSamples() == 2);
+    CHECK(rig.b->master.l[4] == Catch::Approx(0.25f)); // dry signal survives the faulty sample
+    CHECK(rig.b->master.l[5] == Catch::Approx(0.5f));
+    CHECK(rig.b->master.r[4] == Catch::Approx(0.5f));
     CHECK(rig.m().invalidSendSamples() == 2);
     CHECK(rig.m().invalidMasterSamples() == 0);
 }
