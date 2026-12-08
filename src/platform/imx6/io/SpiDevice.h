@@ -26,7 +26,6 @@ constexpr unsigned long kReqSetTimer = 0x40017001UL;    // u8: 0 = off, 1 = on (
 constexpr unsigned long kReqSetInterval = 0x40047002UL; // u32 ms
 constexpr unsigned long kReqSetBits = 0x40027003UL;     // u16 word size
 constexpr unsigned long kReqSetBytes = 0x40047004UL;    // u32 transfer size
-constexpr unsigned long kReqStripReset = 0x40017006UL;  // u8: capacitive converter reset
 constexpr unsigned long kReqSetEndian = 0x40017009UL;   // u8
 constexpr unsigned long kReqTransfer = 0x40107000UL;    // SpiTransfer: one TX frame
 
@@ -50,8 +49,9 @@ struct SpiStep
 inline constexpr SpiStep kPanelSteps[] = {
     {"set bits", kReqSetBits, 32, 2},     {"set endian", kReqSetEndian, 1, 1},
     {"set bytes", kReqSetBytes, 128, 4},  {"set interval", kReqSetInterval, 3, 4}};
+// Configure the transfer without power-cycling the touch controller during startup.
 inline constexpr SpiStep kStripSteps[] = {
-    {"strip reset", kReqStripReset, 1, 1}, {"set bytes", kReqSetBytes, 4, 4}, {"set interval", kReqSetInterval, 3, 4}};
+    {"set bits", kReqSetBits, 32, 2}, {"set bytes", kReqSetBytes, 4, 4}, {"set interval", kReqSetInterval, 3, 4}};
 
 class SpiDevice
 {

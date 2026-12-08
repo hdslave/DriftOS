@@ -10,6 +10,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -53,7 +54,7 @@ int fakeIoctl(int, unsigned long req, void* arg) noexcept
         gDriver.tx.push_back(f);
         v = t->bytes;
     }
-    else if (req == kReqSetTimer || req == kReqSetEndian || req == kReqStripReset)
+    else if (_IOC_SIZE(req) == sizeof(std::uint8_t))
         v = *static_cast<std::uint8_t*>(arg);
     else if (req == kReqSetBits)
         v = *static_cast<std::uint16_t*>(arg);
@@ -250,7 +251,7 @@ TEST_CASE("imx6 links: the panel link decodes frames, fast-paths pads, sends lam
     CHECK_FALSE(gDriver.timerOn);
 }
 
-TEST_CASE("imx6 links: the strip link turns CDC frames into strip events")
+TEST_CASE("imx6 links: the strip starts without a reset and turns CDC frames into strip events")
 {
     gDriver.reset();
     Pair pair;
@@ -259,6 +260,15 @@ TEST_CASE("imx6 links: the strip link turns CDC frames into strip events")
     REQUIRE(wake.valid());
     CdcStrip strip(map, "/dev/null", &fakeIoctl, pair.dev, {}, &wake);
     REQUIRE(strip.start());
+    {
+        std::lock_guard lock(gDriver.mutex);
+        REQUIRE(gDriver.calls.size() == 5);
+        CHECK(gDriver.calls[0] == std::pair {kReqSetTimer, 0u});
+        CHECK(gDriver.calls[1] == std::pair {kReqSetBits, 32u});
+        CHECK(gDriver.calls[2] == std::pair {kReqSetBytes, 4u});
+        CHECK(gDriver.calls[3] == std::pair {kReqSetInterval, 3u});
+        CHECK(gDriver.calls[4] == std::pair {kReqSetTimer, 1u});
+    }
     const std::uint8_t touch[4] = {static_cast<std::uint8_t>(0x7f - 33), 0x80, 0, 0};
     const std::uint8_t lift[4] = {0x7f, 0x00, 0, 0};
     REQUIRE(::write(pair.test, touch, 4) == 4);
