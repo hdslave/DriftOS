@@ -46,6 +46,7 @@ std::unique_ptr<model::Project> sampleProject()
     t.midi.bankLsb = 3;
     t.midi.synthPreset = "KORG/minilogue xd";
     t.midi.cc1[0] = {16, 40, true, {}};
+    t.midi.guideLabels = {{2, model::MidiControlMode::Cc7, 16, "Modulation"}};
     auto& slices = p->scenes[2].tracks[3].slices;
     slices.gridCount = 32;
     slices.padOffset = 5;

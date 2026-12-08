@@ -9,6 +9,7 @@
 
 #include "base/Limits.h"
 
+#include <optional>
 #include <string>
 
 namespace dsp
@@ -23,6 +24,7 @@ class CommandBus;
 namespace model
 {
 struct Project;
+enum class MidiControlMode : std::uint8_t;
 }
 
 namespace app::track
@@ -66,6 +68,8 @@ void registerLfo(UiRouter&, Shared&);
 void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
 void registerMidiGuides(UiRouter&, Shared&);
 void registerSynthPresets(UiRouter&, Shared&);
+void assignMidiControl(Shared&, int page, int column, model::MidiControlMode mode, int number,
+                       std::string_view name, std::optional<int> defaultValue = std::nullopt);
 void registerSampling(UiRouter&, Shared&);
 void registerMidiFx(UiRouter&, Shared&); // MIDI FX slots, MIDI FX OFF, FREEZE TO PATTERN (MidiFx.cpp)
 void registerSendHint(UiRouter&, Shared&); // a toast when a SEND AMOUNT modulation cannot be heard (SendHint.cpp)

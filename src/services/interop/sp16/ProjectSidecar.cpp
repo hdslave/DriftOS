@@ -123,6 +123,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         if (from.type == model::TrackType::As1)
             to.type = model::TrackType::As1; // the stock file represents other synth profiles as generic MIDI
     }
+    to.midi.guideLabels = from.midi.guideLabels;
     to.midi.padAftertouchMode = from.midi.padAftertouchMode;
     if (parts.midiMixer)
     {

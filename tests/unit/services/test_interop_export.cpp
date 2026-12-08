@@ -414,6 +414,8 @@ TEST_CASE("external synths export as stock MIDI and recover their preset from th
     tracks[0].midi.synthPreset = "KORG/minilogue xd";
     tracks[0].midi.cc1[0] = {16, 40, true, {}};
     tracks[0].midi.cc3[0] = {model::MidiControlMode::Nrpn, 1024, 8, true, {}};
+    tracks[0].midi.guideLabels = {{2, model::MidiControlMode::Cc7, 16, "Modulation"},
+                                 {12, model::MidiControlMode::Nrpn, 1024, "Shape"}};
     tracks[0].midi.notes[1] = 7;
     tracks[1].type = model::TrackType::As1;
     tracks[1].midi.bankLsb = 5;
@@ -435,6 +437,7 @@ TEST_CASE("external synths export as stock MIDI and recover their preset from th
     CHECK_FALSE(result[0].usesAs1());
     CHECK(result[0].midi.synthPreset == tracks[0].midi.synthPreset);
     CHECK(result[0].midi.cc3[0] == tracks[0].midi.cc3[0]);
+    CHECK(result[0].midi.guideLabels == tracks[0].midi.guideLabels);
     CHECK(result[1].usesAs1());
     CHECK(result[2].type == model::TrackType::Midi);
     CHECK(result[2].midi.synthPreset == tracks[2].midi.synthPreset);

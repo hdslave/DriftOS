@@ -207,6 +207,16 @@ struct MidiControl
     friend bool operator== (const MidiControl&, const MidiControl&) = default;
 };
 
+struct MidiGuideLabel
+{
+    int slot = 0; // zero-based column across the four CC pages
+    MidiControlMode mode = MidiControlMode::Cc7;
+    int number = 0;
+    std::string name {};
+    Unknown unknown {};
+    friend bool operator== (const MidiGuideLabel&, const MidiGuideLabel&) = default;
+};
+
 inline constexpr std::string_view kAs1SynthPreset = "toraiz-as1";
 inline constexpr std::string_view kGenericSynthPreset = "generic";
 
@@ -241,6 +251,7 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     Unknown unknown {};
     // Stable manufacturer/device key. An empty key on an External Synth track means the stock TORAIZ AS-1.
     std::string synthPreset {};
+    std::vector<MidiGuideLabel> guideLabels {}; // only slots explicitly assigned from a guide or parameter list
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
 };
 

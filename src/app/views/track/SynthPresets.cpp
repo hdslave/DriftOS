@@ -31,6 +31,13 @@ using Search = midi::PresetCatalog;
 constexpr auto kGenericKey = model::kGenericSynthPreset;
 constexpr int kLocalGuides = -1;
 
+int address(model::MidiControlMode mode, int number) noexcept
+{
+    if (number < 0 || number > 16383)
+        return -1;
+    return (static_cast<int>(mode) << 14) | number;
+}
+
 std::string_view deviceName(std::string_view key)
 {
     const auto slash = key.find('/');
@@ -116,7 +123,7 @@ struct Presets : std::enable_shared_from_this<Presets>
 
     Shared& sh;
     gui::screens::SynthPresetView view;
-    gui::screens::SynthCcNames names {};
+    gui::screens::SynthCcNames names {}, presetNames {};
     std::unique_ptr<Search> catalog;
     std::function<void()> pending;
     gui::Progress* progress = nullptr;
@@ -124,12 +131,10 @@ struct Presets : std::enable_shared_from_this<Presets>
     using Addresses = std::array<std::array<int, base::kKnobs>, 4>;
     Addresses namedAddresses {};
     std::string namedPreset;
-    bool namesReady = false;
+    bool namesReady = false, namedAs1 = false;
     std::string cachedKey;
     std::vector<midi::PresetControl> cachedControls;
     std::vector<std::pair<int, std::string_view>> labels;
-
-    static int address(Type type, int number) noexcept { return (static_cast<int>(type) << 14) | number; }
 
     const model::Track& track(int scene, int index) const
     {
@@ -196,7 +201,7 @@ struct Presets : std::enable_shared_from_this<Presets>
             labels.clear();
             labels.reserve(cachedControls.size());
             for (const auto& c : cachedControls)
-                labels.emplace_back(address(c.type, c.number), c.name);
+                labels.emplace_back(address(static_cast<model::MidiControlMode>(c.type), c.number), c.name);
             std::sort(labels.begin(), labels.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         }
         return cachedControls;
@@ -216,44 +221,61 @@ struct Presets : std::enable_shared_from_this<Presets>
 
     const gui::screens::SynthCcNames* fillNames()
     {
+        const auto& selected = track(sh.scene(), sh.track());
+        if (selected.type != model::TrackType::As1 && selected.type != model::TrackType::Midi)
+            return nullptr;
         const auto* preset = fill();
-        if (preset == nullptr)
+        const auto& m = selected.midi;
+        if (preset == nullptr && m.guideLabels.empty())
             return nullptr;
-        const auto& m = track(sh.scene(), sh.track()).midi;
-        const bool mapped = ! preset->as1 && m.synthPreset != kGenericKey;
-        if (mapped && ! catalog)
-            return nullptr;
+        const bool mapped = preset != nullptr && ! preset->as1 && m.synthPreset != kGenericKey;
         Addresses assignments {};
         assignments[0].fill(-1); // the first two cards are Pitch Bend and After Touch
         for (std::size_t i = 0; i < m.cc1.size(); ++i)
-            assignments[0][i + 2] = address(Type::Cc7, m.cc1[i].cc);
+            assignments[0][i + 2] = address(model::MidiControlMode::Cc7, m.cc1[i].cc);
         for (std::size_t i = 0; i < m.cc2.size(); ++i)
         {
-            assignments[1][i] = address(Type::Cc7, m.cc2[i].cc);
-            assignments[2][i] = address(static_cast<Type>(m.cc3[i].mode), m.cc3[i].number);
-            assignments[3][i] = address(static_cast<Type>(m.cc4[i].mode), m.cc4[i].number);
+            assignments[1][i] = address(model::MidiControlMode::Cc7, m.cc2[i].cc);
+            assignments[2][i] = address(m.cc3[i].mode, m.cc3[i].number);
+            assignments[3][i] = address(m.cc4[i].mode, m.cc4[i].number);
         }
-        if (namesReady && namedPreset == m.synthPreset && assignments == namedAddresses)
-            return &names;
-        namesReady = true;
-        namedPreset = m.synthPreset;
-        namedAddresses = assignments;
-        names = {};
-        if (mapped)
-            controlsFor(m.synthPreset);
-        for (std::size_t page = 0; page < assignments.size(); ++page)
-            for (std::size_t column = 0; column < assignments[page].size(); ++column)
-            {
-                const int key = assignments[page][column];
-                if (preset->as1 && key >= 0 && key <= 127)
-                    names[page][column] = midi::ccName(midi::toraizAs1(), key);
-                else if (mapped && key >= 0)
+        const std::string_view presetKey = preset != nullptr ? m.synthPreset : std::string_view {};
+        const bool as1 = preset != nullptr && preset->as1;
+        if (! namesReady || namedAs1 != as1 || namedPreset != presetKey || namedAddresses != assignments)
+        {
+            namesReady = ! mapped || catalog != nullptr;
+            namedAs1 = as1;
+            namedPreset = presetKey;
+            namedAddresses = assignments;
+            presetNames = {};
+            if (mapped && catalog)
+                controlsFor(presetKey);
+            for (std::size_t page = 0; page < assignments.size(); ++page)
+                for (std::size_t column = 0; column < assignments[page].size(); ++column)
                 {
-                    const auto found = std::lower_bound(labels.begin(), labels.end(), key,
-                        [](const auto& label, int value) { return label.first < value; });
-                    if (found != labels.end() && found->first == key)
-                        names[page][column] = found->second;
+                    const int key = assignments[page][column];
+                    if (as1 && key >= 0 && key <= 127)
+                        presetNames[page][column] = midi::ccName(midi::toraizAs1(), key);
+                    else if (mapped && catalog && key >= 0)
+                    {
+                        const auto found = std::lower_bound(labels.begin(), labels.end(), key,
+                            [](const auto& label, int value) { return label.first < value; });
+                        if (found != labels.end() && found->first == key)
+                            presetNames[page][column] = found->second;
+                    }
                 }
+        }
+        if (m.guideLabels.empty())
+            return &presetNames;
+        names = presetNames;
+        for (const auto& label : m.guideLabels)
+            if (label.slot >= 2 && label.slot < static_cast<int>(assignments.size()) * base::kKnobs)
+            {
+                const auto page = static_cast<std::size_t>(label.slot / base::kKnobs);
+                const auto column = static_cast<std::size_t>(label.slot % base::kKnobs);
+                const int key = assignments[page][column];
+                if (key >= 0 && key == address(label.mode, label.number) && ! label.name.empty())
+                    names[page][column] = label.name;
             }
         return &names;
     }
@@ -274,6 +296,7 @@ struct Presets : std::enable_shared_from_this<Presets>
             if (definitions.empty())
                 return sh.toast("This synth preset has no supported MIDI controls");
             mapPreset(next, definitions);
+            next.guideLabels.clear();
         }
         if (next == selected.midi)
             return;
@@ -373,34 +396,6 @@ struct Presets : std::enable_shared_from_this<Presets>
         return true;
     }
 
-    void assignControl(int scene, int index, int page, std::size_t column, const midi::PresetControl& control)
-    {
-        const auto& before = track(scene, index).midi;
-        auto next = before;
-        if (page <= 2)
-        {
-            auto& cc = page == 1 ? next.cc1[column - 2] : next.cc2[column];
-            if (cc.cc == control.number)
-                return;
-            cc.cc = control.number;
-            cc.value = control.value;
-            cc.active = false;
-        }
-        else
-        {
-            auto& cc = (page == 3 ? next.cc3 : next.cc4)[column];
-            const auto mode = static_cast<model::MidiControlMode>(control.type);
-            if (cc.mode == mode && cc.number == control.number)
-                return;
-            cc.mode = mode;
-            cc.number = control.number;
-            cc.value = control.value;
-            cc.active = false;
-        }
-        sh.bus().execute(edit::makeSetValue("SYNTH PARAMETER", domain::midiControlsValue(scene, index),
-                                           std::move(next), edit::Coalesce::No));
-    }
-
     bool chooseControl(gui::ScreenHost& host, int page, std::size_t column)
     {
         const auto& selected = track(sh.scene(), sh.track());
@@ -469,12 +464,63 @@ struct Presets : std::enable_shared_from_this<Presets>
                 return;
             const auto& current = track(scene, index);
             if (current.type == trackType && current.midi.synthPreset == presetKey)
-                assignControl(scene, index, page, column, (*definitions)[static_cast<std::size_t>(item.value)]);
+            {
+                const auto& c = (*definitions)[static_cast<std::size_t>(item.value)];
+                assignMidiControl(sh, page, static_cast<int>(column), static_cast<model::MidiControlMode>(c.type),
+                                  c.number, c.name, c.value);
+            }
         };
         host.showList(std::move(request));
     }
 };
 } // namespace
+
+void assignMidiControl(Shared& sh, int page, int column, model::MidiControlMode mode, int number,
+                       std::string_view name, std::optional<int> defaultValue)
+{
+    const int scene = sh.scene(), track = sh.track();
+    const auto& before = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].midi;
+    auto next = before;
+    const auto index = static_cast<std::size_t>(column);
+    const auto init = [defaultValue](auto& control) {
+        if (defaultValue)
+        {
+            control.value = *defaultValue;
+            control.active = false;
+        }
+    };
+    if (page <= 2)
+    {
+        auto& control = page == 1 ? next.cc1[index - 2] : next.cc2[index];
+        if (control.cc != number)
+            init(control);
+        control.cc = number;
+    }
+    else
+    {
+        auto& control = (page == 3 ? next.cc3 : next.cc4)[index];
+        if (control.mode != mode || control.number != number)
+            init(control);
+        control.mode = mode;
+        control.number = number;
+    }
+
+    const int slot = (page - 1) * base::kKnobs + column;
+    const auto found = std::find_if(next.guideLabels.begin(), next.guideLabels.end(),
+                                    [slot](const auto& label) { return label.slot == slot; });
+    if (found == next.guideLabels.end())
+        next.guideLabels.push_back({slot, mode, number, std::string(name)});
+    else
+    {
+        found->mode = mode;
+        found->number = number;
+        found->name = name;
+    }
+
+    if (next != before)
+        sh.bus().execute(edit::makeSetValue("SYNTH PARAMETER", domain::midiControlsValue(scene, track),
+                                           std::move(next), edit::Coalesce::No));
+}
 
 void registerSynthPresets(UiRouter& router, Shared& sh)
 {

@@ -2,6 +2,7 @@
 // CommandBus (undoable) and the views follow the model — SEQUENCE, the FX slots / SELECT FX / effect knob keys,
 // BROWSE (library tree, load to track, unload), MOTION, SET SLICE, LFO destinations, SELECT CH and the samples view.
 // No shell (AppContext::host null): questions are answered with their affirmative button.
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/SampleHost.h"
@@ -343,6 +344,80 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     host.control({Turn, Knob1, 1}, now++);
     host.control({Release, Shift}, now++);
     CHECK(track.midi.cc3[0].value == 229);
+}
+
+TEST_CASE("Instrument Guide names follow their assigned address through undo and manual remaps", "[app][track][midi-guide]")
+{
+    const auto data = fs::path(APP_ARTIFACT_DIR) / "app" / "guide-labels";
+    app::Document document({.dataDir = data, .resume = false, .autosave = false});
+    (void) document.start(0);
+    auto& bus = document.bus();
+    const auto guides = document.projectsDir().parent_path() / "MIDI" / "Guides" / "Maker";
+    fs::create_directories(guides);
+    std::ofstream(guides / "Device.csv") << "parameter_name,nrpn_msb,nrpn_lsb\nGuide Envelope,8,6\n";
+    app::AppContext context;
+    context.document = &document;
+    context.synthPresetFile = fs::path(APP_SOURCE_DIR) / "resources/midi-guide/presets.tsv";
+    app::GuiHost host {bus, nullptr, "", {}, context};
+    auto& shell = host.shell();
+    shell.values().set("track.type", shell.state().trackScope(), static_cast<float>(model::TrackType::As1));
+
+    const auto assignCutoff = [&] {
+        REQUIRE(shell.command({"midi.guide", 2, 0}));
+        REQUIRE(shell.typeText("Access Virus B"));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        REQUIRE(shell.textKey(gui::TextKey::Return)); // the first Virus B control is Filter 1 Cutoff
+    };
+    const auto scope = shell.state().trackScope();
+    shell.values().set("midi.cc2.p1.cc", scope, 40); // the AS-1 already uses this address under a different name
+    assignCutoff();
+
+    const auto& track = bus.project().scenes[0].tracks[0];
+    REQUIRE(track.usesAs1());
+    REQUIRE(track.midi.cc2[0].cc == 40);
+    const auto label = [&] {
+        const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
+        REQUIRE(names != nullptr);
+        return (*names)[1][0];
+    };
+    CHECK(label() == "Filter 1 Cutoff");
+    REQUIRE(bus.undo());
+    CHECK(label() == "AMP Env Amount");
+    REQUIRE(bus.redo());
+    CHECK(label() == "Filter 1 Cutoff");
+
+    shell.values().set("midi.cc2.p1.cc", scope, 39);
+    CHECK(label() == "Volume");
+    REQUIRE(bus.undo());
+    CHECK(label() == "Filter 1 Cutoff");
+
+    shell.values().set("midi.cc2.p1.active", scope, 1);
+    shell.values().set("midi.cc2.p1", scope, 71);
+    assignCutoff(); // selecting the same address keeps the active state and value
+    CHECK(track.midi.cc2[0] == model::MidiCc {40, 71, true, {}});
+    CHECK(label() == "Filter 1 Cutoff");
+
+    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
+    CHECK(label() == "Filter 1 Cutoff");
+    REQUIRE(shell.command({"midi.guide", 2, 0}));
+    REQUIRE(shell.typeText("Pioneer AS-1"));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    CHECK_FALSE(label().empty());
+    CHECK(label() != "Filter 1 Cutoff");
+    REQUIRE(bus.undo());
+    CHECK(label() == "Filter 1 Cutoff");
+
+    REQUIRE(shell.command({"midi.guide", 3, 0}));
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // Library / USB Guides
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // Device.csv
+    REQUIRE(shell.textKey(gui::TextKey::Return)); // Guide Envelope
+    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 1030, 0, false, {}});
+    const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
+    REQUIRE(names != nullptr);
+    CHECK((*names)[2][0] == "Guide Envelope");
+    REQUIRE(bus.undo());
+    CHECK(track.midi.cc3[0] == model::MidiControl {});
 }
 
 TEST_CASE("External Synth can cancel or finish a cold catalog load", "[app][track][midi-guide]")

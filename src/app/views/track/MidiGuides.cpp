@@ -246,15 +246,21 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
         for (std::size_t i = 0; i < guides->size(); ++i)
             request.items.push_back({(*guides)[i].name, (*guides)[i].maker, {}, static_cast<int>(i)});
         const auto scope = host->state().trackScope();
-        const bool extended = command.a >= 3;
-        const auto key = "midi.cc" + std::to_string(command.a) + ".p" + std::to_string(command.b + 1);
-        request.onChoose = [host, guides, scope, key, extended](int, const gui::ListItem& item) {
-            controls(*host, (*guides)[static_cast<std::size_t>(item.value)].path, extended,
-                     [host, scope, key, extended](const auto& control) {
-                auto& values = host->values();
-                if (extended)
-                    values.set(key + ".mode", scope, static_cast<float>(control.type));
-                values.set(key + ".cc", scope, static_cast<float>(control.number));
+        const auto generation = sh.bus().generation();
+        const auto type = target(sh, sh.scene(), sh.track()).type;
+        const auto current = [&sh, host, scope, generation, type] {
+            return sh.bus().generation() == generation && host->state().trackScope() == scope &&
+                   target(sh, sh.scene(), sh.track()).type == type;
+        };
+        const int page = command.a, column = command.b;
+        request.onChoose = [&sh, host, guides, current, page, column](int, const gui::ListItem& item) {
+            if (! current())
+                return;
+            controls(*host, (*guides)[static_cast<std::size_t>(item.value)].path, page >= 3,
+                     [&sh, current, page, column](const auto& control) {
+                if (current())
+                    assignMidiControl(sh, page, column, static_cast<model::MidiControlMode>(control.type),
+                                      control.number, control.name);
             });
         };
         host->showList(std::move(request));

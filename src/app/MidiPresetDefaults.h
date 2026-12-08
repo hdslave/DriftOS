@@ -19,5 +19,6 @@ inline void applyCcDefaults(model::MidiTrack& track, const midi::InstrumentProfi
     apply(track.cc2, profile.cc2);
     track.cc3 = {};
     track.cc4 = {};
+    track.guideLabels.clear();
 }
 } // namespace app
