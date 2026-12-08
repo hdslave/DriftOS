@@ -141,3 +141,54 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
             CHECK(*std::min_element(u.out.begin(), u.out.end()) == 1.0f);
     }
 }
+
+TEST_CASE("engine.ducker: only eligible source hits reach the envelope at their frame", "[engine][ducker]")
+{
+    auto eng = std::make_unique<Engine>();
+    eng->prepare(engine::EngineConfig {});
+    constexpr int source = 3;
+    constexpr auto sourceBit = 1u << source;
+    engine::mix::StripParams strip;
+    strip.stopSteps = GENERATE(false, true);
+    eng->mixer().setStrip(0, source, strip, 0);
+    const auto hit = [&](int frame, NoteSource from, const engine::notes::LockSet* locks = nullptr) {
+        auto e = event(source, NoteKind::On, frame, from);
+        e.locks = locks;
+        REQUIRE(eng->router().push(e));
+    };
+    const auto checkFrame = [&](int frame) {
+        runBlock(*eng);
+        const auto& ctx = eng->fx().context();
+        CHECK(((ctx.triggerMask & sourceBit) != 0) == (frame >= 0));
+        CHECK(ctx.triggerOffset[source] == frame);
+    };
+    SECTION("pattern mute or solo exclusion blocks sequencer and live triggers until cleared")
+    {
+        const bool solo = GENERATE(false, true);
+        eng->setPatternMask(0, 0, solo, solo ? 1u : sourceBit);
+        hit(9, NoteSource::Sequencer);
+        hit(28, NoteSource::Pad);
+        hit(45, NoteSource::Retrigger);
+        checkFrame(-1);
+        eng->setPatternMask(0, 0, solo, 0);
+        hit(19, NoteSource::Pad);
+        checkFrame(19);
+    }
+    SECTION("step mute locks take effect on their own hit")
+    {
+        constexpr int muteSlot = engine::mix::kLockMute;
+        std::array<float, muteSlot + 1> values {};
+        engine::notes::LockSet lock{1u << muteSlot, values.data()};
+        values[muteSlot] = 1;
+        hit(7, NoteSource::Sequencer);
+        hit(31, NoteSource::Sequencer, &lock);
+        checkFrame(7);
+        hit(13, NoteSource::Sequencer);
+        checkFrame(13);
+        strip.mute = true;
+        eng->mixer().setStrip(0, source, strip, 0);
+        values[muteSlot] = 0;
+        hit(24, NoteSource::Pad, &lock);
+        checkFrame(-1);
+    }
+}

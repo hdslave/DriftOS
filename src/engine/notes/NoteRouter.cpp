@@ -629,7 +629,8 @@ void NoteRouter::process() noexcept
                 mixerLocked_ = locks ? (mixerLocked_ | bit) : (mixerLocked_ & ~bit);
             }
         }
-        e.ducks = hit && ! (mixer_ != nullptr && mixer_->strip(scene_, t).mute);
+        // A step can lock MUTE off for its voice. The track mute still vetoes the sidechain.
+        e.ducks = hit && ! muted(t) && (mixer_ == nullptr || ! mixer_->strip(scene_, t).mute);
         if (e.ducks) // the Ducker feed (FX-1240…1242): unmuted On / Half only, the later one in frame order wins
         {
             duckMask_ = static_cast<std::uint16_t>(duckMask_ | 1u << t);
