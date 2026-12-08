@@ -120,9 +120,11 @@ std::size_t measureOnDemand(double fs, bool worst)
             const bool ins = FxSlotBank::kindOf(s) == SlotKind::Insert;
             if (! worst)
             {
-                const int t = typeIndex(p, s == engine::fxbank::kSendSlot ? "reverb" : (ins ? "delay" : "delayBus"));
                 if (ins && (s >= engine::fxbank::insertSlot(4, 0) || s % engine::fxbank::kInsertUnits >= 2))
                     continue;
+                if (! ins && s != engine::fxbank::kSendSlot && s != engine::fxbank::kMasterSlot)
+                    continue;
+                const int t = typeIndex(p, s == engine::fxbank::kSendSlot ? "reverb" : (ins ? "delay" : "delayBus"));
                 REQUIRE(p.adopt(t, p.makeInstance(t).release()) == nullptr);
                 p.requestType(t);
                 continue;
