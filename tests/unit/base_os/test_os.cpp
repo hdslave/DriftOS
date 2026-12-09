@@ -17,6 +17,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <sys/mman.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -186,6 +188,70 @@ TEST_CASE("Memory: page size and prefault")
     std::vector<unsigned char> buf(3 * pageSize() + 5);
     prefault(buf.data(), buf.size());
     prefaultStack(16 * 1024);
+}
+
+namespace
+{
+// Writes to `pages` fresh anonymous pages, one first-touch fault each. Each writable mapping holds at most 32 pages
+// between two inaccessible ones, so no neighbour can join it: too few for a transparent huge page at any page size.
+// Smaller huge pages are advised against (a kernel without them refuses the advice: nothing to refuse). qemu-arm does
+// not pass the advice on, so there only the size keeps a fault to one page, which holds unless the host turns on
+// smaller huge pages for anonymous memory (off by default); its counts also assume the host's pages are the guest's
+// 4 KiB. False when a mapping fails (callable off the test's thread).
+bool touchFreshPages(std::size_t pages)
+{
+    constexpr std::size_t kPagesPerMapping = 32;
+    for (std::size_t done = 0; done < pages; done += kPagesPerMapping)
+    {
+        const std::size_t bytes = std::min(kPagesPerMapping, pages - done) * pageSize();
+        const std::size_t whole = bytes + 2 * pageSize();
+        void* region = ::mmap(nullptr, whole, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (region == MAP_FAILED)
+            return false;
+        auto* p = static_cast<unsigned char*>(region) + pageSize();
+        if (::mprotect(p, bytes, PROT_READ | PROT_WRITE) != 0)
+        {
+            ::munmap(region, whole);
+            return false;
+        }
+        (void) ::madvise(p, bytes, MADV_NOHUGEPAGE);
+        auto* bytesAt = static_cast<volatile unsigned char*>(p);
+        for (std::size_t i = 0; i < bytes; i += pageSize())
+            bytesAt[i] = 1;
+        ::munmap(region, whole);
+    }
+    return true;
+}
+} // namespace
+
+TEST_CASE("Memory: the calling thread's page faults, not the process's")
+{
+    constexpr std::int64_t kPages = 96;
+    const auto start = threadPageFaults();
+    REQUIRE(start.minor >= 0);
+    REQUIRE(start.major >= 0);
+    REQUIRE(touchFreshPages(kPages));
+    const auto mine = threadPageFaults();
+    CHECK(mine.minor - start.minor >= kPages);
+    CHECK(mine.major >= start.major);
+
+    // Another thread's faults are its own. A reading of the whole process would gain at least the other thread's
+    // pages here; this thread's own work meanwhile (starting and joining it, and under qemu-arm the emulator's
+    // translation of that code, 120 faults once) stays well under half of them.
+    constexpr std::int64_t kOtherPages = 16 * kPages;
+    PageFaults otherStart, otherEnd;
+    bool otherTouched = false;
+    const auto beforeOther = threadPageFaults();
+    std::thread other([&] {
+        otherStart = threadPageFaults();
+        otherTouched = touchFreshPages(kOtherPages);
+        otherEnd = threadPageFaults();
+    });
+    other.join();
+    const auto afterOther = threadPageFaults();
+    REQUIRE(otherTouched);
+    CHECK(otherEnd.minor - otherStart.minor >= kOtherPages);
+    CHECK(afterOther.minor - beforeOther.minor < kOtherPages / 2);
 }
 
 TEST_CASE("Fpu: flush-to-zero toggles and flushes")

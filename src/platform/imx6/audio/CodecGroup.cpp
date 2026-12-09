@@ -877,6 +877,9 @@ void CodecGroup::reportTiming() const noexcept
     report("MAIN queue probe", timing_.queueProbe);
     report("MAIN write and wait", timing_.mainWrite);
     report("whole period", timing_.wholePeriod);
+    char faults[512]; // nine 20-digit counts and their names fit
+    describePageFaults(timing_.pageFaults, faults, sizeof faults);
+    APP_LOG_INFO("audio", "audio thread page faults: %s", faults);
     APP_LOG_INFO("audio", "MAIN queue: buffer_frames=%lu samples=%llu min_frames=%lld empty=%llu near_empty=%llu "
                           "query_errors=%llu start_frames=%lu starts=%llu prime_errors=%llu",
                  static_cast<unsigned long>(main_->bufferFrames),
@@ -931,6 +934,11 @@ void CodecGroup::reportTiming() const noexcept
 void CodecGroup::run() noexcept
 {
     int startupStatus = primeStreams();
+    if (options_.diagnostics) // the start: the thread's own start-up and the priming come before it
+    {
+        const auto faults = base::os::threadPageFaults();
+        timing_.pageFaults.sample(faults.minor, faults.major);
+    }
     bool started = false;
     const int frames = format_.periodFrames;
     std::array<const float*, 2 * io::kTdmPairs> logical {};
@@ -1006,6 +1014,12 @@ void CodecGroup::run() noexcept
             {
                 const auto cpuEnd = base::os::threadCpuNs();
                 trace_->current.cpuNs = cpuStart >= 0 && cpuEnd >= cpuStart ? cpuEnd - cpuStart : -1;
+                const auto faults = base::os::threadPageFaults();
+                const bool counting = timing_.pageFaults.started(); // else this reading is the start
+                const auto period = timing_.pageFaults.sample(faults.minor, faults.major);
+                const bool measured = counting && faults.minor >= 0 && faults.major >= 0;
+                trace_->current.pageMinor = measured ? static_cast<std::int64_t>(period.minor) : -1;
+                trace_->current.pageMajor = measured ? static_cast<std::int64_t>(period.major) : -1;
                 trace_->current.elapsedNs = base::os::monotonicNs() - periodStart;
             }
             trace_->retry = false;

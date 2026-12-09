@@ -110,6 +110,14 @@ public:
     std::uint64_t deferred() const noexcept { return deferred_.load(std::memory_order_relaxed); }  // kept for later
     std::uint64_t ignored() const noexcept { return ignored_.load(std::memory_order_relaxed); }    // no engine effect
     std::uint64_t engineBlock() const noexcept { return block_.load(std::memory_order_acquire); }
+    // The most messages applied in one block (one kept for the next block is not counted), the engine block (its
+    // blocks() then) of the last block that applied that many, and the blocks that applied kMaxPerBlock, the limit
+    // (more may have waited). They start in the block after the queue first empties: messages applied up to then
+    // (what was sent before the engine's first blocks, and anything sent while that drains) are left out, and what is
+    // sent later (a start-up's samples as they load included) is counted.
+    std::uint32_t mostInOneBlock() const noexcept { return mostInOneBlock_.load(std::memory_order_relaxed); }
+    std::uint64_t mostAtBlock() const noexcept { return mostAtBlock_.load(std::memory_order_relaxed); }
+    std::uint64_t blocksAtLimit() const noexcept { return blocksAtLimit_.load(std::memory_order_relaxed); }
 
 private:
     struct Held
@@ -138,6 +146,7 @@ private:
     bool hasPending_ = false;
     notes::LiveNote pendingNote_ {};
     bool hasPendingNote_ = false;
+    bool counting_ = false; // the queue has emptied once: mostInOneBlock and blocksAtLimit count from the next block
     std::array<std::array<Held, base::kPatterns>, base::kScenes> patterns_ {};
     std::array<std::array<Held, base::kPatterns>, base::kScenes> motion_ {};
     std::array<std::array<Held, base::kTracks>, base::kScenes> slices_ {};
@@ -169,5 +178,9 @@ private:
 
     std::atomic<std::uint64_t> block_ {0};
     std::atomic<std::uint64_t> dropped_ {0}, applied_ {0}, deferred_ {0}, ignored_ {0};
+    std::atomic<std::uint32_t> mostInOneBlock_ {0}; // the audio thread writes
+    std::atomic<std::uint64_t> mostAtBlock_ {0};
+    std::atomic<std::uint64_t> blocksAtLimit_ {0};
+    void countTaken(int taken) noexcept;
 };
 } // namespace engine::bridge

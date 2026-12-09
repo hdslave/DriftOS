@@ -17,6 +17,7 @@
 // (AudioTopology::invertAnalogReturn). The filter board's controls are analogLoop() (AnalogLoop.h).
 #pragma once
 
+#include "base/rt/FaultTally.h"
 #include "base/rt/TimingHistogram.h"
 
 #include "base/os/Thread.h"
@@ -133,6 +134,7 @@ private:
         base::rt::TimingHistogram capture, callback, packing, auxWrite, ready, queueProbe, mainWrite, wholePeriod;
         std::uint64_t queueSamples = 0, emptyQueue = 0, nearEmptyQueue = 0, queueErrors = 0;
         std::int64_t minQueued = 0;
+        base::rt::FaultTally pageFaults; // the audio thread's, sampled once a period
     } timing_;
     std::unique_ptr<CodecTrace> trace_;
     hal::LoadMeter load_;

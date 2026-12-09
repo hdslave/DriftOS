@@ -1,0 +1,129 @@
+// EngineHost's exit report with audio diagnostics (app/EngineHost.h, reportDspTiming): the bridge line appears only
+// when the engine was timed, and its fields are the bridge's own counts, each in its own place.
+#include "app/EngineHost.h"
+
+#include "base/Log.h"
+#include "engine/Engine.h"
+#include "engine/bridge/EngineBridge.h"
+#include "engine/notes/NoteRouter.h"
+#include "hal/Audio.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include <unistd.h>
+
+namespace
+{
+std::vector<std::string> linesWith(const std::string& path, const std::string& text)
+{
+    base::Log::instance().sync();
+    std::ifstream file(path);
+    std::vector<std::string> found;
+    for (std::string line; std::getline(file, line);)
+        if (line.find(text) != std::string::npos)
+            found.push_back(line);
+    return found;
+}
+} // namespace
+
+TEST_CASE("app: the exit report's bridge line, only when the engine was timed", "[app][diagnostics]")
+{
+    const std::string log =
+        (std::filesystem::temp_directory_path() / ("engine-host-report-" + std::to_string(::getpid()) + ".log"))
+            .string();
+    std::filesystem::remove(log);
+    REQUIRE(base::Log::instance().openFile(log));
+
+    app::EngineHost host(2, 0, 44100);
+    std::vector<float> l(256), r(256);
+    float* outs[] = {l.data(), r.data()};
+    hal::AudioIO io;
+    io.outputs = std::span<float* const>(outs, 2);
+    io.frames = 256;
+    const auto run = [&](int periods) {
+        for (int i = 0; i < periods; ++i)
+        {
+            host.process(io);
+            host.collect();
+        }
+    };
+    run(4); // the host sends nothing at its start: the queue is empty, and the bridge's counts start
+
+    // Not timed: no drain line (an empty stage is left out) and no bridge line. The 20 edits make apply_calls more
+    // than the most in one block below.
+    auto& bridge = host.bridge();
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1});
+    for (int i = 0; i < 20; ++i)
+        REQUIRE(bridge.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i)));
+    run(1);
+    host.reportDspTiming();
+    CHECK(linesWith(log, "dsp: drain: ").empty());
+    CHECK(linesWith(log, "dsp: bridge: ").empty());
+
+    const auto expected = [&] {
+        return "dsp: bridge: apply_calls=" + std::to_string(bridge.applied()) +
+               " deferrals=" + std::to_string(bridge.deferred()) + " ignored=" + std::to_string(bridge.ignored()) +
+               " dropped=" + std::to_string(bridge.dropped()) +
+               " most_in_one_block=" + std::to_string(bridge.mostInOneBlock()) +
+               " most_at_block=" + std::to_string(bridge.mostAtBlock()) +
+               " blocks_at_limit=" + std::to_string(bridge.blocksAtLimit()) + " limit=512";
+    };
+
+    // Timed, short of the limit, with every field of the line a different number, so no two can swap unseen: 300
+    // edits and 9 that change nothing in one block, and 290 live notes for a queue of 256 (the rest dropped; the
+    // router takes 48 a block, so the others wait).
+    REQUIRE(bridge.blocksAtLimit() == 0u);
+    host.engine().setDspTiming(true);
+    for (int i = 0; i < 300; ++i)
+        REQUIRE(bridge.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i & 127)));
+    for (int i = 0; i < 9; ++i)
+        REQUIRE(bridge.setParam(params::ParamId::TrackColour, scope, 1.0f));
+    engine::notes::LiveNote note;
+    note.pad = 3;
+    note.track = 3;
+    note.velocity = 100;
+    int refused = 0;
+    for (int i = 0; i < 290; ++i)
+        refused += bridge.postNote(note) ? 0 : 1;
+    run(8);
+    host.engine().setDspTiming(false);
+    REQUIRE(refused > 0);
+    REQUIRE(bridge.mostInOneBlock() >= 309u);
+    REQUIRE(bridge.mostInOneBlock() < 512u);
+    const std::uint64_t fields[] = {bridge.applied(),        bridge.deferred(),    bridge.ignored(),
+                                    bridge.dropped(),        bridge.mostInOneBlock(), bridge.mostAtBlock(),
+                                    bridge.blocksAtLimit(), 512};
+    for (std::size_t i = 0; i < std::size(fields); ++i)
+        for (std::size_t j = i + 1; j < std::size(fields); ++j)
+        {
+            INFO("fields " << i << " and " << j);
+            REQUIRE(fields[i] != fields[j]);
+        }
+    host.reportDspTiming();
+    CHECK(linesWith(log, "dsp: drain: ").size() == 1);
+    auto lines = linesWith(log, "dsp: bridge: ");
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].ends_with(expected()));
+
+    // Timed again, 600 edits in one period: the first block applies the limit, the next the other 88.
+    host.engine().setDspTiming(true);
+    for (int i = 0; i < 600; ++i)
+        REQUIRE(bridge.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i & 127)));
+    run(1);
+    host.engine().setDspTiming(false);
+    REQUIRE(bridge.mostInOneBlock() == 512u);
+    REQUIRE(bridge.blocksAtLimit() == 1u);
+    host.reportDspTiming();
+    CHECK(linesWith(log, "dsp: drain: ").size() == 2);
+    lines = linesWith(log, "dsp: bridge: ");
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[1].ends_with(expected()));
+    std::filesystem::remove(log);
+}

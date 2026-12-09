@@ -1,9 +1,11 @@
 // Single producer on the codec thread. Allocate before streaming and export after join.
 #pragma once
 
+#include "base/rt/FaultTally.h"
 #include "platform/imx6/boards/Sp16Board.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -19,6 +21,9 @@ enum class CodecRoute : unsigned
     Return,
     Count
 };
+// The fields of the exit report's "audio thread page faults" line, or "unavailable" when the tally never started.
+void describePageFaults(const base::rt::FaultTally& faults, char* out, std::size_t size) noexcept;
+
 class CodecTrace
 {
 public:
@@ -28,7 +33,8 @@ public:
         std::int64_t captureNs = 0, renderNs = 0, packNs = 0, mainNs = 0, auxNs = 0;
         std::int64_t elapsedNs = 0, cpuNs = -1;
         long queued = -1;
-        unsigned faults = 0;
+        unsigned faults = 0;                    // routes that failed this period (a mask)
+        std::int64_t pageMinor = -1, pageMajor = -1; // the codec thread's page faults this period; -1 = not measured
     } current;
     CodecTrace(int frames, bool capturePcm);
     void fault(CodecRoute route) noexcept;

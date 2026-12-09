@@ -296,14 +296,33 @@ void EngineBridge::drain(Engine& e) noexcept
         --budget;
     }
     EngineMsg m;
-    while (budget-- > 0 && msgs_.pop(m))
+    while (budget > 0 && msgs_.pop(m))
+    {
         if (! apply(e, m))
         {
             pending_ = m;
             hasPending_ = true;
             deferred_.fetch_add(1, std::memory_order_relaxed);
-            return;
+            break;
         }
+        --budget;
+    }
+    if (counting_)
+        countTaken(kMaxPerBlock - budget);
+    else if (budget > 0 && ! hasPending_)
+        counting_ = true; // the queue is empty: what was sent before the engine's first blocks is applied
+}
+
+void EngineBridge::countTaken(int taken) noexcept
+{
+    const auto n = static_cast<std::uint32_t>(taken);
+    if (n != 0 && n >= mostInOneBlock_.load(std::memory_order_relaxed)) // the last block with the most
+    {
+        mostInOneBlock_.store(n, std::memory_order_relaxed);
+        mostAtBlock_.store(block_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+    if (taken == kMaxPerBlock)
+        blocksAtLimit_.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept

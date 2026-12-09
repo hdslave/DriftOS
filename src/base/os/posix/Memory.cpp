@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #if defined(__linux__)
  #include <dlfcn.h>
@@ -92,6 +93,23 @@ void prefault(void* address, std::size_t bytes) noexcept
         p[i] = p[i];
     if (bytes > 0)
         p[bytes - 1] = p[bytes - 1];
+}
+
+PageFaults threadPageFaults() noexcept
+{
+#if defined(RUSAGE_THREAD) || defined(__linux__)
+ #if defined(RUSAGE_THREAD)
+    constexpr int who = RUSAGE_THREAD;
+ #else
+    constexpr int who = 1; // Linux's RUSAGE_THREAD (2.6.26), for C library headers that lack the name
+ #endif
+    struct rusage usage {};
+    if (::getrusage(who, &usage) != 0)
+        return {};
+    return {static_cast<std::int64_t>(usage.ru_minflt), static_cast<std::int64_t>(usage.ru_majflt)};
+#else
+    return {}; // no per-thread reading on this system
+#endif
 }
 
 void prefaultStack(std::size_t bytes) noexcept

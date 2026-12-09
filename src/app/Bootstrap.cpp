@@ -32,6 +32,7 @@
 #include "base/os/Time.h"
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
+#include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
 
 #include <charconv>
@@ -321,6 +322,7 @@ int run(hal::PlatformSettings settings)
     if (audio)
     {
         const bool timing = internalCodecs && get(settings, "audio_diagnostics", "0") == "1";
+        plugin::clap::Instance::setProcessTiming(timing); // before any plug-in is mounted (the host comes later)
         const char* renderMode = "test tone";
         if (toneHz <= 0)
         {

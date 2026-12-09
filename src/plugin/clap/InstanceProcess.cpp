@@ -4,6 +4,7 @@
 #include "plugin/clap/Instance.h"
 
 #include "base/os/Fpu.h"
+#include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <clap/ext/params.h>
@@ -424,7 +425,11 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     proc.in_events = events_.list();
     proc.out_events = out_.list();
     checkAudio("process");
+    const bool timed = processTimingOn_.load(std::memory_order_relaxed);
+    const auto callStart = timed ? base::os::monotonicNs() : 0;
     const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
+    if (timed)
+        processTiming_.add(base::os::monotonicNs() - callStart);
     delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
     steadyTime_ = proc.steady_time + frames;
     events_.clear();

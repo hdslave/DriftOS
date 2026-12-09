@@ -18,7 +18,11 @@ ROUTE = re.compile(r"audio: ((?:PHONES playback|FILTER SEND playback|LINE IN cap
 MODE = re.compile(r"audio: diagnostic render: ([^\r\n]+)")
 HELPER = re.compile(r"dsp: (helper active \([^)]*\): [^\r\n]+)")
 STAGE = re.compile(r"(?:audio|dsp): (input capture|engine callback|output packing|auxiliary writes|MAIN write and wait|"
-                   r"tracks|send|master|helper wait): n=\d+ p99_us=\d+ p999_us=(\d+) max_us=(\d+)")
+                   r"drain|tracks|send|master|helper wait): n=\d+ p99_us=\d+ p999_us=(\d+) max_us=(\d+)")
+FAULTS = re.compile(r"audio: audio thread page faults: ([^\r\n]+)")
+BRIDGE = re.compile(r"dsp: bridge: ([^\r\n]+)")
+PLUGIN = re.compile(r"dsp: plugin process (.+?) \(((?:instrument|effect)(?:, offline)?)\): n=(\d+) p99_us=\d+ "
+                    r"p999_us=(\d+) max_us=(\d+)")
 
 
 def completed_runs(text):
@@ -64,6 +68,14 @@ def report_run(label, startup, run, stop):
         print("  Queue margin unavailable (no successful probes)")
     for stage in STAGE.finditer(run):
         print(f"  {stage[1]}: p99.9 {stage[2]} µs, max {stage[3]} µs")
+    faults = FAULTS.search(run)
+    if faults:
+        print(f"  Audio thread page faults: {faults[1]}")
+    bridge = BRIDGE.search(run)
+    if bridge:
+        print(f"  Bridge: {bridge[1]}")
+    for plugin in PLUGIN.finditer(run):
+        print(f"  Plug-in {plugin[1]} ({plugin[2]}): {plugin[3]} calls, p99.9 {plugin[4]} µs, max {plugin[5]} µs")
     print(f"  {stop[1]} periods submitted, {stop[2]} xruns")
     if recovery:
         print(f"  MAIN errors {recovery[1]}, reopen attempts {recovery[2]}, resumed {recovery[3]}")

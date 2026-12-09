@@ -49,6 +49,7 @@
 
 #include "base/Result.h"
 #include "base/rt/SpscQueue.h"
+#include "base/rt/TimingHistogram.h"
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
 #include "plugin/clap/Events.h"
@@ -240,6 +241,11 @@ public:
     std::uint64_t hostThreadViolations() const noexcept { return hostViolations_.load(std::memory_order_relaxed); }
     std::uint64_t pluginThreadViolations() const noexcept { return pluginViolations_.load(std::memory_order_relaxed); }
     std::uint64_t processErrors() const noexcept { return processErrors_.load(std::memory_order_relaxed); }
+    // Diagnostics (the app's audio_diagnostics): every instance times its plug-in's process() calls, two clock reads a
+    // call, and logs them when it is destroyed. Set before instances process; off by default.
+    static void setProcessTiming(bool on) noexcept { processTimingOn_.store(on, std::memory_order_relaxed); }
+    // Read once the thread that runs process() is done with this instance.
+    const base::rt::TimingHistogram& processTiming() const noexcept { return processTiming_; }
     bool onMainThread() const noexcept;
     bool onAudioThread() const noexcept;
 
@@ -328,6 +334,7 @@ private:
 
     bool inited_ = false, activated_ = false;
     bool offline_ = false; // clap.render set to offline before activation
+    bool renderOffline_ = false; // the host renders it offline (RENDER AUDIO), whether or not the plug-in took the mode
     const lv2::Description* lv2Description_ = nullptr; // valid for the lifetime of the adapter
     bool receivesTransport_ = true; // native CLAP receives transport, LV2 needs a time:Position input
     double sampleRate_ = 0.0;
@@ -418,5 +425,8 @@ private:
     std::vector<std::vector<float>> scratch_;
     std::vector<std::vector<float*>> inPtrs_, outPtrs_;
     std::vector<clap_audio_buffer_t> inBufs_, outBufs_;
+    // Diagnostics, kept clear of the members process() uses on every call.
+    inline static std::atomic<bool> processTimingOn_ {false};
+    base::rt::TimingHistogram processTiming_; // written by the thread that runs process()
 };
 } // namespace plugin::clap

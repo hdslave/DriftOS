@@ -231,6 +231,35 @@ TEST_CASE("clap rules: one clap_entry init per library, whoever uses it and howe
     fx.checkInTurn();
 }
 
+TEST_CASE("clap rules: audio diagnostics record how long the plug-in's process() took",
+          "[plugin][clap-rules][diagnostics]")
+{
+    Fixture fx;
+    struct Restore
+    {
+        P& p;
+        ~Restore()
+        {
+            p.processSpinUs = 0;
+            Instance::setProcessTiming(false);
+        }
+    } restore {fx.probe()};
+    Node n;
+    Instance::setProcessTiming(true);
+    fx->processSpinUs = 3000; // each call busy-waits 3 ms in the plug-in
+    const int before = fx.delta(&P::processCalls);
+    n.block({plugintest::note(NK::On, 0, 60, 127, 1)});
+    n.block();
+    n.block();
+    const int calls = fx.delta(&P::processCalls) - before;
+    REQUIRE(calls >= 1);
+    const auto& t = n.inst().processTiming();
+    CHECK(t.count() == static_cast<std::uint64_t>(calls)); // one time per call the plug-in saw
+    CHECK(t.percentileUs(1) >= 3000);                      // the quickest call took its 3 ms at least
+    CHECK(t.maxUs() < 1'000'000);                          // microseconds, not nanoseconds
+    fx.checkInTurn();
+}
+
 TEST_CASE("clap rules: the init path of a macOS bundle is the bundle", "[plugin][clap-rules]")
 {
     using plugin::clap::clapInitPath;

@@ -1,3 +1,4 @@
+#include "base/Log.h"
 #include "base/os/File.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
@@ -6,6 +7,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <filesystem>
+#include <string>
 
 namespace
 {
@@ -139,4 +141,55 @@ TEST_CASE("imx6 codec: keep first and recent nonoverlapping incidents independen
     CHECK(manifest.find("# first_fault PHONES 1\n# repeat_fault PHONES 17\n") != std::string::npos);
     CHECK(manifest.find("# fault_windows PHONES suppressed=0 overwritten=0\n") != std::string::npos);
     CHECK(manifest.find("trigger_period=0 ") != std::string::npos);
+}
+
+TEST_CASE("imx6 codec: a glitch window reports each period's page faults", "[codec-trace]")
+{
+    Folder parent;
+    const auto log = parent.path / "trace.log";
+    REQUIRE(base::Log::instance().openFile(log.string()));
+    CodecTrace trace(64, false);
+    trace.finishPeriod(); // period 0: not measured
+    trace.current.pageMinor = 7;
+    trace.current.pageMajor = 1;
+    trace.fault(CodecRoute::Main);
+    trace.finishPeriod(); // period 1: the glitch
+    trace.report();
+    base::Log::instance().sync();
+    const auto text = readFile(log);
+    const auto line = [&](const char* start) {
+        const auto at = text.find(start);
+        REQUIRE(at != std::string::npos);
+        return text.substr(at, text.find('\n', at) - at);
+    };
+    const auto quiet = line("glitch MAIN period=0 ");
+    const auto glitch = line("glitch MAIN period=1 ");
+    CHECK(quiet.ends_with(" page_minor=-1 page_major=-1"));
+    CHECK(glitch.ends_with(" page_minor=7 page_major=1"));
+}
+
+TEST_CASE("imx6 codec: the exit report's page-fault line, each count in its own field", "[codec-trace]")
+{
+    char line[512];
+    base::rt::FaultTally tally;
+    platform::imx6::describePageFaults(tally, line, sizeof line);
+    CHECK(std::string(line) == "unavailable");
+    tally.sample(-1, -1); // an unavailable reading does not start it
+    platform::imx6::describePageFaults(tally, line, sizeof line);
+    CHECK(std::string(line) == "unavailable");
+
+    // Every figure differs, so a field that prints another's value fails.
+    tally.sample(16, 7);   // the start
+    tally.sample(20, 7);   // 4 minor
+    tally.sample(20, 12);  // 5 major
+    tally.sample(120, 12); // 100 minor
+    tally.sample(150, 13); // 30 minor, 1 major
+    platform::imx6::describePageFaults(tally, line, sizeof line);
+    CHECK(std::string(line) == "before_loop_minor=16 before_loop_major=7 periods=4 minor=134 major=6 "
+                               "periods_with_minor=3 periods_with_major=2 max_minor_per_period=100 "
+                               "max_major_per_period=5");
+
+    char shortLine[8];
+    platform::imx6::describePageFaults(tally, shortLine, sizeof shortLine);
+    CHECK(std::string(shortLine) == "before_"); // cut to the buffer, still terminated
 }

@@ -23,6 +23,7 @@ struct ClapFixtureProbe
     // Set by a test: the next process() sets the gain itself and reports it (an output event), as its interface would.
     std::atomic<int> outputGain = -1;
     std::atomic<int> processCalls = 0;
+    std::atomic<int> processSpinUs = 0; // set by a test: each process() busy-waits this long (microseconds)
     std::atomic<int> activeFlushes = 0;         // params.flush on an active instance (CLAP: the audio thread's)
     std::atomic<int> activeFlushesOffAudio = 0; // … of them not on the audio thread
     std::atomic<int> inactiveFlushes = 0;       // params.flush while inactive (the main thread's)

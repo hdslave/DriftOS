@@ -217,7 +217,7 @@ public:
     }
     struct DspTiming
     {
-        base::rt::TimingHistogram tracks, send, master;
+        base::rt::TimingHistogram drain, tracks, send, master; // drain: step 1, the bridge's messages
     };
     void setDspTiming(bool on) noexcept { measureDsp_ = on; }
     const DspTiming& dspTiming() const noexcept { return dspTiming_; } // read after audio stops

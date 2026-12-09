@@ -597,7 +597,14 @@ void Engine::publishFeed() noexcept
 void Engine::processBlock() noexcept
 {
     slots_.wakeHelper();
-    stepDrain();                                   // 1
+    if (measureDsp_)
+    {
+        const auto drainStart = base::os::monotonicNs();
+        stepDrain();                               // 1
+        dspTiming_.drain.add(base::os::monotonicNs() - drainStart);
+    }
+    else
+        stepDrain();                               // 1
     stepInputs();                                  // 2
     stepMidiIn();                                  // 3
     stepTransport();                               // 4–5 (the sync correction runs inside the transport's advance)

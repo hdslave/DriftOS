@@ -3,11 +3,21 @@
 // the value cache, state, timers and on_main_thread. The audio side runs on a real-time-marked thread (no
 // allocation allowed there).
 #include "PluginTestUtil.h"
+#include "base/Log.h"
+#include "base/os/DynLib.h"
+#include "fixtures/clap/FixtureProbe.h"
 #include "plugin/clap/DsoRegistry.h"
 
 #include <clap/ext/params.h>
 
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
+
+#include <unistd.h>
 
 #include <catch_amalgamated.hpp>
 
@@ -73,6 +83,97 @@ TEST_CASE("clap: effects respect descriptor roles and port layouts (PR #16)", "[
         CHECK(fx.hostThreadViolations() == 0);
     }
     CHECK(reg.loaded() == 1); // one load of the binary for every instance
+}
+
+TEST_CASE("clap: audio diagnostics time each process() call and log them when the instance goes",
+          "[plugin][clap][diagnostics]")
+{
+    struct Off
+    {
+        ~Off() { Instance::setProcessTiming(false); }
+    } off;
+    const std::string log =
+        (std::filesystem::temp_directory_path() / ("clap-process-timing-" + std::to_string(::getpid()) + ".log"))
+            .string();
+    std::filesystem::remove(log);
+    REQUIRE(base::Log::instance().openFile(log));
+    DsoRegistry reg;
+    AudioThread audio;
+    auto fx = make(reg, plugintest::effectFixture(), "test.stereo", Role::Effect);
+    Block in, out;
+    const auto ctx = context();
+    const auto run = [&] {
+        audio.run([&] { out.wrote = fx->process(ctx, in.l.data(), in.r.data(), out.l.data(), out.r.data()); });
+        return out.wrote;
+    };
+    in.l.fill(0.5f);
+    in.r.fill(0.5f);
+    REQUIRE(run()); // off by default: not timed
+    CHECK(fx->processTiming().count() == 0);
+
+    Instance::setProcessTiming(true);
+    for (int i = 0; i < 3; ++i)
+        REQUIRE(run());
+    CHECK(fx->processTiming().count() == 3);
+    Instance::setProcessTiming(false);
+    REQUIRE(run());
+    CHECK(fx->processTiming().count() == 3);
+
+    // A known tail, so the line's p99, p99.9 and maximum are three different numbers: 1,986 quick calls, ten that
+    // busy-wait 4 ms in the plug-in and one 9 ms (25 µs steps: p99 is a quick call's, p99.9 a 4 ms call's). Only ten
+    // quick calls stalled past 4 ms, the three longest calls in one step, or three past the last step (12.775 ms) could
+    // make two equal.
+    auto lib = base::os::DynLib::open(plugintest::effectFixture());
+    REQUIRE(lib);
+    const auto probeFn = lib.value().function<ClapFixtureProbeFn>("clap_fixture_probe");
+    REQUIRE(probeFn != nullptr);
+    struct NoSpin
+    {
+        ClapFixtureProbe& probe;
+        ~NoSpin() { probe.processSpinUs = 0; }
+    } noSpin {*probeFn()};
+    Instance::setProcessTiming(true);
+    for (const auto& [calls, spinUs] : {std::pair {1986, 0}, std::pair {10, 4000}, std::pair {1, 9000}})
+    {
+        noSpin.probe.processSpinUs = spinUs;
+        for (int i = 0; i < calls; ++i)
+            REQUIRE(run());
+    }
+    noSpin.probe.processSpinUs = 0;
+    Instance::setProcessTiming(false);
+    const auto& t = fx->processTiming();
+    REQUIRE(t.count() == 2000);
+    const auto p99 = t.percentileUs(990), p999 = t.percentileUs(999), most = t.maxUs();
+    REQUIRE(p99 < p999);
+    REQUIRE(p999 < most);
+    const std::string stereo = "dsp: plugin process test.stereo (effect): n=2000 p99_us=" + std::to_string(p99) +
+                               " p999_us=" + std::to_string(p999) + " max_us=" + std::to_string(most);
+
+    fx.reset();
+
+    // An instance RENDER AUDIO asked to render offline is labelled so, whether or not the plug-in takes the mode (this
+    // fixture has no clap.render).
+    auto r = Instance::create(reg, plugintest::effectFixture(), "test.mono", Role::Effect);
+    REQUIRE(r);
+    auto rendered = std::move(r.value());
+    CHECK_FALSE(rendered->setOfflineRender(true));
+    REQUIRE(rendered->activate(44100.0));
+    Instance::setProcessTiming(true);
+    audio.run([&] { out.wrote = rendered->process(ctx, in.l.data(), in.r.data(), out.l.data(), out.r.data()); });
+    REQUIRE(out.wrote);
+    rendered.reset();
+
+    base::Log::instance().sync();
+    std::ifstream file(log);
+    std::string line;
+    std::vector<std::string> found;
+    while (std::getline(file, line))
+        if (line.find("plugin process ") != std::string::npos)
+            found.push_back(line);
+    REQUIRE(found.size() == 2);
+    CHECK(found[0].ends_with(stereo));
+    CHECK(found[1].find("dsp: plugin process test.mono (effect, offline): n=1 ") != std::string::npos);
+    std::filesystem::remove(log);
 }
 
 TEST_CASE("clap: an instrument gets silent inputs and its mono output on both sides (PR #16)", "[plugin][clap]")

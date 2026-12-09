@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <chrono>
 #include <cstring>
 #include <thread>
 
@@ -335,6 +336,13 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 .process = [](const clap_plugin_t* p, const clap_process_t* block) -> clap_process_status
                 {
                     ++probe.processCalls;
+                    if (const int us = probe.processSpinUs.load(); us > 0)
+                    {
+                        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
+                        while (std::chrono::steady_clock::now() < until)
+                        {
+                        }
+                    }
                     expectAudio(instance(p));
                     readTransport(block->transport);
                     if (! instance(p).processing) // CLAP: process() only between start and stop_processing

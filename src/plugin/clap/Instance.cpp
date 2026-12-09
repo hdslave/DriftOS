@@ -127,6 +127,11 @@ Instance::~Instance()
     if (plugin_ == nullptr)
         return;
     checkMain("destroy");
+    if (const auto& t = processTiming_; t.count() != 0)
+        APP_LOG_INFO("dsp", "plugin process %s (%s%s): n=%llu p99_us=%llu p999_us=%llu max_us=%llu", info_.id.c_str(),
+                     role_ == Role::Effect ? "effect" : "instrument", renderOffline_ ? ", offline" : "",
+                     static_cast<unsigned long long>(t.count()), static_cast<unsigned long long>(t.percentileUs(990)),
+                     static_cast<unsigned long long>(t.percentileUs(999)), static_cast<unsigned long long>(t.maxUs()));
     // The engine retired this instance: the audio thread is done with it. A plug-in still processing (installed in an
     // engine that was torn down) is stopped here, the only place left to do it: this thread is its audio thread for
     // that last call, so the plug-in's thread-check agrees.
@@ -967,6 +972,7 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
 bool Instance::setOfflineRender(bool offline)
 {
     checkMain("render.set");
+    renderOffline_ = offline; // asked, for the diagnostics' label
     if (renderExt_ == nullptr || renderExt_->set == nullptr)
         return false;
     const bool set = renderExt_->set(plugin_, offline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME);

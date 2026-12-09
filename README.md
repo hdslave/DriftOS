@@ -498,7 +498,10 @@ When reusing a CMake build directory with LTO disabled in its cache, pass `-DAPP
 
 Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports period timing,
 MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered
-by the helper. PHONES and FILTER SEND each report the negotiated ring, frames queued at the last
+by the helper. It also reports the codec thread's page faults, the engine's message drain and the
+most messages applied in one block once the start-up project is applied, and when, and each hosted
+plug-in's process time.
+PHONES and FILTER SEND each report the negotiated ring, frames queued at the last
 successful start, fallback starts, incomplete writes and underruns. A fallback uses the original
 full-ring start when the requested headroom is unavailable. LINE IN and FILTER RETURN each report
 gaps, overruns and skipped frames. Use the same project and codec buffer when
@@ -530,9 +533,10 @@ With `audio_diagnostics=1`, the exit log keeps the first and three most recent f
 each route. Each window covers up to 16 periods ending at the fault. Faults fewer than 16 periods
 after the last saved fault on that route are counted as suppressed. The log counts overwritten
 windows and reports stage times, total elapsed time (`wall_us`), codec-thread CPU time (`cpu_us`,
-−1 when unavailable), MAIN queue depth in frames (−1 when unavailable), and a fault mask
-(MAIN 1, PHONES 2, FILTER SEND 4, LINE IN 8, FILTER RETURN 16). Elapsed time includes device waits.
-CPU time covers the codec thread alone.
+−1 when unavailable), MAIN queue depth in frames (−1 when unavailable), a fault mask
+(MAIN 1, PHONES 2, FILTER SEND 4, LINE IN 8, FILTER RETURN 16), and the codec thread's minor and
+major page faults in that period (`page_minor`, `page_major`, −1 when unavailable). Elapsed time
+includes device waits. CPU time covers the codec thread alone.
 
 For a short digital recording, set `audio_pcm_trace=<existing USB directory>`. The recorder keeps
 a rolling window in RAM, freezes it eight periods after the first fault, and exports it at normal

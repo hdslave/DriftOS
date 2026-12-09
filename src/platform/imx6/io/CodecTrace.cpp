@@ -6,12 +6,36 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 
 namespace platform::imx6
 {
+void describePageFaults(const base::rt::FaultTally& faults, char* out, std::size_t size) noexcept
+{
+    if (size == 0)
+        return;
+    if (! faults.started())
+    {
+        std::snprintf(out, size, "unavailable");
+        return;
+    }
+    std::snprintf(out, size,
+                  "before_loop_minor=%llu before_loop_major=%llu periods=%llu minor=%llu major=%llu "
+                  "periods_with_minor=%llu periods_with_major=%llu max_minor_per_period=%llu max_major_per_period=%llu",
+                  static_cast<unsigned long long>(faults.before().minor),
+                  static_cast<unsigned long long>(faults.before().major),
+                  static_cast<unsigned long long>(faults.periods()),
+                  static_cast<unsigned long long>(faults.total().minor),
+                  static_cast<unsigned long long>(faults.total().major),
+                  static_cast<unsigned long long>(faults.periodsWithMinor()),
+                  static_cast<unsigned long long>(faults.periodsWithMajor()),
+                  static_cast<unsigned long long>(faults.mostInOnePeriod().minor),
+                  static_cast<unsigned long long>(faults.mostInOnePeriod().major));
+}
+
 namespace
 {
 constexpr std::array<const char*, 5> names{"MAIN", "PHONES", "FILTER-SEND", "LINE-IN", "FILTER-RETURN"};
@@ -112,13 +136,15 @@ void CodecTrace::report() const
                 APP_LOG_INFO(
                     "audio",
                     "glitch %s period=%llu capture_us=%llu render_us=%llu pack_us=%llu "
-                    "main_us=%llu aux_us=%llu queued=%ld fault_mask=%u wall_us=%llu cpu_us=%lld",
+                    "main_us=%llu aux_us=%llu queued=%ld fault_mask=%u wall_us=%llu cpu_us=%lld page_minor=%lld "
+                    "page_major=%lld",
                     names[r], static_cast<unsigned long long>(p.index),
                     static_cast<unsigned long long>(us(p.captureNs)), static_cast<unsigned long long>(us(p.renderNs)),
                     static_cast<unsigned long long>(us(p.packNs)), static_cast<unsigned long long>(us(p.mainNs)),
                     static_cast<unsigned long long>(us(p.auxNs)), p.queued, p.faults,
                     static_cast<unsigned long long>(us(p.elapsedNs)),
-                    p.cpuNs < 0 ? -1LL : static_cast<long long>(us(p.cpuNs)));
+                    p.cpuNs < 0 ? -1LL : static_cast<long long>(us(p.cpuNs)),
+                    static_cast<long long>(p.pageMinor), static_cast<long long>(p.pageMajor));
             }
         }
     }

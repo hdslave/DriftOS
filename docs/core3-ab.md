@@ -75,3 +75,39 @@ Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B o
   bypasses the engine and helper. It can isolate the MAIN codec path.
 - **Only a plug-in-heavy project misses deadlines.** Keep the codec settings fixed and compare instances or bypass
   one effect at a time. Check the tracks, SEND and MASTER times. Hosted instruments and effects stay on CPU 1.
+  Each instance logs a `plugin process` line when it is unloaded or the app exits: the time of its own
+  process call per block. Starting processing, parameter flushes outside a block and tail queries are not
+  included. Each line is one instance, named by its plug-in's id, so two instances of one
+  plug-in give two lines with the same id. An instance never called with diagnostics on logs no line.
+  Instances that RENDER AUDIO uses are marked `offline`.
+
+## Page faults and message bursts
+
+- `audio thread page faults` counts the audio thread's minor and major faults. `before_loop` covers its start
+  and the priming. The rest are counted per period: how many periods had one, and the most in one period.
+  A major fault reads from storage. Each `glitch` line also gives its period's `page_minor` and `page_major`.
+  `periods` counts the periods read. It can be one more than the periods written when the stream was lost.
+  A period cut short by quitting is not read.
+- `drain` times step 1 of each engine block: live notes, queued edits, scene changes and installs. It includes
+  the first blocks, which apply the project loaded at start-up, so its maximum can be the start-up's.
+- The `bridge` line gives `most_in_one_block`, the most messages applied in one block, `most_at_block`, the
+  engine block of the last block that applied that many, and `blocks_at_limit`, how many blocks applied `limit`
+  of them, so more may have waited. Engine blocks are 64 frames, about 689 a second, counted from the first
+  block when audio starts.
+- These three start in the block after the queue first empties. Messages applied up to then are left out: what
+  the app sends before audio starts (the start-up project's parameters, scenes, patterns, motion, chain and FX)
+  and anything sent while that drains. Samples, slice tables, wave tables and plug-in instances that load later
+  are counted, so a start-up with many samples can give large blocks too. Use `most_at_block` to tell such a
+  batch from a later scene or project change.
+- Live notes have their own queue and are not counted in `apply_calls`, `most_in_one_block`, `most_at_block` or
+  `blocks_at_limit`. The longest drain and the most messages are each the run's largest. They may come from
+  different blocks.
+- In the `bridge` line, `apply_calls` and `deferrals` count tries. A message kept for a later block counts once
+  in `apply_calls` and once in `deferrals` per block that kept it. Live notes kept for a later block count in
+  `deferrals` the same way. `dropped` counts messages and live notes refused because their queue was full.
+  `ignored` counts parameter edits the engine refused and PLAY or CONTINUE refused while a MIDI clock starts
+  the transport. Other messages that change nothing are not counted.
+- Times are kept in 25 µs steps, so for short stages the p99.9 often equals the maximum.
+- With diagnostics on, each period makes one more system call for the fault counts. Each engine block adds two
+  clock reads for the drain, and each plug-in call two more. On the unit's Linux 3.0 a clock read is likely a
+  system call too. Compare runs only when both have diagnostics on.
