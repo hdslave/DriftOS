@@ -278,12 +278,13 @@ void PluginFx::set(std::string_view key, std::uint16_t scope, float value)
 
 // ---- SELECT EFFECT PLUGIN ----
 
-const gui::popups::FxPluginSelectView* PluginFx::fillSelect()
+const gui::popups::FxPluginSelectView* PluginFx::fillSelect(bool scan)
 {
     auto* host = sh_.ctx.plugins;
     if (host == nullptr)
         return nullptr;
-    host->requestScan();
+    if (scan)
+        host->requestScan();
     if (host->scanGeneration() != generation_)
     {
         generation_ = host->scanGeneration();
@@ -311,6 +312,7 @@ const gui::popups::FxPluginSelectView* PluginFx::fillSelect()
     }
     select_.plugins = choices_;
     select_.scanning = host->scanning();
+    select_.scanned = host->scanned();
     select_.folder = host->installFolder();
     for (int s = 0; s < base::kFxSlotCount; ++s)
     {
@@ -575,7 +577,8 @@ void PluginFx::registerWith(UiRouter& r)
 {
     r.addValues(this);
     r.addView("fx.plugin.xy", [this] { return static_cast<const void*>(&xyView_); });
-    r.addView("fx.pluginSelect", [this] { return static_cast<const void*>(fillSelect()); });
+    r.addView("fx.pluginSelect", [this] { return static_cast<const void*>(fillSelect(true)); });
+    r.addView("fx.pluginSelect.peek", [this] { return static_cast<const void*>(fillSelect(false)); });
     r.addView("fx.plugin", [this] { return static_cast<const void*>(fillView()); });
     r.addCommand("fx.pluginSelect", [this](const gui::UiCommand& c) { return choose(c); });
     r.addCommand("fx.plugin.editor", [this](const gui::UiCommand& c) { return editor(c); });

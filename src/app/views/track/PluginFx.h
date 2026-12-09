@@ -3,6 +3,8 @@
 //   view "fx.pluginSelect"   SELECT EFFECT PLUGIN: the effect-capable plug-ins of the last scan (an audio effect with a
 //                            1–2 channel main input and an output, declaring the audio-effect feature), A→Z, and each
 //                            slot's (asking for it starts the first scan)
+//   view "fx.pluginSelect.peek"  the same, without starting a scan: SELECT FX's PLUGIN caption, which must not scan
+//                            when the effect list opens (before any scan: no plug-ins, not scanned)
 //   command fx.pluginSelect  a = FxSlot, b = scope, c = the index (−1 NONE) → domain::selectFxPlugin (one undo step)
 //   view "fx.plugin"         gui/screens/effects/FxPluginView.h: per slot of the selected track the plug-in's name,
 //                            loaded, screen, editor, page, its PRESETS source (app/PluginPresets over
@@ -88,7 +90,7 @@ private:
     static bool parse(std::string_view key, int& slot, int& control) noexcept;
     static int formatControl(const void* ctx, float v, char* buf, int size) noexcept; // ctx = a Key
 
-    const gui::popups::FxPluginSelectView* fillSelect();
+    const gui::popups::FxPluginSelectView* fillSelect(bool scan); // scan: start the first scan if none ran yet
     bool choose(const gui::UiCommand& c);
     const gui::screens::FxPluginView* fillView();
     bool editor(const gui::UiCommand& c);

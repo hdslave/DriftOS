@@ -819,6 +819,13 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     app::track::Shared shared(ctx);
     app::track::registerEffects(router, shared);
 
+    // SELECT FX's PLUGIN caption reads "fx.pluginSelect.peek", which starts no scan; the picker's own view does.
+    const auto* peek = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect.peek"));
+    REQUIRE(peek != nullptr);
+    CHECK_FALSE(host->scanned());
+    CHECK_FALSE(host->scanning());
+    CHECK_FALSE(peek->scanned);
+    CHECK(peek->plugins.empty());
     const auto* view = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
     REQUIRE(view != nullptr);
     REQUIRE(host->scanned());
@@ -836,6 +843,9 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
         CHECK(view->plugins[i].id != "test.unsupported"); // 6 channels
     }
     CHECK(names == std::vector<std::string>{"LV2 Gain", "Mono gain", "Stereo gain"}); // A→Z
+    peek = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect.peek"));
+    CHECK(peek->scanned); // after the scan, the caption's view lists the same effects
+    CHECK(peek->plugins.size() == 3);
     REQUIRE(stereo >= 0);
     REQUIRE(lv2 >= 0);
     CHECK(view->current[0] == -1);

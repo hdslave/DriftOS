@@ -6,8 +6,8 @@
 // per page, on the current effect; one tap or turn + push selects and closes. BACK (the key, or the BACK key at a
 // group grid's foot) in a group's grid or in the plug-in list returns to the groups; BACK in the groups cancels. The
 // popups are GridPopups; this file builds their requests and draws, through the request's cell hook, what GridPopup
-// does not know: the icons, the groups' captions, the EXT badge (a PLUGIN entry in a grid without groups), the note
-// after the title ("FX1 · TRACK 5", "STOCK · SEND FX"). GridPopup owns page navigation and the BACK key.
+// does not know: the icons, the groups' captions and the note after the title ("FX1 · TRACK 5", "STOCK · SEND FX").
+// GridPopup owns page navigation and the BACK key. A list with nothing to group (NONE alone) opens as one grid.
 //
 // By id (open("fx.select"), a rail item or TRACK MENU's FX card): the slot shown — FX2 on its page, the bus page last
 // shown under MASTER/SEND FX, else FX1 of the selected track.
@@ -145,7 +145,9 @@ void drawCell(DrawList& dl, const GridCell& c, bool extBadge, std::string_view n
 }
 
 // A group's caption: how many effects it holds; PLUGIN's, the effect plug-ins found, read as it is drawn (the scan may
-// finish while the groups are shown), and none without a plug-in host.
+// finish while the groups are shown). It reads "fx.pluginSelect.peek", which starts no scan: opening SELECT FX to
+// choose an effect does not scan for plug-ins; opening PLUGIN does, as before. No caption before any scan or without a
+// plug-in host.
 void groupCaption(FixedText<24>& out, ScreenHost& h, int group, int count)
 {
     if (group != kPlugin)
@@ -156,12 +158,14 @@ void groupCaption(FixedText<24>& out, ScreenHost& h, int group, int count)
             out.format("%d EFFECTS", count);
         return;
     }
-    const auto* v = h.viewAs<FxPluginSelectView>("fx.pluginSelect");
+    const auto* v = h.viewAs<FxPluginSelectView>("fx.pluginSelect.peek");
     if (v == nullptr)
         return;
     const int found = static_cast<int>(v->plugins.size());
     if (v->scanning)
         out.set("SCANNING\xE2\x80\xA6");
+    else if (! v->scanned)
+        return;
     else if (found == 0)
         out.set("NO PLUG-INS");
     else if (found == 1)

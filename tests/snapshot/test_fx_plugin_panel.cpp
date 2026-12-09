@@ -717,8 +717,10 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; BACK 
     gui::popups::FxPluginSelectView list;
     list.plugins = kPlugins;
     list.current = {1, -1, -1, -1};
+    gui::popups::FxPluginSelectView peek; // what PLUGIN's caption reads: no scan has run yet
     p.views["fx.select"] = &grid;
     p.views["fx.pluginSelect"] = &list;
+    p.views["fx.pluginSelect.peek"] = &peek;
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
     REQUIRE(p.shell->open("fx.select"));
@@ -726,8 +728,15 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; BACK 
     CHECK(p.drew("STOCK"));
     CHECK_FALSE(p.drew("NEW")); // no effect of this list is under NEW: the group is hidden
     CHECK_FALSE(p.drew("CHORUS"));
-    CHECK(p.drew("1 EFFECT"));   // each card says what it holds
-    CHECK(p.drew("2 PLUG-INS")); // PLUGIN: the effect plug-ins found
+    CHECK(p.drew("1 EFFECT")); // each card says what it holds
+    // PLUGIN's caption reads the view that starts no scan: before any scan it says nothing, though the picker's own
+    // view (asking for it starts the first scan) lists two.
+    CHECK_FALSE(p.drew("2 PLUG-INS"));
+    CHECK_FALSE(p.drew("NO PLUG-INS"));
+    peek = list;
+    peek.scanned = true;
+    p.settle();
+    CHECK(p.drew("2 PLUG-INS")); // after a scan: the effect plug-ins found
     CHECK_FALSE(p.drew("EXT"));  // its card needs no badge
     CHECK(p.drew("Turn to move \xC2\xB7 push or tap to open \xC2\xB7 BACK cancels"));
     p.send({Kind::Turn, Control::Selector, 1}); // STOCK → PLUGIN
@@ -767,16 +776,17 @@ TEST_CASE("fx plugin panel: SELECT FX's STOCK and NEW list NONE and their effect
     p.views["fx.select"] = &grid;
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
+    const auto behind = p.texts("PLUGIN").size(); // the page's own PLUGIN, under the popup
     REQUIRE(p.shell->open("fx.select"));
     p.settle();
     CHECK(p.drew("STOCK"));
     CHECK(p.drew("NEW"));
     CHECK(p.drew("2 EFFECTS"));
-    CHECK(p.drew("PLUGIN"));
+    CHECK(p.texts("PLUGIN").size() == behind + 1); // the PLUGIN card
     CHECK_FALSE(p.drew("EXT"));       // the PLUGIN card needs no badge
     CHECK_FALSE(p.drew("NO PLUG-INS")); // and with no plug-in host it has no caption
     CHECK_FALSE(p.drew("TAPE ECHO"));
-    // It opens on NEW, the group of the slot's effect: NONE, then the NEW effects in list order.
+    // It opens on NEW, the group of the slot's effect: NONE, then the NEW effects by name.
     p.send({Kind::Press, Control::SelectorPush, 1});
     CHECK(p.shell->popupDepth() == 1);
     CHECK(p.drew("NONE"));
@@ -894,6 +904,18 @@ TEST_CASE("fx plugin panel: SELECT FX's NEW lists the EQs first, then A to Z; th
     p.tap(1148, 680); // the same place in the groups is empty: nothing happens
     CHECK(p.shell->popupDepth() == 1);
     CHECK(p.drew("STOCK"));
+    // BACK from the keyboard (Escape): from a group to the groups, then from the groups out.
+    p.send({Kind::Press, Control::SelectorPush, 1}); // NEW, where BACK returned
+    REQUIRE(p.drew("TREMOLO"));
+    CHECK(p.shell->textKey(gui::TextKey::Escape));
+    p.settle();
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK_FALSE(p.drew("TREMOLO"));
+    CHECK(p.drew("STOCK"));
+    CHECK(p.shell->textKey(gui::TextKey::Escape));
+    p.settle();
+    CHECK(p.shell->popupDepth() == 0);
+    CHECK(p.count("fx.select") == 2);
 }
 
 TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opened while the scan runs: BACK returns to the groups",
@@ -907,6 +929,7 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opened while the scan runs: BACK 
     list.scanning = true;
     p.views["fx.select"] = &grid;
     p.views["fx.pluginSelect"] = &list;
+    p.views["fx.pluginSelect.peek"] = &list;
     REQUIRE(p.shell->open("track.fx1"));
     p.settle();
     REQUIRE(p.shell->open("fx.select"));
@@ -928,6 +951,7 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opened while the scan runs: BACK 
     // PLUGIN's caption follows the scan while the groups are shown.
     static constexpr gui::popups::FxPluginChoice kOne[] = {{"test.mono", "Mono gain", "test"}};
     list.scanning = false;
+    list.scanned = true;
     list.plugins = kOne;
     p.settle();
     CHECK(p.drew("1 PLUG-IN"));

@@ -106,9 +106,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
   pairs. SELECT FX offers one DELAY per slot.
 - **SELECT FX groups**: SELECT FX opens on STOCK, NEW and PLUGIN, each card showing how many it holds. STOCK
-  holds the recreations of the SP-16's own effects, the same eleven in the SP-16's order in every slot, REVERB and
-  DUCKER included. NEW holds every effect DriftOS adds, its EQs first and then A to Z, and PLUGIN opens the effect
-  plug-in picker. BACK, or the BACK key beside the page buttons, returns to the groups.
+  holds the recreations of the SP-16's own effects, the same eleven in every slot, REVERB and DUCKER included, in the
+  SP-16's insert order with REVERB after DELAY. NEW holds every effect DriftOS adds, its EQs first and then A to Z,
+  and PLUGIN opens the effect plug-in picker. BACK, or the BACK key at the foot of the grid, returns to the groups.
 - **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
   External Synth track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
