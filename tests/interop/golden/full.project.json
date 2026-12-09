@@ -17,7 +17,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 11
+    "importer": 12
   },
   "scenes": {
     "0": {
@@ -321,12 +321,13 @@
             },
             {
               "step": 4,
-              "value": 64
+              "slot": 1,
+              "value": 1500000
             },
             {
               "step": 4,
-              "slot": 1,
-              "value": 1500000
+              "slot": 6,
+              "value": 64
             },
             {
               "step": 4,
@@ -351,7 +352,6 @@
             {
               "step": 5,
               "track": 1,
-              "slot": 6,
               "value": 70
             },
             {

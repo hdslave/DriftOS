@@ -47,6 +47,9 @@ struct Scene
     std::optional<AfsSettings> afs {}; // none = the project's
     std::optional<bool> stockEnvelopeTiming {}; // none = use the project origin
     FollowRule follow {}; // FOLLOW ACTIONS: after COUNT plays (or bars) of the scene
+    // Only in a saved scene of a project imported before importer 12: its VOLUME and SEND AMOUNT locks are already as
+    // the unit reads them (store::saveBundle writes it, store::openBundle reads it and clears it).
+    bool stockMixerLocks = false;
     Unknown unknown {};
     friend bool operator== (const Scene&, const Scene&) = default;
 };

@@ -11,7 +11,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 11
+    "importer": 12
   },
   "scenes": {
     "0": {
@@ -290,12 +290,13 @@
           "locks": [
             {
               "step": 4,
-              "value": 50
+              "slot": 4,
+              "value": -7
             },
             {
               "step": 4,
-              "slot": 4,
-              "value": -7
+              "slot": 6,
+              "value": 50
             },
             {
               "step": 8,

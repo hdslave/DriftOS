@@ -43,9 +43,11 @@ constexpr LockRule kSample[] = {
     {8, LockSlot::LfoSpeed, LockCodec::Norm127, -1, Ob, "LFO SPEED"},
     {9, LockSlot::LfoDepth, LockCodec::Raw, -1, Ob, "LFO DEPTH"},
     kSequence[0], kSequence[1], kSequence[2],
-    {13, LockSlot::SendAmount, LockCodec::Raw, -1, Ob, "SEND"},
+    // Stock 1.60, observed: a lock of 0 in slot 13 silences the hit, one in 15 opens the send, -64 / +63 in 14 pan
+    // hard left / right; each holds for its hit only (importer 12; earlier ones read 13 and 15 the other way round).
+    {13, LockSlot::Volume, LockCodec::Raw, -1, Ob, "VOLUME"},
     {14, LockSlot::Pan, LockCodec::Raw, -1, Ob, "PAN"},
-    {15, LockSlot::Volume, LockCodec::Raw, -1, Ob, "VOLUME"},
+    {15, LockSlot::SendAmount, LockCodec::Raw, -1, Ob, "SEND"},
     {21, LockSlot::Reverse, LockCodec::Raw, -1, As, "REVERSE"},
     {22, LockSlot::Slice, LockCodec::Raw, -1, As, "SLICE"},
 };
@@ -79,7 +81,25 @@ constexpr LockRule kLegacySampleLfo[] = {
     {19, LockSlot::LfoDepth, LockCodec::Raw, -1, As, "LFO DEPTH"},
     {20, LockSlot::LfoPhase, LockCodec::Raw, -1, As, "LFO PHASE"},
 };
+// A SAMPLE track's slots 13 and 15 as importers and exporters before 12 read and wrote them
+// (StockMixerLockLayout::Legacy): only to verify the sidecars of their exports.
+constexpr LockRule kLegacySampleMixer[] = {
+    {13, LockSlot::SendAmount, LockCodec::Raw, -1, Doc, "SEND"},
+    {15, LockSlot::Volume, LockCodec::Raw, -1, Doc, "VOLUME"},
+};
 // clang-format on
+// kSample with kLegacySampleMixer's two rules in place of its own.
+constexpr auto kSampleLegacyMixer = [] {
+    std::array<LockRule, std::size(kSample)> rules {};
+    for (std::size_t i = 0; i < rules.size(); ++i)
+    {
+        rules[i] = kSample[i];
+        for (const auto& previous : kLegacySampleMixer)
+            if (previous.slot == rules[i].slot)
+                rules[i] = previous;
+    }
+    return rules;
+}();
 bool isMidi(model::TrackType t) { return t == model::TrackType::Midi || t == model::TrackType::As1; }
 
 std::string loose(std::string_view s)
@@ -739,7 +759,7 @@ const LockRule* importRule(bool midi, int slot, StockProjectLayout layout)
         }
     if (midi && layout.sequencer == StockSequencerLayout::Legacy && slot >= 10 && slot <= 12)
         return nullptr;
-    return ruleFor(midi ? midiLockRules() : sampleLockRules(), slot);
+    return ruleFor(midi ? midiLockRules() : sampleLockRules(layout.mixer), slot);
 }
 
 bool isHighSlot(std::span<const LockRule> rules, int slot)
@@ -1074,6 +1094,12 @@ void mapSettingsTail(Ctx& c, const ir::Project& in, model::Project& p)
 } // namespace
 
 std::span<const LockRule> sampleLockRules() noexcept { return kSample; }
+std::span<const LockRule> sampleLockRules(StockMixerLockLayout mixer) noexcept
+{
+    if (mixer == StockMixerLockLayout::Legacy)
+        return kSampleLegacyMixer;
+    return kSample;
+}
 std::span<const LockRule> midiLockRules() noexcept { return kMidi; }
 
 std::optional<LfoTarget> lfoTarget(std::int64_t id)

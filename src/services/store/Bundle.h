@@ -30,6 +30,8 @@ inline constexpr std::string_view kBundleFormat = "freesp16-bundle";
 inline constexpr int kBundleSchema = 1;  // the manifest's layout
 inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING in % of a step, 0–75)
 inline constexpr int kSceneSchema = 2;   // scene-NN.cbor with steps beyond bar 4
+// interop::sp16::kStockMixerLockImporterVersion: earlier importers read a SAMPLE track's slots 13 and 15 swapped.
+inline constexpr int kStockMixerLockImporter = 12;
 
 struct Dirty
 {
@@ -70,6 +72,14 @@ struct OpenedProject
 };
 
 std::string sceneChunkName(int scene); // "scene-01.cbor" … "scene-16.cbor"
+
+// A project imported from a stock file before kStockMixerLockImporter holds a SAMPLE track's slot 13 as SEND AMOUNT and
+// 15 as VOLUME. Its VOLUME and SEND AMOUNT locks trade places, as the unit reads them, on each track `kinds` has as a
+// SAMPLE, THRU or PLUGIN track (the importer's SAMPLE table): openBundle does this to every scene saved without
+// Scene::stockMixerLocks, a lock made by hand included. Returns whether a lock moved. Nothing may raise an opened
+// project's origin.importer: a scene a save left unmarked would then never convert.
+bool importedBeforeStockMixerLocks(const model::Project& project) noexcept;
+bool swapStockMixerLocks(model::Scene& scene, const model::Scene& kinds);
 
 // When requested, installed records whether the destination was published even if its final sync failed.
 base::Result<void> saveBundle(const model::Project& project, const std::filesystem::path& bundle,

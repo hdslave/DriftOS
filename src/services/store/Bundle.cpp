@@ -23,6 +23,7 @@ namespace
 constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
 constexpr int kScenesTag = 3; // Project::scenes in fields.def
+constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
 constexpr std::array kAssetFolders {"samples", "source"};
 
 struct ChunkEntry
@@ -47,6 +48,29 @@ struct Manifest
         return nullptr;
     }
 };
+
+// A lock the importers before kStockMixerLockImporter read from the other word: VOLUME or SEND AMOUNT on a track the
+// importer reads with its SAMPLE table (not MIDI or AS-1).
+bool mixerLock(const model::StepLock& lock, const model::Scene& kinds) noexcept
+{
+    if (lock.slot != model::LockSlot::Volume && lock.slot != model::LockSlot::SendAmount)
+        return false;
+    if (lock.track >= kinds.tracks.size())
+        return false;
+    const auto type = kinds.tracks[lock.track].type;
+    return type != model::TrackType::Midi && type != model::TrackType::As1;
+}
+
+// A scene with a trigger or a lock in any pattern: its chunk is larger than an empty scene's already.
+bool holdsSteps(const model::Scene& scene) noexcept
+{
+    return std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const model::Pattern& pattern) {
+        const auto stepped = [](const auto& track) {
+            return std::any_of(track.begin(), track.end(), [](const auto& cell) { return cell != model::StepCell {}; });
+        };
+        return ! pattern.locks.empty() || std::any_of(pattern.cells.begin(), pattern.cells.end(), stepped);
+    });
+}
 
 cbor::Value entryValue(const ChunkEntry& e)
 {
@@ -127,6 +151,31 @@ std::string sceneChunkName(int scene)
     return name;
 }
 
+bool importedBeforeStockMixerLocks(const model::Project& project) noexcept
+{
+    return project.origin.format == "sp16-prj" && project.origin.importer < kStockMixerLockImporter;
+}
+
+bool swapStockMixerLocks(model::Scene& scene, const model::Scene& kinds)
+{
+    using enum model::LockSlot;
+    bool any = false;
+    for (auto& pattern : scene.patterns)
+    {
+        bool swapped = false;
+        for (auto& lock : pattern.locks)
+            if (mixerLock(lock, kinds))
+            {
+                lock.slot = lock.slot == Volume ? SendAmount : Volume; // the two allow the same end modes (LockEnds.h)
+                swapped = true;
+            }
+        if (swapped)
+            std::sort(pattern.locks.begin(), pattern.locks.end(), model::StepLock::before);
+        any = any || swapped;
+    }
+    return any;
+}
+
 std::string bundleManifestId(const fs::path& bundle)
 {
     const auto manifest = base::os::readFile((bundle / kManifest).string(), 1 << 20);
@@ -167,7 +216,17 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                 constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
                 return pattern.hasSequenceAfter(kFourBarSteps);
             });
-            chunks.push_back({sceneChunkName(s), extended ? kSceneSchema : 1, cbor::encode(toCbor(scene))});
+            // An older stock import's scene with steps says it holds the unit's reading, so a lock an older build adds
+            // to it later (they keep the field through their saves) is not converted. An empty scene stays its
+            // default size (the project list counts scenes by size) and has nothing to convert.
+            const bool marked = importedBeforeStockMixerLocks(project) && holdsSteps(scene);
+            auto value = toCbor(scene); // the field itself, not a copy of the scene (a save thread's stack is small)
+            std::erase_if(value.map(), [](const auto& field) {
+                return field.first.isInt() && field.first.asInt() == kStockMixerLocksTag;
+            });
+            if (marked)
+                value.set(kStockMixerLocksTag, cbor::Value(true));
+            chunks.push_back({sceneChunkName(s), extended ? kSceneSchema : 1, cbor::encode(value)});
         }
 
     // A first save into a folder that does not exist yet (Projects/ on a new stick): create it, durably.
@@ -340,6 +399,15 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
             if (out.report.warnings.size() < 200)
                 out.report.warnings.push_back(std::move(w));
         out.report.unknownFields += part.report.unknownFields;
+    }
+    // An older stock import's scenes as the unit reads them: a scene saved without the mark converts at every open
+    // until this build saves it.
+    const bool older = importedBeforeStockMixerLocks(*out.project);
+    for (auto& scene : out.project->scenes)
+    {
+        if (older && ! scene.stockMixerLocks)
+            swapStockMixerLocks(scene, scene);
+        scene.stockMixerLocks = false;
     }
     return out;
 }

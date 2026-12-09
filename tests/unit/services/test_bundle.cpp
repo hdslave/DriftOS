@@ -7,6 +7,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -261,6 +262,138 @@ TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read 
         CHECK(opened.value().project->settings.swing == opens);
         CHECK_FALSE(opened.value().readOnly);
     }
+}
+
+namespace
+{
+// A scene chunk as saved (its Scene::stockMixerLocks says whether it holds the unit's reading).
+model::Scene savedScene(const fs::path& bundle, int scene)
+{
+    auto bytes = base::os::readFile((bundle / sceneChunkName(scene)).string());
+    REQUIRE(bytes.ok());
+    model::Scene out;
+    DecodeReport report;
+    fromCbor(cbor::decode(bytes.value()).value(), out, report, "");
+    REQUIRE(report.warnings.empty());
+    return out;
+}
+
+// The bundle as a build before importer 12 wrote it: no scene says it holds the unit's reading.
+void asOlderBuild(const fs::path& bundle)
+{
+    auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
+    REQUIRE(bytes.ok());
+    auto v = cbor::decode(bytes.value()).value();
+    for (auto& [k, val] : v.map())
+        if (k.asInt() == 4)
+            for (auto& c : val.array())
+                for (int s = 0; s < base::kScenes; ++s)
+                    if (c.find(1)->asText() == sceneChunkName(s))
+                    {
+                        auto scene = savedScene(bundle, s);
+                        scene.stockMixerLocks = false;
+                        const auto out = cbor::encode(toCbor(scene));
+                        REQUIRE(base::os::writeFileSynced((bundle / sceneChunkName(s)).string(), out).ok());
+                        c.set(3, static_cast<unsigned long long>(out.size()));
+                        c.set(4, static_cast<unsigned long long>(crc32c(out)));
+                    }
+    REQUIRE(base::os::writeFileSynced((bundle / "manifest.cbor").string(), cbor::encode(v)).ok());
+}
+} // namespace
+
+TEST_CASE("bundle: an older stock import's scenes open with VOLUME and SEND AMOUNT as the unit reads them",
+          "[services][bundle]")
+{
+    using model::LockSlot;
+    using model::TrackType;
+    const auto dir = scratch("mixer-locks");
+    const auto bundle = dir / "Song.sixteen";
+    // As importers before 12 left a stock file: what the unit plays as VOLUME held as SEND AMOUNT, and the other way
+    // round, in scenes 1 and 2, on SAMPLE, THRU, MIDI, AS-1 and PLUGIN tracks (MIDI and AS-1 have no such words);
+    // scene 3 holds only a note, scene 4 only a MIDI track's VOLUME lock.
+    const auto older = [](std::string format, int importer) {
+        auto p = model::newProject();
+        p->origin.format = std::move(format);
+        p->origin.importer = importer;
+        for (const int s : {0, 1})
+        {
+            auto& scene = p->scenes[static_cast<std::size_t>(s)];
+            scene.tracks[1].type = TrackType::Thru;
+            scene.tracks[2].type = TrackType::Midi;
+            scene.tracks[3].type = TrackType::As1;
+            scene.tracks[4].type = TrackType::Plugin;
+            auto& pattern = scene.patterns[3];
+            for (std::uint8_t t = 0; t < 5; ++t)
+            {
+                pattern.setLock({2, t, LockSlot::SendAmount, 10.0 + t});
+                pattern.setLock({2, t, LockSlot::Pan, -5.0});
+                pattern.setLock({6, t, LockSlot::Volume, 60.0 + t, model::LockChange::Hold});
+            }
+        }
+        p->scenes[2].patterns[0].cells[0][0].trig = model::Trig::Full;
+        p->scenes[3].tracks[2].type = TrackType::Midi;
+        p->scenes[3].patterns[0].setLock({0, 2, LockSlot::Volume, 70.0});
+        return p;
+    };
+    const auto imported = [&] { return older("sp16-prj", kStockMixerLockImporter - 1); };
+    auto expected = imported();
+    for (const int s : {0, 1})
+        for (const std::uint8_t t : {0, 1, 4})
+        {
+            auto& pattern = expected->scenes[static_cast<std::size_t>(s)].patterns[3];
+            REQUIRE(pattern.clearLock(2, t, LockSlot::SendAmount));
+            REQUIRE(pattern.clearLock(6, t, LockSlot::Volume));
+            pattern.setLock({2, t, LockSlot::Volume, 10.0 + t});
+            pattern.setLock({6, t, LockSlot::SendAmount, 60.0 + t, model::LockChange::Hold});
+        }
+
+    REQUIRE(saveBundle(*imported(), bundle).ok());
+    asOlderBuild(bundle);
+    REQUIRE_FALSE(savedScene(bundle, 0).stockMixerLocks);
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK(opened.value().report.warnings.empty());
+    CHECK_FALSE(opened.value().readOnly);
+    for (const auto& pattern : opened.value().project->scenes[0].patterns)
+        CHECK(std::is_sorted(pattern.locks.begin(), pattern.locks.end(), model::StepLock::before));
+    CHECK(*opened.value().project == *expected);
+
+    // A scene saved since says so: it does not convert again, a scene not saved does (at every open until saved), and
+    // neither does one added since (IMPORT SCENE reads the unit's words).
+    opened.value().project->scenes[5].patterns[0].setLock({0, 0, LockSlot::Volume, 40.0});
+    expected->scenes[5].patterns[0].setLock({0, 0, LockSlot::Volume, 40.0});
+    Dirty dirty = Dirty::none();
+    dirty.scenes.set(0);
+    dirty.scenes.set(5);
+    REQUIRE(saveBundle(*opened.value().project, bundle, {.dirty = dirty}).ok());
+    CHECK(savedScene(bundle, 0).stockMixerLocks);
+    CHECK_FALSE(savedScene(bundle, 1).stockMixerLocks);
+    CHECK(savedScene(bundle, 5).stockMixerLocks);
+    auto again = openBundle(bundle);
+    REQUIRE(again.ok());
+    CHECK(*again.value().project == *expected);
+    REQUIRE(saveBundle(*again.value().project, bundle).ok());
+    CHECK(savedScene(bundle, 1).stockMixerLocks);
+    CHECK(savedScene(bundle, 2).stockMixerLocks); // a lock an older build adds to it later is not converted
+    CHECK(savedScene(bundle, 3).stockMixerLocks);
+    CHECK_FALSE(savedScene(bundle, 9).stockMixerLocks);
+    CHECK(*openBundle(bundle).value().project == *expected);
+
+    // A project made here and one imported by importer 12 hold the unit's reading: opened as saved, no scene marked.
+    // An empty scene is saved as a native project's (the project list counts scenes by their size).
+    const auto native = dir / "Native.sixteen";
+    for (const auto& [format, importer] :
+         {std::pair {std::string {}, 0}, std::pair {std::string("sp16-prj"), kStockMixerLockImporter}})
+    {
+        INFO("format '" << format << "' importer " << importer);
+        const auto p = older(format, importer);
+        REQUIRE(saveBundle(*p, native).ok());
+        CHECK_FALSE(savedScene(native, 0).stockMixerLocks);
+        const auto same = openBundle(native);
+        REQUIRE(same.ok());
+        CHECK(*same.value().project == *p);
+    }
+    CHECK(readText(bundle / "scene-10.cbor") == readText(native / "scene-10.cbor"));
 }
 
 TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[services][bundle]")

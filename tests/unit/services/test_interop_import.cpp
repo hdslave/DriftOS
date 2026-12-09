@@ -128,7 +128,7 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     // Sample track: the sample table (cents → semitones, frames with the high part, envelope indices).
     CHECK(lockValue(pat, 0, 0, LockSlot::Pitch) == 12.0);
     CHECK(lockValue(pat, 0, 0, LockSlot::Start) == 1500000.0);
-    CHECK(lockValue(pat, 0, 0, LockSlot::Volume) == 40.0);
+    CHECK(lockValue(pat, 0, 0, LockSlot::SendAmount) == 40.0); // stock slot 15 (13 is VOLUME)
     CHECK(lockValue(pat, 0, 0, LockSlot::Attack) == 64.0);
     CHECK(lockValue(pat, 0, 0, LockSlot::Hold) == 128.0); // INFINITY
     const auto speed = lockValue(pat, 0, 0, LockSlot::LfoSpeed);
@@ -174,7 +174,7 @@ TEST_CASE("import: samples resolve once per URL; unknown properties are reported
     CHECK(tr.playback.sample == "sha256:$Ext0/%Smp/kick.wav");
     CHECK(im.project->sample(tr.playback.sample) != nullptr);
     CHECK(im.project->scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
-    CHECK(lockValue(im.project->scenes[0].patterns[0], 8, 0, LockSlot::Volume) == 40.0);
+    CHECK(lockValue(im.project->scenes[0].patterns[0], 8, 0, LockSlot::SendAmount) == 40.0); // stock slot 15
 }
 
 TEST_CASE("import: invalid arranger tempos keep the preceding tempo", "[services][interop][arranger-interop]")

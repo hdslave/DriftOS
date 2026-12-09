@@ -324,6 +324,7 @@ APP_FIELD(Scene, rackFx,        12, "")
 APP_FIELD(Scene, sendFxExtra,   13, "")
 APP_FIELD(Scene, sendBFx,       14, "")
 APP_FIELD(Scene, masterFxExtra, 15, "")
+APP_FIELD(Scene, stockMixerLocks, 16, "")
 APP_MODEL_END(Scene)
 
 APP_MODEL_STRUCT(ProjectSettings)

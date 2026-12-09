@@ -532,6 +532,154 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(other->scenes[0].tracks[0].insertFx[2].type == model::EffectType::Off);
 }
 
+TEST_CASE("stock mixer locks: a SAMPLE track's slot 13 is VOLUME, 14 PAN, 15 SEND AMOUNT",
+          "[services][interop][mixer-locks]")
+{
+    std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+    const auto hit = [&records](int step, int track, std::initializer_list<std::pair<int, int>> locks) {
+        auto& rec = records[recordIndex(step, track)];
+        rec.trigger = track;
+        rec.value2 = step;
+        rec.typeFlags = 15;
+        for (const auto& [slot, value] : locks)
+            rec.slots[static_cast<std::size_t>(slot)] = {0, value, static_cast<std::uint8_t>(slot), false};
+    };
+    hit(2, 0, {{13, 0}});           // a hit locked silent on the stock unit
+    hit(6, 0, {{15, 64}});          // its send at 64
+    hit(10, 0, {{14, -64}});        // hard left
+    hit(14, 0, {{13, 90}, {15, 30}}); // both
+    hit(0, 1, {{13, 90}, {15, 30}}); // a MIDI track: the same words are CC1 P3 / P5
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData1", {{"trackMode", Var::ofString("Midi")}}, {}},
+        {"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))}}, {}},
+    }}}};
+    auto project = importOf(stock);
+    const auto& pattern = project->scenes[0].patterns[0];
+    REQUIRE(pattern.lock(2, 0, LockSlot::Volume));
+    CHECK(pattern.lock(2, 0, LockSlot::Volume)->value == 0);
+    CHECK_FALSE(pattern.lock(2, 0, LockSlot::SendAmount));
+    REQUIRE(pattern.lock(6, 0, LockSlot::SendAmount));
+    CHECK(pattern.lock(6, 0, LockSlot::SendAmount)->value == 64);
+    CHECK_FALSE(pattern.lock(6, 0, LockSlot::Volume));
+    REQUIRE(pattern.lock(10, 0, LockSlot::Pan));
+    CHECK(pattern.lock(10, 0, LockSlot::Pan)->value == -64);
+    REQUIRE(pattern.lock(14, 0, LockSlot::Volume));
+    CHECK(pattern.lock(14, 0, LockSlot::Volume)->value == 90);
+    REQUIRE(pattern.lock(14, 0, LockSlot::SendAmount));
+    CHECK(pattern.lock(14, 0, LockSlot::SendAmount)->value == 30);
+    REQUIRE(project->scenes[0].tracks[1].type == model::TrackType::Midi);
+    REQUIRE(pattern.lock(0, 1, LockSlot::Cc1P3));
+    CHECK(pattern.lock(0, 1, LockSlot::Cc1P3)->value == 90);
+    REQUIRE(pattern.lock(0, 1, LockSlot::Cc1P5));
+    CHECK(pattern.lock(0, 1, LockSlot::Cc1P5)->value == 30);
+    CHECK_FALSE(pattern.lock(0, 1, LockSlot::Volume));
+    CHECK_FALSE(pattern.lock(0, 1, LockSlot::SendAmount));
+    CHECK(firstDiff(stock, exportOf(*project, &stock).tree).empty());
+
+    // A project made here: its VOLUME lock goes to slot 13, its SEND AMOUNT to 15.
+    auto made = model::newProject();
+    auto& own = made->scenes[0].patterns[0];
+    own.cells[0][0].trig = model::Trig::Full;
+    own.cells[0][4].trig = model::Trig::Full;
+    own.setLock({0, 0, LockSlot::Volume, 33});
+    own.setLock({4, 0, LockSlot::SendAmount, 77});
+    const auto written = exportOf(*made, nullptr);
+    const auto* scene = child(written.tree, "SceneData0");
+    REQUIRE(scene);
+    const auto* patternNode = child(*scene, "PatternData0");
+    REQUIRE(patternNode);
+    REQUIRE(patternNode->prop("Steps"));
+    const auto steps = readSteps(patternNode->prop("Steps")->bin, 3);
+    REQUIRE(steps);
+    CHECK(steps.value()[recordIndex(0, 0)].slots[13].value22 == 33);
+    CHECK(steps.value()[recordIndex(0, 0)].slots[15].empty);
+    CHECK(steps.value()[recordIndex(4, 0)].slots[15].value22 == 77);
+    CHECK(steps.value()[recordIndex(4, 0)].slots[13].empty);
+
+    // Slots 13–15 of the five hits as an export writes them: the words they came from.
+    const auto sameWords = [&records](const Node& tree) {
+        const auto* sceneNode = child(tree, "SceneData0");
+        REQUIRE(sceneNode);
+        const auto* stepsNode = child(*sceneNode, "PatternData0");
+        REQUIRE(stepsNode);
+        REQUIRE(stepsNode->prop("Steps"));
+        const auto words = readSteps(stepsNode->prop("Steps")->bin, 3);
+        REQUIRE(words);
+        for (const auto& [step, track] :
+             {std::pair {2, 0}, std::pair {6, 0}, std::pair {10, 0}, std::pair {14, 0}, std::pair {0, 1}})
+            for (const int slot : {13, 14, 15})
+            {
+                INFO("step " << step << " track " << track << " slot " << slot);
+                CHECK(words.value()[recordIndex(step, track)].slots[static_cast<std::size_t>(slot)] ==
+                      records[recordIndex(step, track)].slots[static_cast<std::size_t>(slot)]);
+            }
+    };
+
+    // A sidecar written before importer 12 (no stockMixerLockLayout) is checked against that release's reading (SEND
+    // AMOUNT in slot 13, VOLUME in 15, on SAMPLE tracks only), but the project keeps the unit's and exports the words
+    // it came from (an older import's bundle converts when it opens: test_bundle.cpp).
+    const StockProjectLayout legacy {.mixer = StockMixerLockLayout::Legacy};
+    auto previous = importTree(stock, {.layout = legacy});
+    REQUIRE(previous);
+    auto& old = previous.value().project->scenes[0].patterns[0];
+    REQUIRE(old.lock(2, 0, LockSlot::SendAmount));
+    REQUIRE(old.lock(6, 0, LockSlot::Volume));
+    REQUIRE(old.lock(14, 0, LockSlot::Volume));
+    CHECK(old.lock(14, 0, LockSlot::Volume)->value == 30);
+    REQUIRE(old.lock(0, 1, LockSlot::Cc1P3));
+    // LATCH, set in that release on what it showed as VOLUME (word 15, the unit's SEND): the sidecar keeps the mode.
+    auto unit = pattern; // and where the restored project has it
+    for (const int step : {6, 14})
+    {
+        auto latched = *old.lock(step, 0, LockSlot::Volume);
+        latched.change = model::LockChange::Hold;
+        old.setLock(latched);
+        auto there = *unit.lock(step, 0, LockSlot::SendAmount);
+        there.change = model::LockChange::Hold;
+        unit.setLock(there);
+    }
+    previous.value().project->settings.sendIntoMaster = true; // something for the sidecar to carry
+    const auto older = makeProjectSidecar(*previous.value().project, stock, -1, legacy);
+    REQUIRE(older);
+    auto restored = importOf(stock);
+    REQUIRE_FALSE(restored->settings.sendIntoMaster);
+    const auto layout = restoreProjectSidecar(older.value(), stock, *restored);
+    REQUIRE(layout);
+    CHECK(restored->settings.sendIntoMaster);
+    CHECK(layout.value().mixer == StockMixerLockLayout::Stock); // what the project now follows (a rebase records it)
+    CHECK(layout.value().lfo == StockLfoLayout::Stock);
+    CHECK(layout.value().sequencer == StockSequencerLayout::Stock);
+    CHECK(restored->scenes[0].patterns[0].locks == unit.locks);
+    REQUIRE(restored->scenes[0].patterns[0].lock(14, 0, LockSlot::Volume));
+    CHECK(restored->scenes[0].patterns[0].lock(14, 0, LockSlot::Volume)->change == model::LockChange::Revert);
+    sameWords(exportOf(*restored, nullptr).tree);
+    // Checked against the unit's reading instead, the same sidecar belongs to another project state.
+    auto flagged = services::store::cbor::decode(older.value());
+    REQUIRE(flagged);
+    flagged.value().set("stockMixerLockLayout", services::store::cbor::Value(true));
+    auto other = importOf(stock);
+    CHECK_FALSE(restoreProjectSidecar(services::store::cbor::encode(flagged.value()), stock, *other));
+    CHECK_FALSE(other->settings.sendIntoMaster);
+
+    // One written now records the stock reading.
+    project->settings.sendIntoMaster = true;
+    const auto current = makeProjectSidecar(*project, stock);
+    REQUIRE(current);
+    REQUIRE_FALSE(current.value().empty());
+    auto reread = importOf(stock);
+    const auto now = restoreProjectSidecar(current.value(), stock, *reread);
+    REQUIRE(now);
+    CHECK(now.value().mixer == StockMixerLockLayout::Stock);
+    CHECK(reread->scenes[0].patterns[0].locks == pattern.locks);
+
+    // The exporter has one reading for every project: an older importer's number on a project does not change the
+    // words it writes (its bundle's scenes convert when they open: test_bundle.cpp).
+    auto imported = importOf(stock);
+    imported->origin.importer = kStockMixerLockImporterVersion - 1;
+    sameWords(exportOf(*imported, nullptr).tree);
+    sameWords(exportOf(*imported, &stock).tree);
+}
+
 TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[services][interop][sequence]")
 {
     std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());

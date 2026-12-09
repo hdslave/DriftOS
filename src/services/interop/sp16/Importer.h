@@ -22,7 +22,10 @@ namespace services::interop::sp16
 // The importer's version, kept in ProjectOrigin.importer: a project imported by an older version and not edited since
 // is re-imported from source/original.prj (v1's importers were 1 and 2).
 inline constexpr int kStockSequencerImporterVersion = 11;
-inline constexpr int kImporterVersion = kStockSequencerImporterVersion;
+// A SAMPLE track's slot 13 is VOLUME and 15 SEND AMOUNT. Earlier importers read the two the other way round: opening
+// a bundle they made converts its scenes (store::openBundle, which keeps this number as kStockMixerLockImporter).
+inline constexpr int kStockMixerLockImporterVersion = 12;
+inline constexpr int kImporterVersion = kStockMixerLockImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -31,12 +34,15 @@ using SampleResolver = std::function<std::optional<model::SampleRef>(const std::
 
 enum class StockLfoLayout { Stock, Legacy };
 enum class StockSequencerLayout { Stock, Legacy };
+enum class StockMixerLockLayout { Stock, Legacy }; // Legacy: SAMPLE track slot 13 SEND AMOUNT, 15 VOLUME
 
-// Legacy readings are used to verify and restore sidecars written by earlier releases.
+// Legacy readings are used to verify and restore sidecars written by earlier releases (the mixer one only verifies:
+// a restored project keeps the unit's VOLUME and SEND AMOUNT).
 struct StockProjectLayout
 {
     StockLfoLayout lfo = StockLfoLayout::Stock;
     StockSequencerLayout sequencer = StockSequencerLayout::Stock;
+    StockMixerLockLayout mixer = StockMixerLockLayout::Stock;
 };
 
 struct ImportOptions
@@ -88,6 +94,7 @@ struct LockRule
 };
 
 std::span<const LockRule> sampleLockRules() noexcept; // SAMPLE and THRU tracks
+std::span<const LockRule> sampleLockRules(StockMixerLockLayout) noexcept; // Legacy: slot 13 SEND AMOUNT, 15 VOLUME
 std::span<const LockRule> midiLockRules() noexcept;   // MIDI and AS-1 tracks
 
 // Stock track destinations and FX1 / FX2 knob ids. A track parameter has effect Off.

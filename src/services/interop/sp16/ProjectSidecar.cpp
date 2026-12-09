@@ -5,6 +5,7 @@
 #include "params/Params.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/TristanSidecar.h"
+#include "services/store/Bundle.h"
 #include "services/store/ModelCodec.h"
 
 #include <algorithm>
@@ -296,7 +297,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
 
     auto data = store::toCbor(*extras);
     if (layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
-        stockTiming && data.asMap().empty())
+        layout.mixer == StockMixerLockLayout::Stock && stockTiming && data.asMap().empty())
         return Bytes {};
     auto read = importTree(stock, {.layout = layout});
     if (! read)
@@ -320,6 +321,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         value.set("stockLfoLayout", cbor::Value(true));
     if (layout.sequencer == StockSequencerLayout::Stock)
         value.set("stockSequencerLayout", cbor::Value(true));
+    if (layout.mixer == StockMixerLockLayout::Stock)
+        value.set("stockMixerLockLayout", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
@@ -354,9 +357,10 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
         const auto* v = decoded.value().find(key);
         return v != nullptr && v->asBool();
     };
-    const StockProjectLayout layout {
+    StockProjectLayout layout {
         flag("stockLfoLayout") ? StockLfoLayout::Stock : StockLfoLayout::Legacy,
         flag("stockSequencerLayout") ? StockSequencerLayout::Stock : StockSequencerLayout::Legacy,
+        flag("stockMixerLockLayout") ? StockMixerLockLayout::Stock : StockMixerLockLayout::Legacy,
     };
     auto read = importTree(stock, {.layout = layout});
     if (! read)
@@ -378,6 +382,13 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
         return Outcome::failure("The stock project sidecar has invalid settings");
     if (layout.lfo == StockLfoLayout::Legacy || layout.sequencer == StockSequencerLayout::Legacy)
         restoreLegacyLocks(*read.value().project, project, layout);
+    // An earlier release's sidecar is checked against its reading of slots 13 and 15, but the project keeps the unit's
+    // (VOLUME, SEND AMOUNT), as an older import does when it opens (store::openBundle): the end modes the sidecar keeps
+    // for those locks move with them (its tracks' types are the stock file's), and a rebased sidecar says Stock.
+    if (layout.mixer == StockMixerLockLayout::Legacy)
+        for (std::size_t i = 0; i < extras->scenes.size(); ++i)
+            store::swapStockMixerLocks(extras->scenes[i], read.value().project->scenes[i]);
+    layout.mixer = StockMixerLockLayout::Stock;
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;

@@ -12,6 +12,9 @@
 
 namespace services::interop::sp16
 {
+static_assert(store::kStockMixerLockImporter == kStockMixerLockImporterVersion,
+              "store::openBundle converts the scenes of projects that importers before this one read");
+
 namespace
 {
 constexpr std::string_view kOriginalSidecarFile = "source/original.prj.sp16x";

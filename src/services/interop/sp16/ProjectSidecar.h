@@ -21,6 +21,7 @@ Result<std::vector<std::byte>> makeProjectSidecar(const model::Project& project,
 
 // Restores native-only fields in an imported project. A mismatch or an invalid
 // sidecar leaves the project untouched and is reported by the caller.
-// Returns the layout used to read the stock fields, also needed when rebasing the sidecar onto unpacked sample paths.
+// Returns the layout the project's stock fields now follow, also needed when rebasing the sidecar onto unpacked sample
+// paths (its mixer is always Stock: an earlier release's reading of slots 13 and 15 is only checked).
 Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project);
 } // namespace services::interop::sp16
