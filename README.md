@@ -56,6 +56,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   factory presets. The shifter and resonator are also available in XY FX.
 - **PING PONG DELAY** is available in FX1, FX2, FX3, SEND and MASTER. Its repeats alternate stereo sides in
   PING PONG or CROSS mode. It includes tempo sync, feedback, hi and lo cuts, width, mix and four factory presets.
+- **REVERSE REVERB** is available in FX1, FX2, FX3, SEND and MASTER. Its reflections grow louder up to the set TIME,
+  80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
+  WIDTH and MIX RATIO.
 - **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
 - **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
