@@ -179,6 +179,7 @@ private:
 #endif
     template <bool Moving, bool MidMoving = false, bool ToneMoving = Moving>
     void upsample(const Block& wet, float* l, float* r) noexcept;
+    APP_NOINLINE void upsampleWithTransition(const Block& wet, float* l, float* r) noexcept;
     template <bool Rotate> void renderStage(Block& wet, Delay& delay, float fade, bool reshape, bool retiming) noexcept;
     template <bool Rotate, Motion Change, bool Starting>
     void reflect(Block& wet, const Delay& delay, float fade) noexcept;
@@ -589,6 +590,19 @@ void ReverseReverb::renderTransitionStages(Block& wet) noexcept
         --shapeBlocks_;
 }
 
+void ReverseReverb::upsampleWithTransition(const Block& wet, float* l, float* r) noexcept
+{
+    if (usedMid_ != midGain_)
+    {
+        if (usedToneCoef_ != toneCoef_)
+            upsample<true, true>(wet, l, r);
+        else
+            upsample<true, true, false>(wet, l, r);
+    }
+    else
+        upsample<true>(wet, l, r);
+}
+
 void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
 {
     if (shape_ != lastShape_)
@@ -655,15 +669,8 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
     }
     cursor_ += kWetFrames;
     valid_ = std::min(maxAge_, valid_ + kWetFrames);
-    if (usedMid_ != midGain_)
-    {
-        if (usedToneCoef_ != toneCoef_)
-            upsample<true, true>(wet, l, r);
-        else
-            upsample<true, true, false>(wet, l, r);
-    }
-    else if (usedToneCoef_ != toneCoef_ || usedSide_ != midGain_ * width_)
-        upsample<true>(wet, l, r);
+    if (usedMid_ != midGain_ || usedToneCoef_ != toneCoef_ || usedSide_ != midGain_ * width_)
+        upsampleWithTransition(wet, l, r);
     else
         upsample<false>(wet, l, r);
 }
