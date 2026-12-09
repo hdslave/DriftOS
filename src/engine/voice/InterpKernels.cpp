@@ -273,19 +273,37 @@ int sincBand(Fixed step) noexcept
     return kSincBands - 1;
 }
 
-// One output sample: taps t[0 … 15] = src[idx − 7 … idx + 8], coefficients interpolated between two phases.
-inline float sincDot(const float* t, const float* c0, const float* c1, float f) noexcept
+// Interpolate the 16 phase weights once per output frame (shared across stereo channels) and dot with base::simd so
+// scalar, SSE2 and NEON — as well as the fast and edge-checked paths — agree bit for bit.
+constexpr int kSincQuads = kSincTaps / 4;
+static_assert(kSincQuads == 4 && kSincQuads * 4 == kSincTaps);
+
+APP_ALWAYS_INLINE void sincWeights(const float* c0, const float* c1, float f, base::simd::F32x4 (&w)[kSincQuads]) noexcept
 {
-    float acc = 0.0f;
-    for (int j = 0; j < kSincTaps; ++j)
-        acc += t[j] * (c0[j] + f * (c1[j] - c0[j]));
-    return acc;
+    using base::simd::F32x4;
+    const F32x4 vf = F32x4::splat(f);
+    for (int q = 0; q < kSincQuads; ++q)
+    {
+        const F32x4 a = F32x4::load(c0 + 4 * q);
+        const F32x4 b = F32x4::load(c1 + 4 * q);
+        w[q] = a + vf * (b - a);
+    }
+}
+
+APP_ALWAYS_INLINE float sincDot4(const float* t, const base::simd::F32x4 (&w)[kSincQuads]) noexcept
+{
+    using base::simd::F32x4;
+    const F32x4 s0 = F32x4::load(t) * w[0] + F32x4::load(t + 4) * w[1];
+    const F32x4 s1 = F32x4::load(t + 8) * w[2] + F32x4::load(t + 12) * w[3];
+    return base::simd::horizontalSum(s0 + s1);
 }
 } // namespace
 
 void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames, int pad, Fixed pos, Fixed step,
                    float* const* dst, int frames) noexcept
 {
+    if (channels <= 0 || frames <= 0)
+        return;
     const auto& table = gSinc.coef[sincBand(step)];
     constexpr int lo = -(kSincTaps / 2 - 1), hi = kSincTaps / 2;
     const auto phaseOf = [](Fixed p, int& ph, float& f) noexcept {
@@ -296,27 +314,66 @@ void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames
     splitRuns(
         srcFrames, pad, lo, hi, pos, step, frames,
         [&](int k, Fixed p, int m) {
-            for (int i = 0; i < m; ++i, p += step)
+            if (channels == 2)
             {
-                int ph;
-                float f;
-                phaseOf(p, ph, f);
-                const std::int64_t idx = indexOf(p);
-                for (int c = 0; c < channels; ++c)
-                    dst[c][k + i] = sincDot(src[c] + idx + lo, table[ph], table[ph + 1], f);
+                const float* s0 = src[0];
+                const float* s1 = src[1];
+                float* d0 = dst[0] + k;
+                float* d1 = dst[1] + k;
+                for (int i = 0; i < m; ++i, p += step)
+                {
+                    int ph;
+                    float f;
+                    phaseOf(p, ph, f);
+                    base::simd::F32x4 w[kSincQuads];
+                    sincWeights(table[ph], table[ph + 1], f, w);
+                    const std::int64_t baseIdx = indexOf(p) + lo;
+                    d0[i] = sincDot4(s0 + baseIdx, w);
+                    d1[i] = sincDot4(s1 + baseIdx, w);
+                }
+            }
+            else if (channels == 1)
+            {
+                const float* s0 = src[0];
+                float* d0 = dst[0] + k;
+                for (int i = 0; i < m; ++i, p += step)
+                {
+                    int ph;
+                    float f;
+                    phaseOf(p, ph, f);
+                    base::simd::F32x4 w[kSincQuads];
+                    sincWeights(table[ph], table[ph + 1], f, w);
+                    d0[i] = sincDot4(s0 + (indexOf(p) + lo), w);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < m; ++i, p += step)
+                {
+                    int ph;
+                    float f;
+                    phaseOf(p, ph, f);
+                    base::simd::F32x4 w[kSincQuads];
+                    sincWeights(table[ph], table[ph + 1], f, w);
+                    const std::int64_t baseIdx = indexOf(p) + lo;
+                    for (int c = 0; c < channels; ++c)
+                        dst[c][k + i] = sincDot4(src[c] + baseIdx, w);
+                }
             }
         },
         [&](int k, Fixed p) {
             int ph;
             float f;
             phaseOf(p, ph, f);
-            const std::int64_t idx = indexOf(p);
+            base::simd::F32x4 w[kSincQuads];
+            sincWeights(table[ph], table[ph + 1], f, w);
+            const std::int64_t baseIdx = indexOf(p) + lo;
             for (int c = 0; c < channels; ++c)
             {
-                float t[kSincTaps];
+                alignas(16) float t[kSincTaps];
                 for (int j = 0; j < kSincTaps; ++j)
-                    t[j] = tapAt(src[c], idx + lo + j, srcFrames, pad);
-                dst[c][k] = sincDot(t, table[ph], table[ph + 1], f);
+                    t[j] = tapAt(src[c], baseIdx + j, srcFrames, pad);
+                dst[c][k] = sincDot4(t, w);
             }
         });
 }

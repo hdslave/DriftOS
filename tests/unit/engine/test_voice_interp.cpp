@@ -188,3 +188,63 @@ TEST_CASE("voice.sinc16: a low tone is reproduced accurately at fractional posit
     INFO("worst error " << 20 * std::log10(worst) << " dBFS");
     CHECK(worst < 1e-3); // < −60 dBFS
 }
+
+TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees across padded and unpadded buffers",
+          "[voice][interp][sinc][simd]")
+{
+    const int n = 1024;
+    const auto l = noise(n, 11), r = noise(n, 12);
+    voicetest::TestBuffer padded(l, r);
+    const float* srcPadded[2] = {padded.channel(0), padded.channel(1)};
+    const float* srcRaw[2] = {l.data(), r.data()};
+    for (const double rate : {0.5, 0.77, 1.0, 1.37, 2.25, -0.83, -1.6})
+    {
+        const double pos = rate > 0 ? 64.31 : 950.73;
+        const int frames = 97;
+        std::vector<float> stL(static_cast<std::size_t>(frames)), stR(static_cast<std::size_t>(frames));
+        std::vector<float> monoL(static_cast<std::size_t>(frames)), monoR(static_cast<std::size_t>(frames));
+        std::vector<float> rawL(static_cast<std::size_t>(frames)), rawR(static_cast<std::size_t>(frames));
+        float* dstSt[2] = {stL.data(), stR.data()};
+        float* dstML[1] = {monoL.data()};
+        float* dstMR[1] = {monoR.data()};
+        float* dstRaw[2] = {rawL.data(), rawR.data()};
+        const float* srcML[1] = {padded.channel(0)};
+        const float* srcMR[1] = {padded.channel(1)};
+        const k::Fixed fpos = k::toFixed(pos), fstep = k::toFixed(rate);
+        k::sinc16Checked(srcPadded, 2, n, voicetest::kPad, fpos, fstep, dstSt, frames);
+        k::sinc16Checked(srcML, 1, n, voicetest::kPad, fpos, fstep, dstML, frames);
+        k::sinc16Checked(srcMR, 1, n, voicetest::kPad, fpos, fstep, dstMR, frames);
+        k::sinc16Checked(srcRaw, 2, n, 0, fpos, fstep, dstRaw, frames);
+        int diffMono = 0, diffRaw = 0;
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto at = static_cast<std::size_t>(i);
+            if (std::bit_cast<std::uint32_t>(stL[at]) != std::bit_cast<std::uint32_t>(monoL[at]) ||
+                std::bit_cast<std::uint32_t>(stR[at]) != std::bit_cast<std::uint32_t>(monoR[at]))
+                ++diffMono;
+            if (std::bit_cast<std::uint32_t>(stL[at]) != std::bit_cast<std::uint32_t>(rawL[at]) ||
+                std::bit_cast<std::uint32_t>(stR[at]) != std::bit_cast<std::uint32_t>(rawR[at]))
+                ++diffRaw;
+        }
+        INFO("rate " << rate);
+        CHECK(diffMono == 0);
+        CHECK(diffRaw == 0);
+    }
+    // Edge crossing with stereo unpadded buffer (ASan catches any OOB read and exercises the shared-weight edge path).
+    std::vector<float> edgeL(80), edgeR(80), edgeMonoL(80), edgeMonoR(80);
+    float* dstEdge[2] = {edgeL.data(), edgeR.data()};
+    float* dstEML[1] = {edgeMonoL.data()};
+    float* dstEMR[1] = {edgeMonoR.data()};
+    const float* srcRawL[1] = {l.data()};
+    const float* srcRawR[1] = {r.data()};
+    const k::Fixed epos = k::toFixed(-3.4), estep = k::toFixed(0.65);
+    k::sinc16Checked(srcRaw, 2, n, 0, epos, estep, dstEdge, 80);
+    k::sinc16Checked(srcRawL, 1, n, 0, epos, estep, dstEML, 80);
+    k::sinc16Checked(srcRawR, 1, n, 0, epos, estep, dstEMR, 80);
+    for (int i = 0; i < 80; ++i)
+    {
+        const auto at = static_cast<std::size_t>(i);
+        CHECK(std::bit_cast<std::uint32_t>(edgeL[at]) == std::bit_cast<std::uint32_t>(edgeMonoL[at]));
+        CHECK(std::bit_cast<std::uint32_t>(edgeR[at]) == std::bit_cast<std::uint32_t>(edgeMonoR[at]));
+    }
+}
