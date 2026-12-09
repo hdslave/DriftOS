@@ -56,6 +56,66 @@ TEST_CASE("snapshot.track_menu: the device chain spans the old three inserts wit
     }
 }
 
+TEST_CASE("snapshot.track_menu: empty places and BYPASS mode are solid outlines, never dashed", "[snapshot][device-rack]")
+{
+    // dashedRect draws runs 6 lpx long and 1 lpx thick every 12 lpx; TRACK MENU draws no such pair now (a lone 6 × 1
+    // fill is a step of a focused item's corner triangle).
+    const auto dashes = [](const gui::DrawList& dl) {
+        const auto& cmds = dl.commands();
+        const auto run = [](const auto& c, bool across) {
+            return c.op == gui::DrawCmd::Op::Fill && (across ? c.rect.w == 6 && c.rect.h == 1 : c.rect.w == 1 && c.rect.h == 6);
+        };
+        return std::count_if(cmds.begin(), cmds.end(), [&](const auto& a) {
+            return std::any_of(cmds.begin(), cmds.end(), [&](const auto& b) {
+                return (run(a, true) && run(b, true) && b.rect.y == a.rect.y && b.rect.x == a.rect.x + 12) ||
+                       (run(a, false) && run(b, false) && b.rect.x == a.rect.x && b.rect.y == a.rect.y + 12);
+            });
+        });
+    };
+    // A solid outline 1.5 lpx just inside `r` in `ink`, and nothing filled over the whole of `r`.
+    const auto outlined = [](const gui::DrawList& dl, gui::RectF r, std::uint32_t ink) {
+        const auto& cmds = dl.commands();
+        return std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+                   return c.op == gui::DrawCmd::Op::Stroke && c.argb == ink && c.rect.x == r.x + 0.75f &&
+                          c.rect.y == r.y + 0.75f && c.rect.w == r.w - 1.5f && c.rect.h == r.h - 1.5f;
+               }) &&
+               std::none_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+                   return c.op == gui::DrawCmd::Op::Fill && c.rect.x == r.x && c.rect.y == r.y && c.rect.w == r.w &&
+                          c.rect.h == r.h;
+               });
+    };
+    SECTION("THRU: the two empty cards and the absent SEQUENCE and MOTION")
+    {
+        snapshot::ShellFixture fx;
+        fx.values.set("track.type", fx.shell->state().trackScope(), 1.0f); // THRU
+        REQUIRE(fx.shell->open("track.menu"));
+        const auto& dl = fx.settle();
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        CHECK(dashes(dl) == 0);
+        CHECK(outlined(dl, gui::ModuleCard::rect(0, true), p.border));
+        CHECK(outlined(dl, gui::ModuleCard::rect(1, true), p.border));
+        CHECK(outlined(dl, {32, 448, 1216, 88}, p.border));
+        CHECK(outlined(dl, {32, 544, 1216, 48}, p.border));
+    }
+    SECTION("BYPASS mode: a warn outline 4 lpx outside each card it can bypass")
+    {
+        snapshot::ShellFixture fx;
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle(); // past the opening transition: the screen change ends BYPASS mode (UI-221)
+        fx.shell->state().bypassMode = true;
+        const auto& dl = fx.settle();
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        CHECK(dashes(dl) == 0);
+        int ringed = 0;
+        for (int s = 0; s < 7; ++s)
+        {
+            const auto r = gui::ModuleCard::rect(s, true);
+            ringed += outlined(dl, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn) ? 1 : 0;
+        }
+        CHECK(ringed > 0);
+    }
+}
+
 TEST_CASE("snapshot.track_menu: track meters show green, orange and red as the signal rises", "[snapshot]")
 {
     snapshot::ShellFixture fx;
@@ -97,7 +157,7 @@ struct EnvThumb
 EnvThumb envThumb(const gui::DrawList& dl)
 {
     const auto r = gui::ModuleCard::rect(1, true);
-    const gui::RectF t {r.x + 16, r.y + 44, r.w - 32, 88};
+    const gui::RectF t {r.x + 16, r.y + 44, r.w - 32, gui::ModuleCard::kThumbH};
     EnvThumb e;
     e.x0 = t.x + 14;
     e.w = t.w - 28;

@@ -4,7 +4,10 @@
 // SOUND and STEPS = STOP STEPS), four header action slots, module cards and a device chain on audio tracks, with connectors
 // only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
 // recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the MOTION bar (a tap
-// opens the MOTION page).
+// opens the MOTION page). The cards, SEQUENCE and MOTION span x 32…1248, the width of the header's actions; the cards
+// are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 112 lpx: a drag from a
+// device's top 44 lpx moves it, a tap on that band's right 44 lpx toggles its bypass, any other tap opens it; the
+// place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
@@ -15,7 +18,7 @@
 //   - THRU's SOURCE names the side (INT / USB tag), the device (LINE IN or the USB interface's name) and the channel;
 //     knob 1 steps it, a tap or push opens THRU SOURCE (gui/popups/SourcePopup.cpp: device, then channel).
 //   - While a step is held, cards whose strip holds a lock on that step get the mod corner badge (UID-658).
-//   - BYPASS mode (UI-221, UiState::bypassMode): bypassable cards show the dashed warn outline and a tap or push
+//   - BYPASS mode (UI-221, UiState::bypassMode): bypassable cards show the warn outline and a tap or push
 //     toggles their bypass (the PLUGIN card: plugin.bypass); with BYPASS off a bypassed card focuses but does not open
 //     (the manual, p.36).
 //   - Track name (freesp16): the identity block's name row (the track's own name, else the sample's; with a name of
@@ -80,16 +83,19 @@ constexpr int kCards = base::kKnobs + 1; // the longest module chain
 constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
-constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
+constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 48};
 // With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
-constexpr RectF kSequenceMidiFx {48, 448, 560, 88};
+constexpr RectF kSequenceMidiFx {32, 448, 568, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
 constexpr RectF midiFxTile(int slot) noexcept
 {
-    return {616 + 208 * static_cast<float>(slot), 448, 200, 88};
+    return {608 + 216 * static_cast<float>(slot), 448, 208, 88};
 }
 constexpr RectF kSynthPreset {156, 168, 284, 32};
-constexpr float kChipWidth = 112, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
+// The device chain's devices: four fit the card (8 lpx inside its edges); the top band (kChipGrip, the touch minimum)
+// drags a device and its right end (kChipLamp wide) toggles BYPASS.
+constexpr float kChipWidth = 118, kChipHeight = 112, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
+constexpr float kChipGrip = 44, kChipLamp = 44;
 constexpr float kDragSlop = 10; // canvas units, about six touchscreen pixels
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
@@ -666,7 +672,10 @@ private:
         float left() const { return panel.x + 8; }
         float right() const { return panel.right() - 8; }
         float limit() const { return std::max(0.0f, kChipPitch * static_cast<float>(count) - kChipGap - (right() - left())); }
-        RectF chip(int i) const { return {left() + kChipPitch * static_cast<float>(i) - scroll, panel.y + 42, kChipWidth, 96}; }
+        RectF chip(int i) const
+        {
+            return {left() + kChipPitch * static_cast<float>(i) - scroll, panel.y + 42, kChipWidth, kChipHeight};
+        }
         int position(float x) const { return std::clamp(static_cast<int>((x - left() + scroll) / kChipPitch), 0, count - 1); }
     };
     RackLayout rackLayout(const FxSlotsView* v, std::span<const FxSlot> slots) const
@@ -693,8 +702,8 @@ private:
         if (phase == touch::kDown)
         {
             const bool hit = x >= layout.left() && x < layout.right() && contains(r, x, y);
-            const bool top = hit && y < r.y + 38 && ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
-            const bool lamp = top && x >= r.right() - 40;
+            const bool top = hit && y < r.y + kChipGrip && ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            const bool lamp = top && x >= r.right() - kChipLamp;
             rackTouch_ = {true, false, top && ! lamp, lamp, state().scene, state().selectedTrack,
                           hit ? pos : -1, -1, x, y, layout.scroll, revision};
             return true;
@@ -785,7 +794,7 @@ private:
             const RectF face{left, r.y, right - left, r.h};
             const bool empty = fxIsNone(sv.effect);
             if (empty)
-                ModuleCard::dashedRect(dl, face, p.borderStrong);
+                ModuleCard::emptyPlace(dl, ctx, face, tk::radiusS, true);
             else
             {
                 draw::controlFace(dl, p, face, p.surface1, tk::radiusS);
@@ -798,8 +807,8 @@ private:
             {
                 if (centre > left + 20 && centre < right - 20)
                 {
-                    dl.text(centre, r.y + 32, Align::Centre, TextStyleId::Title, p.accent, "+");
-                    dl.text(centre, r.y + 72, Align::Centre, TextStyleId::Caption, p.text2, "ADD");
+                    dl.text(centre, r.y + 42, Align::Centre, TextStyleId::Title, p.accent, "+");
+                    dl.text(centre, r.y + 82, Align::Centre, TextStyleId::Caption, p.text2, "ADD");
                 }
                 continue;
             }
@@ -815,19 +824,19 @@ private:
             }
             if (r.right() <= right && r.right() - 20 >= left)
                 dl.fill({r.right() - 20, r.y + 8, 12, 12}, sv.bypass ? p.warn : p.accent, 6);
-            if (centre - 16 >= left && centre + 16 <= right)
+            if (centre - 18 >= left && centre + 18 <= right)
             {
                 const auto icon = sv.icon.empty() ? iconIdFor(sv.effect) : sv.icon;
                 if (const auto* pose = fxPose(slot))
-                    EffectIcon::draw(dl, icon, centre - 16, r.y + 26, 32, ink, *pose);
+                    EffectIcon::draw(dl, icon, centre - 18, r.y + 32, 36, ink, *pose);
                 else
-                    EffectIcon::draw(dl, icon, centre - 16, r.y + 26, 32, ink);
+                    EffectIcon::draw(dl, icon, centre - 18, r.y + 32, 36, ink);
             }
             const auto name = sv.name.empty() ? sv.effect : sv.name;
             if (face.w == r.w)
-                TrackTile::drawName(dl, ctx, r.x + 5, r.y + 78, r.w - 10, TextStyleId::Caption, ink, name);
+                TrackTile::drawName(dl, ctx, r.x + 5, r.y + 88, r.w - 10, TextStyleId::Caption, ink, name);
             else if (right - left > 12)
-                dl.text(r.x + 5, r.y + 78, Align::Left, TextStyleId::Caption, ink, name, 0, {left + 3, right - 3});
+                dl.text(r.x + 5, r.y + 88, Align::Left, TextStyleId::Caption, ink, name, 0, {left + 3, right - 3});
         }
         if (layout.limit() > 0)
         {
@@ -851,7 +860,7 @@ private:
     RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
 
     // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
-    // warn at the right (the name in text-3 then); BYPASS mode: the dashed warn outline on a slot that holds an effect.
+    // warn at the right (the name in text-3 then); BYPASS mode: the warn outline on a slot that holds an effect.
     void midiFxTileDraw(DrawList& dl, const UiContext& ctx, const MidiFxSlotsView& v, int s) const
     {
         const auto& p = ctx.palette;
@@ -876,7 +885,7 @@ private:
                 dl.text(r.x + 16, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
         }
         if (state().bypassMode && d != nullptr)
-            ModuleCard::dashedRect(dl, r, p.warn);
+            ModuleCard::outline(dl, p, r, p.warn, tk::radiusM);
         if (focused)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
@@ -1270,7 +1279,7 @@ private:
         const auto r = sequenceRect();
         if (! present)
         {
-            ModuleCard::dashedRect(dl, r, p.border);
+            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
             return;
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kSeqItem);
@@ -1315,7 +1324,7 @@ private:
         const auto r = kMotion;
         if (! present)
         {
-            ModuleCard::dashedRect(dl, r, p.border);
+            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
             return;
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);

@@ -57,17 +57,47 @@ TEST_CASE("domain: SYNC moves the delay time to the sync grid and back", "[domai
 TEST_CASE("a device can move in the rack while keeping its stable parameter address", "[device-rack]")
 {
     edit::CommandBus bus;
-    constexpr int fx6 = static_cast<int>(base::FxSlot::Fx6);
+    constexpr int fx1 = static_cast<int>(base::FxSlot::Fx1), fx6 = static_cast<int>(base::FxSlot::Fx6);
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));
     REQUIRE(domain::selectFxType(bus, fx6, 0, 0, EffectType::InsertDelay));
     REQUIRE(domain::setFxKnob(bus, fx6, 0, 0, 1, 0.3));
-    REQUIRE(domain::moveFxDevice(bus, 0, 0, 5, -1));
     const auto& track = bus.project().scenes[0].tracks[0];
-    CHECK(track.insertOrder == base::InsertOrder{0, 1, 2, 3, 5, 4});
+    // Empty places between the two devices are skipped: FX6 trades places with FX1, and the chain closes up.
+    REQUIRE(domain::moveFxDevice(bus, 0, 0, 5, -1));
+    CHECK(track.insertOrder == base::InsertOrder{5, 0, 1, 2, 3, 4});
     CHECK(track.insertFx[5].params[1] == Catch::Approx(0.3));
     CHECK(track.insertFx[4].type == EffectType::Off);
+    CHECK_FALSE(domain::moveFxDevice(bus, 0, 0, 5, -1)); // already first
+    CHECK_FALSE(domain::moveFxDevice(bus, 0, 0, 0, 1));  // last device: nothing but empty places behind it
+    CHECK_FALSE(domain::moveFxDevice(bus, 0, 0, 2, -1)); // an empty place does not move
+    REQUIRE(domain::moveFxDevice(bus, 0, 0, 5, 1));
+    CHECK(track.insertOrder == base::InsertOrder{0, 5, 1, 2, 3, 4});
+    REQUIRE(bus.undo());
     REQUIRE(bus.undo());
     CHECK(track.insertOrder == base::kDefaultInsertOrder);
     CHECK(track.insertFx[5].type == EffectType::InsertDelay);
+}
+
+TEST_CASE("a placed device closes up the empty places it passes", "[device-rack]")
+{
+    edit::CommandBus bus;
+    // An SP-16 APP project with FX1 OFF and FX2, FX3 set: the empty first place stays until a device moves.
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx2), 0, 0, EffectType::Chorus));
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx3), 0, 0, EffectType::InsertDelay));
+    const auto& track = bus.project().scenes[0].tracks[0];
+    CHECK(track.insertOrder == base::kDefaultInsertOrder);
+    REQUIRE(domain::placeFxDevice(bus, 0, 0, 2, 0)); // FX3 dropped on the empty first place
+    CHECK(track.insertOrder == base::InsertOrder{2, 1, 0, 3, 4, 5});
+    CHECK_FALSE(domain::placeFxDevice(bus, 0, 0, 0, 1)); // an empty place is not a device
+    REQUIRE(domain::placeFxDevice(bus, 0, 0, 1, 2));
+    CHECK(track.insertOrder == base::InsertOrder{1, 2, 0, 3, 4, 5});
+    CHECK_FALSE(domain::placeFxDevice(bus, 0, 0, 1, 1));
+    // FX3 dropped on the empty place after it: the chain closes up as it was, so no edit (and no undo step) is made.
+    CHECK_FALSE(domain::placeFxDevice(bus, 0, 0, 2, 0));
+    CHECK(track.insertOrder == base::InsertOrder{1, 2, 0, 3, 4, 5});
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    CHECK(track.insertOrder == base::kDefaultInsertOrder);
 }
 
 TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")

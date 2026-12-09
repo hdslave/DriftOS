@@ -7,6 +7,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
+#include "gui/theme/Theme.h"
 #include "gui/screens/midifx/MidiFxView.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/Message.h"
@@ -186,6 +187,18 @@ TEST_CASE("midi fx: the TRACK MENU tiles bind the slot's values, open its page, 
     // BYPASS mode: a tap on a slot with an effect toggles its bypass; an empty slot does nothing.
     fx.shell->state().bypassMode = true;
     fx.settle();
+    { // the slot with an effect wears a solid warn outline just inside its tile, never dashes
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        const gui::RectF t{608 + 216 * 2, 448, 208, 88};
+        const auto& cmds = fx.dl.commands();
+        CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Stroke && c.argb == p.warn && c.rect.x == t.x + 0.75f &&
+                   c.rect.y == t.y + 0.75f && c.rect.w == t.w - 1.5f && c.rect.h == t.h - 1.5f;
+        }));
+        CHECK(std::none_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.argb == p.warn && c.rect.w == 6 && c.rect.h == 1;
+        }));
+    }
     fx.tap(tile(2));
     CHECK(fx.sent.back() == "midiFx.toggleBypass 2 0 0");
     const auto n = fx.sent.size();

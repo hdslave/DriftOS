@@ -14,12 +14,14 @@
 #include "gui/popups/Popups.h"
 #include "gui/popups/ScanList.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/FxView.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/EffectIcon.h"
 #include "gui/widgets/GridPopup.h"
 #include "gui/widgets/ListPopup.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -56,7 +58,12 @@ GridRequest request(ScreenHost& h, FxSlot slot)
     char note[48];
     const auto tab = slotTab(slot);
     if (h.current().id == "track.rack" && isInsert(slot))
-        std::snprintf(note, sizeof note, "DEVICE CHAIN · TRACK %d", track);
+    {
+        // The device's place in the playback order, as the chain numbers it.
+        const auto chain = screens::deviceChain(h.viewAs<screens::FxSlotsView>("fx.slots"), base::FxScope::Track);
+        const auto at = std::find(chain.begin(), chain.end(), slot) - chain.begin();
+        std::snprintf(note, sizeof note, "DEVICE %d · TRACK %d", static_cast<int>(at) + 1, track);
+    }
     else if (isInsert(slot))
         std::snprintf(note, sizeof note, "%.*s \xC2\xB7 TRACK %d", static_cast<int>(tab.size()), tab.data(), track);
     else

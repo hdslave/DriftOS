@@ -22,6 +22,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <map>
@@ -43,6 +44,12 @@ struct Panel
     gui::screens::FxSlotsView slots;
     gui::screens::FxPluginView plugin;
     std::map<std::string, const void*, std::less<>> views;
+    // fresh: "fx.slots" and "fx.plugin" are built again on each lookup, as the app's are, so a panel that keeps one
+    // lookup past a command it sent reads what the views said before that command.
+    bool fresh = false;
+    std::array<gui::screens::FxSlotsView, 2> slotsBuilt{};
+    std::array<gui::screens::FxPluginView, 2> pluginBuilt{};
+    std::size_t slotsNext = 0, pluginNext = 0;
     std::vector<gui::UiCommand> sent;
     std::deque<std::string> sentIds; // the ids of `sent` (string_views into these)
     std::unique_ptr<gui::Shell> shell;
@@ -81,6 +88,10 @@ struct Panel
         };
         cfg.views = [this](std::string_view n) -> const void*
         {
+            if (fresh && n == "fx.slots")
+                return &(slotsBuilt[slotsNext ^= 1] = slots);
+            if (fresh && n == "fx.plugin")
+                return &(pluginBuilt[pluginNext ^= 1] = plugin);
             const auto it = views.find(n);
             return it == views.end() ? nullptr : it->second;
         };
@@ -320,6 +331,28 @@ TEST_CASE("rack panel touch follows shared effects across a performance pad pres
     CHECK(p.last("fx.plugin.touch")->a == 2);
 }
 
+TEST_CASE("rack: an inactive Master plug-in's first stop under the row is USE MASTER", "[snapshot][device-rack]")
+{
+    Panel p;
+    const auto master = static_cast<std::size_t>(base::FxSlot::Master);
+    p.slots.slots[master].effect = "plugin";
+    p.slots.slots[master].name = "PLUGIN";
+    p.slots.mode = gui::screens::FxMode::Send; // SEND mode: the Master chain does not run, PRESETS is not shown
+    ++p.slots.changes;
+    p.plugin.slots[master].name = "Test Effect";
+    p.plugin.slots[master].loaded = true;
+    p.shell->state().rackSlot = base::FxSlot::Master;
+    REQUIRE(p.shell->open("track.rack"));
+    p.settle();
+    CHECK_FALSE(p.drew("PRESETS"));
+    // From the selected device past the other five Master places, then one more stop: the banner's button.
+    p.send({Kind::Turn, Control::Selector, 6});
+    p.send({Kind::Press, Control::SelectorPush});
+    const auto* mode = p.last("fx.setMode");
+    REQUIRE(mode != nullptr);
+    CHECK(mode->b == 2); // MASTER
+}
+
 TEST_CASE("fx plugin panel: XY touches use the selected slot, increase upwards and clamp during a drag",
           "[snapshot][device-rack][plugin-xy]")
 {
@@ -382,6 +415,34 @@ TEST_CASE("fx plugin panel: XY touches use the selected slot, increase upwards a
     p.shell->selectTrack(3); // playing another pad keeps this insert on screen
     CHECK(p.shell->state().selectedTrack == 2);
     CHECK(p.shell->current().id == "track.rack.xy");
+}
+
+TEST_CASE("fx plugin panel: the frame that opens the native editor draws it", "[snapshot][fx][plugin]")
+{
+    Panel p;
+    p.fresh = true;
+    auto& v = p.plugin.slots[0];
+    v.name = "Screen fx";
+    v.loaded = true;
+    v.screen = true;
+    static const std::uint32_t pixels[780 * 285] = {};
+    p.plugin.pixels = pixels;
+    p.plugin.width = 780;
+    p.plugin.height = 285;
+    p.plugin.stride = 780;
+    p.plugin.image = {pixels, 780, 285, 780, 1, {}};
+    p.changed();
+    REQUIRE(p.shell->open("track.menu"));
+    p.settle();
+    REQUIRE(p.shell->open("track.fx1"));
+    p.now += 1000;
+    p.dl.clear();
+    p.shell->frame(p.dl, p.now); // one frame: its build sends the command that opens the editor
+    REQUIRE(p.count("fx.plugin.editor") == 1);
+    CHECK(p.plugin.slots[0].editor);
+    CHECK(p.image() != nullptr); // the same frame already shows the plug-in's screen …
+    CHECK(p.drew("FX MENU"));
+    CHECK_FALSE(p.drew("SELECT PLUGIN")); // … not the panel it replaces
 }
 
 TEST_CASE("fx plugin panel: the native editor is the slot screen and BACK leaves in one press", "[snapshot][fx][plugin]")
@@ -990,4 +1051,50 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     CHECK(fx1.calls.back().rfind("load ", 0) == 0);
     p.tap(gui::layout::slotE.x + 120, gui::layout::slotE.y + 20);
     CHECK(dynamic_cast<gui::PresetBrowser*>(p.shell->topPopup()) != nullptr);
+}
+
+TEST_CASE("rack: an empty device offers ADD EFFECT beside ADD PLUG-IN; a tap or the selector opens each picker",
+          "[snapshot][device-rack][plugin]")
+{
+    Panel p;
+    p.slots.slots[0] = {}; // FX1 empty: the track chain is one place to add a device
+    ++p.slots.changes;
+    gui::popups::FxSelectView grid{};
+    p.views["fx.select"] = &grid;
+    gui::popups::FxPluginSelectView list{};
+    p.views["fx.pluginSelect"] = &list;
+    p.shell->state().rackSlot = base::FxSlot::Fx1;
+    REQUIRE(p.shell->open("track.rack"));
+    p.settle();
+    const gui::RectF effect{384, 348, 256, 152}, plug{656, 348, 256, 152};
+    const auto in = [&](std::string_view label, gui::RectF r) {
+        return std::ranges::any_of(p.texts(label), [&](const auto* c) {
+            return c->rect.x >= r.x && c->rect.x < r.right() && c->rect.y >= r.y && c->rect.y < r.bottom();
+        });
+    };
+    CHECK(in("ADD EFFECT", effect));
+    CHECK(in("ADD PLUG-IN", plug));
+    p.tap(plug.x + 8, plug.y + 8);
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK(p.drew("SELECT EFFECT PLUGIN"));
+    p.shell->back();
+    p.settle();
+    p.tap(effect.right() - 8, effect.y + 8);
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK_FALSE(p.drew("SELECT EFFECT PLUGIN"));
+    p.shell->back();
+    p.settle();
+    p.tap(648, 420); // the 16 lpx between the tiles: nothing opens
+    CHECK(p.shell->popupDepth() == 0);
+    // The selector: the place, then ADD EFFECT, then ADD PLUG-IN.
+    p.send({Kind::Turn, Control::Selector, 2});
+    p.send({Kind::Press, Control::SelectorPush});
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK(p.drew("SELECT EFFECT PLUGIN"));
+    p.shell->back();
+    p.settle();
+    p.send({Kind::Turn, Control::Selector, -1});
+    p.send({Kind::Press, Control::SelectorPush});
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK_FALSE(p.drew("SELECT EFFECT PLUGIN"));
 }

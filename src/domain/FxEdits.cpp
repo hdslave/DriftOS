@@ -236,7 +236,11 @@ bool placeFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int de
         destinationUnit >= base::kInsertsPerTrack || unit == destinationUnit)
         return false;
     const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-    auto order = base::validInsertOrder(t.insertOrder);
+    const auto occupied = [&t](std::uint8_t i) { return t.insertFx[i].type != model::EffectType::Off; };
+    if (! occupied(static_cast<std::uint8_t>(unit)))
+        return false; // only a device moves
+    const auto before = base::validInsertOrder(t.insertOrder);
+    auto order = before;
     const auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
     const auto to = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(destinationUnit));
     if (from == order.end() || to == order.end())
@@ -244,6 +248,10 @@ bool placeFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int de
     const int direction = from < to ? 1 : -1;
     for (auto position = from; position != to; position += direction)
         std::iter_swap(position, position + direction);
+    // Empty places (an imported FX1 left OFF) go behind the devices, so a move never leaves a gap in the chain.
+    std::stable_partition(order.begin(), order.end(), occupied);
+    if (order == before)
+        return false;
     return bus.execute(edit::makeSetValue("MOVE DEVICE", insertOrderValue(scene, track), order, edit::Coalesce::No));
 }
 
@@ -254,10 +262,13 @@ bool moveFxDevice(edit::CommandBus& bus, int scene, int track, int unit, int dir
         return false;
     const auto& t = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
     const auto order = base::validInsertOrder(t.insertOrder);
-    const auto from = std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit));
-    const auto to = (from - order.begin()) + direction;
-    return to >= 0 && to < base::kInsertsPerTrack &&
-           placeFxDevice(bus, scene, track, unit, order[static_cast<std::size_t>(to)]);
+    const auto at =
+        static_cast<int>(std::find(order.begin(), order.end(), static_cast<std::uint8_t>(unit)) - order.begin());
+    // The neighbouring device, past any empty place: a device never moves behind the end of the chain.
+    for (int to = at + direction; to >= 0 && to < base::kInsertsPerTrack; to += direction)
+        if (const auto other = order[static_cast<std::size_t>(to)]; t.insertFx[other].type != model::EffectType::Off)
+            return placeFxDevice(bus, scene, track, unit, other);
+    return false;
 }
 
 const model::EffectSlot& fxSlotOf(const model::Project& p, int slot, int scene, int track) noexcept

@@ -51,6 +51,9 @@ public:
     static void draw(DrawList&, const UiContext&, int index0, const ParamColumnModel&);
     // Where column index0's M badge is (the right end of its value row): drawn there and tapped there.
     static RectF motionBadge(int index0, const tokens::Palette&) noexcept;
+    // The centre x of column index0's readout: SP-16 CLASSIC spreads the six toward the first and last hardware
+    // encoders (92 + 219·index0); every other theme centres each in its column.
+    static float readoutCentre(int index0, const tokens::Palette&) noexcept;
 
 private:
     int index_;

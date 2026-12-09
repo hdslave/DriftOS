@@ -1,8 +1,13 @@
 # Effect screens commands (FX1 / FX2 / FX3, and MIXER's MASTER/SEND FX through the same panel)
 
 TRACK MENU opens `track.rack` on the stable address of the tapped device. Both effect pickers use that address.
-Dragging a grip in TRACK MENU sends `fx.placeDevice` with the source and destination addresses.
-The TRACK row follows the track’s insert order. `fx.moveDevice` takes the address and direction (−1 or +1).
+Dragging a grip in TRACK MENU sends `fx.placeDevice` with the source and destination addresses. After the move, empty
+places go behind the devices, so a drop on an empty place closes the gap.
+The TRACK row follows the track’s insert order, up to one empty place after the last device. An empty place between
+devices (an import, or an effect chosen on a later FX page) shows as a place to add until a device moves. `fx.moveDevice` takes
+the address and direction (−1 or +1). It swaps with the next device in that direction, skipping empty places, and
+refuses an empty address or a device with no device beyond it. When another track leaves the selection past the
+end of the chain, the rack selects that track’s last device, or its empty first place.
 `fx.removeDevice` clears the addressed effect in one undo step. The chain fits the plug-in’s touch panel beside its controls. The upper-right expand arrows open it at native size. XY PAD opens the selected device’s own pad. The X and Y selectors list its visible, writable parameters. Lifting a finger leaves the values in place. Assignments are saved with the project and follow the device when it moves. LV2 assignments use the control’s port symbol across plug-in updates. Playing another track pad keeps the current insert’s XY pad open.
 BACK returns to the same device. The plug icon opens the picker and × removes the selected plug-in.
 

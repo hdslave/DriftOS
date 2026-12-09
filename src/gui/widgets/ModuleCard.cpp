@@ -76,6 +76,17 @@ void ModuleCard::dashedRect(DrawList& dl, RectF r, std::uint32_t c)
     }
 }
 
+void ModuleCard::outline(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t colour, float radius)
+{
+    dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, colour, 1.5f, p.classic ? 2 : radius);
+}
+
+void ModuleCard::emptyPlace(DrawList& dl, const UiContext& ctx, RectF r, float radius, bool strong)
+{
+    const auto& p = ctx.palette;
+    outline(dl, p, r, strong ? p.borderStrong : p.border, radius);
+}
+
 void ModuleCard::cornerTriangle(DrawList& dl, RectF r, std::uint32_t c)
 {
     for (int k = 0; k < 10; ++k) // right angle at (right − 4, bottom − 4), legs 10
@@ -107,7 +118,7 @@ void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::str
 void ModuleCard::connector(DrawList& dl, const UiContext& ctx, int slot, bool compact)
 {
     const auto r = rect(slot, compact);
-    dl.fill({r.right(), kY + 87, 16, 2}, ctx.palette.borderStrong, 1);
+    dl.fill({r.right(), kY + 44 + kThumbH / 2 - 1, gap(compact), 2}, ctx.palette.borderStrong, 1);
 }
 
 void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel& m)
@@ -116,14 +127,14 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     const auto r = rect(m.slot, m.compact);
     if (m.state == ModuleCardModel::State::Empty)
     {
-        dashedRect(dl, r, p.border);
+        emptyPlace(dl, ctx, r, tk::radiusM);
         return;
     }
     const bool dis = m.state == ModuleCardModel::State::Disabled;
     draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
     drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
     // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
-    const RectF t{r.x + 16, r.y + 44, r.w - 32, 88};
+    const RectF t{r.x + 16, r.y + 44, r.w - 32, kThumbH};
     dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
     if (! dis)
         switch (m.thumb)
@@ -131,8 +142,8 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         case ModuleCardModel::Thumb::Wave:
             if (m.wave != nullptr && m.waveTo > m.waveFrom)
             {
-                const float cy = t.y + 6 + 38;
-                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, 38 * 0.92f,
+                const float half = (t.h - 12) / 2, cy = t.y + 6 + half;
+                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, half * 0.92f,
                                             static_cast<std::int64_t>(m.waveFrom), static_cast<std::int64_t>(m.waveTo),
                                             m.colour, WaveLook::of(ctx, 0.04f));
                 draw::hline(dl, t.x + 6, t.right() - 6, cy, p.border);
@@ -149,7 +160,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         }
         case ModuleCardModel::Thumb::Effect: // the effect's own icon (UI-261, 48 lpx), ⊘ for NONE
         {
-            const float cx = t.x + t.w / 2, cy = t.y + 44;
+            const float cx = t.x + t.w / 2, cy = t.y + t.h / 2;
             if (! m.effect.empty() && m.effect != "none") // hardware feedback: the card kept ⊘ whatever the slot held
             {
                 const auto ink = m.bypassed ? p.text3 : p.text2;
@@ -175,12 +186,12 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         case ModuleCardModel::Thumb::Mixer:
             if (m.midiMixer)
             {
-                Meter::drawMidiActivity(dl, ctx, {t.x + 12, t.y + 31, t.w - 24, 26}, m.activity, false);
+                Meter::drawMidiActivity(dl, ctx, {t.x + 12, t.y + t.h / 2 - 13, t.w - 24, 26}, m.activity, false);
                 break;
             }
             for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
             {
-                const float y = t.y + 31 + 18.0f * static_cast<float>(channel);
+                const float y = t.y + t.h / 2 - 13 + 18.0f * static_cast<float>(channel);
                 const float w = t.w - 24;
                 dl.fill({t.x + 12, y, w, 8}, p.surface3, 2);
                 const auto width = [w](float db) { return w * (db + 60.0f) / 60.0f; };
@@ -205,7 +216,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         dl.text(r.x + r.w - 46, CapMid{r.y + kH - 19}, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
     }
     if (m.bypassable)
-        dashedRect(dl, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn);
+        outline(dl, p, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn, tk::radiusM + 4);
     if (m.state == ModuleCardModel::State::Focused)
     {
         draw::focusRing(dl, p, r, tk::radiusM);

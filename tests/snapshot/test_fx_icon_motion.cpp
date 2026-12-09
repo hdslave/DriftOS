@@ -77,7 +77,7 @@ struct Menu
         fx.dl.clear();
         fx.shell->frame(fx.dl, nowMs);
         const auto fx1 = gui::ModuleCard::rect(2, true);
-        const gui::RectF chip {fx1.x + 8, fx1.y + 42, 112, 96};
+        const gui::RectF chip {fx1.x + 8, fx1.y + 42, 118, 112};
         std::vector<DrawCmd> out;
         for (const auto& c : fx.dl.commands())
             if (c.op != DrawCmd::Op::Text && c.rect.x >= chip.x && c.rect.x < chip.right() && c.rect.y >= chip.y &&

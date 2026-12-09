@@ -62,13 +62,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   projects with the stick’s label.
 - **Device Rack** replaces the audio insert cards on TRACK MENU. It spans the former FX1–3 positions, with Mixer and LFO on its right.
   Swipe the chain to see more devices. Drag a device by its grip to reorder it in one undo step. Tap its name to edit,
-  its indicator to bypass, or **+ ADD** to choose an effect. A track holds six devices. The move arrows change
-  playback order while each device keeps its step locks, motion, modulation and MIDI address. Stock FX1 and FX2
+  its indicator to bypass, or **+ ADD** to choose an effect. In the rack editor an empty device offers **ADD EFFECT**
+  and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. The move arrows change
+  playback order while each device keeps its step locks, motion, modulation and MIDI address. A device moves past its
+  neighbour and never into the empty places after the chain, so the devices stay together. An empty place between
+  devices, from an imported project or an effect chosen on a later FX page, stays open to add a device until a
+  device moves. Stock FX1 and FX2
   open as the first two devices. An SP-16 APP project with a third insert opens it as device three. MIDI CC 110–115
   still control that insert after a move.
   A plug-in with a touch panel opens inside the chain. Tap the outward arrows at its upper-right corner for the full-size view, the plug icon
   to choose another plug-in, or **×** to remove it. **XY PAD** opens a touch pad for this device. Tap **X PARAMETER**
   or **Y PARAMETER** to assign a control. Each device saves its own assignments with the project. BACK returns from the full-size panel to the same device.
+  In SP-16 CLASSIC an effect's knobs sit above the encoders that turn them, on the editor and the effect pages.
   The rack editor offers Track, Send and Master. To adjust the selected track’s send, drag the fader beside the four Send slots or tap the amount for precise entry. Master has six slots.
   Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
   Incoming channel and

@@ -43,6 +43,11 @@ float readoutHalf(float cx) noexcept
 }
 } // namespace
 
+float ParamColumn::readoutCentre(int index0, const tokens::Palette& p) noexcept
+{
+    return readoutX(index0, p.classic && ! p.driftos);
+}
+
 RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
 {
     const bool classic = p.classic && ! p.driftos;

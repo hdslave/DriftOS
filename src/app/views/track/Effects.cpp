@@ -113,13 +113,55 @@ struct EffectsPart
         return id.empty() ? nullptr : fx::EffectRegistry::builtin().find(id);
     }
 
+    // What a slot's view takes from its effect's descriptor and the key table alone (names, visual, knob and option
+    // keys, whether MIX defaults to 0) follows from the slot, the effect and SYNC. "fx.slots" is looked up on every UI
+    // tick of an effect page or the Device Rack, and building these keys was most of a lookup's cost, so they are kept
+    // per slot and built again only when the effect or SYNC changes. Bypass, the plug-in's name and controls, the MIX
+    // hint and the analog status are read on every lookup, as before.
+    struct SlotParts
+    {
+        bool built = false, sync = false;
+        model::EffectType type = model::EffectType::Off;
+        const fx::EffectDescriptor* descriptor = nullptr;
+        FxSlotView view; // its bypass, sync, mixHint and status stay at their defaults
+        bool mixDefaultZero = false; // knob 6 has a key and defaults to 0
+    };
+    std::array<SlotParts, kSlots> parts;
+
     void fillSlot(FxSlotView& v, int slot, int scene, int track)
     {
-        v = {};
         const auto& s = domain::fxSlotOf(sh.project(), slot, scene, track);
+        auto& c = parts[static_cast<std::size_t>(slot)];
+        if (! c.built || c.type != s.type || c.sync != s.sync)
+            buildParts(c, slot, s.type, s.sync);
+        v = c.view;
         v.bypass = s.bypass;
         v.sync = s.sync;
-        const auto* d = descriptorOf(s.type);
+        const auto* d = c.descriptor;
+        if (d == nullptr)
+            return;
+        if (fx::isPluginEffect(*d))
+        {
+            if (! s.plugin.name.empty())
+                v.name = s.plugin.name;
+            v.shiftFine = plugins.columns(slot, v.pluginMixKey, v.columns, v.shiftColumns);
+            return;
+        }
+        // UID-837: knob 6 (MIX) defaults to 0 and is 0 now.
+        if (c.mixDefaultZero)
+            v.mixHint = keys.get(v.columns[base::kKnobs - 1], sh.ctx.state() ? sh.ctx.state()->trackScope() : 0) ==
+                        0.0f;
+    }
+
+    void buildParts(SlotParts& c, int slot, model::EffectType type, bool sync)
+    {
+        c = {};
+        c.built = true;
+        c.type = type;
+        c.sync = sync;
+        auto& v = c.view;
+        const auto* d = descriptorOf(type);
+        c.descriptor = d;
         if (d == nullptr)
             return;
         v.effect = d->id;
@@ -127,17 +169,14 @@ struct EffectsPart
         v.icon = gui::iconIdFor(d->id);
         if (fx::isPluginEffect(*d))
         {
-            if (! s.plugin.name.empty())
-                v.name = s.plugin.name;
             v.pluginMixKey = keys.knobKey(slot, *d, d->params[base::kKnobs - 1], false);
-            v.shiftFine = plugins.columns(slot, v.pluginMixKey, v.columns, v.shiftColumns);
             return;
         }
         v.visual = d->visual;
         for (std::size_t n = 0; n < v.columns.size(); ++n)
         {
-            v.columns[n] = keys.knobKey(slot, *d, d->params[n], s.sync);
-            v.shiftColumns[n] = keys.knobKey(slot, *d, d->params[n + base::kKnobs], s.sync);
+            v.columns[n] = keys.knobKey(slot, *d, d->params[n], sync);
+            v.shiftColumns[n] = keys.knobKey(slot, *d, d->params[n + base::kKnobs], sync);
         }
         const int count = std::min<int>(static_cast<int>(d->options.size()), base::kKnobs);
         for (int i = 0; i < count; ++i)
@@ -152,12 +191,8 @@ struct EffectsPart
                         : spec->maxValue <= 3                     ? FxOptionView::Control::Segmented
                                                                   : FxOptionView::Control::Selector;
         }
-        // UID-837: knob 6 (MIX) defaults to 0 and is 0 now.
-        if (const auto* mix = keys.spec(v.columns[base::kKnobs - 1]))
-        {
-            const float now = keys.get(v.columns[base::kKnobs - 1], sh.ctx.state() ? sh.ctx.state()->trackScope() : 0);
-            v.mixHint = keys.defaultOf(v.columns[base::kKnobs - 1]) == 0.0f && now == 0.0f && mix != nullptr;
-        }
+        const auto mix = v.columns[base::kKnobs - 1];
+        c.mixDefaultZero = keys.spec(mix) != nullptr && keys.defaultOf(mix) == 0.0f;
     }
 
     void fillAnalogStatus(int scene, int track)
