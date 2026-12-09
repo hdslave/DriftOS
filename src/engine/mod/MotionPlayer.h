@@ -134,8 +134,10 @@ private:
         std::uint8_t scene = 0;
     };
     std::array<std::array<Live, kMaxLive>, kTracks> live_ {};
+    std::array<std::uint8_t, kTracks> liveCount_ {};
     std::array<std::array<std::int16_t, kMidiMotionRows>, kTracks> midi_ {};
     std::array<std::uint32_t, kTracks> midiMask_ {}; // bit r = row r of the track has a lane value this block
+    bool hasMidi_ = false;
     int slot_ = -1;
     struct Taken
     {
@@ -145,6 +147,7 @@ private:
         double pass = 0.0;              // the PPQ the pass it was taken in began at
     };
     std::array<Taken, kMaxTaken> taken_ {};
+    int takenCount_ = 0;
     void endTakeOvers(const MotionSet* set, const BlockContext&, const BlockBuffers::Timing&) noexcept;
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};

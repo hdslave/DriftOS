@@ -142,9 +142,17 @@ bool MotionPlayer::midiValue(int track, params::ParamId dest, int& value) const 
 
 void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 {
-    midiMask_.fill(0);
+    if (hasMidi_)
+    {
+        midiMask_.fill(0);
+        hasMidi_ = false;
+    }
     slot_ = -1;
-    taken_.fill({});
+    if (takenCount_ > 0)
+    {
+        taken_.fill({});
+        takenCount_ = 0;
+    }
     for (int i = 0; i < count_; ++i)
         matrix.clear(pub_[static_cast<std::size_t>(i)].track, pub_[static_cast<std::size_t>(i)].dest, ModSource::Motion);
     count_ = 0;
@@ -153,10 +161,20 @@ void MotionPlayer::releaseAll(ModMatrix& matrix) noexcept
 void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ModMatrix& matrix) noexcept
 {
     const MotionSet* set = ctx.playing && ! timing.preCount ? installed(timing.scene, timing.pattern) : nullptr;
+    if (set == nullptr && count_ == 0 && ! hasMidi_ && takenCount_ == 0)
+    {
+        slot_ = -1;
+        return;
+    }
     int n = 0;
-    midiMask_.fill(0);
+    if (hasMidi_)
+    {
+        midiMask_.fill(0);
+        hasMidi_ = false;
+    }
     slot_ = -1;
-    endTakeOvers(set, ctx, timing);
+    if (takenCount_ > 0)
+        endTakeOvers(set, ctx, timing);
     if (set != nullptr)
     {
         const double len = set->length > 0 ? set->length : 1;
@@ -191,6 +209,7 @@ void MotionPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& 
                 const double v = params::spec(lane.dest).fromNormalised(static_cast<double>(motionValueAt(lane, at)));
                 midi_[t][static_cast<std::size_t>(row)] = static_cast<std::int16_t>(std::lround(v));
                 midiMask_[t] |= 1u << row;
+                hasMidi_ = true;
                 continue; // sent by the MIDI stage with the track's triggers, never through the matrix
             }
             if (n == kMaxPublished)
@@ -218,13 +237,17 @@ void MotionPlayer::setLive(int track, params::ParamId dest, bool on, int scene) 
 {
     if (track < 0 || track >= kTracks || dest >= kNoDest)
         return;
+    const auto ti = static_cast<std::size_t>(track);
     const auto sc = static_cast<std::uint8_t>(scene & (kScenes - 1));
-    auto& slots = live_[static_cast<std::size_t>(track)];
+    auto& slots = live_[ti];
     for (auto& d : slots)
         if (d.dest == dest && d.scene == sc)
         {
             if (! on)
+            {
                 d = {};
+                --liveCount_[ti];
+            }
             return;
         }
     if (on)
@@ -232,6 +255,7 @@ void MotionPlayer::setLive(int track, params::ParamId dest, bool on, int scene) 
             if (d.dest == kNoDest)
             {
                 d = {dest, sc};
+                ++liveCount_[ti];
                 return;
             }
 }
@@ -240,6 +264,8 @@ void MotionPlayer::setLive(int track, params::ParamId dest, bool on, int scene) 
 // another pattern), or nothing plays (STOP, the pre-count, a pattern without lanes).
 void MotionPlayer::endTakeOvers(const MotionSet* set, const BlockContext& ctx, const BlockBuffers::Timing& timing) noexcept
 {
+    if (takenCount_ == 0)
+        return;
     double pass = 0.0;
     if (set != nullptr)
     {
@@ -251,11 +277,17 @@ void MotionPlayer::endTakeOvers(const MotionSet* set, const BlockContext& ctx, c
         if (t.dest == kNoDest)
             continue;
         if (set == nullptr)
+        {
             t = {};
+            --takenCount_;
+        }
         else if (! t.placed)
             t = {t.track, timing.scene, timing.pattern, t.dest, true, pass};
         else if (t.scene != timing.scene || t.pattern != timing.pattern || std::fabs(t.pass - pass) > 1e-9)
+        {
             t = {};
+            --takenCount_;
+        }
     }
 }
 
@@ -267,7 +299,10 @@ void MotionPlayer::setTaken(int track, params::ParamId dest, bool on) noexcept
         if (t.dest == dest && t.track == track)
         {
             if (! on)
+            {
                 t = {};
+                --takenCount_;
+            }
             return; // taken again in its pass: it keeps that pass
         }
     if (on)
@@ -275,13 +310,14 @@ void MotionPlayer::setTaken(int track, params::ParamId dest, bool on) noexcept
             if (t.dest == kNoDest)
             {
                 t = {static_cast<std::uint8_t>(track), 0, 0, dest, false, 0.0};
+                ++takenCount_;
                 return;
             }
 }
 
 bool MotionPlayer::taken(int track, params::ParamId dest) const noexcept
 {
-    if (dest >= kNoDest)
+    if (takenCount_ == 0 || dest >= kNoDest)
         return false;
     return std::any_of(taken_.begin(), taken_.end(),
                        [&](const Taken& t) { return t.dest == dest && t.track == (track & (kTracks - 1)); });
@@ -291,8 +327,11 @@ bool MotionPlayer::live(int track, params::ParamId dest, int scene) const noexce
 {
     if (dest >= kNoDest)
         return false;
+    const auto ti = static_cast<std::size_t>(track & (kTracks - 1));
+    if (liveCount_[ti] == 0)
+        return false;
     const auto sc = static_cast<std::uint8_t>(scene & (kScenes - 1));
-    const auto& slots = live_[static_cast<std::size_t>(track & (kTracks - 1))];
+    const auto& slots = live_[ti];
     return std::any_of(slots.begin(), slots.end(), [&](const Live& d) { return d.dest == dest && d.scene == sc; });
 }
 
@@ -317,6 +356,15 @@ void MotionPlayer::exchangeTracks(int scene, int a, int b, bool current) noexcep
     };
     put(live_[ia], fromB, nb);
     put(live_[ib], fromA, na);
+    const auto countLive = [](const std::array<Live, kMaxLive>& slots) noexcept {
+        std::uint8_t c = 0;
+        for (const auto& d : slots)
+            if (d.dest != kNoDest)
+                ++c;
+        return c;
+    };
+    liveCount_[ia] = countLive(live_[ia]);
+    liveCount_[ib] = countLive(live_[ib]);
     if (! current)
         return;
     for (int i = 0; i < count_; ++i)
