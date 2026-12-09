@@ -198,44 +198,55 @@ private:
         float pen = t_.offsetX + c.rect.x * t_.scale;
         const float tracking = c.tracking * t_.scale;
         int left = clip_.x0, right = clip_.x1;
-        if (c.textClip.active())
+        const bool clipped = c.textClip.active();
+        const int clipLeft = static_cast<int>(std::lround(t_.offsetX + c.textClip.left * t_.scale));
+        const int clipRight = static_cast<int>(std::lround(t_.offsetX + c.textClip.right * t_.scale));
+        if (clipped)
         {
-            left = std::max(left, static_cast<int>(std::lround(t_.offsetX + c.textClip.left * t_.scale)));
-            right = std::min(right, static_cast<int>(std::lround(t_.offsetX + c.textClip.right * t_.scale)));
+            left = std::max(left, clipLeft);
+            right = std::min(right, clipRight);
         }
         if (left >= right)
             return;
+        const float w = c.align != Align::Left || clipped ? atlas_.measure(c.style, s, tracking) : 0.0f;
         if (c.align != Align::Left)
-        {
-            const float w = atlas_.measure(c.style, s, tracking);
             pen -= c.align == Align::Centre ? w * 0.5f : w;
+        ClipFade fade;
+        if (clipped && atlas_.refined())
+        {
+            const auto shift = static_cast<float>(c.scrollPixels);
+            fade = ClipFade::of(static_cast<float>(clipLeft), static_cast<float>(clipRight), pen - shift, pen + w - shift,
+                                kClipFadeLpx * t_.scale);
         }
+        // The columns at full weight, between the fades: [fullFrom, fullTo).
+        const int fullFrom = fade.fadeLeft ? static_cast<int>(std::ceil(fade.left + fade.width - 0.5f)) : left;
+        const int fullTo = fade.fadeRight ? static_cast<int>(std::floor(fade.right - fade.width - 0.5f)) + 1 : right;
         const float baseline = t_.offsetY + c.rect.y * t_.scale + m.baselineBelowCentre();
         const std::uint32_t rgb = c.argb & 0x00FFFFFFu, alpha = c.argb >> 24;
         const std::uint8_t* atlasPx = atlas_.pixels();
         const int aw = atlas_.width();
-        char32_t previous = 0;
-        for (std::size_t i = 0; i < s.size();)
-        {
-            const auto cp = nextCodepoint(s, i);
-            pen += atlas_.kerning(c.style, previous, cp);
-            previous = cp;
-            const auto* g = atlas_.find(c.style, cp);
-            if (g->w != 0)
+        atlas_.layout(c.style, s, pen, tracking, [&](const GlyphAtlas::Glyph& g, int x) noexcept {
+            const int gx = x - c.scrollPixels;
+            const int gy = static_cast<int>(std::lround(baseline + g.top));
+            const int x0 = std::max(left, gx), x1 = std::min(right, gx + g.w);
+            const int y0 = std::max(clip_.y0, gy), y1 = std::min(clip_.y1, gy + g.h);
+            auto blit = [&](int a, int b, std::uint32_t weight) noexcept
             {
-                const int gx = static_cast<int>(std::lround(pen + g->left)) - c.scrollPixels;
-                const int gy = static_cast<int>(std::lround(baseline + g->top));
-                const int x0 = std::max(left, gx), x1 = std::min(right, gx + g->w);
-                const int y0 = std::max(clip_.y0, gy), y1 = std::min(clip_.y1, gy + g->h);
-                for (int y = y0; y < y1 && x1 > x0; ++y)
+                for (int y = y0; y < y1 && b > a; ++y)
                 {
-                    const std::uint8_t* src =
-                        atlasPx + static_cast<std::ptrdiff_t>(g->y + (y - gy)) * aw + g->x + (x0 - gx);
-                    base::simd::maskBlit(px_ + static_cast<std::ptrdiff_t>(y) * stride_ + x0, src, x1 - x0, rgb, alpha);
+                    const std::uint8_t* src = atlasPx + static_cast<std::ptrdiff_t>(g.y + (y - gy)) * aw + g.x + (a - gx);
+                    base::simd::maskBlit(px_ + static_cast<std::ptrdiff_t>(y) * stride_ + a, src, b - a, rgb, weight);
                 }
-            }
-            pen += g->advance + tracking;
-        }
+            };
+            if (! fade.any())
+                return blit(x0, x1, alpha);
+            const int from = std::clamp(fullFrom, x0, x1), to = std::clamp(fullTo, from, x1);
+            blit(from, to, alpha);
+            for (int col = x0; col < x1; ++col) // the fading columns, each at its own weight
+                if (col < from || col >= to)
+                    blit(col, col + 1,
+                         static_cast<std::uint32_t>(std::lround(static_cast<float>(alpha) * fade.at(static_cast<float>(col) + 0.5f))));
+        });
     }
 
     // The pixels whose centres lie in the rect, each from the image pixel under its centre (16.16 fixed-point steps).

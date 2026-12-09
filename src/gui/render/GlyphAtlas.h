@@ -4,7 +4,9 @@
 // point.
 //
 // Format 5 adds per-style kerning after the glyph tables. Formats 3 and 4 remain readable without kerning.
-// load() allocates (message thread); find/measure never do.
+// Glyphs land on whole pixels, so letters stay crisp; layout() picks those pixels for a whole run of letters at once so
+// the gaps between them stay even (formats 3 and 4 round each letter on its own, as v1 did).
+// load() allocates (message thread); find/measure/layout never do.
 #pragma once
 
 #include "gui/render/DrawList.h"
@@ -66,6 +68,56 @@ public:
     }
     const StyleMetrics& metrics(TextStyleId s) const noexcept { return metrics_[styleIndex(s)]; }
     float measure(TextStyleId style, std::string_view utf8, float trackingPx = 0) const noexcept; // surface pixels
+
+    // Where a string's glyphs are drawn, its pen starting at surface x `pen`: draw(glyph, x) for each glyph with ink, x
+    // being the whole surface pixel its bitmap's left edge lands on. Every renderer places text with this. Rounding
+    // each edge on its own leaves neighbouring gaps up to a pixel apart at the unit's sizes ("S MPL"); a format 5 atlas
+    // fits the edges of a run together instead (fitRun). The pen advances as measure() counts.
+    struct Placed
+    {
+        const Glyph* glyph;
+        float edge; // the bitmap's left edge as the font places it (pen + left)
+        int x;      // the whole pixel it is drawn at
+    };
+    static constexpr std::size_t kRun = 128; // glyphs fitted together; a longer string is fitted in pieces this long
+    template <typename Draw>
+    void layout(TextStyleId style, std::string_view utf8, float pen, float trackingPx, Draw&& draw) const noexcept
+    {
+        std::array<Placed, kRun> run;
+        std::size_t n = 0;
+        auto flush = [&]() noexcept {
+            fitRun(run.data(), n, fitted_);
+            for (std::size_t k = 0; k < n; ++k)
+                draw(*run[k].glyph, run[k].x);
+            n = 0;
+        };
+        char32_t previous = 0;
+        for (std::size_t i = 0; i < utf8.size();)
+        {
+            const auto cp = nextCodepoint(utf8, i);
+            pen += kerning(style, previous, cp);
+            previous = cp;
+            const auto* g = find(style, cp);
+            if (g == nullptr)
+                continue;
+            if (g->w != 0)
+            {
+                if (n == run.size())
+                    flush();
+                run[n++] = {g, pen + g->left, 0};
+            }
+            pen += g->advance + trackingPx;
+        }
+        flush();
+    }
+    // Sets run[k].x for k < n. Unfitted: the nearest pixel to each edge. Fitted: each edge goes to the pixel at or just
+    // after it, whichever keeps the gaps to its neighbours nearest the font's (least squared gap error over the run,
+    // with a light pull toward each edge so the run does not drift): no edge moves more than a pixel, and a gap is rarely
+    // off by more than half a pixel, where rounding puts a quarter of them there.
+    static void fitRun(Placed* run, std::size_t n, bool fitted) noexcept;
+    // Format 5 on: layout() fits runs and the renderers fade clipped text at its cut edges (ClipFade); v1's atlases
+    // (formats 3 and 4) draw as v1 did.
+    bool refined() const noexcept { return fitted_; }
     float scale() const noexcept { return scale_; }
 
     int width() const noexcept { return width_; }
@@ -102,6 +154,7 @@ private:
     std::vector<std::uint8_t> pixels_;
     int width_ = 0, height_ = 0;
     bool hasClassicStyles_ = false;
+    bool fitted_ = false; // format 5 on: layout() fits runs of glyphs (v1's formats draw as v1 did)
     float scale_ = 1;
     std::uint64_t key_ = 0;
     std::string path_;

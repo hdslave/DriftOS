@@ -414,7 +414,9 @@ private:
         const float cw = ctx.measure ? ctx.measure(TextStyleId::Caption, text) : 8.0f * static_cast<float>(text.size());
         draw::captionLine(dl, ctx.palette, x, y, w, text, cw, bg);
     }
-    // kit_global led_toggle: surface-2 (surface-1 disabled), LED (w − 24) × 4 at y + 7, one or two label lines.
+    // kit_global led_toggle: surface-2 (surface-1 disabled), LED (w − 24) × 4 at y + 7, one or two label lines. Two
+    // lines sit 20 lpx apart about the middle of the room under the LED, so the gaps above, between and below them are
+    // even (about 9 lpx each with Label's 10.9 lpx capitals); 16 lpx apart left 5 lpx between the lines.
     static void ledToggle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view l1, std::string_view l2,
                           bool on, bool disabled, bool focused)
     {
@@ -422,13 +424,13 @@ private:
         dl.fill(r, disabled ? p.surface1 : p.surface2, tk::radiusS);
         draw::toggleLamp(dl, p, {r.x + 12, r.y + 7, r.w - 24, 4}, on && ! disabled, p.accent, disabled);
         const auto ink = disabled ? p.text3 : p.text1;
-        const float cy = r.y + r.h / 2 + 4;
         if (l2.empty())
-            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, ink, l1);
+            dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + 4}, Align::Centre, TextStyleId::Label, ink, l1);
         else
         {
-            dl.text(r.x + r.w / 2, CapMid{cy - 8}, Align::Centre, TextStyleId::Label, ink, l1);
-            dl.text(r.x + r.w / 2, CapMid{cy + 8}, Align::Centre, TextStyleId::Label, ink, l2);
+            const float room = (r.y + 11 + r.bottom()) / 2;
+            dl.text(r.x + r.w / 2, CapMid{room - 10}, Align::Centre, TextStyleId::Label, ink, l1);
+            dl.text(r.x + r.w / 2, CapMid{room + 10}, Align::Centre, TextStyleId::Label, ink, l2);
         }
         if (focused)
             draw::focusRing(dl, p, r, tk::radiusS);

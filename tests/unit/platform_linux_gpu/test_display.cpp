@@ -444,3 +444,61 @@ TEST_CASE("gles2 an outline that leaves a name on top paints no pixel in the nam
     CHECK(close > 20); // outlines within 6 lpx of the room among them
     CHECK(pills > 5);  // and ones whose radius the shader clamps
 }
+
+// The GPU fades a name cut by its room as the soft rasteriser does (render text: a name cut by its room fades out over
+// its last 12 lpx): each glyph is split at the fade's ends and its quad's colour runs from one weight to the other.
+// The fading columns match within the soft rasteriser's own rounding of each column's weight.
+TEST_CASE("gles2 a name cut by its room fades out as the soft rasteriser fades it")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto gles = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(gles);
+    gles->setDamageTracking(false);
+    auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(size.width, size.height),
+                                     &atlas);
+    const auto build = [](gui::DrawList& dl, bool clipped)
+    {
+        using gui::Align;
+        using gui::TextStyleId;
+        constexpr std::string_view name = "Bass_Long_Name_Take_07.wav";
+        const auto clip = [clipped](float left, float right) { return clipped ? gui::TextClip{left, right} : gui::TextClip{}; };
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.text(96, 100, Align::Left, TextStyleId::Caption, 0xffe8edf7u, name, 0, clip(96, 216), 0);
+        dl.text(96, 160, Align::Left, TextStyleId::Label, 0xffe8edf7u, name, 0, clip(96, 216), 9);
+        dl.text(96, 220, Align::Left, TextStyleId::ClassicValue, 0xffe8edf7u, name, 0, clip(96, 260.4f), 40, true);
+        dl.text(156, 280, Align::Centre, TextStyleId::Caption, 0xffe8edf7u, name, 0, clip(101.3f, 210.7f), 0);
+        dl.text(216, 340, Align::Right, TextStyleId::Body, 0x80ffffffu, name, 0, clip(96, 216), 0);
+        dl.text(96, 400, Align::Left, TextStyleId::Label, 0xffe8edf7u, "KICK", 0, clip(96, 216), 0);
+    };
+    gui::DrawList dl;
+    gui::FrameTiming t;
+    std::vector<std::uint32_t> a, b;
+    int worst[2] = {};
+    for (const bool clipped : {false, true})
+    {
+        build(dl, clipped);
+        REQUIRE(gles->render(dl, t));
+        REQUIRE(gles->readPixels(a));
+        REQUIRE(soft->render(dl, t));
+        REQUIRE(soft->readPixels(b));
+        const auto c = rendertest::compare(rendertest::rgbOnly(a), rendertest::rgbOnly(b), size.width, size.height);
+        worst[clipped] = c.maxDiff;
+    }
+    INFO("scale " << scale << " unclipped maxDiff " << worst[0] << ", clipped maxDiff " << worst[1]);
+    CHECK(worst[0] <= 3); // on Mesa's llvmpipe both were 2 (2026-12-08)
+    CHECK(worst[1] <= 3);
+}

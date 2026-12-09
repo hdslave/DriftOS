@@ -108,6 +108,31 @@ struct TextClip
     bool active() const noexcept { return right > left; }
 };
 
+// A clipped text that runs on past an edge of its clip fades out over kClipFadeLpx inside that edge, so a name cut by
+// its room (SCROLL NAMES, before and while it scrolls) ends in a fade, not in half a letter. In surface pixels: the
+// clip's edges, the fade's width, and the sides the text runs past. at(x) weighs the column whose centre is at x.
+inline constexpr float kClipFadeLpx = 12.0f;
+struct ClipFade
+{
+    float left = 0, right = 0, width = 1;
+    bool fadeLeft = false, fadeRight = false;
+    // textLeft/textRight: where the text's pen starts and ends (scroll applied); it runs past a side by half a pixel.
+    static ClipFade of(float left, float right, float textLeft, float textRight, float width) noexcept
+    {
+        return {left, right, width, textLeft < left - 0.5f, textRight > right + 0.5f};
+    }
+    bool any() const noexcept { return fadeLeft || fadeRight; }
+    float at(float x) const noexcept
+    {
+        float f = 1;
+        if (fadeLeft)
+            f = std::min(f, (x - left) / width);
+        if (fadeRight)
+            f = std::min(f, (right - x) / width);
+        return std::clamp(f, 0.0f, 1.0f);
+    }
+};
+
 // A rectangle of image pixels.
 struct ImageRect
 {

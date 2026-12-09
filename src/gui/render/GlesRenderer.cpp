@@ -669,11 +669,26 @@ private:
         return 0;
     }
 
+    static std::uint32_t faded(std::uint32_t argb, float weight) noexcept
+    {
+        const auto a = static_cast<std::uint32_t>(std::lround(static_cast<float>(argb >> 24) * weight));
+        return (argb & 0x00FFFFFFu) | (a << 24);
+    }
+
     void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, float cx, float cy,
               float hw, float hh, float r, float sw, std::uint32_t argb)
     {
-        const std::uint8_t c[4] = {static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8),
-                                   static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24)};
+        quad(x0, y0, x1, y1, u0, v0, u1, v1, cx, cy, hw, hh, r, sw, argb, argb);
+    }
+    // The left two vertices take `argb`, the right two `argbRight` (a horizontal ramp: the fade of clipped text).
+    void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, float cx, float cy,
+              float hw, float hh, float r, float sw, std::uint32_t argb, std::uint32_t argbRight)
+    {
+        const auto bytes = [](std::uint32_t v) {
+            return std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8),
+                                               static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 24)};
+        };
+        const std::array<std::uint8_t, 4> sides[2] = {bytes(argb), bytes(argbRight)};
         const float xs[kQuadVertices] = {x0, x1, x0, x1}, ys[kQuadVertices] = {y0, y0, y1, y1};
         const float us[kQuadVertices] = {u0, u1, u0, u1}, vs[kQuadVertices] = {v0, v0, v1, v1};
         const int count = indexed_ ? kQuadVertices : kQuadIndices;
@@ -682,6 +697,7 @@ private:
         for (int i = 0; i < count; ++i)
         {
             const int k = indexed_ ? i : fallback[i];
+            const auto& c = sides[k & 1]; // vertices 1 and 3 are the right side
             verts_.push_back({xs[k], ys[k], us[k], vs[k], xs[k] - cx, ys[k] - cy, hw, hh, r, sw,
                               {c[0], c[1], c[2], c[3]}, 0});
         }
@@ -759,31 +775,48 @@ private:
                 if (clipped && ! visible(clipLeft, centreY - 2 * m.sizePx, clipRight, centreY + 2 * m.sizePx))
                     continue;
                 const float baseline = centreY + m.baselineBelowCentre();
-                char32_t previous = 0;
-                for (std::size_t i = 0; i < text.size();)
+                ClipFade fade;
+                if (clipped && atlas_.refined())
                 {
-                    const auto cp = nextCodepoint(text, i);
-                    pen += atlas_.kerning(c.style, previous, cp);
-                    previous = cp;
-                    const auto* g = atlas_.find(c.style, cp);
-                    if (g == nullptr)
-                        continue;
-                    if (g->w != 0)
-                    {
-                        const float gx = std::round(pen + g->left) - shift, gy = std::round(baseline + g->top);
-                        const float gw = static_cast<float>(g->w), gh = static_cast<float>(g->h);
-                        const float x0 = clipped ? std::max(gx, clipLeft) : gx;
-                        const float x1 = clipped ? std::min(gx + gw, clipRight) : gx + gw;
-                        if (x1 > x0 && visible(x0, gy, x1, gy + gh))
-                        {
-                            const float u0 = (static_cast<float>(g->x) + x0 - gx) * aw;
-                            const float u1 = (static_cast<float>(g->x) + x1 - gx) * aw;
-                            const float v0 = static_cast<float>(g->y) * ah;
-                            quad(x0, gy, x1, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
-                        }
-                    }
-                    pen += g->advance + tracking;
+                    const float w = atlas_.measure(c.style, text, tracking);
+                    fade = ClipFade::of(clipLeft, clipRight, pen - shift, pen + w - shift, kClipFadeLpx * s);
                 }
+                atlas_.layout(c.style, text, pen, tracking, [&](const GlyphAtlas::Glyph& g, int x) noexcept {
+                    const float gx = static_cast<float>(x) - shift, gy = std::round(baseline + g.top);
+                    const float gw = static_cast<float>(g.w), gh = static_cast<float>(g.h);
+                    const float x0 = clipped ? std::max(gx, clipLeft) : gx;
+                    const float x1 = clipped ? std::min(gx + gw, clipRight) : gx + gw;
+                    if (x1 > x0 && visible(x0, gy, x1, gy + gh))
+                    {
+                        const float v0 = static_cast<float>(g.y) * ah;
+                        auto piece = [&](float a, float b) // a strip of the glyph, its ink weighed by the fade at each end
+                        {
+                            const float u0 = (static_cast<float>(g.x) + a - gx) * aw;
+                            const float u1 = (static_cast<float>(g.x) + b - gx) * aw;
+                            quad(a, gy, b, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0,
+                                 faded(c.argb, fade.at(a)), faded(c.argb, fade.at(b)));
+                        };
+                        if (! fade.any())
+                        {
+                            const float u0 = (static_cast<float>(g.x) + x0 - gx) * aw;
+                            const float u1 = (static_cast<float>(g.x) + x1 - gx) * aw;
+                            quad(x0, gy, x1, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
+                            return;
+                        }
+                        // The fade is linear between these points (where each side's ramp ends, and where the two
+                        // ramps meet on a clip narrower than both): the colours interpolate exactly between them.
+                        float cuts[5] = {x0, fade.left + fade.width, fade.right - fade.width,
+                                         (fade.left + fade.right) * 0.5f, x1};
+                        std::sort(cuts + 1, cuts + 4);
+                        float a = x0;
+                        for (int k = 1; k < 5; ++k)
+                            if (cuts[k] > a && cuts[k] <= x1)
+                            {
+                                piece(a, cuts[k]);
+                                a = cuts[k];
+                            }
+                    }
+                });
                 continue;
             }
             const float x0 = ox + c.rect.x * s, y0 = oy + c.rect.y * s;

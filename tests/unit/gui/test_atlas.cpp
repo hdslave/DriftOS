@@ -8,6 +8,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -73,6 +74,92 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") == a.measure(gui::TextStyleId::ClassicValue, "119"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "11:11") == a.measure(gui::TextStyleId::ClassicValue, "99:99"));
     }
+}
+
+namespace
+{
+struct Edge
+{
+    float ideal; // the bitmap's left edge as the font places it
+    int x;       // where layout() draws it
+};
+// Each inked glyph of `s` from a pen at `pen`: the font's edge, worked out here from the advances and pairs, and the
+// pixel layout() picks.
+std::vector<Edge> edgesOf(const gui::GlyphAtlas& a, gui::TextStyleId style, std::string_view s, float start)
+{
+    std::vector<Edge> out;
+    float pen = start;
+    char32_t previous = 0;
+    for (std::size_t i = 0; i < s.size();)
+    {
+        const auto cp = gui::nextCodepoint(s, i);
+        pen += a.kerning(style, previous, cp);
+        previous = cp;
+        const auto& g = *a.find(style, cp);
+        if (g.w != 0)
+            out.push_back({pen + g.left, 0});
+        pen += g.advance;
+    }
+    std::size_t k = 0;
+    a.layout(style, s, start, 0.0f, [&](const gui::GlyphAtlas::Glyph&, int x) {
+        if (k < out.size())
+            out[k].x = x;
+        ++k;
+    });
+    REQUIRE(k == out.size());
+    return out;
+}
+} // namespace
+
+TEST_CASE("render atlas: text stays on whole pixels with the gaps between letters even", "[render][atlas]")
+{
+    // Rounding each letter on its own put neighbouring gaps up to a pixel apart at the unit's sizes ("S MPL",
+    // "Clo ck"); drawing letters between pixels blurred them. layout() keeps every letter on a whole pixel no more than
+    // a pixel from the font's place, and fits the run so a gap is rarely off by more than half a pixel.
+    using gui::TextStyleId;
+    constexpr std::string_view kTexts[] = {"13 SMPL OFF",   "Quantize, song, metronome", "Clock source, Pro DJ Link",
+                                           "MOTION RECORD", "ANALOG FILTER SETTING",     "Hat_Closed_01 Snare_01",
+                                           "RETRIGGER SPD", "BAR:BEAT:STEP 001:01:01"};
+    for (const float scale : gui::GlyphAtlas::kScales)
+    {
+        CAPTURE(scale);
+        const auto& a = rendertest::atlas(scale);
+        double squares = 0, worst = 0;
+        int gaps = 0, wide = 0;
+        for (const auto style : {TextStyleId::ClassicCaption, TextStyleId::ClassicLabel, TextStyleId::Caption,
+                                 TextStyleId::Label, TextStyleId::Body, TextStyleId::ClassicTitle})
+            for (const auto text : kTexts)
+                for (int phase = 0; phase < 16; ++phase)
+                {
+                    const auto edges = edgesOf(a, style, text, 10.0f + static_cast<float>(phase) / 16.0f);
+                    REQUIRE(edges.size() > 3);
+                    for (std::size_t k = 0; k < edges.size(); ++k)
+                    {
+                        CAPTURE(text, static_cast<int>(style), phase, k);
+                        CHECK(std::abs(static_cast<float>(edges[k].x) - edges[k].ideal) <= 1.0f);
+                        if (k == 0)
+                            continue;
+                        const double error = (edges[k].x - edges[k - 1].x) - (edges[k].ideal - edges[k - 1].ideal);
+                        squares += error * error;
+                        worst = std::max(worst, std::abs(error));
+                        wide += std::abs(error) > 0.5 ? 1 : 0;
+                        ++gaps;
+                    }
+                }
+        // Rounding each edge on its own: worst about 0.99 px, rms 0.41, a quarter of the gaps off by more than 0.5.
+        CHECK(worst <= 0.8);
+        CHECK(std::sqrt(squares / gaps) <= 0.33);
+        CHECK(wide * 10 <= gaps);
+    }
+}
+
+TEST_CASE("render atlas: v1's atlases place every letter at its nearest whole pixel, as v1 drew them", "[render][atlas]")
+{
+    const auto dir = rendertest::v1AtlasDir();
+    const auto& v1 = rendertest::atlas(0.625f, dir);
+    for (int phase = 0; phase < 8; ++phase)
+        for (const auto& e : edgesOf(v1, gui::TextStyleId::Label, "13 SMPL OFF ISO", 10.1f + static_cast<float>(phase) / 8))
+            CHECK(e.x == static_cast<int>(std::lround(e.ideal)));
 }
 
 TEST_CASE("render atlas: corrupt, truncated, foreign and other-scale files are rejected", "[render][atlas]")

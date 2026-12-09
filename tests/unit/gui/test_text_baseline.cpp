@@ -10,6 +10,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 TEST_CASE("render text: the soft backend centres the x-height on the command's y", "[render][text]")
@@ -53,6 +54,50 @@ TEST_CASE("render text: the soft backend centres the x-height on the command's y
             CHECK(std::abs((bottom - top) - static_cast<double>(m.xHeight)) <= 1.5);
         }
     }
+}
+
+TEST_CASE("render text: a letter keeps the atlas's own pixels wherever its pen falls", "[render][text]")
+{
+    // Crisp: the letter's pixels are its bitmap's, moved a whole pixel at a time; drawn between pixels, every column of
+    // a stem would be shared between two (blurred). At 800 x 480 a canvas step of 0.4 lpx is a quarter pixel.
+    const auto& atlas = rendertest::atlas(0.625f);
+    auto r = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(800, 480), &atlas);
+    gui::FrameTiming t;
+    struct Ink
+    {
+        int left = -1;
+        std::vector<std::uint32_t> rows; // the columns from `left`, row by row
+    };
+    const auto draw = [&](float x)
+    {
+        gui::DrawList dl;
+        dl.fill({0, 0, 1280, 768}, 0xFF000000u);
+        dl.text(x, 100.0f, gui::Align::Left, gui::TextStyleId::ClassicCaption, 0xFFFFFFFFu, "H");
+        std::vector<std::uint32_t> px;
+        REQUIRE(r->render(dl, t));
+        REQUIRE(r->readPixels(px));
+        Ink ink;
+        for (int col = 40; col < 100 && ink.left < 0; ++col)
+            for (int y = 40; y < 90; ++y)
+                if ((px[static_cast<std::size_t>(y * 800 + col)] & 0xFFFFFFu) != 0)
+                    ink.left = col;
+        REQUIRE(ink.left >= 0);
+        for (int y = 40; y < 90; ++y)
+            for (int col = ink.left; col < ink.left + 16; ++col)
+                ink.rows.push_back(px[static_cast<std::size_t>(y * 800 + col)] & 0xFFFFFFu);
+        return ink;
+    };
+    const auto first = draw(100.0f);
+    int moved = 0;
+    for (int q = 1; q <= 8; ++q)
+    {
+        CAPTURE(q);
+        const auto ink = draw(100.0f + 0.4f * static_cast<float>(q));
+        CHECK(ink.rows == first.rows);
+        CHECK(ink.left - first.left >= moved); // it follows the pen, a whole pixel at a time
+        moved = ink.left - first.left;
+    }
+    CHECK(moved == 2);
 }
 
 TEST_CASE("render text: CapMid centres the capitals on the command's y", "[render][text]")
@@ -155,8 +200,10 @@ TEST_CASE("render text: a scrolling glyph run translates without re-rasterising 
         draw({}, 0);
         std::vector<std::uint32_t> reference, scrolled;
         REQUIRE(renderer->readPixels(reference));
-        const int left = static_cast<int>(std::lround(viewport.left * scale));
-        const int right = static_cast<int>(std::lround(viewport.right * scale));
+        // The columns the edge fade leaves alone (render text: a name cut by its room fades out).
+        const int fade = static_cast<int>(std::ceil(gui::kClipFadeLpx * scale)) + 1;
+        const int left = static_cast<int>(std::lround(viewport.left * scale)) + fade;
+        const int right = static_cast<int>(std::lround(viewport.right * scale)) - fade;
         const int firstRow = static_cast<int>((y - 28) * scale);
         const int lastRow = static_cast<int>((y + 28) * scale);
         for (int shift = 0; shift <= 119; ++shift)
@@ -175,6 +222,81 @@ TEST_CASE("render text: a scrolling glyph run translates without re-rasterising 
             CHECK(timing.damagedPixels < w * h);
         }
     }
+}
+
+// A clipped name that runs past its room (SCROLL NAMES at rest and while it scrolls) fades out over the last 12 lpx
+// before each edge it runs past, so it ends in a fade, not in half a letter: each column is the unclipped column
+// weighed by its distance from that edge. A name that fits is drawn as it would be unclipped, and v1's atlases, which
+// the parity hashes were captured with, keep the hard cut.
+TEST_CASE("render text: a name cut by its room fades out over its last 12 lpx", "[render][text]")
+{
+    constexpr float y = 300, x = 96;
+    constexpr gui::TextClip room{96, 216};
+    constexpr std::string_view name = "Bass_Long_Name_Take_07.wav";
+    for (const float scale : gui::GlyphAtlas::kScales)
+        for (const auto style : {gui::TextStyleId::Caption, gui::TextStyleId::Label, gui::TextStyleId::ClassicValue})
+            for (const bool v1 : {false, true})
+            {
+                const std::string dir = v1 ? rendertest::v1AtlasDir() : rendertest::atlasDir();
+                const auto& atlas = rendertest::atlas(scale, dir);
+                const int w = static_cast<int>(1280 * scale), h = static_cast<int>(768 * scale);
+                auto renderer =
+                    gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+                gui::FrameTiming timing;
+                gui::DrawList dl;
+                std::vector<std::uint32_t> got;
+                const auto draw = [&](std::string_view text, gui::TextClip clip, int shift)
+                {
+                    dl.clear();
+                    dl.fill({0, 0, 1280, 768}, 0xff000000u);
+                    dl.text(x, y, gui::Align::Left, style, 0xffffffffu, text, 0, clip, shift);
+                    REQUIRE(renderer->render(dl, timing));
+                    REQUIRE(renderer->readPixels(got));
+                    return got;
+                };
+                const int left = static_cast<int>(std::lround(room.left * scale));
+                const int right = static_cast<int>(std::lround(room.right * scale));
+                const float width = gui::kClipFadeLpx * scale;
+                const int firstRow = static_cast<int>((y - 30) * scale), lastRow = static_cast<int>((y + 30) * scale);
+                const auto red = [](std::uint32_t p) { return static_cast<int>(p >> 16 & 255u); };
+                const auto reference = draw(name, {}, 0);
+                for (const int shift : {0, 9, 40})
+                {
+                    CAPTURE(scale, static_cast<int>(style), v1, shift);
+                    draw(name, room, shift);
+                    long faded = 0, before = 0;
+                    int worst = 0;
+                    for (int row = firstRow; row < lastRow; ++row)
+                        for (int col = 0; col < w; ++col)
+                        {
+                            const auto at = static_cast<std::size_t>(row * w + col);
+                            if (col < left || col >= right)
+                            {
+                                worst = std::max(worst, red(got[at]));
+                                continue;
+                            }
+                            const float centre = static_cast<float>(col) + 0.5f;
+                            float weight = std::min(1.0f, (static_cast<float>(right) - centre) / width);
+                            if (shift > 0)
+                                weight = std::min(weight, (centre - static_cast<float>(left)) / width);
+                            if (v1)
+                                weight = 1;
+                            const int was = red(reference[at + static_cast<std::size_t>(shift)]);
+                            worst = std::max(worst, std::abs(red(got[at]) - static_cast<int>(std::lround(was * weight))));
+                            if (weight < 1)
+                            {
+                                before += was;
+                                faded += red(got[at]);
+                            }
+                        }
+                    CHECK(worst <= 2);
+                    if (! v1)
+                        CHECK(faded * 3 < before * 2); // the fade took away about half the ink at the edges (a third at least)
+                }
+                // A name that fits its room is the same with or without the clip.
+                const auto whole = draw("KICK", {}, 0);
+                CHECK(draw("KICK", room, 0) == whole);
+            }
 }
 
 TEST_CASE("text input keeps the caret and selection aligned with spaced UTF-8 text", "[render][text]")

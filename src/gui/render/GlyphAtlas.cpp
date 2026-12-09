@@ -1,6 +1,7 @@
 #include "gui/render/GlyphAtlas.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <type_traits>
@@ -160,6 +161,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     width_ = w;
     height_ = h;
     hasClassicStyles_ = classicStyles;
+    fitted_ = format >= kFormat;
     scale_ = fileScale;
     key_ = key;
     path_ = path;
@@ -176,6 +178,48 @@ const GlyphAtlas::Glyph* GlyphAtlas::find(TextStyleId style, char32_t cp) const 
     if (it != st.symbols.end() && it->first == cp)
         return &it->second;
     return &st.direct['?' - kDirectFirst];
+}
+
+void GlyphAtlas::fitRun(Placed* run, std::size_t n, bool fitted) noexcept
+{
+    if (! fitted)
+    {
+        for (std::size_t k = 0; k < n; ++k)
+            run[k].x = static_cast<int>(std::lround(run[k].edge));
+        return;
+    }
+    if (n == 0)
+        return;
+    // Two choices per edge: c = 0 is the pixel at or before it, c = 1 the next one; e(k, c) how far that moves it.
+    // A gap's error is the difference of its two edges' moves. Viterbi: cost[c] is the least cost of the run so far
+    // with this edge at choice c, and bit c of from[k] the previous edge's choice on that path.
+    constexpr float kPull = 0.1f;
+    auto e = [run](std::size_t k, int c) noexcept { return std::floor(run[k].edge) + static_cast<float>(c) - run[k].edge; };
+    std::array<std::uint8_t, kRun> from{};
+    float cost[2] = {kPull * e(0, 0) * e(0, 0), kPull * e(0, 1) * e(0, 1)};
+    for (std::size_t k = 1; k < n; ++k)
+    {
+        float next[2];
+        std::uint8_t bits = 0;
+        for (int c = 0; c < 2; ++c)
+        {
+            const float here = e(k, c);
+            const float g0 = here - e(k - 1, 0), g1 = here - e(k - 1, 1);
+            const float via0 = cost[0] + g0 * g0, via1 = cost[1] + g1 * g1;
+            if (via1 < via0)
+                bits = static_cast<std::uint8_t>(bits | (1u << c));
+            next[c] = std::min(via0, via1) + kPull * here * here;
+        }
+        from[k] = bits;
+        cost[0] = next[0];
+        cost[1] = next[1];
+    }
+    int c = cost[1] < cost[0] ? 1 : 0;
+    for (std::size_t k = n; k-- > 0;)
+    {
+        run[k].x = static_cast<int>(std::floor(run[k].edge)) + c;
+        c = (from[k] >> c) & 1;
+    }
 }
 
 float GlyphAtlas::measure(TextStyleId style, std::string_view utf8, float trackingPx) const noexcept
