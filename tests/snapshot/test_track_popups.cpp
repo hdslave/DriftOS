@@ -4,6 +4,7 @@
 #include "snapshot/Fixture.h"
 
 #include "gui/popups/PluginSelectView.h"
+#include "gui/widgets/ModuleCard.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
@@ -459,4 +460,66 @@ TEST_CASE("track menu: a PLUGIN track shows its instrument and SELECT PLUGIN", "
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.list() != nullptr);
     CHECK(fx.list()->focusedItem() == 1);
+}
+
+TEST_CASE("track menu: a PLUGIN track's PLUGIN card shows an instrument and NOTE keeps the keyboard", "[popups][trackmenu]")
+{
+    const auto inside = [](const gui::DrawCmd& c, gui::RectF t) {
+        return c.rect.x >= t.x && c.rect.y >= t.y && c.rect.right() <= t.right() && c.rect.bottom() <= t.bottom();
+    };
+    for (const bool loaded : {true, false})
+    {
+        CAPTURE(loaded);
+        PopupFixture fx;
+        const std::vector<gui::popups::PluginChoice> plugins {{"org.b.pad", "Pad", ""}};
+        gui::popups::PluginSelectView view;
+        view.plugins = plugins;
+        if (loaded)
+        {
+            view.current = 0;
+            view.currentName = "Pad";
+        }
+        fx.views["plugin.select"] = &view;
+        fx.values.set("track.type", fx.shell->state().trackScope(), 4);
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle();
+        const auto& cmds = fx.dl.commands();
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        // The first card (PLUGIN) and the seventh (NOTE): their thumbnails, 8 lpx inside, from 42 lpx under the top
+        // to 10 lpx above the foot.
+        const auto well = [](int slot) {
+            const auto r = gui::ModuleCard::rect(slot, true);
+            return gui::RectF {r.x + 8, r.y + 42, r.w - 16, r.h - 52};
+        };
+        const auto plugin = well(0), note = well(6);
+        // A keyboard's seven white keys (as tall as the thumbnail less 28): on NOTE, not on PLUGIN.
+        const auto keys = [&](gui::RectF t) {
+            return std::count_if(cmds.begin(), cmds.end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Fill && inside(c, t) && c.rect.h == t.h - 28;
+            });
+        };
+        CHECK(keys(note) == 7);
+        CHECK(keys(plugin) == 0);
+        // PLUGIN's plug symbol, on a 92-unit grid scaled to its thumbnail (edges on whole pixels): its body (44 x 40
+        // units) in the track's colour with a plug-in, text-3 without; nothing of it in the track's colour without.
+        const float unit = plugin.h / 92;
+        const auto near = [](float a, float b) { return std::abs(a - b) <= 1; };
+        const auto grey = [&](std::uint32_t argb) { return argb == p.text1 || argb == p.text2 || argb == p.text3; };
+        int bodies = 0, coloured = 0;
+        for (const auto& c : cmds)
+        {
+            if (! inside(c, plugin) || (c.rect.x == plugin.x && c.rect.y == plugin.y)) // not the well itself
+                continue;
+            if (c.op == gui::DrawCmd::Op::Fill && near(c.rect.w, 44 * unit) && near(c.rect.h, 40 * unit) &&
+                (loaded ? ! grey(c.argb) : c.argb == p.text3))
+                ++bodies;
+            if (c.op == gui::DrawCmd::Op::Fill && ! grey(c.argb))
+                ++coloured;
+        }
+        CHECK(bodies == 1);
+        if (loaded)
+            CHECK(coloured >= 5);
+        else
+            CHECK(coloured == 0);
+    }
 }

@@ -565,7 +565,7 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
     CHECK(chorus.params != params);
 }
 
-TEST_CASE("TRACK MENU's devices are 118 x 112: a drag from their top 44 lpx moves one, that band's right 44 lpx bypass it",
+TEST_CASE("TRACK MENU's devices are 118 x 116: a drag from their top 44 lpx moves one, that band's right 44 lpx bypass it",
           "[app][device-rack]")
 {
     using base::FxSlot;
@@ -615,8 +615,8 @@ TEST_CASE("TRACK MENU's devices are 118 x 112: a drag from their top 44 lpx move
             draw();
     };
     open();
-    // The device chain card spans cards 3-5 (x 384, 3 x 160 + 2 x 16): devices 8 lpx inside it, 126 apart.
-    const gui::RectF first{392, 310, 118, 112}, add{644, 310, 118, 112};
+    // The device chain card spans cards 3-5 (x 384, 3 x 160 + 2 x 16): devices 8 lpx inside it, 126 apart, 116 tall.
+    const gui::RectF first{392, 310, 118, 116}, add{644, 310, 118, 116};
     CHECK(filled(first, palette().surface1));
     CHECK(outlinedEmpty(add)); // the place to add a device: an outline, no well, no dashes
     const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;

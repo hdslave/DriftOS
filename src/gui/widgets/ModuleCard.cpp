@@ -60,6 +60,21 @@ void midiPort(DrawList& dl, const tk::Palette& p, float cx, float cy, int n)
         dl.text(cx, cy + 6, Align::Centre, TextStyleId::ValueS, p.text1, t);
     }
 }
+// A PLUGIN card's instrument (the NOTE card keeps the keyboard), in its thumbnail `t` (drawn on a 92-unit-high grid
+// scaled to t.h, every edge on a whole pixel): the plug symbol, one solid shape: two prongs, a body flat on top and
+// round below, a short cord; in the track's colour, in text-3 with no plug-in loaded.
+void instrumentThumb(DrawList& dl, const tk::Palette& p, RectF t, std::uint32_t colour, bool vacant)
+{
+    const float k = t.h / 92, y = std::round(t.y + 2 * k), cx = std::round(t.x + t.w / 2);
+    const auto u = [k](float units) { return std::round(units * k); };
+    const auto c = vacant ? p.text3 : colour;
+    for (const float side : {-1.0f, 1.0f}) // the prongs
+        dl.fill({cx + side * u(11) - u(3), y + u(8), u(6), u(24)}, c, u(3));
+    const RectF body {cx - u(22), y + u(28), 2 * u(22), u(40)};
+    dl.fill(body, c, u(22));                             // round below,
+    dl.fill({body.x, body.y, body.w, u(20)}, c, u(3)); // flat on top
+    dl.fill({cx - u(3), body.bottom() - u(2), u(6), y + u(88) - body.bottom() + u(2)}, c, u(3)); // the cord
+}
 } // namespace
 
 void ModuleCard::dashedRect(DrawList& dl, RectF r, std::uint32_t c)
@@ -118,7 +133,7 @@ void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::str
 void ModuleCard::connector(DrawList& dl, const UiContext& ctx, int slot, bool compact)
 {
     const auto r = rect(slot, compact);
-    dl.fill({r.right(), kY + 44 + kThumbH / 2 - 1, gap(compact), 2}, ctx.palette.borderStrong, 1);
+    dl.fill({r.right(), kY + kThumbY + kThumbH / 2 - 1, gap(compact), 2}, ctx.palette.borderStrong, 1);
 }
 
 void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel& m)
@@ -134,7 +149,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
     drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
     // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
-    const RectF t{r.x + 16, r.y + 44, r.w - 32, kThumbH};
+    const RectF t = thumb(r);
     dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
     if (! dis)
         switch (m.thumb)
@@ -183,6 +198,9 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         case ModuleCardModel::Thumb::Port:
             midiPort(dl, p, t.x + t.w / 2, t.y + t.h / 2, m.port);
             break;
+        case ModuleCardModel::Thumb::Instrument:
+            instrumentThumb(dl, p, t, m.colour, m.vacant);
+            break;
         case ModuleCardModel::Thumb::Mixer:
             if (m.midiMixer)
             {
@@ -212,8 +230,9 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     if (m.bypassed)
     {
         dl.fill(t, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
-        dl.fill({r.x + r.w - 80, r.y + kH - 30, 68, 22}, p.warn, tk::radiusXs);
-        dl.text(r.x + r.w - 46, CapMid{r.y + kH - 19}, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
+        const RectF badge{t.right() - 74, t.bottom() - 28, 68, 22}; // 6 lpx inside the thumbnail's corner
+        dl.fill(badge, p.warn, tk::radiusXs);
+        dl.text(badge.x + 34, CapMid{badge.y + 11}, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
     }
     if (m.bypassable)
         outline(dl, p, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn, tk::radiusM + 4);

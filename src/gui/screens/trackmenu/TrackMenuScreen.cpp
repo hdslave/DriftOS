@@ -5,9 +5,10 @@
 // only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
 // recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the MOTION bar (a tap
 // opens the MOTION page). The cards, SEQUENCE and MOTION span x 32…1248, the width of the header's actions; the cards
-// are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 112 lpx: a drag from a
-// device's top 44 lpx moves it, a tap on that band's right 44 lpx toggles its bypass, any other tap opens it; the
-// place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
+// are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
+// thumbnail line: a drag from a device's top 44 lpx moves it, a tap on that band's right 44 lpx toggles its bypass,
+// any other tap opens it; the place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill,
+// no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
@@ -94,7 +95,7 @@ constexpr RectF midiFxTile(int slot) noexcept
 constexpr RectF kSynthPreset {156, 168, 284, 32};
 // The device chain's devices: four fit the card (8 lpx inside its edges); the top band (kChipGrip, the touch minimum)
 // drags a device and its right end (kChipLamp wide) toggles BYPASS.
-constexpr float kChipWidth = 118, kChipHeight = 112, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
+constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
 constexpr float kChipGrip = 44, kChipLamp = 44;
 constexpr float kDragSlop = 10; // canvas units, about six touchscreen pixels
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
@@ -177,7 +178,7 @@ constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &MidiCcStrip::page(
 constexpr Card kCc2 {"cc2", "CC2", Thumb::Port, "track.cc2", &MidiCcStrip::page(2), false, 2};
 constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &MidiCcStrip::page(3), false, 3};
 constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &MidiCcStrip::page(4), false, 4};
-constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Keys, "track.plugin", &kPluginStrip};
+constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Instrument, "track.plugin", &kPluginStrip};
 
 // By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4).
 constexpr int kModes = 5;
@@ -669,12 +670,12 @@ private:
         RectF panel;
         int count = 1, occupied = 0;
         float scroll = 0;
-        float left() const { return panel.x + 8; }
-        float right() const { return panel.right() - 8; }
+        float left() const { return panel.x + ModuleCard::kInset; }
+        float right() const { return panel.right() - ModuleCard::kInset; }
         float limit() const { return std::max(0.0f, kChipPitch * static_cast<float>(count) - kChipGap - (right() - left())); }
         RectF chip(int i) const
         {
-            return {left() + kChipPitch * static_cast<float>(i) - scroll, panel.y + 42, kChipWidth, kChipHeight};
+            return {left() + kChipPitch * static_cast<float>(i) - scroll, panel.y + ModuleCard::kThumbY, kChipWidth, kChipHeight};
         }
         int position(float x) const { return std::clamp(static_cast<int>((x - left() + scroll) / kChipPitch), 0, count - 1); }
     };
@@ -807,8 +808,8 @@ private:
             {
                 if (centre > left + 20 && centre < right - 20)
                 {
-                    dl.text(centre, r.y + 42, Align::Centre, TextStyleId::Title, p.accent, "+");
-                    dl.text(centre, r.y + 82, Align::Centre, TextStyleId::Caption, p.text2, "ADD");
+                    dl.text(centre, r.y + 44, Align::Centre, TextStyleId::Title, p.accent, "+");
+                    dl.text(centre, r.y + 84, Align::Centre, TextStyleId::Caption, p.text2, "ADD");
                 }
                 continue;
             }
@@ -828,22 +829,23 @@ private:
             {
                 const auto icon = sv.icon.empty() ? iconIdFor(sv.effect) : sv.icon;
                 if (const auto* pose = fxPose(slot))
-                    EffectIcon::draw(dl, icon, centre - 18, r.y + 32, 36, ink, *pose);
+                    EffectIcon::draw(dl, icon, centre - 18, r.y + 34, 36, ink, *pose);
                 else
-                    EffectIcon::draw(dl, icon, centre - 18, r.y + 32, 36, ink);
+                    EffectIcon::draw(dl, icon, centre - 18, r.y + 34, 36, ink);
             }
             const auto name = sv.name.empty() ? sv.effect : sv.name;
             if (face.w == r.w)
-                TrackTile::drawName(dl, ctx, r.x + 5, r.y + 88, r.w - 10, TextStyleId::Caption, ink, name);
+                TrackTile::drawName(dl, ctx, r.x + 5, r.y + 90, r.w - 10, TextStyleId::Caption, ink, name);
             else if (right - left > 12)
-                dl.text(r.x + 5, r.y + 88, Align::Left, TextStyleId::Caption, ink, name, 0, {left + 3, right - 3});
+                dl.text(r.x + 5, r.y + 90, Align::Left, TextStyleId::Caption, ink, name, 0, {left + 3, right - 3});
         }
         if (layout.limit() > 0)
         {
             const float width = layout.right() - layout.left();
             const float scale = width / (layout.limit() + width);
-            dl.fill({layout.left(), panel.bottom() - 8, width, 3}, p.surface3);
-            dl.fill({layout.left() + layout.scroll * scale, panel.bottom() - 8, width * scale, 3}, p.text2);
+            const float y = panel.bottom() - 7; // in the 10 lpx under the devices
+            dl.fill({layout.left(), y, width, 3}, p.surface3);
+            dl.fill({layout.left() + layout.scroll * scale, y, width * scale, 3}, p.text2);
         }
     }
     RackTouch rackTouch_{};
@@ -990,6 +992,7 @@ private:
                           name.data());
             m.title = pluginTitle_.data();
             m.nameAt = std::string_view("PLUGIN : ").size();
+            m.vacant = v == nullptr || v->currentName.empty();
         }
         m.thumb = cd.thumb;
         m.port = cd.port;

@@ -1,11 +1,13 @@
 // ModuleCard (07-ui-design/screens/track-menu.md "Module slots"; 05-extensibility.md §3; UI-220…225, UID-650…666):
 // one card of the TRACK MENU chain, 168 lpx tall at y 268, the row spanning x 32…1248 under the header's actions —
 // seven 160 lpx cards 16 apart (compact, every chain today) or six 186 lpx cards 20 apart — with a title (`label`,
-// centred at y + 22), a thumbnail 104 lpx tall at (x + 16, y + 44) and the states rest / focused (accent ring + corner
-// triangle) / disabled
+// centred at y + 22), a thumbnail filling the card under it (thumb(): 8 lpx inside its sides, from y + 42 to 10 lpx
+// above its foot, the line TRACK MENU's device chain puts its devices on) and the states rest / focused (accent ring +
+// corner triangle) / disabled
 // (surface-1, text-3) / empty (a key's outline in border, nothing filled) / locked (8 lpx mod corner badge, UID-658) / bypassed
 // (thumbnail at 40 % + BYPASS badge). Thumbnails: WaveformThumb (min/max columns), EnvelopeThumb (AHR), EffectIcon
-// (⊘ for NONE), LfoThumb (two cycles), KeyboardThumb, MidiPortThumb. Connectors: 2 lpx border-strong across the gap,
+// (⊘ for NONE), LfoThumb (two cycles), KeyboardThumb, MidiPortThumb, InstrumentThumb (the plug symbol in the track's
+// colour; text-3 with no plug-in). Connectors: 2 lpx border-strong across the gap,
 // level with the thumbnails' middle.
 #pragma once
 
@@ -41,7 +43,8 @@ struct ModuleCardModel
         Lfo,
         Keys,
         Port,
-        Mixer
+        Mixer,
+        Instrument
     };
     int slot = 0;
     bool compact = false;
@@ -52,6 +55,7 @@ struct ModuleCardModel
     Thumb thumb = Thumb::None;
     std::string_view effect{}; // Thumb::Effect: the slot's effect id ("" / "none" = the ⊘ NONE glyph)
     const IconMotion* motion = nullptr; // Thumb::Effect: the icon's pose (ANIMATED FX ICONS); null = still
+    bool vacant = false;                // Thumb::Instrument: no plug-in loaded (the plug symbol in text-3)
     State state = State::Rest;
     bool locked = false, bypassed = false, bypassable = false; // bypassable: BYPASS mode's warn outline
     std::uint32_t colour = 0;
@@ -68,12 +72,19 @@ struct ModuleCardModel
 class ModuleCard
 {
 public:
-    static constexpr float kY = 268, kW = 186, kH = 168, kThumbH = kH - 64;
+    static constexpr float kY = 268, kW = 186, kH = 168;
+    // A card's inner panel: kInset inside its sides, kThumbY under its top, kThumbH tall (10 lpx above its foot, room
+    // for the device chain's scroll bar under its devices).
+    static constexpr float kInset = 8, kThumbY = 42, kThumbH = kH - kThumbY - 10;
     static constexpr float gap(bool compact) noexcept { return compact ? 16 : 20; }
     static constexpr RectF rect(int slot, bool compact = false) noexcept
     {
         const float w = compact ? 160 : kW;
         return {32 + (w + gap(compact)) * static_cast<float>(slot), kY, w, kH};
+    }
+    static constexpr RectF thumb(RectF card) noexcept
+    {
+        return {card.x + kInset, card.y + kThumbY, card.w - 2 * kInset, kThumbH};
     }
     static void draw(DrawList&, const UiContext&, const ModuleCardModel&);
     // The card's title centred at y + 22; with `nameAt` (ModuleCardModel) a name too wide for it is shortened or

@@ -116,6 +116,36 @@ TEST_CASE("snapshot.track_menu: empty places and BYPASS mode are solid outlines,
     }
 }
 
+TEST_CASE("snapshot.track_menu: the cards' thumbnails and the device chain's devices fill the cards on one line", "[snapshot][device-rack]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& dl = fx.settle();
+    const auto& cmds = dl.commands();
+    const auto filled = [&](gui::RectF r) {
+        return std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x == r.x && c.rect.y == r.y && c.rect.w == r.w &&
+                   c.rect.h == r.h;
+        });
+    };
+    // PLAYBACK, AMP ENVELOPE, MIXER and LFO: the thumbnail's well 8 lpx inside the card's sides, from 42 lpx under its
+    // top to 10 lpx above its foot.
+    for (const int slot : {0, 1, 5, 6})
+    {
+        CAPTURE(slot);
+        const auto card = gui::ModuleCard::rect(slot, true);
+        const gui::RectF well {card.x + 8, card.y + 42, card.w - 16, card.h - 52};
+        CHECK(filled(well));
+    }
+    // The device chain (cards 2-4): the place to add a device, 8 lpx inside the card, on the thumbnails' line.
+    const auto chain = gui::ModuleCard::rect(2, true);
+    const gui::RectF add {chain.x + 8, chain.y + 42, 118, chain.h - 52};
+    CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Stroke && c.rect.x == add.x + 0.75f && c.rect.y == add.y + 0.75f &&
+               c.rect.w == add.w - 1.5f && c.rect.h == add.h - 1.5f;
+    }));
+}
+
 TEST_CASE("snapshot.track_menu: track meters show green, orange and red as the signal rises", "[snapshot]")
 {
     snapshot::ShellFixture fx;
@@ -147,8 +177,8 @@ TEST_CASE("snapshot.track_menu: track meters show green, orange and red as the s
 
 namespace
 {
-// The AMP ENVELOPE card's thumbnail as drawn: its opaque stroke inside the thumbnail box (ModuleCard: 152 × 88 at
-// card + (16, 44); the 12 % fill under it is translucent). `xa` / `xPeak` are the left and right ends of the stroke on
+// The AMP ENVELOPE card's thumbnail as drawn: its opaque stroke inside the thumbnail box (ModuleCard::thumb; the 12 %
+// fill under it is translucent). `xa` / `xPeak` are the left and right ends of the stroke on
 // the peak row (the attack corner; the end of HOLD, or the right end when RELEASE is INFINITY), `xr` its right end.
 struct EnvThumb
 {
@@ -157,7 +187,7 @@ struct EnvThumb
 EnvThumb envThumb(const gui::DrawList& dl)
 {
     const auto r = gui::ModuleCard::rect(1, true);
-    const gui::RectF t {r.x + 16, r.y + 44, r.w - 32, gui::ModuleCard::kThumbH};
+    const auto t = gui::ModuleCard::thumb(r);
     EnvThumb e;
     e.x0 = t.x + 14;
     e.w = t.w - 28;
