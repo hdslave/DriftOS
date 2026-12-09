@@ -54,12 +54,18 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
             host.collect();
         }
     };
-    run(4); // the host sends nothing at its start: the queue is empty, and the bridge's counts start
+    // A start-up's 1,100 edits, sent before the first block: the limit twice, then 76 that empty the queue in block 2,
+    // so the counts start in block 3 (a period is 4 blocks).
+    auto& bridge = host.bridge();
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1});
+    for (int i = 0; i < 1100; ++i)
+        REQUIRE(bridge.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i & 127)));
+    run(4);
+    REQUIRE(bridge.countedFromBlock() == 3);
+    REQUIRE(bridge.mostInOneBlock() == 0u);
 
     // Not timed: no drain line (an empty stage is left out) and no bridge line. The 20 edits make apply_calls more
     // than the most in one block below.
-    auto& bridge = host.bridge();
-    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1});
     for (int i = 0; i < 20; ++i)
         REQUIRE(bridge.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i)));
     run(1);
@@ -67,13 +73,14 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
     CHECK(linesWith(log, "dsp: drain: ").empty());
     CHECK(linesWith(log, "dsp: bridge: ").empty());
 
-    const auto expected = [&] {
-        return "dsp: bridge: apply_calls=" + std::to_string(bridge.applied()) +
-               " deferrals=" + std::to_string(bridge.deferred()) + " ignored=" + std::to_string(bridge.ignored()) +
-               " dropped=" + std::to_string(bridge.dropped()) +
-               " most_in_one_block=" + std::to_string(bridge.mostInOneBlock()) +
-               " most_at_block=" + std::to_string(bridge.mostAtBlock()) +
-               " blocks_at_limit=" + std::to_string(bridge.blocksAtLimit()) + " limit=512";
+    const auto expected = [](const engine::bridge::EngineBridge& b) {
+        return "dsp: bridge: apply_calls=" + std::to_string(b.applied()) +
+               " deferrals=" + std::to_string(b.deferred()) + " ignored=" + std::to_string(b.ignored()) +
+               " dropped=" + std::to_string(b.dropped()) +
+               " counted_from_block=" + std::to_string(b.countedFromBlock()) +
+               " most_in_one_block=" + std::to_string(b.mostInOneBlock()) +
+               " most_at_block=" + std::to_string(b.mostAtBlock()) +
+               " blocks_at_limit=" + std::to_string(b.blocksAtLimit()) + " limit=512";
     };
 
     // Timed, short of the limit, with every field of the line a different number, so no two can swap unseen: 300
@@ -97,9 +104,15 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
     REQUIRE(refused > 0);
     REQUIRE(bridge.mostInOneBlock() >= 309u);
     REQUIRE(bridge.mostInOneBlock() < 512u);
-    const std::uint64_t fields[] = {bridge.applied(),        bridge.deferred(),    bridge.ignored(),
-                                    bridge.dropped(),        bridge.mostInOneBlock(), bridge.mostAtBlock(),
-                                    bridge.blocksAtLimit(), 512};
+    const std::uint64_t fields[] = {bridge.applied(),
+                                    bridge.deferred(),
+                                    bridge.ignored(),
+                                    bridge.dropped(),
+                                    static_cast<std::uint64_t>(bridge.countedFromBlock()),
+                                    bridge.mostInOneBlock(),
+                                    bridge.mostAtBlock(),
+                                    bridge.blocksAtLimit(),
+                                    512};
     for (std::size_t i = 0; i < std::size(fields); ++i)
         for (std::size_t j = i + 1; j < std::size(fields); ++j)
         {
@@ -110,7 +123,7 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
     CHECK(linesWith(log, "dsp: drain: ").size() == 1);
     auto lines = linesWith(log, "dsp: bridge: ");
     REQUIRE(lines.size() == 1);
-    CHECK(lines[0].ends_with(expected()));
+    CHECK(lines[0].ends_with(expected(bridge)));
 
     // Timed again, 600 edits in one period: the first block applies the limit, the next the other 88.
     host.engine().setDspTiming(true);
@@ -124,6 +137,23 @@ TEST_CASE("app: the exit report's bridge line, only when the engine was timed", 
     CHECK(linesWith(log, "dsp: drain: ").size() == 2);
     lines = linesWith(log, "dsp: bridge: ");
     REQUIRE(lines.size() == 2);
-    CHECK(lines[1].ends_with(expected()));
+    CHECK(lines[1].ends_with(expected(bridge)));
+
+    // A host whose queue was never found empty: 2,100 edits and one timed period of 4 blocks leave 52 waiting, so the
+    // line says counted_from_block=-1.
+    app::EngineHost busy(2, 0, 44100);
+    auto& queued = busy.bridge();
+    for (int i = 0; i < 2100; ++i)
+        REQUIRE(queued.setParam(params::ParamId::TrackVolume, scope, static_cast<float>(i & 127)));
+    busy.engine().setDspTiming(true);
+    busy.process(io);
+    busy.collect();
+    busy.engine().setDspTiming(false);
+    REQUIRE(queued.countedFromBlock() == -1);
+    busy.reportDspTiming();
+    lines = linesWith(log, "dsp: bridge: ");
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[2].ends_with(expected(queued)));
+    CHECK(lines[2].find(" counted_from_block=-1 ") != std::string::npos);
     std::filesystem::remove(log);
 }

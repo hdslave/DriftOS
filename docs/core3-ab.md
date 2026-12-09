@@ -87,18 +87,27 @@ Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B o
   and the priming. The rest are counted per period: how many periods had one, and the most in one period.
   A major fault reads from storage. Each `glitch` line also gives its period's `page_minor` and `page_major`.
   `periods` counts the periods read. It can be one more than the periods written when the stream was lost.
-  A period cut short by quitting is not read.
-- `drain` times step 1 of each engine block: live notes, queued edits, scene changes and installs. It includes
-  the first blocks, which apply the project loaded at start-up, so its maximum can be the start-up's.
+  A period cut short by quitting is not read. Only the audio thread's own faults are counted, not the DSP
+  helper's on core 3 or any other thread's. A helper fault shows at most as a longer `tracks` time: the audio
+  thread renders the tracks the helper has not started, and waits in `helper wait` for one it has.
+- `drain` times step 1 of each engine block: live notes, queued edits and installs. A scene or pattern switch from
+  the panel arrives there as a request. When the scene has its own tempo, a tempo edit follows: with the request
+  when stopped, otherwise once the switch has happened. The switch itself happens in the transport step, in the
+  same block or at the quantize boundary, and has no time of its own here: it is inside `engine callback`. On the
+  unit an effect slot keeps only the types it is using or preparing, so a switch that needs a type a slot does not
+  hold has that instance installed through the queue in the blocks that follow, and `drain` and the bridge line
+  count it. The drain includes the first blocks, which apply the project loaded at start-up, so its maximum can
+  be the start-up's.
 - The `bridge` line gives `most_in_one_block`, the most messages applied in one block, `most_at_block`, the
   engine block of the last block that applied that many, and `blocks_at_limit`, how many blocks applied `limit`
   of them, so more may have waited. Engine blocks are 64 frames, about 689 a second, counted from the first
   block when audio starts.
-- These three start in the block after the queue first empties. Messages applied up to then are left out: what
-  the app sends before audio starts (the start-up project's parameters, scenes, patterns, motion, chain and FX)
-  and anything sent while that drains. Samples, slice tables, wave tables and plug-in instances that load later
-  are counted, so a start-up with many samples can give large blocks too. Use `most_at_block` to tell such a
-  batch from a later scene or project change.
+- These three start in the block after the first block that finds the queue empty, given as
+  `counted_from_block` (`-1` if no block did). Messages applied up to then are left out: what the app sends before
+  audio starts (the start-up project's parameters, scenes, patterns, motion, chain and FX) and anything sent while
+  that drains. Samples, slice tables, wave tables and plug-in instances that load later are counted, so a start-up
+  with many samples can give large blocks too. Use `most_at_block` to tell such a batch from later work, such as
+  a project opened while playing or the effect instances a scene switch needs.
 - Live notes have their own queue and are not counted in `apply_calls`, `most_in_one_block`, `most_at_block` or
   `blocks_at_limit`. The longest drain and the most messages are each the run's largest. They may come from
   different blocks.

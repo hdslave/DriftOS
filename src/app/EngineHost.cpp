@@ -176,12 +176,14 @@ void EngineHost::reportDspTiming() const noexcept
     const auto& timing = engine_->dspTiming();
     report("drain", timing.drain);
     if (timing.drain.count() != 0) // measured: the bridge's message load
-        APP_LOG_INFO("dsp", "bridge: apply_calls=%llu deferrals=%llu ignored=%llu dropped=%llu most_in_one_block=%u "
-                            "most_at_block=%llu blocks_at_limit=%llu limit=%d",
+        APP_LOG_INFO("dsp",
+                     "bridge: apply_calls=%llu deferrals=%llu ignored=%llu dropped=%llu counted_from_block=%lld "
+                     "most_in_one_block=%u most_at_block=%llu blocks_at_limit=%llu limit=%d",
                      static_cast<unsigned long long>(bridge_->applied()),
                      static_cast<unsigned long long>(bridge_->deferred()),
                      static_cast<unsigned long long>(bridge_->ignored()),
-                     static_cast<unsigned long long>(bridge_->dropped()), bridge_->mostInOneBlock(),
+                     static_cast<unsigned long long>(bridge_->dropped()),
+                     static_cast<long long>(bridge_->countedFromBlock()), bridge_->mostInOneBlock(),
                      static_cast<unsigned long long>(bridge_->mostAtBlock()),
                      static_cast<unsigned long long>(bridge_->blocksAtLimit()),
                      engine::bridge::EngineBridge::kMaxPerBlock);

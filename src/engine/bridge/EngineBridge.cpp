@@ -310,7 +310,11 @@ void EngineBridge::drain(Engine& e) noexcept
     if (counting_)
         countTaken(kMaxPerBlock - budget);
     else if (budget > 0 && ! hasPending_)
+    {
         counting_ = true; // the queue is empty: what was sent before the engine's first blocks is applied
+        countedFrom_.store(static_cast<std::int64_t>(block_.load(std::memory_order_relaxed)) + 1,
+                           std::memory_order_relaxed);
+    }
 }
 
 void EngineBridge::countTaken(int taken) noexcept

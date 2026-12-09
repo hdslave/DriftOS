@@ -119,10 +119,9 @@ TEST_CASE("clap: audio diagnostics time each process() call and log them when th
     REQUIRE(run());
     CHECK(fx->processTiming().count() == 3);
 
-    // A known tail, so the line's p99, p99.9 and maximum are three different numbers: 1,986 quick calls, ten that
-    // busy-wait 4 ms in the plug-in and one 9 ms (25 µs steps: p99 is a quick call's, p99.9 a 4 ms call's). Only ten
-    // quick calls stalled past 4 ms, the three longest calls in one step, or three past the last step (12.775 ms) could
-    // make two equal.
+    // A known tail: 1,986 quick calls, ten that busy-wait 4 ms in the plug-in and one 9 ms. The waits spin on the
+    // monotonic clock, so load can only lengthen a call: the checks are lower bounds, and the line is
+    // describeProcessTiming's for this histogram (its fields are checked with fixed times in the next test).
     auto lib = base::os::DynLib::open(plugintest::effectFixture());
     REQUIRE(lib);
     const auto probeFn = lib.value().function<ClapFixtureProbeFn>("clap_fixture_probe");
@@ -143,11 +142,11 @@ TEST_CASE("clap: audio diagnostics time each process() call and log them when th
     Instance::setProcessTiming(false);
     const auto& t = fx->processTiming();
     REQUIRE(t.count() == 2000);
-    const auto p99 = t.percentileUs(990), p999 = t.percentileUs(999), most = t.maxUs();
-    REQUIRE(p99 < p999);
-    REQUIRE(p999 < most);
-    const std::string stereo = "dsp: plugin process test.stereo (effect): n=2000 p99_us=" + std::to_string(p99) +
-                               " p999_us=" + std::to_string(p999) + " max_us=" + std::to_string(most);
+    CHECK(t.percentileUs(999) >= 4000); // eleven calls take at least 4 ms
+    CHECK(t.maxUs() >= 9000);
+    char fields[128];
+    plugin::clap::describeProcessTiming(t, fields, sizeof fields);
+    const std::string stereo = std::string("dsp: plugin process test.stereo (effect): ") + fields;
 
     fx.reset();
 
@@ -174,6 +173,21 @@ TEST_CASE("clap: audio diagnostics time each process() call and log them when th
     CHECK(found[0].ends_with(stereo));
     CHECK(found[1].find("dsp: plugin process test.mono (effect, offline): n=1 ") != std::string::npos);
     std::filesystem::remove(log);
+}
+
+TEST_CASE("clap: the plugin process line gives the count, p99, p99.9 and maximum, in that order", "[plugin][clap]")
+{
+    // Fixed times, three different results in 25 µs steps: 1,989 calls of 10 µs (p99 in the first step), ten of 4 ms
+    // (p99.9 in the step from 4,000 µs) and one of 9 ms (the maximum).
+    base::rt::TimingHistogram t;
+    for (int i = 0; i < 1989; ++i)
+        t.add(10'000);
+    for (int i = 0; i < 10; ++i)
+        t.add(4'000'000);
+    t.add(9'000'000);
+    char fields[128];
+    plugin::clap::describeProcessTiming(t, fields, sizeof fields);
+    CHECK(std::string(fields) == "n=2000 p99_us=24 p999_us=4024 max_us=9000");
 }
 
 TEST_CASE("clap: an instrument gets silent inputs and its mono output on both sides (PR #16)", "[plugin][clap]")

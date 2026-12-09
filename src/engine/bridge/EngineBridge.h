@@ -112,9 +112,11 @@ public:
     std::uint64_t engineBlock() const noexcept { return block_.load(std::memory_order_acquire); }
     // The most messages applied in one block (one kept for the next block is not counted), the engine block (its
     // blocks() then) of the last block that applied that many, and the blocks that applied kMaxPerBlock, the limit
-    // (more may have waited). They start in the block after the queue first empties: messages applied up to then
-    // (what was sent before the engine's first blocks, and anything sent while that drains) are left out, and what is
-    // sent later (a start-up's samples as they load included) is counted.
+    // (more may have waited). They start in the block after the first block that finds the queue empty (budget
+    // left and nothing held): messages applied up to then (what was sent before the engine's first blocks, and
+    // anything sent while that drains) are left out, and what is sent later (a start-up's samples as they load
+    // included) is counted. countedFromBlock() is that first counted block, -1 until a block finds the queue empty.
+    std::int64_t countedFromBlock() const noexcept { return countedFrom_.load(std::memory_order_relaxed); }
     std::uint32_t mostInOneBlock() const noexcept { return mostInOneBlock_.load(std::memory_order_relaxed); }
     std::uint64_t mostAtBlock() const noexcept { return mostAtBlock_.load(std::memory_order_relaxed); }
     std::uint64_t blocksAtLimit() const noexcept { return blocksAtLimit_.load(std::memory_order_relaxed); }
@@ -178,7 +180,8 @@ private:
 
     std::atomic<std::uint64_t> block_ {0};
     std::atomic<std::uint64_t> dropped_ {0}, applied_ {0}, deferred_ {0}, ignored_ {0};
-    std::atomic<std::uint32_t> mostInOneBlock_ {0}; // the audio thread writes
+    std::atomic<std::int64_t> countedFrom_ {-1}; // the audio thread writes these four
+    std::atomic<std::uint32_t> mostInOneBlock_ {0};
     std::atomic<std::uint64_t> mostAtBlock_ {0};
     std::atomic<std::uint64_t> blocksAtLimit_ {0};
     void countTaken(int taken) noexcept;

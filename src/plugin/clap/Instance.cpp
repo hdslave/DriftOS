@@ -122,16 +122,27 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     return inst;
 }
 
+void describeProcessTiming(const base::rt::TimingHistogram& t, char* out, std::size_t size) noexcept
+{
+    if (size == 0)
+        return;
+    std::snprintf(out, size, "n=%llu p99_us=%llu p999_us=%llu max_us=%llu", static_cast<unsigned long long>(t.count()),
+                  static_cast<unsigned long long>(t.percentileUs(990)),
+                  static_cast<unsigned long long>(t.percentileUs(999)), static_cast<unsigned long long>(t.maxUs()));
+}
+
 Instance::~Instance()
 {
     if (plugin_ == nullptr)
         return;
     checkMain("destroy");
     if (const auto& t = processTiming_; t.count() != 0)
-        APP_LOG_INFO("dsp", "plugin process %s (%s%s): n=%llu p99_us=%llu p999_us=%llu max_us=%llu", info_.id.c_str(),
-                     role_ == Role::Effect ? "effect" : "instrument", renderOffline_ ? ", offline" : "",
-                     static_cast<unsigned long long>(t.count()), static_cast<unsigned long long>(t.percentileUs(990)),
-                     static_cast<unsigned long long>(t.percentileUs(999)), static_cast<unsigned long long>(t.maxUs()));
+    {
+        char fields[128];
+        describeProcessTiming(t, fields, sizeof fields);
+        APP_LOG_INFO("dsp", "plugin process %s (%s%s): %s", info_.id.c_str(),
+                     role_ == Role::Effect ? "effect" : "instrument", renderOffline_ ? ", offline" : "", fields);
+    }
     // The engine retired this instance: the audio thread is done with it. A plug-in still processing (installed in an
     // engine that was torn down) is stopped here, the only place left to do it: this thread is its audio thread for
     // that last call, so the plug-in's thread-check agrees.

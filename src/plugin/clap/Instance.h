@@ -125,6 +125,10 @@ struct PortLayout
     std::vector<std::uint32_t> inputs, outputs; // channel counts of every port
 };
 
+// The fields of the "plugin process" line an instance logs when it is unloaded or the app exits, from its process()
+// times: n, p99_us, p999_us and max_us.
+void describeProcessTiming(const base::rt::TimingHistogram& t, char* out, std::size_t size) noexcept;
+
 class Instance
 {
 public:

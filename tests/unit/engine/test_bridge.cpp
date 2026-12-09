@@ -1,6 +1,7 @@
 // The engine bridge (engine/bridge, plan §4.4 / §5.1 step 1): typed messages applied at the block start in post order,
 // the parameter dispatch, object swaps with the ≥ 2-block retire grace, sample references, live notes through the
 // MPSC queue, the per-block budget, and the destructor's clean-up. The drain runs inside the real-time contract.
+#include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
@@ -138,7 +139,9 @@ TEST_CASE("bridge.stats: the most messages in one block, the blocks at the limit
     EngineBridge b(*e);
     constexpr int kLimit = EngineBridge::kMaxPerBlock;
     CHECK(b.mostInOneBlock() == 0);
-    runBlocks(*e, 1); // nothing queued
+    CHECK(b.countedFromBlock() == -1);
+    runBlocks(*e, 1); // nothing queued: block 0 finds the queue empty, so the counts start in block 1
+    CHECK(b.countedFromBlock() == 1);
     CHECK(b.mostInOneBlock() == 0);
     CHECK(b.blocksAtLimit() == 0);
     CHECK(e->dspTiming().drain.count() == 0); // not measured unless asked
@@ -183,7 +186,11 @@ TEST_CASE("bridge.stats: the messages sent before the first blocks are not count
     constexpr int kLimit = EngineBridge::kMaxPerBlock;
     for (int i = 0; i < 2 * kLimit + 100; ++i) // a start-up's project: twice the limit and 100 more
         REQUIRE(b.setParam(ParamId::TrackVolume, trackScope(0, 1), static_cast<float>(i & 127)));
-    runBlocks(*e, 3); // the limit, the limit, then the 100 that empty the queue
+    CHECK(b.countedFromBlock() == -1);
+    runBlocks(*e, 2); // the limit, the limit
+    CHECK(b.countedFromBlock() == -1);
+    runBlocks(*e, 1); // the 100 that empty the queue in block 2: the counts start in block 3
+    CHECK(b.countedFromBlock() == 3);
     CHECK(b.applied() == static_cast<std::uint64_t>(2 * kLimit + 100));
     CHECK(b.mostInOneBlock() == 0);
     CHECK(b.blocksAtLimit() == 0);
@@ -198,7 +205,7 @@ TEST_CASE("bridge.stats: the messages sent before the first blocks are not count
     CHECK(b.mostInOneBlock() == 7);
     CHECK(b.mostAtBlock() == sevenAt);
     CHECK(b.blocksAtLimit() == 0);
-    const auto burst = [&] { // a later burst, a scene opened while playing: the limit, then one
+    const auto burst = [&] { // a later burst, a project opened while playing: the limit, then one
         for (int i = 0; i < kLimit + 1; ++i)
             REQUIRE(b.setParam(ParamId::TrackVolume, trackScope(0, 1), static_cast<float>(i & 127)));
         const auto at = e->blocks();
@@ -215,6 +222,26 @@ TEST_CASE("bridge.stats: the messages sent before the first blocks are not count
     CHECK(b.mostInOneBlock() == static_cast<std::uint32_t>(kLimit));
     CHECK(b.mostAtBlock() == lastAt);
     CHECK(b.blocksAtLimit() == 2);
+    CHECK(b.countedFromBlock() == 3); // set once
+}
+
+TEST_CASE("bridge.stats: the drain's time is the drain hook's, step 1", "[engine][bridge]")
+{
+    auto e = makeEngine();
+    // A drain that takes 2 ms: the drain's time holds it. Only a lower bound is checked, which load cannot break.
+    e->setDrainHook(
+        [](void*, Engine&) noexcept
+        {
+            const auto start = base::os::monotonicNs();
+            while (base::os::monotonicNs() - start < 2'000'000)
+            {
+            }
+        },
+        nullptr);
+    e->setDspTiming(true);
+    runBlocks(*e, 1);
+    CHECK(e->dspTiming().drain.count() == 1);
+    CHECK(e->dspTiming().drain.maxUs() >= 2000);
 }
 
 TEST_CASE("bridge.stats: a message held before the queue first empties keeps the counts off", "[engine][bridge]")
@@ -237,9 +264,11 @@ TEST_CASE("bridge.stats: a message held before the queue first empties keeps the
             REQUIRE(b.installRaw(InstallKind::Chain, 0, 0, chain(), &countDestroy));
         runBlocks(*e, 3);
         CHECK(b.deferred() == 1);
+        CHECK(b.countedFromBlock() == -1);
         b.collect(); // room again
-        runBlocks(*e, 1); // the held install and the ten behind it: the queue empties, still not counted
+        runBlocks(*e, 1); // the held install and the ten behind it: the queue empties in block 3, still not counted
         CHECK(b.deferred() == 1);
+        CHECK(b.countedFromBlock() == 4);
         CHECK(b.mostInOneBlock() == 0);
         CHECK(b.blocksAtLimit() == 0);
         for (int i = 0; i < 5; ++i)
