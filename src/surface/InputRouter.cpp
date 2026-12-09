@@ -126,8 +126,12 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     case ChordAction::SelectTrack:
         pads_.selectSilent(pad); // also on a screen that takes the pads: its pad would record (SAMPLING/EDIT)
         trace("SURFACE chord track+pad%d -> select", pad + 1);
+        if (pads_.muteHeld()) // a screen that takes the pads: the MUTE and PATTERN rows stepped aside, but this pad
+            pads_.usedWhileHeld(); // was their hold's too, so their release switches no mode
+        if (steps_.patternHeld())
+            steps_.padWhilePatternHeld();
         if ((shell_.captures() & kSharePads) != 0)
-            shell_.forward(e, nowMs); // SCENE MANAGER's track tab follows the pad, as in PLAY
+            shell_.forward(e, nowMs); // SCENE MANAGER's tabs follow the pad, as in PLAY (the shell notes the hit)
         return true;
     case ChordAction::ExitToBootmenu:
         bootmenuExitDownMs_ = nowMs;

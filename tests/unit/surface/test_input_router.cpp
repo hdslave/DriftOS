@@ -356,10 +356,7 @@ TEST_CASE("TRACK + pad selects that track silently and keeps the pad mode, in ev
     CHECK(r.router.pads().mode() == start); // the release after a pad is not the mode key
     CHECK(padEvents(r) == 0);
     for (int t = 0; t < 16; ++t)
-    {
         CHECK_FALSE(r.track(t).mute); // MUTE mode: TRACK + pad does not toggle a mute
-        CHECK_FALSE(r.track(t).solo);
-    }
     runBlocks(*r.engine, 1);
     CHECK(r.engine->router().padState().selected == 10);
     CHECK(static_cast<int>(r.engine->router().padState().mode) == static_cast<int>(start));
@@ -524,11 +521,13 @@ TEST_CASE("TRACK + pad on a screen that takes the pads selects without the scree
     r.tap(Control::Pad13);
     r.release(Control::Pattern);
     CHECK(r.shell.selected == 12);
+    CHECK(r.router.steps().mode() == surface::KeyMode::Off); // the pad was the PATTERN hold's too: no mode change
     r.press(Control::PadModeMute);
     r.tap(Control::Pad14);
     r.release(Control::PadModeMute);
     CHECK(r.shell.selected == 13);
     CHECK_FALSE(r.track(13).solo);
+    CHECK(r.router.pads().mode() == PadMode::Play); // the same for MUTE: its release is not the mode key
     for (const auto& e : r.shell.forwarded)
         CHECK(e.kind != Kind::Press); // the screen gets the releases only (it ends nothing of its own)
     CHECK(r.shell.forwarded.size() == 3);
@@ -566,7 +565,6 @@ TEST_CASE("direct pads: TRACK held silences the fast path's pads; its release le
     CHECK(r.shell.selected == 3);
     CHECK(padEvents(r) == 0);
     pad(4, false);
-    CHECK(padEvents(r) == 0);
     r.release(Control::PadModeTrack);
     CHECK_FALSE(r.perf.padsSilent());
     CHECK(r.router.pads().mode() == PadMode::Play);

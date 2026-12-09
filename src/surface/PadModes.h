@@ -6,12 +6,14 @@
 //              such a track becomes selected. PAD MODE SELECT RESPONSE OVER 1sec (`pads.modeSelectResponse`): a key
 //              must be held that long before its mode changes; a shorter press does nothing (own choice, PAD-007).
 //   PLAY       pad n plays track n and selects it          TRACK  the same (the engine routes both alike)
-//   TRACK held pad n selects track n with no sound and no hit flash (DriftOS), also on a screen that takes the pads;
-//              the screen stays (it follows the selection, as for any selection) and so does the pad mode. A TRACK
-//              press with no other press during it is the mode key, on its release (IMMEDIATELY) or after the hold
-//              time (OVER 1sec); a pad later in that hold puts back the mode the press found, unless another mode key
-//              has switched since. Any pad press counts, whichever chord takes it. SLICE still ends when the track
-//              selected is a MIDI / AS-1 / PLUGIN track (manual p.49)
+//   TRACK held pad n selects track n with no sound and no pad flash (DriftOS), also on a screen that takes the pads;
+//              the screen stays (it follows the selection, as for any selection; one that keeps its track, such as a
+//              running take or a plug-in page, keeps it) and so does the pad mode. SCENE MANAGER, which follows the
+//              pads, gets the press too (the shell notes the hit time there). A TRACK press with no other press during
+//              it is the mode key, on its release (IMMEDIATELY) or after the hold time (OVER 1sec); a pad later in that
+//              hold puts back the mode the press found, unless another mode key has switched since. Any pad press
+//              counts, whichever chord takes it. SLICE still ends when the track selected is a MIDI / AS-1 / PLUGIN
+//              track (manual p.49)
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
@@ -54,7 +56,7 @@ public:
     void solo(int pad, double nowMs);
     void muteOthers(int pad, double nowMs);
     void pause(int pad, int velocity, double nowMs); // SHIFT + pad: the engine pauses that track
-    void selectSilent(int pad);                      // TRACK + pad: select that track; no note, no hit flash
+    void selectSilent(int pad);                      // TRACK + pad: select that track; no note, no pad flash
     // Every press but TRACK's, before its chord: while TRACK is held, it makes TRACK a modifier, not the mode key. A
     // pad also puts back the mode the TRACK press found when OVER 1sec has already switched it.
     void padWhileTrackHeld();
