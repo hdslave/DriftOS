@@ -125,6 +125,51 @@ APP_ALWAYS_INLINE Stereo downsampleFrame(std::array<AllPass, 3>& filter, const f
 }
 #endif
 
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+// ARMv7 NEON always rounds to nearest and flushes denormals to zero, while VFP follows the FPSCR. The paired loops
+// below repeat the scalar arithmetic lane by lane, so they give the same bits only in that mode: FZ set and round to
+// nearest, as on every DSP thread. Any other mode keeps the scalar loops.
+APP_ALWAYS_INLINE bool neonMatchesVfp() noexcept
+{
+    unsigned fpscr;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+    constexpr unsigned kFlushToZero = 1u << 24, kRoundingMode = 3u << 22;
+    return (fpscr & (kFlushToZero | kRoundingMode)) == kFlushToZero;
+}
+
+APP_ALWAYS_INLINE float32x2_t withRightNegated(float32x2_t v) noexcept
+{
+    constexpr uint32x2_t sign{0u, 0x80000000u};
+    return vreinterpret_f32_u32(veor_u32(vreinterpret_u32_f32(v), sign));
+}
+
+// One all-pass for both channels, the left in lane 0 and the right in lane 1.
+struct PairedAllPass
+{
+    float32x2_t previousInput, previousOutput;
+
+    explicit PairedAllPass(const AllPass& filter) noexcept
+        : previousInput(std::bit_cast<float32x2_t>(filter.previousInput)),
+          previousOutput(std::bit_cast<float32x2_t>(filter.previousOutput))
+    {
+    }
+
+    APP_ALWAYS_INLINE float32x2_t run(float32x2_t in, float32x2_t coefficient) noexcept
+    {
+        const auto out = vadd_f32(previousInput, vmul_f32(coefficient, vsub_f32(in, previousOutput)));
+        previousInput = in;
+        previousOutput = out;
+        return out;
+    }
+
+    void store(AllPass& filter) const noexcept
+    {
+        filter.previousInput = std::bit_cast<Stereo>(previousInput);
+        filter.previousOutput = std::bit_cast<Stereo>(previousOutput);
+    }
+};
+#endif
+
 APP_ALWAYS_INLINE Stereo diffuseFrame(Stereo in, Stereo old, Stereo& write) noexcept
 {
     const Stereo out{old.l - kDiffusionGain * in.l, old.r + kDiffusionGain * in.r};
@@ -176,6 +221,9 @@ private:
     void downsample(Block& wet, const float* l, const float* r) noexcept;
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
     void downsampleDiffused(Block& wet, const float* l, const float* r) noexcept;
+    void downsampleDiffusedPaired(Block& wet, const float* l, const float* r) noexcept;
+    void upsamplePaired(const Block& wet, float* l, float* r) noexcept;
+    void reflectQuad(Block& wet, std::size_t firstStage) noexcept;
 #endif
     template <bool Moving, bool MidMoving = false, bool ToneMoving = Moving>
     void upsample(const Block& wet, float* l, float* r) noexcept;
@@ -344,6 +392,210 @@ void ReverseReverb::downsampleDiffused(Block& wet, const float* l, const float* 
         wet[i] = diffuseFrame(spread, secondRing[(secondRead + i) & second.mask], secondWrite[i]);
     }
     inputPhases_ = filter;
+}
+
+void ReverseReverb::downsampleDiffusedPaired(Block& wet, const float* l, const float* r) noexcept
+{
+    PairedAllPass even(inputPhases_[0]), oddFirst(inputPhases_[1]), oddLast(inputPhases_[2]);
+    const auto evenCoeff = vdup_n_f32(0.38034586f);
+    const auto oddFirstCoeff = vdup_n_f32(0.10636234f);
+    const auto oddLastCoeff = vdup_n_f32(0.75898221f);
+    // diffuseFrame with the right lane's gain negated: old - (-g * x) is old + g * x, bit for bit.
+    constexpr float32x2_t gain{kDiffusionGain, -kDiffusionGain};
+    const auto& first = diffusion_[0];
+    const auto& second = diffusion_[1];
+    float* const firstRing = &history_[first.offset].l;
+    float* const secondRing = &history_[second.offset].l;
+    float* firstWrite = firstRing + 2 * (cursor_ & first.mask);
+    float* secondWrite = secondRing + 2 * (cursor_ & second.mask);
+    const auto firstStart = (cursor_ - first.age) & first.mask;
+    const auto secondStart = (cursor_ - second.age) & second.mask;
+    const float* firstRead = firstRing + 2 * firstStart;
+    const float* secondRead = secondRing + 2 * secondStart;
+    // A frame at a time, so each read wraps on a frame boundary: run up to the next ring end, then rewind it.
+    const auto firstWrap = first.mask + 1 - firstStart;
+    const auto secondWrap = second.mask + 1 - secondStart;
+    float* out = &wet[0].l;
+    std::uint32_t i = 0;
+    while (i < wet.size())
+    {
+        auto end = static_cast<std::uint32_t>(wet.size());
+        if (firstWrap > i)
+            end = std::min(end, firstWrap);
+        if (secondWrap > i)
+            end = std::min(end, secondWrap);
+        if (i == firstWrap)
+            firstRead = firstRing;
+        if (i == secondWrap)
+            secondRead = secondRing;
+#pragma GCC unroll 2
+        for (; i < end; ++i)
+        {
+            const auto evenInput = vld1_lane_f32(r, vld1_dup_f32(l), 1);
+            const auto oddInput = vld1_lane_f32(r + 1, vld1_dup_f32(l + 1), 1);
+            l += 2;
+            r += 2;
+            const auto odd = oddLast.run(oddFirst.run(oddInput, oddFirstCoeff), oddLastCoeff);
+            const auto in = vadd_f32(even.run(evenInput, evenCoeff), odd);
+            const auto spread = vsub_f32(vld1_f32(firstRead), vmul_f32(gain, in));
+            firstRead += 2;
+            vst1_f32(firstWrite, vadd_f32(in, vmul_f32(gain, spread)));
+            firstWrite += 2;
+            const auto diffused = vsub_f32(vld1_f32(secondRead), vmul_f32(gain, spread));
+            secondRead += 2;
+            vst1_f32(secondWrite, vadd_f32(spread, vmul_f32(gain, diffused)));
+            secondWrite += 2;
+            vst1_f32(out, diffused);
+            out += 2;
+        }
+    }
+    even.store(inputPhases_[0]);
+    oddFirst.store(inputPhases_[1]);
+    oddLast.store(inputPhases_[2]);
+}
+
+// upsample<false> for the paired lanes.
+void ReverseReverb::upsamplePaired(const Block& wet, float* l, float* r) noexcept
+{
+    const float sideGain = midGain_ * width_;
+    PairedAllPass even(outputPhases_[0]), odd(outputPhases_[1]);
+    auto state = std::bit_cast<float32x2_t>(toneState_);
+    const auto tone = vdup_n_f32(toneCoef_);
+    const float32x2_t gains{midGain_, sideGain};
+    const auto evenCoeff = vdup_n_f32(0.19476760f);
+    const auto oddCoeff = vdup_n_f32(0.66785631f);
+#pragma GCC unroll 2
+    for (int i = 0; i < kWetFrames; ++i)
+    {
+        state = vadd_f32(state, vmul_f32(tone, vsub_f32(vld1_f32(&wet[i].l), state)));
+        // Pairwise sums keep the scalar's operands: (l + r, l + -r) scaled to (mid, side), then
+        // (mid + side, mid + -side). Subtracting (r - l) instead would turn some -0 results into +0.
+        const auto midSide = vmul_f32(gains, vpadd_f32(state, withRightNegated(state)));
+        const auto out = vpadd_f32(midSide, withRightNegated(midSide));
+        // Lane 0 of (even, odd) is l[2i], l[2i + 1]; lane 1 is r[2i], r[2i + 1].
+        const float32x2x2_t phases{{even.run(out, evenCoeff), odd.run(out, oddCoeff)}};
+        vst2_lane_f32(l + 2 * i, phases, 0);
+        vst2_lane_f32(r + 2 * i, phases, 1);
+    }
+    even.store(outputPhases_[0]);
+    odd.store(outputPhases_[1]);
+    usedToneCoef_ = toneCoef_;
+    usedMid_ = midGain_;
+    usedSide_ = sideGain;
+    auto filtered = std::bit_cast<Stereo>(state);
+    if (std::abs(filtered.l) < 1.e-20f)
+        filtered.l = 0.0f;
+    if (std::abs(filtered.r) < 1.e-20f)
+        filtered.r = 0.0f;
+    toneState_ = filtered;
+}
+
+// One frame pair through four steady stages: swap, rotate, swap, rotate.
+APP_ALWAYS_INLINE void reflectPairs(float* block, const std::array<float32x4_t, 4>& taps,
+                                    const std::array<float32x4_t, 4>& gain, std::array<float*, 4>& write) noexcept
+{
+    constexpr uint32x4_t negateRight{0u, 0x80000000u, 0u, 0x80000000u};
+    auto x = vld1q_f32(block);
+    for (int k = 0; k < 4; ++k)
+    {
+        auto tap = vrev64q_f32(taps[k]);
+        if (k % 2 != 0)
+            tap = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(tap), negateRight));
+        vst1q_f32(write[k], x);
+        write[k] += 4;
+        x = vaddq_f32(vmulq_f32(gain[k], x), tap);
+    }
+    vst1q_f32(block, x);
+}
+
+// Four steady stages (swap, rotate, swap, rotate) in one pass, each computed as reflect<Rotate, Motion::None, false>
+// computes it, so the block stays in a register between them. A read that reaches the end of its ring rewinds there;
+// when the end falls inside a frame pair, that one pair takes its two frames from each end. The scalar loop that
+// reflect() keeps for those blocks is not needed, which is also what lowers the peak block.
+void ReverseReverb::reflectQuad(Block& wet, std::size_t firstStage) noexcept
+{
+    constexpr int kStages = 4;
+    constexpr std::uint32_t kPairs = kWetFrames / 2, kNever = kWetFrames;
+    std::array<const float*, kStages> read{}, ring{};
+    std::array<float*, kStages> write{};
+    std::array<std::uint32_t, kStages> wrapPair{};
+    std::array<bool, kStages> straddles{};
+    std::array<std::uint32_t, kStages> ringFrames{};
+    std::array<float32x4_t, kStages> gain{};
+#pragma GCC unroll 4
+    for (int k = 0; k < kStages; ++k)
+    {
+        const auto& delay = stages_[firstStage + k];
+        const auto size = delay.mask + 1;
+        // The vector path's guard: each pair reads two frames that neither it nor the pair ahead writes.
+        if (delay.age < 2u || size - delay.age < 2u)
+        {
+            for (std::size_t i = firstStage; i < firstStage + kStages; i += 2)
+            {
+                reflect<false, Motion::None, false>(wet, stages_[i], 0.0f);
+                reflect<true, Motion::None, false>(wet, stages_[i + 1], 0.0f);
+            }
+            return;
+        }
+        const auto start = (cursor_ - delay.age) & delay.mask;
+        const auto toEnd = size - start; // frames read before the ring's end
+        ring[k] = &history_[delay.offset].l;
+        ringFrames[k] = size;
+        read[k] = ring[k] + 2 * start;
+        write[k] = &history_[delay.offset + (cursor_ & delay.mask)].l;
+        wrapPair[k] = toEnd < kWetFrames ? toEnd / 2 : kNever;
+        straddles[k] = (toEnd & 1u) != 0;
+        gain[k] = vdupq_n_f32(delay.early);
+    }
+    float* block = &wet[0].l;
+    std::uint32_t pair = 0;
+    for (;;)
+    {
+        std::uint32_t next = kPairs;
+#pragma GCC unroll 4
+        for (int k = 0; k < kStages; ++k)
+            next = std::min(next, wrapPair[k]);
+        for (; pair < next; ++pair, block += 4)
+        {
+            std::array<float32x4_t, kStages> taps;
+#pragma GCC unroll 4
+            for (int k = 0; k < kStages; ++k)
+            {
+                taps[k] = vld1q_f32(read[k]);
+                read[k] += 4;
+            }
+            reflectPairs(block, taps, gain, write);
+        }
+        if (pair == kPairs)
+            return;
+        // Reads that end on a pair boundary rewind. One that ends inside this pair takes its first
+        // frame from the ring's last slot and its second from the first slot.
+        bool straddle = false;
+#pragma GCC unroll 4
+        for (int k = 0; k < kStages; ++k)
+        {
+            if (wrapPair[k] != pair)
+                continue;
+            wrapPair[k] = kNever;
+            if (straddles[k])
+                straddle = true;
+            else
+                read[k] = ring[k];
+        }
+        if (! straddle)
+            continue;
+        std::array<float32x4_t, kStages> taps;
+#pragma GCC unroll 4
+        for (int k = 0; k < kStages; ++k)
+        {
+            const bool split = straddles[k] && read[k] + 2 == ring[k] + 2 * ringFrames[k];
+            taps[k] = split ? vcombine_f32(vld1_f32(read[k]), vld1_f32(ring[k])) : vld1q_f32(read[k]);
+            read[k] = split ? ring[k] + 2 : read[k] + 4;
+        }
+        reflectPairs(block, taps, gain, write);
+        ++pair;
+        block += 4;
+    }
 }
 #endif
 
@@ -633,8 +885,14 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
 
     alignas(16) Block wet;
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    const bool paired = neonMatchesVfp();
     if (valid_ >= diffusion_.back().age)
-        downsampleDiffused(wet, l, r);
+    {
+        if (paired)
+            downsampleDiffusedPaired(wet, l, r);
+        else
+            downsampleDiffused(wet, l, r);
+    }
     else
 #endif
     {
@@ -651,6 +909,15 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
     // Alternate swaps and rotations to break the common stereo mode that reinforces narrow bands.
     if (fadeBlock_ == 0 && shapeBlocks_ == 0 && valid_ >= stages_.back().age)
     {
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        static_assert(kShares.size() == 8);
+        if (paired)
+        {
+            reflectQuad(wet, 0);
+            reflectQuad(wet, 4);
+        }
+        else
+#endif
         for (std::size_t i = 0; i < stages_.size(); i += 2)
         {
             reflect<false, Motion::None, false>(wet, stages_[i], 0.0f);
@@ -671,6 +938,10 @@ void ReverseReverb::process(float* l, float* r, const ProcessContext&) noexcept
     valid_ = std::min(maxAge_, valid_ + kWetFrames);
     if (usedMid_ != midGain_ || usedToneCoef_ != toneCoef_ || usedSide_ != midGain_ * width_)
         upsampleWithTransition(wet, l, r);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    else if (paired)
+        upsamplePaired(wet, l, r);
+#endif
     else
         upsample<false>(wet, l, r);
 }

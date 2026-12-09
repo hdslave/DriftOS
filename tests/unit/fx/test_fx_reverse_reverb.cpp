@@ -1,11 +1,14 @@
 #include "unit/fx/FxTestUtil.h"
 
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <numbers>
 
 namespace
@@ -289,4 +292,63 @@ TEST_CASE("Reverse Reverb renders the same impulse after the delay cursors wrap"
         }
         CHECK(delta <= 1.e-7f);
     }
+}
+
+TEST_CASE("Reverse Reverb gives the same bits with denormals flushed as without", "[fx][reversereverb]")
+{
+    // On the unit, steady blocks run paired NEON loops only while FPSCR.FZ is set, as on every DSP thread, and the
+    // scalar loops otherwise. Normal-level noise makes no subnormals, so the two must agree bit for bit, including
+    // across ring wraps and the TONE and WIDTH transition. Elsewhere this checks that the flush mode changes nothing.
+    const auto* descriptor = fx::EffectRegistry::builtin().find("reversereverb");
+    REQUIRE(descriptor != nullptr);
+    for (double fs : {44100.0, 48000.0})
+        for (float time : {0.0f, 0.37f, 1.0f})
+        {
+            CAPTURE(fs, time);
+            const auto ctx = fxtest::context(fs);
+            auto plain = descriptor->create();
+            auto flushed = descriptor->create();
+            for (auto* effect : {plain.get(), flushed.get()})
+            {
+                effect->prepare(fs, kBlock);
+                effect->setParam(0, time);
+                effect->reset();
+            }
+            std::uint32_t seed = 0x2545f491u;
+            auto noise = [&seed]() noexcept
+            {
+                seed = seed * 1664525u + 1013904223u;
+                return static_cast<float>(seed >> 8) / 16777216.0f - 0.5f;
+            };
+            alignas(16) float l[kBlock], r[kBlock], flushedL[kBlock], flushedR[kBlock];
+            int differing = 0;
+            for (int block = 0; block < 1600; ++block)
+            {
+                if (block == 1100)
+                    for (auto* effect : {plain.get(), flushed.get()})
+                    {
+                        effect->setParam(2, 0.3f);
+                        effect->setParam(4, 0.5f);
+                    }
+                for (int i = 0; i < kBlock; ++i)
+                {
+                    l[i] = noise();
+                    r[i] = noise();
+                }
+                std::copy_n(l, kBlock, flushedL);
+                std::copy_n(r, kBlock, flushedR);
+                {
+                    const base::os::KeepDenormalMode keep;
+                    base::os::setDenormalsFlushToZero(false);
+                    plain->process(l, r, ctx);
+                }
+                {
+                    const base::os::ScopedDenormalsOff flush;
+                    flushed->process(flushedL, flushedR, ctx);
+                }
+                if (std::memcmp(l, flushedL, sizeof l) != 0 || std::memcmp(r, flushedR, sizeof r) != 0)
+                    ++differing;
+            }
+            CHECK(differing == 0);
+        }
 }
