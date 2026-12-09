@@ -329,7 +329,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   without a break in what plays; PLUGIN instruments and inserts move with their tracks.
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped;
-  TRACKS goes back to HOME from any other screen.
+  TRACKS goes back to HOME from any other screen. Hold TRACK and press a pad to select that track without a sound:
+  the screen and the pad mode stay as they are (on SAMPLING/EDIT nothing records, and a running take keeps its
+  track). TRACK on its own still switches TRACK mode, when you let go of it.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
 - **TRACK MENU**: the envelope thumbnail keeps each knob on its own scale, so it no longer jumps while you turn.
 - **Live takes**: an edit, undo, swap or OPEN that would replace the track of an unsaved take or one still recording

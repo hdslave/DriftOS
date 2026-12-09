@@ -2,6 +2,8 @@
 
 #include "surface/ShellPort.h"
 
+#include <iterator>
+
 namespace surface
 {
 namespace
@@ -33,11 +35,11 @@ bool holds(When w, const ChordContext& ctx) noexcept
 }
 } // namespace
 
-const Chord* findChord(hal::Control c, const ChordContext& ctx) noexcept
+const Chord* findChord(hal::Control c, const ChordContext& ctx, const Chord* after) noexcept
 {
-    for (const auto& ch : kChords)
-        if ((ctx.held & ch.held) == ch.held && targets(ch, c) && holds(ch.when, ctx))
-            return &ch;
+    for (const auto* ch = after != nullptr ? after + 1 : std::begin(kChords); ch != std::end(kChords); ++ch)
+        if ((ctx.held & ch->held) == ch->held && targets(*ch, c) && holds(ch->when, ctx))
+            return ch;
     return nullptr;
 }
 } // namespace surface

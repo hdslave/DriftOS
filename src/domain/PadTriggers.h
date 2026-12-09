@@ -3,7 +3,7 @@
 // up to a UI frame). The velocity goes through the PAD CURVE here (the settings arrive atomically from the message
 // thread); the engine's NoteRouter routes the pad by the pad state the surface posts (mode, selected track, SHIFT).
 // While the fast path is on, domain::Performer posts no pad notes of its own (setDirectPads), and the surface makes
-// the engine's pads silent where a pad must not sound (PATTERN + pad, a screen that takes the pads).
+// the engine's pads silent where a pad must not sound (PATTERN + pad, TRACK + pad, a screen that takes the pads).
 //
 // padHit / padRelease: [reader thread, real-time safe]; setFeel: [message].
 #pragma once

@@ -1,8 +1,10 @@
 // The key chords of the panel (plan §12.3): the single place for the manual's Appendix 2 combinations (A p.89) and the
-// freesp16 extras. A chord is a held modifier (SHIFT, PATTERN, the MUTE mode key) plus a pressed control, valid in a
-// context (a lit mode key, the pad mode, what the screen captures). surface::InputRouter looks every press up here
-// first; the first matching row wins, so the more specific rows come first. Rows whose action is Shell are the shell's
-// own chords (fine adjust, folder jump, zoom, SHIFT + HOME …): the router passes the event on and does nothing else.
+// freesp16 and DriftOS extras. A chord is a held modifier (SHIFT, PATTERN, the MUTE or TRACK mode key) plus a pressed
+// control, valid in a context (a lit mode key, the pad mode, what the screen captures). surface::InputRouter looks
+// every press up here first; the first matching row that takes the press wins, so the more specific rows come first. A
+// row that refuses it (a pad chord on a screen that takes the pads) leaves it to the next matching row, then to the
+// screen. Rows whose action is Shell are the shell's own chords (fine adjust, folder jump, zoom, SHIFT + HOME …): the
+// router passes the event on and does nothing else.
 #pragma once
 
 #include "domain/Performer.h"
@@ -19,6 +21,7 @@ enum Held : std::uint8_t
     kHeldShift = 1u << 0,
     kHeldPattern = 1u << 1, // the PATTERN key
     kHeldMute = 1u << 2,    // the MUTE pad-mode key (SOLO while held)
+    kHeldTrack = 1u << 3,   // the TRACK pad-mode key on its own (TRACK after MUTE is the mute latch, not this)
 };
 
 enum class When : std::uint8_t
@@ -43,6 +46,7 @@ enum class ChordAction : std::uint8_t
     Solo,              // toggle that pad's track's solo
     MuteOthers,        // mute every other track; the same again unmutes all
     PauseTrack,        // that pad's track pauses (the engine: SHIFT + pad)
+    SelectTrack,       // select that pad's track with no sound; the screen and the pad mode stay
     ExitToBootmenu,    // held 1.5 s: exit to the boot menu (SHIFT + USB STOP)
     SafeEject,         // held 2 s: safe eject of the removable media
     Shell,             // the shell's own chord: passed on unchanged
@@ -62,7 +66,7 @@ struct Chord
     hal::Control control; // Target::Control
     When when;
     ChordAction action;
-    std::string_view source; // manual page or "freesp16"
+    std::string_view source; // manual page, or the project it comes from ("freesp16", "DriftOS", …)
 };
 
 using hal::Control;
@@ -71,6 +75,7 @@ inline constexpr Chord kChords[] = {
     {kHeldMute | kHeldShift, Target::AnyPad,  Control::Count,          When::Always,      ChordAction::MuteOthers,        "A p.89"},
     {kHeldMute,              Target::AnyPad,  Control::Count,          When::Always,      ChordAction::Solo,              "freesp16"},
     {kHeldPattern,           Target::AnyPad,  Control::Count,          When::Always,      ChordAction::ClearTriggers,     "A p.23"},
+    {kHeldTrack,             Target::AnyPad,  Control::Count,          When::Always,      ChordAction::SelectTrack,       "DriftOS"}, // SHIFT + TRACK + pad too
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::MuteMode,    ChordAction::MuteOthers,        "A p.89"},
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::NotMuteMode, ChordAction::PauseTrack,        "A p.89"},
     {kHeldShift,             Target::AnyKnob, Control::Count,          When::Always,      ChordAction::Shell,             "A p.89"}, // fine adjust
@@ -100,6 +105,6 @@ struct ChordContext
     std::uint32_t captures = 0; // surface::Capture bits of the current screen
 };
 
-// The first row that matches a press of `c` in `ctx`, null = none.
-const Chord* findChord(hal::Control c, const ChordContext& ctx) noexcept;
+// The first row after `after` (null = from the top) that matches a press of `c` in `ctx`, null = none.
+const Chord* findChord(hal::Control c, const ChordContext& ctx, const Chord* after = nullptr) noexcept;
 } // namespace surface

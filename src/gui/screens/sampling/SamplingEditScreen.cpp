@@ -16,7 +16,8 @@
 //     REC QUANTIZE, SELECTION START, SELECTION END (the take's playback.start / start + length). Every column is
 //     disabled while recording (UI-320).
 //   - Pads (PLAY / TRACK pad mode, no SHIFT): a hit records into that pad's track like REC does; the same pad again
-//     during its take drops it; other pads keep the take's track selected.
+//     during its take drops it; other pads keep the take's track selected. TRACK + pad selects a track without
+//     recording (surface/PadModes); while a take runs the screen keeps its track (SelectionKeeper).
 //   - Leaving with an unsaved take asks `Discard the recording?` (popup `sampling.discard`, UID-784, LeaveGuard).
 //   - Rotary: the rail; SHIFT + rotary zooms about the last-touched flag.
 // v1 drove the sampler itself (m5::SamplingHost); here the app's sampling session publishes the capture hub and the
@@ -59,7 +60,7 @@ int asInt(float v) noexcept
     return static_cast<int>(std::lround(v));
 }
 
-class SamplingEdit final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
+class SamplingEdit final : public Widget, public RailOwner, public StripOwner, public LeaveGuard, public SelectionKeeper
 {
 public:
     explicit SamplingEdit(const BodyArgs& a) : host_(a.host), settings_(a.host)
@@ -313,6 +314,15 @@ public:
         // sampling.discard, after which the take is no longer unsaved and the next BACK / HOME leaves.
         host_->open("sampling.discard");
         return false;
+    }
+
+    // --- SelectionKeeper ---------------------------------------------------------------------------------------------
+    // A take in standby or recording keeps its track on screen (as its pads do): TRACK + pad selects another track
+    // only when no take runs.
+    bool keepsSelection(int track1) const override
+    {
+        const int busy = host_ != nullptr ? busyTrack() : -1;
+        return busy >= 0 && ((track1 - 1) & (base::kTracks - 1)) != busy;
     }
 
 private:

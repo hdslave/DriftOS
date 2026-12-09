@@ -196,6 +196,14 @@ TEST_CASE("key chords: the first matching row in its context")
     CHECK(find(Control::Pad3, surface::kHeldMute) == int(ChordAction::Solo));
     CHECK(find(Control::Pad3, surface::kHeldMute | surface::kHeldShift) == int(ChordAction::MuteOthers));
     CHECK(find(Control::Pad3, surface::kHeldPattern) == int(ChordAction::ClearTriggers));
+    CHECK(find(Control::Pad3, surface::kHeldTrack) == int(ChordAction::SelectTrack));
+    CHECK(find(Control::Pad3, surface::kHeldTrack, PadMode::Mute) == int(ChordAction::SelectTrack));
+    CHECK(find(Control::Pad3, surface::kHeldTrack, PadMode::Play, surface::kCapturePads) ==
+          int(ChordAction::SelectTrack));
+    CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldShift) == int(ChordAction::SelectTrack));
+    CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldPattern) == int(ChordAction::ClearTriggers));
+    CHECK(find(Control::Pad3, surface::kHeldTrack | surface::kHeldMute) == int(ChordAction::Solo));
+    CHECK(find(Control::Step3, surface::kHeldTrack) == -1); // TRACK modifies the pads only
     CHECK(find(Control::Pad3, surface::kHeldNone) == -1);
     CHECK(find(Control::Pattern, surface::kHeldShift) == int(ChordAction::PatternLength));
     CHECK(find(Control::Home, surface::kHeldShift) == int(ChordAction::Shell));
@@ -305,6 +313,267 @@ TEST_CASE("PAD MODE SELECT RESPONSE OVER 1sec: a mode key must be held (PAD-007)
     r.router.frame(r.now);
     CHECK(r.router.pads().mode() == PadMode::Track);
     r.release(Control::PadModeTrack);
+}
+
+namespace
+{
+// Every pad event the engine applied in one block (notes, chokes, pressure): none = the pads were silent.
+int padEvents(Rig& r)
+{
+    runBlocks(*r.engine, 1);
+    int n = 0;
+    for (const auto& e : r.engine->router().blockEvents())
+        n += e.source == engine::notes::NoteSource::Pad ? 1 : 0;
+    return n;
+}
+} // namespace
+
+TEST_CASE("TRACK + pad selects that track silently and keeps the pad mode, in every mode", "[track-select]")
+{
+    const auto start = GENERATE(PadMode::Play, PadMode::Track, PadMode::Mute, PadMode::Slice, PadMode::Scale);
+    Rig r;
+    const Control key[] = {Control::Count, Control::PadModeTrack, Control::PadModeMute, Control::PadModeSlice,
+                           Control::PadModeScale};
+    if (start != PadMode::Play)
+        r.tap(key[static_cast<int>(start)]);
+    REQUIRE(r.router.pads().mode() == start);
+    r.router.frame(r.now);
+    runBlocks(*r.engine, 1);
+
+    r.press(Control::PadModeTrack);
+    CHECK(r.router.pads().trackHeld());
+    CHECK(r.router.pads().mode() == start); // nothing switches on the press
+    r.press(Control::Pad6, 120);
+    CHECK(r.shell.selected == 5);
+    CHECK(padEvents(r) == 0); // no note (PLAY, TRACK, SCALE; MUTE and SLICE by the checks below)
+    CHECK(r.shell.hits.empty()); // no HOME flash
+    CHECK(r.shell.slices.empty());
+    r.release(Control::Pad6);
+    r.tap(Control::Pad11);
+    CHECK(r.shell.selected == 10);
+    r.release(Control::PadModeTrack);
+    CHECK_FALSE(r.router.pads().trackHeld());
+    CHECK(r.router.pads().mode() == start); // the release after a pad is not the mode key
+    CHECK(padEvents(r) == 0);
+    for (int t = 0; t < 16; ++t)
+    {
+        CHECK_FALSE(r.track(t).mute); // MUTE mode: TRACK + pad does not toggle a mute
+        CHECK_FALSE(r.track(t).solo);
+    }
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().selected == 10);
+    CHECK(static_cast<int>(r.engine->router().padState().mode) == static_cast<int>(start));
+
+    // Let go: the pads are the mode's again.
+    r.press(Control::Pad3);
+    if (start == PadMode::Play || start == PadMode::Track)
+        CHECK(r.shell.selected == 2);
+    r.release(Control::Pad3);
+}
+
+TEST_CASE("TRACK alone is still the mode key, on its release; another mode key in the hold decides", "[track-select]")
+{
+    Rig r;
+    r.press(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Play);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Track);
+    r.tap(Control::PadModeTrack); // the lit key turns its mode off (UI-104)
+    CHECK(r.router.pads().mode() == PadMode::Play);
+
+    r.press(Control::PadModeTrack);
+    r.tap(Control::PadModeScale);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Scale); // SCALE was the last key pressed: TRACK's release is no tap
+
+    r.press(Control::Shift); // SHIFT + TRACK opens LIVE SAMPLING; its release is no tap either
+    r.press(Control::PadModeTrack);
+    r.release(Control::Shift);
+    r.release(Control::PadModeTrack);
+    CHECK(r.shell.opened == std::vector<Destination> {Destination::LiveSampling});
+    CHECK(r.router.pads().mode() == PadMode::Scale);
+    CHECK_FALSE(r.router.pads().trackHeld());
+
+    r.press(Control::PadModeTrack); // a chord in the hold (SHIFT + lit SCALE: SET SCALE): TRACK's release is no tap
+    r.press(Control::Shift);
+    r.tap(Control::PadModeScale);
+    r.release(Control::Shift);
+    r.release(Control::PadModeTrack);
+    CHECK(r.shell.opened.back() == Destination::SetScale);
+    CHECK(r.router.pads().mode() == PadMode::Scale);
+
+    r.press(Control::PadModeTrack); // any other key in the hold
+    r.tap(Control::Play);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Scale);
+}
+
+TEST_CASE("TRACK + pad: SHIFT, PATTERN and MUTE held with it; SLICE still ends on a MIDI track (manual p.49)",
+          "[track-select]")
+{
+    Rig r;
+    r.press(Control::PadModeTrack);
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1);
+    r.tap(Control::Pad4); // not SHIFT + pad's pause: TRACK makes the pads select
+    CHECK(r.shell.selected == 3);
+    CHECK(padEvents(r) == 0);
+    r.release(Control::Shift);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Play);
+
+    r.perf.toggleStep(0, 0, 6, 0);
+    REQUIRE(r.perf.stepTrig(0, 0, 6, 0) == 1);
+    r.press(Control::Pattern);
+    r.press(Control::PadModeTrack);
+    r.tap(Control::Pad7); // PATTERN + pad clears, and TRACK stays a modifier
+    r.release(Control::PadModeTrack);
+    r.release(Control::Pattern);
+    CHECK(r.perf.stepTrig(0, 0, 6, 0) == 0);
+    CHECK(r.router.pads().mode() == PadMode::Play);
+    CHECK(r.shell.selected == 3);
+
+    r.press(Control::PadModeTrack);
+    r.press(Control::PadModeMute);
+    r.tap(Control::Pad5); // MUTE held: the pad solos (the MUTE row comes first)
+    r.release(Control::PadModeMute);
+    r.release(Control::PadModeTrack);
+    CHECK(r.track(4).solo);
+    CHECK(r.shell.selected == 3);
+    CHECK(r.router.pads().mode() == PadMode::Play); // the solo gesture puts back the mode; TRACK's release is no tap
+
+    r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
+                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {8}), 2.0));
+    r.tap(Control::PadModeSlice);
+    REQUIRE(r.router.pads().mode() == PadMode::Slice);
+    r.press(Control::PadModeTrack);
+    r.tap(Control::Pad2); // an audio track: SLICE stays
+    CHECK(r.router.pads().mode() == PadMode::Slice);
+    r.tap(Control::Pad9); // the MIDI track: SLICE cannot be used there
+    CHECK(r.shell.selected == 8);
+    CHECK(r.router.pads().mode() == PadMode::Play);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Play);
+}
+
+TEST_CASE("TRACK + pad under OVER 1sec: a pad cancels the pending switch, and undoes one already made",
+          "[track-select]")
+{
+    Rig r;
+    surface::SurfaceOptions o;
+    o.modeHoldMs = 1000;
+    r.router.setOptions(o);
+    r.press(Control::PadModeScale);
+    r.now += 1000;
+    r.router.frame(r.now);
+    REQUIRE(r.router.pads().mode() == PadMode::Scale);
+    r.release(Control::PadModeScale);
+
+    r.press(Control::PadModeTrack);
+    r.now += 500;
+    r.router.frame(r.now);
+    r.tap(Control::Pad3);
+    CHECK(r.shell.selected == 2);
+    r.now += 1000;
+    r.router.frame(r.now);
+    CHECK(r.router.pads().mode() == PadMode::Scale); // the pad cancelled the switch
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Scale);
+
+    r.press(Control::PadModeTrack);
+    r.now += 1000;
+    r.router.frame(r.now);
+    CHECK(r.router.pads().mode() == PadMode::Track); // held long enough: the mode key
+    r.tap(Control::Pad5);
+    CHECK(r.shell.selected == 4);
+    CHECK(r.router.pads().mode() == PadMode::Scale); // a pad after it: back to the mode the press found
+    CHECK(padEvents(r) == 0);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Scale);
+
+    r.press(Control::PadModeTrack);
+    r.now += 1000;
+    r.router.frame(r.now);
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Track); // no pad: the switch stays
+
+    r.tap(Control::PadModeTrack); // too short under OVER 1sec: TRACK stays on
+    r.press(Control::PadModeTrack);
+    r.now += 1000;
+    r.router.frame(r.now);
+    REQUIRE(r.router.pads().mode() == PadMode::Play); // the held TRACK turned its lit mode off
+    r.press(Control::PadModeSlice);
+    r.now += 1000;
+    r.router.frame(r.now);
+    r.release(Control::PadModeSlice);
+    REQUIRE(r.router.pads().mode() == PadMode::Slice);
+    r.tap(Control::Pad6); // SLICE switched after TRACK did: the pad does not undo it
+    r.release(Control::PadModeTrack);
+    CHECK(r.router.pads().mode() == PadMode::Slice);
+}
+
+TEST_CASE("TRACK + pad on a screen that takes the pads selects without the screen's pad; SCENE MANAGER follows",
+          "[track-select]")
+{
+    Rig r;
+    r.shell.capture = surface::kCapturePads; // SAMPLING/EDIT: its pad would record
+    r.press(Control::PadModeTrack);
+    r.tap(Control::Pad12);
+    CHECK(r.shell.selected == 11);
+    r.press(Control::Pattern); // PATTERN + pad and MUTE + pad leave a pad-taking screen its pad: TRACK still selects
+    r.tap(Control::Pad13);
+    r.release(Control::Pattern);
+    CHECK(r.shell.selected == 12);
+    r.press(Control::PadModeMute);
+    r.tap(Control::Pad14);
+    r.release(Control::PadModeMute);
+    CHECK(r.shell.selected == 13);
+    CHECK_FALSE(r.track(13).solo);
+    for (const auto& e : r.shell.forwarded)
+        CHECK(e.kind != Kind::Press); // the screen gets the releases only (it ends nothing of its own)
+    CHECK(r.shell.forwarded.size() == 3);
+    r.release(Control::PadModeTrack);
+
+    r.shell.forwarded.clear();
+    r.shell.capture = surface::kSharePads; // SCENE MANAGER's track tab sees the pads too
+    r.press(Control::PadModeTrack);
+    r.tap(Control::Pad2);
+    r.release(Control::PadModeTrack);
+    CHECK(r.shell.selected == 1);
+    REQUIRE(r.shell.forwarded.size() == 2);
+    CHECK(r.shell.forwarded[0].control == Control::Pad2);
+    CHECK(r.shell.forwarded[0].kind == Kind::Press);
+    CHECK(r.shell.forwarded[1].kind == Kind::Release);
+    CHECK(padEvents(r) == 0);
+}
+
+TEST_CASE("direct pads: TRACK held silences the fast path's pads; its release lets them sound", "[track-select]")
+{
+    Rig r;
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(true);
+    const auto pad = [&](int n, bool down) {
+        if (down)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        else
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(down ? Kind::Press : Kind::Release, hal::pad(n), down ? 100 : 0, hal::kSourcePanel);
+    };
+    r.press(Control::PadModeTrack);
+    CHECK(r.perf.padsSilent());
+    runBlocks(*r.engine, 1); // the silence reaches the engine before the next pad
+    pad(4, true);
+    CHECK(r.shell.selected == 3);
+    CHECK(padEvents(r) == 0);
+    pad(4, false);
+    CHECK(padEvents(r) == 0);
+    r.release(Control::PadModeTrack);
+    CHECK_FALSE(r.perf.padsSilent());
+    CHECK(r.router.pads().mode() == PadMode::Play);
+    runBlocks(*r.engine, 1);
+    pad(4, true);
+    CHECK(r.playedTracks() == std::vector<int> {3});
+    pad(4, false);
 }
 
 TEST_CASE("transport keys drive the performer; a screen that takes REC gets it")

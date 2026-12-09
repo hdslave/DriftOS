@@ -5,7 +5,13 @@
 //              SLICE is refused while the selected track is a MIDI / AS-1 / PLUGIN track (manual p.49), and ends when
 //              such a track becomes selected. PAD MODE SELECT RESPONSE OVER 1sec (`pads.modeSelectResponse`): a key
 //              must be held that long before its mode changes; a shorter press does nothing (own choice, PAD-007).
-//   PLAY       pad n plays track n and selects it          TRACK  pad n selects track n, no sound
+//   PLAY       pad n plays track n and selects it          TRACK  the same (the engine routes both alike)
+//   TRACK held pad n selects track n with no sound and no hit flash (DriftOS), also on a screen that takes the pads;
+//              the screen stays (it follows the selection, as for any selection) and so does the pad mode. A TRACK
+//              press with no other press during it is the mode key, on its release (IMMEDIATELY) or after the hold
+//              time (OVER 1sec); a pad later in that hold puts back the mode the press found, unless another mode key
+//              has switched since. Any pad press counts, whichever chord takes it. SLICE still ends when the track
+//              selected is a MIDI / AS-1 / PLUGIN track (manual p.49)
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
@@ -17,8 +23,9 @@
 //              armMutes); stopped, they change at once. The gesture starts from what is armed, so it also edits an
 //              armed set; picking no pad disarms all. The pads never sound meanwhile (MUTE to the engine)
 //
-// The chords (SHIFT + pad, MUTE + SHIFT + pad, PATTERN + pad) are KeyChords rows; InputRouter calls solo / muteOthers /
-// pause for them. Releases always go to the engine (it releases the note the press started). Message thread.
+// The chords (SHIFT + pad, MUTE + SHIFT + pad, PATTERN + pad, TRACK + pad) are KeyChords rows; InputRouter calls solo /
+// muteOthers / pause / selectSilent for them. Releases always go to the engine (it releases the note the press
+// started). Message thread.
 #pragma once
 
 #include "base/Limits.h"
@@ -47,6 +54,11 @@ public:
     void solo(int pad, double nowMs);
     void muteOthers(int pad, double nowMs);
     void pause(int pad, int velocity, double nowMs); // SHIFT + pad: the engine pauses that track
+    void selectSilent(int pad);                      // TRACK + pad: select that track; no note, no hit flash
+    // Every press but TRACK's, before its chord: while TRACK is held, it makes TRACK a modifier, not the mode key. A
+    // pad also puts back the mode the TRACK press found when OVER 1sec has already switched it.
+    void padWhileTrackHeld();
+    void keyWhileTrackHeld() noexcept;
     void usedWhileHeld() noexcept { soloUsed_ = true; } // a chord used a pad while MUTE was held
     // Once per UI frame: the held mode key's hold time; the selection made elsewhere (rotary, HOME) to the engine.
     void tick(double nowMs);
@@ -59,6 +71,7 @@ public:
     double latchSinceMs() const noexcept { return latchSinceMs_; }
     double armSinceMs() const noexcept { return armSinceMs_; }
     bool muteHeld() const noexcept { return muteDown_; }
+    bool trackHeld() const noexcept { return trackHeld_; } // TRACK held on its own (not in the mute latch)
     double muteHeldSinceMs() const noexcept { return muteDown_ ? muteDownMs_ : -1.0; }
     // The track of pad `pad`'s lamp: SLICE / SCALE show the selected track on every pad.
     bool padsShowSelected() const noexcept
@@ -71,6 +84,7 @@ public:
 private:
     void onModeKey(domain::PadMode m);
     void onMuteKey(bool pressed, double nowMs);
+    void onTrackKey(bool pressed, double nowMs);          // TRACK on its own: the mode key, or held for TRACK + pad
     void onTrackKeyWhileMute(bool pressed, double nowMs); // mute latch: TRACK while MUTE is held
     void endLatch(double nowMs);                         // both keys up: arm (or change at once when stopped)
     void post(); // the effective mode to the engine (MUTE while MUTE is held)
@@ -88,6 +102,10 @@ private:
     domain::PadMode modeBeforeMute_ = domain::PadMode::Play;
     double muteDownMs_ = 0;
     bool latching_ = false, trackDown_ = false; // mute latch: the gesture is open; TRACK is held in it
+    bool trackHeld_ = false;     // TRACK held on its own: its pads select silently
+    bool trackTap_ = false;      // IMMEDIATELY: the release is the mode key (no other press since TRACK's)
+    bool trackSwitched_ = false; // OVER 1sec switched the mode in this hold: a pad puts back modeAtTrack_
+    domain::PadMode modeAtTrack_ = domain::PadMode::Play; // the mode the TRACK press found
     std::uint16_t latchPick_ = 0;
     double latchSinceMs_ = 0, armSinceMs_ = 0;
     int postedSelection_ = -1;
