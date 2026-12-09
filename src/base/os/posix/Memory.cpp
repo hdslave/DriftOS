@@ -1,12 +1,23 @@
 #include "base/os/Memory.h"
 
 #include <alloca.h>
+#include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__linux__)
+ #include <dlfcn.h>
+ #include <link.h>
+#endif
 
 namespace base::os
 {
+namespace
+{
+std::atomic<bool> gCurrentLocked {false};
+} // namespace
+
 std::size_t pageSize() noexcept
 {
     static const std::size_t size = [] {
@@ -18,9 +29,60 @@ std::size_t pageSize() noexcept
 
 bool lockAllMemory() noexcept { return ::mlockall(MCL_CURRENT | MCL_FUTURE) == 0; }
 
-bool lockCurrentMemory() noexcept { return ::mlockall(MCL_CURRENT) == 0; }
+bool lockCurrentMemory() noexcept
+{
+    if (::mlockall(MCL_CURRENT) != 0)
+        return false;
+    gCurrentLocked.store(true, std::memory_order_release);
+    return true;
+}
+
+bool currentMemoryLocked() noexcept { return gCurrentLocked.load(std::memory_order_acquire); }
 
 bool lockMemory(const void* address, std::size_t bytes) noexcept { return ::mlock(address, bytes) == 0; }
+
+bool lockModuleMemory(const void* symbol) noexcept
+{
+#if defined(__linux__)
+    if (symbol == nullptr)
+        return false;
+    Dl_info info {};
+    if (::dladdr(symbol, &info) == 0 || info.dli_fbase == nullptr)
+        return false;
+    struct Match
+    {
+        ElfW(Addr) base;
+        std::size_t page;
+        bool found;
+        bool ok;
+    };
+    Match m {reinterpret_cast<ElfW(Addr)>(info.dli_fbase), pageSize(), false, true};
+    ::dl_iterate_phdr(
+        [](struct dl_phdr_info* ph, std::size_t, void* data) -> int {
+            auto* state = static_cast<Match*>(data);
+            if (ph->dlpi_addr != state->base)
+                return 0;
+            state->found = true;
+            for (ElfW(Half) i = 0; i < ph->dlpi_phnum; ++i)
+            {
+                const ElfW(Phdr)& seg = ph->dlpi_phdr[i];
+                if (seg.p_type != PT_LOAD || seg.p_memsz == 0)
+                    continue;
+                const std::uintptr_t start = static_cast<std::uintptr_t>(ph->dlpi_addr + seg.p_vaddr);
+                const std::uintptr_t aligned = start & ~(state->page - 1);
+                const std::size_t len = static_cast<std::size_t>(start - aligned) + static_cast<std::size_t>(seg.p_memsz);
+                if (::mlock(reinterpret_cast<const void*>(aligned), len) != 0)
+                    state->ok = false;
+            }
+            return 1;
+        },
+        &m);
+    return m.found && m.ok;
+#else
+    (void) symbol;
+    return false;
+#endif
+}
 
 void prefault(void* address, std::size_t bytes) noexcept
 {

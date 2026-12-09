@@ -1,3 +1,4 @@
+#include "base/os/Memory.h"
 #include "base/rt/MpscQueue.h"
 #include "base/rt/ObjectSwap.h"
 #include "base/rt/RealtimeContract.h"
@@ -203,4 +204,12 @@ TEST_CASE("Realtime contract: allocations on a marked thread are seen")
     }
     REQUIRE(violationCount() >= before + 2);
     setAbortOnViolation(true);
+}
+
+TEST_CASE("os.memory: lockModuleMemory rejects null and non-module addresses safely", "[base][os]")
+{
+    CHECK_FALSE(base::os::currentMemoryLocked());
+    CHECK_FALSE(base::os::lockModuleMemory(nullptr));
+    int stackVar = 0;
+    CHECK_FALSE(base::os::lockModuleMemory(&stackVar));
 }
