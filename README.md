@@ -39,9 +39,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
 - **Themes**: DRIFTOS, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
-  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX in FX1,
-  FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ for bands 3
-  and 4. Both pages are saved in native projects.
+  TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
+  in FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
+  for bands 3 and 4. Both pages are saved in native projects.
 - **PLATE REVERB** from tristantinus's SP-16 APP, ported with the author's permission: a plate reverb beside REVERB
   in FX1, FX2, FX3, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
   glides, and the plate goes quiet on its own once its input and tail fall silent. An SP-16 APP project's track insert
@@ -104,7 +104,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
   solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
-  pairs. SELECT FX offers one DELAY per slot. The EXT badge identifies the PLUGIN entry for loading a hosted effect.
+  pairs. SELECT FX offers one DELAY per slot.
+- **SELECT FX groups**: SELECT FX opens on STOCK, NEW and PLUGIN, each card showing how many it holds. STOCK
+  holds the recreations of the SP-16's own effects, the same eleven in the SP-16's order in every slot, REVERB and
+  DUCKER included. NEW holds every effect DriftOS adds, its EQs first and then A to Z, and PLUGIN opens the effect
+  plug-in picker. BACK, or the BACK key beside the page buttons, returns to the groups.
 - **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
   External Synth track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH

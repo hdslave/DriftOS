@@ -48,6 +48,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -610,6 +612,27 @@ TEST_CASE("track area: SELECT FX, bypass, FX mode and the effect knob keys", "[a
         CHECK(std::ranges::count(list, true, &gui::popups::FxChoice::picker) == 1);
         CHECK(std::ranges::count(list, "DELAY", &gui::popups::FxChoice::label) == 1);
         CHECK(std::ranges::find(list, "TRACK DELAY", &gui::popups::FxChoice::label) == list.end());
+        // SELECT FX's groups: STOCK is the same eleven effects in the same order in every slot; the others are NEW.
+        INFO((list.data() == sel->insert.data() ? "insert" : "bus"));
+        CHECK(list.front().stock < 0);
+        CHECK(list.back().stock < 0);
+        std::vector<std::pair<int, std::string_view>> stock;
+        for (const auto& c : list)
+            if (c.stock >= 0)
+                stock.emplace_back(c.stock, c.label);
+        std::ranges::sort(stock);
+        std::vector<std::string_view> labels;
+        for (const auto& [place, label] : stock)
+            labels.push_back(label);
+        CHECK(labels == std::vector<std::string_view>{"CHORUS", "FLANGER", "2 BAND EQ", "MULTI MODE FILTER", "DELAY",
+                                                      "REVERB", "LO-FI", "DISTORTION", "COMPRESSOR", "PHASER",
+                                                      "DUCKER"});
+        for (const auto* label : {"VINTAGE PITCH", "PLATE REVERB", "TAPE ECHO", "PING PONG DELAY", "STEREO IMAGER"})
+        {
+            const auto it = std::ranges::find(list, label, &gui::popups::FxChoice::label);
+            REQUIRE(it != list.end());
+            CHECK(it->stock < 0);
+        }
     }
     for (const auto bus : {base::FxSlot::Send, base::FxSlot::Master})
     {

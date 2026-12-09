@@ -11,11 +11,14 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <random>
+#include <span>
+#include <string_view>
 #include <vector>
 
 using namespace ::fx;
@@ -203,4 +206,50 @@ TEST_CASE("fx.contract: the registry lists, flags and validation (FX-040, UID-20
     // SELECT FX never lists the test effects (no flag given); the real effects are listed once registered
     for (const auto* d : listFor(EffectRegistry::builtin(), SlotKind::Insert))
         CHECK(d->featureFlag != kTestEffectFlag);
+}
+
+TEST_CASE("fx.registry: SELECT FX's STOCK group is both reference arrays, the same in every slot", "[fx][contract]")
+{
+    // The insert array up to DUCKER (DriftOS's own insert effects follow it) and REVERB from the bus array, in the
+    // insert array's order with REVERB after DELAY.
+    const auto ids = [](std::span<const std::string_view> s)
+    { return std::vector<std::string_view>(s.begin(), s.end()); };
+    CHECK(ids(stockStyleIds()) == std::vector<std::string_view>{"chorus", "flanger", "eq2", "filter", "delay", "reverb",
+                                                                "lofi", "distortion", "compressor", "phaser",
+                                                                "ducker"});
+    const auto inserts = referenceOrder(SlotKind::Insert);
+    REQUIRE(inserts.size() > 10);
+    CHECK(inserts[9] == "ducker");
+    for (std::size_t i = 0; i < 10; ++i)
+    {
+        INFO(inserts[i]);
+        CHECK(isStockStyle(inserts[i]));
+    }
+    for (const auto id : referenceOrder(SlotKind::Send))
+    {
+        INFO(id);
+        CHECK(isStockStyle(id));
+    }
+    for (std::size_t place = 0; place < stockStyleIds().size(); ++place)
+        CHECK(stockStyleRank(stockStyleIds()[place]) == static_cast<int>(place));
+    CHECK(stockStyleRank("delayBus") == stockStyleRank("delay")); // the bus DELAY takes the insert DELAY's place
+    CHECK(stockStyleRank("reverb") == stockStyleRank("delay") + 1);
+    // Every stock effect is registered, and each slot kind lists all of them. (SEND and MASTER list both DELAYs here;
+    // SELECT FX shows the bus's own, test_track_area.)
+    for (const auto kind : {SlotKind::Insert, SlotKind::Send, SlotKind::Master})
+    {
+        std::vector<int> places;
+        for (const auto* d : listFor(EffectRegistry::builtin(), kind))
+            if (isStockStyle(d->id))
+                places.push_back(stockStyleRank(d->id));
+        std::ranges::sort(places);
+        places.erase(std::unique(places.begin(), places.end()), places.end());
+        CHECK(places == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+    }
+    for (const auto id : {"platereverb", "tapeecho", "vpitch", "pingpong", "afsControl", "plugin", "none", ""})
+    {
+        INFO(id);
+        CHECK_FALSE(isStockStyle(id));
+        CHECK(stockStyleRank(id) == -1);
+    }
 }

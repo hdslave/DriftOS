@@ -188,9 +188,14 @@ struct GridRequest
     std::string_view title;
     std::vector<GridItem> items;
     int current = -1;
+    int focus = -1; // the entry focused on open when it is not the current one (−1: the current)
     std::function<void(DrawList&, std::string_view icon, RectF cell48, std::uint32_t ink)> drawIcon; // 48 lpx icons
     std::function<void(DrawList&, const GridCell&)> drawCell; // replaces drawIcon when set
     std::function<void(int index)> onChoose;
+    // Open the parent after BACK (the key, or the BACK key the grid then shows at its foot); ✕, HOME and outside
+    // dismissal only cancel.
+    std::function<void()> onBack {};
+    std::string_view hint {}; // the footer's line when not the default (turn, push or tap to choose, BACK)
 };
 
 struct ToastRequest

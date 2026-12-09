@@ -60,7 +60,8 @@ struct EffectsPart
     gui::screens::FxSlotsView slots;
     gui::FixedText<48> analogOwnerText;
     gui::popups::FxSelectView select;
-    // SELECT FX lists per slot kind (insert, send, master): NONE, built-in effects in catalog order, PLUGIN.
+    // SELECT FX lists per slot kind (insert, send, master): NONE, built-in effects in catalog order, PLUGIN; each
+    // effect marked for SELECT FX's STOCK or NEW group in that slot kind.
     std::array<std::vector<const fx::EffectDescriptor*>, 3> lists;
     std::array<std::vector<gui::popups::FxChoice>, 3> choices;
     gui::popups::FxSlot busPage = gui::popups::FxSlot::Send;
@@ -99,7 +100,7 @@ struct EffectsPart
                 if (type == model::EffectType::Off || pickerType(type, k) != type)
                     continue;
                 l.push_back(d);
-                c.push_back({d->name, gui::iconIdFor(d->id), fx::isPluginEffect(*d)});
+                c.push_back({d->name, gui::iconIdFor(d->id), fx::isPluginEffect(*d), fx::stockStyleRank(d->id)});
             }
         }
         select.insert = choices[0];

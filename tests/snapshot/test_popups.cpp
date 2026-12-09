@@ -117,30 +117,64 @@ TEST_CASE("snapshot.popup bpmQuantize: v1's frame pixel for pixel", "[snapshot][
     check(popupDiff("bpmQuantize"));
 }
 
-TEST_CASE("snapshot.popup fx.select: v1's frame pixel for pixel", "[snapshot][popup]")
+TEST_CASE("snapshot.popup fx.select: the groups STOCK, NEW and PLUGIN match their reference frame", "[snapshot][popup]")
 {
-    // v1's insert list (the reference effects in SELECT FX order, UID-831); FX1 of track 1 holds NONE.
+    // The insert list (the reference effects in SELECT FX order, UID-831, each with its place in STOCK, then VINTAGE
+    // PITCH and PLUGIN); FX1 of track 1 holds NONE, so no group is current. The cards say "11 EFFECTS" and "1 EFFECT".
     using gui::popups::FxChoice;
-    static constexpr FxChoice inserts[] = {
-        {"NONE", "none"},         {"CHORUS", "chorus"},         {"FLANGER", "flanger"}, {"2 BAND EQ", "eq2"},
-        {"MULTI MODE FILTER", "filter"}, {"DELAY", "delay"},    {"LO-FI", "lofi"},      {"COMPRESSOR", "compressor"},
-        {"DISTORTION", "distortion"},    {"PHASER", "phaser"},  {"DUCKER", "ducker"},   {"REVERB", "reverb"},
-        {"VINTAGE PITCH", "vpitch"}};
+    static constexpr FxChoice inserts[] = {{"NONE", "none"},
+                                           {"CHORUS", "chorus", false, 0},
+                                           {"FLANGER", "flanger", false, 1},
+                                           {"2 BAND EQ", "eq2", false, 2},
+                                           {"MULTI MODE FILTER", "filter", false, 3},
+                                           {"DELAY", "delay", false, 4},
+                                           {"LO-FI", "lofi", false, 6},
+                                           {"COMPRESSOR", "compressor", false, 8},
+                                           {"DISTORTION", "distortion", false, 7},
+                                           {"PHASER", "phaser", false, 9},
+                                           {"DUCKER", "ducker", false, 10},
+                                           {"REVERB", "reverb", false, 5},
+                                           {"VINTAGE PITCH", "vpitch"},
+                                           {"PLUGIN", "ext", true}};
     static const gui::popups::FxSelectView view {inserts, {}, {}, {0, 0, 0, 0}};
     check(popupDiff("fx.select", [](auto& fx) { fx.views["fx.select"] = &view; }));
 }
 
+TEST_CASE("snapshot.popup fx.select: a list without groups opens as one grid", "[snapshot][popup]")
+{
+    // No view: NONE alone, with no group to show.
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("fx.select"));
+    const auto& dl = fx.settle();
+    const auto shown = [&](std::string_view label) {
+        return std::ranges::count_if(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == label;
+        });
+    };
+    CHECK(shown("SELECT FX") == 1);
+    CHECK(shown("NONE") >= 1);
+    CHECK(shown("STOCK") == 0);
+    CHECK(shown("NEW") == 0);
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now); // NONE
+    fx.settle();
+    CHECK(fx.shell->popupDepth() == 0);
+}
+
 TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing an effect", "[snapshot][popup]")
 {
-    std::array<gui::popups::FxChoice, 31> choices;
-    choices.fill({"DELAY", "delay"});
+    // STOCK of a long list: NONE and 31 effects, three pages; PLUGIN is its own group.
+    std::array<gui::popups::FxChoice, 33> choices;
+    choices.fill({"DELAY", "delay", false, 4});
     choices.front() = {"FIRST EFFECT", "delay"};
-    choices[15] = {"SECOND PAGE", "delay"};
+    choices[15] = {"SECOND PAGE", "delay", false, 4};
+    choices[31] = {"LAST PAGE", "delay", false, 4};
     choices.back() = {"PLUGIN", "ext", true};
     const gui::popups::FxSelectView view{choices, {}, {}, {}};
     snapshot::ShellFixture fx;
     fx.views["fx.select"] = &view;
     REQUIRE(fx.shell->open("fx.select"));
+    fx.settle();
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now); // STOCK
     fx.settle();
     const auto tap = [&](std::int16_t x, std::int16_t y) {
         using Kind = hal::ControlEvent::Kind;
@@ -157,7 +191,7 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
         };
         CHECK(shown(count) == 1);
         CHECK(shown(effect) == 1);
-        CHECK(shown("EXT") == (effect == "PLUGIN" ? 1 : 0));
+        CHECK(shown("EXT") == 0);
     };
     checkPage("1 / 3", "FIRST EFFECT");
     tap(626, 425); // previous on the first page
@@ -165,9 +199,9 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
     tap(731, 425);
     checkPage("2 / 3", "SECOND PAGE");
     tap(731, 425);
-    checkPage("3 / 3", "PLUGIN");
+    checkPage("3 / 3", "LAST PAGE");
     tap(731, 425); // next on the partial last page
-    checkPage("3 / 3", "PLUGIN");
+    checkPage("3 / 3", "LAST PAGE");
     tap(626, 425);
     checkPage("2 / 3", "SECOND PAGE");
     tap(626, 425);

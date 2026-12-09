@@ -150,6 +150,18 @@ struct Panel
         return out;
     }
     void tapIn(const gui::RectF& r) { tap(r.x + r.w / 2, r.y + r.h / 2); }
+    // The position of text `t` in the frame's commands (cells draw in grid order), −1: not drawn.
+    int drawnAt(std::string_view t) const
+    {
+        int i = 0;
+        for (const auto& c : dl.commands())
+        {
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == t)
+                return i;
+            ++i;
+        }
+        return -1;
+    }
     bool drew(std::string_view t) const
     {
         for (const auto& c : dl.commands())
@@ -692,12 +704,13 @@ TEST_CASE("An empty Master slot opens the external picker directly and keeps its
     CHECK(chosen->c == 0);
 }
 
-TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; its choice is fx.pluginSelect",
+TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; BACK returns to the groups; its choice is "
+          "fx.pluginSelect",
           "[snapshot][fx][plugin][popup]")
 {
     Panel p;
     static constexpr gui::popups::FxChoice kInserts[] = {
-        {"NONE", "none"}, {"CHORUS", "chorus"}, {"PLUGIN", "ext", true}};
+        {"NONE", "none"}, {"CHORUS", "chorus", false, 0}, {"PLUGIN", "ext", true}};
     static constexpr gui::popups::FxPluginChoice kPlugins[] = {{"test.mono", "Mono gain", "test"},
                                                                {"test.stereo", "Stereo gain", "test"}};
     gui::popups::FxSelectView grid{kInserts, {}, {}, {0, 0, 0, 0}};
@@ -710,9 +723,22 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; its c
     p.settle();
     REQUIRE(p.shell->open("fx.select"));
     p.settle();
-    p.send({Kind::Turn, Control::Selector, 2}); // NONE → CHORUS → PLUGIN
+    CHECK(p.drew("STOCK"));
+    CHECK_FALSE(p.drew("NEW")); // no effect of this list is under NEW: the group is hidden
+    CHECK_FALSE(p.drew("CHORUS"));
+    CHECK(p.drew("1 EFFECT"));   // each card says what it holds
+    CHECK(p.drew("2 PLUG-INS")); // PLUGIN: the effect plug-ins found
+    CHECK_FALSE(p.drew("EXT"));  // its card needs no badge
+    CHECK(p.drew("Turn to move \xC2\xB7 push or tap to open \xC2\xB7 BACK cancels"));
+    p.send({Kind::Turn, Control::Selector, 1}); // STOCK → PLUGIN
     p.send({Kind::Press, Control::SelectorPush, 1});
     CHECK(p.last("fx.select") == nullptr); // PLUGIN is not chosen in the grid
+    CHECK(p.drew("SELECT EFFECT PLUGIN"));
+    p.send({Kind::Press, Control::Back, 1}); // back to the groups, on PLUGIN
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK_FALSE(p.drew("SELECT EFFECT PLUGIN"));
+    CHECK(p.drew("STOCK"));
+    p.send({Kind::Press, Control::SelectorPush, 1});
     CHECK(p.drew("SELECT EFFECT PLUGIN"));
     CHECK(p.drew("Mono gain \xC2\xB7 test"));
     CHECK(p.drew("Stereo gain \xC2\xB7 test"));
@@ -723,6 +749,192 @@ TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opens SELECT EFFECT PLUGIN; its c
     CHECK(chosen->a == 0);
     CHECK(chosen->b == p.shell->state().trackScope());
     CHECK(chosen->c == 0);
+}
+
+TEST_CASE("fx plugin panel: SELECT FX's STOCK and NEW list NONE and their effects; a choice is the list's index; BACK "
+          "returns to the groups",
+          "[snapshot][fx][popup]")
+{
+    Panel p;
+    // STOCK's own order (DELAY's place 4, after CHORUS's 0) is not the list's: STOCK shows CHORUS first.
+    static constexpr gui::popups::FxChoice kInserts[] = {{"NONE", "none"},
+                                                         {"DELAY", "delay", false, 4},
+                                                         {"PLATE REVERB", "platereverb"},
+                                                         {"CHORUS", "chorus", false, 0},
+                                                         {"TAPE ECHO", "tapeecho"},
+                                                         {"PLUGIN", "ext", true}};
+    gui::popups::FxSelectView grid{kInserts, {}, {}, {4, 0, 0, 0}}; // FX1 holds TAPE ECHO
+    p.views["fx.select"] = &grid;
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    CHECK(p.drew("STOCK"));
+    CHECK(p.drew("NEW"));
+    CHECK(p.drew("2 EFFECTS"));
+    CHECK(p.drew("PLUGIN"));
+    CHECK_FALSE(p.drew("EXT"));       // the PLUGIN card needs no badge
+    CHECK_FALSE(p.drew("NO PLUG-INS")); // and with no plug-in host it has no caption
+    CHECK_FALSE(p.drew("TAPE ECHO"));
+    // It opens on NEW, the group of the slot's effect: NONE, then the NEW effects in list order.
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK(p.drew("NONE"));
+    CHECK(p.drew("PLATE REVERB"));
+    CHECK(p.drew("TAPE ECHO"));
+    CHECK_FALSE(p.drew("CHORUS"));
+    CHECK_FALSE(p.drew("EXT"));
+    CHECK(p.drew("NEW \xC2\xB7 FX1 \xC2\xB7 TRACK " + std::to_string(p.shell->state().selectedTrack)));
+    p.send({Kind::Turn, Control::Selector, -1}); // from the current (TAPE ECHO) to PLATE REVERB
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    const auto* chosen = p.last("fx.select");
+    REQUIRE(chosen != nullptr);
+    CHECK(chosen->a == 0);
+    CHECK(chosen->b == p.shell->state().trackScope());
+    CHECK(chosen->c == 2); // the index into the whole list
+    CHECK(p.shell->popupDepth() == 0);
+
+    // STOCK: NONE, CHORUS and DELAY, in STOCK's order; BACK returns to the groups with STOCK focused.
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    p.send({Kind::Turn, Control::Selector, -1}); // NEW → STOCK
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.drew("CHORUS"));
+    CHECK(p.drew("DELAY"));
+    CHECK(p.drawnAt("NONE") < p.drawnAt("CHORUS"));
+    CHECK(p.drawnAt("CHORUS") < p.drawnAt("DELAY"));
+    CHECK_FALSE(p.drew("TAPE ECHO"));
+    CHECK_FALSE(p.drew("PLATE REVERB"));
+    p.send({Kind::Press, Control::Back, 1});
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK(p.drew("NEW"));
+    CHECK_FALSE(p.drew("CHORUS"));
+    p.send({Kind::Press, Control::SelectorPush, 1}); // the focus stayed on STOCK
+    CHECK(p.drew("CHORUS"));
+    p.send({Kind::Turn, Control::Selector, 2}); // NONE (nothing in STOCK is current) → CHORUS → DELAY
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    chosen = p.last("fx.select");
+    REQUIRE(chosen != nullptr);
+    CHECK(chosen->c == 1); // DELAY's index in the whole list
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    p.send({Kind::Turn, Control::Selector, -1}); // NEW (TAPE ECHO is still current) → STOCK
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    p.send({Kind::Turn, Control::Selector, 1}); // NONE → CHORUS
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    chosen = p.last("fx.select");
+    REQUIRE(chosen != nullptr);
+    CHECK(chosen->c == 3); // CHORUS's
+    CHECK(p.count("fx.select") == 3);
+
+    // BACK in the groups closes SELECT FX; ✕ in a group's grid closes it too, without the groups.
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    p.send({Kind::Press, Control::Back, 1});
+    CHECK(p.shell->popupDepth() == 0);
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    p.send({Kind::Press, Control::SelectorPush, 1}); // NEW
+    REQUIRE(p.drew("TAPE ECHO"));
+    p.tap(1204, 76); // ✕
+    CHECK(p.shell->popupDepth() == 0);
+    CHECK_FALSE(p.drew("STOCK"));
+    CHECK(p.count("fx.select") == 3);
+}
+
+TEST_CASE("fx plugin panel: SELECT FX's NEW lists the EQs first, then A to Z; the BACK key at a group's foot returns "
+          "to the groups",
+          "[snapshot][fx][popup]")
+{
+    Panel p;
+    static constexpr gui::popups::FxChoice kInserts[] = {{"NONE", "none"},         {"TREMOLO", "tremolo"},
+                                                         {"CHORUS", "chorus", false, 0}, {"PARAM EQ", "parameq"},
+                                                         {"AUTO PAN", "autopan"},  {"CHANNEL EQ", "channeleq"},
+                                                         {"PLUGIN", "ext", true}};
+    gui::popups::FxSelectView grid{kInserts, {}, {}, {0, 0, 0, 0}};
+    p.views["fx.select"] = &grid;
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    CHECK_FALSE(p.drew("BACK")); // the groups have no parent
+    p.send({Kind::Turn, Control::Selector, 1}); // STOCK → NEW
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    CHECK(p.drawnAt("NONE") >= 0);
+    CHECK(p.drawnAt("NONE") < p.drawnAt("CHANNEL EQ"));
+    CHECK(p.drawnAt("CHANNEL EQ") < p.drawnAt("PARAM EQ"));
+    CHECK(p.drawnAt("PARAM EQ") < p.drawnAt("AUTO PAN"));
+    CHECK(p.drawnAt("AUTO PAN") < p.drawnAt("TREMOLO"));
+    CHECK(p.drew("BACK"));
+    p.send({Kind::Turn, Control::Selector, 1}); // NONE → CHANNEL EQ
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    const auto* chosen = p.last("fx.select");
+    REQUIRE(chosen != nullptr);
+    CHECK(chosen->c == 5); // CHANNEL EQ's index in the whole list
+    grid.current[0] = 5;
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    p.send({Kind::Press, Control::SelectorPush, 1}); // NEW, the current effect's group, on CHANNEL EQ
+    p.send({Kind::Turn, Control::Selector, 1});      // → PARAM EQ
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    chosen = p.last("fx.select");
+    REQUIRE(chosen != nullptr);
+    CHECK(chosen->c == 3);
+
+    // One page: the BACK key takes the page buttons' place, at the foot's right; a tap returns to the groups.
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    p.send({Kind::Press, Control::SelectorPush, 1}); // NEW
+    REQUIRE(p.drew("TREMOLO"));
+    p.tap(1148, 680);
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK_FALSE(p.drew("TREMOLO"));
+    CHECK(p.drew("STOCK"));
+    CHECK(p.count("fx.select") == 2); // BACK chose nothing
+    p.tap(1148, 680); // the same place in the groups is empty: nothing happens
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK(p.drew("STOCK"));
+}
+
+TEST_CASE("fx plugin panel: SELECT FX's PLUGIN opened while the scan runs: BACK returns to the groups",
+          "[snapshot][fx][plugin][popup]")
+{
+    Panel p;
+    static constexpr gui::popups::FxChoice kInserts[] = {
+        {"NONE", "none"}, {"CHORUS", "chorus", false, 0}, {"PLUGIN", "ext", true}};
+    gui::popups::FxSelectView grid{kInserts, {}, {}, {0, 0, 0, 0}};
+    gui::popups::FxPluginSelectView list;
+    list.scanning = true;
+    p.views["fx.select"] = &grid;
+    p.views["fx.pluginSelect"] = &list;
+    REQUIRE(p.shell->open("track.fx1"));
+    p.settle();
+    REQUIRE(p.shell->open("fx.select"));
+    p.settle();
+    CHECK(p.drew("SCANNING\xE2\x80\xA6")); // PLUGIN's caption while the scan runs
+    p.send({Kind::Turn, Control::Selector, 1}); // STOCK → PLUGIN
+    p.send({Kind::Press, Control::SelectorPush, 1});
+    REQUIRE(p.drew("SCANNING FOR PLUG-INS\xE2\x80\xA6"));
+    p.send({Kind::Press, Control::Back, 1});
+    CHECK(p.shell->popupDepth() == 1);
+    CHECK_FALSE(p.drew("SELECT EFFECT PLUGIN"));
+    CHECK(p.drew("STOCK"));
+    p.send({Kind::Press, Control::SelectorPush, 1}); // still on PLUGIN
+    CHECK(p.drew("SELECT EFFECT PLUGIN"));
+    p.shell->back(); // BACK through the shell (the navigator's) reaches the list's onBack too
+    CHECK(p.shell->popupDepth() == 1);
+    p.settle();
+    CHECK(p.drew("STOCK"));
+    // PLUGIN's caption follows the scan while the groups are shown.
+    static constexpr gui::popups::FxPluginChoice kOne[] = {{"test.mono", "Mono gain", "test"}};
+    list.scanning = false;
+    list.plugins = kOne;
+    p.settle();
+    CHECK(p.drew("1 PLUG-IN"));
+    CHECK_FALSE(p.drew("SCANNING\xE2\x80\xA6"));
+    list.plugins = {};
+    p.settle();
+    CHECK(p.drew("NO PLUG-INS"));
 }
 
 TEST_CASE("fx plugin panel: SELECT EFFECT PLUGIN opened while the scan runs lists the plug-ins once it has finished",
@@ -1035,9 +1247,10 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     fx1.target = "DEMO";
     p.settle();
 
-    // FX opens the slot's SELECT FX grid: no preset is listed or loaded, no browser.
+    // FX opens the slot's SELECT FX groups (CHORUS is under NEW in this list): no preset is listed or loaded, no
+    // browser.
     p.tapIn(key);
-    CHECK(p.drew("CHORUS"));
+    CHECK(p.drew("NEW"));
     CHECK(p.shell->popupDepth() == 1);
     CHECK(dynamic_cast<gui::PresetBrowser*>(p.shell->topPopup()) == nullptr);
     CHECK(fx1.calls.empty());

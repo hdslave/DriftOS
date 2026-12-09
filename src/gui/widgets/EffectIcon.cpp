@@ -113,6 +113,19 @@ constexpr IconPart kPingpong[] = {{K::Path, "M 3 3 V 21", {}, 0, 0, 0, 0, 0.4f},
                                   {K::Path, "M 5.5 4.5 L 18.5 9"},
                                   {K::Path, "M 18.5 9 L 5.5 13.5", {}, 0, 0, 0, 0, 0.65f},
                                   {K::Path, "M 5.5 13.5 L 18.5 18", {}, 0, 0, 0, 0, 0.35f}};
+// stock: SELECT FX's STOCK group (the instrument's own effects): the instrument's face, two knobs with their pointers
+// over two pads (bare rings in a box read as TAPE ECHO's reels)
+constexpr IconPart kStock[] = {{K::Path, "M 2.5 4.5 H 21.5 V 19.5 H 2.5 Z", {}, 0, 0, 0, 0, 0.5f},
+                               {K::Circle, {}, 8, 9.25f, 2.5f},
+                               {K::Circle, {}, 16, 9.25f, 2.5f},
+                               {K::Path, "M 8 9.25 L 6.6 7.85 M 16 9.25 L 17.4 7.85"},
+                               {K::Path, "M 5.5 13.5 H 10.5 V 17 H 5.5 Z M 13.5 13.5 H 18.5 V 17 H 13.5 Z"}};
+// new: SELECT FX's NEW group (the effects added since): a four-point spark and a smaller one
+constexpr IconPart kNew[] = {
+    {K::Path, "M 10 3 C 10 8.5 11.5 10 17 10 C 11.5 10 10 11.5 10 17 C 10 11.5 8.5 10 3 10 C 8.5 10 10 8.5 10 3 Z"},
+    {K::Path, "M 18.5 15 C 18.5 17.4 19.1 18 21.5 18 C 19.1 18 18.5 18.6 18.5 21 C 18.5 18.6 17.9 18 15.5 18 "
+              "C 17.9 18 18.5 17.4 18.5 15 Z",
+     {}, 0, 0, 0, 0, 0.6f}};
 // ext: any effect without its own drawing (P3 extensions, test effects)
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
@@ -145,6 +158,8 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"tapeecho", kTapeecho},
                               {"platereverb", kPlatereverb},
                               {"pingpong", kPingpong},
+                              {"stock", kStock},
+                              {"new", kNew},
                               {"ext", kExt}};
 
 // --- flattening into primitives

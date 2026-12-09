@@ -41,12 +41,22 @@ public:
     {
         refresh();
         sync();
+        if (e.control == hal::Control::Back && e.kind == hal::ControlEvent::Kind::Press)
+        {
+            back(); // closed before the list's onBack opens its parent (the nesting depth)
+            return true;
+        }
         const bool used = list_->handle(e, ctx);
         closed = closed || list_->closed;
         return used;
     }
     bool textKey(TextKey k) override
     {
+        if (k == TextKey::Escape)
+        {
+            back();
+            return true;
+        }
         const bool used = list_->textKey(k);
         closed = closed || list_->closed;
         return used;
@@ -61,6 +71,13 @@ public:
     {
         list_->cancel();
         closed = true;
+    }
+    void back() override // the list's onBack (SELECT FX's PLUGIN: back to the groups), as a plain list's
+    {
+        if (closed)
+            return;
+        closed = true;
+        list_->back();
     }
 
 private:

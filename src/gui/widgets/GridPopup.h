@@ -3,8 +3,9 @@
 // at y + 48 and the label at y + 112. Current entry = accent icon + label + 2 lpx accent outline + ✓; focus = accent
 // ring + corner triangle; unavailable entries are hidden (the next cells close up). Beyond 15 entries it pages (footer
 // pager). Opens on the current entry; turn moves (wrapping around the ends), SHIFT + turn jumps a row, push or one tap
-// chooses and closes; BACK cancels. Arrow keys move in 2-D (← → wrap). GridRequest::drawCell draws the icon and any
-// per-cell extras with the frame's palette (GridCell).
+// chooses and closes; BACK cancels, or returns to the parent a GridRequest::onBack opens, which a grid with a parent
+// also offers as a BACK key at its foot, left of the pager (in its place on a single page). Arrow keys move in 2-D
+// (← → wrap). GridRequest::drawCell draws the icon and any per-cell extras with the frame's palette (GridCell).
 #pragma once
 
 #include "gui/core/Popup.h"
@@ -20,6 +21,7 @@ public:
     void build(DrawList&, const UiContext&) const override;
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool textKey(TextKey) override;
+    void back() override;
 
     int focusedItem() const noexcept { return visible_.empty() ? -1 : visible_[static_cast<std::size_t>(focus_)]; }
     int page() const noexcept { return focus_ / kPerPage; }

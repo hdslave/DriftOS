@@ -1,7 +1,8 @@
 // EffectIcon (07-ui-design/components/visuals.md "Icons" — Effects, 48 lpx variants; "ModuleCard" thumbnails;
 // UID-400; UI-261): the effect icon family — NONE (⊘) and the twelve reference effects plus EXT for any effect
-// without its own drawing — as the app's own line drawings on the 24 lpx grid (round caps, no fills except where
-// noted). No vendor artwork: every icon is drawn from the spec's one-line description ("filter: low-pass curve" …).
+// without its own drawing, and SELECT FX's STOCK and NEW groups — as the app's own line drawings on the 24 lpx grid
+// (round caps, no fills except where noted). No vendor artwork: every icon is drawn from the spec's one-line
+// description ("filter: low-pass curve" …).
 //
 // v2: the drawing functions only; the TRACK MENU card thumbnail widget belongs to the screen that shows it.
 //

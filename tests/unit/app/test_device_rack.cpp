@@ -84,6 +84,12 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
             return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
         });
     };
+    const auto drawnAt = [&](std::string_view label) { // the text's place in the frame's commands, −1: not drawn
+        const auto& cmds = dl.commands();
+        const auto it = std::ranges::find_if(
+            cmds, [&](const auto& cmd) { return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label; });
+        return it == cmds.end() ? -1 : static_cast<int>(it - cmds.begin());
+    };
     for (auto label : {"TRACK", "SEND", "MASTER"})
         CHECK(drew(label));
     CHECK_FALSE(drew("SEND B"));
@@ -119,9 +125,25 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     tap(deviceX(added), 218);
     REQUIRE(shell.state().rackSlot == base::insertFxSlot(added));
     REQUIRE(shell.popupDepth() == 1);
-    tap(400, 200); // second entry in the actual effect picker
+    CHECK_FALSE(drew("BACK")); // the groups have no parent: ✕ closes them
+    tap(408, 200);             // NEW: NONE, the EQs, then A to Z, on two pages
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK(drawnAt("NONE") >= 0);
+    CHECK(drawnAt("NONE") < drawnAt("CHANNEL EQ"));
+    CHECK(drawnAt("CHANNEL EQ") < drawnAt("PARAM EQ"));
+    CHECK(drawnAt("PARAM EQ") < drawnAt("ANALOG FILTER CTRL"));
+    CHECK(drawnAt("ANALOG FILTER CTRL") < drawnAt("AUTO PAN"));
+    CHECK(drawnAt("AUTO PAN") < drawnAt("AUTO WAH"));
+    CHECK(drew("BACK"));
+    tap(892, 680); // the BACK key, left of the page buttons
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK_FALSE(drew("CHANNEL EQ"));
+    CHECK(drew("STOCK"));
+    tap(176, 200); // STOCK in the effect picker's groups
+    REQUIRE(shell.popupDepth() == 1);
+    tap(400, 200); // its second entry
     REQUIRE(shell.popupDepth() == 0);
-    REQUIRE(inserts[static_cast<std::size_t>(added)].type != EffectType::Off);
+    REQUIRE(inserts[static_cast<std::size_t>(added)].type == EffectType::Chorus); // STOCK's first effect
     CHECK(view()->trackOrder[static_cast<std::size_t>(added)] == base::insertFxSlot(added));
     const auto chain = view()->trackOrder;
     tap(810, 174); // MOVE > is greyed on the last device: it never moves into the empty places
@@ -214,8 +236,11 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     tap(450, 218); // third Send device
     REQUIRE(shell.state().rackSlot == FxSlot::Send3);
     REQUIRE(shell.popupDepth() == 1);
-    tap(400, 200);
-    CHECK_FALSE(gui::screens::fxIsNone(gui::screens::fxSlotOf(view(), FxSlot::Send3).effect));
+    tap(176, 200); // STOCK
+    REQUIRE(shell.popupDepth() == 1);
+    tap(176, 380); // its sixth entry, DELAY's place (NONE, CHORUS, FLANGER, 2 BAND EQ, MULTI MODE FILTER, DELAY)
+    REQUIRE(shell.popupDepth() == 0);
+    CHECK(gui::screens::fxSlotOf(view(), FxSlot::Send3).effect == "delayBus"); // a bus's own DELAY
     tap(450, 174);
     REQUIRE(shell.state().rackSlot == FxSlot::Master);
     CHECK_FALSE(drew("TRACK 01 SEND"));

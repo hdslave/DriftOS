@@ -19,6 +19,35 @@ constexpr std::string_view kInsertOrder[] = {"chorus",    "flanger",    "eq2",  
                                              "platereverb", "afsControl"};
 constexpr std::string_view kBusOrder[] = {"delayBus", "reverb", "chorus",     "flanger",    "eq2",
                                           "filter",   "lofi",   "compressor", "distortion", "phaser"};
+// SELECT FX's STOCK group, one list and order for every slot (EffectRegistryOrder.h).
+constexpr std::string_view kStockOrder[] = {"chorus", "flanger",    "eq2",        "filter", "delay", "reverb",
+                                            "lofi",   "distortion", "compressor", "phaser", "ducker"};
+constexpr std::size_t kReferenceInserts = 10; // the insert reference array, CHORUS … DUCKER; ours follow it
+static_assert(kInsertOrder[kReferenceInserts - 1] == "ducker" && kInsertOrder[kReferenceInserts] == "reverb");
+
+constexpr std::string_view stockId(std::string_view id) noexcept
+{
+    return id == "delayBus" ? std::string_view("delay") : id; // the bus DELAY takes the insert DELAY's place
+}
+
+constexpr bool inStock(std::string_view id) noexcept
+{
+    return std::find(std::begin(kStockOrder), std::end(kStockOrder), stockId(id)) != std::end(kStockOrder);
+}
+
+// STOCK is both reference arrays and nothing else.
+constexpr bool stockIsTheReferenceArrays() noexcept
+{
+    std::size_t listed = 0;
+    for (std::size_t i = 0; i < kReferenceInserts; ++i)
+        listed += inStock(kInsertOrder[i]) ? 1 : 0;
+    for (const auto id : kBusOrder)
+        if (! inStock(id))
+            return false;
+    return listed == kReferenceInserts && inStock("reverb") && std::size(kStockOrder) == kReferenceInserts + 1;
+}
+static_assert(stockIsTheReferenceArrays(), "STOCK = the insert reference array plus the bus array's REVERB");
+
 constexpr std::string_view kInsertPrefixes[] = {"fx1", "fx2", "fx3"};
 constexpr std::string_view kSendPrefixes[] = {"send"};
 constexpr std::string_view kMasterPrefixes[] = {"master"};
@@ -49,6 +78,17 @@ std::span<const std::string_view> referenceOrder(SlotKind kind) noexcept
     if (kind == SlotKind::Insert)
         return kInsertOrder;
     return kBusOrder;
+}
+
+std::span<const std::string_view> stockStyleIds() noexcept
+{
+    return kStockOrder;
+}
+
+int stockStyleRank(std::string_view id) noexcept
+{
+    const auto it = std::find(std::begin(kStockOrder), std::end(kStockOrder), stockId(id));
+    return it == std::end(kStockOrder) ? -1 : static_cast<int>(it - std::begin(kStockOrder));
 }
 
 std::span<const std::string_view> slotPrefixes(SlotKind kind) noexcept

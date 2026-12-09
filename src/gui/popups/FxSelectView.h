@@ -3,10 +3,12 @@
 // of the selected track holds in the current scene. The effect registry lives below the GUI (fx/), so the viewmodel
 // keeps this view ("fx.select") current; null: a list with NONE only.
 //
-// A choice is the command "fx.select": a = slot (FxSlot), b = the scope (UiState::trackScope of the selected track),
-// c = the index into the slot kind's list. A choice marked `picker` (PLUGIN) opens SELECT EFFECT PLUGIN instead
-// ("fx.pluginSelect": view FxPluginSelectView, its choice the command "fx.pluginSelect", same a and b, c = the index
-// into `plugins`, −1 = NONE: the slot goes Off).
+// SELECT FX opens on three groups: STOCK (NONE, then the choices with a `stock` place, in that order, the same in every
+// slot), NEW (NONE, then every other effect in list order) and PLUGIN (the choice marked `picker`); a group with
+// nothing to list is hidden. A choice is the command "fx.select": a = slot (FxSlot), b = the scope
+// (UiState::trackScope of the selected track), c = the index into the slot kind's list (not into the group's grid).
+// PLUGIN opens SELECT EFFECT PLUGIN instead ("fx.pluginSelect": view FxPluginSelectView, its choice the command
+// "fx.pluginSelect", same a and b, c = the index into `plugins`, −1 = NONE: the slot goes Off).
 #pragma once
 
 #include "base/FxSlot.h"
@@ -25,6 +27,7 @@ struct FxChoice
     std::string_view label; // the grid label (PanelHints::gridLabel, else the effect's name)
     std::string_view icon;  // the EffectIcon id ("chorus", "ext" …)
     bool picker = false;    // The EXT badge identifies the plug-in picker.
+    int stock = -1;         // its place in STOCK (fx::stockStyleRank, the same in every slot); −1: NEW
 };
 
 struct FxSelectView
