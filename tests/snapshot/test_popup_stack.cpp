@@ -320,6 +320,39 @@ TEST_CASE("popup stack: blocking progress holds navigation and step keys",
     progress->done();
 }
 
+TEST_CASE("popup stack: a popup whose panel runs into the knob strip hides the strip", "[gui][shell][popup]")
+{
+    // BPM/QUANTIZE's panel ends at 704, inside the strip (648–768): the strip's values showed below its lower edge,
+    // cut in half. A popup clear of the strip leaves it as it is.
+    Harness h;
+    h.frame();
+    REQUIRE(h.drewText("TRACK 1"));
+    REQUIRE(h.drewText("VOLUME"));
+    gui::ListRequest r;
+    r.title = "SHORT";
+    r.items = {{"A"}, {"B"}};
+    h.shell->showList(r);
+    h.frame();
+    REQUIRE(h.shell->topPopup()->bounds().bottom() <= gui::layout::stripY);
+    CHECK(h.drewText("TRACK 1"));
+    CHECK(h.drewText("VOLUME"));
+    h.press(Control::Back);
+    h.frame(1000);
+    h.frame(1000);
+    REQUIRE(h.shell->popupDepth() == 0);
+    REQUIRE(h.shell->open("bpmQuantize"));
+    h.frame();
+    REQUIRE(h.shell->topPopup()->bounds().bottom() > gui::layout::stripY + 8);
+    CHECK_FALSE(h.drewText("TRACK 1"));
+    CHECK_FALSE(h.drewText("VOLUME"));
+    h.press(Control::Back);
+    h.frame(); // closing: the panel fades out over a still hidden strip
+    CHECK_FALSE(h.drewText("VOLUME"));
+    h.frame(1000);
+    h.frame(1000);
+    CHECK(h.drewText("VOLUME"));
+}
+
 TEST_CASE("popup stack: popup bindings rebind the strip, nesting stops at two (UID-125, UID-914)", "[gui][shell][popup]")
 {
     static constexpr gui::PopupBinding bindings[] = {{0, "playback.pitch"}, {2, "track.pan"}};
@@ -327,6 +360,7 @@ TEST_CASE("popup stack: popup bindings rebind the strip, nesting stops at two (U
     h.popups.add({.kind = gui::PopupSpec::Kind::Modal, .id = "bpm.test", .title = "TEST", .bindings = bindings});
     REQUIRE(h.shell->open("bpm.test"));
     h.frame();
+    CHECK(h.drewText("PITCH")); // the panel runs into the strip, but the strip is the popup's own: it stays
     CHECK(h.shell->strip().model().columns[0].spec == h.values.spec("playback.pitch"));
     CHECK(h.shell->strip().model().columns[1].spec == nullptr);
     h.turn(hal::knob(3), 4);

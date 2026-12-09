@@ -291,6 +291,34 @@ TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[p
     CHECK(fx.values.get("midi.padAftertouchMode", fx.shell->state().trackScope()) == 2.0f);
 }
 
+TEST_CASE("track popups: EDIT is a list of actions, each label whole across the row", "[popups]")
+{
+    // Drawn with a value column it never fills, the label had half the row: "NORMALIZE …OLE SAMPLE".
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS})
+    {
+        CAPTURE(static_cast<int>(skin));
+        PopupFixture fx;
+        fx.shell->state().skin = skin;
+        REQUIRE(fx.shell->open("sampling.editList"));
+        fx.settle();
+        const auto b = fx.shell->topPopup()->bounds();
+        for (const std::string_view label : {"SAVE SELECTION", "NORMALIZE WHOLE SAMPLE", "REVERSE SELECTION"})
+        {
+            CAPTURE(label);
+            int drawn = 0;
+            for (const auto& c : fx.dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label)
+                {
+                    ++drawn;
+                    CHECK(c.rect.x + snapshot::measure(c.style, label) <= b.right() - 48); // clear of the ›
+                }
+            CHECK(drawn == 1);
+        }
+        for (const auto& c : fx.dl.commands()) // no column divider
+            CHECK_FALSE((c.op == gui::DrawCmd::Op::Fill && c.rect.w == 1 && c.rect.x == b.x + b.w / 2 - 0.5f));
+    }
+}
+
 TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the command id", "[popups]")
 {
     PopupFixture fx;

@@ -180,6 +180,30 @@ TEST_CASE("source popup: an unplugged interface keeps its channels and marks the
     CHECK(fx.source() == pp::usbMonoCode(9));
 }
 
+TEST_CASE("source popup: a long interface name steps down a size before it is shortened", "[gui][popup][source]")
+{
+    // At the title size USB AUDIO INTERFACE read "USB AUDI…NTERFACE" on its tile.
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS})
+    {
+        CAPTURE(static_cast<int>(skin));
+        SourceFixture fx;
+        fx.shell->state().skin = skin;
+        fx.inputs.interfaceName = "USB AUDIO INTERFACE";
+        fx.inputs.state = pp::InputSourcesView::State::NotConnected;
+        REQUIRE(fx.shell->open(pp::kSourcePopup));
+        fx.settle();
+        const auto b = fx.shell->topPopup()->bounds();
+        int drawn = 0;
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "USB AUDIO INTERFACE" && c.rect.x < b.x + 304)
+            {
+                ++drawn;
+                CHECK(c.rect.x + snapshot::measure(c.style, "USB AUDIO INTERFACE") <= b.x + 304 - 32);
+            }
+        CHECK(drawn == 1);
+    }
+}
+
 TEST_CASE("source popup: no interface chosen says where to choose one", "[gui][popup][source]")
 {
     SourceFixture fx;

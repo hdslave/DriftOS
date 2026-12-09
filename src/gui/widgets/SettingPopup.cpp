@@ -217,6 +217,10 @@ void SettingPopup::build(DrawList& dl, const UiContext& ctx) const
     draw::panel(dl, p, b);
     draw::titleBand(dl, p, b, L::popupTitleH, req_.title, false, true, false);
     const float half = b.w / 2;
+    // A popup of actions only (EDIT) has no values: one column, as a list, so a long label keeps the row's width
+    // (NORMALIZE WHOLE SAMPLE) instead of being shortened beside an empty value cell. The focused row shows its ›.
+    const bool actionsOnly =
+        std::all_of(req_.rows.begin(), req_.rows.end(), [](const SettingRow& r) { return r.action; });
     char buf[32];
     for (int i = 0; i < static_cast<int>(req_.rows.size()); ++i)
     {
@@ -228,6 +232,12 @@ void SettingPopup::build(DrawList& dl, const UiContext& ctx) const
         m.zebra = i;
         m.focused = f;
         m.disabled = r.disabled;
+        if (actionsOnly)
+        {
+            m.opens = f;
+            ListRow::draw(dl, ctx, rr, m);
+            continue;
+        }
         m.valueX = half + tk::space[5];
         if (! f)
             m.value = valueText(r, buf, sizeof buf);

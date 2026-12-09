@@ -803,7 +803,18 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                                : ctx;
     statusRow_.build(dl, headerCtx);
     contextBar_.build(dl, headerCtx);
-    const bool covered = std::any_of(stack_.begin(), stack_.end(), [](const auto& p) { return p->coversStrip(); });
+    // A popup that covers the knob strip, or whose panel runs into it, hides the strip. Otherwise the strip's
+    // captions and values show below the panel's lower edge, cut in half (SELECT FX, PRESETS, BPM/QUANTIZE). A popup
+    // that binds the strip to its own columns (UID-125) keeps it.
+    const auto overlapsStrip = [](const std::unique_ptr<PopupWidget>& p)
+    {
+        if (p->coversStrip())
+            return true;
+        const auto b = p->bounds();
+        return p->bindings().empty() && b.w > 0 && b.bottom() > L::stripY + 8;
+    };
+    const bool covered = std::any_of(stack_.begin(), stack_.end(), overlapsStrip) ||
+                         std::any_of(closing_.begin(), closing_.end(), overlapsStrip);
     if (! covered)
         strip_.build(dl, ctx);
     buildPopups(dl, base, ctx, nowMs);
