@@ -70,7 +70,8 @@ void SampleInstrument::attach(mod::AmpEnvelopeBank* bank, int lane) noexcept
 
 void SampleInstrument::fadeBeforeZeroLock(int frame, const notes::LockSet* locks) noexcept
 {
-    if (bank_ == nullptr || ! bank_->stockZeroLock(lane_) || base_.bypass ||
+    // A frozen track's print already holds what its steps do: the fade is for the sample a step would start.
+    if (base_.printed || bank_ == nullptr || ! bank_->stockZeroLock(lane_) || base_.bypass ||
         (! voice_.mainActive() && ! hasPendingStarts()))
         return;
     float value = 0.0f;
@@ -366,8 +367,9 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
                               static_cast<std::int8_t>(slice)};
             const bool idle =
                 (! voice_.mainActive() || bank_->stage(lane_) == mod::AmpEnvStage::Idle) && ! voice_.deferred() && numStarts_ == 0;
-            if (pending_.frame >= 0 ||
-                (bank_->params(lane_).stockTiming && idle && voice_.hasSampleForStarts() && ! params.bypass))
+            // A frozen track's pad starts at once: a print start (a downbeat) just after it must not come first.
+            if (pending_.frame >= 0 || (bank_->params(lane_).stockTiming && idle && voice_.hasSampleForStarts() &&
+                                        ! params.bypass && ! base_.printed))
             {
                 // A replacement hit still starts from silence, so it gets its own lead-in.
                 pending_.frame = frame + onsetFrames_;

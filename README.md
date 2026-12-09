@@ -939,9 +939,10 @@ Freeze follows the current BAR MODE. In 4 BARS it records up to 64 steps and kee
 project. To include those steps in the recording, unfreeze the track, select 8 BARS and freeze it again.
 
 A frozen track stays as it is until UNFREEZE. Edits to its notes or to SWING do not change what it plays, and the
-controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and the
-MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. Copying or swapping patterns
-in a scene moves their loops with them, and deleting a pattern silences its loop.
+controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and
+the MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. MIDI IN and the
+touch strip's SCRATCH leave it alone until UNFREEZE. Copying or swapping patterns in a scene, or copying the track,
+moves their loops with them, and deleting a pattern silences its loop.
 
 Compared with the live plug-in, a frozen track that starts from the top, or switches pattern mid-pass, carries the
 tails of the last pass. STOP fades it out over 2 ms without release tails. A STOP STEPS mute or a choke silences the
@@ -951,9 +952,12 @@ The recordings are kept in the project's `frozen/` folder. If one is missing, th
 **DETACH** looks for it again and, if it is still missing, unfreezes the track to its live plug-in; FREEZE records it
 again.
 
-Builds without FREEZE (hdslaveOS-SP16 0.0.1 and 0.0.2, freesp16 0.2.0 and 0.2.1) load a frozen track unfrozen,
-its plug-in playing live. A SAVE there keeps the recording. A SAVE AS there leaves it behind, so the copy opens here
-as MISSING WAV. Edits made there to a frozen track are not heard here until UNFREEZE.
+Builds without FREEZE load a frozen track unfrozen, its plug-in playing live. In DriftOS 0.0.4-alpha, and in
+hdslaveOS-SP16 0.0.3 while no pattern has steps past bar 4, a SAVE keeps the recording and a SAVE AS leaves it behind,
+so the copy opens here as MISSING WAV. Edits made there to a frozen track are not heard here until UNFREEZE, except
+SELECT PLUGIN: it drops the freeze, and the track opens here live with its new plug-in. Older builds (hdslaveOS-SP16
+0.0.1 and 0.0.2, freesp16 0.2.0 and 0.2.1), and 0.0.3 once a pattern has steps past bar 4, open a project saved here
+read-only.
 
 ## Run on the Linux desktop
 

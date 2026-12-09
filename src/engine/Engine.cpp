@@ -885,7 +885,6 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
-    sources_.chaseThaws(ctx_.playing);
     if (ctx_.playing)
         for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
         {
@@ -894,6 +893,7 @@ std::uint16_t Engine::stepProducers() noexcept
                 sequencer_.sampleArrived(tm.scene, t);
         }
     stepMidiFxBegin();
+    sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sequencer_.collect(ctx_, b.timing, router_);
     for (const auto& print : sequencer_.printStarts())
         if (sources_.type(print.track) == notes::TrackType::Sample)
@@ -1074,7 +1074,9 @@ void Engine::stepTracks() noexcept
     for (int t = 0; t < kTracks; ++t)
     {
         auto& src = sources_.sample(t);
-        const bool scratch = (scratchTargets & (1u << t)) != 0;
+        // SCRATCH leaves a frozen track's print, which follows the transport, as it leaves the PLUGIN track it stands
+        // for.
+        const bool scratch = (scratchTargets & (1u << t)) != 0 && ! playback_.at(scene, t).printed;
         if (scratch || src.voice().scratchEngaged())
             src.voice().setScratch(scratch, scratchPos, scratchContact, scratchHold, scratchDirect);
         src.voice().setTempo(ctx_.bpm, src.playbackTempo(stretch_.sampleTempo(scene, t)));

@@ -86,13 +86,16 @@ void SourceBank::chaseThaws(bool playing) noexcept
             h.count = 0;
         if (h.thawing && types_[idx(t)] == notes::TrackType::Plugin && instruments_[idx(t)])
         {
-            for (int i = 0; i < h.count; ++i)
-            {
-                // Route through live note ownership so the original trigger's Off ends the whole chord.
-                auto& on = h.notes[i];
-                on.event.track = static_cast<std::uint8_t>(t); // the tracks may have exchanged places
-                playPlugin(on.event, *instruments_[idx(t)], &on.play);
-            }
+            // Route through live note ownership so the original trigger's Off ends the whole chord, on the lane the
+            // track has now (exchangeTracks moves the record, not the notes in it). A track whose notes go through
+            // MIDI FX gets them from its chain, which plays nothing held across the thaw.
+            if (((divert_ >> t) & 1u) == 0)
+                for (int i = 0; i < h.count; ++i)
+                {
+                    auto& on = h.notes[i];
+                    on.event.track = static_cast<std::uint8_t>(t);
+                    playPlugin(on.event, *instruments_[idx(t)], &on.play);
+                }
             h.thawing = false;
         }
     }

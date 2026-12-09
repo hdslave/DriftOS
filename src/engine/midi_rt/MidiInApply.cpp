@@ -45,7 +45,12 @@ bool MidiStage::trackIs(int track, bool sampleOnly) const noexcept
 {
     if (engine_ == nullptr)
         return true;
-    const auto type = engine_->router().settings(engine_->router().scene(), track).type;
+    const int scene = engine_->router().scene();
+    // A frozen PLUGIN track plays its print as a SAMPLE track, but MIDI IN leaves it alone: its channel stays the
+    // plug-in's (pluginInput), and the plug-in hears nothing until UNFREEZE.
+    if (engine_->playback(scene, track).printed)
+        return false;
+    const auto type = engine_->router().settings(scene, track).type;
     return type == model::TrackType::Sample || (! sampleOnly && type == model::TrackType::Thru);
 }
 
@@ -418,7 +423,16 @@ bool MidiStage::pluginInput(const MidiInEvent& e, int frame) noexcept
     bool mapped = false;
     for (int t = 0; t < base::kTracks; ++t)
     {
-        if (inChannel(t) != msg.channel + 1 || router.settings(router.scene(), t).type != model::TrackType::Plugin)
+        if (inChannel(t) != msg.channel + 1)
+            continue;
+        if (engine_->playback(router.scene(), t).printed)
+        {
+            // A frozen PLUGIN track: its channel stays the plug-in's keyboard (no pad triggers, no scene / pattern
+            // select), and nothing on it reaches the plug-in until UNFREEZE.
+            mapped = true;
+            continue;
+        }
+        if (router.settings(router.scene(), t).type != model::TrackType::Plugin)
             continue;
         mapped = true;
         msg.track = static_cast<std::uint8_t>(t);

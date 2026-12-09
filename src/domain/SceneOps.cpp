@@ -1254,7 +1254,11 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
         const auto& old = destination.tracks[at(t)];
         auto next = std::make_unique<Track>(tracks_[at(i)]);
         if (! sequences)
+        {
             next->motion = old.motion; // the lanes belong to the patterns
+            if (*next == old)
+                continue; // the track onto itself: a frozen one's print stays as it is until UNFREEZE
+        }
         if (next->isFrozen())
         {
             auto& clip = *next->plugin.frozen;

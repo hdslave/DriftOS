@@ -17,9 +17,10 @@
 // (SAVE AS, a rename, SAVE TO USB); reads fall back to the bundle's store for a state not adopted yet.
 // A user SAVE (attach(): the Document's hooks) writes the changed states first (saveFor), with the knob turns still
 // queued for the audio thread in them (Instance::saveSettledState), and the save then rebuilds the bundle's plugins/
-// from exactly the states the saved project names (companions()): a bundle never holds a state nothing names, and
-// the states a session goes through while a plug-in is edited stay out of it. A project replaced (OPEN, CREATE NEW)
-// before the next frame: a save writes none of its states, and the next frame mounts every slot of the new one afresh.
+// from exactly the states the saved project names (companions()): a bundle never holds a state nothing names (a scene
+// chunk the save carries unread may name some: services/store SaveOptions::unreadScenes), and the states a session
+// goes through while a plug-in is edited stay out of it. A project replaced (OPEN, CREATE NEW) before the next frame:
+// a save writes none of its states, and the next frame mounts every slot of the new one afresh.
 //
 // PRESETS (app/PluginPresets over presetSlot()): a preset loaded on a track replaces its instance with the fresh one
 // it was tried on and makes the project name the new state and preset (Track::plugin.preset) as one undo step, the
@@ -151,7 +152,8 @@ public:
                                bool history = false, int alsoActive = 0);
     // What the last check of instruments to bring back (Unfreeze, its undo or redo) could not restore ("" = none).
     const std::string& thawWarning() const noexcept { return thawWarning_; }
-    // +1 each time the bus checks instruments to bring back: whether lastError() / thawWarning() are about the last edit.
+    // +1 each time the bus checks instruments to bring back: whether lastError() / thawWarning() are about the last
+    // edit.
     std::uint32_t instrumentChecks() const noexcept { return instrumentChecks_; }
     // Told what that check says, whichever way the edit came (a view, UNDO / REDO, a controller's keys, a paste): why
     // it refused the edit, or what the edit it let through did not restore. UI thread, as the bus.

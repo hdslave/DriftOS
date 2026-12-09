@@ -218,7 +218,7 @@ private:
     void controlChange(int ch, int cc, int value, int frame) noexcept;
     void applyCc(int scene, int track, int cc, int value) noexcept;
     void select(int scene, int pattern) noexcept;
-    bool trackIs(int track, bool sampleOnly) const noexcept; // SAMPLE (and THRU unless sampleOnly)
+    bool trackIs(int track, bool sampleOnly) const noexcept; // SAMPLE (and THRU unless sampleOnly), not frozen
     void event(int kind, int track, int scene, int value, float amount) noexcept;
     // MidiOutGen.cpp
     void sendMixer(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept;

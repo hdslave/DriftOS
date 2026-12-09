@@ -109,7 +109,8 @@ private:
     };
     static std::size_t idx(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }
 
-    // Only note data is retained. Lock pointers belong to one installed pattern.
+    // Only note data is retained. Lock pointers belong to one installed pattern: each note's keys (its step's NOTE and
+    // PITCH locks) are worked out as it starts.
     struct HeldPrint
     {
         struct Trigger

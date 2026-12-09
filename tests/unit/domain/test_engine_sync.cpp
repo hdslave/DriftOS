@@ -7,6 +7,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
 #include "domain/MuteMemory.h"
+#include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
 #include "domain/PluginState.h"
 #include "edit/Commands.h"
@@ -15,11 +16,14 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/ChainPlan.h"
 #include "base/Limits.h"
+#include "engine/sources/InstrumentSource.h"
 #include "model/Project.h"
+#include "params/MidiFx.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <optional>
@@ -52,6 +56,53 @@ void runBlocks(Engine& e, int blocks)
 }
 
 base::Scope trackScope(int s, int t) { return base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t}); }
+
+// A PLUGIN track's instrument that records the notes reaching it, each at its frame of the engine's run.
+class Played final : public engine::sources::InstrumentSource
+{
+public:
+    struct Note
+    {
+        std::uint64_t at;
+        engine::notes::NoteEvent e;
+    };
+    explicit Played(const Engine& e) : e_(e) { notes.reserve(256); } // push() runs on the audio thread: no allocation
+    void push(const engine::notes::NoteEvent& e) noexcept override
+    {
+        notes.push_back({e_.blocks() * engine::kBlockFrames + e.frame, e});
+    }
+    void allNotesOff(int) noexcept override {}
+    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool sounding() const noexcept override { return false; }
+    std::vector<int> keys() const
+    {
+        std::vector<int> k;
+        for (const auto& n : notes)
+            if (n.e.kind == engine::notes::NoteKind::On)
+                k.push_back(n.e.semitones);
+        std::sort(k.begin(), k.end());
+        return k;
+    }
+    // Every note started has its Off, later than its start.
+    bool allEnded() const
+    {
+        return std::all_of(notes.begin(), notes.end(),
+                           [&](const Note& on)
+                           {
+                               return on.e.kind != engine::notes::NoteKind::On ||
+                                      std::any_of(notes.begin(), notes.end(),
+                                                  [&](const Note& off)
+                                                  {
+                                                      return off.e.kind == engine::notes::NoteKind::Off &&
+                                                             off.e.noteId == on.e.noteId && off.at > on.at;
+                                                  });
+                           });
+    }
+    std::vector<Note> notes;
+
+private:
+    const Engine& e_;
+};
 
 struct Rig
 {
@@ -465,4 +516,90 @@ TEST_CASE("domain.sync: a frozen track's PITCH, TRIG and ENV BYPASS stay as its 
     CHECK(r.engine->playback(0, kFrozen).pitchCents == Catch::Approx(700.0f));
     CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::Gate);
     CHECK_FALSE(r.engine->envelope(0, kFrozen).bypass);
+}
+
+TEST_CASE("domain.sync: a note held at UNFREEZE goes on in the plug-in with its step's keys, as a live track's, until "
+          "its Off",
+          "[domain][pluginfreeze]")
+{
+    constexpr int kFrozen = 4, kLive = 5, kOther = 6;
+    enum class Case
+    {
+        Locks,
+        Half,
+        Exchanged,
+        MidiFx
+    };
+    auto c = Case::Locks;
+    SECTION("its NOTE, NOTE2 and PITCH locks") { c = Case::Locks; }
+    SECTION("a HALF trig") { c = Case::Half; }
+    SECTION("a track exchanged while frozen") { c = Case::Exchanged; }
+    SECTION("through MIDI FX: the chain plays the track's notes; none starts and ends at once") { c = Case::MidiFx; }
+    Rig r;
+    auto p = model::newProject();
+    auto& sc = p->scenes[0];
+    sc.patterns[0].length = 16;
+    for (const int t : {kFrozen, kLive})
+    {
+        auto& track = sc.tracks[static_cast<std::size_t>(t)];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = "test.synth";
+        track.midi.length = 8; // the step's note lasts a second at 120 BPM
+        auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][0];
+        cell.trig = c == Case::Half ? model::Trig::Half : model::Trig::Full;
+        cell.velocity = 100;
+        const auto lock = [&](model::LockSlot slot, double v)
+        { sc.patterns[0].setLock({.step = 0, .track = static_cast<std::uint8_t>(t), .slot = slot, .value = v}); };
+        lock(model::LockSlot::MidiNote, 67);
+        lock(model::LockSlot::Note2, 4);
+        lock(model::LockSlot::Pitch, 2);
+        if (c == Case::MidiFx)
+        {
+            auto& slot = track.midiFx[0];
+            slot.type = static_cast<int>(params::midifx::Type::Pitch);
+            const auto d = params::midifx::defaults(params::midifx::Type::Pitch);
+            std::copy(d.begin(), d.end(), slot.values.begin());
+        }
+    }
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    sc.tracks[kFrozen].plugin.frozen = loop;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    Played frozen(*r.engine), live(*r.engine);
+    r.engine->setInstrument(0, kFrozen, &frozen);
+    r.engine->setInstrument(0, kLive, &live);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    const auto seconds = [&](double s)
+    { r.settle(static_cast<int>(std::ceil(s * base::kEngineRate / engine::kBlockFrames))); };
+    seconds(0.25); // into the note
+    int at = kFrozen;
+    if (c == Case::Exchanged)
+    {
+        REQUIRE(r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kFrozen, kOther)));
+        r.settle(2);
+        at = kOther;
+    }
+    REQUIRE(r.engine->playback(0, at).printed);
+    REQUIRE(frozen.notes.empty()); // frozen: the plug-in hears nothing
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, at, std::nullopt)));
+    seconds(1.25); // past the note's Off, before the pattern's next pass
+    REQUIRE_FALSE(r.engine->playback(0, at).printed);
+    CHECK(frozen.allEnded());
+    CHECK(live.allEnded());
+    if (c == Case::MidiFx)
+    {
+        for (const auto& on : frozen.notes)
+            for (const auto& off : frozen.notes)
+                CHECK_FALSE((on.e.kind == engine::notes::NoteKind::On && off.e.kind == engine::notes::NoteKind::Off &&
+                             on.e.noteId == off.e.noteId && on.at == off.at));
+        return;
+    }
+    const auto keys = live.keys();
+    REQUIRE(keys.size() == 2);
+    CHECK(keys != std::vector<int> {0, 0}); // the locks give the step its keys
+    CHECK(frozen.keys() == keys);
 }

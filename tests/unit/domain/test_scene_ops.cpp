@@ -755,6 +755,105 @@ TEST_CASE("scenes: a scene pasted over a frozen track checks the instrument it b
     CHECK(checks.empty());
 }
 
+TEST_CASE("scenes: every track pasted at once (track -1) keeps a frozen track frozen, each pattern on its part of the "
+          "print",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    constexpr int kSynth = 3;
+    auto& s = p->scenes[0];
+    s.tracks[kSynth].type = model::TrackType::Plugin;
+    s.tracks[kSynth].plugin.id = "test.synth";
+    s.patterns[0].length = 16;
+    s.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
+    s.patterns[0].cells[0][4].trig = model::Trig::Full; // a SAMPLE track's step, pasted with it
+    model::FrozenLoop clip;
+    for (int pat = 0; pat < base::kPatterns; ++pat)
+    {
+        const auto at = static_cast<std::size_t>(pat);
+        auto signature = printSignature(s, pat, kSynth, p->settings.swing);
+        const auto same = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                       [&](const auto& phrase) { return phrase.signature == signature; });
+        clip.start[at] = same != clip.phrases.end() ? same->start : 100 * static_cast<int>(clip.phrases.size());
+        clip.length[at] = 100;
+        if (same == clip.phrases.end())
+            clip.phrases.push_back({std::move(signature), clip.start[at], clip.length[at]});
+    }
+    REQUIRE(clip.phrases.size() == 2);
+    s.tracks[kSynth].plugin.frozen = clip;
+    p->scenes[1].patterns[2].cells[kSynth][0].trig = model::Trig::Full; // its pattern 3 plays pattern 1's notes
+    edit::CommandBus bus(std::move(p));
+    int checks = 0;
+    bus.setInstrumentCheck(
+        [&](const edit::InstrumentTracks&)
+        {
+            ++checks;
+            return true;
+        });
+    Clipboard cb;
+    // With the sequences: each pattern its own recording, as in the source.
+    REQUIRE(cb.copyTrack(bus.project(), 0, -1, true));
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 1, -1, true)));
+    {
+        const auto& sc = bus.project().scenes[1];
+        REQUIRE(sc.tracks[kSynth].isFrozen());
+        CHECK(sc.tracks[kSynth].plugin.frozen->start == clip.start);
+        CHECK(sc.patterns[0].cells[0][4].trig == model::Trig::Full);
+        CHECK(sc.patterns[2].cells[kSynth][0].trig == model::Trig::Off);
+    }
+    REQUIRE(bus.undo());
+    CHECK_FALSE(bus.project().scenes[1].tracks[kSynth].isFrozen());
+    CHECK(bus.project().scenes[1].patterns[2].cells[kSynth][0].trig == model::Trig::Full);
+    // Without them the destination's notes stay: its pattern 3 takes the part recorded from pattern 1's notes, its
+    // empty pattern 1 the empty patterns' part.
+    REQUIRE(cb.copyTrack(bus.project(), 0, -1, false));
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 1, -1, false)));
+    const auto& kept = bus.project().scenes[1].tracks[kSynth];
+    REQUIRE(kept.isFrozen());
+    CHECK(kept.plugin.frozen->start[2] == clip.start[0]);
+    CHECK(kept.plugin.frozen->start[0] == clip.start[1]);
+    CHECK(checks == 0);
+}
+
+TEST_CASE("scenes: a frozen track pasted onto itself without its sequence is no edit: its print stays as it is until "
+          "UNFREEZE",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    constexpr int kSynth = 3;
+    auto& s = p->scenes[0];
+    s.tracks[kSynth].type = model::TrackType::Plugin;
+    s.tracks[kSynth].plugin.id = "test.synth";
+    s.patterns[0].length = 16;
+    s.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
+    model::FrozenLoop clip;
+    for (int pat = 0; pat < base::kPatterns; ++pat)
+    {
+        const auto at = static_cast<std::size_t>(pat);
+        auto signature = printSignature(s, pat, kSynth, p->settings.swing);
+        const auto same = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                       [&](const auto& phrase) { return phrase.signature == signature; });
+        clip.start[at] = same != clip.phrases.end() ? same->start : 100 * static_cast<int>(clip.phrases.size());
+        clip.length[at] = 100;
+        if (same == clip.phrases.end())
+            clip.phrases.push_back({std::move(signature), clip.start[at], clip.length[at]});
+    }
+    REQUIRE(clip.phrases.size() == 2);
+    s.tracks[kSynth].plugin.frozen = clip;
+    // Edited since the Freeze: pattern 3 now plays pattern 1's notes, and the print still plays its own part there.
+    s.patterns[2].cells[kSynth][0].trig = model::Trig::Full;
+    edit::CommandBus bus(std::move(p));
+    Clipboard cb;
+    REQUIRE(cb.copyTrack(bus.project(), 0, kSynth, true));
+    CHECK(cb.pasteTrack(bus.project(), 0, kSynth, false) == nullptr);
+    REQUIRE(cb.copyTrack(bus.project(), 0, -1, true));
+    CHECK(cb.pasteTrack(bus.project(), 0, -1, false) == nullptr);
+    CHECK(bus.project().scenes[0].tracks[kSynth].plugin.frozen->start == clip.start);
+    // Onto another scene it is an edit: there each pattern takes the part recorded from its notes.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 1, -1, false)));
+    CHECK(bus.project().scenes[1].tracks[kSynth].isFrozen());
+}
+
 TEST_CASE("scenes: a frozen track pasted with its sequence stays frozen: each pattern takes the part of the print its "
           "notes were recorded from, else keeps the one the track played",
           "[pluginfreeze]")

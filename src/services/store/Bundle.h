@@ -90,7 +90,8 @@ struct SaveOptions
     // SAVE AS replaces samples and import files. An empty source means the project has never been saved.
     std::optional<std::filesystem::path> copyAssetsFrom {};
     // Folders of the bundle a save rebuilds (plugins/: the states the project names, app/PluginHost): each one holds
-    // exactly its files afterwards, linked or copied from where they are; nothing else of it is carried over.
+    // exactly its files afterwards, linked or copied from where they are; nothing else of it is carried over, unless
+    // the save carries an unread scene chunk (unreadScenes).
     std::vector<Folder> folders {};
     // A new bundle made from another app's (services/universal's import): every file of that bundle but its manifest
     // and the chunks this save writes is staged as an independent copy, never a link (a link in it is not followed).
@@ -99,7 +100,8 @@ struct SaveOptions
     // or copyAssetsFrom): the autosave copy a restore of unsaved changes came from.
     std::vector<std::filesystem::path> recordingsFrom {};
     // Scenes whose chunk in the bundle the project was not read from whole (OpenedProject::unreadScenes). While a save
-    // carries such a chunk as it is, it may name recordings the project does not: the save keeps every recording.
+    // carries such a chunk as it is, it may name recordings and plug-in states the project does not: the save keeps
+    // every recording, and every file of the folders it rebuilds.
     std::bitset<base::kScenes> unreadScenes {};
 };
 

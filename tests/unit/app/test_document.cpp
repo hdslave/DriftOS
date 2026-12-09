@@ -475,6 +475,73 @@ TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the
     CHECK_FALSE(fs::exists(wav(1)));
 }
 
+TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the plug-in states that scene names",
+          "[app][document]")
+{
+    const auto dir = scratch("plugins-unread");
+    const auto session = dir / "session";
+    fs::create_directories(session);
+    const std::array<std::string, 2> states {"one.clapstate", "two.clapstate"};
+    for (const auto& f : states)
+        std::ofstream(session / f) << f;
+    // As app/PluginHost's hook: every state the project names, from the bundle when it holds it, else the session.
+    const auto companions = [&](const model::Project& p, const fs::path& openBundle)
+    {
+        services::store::Folder folder {"plugins", {}};
+        for (const auto& scene : p.scenes)
+            for (const auto& track : scene.tracks)
+                if (const auto& id = track.plugin.state; ! id.empty())
+                {
+                    const auto saved = openBundle / "plugins" / id;
+                    folder.files.emplace_back(id, ! openBundle.empty() && fs::exists(saved) ? saved : session / id);
+                }
+        return folder;
+    };
+    const auto bundle = dir / "Projects" / "Song.sixteen";
+    {
+        auto p = model::newProject();
+        for (std::size_t s = 0; s < states.size(); ++s)
+        {
+            auto& t = p->scenes[s].tracks[0];
+            t.type = model::TrackType::Plugin;
+            t.plugin.id = "test.synth.clap";
+            t.plugin.state = states[s];
+        }
+        services::store::SaveOptions options;
+        options.folders.push_back(companions(*p, {}));
+        REQUIRE(services::store::saveBundle(*p, bundle, options));
+    }
+    const auto state = [&](std::size_t s) { return bundle / "plugins" / states[s]; };
+    REQUIRE(fs::is_regular_file(state(1)));
+    // Scene 2's chunk becomes unreadable at its manifest size (a bad sector): the project holds its defaults.
+    const auto chunk = bundle / "scene-02.cbor";
+    const auto size = fs::file_size(chunk);
+    std::ofstream(chunk, std::ios::binary | std::ios::trunc) << std::string(size, '\xff');
+    app::Document d(config(dir, false));
+    d.start(0);
+    d.setCompanions(companions);
+    REQUIRE(d.open(bundle).ok());
+    REQUIRE(d.bus().project().scenes[1].tracks[0].plugin.state.empty());
+    const auto volume = [&](int scene)
+    {
+        d.bus().execute(std::make_unique<edit::SetParam>(
+            ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {3}), 50.0));
+    };
+    // An edit of scene 1 alone: the SAVE carries scene 2's chunk as it is, and the state it names.
+    volume(0);
+    REQUIRE(d.save().ok());
+    CHECK(fs::file_size(chunk) == size);
+    CHECK(fs::is_regular_file(state(0)));
+    CHECK(fs::is_regular_file(state(1)));
+    // An edit of scene 2 writes it from the project: what the old chunk named goes.
+    volume(1);
+    REQUIRE(d.save().ok());
+    CHECK(fs::file_size(chunk) != size);
+    CHECK(fs::is_regular_file(state(0)));
+    CHECK_FALSE(fs::exists(state(1)));
+    d.setCompanions({});
+}
+
 TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[app][document]")
 {
     const auto dir = scratch("failed-save-recovery");
@@ -531,6 +598,67 @@ TEST_CASE("document: a failed save or create keeps the open project's contents a
     CHECK(d.bundle() == dest);
     CHECK_FALSE(d.bus().dirty());
     CHECK_FALSE(d.bus().canUndo());
+}
+
+TEST_CASE("document: CREATE NEW forgets the restored copy and the unread scenes of the project open before",
+          "[app][document]")
+{
+    const auto dir = scratch("create-forgets");
+    struct Root
+    {
+        ~Root() { services::store::freeze::setWorkingRoot({}); }
+    } root;
+    services::store::freeze::setWorkingRoot(dir / "work");
+    SECTION("the autosave copy a restore came from")
+    {
+        {
+            app::Document d(config(dir));
+            d.start(0);
+            REQUIRE(d.save().ok());
+            setTempo(d, 140);
+            d.shutdown(); // unsaved: the next start restores them from the autosave copy
+        }
+        app::Document d(config(dir));
+        d.start(0);
+        const auto copy = d.autosaveCopy();
+        REQUIRE(tempo(d) == 140);
+        REQUIRE(d.create(d.projectsDir() / "Fresh.sixteen"));
+        CHECK(d.autosaveCopy() != copy);
+    }
+    SECTION("a scene chunk the open project was not read from: the new project's recordings go when unfrozen")
+    {
+        const auto damaged = dir / "Projects" / "Damaged.sixteen";
+        REQUIRE(services::store::saveBundle(*model::newProject(), damaged));
+        const auto chunk = damaged / "scene-02.cbor";
+        std::ofstream(chunk, std::ios::binary | std::ios::trunc) << std::string(fs::file_size(chunk), '\xff');
+        app::Document d(config(dir, false));
+        d.start(0);
+        REQUIRE(d.open(damaged).ok());
+        REQUIRE(d.create(d.projectsDir() / "Fresh.sixteen"));
+        auto audio = services::store::freeze::create(std::vector<std::byte>(4096, std::byte {5}));
+        REQUIRE(audio);
+        const auto wav = d.bundle() / "frozen" / (audio.value().id + ".wav");
+        const auto exchange = [&](bool frozen)
+        {
+            auto track = std::make_unique<model::Track>(d.bus().project().scenes[0].tracks[0]);
+            track->type = model::TrackType::Plugin;
+            track->plugin.id = "test.synth.clap";
+            track->plugin.frozen.reset();
+            if (frozen)
+            {
+                track->plugin.frozen = model::FrozenLoop {};
+                track->plugin.frozen->audio = audio.value();
+            }
+            REQUIRE(d.bus().execute(edit::makeExchange(
+                "TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}), std::move(track))));
+        };
+        exchange(true);
+        REQUIRE(d.save().ok());
+        REQUIRE(fs::is_regular_file(wav));
+        exchange(false); // scene 1 alone: the new bundle's scene 2 chunk is carried, and it is the project's own
+        REQUIRE(d.save().ok());
+        CHECK_FALSE(fs::exists(wav));
+    }
 }
 
 TEST_CASE("document: a standby writes the unsaved changes and checks it; a failed write keeps them for the next try",

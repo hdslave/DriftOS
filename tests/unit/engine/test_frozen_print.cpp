@@ -328,6 +328,45 @@ TEST_CASE("frozen print: a print chased where it already plays does not double",
     }
 }
 
+TEST_CASE("frozen print: a stock zero velocity lock's fade passes a playing print by: the print holds the step",
+          "[engine][frozen]")
+{
+    Print p;
+    engine::mod::AmpEnvParams env;
+    env.stockTiming = true;
+    p.rig->env(kTrack, env);
+    std::array<float, model::kLockSlotCount> values {};
+    engine::notes::LockSet locks;
+    locks.values = values.data();
+    locks.set(static_cast<int>(model::LockSlot::Velocity));
+    p.source().fadeBeforeZeroLock(52, &locks);
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto b = p.block();
+        CHECK(std::all_of(b.begin(), b.end(), [](float x) { return x == Catch::Approx(0.5f).margin(1e-6); }));
+    }
+}
+
+TEST_CASE("frozen print: under stock timing a pad starts at once, so the print's downbeat just after it takes over",
+          "[engine][frozen]")
+{
+    const auto after = [](bool stock)
+    {
+        Print p; // the pad plays the track's silent region
+        engine::mod::AmpEnvParams env;
+        env.stockTiming = stock;
+        p.rig->env(kTrack, env);
+        p.source().stop();
+        p.rig->blocks(20);
+        p.source().push(Rig::event(kTrack, engine::notes::NoteKind::On, 0, engine::notes::NoteSource::Pad));
+        p.source().startPrint(0, kPrint, 0, 20, false, 120.0f, 120.0, false); // within the stock onset's 1 ms
+        p.rig->blocks(4);
+        return p.rig->history[kTrack].back();
+    };
+    CHECK(after(false) == Catch::Approx(0.5f).margin(1e-4));
+    CHECK(after(true) == Catch::Approx(0.5f).margin(1e-4));
+}
+
 TEST_CASE("frozen print: a STOP STEPS mute or a choke fades the print out; the next note opens it again at once",
           "[engine][frozen]")
 {

@@ -1425,10 +1425,12 @@ TEST_CASE("Freeze finishes across a scene change and a recording pass; Unfreeze 
         rig.open(std::move(reopened->project));
         for (int i = 0; i < 8; ++i)
             pump();
-        int removed = 0;
-        for (const auto& f : fs::recursive_directory_iterator(rig.bundle / "plugins"))
-            if (f.is_regular_file())
-                removed += fs::remove(f.path()) ? 1 : 0;
+        int removed = 0; // the session store's copy, and any the bundle holds
+        for (const auto& folder : {rig.dir / "session", rig.bundle / "plugins"})
+            if (fs::is_directory(folder))
+                for (const auto& f : fs::recursive_directory_iterator(folder))
+                    if (f.is_regular_file())
+                        removed += fs::remove(f.path()) ? 1 : 0;
         REQUIRE(removed > 0);
         // The live host also adopted the bundle state into its session on open.
         const plugin::clap::StateStore session((rig.dir / "session").string());

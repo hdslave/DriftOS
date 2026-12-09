@@ -55,6 +55,35 @@ TEST_CASE("seq.timing: steps 64, 65 and 128 play on time and an eight-bar patter
     CHECK(r.seq.playStep() == 0);
 }
 
+TEST_CASE("seq.frozen: a frozen track's print starts on every downbeat of a pattern with no steps", "[seq][frozen]")
+{
+    Rig r;
+    engine::seq::PrintRegions prints {};
+    prints[2] = {.start = 0, .length = 88200, .tempo = 120.0f}; // one pass: 4 beats at 120 BPM
+    const auto* d = engine::seq::buildPattern(pattern(16, 0, {}), base::kStepsPerPattern, 1u << 2, prints); // lint-ok: 16 steps
+    r.owned.push_back(d);
+    r.seq.install(0, 0, d);
+    r.sw.setPatternLength(0, 0, 16); // lint-ok: 16 steps
+    r.clock.play();
+    std::vector<std::int64_t> starts;
+    while (r.clock.ppqAt(r.clock.block) < 8.0 + 0.01)
+    {
+        r.step();
+        for (const auto& ps : r.seq.printStarts())
+        {
+            CHECK(ps.track == 2);
+            CHECK(ps.start == 0);
+            CHECK(ps.length == 88200);
+            CHECK(ps.offset == 0);
+            starts.push_back(r.lastBlockStart + ps.frame);
+        }
+    }
+    CHECK(r.hits.empty()); // no steps: no notes
+    REQUIRE(starts.size() == 3);
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        CHECK(starts[i] == frameOf(4.0 * static_cast<double>(i)));
+}
+
 TEST_CASE("seq.stock zero lock: preview the fade across a block without playing the step early", "[seq]")
 {
     Rig r;

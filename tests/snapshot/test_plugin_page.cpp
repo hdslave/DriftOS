@@ -893,7 +893,8 @@ TEST_CASE("Track Menu Freeze is a one-tap toggle on instrument tracks", "[plugin
     }
 }
 
-TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, drawn disabled; FX and MIXER stay live",
+TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, drawn disabled; the rack and MIXER "
+          "stay live",
           "[pluginfreeze][snapshot]")
 {
     PageFixture fx;
@@ -901,6 +902,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     gui::screens::PluginFreezeView clip{State::Ready};
     gui::screens::MidiFxSlotsView midi;
     midi.takes = true;
+    midi.slots[1].type = static_cast<int>(params::midifx::Type::Pitch); // MIDI FX2 holds an effect
     fx.views["plugin.freeze"] = &clip;
     fx.views["midiFx.slots"] = &midi;
     REQUIRE(fx.shell->open("track.menu"));
@@ -946,6 +948,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     const auto note = gui::ModuleCard::rect(6, true);
     const auto sequence = std::pair{48.0f + 280, 448.0f + 44}; // SEQUENCE beside the MIDI FX tiles
     const auto midiFx1 = std::pair{616.0f + 100, 448.0f + 44};
+    const auto midiFx2 = std::pair{824.0f + 100, 448.0f + 44};
 
     // Live: as any PLUGIN track.
     CHECK(ink("PRESETS") == palette.text1);
@@ -1004,15 +1007,28 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     CHECK(fx.shell->current().id == "track.menu");
     CHECK(fx.drew("Unfreeze to edit the notes"));
     fx.settle();
+    tapNow(note.x + note.w / 2, note.y + note.h / 2); // NOTE: the keys the steps play
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.drew("Unfreeze to edit the notes"));
+    CHECK(fx.shell->strip().model().tab != "NOTE");
+    fx.settle();
     fx.tap(midiFx1.first, midiFx1.second);
     CHECK(fx.shell->current().id == "track.menu");
+    REQUIRE_FALSE(fx.drew("Unfreeze to edit the notes"));
+    tapNow(midiFx2.first, midiFx2.second); // a tile with an effect
+    CHECK(fx.drew("Unfreeze to edit the notes"));
     CHECK(fx.sent.size() == sentBefore); // no midiFx.select, no plugin.* command
+    fx.settle();
     // BYPASS mode: the PLUGIN card and the tiles stay as they are.
     fx.shell->state().bypassMode = true;
     fx.settle();
     tapNow(card.x + card.w / 2, card.y + card.h / 2);
     CHECK(fx.drew("Unfreeze to edit the instrument"));
     CHECK(fx.value("plugin.bypass") == 0.0f);
+    fx.settle();
+    tapNow(midiFx2.first, midiFx2.second);
+    CHECK(fx.drew("Unfreeze to edit the notes"));
+    CHECK(fx.sent.size() == sentBefore); // no midiFx.toggleBypass
     fx.settle();
     fx.shell->state().bypassMode = false;
     fx.settle();

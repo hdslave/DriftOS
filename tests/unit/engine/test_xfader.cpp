@@ -697,3 +697,22 @@ TEST_CASE("performance strip: Scratch HOLD clears when another effect takes the 
     CHECK(r.e->ribbon().scratchActive());
     CHECK(r.e->uiFeed().scratchStripLeds != 0);
 }
+
+TEST_CASE("performance strip: SCRATCH on all tracks passes a frozen track's print by",
+          "[xfader][ribbon][pluginfreeze]")
+{
+    Rig r;
+    using Mode = engine::mod::RibbonMode;
+    const int scene = r.e->currentScene();
+    auto frozen = r.e->playback(scene, 2);
+    frozen.printed = true; // what the scene image gives a frozen PLUGIN track
+    r.e->setPlayback(scene, 2, frozen);
+    REQUIRE(r.b->control(ControlId::RibbonApplyTo, static_cast<float>(engine::mod::RibbonApplyTo::AllTracks)));
+    REQUIRE(r.b->control(ControlId::RibbonMode, static_cast<float>(Mode::Scratch)));
+    REQUIRE(r.b->control(ControlId::RibbonStrip, 96.0f, true));
+    r.run(engine::kBlockFrames);
+    REQUIRE(r.e->ribbon().scratchTargets() == 0xFFFFu);
+    CHECK(r.e->sources().sample(0).voice().scratchEngaged());
+    CHECK(r.e->sources().sample(3).voice().scratchEngaged());
+    CHECK_FALSE(r.e->sources().sample(2).voice().scratchEngaged());
+}

@@ -324,12 +324,13 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                 return Result<void>::failure("Could not create " + parent.string(), synced.error().detail);
     }
 
-    // A scene chunk carried as it is that the project was not read from whole may name recordings it does not.
-    bool keepRecordings = false;
+    // A scene chunk carried as it is that the project was not read from whole may name recordings and plug-in states
+    // the project does not: the save keeps them all, until one writes that scene from the project.
+    bool keepUnnamed = false;
     for (int s = 0; s < base::kScenes; ++s)
         if (options.unreadScenes.test(static_cast<std::size_t>(s)) &&
             std::none_of(chunks.begin(), chunks.end(), [&](const Chunk& c) { return c.file == sceneChunkName(s); }))
-            keepRecordings = true;
+            keepUnnamed = true;
 
     AtomicWriter writer(bundle);
     std::set<std::filesystem::path> unresolved;
@@ -389,14 +390,15 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     const auto written = [&](const fs::path& rel)
     {
         const auto name = rel.generic_string();
-        if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! keepRecordings))
+        if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! keepUnnamed))
             return true;
         if (options.copyAssetsFrom && std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
                                                   [&](const char* folder) { return *rel.begin() == folder; }))
             return true;
         for (const auto& folder : options.folders) // rebuilt above
             if (! rel.empty() && *rel.begin() == folder.name)
-                return true;
+                return ! keepUnnamed || std::any_of(folder.files.begin(), folder.files.end(), [&](const auto& f)
+                                                    { return fs::path(folder.name) / f.first == rel; });
         for (const auto& extra : options.extraFiles)
             if (extra.first == name)
                 return true;

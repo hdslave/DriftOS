@@ -333,6 +333,56 @@ TEST_CASE("MIDI IN TO MIDI TRACKS follows CHANNEL MAPPING (MIDI IN); a sample tr
     CHECK(r.sent(0x90)[0].bytes[0] == 0x91);
 }
 
+TEST_CASE("MIDI IN leaves a frozen PLUGIN track alone: it takes no keys, and its channel stays a plug-in keyboard",
+          "[midi-in-tracks][pluginfreeze]")
+{
+    Rig r;
+    for (const int t : {2, 3})
+    {
+        r.setType(t, TrackType::Sample);
+        r.midi().setInChannel(t, 5);
+    }
+    auto frozen = r.e->playback(0, 2);
+    frozen.printed = true; // what the scene image gives a frozen PLUGIN track (SceneImage: the print's region)
+    r.e->setPlayback(0, 2, frozen);
+    r.blocks(1);
+    r.clear();
+    noteIn(r, 4, 64); // CH5, 24–72: each SAMPLE track of the channel, at 64 − 48
+    noteIn(r, 0, 2);  // notes 0–15, any channel: track n + 1
+    noteIn(r, 0, 3);
+    r.blocks(2);
+    CHECK(ons(r, 2).empty());
+    const auto live = ons(r, 3);
+    REQUIRE(live.size() == 2);
+    CHECK(std::any_of(live.begin(), live.end(), [](const auto& h) { return h.e.semitones == 16; }));
+    CHECK(std::any_of(live.begin(), live.end(), [](const auto& h) { return h.e.semitones == 0; }));
+    // On its channel the low keys trigger no pads, as on a live PLUGIN track's; on another channel they do.
+    r.setType(5, TrackType::Sample);
+    r.clear();
+    noteIn(r, 4, 5);
+    r.blocks(2);
+    CHECK(ons(r, 5).empty());
+    noteIn(r, 4, 5, 0);
+    noteIn(r, 0, 5);
+    r.blocks(2);
+    CHECK(ons(r, 5).size() == 1);
+    noteIn(r, 0, 5, 0);
+    r.blocks(1);
+    // Unfrozen (a SAMPLE track again): the same keys reach it.
+    frozen.printed = false;
+    r.e->setPlayback(0, 2, frozen);
+    r.clear();
+    noteIn(r, 4, 64, 0);
+    noteIn(r, 0, 2, 0);
+    noteIn(r, 0, 3, 0);
+    r.blocks(1);
+    r.clear();
+    noteIn(r, 4, 64);
+    noteIn(r, 0, 2);
+    r.blocks(2);
+    CHECK(ons(r, 2).size() == 2);
+}
+
 TEST_CASE("MIDI IN TO MIDI TRACKS: STOP SOUND and solo exclusion silence a track's keys like its other notes",
           "[midi-in-tracks]")
 {
