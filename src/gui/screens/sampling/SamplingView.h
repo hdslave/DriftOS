@@ -28,7 +28,7 @@ enum SamplingSetting : int
     kLiveLength,      // live.length         1/4, 1/2, 1, 2, 4, 8 BAR
     kLiveLoopAfterRec, // live.loopAfterRec  0 / 1
     kLiveNudge,       // live.nudge          frames
-    kLiveSaveTo,      // live.saveTo         0 LIBRARY
+    kLiveRetro,       // live.retro          0 OFF, 1 ON: a take is the REC LENGTH that ends at the boundary
     kSamplingSettings
 };
 // v1's defaults (core/params/catalogue/sampling.cpp, samplingui.cpp).

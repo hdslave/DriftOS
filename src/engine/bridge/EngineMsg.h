@@ -132,6 +132,7 @@ enum class ControlId : std::uint8_t
     LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
     LiveLoopAfterRec,     // flag
+    LiveRetro,            // flag = RETRO: a take is the REC LENGTH that ends at the boundary
     LiveNudge,            // value = frames
     LiveTakeReady,        // a = track, value = the take's liveSeq: its buffer is installed in the track's slot
     LiveUnload,           // a = track: the take left the track (no more loop triggers)

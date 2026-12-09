@@ -220,6 +220,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   selection and **REVERSE SELECTION** renders it backwards to a new file.
 - **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
   pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
+- **LIVE SAMPLING RETRO**, as in LiveSP16. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that has just
+  played, ending at the next boundary, so a phrase can be kept after it happened. The ring view shows that window
+  behind NOW and a RETRO tag. Every take is still written to the library's `Recordings/` folder.
 - **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON

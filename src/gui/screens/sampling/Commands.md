@@ -18,13 +18,13 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `sampling.zeroSnap` | track | scene | | Move START, LOOP START and the selection end to nearby zero crossings. |
 | `sampling.trim` | track | scene | | Copy the selection to `Recordings/`, then assign it with rebased slice points and region locks as one undo step. |
 | `sampling.saveSelection.<name>` | track | scene | 1 = SAVE & REPLACE | SAVE SELECTION: the selection written to `Recordings/<name>.wav` (the name rides on the id: UiCommand carries no text); SAVE & REPLACE also loads it onto the track |
-| `sampling.set` | setting (`SamplingSetting`) | value | | a session value changed (SOURCE, REC THRESHOLD, REC LENGTH, REC QUANTIZE, live TRACK, REC LENGTH, LOOP AFTER REC, NUDGE, SAVE TO). These have no catalogue row; the session keeps them and mirrors them in `SamplingView::settings` |
+| `sampling.set` | setting (`SamplingSetting`) | value | | a session value changed (SOURCE, REC THRESHOLD, REC LENGTH, REC QUANTIZE, live TRACK, REC LENGTH, LOOP AFTER REC, NUDGE, RETRO). These have no catalogue row; the session keeps them and mirrors them in `SamplingView::settings` |
 | `live.screen` | 1 open / 0 closed | | | LIVE SAMPLING opened or closed: `live.mode` (the live sampler listens) and the input monitor follow it |
-| `live.arm` | scene | track | | REC: arm the track; recording starts at the next pattern-quantize boundary (SMP-022) |
+| `live.arm` | scene | track | | REC: arm the track; recording starts at the next pattern-quantize boundary (SMP-022). With RETRO on, the take is the REC LENGTH that ends at that boundary (already played), complete at once; RETRO on with LIVE SAMPLING open starts the capture ring at once so those bars are in it |
 | `live.disarm` | scene | track | | REC again: disarm, or abort the take |
 | `live.nudge` | frames | | | NUDGE turned: the take window slides and the loop follows (SMP-024) |
 | `live.unload` | scene | track | | UNLOAD: the live take leaves the track (undoable, SMP-025) |
-| `live.save` | SAVE TO | | | SAVE: the live take goes to SAVE TO (LIBRARY = `<library>/Recordings`). The session toasts `Saved to Recordings/` or the failure |
+| `live.save` | | | | SAVE: the live take is already in `<library>/Recordings` (every take is written there); SAVE clears UNSAVED TAKE. The session toasts `Saved to Recordings/` or the failure |
 | `live.normalize` | | | | LAST TAKE → NORMALIZE writes a peak-normalized copy on a worker and assigns it to the take’s track, preserving its playback region. |
 
 SELECTION START and SELECTION END are written straight to the track's `playback.start`, `playback.loopStart` and

@@ -173,6 +173,13 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         installHub();
         return true;
     }
+    // RETRO takes bars that have already played, so the ring must be filling before REC: with RETRO on and LIVE
+    // SAMPLING open the hub is allocated and installed now, not on the first arm.
+    void retroRing()
+    {
+        if (liveOpen && setting(gui::screens::kLiveRetro) != 0)
+            ready();
+    }
 
     void send(SamplingSetting s) const
     {
@@ -189,7 +196,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             break;
         case gui::screens::kLiveLoopAfterRec: control(ControlId::LiveLoopAfterRec, 0, v != 0); break;
         case gui::screens::kLiveNudge: control(ControlId::LiveNudge, static_cast<float>(v)); break;
-        default: break; // live.track, live.saveTo: the session's own
+        case gui::screens::kLiveRetro: control(ControlId::LiveRetro, 0, v != 0); break;
+        default: break; // live.track: the session's own
         }
     }
     void sendAll() const
@@ -1377,11 +1385,14 @@ void registerSampling(UiRouter& r, Shared& sh)
             return false;
         part->settings[static_cast<std::size_t>(c.a)] = static_cast<float>(c.b);
         part->send(static_cast<SamplingSetting>(c.a));
+        if (c.a == gui::screens::kLiveRetro)
+            part->retroRing();
         return true;
     });
     r.addCommand("live.screen", [part](const gui::UiCommand& c) {
         part->liveOpen = c.a != 0;
         part->control(ControlId::LiveMode, 0, part->liveOpen);
+        part->retroRing();
         if (! part->liveOpen)
             part->armRequested = false; // LIVE off disarms (a running take completes: the status shows it)
         part->monitor();
@@ -1426,7 +1437,7 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("live.save", [part](const gui::UiCommand&) {
         if (part->liveTrack < 0)
             return false;
-        // The take is already in Recordings/ (SAVE TO = LIBRARY, the one choice): it is no longer unsaved.
+        // The take is already in Recordings/ (every live take is written there): it is no longer unsaved.
         std::erase_if(part->takes, [&](const Take& t) {
             return t.live && t.scene == part->liveScene && t.track == part->liveTrack;
         });

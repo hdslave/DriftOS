@@ -9,7 +9,9 @@
 //     region, the countdown chip) and the TakeStrip (LAST TAKE, its window offset by NUDGE, `NUDGE +12 ms`).
 //   - Knobs TRACK (live.track, the selected track on entry; SHIFT + knob 1 = SOURCE, SAMPLING/EDIT's, as the
 //     sub-readout), REC LENGTH, LOOP AFTER REC, NUDGE (shown in ms, one 64-frame step per detent, one frame with
-//     SHIFT; the take window follows live, SMP-024), SAVE TO, MONITOR LEVEL (project.monitorVolume).
+//     SHIFT; the take window follows live, SMP-024), RETRO (live.retro: REC takes the REC LENGTH that ends at the
+//     next boundary, already played; the ring view shows that window behind NOW and a RETRO tag; every take is
+//     written to <library>/Recordings), MONITOR LEVEL (project.monitorVolume).
 //   - An `UNSAVED TAKE` badge (top right of the ring view) stays until the take is saved (UID-789).
 // While the screen is open live mode and the input monitor are on (`live.screen`); both go off when it closes. The
 // REC key arms / disarms like the rail item. The sampler is the app's (the "sampling" view, sampling/Commands.md).
@@ -110,6 +112,7 @@ public:
         }
         const int lengthIndex = std::clamp(static_cast<int>(std::lround(settings_.get(kLiveLength))), 0, 5);
         f.bars = kLiveBars[lengthIndex];
+        f.retro = settings_.get(kLiveRetro) != 0;
         f.colour = padInk(*host_, target() + 1);
         ring_.setFeed(f);
         ring_.update();
@@ -173,11 +176,10 @@ public:
                                   view != nullptr && (view->liveCanOverdub || view->overdubActive)},
                                  {"UNDO LAYER", {}, {}, 3, view != nullptr && view->liveCanUndoLayer}};
                 auto* host = host_;
-                const int destination = static_cast<int>(std::lround(settings_.get(kLiveSaveTo)));
-                request.onChoose = [host, destination](int, const ListItem& item) {
+                request.onChoose = [host](int, const ListItem& item) {
                     constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub", "live.undoLayer"};
                     if (item.value >= 0 && static_cast<std::size_t>(item.value) < std::size(commands))
-                        host->command({commands[item.value], destination, 0, 0});
+                        host->command({commands[item.value], 0, 0, 0});
                 };
                 host_->showList(std::move(request));
             }
@@ -342,7 +344,7 @@ void registerLiveSampling(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kRail,
                             .bodyComponent = "RingView",
                             .strip = {"LIVE SAMPLING",
-                                      {"live.track", "live.length", "live.loopAfterRec", "live.nudge", "live.saveTo",
+                                      {"live.track", "live.length", "live.loopAfterRec", "live.nudge", "live.retro",
                                        "project.monitorVolume"}}});
 }
 } // namespace gui::screens

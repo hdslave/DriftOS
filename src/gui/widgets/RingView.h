@@ -32,6 +32,7 @@ struct LiveSamplingFeed
     int state = 0;          // base::capture::LiveState
     std::int64_t takeStart = -1, takeLength = 0; // ring frames of the take window (Recording … Looping)
     float bars = 1;         // the record length (live.length) in bars
+    bool retro = false;     // RETRO (live.retro): the pending take is the bars that end at the next bar, behind NOW
     std::uint32_t colour = 0; // the target track's colour
 };
 

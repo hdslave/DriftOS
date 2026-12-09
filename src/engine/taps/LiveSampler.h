@@ -83,6 +83,7 @@ public:
     int lengthIndex() const noexcept { return lengthIndex_; }
     void setLoopAfterRec(bool on) noexcept { loopAfterRec_ = on; }
     void setRetro(bool on) noexcept { retro_ = on; }
+    bool retro() const noexcept { return retro_; }
     void arm(int scene, int track) noexcept;
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
     void stopPlayback() noexcept; // restart a playing take on the next boundary

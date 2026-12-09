@@ -4,14 +4,17 @@
 // track's sample from before the take; OPEN / CREATE NEW wait for the live take, and a new project forgets the takes.
 // No engine: the tests publish the capture hub's status as the SamplingStage and the LiveSampler would.
 #include "app/Document.h"
+#include "app/EngineHost.h"
 #include "app/SampleHost.h"
 #include "dsp/SampleBuffer.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "base/rt/RealtimeContract.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/SampleEdits.h"
 #include "edit/CommandBus.h"
+#include "engine/Engine.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "model/Project.h"
@@ -19,6 +22,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -352,4 +356,67 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
     r.router.frame(0);
     CHECK(r.track(0, 3).playback.sample == original.sample);
     CHECK(r.view().liveUnsaved);
+}
+
+namespace
+{
+// One engine block on the test's thread (the bridge's messages are applied at its start).
+void runBlock(app::EngineHost& host)
+{
+    std::vector<float> silence(engine::kBlockFrames);
+    std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+    std::array<const float*, engine::Engine::kInputs> in {};
+    for (std::size_t c = 0; c < out.size(); ++c)
+        out[c] = bufs[c].data();
+    for (auto& i : in)
+        i = silence.data();
+    engine::AudioIO io;
+    io.in = in.data();
+    io.numIn = engine::Engine::kInputs;
+    io.out = out.data();
+    io.numOut = engine::Engine::kOutputs;
+    io.frames = engine::kBlockFrames;
+    base::rt::ScopedRealtimeThread rt;
+    host.engine().process(io);
+}
+} // namespace
+
+TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAMPLING open, starts the capture ring "
+          "before REC")
+{
+    using gui::screens::kLiveRetro;
+    Rig rig(scratch("retro"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    CHECK(rig.view().settings[kLiveRetro] == 0.0f); // OFF by default
+
+    // RETRO off: LIVE SAMPLING allocates no ring (it comes with the first REC).
+    REQUIRE(rig.cmd("live.screen", 1));
+    CHECK(rig.view().hub == nullptr);
+
+    // RETRO on: the ring at once, so the bars before REC are in it; the live sampler is told.
+    REQUIRE(rig.cmd("sampling.set", kLiveRetro, 1));
+    CHECK(rig.view().settings[kLiveRetro] == 1.0f);
+    REQUIRE(rig.view().hub != nullptr);
+    runBlock(host);
+    CHECK(host.engine().sampling().live().retro());
+
+    // Off again: the sampler is told; the ring stays (as after any REC).
+    REQUIRE(rig.cmd("sampling.set", kLiveRetro, 0));
+    runBlock(host);
+    CHECK_FALSE(host.engine().sampling().live().retro());
+    CHECK(rig.view().hub != nullptr);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: RETRO set with LIVE SAMPLING closed starts the capture ring when it opens")
+{
+    using gui::screens::kLiveRetro;
+    Rig rig(scratch("retro-closed"));
+    REQUIRE(rig.cmd("sampling.set", kLiveRetro, 1));
+    CHECK(rig.view().hub == nullptr); // closed: no ring yet
+    REQUIRE(rig.cmd("live.screen", 1));
+    CHECK(rig.view().hub != nullptr);
+    REQUIRE(rig.cmd("live.screen", 0));
 }

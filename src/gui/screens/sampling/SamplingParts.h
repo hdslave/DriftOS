@@ -119,7 +119,7 @@ inline float thresholdDb(float value) noexcept
 
 inline constexpr std::array<std::string_view, kSamplingSettings> kSettingKeys = {
     {"sampling.source", "sampling.threshold", "sampling.length", "sampling.quantize", "live.track", "live.length",
-     "live.loopAfterRec", "live.nudge", "live.saveTo"}};
+     "live.loopAfterRec", "live.nudge", "live.retro"}};
 
 // SOURCE (SMP-001; v1 core/audio/InputChannels.h): LINE IN stereo, L, R, RESAMPLE, then a USB interface's pairs and
 // channels — code 4 + 3j = USB a/b, 5 + 3j = USB a, 6 + 3j = USB b (a = 2j + 1, b = 2j + 2), j = 0 … 15
@@ -233,11 +233,6 @@ inline int formatOffOn(const void*, float v, char* buf, int n) noexcept
     static constexpr std::string_view kLabels[] = {"OFF", "ON"};
     return formatLabel(kLabels, v, buf, n);
 }
-inline int formatSaveTo(const void*, float v, char* buf, int n) noexcept // LIBRARY = <library>/Recordings (SMP-025)
-{
-    static constexpr std::string_view kLabels[] = {"LIBRARY"};
-    return formatLabel(kLabels, v, buf, n);
-}
 inline int formatFrames(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%ld", std::lround(v));
@@ -270,7 +265,7 @@ inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
         makeColumn("REC LENGTH", K::Enum, 0, 5, &formatLiveLength),
         makeColumn("LOOP AFTER REC", K::Bool, 0, 1, &formatOffOn),
         makeColumn("NUDGE", K::Integer, -200000, 200000, &formatFrames, 64, true),
-        makeColumn("SAVE TO", K::Enum, 0, 0, &formatSaveTo),
+        makeColumn("RETRO", K::Bool, 0, 1, &formatOffOn),
     }};
     return columns;
 }

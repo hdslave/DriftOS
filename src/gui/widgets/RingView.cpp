@@ -197,13 +197,16 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         const float top = kWaveCy - hi * kWaveHalf, bottom = kWaveCy - lo * kWaveHalf;
         dl.fill({x - 0.9f, top, 1.8f, std::max(1.0f, bottom - top)}, ink);
     }
-    // The take region: pending (armed: from the next bar), recording, or looping (track colour).
+    // The take region: pending (armed: from the next bar; RETRO: the bars that end there), recording, or looping
+    // (track colour).
     const auto state = static_cast<LiveState>(feed_.state);
     std::int64_t r0 = -1, r1 = -1;
     if (state == LiveState::Armed || state == LiveState::Idle)
     {
-        r0 = lastBar + static_cast<std::int64_t>(frac < 1e-9 ? 0 : std::llround(bar));
-        r1 = r0 + static_cast<std::int64_t>(std::llround(static_cast<double>(feed_.bars) * bar));
+        const auto next = lastBar + static_cast<std::int64_t>(frac < 1e-9 ? 0 : std::llround(bar));
+        const auto length = static_cast<std::int64_t>(std::llround(static_cast<double>(feed_.bars) * bar));
+        r0 = feed_.retro ? next - length : next;
+        r1 = r0 + length;
     }
     else if (feed_.takeStart >= 0)
     {
@@ -230,6 +233,12 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         }
     }
     dl.fill({kNowX - 1, kTop, 2, kBottom - kTop}, p.playhead);
+    if (feed_.retro) // the mode, while it is on (bottom left, clear of the bar labels and the take region)
+    {
+        constexpr RectF tag {kPlotX + 8, kRegionY + kRegionH + 4, 64, 22};
+        dl.fill(tag, p.accentWeak, tk::radiusXs); // the source tags' look (gui/popups/SourceButton.h)
+        dl.text(tag.x + tag.w / 2, CapMid {tag.y + tag.h / 2}, Align::Centre, TextStyleId::Caption, p.accent, "RETRO");
+    }
     // The chip right of NOW (countdown, state).
     char chip[40];
     chip[0] = 0;
