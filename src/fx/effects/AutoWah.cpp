@@ -39,6 +39,7 @@ void AutoWah::prepare(double sampleRate, int)
     atk_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.003 * fs)));
     rel_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.15 * fs)));
     fMax_ = static_cast<float>(0.24 * fs);
+    invFs_ = 1.0f / static_cast<float>(fs);
     dirty_ = true;
     clearState();
 }
@@ -48,6 +49,7 @@ void AutoWah::clearState() noexcept
     env_ = b1l_ = b2l_ = b1r_ = b2r_ = 0.0f;
     lastF_ = lastG_ = 0.0f;
     quiet_ = true; // the state is exactly zero: already on the idle fixed point
+    gValid_ = false;
 }
 
 void AutoWah::reset() noexcept
@@ -78,6 +80,7 @@ void AutoWah::derive() noexcept
     const float q = 0.7f + 9.3f * unit(v_[3]);
     damp_ = 1.0f / q;
     gMax_ = kStableMargin * (std::sqrt(damp_ * damp_ + 4.0f) - damp_); // the root of g² + 2·g·damp = 4
+    gValid_ = false;
     dirty_ = false;
 }
 
@@ -87,7 +90,6 @@ void AutoWah::process(float* left, float* right, const ProcessContext&) noexcept
         derive();
     const bool zero = allZero(left, right);
     const bool skip = quiet_ && zero;
-    const float invFs = 1.0f / static_cast<float>(fs_);
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         float pk = 0.0f;
@@ -97,10 +99,18 @@ void AutoWah::process(float* left, float* right, const ProcessContext&) noexcept
         env_ = env_ < 0.0f ? 0.0f : (env_ > 4.0f ? 4.0f : env_);
         if (skip)
             continue; // the follower keeps falling; the buffers stay the zeros they are
-        const float f = std::min(fLo_ * std::exp2(range_ * unit(env_ * sens_)), fMax_);
-        const float g = std::min(2.0f * std::sin(kPi * f * invFs), gMax_);
-        lastF_ = f;
-        lastG_ = g;
+        const float sweep = range_ * unit(env_ * sens_);
+        const float f = std::min(sweep == 0.0f ? fLo_ : fLo_ * std::exp2(sweep), fMax_);
+        float g;
+        if (gValid_ && f == lastF_)
+            g = lastG_;
+        else
+        {
+            g = std::min(2.0f * std::sin(kPi * f * invFs_), gMax_);
+            lastF_ = f;
+            lastG_ = g;
+            gValid_ = true;
+        }
         float b1l = b1l_, b2l = b2l_, b1r = b1r_, b2r = b2r_;
         const float d = damp_;
         for (int i = s; i < s + kCtl; ++i)

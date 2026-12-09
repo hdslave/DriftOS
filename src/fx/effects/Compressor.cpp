@@ -127,6 +127,7 @@ void Compressor::prepare(double sampleRate, int)
     laStep_ = static_cast<float>(1000.0 / static_cast<double>(fsf * 3.3333333f)); // 1/147
     e_ = expF(1.0f);
     einv_ = expF(-1.0f);
+    floorDb_ = static_cast<float>(20.0 * std::log10(static_cast<double>(ck::kLevelFloor)));
     const int hold = truncS32(10.0f / ((static_cast<float>(base::kBlockFrames) / fsf) * 1000.0f)); // 6 at 44.1 kHz
     for (auto& m : mtr_)
         m.hold = hold;
@@ -335,7 +336,8 @@ void Compressor::gainComputer() noexcept // gain_stage 0xf8c40 up to the per-sam
         ramp_ = ms44_;
     }
     const float T = thr_, invR = invRatio_, K = kneeDb_;
-    const float L = static_cast<float>(20.0 * std::log10(static_cast<double>(peak_)));
+    const float L =
+        peak_ == ck::kLevelFloor ? floorDb_ : static_cast<float>(20.0 * std::log10(static_cast<double>(peak_)));
     levelDb_ = L;
     if (K > 0.0f)
     {
@@ -386,7 +388,8 @@ void Compressor::gainComputer() noexcept // gain_stage 0xf8c40 up to the per-sam
     if (L > -160.0f)
     {
         const float y = thrPt_ + (L - thrPt_) * slope_;
-        gt = powF(10.0f, (L - y) * kM005);
+        const float gr = L - y;
+        gt = gr == 0.0f ? 1.0f : powF(10.0f, gr * kM005);
         if (gt < 1.0f && ! (gt > target_ * kHyst))
         {
             attack = true;

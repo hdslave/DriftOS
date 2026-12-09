@@ -128,6 +128,7 @@ private:
     float lastKnee_ = 0.0f, lastThr_ = 1.0f, lastRatio_ = 0.0f;
     float dry_ = 1.0f, wet_ = 0.0f; // EffectBase +0x10 / +0x14
     float e_ = 0.0f, einv_ = 0.0f;  // expf(1), expf(−1)
+    float floorDb_ = -160.0f;       // 20·log10(kLevelFloor), cached in prepare()
 
     // RMS detector: ring of trunc(3 ms · fs) values, double sum
     std::vector<float> ring_;

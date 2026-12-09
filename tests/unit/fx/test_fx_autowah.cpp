@@ -137,3 +137,32 @@ TEST_CASE("fx.autowah: zero in gives exactly zero out, from fresh and after a so
     zeros(2000); // the ring dies away (the anti-denormal floor keeps it from exact zero until the idle point)
     CHECK(zeros(4));
 }
+
+TEST_CASE("fx.autowah: changing RESONANCE refreshes the cached filter coefficient at constant cutoff", "[fx][autowah]")
+{
+    const double fs = 44100.0;
+    const auto ctx = fxtest::context(fs);
+    // Drive the sweep to the ceiling fMax_ at high resonance (gMax_ above 2·sin(0.24·π)), then lower resonance to 0
+    // (gMax_ below 2·sin(0.24·π)): the cutoff f stays equal to lastF_, so derive() must invalidate the cached g.
+    auto w = make(fs, 1.0f, 1.0f, 1.0f, 1.0f);
+    for (int b = 0; b < 40; ++b)
+    {
+        float l[N], r[N];
+        std::fill(l, l + N, 1.0f);
+        std::fill(r, r + N, 1.0f);
+        w.process(l, r, ctx);
+    }
+    const float fBefore = w.lastCutoffHz();
+    const float gHighRes = w.lastCoefficient();
+    REQUIRE(fBefore == static_cast<float>(0.24 * fs));
+
+    w.setParam(3, 0.0f); // RESONANCE 0 -> Q = 0.7, clamps g well below gHighRes
+    float l[N], r[N];
+    std::fill(l, l + N, 1.0f);
+    std::fill(r, r + N, 1.0f);
+    w.process(l, r, ctx);
+    CHECK(w.lastCutoffHz() == fBefore);
+    CHECK(w.lastCoefficient() < gHighRes);
+    const float dd = 1.0f / 0.7f;
+    CHECK(w.lastCoefficient() * w.lastCoefficient() + 2.0f * w.lastCoefficient() * dd < 4.0f * 0.9f);
+}

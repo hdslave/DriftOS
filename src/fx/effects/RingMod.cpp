@@ -78,12 +78,14 @@ void RingMod::process(float* left, float* right, const ProcessContext& ctx) noex
         retrig_ = false;
     }
     const float fs = static_cast<float>(fs_);
+    const float baseInc = f0_ / fs;
     const float lInc = lfoHz_ / fs, wob = v_[1] < 0.0f ? 0.0f : (v_[1] > 1.0f ? 1.0f : v_[1]);
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         lph_ += lInc * static_cast<float>(kCtl);
         lph_ -= base::floorExact(lph_);
-        const float inc = f0_ * std::exp2(wob * 2.0f * dsp::modlfo::sinCycle(lph_)) / fs; // ±2 octaves at DEPTH 100
+        // ±2 octaves at DEPTH 100; skip exp2/sinCycle when DEPTH is 0 (exp2(0) == 1)
+        const float inc = wob == 0.0f ? baseInc : f0_ * std::exp2(wob * 2.0f * dsp::modlfo::sinCycle(lph_)) / fs;
         float ph = ph_;
         for (int i = s; i < s + kCtl; ++i)
         {
