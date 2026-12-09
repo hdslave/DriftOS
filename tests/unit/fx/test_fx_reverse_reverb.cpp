@@ -296,9 +296,10 @@ TEST_CASE("Reverse Reverb renders the same impulse after the delay cursors wrap"
 
 TEST_CASE("Reverse Reverb gives the same bits with denormals flushed as without", "[fx][reversereverb]")
 {
-    // On the unit, steady blocks run paired NEON loops only while FPSCR.FZ is set, as on every DSP thread, and the
-    // scalar loops otherwise. Normal-level noise makes no subnormals, so the two must agree bit for bit, including
-    // across ring wraps and the TONE and WIDTH transition. Elsewhere this checks that the flush mode changes nothing.
+    // On the unit, steady blocks run the paired NEON loops and the fused reflections only while FPSCR.FZ is set, as on
+    // every DSP thread, and the per-frame loops and stage-by-stage reflections otherwise. Normal-level noise makes no
+    // subnormals, so the two must agree bit for bit, including across ring wraps and the TONE and WIDTH transition.
+    // Elsewhere this checks that the flush mode changes nothing.
     const auto* descriptor = fx::EffectRegistry::builtin().find("reversereverb");
     REQUIRE(descriptor != nullptr);
     for (double fs : {44100.0, 48000.0})

@@ -128,7 +128,8 @@ APP_ALWAYS_INLINE Stereo downsampleFrame(std::array<AllPass, 3>& filter, const f
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
 // ARMv7 NEON always rounds to nearest and flushes denormals to zero, while VFP follows the FPSCR. The paired loops
 // below repeat the scalar arithmetic lane by lane, so they give the same bits only in that mode: FZ set and round to
-// nearest, as on every DSP thread. Any other mode keeps the scalar loops.
+// nearest, as on every DSP thread. In any other mode the downsample, diffusers and upsample keep their per-frame
+// loops, and the reflections run stage by stage as reflect() does.
 APP_ALWAYS_INLINE bool neonMatchesVfp() noexcept
 {
     unsigned fpscr;
