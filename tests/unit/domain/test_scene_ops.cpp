@@ -3,6 +3,7 @@
 #include "domain/SceneOps.h"
 
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "model/Project.h"
 #include "params/MidiFx.h"
 
@@ -849,7 +850,24 @@ TEST_CASE("scenes: a frozen track pasted onto itself without its sequence is no 
     REQUIRE(cb.copyTrack(bus.project(), 0, -1, true));
     CHECK(cb.pasteTrack(bus.project(), 0, -1, false) == nullptr);
     CHECK(bus.project().scenes[0].tracks[kSynth].plugin.frozen->start == clip.start);
+    // With its sequence, or after another edit of the track, each pattern keeps its part too: its notes stay.
+    const auto paste = [&](int track, bool withSequence)
+    {
+        if (auto c = cb.pasteTrack(bus.project(), 0, track, withSequence))
+            REQUIRE(bus.execute(std::move(c)));
+        CHECK(bus.project().scenes[0].tracks[kSynth].plugin.frozen->start == clip.start);
+    };
+    REQUIRE(cb.copyTrack(bus.project(), 0, kSynth, true));
+    paste(kSynth, true);
+    REQUIRE(cb.copyTrack(bus.project(), 0, -1, true));
+    paste(-1, true);
+    REQUIRE(cb.copyTrack(bus.project(), 0, kSynth, false));
+    REQUIRE(bus.execute(std::make_unique<edit::SetParam>(
+        params::ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kSynth}), 50.0)));
+    paste(kSynth, false);
+    CHECK(bus.project().scenes[0].tracks[kSynth].volume == model::Track {}.volume); // the copied track's
     // Onto another scene it is an edit: there each pattern takes the part recorded from its notes.
+    REQUIRE(cb.copyTrack(bus.project(), 0, -1, true));
     REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 1, -1, false)));
     CHECK(bus.project().scenes[1].tracks[kSynth].isFrozen());
 }

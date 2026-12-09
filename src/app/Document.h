@@ -36,6 +36,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -142,6 +143,7 @@ private:
     services::store::Selection selection_ {};
     services::store::Autosave::Protection protection_ {};
     std::bitset<base::kScenes> unread_ {}; // scene chunks the bundle holds that the project was not read from whole
+    std::optional<std::set<std::filesystem::path>> unreadFiles_ {}; // all they can name (store::OpenedProject)
     std::filesystem::path restoredFrom_;   // the autosave copy the unsaved changes were restored from
     // The file's values this build does not name, per chunk (store::OpenedProject::unknownValues): a save that rewrites
     // a chunk replaces its values by the defaults the model holds.

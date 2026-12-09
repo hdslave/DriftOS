@@ -383,6 +383,37 @@ TEST_CASE("MIDI IN leaves a frozen PLUGIN track alone: it takes no keys, and its
     CHECK(ons(r, 2).size() == 2);
 }
 
+TEST_CASE("MIDI IN: a panic on a frozen PLUGIN track's channel ends the notes UNFREEZE would play on",
+          "[midi-in-tracks][pluginfreeze]")
+{
+    // A live PLUGIN track's ALL NOTES OFF ends its notes (the router's AllOff); a frozen one's is not routed, so the
+    // notes its thaw would play on (SourceBank::chaseThaws) are forgotten there.
+    Rig r;
+    r.setType(2, TrackType::Sample);
+    r.midi().setInChannel(2, 5);
+    auto frozen = r.e->playback(0, 2);
+    frozen.printed = true;
+    r.e->setPlayback(0, 2, frozen);
+    r.play();
+    r.blocks(1);
+    auto& bank = r.e->sources();
+    bank.freezeState(0, 2, true, false); // (Engine::activateScene: the scene image's frozen track)
+    engine::notes::NoteEvent on {};
+    on.kind = NoteKind::On;
+    on.track = 2;
+    on.noteId = 7;
+    on.velocity = 100;
+    on.source = NoteSource::Sequencer;
+    bank.push(on); // a step the frozen track holds
+    REQUIRE(bank.heldNotes(2) == 1);
+    cc(r, 5, 123, 0); // another channel's
+    r.blocks(1);
+    REQUIRE(bank.heldNotes(2) == 1);
+    cc(r, 4, 123, 0);
+    r.blocks(1);
+    CHECK(bank.heldNotes(2) == 0);
+}
+
 TEST_CASE("MIDI IN TO MIDI TRACKS: STOP SOUND and solo exclusion silence a track's keys like its other notes",
           "[midi-in-tracks]")
 {

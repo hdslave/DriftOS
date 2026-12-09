@@ -428,8 +428,11 @@ bool MidiStage::pluginInput(const MidiInEvent& e, int frame) noexcept
         if (engine_->playback(router.scene(), t).printed)
         {
             // A frozen PLUGIN track: its channel stays the plug-in's keyboard (no pad triggers, no scene / pattern
-            // select), and nothing on it reaches the plug-in until UNFREEZE.
+            // select), and nothing on it reaches the plug-in until UNFREEZE. A panic still ends the notes UNFREEZE
+            // would play on, as it ends a live track's.
             mapped = true;
+            if (panic)
+                engine_->sources().forgetHeld(t);
             continue;
         }
         if (router.settings(router.scene(), t).type != model::TrackType::Plugin)

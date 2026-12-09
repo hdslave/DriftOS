@@ -26,19 +26,29 @@ void SourceBank::prepare(double sampleRate, int maxBlock)
     }
 }
 
+void SourceBank::HeldPrint::erase(int i) noexcept
+{
+    keysHeld -= keys[static_cast<std::size_t>(i)];
+    for (int k = i + 1; k < count; ++k)
+    {
+        notes[static_cast<std::size_t>(k - 1)] = notes[static_cast<std::size_t>(k)];
+        plays[static_cast<std::size_t>(k - 1)] = plays[static_cast<std::size_t>(k)];
+        keys[static_cast<std::size_t>(k - 1)] = keys[static_cast<std::size_t>(k)];
+    }
+    --count;
+}
+
 const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& e, const SourceBank& bank) noexcept
 {
     using notes::NoteKind;
     if (e.kind == NoteKind::AllOff || (e.kind == NoteKind::Choke && e.noteId == notes::kNoNote))
-        count = 0;
+        clear();
     else if (e.kind == NoteKind::Off || e.kind == NoteKind::Choke)
     {
         for (int i = 0; i < count; ++i)
-            if (notes[i].event.noteId == e.noteId)
+            if (notes[static_cast<std::size_t>(i)].noteId == e.noteId)
             {
-                // Keep trigger order for the same oldest-first voice limit as live playback.
-                std::move(notes.begin() + i + 1, notes.begin() + count, notes.begin() + i);
-                --count;
+                erase(i);
                 break;
             }
     }
@@ -46,23 +56,33 @@ const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& 
              e.noteId != notes::kNoNote &&
              (e.source == notes::NoteSource::Sequencer || e.source == notes::NoteSource::Retrigger))
     {
-        if (count == static_cast<int>(notes.size()))
-        {
-            std::move(notes.begin() + 1, notes.end(), notes.begin());
-            --count;
-        }
-        auto& on = notes[count++];
-        on.event = e;
-        on.event.frame = 0;
-        // The router applies PITCH to a live plug-in, but a frozen track routes as a sample. Keep the
-        // lock on the held note alone so a mid-gate thaw restores the chord without pitching the WAV.
+        // A frozen track plays as a SAMPLE track, so the router left its step's PITCH lock out of the note: a PLUGIN
+        // track's step adds it (NoteRouter), and so does the key the thaw will play. The keys are resolved while the
+        // trigger's locks are still valid.
+        auto step = e;
         float pitch = 0.0f;
-        if (printed && e.locks && e.locks->values && e.locks->get(notes::kLockSlotPitch, pitch))
-            on.event.semitones =
-                static_cast<std::int8_t>(std::clamp(e.semitones + static_cast<int>(std::lround(pitch)), -127, 127));
-        on.play = bank.resolvePlugin(on.event);
-        on.event.locks = nullptr;
-        return &on.play;
+        if (printed && e.locks != nullptr && e.locks->values != nullptr && e.locks->get(notes::kLockSlotPitch, pitch))
+        {
+            const int semitones = e.semitones + static_cast<int>(std::lround(pitch));
+            step.semitones = static_cast<std::int8_t>(std::clamp(semitones, -127, 127));
+        }
+        const auto play = bank.resolvePlugin(step);
+        const auto n =
+            static_cast<int>(std::count_if(play.keys.begin(), play.keys.end(), [](int k) { return k >= 0; }));
+        if (n == 0)
+            return nullptr; // nothing in range: playPlugin plays nothing
+        // As playPlugin makes room on a live track: its oldest triggers end first.
+        while (count > 0 && (keysHeld + n > kPluginNotesPerTrack || count == static_cast<int>(notes.size())))
+            erase(0);
+        auto& kept = plays[static_cast<std::size_t>(count)];
+        kept = play;
+        keys[static_cast<std::size_t>(count)] = static_cast<std::uint8_t>(n);
+        keysHeld += n;
+        auto& on = notes[static_cast<std::size_t>(count++)];
+        on = e;
+        on.frame = 0;
+        on.locks = nullptr;
+        return &kept;
     }
     return nullptr;
 }
@@ -71,7 +91,7 @@ void SourceBank::freezeState(int scene, int track, bool printed, bool plugin) no
 {
     auto& h = heldPrints_[idx(track)];
     if (scene != h.scene || (! printed && ! plugin))
-        h.count = 0;
+        h.clear();
     h.thawing = scene == h.scene && plugin && ! printed && (h.printed || h.thawing);
     h.printed = printed;
     h.scene = scene;
@@ -83,19 +103,29 @@ void SourceBank::chaseThaws(bool playing) noexcept
     {
         auto& h = heldPrints_[idx(t)];
         if (! playing)
-            h.count = 0;
+            h.clear();
         if (h.thawing && types_[idx(t)] == notes::TrackType::Plugin && instruments_[idx(t)])
         {
-            // Route through live note ownership so the original trigger's Off ends the whole chord, on the lane the
-            // track has now (exchangeTracks moves the record, not the notes in it). A track whose notes go through
-            // MIDI FX gets them from its chain, which plays nothing held across the thaw.
-            if (((divert_ >> t) & 1u) == 0)
-                for (int i = 0; i < h.count; ++i)
+            // As the track's own triggers, oldest first: each note remembered (playPlugin), so the trigger's Off ends
+            // it. On the lane the track has now (exchangeTracks moves the record, not the notes in it). Through MIDI FX
+            // only a pattern's dry steps reach the plug-in (push): the others are the chain's, which plays nothing
+            // held across the thaw, and their Offs go to it. A chain's own notes are never held (deliver).
+            if (((divert_ >> t) & 1u) != 0)
+            {
+                for (int i = 0; i < h.count;)
                 {
-                    auto& on = h.notes[i];
-                    on.event.track = static_cast<std::uint8_t>(t);
-                    playPlugin(on.event, *instruments_[idx(t)], &on.play);
+                    if (h.notes[static_cast<std::size_t>(i)].dry)
+                        ++i;
+                    else
+                        h.erase(i);
                 }
+            }
+            for (int i = 0; i < h.count; ++i)
+            {
+                auto on = h.notes[static_cast<std::size_t>(i)];
+                on.track = static_cast<std::uint8_t>(t);
+                playPlugin(on, *instruments_[idx(t)], &h.plays[static_cast<std::size_t>(i)]);
+            }
             h.thawing = false;
         }
     }
@@ -254,6 +284,8 @@ void SourceBank::setNoteDivert(std::uint16_t tracks) noexcept
             endPluginNotes(t, notes::kNoNote, off, *inst);
         }
         forgetPluginNotes(t);
+        if (auto& h = heldPrints_[idx(t)]; ! h.thawing)
+            h.clear(); // ended: nothing for UNFREEZE to play on (a thawing track joins its chain now: chaseThaws)
     }
     divert_ = tracks;
 }

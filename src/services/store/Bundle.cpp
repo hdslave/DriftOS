@@ -283,6 +283,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
         {
+            if (options.written != nullptr)
+                options.written->set(static_cast<std::size_t>(s));
             const auto& scene = project.scenes[static_cast<std::size_t>(s)];
             // A four-bar scene keeps its original schema. Older builds open scenes with eight-bar data read-only.
             const bool extended = std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const auto& pattern) {
@@ -325,7 +327,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     }
 
     // A scene chunk carried as it is that the project was not read from whole may name recordings and plug-in states
-    // the project does not: the save keeps them all, until one writes that scene from the project.
+    // the project does not: the save keeps those the bundle held as it was opened, until one writes that scene from
+    // the project.
     bool keepUnnamed = false;
     for (int s = 0; s < base::kScenes; ++s)
         if (options.unreadScenes.test(static_cast<std::size_t>(s)) &&
@@ -390,15 +393,16 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     const auto written = [&](const fs::path& rel)
     {
         const auto name = rel.generic_string();
-        if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! keepUnnamed))
+        const bool unread = keepUnnamed && (! options.unreadFiles || options.unreadFiles->contains(rel));
+        if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! unread))
             return true;
         if (options.copyAssetsFrom && std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
                                                   [&](const char* folder) { return *rel.begin() == folder; }))
             return true;
         for (const auto& folder : options.folders) // rebuilt above
             if (! rel.empty() && *rel.begin() == folder.name)
-                return ! keepUnnamed || std::any_of(folder.files.begin(), folder.files.end(), [&](const auto& f)
-                                                    { return fs::path(folder.name) / f.first == rel; });
+                return ! unread || std::any_of(folder.files.begin(), folder.files.end(), [&](const auto& f)
+                                               { return fs::path(folder.name) / f.first == rel; });
         for (const auto& extra : options.extraFiles)
             if (extra.first == name)
                 return true;
@@ -602,6 +606,21 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     for (int s = 0; s < base::kScenes; ++s)
         if (! parts[static_cast<std::size_t>(s) + 1].report.warnings.empty())
             out.unreadScenes.set(static_cast<std::size_t>(s));
+    if (out.unreadScenes.any())
+    {
+        std::set<fs::path> files; // samples/ and source/ aside: every save keeps them
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(bundle, ec), end; ! ec && it != end; it.increment(ec))
+        {
+            const auto name = it->path().filename().string();
+            if (it.depth() == 0 && std::find(kAssetFolders.begin(), kAssetFolders.end(), name) != kAssetFolders.end())
+                it.disable_recursion_pending();
+            else if (std::error_code typeEc; it->is_regular_file(typeEc))
+                files.insert(it->path().lexically_relative(bundle));
+        }
+        if (! ec)
+            out.unreadFiles = std::move(files);
+    }
     for (std::size_t i = 0; i < parts.size(); ++i)
     {
         if (! parts[i].newer.empty())

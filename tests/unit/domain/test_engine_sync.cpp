@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -66,7 +67,7 @@ public:
         std::uint64_t at;
         engine::notes::NoteEvent e;
     };
-    explicit Played(const Engine& e) : e_(e) { notes.reserve(256); } // push() runs on the audio thread: no allocation
+    explicit Played(const Engine& e) : e_(e) { notes.reserve(2048); } // push() runs on the audio thread: no allocation
     void push(const engine::notes::NoteEvent& e) noexcept override
     {
         notes.push_back({e_.blocks() * engine::kBlockFrames + e.frame, e});
@@ -82,6 +83,22 @@ public:
                 k.push_back(n.e.semitones);
         std::sort(k.begin(), k.end());
         return k;
+    }
+    // A key: its MIDI key, velocity and the frame of its Off (none: the largest).
+    struct Key
+    {
+        int key, velocity;
+        std::uint64_t off;
+        auto operator<=>(const Key&) const = default;
+    };
+    // The keys started on frame `at`, or those started before it and sounding past it, sorted.
+    std::vector<Key> startedAt(std::uint64_t at) const
+    {
+        return keysWhere([&](const Note& on, std::uint64_t) { return on.at == at; });
+    }
+    std::vector<Key> soundingAt(std::uint64_t at) const
+    {
+        return keysWhere([&](const Note& on, std::uint64_t off) { return on.at < at && off > at; });
     }
     // Every note started has its Off, later than its start.
     bool allEnded() const
@@ -101,6 +118,26 @@ public:
     std::vector<Note> notes;
 
 private:
+    template <class Pick> std::vector<Key> keysWhere(Pick pick) const
+    {
+        std::vector<Key> keys;
+        for (const auto& on : notes)
+        {
+            if (on.e.kind != engine::notes::NoteKind::On)
+                continue;
+            auto off = std::numeric_limits<std::uint64_t>::max();
+            for (const auto& o : notes)
+                if (o.e.kind == engine::notes::NoteKind::Off && o.e.noteId == on.e.noteId && o.at >= on.at)
+                {
+                    off = o.at;
+                    break;
+                }
+            if (pick(on, off))
+                keys.push_back({60 + on.e.semitones, on.e.velocity, off});
+        }
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    }
     const Engine& e_;
 };
 
@@ -518,8 +555,8 @@ TEST_CASE("domain.sync: a frozen track's PITCH, TRIG and ENV BYPASS stay as its 
     CHECK_FALSE(r.engine->envelope(0, kFrozen).bypass);
 }
 
-TEST_CASE("domain.sync: a note held at UNFREEZE goes on in the plug-in with its step's keys, as a live track's, until "
-          "its Off",
+TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with their steps' keys and velocity, as a "
+          "live track's, until their Offs",
           "[domain][pluginfreeze]")
 {
     constexpr int kFrozen = 4, kLive = 5, kOther = 6;
@@ -528,37 +565,56 @@ TEST_CASE("domain.sync: a note held at UNFREEZE goes on in the plug-in with its 
         Locks,
         Half,
         Exchanged,
-        MidiFx
+        MidiFx,
+        Newest
     };
-    auto c = Case::Locks;
+    std::optional<Case> c;
     SECTION("its NOTE, NOTE2 and PITCH locks") { c = Case::Locks; }
     SECTION("a HALF trig") { c = Case::Half; }
     SECTION("a track exchanged while frozen") { c = Case::Exchanged; }
-    SECTION("through MIDI FX: the chain plays the track's notes; none starts and ends at once") { c = Case::MidiFx; }
+    SECTION("through MIDI FX, a pattern's dry steps (MIDI FX OFF, which FREEZE needs)") { c = Case::MidiFx; }
+    SECTION("more chords than the track sounds: the newest, as its plug-in keeps") { c = Case::Newest; }
+    REQUIRE(c.has_value()); // a section name that matches nothing runs none
     Rig r;
     auto p = model::newProject();
     auto& sc = p->scenes[0];
     sc.patterns[0].length = 16;
+    const int chords = *c == Case::Newest ? 12 : 1;
     for (const int t : {kFrozen, kLive})
     {
         auto& track = sc.tracks[static_cast<std::size_t>(t)];
         track.type = model::TrackType::Plugin;
         track.plugin.id = "test.synth";
-        track.midi.length = 8; // the step's note lasts a second at 120 BPM
-        auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][0];
-        cell.trig = c == Case::Half ? model::Trig::Half : model::Trig::Full;
-        cell.velocity = 100;
-        const auto lock = [&](model::LockSlot slot, double v)
-        { sc.patterns[0].setLock({.step = 0, .track = static_cast<std::uint8_t>(t), .slot = slot, .value = v}); };
-        lock(model::LockSlot::MidiNote, 67);
-        lock(model::LockSlot::Note2, 4);
-        lock(model::LockSlot::Pitch, 2);
-        if (c == Case::MidiFx)
+        track.midi.length = *c == Case::Newest ? 16 : 8; // steps: two seconds, or one, at 120 BPM
+        for (int step = 0; step < chords; ++step)
+        {
+            auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)];
+            cell.trig = *c == Case::Half ? model::Trig::Half : model::Trig::Full;
+            cell.velocity = 77;
+            const auto lock = [&](model::LockSlot slot, double v)
+            {
+                sc.patterns[0].setLock({.step = static_cast<std::uint8_t>(step),
+                                        .track = static_cast<std::uint8_t>(t),
+                                        .slot = slot,
+                                        .value = v});
+            };
+            lock(model::LockSlot::MidiNote, *c == Case::Newest ? 40 + step : 67);
+            lock(model::LockSlot::Note2, 4);
+            if (*c == Case::Newest)
+            {
+                lock(model::LockSlot::Note3, 7);
+                lock(model::LockSlot::Note4, 11);
+            }
+            else
+                lock(model::LockSlot::Pitch, 2);
+        }
+        if (*c == Case::MidiFx)
         {
             auto& slot = track.midiFx[0];
             slot.type = static_cast<int>(params::midifx::Type::Pitch);
             const auto d = params::midifx::defaults(params::midifx::Type::Pitch);
             std::copy(d.begin(), d.end(), slot.values.begin());
+            sc.patterns[0].midiFxOff[static_cast<std::size_t>(t)] = true;
         }
     }
     model::FrozenLoop loop;
@@ -574,9 +630,9 @@ TEST_CASE("domain.sync: a note held at UNFREEZE goes on in the plug-in with its 
     r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
     const auto seconds = [&](double s)
     { r.settle(static_cast<int>(std::ceil(s * base::kEngineRate / engine::kBlockFrames))); };
-    seconds(0.25); // into the note
+    seconds(*c == Case::Newest ? 1.6 : 0.25); // into the notes, between steps
     int at = kFrozen;
-    if (c == Case::Exchanged)
+    if (*c == Case::Exchanged)
     {
         REQUIRE(r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kFrozen, kOther)));
         r.settle(2);
@@ -586,20 +642,21 @@ TEST_CASE("domain.sync: a note held at UNFREEZE goes on in the plug-in with its 
     REQUIRE(frozen.notes.empty()); // frozen: the plug-in hears nothing
     r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
     REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, at, std::nullopt)));
-    seconds(1.25); // past the note's Off, before the pattern's next pass
+    seconds(2.5); // past the notes' Offs
     REQUIRE_FALSE(r.engine->playback(0, at).printed);
-    CHECK(frozen.allEnded());
-    CHECK(live.allEnded());
-    if (c == Case::MidiFx)
-    {
-        for (const auto& on : frozen.notes)
-            for (const auto& off : frozen.notes)
-                CHECK_FALSE((on.e.kind == engine::notes::NoteKind::On && off.e.kind == engine::notes::NoteKind::Off &&
-                             on.e.noteId == off.e.noteId && on.at == off.at));
-        return;
-    }
-    const auto keys = live.keys();
-    REQUIRE(keys.size() == 2);
-    CHECK(keys != std::vector<int> {0, 0}); // the locks give the step its keys
-    CHECK(frozen.keys() == keys);
+    REQUIRE_FALSE(frozen.notes.empty());
+    const auto thaw = frozen.notes.front().at;
+    const auto chased = frozen.startedAt(thaw);
+    const auto held = live.soundingAt(thaw);
+    REQUIRE(held.size() == (*c == Case::Newest ? 32u : 2u)); // eight four-key chords: a PLUGIN track's room
+    CHECK(chased == held); // the same keys and velocities, each ended on the same frame
+    CHECK(std::all_of(held.begin(), held.end(), [](const auto& k) { return k.velocity == 77; }));
+    CHECK(std::none_of(held.begin(), held.end(),
+                       [](const auto& k) { return k.off == std::numeric_limits<std::uint64_t>::max(); }));
+    if (*c == Case::Locks)
+        CHECK(held.front().key != 60); // the locks give the step its keys
+    for (const auto& on : frozen.notes) // none starts and ends at once
+        for (const auto& off : frozen.notes)
+            CHECK_FALSE((on.e.kind == engine::notes::NoteKind::On && off.e.kind == engine::notes::NoteKind::Off &&
+                         on.e.noteId == off.e.noteId && on.at == off.at));
 }

@@ -17,9 +17,10 @@
 // (SAVE AS, a rename, SAVE TO USB); reads fall back to the bundle's store for a state not adopted yet.
 // A user SAVE (attach(): the Document's hooks) writes the changed states first (saveFor), with the knob turns still
 // queued for the audio thread in them (Instance::saveSettledState), and the save then rebuilds the bundle's plugins/
-// from exactly the states the saved project names (companions()): a bundle never holds a state nothing names (a scene
-// chunk the save carries unread may name some: services/store SaveOptions::unreadScenes), and the states a session
-// goes through while a plug-in is edited stay out of it. A project replaced (OPEN, CREATE NEW) before the next frame:
+// from exactly the states the saved project names (companions()), and the states a session goes through while a
+// plug-in is edited stay out of it. The one exception: while the save carries a scene chunk the project was not read
+// from whole, the bundle also keeps the states it held when it was opened, which that chunk may name (services/store
+// SaveOptions::unreadScenes). A project replaced (OPEN, CREATE NEW) before the next frame:
 // a save writes none of its states, and the next frame mounts every slot of the new one afresh.
 //
 // PRESETS (app/PluginPresets over presetSlot()): a preset loaded on a track replaces its instance with the fresh one

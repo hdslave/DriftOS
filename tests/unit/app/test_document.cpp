@@ -6,6 +6,7 @@
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
 #include "domain/ModelSlots.h"
+#include "domain/PluginState.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
@@ -20,6 +21,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -467,6 +469,26 @@ TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the
     CHECK(fs::file_size(chunk) == size);
     CHECK(fs::is_regular_file(wav(0)));
     CHECK(fs::is_regular_file(wav(1)));
+    // Not a recording the bundle did not hold when it opened, once nothing names it.
+    d.bus().setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    const auto freezeAnother = [&](std::byte fill)
+    {
+        auto audio = services::store::freeze::create(std::vector<std::byte>(4096, fill));
+        REQUIRE(audio);
+        model::FrozenLoop loop;
+        loop.audio = audio.value();
+        REQUIRE(d.bus().execute(domain::plugins::setFrozenLoop(0, 1, loop)));
+        return bundle / "frozen" / (audio.value().id + ".wav");
+    };
+    const auto since = freezeAnother(std::byte {7});
+    REQUIRE(d.save().ok());
+    CHECK(fs::is_regular_file(since));
+    const auto replaced = freezeAnother(std::byte {8});
+    REQUIRE(d.save().ok());
+    CHECK(fs::file_size(chunk) == size);
+    CHECK_FALSE(fs::exists(since));
+    CHECK(fs::is_regular_file(replaced));
+    CHECK(fs::is_regular_file(wav(1)));
     // An edit of scene 2 writes it from the project: what the old chunk named goes.
     volume(1);
     REQUIRE(d.save().ok());
@@ -539,6 +561,131 @@ TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the
     CHECK(fs::file_size(chunk) != size);
     CHECK(fs::is_regular_file(state(0)));
     CHECK_FALSE(fs::exists(state(1)));
+    d.setCompanions({});
+}
+
+TEST_CASE("document: an unread scene keeps the plug-in states its bundle held when it opened, until a save writes it",
+          "[app][document]")
+{
+    enum class Case
+    {
+        Since,
+        Written,
+        Restored,
+        Copy
+    };
+    std::optional<Case> c;
+    SECTION("a state saved since the open and named no more goes") { c = Case::Since; }
+    SECTION("once a save writes the scene from the project, nothing unnamed stays") { c = Case::Written; }
+    SECTION("unsaved changes restored from the autosave copy carry the unread scene as it is") { c = Case::Restored; }
+    SECTION("a scene the autosave copy cannot give whole is the bundle's") { c = Case::Copy; }
+    REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    const auto dir = scratch("plugins-unread-kept");
+    const auto session = dir / "session";
+    fs::create_directories(session);
+    for (const auto* f : {"one.clapstate", "two.clapstate", "three.clapstate", "four.clapstate"})
+        std::ofstream(session / f) << f;
+    // As app/PluginHost's hook: every state the project names, from the bundle when it holds it, else the session.
+    const auto companions = [&](const model::Project& p, const fs::path& openBundle)
+    {
+        services::store::Folder folder {"plugins", {}};
+        for (const auto& scene : p.scenes)
+            for (const auto& track : scene.tracks)
+                if (const auto& id = track.plugin.state; ! id.empty())
+                {
+                    const auto saved = openBundle / "plugins" / id;
+                    folder.files.emplace_back(id, ! openBundle.empty() && fs::exists(saved) ? saved : session / id);
+                }
+        return folder;
+    };
+    const auto bundle = dir / "Projects" / "Song.sixteen";
+    {
+        auto p = model::newProject();
+        for (std::size_t s = 0; s < 2; ++s)
+        {
+            auto& t = p->scenes[s].tracks[0];
+            t.type = model::TrackType::Plugin;
+            t.plugin.id = "test.synth.clap";
+            t.plugin.state = s == 0 ? "one.clapstate" : "two.clapstate";
+        }
+        services::store::SaveOptions options;
+        options.folders.push_back(companions(*p, {}));
+        REQUIRE(services::store::saveBundle(*p, bundle, options));
+    }
+    const auto kept = [&](const char* id) { return fs::is_regular_file(bundle / "plugins" / id); };
+    // Scene 2's chunk becomes unreadable: at its manifest size, so a save carries it, or cut short, so one writes it.
+    const auto chunk = bundle / "scene-02.cbor";
+    const auto size = fs::file_size(chunk);
+    const auto damaged = *c == Case::Written ? size / 2 : size;
+    const auto damage = [&](const fs::path& file, std::uintmax_t bytes)
+    { std::ofstream(file, std::ios::binary | std::ios::trunc) << std::string(bytes, '\xff'); };
+    if (*c != Case::Copy)
+        damage(chunk, damaged);
+    const auto volume = [](app::Document& d)
+    {
+        d.bus().execute(std::make_unique<edit::SetParam>(
+            ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {3}), 50.0));
+    };
+    const auto state = [](app::Document& d, const char* id)
+    { REQUIRE(domain::plugins::recordPluginState(d.bus(), 0, 0, id)); };
+    if (*c == Case::Restored || *c == Case::Copy)
+    {
+        {
+            app::Document d(config(dir));
+            d.start(0);
+            REQUIRE(d.open(bundle).ok());
+            volume(d); // scene 1, not saved
+            d.shutdown();
+            if (*c == Case::Copy) // the copy's scene 2 chunk is unreadable, the bundle's whole
+                damage(d.autosaveCopy() / "scene-02.cbor", fs::file_size(d.autosaveCopy() / "scene-02.cbor"));
+        }
+        app::Document d(config(dir));
+        d.start(0);
+        d.setCompanions(companions);
+        REQUIRE(d.bus().project().scenes[0].tracks[3].volume != model::Track {}.volume); // restored
+        CHECK(d.bus().project().scenes[1].tracks[0].plugin.state == (*c == Case::Copy ? "two.clapstate" : ""));
+        fs::create_hard_link(bundle / "project.cbor", dir / "project.cbor"); // the copy changed no project setting
+        REQUIRE(d.save().ok());
+        CHECK(fs::file_size(chunk) == size); // carried
+        CHECK(fs::equivalent(bundle / "project.cbor", dir / "project.cbor"));
+        CHECK(kept("one.clapstate"));
+        CHECK(kept("two.clapstate"));
+        d.setCompanions({});
+        auto saved = services::store::openBundle(bundle); // the restored edit of scene 1 is in it
+        REQUIRE(saved);
+        CHECK(saved.value().project->scenes[0].tracks[3].volume != model::Track {}.volume);
+        return;
+    }
+    app::Document d(config(dir, false));
+    d.start(0);
+    d.setCompanions(companions);
+    REQUIRE(d.open(bundle).ok());
+    REQUIRE(d.bus().project().scenes[1].tracks[0].plugin.state.empty());
+    if (*c == Case::Since)
+    {
+        state(d, "three.clapstate");
+        REQUIRE(d.save().ok());
+        CHECK(fs::file_size(chunk) == size);
+        CHECK(kept("three.clapstate"));
+        state(d, "four.clapstate");
+        REQUIRE(d.save().ok());
+        CHECK(fs::file_size(chunk) == size);
+        CHECK_FALSE(kept("three.clapstate")); // the bundle did not hold it when it opened
+        CHECK(kept("four.clapstate"));
+        CHECK(kept("one.clapstate")); // it did: scene 2's chunk may name it
+        CHECK(kept("two.clapstate"));
+    }
+    else
+    {
+        volume(d); // scene 1 alone: the save writes scene 2's chunk too, not there as the manifest lists it
+        REQUIRE(d.save().ok());
+        CHECK(fs::file_size(chunk) != damaged);
+        CHECK_FALSE(kept("two.clapstate"));
+        state(d, "three.clapstate");
+        REQUIRE(d.save().ok());
+        CHECK_FALSE(kept("one.clapstate"));
+        CHECK(kept("three.clapstate"));
+    }
     d.setCompanions({});
 }
 

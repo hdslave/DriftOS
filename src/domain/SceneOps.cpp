@@ -1262,9 +1262,21 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
         if (next->isFrozen())
         {
             auto& clip = *next->plugin.frozen;
+            // On the recording the destination plays already, a pattern whose notes the paste leaves as they are
+            // keeps its part, whatever its notes did since FREEZE (the track onto itself, with its sequence or after
+            // another edit).
+            const auto* playing = old.isFrozen() && old.plugin.frozen->audio.id == clip.audio.id
+                                      ? &*old.plugin.frozen
+                                      : nullptr;
             for (int pat = 0; pat < base::kPatterns; ++pat)
             {
                 const auto signature = printSignature(*after, pat, t, p.settings.swing);
+                if (playing && signature == printSignature(destination, pat, t, p.settings.swing))
+                {
+                    clip.start[at(pat)] = playing->start[at(pat)];
+                    clip.length[at(pat)] = playing->length[at(pat)];
+                    continue;
+                }
                 const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
                                                 [&](const auto& phrase) { return phrase.signature == signature; });
                 if (match != clip.phrases.end())

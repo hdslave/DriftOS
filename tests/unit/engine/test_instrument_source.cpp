@@ -9,9 +9,11 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using engine::Engine;
@@ -314,4 +316,175 @@ TEST_CASE("instrument: a fade pushed out by newer ones is told it is dropped", "
     for (int k = 0; k < 4; ++k)
         rig.block();
     CHECK(inst[0]->renders == renders);
+}
+
+namespace
+{
+// A PLUGIN track's plug-in that keeps the keys it is sounding, in the order they started, and every key started.
+class Keys final : public engine::sources::InstrumentSource
+{
+public:
+    void push(const engine::notes::NoteEvent& e) noexcept override
+    {
+        using engine::notes::NoteKind;
+        if (e.kind == NoteKind::On)
+        {
+            started.push_back(e.semitones);
+            sounding_.push_back({e.noteId, e.semitones});
+        }
+        else if (e.kind == NoteKind::Off)
+        {
+            const auto it =
+                std::find_if(sounding_.begin(), sounding_.end(), [&](const auto& n) { return n.first == e.noteId; });
+            if (it != sounding_.end())
+                sounding_.erase(it);
+        }
+        else if (e.kind == NoteKind::AllOff)
+            sounding_.clear();
+    }
+    void allNotesOff(int) noexcept override { sounding_.clear(); }
+    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool sounding() const noexcept override { return ! sounding_.empty(); }
+    std::vector<int> held() const
+    {
+        std::vector<int> k;
+        for (const auto& n : sounding_)
+            k.push_back(n.second);
+        return k;
+    }
+    std::vector<int> started;
+
+private:
+    std::vector<std::pair<std::int32_t, int>> sounding_;
+};
+} // namespace
+
+TEST_CASE("instrument: UNFREEZE plays on what the live track would still be sounding, in the order it started",
+          "[engine][plugin][pluginfreeze]")
+{
+    using engine::notes::NoteEvent;
+    using engine::notes::NoteKind;
+    using engine::notes::NoteSource;
+    using engine::notes::TrackType;
+    constexpr int kFrozen = 3, kLive = 4;
+    constexpr auto kBoth = static_cast<std::uint16_t>(1u << kFrozen | 1u << kLive);
+    enum class Case
+    {
+        Held,
+        Newest,
+        Dry,
+        Chain,
+        Diverted,
+        Panic
+    };
+    std::optional<Case> c;
+    SECTION("a step held across the freeze") { c = Case::Held; }
+    SECTION("more steps than the track sounds: the newest, as its plug-in ends the oldest") { c = Case::Newest; }
+    SECTION("through MIDI FX: a pattern's dry steps, not the chain's") { c = Case::Dry; }
+    SECTION("not a note the chain played") { c = Case::Chain; }
+    SECTION("not a step ended as a chain took the track's notes over") { c = Case::Diverted; }
+    SECTION("not a step a panic ended") { c = Case::Panic; }
+    REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    engine::sources::SourceBank bank;
+    bank.prepare(48000.0, engine::kBlockFrames);
+    Keys frozen, live;
+    for (const int t : {kFrozen, kLive})
+    {
+        bank.setType(t, TrackType::Plugin);
+        bank.setInstrument(t, t == kFrozen ? &frozen : &live, false);
+        bank.freezeState(0, t, false, true);
+    }
+    std::int32_t id = 100;
+    const auto note = [&](int track, int semitones, bool dry)
+    {
+        NoteEvent e {};
+        e.kind = NoteKind::On;
+        e.track = static_cast<std::uint8_t>(track);
+        e.noteId = id;
+        e.semitones = static_cast<std::int8_t>(semitones);
+        e.velocity = 90;
+        e.source = NoteSource::Sequencer;
+        e.dry = dry;
+        return e;
+    };
+    // A step on both tracks, as the router sends it: each plays it its own way (frozen: held for UNFREEZE).
+    const auto step = [&](int semitones, bool dry)
+    {
+        for (const int t : {kFrozen, kLive})
+            bank.push(note(t, semitones, dry));
+        ++id;
+    };
+    // FREEZE: the scene image plays the track as a SAMPLE track (no chain routes it: Engine::stepMidiFxBegin).
+    const auto freeze = [&]
+    {
+        bank.setType(kFrozen, TrackType::Sample);
+        bank.freezeState(0, kFrozen, true, false);
+    };
+    std::uint16_t thawDivert = 0;
+    switch (*c)
+    {
+        case Case::Held:
+            step(0, false);
+            freeze();
+            break;
+        case Case::Newest:
+            freeze();
+            for (int k = 0; k < 40; ++k)
+                step(k - 20, false);
+            break;
+        case Case::Dry:
+            bank.setNoteDivert(1u << kLive);
+            freeze();
+            step(5, true);
+            step(7, false); // the live track's chain takes it
+            thawDivert = kBoth;
+            break;
+        case Case::Chain:
+            bank.setNoteDivert(kBoth);
+            bank.pushGenerated(note(kFrozen, 3, false));
+            freeze();
+            bank.setNoteDivert(1u << kLive); // thawed with its chain bypassed
+            break;
+        case Case::Diverted:
+            step(0, false);
+            bank.setNoteDivert(kBoth);
+            bank.setNoteDivert(0);
+            freeze();
+            break;
+        case Case::Panic:
+        {
+            step(0, false);
+            freeze();
+            bank.forgetHeld(kFrozen); // (MidiStage: a panic on the frozen track's channel)
+            NoteEvent off {};
+            off.kind = NoteKind::AllOff;
+            off.track = static_cast<std::uint8_t>(kLive);
+            off.source = NoteSource::Midi;
+            bank.push(off);
+            break;
+        }
+    }
+    frozen.started.clear();
+    // UNFREEZE, in the engine's order: the scene image, the MIDI FX routing, the chase.
+    bank.setType(kFrozen, TrackType::Plugin);
+    bank.freezeState(0, kFrozen, false, true);
+    bank.setNoteDivert(thawDivert);
+    bank.chaseThaws(true);
+    if (*c == Case::Chain)
+    {
+        CHECK(frozen.started.empty());
+        return;
+    }
+    CHECK(frozen.started == live.held());
+    switch (*c)
+    {
+        case Case::Held: CHECK(live.held() == std::vector<int> {0}); break;
+        case Case::Newest:
+            REQUIRE(live.held().size() == static_cast<std::size_t>(engine::sources::SourceBank::kPluginNotesPerTrack));
+            CHECK(live.held().front() == -12);
+            CHECK(live.held().back() == 19);
+            break;
+        case Case::Dry: CHECK(live.held() == std::vector<int> {5}); break;
+        default: CHECK(live.held().empty()); break;
+    }
 }

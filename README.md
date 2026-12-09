@@ -942,7 +942,9 @@ A frozen track stays as it is until UNFREEZE. Edits to its notes or to SWING do 
 controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and
 the MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. MIDI IN and the
 touch strip's SCRATCH leave it alone until UNFREEZE. Copying or swapping patterns in a scene, or copying the track,
-moves their loops with them, and deleting a pattern silences its loop.
+moves their loops with them, and deleting a pattern silences its loop. A copied track, or a pattern copied from
+another frozen track, plays for each pattern the loop this recording made from the notes it lands on, where there is
+one, so the copy of a track whose notes were edited after FREEZE can play a different loop from its source.
 
 Compared with the live plug-in, a frozen track that starts from the top, or switches pattern mid-pass, carries the
 tails of the last pass. STOP fades it out over 2 ms without release tails. A STOP STEPS mute or a choke silences the
@@ -954,10 +956,13 @@ again.
 
 Builds without FREEZE load a frozen track unfrozen, its plug-in playing live. In DriftOS 0.0.4-alpha, and in
 hdslaveOS-SP16 0.0.3 while no pattern has steps past bar 4, a SAVE keeps the recording and a SAVE AS leaves it behind,
-so the copy opens here as MISSING WAV. Edits made there to a frozen track are not heard here until UNFREEZE, except
-SELECT PLUGIN: it drops the freeze, and the track opens here live with its new plug-in. Older builds (hdslaveOS-SP16
-0.0.1 and 0.0.2, freesp16 0.2.0 and 0.2.1), and 0.0.3 once a pattern has steps past bar 4, open a project saved here
-read-only.
+so the copy opens here as MISSING WAV. Of the edits made there to a frozen track, its notes and its plug-in's sound
+are not heard here until UNFREEZE, while its MIXER, DEVICE CHAIN, LFO and MUTE MODE apply to the recording. SELECT
+PLUGIN there drops the freeze, and the track opens here live with the plug-in chosen there, if any; DELETE TRACK drops
+it with the rest of the track. 0.0.3 opens a project saved here read-only once a pattern has steps past bar 4, and
+so do older builds (hdslaveOS-SP16 0.0.1 and 0.0.2, freesp16 0.2.0 and 0.2.1). These also open it read-only once 0.0.3
+or later has rewritten its project-wide part, which every save does except a SAVE of scene edits alone to a project
+made in one of them; until then they treat it as 0.0.4-alpha does.
 
 ## Run on the Linux desktop
 

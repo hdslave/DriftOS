@@ -46,6 +46,10 @@ public:
     void setType(int track, notes::TrackType) noexcept override;
     void freezeState(int scene, int track, bool printed, bool plugin) noexcept;
     void chaseThaws(bool playing) noexcept;
+    // A panic on a frozen track's MIDI IN channel (MidiStage): the notes UNFREEZE would play on are over, as a live
+    // track's are.
+    void forgetHeld(int track) noexcept { heldPrints_[idx(track)].clear(); }
+    int heldNotes(int track) const noexcept { return heldPrints_[idx(track)].count; } // what UNFREEZE would play on
     void setInput(int track, int inputCode) noexcept override;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
@@ -109,19 +113,22 @@ private:
     };
     static std::size_t idx(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }
 
-    // Only note data is retained. Lock pointers belong to one installed pattern: each note's keys (its step's NOTE and
-    // PITCH locks) are worked out as it starts.
+    // A PLUGIN track's step notes as its plug-in would be sounding them, kept on while the track is frozen (its scene
+    // image plays the steps as a SAMPLE track's) for UNFREEZE to play on (chaseThaws): the triggers whose Off has not
+    // come, in the order they started, less the oldest that playPlugin would have ended to make room. Only note data
+    // is retained. Lock pointers belong to one installed pattern: each note's keys (its step's NOTE and PITCH locks)
+    // are worked out as it starts.
     struct HeldPrint
     {
-        struct Trigger
-        {
-            notes::NoteEvent event;
-            notes::PluginPlay play; // pitches resolved while the trigger's locks are still valid
-        };
-        std::array<Trigger, kPluginNotesPerTrack> notes{};
-        int count = 0, scene = -1;
+        std::array<notes::NoteEvent, kPluginNotesPerTrack> notes{};
+        std::array<notes::PluginPlay, kPluginNotesPerTrack> plays{};
+        std::array<std::uint8_t, kPluginNotesPerTrack> keys{}; // the keys each plays
+        int count = 0, keysHeld = 0, scene = -1;
         bool printed = false, thawing = false;
-        const notes::PluginPlay* observe(const notes::NoteEvent&, const SourceBank&) noexcept;
+        // The keys it resolved for an On or Half it keeps (to play the trigger with), else null.
+        const notes::PluginPlay* observe(const notes::NoteEvent&, const SourceBank& bank) noexcept;
+        void erase(int i) noexcept;
+        void clear() noexcept { count = keysHeld = 0; }
     };
     std::array<HeldPrint, kTracks> heldPrints_{};
     mod::AmpEnvelopeBank envelopes_;

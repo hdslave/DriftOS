@@ -6,7 +6,8 @@
 //                                    5: writer "DriftOS", 6: its revision (below)}]}
 //     project.cbor             the Project without its scenes
 //     scene-01.cbor … scene-16.cbor
-//     plugins/ samples/ source/ and any file a newer build added: carried over by every save, never read here
+//     samples/ source/ and any file a newer build added: carried over by every save, never read here
+//     frozen/ plugins/         frozen tracks' recordings, plug-in states: each save keeps those the project names
 //
 // Saves go through AtomicWriter (one complete bundle at every instant). A save names the dirty chunks: the others are
 // hard-linked from the bundle as it is (autosave rewrites only what changed). A chunk whose schema is newer than this
@@ -30,6 +31,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -101,8 +103,12 @@ struct SaveOptions
     std::vector<std::filesystem::path> recordingsFrom {};
     // Scenes whose chunk in the bundle the project was not read from whole (OpenedProject::unreadScenes). While a save
     // carries such a chunk as it is, it may name recordings and plug-in states the project does not: the save keeps
-    // every recording, and every file of the folders it rebuilds.
+    // the bundle's recordings and the files of the folders it rebuilds that unreadFiles lists (all of them when it is
+    // not set).
     std::bitset<base::kScenes> unreadScenes {};
+    std::optional<std::set<std::filesystem::path>> unreadFiles {}; // OpenedProject::unreadFiles
+    // When set: the scenes the save wrote from the project (dirty, or not in the bundle as its manifest lists them).
+    std::bitset<base::kScenes>* written = nullptr;
 };
 
 struct OpenedProject
@@ -118,8 +124,11 @@ struct OpenedProject
     std::array<int, 1 + base::kScenes> unknownValues {};
     std::vector<std::string> recovery; // what start-of-open recovery did (an interrupted save finished)
     // Scene chunks that could not be read, or did not decode without a warning: the project holds defaults for what
-    // they hold, which may include frozen tracks' recordings. A save that carries one passes it on (SaveOptions).
+    // they hold, which may include frozen tracks' recordings and plug-in states. A save that carries one passes it on
+    // (SaveOptions), with the bundle's files as it was opened: all such a chunk can name (unset if they could not be
+    // listed).
     std::bitset<base::kScenes> unreadScenes {};
+    std::optional<std::set<std::filesystem::path>> unreadFiles {};
 };
 
 std::string sceneChunkName(int scene); // "scene-01.cbor" … "scene-16.cbor"
