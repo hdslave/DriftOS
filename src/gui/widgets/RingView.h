@@ -2,8 +2,9 @@
 // sampler's ring buffer in the editor area 328, 152, 856 × 360 — the last 6 bars of the input as min/max columns
 // (3 lpx pitch, `text-2`) up to a 2 lpx `playhead` NOW line at 75 %, the next 2 bars to its right, bar lines in `play`
 // 35 % labelled −6 … −1, NOW, +1; the pending take region (`rec` 12 % with a dashed 1.5 lpx `rec` outline and its
-// length caption) from the next boundary, filling with the take's waveform in the track colour while it records; a
-// countdown / state chip right of NOW.
+// length caption) where the engine will record it: from its next PATTERN QUANTIZE boundary (RETRO: the REC LENGTH that
+// ends there, with a RETRO tag), filling with the take's waveform in the track colour while it records; a countdown /
+// state chip right of NOW.
 //
 // Incremental (RingView ≤ 1.0 ms): update() reads only the ring frames written since the last
 // call (≤ kChunk per read into a fixed scratch) and folds them into per-column min/max buckets kept in a circular
@@ -28,11 +29,14 @@ struct LiveSamplingFeed
     double sampleRate = 44100;
     double bpm = 120;       // the transport tempo (bar = 4 beats)
     double ppq = 0;         // transport position in quarter notes at the ring's head
-    bool playing = false;   // stopped: the view is frozen, the chip reads STARTS WITH PLAY
+    bool playing = false;   // stopped: the view is frozen, the chip reads STARTS (RETRO: ENDS) WITH PLAY
     int state = 0;          // base::capture::LiveState
-    std::int64_t takeStart = -1, takeLength = 0; // ring frames of the take window (Recording … Looping)
-    float bars = 1;         // the record length (live.length) in bars
-    bool retro = false;     // RETRO (live.retro): the pending take is the bars that end at the next bar, behind NOW
+    std::int64_t takeStart = -1, takeLength = 0; // ring frames of the take window (Recording … Looping; a RETRO
+                                                 // window may begin before the ring: start < 0); length 0 = none
+    std::int64_t nextAt = -1, nextLength = 0; // the engine's next take (CaptureStatus liveNextAt / liveNextLength):
+                                              // its boundary (ring frame) and REC LENGTH in frames; 0 = none
+    float nextBars = 0, takeBars = 0; // … its length in bars (liveNextBars), and the recording take's (liveBars)
+    bool retro = false;     // RETRO (live.retro): the pending take is the REC LENGTH that ends at nextAt
     std::uint32_t colour = 0; // the target track's colour
 };
 
@@ -75,6 +79,7 @@ private:
     std::array<Column, kCache> cache_ {};
     std::array<float, kChunk> l_ {}, r_ {};
     std::int64_t now_ = 0, done_ = -1; // done_: frames folded up to (exclusive)
+    std::int64_t next_ = -1; // the pending take's boundary against now_: as far ahead as the engine's is of the head
     double fpc_ = 0;
     int built_ = 0;
 };

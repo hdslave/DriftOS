@@ -1284,6 +1284,7 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     st.ringChannels = 1;
     st.liveSeq = 1;
     st.liveState = static_cast<std::int32_t>(base::capture::LiveState::Done);
+    st.writeFinished({1, 2000, 4000, 500, 3, 0, 1}); // the record the take is built from (mono)
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();

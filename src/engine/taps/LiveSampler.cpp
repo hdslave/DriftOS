@@ -37,6 +37,23 @@ double passQuarters(int patternSteps) noexcept
 {
     return static_cast<double>(patternSteps > 0 ? patternSteps : seq::kDefaultLength) * seq::kQuartersPerStep;
 }
+
+// PATTERN QUANTIZE's next boundary ≥ p0 in the pass that started at ps (OFF: p0 itself).
+double quantizedPpq(double p0, double ps, seq::SwitchUnit unit, int patternSteps) noexcept
+{
+    const double pass = passQuarters(patternSteps);
+    // The pre-roll of a pre-count start (p0 < 0 < p1): the boundary is the pass start.
+    const double rel = p0 - ps < 0.0 ? 0.0 : p0 - ps;
+    double b = rel;
+    if (unit == seq::SwitchUnit::Pattern)
+        b = rel <= kEps ? 0.0 : pass;
+    else if (unit != seq::SwitchUnit::Off)
+    {
+        b = ceilTo(rel, seq::unitQuarters(unit, pass));
+        b = b < pass ? b : pass;
+    }
+    return ps + b;
+}
 } // namespace
 
 int boundaryFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, seq::SwitchUnit unit,
@@ -51,19 +68,30 @@ int boundaryFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, s
         return -1;
     if (unit == seq::SwitchUnit::Off)
         return 0;
-    const double ps = timing.patternStartPpq;
-    const double pass = passQuarters(patternSteps);
-    // The pre-roll of a pre-count start (p0 < 0 < p1): the boundary is the pass start.
-    const double rel = p0 - ps < 0.0 ? 0.0 : p0 - ps;
-    double b = 0.0;
-    if (unit == seq::SwitchUnit::Pattern)
-        b = rel <= kEps ? 0.0 : pass;
-    else
+    return frameIn(ctx, quantizedPpq(p0, timing.patternStartPpq, unit, patternSteps));
+}
+
+double nextBoundaryPpq(const BlockContext& ctx, const BlockBuffers::Timing& timing, seq::SwitchUnit unit,
+                       int patternSteps) noexcept
+{
+    if (timing.boundary.has)
+        return timing.boundary.ppq;
+    if (timing.preCount)
+        return 0.0; // the count-in (PPQ −4 × bars … 0, not playing): playback and the pass start at PPQ 0
+    const double p0 = ctx.ppqStart;
+    if (! ctx.playing && p0 <= kEps)
+        return p0; // stopped at the top: PLAY starts the pass there (the pass start the switcher keeps is stale)
+    double ps = timing.patternStartPpq;
+    if (! ctx.playing) // paused or located: the pass CONTINUE resumes in (the switcher re-anchors it only once running)
     {
-        b = ceilTo(rel, seq::unitQuarters(unit, pass));
-        b = b < pass ? b : pass;
+        const double lenQ = passQuarters(patternSteps);
+        if (p0 < ps - kEps) // located backwards: whole passes back
+            ps -= ceilTo(ps - p0, lenQ);
+        if (p0 >= ps + lenQ - kEps) // passes since (a locate forward): whole passes on (> 0, so the cast floors)
+            ps += static_cast<double>(static_cast<std::int64_t>((p0 - ps) / lenQ + kEps)) * lenQ;
     }
-    return frameIn(ctx, ps + b);
+    const double at = quantizedPpq(p0, ps, unit, patternSteps);
+    return timing.nextSwitchPpq < at ? timing.nextSwitchPpq : at;
 }
 
 int gridFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, double beats, int patternSteps,
@@ -254,15 +282,12 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
     if (frame >= 0 && state_ == LiveState::Armed && mode_)
     {
         bpm_ = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
-        manual_ = lengthIndex_ == kLiveManual && ! retro_;
-        const double beats = lengthIndex_ < kLiveManual ? kLiveBeats[static_cast<std::size_t>(lengthIndex_)]
-                                                        : kLiveBeats.back();
+        const double beats = takeBeats(bpm_);
+        manual_ = beats <= 0.0;
         bars_ = manual_ ? 0.0f : static_cast<float>(beats / model::musictime::kQuartersPerBar);
         const std::int64_t at = head + frame + latency;
         take_.length = manual_ ? maxFrames_ : beatsToFrames(beats, bpm_, sampleRate_);
-        take_.start = retro_ ? at - take_.length : at;
-        if (take_.start < 0)
-            take_.start = 0;
+        take_.start = retro_ ? at - take_.length : at; // RETRO: may begin before the ring's first frame (< 0)
         take_.loopAfterRec = loopAfterRec_;
         margin_ = static_cast<std::int32_t>(kSecondsPerMinute / bpm_ * sampleRate_ + 0.5);
         const std::int32_t m = margin_;
@@ -310,6 +335,32 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
     }
 }
 
+double LiveSampler::takeBeats(double bpm) const noexcept
+{
+    if (lengthIndex_ == kLiveManual && ! retro_)
+        return 0.0;
+    double beats = lengthIndex_ < kLiveManual ? kLiveBeats[static_cast<std::size_t>(lengthIndex_)] : kLiveBeats.back();
+    while (maxFrames_ > 0 && beats > kLiveBeats.front() && beatsToFrames(beats, bpm, sampleRate_) > maxFrames_)
+        beats *= 0.5;
+    return beats;
+}
+
+void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
+                              CaptureStatus* status) const noexcept
+{
+    if (status == nullptr)
+        return;
+    const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
+    const double beats = takeBeats(bpm);
+    // The boundary's frame from this block's start, rounded as frameIn() rounds it once it is in a block.
+    const double ahead = (boundaryPpq - ctx.ppqStart) * kSecondsPerMinute / bpm * sampleRate_;
+    const auto frames = ahead > 0.0 ? static_cast<std::int64_t>(ahead + 1e-6) : std::int64_t {0};
+    constexpr auto rx = std::memory_order_relaxed;
+    status->liveNextAt.store(head + frames + latency, rx);
+    status->liveNextLength.store(beats > 0.0 ? beatsToFrames(beats, bpm, sampleRate_) : 0, rx);
+    status->liveNextBars.store(static_cast<float>(beats / model::musictime::kQuartersPerBar), rx);
+}
+
 void LiveSampler::afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept
 {
     if (overdub_ == OverdubState::Recording && head >= overdubStart_ + take_.length)
@@ -333,6 +384,8 @@ void LiveSampler::afterWrite(std::int64_t head, int channels, CaptureStatus* sta
     if (head >= take_.start + take_.length)
     {
         state_ = LiveState::Done;
+        if (status != nullptr) // the record the services build from: the next arm leaves it
+            status->writeFinished({seq_, take_.start, take_.length, margin_, take_.track, scene_, channels});
         publish(status);
     }
 }

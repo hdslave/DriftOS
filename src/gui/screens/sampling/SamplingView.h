@@ -2,7 +2,7 @@
 // called directly): view "sampling", kept current by the app's sampling session. Null = no sampler (the screens show
 // their empty state; REC still sends its command).
 //   hub        the capture hub (ring + status; base/rt/CaptureHub.h): the INPUT meter, the growing take, the ring
-//              view. Null until the first REC / arm allocated the ring.
+//              view. Null until the first REC / arm, or RETRO on with LIVE SAMPLING open, allocated the ring.
 //   unsaved    bit t = track t (0-based) of the current scene plays an unsaved take (RECORDED TEMP., SMP-010): the
 //              leave question (UID-784)
 //   liveTrack  the live take's track (0-based), −1 = none; liveUnsaved = it is not saved yet (UNSAVED TAKE, UID-789)

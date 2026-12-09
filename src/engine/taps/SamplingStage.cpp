@@ -130,8 +130,12 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
         return;
     if (live_.capturingOverdub() && (timing.scene != live_.scene() || timing.sceneChanged))
         live_.setOverdub(false, live_.scene(), live_.take().track);
-    const int frame = boundaryFrame(ctx, timing, switcher.unit(), switcher.currentLength());
-    live_.schedule(ctx, frame, hub_->ring.head(), latencyFor(ringSource_), router, &hub_->status);
+    const auto unit = switcher.unit();
+    const int steps = switcher.currentLength();
+    const auto head = hub_->ring.head();
+    const int latency = latencyFor(ringSource_);
+    live_.schedule(ctx, boundaryFrame(ctx, timing, unit, steps), head, latency, router, &hub_->status);
+    live_.publishNext(ctx, nextBoundaryPpq(ctx, timing, unit, steps), head, latency, &hub_->status);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)

@@ -4,6 +4,7 @@
 // screens' SOURCE chip opens the same popup for sampling.source (code 3 = RESAMPLE, MASTER OUT).
 #include "snapshot/Fixture.h"
 
+#include "base/rt/CaptureHub.h"
 #include "gui/popups/InputSourcesView.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/sampling/SamplingView.h"
@@ -384,4 +385,52 @@ TEST_CASE("source popup: UTILITY › SYNC › AUDIO IN SOURCE picks the input ta
     fx.inputs.usbInputs = 4; // 5/6 gone
     fx.settle();
     CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB (NOT CONNECTED)"));
+}
+
+TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is armed or any take records",
+          "[gui][popup][source]")
+{
+    using base::capture::LiveState;
+    SamplingFixture fx;
+    base::capture::CaptureHub hub;
+    fx.sampling.hub = &hub;
+    REQUIRE(fx.shell->open("sampling.live"));
+    fx.settle();
+    const auto r = gui::layout::railItem(1, true);
+    const auto opens = [&](LiveState state, bool retro)
+    {
+        hub.status.liveState.store(static_cast<std::int32_t>(state));
+        fx.sampling.settings[gui::screens::kLiveRetro] = retro ? 1.0f : 0.0f;
+        fx.settle();
+        fx.tap(r.x + r.w / 2, r.y + r.h / 2);
+        const bool open = fx.shell->popupDepth() == 1;
+        if (open)
+            fx.send({Kind::Press, Control::Back, 100});
+        REQUIRE(fx.shell->popupDepth() == 0);
+        return open;
+    };
+    CHECK(opens(LiveState::Armed, false));    // a forward take's window is still ahead
+    CHECK_FALSE(opens(LiveState::Armed, true)); // a RETRO window is filling
+    CHECK_FALSE(opens(LiveState::Recording, false));
+    CHECK(opens(LiveState::Idle, true));
+    CHECK(opens(LiveState::Done, true));
+    // SHIFT + knob 1 turns the same SOURCE: the same lock.
+    const auto turns = [&](LiveState state, bool retro)
+    {
+        hub.status.liveState.store(static_cast<std::int32_t>(state));
+        fx.sampling.settings[gui::screens::kLiveRetro] = retro ? 1.0f : 0.0f;
+        fx.settle();
+        fx.sent.clear();
+        fx.shell->state().shift = true;
+        fx.send({Kind::Turn, Control::Knob1, 1});
+        fx.shell->state().shift = false;
+        const auto prefix = "sampling.set " + std::to_string(gui::screens::kSmpSource) + " ";
+        return std::any_of(fx.sent.begin(), fx.sent.end(), [&](const std::string& m) { return m.starts_with(prefix); });
+    };
+    CHECK(turns(LiveState::Armed, false));
+    CHECK_FALSE(turns(LiveState::Armed, true));
+    CHECK_FALSE(turns(LiveState::Recording, false));
+    CHECK(turns(LiveState::Idle, true));
+    fx.sampling.hub = nullptr;
+    fx.settle();
 }

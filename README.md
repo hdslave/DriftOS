@@ -220,9 +220,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   selection and **REVERSE SELECTION** renders it backwards to a new file.
 - **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
   pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
-- **LIVE SAMPLING RETRO**, as in LiveSP16. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that has just
-  played, ending at the next boundary, so a phrase can be kept after it happened. The ring view shows that window
-  behind NOW and a RETRO tag. Every take is still written to the library's `Recordings/` folder.
+- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that ends at the next PATTERN
+  QUANTIZE boundary instead of starting there, so a phrase can be kept after it happened. LIVE SAMPLING keeps its
+  input from when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC; the
+  part of a take from before that is silent. The ring view draws every pending take where PATTERN QUANTIZE will put
+  it, with a RETRO tag while RETRO is on. REC LENGTH 8 BARS records 8 bars; below 30 BPM, where 8 bars would pass the
+  64 s take limit, it records 4. Every take is still written to the library's `Recordings/` folder.
 - **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
