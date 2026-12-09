@@ -36,6 +36,11 @@ void ListRow::drawValue(DrawList& dl, const UiContext& ctx, float left, float ri
         dl.text(left, CapMid{midY}, Align::Left, style, ink, value, 0, {left, right});
 }
 
+TextStyleId ListRow::labelStyle(const UiContext& ctx, bool focused) noexcept
+{
+    return ctx.palette.classic ? TextStyleId::Title : focused ? TextStyleId::BodyStrong : TextStyleId::Body;
+}
+
 void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowModel& m)
 {
     const auto& p = ctx.palette;
@@ -61,7 +66,7 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
         dl.fill({r.x, r.y, 3, r.h}, p.accent);
     }
     const auto ink = m.disabled ? p.text3 : (m.current ? p.accent : p.text1);
-    const auto labelStyle = p.classic ? TextStyleId::Title : m.focused ? TextStyleId::BodyStrong : TextStyleId::Body;
+    const auto labelStyle = ListRow::labelStyle(ctx, m.focused);
     const float lx = r.x + m.labelX + m.indent;
     const float vx = r.x + (m.valueX >= 0 ? m.valueX : r.w / 2);
     const float textRight = r.right() - (m.current || m.opens ? 48.0f : 24.0f);

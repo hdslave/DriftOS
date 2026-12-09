@@ -66,6 +66,7 @@ struct SettingKey
 {
     std::string_view label, key;
     std::string_view opens {};
+    std::string_view shows {}; // the LfoTargetsView whose current destination an opening row shows
 };
 
 std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, std::span<const SettingKey> keys)
@@ -80,6 +81,12 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
         if (! k.opens.empty())
         {
             row.action = true;
+            if (! k.shows.empty())
+                row.shows = [&h, view = k.shows]
+                {
+                    const auto* v = h.viewAs<screens::LfoTargetsView>(view);
+                    return v != nullptr ? v->name : std::string_view {};
+                };
             req.rows.push_back(std::move(row));
             continue;
         }
@@ -126,8 +133,9 @@ constexpr SettingKey kLfoTrigger {"TRIGGER ON", "lfo.triggerOn"};
 constexpr SettingKey kLfoRandom {"RANDOM START", "lfo.randomSeeds"};
 constexpr SettingKey kAudioLfoSetting[] = {
     kLfoMode, kLfoTrigger, kLfoRandom,
-    {"ENV DEST", {}, "lfo.envelopeDestination"}, {"ENV DEPTH", "lfo.envelopeDepth"}, {"ENV DECAY", "lfo.envelopeDecay"},
-    {"AT DEST", {}, "lfo.aftertouchDestination"}, {"AT DEPTH", "lfo.aftertouchDepth"},
+    {"ENV DEST", {}, "lfo.envelopeDestination", "lfo.envelopeTargets"},
+    {"ENV DEPTH", "lfo.envelopeDepth"}, {"ENV DECAY", "lfo.envelopeDecay"},
+    {"AT DEST", {}, "lfo.aftertouchDestination", "lfo.aftertouchTargets"}, {"AT DEPTH", "lfo.aftertouchDepth"},
     {"AT MAPPINGS", "lfo.useAftertouchMappings"}};
 constexpr SettingKey kMidiLfoSetting[] = {kLfoMode, kLfoTrigger, kLfoRandom, {"AT MODE", "midi.padAftertouchMode"}};
 

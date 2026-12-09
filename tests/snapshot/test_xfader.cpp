@@ -60,9 +60,42 @@ TEST_CASE("snapshot.xfader: MIXER's XFADER opens the crossfader (freesp16)", "[s
     CHECK(has("RES --")); // the fixture has no xf.* values
     CHECK(has("0.0 dB"));  // A at full …
     CHECK(has("-inf dB")); // … B silent
+    // The golden holds no text clip, so the chips' long names are compared shortened (SCROLL NAMES OFF); the next test
+    // checks them scrolled.
+    fx.values.set("ui.scrollNames", 0, 0);
     const auto d = fx.against("xfader");
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.same());
     tap(fx, 32 + 92 * 2 + 40, 284 + 40); // track 11's chip
     CHECK(toggled == 10);
+}
+
+TEST_CASE("snapshot.xfader: group names are track names: SCROLL NAMES scrolls them, OFF shortens them", "[snapshot]")
+{
+    // XFADER shortened every long name in the middle ("Hat_…_01") whatever SCROLL NAMES said; HOME scrolls them.
+    snapshot::ShellFixture fx;
+    gui::screens::XfaderView view;
+    fx.views[std::string(gui::screens::kXfaderView)] = &view;
+    auto& track = fx.shell->state().tracks[2];
+    track.name = "Hat_Closed_Room_Long_01";
+    track.hasContent = true;
+    REQUIRE(fx.shell->open("xfader"));
+    const auto find = [](const gui::DrawList& dl, auto&& match) -> const gui::DrawCmd*
+    {
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && match(dl.textOf(c)))
+                return &c;
+        return nullptr;
+    };
+    const auto whole = [&](std::string_view t) { return t == track.name; };
+    const auto* on = find(fx.settle(), whole);
+    REQUIRE(on != nullptr); // whole, clipped to its chip and scrolled
+    CHECK(on->textClip.active());
+    CHECK(on->marquee);
+
+    fx.values.set("ui.scrollNames", 0, 0);
+    const auto& off = fx.settle();
+    CHECK(find(off, whole) == nullptr);
+    CHECK(find(off, [](std::string_view t)
+               { return t.starts_with("Hat") && t.ends_with("01") && t.find("\xE2\x80\xA6") != t.npos; }) != nullptr);
 }

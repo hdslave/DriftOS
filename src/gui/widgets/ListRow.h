@@ -33,6 +33,7 @@ public:
     static void drawValue(DrawList&, const UiContext&, float left, float right, float midY, TextStyleId,
                           std::uint32_t ink, std::string_view value, bool scroll);
     static void draw(DrawList&, const UiContext&, RectF, const ListRowModel&);
+    static TextStyleId labelStyle(const UiContext&, bool focused) noexcept; // the style a row's label is set in
 
 private:
     RectF rect_;

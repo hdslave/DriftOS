@@ -6,12 +6,14 @@
 #include "gui/popups/PluginSelectView.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/ListPopup.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -275,6 +277,43 @@ TEST_CASE("track popups: LFO settings opens ENV DEST and pad aftertouch controls
     CHECK(fx.sent[1] == "lfo.setDestination 0 2 3");
 }
 
+TEST_CASE("track popups: LFO settings shows each destination it opens, read when drawn", "[popups][mod-routes]")
+{
+    // ENV DEST and AT DEST open a list; their value cell was empty, so the current destination never showed.
+    PopupFixture fx;
+    const std::vector<gui::screens::LfoTarget> targets {{"NONE", -1}, {"PAN", 2}, {"PITCH", 3}};
+    gui::screens::LfoTargetsView envelope, aftertouch;
+    envelope.targets = aftertouch.targets = targets;
+    aftertouch.current = 1;
+    aftertouch.name = "PAN";
+    aftertouch.none = false;
+    fx.views["lfo.envelopeTargets"] = &envelope;
+    fx.views["lfo.aftertouchTargets"] = &aftertouch;
+    REQUIRE(fx.shell->open("lfo.setting"));
+    fx.settle();
+    const auto b = fx.shell->topPopup()->bounds();
+    const auto valueBeside = [&](std::string_view label, std::string_view value)
+    {
+        const gui::DrawCmd* l = nullptr;
+        const gui::DrawCmd* v = nullptr;
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label)
+                l = &c;
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == value && c.rect.x > b.x + b.w / 2 &&
+                l != nullptr && std::abs(c.rect.y - l->rect.y) < 4)
+                v = &c;
+        return v != nullptr;
+    };
+    CHECK(valueBeside("ENV DEST", "NONE"));
+    CHECK(valueBeside("AT DEST", "PAN"));
+    envelope.current = 2; // a choice made in ENV DEST's list shows on return
+    envelope.name = "PITCH";
+    envelope.none = false;
+    fx.settle();
+    CHECK(valueBeside("ENV DEST", "PITCH"));
+}
+
 TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[popups][mod-routes]")
 {
     PopupFixture fx;
@@ -299,9 +338,31 @@ TEST_CASE("track popups: EDIT is a list of actions, each label whole across the 
         CAPTURE(static_cast<int>(skin));
         PopupFixture fx;
         fx.shell->state().skin = skin;
+        const gui::WaveOverview overview {.levels = {}, .frames = 44100};
+        gui::screens::SampleViews samples; // a sample on the selected track, so the actions are live
+        samples.tracks[static_cast<std::size_t>(fx.shell->state().selectedTrack - 1)] = {&overview, overview.frames};
+        fx.views["samples"] = &samples;
         REQUIRE(fx.shell->open("sampling.editList"));
         fx.settle();
+        fx.selector(hal::ControlEvent::Kind::Turn, 2); // NORMALIZE WHOLE SAMPLE, the longest label
+        fx.settle();
         const auto b = fx.shell->topPopup()->bounds();
+        if (skin == gui::theme::Skin::Classic) // the cursor still lights the whole focused label, inverted
+        {
+            const auto& p = gui::theme::palette(skin);
+            const gui::DrawCmd* label = nullptr;
+            for (const auto& c : fx.dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "NORMALIZE WHOLE SAMPLE")
+                    label = &c;
+            REQUIRE(label != nullptr);
+            CHECK(label->argb == p.onAccent);
+            const float end = label->rect.x + snapshot::measure(label->style, "NORMALIZE WHOLE SAMPLE");
+            bool lit = false;
+            for (const auto& c : fx.dl.commands())
+                lit |= c.op == gui::DrawCmd::Op::Fill && c.argb == p.text1 && c.rect.x <= label->rect.x &&
+                       c.rect.right() >= end + 8 && c.rect.y <= label->rect.y && c.rect.bottom() >= label->rect.y;
+            CHECK(lit);
+        }
         for (const std::string_view label : {"SAVE SELECTION", "NORMALIZE WHOLE SAMPLE", "REVERSE SELECTION"})
         {
             CAPTURE(label);

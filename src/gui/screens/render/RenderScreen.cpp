@@ -110,7 +110,8 @@ public:
         draw::plotPanel(dl, p, {16, 152, 776, 456}, tk::radiusM);
         dl.stroke({16.5f, 152.5f, 775, 455}, p.border, 1, tk::radiusM);
         caption(dl, ctx, 32, 172, 744, "RENDERED TARGET", p.surface1);
-        caption(dl, ctx, 32, 200, 744, "MIX", p.surface1);
+        // 16 lpx above its toggles, as INDIVIDUAL TRACKS and the right column's captions sit above theirs.
+        caption(dl, ctx, 32, 196, 744, "MIX", p.surface1);
         static constexpr std::string_view mix[4][2] = {
             {"OUT1-2", "MASTER"}, {"OUT3-4", {}}, {"OUT5-6", {}}, {"OUT7-8", {}}};
         for (int i = 0; i < 4; ++i)

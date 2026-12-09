@@ -123,6 +123,9 @@ struct SettingRow
     bool disabled = false;
     bool action = false; // an action row (`›`, SAVE SELECTION): tap or push commits at once
     bool closeOnAction = false;
+    // An action row that opens a list (ENV DEST) shows that list's current choice, read each time it is drawn, so a
+    // choice made in the list shows on return.
+    std::function<std::string_view()> shows {};
 };
 struct SettingRequest
 {

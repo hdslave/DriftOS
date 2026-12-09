@@ -31,6 +31,8 @@ RectF SettingPopup::bounds() const noexcept
 
 std::string_view SettingPopup::valueText(const SettingRow& r, char* buf, int n) const
 {
+    if (r.shows)
+        return r.shows();
     if (r.spec != nullptr)
     {
         const int len = std::clamp(r.spec->formatValue(r.value, buf, n), 0, n - 1);
@@ -217,10 +219,6 @@ void SettingPopup::build(DrawList& dl, const UiContext& ctx) const
     draw::panel(dl, p, b);
     draw::titleBand(dl, p, b, L::popupTitleH, req_.title, false, true, false);
     const float half = b.w / 2;
-    // A popup of actions only (EDIT) has no values: one column, as a list, so a long label keeps the row's width
-    // (NORMALIZE WHOLE SAMPLE) instead of being shortened beside an empty value cell. The focused row shows its ›.
-    const bool actionsOnly =
-        std::all_of(req_.rows.begin(), req_.rows.end(), [](const SettingRow& r) { return r.action; });
     char buf[32];
     for (int i = 0; i < static_cast<int>(req_.rows.size()); ++i)
     {
@@ -232,20 +230,28 @@ void SettingPopup::build(DrawList& dl, const UiContext& ctx) const
         m.zebra = i;
         m.focused = f;
         m.disabled = r.disabled;
-        if (actionsOnly)
-        {
-            m.opens = f;
-            ListRow::draw(dl, ctx, rr, m);
-            continue;
-        }
         m.valueX = half + tk::space[5];
-        if (! f)
+        // An action with nothing to show (EDIT's actions) has no value cell: no divider, and its label may run past the
+        // middle (NORMALIZE WHOLE SAMPLE), the focused label's lit cell widening with it.
+        const bool valueCell = ! r.action || r.shows;
+        float cell = half; // where the focused row's value side starts
+        if (! valueCell && ctx.measure)
+        {
+            const float wide = m.labelX * 2 + ctx.measure(ListRow::labelStyle(ctx, f), r.label) + 16;
+            if (wide > m.valueX)
+            {
+                m.valueX = std::min(wide, b.w - 24);
+                cell = m.valueX - 16;
+            }
+        }
+        if (! f && valueCell)
             m.value = valueText(r, buf, sizeof buf);
         ListRow::draw(dl, ctx, rr, m);
-        draw::vline(dl, b.x + half, rr.y + 8, rr.y + L::rowH - 8, p.border);
+        if (valueCell)
+            draw::vline(dl, b.x + half, rr.y + 8, rr.y + L::rowH - 8, p.border);
         if (f) // focused value cell: a second accent-weak layer, the value in text-1 and a › (kit_track setting_popup)
         {
-            dl.fill({b.x + half, rr.y, half, L::rowH}, p.accentWeak);
+            dl.fill({b.x + cell, rr.y, b.w - cell, L::rowH}, p.accentWeak);
             const float x = b.x + half + tk::space[5];
             const float right = b.right() - (editing_ ? 76.0f : 48.0f);
             const auto style = editing_ ? TextStyleId::BodyStrong : TextStyleId::Body;

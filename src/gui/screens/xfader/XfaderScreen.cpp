@@ -220,9 +220,9 @@ private:
                     b ? "B" : "A");
             const auto& s = host_->state().tracks[static_cast<std::size_t>(t)];
             const auto name = s.name.empty() ? std::string_view("--") : s.name;
-            char cut[64];
-            dl.text(r.x + 8, r.y + 50, Align::Left, TextStyleId::Caption, s.hasContent ? p.text1 : p.text3,
-                    TrackTile::middleTruncate(name, r.w - 16, TextStyleId::Caption, ctx.measure, cut, sizeof cut));
+            // A track name, as on HOME: SCROLL NAMES ON clips and scrolls it, OFF shortens it in the middle.
+            TrackTile::drawName(dl, ctx, r.x + 8, r.y + 50, r.w - 16, TextStyleId::Caption,
+                                s.hasContent ? p.text1 : p.text3, name);
             const float g = v != nullptr ? std::clamp(v->gain[static_cast<std::size_t>(t)], 0.0f, 1.0f) : 0.0f;
             dl.fill({r.x + 8, r.y + 66, r.w - 16, 4}, p.surface3, 2);
             if (g > 0.0f)
