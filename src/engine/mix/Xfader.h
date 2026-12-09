@@ -16,6 +16,7 @@
 // Real-time: everything here runs on the audio thread except prepare(); nothing allocates.
 #pragma once
 
+#include "base/Compiler.h"
 #include "engine/Block.h"
 #include "engine/BlockContext.h"
 #include "engine/mix/XfaderKernels.h"
@@ -113,10 +114,15 @@ private:
     float pos_ = 0.0f, gainA_ = 1.0f, gainB_ = 0.0f;
     float hpKnob_[2]{}, hpHz_[2]{}, resQ_[2]{0.70710678f, 0.70710678f};
     Biquad hp_[2]{};
-    std::array<State, kTracks> state_{};
-    std::array<float, kTracks> gain_{}; // each track's gain at the end of the last block (the ramps' start)
-    std::array<bool, kTracks> filtering_{};
-    std::array<bool, kTracks> processed_{}; // process() ran for it since the last beginBlock (else: no ramp)
+    // Per-track state written during the fork-join parallel pass, isolated to its own cache line.
+    struct alignas(kCacheLine) TrackState
+    {
+        State state {};
+        float gain = 1.0f;      // track's gain at the end of the last block (the ramps' start)
+        bool filtering = false;
+        bool processed = false; // process() ran for it since the last beginBlock (else: no ramp)
+    };
+    std::array<TrackState, kTracks> tracks_ {};
     bool strip_ = false, stripTouch_ = false, engaged_ = false, enabled_ = true;
     // AUTO
     bool auto_ = false;

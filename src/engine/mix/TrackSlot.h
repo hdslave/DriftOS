@@ -12,6 +12,7 @@
 // Tracks that host a plug-in (hostsPlugin) and the serial tracks (the analog filter's) stay on the audio thread.
 #pragma once
 
+#include "base/Compiler.h"
 #include "engine/BlockBuffers.h"
 #include "engine/mix/Mixer.h"
 
@@ -72,7 +73,7 @@ public:
     {
         if (a < 0 || a >= kTracks || b < 0 || b >= kTracks)
             return;
-        std::swap(active_[static_cast<std::size_t>(a)], active_[static_cast<std::size_t>(b)]);
+        std::swap(track_[static_cast<std::size_t>(a)].active, track_[static_cast<std::size_t>(b)].active);
     }
     std::uint32_t helperTracks() const noexcept { return helper_; }
     // One block of step 9 (b.inputs: the post-limiter input channels; the hooks: FxSlotBank::fillHooks).
@@ -102,8 +103,13 @@ private:
     // The block being rendered (set by process(), read by renderTrack on both threads).
     BlockBuffers* b_ = nullptr;
     const Hooks* hooks_ = nullptr;
-    std::array<bool, kTracks> active_ {};
-    std::array<unsigned, kTracks> costUs_ {};
+    // Padded per track so parallel ForkJoin renders on two cores never false-share active/cost writes.
+    struct alignas(kCacheLine) TrackSlotState
+    {
+        bool active = false;
+        unsigned costUs = 0;
+    };
+    std::array<TrackSlotState, kTracks> track_ {};
     std::uint32_t keepAlive_ = 0, serial_ = 0, previousHelper_ = 0;
     int nextMeasurement_ = 0, measureTrack_ = -1;
     HelperSplit split_ = HelperSplit::Fixed;

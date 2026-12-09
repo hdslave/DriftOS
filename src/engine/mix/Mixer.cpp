@@ -186,10 +186,11 @@ void Mixer::prepare(double, int)
     // the research model's smoothers start at 1.0 and its mute fades in over the first 128 samples).
     for (int t = 0; t < kTracks; ++t)
     {
-        for (auto& r : ramps_[static_cast<std::size_t>(t)])
+        const auto ti = static_cast<std::size_t>(t);
+        for (auto& r : rt_[ti].ramps)
             r.reset(r.target());
-        mute_[static_cast<std::size_t>(t)].reset(((audible_ >> t) & 1u) == 0);
-        mainGain_[static_cast<std::size_t>(t)] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+        rt_[ti].mute.reset(((audible_ >> t) & 1u) == 0);
+        mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
     }
     busyRamps_ = 0;
     hardCut_ = 0;
@@ -268,7 +269,7 @@ void Mixer::retarget(int track, int frame) noexcept
     const StripParams p = effective(track);
     float gl = 1.0f, gr = 1.0f;
     panGains(p.pan, gl, gr);
-    auto& r = ramps_[static_cast<std::size_t>(track)];
+    auto& r = rt_[static_cast<std::size_t>(track)].ramps;
     r[kernels::PanL].setTarget(gl, frame);
     r[kernels::PanR].setTarget(gr, frame);
     r[kernels::Send].setTarget(sendGain(p.send), frame);
@@ -303,7 +304,7 @@ void Mixer::updateGates(int frame) noexcept
     std::uint32_t changed = static_cast<std::uint16_t>(audible ^ audible_);
     for (std::uint32_t t = 0; changed != 0; ++t, changed >>= 1)
         if (changed & 1u)
-            mute_[t].set(((audible >> t) & 1u) == 0, frame);
+            rt_[t].mute.set(((audible >> t) & 1u) == 0, frame);
     audible_ = audible;
 }
 
@@ -360,9 +361,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(mod_[i], mod_[j]);
     std::swap(override_[i], override_[j]);
     std::swap(overrideWeight_[i], overrideWeight_[j]);
-    std::swap(ramps_[i], ramps_[j]);
-    std::swap(mute_[i], mute_[j]);
-    std::swap(result_[i], result_[j]);
+    std::swap(rt_[i], rt_[j]);
     std::swap(sendTap_[i], sendTap_[j]);
     std::swap(overridden_[i], overridden_[j]);
     busyRamps_ = exchangeBits(busyRamps_, a, b);
@@ -448,13 +447,13 @@ void Mixer::hardMute(int track) noexcept
 {
     if (track < 0 || track >= kTracks)
         return;
-    mute_[static_cast<std::size_t>(track)].cut();
+    rt_[static_cast<std::size_t>(track)].mute.cut();
     hardCut_ = static_cast<std::uint16_t>(hardCut_ | 1u << track);
 }
 
 bool Mixer::finishLanes(int track, const float* acc) noexcept
 {
-    auto& r = ramps_[static_cast<std::size_t>(track)];
+    auto& r = rt_[static_cast<std::size_t>(track)].ramps;
     bool busy = false;
     for (int k = 0; k < kernels::kLanes; ++k)
     {
@@ -488,13 +487,14 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
 bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, StripPass& pass) noexcept
 {
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
-    auto& res = result_[ti];
+    auto& tr = rt_[ti];
+    auto& res = tr.result;
     res = {};
     auto& blk = b.track[ti];
-    auto& r = ramps_[ti];
+    auto& r = tr.ramps;
     float* muteGain = muteGain_[ti];
     const bool busy = ((busyRamps_ >> ti) & 1u) != 0;
-    const MuteRamp::Kind mk = mute_[ti].fill(active ? muteGain : nullptr, kN);
+    const MuteRamp::Kind mk = tr.mute.fill(active ? muteGain : nullptr, kN);
     pass.busy = busy;
     pass.mute = mk;
 
@@ -533,9 +533,10 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
 void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
 {
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
-    auto& res = result_[ti];
+    auto& tr = rt_[ti];
+    auto& res = tr.result;
     auto& blk = b.track[ti];
-    auto& r = ramps_[ti];
+    auto& r = tr.ramps;
     float* gains = gains_[ti];
     float* muteGain = muteGain_[ti];
     const bool busy = pass.busy;
@@ -587,7 +588,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
     for (int t = 0; t < kTracks; ++t)
     {
         const auto ti = static_cast<std::size_t>(t);
-        const TrackResult& res = result_[ti];
+        const TrackResult& res = rt_[ti].result;
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
         if (! res.out) // silent: its main-bus share settles at once
@@ -634,7 +635,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
     // A hard-muted track that is still audible fades back in from the next block.
     for (std::uint32_t cut = hardCut_, t = 0; cut != 0; ++t, cut >>= 1)
         if ((cut & 1u) != 0 && ((audible_ >> t) & 1u) != 0)
-            mute_[t].set(false, 0);
+            rt_[t].mute.set(false, 0);
     hardCut_ = 0;
 }
 

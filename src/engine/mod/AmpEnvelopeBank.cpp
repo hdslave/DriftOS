@@ -40,7 +40,7 @@ template <int N> void AmpEnvelopeLanes<N>::prepare(double sampleRate) noexcept
         peakGain_[static_cast<std::size_t>(i)] = model::ampenv::velocityGain(i);
     for (int lane = 0; lane < N; ++lane)
     {
-        base_[static_cast<std::size_t>(lane)] = AmpEnvParams {};
+        lanes_[static_cast<std::size_t>(lane)].base = AmpEnvParams {};
         reset(lane);
     }
 }
@@ -52,7 +52,7 @@ template <int N> void AmpEnvelopeLanes<N>::setTempo(double bpm) noexcept
 
 template <int N> void AmpEnvelopeLanes<N>::setParams(int lane, const AmpEnvParams& p, double bpm) noexcept
 {
-    auto& base = base_[static_cast<std::size_t>(lane)];
+    auto& base = lanes_[static_cast<std::size_t>(lane)].base;
     const bool bypassFlip = base.bypass != p.bypass;
     const bool decayChanged = base.decay != p.decay || base.sustain != p.sustain;
     base = p;
@@ -69,14 +69,14 @@ template <int N> void AmpEnvelopeLanes<N>::setModulation(int lane, AmpEnvField f
     const int f = static_cast<int>(field);
     if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Sustain))
         return;
-    const auto i = static_cast<std::size_t>(lane);
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
     const auto bit = static_cast<std::uint8_t>(1u << f);
     if (v == nullptr)
-        modMask_[i] = static_cast<std::uint8_t>(modMask_[i] & ~bit);
+        l.modMask = static_cast<std::uint8_t>(l.modMask & ~bit);
     else
     {
-        mod_[i][static_cast<std::size_t>(f)] = *v;
-        modMask_[i] = static_cast<std::uint8_t>(modMask_[i] | bit);
+        l.mod[static_cast<std::size_t>(f)] = *v;
+        l.modMask = static_cast<std::uint8_t>(l.modMask | bit);
     }
     if (field == AmpEnvField::Decay || field == AmpEnvField::Sustain)
         updateDecay(lane);
@@ -85,27 +85,29 @@ template <int N> void AmpEnvelopeLanes<N>::setModulation(int lane, AmpEnvField f
 template <int N> int AmpEnvelopeLanes<N>::modulated(int lane, AmpEnvField field, int index) const noexcept
 {
     const int f = static_cast<int>(field);
-    const auto i = static_cast<std::size_t>(lane);
-    if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Sustain) || ((modMask_[i] >> f) & 1u) == 0)
+    if (lane < 0 || lane >= N || f < 0 || f > static_cast<int>(AmpEnvField::Sustain))
+        return index;
+    const auto& l = lanes_[static_cast<std::size_t>(lane)];
+    if (((l.modMask >> f) & 1u) == 0)
         return index;
     // VELOCITY / ATTACK 0–127, HOLD / RELEASE 0–128 (128 = INFINITY): the ParamSpec ranges the matrix normalises to.
     const int range = field == AmpEnvField::Hold || field == AmpEnvField::Release ? 128 : 127;
     const float r = static_cast<float>(range);
-    const float v = mod_[i][static_cast<std::size_t>(f)].apply(static_cast<float>(index) / r) * r;
+    const float v = l.mod[static_cast<std::size_t>(f)].apply(static_cast<float>(index) / r) * r;
     const int n = static_cast<int>(v + 0.5f);
     return n < 0 ? 0 : (n > range ? range : n);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::setThru(int lane, bool thru) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    if (thru == (stage_[i] == static_cast<std::uint8_t>(AmpEnvStage::Thru)))
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    if (thru == (l.stage == static_cast<std::uint8_t>(AmpEnvStage::Thru)))
         return;
     reset(lane);
     if (thru)
     {
         setConst(lane, AmpEnvStage::Thru, 1.0f, AmpEnvTables::kInfinite);
-        level_[i] = 1.0f;
+        l.level = 1.0f;
     }
 }
 
@@ -116,37 +118,37 @@ template <int N> void AmpEnvelopeLanes<N>::useScalarKernels(bool scalar) noexcep
 
 template <int N> void AmpEnvelopeLanes<N>::reset(int lane) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    events_[i] = 0;
-    gated_[i] = false;
-    lockedRelease_[i] = lockedDecay_[i] = lockedSustain_[i] = -1;
-    gateNote_[i] = false;
-    noteId_[i] = notes::kNoNote;
-    age_[i] = kAgeMax;
-    holdEnd_[i] = AmpEnvTables::kInfinite;
-    peak_[i] = 0.0f;
-    decayGain_[i] = decayFactor_[i] = 1.0f;
-    sustainGain_[i] = 0.0f;
-    holdAfter_[i] = AmpEnvTables::kInfinite;
-    level_[i] = 0.0f;
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    l.events = 0;
+    l.gated = false;
+    l.lockedRelease = l.lockedDecay = l.lockedSustain = -1;
+    l.gateNote = false;
+    l.noteId = notes::kNoNote;
+    l.age = kAgeMax;
+    l.holdEnd = AmpEnvTables::kInfinite;
+    l.peak = 0.0f;
+    l.decayGain = l.decayFactor = 1.0f;
+    l.sustainGain = 0.0f;
+    l.holdAfter = AmpEnvTables::kInfinite;
+    l.level = 0.0f;
     setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
 }
 
 template <int N> bool AmpEnvelopeLanes<N>::finished(int lane) const noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    return stage_[i] == static_cast<std::uint8_t>(AmpEnvStage::Idle) && events_[i] == 0;
+    const auto& l = lanes_[static_cast<std::size_t>(lane)];
+    return l.stage == static_cast<std::uint8_t>(AmpEnvStage::Idle) && l.events == 0;
 }
 
 // --- events ---------------------------------------------------------------------------------------------------------
 
 template <int N> void AmpEnvelopeLanes<N>::enqueue(int lane, const Event& e) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    if (stage_[i] == static_cast<std::uint8_t>(AmpEnvStage::Thru))
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    if (l.stage == static_cast<std::uint8_t>(AmpEnvStage::Thru))
         return;
-    auto& q = queue_[i];
-    int n = events_[i];
+    auto& q = l.queue;
+    int n = l.events;
     if (n == kMaxEvents) // full: the newest event replaces the latest queued one
         --n;
     // Keep frame order (the router sends in order; a stable insertion makes out-of-order calls safe too).
@@ -157,7 +159,7 @@ template <int N> void AmpEnvelopeLanes<N>::enqueue(int lane, const Event& e) noe
         --at;
     }
     q[static_cast<std::size_t>(at)] = e;
-    events_[i] = static_cast<std::uint8_t>(n + 1);
+    l.events = static_cast<std::uint8_t>(n + 1);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate) noexcept
@@ -228,8 +230,8 @@ template <int N> void AmpEnvelopeLanes<N>::kill(int lane, int frame) noexcept
 
 template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    const auto st = static_cast<AmpEnvStage>(stage_[i]);
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const auto st = static_cast<AmpEnvStage>(l.stage);
     const bool active = st != AmpEnvStage::Idle;
     switch (e.type)
     {
@@ -237,25 +239,25 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
             if (active && currentGain(lane) > 0.0f)
             {
                 const float from = currentGain(lane);
-                decayGain_[i] = 1.0f;
+                l.decayGain = 1.0f;
                 setLinear(lane, AmpEnvStage::Kill, from, 0.0f, AmpEnvTables::kKillFrames);
             }
             else if (active)
                 reset(lane);
             return;
         case EvRelease: // GATE pad up (ENV-008); One Shot envelopes ignore it
-            if (! gated_[i] || (e.noteId != notes::kNoNote && e.noteId != noteId_[i]))
+            if (! l.gated || (e.noteId != notes::kNoNote && e.noteId != l.noteId))
                 return;
-            gated_[i] = false;
+            l.gated = false;
             if (st == AmpEnvStage::Attack || st == AmpEnvStage::Hold)
                 startRelease(lane);
             else if (st == AmpEnvStage::BypassIn || st == AmpEnvStage::Bypass)
-                setLinear(lane, AmpEnvStage::BypassOut, level_[i], 0.0f, tables_.bypassRampFrames());
+                setLinear(lane, AmpEnvStage::BypassOut, l.level, 0.0f, tables_.bypassRampFrames());
             return;
         default:
             break;
     }
-    const auto& p = base_[i];
+    const auto& p = l.base;
     bool restarts = false;
     switch (e.kind)
     {
@@ -274,7 +276,7 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
         settle(lane); // attack 0 / hold 0: reach the segment that plays at this frame (a same-frame release sees it)
     }
     else if (active && e.lockRelease >= 0) // LockOnly / non-restarting HALF: the release lock still applies
-        lockedRelease_[i] = e.lockRelease;
+        l.lockedRelease = e.lockRelease;
 }
 
 template <int N> bool AmpEnvelopeLanes<N>::stockZeroLock(int lane) const noexcept
@@ -287,19 +289,19 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
 {
     if (lane < 0 || lane >= N)
         return;
-    const auto i = static_cast<std::size_t>(lane);
-    const auto& p = base_[i];
-    gated_[i] = gateNote_[i] = e.gate;
-    noteId_[i] = e.noteId;
-    lockedRelease_[i] = e.lockRelease; // locks apply at this trigger and revert at the next (ENV-010)
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const auto& p = l.base;
+    l.gated = l.gateNote = e.gate;
+    l.noteId = e.noteId;
+    l.lockedRelease = e.lockRelease; // locks apply at this trigger and revert at the next (ENV-010)
     const bool silentStep = e.source == notes::NoteSource::Sequencer && e.kind == notes::NoteKind::On &&
                             e.lockVelocity == 0 && stockZeroLock(lane);
-    level_[i] = silentStep ? 0.0f : currentGain(lane);
-    decayGain_[i] = 1.0f;
-    lockedDecay_[i] = e.lockDecay;
-    lockedSustain_[i] = e.lockSustain;
+    l.level = silentStep ? 0.0f : currentGain(lane);
+    l.decayGain = 1.0f;
+    l.lockedDecay = e.lockDecay;
+    l.lockedSustain = e.lockSustain;
     updateDecay(lane);
-    age_[i] = -static_cast<std::int32_t>(e.frame); // the block's end adds kFrames
+    l.age = -static_cast<std::int32_t>(e.frame); // the block's end adds kFrames
     // The stored or locked values, with the matrix's modulation on top (FX-084).
     const int velIndex = modulated(lane, AmpEnvField::Velocity, e.lockVelocity >= 0 ? e.lockVelocity : p.velocity);
     float peak = peakGain_[static_cast<std::size_t>(velIndex > 127 ? 127 : velIndex)];
@@ -308,11 +310,11 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     const auto hold = tables_.hold(
         static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Hold, e.lockHold >= 0 ? e.lockHold : p.hold)),
         p.sync, p.stockTiming);
-    holdEnd_[i] = hold;
+    l.holdEnd = hold;
     if (p.bypass) // the peak and HOLD are still the note's: a live bypass off returns to them
     {
-        peak_[i] = peak;
-        setLinear(lane, AmpEnvStage::BypassIn, level_[i], 1.0f, tables_.bypassRampFrames());
+        l.peak = peak;
+        setLinear(lane, AmpEnvStage::BypassIn, l.level, 1.0f, tables_.bypassRampFrames());
         return;
     }
     const auto attack = tables_.attack(
@@ -323,79 +325,79 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
 
 template <int N> void AmpEnvelopeLanes<N>::bypassChanged(int lane) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    const auto st = static_cast<AmpEnvStage>(stage_[i]);
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const auto st = static_cast<AmpEnvStage>(l.stage);
     const std::int32_t ramp = tables_.bypassRampFrames();
-    if (base_[i].bypass) // on: unity while the voice plays (a released GATE note keeps fading out)
+    if (l.base.bypass) // on: unity while the voice plays (a released GATE note keeps fading out)
     {
         if (st == AmpEnvStage::Attack || st == AmpEnvStage::Hold ||
-            (st == AmpEnvStage::Release && (gated_[i] || ! gateNote_[i])))
+            (st == AmpEnvStage::Release && (l.gated || ! l.gateNote)))
         {
             const float from = currentGain(lane);
-            decayGain_[i] = 1.0f;
+            l.decayGain = 1.0f;
             setLinear(lane, AmpEnvStage::BypassIn, from, 1.0f, ramp);
         }
         return;
     }
     if (st != AmpEnvStage::BypassIn && st != AmpEnvStage::Bypass)
         return;
-    const std::int32_t hold = holdEnd_[i], age = age_[i];
+    const std::int32_t hold = l.holdEnd, age = l.age;
     if (hold != AmpEnvTables::kInfinite && age >= hold) // past its HOLD: the release, from the current level
     {
         startRelease(lane);
         return;
     }
     // Within HOLD (the attack counts as HOLD, ENV-002): the 2 ms ramp to the peak, then the rest of the hold.
-    holdAfter_[i] =
+    l.holdAfter =
         hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : (hold - age > ramp ? hold - age - ramp : 0);
-    setLinear(lane, AmpEnvStage::Attack, level_[i], peak_[i], ramp);
+    setLinear(lane, AmpEnvStage::Attack, l.level, l.peak, ramp);
 }
 
 // --- segments -------------------------------------------------------------------------------------------------------
 
 template <int N> void AmpEnvelopeLanes<N>::setConst(int lane, AmpEnvStage st, float value, std::int32_t frames) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    stage_[i] = static_cast<std::uint8_t>(st);
-    shape_[i] = Const;
-    a_[i] = target_[i] = value;
-    d_[i] = 0.0f;
-    snap_[i] = true;
-    pos_[i] = 0;
-    len_[i] = frames;
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    l.stage = static_cast<std::uint8_t>(st);
+    l.shape = Const;
+    l.a = l.target = value;
+    l.d = 0.0f;
+    l.snap = true;
+    l.pos = 0;
+    l.len = frames;
 }
 
 template <int N>
 void AmpEnvelopeLanes<N>::setLinear(int lane, AmpEnvStage st, float from, float to, std::int32_t frames) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    stage_[i] = static_cast<std::uint8_t>(st);
-    shape_[i] = Linear;
-    a_[i] = from;
-    target_[i] = to;
-    d_[i] = frames > 0 ? (to - from) / static_cast<float>(frames) : 0.0f;
-    snap_[i] = true;
-    pos_[i] = 0;
-    len_[i] = frames;
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    l.stage = static_cast<std::uint8_t>(st);
+    l.shape = Linear;
+    l.a = from;
+    l.target = to;
+    l.d = frames > 0 ? (to - from) / static_cast<float>(frames) : 0.0f;
+    l.snap = true;
+    l.pos = 0;
+    l.len = frames;
 }
 
 template <int N>
 void AmpEnvelopeLanes<N>::setGeo(int lane, AmpEnvStage st, float asymptote, double term, double rho, float target,
                                  std::int32_t frames, bool snap) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    stage_[i] = static_cast<std::uint8_t>(st);
-    shape_[i] = Geo;
-    a_[i] = asymptote;
-    term_[i] = term;
-    target_[i] = target;
-    snap_[i] = snap;
-    pos_[i] = 0;
-    len_[i] = frames;
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    l.stage = static_cast<std::uint8_t>(st);
+    l.shape = Geo;
+    l.a = asymptote;
+    l.term = term;
+    l.target = target;
+    l.snap = snap;
+    l.pos = 0;
+    l.len = frames;
     double r = rho; // ρ^(2^b) by squaring: per-run powers without libm
-    for (auto& row : rhoPow_)
+    for (double& p : l.rhoPow)
     {
-        row[i] = r;
+        p = r;
         r *= r;
     }
 }
@@ -403,9 +405,9 @@ void AmpEnvelopeLanes<N>::setGeo(int lane, AmpEnvStage st, float asymptote, doub
 template <int N>
 void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t hold) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    const float from = level_[i];
-    peak_[i] = peak;
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const float from = l.level;
+    l.peak = peak;
     if (from > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // restart from a level: never a step
         attack = tables_.declickAttack();
     std::int32_t len = attack.frames;
@@ -414,16 +416,16 @@ void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segmen
     {
         len = hold;
         complete = false;
-        holdAfter_[i] = kNoHold;
+        l.holdAfter = kNoHold;
     }
     else
-        holdAfter_[i] = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : hold - len;
+        l.holdAfter = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : hold - len;
 
-    if (base_[i].attackCurve == EnvCurve::Linear || attack.frames == 0)
+    if (l.base.attackCurve == EnvCurve::Linear || attack.frames == 0)
     {
         setLinear(lane, AmpEnvStage::Attack, from, peak, attack.frames);
-        len_[i] = len;
-        snap_[i] = complete;
+        l.len = len;
+        l.snap = complete;
     }
     else
         setGeo(lane, AmpEnvStage::Attack, peak, static_cast<double>(from) - static_cast<double>(peak), attack.rho, peak,
@@ -432,11 +434,11 @@ void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segmen
 
 template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    const auto& p = base_[i];
-    const float from = level_[i];
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const auto& p = l.base;
+    const float from = l.level;
     const auto idx = static_cast<std::uint8_t>(
-        modulated(lane, AmpEnvField::Release, lockedRelease_[i] >= 0 ? lockedRelease_[i] : p.release));
+        modulated(lane, AmpEnvField::Release, l.lockedRelease >= 0 ? l.lockedRelease : p.release));
     const auto seg = tables_.release(idx, p.sync, p.stockTiming);
     if (seg.frames == AmpEnvTables::kInfinite) // RELEASE = INFINITY: never completes (the voice ends with the sample)
         setConst(lane, AmpEnvStage::Release, from, AmpEnvTables::kInfinite);
@@ -446,7 +448,7 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
     {
         setLinear(lane, AmpEnvStage::Release, from, 0.0f, seg.frames);
         if (p.stockTiming)
-            shape_[i] = LinearRelease;
+            l.shape = LinearRelease;
     }
     else
         setGeo(lane, AmpEnvStage::Release, 0.0f, static_cast<double>(from), seg.rho, 0.0f, seg.frames, true);
@@ -454,14 +456,14 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
 
 template <int N> void AmpEnvelopeLanes<N>::enterNext(int lane) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    switch (static_cast<AmpEnvStage>(stage_[i]))
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    switch (static_cast<AmpEnvStage>(l.stage))
     {
         case AmpEnvStage::Attack:
-            if (holdAfter_[i] == kNoHold || holdAfter_[i] == 0)
+            if (l.holdAfter == kNoHold || l.holdAfter == 0)
                 startRelease(lane);
             else
-                setConst(lane, AmpEnvStage::Hold, peak_[i], holdAfter_[i]);
+                setConst(lane, AmpEnvStage::Hold, l.peak, l.holdAfter);
             return;
         case AmpEnvStage::Hold:
             startRelease(lane);
@@ -472,7 +474,7 @@ template <int N> void AmpEnvelopeLanes<N>::enterNext(int lane) noexcept
         case AmpEnvStage::Release:
         case AmpEnvStage::Kill:
         case AmpEnvStage::BypassOut:
-            gated_[i] = false;
+            l.gated = false;
             setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
             return;
         case AmpEnvStage::Idle:
@@ -486,14 +488,14 @@ template <int N> void AmpEnvelopeLanes<N>::enterNext(int lane) noexcept
 
 template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
     while (n > 0)
     {
         int m = n;
         bool ends = false;
-        if (len_[i] >= 0)
+        if (l.len >= 0)
         {
-            const std::int32_t rem = len_[i] - pos_[i];
+            const std::int32_t rem = l.len - l.pos;
             if (rem <= m)
             {
                 m = rem;
@@ -502,57 +504,57 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
         }
         if (m > 0)
         {
-            switch (shape_[i])
+            switch (l.shape)
             {
                 case Const:
-                    k_->fillConstant(g, m, a_[i]);
+                    k_->fillConstant(g, m, l.a);
                     break;
                 case Linear:
-                    k_->fillLinear(g, m, a_[i], d_[i], static_cast<float>(pos_[i] + 1));
+                    k_->fillLinear(g, m, l.a, l.d, static_cast<float>(l.pos + 1));
                     break;
                 case LinearRelease:
                     // Count down the remaining frames so the gain stays positive through frame N - 1.
-                    k_->fillLinear(g, m, 0.0f, d_[i], static_cast<float>(pos_[i] + 1 - len_[i]));
+                    k_->fillLinear(g, m, 0.0f, l.d, static_cast<float>(l.pos + 1 - l.len));
                     break;
                 default:
                 {
                     // Lanes t·ρ^1…4 from the double state; step ρ^4. Then advance the state by ρ^m (binary powering).
-                    const double t = term_[i], r1 = rhoPow_[0][i], r2 = rhoPow_[1][i], r4 = rhoPow_[2][i];
+                    const double t = l.term, r1 = l.rhoPow[0], r2 = l.rhoPow[1], r4 = l.rhoPow[2];
                     const envk::GeoSeed seed {{static_cast<float>(t * r1), static_cast<float>(t * r2),
                                               static_cast<float>(t * r2 * r1), static_cast<float>(t * r4)},
                                              static_cast<float>(r4)};
-                    k_->fillGeometric(g, m, a_[i], seed);
+                    k_->fillGeometric(g, m, l.a, seed);
                     double f = 1.0;
                     for (int b = 0, mm = m; mm != 0; ++b, mm >>= 1)
                         if (mm & 1)
-                            f *= rhoPow_[static_cast<std::size_t>(b)][i];
-                    term_[i] = t * f;
+                            f *= l.rhoPow[static_cast<std::size_t>(b)];
+                    l.term = t * f;
                     break;
                 }
             }
-            pos_[i] += m;
-            if (ends && snap_[i])
-                g[m - 1] = target_[i]; // land exactly on the target (0 is exact silence)
-            level_[i] = g[m - 1];
+            l.pos += m;
+            if (ends && l.snap)
+                g[m - 1] = l.target; // land exactly on the target (0 is exact silence)
+            l.level = g[m - 1];
             if (decayMoving(lane))
             {
-                const float sustain = sustainGain_[i], factor = decayFactor_[i];
-                float gain = decayGain_[i];
+                const float sustain = l.sustainGain, factor = l.decayFactor;
+                float gain = l.decayGain;
                 for (int frame = 0; frame < m; ++frame)
                 {
                     gain = sustain + (gain - sustain) * factor;
                     g[frame] *= gain;
                 }
-                decayGain_[i] = gain;
+                l.decayGain = gain;
             }
-            else if (decayGain_[i] != 1.0f)
+            else if (l.decayGain != 1.0f)
                 for (int frame = 0; frame < m; ++frame)
-                    g[frame] *= decayGain_[i];
+                    g[frame] *= l.decayGain;
             g += m;
             n -= m;
         }
-        else if (ends && snap_[i])
-            level_[i] = target_[i]; // zero-length segment (attack 0): jump to its end value
+        else if (ends && l.snap)
+            l.level = l.target; // zero-length segment (attack 0): jump to its end value
         if (ends)
             enterNext(lane);
     }
@@ -560,11 +562,11 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
 
 template <int N> void AmpEnvelopeLanes<N>::settle(int lane) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    while (len_[i] >= 0 && pos_[i] >= len_[i])
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    while (l.len >= 0 && l.pos >= l.len)
     {
-        if (snap_[i])
-            level_[i] = target_[i];
+        if (l.snap)
+            l.level = l.target;
         enterNext(lane);
     }
 }
@@ -573,48 +575,48 @@ template <int N> void AmpEnvelopeLanes<N>::updateDecay(int lane) noexcept
 {
     if (lane < 0 || lane >= N)
         return;
-    const auto i = static_cast<std::size_t>(lane);
-    const auto& p = base_[i];
-    const int decay = modulated(lane, AmpEnvField::Decay, lockedDecay_[i] >= 0 ? lockedDecay_[i] : p.decay);
-    const int sustain = modulated(lane, AmpEnvField::Sustain, lockedSustain_[i] >= 0 ? lockedSustain_[i] : p.sustain);
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const auto& p = l.base;
+    const int decay = modulated(lane, AmpEnvField::Decay, l.lockedDecay >= 0 ? l.lockedDecay : p.decay);
+    const int sustain = modulated(lane, AmpEnvField::Sustain, l.lockedSustain >= 0 ? l.lockedSustain : p.sustain);
     const float sustain01 = static_cast<float>(std::min(sustain, 127)) / 127.0f;
-    decayFactor_[i] = decayFactors_[static_cast<std::size_t>(std::min(decay, 127))];
-    sustainGain_[i] = sustain01 * sustain01;
+    l.decayFactor = decayFactors_[static_cast<std::size_t>(std::min(decay, 127))];
+    l.sustainGain = sustain01 * sustain01;
 }
 
 template <int N> bool AmpEnvelopeLanes<N>::decayMoving(int lane) const noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
+    const auto& l = lanes_[static_cast<std::size_t>(lane)];
     const auto st = stage(lane);
     // Once the gain is within −100 dB of the target, the constant-block path can take over.
-    return decayFactor_[i] < 1.0f && std::fabs(decayGain_[i] - sustainGain_[i]) > 0.00001f &&
+    return l.decayFactor < 1.0f && std::fabs(l.decayGain - l.sustainGain) > 0.00001f &&
            (st == AmpEnvStage::Hold || st == AmpEnvStage::Release);
 }
 
 template <int N> bool AmpEnvelopeLanes<N>::constantBlock(int lane, float& value) const noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    if (events_[i] != 0 || decayMoving(lane) || shape_[i] != Const || (len_[i] >= 0 && len_[i] - pos_[i] < kFrames))
+    const auto& l = lanes_[static_cast<std::size_t>(lane)];
+    if (l.events != 0 || decayMoving(lane) || l.shape != Const || (l.len >= 0 && l.len - l.pos < kFrames))
         return false;
-    value = a_[i] * decayGain_[i];
+    value = l.a * l.decayGain;
     return true;
 }
 
 template <int N> void AmpEnvelopeLanes<N>::advanceConstant(int lane, int n) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
-    level_[i] = a_[i];
-    age_[i] = age_[i] < kAgeMax ? age_[i] + n : age_[i];
-    if (len_[i] < 0)
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    l.level = l.a;
+    l.age = l.age < kAgeMax ? l.age + n : l.age;
+    if (l.len < 0)
         return;
-    pos_[i] += n;
-    if (pos_[i] >= len_[i])
+    l.pos += n;
+    if (l.pos >= l.len)
         enterNext(lane);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::renderGain(int lane, float* gain) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
     float v = 0.0f;
     if (constantBlock(lane, v))
     {
@@ -623,26 +625,26 @@ template <int N> void AmpEnvelopeLanes<N>::renderGain(int lane, float* gain) noe
         return;
     }
     int at = 0;
-    const int n = events_[i];
-    events_[i] = 0; // events applied below; finished() stays false until then because stage_ changes first
+    const int n = l.events;
+    l.events = 0; // events applied below; finished() stays false until then because stage changes first
     for (int e = 0; e < n; ++e)
     {
-        const Event ev = queue_[i][static_cast<std::size_t>(e)];
+        const Event ev = l.queue[static_cast<std::size_t>(e)];
         renderRun(lane, gain + at, ev.frame - at);
         at = ev.frame;
         applyEvent(lane, ev);
     }
     renderRun(lane, gain + at, kFrames - at);
-    age_[i] = age_[i] < kAgeMax ? age_[i] + kFrames : age_[i];
+    l.age = l.age < kAgeMax ? l.age + kFrames : l.age;
 }
 
 template <int N> void AmpEnvelopeLanes<N>::process(int lane, float* l, float* r) noexcept
 {
-    const auto i = static_cast<std::size_t>(lane);
+    const auto& st = lanes_[static_cast<std::size_t>(lane)];
     float v = 0.0f;
     if (constantBlock(lane, v))
     {
-        if (stage_[i] == static_cast<std::uint8_t>(AmpEnvStage::Thru))
+        if (st.stage == static_cast<std::uint8_t>(AmpEnvStage::Thru))
             return;
         advanceConstant(lane, kFrames);
         if (v == 1.0f)

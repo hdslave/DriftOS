@@ -27,13 +27,11 @@ void Xfader::prepare(double sampleRate) noexcept
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0; // lint-ok: a fallback rate
     for (auto& g : groups_)
         g.fill(kXfadeDefaultB);
-    state_ = {};
-    filtering_ = {};
+    tracks_ = {}; // untouched until engaged (gain = 1); then one block's ramp to the groups' gains
     for (int i = 0; i < 2; ++i)
         updateHp(i);
     setPos(pos_);
     engaged_ = false;
-    gain_.fill(1.0f); // untouched until engaged; then one block's ramp to the groups' gains
 }
 
 void Xfader::setGroups(int scene, int pattern, std::uint16_t groupB) noexcept
@@ -167,10 +165,10 @@ void Xfader::beginBlock(int scene, int pattern, const BlockContext& ctx, double 
     // A track that did not sound last block starts at its gain (no ramp from an old one when it comes in).
     for (int t = 0; t < kTracks; ++t)
     {
-        auto& done = processed_[static_cast<std::size_t>(t)];
-        if (! done)
-            gain_[static_cast<std::size_t>(t)] = gain(t);
-        done = false;
+        auto& tr = tracks_[static_cast<std::size_t>(t)];
+        if (! tr.processed)
+            tr.gain = gain(t);
+        tr.processed = false;
     }
 }
 
@@ -196,29 +194,31 @@ void Xfader::advanceAuto(const BlockContext& ctx, double patternQuarters) noexce
 // runs (the state cleared when it comes back on: no old ringing).
 Xfader::Pass Xfader::begin(std::size_t t) noexcept
 {
-    processed_[t] = true; // per track: the parallel render writes its own tracks only
-    if (! active() && gain_[t] == 1.0f)
-        return {}; // untouched (gain_ stays 1: the first engaged block ramps from there)
+    auto& tr = tracks_[t];
+    tr.processed = true; // per track: the parallel render writes its own tracks only
+    if (! active() && tr.gain == 1.0f)
+        return {}; // untouched (gain stays 1: the first engaged block ramps from there)
     const int g = ((groupB_ >> t) & 1u) != 0 ? 1 : 0;
     if (active() && hpHz_[g] > 0.0f)
     {
-        if (! filtering_[t])
+        if (! tr.filtering)
         {
-            state_[t] = {};
-            filtering_[t] = true;
+            tr.state = {};
+            tr.filtering = true;
         }
         return {true, &hp_[g]};
     }
-    filtering_[t] = false;
+    tr.filtering = false;
     return {true, nullptr};
 }
 
 // The second half: the group's gain, ramped from the last block's over this one.
 void Xfader::finish(std::size_t t, float* l, float* r) noexcept
 {
+    auto& tr = tracks_[t];
     const int g = ((groupB_ >> t) & 1u) != 0 ? 1 : 0;
-    const float to = ! active() ? 1.0f : (g == 1 ? gainB_ : gainA_), from = gain_[t];
-    gain_[t] = to;
+    const float to = ! active() ? 1.0f : (g == 1 ? gainB_ : gainA_), from = tr.gain;
+    tr.gain = to;
     if (from == 1.0f && to == 1.0f)
         return;
     xfk::vector::ramp(from, (to - from) / static_cast<float>(kBlockFrames), l, r, kBlockFrames);
@@ -231,7 +231,7 @@ void Xfader::process(int track, float* l, float* r) noexcept
     if (! p.touched)
         return;
     if (p.hp != nullptr)
-        xfk::vector::highPass(*p.hp, state_[t], l, r, kBlockFrames);
+        xfk::vector::highPass(*p.hp, tracks_[t].state, l, r, kBlockFrames);
     finish(t, l, r);
 }
 
@@ -240,13 +240,13 @@ void Xfader::processPair(int trackA, float* la, float* ra, int trackB, float* lb
     const auto a = static_cast<std::size_t>(trackA & (kTracks - 1)), b = static_cast<std::size_t>(trackB & (kTracks - 1));
     const Pass pa = begin(a), pb = begin(b);
     if (pa.hp != nullptr && pb.hp != nullptr && a != b)
-        xfk::vector::highPassPair(*pa.hp, state_[a], la, ra, *pb.hp, state_[b], lb, rb, kBlockFrames);
+        xfk::vector::highPassPair(*pa.hp, tracks_[a].state, la, ra, *pb.hp, tracks_[b].state, lb, rb, kBlockFrames);
     else
     {
         if (pa.hp != nullptr)
-            xfk::vector::highPass(*pa.hp, state_[a], la, ra, kBlockFrames);
+            xfk::vector::highPass(*pa.hp, tracks_[a].state, la, ra, kBlockFrames);
         if (pb.hp != nullptr)
-            xfk::vector::highPass(*pb.hp, state_[b], lb, rb, kBlockFrames);
+            xfk::vector::highPass(*pb.hp, tracks_[b].state, lb, rb, kBlockFrames);
     }
     if (pa.touched)
         finish(a, la, ra);

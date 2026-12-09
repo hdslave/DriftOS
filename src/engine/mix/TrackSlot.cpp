@@ -22,7 +22,7 @@ bool TrackSlots::renderSource(std::size_t t) noexcept
         blk.clear(); // the inserts still ring, or the analog filter's return sounds: they run on silence
         on = true;
     }
-    active_[t] = on;
+    track_[t].active = on;
     return on;
 }
 
@@ -38,7 +38,8 @@ void TrackSlots::renderTrack(int track) noexcept
         // The microseconds, held to 1 … 5000, without a 64-bit division on the audio thread.
         const auto sample = static_cast<unsigned>(std::clamp<std::uint64_t>(
             base::rt::TimingHistogram::microseconds(base::os::monotonicNs() - start), 1, 5000));
-        costUs_[t] = costUs_[t] == 0 ? sample : (3 * costUs_[t] + sample + 3) / 4;
+        auto& cost = track_[t].costUs;
+        cost = cost == 0 ? sample : (3 * cost + sample + 3) / 4;
     }
 }
 
@@ -146,7 +147,7 @@ std::uint32_t TrackSlots::chooseHelperTracks() noexcept
                           (fx_ != nullptr && fx_->insertRings(track));
         if (! busy)
             continue;
-        const auto weight = costUs_[i] == 0 ? kNewTrackUs : costUs_[i];
+        const auto weight = track_[i].costUs == 0 ? kNewTrackUs : track_[i].costUs;
         total += weight;
         weights[i] = weight;
         if ((serial_ & bit) != 0 || hosted)
@@ -236,7 +237,7 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks) noexcept
     measureTrack_ = -1;
     std::uint32_t active = 0;
     for (int t = 0; t < kTracks; ++t)
-        active |= active_[static_cast<std::size_t>(t)] ? 1u << t : 0u;
+        active |= track_[static_cast<std::size_t>(t)].active ? 1u << t : 0u;
     b.activeTracks = active;
     if (mixer_ != nullptr)
         mixer_->endTracks(b);

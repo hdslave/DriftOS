@@ -14,6 +14,7 @@
 // idle unity strips bit-transparent, no virtual call per sample (the hooks are called once per block).
 #pragma once
 
+#include "base/Compiler.h"
 #include "engine/BlockBuffers.h"
 #include "engine/mix/Ramps.h"
 #include "engine/mix/StripKernels.h"
@@ -268,6 +269,15 @@ private:
         bool rampsIdle = false; // its ramps finished: clear its busyRamps_ bit
     };
 
+    // Per-track state written during the fork-join parallel pass (ramps, mute, result), isolated to its own cache
+    // lines so adjacent tracks never bounce between cores.
+    struct alignas(kCacheLine) TrackRt
+    {
+        std::array<GainRamp, kernels::kLanes> ramps {};
+        MuteRamp mute {};
+        TrackResult result {};
+    };
+
     std::array<std::array<StripParams, kTracks>, kScenes> params_ {};
     std::array<LockState, kTracks> locks_ {};
     std::array<std::array<float, 3>, kTracks> mod_ {}; // StripMod offsets (index units)
@@ -276,10 +286,9 @@ private:
     std::array<std::uint8_t, kTracks> overridden_ {};        // bit w = StripMod w has an override
     int scene_ = 0;
 
-    // Strip state, structure of arrays: lane k of track t = ramps_[t][k] (PanL, PanR, Send, Fader).
-    std::array<std::array<GainRamp, kernels::kLanes>, kTracks> ramps_ {};
+    // Strip state: lane k of track t = rt_[t].ramps[k] (PanL, PanR, Send, Fader).
+    std::array<TrackRt, kTracks> rt_ {};
     std::uint32_t busyRamps_ = 0; // bit t = a lane of track t is ramping or waiting for its frame
-    std::array<MuteRamp, kTracks> mute_ {};
     std::uint16_t audible_ = 0xFFFF, patternMute_ = 0, patternSolo_ = 0, hardCut_ = 0;
 
     // Buses.
@@ -300,9 +309,8 @@ private:
     std::array<std::uint64_t, kTracks> invalidSamples_{};
     std::uint64_t invalidSend_ = 0, invalidMaster_ = 0;
     MeterBlock meters_ {};
-    std::array<TrackResult, kTracks> result_ {};
-    alignas(16) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
-    alignas(16) float muteGain_[kTracks][kBlockFrames] {};
+    alignas(kCacheLine) float gains_[kTracks][kernels::kLanes * kBlockFrames] {}; // planar per lane, per track (fork-join)
+    alignas(kCacheLine) float muteGain_[kTracks][kBlockFrames] {};
     std::array<StereoBlock, kTracks> sendTap_ {}; // per track: the send contribution (−0 + x·send: exact)
     alignas(16) float mainRamp_[kBlockFrames]{};
     alignas(16) float busGain_[kBlockFrames] {};

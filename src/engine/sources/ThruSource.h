@@ -3,12 +3,13 @@
 // THRU fades the input in or out over 2 ms (TRK-002). LINE IN MONO sums L+R.
 #pragma once
 
+#include "base/Compiler.h"
 #include "engine/Block.h"
 #include "model/InputCodes.h"
 
 namespace engine::sources
 {
-class ThruSource
+class alignas(kCacheLine) ThruSource
 {
 public:
     void prepare(double sampleRate) noexcept;

@@ -1,4 +1,5 @@
-// The AHR amp envelopes of the 16 tracks as structure-of-arrays (spec 02-features/amp-envelope.md ENV-001…011).
+// The AHR amp envelopes of the 16 tracks (spec 02-features/amp-envelope.md ENV-001…011). Each track's lane lives in
+// its own 64-byte-aligned struct so parallel fork-join track renders never false-share cache lines.
 // One AmpEnvelopeBank lives in the engine next to the track sources; the SampleInstrument stage drives it per block:
 //
 //   message thread  bank.prepare(sampleRate)                              tables + reset (libm here only)
@@ -39,6 +40,7 @@
 // stored or locked value"); setParams keeps the stored values unmodulated.
 #pragma once
 
+#include "base/Compiler.h"
 #include "engine/Block.h"
 #include "engine/mod/AmpEnvelopeKernels.h"
 #include "engine/mod/AmpEnvelopeParams.h"
@@ -76,7 +78,7 @@ public:
     void prepare(double sampleRate) noexcept; // message thread: tables + every lane idle with ENV-011 defaults
     void setTempo(double bpm) noexcept;       // sync lengths; recomputes only when bpm changed (≤ once per block)
     void setParams(int lane, const AmpEnvParams&, double bpm) noexcept;
-    const AmpEnvParams& params(int lane) const noexcept { return base_[static_cast<std::size_t>(lane)]; }
+    const AmpEnvParams& params(int lane) const noexcept { return lanes_[static_cast<std::size_t>(lane)].base; }
     // The matrix modulates the four original envelope controls plus DECAY / SUSTAIN. Null restores the base.
     void setModulation(int lane, AmpEnvField field, const ModValue* v) noexcept;
     // The index `field` plays at for a stored or locked `index` (the modulation applied; tests).
@@ -92,31 +94,28 @@ public:
     void kill(int lane, int frame) noexcept;
     void reset(int lane) noexcept; // immediately idle, pending events dropped (no ramp: the voice is already gone)
 
-    float currentGain(int lane) const noexcept { return level_[static_cast<std::size_t>(lane)] * decayGain_[static_cast<std::size_t>(lane)]; }
+    float currentGain(int lane) const noexcept
+    {
+        const auto& l = lanes_[static_cast<std::size_t>(lane)];
+        return l.level * l.decayGain;
+    }
     bool finished(int lane) const noexcept;
     AmpEnvStage stage(int lane) const noexcept
     {
-        return static_cast<AmpEnvStage>(stage_[static_cast<std::size_t>(lane)]);
+        return static_cast<AmpEnvStage>(lanes_[static_cast<std::size_t>(lane)].stage);
     }
 
     // One block: writes the 64 gains (advancing the envelope), or multiplies l and r in place by them.
     void renderGain(int lane, float* gain) noexcept;
     void process(int lane, float* l, float* r) noexcept;
-    std::int32_t noteId(int lane) const noexcept { return noteId_[static_cast<std::size_t>(lane)]; }
+    std::int32_t noteId(int lane) const noexcept { return lanes_[static_cast<std::size_t>(lane)].noteId; }
     // Track exchange (Engine::exchangeTracks): lanes a and b swap everything, segment state, parameters,
     // modulation and queued events, so each envelope goes on where it was on the other lane.
     void exchangeLanes(int a, int b) noexcept
     {
         if (a < 0 || a >= N || b < 0 || b >= N || a == b)
             return;
-        const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
-        auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
-        x(stage_), x(shape_), x(snap_), x(gated_), x(a_), x(d_), x(target_), x(level_), x(peak_), x(term_);
-        for (auto& r : rhoPow_)
-            x(r);
-        x(pos_), x(len_), x(holdAfter_), x(lockedRelease_), x(age_), x(holdEnd_), x(gateNote_), x(noteId_), x(base_);
-        x(mod_), x(modMask_), x(events_), x(queue_);
-        x(decayGain_), x(decayFactor_), x(sustainGain_), x(lockedDecay_), x(lockedSustain_);
+        std::swap(lanes_[static_cast<std::size_t>(a)], lanes_[static_cast<std::size_t>(b)]);
     }
 
 private:
@@ -163,31 +162,35 @@ private:
     void startRelease(int lane) noexcept;
     void bypassChanged(int lane) noexcept;
 
+    static constexpr std::size_t kModFields = static_cast<std::size_t>(AmpEnvField::Sustain) + 1;
+
+    struct alignas(kCacheLine) Lane
+    {
+        std::uint8_t stage = 0, shape = 0;
+        bool snap = false, gated = false;
+        std::uint8_t events = 0, modMask = 0; // bit f = field f is modulated
+        bool gateNote = false;
+        float a = 0.0f, d = 0.0f, target = 0.0f, level = 0.0f, peak = 0.0f;
+        float decayGain = 0.0f, decayFactor = 0.0f, sustainGain = 0.0f;
+        std::int32_t pos = 0, len = 0, holdAfter = 0;
+        // Since the last restart, for a live BYPASS off: frames (block-exact, saturating), HOLD end (kInfinite = INF),
+        // the note's gate mode (gated is cleared by the release).
+        std::int32_t age = 0, holdEnd = 0;
+        std::int32_t noteId = 0; // the sounding note's id (an Off of another id is ignored)
+        std::int16_t lockedRelease = 0, lockedDecay = 0, lockedSustain = 0;
+        double term = 0.0;
+        std::array<double, 7> rhoPow {}; // ρ^(2^b), b = 0…6 (runs are ≤ 64 = 2^6 frames)
+        // Parameters and the queued events of this block.
+        AmpEnvParams base {};
+        std::array<ModValue, kModFields> mod {}; // Velocity, Attack, Hold, Release, Decay, Sustain
+        std::array<Event, kMaxEvents> queue {};
+    };
+
     AmpEnvTables tables_ {};
     const envk::KernelSet* k_ = &envk::vectorKernels();
     std::array<float, 128> peakGain_ {}; // dsp::GainLaw::gain(i), copied in prepare()
-
-    // Segment state, one entry per lane (structure of arrays).
-    std::array<std::uint8_t, N> stage_ {}, shape_ {};
-    std::array<bool, N> snap_ {}, gated_ {};
-    std::array<float, N> a_ {}, d_ {}, target_ {}, level_ {}, peak_ {};
-    std::array<double, N> term_ {};
-    std::array<std::array<double, N>, 7> rhoPow_ {}; // ρ^(2^b), b = 0…6 (runs are ≤ 64 = 2^6 frames)
-    std::array<std::int32_t, N> pos_ {}, len_ {}, holdAfter_ {};
-    std::array<std::int16_t, N> lockedRelease_ {}, lockedDecay_ {}, lockedSustain_ {};
-    // Since the last restart, for a live BYPASS off: frames (block-exact, saturating), HOLD end (kInfinite = INF),
-    // the note's gate mode (gated_ is cleared by the release).
-    std::array<std::int32_t, N> age_ {}, holdEnd_ {};
-    std::array<bool, N> gateNote_ {};
-    std::array<std::int32_t, N> noteId_ {}; // the sounding note's id (an Off of another id is ignored)
-    // Parameters and the queued events of this block.
-    std::array<AmpEnvParams, N> base_ {};
-    std::array<std::array<ModValue, 6>, N> mod_ {}; // Velocity, Attack, Hold, Release, Decay, Sustain
     std::array<float, 128> decayFactors_ {};
-    std::array<float, N> decayGain_ {}, decayFactor_ {}, sustainGain_ {};
-    std::array<std::uint8_t, N> modMask_ {};         // bit f = field f is modulated
-    std::array<std::uint8_t, N> events_ {};
-    std::array<std::array<Event, kMaxEvents>, N> queue_ {};
+    std::array<Lane, N> lanes_ {};
 };
 
 using AmpEnvelopeBank = AmpEnvelopeLanes<kTracks>;
