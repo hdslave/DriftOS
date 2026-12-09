@@ -27,23 +27,20 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
     else
         dl.fill(r, p.surface2, tk::radiusM);
     const float cy = r.y + 84;
-    // Classic centres the whole readout as a group and reserves space for the stepper before it gains focus.
-    const bool classic = p.classic && ! p.driftos;
-    const float gap = classic ? 4.0f : m.fractionGap;
+    // The whole readout is centred as a group, in every theme (as SP-16 CLASSIC set it first), in the room the stepper
+    // leaves even before the field gains focus, so it does not move when the stepper appears.
+    const float gap = m.fractionGap;
     float right = r.x + m.split;
-    if (classic && ctx.measure)
+    if (ctx.measure)
     {
         const float wholeW = ctx.measure(TextStyleId::Display, m.whole);
         const float fractionW = m.fraction.empty() ? 0.0f : gap + ctx.measure(TextStyleId::ValueL, m.fraction);
         const float room = r.w - (m.editable && ! m.disabled ? 64.0f : 0.0f);
         right = r.x + (room + wholeW - fractionW) / 2;
     }
-    else if (p.driftos && ctx.measure)
-        right = r.x + 32 + ctx.measure(TextStyleId::Display, m.whole);
     dl.text(right, cy, Align::Right, TextStyleId::Display, m.disabled ? p.text2 : p.text1, m.whole);
     if (! m.fraction.empty())
-        dl.text(right + gap, cy + (classic ? 5.6f : m.fractionDy), Align::Left, TextStyleId::ValueL, p.text2,
-                m.fraction);
+        dl.text(right + gap, cy + m.fractionDy, Align::Left, TextStyleId::ValueL, p.text2, m.fraction);
     if (m.disabled && ! m.badge.empty())
     {
         const float w = (ctx.measure ? ctx.measure(TextStyleId::Caption, m.badge) : 32.0f) + 16;

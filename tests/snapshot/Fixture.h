@@ -101,6 +101,17 @@ public:
         return liveChanges + (of != liveChangesOf.end() ? of->second : 0u) +
                (at != liveChangesAt.end() ? at->second : 0u);
     }
+    // The recorded lanes a test sets (ParamSource::motionLane, by key at every scope: the lane index, an ON mark); none
+    // by default.
+    int motionLane(std::string_view key, std::uint16_t, int& mark) const override
+    {
+        const auto it = motionLanes.find(key);
+        if (it == motionLanes.end())
+            return -1;
+        mark = 1;
+        return it->second;
+    }
+    std::map<std::string, int, std::less<>> motionLanes;
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;
     std::map<std::string, std::uint32_t, std::less<>> liveChangesOf;

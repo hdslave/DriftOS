@@ -36,9 +36,11 @@ void ListRow::drawValue(DrawList& dl, const UiContext& ctx, float left, float ri
         dl.text(left, CapMid{midY}, Align::Left, style, ink, value, 0, {left, right});
 }
 
-TextStyleId ListRow::labelStyle(const UiContext& ctx, bool focused) noexcept
+// A row's label in title in every theme (as SP-16 CLASSIC set it first), focused or not, so it keeps its width as the
+// focus moves.
+TextStyleId ListRow::labelStyle(const UiContext&, bool) noexcept
 {
-    return ctx.palette.classic ? TextStyleId::Title : focused ? TextStyleId::BodyStrong : TextStyleId::Body;
+    return TextStyleId::Title;
 }
 
 void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowModel& m)
@@ -48,8 +50,7 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     if (m.header)
     {
         dl.fill(r, p.surface3);
-        const auto style = p.classic ? TextStyleId::BodyStrong : TextStyleId::Caption;
-        rowText(dl, ctx, r.x + tk::space[4], r.right() - tk::space[5], cy, style, p.text2, m.label);
+        rowText(dl, ctx, r.x + tk::space[4], r.right() - tk::space[5], cy, TextStyleId::BodyStrong, p.text2, m.label);
         return;
     }
     dl.fill(r, m.zebra % 2 == 0 ? p.surface2 : p.surface1);

@@ -1,8 +1,9 @@
-// ListRow (components/controls.md "ListRow"; popups-and-feedback.md "ListRow states inside popups"): 44 tall, body text
-// at x + 24, optional value column (from 50 % of the width, body text-2), trailing › (opens) or ✓ (current value).
-// Zebra: even rows surface-2, odd surface-1. Focused: accent-weak + 3 lpx accent left bar + body-strong. Current value:
-// accent text + ✓ at x + w − 32. Disabled: text-3, skipped by the rotary but kept in place. Group header: 36 tall,
-// surface-3, caption text-2, never focused. Editing: the value cell becomes an inset with an accent border and ‹ ›.
+// ListRow (components/controls.md "ListRow"; popups-and-feedback.md "ListRow states inside popups"): 44 tall, the
+// label in title at x + 24, optional value column (from 50 % of the width, body text-2), trailing › (opens) or ✓
+// (current value). Zebra: even rows surface-2, odd surface-1. Focused: accent-weak + 3 lpx accent left bar. Current
+// value: accent text + ✓ at x + w − 32. Disabled: text-3, skipped by the rotary but kept in place. Group header: 36
+// tall, surface-3, body-strong text-2, never focused. Editing: the value cell becomes an inset with an accent border
+// and ‹ ›.
 #pragma once
 
 #include "gui/core/Widget.h"

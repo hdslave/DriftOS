@@ -1,5 +1,5 @@
 // Button (components/controls.md "Button"; UID-340, UID-341): height 48 inline or 102 in rails, radius 6, surface-2,
-// label style centred in text-1. pressed = surface-3; disabled = text-3 on surface-1 (place and label kept);
+// legend centred in text-1, as large as the key allows (controlLabelStyle). pressed = surface-3; disabled = text-3 on surface-1 (place and label kept);
 // focused = accent ring; primary = accent fill with on-accent text; destructive = rec text on surface-2.
 #pragma once
 
@@ -39,8 +39,9 @@ private:
     ButtonModel model_;
 };
 
-// A key's legend style: Label, or on the DRIFTOS panel the largest of Value S and Body whose measured ink fits the key
-// with a 12 lpx inset on either side (Label when neither does).
+// A key's legend style: the largest of Body Strong, Label and Caption whose measured ink fits the key with a 12 lpx inset
+// on either side (on the DRIFTOS panel of Value S, Body, Label and Caption); Caption when none does (the caller then
+// shortens the legend), Label without a measure.
 TextStyleId controlLabelStyle(const UiContext&, std::string_view legend, float keyWidth);
 
 // A hit rectangle grown to the 44 × 44 minimum around a smaller visual (UID-340).

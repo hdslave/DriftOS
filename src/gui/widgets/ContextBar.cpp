@@ -133,11 +133,9 @@ HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLa
 {
     const bool stock = p.classic && ! p.driftos;
     const auto& rows = keyRows(p);
+    // Captions from body-strong in every theme (as the Classic geometry set them first), a size at a time.
     const auto caption = [&](std::string_view text, float room)
-    {
-        return p.classic ? fitStyle(m, {TextStyleId::BodyStrong, TextStyleId::Label}, text, room)
-                         : fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, text, room);
-    };
+    { return fitStyle(m, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text, room); };
     const auto value = [&](std::string_view text, float room)
     {
         return stock ? fitStyle(m, {TextStyleId::Value, TextStyleId::ValueS}, text, room)
@@ -310,9 +308,8 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     const auto& rows = keyRows(p);
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
     dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
-            p.classic ? fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
-                                 "BAR:BEAT:STEP", readoutW)
-                      : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP", readoutW),
+            fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP",
+                     readoutW),
             p.text2, "BAR:BEAT:STEP");
     const auto positionStyle =
         smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},

@@ -31,11 +31,12 @@ void ParamColumn::build(DrawList& dl, const UiContext& ctx) const
 
 namespace
 {
-// Spread the readouts toward the first and last hardware encoders.
+// The readouts are spread toward the first and last hardware encoders, in every theme (as SP-16 CLASSIC placed them
+// first). A column's touch area stays its 208 lpx slot (bounds()).
 constexpr float firstReadout = 92, readoutPitch = 219;
-float readoutX(int index0, bool classic) noexcept
+constexpr float readoutX(int index0) noexcept
 {
-    return classic ? firstReadout + readoutPitch * static_cast<float>(index0) : L::columnX(index0) + L::columnW / 2;
+    return firstReadout + readoutPitch * static_cast<float>(index0);
 }
 float readoutHalf(float cx) noexcept
 {
@@ -43,15 +44,14 @@ float readoutHalf(float cx) noexcept
 }
 } // namespace
 
-float ParamColumn::readoutCentre(int index0, const tokens::Palette& p) noexcept
+float ParamColumn::readoutCentre(int index0, const tokens::Palette&) noexcept
 {
-    return readoutX(index0, p.classic && ! p.driftos);
+    return readoutX(index0);
 }
 
-RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
+RectF ParamColumn::motionBadge(int index0, const tokens::Palette&) noexcept
 {
-    const bool classic = p.classic && ! p.driftos;
-    const float cx = readoutX(index0, classic);
+    const float cx = readoutX(index0);
     return MotionBadge::at(cx + readoutHalf(cx) - 6, L::columnValueY - MotionBadge::kH / 2);
 }
 
@@ -61,8 +61,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         return; // empty: nothing drawn (UID-003 keeps the column's place, UID-311 keeps the strip)
     const auto& p = ctx.palette;
     const auto& s = *c.spec;
-    const bool classic = p.classic && ! p.driftos;
-    const float cx = readoutX(index0, classic);
+    const float cx = readoutX(index0);
     const float halfRoom = readoutHalf(cx);
     const bool grey = c.disabled || c.inactive;
     if (c.locked) // 1.5 lpx mod outline inset 4 lpx
@@ -72,10 +71,11 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float fineWidth = fineFlag && ctx.measure ? ctx.measure(TextStyleId::Caption, "FINE") + 6 : 0;
     const float captionInset = std::max(24.0f, 8 + fineWidth + (c.locked ? 24.0f : 0.0f));
     const float captionRoom = 2 * (halfRoom - captionInset);
-    const auto captionStyle = c.mappedName ? TextStyleId::BodyStrong
-        : p.classic
-            ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom)
-            : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, s.label, captionRoom);
+    // The caption as large as its room allows, a size at a time before it is shortened (every theme).
+    const auto captionStyle = c.mappedName
+        ? TextStyleId::BodyStrong
+        : fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, s.label,
+                   captionRoom);
     const bool scrollCaption = c.mappedName && ctx.scrollNames &&
                                spacedTextWidth(ctx.measure, captionStyle, s.label) > captionRoom;
     char labelBuf[96];
@@ -105,15 +105,12 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     // An M badge takes the value row's right end: the value keeps clear of it on both sides.
     const float badgeRoom = c.motion != 0 ? 2 * (MotionBadge::kW + 6) : 0.0f;
     const float room = 2 * halfRoom - 16.0f - badgeRoom;
-    const bool compactValue = c.compactReadout || classic;
-    const auto valueStyle =
-        compactValue
-            ? fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, value, room)
-            : fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, value, room);
+    // The compact readout (value, then value-s) between the caption and the encoder scale, in every theme.
+    const auto valueStyle = fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, value, room);
     const auto valueInk = c.locked ? p.mod : (grey ? p.text3 : p.text1);
     if (ctx.scrollNames && ctx.measure && ctx.measure(valueStyle, value) > room)
     {
-        const auto scrollStyle = compactValue ? TextStyleId::Value : TextStyleId::ValueL;
+        constexpr auto scrollStyle = TextStyleId::Value;
         TrackTile::drawName(dl, ctx, cx - room / 2, L::columnValueY + capMidAboveCentre(scrollStyle), room,
                             scrollStyle, valueInk, value);
     }
@@ -139,8 +136,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     if (c.readOnly)
         return;
 
-    // Value track 128 × 2 at x + 40 … x + 168.
-    const float tw = classic ? 115.2f : 128.0f;
+    // Value track 115.2 × 2 (72 panel pixels) centred under the readout.
+    constexpr float tw = 115.2f;
     const float tx = cx - tw / 2, ty = c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY;
     if (s.kind == ColumnSpec::Kind::Bool || (p.classic && (s.kind == ColumnSpec::Kind::Enum || c.stepped)))
         return; // the Classic geometry shows a choice by its value alone

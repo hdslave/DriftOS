@@ -11,15 +11,15 @@ namespace tk = ::gui::tokens;
 
 TextStyleId controlLabelStyle(const UiContext& ctx, std::string_view legend, float keyWidth)
 {
+    // A legend is set as large as its key allows and steps down a size at a time before it is shortened: from body-strong
+    // in every theme (SP-16 CLASSIC's key type), from value-s in DRIFTOS, which sets its keys larger.
     const float room = keyWidth - 2 * tk::space[3];
-    if (ctx.palette.classic && ! ctx.palette.driftos)
-        return fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, legend, room);
-    if (! ctx.palette.driftos || ! ctx.measure)
+    if (! ctx.measure)
         return TextStyleId::Label;
-    for (const auto style : {TextStyleId::ValueS, TextStyleId::Body})
-        if (ctx.measure(style, legend) <= room)
-            return style;
-    return TextStyleId::Label;
+    if (ctx.palette.driftos)
+        return fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
+                        legend, room);
+    return fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, legend, room);
 }
 
 void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel& m)

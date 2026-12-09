@@ -9,14 +9,14 @@
 // on, generated from what the "fx.slots" view says of the slot's effect — no effect has a bespoke screen (UID-217).
 // Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, MASTER | SEND on the bus page,
 // BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; visual zone 32,336,1216×152; six knob glyphs
-// centred (120 + 208·(n−1), 548), Ø 72. Nothing re-flows between effects (UID-003). The rack (track.rack) puts its
+// at (92 + 219·(n−1), 548), Ø 72. Nothing re-flows between effects (UID-003). The rack (track.rack) puts its
 // scope and device rows where the header is, down to y 238, and lowers everything under them by 14 lpx (kRackDrop)
 // so the option row keeps a 16 lpx margin under the devices; its plug-in editor's rail and canvas stay where they are.
 // Its device row speaks TRACK MENU's card language: each device shows its place, icon, name and an on / bypassed dot
 // (a tap on its right 44 lpx toggles BYPASS), a › after each device shows the signal's way, and empty places are
 // outlines with nothing filled ("+ ADD" ends the track chain; Send and Master's fixed places read "+"). An empty device's body offers ADD
-// EFFECT and, where the track can take one, ADD PLUG-IN. In SP-16 CLASSIC the knob glyphs sit over the strip's
-// readouts (ParamColumn::readoutCentre), so each knob is above the encoder that turns it.
+// EFFECT and, where the track can take one, ADD PLUG-IN. The knob glyphs sit over the strip's readouts
+// (ParamColumn::readoutCentre), so each knob is above the encoder that turns it.
 //   - knob n = the view's columns[n−1]; "" = empty column and glyph; the strip is rebound to them (tab FX1 / FX2 /
 //     SEND FX / MASTER FX);
 //   - options: Toggle, Segmented (caption on a hairline) or OptionSelector (the parameter's custom picker or enum list);
@@ -141,15 +141,10 @@ constexpr RectF cell(int c0, int span = 1) noexcept
 {
     return {24 + 208 * static_cast<float>(c0), kOptionY, 192 + 208 * static_cast<float>(span - 1), kOptionH};
 }
-constexpr float knobX(int n0) noexcept
-{
-    return 120 + 208 * static_cast<float>(n0);
-}
-// A knob glyph's centre: over its readout on the strip in SP-16 CLASSIC, which spreads the readouts toward the first
-// and last encoders; in every other theme over its column (knobX).
+// A knob glyph's centre: over its readout on the strip, which spreads the readouts toward the first and last encoders.
 float knobCx(int n0, const tk::Palette& p) noexcept
 {
-    return p.classic && ! p.driftos ? ParamColumn::readoutCentre(n0, p) : knobX(n0);
+    return ParamColumn::readoutCentre(n0, p);
 }
 
 // Knob glyph (components/visuals.md "KnobGlyph"): Ø 72 (value arc r 33, 4 lpx, 270° from 7:30 to 4:30), body r 26

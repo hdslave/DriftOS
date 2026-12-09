@@ -355,13 +355,13 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     CHECK(drewRect({24, 254, 192, 80}));
     CHECK_FALSE(drewRect({24, 240, 192, 80}));
     CHECK(drewRect({32, 350, 1216, 152}));
-    CHECK(drewRect({120 - 26, 562 - 26, 52, 52}));
+    CHECK(drewRect({92 - 26, 562 - 26, 52, 52}));
 
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
-    gesture(120, 508, 120, 448); // where the page's first knob is, above the rack's: nothing turns
+    gesture(92, 508, 92, 448); // where the page's first knob is, above the rack's: nothing turns
     CHECK(chorus.params == params);
-    gesture(120, 600, 120, 540); // the foot of the rack's first knob, under the page's: a drag up turns it
+    gesture(92, 600, 92, 540); // the foot of the rack's first knob, under the page's: a drag up turns it
     CHECK(chorus.params != params);
     REQUIRE_FALSE(chorus.sync);
     gesture(120, 247, 120, 247); // the margin under the devices, where the page's option row starts
@@ -513,7 +513,7 @@ TEST_CASE("the rack's devices show place, icon, name and state; empty places are
     CHECK(outlinedEmpty({436, 198, 196, 40}));
 }
 
-TEST_CASE("SP-16 CLASSIC puts the effect knobs over the strip's readouts, and their drags follow", "[app][device-rack]")
+TEST_CASE("every theme puts the effect knobs over the strip's readouts, and their drags follow", "[app][device-rack]")
 {
     using base::FxSlot;
     using model::EffectType;
@@ -541,10 +541,10 @@ TEST_CASE("SP-16 CLASSIC puts the effect knobs over the strip's readouts, and th
             return cmd.rect.x == cx - 26 && cmd.rect.y == cy - 26 && cmd.rect.w == 52 && cmd.rect.h == 52;
         });
     };
-    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::DriftOS);
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::Light,
+                               gui::theme::Skin::DriftOS);
     CAPTURE(static_cast<int>(skin));
     shell.state().skin = skin;
-    const bool classic = skin == gui::theme::Skin::Classic;
     const auto page = GENERATE(std::string_view("track.rack"), std::string_view("track.fx1"));
     CAPTURE(page);
     shell.state().rackSlot = FxSlot::Fx1;
@@ -552,18 +552,17 @@ TEST_CASE("SP-16 CLASSIC puts the effect knobs over the strip's readouts, and th
     for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
         draw();
     const float y = page == "track.rack" ? 562 : 548;
-    // Knob 1 over readout 1 (x 92) and knob 6 over readout 6 (x 1187) in Classic; over their columns (120, 1160) else.
-    CHECK(knobBody(classic ? 92 : 120, y));
-    CHECK(knobBody(classic ? 1187 : 1160, y));
-    CHECK(knobBody(120, y) == ! classic);
-    CHECK(knobBody(92, y) == classic);
+    // Knob 1 over readout 1 (x 92) and knob 6 over readout 6 (x 1187), not over their columns' centres (120, 1160).
+    CHECK(knobBody(92, y));
+    CHECK(knobBody(1187, y));
+    CHECK_FALSE(knobBody(120, y));
+    CHECK_FALSE(knobBody(1160, y));
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
-    gesture(150, y + 30, 150, y - 30); // 58 lpx right of Classic's knob 1, 30 right of the other themes'
-    CHECK((chorus.params != params) == ! classic);
-    const auto before = chorus.params;
-    gesture(60, y + 30, 60, y - 30); // 32 lpx left of Classic's knob 1, 60 left of the other themes'
-    CHECK((chorus.params != before) == classic);
+    gesture(150, y + 30, 150, y - 30); // 58 lpx right of knob 1: past its reach
+    CHECK(chorus.params == params);
+    gesture(60, y + 30, 60, y - 30); // 32 lpx left of knob 1: inside it
+    CHECK(chorus.params != params);
 }
 
 TEST_CASE("TRACK MENU's devices are 118 x 112: a drag from their top 44 lpx moves one, that band's right 44 lpx bypass it",

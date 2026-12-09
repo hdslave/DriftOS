@@ -111,7 +111,7 @@ public:
                          external,      host_ != nullptr ? host_->state().syncBadge : std::string_view {}};
         BigValueField::draw(dl, ctx, kBpm, b);
         swingText_.format("%ld", std::lround(value(kSwingKey, 0.0f)));
-        BigValueModel sw {swingText_.view(), "%", true, focus_ == 1, false, {}, 176, 8, 6};
+        BigValueModel sw {swingText_.view(), "%", true, focus_ == 1, false, {}, 176}; // % on the number's baseline
         BigValueField::draw(dl, ctx, kSwing, sw);
 
         caption(dl, ctx, 120, 356, kAudio.w, "AUDIO INPUT BPM");

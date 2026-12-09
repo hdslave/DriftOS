@@ -703,14 +703,13 @@ public:
             drawnLive_ = liveText(*v);
             drawnNoteTracks_ = v->noteTracks;
         }
-        // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The Classic
-        // geometry sets the name and the values in Value, its title band in the accent wash (DRIFTOS: surface-2).
+        // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The name and the
+        // values are set in Value in every theme; SP-16 CLASSIC's title band is in the accent wash (others: surface-2).
         const auto titleFill = p.classic && ! p.driftos ? p.accentWeak : p.surface2;
         dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
         dl.fill({kX, 192, kTitleW, 8}, titleFill);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, CapMid{176}, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Title, p.text1,
-                title_);
+        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Value, p.text1, title_);
         if (isCategory(page_))
             note_.format("%d setting%s", settings_, settings_ == 1 ? "" : "s");
         else
@@ -773,7 +772,7 @@ public:
                     draw::vline(dl, kDividerX, y + 8, y + h - 8, p.border);
             if (! editingHere && ! value.empty())
                 ListRow::drawValue(dl, ctx, kValueX, r.right() - (m.opens ? 48 : 24) - m.trailingValueWidth, y + h / 2,
-                                   p.classic ? TextStyleId::Value : TextStyleId::Body,
+                                   TextStyleId::Value,
                                    m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value, m.focused);
             if (! warning.empty())
                 dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
