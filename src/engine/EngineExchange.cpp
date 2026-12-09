@@ -24,6 +24,7 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     const bool live = s == currentScene();
     const auto sc = static_cast<std::size_t>(s), ia = static_cast<std::size_t>(a), ib = static_cast<std::size_t>(b);
     std::swap(env_[sc][ia], env_[sc][ib]);
+    std::swap(pluginKeys_[sc][ia], pluginKeys_[sc][ib]);
     std::swap(playback_.at(s, a), playback_.at(s, b));
     mixer_.exchangeTracks(s, a, b, live);
     router_.exchangeTracks(s, a, b, live);

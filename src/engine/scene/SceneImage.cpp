@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace engine::scene
 {
@@ -28,10 +29,32 @@ constexpr int kEnvAttackMax = 127, kEnvTimeMax = 128; // hold / release 128 = IN
 constexpr int kKnobMax = 127;
 } // namespace
 
+namespace
+{
+// FNV-1a over the strings PluginHost mounts a PLUGIN track's plug-in from (reconcile: the preset is the sound only
+// without a state), each ended by a zero byte.
+std::uint64_t pluginKeyOf(const model::PluginInstrument& p) noexcept
+{
+    std::uint64_t h = 14695981039346656037ull;
+    const auto add = [&](std::string_view s)
+    {
+        for (const char c : s)
+            h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        h *= 1099511628211ull; // the zero byte
+    };
+    add(p.id);
+    add(p.state);
+    add(p.state.empty() ? std::string_view {p.preset} : std::string_view {});
+    return h;
+}
+} // namespace
+
 TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcept
 {
     TrackImage im;
     im.type = t.type;
+    if (t.type == model::TrackType::Plugin)
+        im.pluginKey = pluginKeyOf(t.plugin);
     im.triggerMode = t.triggerMode;
     im.chokeGroup = clampTo<std::uint8_t>(t.chokeGroup, 0, notes::kChokeGroups);
     im.input = clampTo<std::uint8_t>(t.inputSource, 0, model::input::kCodeMax);

@@ -660,3 +660,65 @@ TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with the
             CHECK_FALSE((on.e.kind == engine::notes::NoteKind::On && off.e.kind == engine::notes::NoteKind::Off &&
                          on.e.noteId == off.e.noteId && on.at == off.at));
 }
+
+TEST_CASE("domain.sync: a live track pasted over a frozen one while playing plays on the frozen track's notes only "
+          "with the same plug-in, as a live track pasted with it keeps its notes",
+          "[domain][pluginfreeze]")
+{
+    constexpr int kFrozen = 4, kLive = 5, kSource = 7;
+    bool same = false;
+    SECTION("another plug-in starts on none") { same = false; }
+    SECTION("the same plug-in and state play on") { same = true; }
+    Rig r;
+    auto p = model::newProject();
+    auto& sc = p->scenes[0];
+    sc.patterns[0].length = 16;
+    for (const int t : {kFrozen, kLive, kSource})
+    {
+        auto& track = sc.tracks[static_cast<std::size_t>(t)];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = t == kSource && ! same ? "test.other" : "test.synth";
+        track.midi.length = 8; // steps: one second at 120 BPM
+        if (t == kSource)
+            continue; // no steps: whatever plays on the frozen track after the paste is its held notes
+        auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][0];
+        cell.trig = model::Trig::Full;
+        cell.velocity = 77;
+        sc.patterns[0].setLock({.step = 0, .track = static_cast<std::uint8_t>(t), .slot = model::LockSlot::Note2,
+                                .value = 4});
+    }
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    sc.tracks[kFrozen].plugin.frozen = loop;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    domain::scenes::Clipboard clip;
+    REQUIRE(clip.copyTrack(r.bus.project(), 0, kSource, true));
+    Played frozen(*r.engine), live(*r.engine);
+    r.engine->setInstrument(0, kFrozen, &frozen);
+    r.engine->setInstrument(0, kLive, &live);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    const auto seconds = [&](double s)
+    { r.settle(static_cast<int>(std::ceil(s * base::kEngineRate / engine::kBlockFrames))); };
+    seconds(0.25); // into the step's notes
+    REQUIRE(r.engine->playback(0, kFrozen).printed);
+    REQUIRE(frozen.notes.empty());
+    const auto pastedAt = r.engine->blocks() * engine::kBlockFrames;
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(clip.pasteTrack(r.bus.project(), 0, kFrozen, true)));
+    seconds(1.5); // past the notes' Offs, before the pattern comes round
+    REQUIRE_FALSE(r.bus.project().scenes[0].tracks[kFrozen].isFrozen());
+    REQUIRE_FALSE(r.engine->playback(0, kFrozen).printed);
+    const auto held = live.soundingAt(pastedAt);
+    REQUIRE(held.size() == 2u); // there were notes to play on
+    if (! same)
+    {
+        CHECK(std::none_of(frozen.notes.begin(), frozen.notes.end(),
+                           [](const auto& n) { return n.e.kind == engine::notes::NoteKind::On; }));
+        return;
+    }
+    REQUIRE_FALSE(frozen.notes.empty());
+    CHECK(frozen.startedAt(frozen.notes.front().at) == held); // each ended where the live track's is
+}

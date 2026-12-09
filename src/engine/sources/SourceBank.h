@@ -14,6 +14,7 @@
 #include "engine/sources/ThruSource.h"
 
 #include <array>
+#include <cstdint>
 
 namespace engine::sources
 {
@@ -44,7 +45,9 @@ public:
     void setPluginPlay(const notes::PluginPlaySource* source) noexcept { pluginPlay_ = source; }
     int pluginNotesHeld() const noexcept { return numPluginNotes_; }
     void setType(int track, notes::TrackType) noexcept override;
-    void freezeState(int scene, int track, bool printed, bool plugin) noexcept;
+    // The track as the scene's image has it (Engine::activateScene): printed (it plays its print), a PLUGIN track, and
+    // its plug-in's key (scene::TrackImage::pluginKey).
+    void freezeState(int scene, int track, bool printed, bool plugin, std::uint64_t pluginKey) noexcept;
     void chaseThaws(bool playing) noexcept;
     // A panic on a frozen track's MIDI IN channel (MidiStage): the notes UNFREEZE would play on are over, as a live
     // track's are.
@@ -125,6 +128,7 @@ private:
         std::array<std::uint8_t, kPluginNotesPerTrack> keys{}; // the keys each plays
         int count = 0, keysHeld = 0, scene = -1;
         bool printed = false, thawing = false;
+        std::uint64_t pluginKey = 0; // the track's plug-in at its last freezeState
         // The keys it resolved for an On or Half it keeps (to play the trigger with), else null.
         const notes::PluginPlay* observe(const notes::NoteEvent&, const SourceBank& bank) noexcept;
         void erase(int i) noexcept;

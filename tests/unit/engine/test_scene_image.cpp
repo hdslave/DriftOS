@@ -3,6 +3,7 @@
 // at once, another scene's at the switch.
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
+#include "engine/scene/SceneImage.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -115,6 +116,45 @@ TEST_CASE("scene.image: scale pads retain negative pitch windows after install",
     e->installScene(*image);
     CHECK(engine::notes::scalePadSemitones(e->router().settings(0, 0), 0) == -16);
     CHECK(engine::notes::scalePadSemitones(e->router().settings(0, 1), 0) == -32);
+}
+
+TEST_CASE("scene.image: a PLUGIN track's plug-in key follows what PluginHost mounts it from, frozen or not",
+          "[engine][scene][pluginfreeze]")
+{
+    model::Track t;
+    t.type = model::TrackType::Plugin;
+    t.plugin.id = "test.synth";
+    t.plugin.preset = "plugin:warm";
+    const auto key = [](const model::Track& track) { return engine::scene::trackImageOf(track).pluginKey; };
+    const auto base = key(t);
+    CHECK(base != 0);
+    auto other = t;
+    other.plugin.id = "test.other";
+    CHECK(key(other) != base);
+    other = t;
+    other.plugin.preset = "plugin:cold"; // no state: the preset is the sound
+    CHECK(key(other) != base);
+    other = t;
+    other.plugin.state = "a1";
+    CHECK(key(other) != base);
+    const auto stored = key(other);
+    auto edited = other; // another stored state of the same plug-in: PluginHost mounts it again
+    edited.plugin.state = "b2";
+    CHECK(key(edited) != stored);
+    other.plugin.preset = "plugin:cold"; // with a state, the preset is only a reference: the same instance
+    CHECK(key(other) == stored);
+    other.plugin.bypass = true;
+    other.plugin.frozen = model::FrozenLoop {};
+    CHECK(key(other) == stored);
+    auto split = t; // each string ends where it ends
+    split.plugin.id = "test.synth" "a";
+    split.plugin.state = "1";
+    auto joined = t;
+    joined.plugin.id = "test.synth";
+    joined.plugin.state = "a1";
+    CHECK(key(split) != key(joined));
+    other.type = model::TrackType::Sample;
+    CHECK(key(other) == 0);
 }
 
 TEST_CASE("scene.image: the stock envelope timing follows project origin", "[engine][scene][ampenv]")

@@ -375,7 +375,11 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
         Dry,
         Chain,
         Diverted,
-        Panic
+        Panic,
+        Kept,
+        Loading,
+        Pasted,
+        PastedLoading
     };
     std::optional<Case> c;
     SECTION("a step held across the freeze") { c = Case::Held; }
@@ -384,7 +388,15 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
     SECTION("not a note the chain played") { c = Case::Chain; }
     SECTION("not a step ended as a chain took the track's notes over") { c = Case::Diverted; }
     SECTION("not a step a panic ended") { c = Case::Panic; }
+    SECTION("onto the plug-in with the state the freeze kept of it") { c = Case::Kept; }
+    SECTION("with the steps that start while its plug-in loads") { c = Case::Loading; }
+    SECTION("not onto another plug-in, pasted over the frozen track") { c = Case::Pasted; }
+    SECTION("not onto another plug-in that loads after the paste") { c = Case::PastedLoading; }
     REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    // The plug-ins' keys (scene::TrackImage::pluginKey): the track's own, with the state FREEZE kept as it unmounted
+    // it (PluginHost::keepTrackState), and another.
+    constexpr std::uint64_t kSynth = 1, kKeptState = 2, kOther = 3;
+    std::uint64_t thawKey = kSynth;
     engine::sources::SourceBank bank;
     bank.prepare(48000.0, engine::kBlockFrames);
     Keys frozen, live;
@@ -392,7 +404,7 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
     {
         bank.setType(t, TrackType::Plugin);
         bank.setInstrument(t, t == kFrozen ? &frozen : &live, false);
-        bank.freezeState(0, t, false, true);
+        bank.freezeState(0, t, false, true, kSynth);
     }
     std::int32_t id = 100;
     const auto note = [&](int track, int semitones, bool dry)
@@ -418,7 +430,7 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
     const auto freeze = [&]
     {
         bank.setType(kFrozen, TrackType::Sample);
-        bank.freezeState(0, kFrozen, true, false);
+        bank.freezeState(0, kFrozen, true, false, kSynth);
     };
     std::uint16_t thawDivert = 0;
     switch (*c)
@@ -463,13 +475,45 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
             bank.push(off);
             break;
         }
+        case Case::Kept:
+            step(0, false);
+            freeze();
+            bank.freezeState(0, kFrozen, true, false, kKeptState); // the scene installed again with it
+            thawKey = kKeptState;
+            break;
+        case Case::Loading:
+            step(0, false);
+            freeze();
+            break;
+        case Case::Pasted:
+        case Case::PastedLoading:
+            step(0, false);
+            freeze();
+            thawKey = kOther;
+            break;
     }
     frozen.started.clear();
     // UNFREEZE, in the engine's order: the scene image, the MIDI FX routing, the chase.
     bank.setType(kFrozen, TrackType::Plugin);
-    bank.freezeState(0, kFrozen, false, true);
+    bank.freezeState(0, kFrozen, false, true, thawKey);
+    if (*c == Case::Loading || *c == Case::PastedLoading)
+    {
+        // The track's plug-in loads in the background (PluginHost): a block's chase waits for it, and a step starts.
+        bank.setInstrument(kFrozen, nullptr, false);
+        bank.chaseThaws(true);
+        step(2, false);
+        bank.setInstrument(kFrozen, &frozen, false);
+    }
     bank.setNoteDivert(thawDivert);
     bank.chaseThaws(true);
+    if (*c == Case::Pasted || *c == Case::PastedLoading)
+    {
+        CHECK_FALSE(live.held().empty()); // there were notes to play on
+        CHECK(frozen.started.empty());
+        if (*c == Case::Pasted)
+            CHECK(bank.heldNotes(kFrozen) == 0); // and none is kept for a later UNFREEZE
+        return;
+    }
     if (*c == Case::Chain)
     {
         CHECK(frozen.started.empty());
@@ -478,7 +522,9 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
     CHECK(frozen.started == live.held());
     switch (*c)
     {
-        case Case::Held: CHECK(live.held() == std::vector<int> {0}); break;
+        case Case::Held:
+        case Case::Kept: CHECK(live.held() == std::vector<int> {0}); break;
+        case Case::Loading: CHECK(live.held() == std::vector<int> {0, 2}); break;
         case Case::Newest:
             REQUIRE(live.held().size() == static_cast<std::size_t>(engine::sources::SourceBank::kPluginNotesPerTrack));
             CHECK(live.held().front() == -12);

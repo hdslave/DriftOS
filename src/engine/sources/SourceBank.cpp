@@ -87,14 +87,19 @@ const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& 
     return nullptr;
 }
 
-void SourceBank::freezeState(int scene, int track, bool printed, bool plugin) noexcept
+void SourceBank::freezeState(int scene, int track, bool printed, bool plugin, std::uint64_t pluginKey) noexcept
 {
     auto& h = heldPrints_[idx(track)];
-    if (scene != h.scene || (! printed && ! plugin))
+    // Going on live (UNFREEZE) onto the plug-in the frozen track holds, the notes held for it play on (chaseThaws).
+    // Onto another (a live track pasted over the frozen one), none does, as a live track given another plug-in starts
+    // it on none (setInstrument).
+    const bool thaw = scene == h.scene && plugin && ! printed && (h.printed || h.thawing);
+    if (scene != h.scene || (! printed && ! plugin) || (thaw && pluginKey != h.pluginKey))
         h.clear();
-    h.thawing = scene == h.scene && plugin && ! printed && (h.printed || h.thawing);
+    h.thawing = thaw && pluginKey == h.pluginKey;
     h.printed = printed;
     h.scene = scene;
+    h.pluginKey = pluginKey;
 }
 
 void SourceBank::chaseThaws(bool playing) noexcept

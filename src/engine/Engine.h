@@ -508,6 +508,7 @@ private:
     // The per-scene tables of the single-scene stages (the rest keep their own per-scene tables).
     voice::PlaybackParamBlock playback_;
     std::array<std::array<mod::AmpEnvParams, kTracks>, kScenes> env_ {};
+    std::array<std::array<std::uint64_t, kTracks>, kScenes> pluginKeys_ {}; // TrackImage::pluginKey
     std::array<std::array<const voice::SampleBuffer*, kTracks>, kScenes> samples_ {};
     std::array<std::array<const voice::SliceMap*, kTracks>, kScenes> sliceMaps_ {};
     std::array<std::array<const voice::wave::WaveTable*, kTracks>, kScenes> waveTables_ {};

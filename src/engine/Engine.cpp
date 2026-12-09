@@ -168,6 +168,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         midi_.setTrack(s, t, tr.midi);
         mfx_.setTrack(s, t, tr.midiFx);
         env_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.env;
+        pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.pluginKey;
     }
     for (int p = 0; p < seq::kPatterns; ++p)
     {
@@ -236,7 +237,8 @@ void Engine::activateScene(int s) noexcept
     outputs_.setScene(s);
     router_.setScene(s); // the new scene's track types, triggers, scales (and the MIDI stage's per-scene values)
     for (int t = 0; t < kTracks; ++t)
-        sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin);
+        sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin,
+                             pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
     selectFrozenRegions();
 }
 

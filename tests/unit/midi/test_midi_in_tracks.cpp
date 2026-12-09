@@ -397,7 +397,7 @@ TEST_CASE("MIDI IN: a panic on a frozen PLUGIN track's channel ends the notes UN
     r.play();
     r.blocks(1);
     auto& bank = r.e->sources();
-    bank.freezeState(0, 2, true, false); // (Engine::activateScene: the scene image's frozen track)
+    bank.freezeState(0, 2, true, false, 0); // (Engine::activateScene: the scene image's frozen track)
     engine::notes::NoteEvent on {};
     on.kind = NoteKind::On;
     on.track = 2;
