@@ -90,7 +90,7 @@ void EngineSync::sendAllParams(const model::Project& project)
 
 void EngineSync::installScene(const model::Project& project, int scene, bool projectLoad)
 {
-    auto image = engine::scene::buildSceneImage(project, scene, fx_, quirkMask_);
+    auto image = engine::scene::buildSceneImage(project, scene, fx_, quirkMask_, maxSteps_);
     if (! image)
         return;
     image->projectLoad = projectLoad;
@@ -104,7 +104,7 @@ void EngineSync::installScene(const model::Project& project, int scene, bool pro
 void EngineSync::installPattern(const model::Project& project, int scene, int pattern)
 {
     const auto& p = project.scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(pattern)];
-    const auto* data = engine::seq::buildPattern(p);
+    const auto* data = engine::seq::buildPattern(p, maxSteps_);
     if (bridge_.installRaw(InstallKind::Pattern, scene, pattern, data, &engine::seq::destroyPattern))
         ++stats_.patterns;
     else
@@ -118,7 +118,7 @@ void EngineSync::installMotion(const model::Project& project, int scene, std::ui
     {
         if (((mask >> p) & 1u) == 0)
             continue;
-        const auto* set = engine::mod::buildMotion(sc, p);
+        const auto* set = engine::mod::buildMotion(sc, p, maxSteps_);
         if (bridge_.installRaw(InstallKind::Motion, scene, p, set, &destroyMotionSet))
             ++stats_.motions;
         else
@@ -129,7 +129,7 @@ void EngineSync::installMotion(const model::Project& project, int scene, std::ui
 void EngineSync::installArrangement(const model::Project& project)
 {
     auto plan = std::make_unique<engine::seq::ArrangementPlan>();
-    engine::seq::buildArrangementPlan(project, *plan);
+    engine::seq::buildArrangementPlan(project, *plan, maxSteps_);
     if (bridge_.install(InstallKind::Arrangement, 0, 0, std::move(plan)))
         ++stats_.arrangements;
     else
@@ -158,7 +158,7 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
                 h.run(s, x.a.value(), x.b.value());
         return posted;
     };
-    auto image = engine::scene::buildSceneImage(project, s, fx_, quirkMask_);
+    auto image = engine::scene::buildSceneImage(project, s, fx_, quirkMask_, maxSteps_);
     if (! image)
         return hooks(false);
     auto bundle = std::make_unique<engine::bridge::TrackExchange>();
@@ -169,8 +169,9 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
     const auto& sc = project.scenes[static_cast<std::size_t>(s)];
     for (int p = 0; p < base::kPatterns; ++p)
     {
-        bundle->patterns[static_cast<std::size_t>(p)] = engine::seq::buildPattern(sc.patterns[static_cast<std::size_t>(p)]);
-        bundle->motion[static_cast<std::size_t>(p)] = engine::mod::buildMotion(sc, p);
+        bundle->patterns[static_cast<std::size_t>(p)] =
+            engine::seq::buildPattern(sc.patterns[static_cast<std::size_t>(p)], maxSteps_);
+        bundle->motion[static_cast<std::size_t>(p)] = engine::mod::buildMotion(sc, p, maxSteps_);
     }
     bridge_.prefetchFxScene(image->fx); // D7, as for a scene image (the current scene's inserts move with their tracks)
     const bool posted = bridge_.installTrackExchange(std::move(bundle));
@@ -179,6 +180,28 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
     else
         ++stats_.failed; // the bridge freed it
     return hooks(posted);
+}
+
+void EngineSync::startMaxPatternSteps(int steps) noexcept
+{
+    maxSteps_ = std::clamp(steps, base::kMinPatternSteps, base::kStepsPerPattern);
+}
+
+bool EngineSync::setMaxPatternSteps(const model::Project& project, int steps)
+{
+    steps = std::clamp(steps, base::kMinPatternSteps, base::kStepsPerPattern);
+    if (steps == maxSteps_)
+        return false;
+    maxSteps_ = steps;
+    for (int s = 0; s < base::kScenes; ++s)
+    {
+        installScene(project, s);
+        for (int p = 0; p < base::kPatterns; ++p)
+            installPattern(project, s, p);
+        installMotion(project, s);
+    }
+    installArrangement(project);
+    return true;
 }
 
 void EngineSync::installProject(const model::Project& project)

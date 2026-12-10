@@ -24,6 +24,7 @@
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -189,6 +190,7 @@ struct FrameState
     sc::Clipboard clip;
     std::uint64_t clipGeneration = 0;
     std::array<gui::screens::SceneSlot, base::kScenes> slots {};
+    int slotsSteps = base::kStepsPerPattern; // BAR MODE's longest pattern the slots were filled for
     gui::screens::SceneManagerView sceneManager;
     std::uint64_t seenBlocks = 0;
     int requestedScene = -1, requestedPattern = -1; // a switch posted to the engine, not yet seen in its feed
@@ -306,7 +308,7 @@ struct FrameState
             row.pattern = s.pattern & (base::kPatterns - 1);
             row.repeats = s.repeats;
             row.bpm = s.bpm ? static_cast<float>(*s.bpm) : 0.0f;
-            row.length16 = arr::length16(p, s);
+            row.length16 = arr::length16(p, s, maxPatternSteps(ctx.settings));
         }
         arranger.rows = arrangerRows;
         arranger.playing = -1;
@@ -329,11 +331,12 @@ struct FrameState
         return {static_cast<std::uint8_t>(r.action), r.count, r.chance, r.target, r.bars};
     }
 
-    static void refreshPattern(gui::screens::ScenePattern& view, const model::Pattern& pattern)
+    // `maxSteps`: BAR MODE's longest pattern (model/BarMode.h): the steps past it count as stored, not played.
+    static void refreshPattern(gui::screens::ScenePattern& view, const model::Pattern& pattern, int maxSteps)
     {
         constexpr int wordSteps = std::numeric_limits<std::uint32_t>::digits;
-        const int length = std::clamp(pattern.length, 0, base::kStepsPerPattern);
-        view.length = pattern.length;
+        const int length = std::clamp(pattern.length, 0, maxSteps);
+        view.length = model::playedSteps(pattern.length, maxSteps);
         view.follow = followView(pattern.follow);
         view.hasStoredSteps.reset();
         view.tracksWithTriggers = 0;
@@ -367,11 +370,11 @@ struct FrameState
             view.hasStoredSteps = true;
     }
 
-    static bool hasStoredSteps(gui::screens::ScenePattern& view, const model::Pattern& pattern)
+    static bool hasStoredSteps(gui::screens::ScenePattern& view, const model::Pattern& pattern, int maxSteps)
     {
         if (! view.hasStoredSteps.has_value())
         {
-            const int length = std::clamp(pattern.length, 0, base::kStepsPerPattern);
+            const int length = std::clamp(pattern.length, 0, maxSteps);
             view.hasStoredSteps = std::any_of(pattern.cells.begin(), pattern.cells.end(), [length](const auto& cells) {
                 return std::any_of(cells.begin() + length, cells.end(),
                                    [](const model::StepCell& cell) { return ! cell.empty(); });
@@ -386,6 +389,16 @@ struct FrameState
         const auto& p = project();
         const auto& revisions = ctx.bus->sceneRevisions();
         bool refreshed = false;
+        if (const int steps = maxPatternSteps(ctx.settings); steps != slotsSteps) // BAR MODE changed: fill them again
+        {
+            slotsSteps = steps;
+            for (auto& slot : slots)
+            {
+                slot.revision = ~std::uint64_t {};
+                for (auto& pattern : slot.patterns)
+                    pattern = {};
+            }
+        }
         for (int s = 0; s < base::kScenes; ++s)
         {
             auto& slot = slots[at(s)];
@@ -415,10 +428,10 @@ struct FrameState
                 const auto patternRevision = revision.pattern(at(pat));
                 if (dst.revision != patternRevision)
                 {
-                    refreshPattern(dst, pattern);
+                    refreshPattern(dst, pattern, slotsSteps);
                     dst.revision = patternRevision;
                 }
-                slot.hasContent = slot.hasContent || hasStoredSteps(dst, pattern);
+                slot.hasContent = slot.hasContent || hasStoredSteps(dst, pattern, slotsSteps);
                 slot.tracksWithTriggers |= dst.tracksWithTriggers;
             }
         }
@@ -557,7 +570,8 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
         return true;
     });
     r.addCommand("steps.paste", [=](const UiCommand& c) {
-        return s->run(s->clipboard().pasteSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, c.c));
+        return s->run(s->clipboard().pasteSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, c.c,
+                                                maxPatternSteps(s->ctx.settings)));
     });
     r.addCommand("steps.delete", [=](const UiCommand& c) {
         return s->run(sc::clearSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, (c.c >> kByte) & kByteMask,

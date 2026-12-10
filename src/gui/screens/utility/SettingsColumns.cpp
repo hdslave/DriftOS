@@ -116,6 +116,7 @@ constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
+constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
 constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
 
@@ -154,6 +155,7 @@ APP_LABELS(lMuteMemory, kMuteMemory)
 APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
+APP_LABELS(lBarMode, kBarMode)
 APP_LABELS(lTouchResponse, kTouchResponse)
 APP_LABELS(lPreviewMonitor, kPreviewMonitor)
 #undef APP_LABELS
@@ -303,6 +305,9 @@ constexpr Setting kSettings[] = {
     // MOTION RECORD into a lane that is OFF (domain::Recorder): the recorded point turns the lane ON, as it always did,
     // or the lane stays OFF and keeps the point for when it is turned ON.
     choice("motion.recOffLane", "REC INTO OFF LANE", lRecOffLane, 0),
+    // BAR MODE (model/BarMode.h): 8 BARS, patterns of up to 128 steps with SHIFT + BAR for bars 5-8; 4 BARS works as
+    // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
+    choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("audio.hybrid", "HYBRID", lOffOn, 0),

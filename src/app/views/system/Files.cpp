@@ -6,6 +6,7 @@
 #include "app/Document.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "base/Log.h"
 #include "base/os/File.h"
@@ -1004,7 +1005,7 @@ private:
             auto bytes = base::os::readFile(file.string(), kMaxMidiFileBytes);
             if (! bytes)
                 return ctx_.host->showToast(bytes.error().message);
-            auto imported = domain::importMidiFile(*ctx_.bus, bytes.value(), s, p, t);
+            auto imported = domain::importMidiFile(*ctx_.bus, bytes.value(), s, p, t, maxPatternSteps(ctx_.settings));
             if (! imported)
                 return ctx_.host->showToast(imported.error().message);
             const auto& stats = imported.value();

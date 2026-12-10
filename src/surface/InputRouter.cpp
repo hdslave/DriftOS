@@ -281,7 +281,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     if (isBar(c) && (press || release))
     {
         if (press)
-            steps_.barKey(barOf(c) + (shift_ ? 4 : 0));
+            steps_.barKey(barOf(c) + (shift_ && steps_.maxBars() > base::kStockBarsPerPattern ? 4 : 0));
         return;
     }
     if (c == Control::Back && press && steps_.back())

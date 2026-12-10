@@ -9,6 +9,7 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "surface/ShellPort.h"
@@ -1143,6 +1144,48 @@ TEST_CASE("BAR and SHIFT + BAR set length, pin a page, and return to Follow")
     CHECK(r.router.steps().shownBar() == 2);
     r.tap(Control::Bar2);
     CHECK(r.router.steps().shownBar() == 7);
+}
+
+TEST_CASE("BAR MODE 4 BARS: BAR keys reach bars 1-4, LENGTH stops at 64 and the page stays where it was put",
+          "[bar-mode]")
+{
+    Rig r;
+    REQUIRE(r.perf.setPatternLength(0, 0, 128)); // made in 8 BARS
+    r.perf.setBarMode(model::BarMode::Four);
+    CHECK(r.perf.patternLength(0, 0) == 64); // plays the first four bars
+    CHECK(r.bus.project().scenes[0].patterns[0].length == 128);
+
+    r.press(Control::Shift);
+    r.tap(Control::Bar2); // no SHIFT page: bar 2, not bar 6
+    r.release(Control::Shift);
+    CHECK(r.router.steps().shownBar() == 2);
+    CHECK_FALSE(r.shell.barSelection().following());
+    r.router.setPlayStep(40); // bar 3 plays: the page does not follow
+    CHECK(r.router.steps().shownBar() == 2);
+    r.tap(Control::Bar2); // the same bar again stays on it
+    CHECK(r.router.steps().shownBar() == 2);
+    r.tap(Control::Step16);
+    CHECK(r.perf.stepTrig(0, 0, 0, 31) == 1);
+
+    r.press(Control::Shift);
+    r.tap(Control::Pattern); // LENGTH
+    REQUIRE(r.router.steps().mode() == surface::KeyMode::Length);
+    r.tap(Control::Bar4); // four bars are already played: the stored eight stay
+    CHECK(r.bus.project().scenes[0].patterns[0].length == 128);
+    r.release(Control::Shift);
+    r.tap(Control::Step16); // bar 4, step 16 at most
+    CHECK(r.perf.patternLength(0, 0) == 64);
+    CHECK_FALSE(r.perf.setPatternLength(0, 0, 96));
+    r.tap(Control::Bar2);
+    CHECK(r.bus.project().scenes[0].patterns[0].length == 32);
+    r.tap(Control::Back);
+
+    r.perf.setBarMode(model::BarMode::Eight); // back to 8 BARS: SHIFT + BAR reaches bars 5-8 again
+    REQUIRE(r.perf.setPatternLength(0, 0, 128));
+    r.press(Control::Shift);
+    r.tap(Control::Bar2);
+    r.release(Control::Shift);
+    CHECK(r.router.steps().shownBar() == 6);
 }
 
 TEST_CASE("step entry: press sets a trigger; hold + turn keeps the trigger; a screen may take the keys")

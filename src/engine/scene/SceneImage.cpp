@@ -2,6 +2,7 @@
 
 #include "engine/fx/FxModel.h"
 #include "engine/notes/TrackSettings.h"
+#include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/Scales.h"
@@ -131,7 +132,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
 }
 
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,
-                                            std::uint32_t quirkMask) // rt-ok: message thread / worker
+                                            std::uint32_t quirkMask, int maxSteps) // rt-ok: message thread / worker
 {
     auto im = std::make_unique<SceneImage>(); // rt-ok: message thread / worker
     const int s = scene & (base::kScenes - 1);
@@ -146,7 +147,7 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     for (int p = 0; p < base::kPatterns; ++p)
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];
-        im->patternLength[static_cast<std::size_t>(p)] = clampTo<std::uint8_t>(pat.length, 1, base::kStepsPerPattern);
+        im->patternLength[static_cast<std::size_t>(p)] = static_cast<std::uint8_t>(model::playedSteps(pat.length, maxSteps));
         std::uint16_t mute = 0, solo = 0, xfB = 0, mfxOff = 0;
         for (int t = 0; t < base::kTracks; ++t)
         {

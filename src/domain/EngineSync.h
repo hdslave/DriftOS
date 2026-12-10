@@ -23,6 +23,7 @@
 // installProject (or the same edit again) repairs the engine state.
 #pragma once
 
+#include "base/Limits.h"
 #include "edit/ChangeSet.h"
 
 #include <cstdint>
@@ -67,6 +68,12 @@ public:
     int addExchangeHook(ExchangeHook hook, bool unposted = false);
     void removeExchangeHook(int id);
     void setQuirkMask(std::uint32_t mask) noexcept { quirkMask_ = mask; }
+    // BAR MODE (model/BarMode.h): the most steps a pattern plays (64 in 4 BARS). A change installs again what holds a
+    // pattern's length (every scene image, pattern, motion set and the arrangement); false = it was already so.
+    bool setMaxPatternSteps(const model::Project& project, int steps);
+    // The same before anything is installed (start-up): the cap alone, so the first install is already capped.
+    void startMaxPatternSteps(int steps) noexcept;
+    int maxPatternSteps() const noexcept { return maxSteps_; }
 
     // The CommandBus apply hook.
     void apply(const edit::ChangeSet& changes, const model::Project& project);
@@ -104,6 +111,7 @@ private:
     std::vector<Hook> exchangeHooks_;
     int nextHook_ = 0;
     std::uint32_t quirkMask_ = 0;
+    int maxSteps_ = base::kStepsPerPattern;
     Stats stats_ {};
 };
 } // namespace domain

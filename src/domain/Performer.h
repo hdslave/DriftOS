@@ -40,6 +40,7 @@
 #pragma once
 
 #include "domain/VelocityCurve.h"
+#include "model/BarMode.h"
 #include "model/MuteLayers.h"
 
 #include <array>
@@ -181,6 +182,11 @@ public:
     // tracks' own. Without the UTILITY setting: SCENE, the tracks' own (what this class always did).
     void setMuteMemory(model::mutes::Memory m) noexcept { memory_ = m; }
     model::mutes::Memory muteMemory() const noexcept { return memory_; }
+    // BAR MODE (model/BarMode.h): 4 BARS shows and edits every pattern as at most its first 64 steps (patternLength,
+    // the LENGTH keys); a longer stored LENGTH is kept. Without the UTILITY setting: 8 BARS.
+    void setBarMode(model::BarMode m) noexcept { barMode_ = m; }
+    model::BarMode barMode() const noexcept { return barMode_; }
+    int maxPatternSteps() const noexcept { return model::maxSteps(barMode_); }
     // Mute latch: `picked` bit t = track t. True = something was armed, disarmed or changed.
     bool armMutes(int scene, std::uint16_t picked);
     std::uint16_t armedToMute() const noexcept { return armMute_; }
@@ -247,6 +253,7 @@ private:
     bool stripHold_ = false, stripContact_ = false;
     std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
     model::mutes::Memory memory_ = model::mutes::Memory::Scene;
+    model::BarMode barMode_ = model::kDefaultBarMode;
     model::mutes::Memory latchMemory_ = model::mutes::Memory::Scene; // the memory the armed tracks land with
     bool armCanceled_ = false;
 };

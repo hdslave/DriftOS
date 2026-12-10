@@ -261,4 +261,17 @@ void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bo
         f[lamp] = lit(active, colour);
     }
 }
+
+void stockBarLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame& f) noexcept
+{
+    for (int bar = 1; bar <= base::kStockBarsPerPattern; ++bar)
+    {
+        const auto position = kBarLamps[bar - 1], key = kBarLamps[base::kStockBarsPerPattern + bar - 1];
+        f[key] = bar > lengthBars ? LampState {}
+                 : lengthMode     ? on(lampcolour::blue)
+                 : bar == shownBar ? on(lampcolour::white)
+                                   : dim(lampcolour::white);
+        f[position] = lit(bar == playingBar && beatPhase < 0.5, lampcolour::green);
+    }
+}
 } // namespace surface

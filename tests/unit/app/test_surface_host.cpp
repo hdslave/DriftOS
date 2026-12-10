@@ -16,6 +16,7 @@
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/ScaleMap.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -944,6 +945,36 @@ TEST_CASE("surface in the app: REC INTO OFF LANE is TURN ON by default and LEAVE
     r.now += 2000;
     r.frame();
     CHECK(r.gui.surface().recorder().offLaneTurnsOn());
+}
+
+TEST_CASE("surface in the app: BAR MODE is 8 BARS by default and 4 BARS from UTILITY", "[bar-mode]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    CHECK(values.get("seq.barMode", 0) == 1); // 8 BARS
+    r.frame();
+    auto& perf = r.gui.surface().performer();
+    CHECK(perf.barMode() == model::BarMode::Eight);
+    CHECK(r.gui.surface().recorder().maxPatternSteps() == base::kStepsPerPattern);
+    REQUIRE(perf.setPatternLength(0, 0, base::kStepsPerPattern));
+
+    values.set("seq.barMode", 0, 0); // 4 BARS
+    r.now += 2000;
+    r.frame();
+    CHECK(perf.barMode() == model::BarMode::Four);
+    CHECK(r.gui.surface().recorder().maxPatternSteps() == 64);
+    CHECK(perf.patternLength(0, 0) == 64);
+    r.shiftTap(Control::Bar2); // no SHIFT page in 4 BARS: bar 2
+    CHECK(r.gui.shell().state().bars.shown() == 1);
+    CHECK_FALSE(r.gui.shell().state().bars.following());
+
+    values.set("seq.barMode", 0, 1);
+    r.now += 2000;
+    r.frame();
+    CHECK(perf.barMode() == model::BarMode::Eight);
+    CHECK(perf.patternLength(0, 0) == base::kStepsPerPattern);
+    r.shiftTap(Control::Bar2); // bar 6
+    CHECK(r.gui.shell().state().bars.shown() == 5);
 }
 
 TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE LATCH in the status row")

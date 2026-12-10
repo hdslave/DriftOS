@@ -4,6 +4,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -118,10 +119,10 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
     return n;
 }
 
-bool shiftSteps(edit::CommandBus& bus, TrackPattern at, int bar, int detents)
+bool shiftSteps(edit::CommandBus& bus, TrackPattern at, int bar, int detents, int maxSteps)
 {
     const auto& now = patternOf(bus.project(), at);
-    const auto r = shiftRange(now.length, bar);
+    const auto r = shiftRange(model::playedSteps(now.length, maxSteps), bar);
     if (r.count < 2 || detents % r.count == 0)
         return false;
     model::Pattern next = now;
@@ -219,15 +220,17 @@ int clearAllLocks(edit::CommandBus& bus, TrackPattern at)
     return static_cast<int>(n);
 }
 
-std::uint64_t lockedSlots(const model::Pattern& p, int track, base::StepMask* steps, std::uint64_t* high) noexcept
+std::uint64_t lockedSlots(const model::Pattern& p, int track, base::StepMask* steps, std::uint64_t* high,
+                          int maxSteps) noexcept
 {
     constexpr int kWord = 64; // lint-ok: bits of one mask word, not a count
     static_assert(model::kLockSlotCount <= 2 * kWord, "two words of slot bits");
     const auto t = static_cast<unsigned>(track & (base::kTracks - 1));
     std::uint64_t slots = 0, upper = 0;
     base::StepMask at;
+    const int length = model::playedSteps(p.length, maxSteps);
     for (const auto& l : p.locks)
-        if (l.track == t && l.step < p.length && l.step < base::kStepsPerPattern)
+        if (l.track == t && l.step < length)
         {
             const int s = static_cast<int>(l.slot);
             if (s < kWord)
@@ -264,21 +267,21 @@ bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig en
 }
 
 // ---- POLYMETER
-void storeLoop(model::Pattern& p, int track, int start, int length) noexcept
+void storeLoop(model::Pattern& p, int track, int start, int length, int maxSteps) noexcept
 {
     const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
     const int first = std::clamp(start, 0, base::kStepsPerPattern - 1);
     const int len = std::clamp(length, 1, base::kStepsPerPattern - first);
-    const bool whole = first == 0 && len == std::clamp(p.length, 1, base::kStepsPerPattern);
+    const bool whole = first == 0 && len == model::playedSteps(p.length, maxSteps);
     p.loops.start[t] = static_cast<std::uint8_t>(whole ? 0 : first);
     p.loops.length[t] = static_cast<std::uint8_t>(whole ? 0 : len);
 }
 
-bool setTrackLoop(edit::CommandBus& bus, TrackPattern at, int start, int length)
+bool setTrackLoop(edit::CommandBus& bus, TrackPattern at, int start, int length, int maxSteps)
 {
     const auto& now = patternOf(bus.project(), at);
     model::Pattern next = now;
-    storeLoop(next, at.track, start, length);
+    storeLoop(next, at.track, start, length, maxSteps);
     if (next == now)
         return false;
     commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes);

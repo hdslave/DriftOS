@@ -12,6 +12,7 @@
 #include "hal/Input.h"
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
+#include "model/BarMode.h"
 #include "model/RibbonLaw.h"
 #include "model/MuteLayers.h"
 #include "params/Params.h"
@@ -279,6 +280,12 @@ void SurfaceHost::readSettings()
     router_.setOptions(o);
     perf_.setMuteMemory(model::mutes::memoryOf(get("seq.muteMemory"))); // MUTE / SOLO MEMORY
     recorder_.setOffLaneTurnsOn(get("motion.recOffLane") == 0);          // REC INTO OFF LANE: TURN ON / LEAVE OFF
+    // BAR MODE: 4 BARS plays and shows a pattern's first 64 steps (the rest stays stored) and hides the 8-bar keys.
+    const auto barMode = model::barModeOf(static_cast<int>(std::lround(settings_->get("seq.barMode", 0))));
+    perf_.setBarMode(barMode);
+    recorder_.setMaxPatternSteps(model::maxSteps(barMode));
+    if (engine_ != nullptr)
+        engine_->sync().setMaxPatternSteps(perf_.bus().project(), model::maxSteps(barMode));
     if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
 }

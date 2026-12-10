@@ -55,6 +55,8 @@
 // Scenes, patterns and tracks 0-based. Message thread; deterministic for a given project.
 #pragma once
 
+#include "base/Limits.h"
+
 #include <memory>
 #include <string>
 
@@ -97,5 +99,8 @@ struct Freeze
     FreezeReport report;
 };
 
-Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track, bool replace = false);
+// maxSteps: BAR MODE's longest pattern (model/BarMode.h): in 4 BARS the source plays, and so freezes, as its first 64
+// steps, and the target is at most that long.
+Freeze freezeToPattern(const model::Project&, int scene, int pattern, int track, bool replace = false,
+                       int maxSteps = base::kStepsPerPattern);
 } // namespace domain::midifx

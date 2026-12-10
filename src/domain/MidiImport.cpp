@@ -3,6 +3,7 @@
 #include "base/Limits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 
@@ -258,7 +259,7 @@ void insertChord(model::Pattern& pattern, int track, int step, int absoluteStep,
 } // namespace
 
 base::Result<MidiImportStats> importMidiFile(edit::CommandBus& bus, std::span<const std::byte> bytes,
-                                           int scene, int pattern, int track)
+                                           int scene, int pattern, int track, int maxSteps)
 {
     using R = Result<MidiImportStats>;
     if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
@@ -282,7 +283,7 @@ base::Result<MidiImportStats> importMidiFile(edit::CommandBus& bus, std::span<co
     for (int i = pattern; i < base::kPatterns && at < song.notes.size(); ++i)
     {
         const auto& old = dest.patterns[static_cast<std::size_t>(i)];
-        const int length = std::clamp(old.length, 1, base::kStepsPerPattern);
+        const int length = model::playedSteps(old.length, maxSteps);
         auto next = std::make_unique<model::Pattern>(old);
         next->cells[static_cast<std::size_t>(track)] = {};
         std::erase_if(next->locks, [track](const auto& lock) { return lock.track == track; });

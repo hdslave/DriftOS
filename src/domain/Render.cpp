@@ -11,6 +11,7 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "model/BarMode.h"
 #include "plugin/host/OfflinePlugins.h"
 #include "plugin/host/PluginRef.h"
 #include "services/library/Locations.h"
@@ -55,6 +56,7 @@ std::int64_t framesOf(double sixteenths, double bpm, double rate) noexcept
 std::unique_ptr<model::Project> prepared(const model::Project& source, const Job& job)
 {
     auto p = std::make_unique<model::Project>(source);
+    model::capLengths(*p, job.maxSteps); // as BAR MODE plays them
     const int s = job.scene & (base::kScenes - 1);
     p->settings.currentScene = s;
     p->settings.currentPattern = job.pattern & (base::kPatterns - 1);

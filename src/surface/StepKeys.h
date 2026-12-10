@@ -14,7 +14,8 @@
 //   SCENE            toggles SCENE mode: the keys show the 16 scenes; a scene key shows that scene's patterns, a
 //                    pattern key commits scene + pattern; leaving without one sends nothing (SCN-027).
 //   SHIFT + PATTERN  pattern-length mode (A p.89): BAR n sets n bars, SHIFT + BAR n sets n + 4 bars. A step key sets
-//                    the precise length within the final bar (4–128 steps). PATTERN leaves.
+//                    the precise length within the final bar (4–128 steps). PATTERN leaves. In BAR MODE 4 BARS
+//                    (model/BarMode.h) SHIFT does nothing to a BAR key and the length is 4–64 steps, as stock.
 //   SHIFT + PATTERN  again: TRACK LENGTH mode (POLYMETER, ported from tristantinus's SP-16 APP): the step keys show the
 //                    selected track's loop in the shown bar (BAR keys choose the bar); step key k = a loop of steps
 //                    1…k, holding one step key and pressing another = a loop from the first to the second. A further
@@ -22,13 +23,14 @@
 //   step entry       no mode on and the screen does not take the step keys: a short press of step key n toggles a
 //                    trigger of the selected track on step (bar × 16 + n) of the current pattern (SEQ-040). Holding the
 //                    keys and turning a knob writes locks instead (the shell's UID-166); those releases do not
-//                    toggle. BAR and SHIFT + BAR pin a bar or return to following playback.
+//                    toggle. BAR and SHIFT + BAR pin a bar or return to following playback; in BAR MODE 4 BARS a BAR
+//                    key shows its bar until another is pressed, as stock (the lamps as stock too: stockBarLamps).
 //
 // Message thread.
 #pragma once
 
 #include "base/Limits.h"
-#include "domain/Performer.h"
+#include "domain/Performer.h" // also model::BarMode (surface may not include model/)
 
 #include <array>
 #include <cstdint>
@@ -44,7 +46,6 @@ class StepKeys
 {
 public:
     static constexpr int kKeys = base::kPads; // step keys
-    static constexpr int kBars = base::kBarsPerPattern;
 
     StepKeys(domain::Performer& perf, ShellPort& shell) noexcept;
 
@@ -53,8 +54,10 @@ public:
     void padWhilePatternHeld() noexcept { patternUsed_ = true; }
     // A step key (1–16) press / release; true = the surface took it (a mode is on: nothing else may act on it).
     bool stepKey(int key, bool pressed, bool shift = false); // shift: SHIFT is held (PATTERN mode's chain)
-    // The bar (1–8) selected with a BAR key.
+    // The bar (1–8; 1–4 in BAR MODE 4 BARS) selected with a BAR key.
     bool barKey(int bar);
+    // BAR MODE (model/BarMode.h): the bars a pattern can have, 4 or 8 (SHIFT + BAR reaches 5–8 only with 8).
+    int maxBars() const noexcept;
     void knobTurned() noexcept;
     // BACK: leaves LENGTH / TRACK LENGTH (true = it was on, the key is taken).
     bool back() noexcept;
