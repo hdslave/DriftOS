@@ -100,7 +100,9 @@ void writeBundle(const fs::path& dir, const Value& project, const std::map<int, 
 std::vector<Value> manifestEntries(const fs::path& dir)
 {
     std::ifstream in(dir / "manifest.cbor", std::ios::binary);
-    const std::string s((std::istreambuf_iterator<char>(in)), {});
+    std::ostringstream text; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+    text << in.rdbuf();
+    const std::string s = text.str();
     const auto bytes = std::as_bytes(std::span(s.data(), s.size()));
     auto v = cbor::decode(bytes);
     REQUIRE(v);

@@ -28,6 +28,8 @@
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <sstream>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 
@@ -756,7 +758,9 @@ namespace
 std::string readBytes(const fs::path& f)
 {
     std::ifstream in(f, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(in)), {});
+    std::ostringstream text; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+    text << in.rdbuf();
+    return text.str();
 }
 void writeBytes(const fs::path& f, const services::store::cbor::Bytes& bytes)
 {
@@ -771,6 +775,18 @@ services::store::cbor::Value decodeFile(const fs::path& f)
     return std::move(v.value());
 }
 
+// The map at `key` of `map`, added when absent. Throws when `map` is no map, so no null pointer is dereferenced.
+services::store::cbor::Value& mapAt(services::store::cbor::Value& map, std::int64_t key)
+{
+    namespace raw = services::universal::raw;
+    if (raw::at(map, key) == nullptr)
+        map.set(services::store::cbor::Value(key), services::store::cbor::Value(services::store::cbor::Map {}));
+    auto* value = raw::at(map, key);
+    if (value == nullptr)
+        throw std::logic_error("mapAt: not a map");
+    return *value;
+}
+
 // A bundle this app saved, made into one freesp16 saved: no writer mark, and SCENE 1 PATTERN 1 with its TRACK LENGTH
 // (Pattern 7, an array: TRACK 1 plays 12 of 16 steps).
 void asFreesp16(const fs::path& bundle)
@@ -780,13 +796,7 @@ void asFreesp16(const fs::path& bundle)
     using store::cbor::Value;
     const auto chunk = std::string(store::sceneChunkName(0));
     auto scene = decodeFile(bundle / chunk);
-    const auto patternsTag = raw::tag<&model::Scene::patterns>();
-    if (raw::at(scene, patternsTag) == nullptr)
-        scene.set(Value(patternsTag), Value(store::cbor::Map {}));
-    auto& patterns = *raw::at(scene, patternsTag);
-    if (raw::at(patterns, 0) == nullptr)
-        patterns.set(Value(0), Value(store::cbor::Map {}));
-    auto& pattern = *raw::at(patterns, 0);
+    auto& pattern = mapAt(mapAt(scene, raw::tag<&model::Scene::patterns>()), 0);
     pattern.set(Value(raw::tag<&model::Pattern::length>()), Value(16));
     store::cbor::Array lengths(base::kTracks, Value(0));
     lengths[0] = Value(12);
