@@ -305,6 +305,35 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     CHECK(r.events.events.empty());
 }
 
+TEST_CASE("seq.record: a SLICE-mode pad hit records the slice it played; other hits record none", "[seq][record]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: steps
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.step();
+    float values[model::kLockSlotCount] {};
+    values[static_cast<int>(model::LockSlot::Slice)] = 9.0f; // slice 10 (voice/SlicePadLocks.h)
+    const engine::notes::LockSet slice {std::uint64_t {1} << static_cast<int>(model::LockSlot::Slice), values, nullptr};
+    NoteEvent pad {};
+    pad.kind = NoteKind::On;
+    pad.source = NoteSource::Pad;
+    pad.track = 3;
+    pad.velocity = 100;
+    pad.locks = &slice;
+    r.seq.onLiveHit(pad, false);
+    pad.locks = nullptr; // a PLAY-mode pad
+    pad.track = 4;
+    r.seq.onLiveHit(pad, false);
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 2);
+    CHECK(rec[0].track == 3);
+    CHECK(rec[0].slice == 9);
+    CHECK_FALSE(rec[0].pitched);
+    CHECK(rec[1].track == 4);
+    CHECK(rec[1].slice == -1);
+}
+
 TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
 {
     using engine::seq::gridIn48ths;
