@@ -7,7 +7,7 @@
 //
 //   RecordedHit   the step's cell: FULL, the hit's velocity, its offset (−47…+47 of 1/48 step); a pitched hit on a
 //                 sample track also locks PITCH to the track's pitch + the semitones played (SEQ-041: the step replays
-//                 what was heard)
+//                 what was heard); a SLICE-mode pad's hit also locks SLICE to the slice it played
 //   ErasedStep    the step's trigger is removed (its locks stay)
 //   MIDI IN keys  (origin kOriginMidi) on a MIDI / AS-1 track: the keys that land on one step during the pass form
 //                 its chord (the rule follows tristantinus's SP-16 APP, its own design; how a chord is kept is this

@@ -36,13 +36,13 @@
 //   recording  armed and playing: every live On pad / MIDI hit (the router's LiveHitSink, PAD-005, SEQ-041/048) — and
 //              every touch strip REPEAT hit of the running pass (origin kOriginRepeat, RIB-008) — is placed at its
 //              exact PPQ, quantised (engine/seq/Quantize.h, PAD QUANTIZE as a 1/48-step grid) and sent as
-//              EngineEvent::RecordedHit {track, step, velocity, offset48; a pitched hit's semitones}; the message thread
-//              writes it inside the pass's CommandGroup. A hit whose stored trigger plays later in the pass sets a
-//              per-track "recorded this pass" bit, so that step does not sound a second time. ERASE held (SEQ-046)
-//              removes the track's triggers as the playhead passes: EngineEvent::ErasedStep, the step is not played.
-//              Pre-count blocks play nothing; a hit late in the count-in that quantises onto step 1 is recorded there
-//              (SEQ-044, our choice). PAD STARTS SEQ (SEQ-047): the first hit while stopped and armed is recorded on
-//              step 1 and asks the transport to start (takeStartRequest).
+//              EngineEvent::RecordedHit {track, step, velocity, offset48; a pitched hit's semitones; a SLICE-mode
+//              pad's slice}; the message thread writes it inside the pass's CommandGroup. A hit whose stored trigger
+//              plays later in the pass sets a per-track "recorded this pass" bit, so that step does not sound a second
+//              time. ERASE held (SEQ-046) removes the track's triggers as the playhead passes: EngineEvent::ErasedStep,
+//              the step is not played. Pre-count blocks play nothing; a hit late in the count-in that quantises onto
+//              step 1 is recorded there (SEQ-044, our choice). PAD STARTS SEQ (SEQ-047): the first hit while stopped
+//              and armed is recorded on step 1 and asks the transport to start (takeStartRequest).
 //   key length a MIDI IN key recorded on a note track (a gate: MIDI / AS-1 / PLUGIN; origin kOriginMidi) is remembered
 //              until its Off (onLiveRelease): EngineEvent::RecordedLength {track, step, scene, pattern; amount = the
 //              steps from where the key was heard to where its release was}. Stop and REC off forget held keys (their
@@ -78,10 +78,11 @@
 
 namespace engine::seq
 {
-struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitones)
+struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitones), a SLICE pad's slice (slice)
 {
     bool pitched = false;
     std::int8_t semitones = 0;
+    std::int8_t slice = -1; // the slice a SLICE-mode pad played (EngineEvent::slice), −1 = none
 };
 
 class Sequencer final : public notes::LiveHitSink

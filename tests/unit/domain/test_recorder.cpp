@@ -115,6 +115,24 @@ TEST_CASE("a pitched hit on a sample track locks PITCH to what was heard (SEQ-04
     CHECK(lock->value == Catch::Approx(7.0));
 }
 
+TEST_CASE("a SLICE-mode pad's hit locks SLICE to the slice it played; a plain hit leaves SLICE alone")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    auto e = hit(0, 4, 100);
+    e.slice = 9; // slice 10
+    rec.onEvent(e, 0, 0);
+    const auto& pattern = bus.project().scenes[0].patterns[0];
+    const auto* lock = pattern.lock(4, 0, model::LockSlot::Slice);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == Catch::Approx(9.0));
+    rec.onEvent(hit(0, 6, 100), 0, 0);
+    CHECK(pattern.lock(6, 0, model::LockSlot::Slice) == nullptr);
+    rec.update(false, false);
+    REQUIRE(bus.undo()); // the pass is one undo step, its SLICE locks included
+    CHECK(pattern.lock(4, 0, model::LockSlot::Slice) == nullptr);
+}
+
 namespace
 {
 struct LiveRig
