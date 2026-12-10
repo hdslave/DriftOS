@@ -63,7 +63,11 @@ constexpr RectF kMixBar{896, 460, 248, 28}, kReleaseBar{896, 500, 248, 28}; // c
 // ▲ / ▼ mark further rows.
 constexpr float kRowY0 = 184, kRowPitch = 48, kRowH = 44;
 constexpr int kListRows = 1 + static_cast<int>((L::contentBottom - 12 - kRowY0 - kRowH) / kRowPitch);
-constexpr float kScrollStep = kRowPitch, kTapSlop = 12; // a drag past kTapSlop scrolls instead of picking
+// A finger on the SP-16's resistive panel wanders while it rests and as it lifts: on a unit, two taps in five moved 8 px
+// or more up or down and a few more than 20. A touch in the list stays a tap on the row it went down on until it has
+// moved kTapSlop up or down; only then does it scroll the list. A lift more than kTapSlop beside the row picks nothing:
+// the finger slid away.
+constexpr float kScrollStep = kRowPitch, kTapSlop = 40; // canvas units, 25 touchscreen pixels
 constexpr double kTrailMs = 450;
 constexpr std::uint64_t kPadTickMs = 40, kPulseTicks = 40;
 
@@ -137,11 +141,15 @@ public:
                 listPress_ = false;
                 if (! scrolled_)
                     for (int i = 0; i < kListRows; ++i)
-                        if (contains(listRow(i), x, pressY_) && first_ + i < count())
+                    {
+                        const RectF row = listRow(i);
+                        if (contains(row, pressX_, pressY_) && first_ + i < count()) // the row it went down on
                         {
-                            selectEffect(first_ + i);
+                            if (x >= row.x - kTapSlop && x < row.x + row.w + kTapSlop)
+                                selectEffect(first_ + i);
                             break;
                         }
+                    }
             }
             return true;
         }
@@ -171,6 +179,7 @@ public:
             focusList();
             listPress_ = true;
             scrolled_ = false;
+            pressX_ = x;
             pressY_ = y;
             pressFirst_ = first_;
             return true;
@@ -895,7 +904,7 @@ private:
     // The effect list's scroll: the first visible row, a press in the list (a tap or a drag, decided on the way).
     mutable int first_ = 0, drawnFirst_ = 0, drawnEffect_ = -1;
     bool listPress_ = false, scrolled_ = false;
-    float pressY_ = 0;
+    float pressX_ = 0, pressY_ = 0;
     int pressFirst_ = 0;
     mutable std::array<bool, kOptRows> asList_ {}; // the options drawn as ‹ value › (drawOptions decides)
     bool infoFocus_ = false, editing_ = false; // the rotary's box (EFFECT by default), a value being edited
