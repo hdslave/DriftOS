@@ -1,0 +1,1272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DriftOS Quest</title>
+<meta name="claude:search" content="DriftOS Quest is a web guide that compares the stock Pioneer DJ TORAIZ SP-16 sampler software with DriftOS, the open-source sampler app for the same hardware. It opens on the DriftOS poster, then ten short chapters with looping animated pictures show each difference and where to find it on the instrument, followed by a list of smaller changes and a comparison table. It looks like clear aqua glass and pool caustics on black, with chrome italic headings and a lime accent. Also a DriftOS versus stock firmware guide, feature tour or onboarding page.">
+<meta name="description" content="How DriftOS differs from the stock TORAIZ SP-16 software, in ten short chapters.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@1&family=Michroma&family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet">
+<script>document.documentElement.className += " js";</script>
+<style>
+:root{
+  /* Layout idea: one 1040px column over black water. Clear aqua glass carries DriftOS, flat grey carries stock,
+     chrome italic sets the headings, and lime marks the one thing to look at. */
+  --void:#010709; --ink:#041419; --panel:#07222b; --line:#17434f;
+  --text:#ecf8fb; --muted:#a9c8d0; --stock:#8a979c;
+  --aqua:#74dcf0; --lime:#c5ee22; --mint:#3fe0b0; --iris:#a892ff;
+  --liquid:linear-gradient(100deg,#b6f4ff,var(--aqua) 34%,var(--mint) 68%,var(--lime));
+  --chrome:linear-gradient(180deg,#fff 0%,#f6fdff 34%,#c9e3ea 54%,#f4fcff 62%,#dbeff4 100%);
+  --steel:linear-gradient(180deg,#fff 0%,#d5e4ea 36%,#6d8a96 52%,#f2fbff 58%,#9db6c0 100%);
+  --display:"DM Serif Display","Playfair Display","Bodoni 72","Didot","Times New Roman",serif;
+  --label:"Michroma","Eurostile Extended","Microgramma","Arial Black",sans-serif;
+  --body:"Titillium Web","Segoe UI","Helvetica Neue",Arial,sans-serif;
+  --pool:url(img/caustics.svg);
+  --wave:url(img/wave.svg);
+  --wave-lime:url(img/wave-lime.svg);
+  --col:1040px;
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:76px;scrollbar-color:#1c5666 var(--void)}
+body{
+  margin:0;background:var(--void);color:var(--text);
+  font:400 18px/1.62 var(--body);-webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+main{overflow-x:hidden;overflow-x:clip}
+body::before{ /* deep water: one cold glow low on the right, as in the artwork */
+  content:"";position:fixed;inset:0;z-index:-3;pointer-events:none;
+  background:
+    radial-gradient(75vw 65vh at 92% 64%,rgba(30,118,160,.34),transparent 70%),
+    radial-gradient(55vw 45vh at 0% 0%,rgba(36,160,180,.14),transparent 70%),
+    var(--void);
+}
+.water{ /* pool caustics: two layers of one tile drift across each other, and where their lines meet the light flickers */
+  position:fixed;inset:0;z-index:-2;pointer-events:none;overflow:hidden;
+  --pools:radial-gradient(78vw 72vh at 98% 80%,#000,transparent 72%),radial-gradient(58vw 50vh at -6% 104%,rgba(0,0,0,.75),transparent 70%),radial-gradient(44vw 36vh at 104% 2%,rgba(0,0,0,.5),transparent 70%);
+  -webkit-mask-image:var(--pools);mask-image:var(--pools)}
+.water i{position:absolute;inset:-45%;background:var(--pool) 0 0/560px 340px;opacity:.085;transform:rotate(-14deg);animation:pool-a 64s linear infinite}
+.water i + i{background-size:820px 500px;opacity:.055;animation:pool-b 96s linear infinite reverse}
+.water b{ /* a band of sunlight crossing the pools; it rests off screen */
+  position:absolute;top:-12%;bottom:-12%;left:0;width:44vw;background:linear-gradient(90deg,transparent,rgba(150,236,255,.09) 50%,transparent);
+  transform:translate3d(-60vw,0,0) skewX(-14deg);animation:sun 23s ease-in-out infinite alternate}
+.water::after{ /* the text column lies in deeper, stiller water than the margins */
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent calc(50% - 700px),rgba(1,7,9,.62) calc(50% - 540px),rgba(1,7,9,.62) calc(50% + 540px),transparent calc(50% + 700px))}
+@keyframes pool-a{to{transform:rotate(-14deg) translate3d(-560px,340px,0)}}
+@keyframes pool-b{to{transform:rotate(-14deg) translate3d(-820px,500px,0)}}
+@keyframes sun{from{transform:translate3d(-52vw,0,0) skewX(-14deg)}to{transform:translate3d(108vw,0,0) skewX(-14deg)}}
+img{max-width:100%;height:auto;display:block}
+::selection{background:var(--lime);color:var(--void)}
+a{color:var(--aqua);text-underline-offset:3px}
+a:hover{color:#fff}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:6px}
+.wrap{width:min(var(--col),100% - 32px);margin-inline:auto}
+.skip{position:absolute;left:-999px;top:8px;background:var(--lime);color:var(--void);padding:9px 16px;border-radius:999px;font:400 11px var(--label);letter-spacing:.14em;text-transform:uppercase;z-index:50}
+.skip:focus{left:12px}
+
+/* type */
+h1,h2,h3{font-weight:400;text-wrap:balance;margin:0}
+h1,h2{font-family:var(--display);font-style:italic;font-weight:400}
+h2{font-size:clamp(33px,4.9vw,54px);line-height:1.1;letter-spacing:.004em}
+.cr{ /* chrome lettering, one gradient per line */
+  background:var(--chrome);-webkit-background-clip:text;background-clip:text;color:transparent;
+  -webkit-box-decoration-break:clone;box-decoration-break:clone;padding:0 .16em .12em 0;
+  filter:drop-shadow(0 1px 1px rgba(1,7,9,.6)) drop-shadow(0 0 16px rgba(1,7,9,.8))} /* a dark halo keeps the letters clear of the glass */
+h3{font:400 12.5px/1.4 var(--label);letter-spacing:.16em;text-transform:uppercase;color:#fff}
+p{margin:0}
+.lab{font:400 11px/1.4 var(--label);letter-spacing:.15em;text-transform:uppercase}
+code{font:400 .92em ui-monospace,"SF Mono",Menlo,Consolas,monospace;color:#d9fbff;background:rgba(116,220,240,.1);padding:1px 6px;border-radius:6px}
+kbd{font:400 10.5px/1 var(--label);text-transform:uppercase;letter-spacing:.08em;white-space:nowrap;
+  display:inline-block;padding:6px 10px 5px;border-radius:999px;color:#eafcff;vertical-align:.1em;
+  border:1px solid rgba(116,220,240,.45);background:linear-gradient(180deg,rgba(116,220,240,.18),rgba(116,220,240,.04))}
+
+/* clear glass: a liquid hairline, a sheen, a trace of caustics */
+.glass{position:relative;overflow:hidden;border-radius:24px;border:1px solid transparent;
+  background:linear-gradient(180deg,rgba(9,46,58,.9),rgba(3,22,29,.94)) padding-box,var(--liquid) border-box;
+  box-shadow:0 30px 80px -46px rgba(60,190,230,.7),inset 0 1px 0 rgba(255,255,255,.14)}
+.glass::before{content:"";position:absolute;inset:0;pointer-events:none;background:var(--pool) 0 0/420px 270px;opacity:.07;
+  -webkit-mask-image:linear-gradient(125deg,transparent 35%,#000);mask-image:linear-gradient(125deg,transparent 35%,#000)}
+.glass::before{animation:shimmer 9s ease-in-out infinite alternate}
+@keyframes shimmer{from{opacity:.03}to{opacity:.08}}
+.glass > *{position:relative}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:20;backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);
+  background:rgba(1,7,9,.72);border-bottom:1px solid rgba(116,220,240,.16)}
+.bar .wrap{display:flex;align-items:center;gap:18px;min-height:56px}
+.brand{display:flex;align-items:baseline;gap:10px;text-decoration:none;white-space:nowrap}
+.brand b{font:italic 400 25px/1.2 var(--display);letter-spacing:.01em;background:var(--chrome);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.14em}
+.brand span{font:400 10px var(--label);letter-spacing:.26em;text-transform:uppercase;color:var(--lime)}
+.chapters{display:flex;gap:2px;list-style:none;margin:0 auto;padding:0;overflow-x:auto;scrollbar-width:none;min-width:0}
+.chapters::-webkit-scrollbar{display:none}
+.chapters a{display:block;padding:8px 9px 7px;border-radius:999px;text-decoration:none;white-space:nowrap;
+  font:400 11px/1 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);transition:color .2s,background .2s}
+.chapters a:hover{color:#fff}
+.chapters a.here{color:var(--void);background:var(--lime)}
+.get{flex:none;padding:9px 15px 8px;border-radius:999px;text-decoration:none;white-space:nowrap;
+  font:400 10.5px/1 var(--label);letter-spacing:.12em;text-transform:uppercase;color:#eafcff;
+  border:1px solid rgba(116,220,240,.5);background:linear-gradient(180deg,rgba(116,220,240,.2),rgba(116,220,240,.04))}
+.get:hover{border-color:#fff}
+@supports (animation-timeline:scroll()){
+  .bar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--liquid);transform-origin:0 50%;transform:scaleX(0);
+    animation:beam linear both;animation-timeline:scroll(root)}
+}
+@keyframes beam{to{transform:scaleX(1)}}
+
+/* hero: the poster, and one sheet of glass swept behind the title */
+.hero{position:relative;display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,.78fr);gap:clamp(24px,4.5vw,60px);align-items:center;
+  padding:clamp(30px,5vw,60px) 0 clamp(18px,3vw,34px)}
+.sheet{position:absolute;z-index:-1;pointer-events:none;left:50%;top:-18%;width:max(1500px,150vw);height:150%;transform:translateX(-56%);
+  animation:sway 18s ease-in-out infinite alternate;
+  -webkit-mask-image:linear-gradient(90deg,rgba(0,0,0,.28) 0%,rgba(0,0,0,.28) 50%,#000 72%);mask-image:linear-gradient(90deg,rgba(0,0,0,.28) 0%,rgba(0,0,0,.28) 50%,#000 72%)}
+.sheet i{position:absolute;inset:0}
+.sheet .body{background:linear-gradient(115deg,rgba(150,236,255,.26),rgba(40,150,190,.12) 55%,rgba(116,220,240,.04));
+  -webkit-mask-image:radial-gradient(ellipse 58% 76% at 74% -6%,transparent 71.8%,#000 72%,rgba(0,0,0,.45) 86%,transparent 100%);
+  mask-image:radial-gradient(ellipse 58% 76% at 74% -6%,transparent 71.8%,#000 72%,rgba(0,0,0,.45) 86%,transparent 100%)}
+.sheet .pool{left:46%;background:var(--pool) 0 0/520px 290px;opacity:.36; /* held still: the pool behind the glass does the moving, which costs far less to draw */
+  -webkit-mask-image:linear-gradient(100deg,transparent 7%,#000 63%);mask-image:linear-gradient(100deg,transparent 7%,#000 63%)}
+.sheet .rim{background:radial-gradient(ellipse 58% 76% at 74% -6%,transparent 71.75%,rgba(226,252,255,.85) 72%,rgba(150,236,255,.22) 72.5%,transparent 74.5%);
+  -webkit-mask-image:linear-gradient(90deg,transparent 4%,#000 30%,#000 70%,transparent 96%);mask-image:linear-gradient(90deg,transparent 4%,#000 30%,#000 70%,transparent 96%)}
+@keyframes sway{from{transform:translateX(-56%) rotate(-1.2deg)}to{transform:translateX(-54.5%) rotate(1.2deg)}}
+.eyebrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font:400 11.5px var(--label);letter-spacing:.26em;text-transform:uppercase;color:var(--lime)}
+.eyebrow span{color:var(--muted);letter-spacing:.18em}
+.eyebrow span::before{content:"";display:inline-block;width:34px;height:1px;margin-right:14px;vertical-align:.35em;background:var(--liquid)}
+.hero h1{margin-top:20px;font-size:clamp(39px,5.6vw,70px);line-height:1.05;letter-spacing:.002em}
+.nb{white-space:nowrap}
+.big{font-size:clamp(19px,2.1vw,22px);line-height:1.55;max-width:33em}
+.big strong{color:#fff;font-weight:600}
+.hero .big{margin-top:22px}
+.start{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+.poster{position:relative;isolation:isolate;margin:0;justify-self:end;width:min(100%,372px)}
+.rings{position:absolute;z-index:-1;left:50%;bottom:0;width:172%;aspect-ratio:4.4/1;transform:translate(-50%,47%);pointer-events:none;
+  -webkit-mask-image:radial-gradient(closest-side,#000 50%,transparent);mask-image:radial-gradient(closest-side,#000 50%,transparent)}
+.rings i{position:absolute;inset:0;border-radius:50%;border:1.5px solid rgba(180,244,255,.75);transform:scale(.6);opacity:.4;animation:ring 9s cubic-bezier(.2,.55,.45,1) infinite}
+.rings i:nth-child(2){transform:scale(.8);opacity:.26;animation-delay:-3s}
+.rings i:nth-child(3){transform:scale(.98);opacity:.18;border-color:rgba(197,238,34,.85);animation-delay:-6s}
+@keyframes ring{0%{transform:scale(.4);opacity:0}16%{opacity:.8}100%{transform:scale(1.05);opacity:0}}
+.poster img{width:100%;border-radius:20px;border:1px solid rgba(190,246,255,.38);
+  box-shadow:0 0 0 1px rgba(1,7,9,.9),0 44px 90px -44px rgba(70,200,240,.8),0 0 130px -34px rgba(70,200,240,.4)}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px 12px;border-radius:999px;text-decoration:none;
+  font:400 11px/1.2 var(--label);letter-spacing:.13em;text-transform:uppercase;color:#eafcff;
+  border:1px solid rgba(116,220,240,.5);background:linear-gradient(180deg,rgba(116,220,240,.22),rgba(116,220,240,.05));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 0 -9px 14px -10px rgba(116,220,240,.6);transition:transform .15s,border-color .2s}
+.btn:hover{color:#fff;border-color:#fff;transform:translateY(-1px)}
+.btn.main{color:#0c1500;border-color:#e6ff86;background:linear-gradient(180deg,#e4ff72,var(--lime) 55%,#a8d012);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 12px 34px -14px rgba(197,238,34,.85)}
+.btn.main:hover{color:#0c1500;border-color:#fff}
+
+/* ticker: the short version, on a loop */
+.ticker{overflow:hidden;padding:12px 0 11px;border-block:1px solid rgba(116,220,240,.18);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent);mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
+.ticker .track{display:flex;width:max-content;animation:tick 64s linear infinite}
+.ticker:hover .track{animation-play-state:paused}
+.ticker ul{display:flex;list-style:none;margin:0;padding:0}
+.ticker li{display:flex;align-items:center;white-space:nowrap;font:400 11px var(--label);letter-spacing:.2em;text-transform:uppercase;color:var(--text)}
+.ticker li:nth-child(3n+2){color:var(--aqua)}
+.ticker li::after{content:"";flex:none;width:5px;height:5px;margin:0 22px;border-radius:50%;background:var(--lime)}
+@keyframes tick{to{transform:translateX(-50%)}}
+
+/* before you start */
+.rules{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.rules li{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:start;padding:16px 18px 17px;border-radius:18px;
+  border:1px solid var(--line);background:rgba(4,20,25,.66)}
+.rules .n{font:italic 400 29px/1 var(--display);color:var(--aqua)}
+.rules b{color:#fff;font-weight:600}
+.rules span{display:block;margin-top:2px;font-size:16.5px;line-height:1.5;color:var(--muted)}
+.note{font-size:16px;line-height:1.55;color:var(--muted);margin-top:18px;max-width:44em}
+
+/* at a glance: the one bright pane, pearl like the light artwork */
+.glance{position:relative;overflow:hidden;margin-top:44px;padding:26px clamp(16px,3vw,32px) 28px;border-radius:24px;color:#07232c;
+  background:linear-gradient(128deg,#f7fcfe 0%,#d3e6ee 38%,#f1f9fc 62%,#b9e6f1 100%);
+  box-shadow:inset 0 1px 0 #fff,inset 0 -24px 50px -26px rgba(0,150,190,.42),0 34px 90px -46px rgba(70,200,240,.75)}
+.glance::before{content:"";position:absolute;inset:-20%;pointer-events:none;background:var(--pool) 0 0/520px 300px;opacity:.75;transform:rotate(-14deg);
+  -webkit-mask-image:linear-gradient(100deg,transparent 25%,#000);mask-image:linear-gradient(100deg,transparent 25%,#000)}
+.glance::before{animation:shimmer-l 8s ease-in-out infinite alternate} /* ripples round the switch, and caustics that brighten and dim */
+@keyframes shimmer-l{from{opacity:.32}to{opacity:.62}}
+.glance::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-radial-gradient(ellipse 21% 62% at 86% 6%,transparent 0,transparent 19%,rgba(0,124,160,.17) 20%,transparent 22%);
+  -webkit-mask-image:linear-gradient(180deg,#000 54px,transparent 96px);mask-image:linear-gradient(180deg,#000 54px,transparent 96px)}
+.glance > *{position:relative;z-index:1}
+.glance-top{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center;justify-content:space-between}
+.glance h3{color:#07232c}
+.glance-top p{color:#2f4f59;font-size:16.5px;max-width:30em;margin-top:4px}
+.flip{display:inline-grid;grid-template-columns:1fr 1fr;position:relative;padding:5px;border-radius:999px;
+  background:#04161c;border:1px solid #0d3440;isolation:isolate;box-shadow:inset 0 2px 6px rgba(0,0,0,.6)}
+.flip button{all:unset;cursor:pointer;position:relative;z-index:1;padding:11px 20px 10px;text-align:center;
+  font:400 11px var(--label);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);border-radius:999px;transition:color .25s}
+.flip button[aria-pressed="true"]{color:#04161c}
+.flip button:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+.flip::before{content:"";position:absolute;z-index:0;top:5px;bottom:5px;left:5px;width:calc(50% - 5px);border-radius:999px;
+  background:linear-gradient(180deg,#fff,#c7d6dc 48%,#8ba1aa 52%,#eef6f8);transition:transform .35s cubic-bezier(.3,1.3,.5,1),background .35s}
+.glance[data-mode="driftos"] .flip::before{transform:translateX(100%);background:var(--liquid)}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin:24px 0 0;padding:0;list-style:none}
+.stats li{padding:16px 10px 14px;border-radius:16px;background:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.85);text-align:center;min-width:0;
+  box-shadow:0 10px 24px -18px rgba(0,90,120,.6)}
+.stats .num{display:block;font:italic 400 clamp(38px,5.2vw,58px)/1 var(--display);font-variant-numeric:tabular-nums lining-nums;color:#70838b;transition:color .3s}
+.glance[data-mode="driftos"] .stats .num{background:linear-gradient(120deg,#0a7fa3,#0a9c8c 58%,#5c9a00);-webkit-background-clip:text;background-clip:text;color:transparent;padding:0 .08em .06em 0}
+.stats .lab2{display:block;margin-top:10px;font-size:15.5px;line-height:1.3;color:#0b2d38}
+.stats .was{display:block;margin-top:8px;font:400 10px var(--label);letter-spacing:.1em;text-transform:uppercase;color:#3f5e68;min-height:1.3em}
+
+/* contents */
+.toc{margin-top:clamp(56px,8vw,96px)}
+.toc > header,.chapter > header,.more > header,.summary > header{display:grid;gap:14px}
+.legend{list-style:none;margin:18px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px 10px}
+.legend li{display:flex;align-items:baseline;gap:10px;padding:8px 15px 8px 13px;border-radius:999px;border:1px solid var(--line);background:rgba(4,20,25,.6);font-size:15.5px;color:var(--muted)}
+.legend .lab{font-size:10.5px;color:var(--lime);white-space:nowrap}
+.parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:22px}
+.part-col{--c:var(--aqua);position:relative;overflow:hidden;padding:20px 14px 14px;border-radius:20px;border:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(8,40,51,.86),rgba(3,20,26,.9))}
+.part-col:nth-child(2){--c:var(--mint)}.part-col:nth-child(3){--c:var(--lime)}
+.part-col::before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:var(--c);box-shadow:0 0 18px 1px var(--c)}
+.part-col h3{display:grid;gap:7px;padding:0 6px;font:italic 400 24px/1.2 var(--display);letter-spacing:0;text-transform:none}
+.part-col h3 .lab{color:var(--c);font-size:10.5px;font-style:normal}
+.part-col ol{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:6px}
+.part-col a{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 12px 10px 10px;border-radius:12px;text-decoration:none;
+  color:var(--text);border:1px solid transparent;background:rgba(1,10,13,.55);transition:border-color .2s,transform .2s,background .2s}
+.part-col a:hover{border-color:var(--c);background:rgba(1,10,13,.85);transform:translateX(3px);color:var(--text)}
+.part-col .no{font:italic 400 24px/1 var(--display);color:var(--c);width:32px;text-align:center;font-variant-numeric:lining-nums}
+.part-col .no.dot::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:.25em}
+.part-col a b{display:block;font-weight:600;color:#fff;font-size:17px;line-height:1.25}
+.part-col a small{display:block;margin-top:3px;font-size:15px;color:var(--muted);line-height:1.35}
+.part-col a::after{content:"";width:7px;height:7px;margin-right:4px;border-top:1.5px solid var(--muted);border-right:1.5px solid var(--muted);transform:rotate(45deg)}
+.part-col li.sep{margin-top:8px;padding-top:10px;border-top:1px dashed var(--line)}
+
+/* where one part ends and the next begins */
+.part{display:flex;align-items:center;gap:16px;margin-top:clamp(72px,10vw,124px)}
+.part .lab{flex:none;white-space:nowrap;color:var(--lime)}
+.part b{font:italic 400 clamp(22px,2.9vw,31px)/1.2 var(--display);color:#fff;white-space:nowrap}
+.part i{position:relative;flex:1;min-width:20px;height:14px} /* a water surface: one wave, repeated and moving, aqua turning lime */
+.part i b{position:absolute;inset:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,#000 15%,transparent 85%);mask-image:linear-gradient(90deg,#000 15%,transparent 85%)}
+.part i b + b{-webkit-mask-image:linear-gradient(90deg,transparent 30%,#000 95%);mask-image:linear-gradient(90deg,transparent 30%,#000 95%)}
+.part i b::before{content:"";position:absolute;inset:0 -72px 0 0;background:var(--wave) 0 0/72px 14px repeat-x;animation:flow 5s linear infinite}
+.part i b + b::before{background-image:var(--wave-lime)}
+@keyframes flow{to{transform:translate3d(-72px,0,0)}}
+.part .rng{color:var(--muted)}
+.part + .chapter,.part + .more{margin-top:clamp(40px,5vw,60px)}
+
+/* chapters */
+.chapter,.more,.summary{position:relative;isolation:isolate;margin-top:clamp(64px,9vw,112px)}
+.chapter > header,.more > header,.summary > header{position:relative;margin-bottom:24px}
+.chapter::before{ /* the chapter number, outlined in glass behind the title */
+  content:attr(data-n);position:absolute;right:0;top:clamp(-52px,-3.6vw,-18px);z-index:-1;pointer-events:none;
+  font:italic 400 clamp(96px,18vw,204px)/1 var(--display);font-variant-numeric:lining-nums;color:transparent;padding:0 .14em 0 .06em;
+  -webkit-text-stroke:1.2px rgba(116,220,240,.38);
+  -webkit-mask-image:linear-gradient(200deg,#000 22%,transparent 86%);mask-image:linear-gradient(200deg,#000 22%,transparent 86%)}
+.tag{display:inline-flex;align-items:center;gap:14px;font:400 11.5px var(--label);letter-spacing:.24em;text-transform:uppercase;color:var(--lime)}
+.tag::after{content:"";flex:0 0 96px;height:1px;background:var(--liquid)}
+.standfirst{font-size:clamp(19px,2.1vw,22px);line-height:1.5;color:var(--text);max-width:36em}
+h3.sub{display:flex;align-items:center;gap:16px;margin-top:56px;font:italic 400 clamp(26px,3.1vw,33px)/1.2 var(--display);letter-spacing:0;text-transform:none;color:#fff}
+h3.sub::after{content:"";flex:1;height:1px;background:var(--liquid);opacity:.55}
+.sub-lead{margin-top:12px;font-size:18px;line-height:1.55;color:var(--text);max-width:40em}
+h3.sub + .pair,.sub-lead + .pair{margin-top:16px}
+.chapter-end{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin-top:26px;padding-top:18px;border-top:1px solid rgba(116,220,240,.14)}
+.next{display:inline-flex;align-items:center;gap:12px;padding:6px 2px;text-decoration:none;color:var(--text);font-size:18px;transition:color .2s}
+.next .lab{font-size:10.5px;color:var(--lime)}
+.next i{width:8px;height:8px;border-top:1.5px solid currentColor;border-right:1.5px solid currentColor;transform:rotate(45deg);transition:transform .2s}
+.next:hover{color:#fff}
+.next:hover i{transform:translateX(4px) rotate(45deg)}
+figure{margin:0}
+figure.shot{position:relative}
+figure.shot img{width:100%;border-radius:clamp(8px,2.2vw,26px)}
+figure.shot:not(.screen) img{box-shadow:0 28px 64px -36px rgba(70,200,240,.85);transition:transform .35s ease,box-shadow .35s ease}
+figure.shot:not(.screen):hover img{transform:translateY(-3px);box-shadow:0 34px 72px -34px rgba(120,230,255,.9)}
+figure.shot:not(.screen)::after{ /* light crossing the glass, once, when the picture arrives */
+  content:"";position:absolute;left:0;top:0;width:100%;aspect-ratio:16/9;border-radius:clamp(8px,2.2vw,26px);pointer-events:none;opacity:0;
+  background:linear-gradient(105deg,transparent 42%,rgba(220,250,255,.16) 50%,transparent 58%) 130% 0/260% 100% no-repeat}
+html.js figure.shot.in:not(.screen)::after{animation:glint 1.5s .3s ease-out 1}
+@keyframes glint{0%{background-position:130% 0;opacity:1}100%{background-position:-30% 0;opacity:1}}
+html.js .rise{transform:translateY(16px);transition:transform .7s cubic-bezier(.2,.7,.2,1)}
+html.js .rise.in{transform:none}
+@media print{html.js .rise{transform:none}}
+figcaption{margin-top:12px;font-size:16px;line-height:1.5;color:var(--muted);max-width:46em}
+figcaption .lab{font-size:10.5px;color:var(--aqua);margin-right:10px}
+.pair{display:grid;gap:22px;margin-top:22px}
+.screen-frame{padding:clamp(10px,2vw,22px);border-radius:clamp(14px,3vw,30px);
+  border:1px solid transparent;background:linear-gradient(180deg,#0a2a35,#020d11) padding-box,var(--steel) border-box}
+.screen-frame img{border-radius:8px;width:100%}
+.screen-frame .strip{margin-top:clamp(6px,1.2vw,12px)}
+.chapter > :not(header) + figure.shot{margin-top:24px}
+figure.shot.screen figcaption .lab{color:var(--lime)}
+
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch;margin-top:26px}
+.side{position:relative;padding:18px 20px 20px;border-radius:18px;min-width:0}
+.side .lab{display:block;margin-bottom:9px}
+.side.stock{background:#0b1012;border:1px solid #2a3539;color:#c3cdd1}
+.side.stock .lab{color:var(--stock)}
+.side.drift{overflow:hidden;border:1px solid transparent;background:linear-gradient(180deg,rgba(11,56,70,.94),rgba(4,27,35,.95)) padding-box,var(--liquid) border-box;
+  box-shadow:0 24px 54px -32px rgba(70,200,240,.85),inset 0 1px 0 rgba(255,255,255,.16)}
+.side.drift::after{content:"";position:absolute;inset:0;pointer-events:none;background:var(--pool) 0 0/360px 220px;opacity:.09;
+  -webkit-mask-image:linear-gradient(120deg,transparent 60%,#000);mask-image:linear-gradient(120deg,transparent 60%,#000)}
+.side.drift::after{animation:shimmer 7s ease-in-out infinite alternate}
+.side.drift .lab{color:var(--lime)}
+.side p{position:relative;font-size:18px;line-height:1.5}
+
+.try{margin-top:20px;border-radius:16px;border:1px solid var(--line);background:rgba(4,20,25,.72);overflow:hidden}
+.try > .lab{display:flex;align-items:center;gap:10px;padding:11px 18px 10px;color:var(--lime);font-size:10.5px;
+  background:linear-gradient(90deg,rgba(116,220,240,.13),rgba(116,220,240,0) 72%);border-bottom:1px solid var(--line)}
+.try > .lab::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lime);box-shadow:0 0 10px var(--lime)}
+.try ol{margin:0;padding:14px 18px 16px 44px;display:grid;gap:8px;font-size:17px;line-height:1.75}
+.try ol li::marker{font:italic 400 19px var(--display);color:var(--aqua)}
+.try p{padding:12px 18px 14px;font-size:17px;line-height:1.95}
+.tree{margin-top:20px;border-radius:16px;border:1px solid var(--line);background:rgba(4,20,25,.72);overflow:hidden}
+.tree > .lab{display:flex;align-items:center;gap:10px;padding:11px 18px 10px;color:var(--lime);font-size:10.5px;
+  background:linear-gradient(90deg,rgba(116,220,240,.13),rgba(116,220,240,0) 72%);border-bottom:1px solid var(--line)}
+.tree > .lab::before{content:"";width:6px;height:6px;border-radius:2px;background:var(--aqua);box-shadow:0 0 10px var(--aqua)}
+.tree pre{margin:0;padding:16px 18px;overflow-x:auto;font:400 14.5px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color:#d9fbff;background:rgba(0,0,0,.28);border-bottom:1px solid var(--line);tab-size:4}
+.tree p{margin:0;padding:12px 18px 14px;font-size:16.5px;line-height:1.8;color:var(--text)}
+
+.also{margin-top:26px}
+.also ul{list-style:none;margin:16px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 32px}
+.also li,.grp li{position:relative;padding-left:22px;font-size:17px;line-height:1.5;color:var(--text)}
+.also li::before,.grp li::before{ /* a drop of water */
+  content:"";position:absolute;left:2px;top:.52em;width:9px;height:9px;border-radius:0 50% 50% 50%;transform:rotate(45deg);
+  background:linear-gradient(135deg,#e6fcff,var(--c,var(--aqua)) 70%)}
+.also li b,.grp li b{color:#fff;font-weight:600}
+.also li small,.grp li small{display:block;margin-top:1px;font-size:15.5px;color:var(--muted);line-height:1.5}
+.plug{width:100%;border-collapse:collapse;margin-top:10px;font-size:17px}
+.plug th,.plug td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+.plug th{font:400 10.5px var(--label);letter-spacing:.15em;color:var(--muted);text-transform:uppercase}
+
+/* smaller changes */
+.grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:26px}
+.grp{--c:var(--aqua);position:relative;overflow:hidden;padding:22px 22px 24px;border-radius:20px;border:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(8,40,51,.88),rgba(3,20,26,.92))}
+.grp:nth-child(2){--c:var(--mint)}.grp:nth-child(3){--c:var(--lime)}.grp:nth-child(4){--c:var(--iris)}
+.grp::before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:var(--c);box-shadow:0 0 18px 1px var(--c)}
+.grp h3{font:italic 400 25px/1.2 var(--display);letter-spacing:0;text-transform:none}
+.grp ul{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:14px}
+
+/* summary table */
+.scroll{overflow-x:auto;margin-top:22px;border-radius:20px;border:1px solid transparent;
+  background:linear-gradient(rgba(3,20,26,.95),rgba(3,20,26,.95)) padding-box,var(--liquid) border-box}
+.sum{width:100%;min-width:660px;border-collapse:collapse;font-size:17px}
+.sum th,.sum td{padding:13px 18px;text-align:left;vertical-align:top;border-bottom:1px solid rgba(23,67,79,.8)}
+.sum tr:last-child td,.sum tr:last-child th{border-bottom:0}
+.sum thead th{font:400 11px var(--label);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);background:rgba(1,8,11,.7)}
+.sum thead th:nth-child(3){color:var(--lime);box-shadow:inset 0 -2px 0 var(--lime)}
+.sum tbody th{font-weight:600;color:#fff;width:30%}
+.sum td:nth-child(2){color:var(--stock);width:30%}
+.sum td:nth-child(3){color:var(--text);background:linear-gradient(90deg,rgba(116,220,240,.12),rgba(116,220,240,.02))}
+.sum tbody tr{transition:background .2s}
+.sum tbody tr:hover{background:rgba(255,255,255,.04)}
+.sum td:nth-child(3) b{font-weight:600;background:var(--liquid);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* get it */
+.finish{margin-top:clamp(64px,9vw,112px);padding:clamp(22px,4vw,44px)}
+.finish .big{margin-top:16px;max-width:40em}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.people{margin-top:40px}
+.roster{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.roster li{padding:16px 18px 15px;border-radius:16px;border:1px solid var(--line);background:rgba(1,10,13,.55)}
+.roster b{display:block;font:italic 400 clamp(20px,2.1vw,24px)/1.2 var(--display);color:#fff;overflow-wrap:anywhere}
+.roster b a{color:inherit;text-decoration:none}
+.roster b a:hover,.roster b a:focus-visible{text-decoration:underline;text-decoration-color:var(--lime)}
+.roster .role{display:block;margin-top:9px;font-size:10.5px;color:var(--muted)}
+.sources{margin-top:32px}
+.sources h3{margin-bottom:10px}
+.sources ul{margin:0;padding-left:18px;columns:2 340px;column-gap:48px;font-size:16px;color:var(--muted);line-height:1.55}
+.sources li{break-inside:avoid;margin-bottom:10px}
+.shore{position:relative;height:200px;margin-top:64px;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 16%,#000 84%,transparent);mask-image:linear-gradient(90deg,transparent,#000 16%,#000 84%,transparent)}
+.shore::before{content:"";position:absolute;inset:8px 0 0;background:linear-gradient(180deg,rgba(40,150,190,0),rgba(40,150,190,.16) 55%,rgba(40,150,190,0))}
+.shore i{position:absolute;inset:40px -620px 0 0;background:var(--pool) 0 0/620px 150px;opacity:.26;animation:shore 38s linear infinite;
+  -webkit-mask-image:linear-gradient(180deg,transparent,#000 50%,#000 62%,transparent);mask-image:linear-gradient(180deg,transparent,#000 50%,#000 62%,transparent)}
+.shore i + i{inset:40px -940px 0 0;background-size:940px 230px;opacity:.16;animation:shore-b 62s linear infinite reverse}
+.shore b{position:absolute;left:0;right:-140px;top:8px;height:13px;background:var(--wave) 0 0/140px 13px repeat-x;opacity:.6;animation:swell-a 6s linear infinite}
+.shore b + b{top:26px;right:-230px;height:17px;background-size:230px 17px;opacity:.34;animation:swell-b 10s linear infinite reverse}
+.shore b + b + b{top:52px;right:-360px;height:22px;background-size:360px 22px;opacity:.18;animation:swell-c 15s linear infinite}
+@keyframes shore{to{transform:translate3d(-620px,0,0)}}
+@keyframes shore-b{to{transform:translate3d(-940px,0,0)}}
+@keyframes swell-a{to{transform:translate3d(-140px,0,0)}}
+@keyframes swell-b{to{transform:translate3d(-230px,0,0)}}
+@keyframes swell-c{to{transform:translate3d(-360px,0,0)}}
+footer{margin:22px 0 40px;font-size:15px;color:var(--muted);line-height:1.6}
+footer p + p{margin-top:8px}
+
+@media (max-width:860px){
+  .hero{grid-template-columns:1fr}
+  .poster{justify-self:center;width:min(100%,340px);order:-1}
+  .glance::after{display:none} /* the ripples need the wide header to read as rings */
+  .rules{grid-template-columns:1fr}
+  .stats{grid-template-columns:repeat(3,1fr)}
+  .compare{grid-template-columns:1fr}
+  .also ul,.grid4,.parts{grid-template-columns:1fr}
+  .roster{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .get{display:none}
+}
+@media (max-width:560px){
+  .tree pre{font-size:12px;padding:14px 12px}
+  body{font-size:16.5px}
+  .also li,.grp li,.try ol,.try p,.sum,.plug{font-size:16.5px}
+  .side p,.sub-lead,.next{font-size:17px}
+  .brand span{display:none}
+  .bar .wrap{gap:10px}
+  .chapters{-webkit-mask-image:linear-gradient(90deg,#000 84%,transparent);mask-image:linear-gradient(90deg,#000 84%,transparent);padding-right:18px}
+  .chapters a{padding-inline:7px}
+  .poster{width:min(78%,300px)}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .tag::after{flex-basis:56px}
+  .eyebrow span::before{display:none}
+  .chapter::before{font-size:72px;top:-50px;-webkit-text-stroke-color:rgba(116,220,240,.34)}
+  .part{flex-wrap:wrap;gap:6px 14px}
+  .part b{white-space:normal}
+  .part .rng{display:none}
+  .legend li{border-radius:14px;flex-wrap:wrap;gap:2px 10px}
+  .roster{grid-template-columns:1fr;gap:8px}
+  .roster li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:13px 16px 12px}
+  .roster .role{margin-top:0;flex:none}
+  .shore{height:150px}
+}
+@media (max-width:360px){
+  .roster li{display:block}
+  .roster .role{margin-top:7px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .ticker{-webkit-mask-image:none;mask-image:none}
+  .ticker .track{width:auto}
+  .ticker ul{flex-wrap:wrap;row-gap:8px}
+  .ticker ul[aria-hidden]{display:none}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#ch-01">Skip to chapter 01</a>
+<div class="water" aria-hidden="true"><i></i><i></i><b></b></div>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="DriftOS Quest, back to top"><b>DriftOS</b><span>Quest</span></a>
+    <ol class="chapters" aria-label="Chapters">
+      <li><a href="#ch-01" data-n="01" aria-label="Chapter 01, Start from a stick">01</a></li>
+      <li><a href="#ch-02" data-n="02" aria-label="Chapter 02, Pick a theme">02</a></li>
+      <li><a href="#ch-03" data-n="03" aria-label="Chapter 03, Longer patterns">03</a></li>
+      <li><a href="#ch-04" data-n="04" aria-label="Chapter 04, Build the rack">04</a></li>
+      <li><a href="#ch-05" data-n="05" aria-label="Chapter 05, Add instruments">05</a></li>
+      <li><a href="#ch-06" data-n="06" aria-label="Chapter 06, Bend the sample">06</a></li>
+      <li><a href="#ch-07" data-n="07" aria-label="Chapter 07, Speak MIDI">07</a></li>
+      <li><a href="#ch-08" data-n="08" aria-label="Chapter 08, Move everything">08</a></li>
+      <li><a href="#ch-09" data-n="09" aria-label="Chapter 09, Leave the box">09</a></li>
+      <li><a href="#ch-10" data-n="10" aria-label="Chapter 10, The way back">10</a></li>
+      <li><a href="#more" data-n="more" aria-label="Smaller changes">More</a></li>
+    </ol>
+    <a class="get" href="https://github.com/hdslave/DriftOS/releases">Get DriftOS</a>
+  </div>
+</header>
+
+<main id="top">
+<div class="wrap">
+
+<section class="hero">
+  <div class="sheet" aria-hidden="true"><i class="body"><i class="pool"></i></i><i class="rim"></i></div>
+  <div class="hero-copy">
+    <p class="eyebrow">DriftOS Quest <span>A guide for new users</span></p>
+    <h1><span class="cr">How DriftOS differs from the stock <span class="nb">SP-16</span> software</span></h1>
+    <p class="big">The <strong>TORAIZ SP-16</strong> ships with Pioneer DJ's stock software. <strong>DriftOS</strong> is an open-source sampler and groovebox app for the same instrument, and it runs from a USB stick. Ten short chapters show what changes when you launch it. A list of smaller changes and a summary table follow.</p>
+    <p class="start"><a class="btn main" href="#ch-01">Start with chapter 01</a><a class="btn" href="#contents">Contents</a><a class="btn" href="#summary">Summary</a></p>
+  </div>
+  <figure class="poster">
+    <span class="rings" aria-hidden="true"><i></i><i></i><i></i></span>
+    <img src="img/driftos-poster.webp" width="1024" height="1536" alt="The DriftOS poster. A chrome DriftOS wordmark and the line SP-16 SAMPLER SYSTEM sit above a curved sheet of clear glass and a lime brush stroke. Below, a TORAIZ SP-16 with its pads lit violet, blue and lime.">
+  </figure>
+</section>
+
+<div class="ticker"><div class="track"><ul aria-label="DriftOS at a glance"><li>128 steps a pattern</li><li>6 devices a track</li><li>17 more effects</li><li>CLAP + LV2 plug-ins</li><li>GRAIN</li><li>WAVE</li><li>RANDOMIZE SLICES</li><li>POLYMETER</li><li>STEP PROBABILITY</li><li>8 MIDI FX</li><li>Motion lanes</li><li>Ableton Link</li><li>4 themes</li><li>Open source</li></ul><ul aria-hidden="true"><li>128 steps a pattern</li><li>6 devices a track</li><li>17 more effects</li><li>CLAP + LV2 plug-ins</li><li>GRAIN</li><li>WAVE</li><li>RANDOMIZE SLICES</li><li>POLYMETER</li><li>STEP PROBABILITY</li><li>8 MIDI FX</li><li>Motion lanes</li><li>Ableton Link</li><li>4 themes</li><li>Open source</li></ul></div></div>
+
+<section class="before" aria-labelledby="before-h">
+  <h3 id="before-h" style="margin-top:34px">Before you start</h3>
+  <ul class="rules">
+    <li><span class="n">1</span><div><b>Stock starts first.</b><span>You launch DriftOS from the boot menu on the stick, after the stock software has started.</span></div></li>
+    <li><span class="n">2</span><div><b>Your projects come along.</b><span>DriftOS opens projects and samples made with the stock software.</span></div></li>
+    <li><span class="n">3</span><div><b>It is independent, and unfinished.</b><span>DriftOS is a work in progress, maintained independently of Pioneer DJ and AlphaTheta.</span></div></li>
+  </ul>
+  <p class="note">On this page, <em>stock</em> means Pioneer DJ firmware 1.60 (October 2019). Pictures marked <em>illustration</em> are drawings of an idea. Pictures marked <em>screenshot</em> show DriftOS itself, most of them in its SP-16 CLASSIC theme.</p>
+</section>
+
+<section class="glance" id="stats" data-mode="driftos" aria-labelledby="glance-h">
+  <div class="glance-top">
+    <div>
+      <h3 id="glance-h">At a glance</h3>
+      <p>Flip the switch to compare the two at a glance.</p>
+    </div>
+    <div class="flip" role="group" aria-label="Show numbers for">
+      <button type="button" id="mode-stock" aria-pressed="false">Stock</button>
+      <button type="button" id="mode-driftos" aria-pressed="true">DriftOS</button>
+    </div>
+  </div>
+  <ul class="stats">
+    <li><span class="num" data-stock="64" data-driftos="128">128</span><span class="lab2">steps in a pattern</span><span class="was">stock: 64</span></li>
+    <li><span class="num" data-stock="2" data-driftos="6">6</span><span class="lab2">effect devices on a track</span><span class="was">stock: 2</span></li>
+    <li><span class="num" data-stock="3" data-driftos="5">5</span><span class="lab2">time stretch modes</span><span class="was">stock: 3</span></li>
+    <li><span class="num" data-stock="4" data-driftos="5">5</span><span class="lab2">track types</span><span class="was">stock: 4</span></li>
+    <li><span class="num" data-stock="0" data-driftos="2">2</span><span class="lab2">plug-in formats</span><span class="was">stock: 0</span></li>
+    <li><span class="num" data-stock="1" data-driftos="4">4</span><span class="lab2">screen themes</span><span class="was">stock: 1</span></li>
+  </ul>
+</section>
+
+<!-- ───────────────────────────── CONTENTS ───────────────────────────── -->
+<nav class="toc" id="contents" aria-labelledby="toc-h">
+  <header>
+    <span class="tag">Contents</span>
+    <h2 id="toc-h"><span class="cr">Ten chapters in three parts</span></h2>
+    <p class="standfirst">Each chapter compares stock and DriftOS on one topic, then shows you the buttons to press. Read them in order or jump to the one you came for.</p>
+  </header>
+  <ul class="legend" aria-label="What every chapter holds">
+    <li><span class="lab">Stock vs DriftOS</span>the difference in two short answers</li>
+    <li><span class="lab">Try it</span>where it is on the instrument</li>
+    <li><span class="lab">Also new</span>smaller extras from the same area</li>
+  </ul>
+  <div class="parts">
+    <div class="part-col">
+      <h3><span class="lab">Part 1</span>Boot up</h3>
+      <ol>
+        <li><a href="#ch-01"><span class="no">01</span><span><b>Start from a stick</b><small>Launch DriftOS from a USB stick</small></span></a></li>
+        <li><a href="#ch-02"><span class="no">02</span><span><b>Pick a theme</b><small>Four screen themes</small></span></a></li>
+        <li class="sep"><a href="#more"><span class="no dot" aria-hidden="true"></span><span><b>Smaller changes</b><small>Twenty-five small extras</small></span></a></li>
+        <li><a href="#summary"><span class="no dot" aria-hidden="true"></span><span><b>Summary</b><small>Everything in one table</small></span></a></li>
+      </ol>
+    </div>
+    <div class="part-col">
+      <h3><span class="lab">Part 2</span>Build the beat</h3>
+      <ol>
+        <li><a href="#ch-03"><span class="no">03</span><span><b>Longer patterns</b><small>128 steps, polymeter, probability</small></span></a></li>
+        <li><a href="#ch-04"><span class="no">04</span><span><b>Build the rack</b><small>Six devices, seventeen more effects</small></span></a></li>
+        <li><a href="#ch-05"><span class="no">05</span><span><b>Add instruments</b><small>CLAP and LV2 plug-ins</small></span></a></li>
+        <li><a href="#ch-06"><span class="no">06</span><span><b>Bend the sample</b><small>GRAIN, WAVE, CHOP, RANDOMIZE SLICES</small></span></a></li>
+      </ol>
+    </div>
+    <div class="part-col">
+      <h3><span class="lab">Part 3</span>Move and connect</h3>
+      <ol>
+        <li><a href="#ch-07"><span class="no">07</span><span><b>Speak MIDI</b><small>External Synth tracks, eight MIDI FX</small></span></a></li>
+        <li><a href="#ch-08"><span class="no">08</span><span><b>Move everything</b><small>A second LFO destination, motion lanes</small></span></a></li>
+        <li><a href="#ch-09"><span class="no">09</span><span><b>Leave the box</b><small>Ableton Link, a Linux desktop build</small></span></a></li>
+        <li><a href="#ch-10"><span class="no">10</span><span><b>The way back</b><small>Stock projects in, stock packages out</small></span></a></li>
+      </ol>
+    </div>
+  </div>
+</nav>
+
+<p class="part" id="part-1"><span class="lab">Part 1</span><b>Boot up</b><i aria-hidden="true"><b></b><b></b></i><span class="lab rng">Chapters 01 and 02</span></p>
+
+<!-- ───────────────────────────── CHAPTER 01 ───────────────────────────── -->
+<section class="chapter" id="ch-01" data-n="01">
+  <header>
+    <span class="tag">Chapter 01</span>
+    <h2><span class="cr">Start from a stick</span></h2>
+    <p class="standfirst">Launch DriftOS from a USB stick.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/boot-stick.svg" width="960" height="540" loading="lazy" alt="A USB stick slides into the SP-16. The screen goes from the stock software to a boot menu with DriftOS selected, through a burst of VHS tracking, to the DriftOS home screen.">
+    <figcaption><span class="lab">Illustration</span>The boot menu on the stick is what launches DriftOS.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>Built into the instrument. It starts when you switch on.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Lives on a FAT32 USB stick, next to its boot menu, your projects, your samples and your plug-ins.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <ol>
+      <li>Download the stick ZIP, <code>driftos-&lt;version&gt;-stick.zip</code>, from the <a href="https://github.com/hdslave/DriftOS/releases">DriftOS releases</a>.</li>
+      <li>On a computer, use a USB stick formatted as FAT32. If the stick already holds a boot menu or an older app, copy everything on it somewhere safe first.</li>
+      <li>Extract the ZIP to the root of the stick, so that <code>autoexec.bin</code> and <code>driftos</code> sit at the top level, not inside a folder. Then eject the stick from the computer.</li>
+      <li>Switch the SP-16 on <em>without</em> the stick and wait for the stock home screen.</li>
+      <li>Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start makes your library folders on the stick.</li>
+      <li>To finish, press the rear <kbd>POWER</kbd> button. DriftOS saves the session, the boot menu unmounts the stick, and the unit switches off.</li>
+    </ol>
+  </div>
+  <div class="tree">
+    <span class="lab">The stick, folder by folder</span>
+<pre>USB stick/
+├── autoexec.bin            the boot menu, with the VHS launch
+├── driftos                 the DriftOS app
+├── driftos.conf            optional launch settings, one key=value per line
+├── driftos-data/
+│   ├── driftos/            your library
+│   │   ├── Projects/       saved projects
+│   │   ├── Samples/        your WAV and AIFF files, in any folders you like
+│   │   ├── Recordings/     what you sample
+│   │   ├── RenderedAudio/  what RENDER AUDIO writes
+│   │   ├── MIDI/Guides/    your own midi.guide files, one folder per maker
+│   │   ├── System/         settings and autosaves
+│   │   └── Scenes/, Profiles/
+│   └── driftos-docs/       documentation and licences
+├── Plugins/                CLAP plug-ins and LV2 bundles
+├── PluginDocs/             the bundled plug-ins' manuals and licences
+└── Presets/Plugins/        your plug-in presets</pre>
+    <p>Add samples on a computer: copy WAV or AIFF files into <code>driftos-data/driftos/Samples/</code> and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a <code>PIONEER DJ SAMPLER/Samples</code> folder, DriftOS shows that folder. If not, it shows the whole stick. <kbd>SAVE TO USB</kbd> writes projects to <code>driftos-projects/</code> on the stick you choose.</p>
+  </div>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>VHS launch.</b> <small>The bundled boot menu plays rolling VHS tracking and static, then fades into HOME.</small></li>
+      <li><b>POWER saves your session.</b> <small>The rear POWER button saves the open project for the next start, then shuts down. It needs boot menu 1.3.0 or later.</small></li>
+      <li><b>A way back to the menu.</b> <small>UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds.</small></li>
+      <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one.</small></li>
+      <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick, then extract the DriftOS ZIP at its root. The bundled boot menu reuses your old library and settings.</small></li>
+      <li><b>App-only updates.</b> <small>Later, replace the <code>driftos</code> file on the stick. Use the full ZIP to update the boot menu or the bundled plug-ins.</small></li>
+      <li><b>Plug-ins on the stick.</b> <small>Put a plug-in's ARM build in <code>Plugins/</code>, a <code>.clap</code> file or a whole <code>.lv2</code> bundle. Four hdslave plug-ins come with the ZIP.</small></li>
+      <li><b>Stock work comes along.</b> <small>FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.</small></li>
+      <li><b>No sleep with the stick in.</b> <small>The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.</small></li>
+      <li><b>Keep a spare.</b> <small>Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.</small></li>
+      <li><b>If something goes wrong.</b> <small>The boot menu writes <code>bootmenu.log</code> on the stick, with the app's output in it. Attach it to a bug report.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-02"><span class="lab">Next</span>02 Pick a theme<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 02 ───────────────────────────── -->
+<section class="chapter" id="ch-02" data-n="02">
+  <header>
+    <span class="tag">Chapter 02</span>
+    <h2><span class="cr">Pick a theme</span></h2>
+    <p class="standfirst">Pick how your screen looks.</p>
+  </header>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/home-themes.gif" width="800" height="480" loading="lazy" alt="The DriftOS Home screen cycling through its four themes: DARK, LIGHT, DRIFTOS and SP-16 CLASSIC."></div>
+    <figcaption><span class="lab">Screenshots</span>The DriftOS Home screen in DARK, LIGHT, DRIFTOS and SP-16 CLASSIC.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>One look.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Four themes. DRIFTOS, with violet inks and sixteen track colours, is the one a fresh start opens in.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p><kbd>UTILITY</kbd> › <kbd>DISPLAY</kbd> › <kbd>THEME</kbd></p>
+  </div>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>Touch that answers at once.</b> <small>TOUCH BUTTON RESPONSE is ON TOUCH by default. ON RELEASE acts when you lift your finger, as the stock firmware does.</small></li>
+      <li><b>Mute and solo from the Mixer.</b> <small>Tap a track number to mute it. Hold it, or tap it with SHIFT, to solo it.</small></li>
+      <li><b>Icons that move.</b> <small>ANIMATED FX ICONS makes a track's effect icons on TRACK MENU move with the effect while it plays.</small></li>
+      <li><b>Names that scroll.</b> <small>SCROLL NAMES scrolls a sample or plug-in name that is too long for its place.</small></li>
+      <li><b>One colour, every theme.</b> <small>Each PAD COLOR, RED to ROSE, is the same named colour in all four themes. Only its shade changes.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-03"><span class="lab">Next</span>03 Longer patterns<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<p class="part" id="part-2"><span class="lab">Part 2</span><b>Build the beat</b><i aria-hidden="true"><b></b><b></b></i><span class="lab rng">Chapters 03 to 06</span></p>
+
+<!-- ───────────────────────────── CHAPTER 03 ───────────────────────────── -->
+<section class="chapter" id="ch-03" data-n="03">
+  <header>
+    <span class="tag">Chapter 03</span>
+    <h2><span class="cr">Longer patterns</span></h2>
+    <p class="standfirst">Make a pattern that does not repeat every four bars.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/sequencer-bars.svg" width="960" height="540" loading="lazy" alt="Two step grids. The stock grid fills four bars, 64 steps. The DriftOS grid fills eight bars, 128 steps. A playhead sweeps each one.">
+    <figcaption><span class="lab">Illustration</span>Twice the pattern length on the same sixteen step keys.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>A pattern holds up to 64 steps: four bars.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>A pattern runs for up to 128 steps: eight bars. Each track can also loop its own steps, and each step can have a chance of playing.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p><kbd>BAR 1–4</kbd> selects bars 1 to 4. <kbd>SHIFT</kbd> + <kbd>BAR 1–4</kbd> selects bars 5 to 8. <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> opens LENGTH mode, where the same buttons set the pattern length.</p>
+  </div>
+  <h3 class="sub">Polymeter and probability</h3>
+  <p class="sub-lead">Two more ways to keep a loop from sounding the same every time round: POLYMETER lets each track loop its own steps at its own rate, and STEP PROBABILITY gives each step a chance of playing.</p>
+  <div class="pair">
+    <figure class="shot">
+      <img src="img/polymeter.svg" width="960" height="540" loading="lazy" alt="Three rings with 16, 12 and 7 dots turn on one clock, beside three lanes of 16, 12 and 7 steps whose playheads wrap at different times.">
+      <figcaption><span class="lab">Illustration</span>POLYMETER: three tracks, three loop lengths.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/probability.svg" width="960" height="540" loading="lazy" alt="Eight steps labelled with chances from 25 to 100 percent. Sure steps always flash. The others sometimes flash and sometimes miss.">
+      <figcaption><span class="lab">Illustration</span>STEP PROBABILITY: some steps only play sometimes.</figcaption>
+    </figure>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p>POLYMETER: in TRACK MENU › SEQUENCE, hold <kbd>SHIFT</kbd> for RESET, RATE and LENGTH. STEP PROBABILITY: on SEQUENCE, hold <kbd>SHIFT</kbd> and turn knob 3. With a step held it sets that step. Otherwise it sets the track's default.</p>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-sequence.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SEQUENCE screen with SHIFT held, on an eight-bar pattern. Eight of the sixteen steps hold triggers, each showing a slice number. The bar buttons read BAR5, BAR6, BAR7 and BAR8. The six knobs read OFFSET 0, RETRIGGER CNT 1, PROBABILITY 100, RESET FREE, RATE 1/16 and LENGTH 128."></div>
+    <figcaption><span class="lab">Screenshot</span>SEQUENCE with SHIFT held, on an eight-bar pattern. The bar buttons read BAR5 to BAR8. Knob 3 is PROBABILITY, and knobs 4 to 6 are POLYMETER's RESET, RATE and LENGTH.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>POLYMETER rates.</b> <small>A track's own rate runs from 1/32 to 1/4, with triplets.</small></li>
+      <li><b>STEP PROBABILITY.</b> <small>From 0 to 100 % for each step, plus a default for the track. A step that loses plays nothing.</small></li>
+      <li><b>PATTERN CHAIN.</b> <small>In PATTERN mode, hold one pattern key and press another. Those two and the patterns between them play in turn and loop.</small></li>
+      <li><b>FOLLOW ACTIONS.</b> <small>After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.</small></li>
+      <li><b>Lock end modes.</b> <small>Hold a step and tap a locked knob column. The lock ends at the next step (STEP) or holds (LATCH). On an FX1 to FX3 knob, a third tap gives RING: the effect's tail keeps ringing.</small></li>
+      <li><b>Longer on demand.</b> <small>Raising LENGTH fills the new space by repeating the pattern's steps and their locks.</small></li>
+      <li><b>Four bars, if you prefer.</b> <small>UTILITY › PLAYBACK › SEQUENCE › BAR MODE at 4 BARS works like the stock unit: up to four bars, and BAR 1–4 select the edit bar without following playback. Bars 5 to 8 stay saved and come back at 8 BARS, the default.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-04"><span class="lab">Next</span>04 Build the rack<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 04 ───────────────────────────── -->
+<section class="chapter" id="ch-04" data-n="04">
+  <header>
+    <span class="tag">Chapter 04</span>
+    <h2><span class="cr">Build the rack</span></h2>
+    <p class="standfirst">Stack more than two effects on one track.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/device-rack.svg" width="960" height="540" loading="lazy" alt="Stock shows two effect slots, FX1 and FX2. DriftOS shows a rack of six device places: two devices swap places, one is bypassed, and the sixth place offers ADD.">
+    <figcaption><span class="lab">Illustration</span>The Device Rack takes the place of the insert cards on TRACK MENU.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>Two insert effects on a track: FX1 and FX2.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>A Device Rack of six devices on a track. Reorder them by dragging. Each device keeps its step locks, motion and modulation when it moves.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p>On TRACK MENU: drag a device by its grip to move it, tap its indicator to bypass it, tap its name to edit it, tap <kbd>+ ADD</kbd> to choose an effect.</p>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-track-menu.webp" width="1280" height="768" loading="lazy" alt="The DriftOS TRACK MENU for a sample track. Between AMP ENVELOPE and MIXER sits a panel titled DEVICE CHAIN and marked 4 / 6. It holds four device cards: 1 TAPE ECHO, 2 LO-FI, 3 PLATE REVERB and 4 LIMITER. Each card has a grip and a lit dot. Below are the SEQUENCE strip and a MOTION strip that reads 1 PARAM, 64 STEPS."></div>
+    <figcaption><span class="lab">Screenshot</span>TRACK MENU with four of the six places in use. The screen labels the rack DEVICE CHAIN. Each card has its grip at the top left and its indicator at the top right.</figcaption>
+  </figure>
+  <h3 class="sub">Seventeen more effects</h3>
+  <p class="sub-lead">Six places need something to fill them. DriftOS adds seventeen effects to the stock set.</p>
+  <figure class="shot" style="margin-top:16px">
+    <img src="img/fx-wall.svg" width="960" height="540" loading="lazy" alt="A wall of seventeen effect icons that light in a wave: Channel EQ, Transient, Tape Echo, Limiter, Ring Mod, Tremolo, Auto Pan, Auto Wah, Param EQ, Plate Reverb, Stereo Imager, Freq Shifter, Resonator, Ping Pong Delay, Vintage Pitch, Reverse Reverb and Analog Filter Ctrl.">
+    <figcaption><span class="lab">Illustration</span>Drawn with DriftOS's own effect icons.</figcaption>
+  </figure>
+  <div class="pair">
+    <figure class="shot screen">
+      <div class="screen-frame"><img src="img/shot-select-fx-groups.webp" width="1280" height="768" loading="lazy" alt="The SELECT FX window for device 1 of track 1. Three cards read STOCK, 11 EFFECTS; NEW, 17 EFFECTS, ticked because the device holds one of them; and PLUGIN."></div>
+      <figcaption><span class="lab">Screenshot</span>SELECT FX opens on its three groups. NEW holds 17 effects.</figcaption>
+    </figure>
+    <figure class="shot screen">
+      <div class="screen-frame"><img src="img/shot-select-fx.webp" width="1280" height="768" loading="lazy" alt="The NEW group of SELECT FX, page 1 of 2: NONE, CHANNEL EQ, PARAM EQ, ANALOG FILTER CTRL, AUTO PAN, AUTO WAH, FREQ SHIFTER, LIMITER, PING PONG DELAY, PLATE REVERB, RESONATOR, REVERSE REVERB, RING MOD, STEREO IMAGER and TAPE ECHO, which is ticked. BACK and the page arrows sit at the foot."></div>
+      <figcaption><span class="lab">Screenshot</span>Page 1 of NEW: the EQs first, then A to Z. TRANSIENT, TREMOLO and VINTAGE PITCH are on page 2.</figcaption>
+    </figure>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-device-chain.webp" width="1280" height="768" loading="lazy" alt="The DEVICE CHAIN editor for track 1. A row of buttons reads TRACK, SEND, MASTER, MOVE left, MOVE right, FX and DEL. The chain reads 1 TAPE ECHO, 2 LO-FI, 3 PLATE REVERB, 4 LIMITER, then + ADD. TAPE ECHO is selected. Below a SYNC button, a graph shows its echoes fading. Six drawn knobs sit under the graph, above six readouts: DIV 1/8D, FEEDBACK 44, TONE 60, DRIVE 30, FLUTTER 30 and MIX RATIO 30 %."></div>
+    <figcaption><span class="lab">Screenshot</span>The rack editor with TAPE ECHO selected, one of the seventeen. TRACK, SEND and MASTER switch between the racks, and + ADD follows the last device. In SP-16 CLASSIC the six knobs are drawn above their readouts.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>Seventeen effects stock does not have.</b> <small>From TAPE ECHO and PLATE REVERB to RING MOD and REVERSE REVERB. The stock effects are all still there.</small></li>
+      <li><b>REVERSE REVERB.</b> <small>Its reflections swell up to the set TIME, 80 to 1200 ms after the sound, then stop, like a reverb played backwards. Knobs: TIME, SHAPE, TONE, WIDTH and MIX RATIO.</small></li>
+      <li><b>SELECT FX in three groups.</b> <small>STOCK holds the eleven recreations of the SP-16's own effects, NEW holds the seventeen DriftOS adds, and PLUGIN opens the effect plug-in picker. Each card says how many it holds.</small></li>
+      <li><b>Two more for XY FX.</b> <small>FREQ SHIFTER and RESONATOR are also in XY FX.</small></li>
+      <li><b>ANALOG FILTER CTRL.</b> <small>Puts the SP-16's analog filter on a track's LFO and step locks: HP CUTOFF, DRIVE and ACTIVE.</small></li>
+      <li><b>An XY pad for plug-ins.</b> <small>On a plug-in device, XY PAD opens a touch pad. Assign one control to X and one to Y.</small></li>
+      <li><b>Racks for Send and Master too.</b> <small>The rack editor switches between Track, Send and Master. Send has four slots and a fader for the track's send amount. Master has six slots.</small></li>
+      <li><b>ADD EFFECT or ADD PLUG-IN.</b> <small>In the rack editor an empty device offers ADD EFFECT and, where the track can take one, ADD PLUG-IN.</small></li>
+      <li><b>Knobs over their encoders.</b> <small>In the SP-16 CLASSIC theme, an effect's knobs sit above the encoders that turn them.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-05"><span class="lab">Next</span>05 Add instruments<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 05 ───────────────────────────── -->
+<section class="chapter" id="ch-05" data-n="05">
+  <header>
+    <span class="tag">Chapter 05</span>
+    <h2><span class="cr">Add instruments</span></h2>
+    <p class="standfirst">Play a synth instead of a sample.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/plugins.svg" width="960" height="540" loading="lazy" alt="Four plug-in cartridges named Anvil, Cortex Filter, Reverie and Slink take turns sliding into a PLUGIN track or a PLUGIN FX slot.">
+    <figcaption><span class="lab">Illustration</span>Plug-ins are files in a folder on the stick, not cartridges. The idea is the same.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>No plug-ins.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Hosts CLAP and LV2 plug-ins. Instruments go on PLUGIN tracks. Effects go in a track's rack and in Send and Master slots.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <ol>
+      <li>Set a track's type to <kbd>PLUGIN</kbd>.</li>
+      <li>In TRACK MENU, use <kbd>SELECT PLUGIN</kbd>, then <kbd>OPEN UI</kbd>.</li>
+      <li>For an effect, choose ADD PLUG-IN in the rack editor, or the <kbd>PLUGIN</kbd> group in SELECT FX.</li>
+    </ol>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-track-type.webp" width="1280" height="768" loading="lazy" alt="The TRACK TYPE list open over TRACK MENU. It offers SAMPLE, THRU, MIDI, EXTERNAL SYNTH and PLUGIN. SAMPLE is ticked."></div>
+    <figcaption><span class="lab">Screenshot</span>The TRACK TYPE list, with PLUGIN and EXTERNAL SYNTH after the three types DriftOS shares with stock.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Four plug-ins bundled on the stick</h3>
+    <table class="plug">
+      <thead><tr><th scope="col">Plug-in</th><th scope="col">What it is</th></tr></thead>
+      <tbody>
+        <tr><td><b>Anvil</b></td><td>Percussion synth</td></tr>
+        <tr><td><b>Cortex Filter</b></td><td>Stereo filter effect</td></tr>
+        <tr><td><b>Reverie</b></td><td>Pad and chord synth</td></tr>
+        <tr><td><b>Slink</b></td><td>Acid bass synth and step sequencer</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><b>Knobs just work.</b> <small>A plug-in's parameters land on the six encoders. Some plug-ins also draw their own touch panel.</small></li>
+      <li><b>Presets travel.</b> <small>SAVE PRESET stores a sound once. It then shows under USER in every project on the stick.</small></li>
+      <li><b>Notes like a MIDI track.</b> <small>Steps on a PLUGIN track play NOTE plus up to three more notes, with a LENGTH.</small></li>
+      <li><b>Add your own.</b> <small>Put a compatible CLAP plug-in's ARM build, or a whole <code>.lv2</code> bundle, in <code>Plugins/</code> at the root of the stick.</small></li>
+      <li><b>A DSP budget.</b> <small>On the SP-16, a new plug-in is checked against the audio load and a limit of eight active plug-ins.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-06"><span class="lab">Next</span>06 Bend the sample<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 06 ───────────────────────────── -->
+<section class="chapter" id="ch-06" data-n="06">
+  <header>
+    <span class="tag">Chapter 06</span>
+    <h2><span class="cr">Bend the sample</span></h2>
+    <p class="standfirst">Turn one recording into a cloud, an oscillator and a drum kit. Then give a bar new slices with one press.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/grain-wave.svg" width="960" height="540" loading="lazy" alt="Left, coloured grains pop across a waveform. Right, a stack of single-cycle waves morphs from sine towards square while a highlight scans through the frames.">
+    <figcaption><span class="lab">Illustration</span>GRAIN and WAVE sit in the TIME STRETCH list beside the three stock modes.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>TIME STRETCH is OFF, RESAMPLE or MASTER TEMPO. Samples are WAV or AIFF.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Adds GRAIN, a cloud of short grains, and WAVE, a wavetable oscillator at the pad's pitch. Also loads FLAC and MP3.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p>Set a sample track's <kbd>TIME STRETCH</kbd> to <kbd>GRAIN</kbd> or <kbd>WAVE</kbd>. On PLAYBACK, hold <kbd>SHIFT</kbd> for that mode's six knobs.</p>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-grain.webp" width="1280" height="768" loading="lazy" alt="The DriftOS PLAYBACK screen with SHIFT held on a track set to GRAIN. Under the waveform of a drum break, the six knobs read JITTER 0, SPEED 32, SIZE 40, DENSITY 80, SPRAY 0 and SPREAD 0."><img class="strip" src="img/shot-wave-knobs.webp" width="1280" height="122" loading="lazy" alt="The knob row of the same screen on a track set to WAVE: POSITION 0, SCAN 0, FRAME SIZE AUTO, MORPH 127, DETUNE 0 and TONE 127."></div>
+    <figcaption><span class="lab">Screenshots</span>PLAYBACK with SHIFT held on a GRAIN track. The strip under it is the same knob row on a WAVE track, cut from a second screenshot.</figcaption>
+  </figure>
+  <h3 class="sub">Chop</h3>
+  <p class="sub-lead">CHOP cuts a long recording into slices. Open it from FILES or BROWSE. LOAD TO TRACK puts the slices on one track, where the pads play them in SLICE mode. MAKE KIT spreads the first sixteen over tracks 1 to 16.</p>
+  <figure class="shot" style="margin-top:16px">
+    <img src="img/chop.svg" width="960" height="540" loading="lazy" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays.">
+    <figcaption><span class="lab">Illustration</span>The colours here are for show. On the instrument you choose each slice's PAD COLOR, or let AUTO cycle them.</figcaption>
+  </figure>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-chop.webp" width="1280" height="768" loading="lazy" alt="The CHOP list open over BROWSE. Its rows read CUT MODE EQUAL, EQUAL PARTS 16, SOURCE / GRID BPM 120, BEATS PER SLICE 1, FIRST CUT (SECONDS) 0, TRANSIENT SENSITIVITY 50, MANUAL CUT TIMES, ZERO SNAP OFF, NORMALIZE EACH SLICE OFF, EXPORT TO SAMPLES, EDIT SLICES, AFTER EXPORT FILES ONLY and DESTINATION TRACK 1."></div>
+    <figcaption><span class="lab">Screenshot</span>CHOP, opened from BROWSE › SAMPLE ACTIONS › OPEN IN CHOP. CUT MODE chooses how to cut. AFTER EXPORT chooses FILES ONLY, LOAD TO TRACK or MAKE KIT.</figcaption>
+  </figure>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-set-slice.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SET SLICE screen. The waveform of a two-bar drum break is divided into sixteen numbered slices, and slice 1 is selected. Four buttons on the left read ADD SLICE, DELETE SLICE, GRID SLICE and AUTO SLICE."></div>
+    <figcaption><span class="lab">Screenshot</span>SET SLICE, with a two-bar break in sixteen slices. These are the numbers the steps show in the next section. AUTO SLICE is the fourth button on the left.</figcaption>
+  </figure>
+  <h3 class="sub">Randomize slices</h3>
+  <p class="sub-lead">Once slices are on the steps, one button deals them again.</p>
+  <figure class="shot screen" style="margin-top:16px">
+    <div class="screen-frame"><img src="img/shot-randomize-slices.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SEQUENCE screen, shown five times in a loop. Eight triggers sit on steps 1, 3, 5, 7, 9, 11, 13 and 15 and show slices 09, 13, 07, 12, 09, 15, 11 and 11. After a press of RANDOMIZE SLICES they show 16, 07, 06, 02, 08, 08, 05 and 09. After a second press, 03, 04, 01, 06, 12, 04, 04 and 06. After a third, 01, 13, 09, 01, 13, 10, 11 and 10. The triggers never move, and a message at the top reads Randomized 8 slices."></div>
+    <figcaption><span class="lab">Screenshots</span>Three presses of RANDOMIZE SLICES on one bar, then the loop starts again. The eight triggers stay on their steps and every slice number changes. The line at the top reads “Randomized 8 slices”.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>No randomize for sequenced slices. You set the slice on each step yourself.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>RANDOMIZE SLICES swaps the slice on every sequenced step in the shown bar for a different one, in one press. The triggers and every other lock stay as set. Great for techno: the groove holds while the hits change.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <ol>
+      <li>Put triggers on the steps you want. FULL triggers are the ones that count here.</li>
+      <li>Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>MOTION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.</li>
+      <li>Open SEQUENCE. Each of those steps shows its slice number, and <kbd>RANDOMIZE SLICES</kbd> joins the bottom row. Tap it, or turn <kbd>SELECT</kbd> to it and press.</li>
+      <li>To change only some steps, select them with the step keys first. Each press is one undo step.</li>
+    </ol>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-motion-slice.webp" width="1280" height="768" loading="lazy" alt="The DriftOS MOTION screen for track 1 with one lane, SLICE. Dots mark a value on every second step. The STEP knob reads 15 / 128 and the SLICE knob reads 15. Buttons along the bottom read ADD PARAMETER, CLEAR STEP, CLEAR PARAMETER, CLEAR ALL and RECORDED LANES."></div>
+    <figcaption><span class="lab">Screenshot</span>The SLICE lane on MOTION, where a step gets its slice. Step 15 holds 15 here, which SEQUENCE shows as slice 16.</figcaption>
+  </figure>
+  <figure class="shot">
+    <img src="img/slice-randomize.svg" width="960" height="540" loading="lazy" alt="A bar of sixteen steps with eight triggers, each showing a slice number. A RANDOMIZE SLICES button is pressed once per bar. Every press changes the slice numbers and colours on the eight triggers while the triggers stay on the same steps. Above, the sliced sample lights the slice each step plays.">
+    <figcaption><span class="lab">Illustration</span>The same idea with the sample drawn above the bar: each step plays the slice whose number it shows.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>Four ways to CHOP.</b> <small>Equal parts, a BPM grid, transients, or slices you place by hand.</small></li>
+      <li><b>Edit each slice.</b> <small>In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades or mono to one slice, the marked ones, or all.</small></li>
+      <li><b>AUTO SLICE.</b> <small>Finds the transients for you in SET SLICE and proposes a grid to confirm.</small></li>
+      <li><b>RANDOMIZE SLICES.</b> <small>Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.</small></li>
+      <li><b>RETRO sampling.</b> <small>With RETRO ON, REC keeps the phrase that has just played.</small></li>
+      <li><b>OVERDUB.</b> <small>Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.</small></li>
+      <li><b>SCRATCH on the touch strip.</b> <small><kbd>SHIFT</kbd> + touch-strip <kbd>MODE</kbd> turns the strip into a platter for the playing sample.</small></li>
+      <li><b>More samples in memory.</b> <small>16-bit files at the project's sample rate stay 16-bit in memory, and 24-bit files stay 24-bit. That is half or three quarters of the RAM, with the same sound.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-07"><span class="lab">Next</span>07 Speak MIDI<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<p class="part" id="part-3"><span class="lab">Part 3</span><b>Move and connect</b><i aria-hidden="true"><b></b><b></b></i><span class="lab rng">Chapters 07 to 10</span></p>
+
+<!-- ───────────────────────────── CHAPTER 07 ───────────────────────────── -->
+<section class="chapter" id="ch-07" data-n="07">
+  <header>
+    <span class="tag">Chapter 07</span>
+    <h2><span class="cr">Speak MIDI</span></h2>
+    <p class="standfirst">Make an outboard synth do more than you played.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/midi-fx.svg" width="960" height="540" loading="lazy" alt="One held key enters three MIDI FX slots, Arp, Note Echo and Velocity, and comes out as a climbing and falling run of notes with quieter echoes.">
+    <figcaption><span class="lab">Illustration</span>One key in, a phrase out.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>MIDI tracks, plus a track type made for one synth, the TORAIZ AS-1. Two CC pages: CC1 and CC2.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>External Synth tracks with more than 470 device profiles, three MIDI FX slots, and two more CC pages that also speak 14-bit CC and NRPN.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p>Set <kbd>TRACK TYPE</kbd> to <kbd>EXTERNAL SYNTH</kbd>, then choose <kbd>SYNTH PRESET</kbd> in TRACK MENU and type part of your synth's name.</p>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-midi-fx.webp" width="1280" height="768" loading="lazy" alt="The DriftOS MIDI FX screen for an External Synth track. Three slots read FX1 ARP UP, FX2 NOTE ECHO x3 and FX3 VELOCITY 100%. FX1 is selected, with MODE UP, RATE 1/16, OCTAVES 1, GATE 50% and LATCH OFF. Buttons on the left read SLOT FX1, SELECT FX ARP, BYPASS, PATTERN OFF and FREEZE TO PATTERN."></div>
+    <figcaption><span class="lab">Screenshot</span>MIDI FX on an External Synth track: ARP, then NOTE ECHO, then VELOCITY. PATTERN OFF and FREEZE TO PATTERN sit on the left.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>Eight MIDI FX.</b> <small>GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On MIDI and External Synth tracks, FREEZE TO PATTERN writes what they play into the next empty pattern.</small></li>
+      <li><b>Play it from a keyboard.</b> <small>A keyboard on a track's MIDI IN channel plays MIDI, External Synth and PLUGIN tracks. REC records the chords.</small></li>
+      <li><b>A MIDI mixer.</b> <small>On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send as CC 7, 10 and 91 by default.</small></li>
+      <li><b>Drum Maps.</b> <small>Give each pad a MIDI note and a sound name from a GM or device map.</small></li>
+      <li><b>INSTRUMENT GUIDE.</b> <small>On the CC3 and CC4 pages it searches the bundled device profiles and assigns one control at a time. Your own midi.guide CSVs load too.</small></li>
+      <li><b>PATTERN OFF.</b> <small>On the MIDI FX page, it plays the current pattern's steps without the effects.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-08"><span class="lab">Next</span>08 Move everything<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 08 ───────────────────────────── -->
+<section class="chapter" id="ch-08" data-n="08">
+  <header>
+    <span class="tag">Chapter 08</span>
+    <h2><span class="cr">Move everything</span></h2>
+    <p class="standfirst">Record a knob twist and hear it come back.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/modulation.svg" width="960" height="540" loading="lazy" alt="A scrolling sine wave feeds two knobs that swing in opposite directions by different amounts. Below, a lane of recorded knob values plays under a moving playhead.">
+    <figcaption><span class="lab">Illustration</span>One LFO, two destinations, and a lane of recorded motion.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>An LFO on each track, with one destination. Stock projects have no place for recorded knob motion.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>A second LFO destination with its own depth. Routes for the envelope and aftertouch. Knob moves that record into the pattern as motion lanes.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p>Turn on <kbd>MOTION RECORD</kbd> for a track, arm <kbd>REC</kbd> and play. On LFO, hold <kbd>SHIFT</kbd> for <kbd>DESTINATION 2</kbd> and <kbd>DEPTH 2</kbd>.</p>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-lfo.webp" width="1280" height="768" loading="lazy" alt="The DriftOS LFO screen with SHIFT held. A sine wave runs across a graph from 0 to past 3 seconds. The six knobs read SPEED 2.0 Hz, DEPTH 63, PHASE OFFSET 0°, DESTINATION 2 VELO, DEPTH 2 24 and SHAPE SINE. Buttons on the left read DESTINATION 2 VELO, SHAPE SINE, SETTING and SYNC."></div>
+    <figcaption><span class="lab">Screenshot</span>LFO with SHIFT held. Knobs 4 and 5 are DESTINATION 2 and DEPTH 2.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>Recorded motion.</b> <small>VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes, and so do touch-strip moves. An M badge marks anything that has one.</small></li>
+      <li><b>Envelope and aftertouch routes.</b> <small>On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.</small></li>
+      <li><b>See what you hear.</b> <small>When something modulates a knob, a dot or tick marks the value in use right now.</small></li>
+      <li><b>Master Key.</b> <small>One key change on BPM/QUANTIZE moves the scale root of every track set to follow it.</small></li>
+      <li><b>RECORDED MOTION.</b> <small>Tap an M badge to see that lane as it plays, with ON / OFF and CLEAR.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-09"><span class="lab">Next</span>09 Leave the box<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 09 ───────────────────────────── -->
+<section class="chapter" id="ch-09" data-n="09">
+  <header>
+    <span class="tag">Chapter 09</span>
+    <h2><span class="cr">Leave the box</span></h2>
+    <p class="standfirst">Jam in time with a laptop, then open the same app on one.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/link-sync.svg" width="960" height="540" loading="lazy" alt="An SP-16 running DriftOS, a laptop and a phone blink together around a four-beat ring. A row of six sync sources has Ableton Link highlighted.">
+    <figcaption><span class="lab">Illustration</span>The SYNC SOURCE SELECT list in UTILITY › SYNC, with Ableton Link chosen.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Stock</span><p>Syncs over MIDI clock and PRO DJ LINK. Runs on the instrument only. Closed source.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Adds Ableton Link for tempo and phase over the network. The same app also runs on a Linux desktop. Open source.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p><kbd>UTILITY</kbd> › <kbd>SYNC</kbd>, select <kbd>ABLETON LINK</kbd>, then turn on start/stop sync if you want it.</p>
+  </div>
+  <figure class="shot screen">
+    <div class="screen-frame"><img src="img/shot-sync-link.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SYNC settings in UTILITY. SYNC SOURCE SELECT reads ABLETON LINK. AUDIO IN SOURCE reads LINE IN (NOT CONNECTED). LINK SETTING reads START/STOP SYNC OFF."></div>
+    <figcaption><span class="lab">Screenshot</span>UTILITY › SYNC with ABLETON LINK chosen. LINK SETTING, below it, holds START/STOP SYNC.</figcaption>
+  </figure>
+  <div class="also">
+    <h3>Also new</h3>
+    <ul>
+      <li><b>USB OUT.</b> <small>Send a track to a channel or pair on a USB audio interface, in MIXER › OUTPUT SETTING.</small></li>
+      <li><b>SAVE TO USB.</b> <small>PROJECT › SAVE AS writes the project to a stick in the background.</small></li>
+      <li><b>RENDER AUDIO.</b> <small>PROJECT › RENDER AUDIO exports each of the four stereo output pairs, with plug-ins as they play.</small></li>
+      <li><b>A desktop build.</b> <small>On Linux x86-64 the app opens in an 800 × 480 window. Your keyboard is the panel and your mouse is the touch screen.</small></li>
+      <li><b>Yours to read and change.</b> <small>The app is AGPL-3.0-only. The plug-in SDK is MIT.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#ch-10"><span class="lab">Next</span>10 The way back<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── CHAPTER 10 ───────────────────────────── -->
+<section class="chapter" id="ch-10" data-n="10">
+  <header>
+    <span class="tag">Chapter 10</span>
+    <h2><span class="cr">The way back</span></h2>
+    <p class="standfirst">Take a project to DriftOS and bring it home again.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/round-trip.svg" width="960" height="540" loading="lazy" alt="A project file travels from a stock project card to a DriftOS project card, then back again with a small sidecar file riding along. A list names what a stock export changes.">
+    <figcaption><span class="lab">Illustration</span>What a project keeps on the trip, and what it leaves behind.</figcaption>
+  </figure>
+  <div class="compare">
+    <div class="side stock"><span class="lab">Going in</span><p>DriftOS opens the projects and samples you made with the stock software. Arranger rows come across too.</p></div>
+    <div class="side drift"><span class="lab">Coming back</span><p>A stock export keeps what the stock format can hold. A sidecar saved with it keeps the DriftOS extras, and DriftOS restores them while the stock settings still match.</p></div>
+  </div>
+  <div class="try">
+    <span class="lab">Try it</span>
+    <p><kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects too, and projects saved by freesp16 and LiveSP16, badged with that app's name. Opening one of those saves a converted copy in DriftOS's Projects folder and leaves the original as it was. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold.</p>
+  </div>
+  <div class="also">
+    <h3>Know before you export to stock</h3>
+    <ul>
+      <li><b>Bars 5 to 8 stay behind.</b> <small>A stock export includes the first four bars and reports what it left out.</small></li>
+      <li><b>GRAIN and WAVE switch off.</b> <small>The stock software plays those tracks as TIME STRETCH OFF.</small></li>
+      <li><b>FLAC and MP3 become WAV.</b> <small>The export converts them.</small></li>
+      <li><b>Most extra effects switch off.</b> <small>An effect with no stock counterpart, or a plug-in effect, is written as Off. A PLUGIN track is written as a Sample track.</small></li>
+      <li><b>The sidecar remembers.</b> <small>It keeps devices 3 to 6 and the rack order, extra effects, modulation, Master Key, Drum Maps and the CC3 and CC4 pages.</small></li>
+      <li><b>Native projects keep everything.</b> <small>Save in DriftOS's own format and nothing above applies.</small></li>
+    </ul>
+  </div>
+  <div class="chapter-end">
+    <a class="next" href="#more"><span class="lab">Next</span>Smaller changes<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<p class="part" id="part-more"><span class="lab">More</span><b>After the ten chapters</b><i aria-hidden="true"><b></b><b></b></i></p>
+
+<!-- ───────────────────────────── SMALLER CHANGES ───────────────────────────── -->
+<section class="more" id="more" data-n="more" aria-labelledby="more-h">
+  <header>
+    <span class="tag">Smaller changes</span>
+    <h2 id="more-h"><span class="cr">Small things that add up</span></h2>
+    <p class="standfirst">Twenty-five small things DriftOS adds, in four groups.</p>
+  </header>
+  <figure class="shot">
+    <img src="img/small-changes.svg" width="960" height="540" loading="lazy" alt="Twelve small animated tiles: several held steps taking one knob's lock, a soloed pad, a motion lane being drawn, a slow LFO wave beside 256 and 512, a start marker moving past silence, tape reels with fading echoes, an EQ curve dragged by a handle, a touch strip with four, six and eight zones, headphones beside a crossed-out speaker, a file going to a bin and coming back, a two-tone waveform, and a temperature meter.">
+    <figcaption><span class="lab">Illustration</span>Twelve of the twenty-five, drawn small.</figcaption>
+  </figure>
+  <div class="grid4">
+    <div class="grp">
+      <h3>Sequence and play</h3>
+      <ul>
+        <li><b>Lock many steps at once.</b> <small>Hold several step keys and turn a knob. Every held step takes the lock.</small></li>
+        <li><b>Solo from the pads.</b> <small>Hold MUTE and hit a pad to solo that track.</small></li>
+        <li><b>MUTE MODE.</b> <small>Per track, a mute either stops the sound or stops the steps.</small></li>
+        <li><b>MUTE / SOLO MEMORY.</b> <small>Mutes and solos stay with each pattern, or with the whole scene.</small></li>
+        <li><b>Swap two tracks.</b> <small>TRACK SETTING swaps two tracks of a scene, with their pattern columns, in one undo step and without a break in what plays.</small></li>
+        <li><b>Six or eight REPEAT rates.</b> <small>REPEAT ZONES gives the touch strip the original four rates, six with triplets, or eight from 1/2 to 1/64.</small></li>
+        <li><b>Pick a track without a sound.</b> <small>With TRACK MODE at SILENT (UTILITY › PADS &amp; STRIP), a pad in TRACK mode selects its track silently, and holding TRACK while you press a pad does the same from any pad mode.</small></li>
+      </ul>
+    </div>
+    <div class="grp">
+      <h3>Samples and files</h3>
+      <ul>
+        <li><b>Slice 1 can start later.</b> <small>In SET SLICE, move slice 1's START past silence or a count-in.</small></li>
+        <li><b>AUTO TRIM and REVERSE SELECTION.</b> <small>In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.</small></li>
+        <li><b>Preview in the headphones only.</b> <small>With PREVIEW MONITOR at HEADPHONES, a preview never reaches MAIN or a resample.</small></li>
+        <li><b>Trash with a way back.</b> <small>Trash entries can be put back where they were. TRASH AUTO-EMPTY can delete entries older than 7 or 30 days.</small></li>
+        <li><b>FIND UNUSED SAMPLES.</b> <small>Checks the open project, your saved projects and stock projects on mounted storage.</small></li>
+        <li><b>A MIDI file onto a track.</b> <small>IMPORT TO TRACK in FILES puts a MIDI file on the selected track.</small></li>
+      </ul>
+    </div>
+    <div class="grp">
+      <h3>Sound and effects</h3>
+      <ul>
+        <li><b>DECAY and SUSTAIN.</b> <small>On the AMP ENVELOPE SHIFT page. DECAY OFF keeps the original attack, hold and release.</small></li>
+        <li><b>REVERSE while it plays.</b> <small>PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF or RESAMPLE.</small></li>
+        <li><b>TAPE delay.</b> <small>Set a delay's MODE to TAPE. Changing TIME bends the echo's pitch, and each repeat gets darker.</small></li>
+        <li><b>Drag the EQ curve.</b> <small>Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.</small></li>
+        <li><b>Pre or post sends.</b> <small>Press the selector on an audio track in MIXER to choose a pre- or post-fader send. FX MODE sets where the send return enters.</small></li>
+        <li><b>Longer LFO SYNC.</b> <small>Two more synced lengths: 256 and 512 steps.</small></li>
+      </ul>
+    </div>
+    <div class="grp">
+      <h3>Screen and system</h3>
+      <ul>
+        <li><b>TWO TONE waveforms.</b> <small>WAVEFORM STYLE draws peaks in a muted tone and loudness in a strong one.</small></li>
+        <li><b>Draw motion with a finger.</b> <small>On MOTION, drag across a lane to draw its values. Push the rotary on a lane to zoom it. ADD PARAMETER opens a lane for a parameter that has no motion yet.</small></li>
+        <li><b>CPU TEMP and DSP USAGE.</b> <small>Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.</small></li>
+        <li><b>MUTE LED BRIGHTNESS.</b> <small>A muted track's pad can stay lit, at a level you choose.</small></li>
+        <li><b>Send hint.</b> <small>When something modulates SEND AMOUNT but the send cannot be heard, a toast names the reason.</small></li>
+        <li><b>Aftertouch, tuned.</b> <small>AFTERTOUCH FEEL sets sensitivity, curve, threshold and attack for pad pressure. Aftertouch mappings add up to eight destinations.</small></li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">Each of these is in the DriftOS README or source code. Several are also on freesp16's own list of what is new compared to the stock software.</p>
+  <div class="chapter-end">
+    <a class="next" href="#summary"><span class="lab">Next</span>Summary<i aria-hidden="true"></i></a>
+  </div>
+</section>
+
+<!-- ───────────────────────────── SUMMARY ───────────────────────────── -->
+<section class="summary" id="summary" aria-labelledby="sum-h">
+  <header>
+    <span class="tag">Summary</span>
+    <h2 id="sum-h"><span class="cr">Stock vs DriftOS</span></h2>
+    <p class="standfirst">The ten chapters in one table, with three rows from the smaller changes.</p>
+  </header>
+  <div class="scroll" tabindex="0" role="region" aria-label="Comparison table">
+    <table class="sum">
+      <thead><tr><th scope="col">What</th><th scope="col">Stock 1.60</th><th scope="col">DriftOS</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Where it runs from</th><td>Built into the instrument</td><td>A USB stick, launched from its boot menu</td></tr>
+        <tr><th scope="row">Source code</th><td>Closed</td><td><b>Open</b>, AGPL-3.0-only</td></tr>
+        <tr><th scope="row">Steps in a pattern</th><td>64 (four bars)</td><td><b>128</b> (eight bars)</td></tr>
+        <tr><th scope="row">Insert effects on a track</th><td>2 (FX1, FX2)</td><td><b>6</b> devices in a rack</td></tr>
+        <tr><th scope="row">Effect types</th><td>The stock set</td><td>The stock set <b>plus 17 more</b></td></tr>
+        <tr><th scope="row">Plug-ins</th><td>None</td><td><b>CLAP and LV2</b> instruments and effects</td></tr>
+        <tr><th scope="row">Track types</th><td>Sample, Thru, MIDI, TORAIZ AS-1</td><td>Sample, Thru, MIDI, <b>External Synth</b>, <b>PLUGIN</b></td></tr>
+        <tr><th scope="row">TIME STRETCH modes</th><td>OFF, RESAMPLE, MASTER TEMPO</td><td>Those plus <b>GRAIN</b> and <b>WAVE</b></td></tr>
+        <tr><th scope="row">Sample files</th><td>WAV, AIFF</td><td>Those plus <b>FLAC</b> and <b>MP3</b></td></tr>
+        <tr><th scope="row">Randomize sequenced slices</th><td>Not available</td><td><b>RANDOMIZE SLICES</b>: one press, new slices, same triggers</td></tr>
+        <tr><th scope="row">LFO destinations on a track</th><td>1</td><td><b>2</b></td></tr>
+        <tr><th scope="row">Longest LFO SYNC cycle</th><td>128 steps</td><td><b>512</b> steps</td></tr>
+        <tr><th scope="row">Amp envelope stages</th><td>Attack, hold, release</td><td>Those plus <b>DECAY</b> and <b>SUSTAIN</b></td></tr>
+        <tr><th scope="row">Touch-strip REPEAT rates</th><td>4</td><td>4, <b>6</b> or <b>8</b></td></tr>
+        <tr><th scope="row">MIDI CC pages</th><td>CC1, CC2</td><td>Those plus <b>CC3</b> and <b>CC4</b> (7-bit CC, 14-bit CC or NRPN)</td></tr>
+        <tr><th scope="row">Step probability, polymeter, follow actions, MIDI FX</th><td>Not available</td><td><b>Included</b></td></tr>
+        <tr><th scope="row">Recorded motion lanes</th><td>Not available</td><td><b>Included</b></td></tr>
+        <tr><th scope="row">Sync</th><td>MIDI clock, PRO DJ LINK</td><td>Adds <b>Ableton Link</b></td></tr>
+        <tr><th scope="row">Screen themes</th><td>1</td><td><b>4</b></td></tr>
+        <tr><th scope="row">Runs on a computer</th><td>No</td><td><b>Linux</b> desktop build</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ───────────────────────────── FINISH ───────────────────────────── -->
+<section class="finish glass" id="finish" aria-labelledby="finish-h">
+  <h2 id="finish-h"><span class="cr">Get DriftOS</span></h2>
+  <p class="big">Download a stick ZIP and extract it to a FAT32 USB stick. Chapter 01 has the steps. The README goes deeper on setup, features and settings.</p>
+  <div class="cta">
+    <a class="btn main" href="https://github.com/hdslave/DriftOS/releases">Get DriftOS</a>
+    <a class="btn" href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">Stick setup</a>
+    <a class="btn" href="https://github.com/hdslave/DriftOS#readme">Full README</a>
+    <a class="btn" href="https://github.com/hdslave/DriftOS/issues">Report a bug</a>
+  </div>
+  <p class="note">Builds from <code>main</code> are on the <a href="https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain">Actions page</a> as a <code>stick-package</code> artifact. GitHub asks you to sign in for that download. Releases published before the rename carry the older name, hdslaveOS-SP16.</p>
+  <div class="people" id="credits">
+    <h3>Contributors</h3>
+    <ul class="roster">
+      <li><b><a href="https://github.com/hdslave">hdslave</a></b><span class="lab role">Maintainer</span></li>
+      <li><b><a href="https://github.com/tristantinus">tristantinus</a></b><span class="lab role">Contributor</span></li>
+      <li><b><a href="https://github.com/labestiaroot">Labestia</a></b><span class="lab role">Contributor</span></li>
+      <li><b><a href="https://github.com/technopop47">technopop47</a></b><span class="lab role">Contributor</span></li>
+    </ul>
+  </div>
+  <div class="sources">
+    <h3>Where these facts come from</h3>
+    <ul>
+      <li>DriftOS side: the project's <a href="https://github.com/hdslave/DriftOS#readme">README</a> and source code, as of 9 December 2026.</li>
+      <li>Stock side: DriftOS's stock import and export code, the pages of Pioneer's manual that its source cites, and Pioneer DJ's <a href="https://www.pioneerdj.com/en/news/2019/toraiz-sp-16-firmware-update-ver-160">firmware 1.60 notes</a>.</li>
+      <li>Smaller changes: the same README and source code, and freesp16's list of what is <a href="https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx">new compared to the stock software</a>.</li>
+      <li>Screenshots: chapter 02's come from the DriftOS repository. The others were taken for this guide from DriftOS's Linux desktop build at commit <code>9604b5a</code>, which runs the same app, in its SP-16 CLASSIC theme, with test sounds generated for the purpose.</li>
+      <li>DriftOS changes often. Where this page and the app disagree, the app is right.</li>
+    </ul>
+  </div>
+</section>
+
+<div class="shore" aria-hidden="true"><i></i><i></i><b></b><b></b><b></b></div>
+<footer>
+  <p>TORAIZ and SP-16 are Pioneer DJ / AlphaTheta trademarks and identify the compatible hardware. DriftOS is independently maintained.</p>
+  <p>This manual and the drawings its tools generate are part of DriftOS and share its licence, AGPL-3.0-only. Lettering inside the drawings is set in DM Serif Display, Michroma and Titillium Web, each under the SIL Open Font License.</p>
+</footer>
+
+</div>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function each(list, fn) { Array.prototype.forEach.call(list, fn); }
+
+  // ── which chapter is on screen ────────────────────────────────────────────────────────────────────────────────
+  var links = {};
+  each(document.querySelectorAll(".chapters a"), function (a) { links[a.dataset.n] = a; });
+  if ("IntersectionObserver" in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        var a = links[en.target.dataset.n];
+        if (a) a.classList.toggle("here", en.isIntersecting);
+      });
+    }, { rootMargin: "-45% 0px -50% 0px" });
+    each(document.querySelectorAll(".chapter, .more"), function (sec) { io.observe(sec); });
+
+    // ── pictures and cards settle into place as they arrive (they are visible before they do) ────────────────
+    if (!reduce) {
+      var rise = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (!en.isIntersecting) return;
+          en.target.classList.add("in");
+          rise.unobserve(en.target);
+        });
+      }, { rootMargin: "0px 0px -6% 0px" });
+      each(document.querySelectorAll("figure.shot, .compare, .try, .also, .grp, .part-col, .summary .scroll"), function (el) {
+        el.classList.add("rise");
+        rise.observe(el);
+      });
+    }
+  }
+
+  // ── the stock / DriftOS switch ────────────────────────────────────────────────────────────────────────────────
+  var glance = document.getElementById("stats");
+  var bStock = document.getElementById("mode-stock");
+  var bDrift = document.getElementById("mode-driftos");
+  var nums = Array.prototype.slice.call(glance.querySelectorAll(".num"));
+  function setMode(mode) {
+    glance.dataset.mode = mode;
+    bStock.setAttribute("aria-pressed", mode === "stock" ? "true" : "false");
+    bDrift.setAttribute("aria-pressed", mode === "driftos" ? "true" : "false");
+    nums.forEach(function (el) {
+      var to = Number(el.dataset[mode]);
+      var from = Number(el.textContent);
+      var was = el.parentNode.querySelector(".was");
+      was.textContent = mode === "stock" ? "driftos: " + el.dataset.driftos : "stock: " + el.dataset.stock;
+      if (reduce || from === to) { el.textContent = to; return; }
+      var t0 = performance.now();
+      (function tick(now) {
+        var k = Math.min((now - t0) / 420, 1);
+        var e = 1 - Math.pow(1 - k, 3);
+        el.textContent = Math.round(from + (to - from) * e);
+        if (k < 1) requestAnimationFrame(tick);
+      })(t0);
+    });
+  }
+  bStock.addEventListener("click", function () { setMode("stock"); });
+  bDrift.addEventListener("click", function () { setMode("driftos"); });
+})();
+</script>
+</body>
+</html>
