@@ -11,6 +11,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/FollowCore.h"
+#include "model/MusicTime.h"
 #include "model/TrackLoop.h"
 #include "params/MidiFx.h"
 #include "params/Params.h"
@@ -40,11 +41,12 @@ constexpr double kTwinSamples = 2.0;   // a note's twin one period later
 constexpr double kQuietSamples = 4.0;  // no note this near the cut
 constexpr double kCutStep = 1.0 / 96;  // the cut's search step …
 constexpr double kCutRange = 0.5;      // … within half a step of the pass boundary
-constexpr double kChordSteps = 1.0 / 48; // half an OFFSET unit
+constexpr double kChordSteps = 1.0 / 48; // one OFFSET unit
 constexpr int kChordVelocity = 2;
 constexpr double kChordLength = 0.25;
-constexpr double kOffsetsPerStep = 24.0;
-constexpr int kMaxOffset = 23;                    // a step's OFFSET (model::StepCell::offset)
+constexpr double kOffsetsPerStep = model::musictime::kOffsetsPerStep;
+constexpr int kMaxOffset = model::musictime::kMaxOffset; // a step's OFFSET (model::StepCell::offset)
+constexpr double kWrapSteps = 0.5 / kOffsetsPerStep;     // nearer the loop's end than half an OFFSET unit: step 1
 constexpr double kMinLength = 0.25, kMaxLength = 64.0; // midi.length's range, steps
 constexpr int kMaxNote = 119;                     // midi.note's range
 constexpr int kChordMax = base::kMidiNotesPerStep;
@@ -414,8 +416,8 @@ bool offsetAt(double x, int s, double swing, int& offset, double& error) noexcep
 // Groups the notes into chords and fits them to the steps (see the header). Counts into r.
 std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int chordMax, FreezeReport& r)
 {
-    for (auto& n : notes) // a hair before the loop's end: step 1, OFFSET 0
-        if (n.at > steps - kChordSteps)
+    for (auto& n : notes) // a hair before the loop's end: step 1, OFFSET 0 (further: the last step's, up to +47)
+        if (n.at > steps - kWrapSteps)
             n.at -= steps;
     std::sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) {
         return a.at != b.at ? a.at < b.at : a.key < b.key;

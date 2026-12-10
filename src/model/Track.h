@@ -50,7 +50,7 @@ struct SequencerSettings // SequencerData
 {
     int retriggerCount = 1;          // a single trigger (M p.40)
     int retriggerSpeed = 2;          // 1/4 step (M p.40): 1/8, 1/6, 1/4, 1/3, 1/2, 1 step
-    int offset = 0;
+    int offset = 0;                  // OFF SET, 1/48 step (−47…+47, model::musictime::kMaxOffset)
     int stepShiftArea = 1;           // BAR, ALL*
     int transpose = 0; // −24…+24 (MIDI tracks: semitones added to NOTE, A p.50)
     int probability = 100; // % chance that a step without its own PROBABILITY lock plays (100 = always)

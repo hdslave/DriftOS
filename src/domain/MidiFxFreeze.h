@@ -12,10 +12,10 @@
 //           two samples), within four bars or one pass of a longer pattern. Output that never repeats (VELOCITY / ARP RANDOM, RATCHET PROBABILITY,
 //           DRUNK) takes that capture window for one possible take (FreezeReport::repeats = false). The
 //           window is cut where no note is near, so a note on the pass boundary is taken once.
-//   Fit     notes at the same time (within half an OFFSET unit, 1/48 step) with velocities within 2 and lengths within
+//   Fit     notes at the same time (within one OFFSET unit, 1/48 step) with velocities within 2 and lengths within
 //           a quarter step share a step as a chord (up to four; one on AS-1); the same key twice at the same time is
 //           one note, the louder (merged). The chords take steps in their order, as many as fit and then as near to
-//           their notes as possible, each step within its OFFSET range (±23/24 step) of the chord; the range is
+//           their notes as possible, each step within its OFFSET range (±47/48 step) of the chord; the range is
 //           measured from the swung grid point, as the playback adds SWING again. Step 1 never takes a negative offset
 //           (the first pass after PLAY would not play it). A chord that still does not fit joins the nearest one
 //           (moved), or is lost when that one holds its key already or is full (dropped).

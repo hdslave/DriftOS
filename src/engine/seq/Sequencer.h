@@ -4,7 +4,7 @@
 //
 //   timing     step s of a pattern sits at patternStartPpq + s × 0.25 (SEQ-002/003); odd steps (2nd, 4th, …) are
 //              delayed by swing × 0.25 (SEQ-004: project.swing 0–75 % of a step); the step's offset — its own
-//              (PatternData: OFF SET lock or cell micro timing), else the track's OFF SET — moves it by offset24 / 24
+//              (PatternData: OFF SET lock or cell micro timing), else the track's OFF SET — moves it by offset48 / 48
 //              step (SEQ-005). collect() scans only the grid steps that can land in [p0, p1) (≤ 1 step early,
 //              ≤ swing + 1 step late) and emits those whose final time is in [p0, p1): half-open, so every step fires
 //              exactly once per pass, step 1 included on start (SEQ-014); a MIDI FX SHIFT moved earlier while the
@@ -35,8 +35,8 @@
 //              and every new start of the live transport rolls anew (setChanceSeed varies the first one per session).
 //   recording  armed and playing: every live On pad / MIDI hit (the router's LiveHitSink, PAD-005, SEQ-041/048) — and
 //              every touch strip REPEAT hit of the running pass (origin kOriginRepeat, RIB-008) — is placed at its
-//              exact PPQ, quantised (engine/seq/Quantize.h, PAD QUANTIZE as a 1/24-step grid) and sent as
-//              EngineEvent::RecordedHit {track, step, velocity, offset24; a pitched hit's semitones}; the message thread
+//              exact PPQ, quantised (engine/seq/Quantize.h, PAD QUANTIZE as a 1/48-step grid) and sent as
+//              EngineEvent::RecordedHit {track, step, velocity, offset48; a pitched hit's semitones}; the message thread
 //              writes it inside the pass's CommandGroup. A hit whose stored trigger plays later in the pass sets a
 //              per-track "recorded this pass" bit, so that step does not sound a second time. ERASE held (SEQ-046)
 //              removes the track's triggers as the playhead passes: EngineEvent::ErasedStep, the step is not played.
@@ -52,7 +52,7 @@
 //              origin (Where::origin: the first pass of the run; a start edge on the same pattern keeps it, so a pause
 //              and CONTINUE keep the phase) or from each pass (RESET PATTERN): grid point k plays loop step
 //              start + k mod length, odd points swing by swing × the track's step (triplets straight), the step's
-//              offset still moves it in 1/24 of a 1/16 step. Recording on such a track places a hit on its own grid
+//              offset still moves it in 1/48 of a 1/16 step. Recording on such a track places a hit on its own grid
 //              (PAD QUANTIZE OFF keeps the offset, any other value snaps to the track's step); PAD STARTS SEQ records
 //              on the loop's first step. The pattern's own passes, switches and playhead are unchanged.
 //   follow     (FOLLOW ACTIONS, engine/seq/FollowPlayer.h) setTrackSources: from a pass end on, a track plays another
@@ -115,7 +115,7 @@ public:
         return patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)];
     }
     void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
-    void setTrackOffset(int scene, int track, int offset24) noexcept;
+    void setTrackOffset(int scene, int track, int offset48) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
     // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),
     // and a track's negative SHIFT (−1…0 steps; the steps of the other patterns play that much early, as a negative
@@ -233,7 +233,7 @@ private:
     int record(int track, int velocity, double hitPpq, const Where& w, bool current,
                std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}) noexcept;
     void holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept;
-    void push(EngineEvent::Kind kind, int track, int step, int value, int offset24,
+    void push(EngineEvent::Kind kind, int track, int step, int value, int offset48,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
               int pattern = -1) noexcept;
     void clearSuppress() noexcept;

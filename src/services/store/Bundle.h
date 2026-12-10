@@ -81,6 +81,14 @@ std::string sceneChunkName(int scene); // "scene-01.cbor" … "scene-16.cbor"
 bool importedBeforeStockMixerLocks(const model::Project& project) noexcept;
 bool swapStockMixerLocks(model::Scene& scene, const model::Scene& kinds);
 
+// OFF SET counts 1/48 step (model::musictime::kOffsetsPerStep); earlier builds counted 1/24. A scene that holds an OFF
+// SET (a track's, a cell's micro timing, an OFF SET lock or motion lane) is saved with Scene::stockOffsets, and
+// openBundle converts every scene saved without it: each OFF SET doubles, within ±47
+// (model::musictime::offsetFrom24ths). Older builds keep the field through their own saves. Returns whether a value
+// changed.
+bool holdsOffsets(const model::Scene& scene) noexcept;
+bool convertOffsetsFrom24ths(model::Scene& scene) noexcept;
+
 // When requested, installed records whether the destination was published even if its final sync failed.
 base::Result<void> saveBundle(const model::Project& project, const std::filesystem::path& bundle,
                               const SaveOptions& options = {}, bool* installed = nullptr);

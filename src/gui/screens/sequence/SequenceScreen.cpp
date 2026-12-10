@@ -504,7 +504,7 @@ private:
         for (int n = 0; n < kStepsPerBar; ++n)
         {
             const auto& c = v.cells[static_cast<std::size_t>(firstStep() + n)];
-            moved += (mask >> n & 1u) != 0 && c.kind != StepKind::Empty && c.offset24 != 0 ? 1 : 0;
+            moved += (mask >> n & 1u) != 0 && c.kind != StepKind::Empty && c.offset48 != 0 ? 1 : 0;
         }
         host_->command({"seq.quantize", host_->state().selectedTrack - 1, bar(), mask});
         char text[48];

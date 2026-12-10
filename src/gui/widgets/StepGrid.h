@@ -32,7 +32,7 @@ enum class StepKind : std::uint8_t
 struct StepCellView
 {
     StepKind kind = StepKind::Empty;
-    int offset24 = 0;    // −24 … +24 = ±1 step in 1/24 (SEQ-005)
+    int offset48 = 0;    // −47 … +47 in 1/48 step (SEQ-005)
     int retrigCount = 1; // 1–16 (SEQ-030)
     int retrigSpeed = 2; // index into StepRuler::kRetrigSteps (default 1/4 step, SEQ-030 M p.40)
     bool locked = false; // any lock on the cell

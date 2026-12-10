@@ -379,7 +379,7 @@ TEST_CASE("lock ends: a LATCH lock of the old pattern's last step, in the switch
           "[locks][lockend][engine]")
 {
     // 14 steps at 120 BPM / 44.1 kHz: the pass ends at frame 77175, 55 frames into its block. Step 14, swung 70 % and
-    // OFF SET +7, sounds at 13.9917 steps (frame 77128), in that block before the switch.
+    // OFF SET +14 (1/48 step), sounds at 13.9917 steps (frame 77128), in that block before the switch.
     for (const bool switches : {false, true})
     {
         CAPTURE(switches); // false: the positive control, the step latches
@@ -397,7 +397,7 @@ TEST_CASE("lock ends: a LATCH lock of the old pattern's last step, in the switch
         p.length = 14;
         auto& cell = p.cells[static_cast<std::size_t>(track)][13];
         cell.trig = model::Trig::Full;
-        cell.offset = 7;
+        cell.offset = 14; // 14/48 step
         p.setLock({13, static_cast<std::uint8_t>(track), model::fxLockSlot(0, knob.k), 0.9, model::LockChange::Hold});
         p.setLock({13, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.5, model::LockChange::Hold});
         r.pattern(0, p);
@@ -455,7 +455,7 @@ TEST_CASE("lock ends: a switch in the block that CONTINUE starts ends the old pa
         p.length = 14;
         auto& cell = p.cells[static_cast<std::size_t>(track)][13];
         cell.trig = model::Trig::Full;
-        cell.offset = 7;
+        cell.offset = 14; // 14/48 step
         p.setLock({13, static_cast<std::uint8_t>(track), model::fxLockSlot(0, knob.k), 0.9, model::LockChange::Hold});
         p.setLock({13, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.5, model::LockChange::Hold});
         r.pattern(0, p);
@@ -513,7 +513,7 @@ TEST_CASE("lock ends: the old pattern's ratchet repeats after a switch do not la
         p.length = 14;
         auto& cell = p.cells[static_cast<std::size_t>(track)][13];
         cell.trig = model::Trig::Full;
-        cell.offset = 7;
+        cell.offset = 14; // 14/48 step
         p.setLock({13, static_cast<std::uint8_t>(track), model::LockSlot::Volume, 0.5, model::LockChange::Hold});
         r.pattern(0, p);
         model::Pattern next; // its own ratcheted LATCH at step 3, after the old repeats: its repeats keep it

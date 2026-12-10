@@ -234,8 +234,9 @@ double envNorm(double fraction, double steps, Ctx& c, const std::string& path, c
     return static_cast<double>(std::clamp<long>(k, 0, 127)) / 127.0;
 }
 
+// halvedOffsets: as patternSteps.
 void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir::Track& out, const Samples& samples,
-               const std::string& path)
+               const std::string& path, bool halvedOffsets)
 {
     const ir::Track orig = out;
     auto& tp = out.props;
@@ -326,7 +327,13 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
         sq.retriggerSpeed = o && *o >= 0 && *o <= 5 ? Var::ofInt(idx)
                                                     : Var::ofInt(static_cast<std::int32_t>(packed(1, kDenominators[idx])));
     }
-    sq.offset = static_cast<std::int64_t>(in.seq.offset) * 2;
+    // 1/48 step, as the unit counts it. An OFF SET that still holds an earlier import's halved reading keeps the
+    // original's value, odd ones included (as the exporters before 13 kept it).
+    {
+        const std::int64_t o = in.seq.offset;
+        const ir::I was = orig.seq ? orig.seq->offset : ir::I {};
+        sq.offset = halvedOffsets && was && o % 2 == 0 && *was / 2 == o / 2 ? *was : o;
+    }
     {
         const bool asString = orig.seq && orig.seq->stepShiftArea && orig.seq->stepShiftArea->t == Var::T::String;
         sq.stepShiftArea = asString ? Var::ofString(std::string(*spelling(in.seq.stepShiftArea, kShiftAreas)))
@@ -510,8 +517,10 @@ void clearWord(LockWord& w)
         w = LockWord::none(w.idx);
 }
 
+// halvedOffsets: an importer before 13 read the original's OFFSET locks halved (1/24 step) and opening doubled them.
 Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::Scene* origScene,
-                 const ir::Pattern* origPat, int origVersion, bool preserveOpaqueMidiSequence, Tally& tally)
+                 const ir::Pattern* origPat, int origVersion, bool preserveOpaqueMidiSequence, bool halvedOffsets,
+                 Tally& tally)
 {
     std::vector<StepRecord> recs;
     if (origPat && origPat->steps && origPat->steps->t == Var::T::Binary)
@@ -626,9 +635,15 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                     case LockCodec::Fx: setWord(w, std::llround(std::clamp(v, 0.0, 1.0) * kValueFull), tally); break;
                     case LockCodec::QuarterSteps: setWord(w, std::llround(v * 4.0), tally); break;
                     case LockCodec::Offset:
-                        if (w.empty || w.value22 / 2 != v)
-                            setWord(w, std::llround(v) * 2, tally);
+                    {
+                        // 1/48 step. A lock that still holds an earlier import's halved reading keeps the original's
+                        // word, odd ones included (as the exporters before 13 kept them).
+                        const auto o = std::llround(v);
+                        const bool halvedReading = halvedOffsets && ! w.empty && o % 2 == 0 && w.value22 / 2 == o / 2;
+                        if (w.empty || (w.value22 != o && ! halvedReading))
+                            setWord(w, o, tally);
                         break;
+                    }
                     case LockCodec::RetrigSpeed:
                     {
                         const int rate = std::clamp(static_cast<int>(std::lround(v)), 0, 5);
@@ -714,6 +729,7 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
     const Samples samples {p, o};
     const bool preserveOpaqueMidiSequence =
         p.origin.format == "sp16-prj" && p.origin.importer < kStockSequencerImporterVersion;
+    const bool halvedOffsets = p.origin.format == "sp16-prj" && p.origin.importer < kStockOffsetImporterVersion;
     const auto& s = p.settings;
     auto& pp = out.props;
     pp.masterVolume = s.masterVolume;
@@ -756,7 +772,7 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
                 it.emplace();
             const auto* prior = baseline == nullptr ? nullptr
                 : &baseline->scenes[static_cast<std::size_t>(si)].tracks[static_cast<std::size_t>(t)];
-            trackToIr(c, sc.tracks[static_cast<std::size_t>(t)], prior, *it, samples, trackPath(si, t));
+            trackToIr(c, sc.tracks[static_cast<std::size_t>(t)], prior, *it, samples, trackPath(si, t), halvedOffsets);
         }
         for (int q = 0; q < base::kPatterns; ++q)
         {
@@ -773,7 +789,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
                        "stock patterns store up to 64 steps", Doc);
             ip->mutes = flags(pat.trackMutes, origPat ? origPat->mutes : ir::V {});
             ip->solos = flags(pat.trackSolos, origPat ? origPat->solos : ir::V {});
-            ip->steps = patternSteps(pat, sc, origScene, origPat, origVersion, preserveOpaqueMidiSequence, tally);
+            ip->steps = patternSteps(pat, sc, origScene, origPat, origVersion, preserveOpaqueMidiSequence,
+                                     halvedOffsets, tally);
         }
         auto& send = isc->sendFx ? *isc->sendFx : isc->sendFx.emplace();
         effectToIr(c, sc.sendFx, send, where + kArrow + "SendFx", false);

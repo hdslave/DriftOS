@@ -11,6 +11,7 @@
 #include "InteropFixtures.h"
 #include "params/MidiFx.h"
 #include "services/interop/sp16/StepMatrix.h"
+#include "services/store/Bundle.h"
 #include "services/store/Cbor.h"
 
 #include <catch_amalgamated.hpp>
@@ -704,7 +705,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     auto project = importOf(stock);
     auto& scene = project->scenes[0];
     auto& pattern = scene.patterns[0];
-    CHECK(scene.tracks[0].seq.offset == -7);
+    CHECK(scene.tracks[0].seq.offset == -15); // OFF SET as the unit counts it, 1/48 step
     REQUIRE(scene.tracks[1].type == model::TrackType::Midi);
     REQUIRE(scene.tracks[2].type == model::TrackType::As1);
 
@@ -718,7 +719,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
             REQUIRE(offset);
             REQUIRE(count);
             REQUIRE(speed);
-            CHECK(offset->value == (track == 0 ? -6 : 6));
+            CHECK(offset->value == (track == 0 ? -13 : 13));
             CHECK(count->value == 4);
             CHECK(speed->value == nativeRates[step]);
         }
@@ -736,14 +737,14 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     const auto* seq = child(*trackNode, "SequencerData");
     REQUIRE(seq);
     REQUIRE(seq->prop("offset"));
-    CHECK(seq->prop("offset")->i == -10);
+    CHECK(seq->prop("offset")->i == -5);
     const auto* patternNode = child(*sceneNode, "PatternData0");
     REQUIRE(patternNode);
     REQUIRE(patternNode->prop("Steps"));
     const auto out = readSteps(patternNode->prop("Steps")->bin, 3);
     REQUIRE(out);
     const auto& midi = out.value()[recordIndex(0, 1)];
-    CHECK(midi.slots[10].value22 == 14);
+    CHECK(midi.slots[10].value22 == 7);
     CHECK(midi.slots[12].value22 == 8);
     const auto& untouched = out.value()[recordIndex(7, 2)];
     CHECK(untouched.slots[10].value22 == 13);
@@ -760,7 +761,8 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(layout);
     CHECK(layout.value().lfo == StockLfoLayout::Stock);
     CHECK(layout.value().sequencer == StockSequencerLayout::Legacy);
-    CHECK(restored->scenes[0].tracks[0].seq.offset == -15);
+    CHECK(layout.value().offsets == StockOffsetLayout::Stock);
+    CHECK(restored->scenes[0].tracks[0].seq.offset == -30); // the older export's 1/24-step −15, doubled
     CHECK(restored->scenes[0].patterns[0].locks == previous.value().project->scenes[0].patterns[0].locks);
     CHECK_FALSE(restored->scenes[0].patterns[0].lock(0, 1, LockSlot::Offset));
 
@@ -775,16 +777,105 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(preserved.lock(0, 1, LockSlot::MidiNote));
     CHECK(preserved.lock(0, 1, LockSlot::MidiNote)->value == 64);
     REQUIRE(preserved.lock(0, 1, LockSlot::Offset));
-    CHECK(preserved.lock(0, 1, LockSlot::Offset)->value == 6);
+    CHECK(preserved.lock(0, 1, LockSlot::Offset)->value == 13);
     REQUIRE(preserved.lock(0, 2, LockSlot::RetriggerCount));
     CHECK(preserved.lock(0, 2, LockSlot::RetriggerCount)->value == 4);
     REQUIRE(preserved.lock(7, 2, LockSlot::RetriggerSpeed));
     CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 4);
 
+    // This importer reads the unit's own values: an even one over an odd word is an edit, written as it is.
+    REQUIRE(project->origin.importer == kStockOffsetImporterVersion);
+    scene.tracks[0].seq.offset = -14;
+    pattern.setLock({1, 0, LockSlot::Offset, -12});
+    {
+        const auto even = exportOf(*project, &stock);
+        const auto* evenScene = child(even.tree, "SceneData0");
+        REQUIRE(evenScene);
+        const auto* evenTrack = child(*evenScene, "TrackData0");
+        const auto* evenSeq = evenTrack ? child(*evenTrack, "SequencerData") : nullptr;
+        REQUIRE((evenSeq && evenSeq->prop("offset")));
+        CHECK(evenSeq->prop("offset")->i == -14);
+        const auto* evenPattern = child(*evenScene, "PatternData0");
+        REQUIRE((evenPattern && evenPattern->prop("Steps")));
+        const auto evenWords = readSteps(evenPattern->prop("Steps")->bin, 3);
+        REQUIRE(evenWords);
+        CHECK(evenWords.value()[recordIndex(1, 0)].slots[10].value22 == -12);
+    }
+
     // A deletion in a project imported with the corrected readings must clear its stock word.
     pattern.clearLock(0, 1, LockSlot::Offset);
     const auto removed = exportOf(*project, &stock);
     CHECK_FALSE(importOf(removed.tree)->scenes[0].patterns[0].lock(0, 1, LockSlot::Offset));
+
+    // Sidecars written before importer 13 say nothing of OFF SET's unit: they are checked against that importer's
+    // halved reading (1/24 step), and the restored project keeps 1/48 step, as a new import reads it.
+    for (const auto sequencer : {StockSequencerLayout::Stock, StockSequencerLayout::Legacy})
+    {
+        const bool older = sequencer == StockSequencerLayout::Legacy; // an earlier release's export: 1/24 step in it
+        CAPTURE(older);
+        const StockProjectLayout before13 {.sequencer = sequencer, .offsets = StockOffsetLayout::Halved};
+        auto halved = importTree(stock, {.layout = before13});
+        REQUIRE(halved);
+        CHECK(halved.value().project->scenes[0].tracks[0].seq.offset == (older ? -15 : -7));
+        const auto sidecarBefore13 = makeProjectSidecar(*halved.value().project, stock, -1, before13);
+        REQUIRE(sidecarBefore13);
+        auto into = importOf(stock);
+        const auto got = restoreProjectSidecar(sidecarBefore13.value(), stock, *into);
+        REQUIRE(got);
+        CHECK(got.value().offsets == StockOffsetLayout::Stock);
+        CHECK(into->scenes[0].tracks[0].seq.offset == (older ? -30 : -15));
+        const auto* lock = into->scenes[0].patterns[0].lock(1, 0, LockSlot::Offset);
+        REQUIRE(lock);
+        CHECK(lock->value == (older ? -26 : -13));
+        // The rebased sidecar says Stock and is checked against the 1/48-step reading (all Stock: none is needed).
+        const auto rebased = makeProjectSidecar(*into, stock, -1, got.value());
+        REQUIRE(rebased);
+        CHECK(rebased.value().empty() == ! older);
+        if (older)
+        {
+            auto again = importOf(stock);
+            REQUIRE(restoreProjectSidecar(rebased.value(), stock, *again));
+            CHECK(again->scenes[0].tracks[0].seq.offset == -30);
+        }
+    }
+
+    // A project an importer before 13 read holds its locks' halved OFF SET, doubled when it opened
+    // (store::convertOffsetsFrom24ths): a lock that still holds that reading keeps the original's odd word, and one
+    // changed since is written as it is.
+    auto halved = importTree(stock, {.layout = {.offsets = StockOffsetLayout::Halved}});
+    REQUIRE(halved);
+    auto& before = *halved.value().project;
+    before.origin.importer = kStockOffsetImporterVersion - 1;
+    for (auto& s : before.scenes)
+        services::store::convertOffsetsFrom24ths(s);
+    REQUIRE(before.scenes[0].patterns[0].lock(1, 0, LockSlot::Offset)->value == -12);
+    REQUIRE(before.scenes[0].tracks[0].seq.offset == -14); // the track's −15, halved and doubled
+    before.scenes[0].patterns[0].setLock({2, 0, LockSlot::Offset, -14});
+    const auto keptWords = exportOf(before, &stock);
+    const auto* keptScene = child(keptWords.tree, "SceneData0");
+    REQUIRE(keptScene);
+    const auto trackOffset = [](const Node& written) {
+        const auto* track = child(written, "TrackData0");
+        const auto* sequencer = track ? child(*track, "SequencerData") : nullptr;
+        return sequencer && sequencer->prop("offset") ? sequencer->prop("offset")->i : std::int64_t {999};
+    };
+    CHECK(trackOffset(*keptScene) == -15);
+    before.scenes[0].tracks[0].seq.offset = -16; // an edit is written as it is
+    const auto editedTrack = exportOf(before, &stock);
+    const auto* editedScene = child(editedTrack.tree, "SceneData0");
+    REQUIRE(editedScene);
+    CHECK(trackOffset(*editedScene) == -16);
+    const auto* keptPattern = child(*keptScene, "PatternData0");
+    REQUIRE((keptPattern && keptPattern->prop("Steps")));
+    const auto words = readSteps(keptPattern->prop("Steps")->bin, 3);
+    REQUIRE(words);
+    for (int track = 0; track < 3; ++track)
+        for (int step = 0; step < 9; ++step)
+        {
+            CAPTURE(track, step);
+            const int want = track == 0 && step == 2 ? -14 : track == 0 ? -13 : 13;
+            CHECK(words.value()[recordIndex(step, track)].slots[10].value22 == want);
+        }
 }
 
 TEST_CASE("stock project sidecar preserves Reverse Reverb", "[services][interop][sp16x][reversereverb]")

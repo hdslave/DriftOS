@@ -1,6 +1,7 @@
 // Message thread only (allocates): the `rt-ok` lines are the builder's own storage.
 #include "engine/seq/PatternData.h"
 
+#include "model/MusicTime.h"
 #include "model/Pattern.h"
 
 #include <algorithm>
@@ -20,6 +21,7 @@ struct PatternObject final : PatternData
 };
 
 constexpr int slot(model::LockSlot s) noexcept { return static_cast<int>(s); }
+constexpr int kMaxOffset = model::musictime::kMaxOffset; // OFF SET ±47 (1/48 step)
 } // namespace
 
 std::uint16_t trackMask(std::span<const bool, base::kTracks> flags) noexcept
@@ -84,12 +86,13 @@ const PatternData* buildPattern(const model::Pattern& in)
             float v = 0.0f;
             if (lk != nullptr && lk->get(slot(model::LockSlot::Offset), v))
             {
-                c.offset24 = static_cast<std::int8_t>(std::clamp(static_cast<int>(std::lround(v)), -24, 24));
+                c.offset48 =
+                    static_cast<std::int8_t>(std::clamp(static_cast<int>(std::lround(v)), -kMaxOffset, kMaxOffset));
                 c.flags |= StepCell::kOwnOffset;
             }
             else if (m.offset != 0)
             {
-                c.offset24 = static_cast<std::int8_t>(std::clamp<int>(m.offset, -24, 24));
+                c.offset48 = static_cast<std::int8_t>(std::clamp<int>(m.offset, -kMaxOffset, kMaxOffset));
                 c.flags |= StepCell::kOwnOffset;
             }
             if (lk != nullptr && lk->get(slot(model::LockSlot::RetriggerCount), v))
@@ -115,7 +118,7 @@ const PatternData* buildPattern(const model::Pattern& in)
                     c.flags |= StepCell::kZeroVelocity;
                     d.zeroVelocityTracks |= track;
                 }
-                if (c.offset24 != 0)
+                if (c.offset48 != 0)
                     d.stepOffsetTracks |= track;
             }
         }

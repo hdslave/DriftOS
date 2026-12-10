@@ -578,12 +578,14 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
         }
         if (s->offset)
         {
+            // 1/48 step, as the unit counts it; an earlier release's export (Legacy) wrote 1/24 step.
             const bool legacy = c.layout.sequencer == StockSequencerLayout::Legacy;
-            const auto offset = legacy ? *s->offset : *s->offset / 2;
-            c.integer(ir::I {offset}, out.seq.offset, -24, 24, p + "offset", legacy ? As : Ob);
-            if (! legacy && *s->offset % 2 != 0)
-                c.approx(p + "offset", std::to_string(*s->offset), std::to_string(out.seq.offset),
-                         "1/48-step source falls between native 1/24-step ticks", Ob);
+            if (c.layout.offsets == StockOffsetLayout::Halved) // importers before 13, to verify their sidecars
+                c.integer(ir::I {legacy ? *s->offset : *s->offset / 2}, out.seq.offset, -24, 24, p + "offset",
+                          legacy ? As : Ob);
+            else
+                c.integer(ir::I {legacy ? 2 * *s->offset : *s->offset}, out.seq.offset,
+                          -model::musictime::kMaxOffset, model::musictime::kMaxOffset, p + "offset", legacy ? As : Ob);
         }
         if (const auto& v = s->stepShiftArea)
         {
@@ -736,7 +738,7 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
 struct LockTally
 {
     std::map<std::pair<bool, int>, int> assumed, dropped; // (midi kind, slot)
-    int clamped = 0, roundedOffsets = 0, approximatedRates = 0;
+    int clamped = 0, approximatedRates = 0;
 };
 
 const LockRule* ruleFor(std::span<const LockRule> rules, int slot)
@@ -885,11 +887,15 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                         case LockCodec::LegacyFlag: value = w.value22 != 0 ? 1.0 : 0.0; break;
                         case LockCodec::Fx: value = std::clamp(v / kValueFull, 0.0, 1.0); break;
                         case LockCodec::QuarterSteps: value = v / 4.0; break;
-                        case LockCodec::Offset:
-                            value = c.layout.sequencer == StockSequencerLayout::Legacy ? v : w.value22 / 2;
-                            if (c.layout.sequencer == StockSequencerLayout::Stock && w.value22 % 2 != 0)
-                                ++tally.roundedOffsets;
+                        case LockCodec::Offset: // 1/48 step; an earlier release's export (Legacy) wrote 1/24 step
+                        {
+                            const bool legacy = c.layout.sequencer == StockSequencerLayout::Legacy;
+                            if (c.layout.offsets == StockOffsetLayout::Halved) // importers before 13 (±24)
+                                value = std::clamp(legacy ? v : static_cast<double>(w.value22 / 2), -24.0, 24.0);
+                            else
+                                value = legacy ? 2.0 * v : v;
                             break;
+                        }
                         case LockCodec::RetrigSpeed:
                             value = v;
                             if (c.layout.sequencer == StockSequencerLayout::Stock)
@@ -1230,9 +1236,6 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
     for (const auto& [key, n] : tally.dropped)
         c.lost("Step locks", std::to_string(n) + " locks in " + midiRule(key.first, key.second),
                "no parameter known for the slot (kept in the source)", Evidence::Firmware);
-    if (tally.roundedOffsets > 0)
-        c.approx("Step locks", std::to_string(tally.roundedOffsets) + " OFFSET locks", "native 1/24-step grid",
-                 "1/48-step source falls between native ticks", Ob);
     if (tally.approximatedRates > 0)
         c.approx("Step locks", std::to_string(tally.approximatedRates) + " RETRIGGER SPEED locks", "native rates",
                  "the source rate has no matching native rate", Ob);

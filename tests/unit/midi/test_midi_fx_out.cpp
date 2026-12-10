@@ -515,7 +515,7 @@ TEST_CASE("MIDI FX out: a negative SHIFT adds to a negative OFF SET; the step st
     Fx f;
     f.pattern().length = 4;
     f.step(2);
-    f.track().seq.offset = -12;                              // half a step early …
+    f.track().seq.offset = -24;                              // half a step early …
     f.slot(0, fxp::Type::Shift, {{fxp::shift::Ticks, -24}}); // … and one more step
     f.install();
     f.play();

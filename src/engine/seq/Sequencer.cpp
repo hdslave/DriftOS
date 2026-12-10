@@ -115,10 +115,10 @@ void Sequencer::setSwing(int percent) noexcept
     swing_ = std::clamp(percent, 0, kMaxSwing) / 100.0 * kStepPpq;
 }
 
-void Sequencer::setTrackOffset(int scene, int track, int offset24) noexcept
+void Sequencer::setTrackOffset(int scene, int track, int offset48) noexcept
 {
     trackOffset_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)] =
-        static_cast<std::int8_t>(std::clamp(offset24, -kOffsetsPerStep, kOffsetsPerStep));
+        static_cast<std::int8_t>(std::clamp(offset48, -kMaxOffset, kMaxOffset));
 }
 
 void Sequencer::setGateSteps(int scene, int track, float steps) noexcept
@@ -181,7 +181,7 @@ void Sequencer::setErase(int track, bool held) noexcept
     erase_ = static_cast<std::uint16_t>(held ? (erase_ | bit) : (erase_ & ~bit));
 }
 
-void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int offset24, std::uint8_t origin,
+void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int offset48, std::uint8_t origin,
                      RecordPitch pitch, int scene, int pattern) noexcept
 {
     if (events_ == nullptr)
@@ -191,7 +191,7 @@ void Sequencer::push(EngineEvent::Kind kind, int track, int step, int value, int
     e.track = static_cast<std::uint8_t>(track & kTrackMask);
     e.step = static_cast<std::uint8_t>(step & (base::kStepsPerPattern - 1));
     e.value = static_cast<std::int16_t>(value);
-    e.offset24 = static_cast<std::int8_t>(offset24);
+    e.offset48 = static_cast<std::int8_t>(offset48);
     e.origin = origin;
     e.semitones = pitch.semitones;
     e.pitched = pitch.pitched;
@@ -501,7 +501,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             segMoved_ = static_cast<std::uint16_t>(segMoved_ | 1u << t);
         }
     }
-    // Grid steps that can land in [lo, hi): a step fires at most 1 step early (offset −24) and swing + 1 step late.
+    // Grid steps that can land in [lo, hi): a step fires less than 1 step early (offset −47/48) and less than swing +
+    // 1 step late.
     const double early = anyEarly_ ? kStepPpq : 0.0; // MIDI FX SHIFT: up to one more step early
     int nLo = static_cast<int>(base::ceilExact((lo - w.start - swing_ - kStepPpq) / kStepPpq));
     int nHi = static_cast<int>(base::ceilExact((scanHi - w.start + kStepPpq + early) / kStepPpq)); // exclusive
@@ -534,7 +535,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         {
             const int t = std::countr_zero(tracks);
             const StepCell& c = row[static_cast<std::size_t>(t)];
-            const int off = c.ownOffset() ? c.offset24 : offsets[static_cast<std::size_t>(t)];
+            const int off = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
             const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
@@ -749,14 +750,14 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
     const double passBase = early ? -static_cast<double>(len) : std::floor(steps / len) * len;
     const double pos = steps - passBase; // 0 ≤ pos < len
     const double swingSteps = swing_ / kStepPpq;
-    const auto q = quantizeHit(pos, len, gridIn24ths(quantize_, len), swingSteps);
+    const auto q = quantizeHit(pos, len, gridIn48ths(quantize_, len), swingSteps);
     if (early && ! q.wrapped)
         return -1; // closer to the count-in than to step 1: nothing to record into
 
     // When does the stored trigger play? (in steps from this pass's start; a wrapped one in the next pass)
-    const bool offsetLocked = q.offset24 != 0; // the recorder writes an OFF SET lock only for a non-zero offset
+    const bool offsetLocked = q.offset48 != 0; // the recorder writes an OFF SET lock only for a non-zero offset
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
-    const int off = offsetLocked ? q.offset24 : offsets[static_cast<std::size_t>(track)];
+    const int off = offsetLocked ? q.offset48 : offsets[static_cast<std::size_t>(track)];
     const double plays = (q.wrapped ? len : 0) + q.step + ((q.step & 1) != 0 ? swingSteps : 0.0) +
                          static_cast<double>(off) / kOffsetsPerStep;
     if (current && plays > pos + 1e-9 && ! (early && plays < len)) // (early: a negative offset never plays in pass 0)
@@ -768,7 +769,7 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
         else if (pass == supBase_ + 1)
             suppressNext_[static_cast<std::size_t>(track)][q.step] = true;
     }
-    push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset24, origin, pitch, w.scene, w.pattern);
+    push(EngineEvent::Kind::RecordedHit, track, q.step, velocity, q.offset48, origin, pitch, w.scene, w.pattern);
     return q.step;
 }
 void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept

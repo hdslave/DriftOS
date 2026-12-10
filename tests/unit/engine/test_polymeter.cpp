@@ -130,17 +130,18 @@ TEST_CASE("poly: track and step offsets play across the fast grid's lookaround w
 {
     Rig r;
     auto p = pattern(16, 0, {2, 6}); // lint-ok: steps
-    p.cells[0][2].offset = -24;
-    p.cells[0][6].offset = 24;
+    p.cells[0][2].offset = -47; // the furthest OFF SET: 47/48 of a 1/16
+    p.cells[0][6].offset = 47;
     p.cells[1][4].trig = model::Trig::Full;
     p.loops.rate[0] = p.loops.rate[1] = model::TrackRate::ThirtySecond;
     p.loops.reset = model::PhaseReset::Pattern;
-    r.seq.setTrackOffset(0, 1, -24);
+    r.seq.setTrackOffset(0, 1, -47);
     r.setPattern(0, 0, p);
     r.clock.play();
     r.runUntilPpq(4.01);
-    CHECK(onFrames(r, 0) == framesAt({0.0, 1.0, 2.0, 3.0, 4.0}));
-    CHECK(onFrames(r, 1) == framesAt({0.25, 2.25}));
+    constexpr double d = 0.25 / 48; // the 1/48 of a 1/16 that ±47 falls short of a whole 1/16
+    CHECK(onFrames(r, 0) == framesAt({d, 1.0 - d, 2.0 + d, 3.0 - d, 4.0 + d}));
+    CHECK(onFrames(r, 1) == framesAt({0.25 + d, 2.25 + d}));
 }
 
 TEST_CASE("poly: a PATTERN switch starts the new pattern's own loops at the boundary", "[seq][poly]")
@@ -174,7 +175,7 @@ TEST_CASE("poly: recording on an own-grid track uses its grid; the hit does not 
     const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
     REQUIRE(rec.size() == 1);
     CHECK(rec[0].step == 0);
-    CHECK(rec[0].offset24 == 0);
+    CHECK(rec[0].offset48 == 0);
     // The message thread writes it; at 3.0 it does not sound a second time, at 6.0 it plays.
     auto written = p;
     written.cells[0][0].trig = model::Trig::Full;
@@ -203,7 +204,7 @@ TEST_CASE("poly: recording snaps to an early pattern reset when it is the neares
     const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
     REQUIRE(rec.size() == 1);
     CHECK(rec[0].step == expected); // the last quarter at 1.0, or the next pass's start at 1.25
-    CHECK(rec[0].offset24 == 0);
+    CHECK(rec[0].offset48 == 0);
     p.cells[0][expected].trig = model::Trig::Full;
     r.setPattern(0, 0, p);
     r.runUntilPpq(2.52);
@@ -235,7 +236,7 @@ TEST_CASE("poly: unquantized recording can pick a closer swung point across a re
     REQUIRE(rec.size() == 1);
     CHECK(rec[0].step == 1); // swung to 1.75, even across the short pattern's reset at 1.25
     constexpr double offsetUnit = engine::seq::Sequencer::kStepPpq / engine::seq::kOffsetsPerStep;
-    CHECK(1.75 + rec[0].offset24 * offsetUnit == Catch::Approx(hit).margin(offsetUnit / 2));
+    CHECK(1.75 + rec[0].offset48 * offsetUnit == Catch::Approx(hit).margin(offsetUnit / 2));
 }
 
 TEST_CASE("poly: hits recorded before the points they land on play (OFF SET late) each sound once", "[seq][poly][record]")
@@ -244,7 +245,7 @@ TEST_CASE("poly: hits recorded before the points they land on play (OFF SET late
     auto p = pattern(16, 0, {}); // lint-ok: steps
     p.loops.rate[0] = model::TrackRate::ThirtySecond;
     r.setPattern(0, 0, p);
-    r.seq.setTrackOffset(0, 0, 24); // a 1/16 step late: each recorded point plays 0.25 quarter after its grid time
+    r.seq.setTrackOffset(0, 0, 47); // 47/48 of a 1/16 late: each recorded point plays that long after its grid time
     r.seq.setRecordArmed(true);
     r.seq.setRecordQuantize(model::QuantizeUnit::Step);
     r.clock.play();
@@ -260,18 +261,19 @@ TEST_CASE("poly: hits recorded before the points they land on play (OFF SET late
     auto written = p; // the message thread writes them before the first one plays
     for (const auto& hit : rec)
     {
-        CHECK(hit.offset24 == 0);
+        CHECK(hit.offset48 == 0);
         written.cells[0][static_cast<std::size_t>(hit.step)].trig = model::Trig::Full;
     }
     CHECK(rec[0].step == 8);
     CHECK(rec[2].step == 10);
     r.setPattern(0, 0, written);
-    r.runUntilPpq(3.6); // the loop (16 × 1/32 = 2 quarters) plays them from 3.0 + 0.25
+    r.runUntilPpq(3.6); // the loop (16 × 1/32 = 2 quarters) plays them from 3.0 + 0.25 × 47/48
     std::vector<std::int64_t> seqOns;
     for (const auto& h : r.of(NoteKind::On, 0))
         if (h.e.source == NoteSource::Sequencer)
             seqOns.push_back(h.frame);
-    CHECK(seqOns == framesAt({3.25, 3.375, 3.5}));
+    constexpr double d = 0.25 / 48; // the 1/48 of a 1/16 that +47 falls short of a whole one
+    CHECK(seqOns == framesAt({3.25 - d, 3.375 - d, 3.5 - d}));
 }
 
 TEST_CASE("poly: two hits on one waiting point keep one place, so the earlier points still sound once",
@@ -281,7 +283,7 @@ TEST_CASE("poly: two hits on one waiting point keep one place, so the earlier po
     auto p = pattern(16, 0, {}); // lint-ok: steps
     p.loops.rate[0] = model::TrackRate::ThirtySecond;
     r.setPattern(0, 0, p);
-    r.seq.setTrackOffset(0, 0, 24);
+    r.seq.setTrackOffset(0, 0, 47);
     r.seq.setRecordArmed(true);
     r.seq.setRecordQuantize(model::QuantizeUnit::Step);
     r.clock.play();
@@ -310,7 +312,8 @@ TEST_CASE("poly: two hits on one waiting point keep one place, so the earlier po
     for (const auto& h : r.of(NoteKind::On, 0))
         if (h.e.source == NoteSource::Sequencer)
             seqOns.push_back(h.frame);
-    CHECK(seqOns == framesAt({3.25, 3.375, 3.5}));
+    constexpr double d = 0.25 / 48; // the 1/48 of a 1/16 that +47 falls short of a whole one
+    CHECK(seqOns == framesAt({3.25 - d, 3.375 - d, 3.5 - d}));
 }
 
 TEST_CASE("poly: a 1-step pattern with RESET PATTERN plays a 1/4 track at every pass, whatever the SWING", "[seq][poly]")
@@ -389,6 +392,25 @@ TEST_CASE("poly: PAD STARTS SEQ keeps a MIDI key's origin and held length on an 
     REQUIRE(len.size() == 1);
     CHECK(len[0].step == 8);
     CHECK(len[0].amount == Catch::Approx(3.0).margin(0.1));
+}
+
+TEST_CASE("poly: a track's own grid rolls STEP PROBABILITY where it always did (OFF SET's unit does not move it)",
+          "[seq][poly][chance]")
+{
+    // Pinned: which of 32 points at 1/8 play at 50 % (scene 1, track 1). Each roll hashes its point's place since the
+    // start in 1/24 of a 1/16, so projects keep their rolls now that OFF SET counts 1/48.
+    auto p = pattern(16, 0, {0, 1, 2, 3}); // lint-ok: steps
+    p.loops.length[0] = 4;
+    p.loops.rate[0] = model::TrackRate::Eighth;
+    Rig r;
+    r.setPattern(0, 0, p);
+    r.seq.setTrackProbability(0, 0, 50);
+    r.clock.play();
+    r.runUntilPpq(16.0 - 0.1);
+    std::uint32_t played = 0;
+    for (const auto f : onFrames(r, 0))
+        played |= 1u << std::lround(static_cast<double>(f) / static_cast<double>(frameOf(0.5)));
+    CHECK(played == 0x58266f39u); // 16 of the 32
 }
 
 TEST_CASE("poly: STEP PROBABILITY, MIDI FX OFF and MIDI FX SHIFT reach a track's own grid", "[seq][poly][chance]")

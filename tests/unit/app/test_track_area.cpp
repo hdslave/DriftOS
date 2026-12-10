@@ -111,7 +111,7 @@ TEST_CASE("track area: SEQUENCE view and commands edit the current pattern", "[a
     CHECK(v->length == 16);
     CHECK(v->cells[0].kind == gui::StepKind::Full);
     CHECK(v->cells[1].kind == gui::StepKind::Half);
-    CHECK(v->cells[1].offset24 == 5);
+    CHECK(v->cells[1].offset48 == 5);
     CHECK(v->cells[2].locked);
     CHECK(v->cells[2].retrigCount == 4);
     CHECK(v->playStep == 0);

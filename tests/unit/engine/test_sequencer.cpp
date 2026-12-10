@@ -128,32 +128,32 @@ TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by 
     CHECK(r.seq.swing() == 0.0f);
 }
 
-TEST_CASE("seq.timing: OFF SET −24/24 on step 1 fires at the end of the previous pass, never before the first",
+TEST_CASE("seq.timing: OFF SET −47/48 on step 1 fires at the end of the previous pass, never before the first",
           "[seq]")
 {
     Rig r;
     auto p = pattern(8, 1, {0});
-    p.setLock({.step = 0, .track = 1, .slot = model::LockSlot::Offset, .value = -24.0});
+    p.setLock({.step = 0, .track = 1, .slot = model::LockSlot::Offset, .value = -47.0});
     r.setPattern(0, 0, p);
     r.clock.play();
     r.runUntilPpq(6.0 + 0.01); // 3 passes of 2 quarters
     const auto ons = r.of(NoteKind::On, 1);
-    REQUIRE(ons.size() == 3); // the first pass's step 1 would be at −0.25: nothing fires
-    CHECK(ons[0].frame == frameOf(2.0 - 0.25));
-    CHECK(ons[1].frame == frameOf(4.0 - 0.25));
-    CHECK(ons[2].frame == frameOf(6.0 - 0.25));
+    REQUIRE(ons.size() == 3); // the first pass's step 1 would be at −0.25 × 47/48: nothing fires
+    CHECK(ons[0].frame == frameOf(2.0 - 0.25 * 47 / 48));
+    CHECK(ons[1].frame == frameOf(4.0 - 0.25 * 47 / 48));
+    CHECK(ons[2].frame == frameOf(6.0 - 0.25 * 47 / 48));
     // The track's OFF SET applies to steps without their own; a cell's micro timing is its own.
     Rig t;
     auto q = pattern(16, 2, {4, 8}); // lint-ok: steps
-    q.cells[2][8].offset = 12;
+    q.cells[2][8].offset = 25; // 1/48 step a unit: odd values play between the 1/24 ticks
     t.setPattern(0, 0, q);
-    t.seq.setTrackOffset(0, 2, 6);
+    t.seq.setTrackOffset(0, 2, 7);
     t.clock.play();
     t.runUntilPpq(3.0);
     const auto ons2 = t.of(NoteKind::On, 2);
     REQUIRE(ons2.size() == 2);
-    CHECK(ons2[0].frame == frameOf(1.0 + 0.25 * 6 / 24));
-    CHECK(ons2[1].frame == frameOf(2.0 + 0.25 * 12 / 24));
+    CHECK(ons2[0].frame == frameOf(1.0 + 0.25 * 7 / 48));
+    CHECK(ons2[1].frame == frameOf(2.0 + 0.25 * 25 / 48));
 }
 
 TEST_CASE("seq.timing: an 8-step pattern wraps after 8 steps; STOP rewinds to step 1", "[seq]")
@@ -278,7 +278,7 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     REQUIRE(rec.size() == 1);
     CHECK(rec[0].track == 0);
     CHECK(rec[0].step == 4);
-    CHECK(rec[0].offset24 == 0);
+    CHECK(rec[0].offset48 == 0);
     CHECK(rec[0].value == 90);
     CHECK_FALSE(rec[0].pitched);
     CHECK(r.seq.recordedThisPass(0)[4]);
@@ -298,7 +298,7 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     REQUIRE(rec.size() == 1);
     const double pos = (r.clock.ppqAt(r.clock.block - 1) - 4.0) / 0.25;
     CHECK(rec[0].step == static_cast<int>(std::floor(pos + 0.5)));
-    CHECK(rec[0].offset24 == static_cast<int>(std::lround((pos - rec[0].step) * 24)));
+    CHECK(rec[0].offset48 == static_cast<int>(std::lround((pos - rec[0].step) * 48)));
     r.seq.setRecordArmed(false);
     r.events.events.clear();
     r.step({{.pad = 1, .track = 1, .velocity = 80}});
@@ -307,24 +307,27 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
 
 TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
 {
-    using engine::seq::gridIn24ths;
+    using engine::seq::gridIn48ths;
     using engine::seq::quantizeHit;
     using model::QuantizeUnit;
-    CHECK(gridIn24ths(QuantizeUnit::Off, 16) == 1);    // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Step, 16) == 24);  // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Beat, 16) == 96);  // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Bar, 16) == 384);  // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Pattern, 12) == 288);
-    auto q = quantizeHit(5.4, 16, 24, 0.0); // lint-ok: length
-    CHECK((q.step == 5 && q.offset24 == 0 && ! q.wrapped));
-    q = quantizeHit(5.4, 16, 96, 0.0); // BEAT: step 5 → step 4 (beat 2) // lint-ok: length
-    CHECK((q.step == 4 && q.offset24 == 0));
-    q = quantizeHit(15.7, 16, 24, 0.0); // the next pass's step 1 // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Off, 16) == 1);    // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Step, 16) == 48);  // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Beat, 16) == 192); // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Bar, 16) == 768);  // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Pattern, 12) == 576);
+    auto q = quantizeHit(5.4, 16, 48, 0.0); // lint-ok: length
+    CHECK((q.step == 5 && q.offset48 == 0 && ! q.wrapped));
+    q = quantizeHit(5.4, 16, 192, 0.0); // BEAT: step 5 → step 4 (beat 2) // lint-ok: length
+    CHECK((q.step == 4 && q.offset48 == 0));
+    q = quantizeHit(15.7, 16, 48, 0.0); // the next pass's step 1 // lint-ok: length
     CHECK((q.step == 0 && q.wrapped));
-    q = quantizeHit(5.4, 16, 16, 0.0); // v1's 1/16T grid still works: 5.4 steps → 5 + 8/24 // lint-ok: length
-    CHECK((q.step == 5 && q.offset24 == 8));
+    q = quantizeHit(5.4, 16, 32, 0.0); // v1's 1/16T grid still works: 5.4 steps → 5 + 16/48 // lint-ok: length
+    CHECK((q.step == 5 && q.offset48 == 16));
     q = quantizeHit(3.3, 8, 1, 0.5); // OFF on a swung step: compensated
-    CHECK((q.step == 3 && q.offset24 == static_cast<int>(std::lround((3.3 - 3 - 0.5) * 24))));
+    CHECK((q.step == 3 && q.offset48 == static_cast<int>(std::lround((3.3 - 3 - 0.5) * 48))));
+    CHECK(q.offset48 == -10); // 1/48 step a unit
+    q = quantizeHit(4.6, 8, 1, 0.75); // OFF, the full swing: 1.15 steps before step 6, at most 47/48 // lint-ok: length
+    CHECK((q.step == 5 && q.offset48 == -47));
 }
 
 TEST_CASE("seq.record: ERASE held removes the track's triggers as the playhead passes", "[seq][record]")
@@ -509,7 +512,7 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     p.cells[2][6].retrig = 3;
     p.cells[2][7].trig = model::Trig::Full;
     p.cells[2][7].offset = 5;
-    p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Offset, .value = -30.0}); // the lock wins, clamped
+    p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Offset, .value = -60.0}); // the lock wins, clamped
     p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::RetriggerSpeed, .value = 4.0});
     p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Volume, .value = 90.0, .change = model::LockChange::Hold});
     p.setLock({.step = 9, .track = 1, .slot = model::LockSlot::Pitch, .value = -3.0});
@@ -529,7 +532,7 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     CHECK(d->cells[6][2].retrigCount == 3);
     const auto& c = d->cells[7][2];
     CHECK(c.ownOffset());
-    CHECK(c.offset24 == -24);
+    CHECK(c.offset48 == -47);
     CHECK(c.retrigSpeed == 5);
     REQUIRE(d->locks.size() == 2);
     const auto* l = d->lockOf(c);

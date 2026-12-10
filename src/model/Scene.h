@@ -50,6 +50,10 @@ struct Scene
     // Only in a saved scene of a project imported before importer 12: its VOLUME and SEND AMOUNT locks are already as
     // the unit reads them (store::saveBundle writes it, store::openBundle reads it and clears it).
     bool stockMixerLocks = false;
+    // Only in a saved scene that holds an OFF SET: its OFF SET values (the tracks', the cells' micro timing, the locks)
+    // count 1/48 step. Earlier builds counted 1/24 step, and opening a scene saved without it converts them
+    // (store::saveBundle writes it, store::openBundle reads it and clears it).
+    bool stockOffsets = false;
     Unknown unknown {};
     friend bool operator== (const Scene&, const Scene&) = default;
 };

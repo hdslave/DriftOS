@@ -18,7 +18,7 @@ struct StepCell // 4 bytes: 16 × 128 cells × 16 patterns × 16 scenes = 2 MiB 
 {
     Trig trig = Trig::Off;
     std::uint8_t velocity = 127; // 1–127
-    std::int8_t offset = 0;      // micro timing, 1/24 step units (−23…+23)
+    std::int8_t offset = 0;      // micro timing, 1/48 step units (−47…+47, model::musictime::kMaxOffset)
     std::uint8_t retrig = 0;     // per-step retrigger count (0 = off)
     bool empty() const noexcept { return trig == Trig::Off; }
     friend bool operator== (const StepCell&, const StepCell&) = default;

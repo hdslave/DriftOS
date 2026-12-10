@@ -19,7 +19,7 @@ namespace domain
 {
 namespace
 {
-constexpr int kMaxOffset = 23; // StepCell::offset: −23…+23 of 1/24 step
+constexpr int kMaxOffset = model::musictime::kMaxOffset; // StepCell::offset: −47…+47 of 1/48 step
 constexpr double kMaxPitch = 24.0;
 constexpr double kLengthStep = 0.25; // MIDI LENGTH resolution and minimum, steps
 constexpr double kMaxLength = 64.0;  // MIDI LENGTH maximum, steps
@@ -179,7 +179,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     model::StepCell cell;
     cell.trig = model::Trig::Full;
     cell.velocity = static_cast<std::uint8_t>(std::clamp<int>(e.value, 1, 127)); // lint-ok: the MIDI velocity range
-    cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset24, -kMaxOffset, kMaxOffset));
+    cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset));
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
     if (padNote)
     {
@@ -258,7 +258,7 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
 
     model::StepCell cell;
     if (fresh)
-        cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset24, -kMaxOffset, kMaxOffset)); // the first key's
+        cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset)); // the first key's
     else
         cell = sc.patterns[static_cast<std::size_t>(pattern)]
                    .cells[static_cast<std::size_t>(t.value())][static_cast<std::size_t>(step)];

@@ -71,7 +71,7 @@ struct SequencePart
             auto& v = view.cells[static_cast<std::size_t>(s)];
             v = {};
             v.kind = kindOf(c.trig);
-            v.offset24 = c.offset;
+            v.offset48 = c.offset;
             v.retrigCount = c.retrig > 0 ? c.retrig : seq.retriggerCount;
             v.retrigSpeed = seq.retriggerSpeed;
         }
@@ -82,7 +82,7 @@ struct SequencePart
             auto& v = view.cells[l.step & (base::kStepsPerPattern - 1)];
             v.locked = true;
             if (l.slot == model::LockSlot::Offset)
-                v.offset24 = static_cast<int>(std::lround(l.value));
+                v.offset48 = static_cast<int>(std::lround(l.value));
             else if (l.slot == model::LockSlot::RetriggerCount)
                 v.retrigCount = static_cast<int>(std::lround(l.value));
             else if (l.slot == model::LockSlot::RetriggerSpeed)

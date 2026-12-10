@@ -25,7 +25,10 @@ inline constexpr int kStockSequencerImporterVersion = 11;
 // A SAMPLE track's slot 13 is VOLUME and 15 SEND AMOUNT. Earlier importers read the two the other way round: opening
 // a bundle they made converts its scenes (store::openBundle, which keeps this number as kStockMixerLockImporter).
 inline constexpr int kStockMixerLockImporterVersion = 12;
-inline constexpr int kImporterVersion = kStockMixerLockImporterVersion;
+// OFF SET (the track's and the OFFSET lock in word 10) as the unit counts it, 1/48 step. Earlier importers halved it
+// toward zero into 1/24 step (StockOffsetLayout::Halved); store::openBundle doubles what they wrote.
+inline constexpr int kStockOffsetImporterVersion = 13;
+inline constexpr int kImporterVersion = kStockOffsetImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -35,14 +38,16 @@ using SampleResolver = std::function<std::optional<model::SampleRef>(const std::
 enum class StockLfoLayout { Stock, Legacy };
 enum class StockSequencerLayout { Stock, Legacy };
 enum class StockMixerLockLayout { Stock, Legacy }; // Legacy: SAMPLE track slot 13 SEND AMOUNT, 15 VOLUME
+enum class StockOffsetLayout { Stock, Halved };    // Halved: OFF SET in 1/24 step, as importers before 13 read it
 
-// Legacy readings are used to verify and restore sidecars written by earlier releases (the mixer one only verifies:
-// a restored project keeps the unit's VOLUME and SEND AMOUNT).
+// Legacy readings are used to verify and restore sidecars written by earlier releases (the mixer and offset ones only
+// verify: a restored project keeps the unit's VOLUME and SEND AMOUNT, and OFF SET in 1/48 step).
 struct StockProjectLayout
 {
     StockLfoLayout lfo = StockLfoLayout::Stock;
     StockSequencerLayout sequencer = StockSequencerLayout::Stock;
     StockMixerLockLayout mixer = StockMixerLockLayout::Stock;
+    StockOffsetLayout offsets = StockOffsetLayout::Stock;
 };
 
 struct ImportOptions
@@ -73,7 +78,7 @@ enum class LockCodec : std::uint8_t
     LegacyFlag,     // the LOOP word in older hdslaveOS exports
     Fx,             // value22 / 2^21−1, 0–1
     QuarterSteps,   // value22 / 4 steps (MIDI LENGTH, as MidiNoteData.length)
-    Offset,         // stock 1/48 step → native 1/24 step, toward zero
+    Offset,         // 1/48 step, as the unit and the native model count it
     RetrigSpeed,    // stock 0–8 rate → native 0–5 rate
     MidiVelocity,   // MIDI VELOCITY lock, 0 (OFF) to 127
 };

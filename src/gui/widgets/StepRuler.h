@@ -17,10 +17,10 @@ public:
     static constexpr float kX0 = 64, kW = 1152, kBase = 440, kTop = 376;
     // RETRIGGER SPD values as a fraction of a step (enumerations.md: 1/8, 1/6, 1/4, 1/3, 1/2, 1 step).
     static constexpr float kRetrigSteps[] = {1.0f / 8, 1.0f / 6, 1.0f / 4, 1.0f / 3, 1.0f / 2, 1.0f};
-    // x of a trigger mark of step n (1–16) at `offset24`.
-    static constexpr float markX(int n1, int offset24) noexcept
+    // x of a trigger mark of step n (1–16) at `offset48`.
+    static constexpr float markX(int n1, int offset48) noexcept
     {
-        return kX0 + StepGrid::kPitch * (static_cast<float>(n1 - 1) + static_cast<float>(offset24) / 24.0f) + 4;
+        return kX0 + StepGrid::kPitch * (static_cast<float>(n1 - 1) + static_cast<float>(offset48) / 48.0f) + 4;
     }
 
     explicit StepRuler(const StepGridModel* model = nullptr) noexcept : model_(model) {}

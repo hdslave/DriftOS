@@ -4,6 +4,7 @@
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
 #include "base/os/Thread.h"
+#include "model/MusicTime.h"
 #include "services/store/AtomicWriter.h"
 
 #include <algorithm>
@@ -24,6 +25,7 @@ constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
 constexpr int kScenesTag = 3; // Project::scenes in fields.def
 constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
+constexpr int kStockOffsetsTag = 17;    // Scene::stockOffsets in fields.def
 constexpr std::array kAssetFolders {"samples", "source"};
 
 struct ChunkEntry
@@ -151,6 +153,68 @@ std::string sceneChunkName(int scene)
     return name;
 }
 
+namespace
+{
+constexpr std::string_view kOffsetKey = "seq.offset"; // OFF SET's key (params/catalogue.def), for its motion lanes
+} // namespace
+
+bool holdsOffsets(const model::Scene& scene) noexcept
+{
+    const auto offset = [](const model::StepCell& cell) { return cell.offset != 0; };
+    const auto trackOffset = [](const model::Track& t) {
+        return t.seq.offset != 0 || std::any_of(t.motion.begin(), t.motion.end(), [](const model::MotionLane& l) {
+                   return l.param == kOffsetKey && ! l.points.empty();
+               });
+    };
+    return std::any_of(scene.tracks.begin(), scene.tracks.end(), trackOffset) ||
+           std::any_of(scene.patterns.begin(), scene.patterns.end(), [&](const model::Pattern& pattern) {
+               return std::any_of(pattern.locks.begin(), pattern.locks.end(),
+                                  [](const model::StepLock& l) { return l.slot == model::LockSlot::Offset; }) ||
+                      std::any_of(pattern.cells.begin(), pattern.cells.end(), [&](const auto& track) {
+                          return std::any_of(track.begin(), track.end(), offset);
+                      });
+           });
+}
+
+bool convertOffsetsFrom24ths(model::Scene& scene) noexcept
+{
+    using model::musictime::offsetFrom24ths;
+    bool any = false;
+    for (auto& track : scene.tracks)
+    {
+        if (track.seq.offset != 0)
+        {
+            track.seq.offset = static_cast<int>(offsetFrom24ths(track.seq.offset));
+            any = true;
+        }
+        for (auto& lane : track.motion)
+            if (lane.param == kOffsetKey)
+                for (auto& point : lane.points)
+                    if (point.value != 0.0)
+                    {
+                        point.value = offsetFrom24ths(point.value);
+                        any = true;
+                    }
+    }
+    for (auto& pattern : scene.patterns)
+    {
+        for (auto& lock : pattern.locks)
+            if (lock.slot == model::LockSlot::Offset && lock.value != 0.0)
+            {
+                lock.value = offsetFrom24ths(lock.value);
+                any = true;
+            }
+        for (auto& track : pattern.cells)
+            for (auto& cell : track)
+                if (cell.offset != 0)
+                {
+                    cell.offset = static_cast<std::int8_t>(offsetFrom24ths(cell.offset));
+                    any = true;
+                }
+    }
+    return any;
+}
+
 bool importedBeforeStockMixerLocks(const model::Project& project) noexcept
 {
     return project.origin.format == "sp16-prj" && project.origin.importer < kStockMixerLockImporter;
@@ -220,12 +284,18 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             // to it later (they keep the field through their saves) is not converted. An empty scene stays its
             // default size (the project list counts scenes by size) and has nothing to convert.
             const bool marked = importedBeforeStockMixerLocks(project) && holdsSteps(scene);
+            // A scene with an OFF SET says it counts 1/48 step, so the next open does not convert it again. A scene
+            // without one keeps its size and has nothing to convert.
+            const bool offsets = holdsOffsets(scene);
             auto value = toCbor(scene); // the field itself, not a copy of the scene (a save thread's stack is small)
             std::erase_if(value.map(), [](const auto& field) {
-                return field.first.isInt() && field.first.asInt() == kStockMixerLocksTag;
+                return field.first.isInt() &&
+                       (field.first.asInt() == kStockMixerLocksTag || field.first.asInt() == kStockOffsetsTag);
             });
             if (marked)
                 value.set(kStockMixerLocksTag, cbor::Value(true));
+            if (offsets)
+                value.set(kStockOffsetsTag, cbor::Value(true));
             chunks.push_back({sceneChunkName(s), extended ? kSceneSchema : 1, cbor::encode(value)});
         }
 
@@ -408,6 +478,11 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         if (older && ! scene.stockMixerLocks)
             swapStockMixerLocks(scene, scene);
         scene.stockMixerLocks = false;
+        // An earlier build's OFF SET values, in 1/24 step: a scene saved without the mark converts at every open
+        // until this build saves it.
+        if (! scene.stockOffsets)
+            convertOffsetsFrom24ths(scene);
+        scene.stockOffsets = false;
     }
     return out;
 }

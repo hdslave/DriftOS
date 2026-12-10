@@ -297,7 +297,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
 
     auto data = store::toCbor(*extras);
     if (layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
-        layout.mixer == StockMixerLockLayout::Stock && stockTiming && data.asMap().empty())
+        layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock && stockTiming &&
+        data.asMap().empty())
         return Bytes {};
     auto read = importTree(stock, {.layout = layout});
     if (! read)
@@ -323,6 +324,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         value.set("stockSequencerLayout", cbor::Value(true));
     if (layout.mixer == StockMixerLockLayout::Stock)
         value.set("stockMixerLockLayout", cbor::Value(true));
+    if (layout.offsets == StockOffsetLayout::Stock)
+        value.set("stockOffsetUnits", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
@@ -361,6 +364,7 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
         flag("stockLfoLayout") ? StockLfoLayout::Stock : StockLfoLayout::Legacy,
         flag("stockSequencerLayout") ? StockSequencerLayout::Stock : StockSequencerLayout::Legacy,
         flag("stockMixerLockLayout") ? StockMixerLockLayout::Stock : StockMixerLockLayout::Legacy,
+        flag("stockOffsetUnits") ? StockOffsetLayout::Stock : StockOffsetLayout::Halved,
     };
     auto read = importTree(stock, {.layout = layout});
     if (! read)
@@ -380,8 +384,21 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
     store::fromCbor(*data, *extras, report);
     if (! report.warnings.empty())
         return Outcome::failure("The stock project sidecar has invalid settings");
+    // A sidecar written before 13 is checked against that importer's halved OFF SET, but the project keeps 1/48 step,
+    // as a new import reads it (an earlier release's 1/24-step export values doubled); a rebased sidecar says Stock.
     if (layout.lfo == StockLfoLayout::Legacy || layout.sequencer == StockSequencerLayout::Legacy)
-        restoreLegacyLocks(*read.value().project, project, layout);
+    {
+        std::unique_ptr<model::Project> reread; // the same reading with OFF SET in 1/48 step
+        if (layout.offsets == StockOffsetLayout::Halved)
+        {
+            auto r = importTree(stock, {.layout = {layout.lfo, layout.sequencer, layout.mixer}});
+            if (! r)
+                return r.error();
+            reread = std::move(r.value().project);
+        }
+        restoreLegacyLocks(reread ? *reread : *read.value().project, project, layout);
+    }
+    layout.offsets = StockOffsetLayout::Stock;
     // An earlier release's sidecar is checked against its reading of slots 13 and 15, but the project keeps the unit's
     // (VOLUME, SEND AMOUNT), as an older import does when it opens (store::openBundle): the end modes the sidecar keeps
     // for those locks move with them (its tracks' types are the stock file's), and a rebased sidecar says Stock.

@@ -86,7 +86,7 @@ TEST_CASE("scene.image: built from the model", "[engine][scene]")
     CHECK(im->tracks[4].chokeGroup == 0);
     CHECK(im->tracks[5].chokeGroup == 1);
     CHECK(im->tracks[5].retrig.count == 6);
-    CHECK(im->tracks[0].offset24 == -4);
+    CHECK(im->tracks[0].offset48 == -4);
     CHECK(im->tracks[0].transpose == 2);
     CHECK(im->tracks[0].probability == 100);
     CHECK(im->tracks[6].probability == 70);

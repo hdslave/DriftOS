@@ -278,7 +278,8 @@ model::Scene savedScene(const fs::path& bundle, int scene)
     return out;
 }
 
-// The bundle as a build before importer 12 wrote it: no scene says it holds the unit's reading.
+// The bundle as a build before importer 12 wrote it: no scene says it holds the unit's reading (or OFF SET in 1/48
+// step).
 void asOlderBuild(const fs::path& bundle)
 {
     auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
@@ -292,6 +293,7 @@ void asOlderBuild(const fs::path& bundle)
                     {
                         auto scene = savedScene(bundle, s);
                         scene.stockMixerLocks = false;
+                        scene.stockOffsets = false;
                         const auto out = cbor::encode(toCbor(scene));
                         REQUIRE(base::os::writeFileSynced((bundle / sceneChunkName(s)).string(), out).ok());
                         c.set(3, static_cast<unsigned long long>(out.size()));
@@ -394,6 +396,87 @@ TEST_CASE("bundle: an older stock import's scenes open with VOLUME and SEND AMOU
         CHECK(*same.value().project == *p);
     }
     CHECK(readText(bundle / "scene-10.cbor") == readText(native / "scene-10.cbor"));
+}
+
+TEST_CASE("bundle: an earlier build's OFF SET in 1/24 step opens in 1/48 step, once", "[services][bundle][offset]")
+{
+    using model::LockSlot;
+    const auto dir = scratch("offsets");
+    const auto bundle = dir / "Song.sixteen";
+    // As an earlier build saved them, in 1/24 step: a track's OFF SET, a cell's micro timing and OFF SET locks (the
+    // ends, ±24, a whole step, and between); scene 3 holds only a note.
+    auto older = model::newProject();
+    for (const int s : {0, 1})
+    {
+        auto& scene = older->scenes[static_cast<std::size_t>(s)];
+        scene.tracks[2].seq.offset = -5;
+        scene.tracks[3].seq.offset = 24;
+        auto& pattern = scene.patterns[4];
+        pattern.cells[1][3].trig = model::Trig::Full;
+        pattern.cells[1][3].offset = 23;
+        pattern.cells[1][5].offset = -24;
+        pattern.setLock({7, 1, LockSlot::Offset, -24.0});
+        pattern.setLock({8, 1, LockSlot::Offset, 11.0});
+        pattern.setLock({9, 1, LockSlot::Offset, 0.0});
+        pattern.setLock({9, 1, LockSlot::Volume, 24.0}); // not an OFF SET: kept
+        scene.tracks[5].motion.push_back({.param = "seq.offset", .pattern = 4, .points = {{0.0, -24.0}, {2.0, 5.0}}});
+        scene.tracks[5].motion.push_back({.param = "track.volume", .pattern = 4, .points = {{0.0, 12.0}}}); // kept
+    }
+    older->scenes[6].tracks[0].motion.push_back({.param = "seq.offset", .pattern = 0, .points = {{1.0, 3.0}}});
+    older->scenes[2].patterns[0].cells[0][0].trig = model::Trig::Full;
+    auto expected = model::newProject();
+    *expected = *older;
+    for (const int s : {0, 1})
+    {
+        auto& scene = expected->scenes[static_cast<std::size_t>(s)];
+        scene.tracks[2].seq.offset = -10;
+        scene.tracks[3].seq.offset = 47; // a whole step is more than ±47 reaches
+        auto& pattern = scene.patterns[4];
+        pattern.cells[1][3].offset = 46;
+        pattern.cells[1][5].offset = -47;
+        pattern.setLock({7, 1, LockSlot::Offset, -47.0});
+        pattern.setLock({8, 1, LockSlot::Offset, 22.0});
+        scene.tracks[5].motion[0].points = {{0.0, -47.0}, {2.0, 10.0}};
+    }
+    expected->scenes[6].tracks[0].motion[0].points = {{1.0, 6.0}}; // a scene holding only an OFFSET lane
+
+    REQUIRE(saveBundle(*older, bundle).ok());
+    asOlderBuild(bundle);
+    REQUIRE_FALSE(savedScene(bundle, 0).stockOffsets);
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK(opened.value().report.warnings.empty());
+    CHECK(*opened.value().project == *expected);
+
+    // A scene saved since says so and does not convert again; one not saved does (at every open until saved). A scene
+    // without an OFF SET is not marked: it keeps its size.
+    Dirty dirty = Dirty::none();
+    dirty.scenes.set(0);
+    dirty.scenes.set(2);
+    REQUIRE(saveBundle(*opened.value().project, bundle, {.dirty = dirty}).ok());
+    CHECK(savedScene(bundle, 0).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 1).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 2).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 6).stockOffsets); // not saved since
+    auto again = openBundle(bundle);
+    REQUIRE(again.ok());
+    CHECK(*again.value().project == *expected);
+    REQUIRE(saveBundle(*again.value().project, bundle).ok());
+    CHECK(savedScene(bundle, 1).stockOffsets);
+    CHECK(savedScene(bundle, 6).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 9).stockOffsets);
+    CHECK(*openBundle(bundle).value().project == *expected);
+
+    // This build's own values are not converted, the furthest included.
+    auto native = model::newProject();
+    native->scenes[0].tracks[0].seq.offset = -47;
+    native->scenes[0].patterns[0].setLock({0, 0, LockSlot::Offset, 47.0});
+    native->scenes[0].patterns[0].cells[0][0].offset = 1;
+    const auto own = dir / "Own.sixteen";
+    REQUIRE(saveBundle(*native, own).ok());
+    CHECK(savedScene(own, 0).stockOffsets);
+    CHECK(*openBundle(own).value().project == *native);
+    CHECK(readText(bundle / "scene-10.cbor") == readText(own / "scene-10.cbor"));
 }
 
 TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[services][bundle]")

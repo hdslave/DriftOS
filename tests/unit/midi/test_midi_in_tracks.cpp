@@ -502,9 +502,9 @@ TEST_CASE("recording: MIDI IN keys on a MIDI track are recorded with their pitch
         CHECK(hits[i].value == vels[i]);
         CHECK(hits[i].step == 4);
         if (quantize)
-            CHECK(hits[i].offset24 == 0);
+            CHECK(hits[i].offset48 == 0);
         else
-            CHECK((hits[i].offset24 >= 6 && hits[i].offset24 <= 9)); // 0.3 step + the input's frame
+            CHECK((hits[i].offset48 >= 12 && hits[i].offset48 <= 18)); // 0.3 step + the input's frame
     }
     auto lengths = r.events(EngineEvent::Kind::RecordedLength);
     REQUIRE(lengths.size() == 3);

@@ -3,6 +3,7 @@
 #include "base/Limits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -233,7 +234,9 @@ void insertChord(model::Pattern& pattern, int track, int step, int absoluteStep,
     const auto s = static_cast<std::uint8_t>(step);
     const auto t = static_cast<std::uint8_t>(track);
     const double scaled = static_cast<double>(root.start) * kMidiStepsPerBeat / static_cast<double>(ppqn);
-    const int offset = std::clamp(static_cast<int>(std::lround((scaled - absoluteStep) * 24.0)), -23, 23);
+    using model::musictime::kMaxOffset, model::musictime::kOffsetsPerStep;
+    const int offset = std::clamp(static_cast<int>(std::lround((scaled - absoluteStep) * kOffsetsPerStep)), -kMaxOffset,
+                                  kMaxOffset);
     pattern.cells[t][s] = {model::Trig::Full, static_cast<std::uint8_t>(root.velocity), static_cast<std::int8_t>(offset), 0};
     if (midi)
     {

@@ -41,7 +41,7 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const auto& c = m.cells[static_cast<std::size_t>(n - 1)];
         if (c.kind == StepKind::Empty)
             continue;
-        const float x = markX(n, c.offset24);
+        const float x = markX(n, c.offset48);
         const RectF mark{x - 1.5f, kBase - 64, 3, 60};
         if (c.kind == StepKind::Param)
             dl.stroke(mark, m.colour, 1);

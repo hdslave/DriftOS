@@ -2,6 +2,7 @@
 
 #include "engine/fx/FxModel.h"
 #include "engine/notes/TrackSettings.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/Scales.h"
 #include "params/Params.h"
@@ -112,7 +113,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);
     im.gateSteps = notes::isNoteTrack(t.type) ? static_cast<float>(t.midi.length) : 0.0f;
     im.midi = midi_rt::txTrackOf(t.midi);
-    im.offset24 = clampTo<std::int16_t>(t.seq.offset, -24, 24); // lint-ok: ±1 step in 1/24 (SEQ-005)
+    im.offset48 = clampTo<std::int16_t>(t.seq.offset, -model::musictime::kMaxOffset, model::musictime::kMaxOffset);
     for (int k = 0; k < model::kMidiFxSlots; ++k)
     {
         const auto& src = t.midiFx[static_cast<std::size_t>(k)];

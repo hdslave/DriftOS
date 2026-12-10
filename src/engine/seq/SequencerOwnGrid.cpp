@@ -27,7 +27,9 @@ constexpr int kMaxOwnPoints = 16;   // lint-ok: grid points per segment per bloc
 // and `early` ≤ two 1/16s = 0.5 quarter ahead, so a 1-step pattern's passes (0.25 quarter, RESET PATTERN) give
 // (1 + 0.5 + a block) / 0.25 → 7 boundaries, 8 segments.
 constexpr int kMaxOwnSegments = 8; // lint-ok: see above
-constexpr double kOffsetPpq = model::musictime::kQuartersPerStep / kOffsetsPerStep; // OFF SET unit: 1/24 of a 1/16
+constexpr double kOffsetPpq = model::musictime::kQuartersPerStep / kOffsetsPerStep; // OFF SET unit: 1/48 of a 1/16
+// STEP PROBABILITY's place unit: 1/24 of a 1/16, on which every RATE's points fall (the rolls do not follow OFF SET's).
+constexpr double kChancePpq = model::musictime::kQuartersPerStep / 24.0;
 
 long long ceilToLong(double x) noexcept { return static_cast<long long>(std::ceil(x)); }
 long long floorToLong(double x) noexcept { return static_cast<long long>(std::floor(x)); }
@@ -125,7 +127,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             const StepCell& c = pd.cells[static_cast<std::size_t>(s)][ti];
-            const int off = c.ownOffset() ? c.offset24 : offsets[ti];
+            const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
             double at = u + shift;
             const bool future = at >= hi;
@@ -176,7 +178,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto* locks = pd.lockOf(c);
             // STEP PROBABILITY: rolled on the grid point's place since the start, in 1/24 steps (every RATE's points
             // fall on whole ones), so each point of the track's own grid has its own roll.
-            if (! stepWins(w.scene, t, locks, gridAt, kOffsetPpq))
+            if (! stepWins(w.scene, t, locks, gridAt, kChancePpq))
             {
                 if (! future)
                     ++chanceSkipped_;
@@ -276,13 +278,12 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
     }
     const double gridAt = segOrigin + static_cast<double>(k) * g.step;
     const double swung = swungAt(segOrigin, k);
-    // PAD QUANTIZE OFF keeps the timing as the step's offset (1/24 of a 1/16 step, ±24); any grid snaps to the point.
-    int offset24 = 0;
+    // PAD QUANTIZE OFF keeps the timing as the step's offset (1/48 of a 1/16 step, ±47); any grid snaps to the point.
+    int offset48 = 0;
     if (unquantized)
-        offset24 = std::clamp(static_cast<int>(std::lround((hitPpq - swung) / kOffsetPpq)), -kOffsetsPerStep,
-                              kOffsetsPerStep);
+        offset48 = std::clamp(static_cast<int>(std::lround((hitPpq - swung) / kOffsetPpq)), -kMaxOffset, kMaxOffset);
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
-    const int off = offset24 != 0 ? offset24 : offsets[ti];
+    const int off = offset48 != 0 ? offset48 : offsets[ti];
     const double plays = swung + off * kOffsetPpq;
     if (current && plays > hitPpq + kEps && plays >= w.origin)
     {
@@ -312,7 +313,7 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
         }
     }
     const int step = g.stepOf(k);
-    push(EngineEvent::Kind::RecordedHit, track, step, velocity, offset24, origin, pitch, w.scene, w.pattern);
+    push(EngineEvent::Kind::RecordedHit, track, step, velocity, offset48, origin, pitch, w.scene, w.pattern);
     return step;
 }
 } // namespace engine::seq

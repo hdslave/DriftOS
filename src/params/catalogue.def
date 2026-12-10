@@ -140,8 +140,8 @@ APP_PARAM(SeqRetriggerSpeed, APP_ON(Track, SequencerSettings, retriggerSpeed, se
     .type = ParamType::Enum, .minValue = 0, .maxValue = 5, .defaultValue = 2, .enumLabels = kRetrigSpeedLabels, .flags = kLockable,
     .midiCc = 56, .scope = ParamScope::Track, .lockSlot = model::LockSlot::RetriggerSpeed)
 APP_PARAM(SeqOffset, APP_ON(Track, SequencerSettings, offset, seq.offset),
-    .key = "seq.offset", .label = "OFF SET", .shortLabel = "OFFSET", .group = "SEQUENCE", .type = ParamType::Integer,
-    .minValue = -24, .maxValue = 24, .flags = kLockable | kBipolar, .midiCc = 54, .scope = ParamScope::Track,
+    .key = "seq.offset", .label = "OFFSET", .shortLabel = "OFFSET", .group = "SEQUENCE", .type = ParamType::Integer,
+    .minValue = -47, .maxValue = 47, .flags = kLockable | kBipolar, .midiCc = 54, .scope = ParamScope::Track,
     .lockSlot = model::LockSlot::Offset)
 APP_PARAM(SeqShiftArea, APP_ON(Track, SequencerSettings, stepShiftArea, seq.stepShiftArea),
     .key = "seq.shiftArea", .label = "SHIFT AREA", .shortLabel = "SHIFTAR", .group = "SEQUENCE", .type = ParamType::Enum,

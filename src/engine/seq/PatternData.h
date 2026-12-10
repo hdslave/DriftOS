@@ -2,7 +2,7 @@
 // straight from model::Pattern (buildPattern; v1's PatternImage layer is gone, the engine reads model PODs), installed
 // with an ObjectSwap per scene × pattern, retired after ≥ 2 blocks. Readers: the sequencer (step 6), the ratchets.
 //
-// Cell timing and ratchets: `offset24` is the step's own offset — its OFF SET lock, else the cell's micro timing when
+// Cell timing and ratchets: `offset48` is the step's own offset — its OFF SET lock, else the cell's micro timing when
 // non-zero (kOwnOffset set) — otherwise the track's OFF SET applies (SEQ-005). `retrigCount` / `retrigSpeed` are the
 // RETRIGGER CNT lock (else the cell's count when non-zero) and the RETRIGGER SPD lock + 1; 0 = the track value.
 // Lock values are in the parameter's unit (frames, semitones, 0–127, enum index, steps), as float (SEQ-024).
@@ -33,7 +33,7 @@ struct StepCell // velocity 0 = empty step (SEQ-010)
 {
     std::uint8_t velocity = 0;
     notes::NoteKind kind = notes::NoteKind::On; // On (FULL) / Half / LockOnly (PARAM) (SEQ-011)
-    std::int8_t offset24 = 0;                   // −24…+24 = ±1 step in 1/24 (SEQ-005), valid with kOwnOffset
+    std::int8_t offset48 = 0;                   // −47…+47 in 1/48 step (SEQ-005), valid with kOwnOffset
     std::uint8_t flags = 0;
     std::uint8_t retrigCount = 0, retrigSpeed = 0; // 0 = the track's (speed stored + 1)
     std::uint16_t lockIndex = kNoLockIndex;        // into PatternData::locks

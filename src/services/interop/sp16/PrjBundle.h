@@ -70,8 +70,8 @@ struct Refreshed
 // After store::openBundle: re-import an unedited project imported by an older importer (`opened.project` is
 // replaced and the bundle saved). Samples keep the pool entries the first import found ("sp16:<url>" ids); the stock
 // disk is searched only for the others. A failed re-import or save leaves the project and the bundle as they were.
-// A project whose scenes openBundle converted to the unit's VOLUME and SEND AMOUNT no longer matches its import
-// state: it counts as edited.
+// A project whose scenes openBundle converted (to the unit's VOLUME and SEND AMOUNT, or OFF SET in 1/48 step) no
+// longer matches its import state: it counts as edited.
 Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bundle,
                                 const PrjBundleOptions& options = {});
 } // namespace services::interop::sp16

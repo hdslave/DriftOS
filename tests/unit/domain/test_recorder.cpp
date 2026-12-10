@@ -32,7 +32,7 @@ engine::EngineEvent hit(int track, int step, int velocity, int offset = 0)
     e.track = static_cast<std::uint8_t>(track);
     e.step = static_cast<std::uint8_t>(step);
     e.value = static_cast<std::int16_t>(velocity);
-    e.offset24 = static_cast<std::int8_t>(offset);
+    e.offset48 = static_cast<std::int8_t>(offset);
     return e;
 }
 
@@ -48,12 +48,12 @@ TEST_CASE("recorded hits and erased steps land in the pattern; a pass is one und
     edit::CommandBus bus;
     domain::Recorder rec(bus);
     domain::Performer perf(bus, nullptr);
-    CHECK(rec.onEvent(hit(2, 4, 90, 30), 1, 3));
+    CHECK(rec.onEvent(hit(2, 4, 90, 60), 1, 3));
     CHECK(rec.passOpen());
     CHECK(rec.onEvent(hit(2, 8, 0), 1, 3));
     CHECK(cell(bus, 1, 3, 2, 4).trig == model::Trig::Full);
     CHECK(cell(bus, 1, 3, 2, 4).velocity == 90);
-    CHECK(cell(bus, 1, 3, 2, 4).offset == 23); // clamped to the cell's range
+    CHECK(cell(bus, 1, 3, 2, 4).offset == 47); // clamped to the cell's range
     CHECK(cell(bus, 1, 3, 2, 8).velocity == 1);
     engine::EngineEvent erase;
     erase.kind = engine::EngineEvent::Kind::ErasedStep;

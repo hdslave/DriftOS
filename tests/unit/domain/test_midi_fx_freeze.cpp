@@ -1,7 +1,7 @@
 // domain::midifx::freezeToPattern: what a MIDI track's MIDI FX play, written into the next empty pattern as steps
 // (NOTE / NOTE2–4 / VELOCITY / LENGTH locks, offsets from the swung grid) with the track's MIDI FX OFF there; the
 // refusals; the period (passes) and the one-take case; one undo step. And the proof: the frozen pattern played dry
-// sends what the live chain sends from the source, note for note (time within half an OFFSET unit).
+// sends what the live chain sends from the source, note for note (time within one OFFSET unit, 1/48 step).
 #include "domain/MidiFxFreeze.h"
 
 #include "edit/CommandBus.h"
@@ -257,6 +257,42 @@ TEST_CASE("FREEZE TO PATTERN: the frozen pattern played dry = the live chain (EC
     CHECK(r.moved + r.dropped == 0);
     const double period = static_cast<double>(r.length);
     sameNotes(bus.project(), bus.project(), r.target, 4.0 * period, period);
+}
+
+TEST_CASE("FREEZE TO PATTERN: a note just before the loop's end stays there (the last step's +47) or on step 1",
+          "[domain][midi-fx][freeze]")
+{
+    // SHIFT −1 ms: 44 frames before step 1, within half an OFFSET unit (1/96 step, 57.4 frames): step 1, OFFSET 0.
+    // SHIFT −2 ms (88 frames) and step 1's OFFSET −1 (1/48 step, 115 frames): the last step, OFFSET +47.
+    struct Case
+    {
+        int ms, lock, step, offset;
+    };
+    for (const auto& k : {Case {-1, 0, 0, 0}, Case {-2, 0, 15, 47}, Case {0, -1, 15, 47}})
+    {
+        CAPTURE(k.ms, k.lock);
+        auto p = midiProject();
+        step(*p, 0, 100);
+        if (k.lock != 0)
+            p->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Offset, static_cast<double>(k.lock)});
+        if (k.ms != 0)
+            slot(*p, 0, fxp::Type::Shift, {{fxp::shift::Mode, 1}, {fxp::shift::Ms, k.ms}});
+        else
+            slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+        edit::CommandBus bus(std::make_unique<model::Project>(*p));
+        auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+        INFO(f.why);
+        REQUIRE(f.command);
+        const auto r = f.report;
+        bus.execute(std::move(f.command));
+        CHECK(r.notes == 1);
+        CHECK(r.moved + r.dropped == 0);
+        const auto& out = bus.project().scenes[0].patterns[static_cast<std::size_t>(r.target)];
+        const auto& cell = out.cells[0][static_cast<std::size_t>(k.step)];
+        CHECK(cell.trig == model::Trig::Full);
+        CHECK(cell.offset == k.offset);
+        sameNotes(bus.project(), bus.project(), r.target, 4.0 * 16, 16);
+    }
 }
 
 TEST_CASE("FREEZE TO PATTERN: ARP over passes takes the whole cycle; RANDOM takes one take of 64 steps",
