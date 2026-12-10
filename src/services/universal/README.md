@@ -32,7 +32,9 @@ changed. The log gets a one-line summary.
 A project the other app imported from a stock file gets its VOLUME and SEND AMOUNT step locks as the unit reads them,
 as this app's own older stock imports do (`store::openBundle`): freesp16 and LiveSP16 read the stock file's words 13
 and 15 the other way round, as this app's importers before version 12 did. A VOLUME or SEND AMOUNT lock added by hand
-in the other app trades places too. The report says in how many scenes they traded places.
+in the other app trades places too. The report says in how many scenes they traded places. OFFSET, which freesp16 and
+LiveSP16 count in 1/24 step, is doubled to this app's 1/48 by the same store rule as this app's own older projects; a
+whole step (±24) becomes ±47, the most OFFSET reaches here, with a note.
 
 SP-16 APP's extras add their notes to the stock import's report, from the `.prj` and from `<name>.prj.sp16x`. A note
 the second pass finds again is not repeated.
@@ -108,7 +110,8 @@ For each app with changes:
    other way round at their pins and stamp importer version 3. An app that starts reading them as the unit does needs
    `Scene::stockMixerLocks` set on its imports' scenes in `OpenAdapter::finish`, so the store leaves them as they are.
    `origin.importer` alone cannot tell which app imported the file: this app stamped 3–11 too, and a project can pass
-   from one app to another. Such a rule needs another sign of the importing app.
+   from one app to another. Such a rule needs another sign of the importing app. Their OFFSET unit
+   (`kOffsetsPerStep` in `src/engine/seq/Quantize.h`, 24 at their pins) is what makes the store's doubling right.
 2. Update the app's rules file: its header comment first, then the code. Something this app cannot hold becomes a
    `Lost` note. Something it can only hold approximately becomes an `Approx` note.
 3. Add a test to `tests/unit/universal/` that writes the new shape by hand and checks the conversion. Make sure it

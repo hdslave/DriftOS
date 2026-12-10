@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 
 namespace services::universal
@@ -231,6 +232,39 @@ void OpenAdapter::finish(model::Project& project)
                             std::to_string(project.origin.importer) +
                             ", read them the other way round; a lock added by hand moves too)");
     }
+
+    // OFFSET: the store reads each scene saved without Scene::stockOffsets as counting 1/24 step and doubles it to
+    // this app's 1/48 (openBundle, after this), as freesp16 and LiveSP16 count it at their pins (kOffsetsPerStep 24)
+    // and this app did before. A whole step (±24) becomes ±47, the most OFFSET reaches here: 1/48 step short.
+    int wholeSteps = 0;
+    const auto whole = [](double v) { return std::abs(v) >= 24.0; };
+    for (const auto& scene : project.scenes)
+    {
+        if (scene.stockOffsets)
+            continue;
+        for (const auto& track : scene.tracks)
+        {
+            wholeSteps += whole(track.seq.offset) ? 1 : 0;
+            for (const auto& lane : track.motion)
+                if (lane.param == "seq.offset")
+                    for (const auto& point : lane.points)
+                        wholeSteps += whole(point.value) ? 1 : 0;
+        }
+        for (const auto& pattern : scene.patterns)
+        {
+            for (const auto& lock : pattern.locks)
+                wholeSteps += lock.slot == model::LockSlot::Offset && whole(lock.value) ? 1 : 0;
+            for (const auto& cells : pattern.cells)
+                for (const auto& cell : cells)
+                    wholeSteps += whole(cell.offset) ? 1 : 0;
+        }
+    }
+    if (wholeSteps > 0)
+        report_.add(Severity::Approx, "PROJECT",
+                    "OFFSET: " + std::to_string(wholeSteps) +
+                        (wholeSteps == 1 ? " value of a whole step (±24 in 1/24 step) is"
+                                         : " values of a whole step (±24 in 1/24 step) are") +
+                        " ±47 in 1/48 step here, the most OFFSET reaches");
 }
 
 App OpenAdapter::chunkSource(int chunk) const noexcept

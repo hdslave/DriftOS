@@ -1121,6 +1121,85 @@ TEST_CASE("universal: another app's stock import gets the unit's VOLUME and SEND
                       "kept settings this app had saved before freesp16"));
 }
 
+TEST_CASE("universal: another app's OFFSET counts 1/48 step here", "[universal][offset]")
+{
+    // freesp16 and LiveSP16 count OFFSET in 1/24 step (their pins): the store doubles a scene saved without
+    // Scene::stockOffsets, as it does this app's own older scenes, and a whole step (±24) becomes ±47. Track 0: OFFSET 12,
+    // an OFFSET lock of 24, a cell of −6 and a motion lane through −24; track 1: OFFSET −24. Scene 2 was saved by this
+    // app in 1/48 step (Scene::stockOffsets): OFFSET 20 and a lock of 30 stay as they are, and count for no note.
+    const auto root = scratch("offset");
+    const auto folder = root / "freesp16-data" / "freesp16" / "Projects";
+    const auto own = root / "own";
+    fs::create_directories(own);
+    const auto seq = [](int offset)
+    { return map({{tag<&model::Track::seq>(), map({{tag<&model::SequencerSettings::offset>(), Value(offset)}})}}); };
+    auto first = seq(12);
+    first.set(tag<&model::Track::motion>(),
+              Value(cbor::Array {map({{tag<&model::MotionLane::param>(), Value("seq.offset")},
+                                      {tag<&model::MotionLane::points>(),
+                                       Value(cbor::Array {map({{tag<&model::MotionPoint::value>(), Value(-24.0)}}),
+                                                          map({{tag<&model::MotionPoint::position>(), Value(4.0)},
+                                                               {tag<&model::MotionPoint::value>(), Value(6.0)}})})}})}));
+    auto cell = map({{tag<&model::StepCell::trig>(), Value(1)}, {tag<&model::StepCell::offset>(), Value(-6)}});
+    const auto pattern =
+        map({{tag<&model::Pattern::locks>(),
+              Value(cbor::Array {map({{tag<&model::StepLock::step>(), Value(1)},
+                                      {tag<&model::StepLock::track>(), Value(0)},
+                                      {tag<&model::StepLock::slot>(), Value(static_cast<int>(model::LockSlot::Offset))},
+                                      {tag<&model::StepLock::value>(), Value(24.0)}})})},
+             {tag<&model::Pattern::cells>(), map({{0, map({{0, cell}})}})}}); // track 0, step 1
+    const auto scene =
+        withPattern(map({{tag<&model::Scene::tracks>(), map({{0, std::move(first)}, {1, seq(-24)}})}}), 0, pattern);
+    auto marked = withPattern(track(0, seq(20)), 0,
+                              map({{tag<&model::Pattern::locks>(),
+                                    Value(cbor::Array {map({{tag<&model::StepLock::step>(), Value(1)},
+                                                            {tag<&model::StepLock::track>(), Value(0)},
+                                                            {tag<&model::StepLock::slot>(),
+                                                             Value(static_cast<int>(model::LockSlot::Offset))},
+                                                            {tag<&model::StepLock::value>(), Value(30.0)}})})}}));
+    marked.set(tag<&model::Scene::stockOffsets>(), Value(true));
+    writeBundle(folder / "O.sixteen", Value(cbor::Map {}), {{0, scene}, {1, marked}});
+    auto r = u::importBundle(folder / "O.sixteen", own / "O.sixteen");
+    REQUIRE(r);
+    CHECK(noted(r.value(), u::Severity::Approx,
+                "OFFSET: 3 values of a whole step (±24 in 1/24 step) are ±47 in 1/48 step here"));
+    // The copy says it counts 1/48 step: this app opens it as it is, again and again.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        auto again = store::openBundle(own / "O.sixteen");
+        REQUIRE(again);
+        const auto& s = again.value().project->scenes[0];
+        CHECK(s.tracks[0].seq.offset == 24);
+        CHECK(s.tracks[1].seq.offset == -47);
+        REQUIRE(s.patterns[0].locks.size() == 1);
+        CHECK(s.patterns[0].locks[0].value == 47.0);
+        CHECK(s.patterns[0].cells[0][0].offset == -12);
+        REQUIRE(s.tracks[0].motion.size() == 1);
+        REQUIRE(s.tracks[0].motion[0].points.size() == 2);
+        CHECK(s.tracks[0].motion[0].points[0].value == -47.0);
+        CHECK(s.tracks[0].motion[0].points[1].value == 12.0);
+        const auto& m = again.value().project->scenes[1];
+        CHECK(m.tracks[0].seq.offset == 20);
+        REQUIRE(m.patterns[0].locks.size() == 1);
+        CHECK(m.patterns[0].locks[0].value == 30.0);
+        if (pass == 0)
+            REQUIRE(store::saveBundle(*again.value().project, own / "O.sixteen"));
+    }
+
+    // No whole step: no note.
+    writeBundle(folder / "P.sixteen", Value(cbor::Map {}), {{0, track(0, seq(12))}});
+    auto p = u::importBundle(folder / "P.sixteen", own / "P.sixteen");
+    REQUIRE(p);
+    CHECK_FALSE(noted(p.value(), u::Severity::Approx, "OFFSET"));
+
+    // The scene member only this app writes (tag 17) says this app saved the part at some point.
+    auto ours = Value(cbor::Map {});
+    ours.set(tag<&model::Scene::stockOffsets>(), Value(true));
+    writeBundle(folder / "Q.sixteen", Value(cbor::Map {}), {{0, ours}});
+    CHECK(noted(open(folder / "Q.sixteen", u::App::Freesp16).report, u::Severity::Info,
+                "kept settings this app had saved before freesp16"));
+}
+
 TEST_CASE("universal: the report keeps the gravest notes and counts every note", "[universal][report]")
 {
     u::Report r;
