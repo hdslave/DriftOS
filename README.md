@@ -421,6 +421,18 @@ USB stick/
 └── Presets/Plugins/           shared plug-in user presets
 ```
 
+To update a stick that already holds your library, add the new files to the stick's folders. Do not swap the
+folders. On a Mac, Finder's **Replace** on a folder deletes that folder on the stick and everything in it. Never
+choose it for `driftos-data/`, which holds your projects, samples and settings, or for `Plugins/`. Extract with
+`unzip` in Terminal instead. It adds and overwrites files and removes none. Use the stick's name as it appears
+under `/Volumes`:
+
+```bash
+unzip -o driftos-<version>-stick.zip -d "/Volumes/<stick name>"
+```
+
+Windows merges folders of the same name when you copy them, so copying everything onto the stick keeps your library.
+
 1. Start the SP-16 without the stick and wait for the stock software to reach its home screen.
 2. Insert the stick. When the boot menu appears, turn **SELECT** to **DriftOS** and press it to launch.
 
@@ -441,6 +453,7 @@ stick the app is running from.
 ### Upgrade an hdslaveOS-SP16 stick
 
 1. Back up the stick with the SP-16 off. Extract the DriftOS stick ZIP at its root, including the new `autoexec.bin`.
+   On a Mac, extract with `unzip` as shown in [Run on the SP-16](#run-on-the-sp-16), not with Finder's **Replace**.
 2. Launch **DriftOS**. The bundled boot menu reuses `hdslaveos-sp16-data/hdslaveos-sp16/` when the new data tree
    contains only the bundled files. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
    a DriftOS library on the stick, the menu opens that library.
@@ -464,8 +477,8 @@ args=--data_dir=/root/data/hdslaveos-sp16
 If your previous configuration uses a custom `data_dir`, put that path in the `args` line.
 
 For later app-only updates, replace `driftos` on the stick with the new executable. Use the full stick ZIP to
-update the boot menu or bundled plug-ins. New **SAVE TO USB** exports go to `driftos-projects/` on the destination
-drive. **OPEN** also lists exports in `hdslaveos-sp16-projects/`.
+update the boot menu or bundled plug-ins (on a Mac, with `unzip`, as above). New **SAVE TO USB** exports go to
+`driftos-projects/` on the destination drive. **OPEN** also lists exports in `hdslaveos-sp16-projects/`.
 
 Earlier hdslaveOS-SP16 releases keep their original filenames. The v0.0.2 stick ZIP takes a separate
 `autoexec.bin`, and the refreshed v0.0.3 stick ZIP bundles Reverie 0.4.4-sp16.25.

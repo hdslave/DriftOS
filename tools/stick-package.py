@@ -373,6 +373,13 @@ Unzipping over a stick that already has a boot menu replaces its {BOOT_IMAGE}. I
 menu, see the project README for keeping your existing data and settings. The {display} VHS transition needs
 the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later.
 
+To update a stick that already holds your library, add the new files to the stick's folders. Do not swap the
+folders. On a Mac, Finder's Replace on a folder deletes that folder on the stick and everything in it. Never
+choose it for {name}-data/, which holds your projects, samples and settings, or for Plugins/. Extract with unzip
+in Terminal instead. It adds and overwrites files and removes none:
+  unzip -o {name}-{version}-stick.zip -d "/Volumes/<stick name>"
+Windows merges folders of the same name when you copy them, so copying everything onto the stick is safe there.
+
 The app stores its projects, samples, and settings under {name}-data/. For optional boot-menu settings,
 put key=value lines in {name}.conf. Anvil, Cortex Filter, Reverie, and Slink are installed in
 Plugins/ by this package. Their documentation and licenses are in {PLUGIN_DOCS}/ at the root of the stick.
