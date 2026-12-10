@@ -201,7 +201,7 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
     const auto r = slots.wide();
     const float mid = r.y + r.h / 2; // the chip stands centred; the caption and the name about the middle
     const bool trackChip = c.presetChip.empty();
-    const auto colour = trackChip ? theme::trackColour(c.track) : p.borderStrong;
+    const auto colour = trackChip ? theme::trackIndicator(p, c.trackColour) : p.borderStrong;
     dl.fill(r, c.pressed == ContextBar::PresetCard ? p.surface3 : p.surface2, tk::radiusM);
     dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
     // The chip 40 × 40 at x + 16: the track's, or the bus's (neutral).
@@ -357,7 +357,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         // One line about the box's middle: the chip, the name and the badges.
         const auto r = slots.wide();
         const float mid = r.y + r.h / 2;
-        const auto colour = theme::trackIndicator(p, m.track);
+        const auto colour = theme::trackIndicator(p, m.trackColour);
         dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, tk::radiusM);
         dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
         // TrackChip 40 × 40 at x + 16.

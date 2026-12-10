@@ -23,6 +23,7 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
+#include "gui/screens/TrackInfo.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/TrackTile.h"
@@ -210,7 +211,7 @@ private:
             const auto ink = b ? p.warn : p.accent;
             dl.fill(r, p.surface2, tk::radiusS);
             const RectF num{r.x + 8, r.y + 8, 30, 26}, badge{r.x + 46, r.y + 8, 30, 26};
-            dl.fill(num, theme::trackColour(t + 1), tk::radiusXs);
+            dl.fill(num, theme::trackIndicator(p, padColour(*host_, t + 1)), tk::radiusXs); // its PAD COLOR
             char n[4];
             std::snprintf(n, sizeof n, "%d", t + 1);
             dl.text(num.x + num.w / 2, CapMid{num.y + num.h / 2}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p), n);

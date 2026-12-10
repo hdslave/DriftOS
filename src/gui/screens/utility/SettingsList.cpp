@@ -38,6 +38,7 @@
 #include "gui/popups/InputSourcesView.h"
 #include "gui/popups/SourcePicker.h"
 #include "gui/screens/Screens.h"
+#include "gui/screens/TrackInfo.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
@@ -777,8 +778,8 @@ public:
             if (! warning.empty())
                 dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
                         p.warn, warning);
-            if (row.track > 0)
-                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, row.track), 2);
+            if (row.track > 0) // the track's PAD COLOR
+                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, padColour(*host_, row.track)), 2);
             y += h;
             ++shown;
         }

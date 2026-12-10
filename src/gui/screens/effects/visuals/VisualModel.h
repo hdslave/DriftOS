@@ -88,6 +88,7 @@ struct VisualInputs
     double bpm = 120;
     std::uint32_t slotColour = 0;
     theme::Skin skin = theme::Skin::Dark; // the THEME (a track marker's ink: theme::trackIndicator)
+    int sourcePadColour = 0;              // DUCKER: its SOURCE track's PAD COLOR 1–16 (0 = the track's own number)
     // Live (FxLiveView; all 0 when the slot is not metered).
     std::array<float, 2> in {}, out {}, telemetry {};
     double lastTriggerMs = -1e9;

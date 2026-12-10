@@ -170,10 +170,12 @@ TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks 
     const auto* flare = imageAt(dl, L::canvas);
     REQUIRE(flare != nullptr);
 
-    // The pads on the Home grid, square, surface-2 (track 1 has a sample); track 1's plate in DRIFTOS's first ink.
+    // The pads on the Home grid, square, surface-2 (track 1 has a sample); track 1's plate in DRIFTOS's ink for its
+    // PAD COLOR, RED.
     CHECK(hasFill(dl, L::trackTile(1), p.surface2));
     CHECK(hasFill(dl, L::trackTile(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
-    CHECK(hasFillColour(dl, 0xFFD398FFu));
+    CHECK(hasFillColour(dl, gui::theme::trackColour(p, 1)));
+    CHECK(gui::theme::trackColour(p, 1) == 0xFFFF8B7Fu);
     // The selected pad carries the selection print at native panel resolution.
     const auto* print = imageAt(dl, L::trackTile(1));
     REQUIRE(print != nullptr);
@@ -211,9 +213,12 @@ TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on th
     const gui::RectF frame {16, 152, 1248, 456};
     CHECK(hasFill(dl, frame, p.bg)); // the Classic geometry: the frame's inside in bg, square
     const auto cmds = dl.commands();
-    CHECK(std::any_of(
-        cmds.begin(), cmds.end(), [&](const DrawCmd& d)
-        { return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) && d.argb == 0xFFD398FFu && d.radius == 0; }));
+    CHECK(std::any_of(cmds.begin(), cmds.end(),
+                      [&](const DrawCmd& d)
+                      {
+                          return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) &&
+                                 d.argb == gui::theme::trackColour(p, 1) && d.radius == 0;
+                      }));
     CHECK(imageAt(dl, L::knobStrip) != nullptr);
     // The focused module card is printed with the selection ink: an image inside the frame other than the strip's.
     CHECK(std::any_of(cmds.begin(), cmds.end(),

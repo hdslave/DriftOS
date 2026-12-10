@@ -197,7 +197,8 @@ std::vector<std::uint32_t> knobWash()
             c.segment(a[0], a[1], b[0], b[1], 0.85f);
         }
         const bool glint = ring >= 23 && ring <= 25;
-        const auto ink = mix(p.surface2, glint ? trackColour(p, 2) : p.mod, glint ? 0.85f : 0.46f);
+        constexpr std::uint32_t kGlint = 0xFFCEF855u; // DRIFTOS's lime (once its track 2 ink; the art keeps it)
+        const auto ink = mix(p.surface2, glint ? kGlint : p.mod, glint ? 0.85f : 0.46f);
         c.lay([ink](int) { return ink; });
     }
     return std::move(c.px);

@@ -25,6 +25,7 @@ struct ContextBarModel
     int pressed = -1;           // Item pressed (surface-3 for motion.fast)
     // TrackContext
     int track = 1;
+    int trackColour = 1; // the track's PAD COLOR 1–16 (track.colour + 1): its chip's colour here and on the PRESET card
     std::string_view trackName{}, typeBadge = "SMPL", stretchBadge{}, loopGlyph{};
     bool missing = false;
     // TrackTypeBypass

@@ -16,6 +16,8 @@
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/core/Layout.h"
+#include "gui/theme/ClassicMixer.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/ContextBar.h"
 #include "gui/widgets/PresetBrowser.h"
 
@@ -1027,6 +1029,38 @@ struct FxDemoPresets final : gui::screens::PluginPresetSource
     }
 };
 } // namespace
+
+TEST_CASE("fx plugin panel: the header's PRESET card chip takes the track's PAD COLOR in every theme",
+          "[snapshot][fx][plugin][presets][pad-colour]")
+{
+    using gui::theme::Skin;
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        Panel p;
+        FxDemoPresets fx1;
+        auto& v = p.plugin.slots[0];
+        v.name = "Stereo gain";
+        v.loaded = true;
+        v.presets.source = &fx1;
+        p.changed();
+        p.shell->state().skin = skin;
+        p.shell->state().selectedTrack = 11;
+        p.values.set("track.colour", p.shell->state().trackScope(11), 2); // track 11 ORANGE (PAD COLOR 3)
+        REQUIRE(p.shell->open("track.fx1"));
+        p.settle();
+        REQUIRE(p.drew("Soft Pad")); // the PRESET card, not the track box
+        const auto& pal = gui::theme::screenPalette(skin, "track.fx1");
+        auto chips = [&](std::uint32_t ink)
+        {
+            return std::count_if(
+                p.dl.commands().begin(), p.dl.commands().end(), [&](const auto& c)
+                { return c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.w == 40 && c.rect.h == 40; });
+        };
+        CHECK(chips(gui::theme::trackIndicator(pal, 3)) == 1);
+        CHECK(chips(gui::theme::trackIndicator(pal, 11)) == 0); // track 11's own SKY BLUE
+    }
+}
 
 TEST_CASE("fx plugin panel: PRESETS opens the plug-in's presets over the slot's source",
           "[snapshot][fx][plugin][presets]")

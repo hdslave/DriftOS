@@ -1353,6 +1353,8 @@ private:
             in.bpm = 120;
         in.slotColour = ink(pal);
         in.skin = st.skin;
+        if (sv.visual == "duckEnvelope") // the SOURCE chip in that track's PAD COLOR (option 2: track 1–16 → 0–15)
+            in.sourcePadColour = padColour(*host_, (in.options[1] >= 0 ? in.options[1] : 0) + 1);
         if (const auto* live = host_->viewAs<FxLiveView>("fx.live"); live != nullptr && live->valid)
         {
             in.in = live->in;

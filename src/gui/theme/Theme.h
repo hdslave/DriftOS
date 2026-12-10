@@ -61,8 +61,13 @@ inline std::uint32_t trackColour(int track1Based, bool dim = false) noexcept
 }
 
 // The track colour as the palette draws it: token colours (above) in DARK and LIGHT, independent of geometry;
-// in SP-16 CLASSIC saturated strips for the same sixteen pad assignments, DRIFTOS's own sixteen inks in its skin. In pad order, each dim
-// variant at half brightness; the alpha follows the palette's (a faded screen).
+// in SP-16 CLASSIC saturated strips for the same sixteen pad assignments, DRIFTOS's own sixteen inks in its skin. In
+// pad order, each dim variant at half brightness; the alpha follows the palette's (a faded screen).
+//
+// Every skin keeps PAD COLOR's order (RED, VERMILION, ORANGE … ROSE, Columns.cpp), which the pads' LEDs show too
+// (surface/LampRules.h): colour n is the same named colour in every theme, only its shade differs. DRIFTOS's inks
+// are the tokens' hues (tokens.json color.track.n.hue, within 0.5°) in its lighter pastel: OKLCH lightness 0.76–0.86,
+// near 0.80, with chroma up to 0.16 where sRGB allows.
 inline std::uint32_t trackColour(const tk::Palette& p, int track1Based, bool dim = false) noexcept
 {
     if (! p.customTrackColours)
@@ -70,9 +75,9 @@ inline std::uint32_t trackColour(const tk::Palette& p, int track1Based, bool dim
     static constexpr std::uint32_t classicColours[] = {0xf04a3a, 0xf2672b, 0xf5822a, 0xf8a82c, 0xf6cd36, 0xe8e64b,
                                                        0xaeed4a, 0x60e05a, 0x24db98, 0x22ced7, 0x329eef, 0x657bef,
                                                        0x9365eb, 0xce52eb, 0xf14baf, 0xf33e75};
-    static constexpr std::uint32_t driftosColours[] = {0xd398ff, 0xcef855, 0xa69dff, 0xf08dda, 0x82baff, 0xff789f,
-                                                       0xb0e785, 0xda7cff, 0x76cdd7, 0xe1c783, 0xf594bc, 0x96d9c1,
-                                                       0x919fff, 0xff997b, 0xf582e9, 0xc1bbd4};
+    static constexpr std::uint32_t driftosColours[] = {0xff8b7f, 0xff8d65, 0xff9440, 0xfea92f, 0xedb417, 0xd6bf1f,
+                                                       0xa6cf51, 0x66da85, 0x04e1b1, 0x03edf7, 0x62b9fe, 0x96acff,
+                                                       0xb89eff, 0xeb9afd, 0xfe8acf, 0xff869c};
     const auto c = (p.driftos ? driftosColours : classicColours)[(track1Based - 1) & (base::kTracks - 1)];
     return (p.bg & 0xff000000u) | (dim ? ((c >> 1) & 0x007f7f7fu) : c);
 }

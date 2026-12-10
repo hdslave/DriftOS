@@ -9,8 +9,37 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <cmath>
+#include <cstdint>
+
 using gui::theme::Skin;
 namespace tk = gui::tokens;
+
+namespace
+{
+// The OKLCH hue in degrees of an sRGB colour (OKLab, Björn Ottosson 2020).
+double okHue(std::uint32_t rgb)
+{
+    auto lin = [](std::uint32_t c)
+    {
+        const double v = static_cast<double>(c & 255u) / 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const double r = lin(rgb >> 16), g = lin(rgb >> 8), b = lin(rgb);
+    const double l = std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const double m = std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const double s = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const double a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    const double bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    const double h = std::atan2(bb, a) * 180.0 / 3.14159265358979323846;
+    return h < 0 ? h + 360 : h;
+}
+double hueGap(double a, double b)
+{
+    const double d = std::fmod(std::fabs(a - b), 360.0);
+    return d > 180 ? 360 - d : d;
+}
+} // namespace
 
 TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unknown one is DARK", "[ui][theme]")
 {
@@ -80,15 +109,43 @@ TEST_CASE("theme.skins: DRIFTOS and SP-16 CLASSIC have their own track inks; the
         CHECK(trackIndicator(tk::driftos, t) == trackColour(tk::driftos, t));
         CHECK(trackColour(tk::driftos, t) != trackColour(t));
     }
-    CHECK(trackColour(tk::driftos, 1) == 0xFFD398FFu);
-    CHECK(trackColour(tk::driftos, 2) == 0xFFCEF855u);
-    CHECK(trackColour(tk::driftos, 16) == 0xFFC1BBD4u);
-    CHECK(trackColour(tk::driftos, 1, true) == 0xFF694C7Fu);                    // dim: half brightness
+    CHECK(trackColour(tk::driftos, 1) == 0xFFFF8B7Fu);                          // RED
+    CHECK(trackColour(tk::driftos, 3) == 0xFFFF9440u);                          // ORANGE
+    CHECK(trackColour(tk::driftos, 16) == 0xFFFF869Cu);                         // ROSE
+    CHECK(trackColour(tk::driftos, 1, true) == 0xFF7F453Fu);                    // dim: half brightness
     CHECK(trackColour(gui::theme::faded(tk::driftos, 0.5f), 1) >> 24 == 0x80u); // fades with the screen
     // SP-16 CLASSIC: saturated strips for the same pads; its markers keep the token colours.
     CHECK(trackColour(tk::classic, 1) == 0xFFF04A3Au);
     CHECK(trackColour(tk::classic, 16) == 0xFFF33E75u);
     CHECK(trackIndicator(tk::classic, 1) == trackColour(1));
+}
+
+TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the pads' LEDs show it", "[ui][theme]")
+{
+    // PAD COLOR's names (RED, VERMILION, ORANGE … ROSE) and the LEDs keep one order; a skin changes only the shade.
+    // Colour n's hue is the tokens' (tokens.json color.track.n.hue). The token colours' own hexes sit within 3° of it,
+    // DRIFTOS's inks within 1°, SP-16 CLASSIC's strips within 10°.
+    using gui::theme::trackColour;
+    struct Skinned
+    {
+        const tk::Palette* palette;
+        double tolerance;
+    };
+    const Skinned skins[] = {{&tk::dark, 3.0},
+                             {&tk::lightContrast, 3.0},
+                             {&tk::driftos, 1.0},
+                             {&tk::classic, 10.0},
+                             {&gui::theme::darkMixer, 3.0},
+                             {&gui::theme::lightMixer, 3.0},
+                             {&gui::theme::classicMixer, 10.0}};
+    for (const auto& s : skins)
+        for (int t = 1; t <= 16; ++t)
+        {
+            CAPTURE(t, s.palette->driftos, s.palette->classic);
+            const double hue = tk::track[t - 1].hue;
+            CHECK(hueGap(okHue(trackColour(*s.palette, t)), hue) <= s.tolerance);
+            CHECK(hueGap(okHue(gui::theme::trackIndicator(*s.palette, t)), hue) <= s.tolerance);
+        }
 }
 
 TEST_CASE("theme.skins: a square-cornered DrawList keeps only circles round", "[ui][theme][render]")

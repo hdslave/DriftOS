@@ -3,6 +3,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
+#include "gui/screens/TrackInfo.h"
 #include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/ThemeArt.h"
@@ -633,6 +634,7 @@ void Shell::updateFrameModels(double nowMs)
                 cb.menuSelected = i;
     const auto& tr = state_.selected();
     cb.track = state_.selectedTrack;
+    cb.trackColour = values_ != nullptr ? screens::padColour(*this, state_.selectedTrack) : state_.selectedTrack;
     cb.trackName = tr.name;
     cb.typeBadge = tr.typeBadge;
     // TRACK MENU (UI-225): the type's full name; the badges stay short.
