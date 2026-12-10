@@ -868,6 +868,40 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
     CHECK(eqBands == 2);
 }
 
+TEST_CASE("track area: Reverse Reverb is selectable on all slot kinds", "[app][track][reversereverb]")
+{
+    Area a;
+    const auto* select = a.view<gui::popups::FxSelectView>("fx.select");
+    REQUIRE(select != nullptr);
+    const auto isReverse = [](const auto& choice) { return choice.label == "REVERSE REVERB"; };
+    const auto item = std::find_if(select->insert.begin(), select->insert.end(), isReverse);
+    REQUIRE(item != select->insert.end());
+    CHECK(item->icon == "reversereverb");
+    const auto send = std::find_if(select->send.begin(), select->send.end(), isReverse);
+    REQUIRE(send != select->send.end());
+    CHECK(std::any_of(select->master.begin(), select->master.end(), isReverse));
+
+    for (int insert = 0; insert < base::kInsertsPerTrack; ++insert)
+    {
+        const auto address = static_cast<int>(base::insertFxSlot(insert));
+        REQUIRE(a.cmd("fx.select", address, 0, static_cast<int>(item - select->insert.begin())));
+        const auto& slot = a.bus.project().scenes[0].tracks[0].insertFx[static_cast<std::size_t>(insert)];
+        CHECK(slot.type == model::EffectType::ReverseReverb);
+        CHECK(slot.params[0] == 0.375);
+        const auto* slots = a.view<gui::screens::FxSlotsView>("fx.slots");
+        REQUIRE(slots != nullptr);
+        const auto& view = slots->slots[static_cast<std::size_t>(address)];
+        CHECK(view.visual == "reverseCurve");
+        CHECK(view.columns[0] == "fx" + std::to_string(insert + 1) + ".reversereverb.time");
+    }
+
+    REQUIRE(a.cmd("fx.select", static_cast<int>(base::FxSlot::Send), 0,
+                  static_cast<int>(send - select->send.begin())));
+    const auto& sendFx = a.bus.project().scenes[0].sendFx;
+    CHECK(sendFx.type == model::EffectType::ReverseReverb);
+    CHECK(sendFx.params[base::kKnobs - 1] == 1.0);
+}
+
 TEST_CASE("track area: SELECT FX lists the SP-16 APP effects after the core effects", "[app][track]")
 {
     Area a;

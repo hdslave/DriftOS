@@ -69,12 +69,13 @@ class DecayCurve final : public FxVisual
 {
 public:
     static constexpr int kPoints = 122;
-    explicit DecayCurve(RectF zone) : FxVisual(zone), tail_(kPoints) {}
-    std::string_view kind() const noexcept override { return "decayCurve"; }
+    explicit DecayCurve(RectF zone, bool reverse) : FxVisual(zone), reverse_(reverse), tail_(kPoints) {}
+    std::string_view kind() const noexcept override { return reverse_ ? "reverseCurve" : "decayCurve"; }
     bool setModel(const VisualModel& m) override
     {
         const bool changed =
-            ! built_ || m.preDelayFraction != model_.preDelayFraction || m.lengthFraction != model_.lengthFraction;
+            ! built_ || m.preDelayFraction != model_.preDelayFraction || m.lengthFraction != model_.lengthFraction ||
+            m.rise != model_.rise;
         model_ = m;
         if (! changed)
             return false;
@@ -82,6 +83,20 @@ public:
         const float x0 = zone_.x + 24, x1 = zone_.right() - 24, base = zone_.bottom() - 16;
         const float px = x0 + std::clamp(model_.preDelayFraction, 0.0f, 1.0f) * (x1 - x0) + 12;
         const float len = std::max(model_.lengthFraction, 0.02f);
+        if (reverse_)
+        {
+            const float start = x0 + 12, end = start + len * (x1 - start);
+            for (int i = 0; i < kPoints - 1; ++i)
+            {
+                const float t = static_cast<float>(i) / (kPoints - 2);
+                xs_[static_cast<std::size_t>(i)] = start + t * (end - start);
+                ys_[static_cast<std::size_t>(i)] = base - 104 * std::exp2(-model_.rise * (1 - t));
+            }
+            xs_.back() = end;
+            ys_.back() = base;
+            tail_.build(xs_.data(), ys_.data(), kPoints, 2, base);
+            return true;
+        }
         xs_[0] = px;
         ys_[0] = base;
         for (int i = 0; i + 1 < kPoints; ++i)
@@ -104,6 +119,8 @@ public:
         const float bright = 1 - 0.5f * std::clamp(model_.damping, 0.0f, 1.0f); // damping darkens the tail
         tail_.emit(dl, ink(model_, p, bright), ink(model_, p, 0.16f));
         dl.text(x0, zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3, "DRY");
+        if (reverse_)
+            return;
         // After its mark, and clear of DRY while the pre-delay is short.
         const float dryW = ctx.measure ? ctx.measure(TextStyleId::Caption, "DRY") : 30.0f;
         dl.text(std::max(preX_ + 8, x0 + dryW + 12), zone_.y + 16, Align::Left, TextStyleId::Caption, p.text3,
@@ -111,7 +128,7 @@ public:
     }
 
 private:
-    bool built_ = false;
+    bool reverse_ = false, built_ = false;
     float preX_ = 0;
     Polyline tail_;
     std::array<float, kPoints> xs_{}, ys_{};
@@ -128,8 +145,8 @@ std::unique_ptr<FxVisual> makePingPongTaps(RectF zone)
     return std::make_unique<DelayTaps>(zone, true);
 }
 
-std::unique_ptr<FxVisual> makeDecayCurve(RectF zone)
+std::unique_ptr<FxVisual> makeDecayCurve(RectF zone, bool reverse)
 {
-    return std::make_unique<DecayCurve>(zone);
+    return std::make_unique<DecayCurve>(zone, reverse);
 }
 } // namespace gui::screens::fxvis

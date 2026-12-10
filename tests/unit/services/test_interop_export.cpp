@@ -787,6 +787,26 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     CHECK_FALSE(importOf(removed.tree)->scenes[0].patterns[0].lock(0, 1, LockSlot::Offset));
 }
 
+TEST_CASE("stock project sidecar preserves Reverse Reverb", "[services][interop][sp16x][reversereverb]")
+{
+    auto source = model::newProject();
+    auto& slot = source->scenes[0].tracks[0].insertFx[1];
+    slot.type = model::EffectType::ReverseReverb;
+    slot.params[0] = 0.375;
+    slot.params[5] = 0.8;
+    const auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("REVERSE REVERB") != std::string::npos);
+    auto imported = importOf(stock.tree);
+    CHECK(imported->scenes[0].tracks[0].insertFx[1].type == model::EffectType::Off);
+
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *imported));
+    const auto& restored = imported->scenes[0].tracks[0].insertFx[1];
+    CHECK(restored.type == slot.type);
+    CHECK(restored.params == slot.params);
+}
+
 TEST_CASE("stock project sidecar preserves standalone Ping Pong Delay", "[services][interop][sp16x][pingpong]")
 {
     using model::EffectType;

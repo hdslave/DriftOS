@@ -55,6 +55,7 @@ struct VisualModel
 
     // decayCurve: PRE DELAY and TIME as fractions of the zone, DAMPING 0–1 (dims the tail)
     float preDelayFraction = 0.02f, lengthFraction = 0.75f, damping = 0.3f;
+    float rise = 0.0f; // reverseCurve: the steepness of the swell
 
     // meters: TRANSFER (threshold 0–1 of the 128 lpx graph, ratio ≥ 1, soft knee), IN/OUT (stereo) and GR levels 0–1
     float threshold = 0.66f, ratio = 4;
@@ -126,7 +127,7 @@ std::unique_ptr<FxVisual> makeEqCurve(RectF);
 std::unique_ptr<FxVisual> makeFilterCurve(RectF);
 std::unique_ptr<FxVisual> makeDelayTaps(RectF);
 std::unique_ptr<FxVisual> makePingPongTaps(RectF);
-std::unique_ptr<FxVisual> makeDecayCurve(RectF);
+std::unique_ptr<FxVisual> makeDecayCurve(RectF, bool reverse = false);
 std::unique_ptr<FxVisual> makeMeters(RectF);
 std::unique_ptr<FxVisual> makeDuckEnvelope(RectF);
 std::unique_ptr<FxVisual> makePitchSplice(RectF);

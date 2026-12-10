@@ -87,6 +87,7 @@ TEST_CASE("fx visuals: each visual kind draws in the effect panel's zone", "[sna
     const Case cases[] = {{"chorus", "lfoCurve", "L"},        {"eq2", "eqCurve", "1K"},
                           {"filter", "filterCurve", "1K"},    {"delay", "delayTaps", "DRY"},
                           {"reverb", "decayCurve", "PRE DELAY"}, {"compressor", "meters", "TRANSFER"},
+                          {"reversereverb", "reverseCurve", "DRY"},
                           {"ducker", "duckEnvelope", "SOURCE TRIGGER"}, {"vpitch", "pitchSplice", "READ DELAY"},
                           {"pingpong", "pingPongTaps", "DRY"},
                           // the SP-16 APP effects on their own adapters

@@ -40,6 +40,7 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kStereoImagerEffect);
         r.add(effects::kFreqShifterEffect);
         r.add(effects::kResonatorEffect);
+        r.add(effects::kReverseReverbEffect);
         return r;
     }();
     return registry;
