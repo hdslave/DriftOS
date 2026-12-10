@@ -61,6 +61,10 @@ public:
     base::Result<void> carryOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // Stages independent copies of the files under a relative bundle folder.
     base::Result<void> copyFolder(const Path& from, const Path& folder);
+    // Stages independent copies (never links) of every file of `from` unless `skip(relativePath)` says so or the
+    // caller already wrote it; a link in `from` is not followed. A new bundle made from another app's
+    // (SaveOptions::copyFrom).
+    base::Result<void> copyOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // One file into the staging folder at `relativePath`, hard-linked from `source` (copied where links are refused).
     base::Result<void> linkIn(const Path& relativePath, const Path& source);
 

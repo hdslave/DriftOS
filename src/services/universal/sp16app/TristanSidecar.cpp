@@ -1,4 +1,4 @@
-#include "services/interop/sp16/TristanSidecar.h"
+#include "services/universal/sp16app/TristanSidecar.h"
 
 #include "base/Limits.h"
 #include "model/FollowRule.h"
@@ -19,6 +19,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace services::interop::sp16
 {
@@ -193,29 +194,41 @@ template <typename Array> void fxValues(const Var* value, Array& slots)
     }
 }
 
-enum class Unit { Bus, Insert, Extension }; // Send/Master, FX1/FX2, FX3
+// Send/Master's own node, FX1/FX2, FX3, and SP-16 APP's Sp16BusFx (an insert effect on a bus).
+enum class Unit { Bus, Insert, Extension, BusInsert };
+
+// An effectType without the prefix a tree may spell it with (the stock importer accepts the same two).
+std::string_view bareType(std::string_view name) noexcept
+{
+    for (const std::string_view prefix : {"FxType_", "EffectType_"})
+        if (name.starts_with(prefix))
+            return name.substr(prefix.size());
+    return name;
+}
 
 bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
 {
     using T = model::EffectType;
-    auto name = string(n, "effectType");
-    if (name.starts_with("FxType_"))
-        name.remove_prefix(7);
+    const auto name = bareType(string(n, "effectType"));
     constexpr std::pair<std::string_view, T> names[] {
         {"Chorus", T::Chorus}, {"Flanger", T::Flanger}, {"Phaser", T::Phaser},
         {"ParametricEq", T::ParametricEq2}, {"MultiModeFilter", T::MultiModeFilter}, {"Delay", T::InsertDelay},
         {"Reverb", T::Reverb}, {"LoFi", T::LoFi}, {"Distortion", T::Distortion}, {"Compressor", T::Compressor},
         {"Ducker", T::Ducker}, {"RingMod", T::RingMod}, {"Tremolo", T::Tremolo}, {"AutoPan", T::AutoPan},
         {"AutoWah", T::AutoWah}, {"TapeEcho", T::TapeEcho}, {"Sp16Limiter", T::Limiter},
-        {"Sp16ChannelEq", T::ChannelEq}, {"Sp16ParamEq", T::ParametricEqFour}, {"Sp16Transient", T::Transient}
+        {"Sp16ChannelEq", T::ChannelEq}, {"Sp16ParamEq", T::ParametricEqFour}, {"Sp16Transient", T::Transient},
+        {"InsertDelay", T::InsertDelay}, {"2BandEQ", T::ParametricEq2} // its insert names (FX3, Sp16BusFx)
     };
     const auto found = std::find_if(std::begin(names), std::end(names), [&](const auto& row) { return row.first == name; });
     // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.
     auto type = found == std::end(names) ? T::Off : found->second;
     if (type == T::Reverb && unit != Unit::Bus)
         type = T::PlateReverb;
-    bool changed = false;
-    if (found != std::end(names) && (unit == Unit::Extension || (slot.type == T::Off && type >= T::RingMod)))
+    // FX3 is read on each pass, but a TRANSIENT once: its knobs were moved the first time (still restored).
+    const bool again = unit == Unit::Extension && type == T::Transient && slot.type == T::Transient;
+    bool changed = found != std::end(names) && again;
+    const bool fresh = slot.type == T::Off && (unit == Unit::BusInsert || type >= T::RingMod);
+    if (found != std::end(names) && ! again && (unit == Unit::Extension || fresh))
     {
         slot.type = type;
         slot.bypass = integer(n, "bBypass") != 0;
@@ -223,6 +236,13 @@ bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
         slot.type1 = integer(n, "bType1");
         slot.type2 = integer(n, "bType2");
         fxValues(property(n, "params"), slot.params);
+        if (type == T::Transient) // SP-16 APP: knob 5 MIX, knob 6 CLIP (0 / 1); here MIX is knob 6, CLIP the option
+        {
+            const double clip = slot.params[5];
+            slot.params[5] = slot.params[4];
+            slot.params[4] = 0.0;
+            slot.type1 = clip >= 0.5 ? 1 : 0;
+        }
         changed = true;
     }
     if (const auto* extra = property(n, "sp16Params"); extra != nullptr && extra->t == Var::T::Array && slot.type != T::Off)
@@ -233,6 +253,55 @@ bool effect(const Node* n, model::EffectSlot& slot, Unit unit)
         changed = true;
     }
     return changed;
+}
+
+// The step locks of a TRANSIENT that came from SP-16 APP: its knob 5 (MIX) is knob 6 here, and its knob 6 (CLIP) is an
+// option here, which no lock reaches. Returns the CLIP locks dropped.
+int moveTransientLocks(model::Scene& scene, int track, int unit)
+{
+    const auto mix = model::fxLockSlot(unit, 4), clip = model::fxLockSlot(unit, 5);
+    int dropped = 0;
+    for (auto& pattern : scene.patterns)
+    {
+        const auto ours = [&](const model::StepLock& l) { return l.track == track; };
+        dropped += static_cast<int>(
+            std::erase_if(pattern.locks, [&](const model::StepLock& l) { return ours(l) && l.slot == clip; }));
+        for (auto& l : pattern.locks)
+            if (ours(l) && l.slot == mix)
+                l.slot = clip;
+        std::sort(pattern.locks.begin(), pattern.locks.end(), model::StepLock::before);
+    }
+    return dropped;
+}
+
+// A note, once: the .prj.sp16x pass after the inline one finds the same extras again.
+void note(MigrationReport* report, Severity s, std::string path, std::string stock, std::string mapped, std::string rule,
+          Evidence e = Evidence::Documented)
+{
+    if (report == nullptr)
+        return;
+    for (const auto& i : report->items())
+        if (i.path == path && i.stockValue == stock && i.rule == rule)
+            return;
+    report->add(s, std::move(path), std::move(stock), std::move(mapped), std::move(rule), e);
+}
+
+// SP-16 APP clips TRANSIENT's output after its MIX; here CLIP is inside the effect, before the slot's MIX. They differ
+// only with CLIP on and MIX below 100 %, on the knob or (an insert's) in a step lock.
+void noteTransientClip(MigrationReport* report, const model::EffectSlot& slot, const std::string& where,
+                       const model::Scene* scene = nullptr, int track = -1, int unit = -1)
+{
+    constexpr std::size_t kMix = 5;
+    if (slot.type != model::EffectType::Transient || slot.type1 == 0)
+        return;
+    bool below = slot.params[kMix] < 1.0;
+    if (scene != nullptr)
+        for (const auto& pattern : scene->patterns)
+            for (const auto& l : pattern.locks)
+                below |= l.track == track && l.slot == model::fxLockSlot(unit, static_cast<int>(kMix)) && l.value < 1.0;
+    if (below)
+        note(report, Severity::Approx, where + " › TRANSIENT", "CLIP after MIX", "CLIP before MIX",
+             "SP-16 APP soft-clips the mixed signal; here the effect clips before the slot's MIX");
 }
 
 std::string modulationTarget(int id)
@@ -271,6 +340,55 @@ std::string modulationTarget(int id)
         return name;
     }
     return {};
+}
+
+// A destination of SP-16 APP's track LFO (DEST 2) or envelope, with the effect whose knob it is (Off for the others):
+// SP-16 APP moves a knob only while its slot holds that effect. Besides the stock ids (modulationTarget), its own
+// offsets 56–94 of FX1–FX3 for the effects it added, and 400 + 36 · (uid − 1) + 12 · slot + k for its one-file
+// effects (CHANNEL EQ 1, PARAM EQ 2, TRANSIENT 3; k 6–11 are SHIFT knobs, which no destination reaches here).
+struct ModTarget
+{
+    std::string key;
+    model::EffectType effect = model::EffectType::Off;
+};
+
+std::optional<ModTarget> lfoDestination(int id)
+{
+    using T = model::EffectType;
+    const auto key = [](int slot, int knob) { return "fx" + std::to_string(slot + 1) + ".p" + std::to_string(knob + 1); };
+    if (id >= 100 && id < 400 && id % 100 >= 56)
+    {
+        struct Row
+        {
+            int first;
+            T type;
+            std::array<int, base::kKnobs> knob;
+        };
+        static constexpr Row kRows[] = {
+            {56, T::PlateReverb, {0, 1, 2, 3, 4, 5}}, {62, T::TapeEcho, {0, 1, 2, 3, 4, 5}},
+            {68, T::RingMod, {0, 1, 2, 5, -1, -1}},   {74, T::Tremolo, {0, 1, 2, 3, -1, -1}},
+            {80, T::AutoPan, {0, 1, 2, -1, -1, -1}},  {86, T::AutoWah, {0, 1, 2, 3, 5, -1}},
+            {92, T::Limiter, {0, 1, 2, -1, -1, -1}}};
+        const int slot = id / 100 - 1, off = id % 100;
+        for (const auto& r : kRows)
+            if (off >= r.first && off < r.first + base::kKnobs && r.knob[static_cast<std::size_t>(off - r.first)] >= 0)
+                return ModTarget {key(slot, r.knob[static_cast<std::size_t>(off - r.first)]), r.type};
+        return std::nullopt;
+    }
+    if (id >= 400 && id <= 999)
+    {
+        const int r = id - 400, uid = r / 36 + 1, slot = r % 36 / 12, k = r % 12;
+        const T type = uid == 1 ? T::ChannelEq : (uid == 2 ? T::ParametricEqFour : (uid == 3 ? T::Transient : T::Off));
+        if (type == T::Off || k >= base::kKnobs || (type == T::Transient && k == 5))
+            return std::nullopt; // an effect this app does not have, a SHIFT knob, or TRANSIENT's CLIP (an option here)
+        return ModTarget {key(slot, type == T::Transient && k == 4 ? 5 : k), type}; // TRANSIENT's MIX is knob 6 here
+    }
+    if (const auto stock = modulationTarget(id); ! stock.empty())
+    {
+        const auto t = lfoTarget(id / 100 == 3 ? id - 100 : id);
+        return ModTarget {stock, t ? t->effect : model::EffectType::Off};
+    }
+    return std::nullopt;
 }
 
 bool commaInts(std::string_view value, std::span<int> numbers, char delimiter)
@@ -488,6 +606,8 @@ std::optional<model::LockSlot> lockSlotOfWord(model::TrackType type, int word)
 // track << 8 | word << 2 | mode (1 LATCH, 2 RING), word = the lock's word in the stock step record. A mode goes to the
 // lock this importer read from that word, when that lock exists and its slot has the mode here (model/LockEnds.h; RING
 // on the insert knobs only).
+// Run after the TRANSIENT locks moved (moveTransientLocks): a TRANSIENT's MIX mode goes to its lock's new slot, and
+// its CLIP mode to none, on every pass.
 int restoreLockEnds(const Node& pattern, model::Scene& scene, int index)
 {
     const auto* raw = property(&pattern, "sp16appLockModes");
@@ -504,9 +624,19 @@ int restoreLockEnds(const Node& pattern, model::Scene& scene, int index)
         const int track = static_cast<int>(e >> 8 & 15u), step = static_cast<int>(e >> 12 & 0xffu);
         if ((mode != model::lockend::kLatch && mode != model::lockend::kRing) || step >= base::kStepsPerPattern)
             continue;
-        const auto slot = lockSlotOfWord(scene.tracks[static_cast<std::size_t>(track)].type, word);
+        auto slot = lockSlotOfWord(scene.tracks[static_cast<std::size_t>(track)].type, word);
         if (! slot)
             continue;
+        if (const int unit = model::fxLockUnit(*slot);
+            unit >= 0 && scene.tracks[static_cast<std::size_t>(track)].insertFx[static_cast<std::size_t>(unit)].type ==
+                             model::EffectType::Transient)
+        {
+            const int knob = static_cast<int>(*slot) - static_cast<int>(model::fxLockSlot(unit, 0));
+            if (knob == 5)
+                continue; // CLIP: no lock here
+            if (knob == 4)
+                slot = model::fxLockSlot(unit, 5); // MIX
+        }
         const bool allowed = mode == model::lockend::kRing ? model::fxLockUnit(*slot) >= 0
                                                            : ((model::lockend::modes(*slot) >> mode) & 1u) != 0;
         const auto* lock = pat.lock(step, track, *slot);
@@ -566,7 +696,7 @@ int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 }
 } // namespace
 
-int restoreTristanInline(const Node& stock, model::Project& p)
+int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* report)
 {
     int applied = 0;
     const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
@@ -588,7 +718,12 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             const auto key = modulationTarget(dest);
             const auto* spec = key.empty() ? nullptr : params::find(key);
             if (spec == nullptr || ! params::isAftertouchTarget(*spec))
+            {
+                if (dest != 0) // its own effects' knobs among them: their value ranges are not read here
+                    note(report, Severity::Lost, "RibbonData.modAtDest" + suffix, "int " + std::to_string(dest), "—",
+                         "no matching aftertouch destination here");
                 continue;
+            }
             const int lo = dest == 10 ? -24 : (dest == 31 ? -64 : 0);
             const int hi = dest == 10 ? 24 : (dest == 31 ? 63 : (dest >= 100 ? 99 : 127));
             const auto normalized = [&](std::string_view keyName, int fallback)
@@ -619,12 +754,27 @@ int restoreTristanInline(const Node& stock, model::Project& p)
     {
         if (! indexed(source, "SceneData", base::kScenes))
             continue;
-        auto& scene = p.scenes[static_cast<std::size_t>(*splitSuffix(source.type).second)];
+        const int sceneIndex = *splitSuffix(source.type).second;
+        auto& scene = p.scenes[static_cast<std::size_t>(sceneIndex)];
+        const auto sceneWhere = "Scene " + std::to_string(sceneIndex + 1);
         if (bothBuses)
             scene.routing.fxMode = model::FxMode::Both;
-        applied += effect(child(&source, "MasterFx"), scene.masterFx, Unit::Bus);
-        applied += effect(child(&source, "SendFx"), scene.sendFx, Unit::Bus);
+        // A bus effect SP-16 APP added (an insert effect on a bus) is its Sp16BusFx child, read while the stock node
+        // says Off (the stock importer leaves such a bus Off; a second pass finds it set and leaves it).
+        const auto bus = [&](std::string_view node, model::EffectSlot& slot)
+        {
+            const auto* stockNode = child(&source, node);
+            const auto type = bareType(string(stockNode, "effectType")); // none = Off, as SP-16 APP reads it
+            const auto* ours = type.empty() || type == "Off" ? child(stockNode, "Sp16BusFx") : nullptr;
+            return ours != nullptr ? effect(ours, slot, Unit::BusInsert) : effect(stockNode, slot, Unit::Bus);
+        };
+        applied += bus("MasterFx", scene.masterFx);
+        applied += bus("SendFx", scene.sendFx);
+        noteTransientClip(report, scene.masterFx, sceneWhere + " › MasterFx");
+        noteTransientClip(report, scene.sendFx, sceneWhere + " › SendFx");
         applied += restoreFollow(source, scene.follow);
+        std::vector<std::pair<int, int>> transients; // (track, insert) set to SP-16 APP's TRANSIENT
+        std::vector<std::pair<const Node*, int>> patterns; // their lock modes go on after the TRANSIENT locks moved
         for (const auto& t : source.children)
         {
             if (indexed(t, "PatternData", base::kPatterns))
@@ -635,20 +785,31 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                 applied += restoreFollow(t, scene.patterns[static_cast<std::size_t>(index)].follow);
                 applied += restoreTrackFollow(t, scene.patterns[static_cast<std::size_t>(index)]);
                 applied += midiFxOff(t, scene.patterns[static_cast<std::size_t>(index)]);
-                applied += restoreLockEnds(t, scene, index);
+                patterns.emplace_back(&t, index);
                 continue;
             }
             if (! indexed(t, "TrackData", base::kTracks))
                 continue;
-            auto& track = scene.tracks[static_cast<std::size_t>(*splitSuffix(t.type).second)];
+            const int trackIndex = *splitSuffix(t.type).second;
+            auto& track = scene.tracks[static_cast<std::size_t>(trackIndex)];
             if (const auto tap = string(child(&t, "SendData"), "sp16SendMode"); tap == "PRE" || tap == "POST")
             {
                 track.send.postFader = tap == "POST";
                 ++applied;
             }
-            applied += effect(child(&t, "InsertFx0"), track.insertFx[0], Unit::Insert);
-            applied += effect(child(&t, "InsertFx1"), track.insertFx[1], Unit::Insert);
-            applied += effect(child(&t, "InsertFx2"), track.insertFx[2], Unit::Extension);
+            const auto insert = [&](std::string_view node, int unit, Unit kind)
+            {
+                auto& slot = track.insertFx[static_cast<std::size_t>(unit)];
+                // Once: a second pass (the .prj.sp16x copy after the inline extras) finds the locks already moved.
+                const bool before = slot.type == model::EffectType::Transient;
+                const bool set = effect(child(&t, node), slot, kind);
+                if (set && ! before && slot.type == model::EffectType::Transient)
+                    transients.emplace_back(trackIndex, unit);
+                return set;
+            };
+            applied += insert("InsertFx0", 0, Unit::Insert);
+            applied += insert("InsertFx1", 1, Unit::Insert);
+            applied += insert("InsertFx2", 2, Unit::Extension);
             const auto* lfo = child(&t, "LfoData");
             if (property(lfo, "ampDecay") != nullptr || property(lfo, "ampSustain") != nullptr)
             {
@@ -693,15 +854,32 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                     track.playback.stretch = model::StretchMode::Wave;
                 ++applied;
             }
+            const auto destination = [&](std::string_view prop)
+            {
+                const int id = integer(lfo, prop);
+                const auto target = lfoDestination(id);
+                const auto at = sceneWhere + " › Track " + std::to_string(trackIndex + 1) + " › LfoData." + std::string(prop);
+                if (id != 0 && ! target)
+                {
+                    note(report, Severity::Lost, at, "int " + std::to_string(id), "—", "no matching destination here");
+                    return std::string();
+                }
+                // Kept as the stock import keeps DEST 1: here it moves the knob of whatever effect the slot holds.
+                if (target && target->effect != model::EffectType::Off &&
+                    track.insertFx[static_cast<std::size_t>(target->key[2] - '1')].type != target->effect)
+                    note(report, Severity::Approx, at, "int " + std::to_string(id), target->key,
+                         "the knob of another effect than the slot holds");
+                return target ? target->key : std::string();
+            };
             if (property(lfo, "destination2") != nullptr)
             {
-                track.lfo.destination2 = modulationTarget(integer(lfo, "destination2"));
+                track.lfo.destination2 = destination("destination2");
                 track.lfo.depth2 = std::clamp(integer(lfo, "depth2"), -64, 63);
                 ++applied;
             }
             if (property(lfo, "envDestination") != nullptr)
             {
-                track.lfo.envelopeDestination = modulationTarget(integer(lfo, "envDestination"));
+                track.lfo.envelopeDestination = destination("envDestination");
                 track.lfo.envelopeDepth = std::clamp(integer(lfo, "envDepth"), -64, 63);
                 track.lfo.envelopeDecay = std::clamp(integer(lfo, "envDecay", 64), 0, 127);
                 ++applied;
@@ -729,6 +907,16 @@ int restoreTristanInline(const Node& stock, model::Project& p)
                                                                     : static_cast<std::uint8_t>(std::min(parsed[i], 127));
                 track.midiScale.type = model::scales::kDrumMap;
                 ++applied;
+                // The drum machine whose sound names label the pads (a file of its MIDI guide library): not read.
+                for (const auto* node : {midiScale, scale})
+                    if (const auto guide = string(node, "sp16DrumGuide"); ! guide.empty())
+                    {
+                        note(report, Severity::Approx,
+                             sceneWhere + " › Track " + std::to_string(trackIndex + 1) + " › " + std::string(node->type) +
+                                 ".sp16DrumGuide",
+                             std::string(guide), "—", "the pads keep the drum machine's notes, not its names");
+                        break;
+                    }
             }
             const auto* mix = child(&t, "Sp16MidiMix");
             constexpr std::array<std::string_view, 3> values {"vol", "pan", "send"}, numbers {"ccVol", "ccPan", "ccSend"};
@@ -751,11 +939,27 @@ int restoreTristanInline(const Node& stock, model::Project& p)
             applied += controls(child(midi, "Sp16MidiCc4Data"), track.midi.cc4, track.midi.cc4Bypass);
             applied += midiFx(child(&t, "Sp16MidiFx"), track);
         }
+        for (const auto& [track, unit] : transients)
+        {
+            const auto where = sceneWhere + " › Track " + std::to_string(track + 1) + " › InsertFx" + std::to_string(unit);
+            const int dropped = moveTransientLocks(scene, track, unit);
+            if (dropped > 0)
+                note(report, Severity::Lost, where + " › TRANSIENT", std::to_string(dropped) + " CLIP step locks", "—",
+                     "CLIP is an option here, which no step lock reaches");
+        }
+        for (const auto& [node, index] : patterns)
+            applied += restoreLockEnds(*node, scene, index);
+        for (int track = 0; track < base::kTracks; ++track)
+            for (int unit = 0; unit < base::kInsertsPerTrack; ++unit)
+                noteTransientClip(report, scene.tracks[static_cast<std::size_t>(track)].insertFx[static_cast<std::size_t>(unit)],
+                                  sceneWhere + " › Track " + std::to_string(track + 1) + " › InsertFx" + std::to_string(unit),
+                                  &scene, track, unit);
     }
     return applied;
 }
 
-Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
+Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project,
+                                  MigrationReport* report)
 {
     using R = Result<int>;
     Limits limits;
@@ -827,6 +1031,6 @@ Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& 
         else if (e.type == "N" && e.children.size() == 1 && child(n, e.children[0].type) == nullptr)
             n->children.push_back(e.children[0]);
     }
-    return restoreTristanInline(scratch, project);
+    return restoreTristanInline(scratch, project, report);
 }
 } // namespace services::interop::sp16

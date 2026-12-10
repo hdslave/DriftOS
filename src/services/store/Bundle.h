@@ -2,7 +2,8 @@
 //
 //   <name>.sixteen/
 //     manifest.cbor            {1: format "freesp16-bundle", 2: bundle schema, 3: app version,
-//                               4: [{1: chunk file, 2: chunk schema, 3: size, 4: crc32c}]}
+//                               4: [{1: chunk file, 2: chunk schema, 3: size, 4: crc32c,
+//                                    5: writer "DriftOS", 6: its revision (below)}]}
 //     project.cbor             the Project without its scenes
 //     scene-01.cbor … scene-16.cbor
 //     plugins/ samples/ source/ and any file a newer build added: carried over by every save, never read here
@@ -11,6 +12,12 @@
 // hard-linked from the bundle as it is (autosave rewrites only what changed). A chunk whose schema is newer than this
 // build opens the project read-only, with the reason. A chunk that fails its checksum or does not decode keeps the
 // defaults for what it holds (one scene, not the project) and is reported. Worker threads only.
+//
+// freesp16, LiveSP16 and this app write the same manifest, so each chunk this app writes carries its writer in its
+// manifest entry (5: "DriftOS", 6: the writer's chunk revision). The other apps keep an entry's extra keys when they
+// carry a chunk over and drop them when they rewrite it, so an entry without the mark is a chunk another app, or a
+// build of this app from before the mark, wrote last. OpenOptions::adapter lets services/universal (UNIVERSAL PROJECT
+// LOADING) read and convert those chunks, for its import of another app's bundle; this app's own opens pass none.
 #pragma once
 
 #include "base/Result.h"
@@ -32,6 +39,29 @@ inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING in % of a ste
 inline constexpr int kSceneSchema = 2;   // scene-NN.cbor with steps beyond bar 4
 // interop::sp16::kStockMixerLockImporterVersion: earlier importers read a SAMPLE track's slots 13 and 15 swapped.
 inline constexpr int kStockMixerLockImporter = 12;
+inline constexpr int kEntryWriterKey = 5;         // a manifest entry's writer
+inline constexpr int kEntryWriterRevisionKey = 6; // … and the revision of its chunks' meaning
+inline constexpr std::string_view kWriter = "DriftOS";
+inline constexpr int kWriterRevision = 1;
+
+// True when a manifest entry (as read) carries this app's writer mark.
+bool writtenByThisApp(const cbor::Value& entry) noexcept;
+
+// Reads and converts the chunks of a bundle another app wrote (services/universal). openBundle calls it with every
+// chunk whose entry lacks this app's writer mark ("foreign" below): observe() on each (any thread, one call per chunk,
+// never two at once for the same chunk; marked() instead for a chunk with the mark), then decide() once, then
+// convert() on each foreign chunk right before it is decoded (any thread), then finish() with the decoded project. A
+// chunk is -1 for project.cbor, else its scene. Nothing is called for a bundle without a foreign chunk but marked().
+class ChunkAdapter
+{
+public:
+    virtual ~ChunkAdapter() = default;
+    virtual void marked(int chunk) = 0;
+    virtual void observe(int chunk, const cbor::Value& value) = 0;
+    virtual void decide() = 0;
+    virtual void convert(int chunk, cbor::Value& value) = 0;
+    virtual void finish(model::Project& project) = 0;
+};
 
 struct Dirty
 {
@@ -60,6 +90,9 @@ struct SaveOptions
     // Folders of the bundle a save rebuilds (plugins/: the states the project names, app/PluginHost): each one holds
     // exactly its files afterwards, linked or copied from where they are; nothing else of it is carried over.
     std::vector<Folder> folders {};
+    // A new bundle made from another app's (services/universal's import): every file of that bundle but its manifest
+    // and the chunks this save writes is staged as an independent copy, never a link (a link in it is not followed).
+    std::optional<std::filesystem::path> copyFrom {};
 };
 
 struct OpenedProject
@@ -95,6 +128,10 @@ base::Result<void> saveBundle(const model::Project& project, const std::filesyst
 struct OpenOptions
 {
     int threads = 0; // scene chunks decode on up to this many threads (0: the cores, at most 4)
+    ChunkAdapter* adapter = nullptr; // reads the chunks another app wrote (nullptr: decoded as they are)
+    // false: the bundle is read as it is, with no recovery of an interrupted save first (another app's bundle, which
+    // this app never writes: services/universal's import).
+    bool recover = true;
 };
 base::Result<OpenedProject> openBundle(const std::filesystem::path& bundle, const OpenOptions& options = {});
 

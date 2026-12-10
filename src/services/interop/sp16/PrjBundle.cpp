@@ -3,8 +3,8 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/ProjectSidecar.h"
-#include "services/interop/sp16/TristanSidecar.h"
 #include "services/store/ModelCodec.h"
+#include "services/universal/sp16app/TristanSidecar.h"
 
 #include <map>
 #include <optional>
@@ -89,11 +89,11 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     auto& p = *im.value().project;
     setOrigin(p, file, bytes);
     const auto& extensionTree = sidecarTree != nullptr ? *sidecarTree : tree.value();
-    bool extensions = restoreTristanInline(extensionTree, p) > 0;
+    bool extensions = restoreTristanInline(extensionTree, p, &im.value().report) > 0;
     StockProjectLayout layout;
     if (! sidecar.empty())
     {
-        const auto applied = restoreProjectSidecar(sidecar, extensionTree, p);
+        const auto applied = restoreProjectSidecar(sidecar, extensionTree, p, &im.value().report);
         if (applied)
         {
             extensions = true;
@@ -174,7 +174,7 @@ Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bu
         auto tree = readContainer(original.value());
         if (! tree)
             return tree.error();
-        if (auto restored = restoreProjectSidecar(sidecar.value(), tree.value(), p); ! restored)
+        if (auto restored = restoreProjectSidecar(sidecar.value(), tree.value(), p, &im.value().report); ! restored)
             return restored.error(); // leave the saved native project and its settings intact
     }
     if (auto r = save(p, im.value().report, bundle, options, nullptr); ! r)
