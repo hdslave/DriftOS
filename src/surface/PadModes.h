@@ -6,14 +6,22 @@
 //              such a track becomes selected. PAD MODE SELECT RESPONSE OVER 1sec (`pads.modeSelectResponse`): a key
 //              must be held that long before its mode changes; a shorter press does nothing (own choice, PAD-007).
 //   PLAY       pad n plays track n and selects it          TRACK  the same (the engine routes both alike)
-//   TRACK held pad n selects track n with no sound and no pad flash (DriftOS), also on a screen that takes the pads;
-//              the screen stays (it follows the selection, as for any selection; one that keeps its track, such as a
+//   TRACK MODE (UTILITY › PADS, `pads.trackMode`, own; setSilentTrack) STANDARD: as above, TRACK is a mode key like
+//              the others and there is no TRACK + pad. SILENT, the three below:
+//   TRACK      (SILENT) pad n selects track n with no sound and no pad flash; the screen and the mode stay. A screen
+//              that takes the pads still gets them (SAMPLING/EDIT records: hold TRACK there to select). SHIFT + pad
+//              still pauses that track
+//   TRACK held (SILENT) pad n selects track n the same way from any mode, also on a screen that takes the pads; the
+//              screen stays (it follows the selection, as for any selection; one that keeps its track, such as a
 //              running take or a plug-in page, keeps it) and so does the pad mode. SCENE MANAGER, which follows the
 //              pads, gets the press too (the shell notes the hit time there). A TRACK press with no other press during
 //              it is the mode key, on its release (IMMEDIATELY) or after the hold time (OVER 1sec); a pad later in that
 //              hold puts back the mode the press found, unless another mode key has switched since. Any pad press
 //              counts, whichever chord takes it. SLICE still ends when the track selected is a MIDI / AS-1 / PLUGIN
 //              track (manual p.49)
+//   return     (SILENT) a temporary mode (MUTE, SLICE, SCALE) turned off, by its lit key or by SLICE ending on a note
+//              track, returns to the TRACK or PLAY it was entered from (the base), not always to PLAY; switching from
+//              one temporary mode to another keeps the base. The base lasts for the session only
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
@@ -48,6 +56,9 @@ public:
 
     // 0 = IMMEDIATELY (a mode key switches on press); > 0 = the key must be held that long (OVER 1sec).
     void setModeHoldMs(double ms) noexcept;
+    // TRACK MODE: false = STANDARD, true = SILENT (TRACK mode's pads only select, TRACK + pad, the return to base).
+    void setSilentTrack(bool on) noexcept;
+    bool silentTrack() const noexcept { return silent_; }
     // A pad-mode key press / release; true = consumed (always, for the four keys).
     bool modeKey(hal::Control key, bool pressed, double nowMs);
     // A pad press (velocity raw) or release in the current mode.
@@ -73,7 +84,13 @@ public:
     double latchSinceMs() const noexcept { return latchSinceMs_; }
     double armSinceMs() const noexcept { return armSinceMs_; }
     bool muteHeld() const noexcept { return muteDown_; }
-    bool trackHeld() const noexcept { return trackHeld_; } // TRACK held on its own (not in the mute latch)
+    bool trackHeld() const noexcept { return trackHeld_; } // TRACK held on its own (not the mute latch); SILENT only
+    // SILENT TRACK mode with nothing else on the pads (MUTE held, the mute latch): a pad selects and makes no sound.
+    bool padsSelectOnly() const noexcept
+    {
+        return silent_ && mode_ == domain::PadMode::Track && ! muteDown_ && ! latching_;
+    }
+    domain::PadMode base() const noexcept { return base_; } // the TRACK or PLAY a temporary mode came from
     double muteHeldSinceMs() const noexcept { return muteDown_ ? muteDownMs_ : -1.0; }
     // The track of pad `pad`'s lamp: SLICE / SCALE show the selected track on every pad.
     bool padsShowSelected() const noexcept
@@ -85,6 +102,9 @@ public:
 
 private:
     void onModeKey(domain::PadMode m);
+    void setMode(domain::PadMode m) noexcept; // a TRACK or PLAY becomes the base too
+    // Where a temporary mode goes when it ends: PLAY, or with TRACK MODE SILENT the base.
+    domain::PadMode offMode() const noexcept { return silent_ ? base_ : domain::PadMode::Play; }
     void onMuteKey(bool pressed, double nowMs);
     void onTrackKey(bool pressed, double nowMs);          // TRACK on its own: the mode key, or held for TRACK + pad
     void onTrackKeyWhileMute(bool pressed, double nowMs); // mute latch: TRACK while MUTE is held
@@ -97,6 +117,8 @@ private:
     domain::Performer& perf_;
     ShellPort& shell_;
     domain::PadMode mode_ = domain::PadMode::Play;
+    domain::PadMode base_ = domain::PadMode::Play; // the last TRACK or PLAY (TRACK MODE SILENT returns to it)
+    bool silent_ = false;                          // TRACK MODE SILENT
     double holdMs_ = 0;
     domain::PadMode heldMode_ = domain::PadMode::Play; // the key held under OVER 1sec (Play = none)
     double heldSinceMs_ = -1;
@@ -108,6 +130,7 @@ private:
     bool trackTap_ = false;      // IMMEDIATELY: the release is the mode key (no other press since TRACK's)
     bool trackSwitched_ = false; // OVER 1sec switched the mode in this hold: a pad puts back modeAtTrack_
     domain::PadMode modeAtTrack_ = domain::PadMode::Play; // the mode the TRACK press found
+    domain::PadMode baseAtTrack_ = domain::PadMode::Play; // and the base
     std::uint16_t latchPick_ = 0;
     double latchSinceMs_ = 0, armSinceMs_ = 0;
     int postedSelection_ = -1;

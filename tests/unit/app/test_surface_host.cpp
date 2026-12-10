@@ -110,11 +110,24 @@ TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach 
 }
 
 // No engine here: the silence and the missing hit flash are test_input_router's ([track-select]), over a real engine.
-TEST_CASE("surface in the app: TRACK + pad selects and keeps the screen and the pad mode; SAMPLING/EDIT records nothing",
+TEST_CASE("surface in the app: TRACK MODE SILENT: TRACK + pad selects and keeps the screen and the pad mode; "
+          "SAMPLING/EDIT records nothing",
           "[track-select]")
 {
     Rig r;
     const auto mode = [&r] { return r.gui.surface().router().pads().mode(); };
+    CHECK_FALSE(r.gui.surface().router().options().silentTrack); // UTILITY › PADS › TRACK MODE: STANDARD
+    r.ev(Kind::Press, Control::PadModeTrack);
+    CHECK(mode() == domain::PadMode::Track); // the stock TRACK key: on its press
+    r.ev(Kind::Release, Control::PadModeTrack, 0);
+    r.tap(Control::PadModeTrack);
+    REQUIRE(mode() == domain::PadMode::Play);
+    auto& values = r.gui.shell().values();
+    REQUIRE(values.spec("pads.trackMode") != nullptr);
+    values.set("pads.trackMode", 0, 1); // SILENT
+    r.now += 1000;                      // the settings are read every 250 ms
+    r.frame();
+    REQUIRE(r.gui.surface().router().options().silentTrack);
     REQUIRE(r.gui.shell().open("track.menu"));
     r.tap(Control::PadModeScale);
     REQUIRE(mode() == domain::PadMode::Scale);

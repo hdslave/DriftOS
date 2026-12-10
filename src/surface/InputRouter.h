@@ -16,8 +16,8 @@
 //
 // Direct pads (setDirectPads; the app's when the panel runs the pads' fast path, domain/PadTriggers): the reader thread
 // played a pad already, so the surface posts no note for it (it still selects, flashes, solos, …), and keeps the
-// engine's pads silent while a pad means something else (PATTERN or TRACK held, a screen that takes the pads). MIDI
-// sources (hal::kSourceMidi and up) never take the fast path.
+// engine's pads silent while a pad means something else (PATTERN or TRACK held, TRACK mode at SILENT without SHIFT,
+// a screen that takes the pads). MIDI sources (hal::kSourceMidi and up) never take the fast path.
 //
 // frame() runs the timed parts once per UI frame (PAD MODE SELECT RESPONSE, USB STOP's 2 s hold, the selection made
 // on the screen reaching the engine); lamps() fills a lamp frame (surface/LampModel). Message thread.
@@ -47,6 +47,7 @@ struct SurfaceOptions
 {
     domain::PadFeel feel {};
     double modeHoldMs = 0;  // PAD MODE SELECT RESPONSE: 0 IMMEDIATELY, 1000 OVER 1sec
+    bool silentTrack = false; // TRACK MODE: false STANDARD, true SILENT (surface::PadModes::setSilentTrack)
     int preCountBars = 0;   // PRE-COUNT
     LampBrightness brightness = LampBrightness::Normal;
     // MUTE LED BRIGHTNESS: a muted pad's lamp level (surface::mutedPadLevel), 0 = off.

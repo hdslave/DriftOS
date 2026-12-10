@@ -48,6 +48,8 @@ void InputRouter::setOptions(const SurfaceOptions& o)
     perf_.setStripApplyTo(o.stripApplyTo);
     perf_.setStripRepeatZones(o.stripRepeatZones);
     pads_.setModeHoldMs(o.modeHoldMs);
+    pads_.setSilentTrack(o.silentTrack);
+    updateSilence(); // TRACK MODE may have changed while TRACK mode is on
 }
 
 void InputRouter::knob(const hal::ControlEvent& e, double nowMs)
@@ -158,8 +160,9 @@ void InputRouter::setDirectPads(bool on) noexcept
 
 void InputRouter::updateSilence()
 {
-    perf_.setPadsSilent(direct_ &&
-                        (steps_.patternHeld() || pads_.trackHeld() || (shell_.captures() & kCapturePads) != 0));
+    // SILENT TRACK mode: the pads only select, but SHIFT + pad still pauses its track in the engine (A p.89).
+    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
+                                    (shell_.captures() & kCapturePads) != 0));
 }
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)

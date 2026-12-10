@@ -21,7 +21,7 @@ enum Held : std::uint8_t
     kHeldShift = 1u << 0,
     kHeldPattern = 1u << 1, // the PATTERN key
     kHeldMute = 1u << 2,    // the MUTE pad-mode key (SOLO while held)
-    kHeldTrack = 1u << 3,   // the TRACK pad-mode key on its own (TRACK after MUTE is the mute latch, not this)
+    kHeldTrack = 1u << 3,   // the TRACK pad-mode key on its own, TRACK MODE SILENT only (after MUTE: the mute latch)
 };
 
 enum class When : std::uint8_t

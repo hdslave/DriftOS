@@ -35,6 +35,25 @@ void PadModes::setModeHoldMs(double ms) noexcept
     heldMode_ = PadMode::Play;
 }
 
+void PadModes::setSilentTrack(bool on) noexcept
+{
+    if (on == silent_)
+        return;
+    silent_ = on;
+    if (on)
+        return;
+    trackHeld_ = trackTap_ = trackSwitched_ = false; // STANDARD has no TRACK + pad: a TRACK hold in progress ends
+    if (heldMode_ == PadMode::Track)
+        heldMode_ = PadMode::Play;
+}
+
+void PadModes::setMode(PadMode m) noexcept
+{
+    mode_ = m;
+    if (m == PadMode::Play || m == PadMode::Track)
+        base_ = m;
+}
+
 void PadModes::post()
 {
     perf_.setPadMode(muteDown_ || latching_ ? PadMode::Mute : mode_);
@@ -51,9 +70,9 @@ void PadModes::sync()
     if ((mode_ == PadMode::Slice || (muteDown_ && modeBeforeMute_ == PadMode::Slice)) && selectedIsNoteTrack())
     {
         if (mode_ == PadMode::Slice)
-            mode_ = PadMode::Play;
+            setMode(offMode());
         if (modeBeforeMute_ == PadMode::Slice)
-            modeBeforeMute_ = PadMode::Play;
+            modeBeforeMute_ = offMode();
         post();
     }
     const int s = shell_.selectedTrack();
@@ -73,7 +92,12 @@ void PadModes::onModeKey(PadMode m)
 {
     if (m == PadMode::Slice && mode_ != PadMode::Slice && selectedIsNoteTrack())
         return; // manual p.49
-    mode_ = (m == mode_ || m == PadMode::Play) ? PadMode::Play : m; // UI-104: the lit key turns its mode off
+    if (m != mode_ && m != PadMode::Play)
+        setMode(m);
+    else if (m == PadMode::Mute || m == PadMode::Slice || m == PadMode::Scale)
+        setMode(offMode()); // UI-104: the lit key turns its mode off, to PLAY or (TRACK MODE SILENT) to the base
+    else
+        setMode(PadMode::Play); // the lit TRACK off
     if (trackHeld_ && m != PadMode::Track)
         trackTap_ = trackSwitched_ = false; // another mode key switched in the TRACK hold: it decides the mode
     if (muteDown_ && m != PadMode::Mute)
@@ -91,9 +115,9 @@ bool PadModes::modeKey(hal::Control key, bool pressed, double nowMs)
         onTrackKeyWhileMute(pressed, nowMs); // mute latch, not TRACK mode
         return true;
     }
-    if (m == PadMode::Track)
+    if (m == PadMode::Track && silent_)
     {
-        onTrackKey(pressed, nowMs);
+        onTrackKey(pressed, nowMs); // TRACK + pad: TRACK alone switches on its release (or after the hold time)
         return true;
     }
     if (m == PadMode::Mute)
@@ -127,6 +151,7 @@ void PadModes::onTrackKey(bool pressed, double nowMs)
         trackTap_ = holdMs_ <= 0;
         trackSwitched_ = false;
         modeAtTrack_ = mode_;
+        baseAtTrack_ = base_;
         if (holdMs_ > 0)
         {
             heldMode_ = PadMode::Track;
@@ -164,6 +189,7 @@ void PadModes::padWhileTrackHeld()
         return;
     trackSwitched_ = false; // OVER 1sec switched already: back to the mode the press found
     mode_ = modeAtTrack_;
+    base_ = baseAtTrack_;
     if (muteDown_)
         modeBeforeMute_ = mode_; // MUTE held since: its release keeps this mode
     post();
@@ -205,7 +231,7 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play;
     if (soloUsed_)
-        mode_ = modeBeforeMute_; // a solo gesture, not a mode change
+        setMode(modeBeforeMute_); // a solo gesture, not a mode change
     post();
 }
 
@@ -289,6 +315,8 @@ void PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     case PadMode::Play:
     case PadMode::Track:
         select(pad); // pad n plays and selects track n
+        if (mode_ == PadMode::Track && silent_)
+            break; // TRACK MODE SILENT: it only selects (no note, no pad flash; the fast path's pads are silent)
         if (perf_.padPress(pad, velocity) > 0)
             hit(pad, pad, nowMs);
         break;
