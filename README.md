@@ -64,7 +64,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
   projects with the stick’s label.
 - **Device Rack** replaces the audio insert cards on TRACK MENU. It spans the former FX1–3 positions, with Mixer and LFO on its right.
-  Swipe the chain to see more devices. Drag a device by its grip to reorder it in one undo step. Tap its name to edit,
+  Swipe the chain to see more devices. A touch becomes a swipe or a drag only after it moves 25 pixels, so a tap
+  that wanders a little on the SP-16's screen still reaches its device. Drag a device by its grip to reorder it
+  in one undo step. Tap its name to edit,
   its indicator to bypass, or **+ ADD** to choose an effect. In the rack editor an empty device offers **ADD EFFECT**
   and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. The move arrows change
   playback order while each device keeps its step locks, motion, modulation and MIDI address. A device moves past its

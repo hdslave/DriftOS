@@ -97,7 +97,12 @@ constexpr RectF kSynthPreset {156, 168, 284, 32};
 // drags a device and its right end (kChipLamp wide) toggles BYPASS.
 constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
 constexpr float kChipGrip = 44, kChipLamp = 44;
-constexpr float kDragSlop = 10; // canvas units, about six touchscreen pixels
+// A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
+// 2 px or more: on a unit, most taps moved up to 15 px and a few more than 20. A touch stays a tap on the device it went
+// down on until it has moved kDragSlop; only then does it drag a device or scroll the chain.
+constexpr float kDragSlop = 40; // canvas units, 25 touchscreen pixels
+// A dragged device scrolls the chain toward an edge once it is this far from where it went down, in that direction.
+constexpr float kRevealSlop = 10;
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
@@ -377,6 +382,8 @@ public:
         if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kDown)
+            rackTouch_ = {}; // each touch starts afresh: one whose lift went to a popup no longer claims the next
         if (rackTouch_.active || (hasRack() && e.value == touch::kDown && contains(rackRect(), x, y)))
             return touchRack(e.value, x, y);
         if (e.value != touch::kDown)
@@ -729,9 +736,9 @@ private:
                     constexpr float margin = 48;
                     const float left = std::clamp((layout.left() + margin - x) / margin, 0.0f, 1.0f);
                     const float right = std::clamp((x - layout.right() + margin) / margin, 0.0f, 1.0f);
-                    if (dx < -kDragSlop)
+                    if (dx < -kRevealSlop)
                         layout.scroll = std::min(layout.scroll, rackTouch_.scroll * (1 - left));
-                    else if (dx > kDragSlop)
+                    else if (dx > kRevealSlop)
                         layout.scroll = std::max(layout.scroll, rackTouch_.scroll + (layout.limit() - rackTouch_.scroll) * right);
                     rackScroll_ = layout.scroll;
                 }
@@ -741,8 +748,11 @@ private:
                     fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(rackTouch_.target)]).effect))
                     --rackTouch_.target;
             }
-            else
-                rackScroll_ = std::clamp(rackTouch_.scroll - dx, 0.0f, layout.limit());
+            else // the chain follows the finger from where the touch became a swipe, so it does not jump by the slop
+            {
+                const float travel = dx > kDragSlop ? dx - kDragSlop : dx < -kDragSlop ? dx + kDragSlop : 0.0f;
+                rackScroll_ = std::clamp(rackTouch_.scroll - travel, 0.0f, layout.limit());
+            }
         }
         if (phase != touch::kUp)
             return true;
@@ -755,8 +765,7 @@ private:
                                 static_cast<int>(slots[static_cast<std::size_t>(gesture.target)])});
             return true;
         }
-        if (! contains(layout.panel, x, y))
-            return true;
+        // A tap acts where the finger went down (inside the panel): the lift may have wandered past its edge.
         if (gesture.position < 0)
         {
             openRack(slots.front(), false);

@@ -14,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <initializer_list>
+#include <utility>
 
 TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-rack]")
 {
@@ -664,4 +666,161 @@ TEST_CASE("TRACK MENU's devices are 118 x 116: a drag from their top 44 lpx move
     gesture(451, 380, 451, 380);
     CHECK(shell.current().id == "track.rack");
     CHECK(shell.state().rackSlot == FxSlot::Fx1);
+}
+
+TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the unit's panel still opens, adds and bypasses",
+          "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx2), 0, 0, EffectType::Compressor));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    // Down at the first point, a move to each later one, up at the last: the unit sends a move for every 2 px.
+    const auto path = [&](std::initializer_list<std::pair<float, float>> points) {
+        auto it = points.begin();
+        host.touch({TouchKind::Down, point(it->first), point(it->second)}, ++now);
+        for (++it; it != points.end(); ++it)
+            host.touch({TouchKind::Move, point(it->first), point(it->second)}, ++now);
+        const auto last = *(points.end() - 1);
+        host.touch({TouchKind::Up, point(last.first), point(last.second)}, ++now);
+        draw();
+    };
+    const auto menu = [&] {
+        for (int i = 0; i < 4 && (shell.popupDepth() > 0 || shell.current().id != "track.menu"); ++i)
+            shell.back();
+        if (shell.current().id != "track.menu")
+            REQUIRE(shell.open("track.menu"));
+        for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+            draw();
+        REQUIRE(shell.current().id == "track.menu");
+        REQUIRE(shell.popupDepth() == 0);
+    };
+    const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;
+    // The card spans x 384…896, y 268…436; CHORUS is at x 392, COMPRESSOR at 518, + ADD at 644, all from y 310, 116 tall.
+    menu();
+    SECTION("a wandering tap on a device's body opens it")
+    {
+        path({{451, 390}, {463, 381}, {485, 398}, {487, 399}}); // 35 lpx (22 px) across, 8 down, as taps on a unit wander
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx1);
+        CHECK(shell.popupDepth() == 0);
+    }
+    SECTION("a wandering tap on + ADD opens the effect picker for the next place")
+    {
+        path({{703, 380}, {690, 392}, {680, 396}}); // 23 lpx back, 16 down
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx3);
+        CHECK(shell.popupDepth() == 1);
+    }
+    SECTION("a wandering tap on a device's bypass corner bypasses it")
+    {
+        REQUIRE_FALSE(inserts[0].bypass);
+        path({{488, 330}, {498, 340}, {500, 342}}); // 12 lpx each way, inside the 44 lpx band
+        CHECK(inserts[0].bypass);
+        CHECK(shell.current().id == "track.menu");
+    }
+    SECTION("a tap at a device's foot opens it though the lift wanders past the card")
+    {
+        path({{451, 420}, {451, 434}, {451, 448}}); // the card ends at 436
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    }
+    SECTION("past 40 lpx the touch is a swipe and opens nothing")
+    {
+        path({{451, 390}, {475, 390}, {499, 390}}); // 48 lpx
+        CHECK(shell.current().id == "track.menu");
+        CHECK(shell.popupDepth() == 0);
+        CHECK_FALSE(inserts[0].bypass);
+    }
+    SECTION("a touch on the chain whose lift goes to a popup leaves nothing behind: MIXER's taps focus it, then open it")
+    {
+        path({{200, 224}}); // the name row: TRACK NAME, and the row keeps the focus
+        REQUIRE(shell.popupDepth() == 1);
+        shell.back();
+        REQUIRE(shell.popupDepth() == 0);
+        draw();
+        host.touch({TouchKind::Down, point(451), point(390)}, ++now); // a finger on CHORUS...
+        using Kind = hal::ControlEvent::Kind;
+        host.control({Kind::Press, hal::Control::SelectorPush}, ++now); // ...while a push opens TRACK NAME
+        host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+        REQUIRE(shell.popupDepth() == 1);
+        host.touch({TouchKind::Up, point(451), point(390)}, ++now); // the popup takes the lift
+        shell.back();
+        REQUIRE(shell.popupDepth() == 0);
+        REQUIRE(shell.current().id == "track.menu");
+        draw();
+        path({{990, 380}}); // MIXER: a card's first tap focuses it (the chain's leftover touch would open the rack)
+        CHECK(shell.current().id == "track.menu");
+        path({{990, 380}});
+        CHECK(shell.current().id == "mixer");
+    }
+}
+
+TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dragged device scrolls back to the start",
+          "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    // Five devices and + ADD: the chain is 6 x 126 - 8 = 748 lpx in a 496 lpx window, so it scrolls up to 252.
+    for (auto [slot, type] : {std::pair{FxSlot::Fx1, EffectType::Chorus}, std::pair{FxSlot::Fx2, EffectType::Compressor},
+                              std::pair{FxSlot::Fx3, EffectType::Flanger}, std::pair{FxSlot::Fx4, EffectType::Phaser},
+                              std::pair{FxSlot::Fx5, EffectType::Distortion}})
+        REQUIRE(domain::selectFxType(bus, static_cast<int>(slot), 0, 0, type));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    const auto path = [&](std::initializer_list<std::pair<float, float>> points) {
+        auto it = points.begin();
+        host.touch({TouchKind::Down, point(it->first), point(it->second)}, ++now);
+        for (++it; it != points.end(); ++it)
+            host.touch({TouchKind::Move, point(it->first), point(it->second)}, ++now);
+        const auto last = *(points.end() - 1);
+        host.touch({TouchKind::Up, point(last.first), point(last.second)}, ++now);
+        draw();
+    };
+    const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
+    REQUIRE(shell.open("track.menu"));
+    for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+        draw();
+    SECTION("a swipe of 240 lpx scrolls the chain 200: the first 40 only made it a swipe")
+    {
+        path({{799, 380}, {759, 380}, {559, 380}});
+        REQUIRE(shell.current().id == "track.menu");
+        // Scrolled 200, the third device spans x 444...562 here; scrolled 240 (a jump by the slop) it would be the fourth.
+        path({{546, 380}});
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx3);
+    }
+    SECTION("a device dragged toward the chain's left end scrolls the chain back and moves to the front")
+    {
+        path({{799, 380}, {445, 380}}); // scroll to the end: the third device is the first in view, at x 392
+        REQUIRE(shell.current().id == "track.menu");
+        REQUIRE(view()->trackOrder[2] == FxSlot::Fx3);
+        // By its grip, down 50 lpx (a drag), then 20 and 32 lpx left into the edge: the chain scrolls back to its start.
+        path({{420, 330}, {420, 380}, {400, 380}, {388, 380}});
+        CHECK(shell.current().id == "track.menu");
+        CHECK(view()->trackOrder[0] == FxSlot::Fx3);
+        CHECK(view()->trackOrder[1] == FxSlot::Fx1);
+    }
 }
