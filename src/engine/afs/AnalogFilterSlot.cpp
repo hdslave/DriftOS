@@ -293,7 +293,7 @@ void AnalogFilterSlot::prepare(double sampleRate) noexcept
     overLevel_.store(0.0f, std::memory_order_relaxed);
     sent_ = visited_ = driveRan_ = overRan_ = false;
     cancelCrossfade();
-    xfBlock_ = false;
+    xfBlock_ = settleBlock_ = false;
 }
 
 void AnalogFilterSlot::setLoopLatencyFrames(int frames, bool useMeasuredLatency) noexcept
@@ -374,7 +374,7 @@ void AnalogFilterSlot::request() noexcept
     switch (phase_)
     {
     case Dip::None:
-        if (w == cur_)
+        if (w == cur_ && ! xfDrivenDry_) // a prime after a dip keeps cur_ off until it ends: ACTIVE off there dips
             return;
         if (! w.active && ! cur_.active && xf_ == Xfade::None)
         {
@@ -402,8 +402,9 @@ int AnalogFilterSlot::primeLatencyFrames() const noexcept
 bool AnalogFilterSlot::crossfades(const Point& w) const noexcept
 {
     // Only an ACTIVE toggle at the same point with the loop present before and after (its lag known) crossfades; the
-    // rest (a point change, the loop coming or going, lag 0) keeps the AFS-006 dip.
-    return w.loop && cur_.loop && w.samePoint(cur_) &&
+    // rest (a point change, the loop coming or going, lag 0) keeps the AFS-006 dip, as does any change during the
+    // crossfade of a prime after a dip (its dry is driven: blending back to ACTIVE off's level would end in a step).
+    return ! xfDrivenDry_ && w.loop && cur_.loop && w.samePoint(cur_) &&
            (xf_ != Xfade::None || (w.active != cur_.active && primeLatencyFrames() > 0));
 }
 
@@ -436,6 +437,8 @@ void AnalogFilterSlot::cancelCrossfade() noexcept
 {
     xf_ = Xfade::None;
     primeLeft_ = mix_ = sendLevel_ = 0;
+    xfDrivenDry_ = xfFromDriven_ = false;
+    settleW_ = settleG_ = 1.0f;
 }
 
 void AnalogFilterSlot::crossfadeCurves() noexcept
@@ -478,6 +481,9 @@ void AnalogFilterSlot::switchPoint() noexcept
 {
     const bool toLoop = target_.active && target_.loop;
     const bool sameLoop = cur_.active && cur_.loop && cur_.samePoint(target_) && xf_ == Xfade::None;
+    // ACTIVE's driven signal already sounded at the new point (passing through without the loop, or as the dry of a
+    // prime there; a same-point toggle crossfade counts as the state it left).
+    const bool fromDriven = (cur_.active || xfDrivenDry_) && cur_.samePoint(target_);
     cancelCrossfade(); // the dip reached 0: a running crossfade ends silent
     cur_ = target_;
     if (toLoop && ! sameLoop)
@@ -486,9 +492,12 @@ void AnalogFilterSlot::switchPoint() noexcept
         loop_.reset(! prime); // a primed switch applies its own send ramp
         if (prime)
         {
-            // Fade the new point up dry until audio sent by the previous point has cleared the loop.
+            // Fade the new point up dry until audio sent by the previous point has cleared the loop. Dry is the driven
+            // signal (crossfade()): the point comes up at ACTIVE on's level, as the return will.
             cur_.active = false;
             steer(true);
+            xfDrivenDry_ = true;
+            xfFromDriven_ = fromDriven;
         }
     }
 }
@@ -532,6 +541,7 @@ void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const flo
     else
         dipPaths_ = 0;
     crossfadeCurves(); // the primed crossfade's ramps of this block (or its end)
+    settleCurve();     // every block, also where the point does not run (a muted track)
 }
 
 std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept
@@ -614,11 +624,27 @@ void AnalogFilterSlot::run(float* l, float* r) noexcept
 
 void AnalogFilterSlot::crossfade(float* l, float* r) noexcept
 {
-    // The loop is live (crossfades() asked for both ports at the same point): the send and the return run all along.
-    std::memcpy(dry_.l, l, kBlockBytes); // dry = the undriven signal at the point (ACTIVE off's output)
+    // The loop is live (both ports at this point): the send and the return run all along. Dry is the undriven signal
+    // at the point (ACTIVE off's output) for an ACTIVE toggle, the driven one (ACTIVE on's level) for a prime after a
+    // dip.
+    std::memcpy(dry_.l, l, kBlockBytes);
     std::memcpy(dry_.r, r, kBlockBytes);
     drive(l, r);
     meterOver(l, r); // the filter input
+    // For a prime after a dip, under a dip (every dip includes the current point) the whole output is blended with the
+    // undriven signal at the point (settleCurve()): the dip comes after a track's FX, so FX after a PRE FX point would
+    // otherwise see a step at a switch to or from the undriven signal there.
+    const bool dipped = settleBlock_;
+    if (xfDrivenDry_)
+    {
+        if (dipped)
+        {
+            std::memcpy(undriven_.l, dry_.l, kBlockBytes);
+            std::memcpy(undriven_.r, dry_.r, kBlockBytes);
+        }
+        std::memcpy(dry_.l, l, kBlockBytes);
+        std::memcpy(dry_.r, r, kBlockBytes);
+    }
     loop_.process(l, r); // send ← driven signal, l / r ← the return (inverted when invertReturn)
     if (! sendFull_)
         loop_.scaleSend(sendGain_);
@@ -637,6 +663,39 @@ void AnalogFilterSlot::crossfade(float* l, float* r) noexcept
             r[i] = dry_.r[i] * (1.0f - a) + r[i] * a;
         }
     }
+    if (dipped)
+    {
+        for (int i = 0; i < kBlockFrames; ++i)
+        {
+            const float w = settleGain_[i];
+            l[i] = undriven_.l[i] * (1.0f - w) + l[i] * w;
+            r[i] = undriven_.r[i] * (1.0f - w) + r[i] * w;
+        }
+    }
+}
+
+void AnalogFilterSlot::settleCurve() noexcept
+{
+    // The output's weight w against the undriven signal ends at the switch (dip gain 0) on what the point carries on
+    // the other side of it: ACTIVE's driven signal (w = 1: the loop ports going or coming back at an ACTIVE point,
+    // ACTIVE off and on again) or the undriven one (w = 0: the point was elsewhere or undriven before, or will be
+    // after, or ACTIVE goes off). Up from the switch, w rises from that end to 1 with the dip's gain. Down, w moves
+    // from where it is to its end in step with the gain, so a later change during the dip bends w rather than
+    // stepping it.
+    settleBlock_ = xfBlock_ && xfDrivenDry_ && dipBlock_;
+    if (! settleBlock_)
+    {
+        settleW_ = settleG_ = 1.0f;
+        return;
+    }
+    const bool down = phase_ == Dip::Down;
+    const bool driven = down ? target_.active && target_.samePoint(cur_) : xfFromDriven_;
+    const float end = driven ? 1.0f : 0.0f;
+    const float scale = ! down ? 1.0f - end : (settleG_ > 0.0f ? (settleW_ - end) / settleG_ : 0.0f);
+    for (int i = 0; i < kBlockFrames; ++i)
+        settleGain_[i] = end + scale * dipGain_[i];
+    settleG_ = dipGain_[kBlockFrames - 1];
+    settleW_ = settleGain_[kBlockFrames - 1];
 }
 
 void AnalogFilterSlot::fillDriveGain() noexcept

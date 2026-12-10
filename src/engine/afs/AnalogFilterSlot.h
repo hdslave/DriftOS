@@ -27,7 +27,14 @@
 // throughout the blend. A reversal during the blend starts at the wet weight already reached. If the send has
 // started fading out, engaging primes the loop again. Dry is the undriven signal at the point (ACTIVE off's output)
 // and the send is the driven one, on MASTER as at a track point; the master stays at unity while a track point
-// crossfades. The ramps are computed once per block in beginBlock (fixed buffers).
+// crossfades. A point or loop change into ACTIVE with the lag known dips, then primes the new point the same way, but
+// with the driven signal as dry: the new point comes up at ACTIVE on's level and the return takes over without a level
+// change (a flat loop). Any change during that crossfade dips (a driven dry cannot blend down to ACTIVE off's level).
+// Under the dip that starts it and any dip that ends it early, the point's output also moves between the undriven and
+// the driven signal with the dip's gain, so a track's FX after a PRE FX point (the dip comes after them) see no step
+// where the switch goes to or from the undriven signal there. Where the point carries the driven signal on both sides,
+// the return's share of the blend still goes back to the driven signal at the switch, as when a steady ACTIVE point is
+// left. The ramps are computed once per block in beginBlock (fixed buffers).
 //
 // Latency (AFS-005): ping() mutes the send to flush the loop, sends a −20 dBFS click (an
 // 8-sample Hann burst) and captures 4096 frames of the return; the lag of the cross-correlation maximum (computed in
@@ -213,6 +220,7 @@ private:
     void cancelCrossfade() noexcept;
     void crossfadeCurves() noexcept;                // beginBlock: this block's send and wet ramps
     void crossfade(float* l, float* r) noexcept;    // at the point while xfBlock_
+    void settleCurve() noexcept;                    // beginBlock: crossfade()'s weight under a dip (a prime after one)
     static std::uint32_t pathBit(const Point& p) noexcept
     {
         return p.route == Route::Master ? 1u << kMasterPath : 1u << (p.track & (kTracks - 1));
@@ -235,6 +243,7 @@ private:
     int count_ = kDipSamples;    // gain = count / 128
     std::uint32_t dipPaths_ = 0; // the paths the running dip applies to
     alignas(16) float dipGain_[kBlockFrames] {};
+    alignas(16) float settleGain_[kBlockFrames] {}; // crossfade()'s output weight under a dip (settleBlock_)
     bool dipBlock_ = false; // this block's dip gain is not all 1
 
     int loopLatencyFrames_ = 0; // configured device lag
@@ -247,9 +256,15 @@ private:
     bool sendFull_ = true;    // this block's send gain is all 1
     bool wetZero_ = true;     // this block's wet weight is all 0
     bool wetFull_ = false;    // this block's wet weight is all 1
+    bool xfDrivenDry_ = false;  // the crossfade primes a point after a dip: its dry is the driven signal
+    bool xfFromDriven_ = false; // … and that point already carried the driven signal before the switch
+    bool settleBlock_ = false;  // settleCurve(): this block blends crossfade()'s output with the undriven signal …
+    float settleW_ = 1.0f;      // … its weight at the block's last sample …
+    float settleG_ = 1.0f;      // … and the dip's gain there
     alignas(16) float sendGain_[kBlockFrames] {};
     alignas(16) float mixGain_[kBlockFrames] {};
-    StereoBlock dry_ {}; // the dry signal of the crossfade at the point
+    StereoBlock dry_ {};      // the dry signal of the crossfade at the point
+    StereoBlock undriven_ {}; // the undriven signal there, blended with the output under a dip (settleCurve())
 
     float driveCur_ = 1.0f, driveStep_ = 0.0f, driveTarget_ = 1.0f;
     int drive_ = 0, driveLeft_ = 0;
