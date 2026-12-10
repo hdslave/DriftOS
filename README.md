@@ -580,10 +580,10 @@ Stick packages built from this revision install the four SP-16 CLAP plug-ins bel
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.4](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.4) | Percussion synth |
-| Cortex Filter | [0.3.9](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.9) | Stereo filter effect |
-| Reverie | [0.4.4-sp16.25](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.25) | Pad and chord synth |
-| Slink | [0.9.25](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.25) | Acid bass synth and step sequencer |
+| Anvil | [0.11.5](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.5) | Percussion synth |
+| Cortex Filter | [0.3.10](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.10) | Stereo filter effect |
+| Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
+| Slink | [0.9.28](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.28) | Acid bass synth and step sequencer |
 
 The stick ZIP puts their original documentation and [hdslave Plug-in License](LICENSE-hdslave-plugins.txt)
 in `PluginDocs/` at the stick root, with one folder per plug-in. The pickers discover plug-ins under `Plugins/`.
@@ -671,7 +671,7 @@ checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux 
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
-the tag's version. For example, to reproduce `v0.0.4-alpha` locally, export `SP16_RELEASE_SUFFIX=-alpha`
+the tag's version. For example, to reproduce `v0.0.5-alpha` locally, export `SP16_RELEASE_SUFFIX=-alpha`
 before running the unit build and stick packager. The stick uses the `driftos` executable and paths.
 
 ### Desktop settings

@@ -8,7 +8,7 @@
 # The platform implies the operating system (APP_OS) whose base/os implementation is compiled.
 cmake_minimum_required(VERSION 3.25)
 
-project(driftos VERSION 0.0.4 LANGUAGES C CXX)
+project(driftos VERSION 0.0.5 LANGUAGES C CXX)
 set(app_release_suffix "$ENV{SP16_RELEASE_SUFFIX}")
 if(NOT app_release_suffix MATCHES "^(-alpha|-experimental)?$")
     message(FATAL_ERROR "SP16_RELEASE_SUFFIX must be empty, -alpha or -experimental")
