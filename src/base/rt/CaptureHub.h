@@ -166,6 +166,8 @@ struct CaptureStatus
     // ---- live sampling (SMP-020…027) ----
     std::atomic<std::uint32_t> liveSeq {0};          // +1 at every take that starts recording
     std::atomic<std::int32_t> liveState {0};         // LiveState
+    std::atomic<std::uint32_t> liveArmAck {0};       // the id of the last LIVE ARM the engine has processed, taken or
+                                                     // refused (stored after the state it left: read it first)
     std::atomic<std::int64_t> liveStart {-1};        // ring frame of the take window (latency compensated, no nudge)
     std::atomic<std::int64_t> liveLength {0};        // frames (exactly the record length)
     std::atomic<std::int32_t> liveTrack {0}, liveScene {0};

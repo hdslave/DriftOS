@@ -1285,6 +1285,7 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     st.liveSeq = 1;
     st.liveState = static_cast<std::int32_t>(base::capture::LiveState::Done);
     st.writeFinished({1, 2000, 4000, 500, 3, 0, 1}); // the record the take is built from (mono)
+    st.liveArmAck = 1; // the engine had the arm (its echo): the take ran between two frames, never seen armed
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();

@@ -251,22 +251,30 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
     chip[0] = 0;
     if (state == LiveState::Armed || state == LiveState::Idle)
     {
-        if (! feed_.playing) // RETRO: the window is the REC LENGTH before PLAY
+        // Stopped at the top, the boundary is PLAY's first frame (RETRO: the window is the REC LENGTH before PLAY).
+        // Paused mid-pattern or counting in (PPQ < 0), it is ahead of the frozen NOW: the distance, as while playing.
+        const double away = static_cast<double>(std::max<std::int64_t>(next_ - now_, 0)) / bar;
+        const double shown = std::round(away * 10.0) / 10.0; // as %.1f prints it
+        if (! feed_.playing && (feed_.nextAt < 0 || (feed_.ppq >= 0.0 && away < 1.0 / 32.0)))
             std::snprintf(chip, sizeof chip, feed_.retro ? "ENDS WITH PLAY" : "STARTS WITH PLAY");
         else if (state == LiveState::Armed && feed_.nextAt >= 0)
-            std::snprintf(chip, sizeof chip, "REC IN %.1f BAR",
-                          static_cast<double>(std::max<std::int64_t>(next_ - now_, 0)) / bar);
+            std::snprintf(chip, sizeof chip, shown > 1.0 ? "REC IN %.1f BARS" : "REC IN %.1f BAR", away);
     }
     else if (state == LiveState::Recording && feed_.takeLength > 0)
     {
         // In the take's own bars (the engine's: its tempo, a halved 8 BARS), not the view's; MANUAL: so far.
         const auto elapsed = static_cast<double>(std::clamp<std::int64_t>(now_ - t0, 0, feed_.takeLength));
+        // BAR up to one, BARS above (the take's length; MANUAL: the bars so far, as printed).
         if (feed_.takeBars > 0)
-            std::snprintf(chip, sizeof chip, "\xE2\x97\x8F REC %.1f / %g BARS",
+            std::snprintf(chip, sizeof chip,
+                          feed_.takeBars > 1.0f ? "\xE2\x97\x8F REC %.1f / %g BARS" : "\xE2\x97\x8F REC %.1f / %g BAR",
                           elapsed / static_cast<double>(feed_.takeLength) * static_cast<double>(feed_.takeBars),
                           static_cast<double>(feed_.takeBars));
         else
-            std::snprintf(chip, sizeof chip, "\xE2\x97\x8F REC %.1f BARS", elapsed / bar);
+            std::snprintf(chip, sizeof chip,
+                          std::round(elapsed / bar * 10.0) > 10.0 ? "\xE2\x97\x8F REC %.1f BARS"
+                                                                  : "\xE2\x97\x8F REC %.1f BAR",
+                          elapsed / bar);
     }
     if (chip[0] != 0)
     {

@@ -25,13 +25,15 @@
 //   setNudge(frames)           SMP-024: ±1 frame … ±1 beat (clamped to the margin), moves the window only (no copy);
 //                              while Looping the loop restarts with the new window at the next boundary.
 //
-//   publishNext(…)             every block: the window a take armed now would record — the next PATTERN QUANTIZE
-//                              boundary (nextBoundaryPpq()) as a ring frame, latency compensated, and the REC LENGTH in
-//                              frames — so the ring view draws the take where schedule() will put it.
+//   publishNext(…)             every block, after schedule(): the window a take armed now would record — the next
+//                              PATTERN QUANTIZE boundary (nextBoundaryPpq()) as a ring frame, latency compensated, the
+//                              REC LENGTH in frames and bars — so the ring view draws the take where schedule() will
+//                              put it.
 //
 // REC LENGTH (A p.14–15, v2): 1/4, 1/2, 1, 2, 4, 8, 16, 32 beats (LIVE SAMPLING's 1/4 BAR … 8 BARS), or MANUAL — the
 // take runs until disarm(), at most kMaxLiveSeconds (64 s; RETRO has no MANUAL: it takes 32 beats). A length that would
-// pass kMaxLiveSeconds is halved until it fits (8 bars below 30 BPM, an arrangement tempo: 4 bars).
+// pass kMaxLiveSeconds is halved until it fits (8 bars: 4 below 30 BPM, 2 below 15, which a followed MIDI clock
+// reaches; 4 bars: 2 below 15).
 #pragma once
 
 #include "base/rt/CaptureHub.h"
@@ -55,7 +57,9 @@ using base::capture::CaptureStatus;
 using base::capture::LiveState;
 
 // The frame (0 … kBlockFrames − 1) of the first PATTERN QUANTIZE boundary in this block, −1 when none (stopped,
-// pre-count). OFF = frame 0 (now); a queued pattern switch landing in the block is the boundary.
+// pre-count). OFF = frame 0 (now); a queued pattern switch landing in the block is the boundary. The frame is the one
+// the sequencer plays the boundary on (model/MusicTime.h frameOf, inBlock): rounded up, so a boundary less than a frame
+// before the block start is its frame 0, and in the block that ends a pre-count it is playback's first frame.
 int boundaryFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, seq::SwitchUnit unit,
                   int patternSteps) noexcept;
 // The PPQ of the next PATTERN QUANTIZE boundary at or after this block's start: the one boundaryFrame() finds once it
@@ -100,7 +104,8 @@ public:
     void setLoopAfterRec(bool on) noexcept { loopAfterRec_ = on; }
     void setRetro(bool on) noexcept { retro_ = on; }
     bool retro() const noexcept { return retro_; }
-    void arm(int scene, int track) noexcept;
+    // id: the app's number for this REC, echoed in CaptureStatus liveArmAck whether the arm is taken or refused.
+    void arm(int scene, int track, std::uint32_t id = 0) noexcept;
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
     void stopPlayback() noexcept; // restart a playing take on the next boundary
     void setNudge(std::int32_t frames) noexcept;
@@ -118,8 +123,8 @@ public:
     // lags the transport (SMP-027). router null = no loop trigger (tests).
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
                   CaptureStatus* status) noexcept;
-    // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength).
-    // boundaryPpq = nextBoundaryPpq() of this block.
+    // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength /
+    // liveNextBars). boundaryPpq = nextBoundaryPpq() of this block.
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
                      CaptureStatus* status) const noexcept;
     // ---- after the ring write ----
@@ -148,6 +153,7 @@ private:
     double bpm_ = 120.0;
     float bars_ = 1.0f;
     std::uint32_t seq_ = 0;
+    std::uint32_t armAck_ = 0; // the last arm()'s id
     std::int64_t loopFrame_ = -1;
     std::int64_t maxFrames_ = 0;
     base::capture::OverdubState overdub_ = base::capture::OverdubState::Idle;

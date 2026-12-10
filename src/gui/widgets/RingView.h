@@ -27,9 +27,9 @@ struct LiveSamplingFeed
 {
     const base::capture::CaptureRing* ring = nullptr; // null = no ring yet (empty view)
     double sampleRate = 44100;
-    double bpm = 120;       // the transport tempo (bar = 4 beats)
-    double ppq = 0;         // transport position in quarter notes at the ring's head
-    bool playing = false;   // stopped: the view is frozen, the chip reads STARTS (RETRO: ENDS) WITH PLAY
+    double bpm = 120;       // the tempo the bars run at (SamplingView::bpm: a followed source's; bar = 4 beats)
+    double ppq = 0;         // transport position in quarter notes at the ring's head (< 0: the count-in)
+    bool playing = false;   // stopped: the view is frozen; at the top the chip reads STARTS (RETRO: ENDS) WITH PLAY
     int state = 0;          // base::capture::LiveState
     std::int64_t takeStart = -1, takeLength = 0; // ring frames of the take window (Recording … Looping; a RETRO
                                                  // window may begin before the ring: start < 0); length 0 = none

@@ -75,7 +75,7 @@ public:
     void prepare(double sampleRate) noexcept;
 
     // ---- audio thread: settings (the bridge's typed setters) ----
-    void setSource(int code) noexcept;   // locked while a take records (SMP-001)
+    void setSource(int code) noexcept;   // held while a take records (SMP-001): taken once it ends
     void setThreshold(int index) noexcept { threshold_ = clampi(index, kThresholdOff, kThresholdPlay); }
     void setLengthBars(int bars) noexcept { lengthBars_ = clampi(bars, 0, kMaxRecBars); }
     void setPreRollMs(int ms) noexcept { preRollMs_ = clampi(ms, 0, kMaxPreRollMs); }
@@ -115,6 +115,7 @@ private:
     int latencyFor(Source s) const noexcept { return isResample(s) ? 0 : kBlockFrames + inputLatency_; }
     bool busy() const noexcept { return state_ == RecState::Standby || state_ == RecState::Recording; }
     void publishTake() noexcept;
+    void takeSentSource() noexcept;
 
     InputStage input_;
     LiveSampler live_;
@@ -122,6 +123,7 @@ private:
     double sampleRate_ = base::kEngineRate;
 
     Source source_ = kSourceLineIn;
+    Source sentSource_ = kSourceLineIn; // the last SOURCE sent; source_ takes it once no take holds SOURCE
     int threshold_ = kThresholdOff;
     int lengthBars_ = 0; // 0 OFF
     int preRollMs_ = 0;

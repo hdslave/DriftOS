@@ -124,11 +124,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::int64_t liveLength = 0, liveMargin = 0;
     model::Playback livePlayback; // its track before the take (UNLOAD)
     model::SliceSettings liveSlices;
-    bool armRequested = false; // LIVE ARM sent, the engine not armed on it yet
+    bool armRequested = false; // LIVE ARM sent, not yet echoed by the engine nor shown in its state
     int armScene = 0, armTrack = 0;
-    // The build of a take newer than this ends the request too: the requested take when it finished between two
-    // frames (never seen Armed), or the take that was recording when REC was sent (the engine refused that arm).
-    std::uint32_t armClearAfter = 0;
+    // The request's id (1 … 2^24 − 1, exact in the message's float). The engine echoes it (liveArmAck) once it has
+    // the arm, also when it refuses it (a take recording, an overdub armed) or the take ran between two frames.
+    std::uint32_t armId = 0;
     bool samplingOpen = false, liveOpen = false;
     gui::screens::SamplingView view;
     edit::Subscription opened; // the bus: a new project
@@ -138,10 +138,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         return sh.ctx.engine != nullptr ? &sh.ctx.engine->bridge() : nullptr;
     }
-    void control(ControlId id, float value, bool flag = false, int a = 0, int b = 0) const
+    // False only when the engine's message queue was full and the message is lost (no engine: nothing to send to).
+    bool control(ControlId id, float value, bool flag = false, int a = 0, int b = 0) const
     {
-        if (auto* br = bridge())
-            br->control(id, value, flag, a, b);
+        auto* br = bridge();
+        return br == nullptr || br->control(id, value, flag, a, b);
     }
     int setting(SamplingSetting s) const noexcept
     {
@@ -1206,12 +1207,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return;
         if (armRequested)
         {
-            // The engine has the arm once its status names the slot.
+            // The engine has the arm once its status echoes the request (taken: the state names the slot from then
+            // on; refused: nothing is coming) or names the slot. The echo is stored after the state: read it first.
             const auto& as = hub->status;
+            const bool echoed = as.liveArmAck.load(std::memory_order_acquire) == armId;
             const auto live = static_cast<cap::LiveState>(as.liveState.load(std::memory_order_acquire));
-            armRequested = ! ((live == cap::LiveState::Armed || live == cap::LiveState::Recording) &&
-                              as.liveScene.load(std::memory_order_relaxed) == armScene &&
-                              as.liveTrack.load(std::memory_order_relaxed) == armTrack);
+            armRequested = ! (echoed || ((live == cap::LiveState::Armed || live == cap::LiveState::Recording) &&
+                                         as.liveScene.load(std::memory_order_relaxed) == armScene &&
+                                         as.liveTrack.load(std::memory_order_relaxed) == armTrack));
         }
         const auto& st = hub->status;
         const std::int64_t head = hub->ring.head();
@@ -1245,8 +1248,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     sh.toast("The recording could not be saved");
             }
         }
-        // LIVE SAMPLING: a finished take is noted the frame its record appears (the record outlives the next arm,
-        // but not the next take's end) and built once the ring holds its trailing beat, whatever the live state is by
+        // LIVE SAMPLING: a finished take is noted the frame its record appears (its slot outlives the next arm and the
+        // next three takes' ends) and built once the ring holds its trailing beat, whatever the live state is by
         // then: REC again in that beat arms the next take and keeps this one. The take buffer keeps one beat (the
         // margin) on each side (SMP-024), also where that beat or a RETRO window begins before the ring's first frame
         // (silence there, writeTake), so the loop's START = margin + nudge is the window's first frame.
@@ -1282,8 +1285,6 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             builtLiveSeq = f.seq;
             const int scene = f.scene & (base::kScenes - 1);
             const int track = f.track & (base::kTracks - 1);
-            if (armRequested && newer(f.seq, armClearAfter))
-                armRequested = false; // not a request sent after this take finished (REC again in its trailing beat)
             const int channels = f.channels == 1 ? 1 : 2; // the source when the take finished
             if (const auto file = writeTake(scene, track, from, to - from, channels); ! file.empty())
             {
@@ -1320,7 +1321,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (sh.ctx.engine != nullptr)
         {
             const auto feed = sh.ctx.engine->feed();
-            view.bpm = feed.bpm > 0 ? static_cast<double>(feed.bpm) : 120.0;
+            // The tempo the bars run at: a followed source's as the BPM readout shows it (the block's tempo moves
+            // every block while the follower steers its phase), else the stored one.
+            view.bpm = feed.syncBpm > 0 ? static_cast<double>(feed.syncBpm)
+                                        : (feed.bpm > 0 ? static_cast<double>(feed.bpm) : 120.0);
             view.ppq = feed.ppq;
             view.playing = feed.playing;
         }
@@ -1459,17 +1463,14 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("live.arm", [part](const gui::UiCommand& c) {
         if (part->overdubActive() || part->overdubBuilding || ! part->ready())
             return false;
-        part->control(ControlId::LiveArm, 0, false, c.a & (base::kScenes - 1), c.b & (base::kTracks - 1));
+        const std::uint32_t id = part->armId % 0xFFFFFFu + 1u;
+        if (! part->control(ControlId::LiveArm, static_cast<float>(id), false, c.a & (base::kScenes - 1),
+                            c.b & (base::kTracks - 1)))
+            return false; // the engine's queue is full: nothing armed, so no echo would ever free a held slot
+        part->armId = id;
         part->armRequested = true;
         part->armScene = c.a & (base::kScenes - 1);
         part->armTrack = c.b & (base::kTracks - 1);
-        if (part->hub != nullptr)
-        {
-            const auto& st = part->hub->status;
-            const auto live = static_cast<cap::LiveState>(st.liveState.load(std::memory_order_acquire));
-            part->armClearAfter =
-                st.liveSeq.load(std::memory_order_relaxed) - (live == cap::LiveState::Recording ? 1u : 0u);
-        }
         return true;
     });
     r.addCommand("live.disarm", [part](const gui::UiCommand&) {

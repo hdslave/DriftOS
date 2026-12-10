@@ -2,7 +2,9 @@
 // test_sampling_engine at the stage level): REC LENGTH exactness, OFF and its 32 s limit, REC THRESHOLD with PRE-ROLL,
 // PLAY with latency compensation, SOURCE RESAMPLE / mono inputs, the meters, REC QUANTIZE, drop, a replaced hub, and
 // live sampling (stock and RETRO windows, MANUAL, LOOP AFTER REC's On with its locks, 8 BARS and its 64 s limit, the
-// next window it publishes for the ring view under every PATTERN QUANTIZE).
+// next window it publishes for the ring view under every PATTERN QUANTIZE and in the block that ends a count-in, the
+// frame a boundary takes (the sequencer's), a RETRO take's SOURCE, a SOURCE sent while a take records, the arm's
+// echo).
 #include "NoteRig.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -12,12 +14,14 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <vector>
 
 using base::capture::CaptureHub;
 using base::capture::LiveState;
@@ -46,6 +50,7 @@ struct Rig
     engine::BlockBuffers::Timing timing;
     std::int64_t block = 0;      // blocks run (= ring head / kBlockFrames)
     std::int64_t playFrames = 0; // transport frames since PLAY
+    double bpm = kBpm;
     bool playing = false, wasPlaying = false;
     alignas(16) std::array<float, kBlockFrames> inL {}, inR {}, tapL {}, tapR {};
     InputFn input;
@@ -81,12 +86,13 @@ struct Rig
         b->inputs[model::input::kInLineR] = inR.data();
         ctx = {};
         ctx.sampleRate = kFs;
-        ctx.bpm = kBpm;
+        const double ppf = bpm / 60.0 / kFs;
+        ctx.bpm = bpm;
         ctx.playing = playing;
         ctx.startedThisBlock = playing && ! wasPlaying;
         ctx.stoppedThisBlock = ! playing && wasPlaying;
-        ctx.ppqStart = static_cast<double>(playFrames) * kPpf;
-        ctx.ppqEnd = playing ? ctx.ppqStart + kBlockFrames * kPpf : ctx.ppqStart;
+        ctx.ppqStart = static_cast<double>(playFrames) * ppf;
+        ctx.ppqEnd = playing ? ctx.ppqStart + kBlockFrames * ppf : ctx.ppqStart;
         const double passQ = sw.currentLength() * 0.25;
         timing.patternStartPpq = static_cast<double>(static_cast<std::int64_t>(ctx.ppqStart / passQ)) * passQ;
         st->input(*b);
@@ -422,6 +428,66 @@ TEST_CASE("taps.live: RETRO takes the window that ends at the boundary; MANUAL r
           Catch::Approx(101.0 * kBlockFrames / kBeat / 4.0).margin(1e-4));
 }
 
+TEST_CASE("taps.live: a RETRO take keeps the SOURCE its window started in; every arm's id is echoed, also a refused "
+          "one's", "[engine][taps]")
+{
+    Rig rig;
+    auto& live = rig.st->live();
+    auto& st = rig.hub->status;
+    live.setMode(true);
+    live.setLengthIndex(1); // 1/2 beat
+    live.setRetro(true);
+    rig.step(); // LINE IN: stereo
+    REQUIRE(st.ringChannels.load() == 2);
+    live.arm(0, 1, 7);
+    rig.step();
+    REQUIRE(live.state() == LiveState::Armed);
+    CHECK(st.liveArmAck.load() == 7);
+    // SOURCE set while the window fills (a picker still open when REC landed): the ring keeps LINE IN until the take
+    // is done, then takes it.
+    rig.st->setSource(model::input::kCodeLineL);
+    rig.run(4);
+    CHECK(st.ringChannels.load() == 2);
+    rig.playing = true;
+    while (live.state() == LiveState::Armed)
+        rig.step();
+    REQUIRE(live.state() == LiveState::Done); // the window is all before PLAY: done in PLAY's block
+    base::capture::FinishedTake f;
+    REQUIRE(finishedTake(st, live.seq(), f));
+    CHECK(f.track == 1);
+    CHECK(f.channels == 2); // the window, recorded in stereo
+    rig.step();
+    CHECK(st.ringChannels.load() == 1); // LINE IN L from the take's end
+    // A plain arm leaves SOURCE free: its take begins at the boundary, in the SOURCE then.
+    live.setRetro(false);
+    live.arm(0, 3, 8);
+    rig.st->setSource(kSourceLineIn);
+    rig.step();
+    REQUIRE(live.state() == LiveState::Armed);
+    CHECK(st.liveArmAck.load() == 8);
+    CHECK(st.ringChannels.load() == 2);
+    // REC while that take records: refused (one take at a time), and the echo still goes out.
+    while (live.state() == LiveState::Armed)
+        rig.step();
+    REQUIRE(live.state() == LiveState::Recording);
+    live.arm(0, 2, 9);
+    rig.step();
+    CHECK(st.liveArmAck.load() == 9);
+    CHECK(live.state() == LiveState::Recording);
+    CHECK(st.liveTrack.load() == 3);
+    // SOURCE sent while that take records (SMP-001): held until it ends, then taken, the last one sent; not lost.
+    rig.st->setSource(kSourceResample);
+    rig.st->setSource(model::input::kCodeLineL);
+    rig.step();
+    CHECK(rig.st->source() == kSourceLineIn);
+    CHECK(st.ringChannels.load() == 2);
+    while (live.state() == LiveState::Recording)
+        rig.step();
+    rig.step();
+    CHECK(rig.st->source() == model::input::kCodeLineL);
+    CHECK(st.ringChannels.load() == 1);
+}
+
 TEST_CASE("taps.live: a finished take's record outlives the next arm and the next take", "[engine][taps]")
 {
     Rig rig;
@@ -504,6 +570,16 @@ TEST_CASE("taps.live: the next boundary follows PATTERN QUANTIZE, a queued switc
     t.preCount = false;
     t.patternStartPpq = 0.0;
     ctx.playing = true;
+    // The block that ends the count-in (PPQ −½ block … +½ block): the take starts at PPQ 0, where the view drew it,
+    // also with PATTERN QUANTIZE OFF (not at the block's first frame, in the count-in).
+    ctx.ppqStart = -0.5 * kBlockFrames * kPpf;
+    ctx.ppqEnd = ctx.ppqStart + kBlockFrames * kPpf;
+    for (const auto u : {SwitchUnit::Off, SwitchUnit::Step, SwitchUnit::Beat, SwitchUnit::Bar, SwitchUnit::Pattern})
+    {
+        CAPTURE(static_cast<int>(u));
+        CHECK(next(u) == Catch::Approx(0.0).margin(1e-12));
+        CHECK(boundaryFrame(ctx, t, u, 128) == kBlockFrames / 2);
+    }
     // Stopped at the top: PLAY's first frame, whatever pass start the switcher still holds.
     ctx.playing = false;
     ctx.ppqStart = ctx.ppqEnd = 0.0;
@@ -525,15 +601,75 @@ TEST_CASE("taps.live: the next boundary follows PATTERN QUANTIZE, a queued switc
     CHECK(next(SwitchUnit::Pattern) == Catch::Approx(32.0));
 }
 
+TEST_CASE("taps.live: a boundary takes the frame the sequencer plays it on: rounded up, one less than a frame before "
+          "the block is its frame 0, PPQ 0 in the block that ends a count-in too", "[engine][taps]")
+{
+    using engine::seq::SwitchUnit;
+    namespace mt = model::musictime;
+    engine::BlockContext ctx;
+    ctx.sampleRate = kFs;
+    ctx.bpm = kBpm;
+    ctx.playing = true;
+    engine::BlockBuffers::Timing t;
+    t.patternStartPpq = 0.0;
+    const auto at = [&](double p0)
+    {
+        ctx.ppqStart = p0;
+        ctx.ppqEnd = p0 + kBlockFrames * kPpf;
+    };
+    // Beat 22 at frame 31.5 of the block: frame 32, where the sequencer plays it (not 31, in the step before).
+    at(22.0 - 31.5 * kPpf);
+    for (const auto u : {SwitchUnit::Step, SwitchUnit::Beat})
+    {
+        CAPTURE(static_cast<int>(u));
+        CHECK(boundaryFrame(ctx, t, u, 128) == 32);
+        CHECK(boundaryFrame(ctx, t, u, 128) == mt::frameOf(22.0, ctx.ppqStart, kPpf));
+        CHECK(nextBoundaryPpq(ctx, t, u, 128) == Catch::Approx(22.0));
+    }
+    // 0.94 frame before the block: the sequencer plays it on this block's frame 0 (the block before did not have
+    // it), so the take starts there, not a beat later.
+    at(22.0 + 0.94 * kPpf);
+    REQUIRE(mt::inBlock(22.0, ctx.ppqStart, kPpf, kBlockFrames));
+    CHECK(boundaryFrame(ctx, t, SwitchUnit::Beat, 128) == 0);
+    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Beat, 128) == Catch::Approx(22.0));
+    at(22.0 + 0.94 * kPpf - kBlockFrames * kPpf); // the block before: not its own
+    CHECK(boundaryFrame(ctx, t, SwitchUnit::Beat, 128) == -1);
+    // A whole frame before: the block before's last frame; this block's boundary is the next beat.
+    at(22.0 + kPpf);
+    CHECK(boundaryFrame(ctx, t, SwitchUnit::Beat, 128) == -1);
+    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Beat, 128) == Catch::Approx(23.0));
+    // PATTERN: the pass that started 0.94 frame before the block starts on its frame 0, not a pass later.
+    t.patternStartPpq = 32.0;
+    at(32.0 + 0.94 * kPpf);
+    CHECK(boundaryFrame(ctx, t, SwitchUnit::Pattern, 128) == 0);
+    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Pattern, 128) == Catch::Approx(32.0));
+    at(32.0 + 1.5 * kPpf); // under way: the pass end
+    CHECK(boundaryFrame(ctx, t, SwitchUnit::Pattern, 128) == -1);
+    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Pattern, 128) == Catch::Approx(64.0));
+    // The block that ends a count-in with PPQ 0 at frame 31.5: playback's first frame, 32, under every unit (the
+    // transport's own start frame, mt::frameOf).
+    t.patternStartPpq = 0.0;
+    at(-31.5 * kPpf);
+    for (const auto u : {SwitchUnit::Off, SwitchUnit::Step, SwitchUnit::Beat, SwitchUnit::Bar, SwitchUnit::Pattern})
+    {
+        CAPTURE(static_cast<int>(u));
+        CHECK(boundaryFrame(ctx, t, u, 128) == 32);
+        CHECK(nextBoundaryPpq(ctx, t, u, 128) == Catch::Approx(0.0).margin(1e-12));
+    }
+}
+
 TEST_CASE("taps.live: the published next window is where the take records, under every PATTERN QUANTIZE, in an "
-          "8-bar pattern", "[engine][taps]")
+          "8-bar pattern, to the frame the sequencer plays the boundary on", "[engine][taps]")
 {
     using engine::seq::SwitchUnit;
     const auto unit = GENERATE(SwitchUnit::Off, SwitchUnit::Step, SwitchUnit::Beat, SwitchUnit::Bar,
                                SwitchUnit::Pattern);
     const bool retro = GENERATE(false, true);
-    CAPTURE(static_cast<int>(unit), retro);
+    // 120: every boundary on a frame; 93.3: boundaries between frames (a beat is 28,360.13 frames).
+    const double bpm = GENERATE(kBpm, 93.3);
+    CAPTURE(static_cast<int>(unit), retro, bpm);
     Rig rig(20.0);
+    rig.bpm = bpm;
     rig.sw.setPatternLength(0, 0, 128); // 8 bars
     rig.sw.setUnit(unit);
     auto& live = rig.st->live();
@@ -541,40 +677,51 @@ TEST_CASE("taps.live: the published next window is where the take records, under
     live.setLengthIndex(4); // 1 bar
     live.setRetro(retro);
     rig.playing = true;
-    rig.run((5 * 4 * kBeat + kBeat / 3 + 100) / kBlockFrames); // bar 6, between steps
+    const double beat = 60.0 * kFs / bpm, ppf = bpm / 60.0 / kFs;
+    rig.run(static_cast<std::int64_t>((20.0 + 1.0 / 3.0) * beat + 100.0) / kBlockFrames); // bar 6, between steps
     const auto& st = rig.hub->status;
     REQUIRE(rig.head() == rig.playFrames); // the ring and the transport both started with the first block
-    // Where the boundary is, in transport frames, from the arm's position (the next block's start for OFF).
-    const double q = static_cast<double>(rig.playFrames) / kBeat;
-    double b = q;
-    switch (unit)
+    // The transport frame of a PPQ by the sequencer's rule (model/MusicTime.h frameOf: the first frame at or after it,
+    // less 1e-4 frame), counted here from PLAY's first frame.
+    const auto frameAt = [&](double ppq) { return static_cast<std::int64_t>(std::ceil(ppq / ppf - 1e-4)); };
+    // The boundary: the first multiple of the unit whose frame is not before the next block (OFF: that block's start).
+    const double u = unit == SwitchUnit::Step   ? 0.25
+                     : unit == SwitchUnit::Beat ? 1.0
+                     : unit == SwitchUnit::Bar  ? 4.0
+                                                : 32.0;
+    std::int64_t boundary = rig.playFrames;
+    if (unit != SwitchUnit::Off)
     {
-        case SwitchUnit::Off: break;
-        case SwitchUnit::Step: b = std::ceil(q * 4.0) / 4.0; break;
-        case SwitchUnit::Beat: b = std::ceil(q); break;
-        case SwitchUnit::Bar: b = std::ceil(q / 4.0) * 4.0; break;
-        case SwitchUnit::Pattern: b = 32.0; break;
+        double k = std::floor(static_cast<double>(rig.playFrames) * ppf / u) - 1.0;
+        while (frameAt(k * u) < rig.playFrames)
+            k += 1.0;
+        boundary = frameAt(k * u);
     }
-    const auto boundary = static_cast<std::int64_t>(std::llround(b * kBeat)) + kBlockFrames; // + LINE IN's latency
+    boundary += kBlockFrames; // + LINE IN's latency
     live.arm(0, 1);
-    std::int64_t predicted = -1, predictedLength = 0;
+    std::vector<std::int64_t> predicted, predictedLength;
     while (live.state() == LiveState::Armed)
     {
-        predicted = st.liveNextAt.load();
-        predictedLength = st.liveNextLength.load();
+        predicted.push_back(st.liveNextAt.load());
+        predictedLength.push_back(st.liveNextLength.load());
         rig.step();
     }
     REQUIRE(live.state() != LiveState::Armed);
+    REQUIRE_FALSE(predicted.empty());
     const auto at = retro ? live.take().start + live.take().length : live.take().start;
-    CHECK(std::llabs(at - boundary) <= 1);
-    CHECK(predictedLength == live.take().length);
-    CHECK(live.take().length == 4 * kBeat);
-    // The view's window, published a block before: the same boundary (OFF: its own block, one earlier).
-    CHECK(std::llabs(at - predicted - (unit == SwitchUnit::Off ? kBlockFrames : 0)) <= 1);
+    CHECK(at == boundary);
+    CHECK(live.take().length == beatsToFrames(4.0, bpm, kFs));
+    // The view's window every block it was armed, published a block before: the same frame (OFF: each block's own,
+    // so only the last, one block earlier).
+    CHECK(std::ranges::all_of(predictedLength, [&](std::int64_t n) { return n == live.take().length; }));
+    CHECK(at - predicted.back() == (unit == SwitchUnit::Off ? kBlockFrames : 0));
+    if (unit != SwitchUnit::Off)
+        for (const auto p : predicted)
+            CHECK(p == at);
 }
 
-TEST_CASE("taps.live: 8 BARS is 32 beats; a take that would pass 64 s is halved (8 bars below 30 BPM: 4)",
-          "[engine][taps]")
+TEST_CASE("taps.live: 8 BARS is 32 beats; a take that would pass 64 s is halved until it fits (8 bars below 30 BPM: "
+          "4, below 15: 2)", "[engine][taps]")
 {
     CaptureHub hub;
     LiveSampler live;
@@ -596,8 +743,12 @@ TEST_CASE("taps.live: 8 BARS is 32 beats; a take that would pass 64 s is halved 
     CHECK(lengthAt(30.0, false) == static_cast<std::int64_t>(64 * kFs)); // exactly 64 s: kept
     CHECK(lengthAt(29.9, false) == beatsToFrames(16.0, 29.9, kFs));
     CHECK(lengthAt(20.0, true) == beatsToFrames(16.0, 20.0, kFs));
-    live.setLengthIndex(6); // 4 bars fit at any tempo
+    CHECK(lengthAt(15.0, false) == beatsToFrames(16.0, 15.0, kFs)); // 16 beats at 15 BPM: exactly 64 s
+    CHECK(lengthAt(14.9, false) == beatsToFrames(8.0, 14.9, kFs));  // a followed MIDI clock reaches 10 BPM
+    CHECK(lengthAt(10.0, true) == beatsToFrames(8.0, 10.0, kFs));
+    live.setLengthIndex(6); // 4 bars fit down to 15 BPM
     CHECK(lengthAt(20.0, false) == beatsToFrames(16.0, 20.0, kFs));
+    CHECK(lengthAt(14.9, false) == beatsToFrames(8.0, 14.9, kFs));
     live.setLengthIndex(kLiveManual); // RETRO has no MANUAL: 8 bars; MANUAL itself has no window to show
     CHECK(lengthAt(kBpm, true) == 32 * kBeat);
     CHECK(lengthAt(kBpm, false) == 0);

@@ -33,6 +33,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace gui::screens
 {
@@ -46,6 +47,22 @@ using smp::LiveState;
 
 constexpr int kRailRec = 0, kRailSource = 1, kRailLimiter = 2, kRailUnload = 3, kRailSave = 4;
 constexpr int kColTrack = 0;
+
+// SOURCE is fixed while a take records (SMP-001), while a RETRO take is armed (its window is filling) and while an
+// overdub is armed or recording (the engine holds the ring on its source then too): the rail item, its look, SHIFT +
+// knob 1, and a SOURCE picker still open when REC lands (REC passes popups).
+bool liveSourceLocked(ScreenHost& host)
+{
+    const smp::Settings settings(&host);
+    const auto* v = settings.view();
+    const auto* hb = v != nullptr ? v->hub : nullptr;
+    if (hb == nullptr)
+        return false;
+    const auto ls = static_cast<LiveState>(hb->status.liveState.load(std::memory_order_acquire));
+    const auto od = static_cast<base::capture::OverdubState>(hb->status.overdubState.load(std::memory_order_acquire));
+    return ls == LiveState::Recording || (ls == LiveState::Armed && settings.get(kLiveRetro) != 0) ||
+           od == base::capture::OverdubState::Armed || od == base::capture::OverdubState::Recording;
+}
 
 class LiveSampling final : public Widget, public RailOwner, public StripOwner
 {
@@ -78,13 +95,7 @@ public:
         return hb != nullptr ? static_cast<LiveState>(hb->status.liveState.load(std::memory_order_acquire))
                              : LiveState::Idle;
     }
-    // SOURCE is fixed while a take records (SMP-001) and while a RETRO take is armed (its window is filling): the
-    // rail item, its look and SHIFT + knob 1 alike.
-    bool sourceLocked() const noexcept
-    {
-        const auto ls = liveState();
-        return ls == LiveState::Recording || (ls == LiveState::Armed && settings_.get(kLiveRetro) != 0);
-    }
+    bool sourceLocked() const { return host_ != nullptr && liveSourceLocked(*host_); }
     bool hasTake() const noexcept
     {
         const auto* v = settings_.view();
@@ -102,7 +113,8 @@ public:
         const auto* hb = hub();
         input_.update(hb, ctx.nowMs);
         smp::drawInputMeter(dl, ctx, input_, -120.0f);
-        // The ring view: the hub's ring and live status, the transport's tempo and position.
+        // The ring view: the hub's ring and live status, the transport's position and the tempo the bars run at (the
+        // view's: a followed source's shown tempo, else the stored one).
         const auto* v = settings_.view();
         LiveSamplingFeed f;
         f.ring = hb != nullptr ? &hb->ring : nullptr;
@@ -163,9 +175,16 @@ public:
         case kRailRec:
             toggleRec();
             return true;
-        case kRailSource: // fixed while a take records or a RETRO take is armed (sourceLocked)
+        case kRailSource: // fixed while a take records, a RETRO take is armed or an overdub runs (sourceLocked)
             if (! sourceLocked())
-                popups::openSourcePicker(*host_, popups::samplingSourceRequest(*host_, "LIVE SAMPLING SOURCE"));
+            {
+                auto request = popups::samplingSourceRequest(*host_, "LIVE SAMPLING SOURCE");
+                request.write = [host = host_, write = std::move(request.write)](int code) {
+                    if (! liveSourceLocked(*host))
+                        write(code);
+                };
+                popups::openSourcePicker(*host_, std::move(request));
+            }
             return true;
         case kRailUnload:
             if (const auto* v = settings_.view(); v != nullptr && v->liveTrack >= 0) // hasTake()

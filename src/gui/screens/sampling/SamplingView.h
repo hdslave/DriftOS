@@ -6,7 +6,8 @@
 //   unsaved    bit t = track t (0-based) of the current scene plays an unsaved take (RECORDED TEMP., SMP-010): the
 //              leave question (UID-784)
 //   liveTrack  the live take's track (0-based), −1 = none; liveUnsaved = it is not saved yet (UNSAVED TAKE, UID-789)
-//   bpm / ppq / playing   the transport (the ring view's bar lines; stopped = frozen)
+//   bpm / ppq / playing   the transport (the ring view's bar lines; stopped = frozen); bpm = the tempo the bars run
+//              at: a followed source's as the BPM readout shows it, else the stored tempo
 //   settings   the session values the screens' columns show (sampling.* / live.*: no catalogue row, v1 session
 //              state), indexed by SamplingSetting; the screens write them with `sampling.set` (sampling/Commands.md)
 #pragma once

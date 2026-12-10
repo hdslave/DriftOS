@@ -224,8 +224,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   QUANTIZE boundary instead of starting there, so a phrase can be kept after it happened. LIVE SAMPLING keeps its
   input from when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC; the
   part of a take from before that is silent. The ring view draws every pending take where PATTERN QUANTIZE will put
-  it, with a RETRO tag while RETRO is on. REC LENGTH 8 BARS records 8 bars; below 30 BPM, where 8 bars would pass the
-  64 s take limit, it records 4. Every take is still written to the library's `Recordings/` folder.
+  it, with a RETRO tag while RETRO is on. REC LENGTH 8 BARS records 8 bars; a length that would pass the 64 s take
+  limit is halved until it fits, so below 30 BPM 8 BARS records 4 bars, and below 15 (a followed MIDI clock) 2. Every
+  take is still written to the library's `Recordings/` folder.
 - **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON

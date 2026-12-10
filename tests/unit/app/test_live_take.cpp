@@ -54,7 +54,15 @@ struct Rig
         ctx.document = doc;
         app::registerAreas(router, ctx);
     }
-    bool cmd(std::string_view id, int a = 0, int b = 0, int c = 0) { return router.command({id, a, b, c}); }
+    bool cmd(std::string_view id, int a = 0, int b = 0, int c = 0)
+    {
+        const bool ok = router.command({id, a, b, c});
+        if (ok && id == "live.arm")
+            ++armsSent; // the session numbers its requests 1, 2, …
+        return ok;
+    }
+    // The engine has every arm sent so far, taken or refused: its status echoes the last one's id.
+    void engineHasArms() { status().liveArmAck = armsSent; }
     edit::CommandBus& bus() { return *ctx.bus; }
     const model::Track& track(int scene, int t)
     {
@@ -121,6 +129,7 @@ struct Rig
         st.liveTrack = t;
         st.liveScene = scene;
         st.liveState = static_cast<std::int32_t>(cap::LiveState::Armed);
+        engineHasArms();
         router.frame(0);
     }
     // The armed live take complete, and on its track.
@@ -162,6 +171,7 @@ struct Rig
     app::SampleHost samples;
     app::AppContext ctx;
     app::UiRouter router;
+    std::uint32_t armsSent = 0;
 };
 } // namespace
 
@@ -302,7 +312,7 @@ TEST_CASE("live take: four takes that finish between two frames, the record slot
 }
 
 TEST_CASE("live take: REC again in a take's trailing beat holds the new slot until the engine has the arm; an arm the "
-          "engine refused ends with the take it refused for")
+          "engine refused ends when the engine echoes it, before any take is built")
 {
     Rig r(scratch("arm-request"));
     REQUIRE(r.load(0, 5, "other"));
@@ -318,20 +328,35 @@ TEST_CASE("live take: REC again in a take's trailing beat holds the new slot unt
     CHECK(r.cmd("live.disarm", 0, 6));
     CHECK(r.cmd("track.paste", 0, 6, 1));
 
-    // REC while a take records: the engine refuses that arm (one take at a time); the take's end ends the request.
+    // REC while a take records: the engine refuses that arm (one take at a time). Its echo ends the request at once,
+    // not the recording take's end.
     REQUIRE(r.cmd("live.arm", 0, 2));
     auto& st = r.status();
     st.liveSeq = st.liveSeq + 1;
     st.liveTrack = 2;
     st.liveState = static_cast<std::int32_t>(cap::LiveState::Recording);
-    r.settle(); // the engine has it
-    REQUIRE(r.cmd("live.arm", 0, 7)); // refused by the engine: the status still names the take on track 3
-    CHECK_FALSE(r.cmd("track.paste", 0, 7, 1));
+    r.engineHasArms();
+    r.settle();
+    REQUIRE(r.cmd("live.arm", 0, 7));
+    r.settle();
+    CHECK_FALSE(r.cmd("track.paste", 0, 7, 1)); // on its way: the engine has not had it yet
+    r.engineHasArms(); // refused: the status still names the take recording on track 3
+    r.settle();
+    CHECK(r.cmd("track.paste", 0, 7, 1));
+    CHECK_FALSE(r.cmd("track.paste", 0, 2, 1)); // the recording take's own slot stays held
     st.writeFinished({st.liveSeq.load(), 8000, 4000, 500, 2, 0});
     st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
     r.settle();
     REQUIRE(r.view().liveTrack == 2);
-    CHECK(r.cmd("track.paste", 0, 7, 1));
+
+    // REC in the frame OVERDUB is sent: the status does not show the overdub yet, so the session sends the arm, and
+    // the engine refuses it (an overdub armed). No take is recording to end the request: the echo does.
+    REQUIRE(r.cmd("live.arm", 0, 4));
+    r.settle();
+    CHECK_FALSE(r.cmd("track.paste", 0, 4, 1));
+    r.engineHasArms();
+    r.settle();
+    CHECK(r.cmd("track.paste", 0, 4, 1));
 }
 
 TEST_CASE("live take: a new project forgets a finished take that is not built yet")
@@ -703,7 +728,8 @@ TEST_CASE("live take: REC LENGTH 8 BARS through the engine is the 8 bars that en
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
-TEST_CASE("live take: REC again in a finished take's trailing beat keeps that take; the next take records too")
+TEST_CASE("live take: REC again in a finished take's trailing beat keeps that take; the next take records too; REC "
+          "while it records is refused and frees its slot")
 {
     Rig rig(scratch("rec-twice"));
     app::EngineHost host {2, 0, 44100.0};
@@ -739,13 +765,28 @@ TEST_CASE("live take: REC again in a finished take's trailing beat keeps that ta
     // Both are built: track 4's a beat after its bar, while track 5's is still armed (not when that one ends);
     // track 5's (the bar after the next bar line) a beat after its own bar.
     std::int64_t firstBuilt = -1;
+    bool refused = false;
     while (frame < 6 * kBarFrames && ! (rig.view().liveTrack == 4 && rig.view().liveUnsaved))
     {
+        if (! refused && state() == cap::LiveState::Recording && rig.status().liveTrack.load() == 4)
+        {
+            // REC for track 7 while track 5's take records: the engine refuses it (one take at a time) and echoes it,
+            // so track 7 is free a block later, not when track 5's take is built.
+            REQUIRE(rig.cmd("live.arm", 0, 6));
+            CHECK_FALSE(rig.cmd("track.paste", 0, 6, 1)); // on its way
+            runMarked(host, frame);
+            rig.settle();
+            CHECK(state() == cap::LiveState::Recording);
+            CHECK(rig.status().liveTrack.load() == 4);
+            CHECK(rig.cmd("track.paste", 0, 6, 1));
+            refused = true;
+        }
         runMarked(host, frame);
         rig.settle();
         if (firstBuilt < 0 && rig.view().liveTrack == 3)
             firstBuilt = frame;
     }
+    CHECK(refused);
     CAPTURE(firstBuilt);
     CHECK(firstBuilt >= 2 * kBarFrames + kBeatFrames);
     CHECK(firstBuilt <= 2 * kBarFrames + kBeatFrames + 3 * engine::kBlockFrames);
@@ -793,35 +834,50 @@ TEST_CASE("live take: PATTERN QUANTIZE as the menu sets it places the take and t
     const std::int64_t boundary =
         origin + (unit == 1 ? std::int64_t {231525} : unit == 3 ? 3 * kBarFrames : 8 * kBarFrames);
     const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
-    std::int64_t predicted = -1, predictedLength = 0;
+    std::vector<std::int64_t> predicted, predictedLength;
     while (frame < boundary + 2 * kBarFrames && ! (rig.view().liveTrack == 3 && rig.view().liveUnsaved))
     {
         if (state() == cap::LiveState::Armed)
         {
-            predicted = rig.status().liveNextAt.load();
-            predictedLength = rig.status().liveNextLength.load();
+            predicted.push_back(rig.status().liveNextAt.load());
+            predictedLength.push_back(rig.status().liveNextLength.load());
         }
         runMarked(host, frame);
         rig.settle();
     }
     REQUIRE(rig.view().liveTrack == 3);
     const auto& st = rig.status();
-    CAPTURE(origin, predicted, st.liveStart.load(), st.liveLength.load());
+    REQUIRE_FALSE(predicted.empty());
+    CAPTURE(origin, predicted.front(), predicted.back(), predicted.size(), st.liveStart.load(), st.liveLength.load());
     CHECK(st.liveLength.load() == kBarFrames);
-    CHECK(predicted == st.liveStart.load()); // the window the ring view drew while armed
-    CHECK(predictedLength == kBarFrames);
+    CHECK(predicted.back() == st.liveStart.load()); // the window the ring view drew while armed …
+    std::int64_t off = 0; // … every frame it was armed (to the frame's rounding)
+    for (const auto at : predicted)
+        off = std::max<std::int64_t>(off, std::llabs(at - st.liveStart.load()));
+    CHECK(off <= 1);
+    CHECK(std::ranges::all_of(predictedLength, [](std::int64_t n) { return n == kBarFrames; }));
     std::int64_t frames = 0;
     CHECK(misplaced(rig, boundary - kBeatFrames, ring - engine::kBlockFrames, frames) == 0);
     CHECK(frames == kBarFrames + 2 * kBeatFrames);
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
-TEST_CASE("live take: armed in the pre-count, the take starts at PPQ 0, where the ring view drew it all along")
+TEST_CASE("live take: armed in the pre-count, the take starts on playback's first frame, where the ring view drew it "
+          "all along, with PATTERN QUANTIZE OFF too, also where PPQ 0 falls between two frames")
 {
+    const int unit = GENERATE(0, 4); // the menu's OFF, PATTERN (project.patternQuantize)
+    // 120: PPQ 0 on a frame; 100.9: in the last frame of a block (63.94 frames in); 93.3: halfway into a frame.
+    const double bpm = GENERATE(120.0, 100.9, 93.3);
+    CAPTURE(unit, bpm);
+    const double beat = 60.0 * 44100.0 / bpm;
     Rig rig(scratch("pre-count"));
     app::EngineHost host {2, 0, 44100.0};
     rig.ctx.engine = &host;
-    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    rig.bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize, base::Scope::project(), unit));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, bpm));
     REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 1.0)); // a 1-bar count-in, then PPQ 0
     REQUIRE(rig.cmd("live.screen", 1));
     std::int64_t frame = 0;
@@ -841,18 +897,103 @@ TEST_CASE("live take: armed in the pre-count, the take starts at PPQ 0, where th
     }
     REQUIRE(rig.view().liveTrack == 3);
     REQUIRE(host.feed().playing);
-    // PPQ 0 in input frames, from where the transport is now.
-    const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(kBeatFrames));
+    // Playback's first frame, as the transport starts it (model/MusicTime.h frameOf: the first frame at or after PPQ 0,
+    // a bar of the count-in after frame 0), in input frames: LINE IN arrives a block later (its latency).
+    const auto latency = static_cast<std::int64_t>(rig.status().latency.load());
+    REQUIRE(latency == engine::kBlockFrames);
+    const auto origin = static_cast<std::int64_t>(std::ceil(4.0 * beat - 1e-4)) + latency;
     CAPTURE(origin, rig.status().liveStart.load(), predicted.size());
-    CHECK(origin >= kBarFrames); // after the count-in
+    CHECK(rig.status().liveStart.load() + ring - engine::kBlockFrames == origin); // the ring began a block before REC
     REQUIRE(predicted.size() > 100); // most of the count-in
-    std::int64_t off = 0; // drawn at PPQ 0 the whole time (to the frame's rounding), not at NOW
-    for (const auto at : predicted)
-        off = std::max<std::int64_t>(off, std::llabs(at - rig.status().liveStart.load()));
-    CHECK(off <= 1);
+    for (const auto at : predicted) // drawn there the whole count-in, to the frame, not at NOW
+        CHECK(at == rig.status().liveStart.load());
+    const auto margin = static_cast<std::int64_t>(beat + 0.5), length = static_cast<std::int64_t>(4.0 * beat + 0.5);
     std::int64_t frames = 0;
-    CHECK(misplaced(rig, origin - kBeatFrames, ring - engine::kBlockFrames, frames) == 0);
-    CHECK(frames == kBarFrames + 2 * kBeatFrames);
+    CHECK(misplaced(rig, origin - margin, ring - engine::kBlockFrames, frames) == 0);
+    CHECK(frames == length + 2 * margin);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a LIVE ARM the engine's message queue has no room for is refused and holds no slot; the next "
+          "arm's id follows the last one sent")
+{
+    Rig rig(scratch("lost-arm"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.load(0, 5, "other"));
+    REQUIRE(rig.cmd("track.copy", 0, 5, 1));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < 8 * engine::kBlockFrames)
+        runMarked(host, frame);
+    rig.settle();
+    // The queue full (the engine's blocks late): the arm is lost, so no echo could ever free its slot.
+    int posted = 0;
+    while (posted < 10000 && host.bridge().transport(engine::TransportCmd::SetTempo, 120.0))
+        ++posted;
+    REQUIRE(posted < 10000);
+    CHECK_FALSE(rig.router.command({"live.arm", 0, 3, 0}));
+    rig.settle();
+    CHECK(rig.cmd("track.paste", 0, 3, 1)); // nothing held
+    // Room again: the next REC is sent, numbered 1 (the lost one took no number), and the engine echoes it.
+    while (frame < 16 * engine::kBlockFrames)
+        runMarked(host, frame);
+    REQUIRE(rig.cmd("live.arm", 0, 4));
+    CHECK_FALSE(rig.cmd("track.paste", 0, 4, 1)); // on its way
+    runMarked(host, frame);
+    rig.settle();
+    CHECK(rig.status().liveArmAck.load() == 1);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Armed);
+    REQUIRE(rig.cmd("live.disarm"));
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: following AUDIO IN, the ring view's bars run at the followed tempo the BPM readout shows, steady "
+          "while the follower steers the block's tempo")
+{
+    Rig rig(scratch("followed-tempo"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    runMarked(host, frame);
+    rig.settle();
+    CHECK(rig.view().bpm == 120.0); // INTERNAL: the stored tempo
+    host.engine().midi().setSyncSource(engine::midi_rt::SyncSource::AudioIn);
+    engine::midi_rt::BeatGrid g;
+    g.valid = true;
+    g.bpm = 90.0;
+    g.beatFrame = 0.0;
+    g.beatInBar = 1;
+    g.mode = engine::midi_rt::BeatGrid::Beat;
+    host.engine().midi().hub().publishAudioGrid(g);
+    while (frame < 3 * 44100) // locked on
+        runMarked(host, frame);
+    // 10 ms later beats: steered over the next second and a half, the block's tempo off 90 by up to 2 %.
+    g.beatFrame = 0.010 * 44100.0;
+    host.engine().midi().hub().publishAudioGrid(g);
+    double lo = 1e9, hi = 0.0;
+    int frames = 0, steady = 0;
+    for (int b = 0; b < 1000; ++b)
+    {
+        runMarked(host, frame);
+        const double block = host.engine().transport().effectiveBpm();
+        lo = std::min(lo, block);
+        hi = std::max(hi, block);
+        if (b % 8 == 0)
+        {
+            rig.settle();
+            ++frames;
+            steady += rig.view().bpm == 90.0 ? 1 : 0;
+        }
+    }
+    CAPTURE(lo, hi);
+    REQUIRE(hi - lo > 0.05); // the follower did steer
+    CHECK(steady == frames);
+    CHECK(host.feed().bpm == 120.0f); // the stored tempo, not what the view runs at
     REQUIRE(rig.cmd("live.screen", 0));
 }
 

@@ -24,8 +24,16 @@ void SamplingStage::prepare(double sampleRate) noexcept
 
 void SamplingStage::setSource(int code) noexcept
 {
-    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
-        source_ = static_cast<Source>(model::input::clampCode(code));
+    sentSource_ = static_cast<Source>(model::input::clampCode(code));
+    takeSentSource();
+}
+
+// SMP-001: a SOURCE sent while a take records (sampling or live) or an overdub is armed or recording waits for it to
+// end, then applies (capture(), every block): the last one sent, so the engine ends on the setting the app shows.
+void SamplingStage::takeSentSource() noexcept
+{
+    if (sentSource_ != source_ && ! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
+        source_ = sentSource_;
 }
 
 void SamplingStage::install(CaptureHub* hub) noexcept
@@ -149,10 +157,13 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
 void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, const float* tapL, const float* tapR,
                             int startFrame) noexcept
 {
+    takeSentSource();
     if (hub_ == nullptr)
         return;
-    // The SOURCE block (SMP-001): fixed while a take records (sampling or live).
-    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
+    // The SOURCE block (SMP-001): fixed while a take records (sampling or live), and while a RETRO take is armed (its
+    // window is the ring's last bars, filling now).
+    const bool retroArmed = live_.state() == LiveState::Armed && live_.retro();
+    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub() && ! retroArmed)
         ringSource_ = source_;
     const float* l = zeros_.data();
     const float* r = zeros_.data();

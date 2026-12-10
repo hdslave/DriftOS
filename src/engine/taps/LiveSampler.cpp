@@ -2,10 +2,12 @@
 
 #include "engine/notes/NoteRouter.h"
 #include "engine/voice/PlaybackParams.h"
+#include "model/MusicTime.h"
 
 namespace engine::taps
 {
 using base::capture::OverdubState;
+namespace mt = model::musictime;
 namespace
 {
 constexpr double kEps = 1e-9;
@@ -38,18 +40,25 @@ double passQuarters(int patternSteps) noexcept
     return static_cast<double>(patternSteps > 0 ? patternSteps : seq::kDefaultLength) * seq::kQuartersPerStep;
 }
 
-// PATTERN QUANTIZE's next boundary ≥ p0 in the pass that started at ps (OFF: p0 itself).
-double quantizedPpq(double p0, double ps, seq::SwitchUnit unit, int patternSteps) noexcept
+// PATTERN QUANTIZE's first boundary of the pass that started at ps (OFF: p0 itself) that belongs to the block at p0.
+// A moving block (ppf > 0, quarters per frame) owns a boundary by the engine's rule (model/MusicTime.h inBlock):
+// rounded up to a frame, so one less than a frame before p0 is its frame 0, where the sequencer plays that step.
+// A still transport (ppf = 0): the first boundary at or after p0.
+double quantizedPpq(double p0, double ps, seq::SwitchUnit unit, int patternSteps, double ppf) noexcept
 {
     const double pass = passQuarters(patternSteps);
     // The pre-roll of a pre-count start (p0 < 0 < p1): the boundary is the pass start.
     const double rel = p0 - ps < 0.0 ? 0.0 : p0 - ps;
+    const auto owned = [&](double b) { return ppf <= 0.0 || (ps + b - p0) / ppf - mt::kFrameEpsilon > -1.0; };
     double b = rel;
     if (unit == seq::SwitchUnit::Pattern)
-        b = rel <= kEps ? 0.0 : pass;
+        b = (ppf > 0.0 ? owned(0.0) : rel <= kEps) ? 0.0 : pass;
     else if (unit != seq::SwitchUnit::Off)
     {
-        b = ceilTo(rel, seq::unitQuarters(unit, pass));
+        const double u = seq::unitQuarters(unit, pass);
+        b = ceilTo(ppf > 0.0 ? rel - ppf : rel, u); // from a frame back: at most one unit early
+        if (! owned(b))
+            b += u;
         b = b < pass ? b : pass;
     }
     return ps + b;
@@ -66,9 +75,13 @@ int boundaryFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, s
     const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;
     if (! (p1 > p0))
         return -1;
-    if (unit == seq::SwitchUnit::Off)
-        return 0;
-    return frameIn(ctx, quantizedPpq(p0, timing.patternStartPpq, unit, patternSteps));
+    // The frame the sequencer plays the boundary on (mt::frameOf: rounded up), so the take starts with that step.
+    const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
+    const double ppf = (p1 - p0) / static_cast<double>(frames);
+    if (unit == seq::SwitchUnit::Off) // this block's first frame; in the block that ends a pre-count, PPQ 0's
+        return p0 < 0.0 ? mt::frameOf(0.0, p0, ppf) : 0;
+    const double at = quantizedPpq(p0, timing.patternStartPpq, unit, patternSteps, ppf);
+    return mt::inBlock(at, p0, ppf, frames) ? mt::frameOf(at, p0, ppf) : -1;
 }
 
 double nextBoundaryPpq(const BlockContext& ctx, const BlockBuffers::Timing& timing, seq::SwitchUnit unit,
@@ -90,7 +103,11 @@ double nextBoundaryPpq(const BlockContext& ctx, const BlockBuffers::Timing& timi
         if (p0 >= ps + lenQ - kEps) // passes since (a locate forward): whole passes on (> 0, so the cast floors)
             ps += static_cast<double>(static_cast<std::int64_t>((p0 - ps) / lenQ + kEps)) * lenQ;
     }
-    const double at = quantizedPpq(p0, ps, unit, patternSteps);
+    // Moving: the boundary boundaryFrame() takes in this block (it may be up to a frame before p0), else the next one.
+    const double p1 = ctx.ppqEnd;
+    const double ppf =
+        ctx.playing && p1 > p0 ? (p1 - p0) / static_cast<double>(ctx.frames > 0 ? ctx.frames : kBlockFrames) : 0.0;
+    const double at = quantizedPpq(p0, ps, unit, patternSteps, ppf);
     return timing.nextSwitchPpq < at ? timing.nextSwitchPpq : at;
 }
 
@@ -162,8 +179,10 @@ void LiveSampler::setLengthIndex(int index) noexcept
     lengthIndex_ = index < 0 ? 0 : (index > kLiveManual ? kLiveManual : index);
 }
 
-void LiveSampler::arm(int scene, int track) noexcept
+void LiveSampler::arm(int scene, int track, std::uint32_t id) noexcept
 {
+    armAck_ = id;
+    statusDirty_ = true; // the echo, also for a refusal: the app stops holding the slot
     if (state_ == LiveState::Recording || capturingOverdub())
         return; // one take at a time (the running one completes first)
     setOverdub(false, scene_, take_.track);
@@ -352,13 +371,13 @@ void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::
         return;
     const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
     const double beats = takeBeats(bpm);
-    // The boundary's frame from this block's start, rounded as frameIn() rounds it once it is in a block.
-    const double ahead = (boundaryPpq - ctx.ppqStart) * kSecondsPerMinute / bpm * sampleRate_;
-    const auto frames = ahead > 0.0 ? static_cast<std::int64_t>(ahead + 1e-6) : std::int64_t {0};
+    // The boundary's frame from this block's start, rounded as boundaryFrame() rounds it once it is in a block
+    // (mt::frameOf; 0 for one up to a frame before p0). At the tempo, so it holds while the transport is still.
+    const int frames = mt::frameOf(boundaryPpq, ctx.ppqStart, bpm / (kSecondsPerMinute * sampleRate_));
     constexpr auto rx = std::memory_order_relaxed;
     status->liveNextAt.store(head + frames + latency, rx);
     status->liveNextLength.store(beats > 0.0 ? beatsToFrames(beats, bpm, sampleRate_) : 0, rx);
-    status->liveNextBars.store(static_cast<float>(beats / model::musictime::kQuartersPerBar), rx);
+    status->liveNextBars.store(static_cast<float>(beats / mt::kQuartersPerBar), rx);
 }
 
 void LiveSampler::afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept
@@ -410,5 +429,6 @@ void LiveSampler::publish(CaptureStatus* s) const noexcept
     s->overdubNudge.store(overdubNudge_, rx);
     s->overdubSeq.store(overdubSeq_, rx);
     s->overdubState.store(static_cast<std::int32_t>(overdub_), std::memory_order_release);
+    s->liveArmAck.store(armAck_, std::memory_order_release); // last: the state above is the one this arm left
 }
 } // namespace engine::taps
