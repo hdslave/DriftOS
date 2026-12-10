@@ -94,3 +94,6 @@ The standalone [PING PONG DELAY](https://github.com/freesp16/freesp16/commit/992
 The stock sequencer codec follows the [OFFSET and RETRIGGER SPEED corrections](https://github.com/freesp16/freesp16/commit/4ba6fdc4)
 and the shared MIDI and AS-1 lock assignments from the LFO correction. Earlier hdslaveOS sidecars retain the
 sequencer reading used by the release that wrote them.
+
+Projects saved by LiveSP16 and freesp16 are read by UNIVERSAL PROJECT LOADING. Their project format is tracked apart
+from the core sync, with its own revisions, in [src/services/universal](src/services/universal/README.md).

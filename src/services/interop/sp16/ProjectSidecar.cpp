@@ -4,9 +4,9 @@
 #include "model/LfoLaw.h"
 #include "params/Params.h"
 #include "services/interop/sp16/StockIR.h"
-#include "services/interop/sp16/TristanSidecar.h"
 #include "services/store/Bundle.h"
 #include "services/store/ModelCodec.h"
+#include "services/universal/sp16app/TristanSidecar.h"
 
 #include <algorithm>
 #include <cmath>
@@ -329,14 +329,15 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     return bytes;
 }
 
-Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock, model::Project& project)
+Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock,
+                                                 model::Project& project, MigrationReport* notes)
 {
     using Outcome = Result<StockProjectLayout>;
     if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes)
         return Outcome::failure("The stock project sidecar has an invalid size");
     if (hasContainerMagic(bytes))
     {
-        const auto restored = restoreTristanSidecar(bytes, stock, project);
+        const auto restored = restoreTristanSidecar(bytes, stock, project, notes);
         if (! restored)
             return restored.error();
         if (restored.value() == 0)

@@ -334,6 +334,11 @@ Result<void> AtomicWriter::carryOver(const Path& from, const std::function<bool(
     return stageFiles(from, {}, skip, true);
 }
 
+Result<void> AtomicWriter::copyOver(const Path& from, const std::function<bool(const Path&)>& skip)
+{
+    return stageFiles(from, {}, skip, false);
+}
+
 Result<void> AtomicWriter::copyFolder(const Path& from, const Path& folder)
 {
     if (folder.empty() || folder.is_absolute() || folder.lexically_normal().string().starts_with(".."))

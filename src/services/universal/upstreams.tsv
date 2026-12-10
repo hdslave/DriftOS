@@ -1,0 +1,8 @@
+# UNIVERSAL PROJECT LOADING: the revision of each other app whose projects this app's rules read (README.md beside this
+# file). tools/universal-drift.py lists what changed in the watched paths since the pin; --bump APP moves the pin after
+# the rules were checked against the new revision.
+# source: "remote NAME URL" (a fetch-only remote of this checkout) or "env VARIABLE" (the path of a local checkout).
+# app	rules	source	ref	pin	watched
+freesp16	sources/Freesp16.cpp sources/Freesp16Family.cpp Sources.cpp Detect.cpp	remote freesp16 https://github.com/freesp16/freesp16.git	freesp16/main	7424a21c905bf64bc2923ca3521be090a33d81aa	README.md src/model src/services/store src/fx/knobs src/fx/EffectRegistryOrder.h src/fx/EffectRegistryOrder.cpp src/app/views/frame/ProjectViews.cpp src/services/interop/sp16/Importer.h src/services/interop/sp16/Importer.cpp
+livesp16	sources/LiveSp16.cpp sources/Freesp16Family.cpp Sources.cpp Detect.cpp	remote livesp16 https://github.com/labestiaroot/livesp16.git	livesp16/main	506e3fcab274fd28136abea13f8e9ef5a6ad1f51	README.md src/model src/services/store src/fx/knobs src/fx/EffectRegistryOrder.h src/fx/EffectRegistryOrder.cpp src/app/views/frame/ProjectViews.cpp src/platform/shared/system src/platform/imx6/system src/services/interop/sp16/Importer.h src/services/interop/sp16/Importer.cpp
+sp16-app	sp16app/TristanSidecar.cpp	env SP16_APP_CHECKOUT	HEAD	52e622a57ddb57c90fb5523f26ab8f634b21e3a6	.
