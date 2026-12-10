@@ -139,7 +139,8 @@ TEST_CASE("render atlas: text stays on whole pixels with the gaps between letter
                         CHECK(std::abs(static_cast<float>(edges[k].x) - edges[k].ideal) <= 1.0f);
                         if (k == 0)
                             continue;
-                        const double error = (edges[k].x - edges[k - 1].x) - (edges[k].ideal - edges[k - 1].ideal);
+                        const double error =
+                            static_cast<double>((edges[k].x - edges[k - 1].x) - (edges[k].ideal - edges[k - 1].ideal));
                         squares += error * error;
                         worst = std::max(worst, std::abs(error));
                         wide += std::abs(error) > 0.5 ? 1 : 0;
