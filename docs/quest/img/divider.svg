@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 28" width="960" height="28" role="presentation">
+<defs><linearGradient id="h" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0" stop-color="#74dcf0" stop-opacity="0"/><stop offset=".14" stop-color="#b6f4ff"/><stop offset=".45" stop-color="#74dcf0"/>
+<stop offset=".72" stop-color="#3fe0b0"/><stop offset=".9" stop-color="#c5ee22"/><stop offset="1" stop-color="#c5ee22" stop-opacity="0"/>
+</linearGradient></defs>
+<style>.dv{animation:dv 9s linear infinite}.dv2{animation-delay:-4.5s}@keyframes dv{0%{transform:translateX(40px);opacity:0}8%{opacity:1}92%{opacity:1}100%{transform:translateX(920px);opacity:0}}@media (prefers-reduced-motion:reduce){*{animation:none!important}.dv{opacity:0}}</style>
+<path d="M0 14q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0q30 5 60 0q30 -5 60 0" fill="none" stroke="url(#h)" stroke-width="1.5"/>
+<path class="dv" fill="#ffffff" d="M0 5Q1.44 12.56 9 14Q1.44 15.44 0 23Q-1.44 15.44 -9 14Q-1.44 12.56 0 5Z"/><path class="dv dv2" fill="#c5ee22" d="M0 9Q0.8 13.2 5 14Q0.8 14.8 0 19Q-0.8 14.8 -5 14Q-0.8 13.2 0 9Z"/>
+</svg>

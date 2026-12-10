@@ -10,7 +10,7 @@ the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code 
 [Releases](https://github.com/hdslave/DriftOS/releases) ·
 [USB flash drive setup](#run-on-the-sp-16) ·
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
-[LiveSP16 core tracking](UPSTREAM.md)
+[LiveSP16 core tracking](UPSTREAM.md) · [Quest manual: DriftOS vs stock](docs/quest/README.md)
 
 ![Home screen cycling through every theme: DARK, LIGHT, DRIFTOS and SP-16 CLASSIC](.github/screenshots/home-themes.gif)
 
