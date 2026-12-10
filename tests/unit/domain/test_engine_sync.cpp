@@ -11,6 +11,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/ChainPlan.h"
+#include "base/Limits.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -167,6 +168,43 @@ TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")
     r.settle();
     CHECK(r.engine->sequencer().installed(1, 4) != old);
     CHECK(r.engine->sequencer().installed(1, 4) != nullptr);
+}
+
+TEST_CASE("domain.sync: BAR MODE 4 BARS installs every pattern again with its first 64 steps", "[domain][bar-mode]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[1].patterns[4].length = base::kStepsPerPattern; // made in 8 BARS
+    p->scenes[1].patterns[5].length = 48;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    REQUIRE(r.engine->sequencer().installed(1, 4) != nullptr);
+    CHECK(r.engine->sequencer().installed(1, 4)->length == base::kStepsPerPattern);
+    const auto before = r.sync.stats();
+    CHECK(r.sync.setMaxPatternSteps(r.bus.project(), 64));
+    CHECK_FALSE(r.sync.setMaxPatternSteps(r.bus.project(), 64)); // already so: nothing installed
+    CHECK(r.sync.maxPatternSteps() == 64);
+    CHECK(r.sync.stats().patterns == before.patterns + base::kScenes * base::kPatterns);
+    CHECK(r.sync.stats().scenes == before.scenes + base::kScenes);
+    for (int k = 0; k < 16 && r.bridge.applied() < r.sync.stats().params + r.sync.stats().scenes; ++k)
+        r.settle();
+    r.settle(16);
+    REQUIRE(r.engine->sequencer().installed(1, 4) != nullptr);
+    CHECK(r.engine->sequencer().installed(1, 4)->length == 64);
+    CHECK(r.engine->sequencer().installed(1, 5)->length == 48); // shorter patterns are as they were
+    CHECK(r.bus.project().scenes[1].patterns[4].length == base::kStepsPerPattern); // the model keeps eight bars
+
+    // An edit in 4 BARS is installed capped too.
+    edit::StepAt at {base::SceneIndex {1}, base::PatternIndex {4}, base::TrackIndex {2}, 100};
+    model::StepCell cell;
+    cell.trig = model::Trig::Full;
+    r.bus.execute(std::make_unique<edit::SetStepCell>(at, cell));
+    r.settle();
+    CHECK(r.engine->sequencer().installed(1, 4)->length == 64);
+
+    CHECK(r.sync.setMaxPatternSteps(r.bus.project(), base::kStepsPerPattern));
+    r.settle(16);
+    CHECK(r.engine->sequencer().installed(1, 4)->length == base::kStepsPerPattern);
 }
 
 TEST_CASE("domain.sync: RANDOMIZE SLICES preserves the active FX latch through undo and redo", "[slice-reroll]")

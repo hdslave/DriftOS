@@ -15,6 +15,7 @@
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SampleVolumes.h"
+#include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
 #include "app/ThermalWatch.h"
 #include "app/StripLive.h"
@@ -291,6 +292,8 @@ int run(hal::PlatformSettings settings)
 
     // The document: the last project (resume), autosave, the save at shutdown. Every applied change reaches the engine
     // (EngineSync), the opened project first. Without a document (document=0): a new project in a bare command bus.
+    // BAR MODE (a machine preference): the first install already plays 4 BARS' 64 steps when it is chosen.
+    engine->sync().startMaxPatternSteps(maxPatternSteps(&utility));
     std::unique_ptr<edit::CommandBus> scratchBus;
     const auto engineHook = [&](edit::CommandBus& bus)
     {

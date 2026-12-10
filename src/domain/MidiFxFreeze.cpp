@@ -11,6 +11,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/FollowCore.h"
+#include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/TrackLoop.h"
 #include "params/MidiFx.h"
@@ -595,8 +596,17 @@ void repeatLane(model::MotionLane& lane, int length, int passes)
 }
 } // namespace
 
-Freeze freezeToPattern(const model::Project& p, int scene, int pattern, int track, bool replace)
+Freeze freezeToPattern(const model::Project& project, int scene, int pattern, int track, bool replace, int maxSteps)
 {
+    // BAR MODE: what plays is what freezes, so a copy whose patterns are cut to the mode's length stands in for the
+    // project (the edits below are values: nothing refers to the copy once the command is made).
+    std::unique_ptr<model::Project> capped;
+    if (maxSteps < base::kStepsPerPattern)
+    {
+        capped = std::make_unique<model::Project>(project);
+        model::capLengths(*capped, maxSteps);
+    }
+    const model::Project& p = capped ? *capped : project;
     Freeze f;
     if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns || track < 0 ||
         track >= base::kTracks)

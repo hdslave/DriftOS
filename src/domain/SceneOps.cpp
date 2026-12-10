@@ -3,6 +3,7 @@
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
+#include "model/BarMode.h"
 
 #include <algorithm>
 #include <array>
@@ -482,15 +483,15 @@ std::unique_ptr<edit::Command> finish(std::unique_ptr<edit::CommandGroup> g)
 }
 
 // EDT-005 / EDT-006: paste uses the active length or the corresponding four- or eight-bar edit grid.
-int pasteWrapLength(int first, int count, int length) noexcept
+int pasteWrapLength(int first, int count, int length, int maxSteps) noexcept
 {
-    const int len = std::clamp(length, 1, base::kStepsPerPattern);
+    const int len = model::playedSteps(length, maxSteps);
     if (count <= len && first < len)
         return len;
-    constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
+    constexpr int kFourBarSteps = base::kStockBarsPerPattern * base::kStepsPerBar;
     return len <= kFourBarSteps && first < kFourBarSteps && count <= kFourBarSteps
                ? kFourBarSteps
-               : base::kStepsPerPattern;
+               : model::playedSteps(base::kStepsPerPattern, maxSteps);
 }
 
 auto firstLockAt(const std::vector<model::StepLock>& locks, int step)
@@ -916,16 +917,18 @@ std::unique_ptr<edit::Command> Clipboard::pastePattern(const Project& p, int sce
     return finish(std::move(g));
 }
 
-std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene, int pattern, int track, int first) const
+std::unique_ptr<edit::Command> Clipboard::pasteSteps(const Project& p, int scene, int pattern, int track, int first,
+                                                     int maxSteps) const
 {
+    maxSteps = model::playedSteps(maxSteps, base::kStepsPerPattern);
     if (kind_ != Kind::Steps || ! sceneOk(scene) || ! patternOk(pattern) || (track != -1 && ! trackOk(track)) ||
-        first < 0 || first >= base::kStepsPerPattern)
+        first < 0 || first >= maxSteps || stepsCount_ > maxSteps)
         return nullptr;
     const auto& original = patternOf(p, scene, pattern);
     const int firstTrack = stepsTrack_ < 0 ? 0 : (track >= 0 ? track : stepsTrack_);
     const int trackCount = stepsTrack_ < 0 ? base::kTracks : 1;
     const int endTrack = firstTrack + trackCount;
-    const int firstSpan = std::min(stepsCount_, pasteWrapLength(first, stepsCount_, original.length) - first);
+    const int firstSpan = std::min(stepsCount_, pasteWrapLength(first, stepsCount_, original.length, maxSteps) - first);
     const int wrappedSpan = stepsCount_ - firstSpan;
     const StepRange range {firstTrack, endTrack, first, firstSpan, wrappedSpan};
     const auto cellsMatch = [&] {

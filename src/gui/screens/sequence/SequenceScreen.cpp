@@ -113,6 +113,8 @@ ColumnSpec ownColumn(std::string_view label, float maxValue, int (*format)(const
 const ColumnSpec kResetColumn = ownColumn("RESET", kResets - 1, &formatReset);
 const ColumnSpec kRateColumn = ownColumn("RATE", kRates - 1, &formatRate);
 const ColumnSpec kLoopColumn = ownColumn("LENGTH", base::kStepsPerPattern, nullptr);
+const ColumnSpec kStockLoopColumn = ownColumn("LENGTH", base::kStockBarsPerPattern * kStepsPerBar, nullptr); // 4 BARS
+bool isLoopColumn(const ColumnSpec* spec) noexcept { return spec == &kLoopColumn || spec == &kStockLoopColumn; }
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
 {
@@ -196,7 +198,7 @@ public:
         return key == "seq.shift"        ? &kShiftColumn
                : key == "seq.reset"      ? &kResetColumn
                : key == "seq.rate"       ? &kRateColumn
-               : key == "seq.loopLength" ? &kLoopColumn
+               : key == "seq.loopLength" ? (view().maxBars > kBarsPerBank ? &kLoopColumn : &kStockLoopColumn)
                                          : nullptr;
     }
     void stripColumn(int column, ParamColumnModel& c) const override
@@ -278,7 +280,7 @@ private:
             c.value = static_cast<float>(v.reset);
         else if (c.spec == &kRateColumn)
             c.value = static_cast<float>(v.rate);
-        else if (c.spec == &kLoopColumn)
+        else if (isLoopColumn(c.spec))
         {
             c.value = static_cast<float>(v.loopLength);
             const int len = v.loopStart > 0 ? std::snprintf(loopText_.data(), loopText_.size(), "%d\xE2\x80\x93%d",
@@ -292,7 +294,7 @@ private:
     }
     bool loopTurn(const ColumnSpec& spec, int detents)
     {
-        if (host_ == nullptr || (&spec != &kResetColumn && &spec != &kRateColumn && &spec != &kLoopColumn))
+        if (host_ == nullptr || (&spec != &kResetColumn && &spec != &kRateColumn && ! isLoopColumn(&spec)))
             return false;
         const auto& v = view();
         const int track = host_->state().selectedTrack - 1;
@@ -313,7 +315,11 @@ private:
         return v != nullptr ? *v : kEmpty;
     }
     int barCount() const noexcept { return base::barCount(view().length); }
-    int barBankStart() const noexcept { return host_ != nullptr && host_->state().shift ? kBarsPerBank : 0; }
+    // SHIFT shows BAR5–BAR8; not in BAR MODE 4 BARS, whose patterns have four bars at most.
+    int barBankStart() const noexcept
+    {
+        return host_ != nullptr && host_->state().shift && view().maxBars > kBarsPerBank ? kBarsPerBank : 0;
+    }
     static std::span<const std::string_view> barLabels(int count, int bank) noexcept
     {
         if (bank != 0)

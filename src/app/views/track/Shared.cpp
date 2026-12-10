@@ -3,9 +3,11 @@
 #include "app/EngineHost.h"
 #include "app/PowerHost.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
 #include "app/UiSync.h"
 #include "edit/CommandBus.h"
 #include "gui/core/ScreenHost.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 
 namespace app::track
@@ -58,6 +60,16 @@ int Shared::playStep(int length, float* fraction) const noexcept
     if (! feed.playing || feed.scene != scene() || feed.pattern != pattern())
         return 0;
     return heardPatternStep(feed, length, fraction) + 1;
+}
+
+int Shared::maxSteps() const noexcept
+{
+    return maxPatternSteps(ctx.settings);
+}
+
+int Shared::playedSteps(int length) const noexcept
+{
+    return model::playedSteps(length, maxSteps());
 }
 
 void Shared::toast(std::string_view text) const

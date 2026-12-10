@@ -97,6 +97,36 @@ void writeWav(const fs::path& file, int frames)
 }
 } // namespace
 
+TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars and keeps the rest", "[app][track][bar-mode]")
+{
+    Area a;
+    app::SettingsValues settings;
+    a.ctx.settings = &settings;
+    a.edit().scenes[0].patterns[0].length = base::kStepsPerPattern; // made in 8 BARS
+    const auto* v = a.view<gui::screens::SequenceView>("sequence");
+    REQUIRE(v != nullptr);
+    CHECK(v->length == base::kStepsPerPattern); // 8 BARS by default
+    CHECK(v->maxBars == base::kBarsPerPattern);
+
+    settings.set("seq.barMode", 0, 0); // 4 BARS
+    v = a.view<gui::screens::SequenceView>("sequence");
+    REQUIRE(v != nullptr);
+    CHECK(v->length == 64);
+    CHECK(v->maxBars == 4);
+    CHECK(v->loopLength == 64);
+    // A loop as long as the played pattern is the whole pattern: nothing is stored.
+    CHECK(a.cmd("seq.loop", 0, 0, 64));
+    CHECK(a.bus.project().scenes[0].patterns[0].loops.length[0] == 0);
+    CHECK(a.bus.project().scenes[0].patterns[0].length == base::kStepsPerPattern); // bars 5-8 stay stored
+
+    settings.set("seq.barMode", 0, 1); // back to 8 BARS: the same 64 steps are a loop of half the pattern
+    v = a.view<gui::screens::SequenceView>("sequence");
+    REQUIRE(v != nullptr);
+    CHECK(v->length == base::kStepsPerPattern);
+    CHECK(a.cmd("seq.loop", 0, 0, 64));
+    CHECK(a.bus.project().scenes[0].patterns[0].loops.length[0] == 64);
+}
+
 TEST_CASE("track area: SEQUENCE view and commands edit the current pattern", "[app][track]")
 {
     Area a;

@@ -91,9 +91,9 @@ struct SceneImage
 static_assert(std::is_trivially_copyable_v<SceneImage>);
 
 // Message thread / worker: the image of `scene`. `fx` gives the slot kinds' type lists (FxSlotBank::types, fixed
-// after build()); quirkMask = the project's FX quirk profile.
+// after build()); quirkMask = the project's FX quirk profile; maxSteps = BAR MODE's longest pattern (model/BarMode.h).
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,
-                                            std::uint32_t quirkMask = 0);
+                                            std::uint32_t quirkMask = 0, int maxSteps = base::kStepsPerPattern);
 // The analog filter slot's settings of a scene's AfsSettings (stock DaveSmith*): INSERT TRACK is sendTrack (−1 or a
 // MASTER route = MASTER); INSERT ORDER is the route mode PRE / POST, else the send mode (0 PRE FX, 1 POST FX).
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;

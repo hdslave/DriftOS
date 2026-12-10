@@ -63,6 +63,8 @@ struct ArrangementPlan
 static_assert(std::is_trivially_copyable_v<ArrangementPlan>, "the arrangement plan is a plain value");
 
 // Message thread: the plan of `project.arrangement` (rows past kMaxRows dropped; scene / pattern indices masked,
-// repeats clamped to 1…kMaxRepeats, the row BPM or "--", pattern lengths clamped to 1…kStepsPerPattern). No allocation.
-void buildArrangementPlan(const model::Project& project, ArrangementPlan& out) noexcept;
+// repeats clamped to 1…kMaxRepeats, the row BPM or "--", pattern lengths clamped to 1…maxSteps: BAR MODE's longest
+// pattern, model/BarMode.h). No allocation.
+void buildArrangementPlan(const model::Project& project, ArrangementPlan& out,
+                          int maxSteps = base::kStepsPerPattern) noexcept;
 } // namespace engine::seq

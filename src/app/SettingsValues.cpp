@@ -3,6 +3,7 @@
 #include "base/Log.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
+#include "model/BarMode.h"
 #include "gui/screens/utility/SettingsColumns.h"
 
 #include <charconv>
@@ -13,6 +14,14 @@
 namespace app
 {
 namespace utility = gui::screens::utility;
+
+int maxPatternSteps(const gui::ParamSource* settings) noexcept
+{
+    const auto mode = settings != nullptr && settings->spec("seq.barMode") != nullptr
+                          ? model::barModeOf(static_cast<int>(std::lround(settings->get("seq.barMode", 0))))
+                          : model::kDefaultBarMode;
+    return model::maxSteps(mode);
+}
 
 SettingsValues::SettingsValues(std::filesystem::path file) : file_(std::move(file))
 {

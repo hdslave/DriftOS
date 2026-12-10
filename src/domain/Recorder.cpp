@@ -4,6 +4,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/EngineEvent.h"
+#include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
@@ -376,9 +377,9 @@ bool Recorder::where(const MotionClock& c, Where& w) const
     if (c.scene < 0 || c.scene >= base::kScenes || c.pattern < 0 || c.pattern >= base::kPatterns ||
         ! std::isfinite(c.heardPpq) || ! std::isfinite(c.patternStartPpq) || c.heardPpq < 0.0 || c.beforeRun())
         return false;
-    const int length = std::clamp(bus_.project().scenes[static_cast<std::size_t>(c.scene)]
-                                      .patterns[static_cast<std::size_t>(c.pattern)].length,
-                                  1, base::kStepsPerPattern);
+    const int length = model::playedSteps(bus_.project().scenes[static_cast<std::size_t>(c.scene)]
+                                              .patterns[static_cast<std::size_t>(c.pattern)].length,
+                                          maxSteps_);
     // The step being heard in the pass, wrapped (heard trails the render: just after a pass start it is still in the
     // last pass's end).
     double steps = std::fmod((c.heardPpq - c.patternStartPpq) / model::musictime::kQuartersPerStep, length);

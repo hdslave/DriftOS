@@ -1,6 +1,7 @@
 // Message thread only (allocates): the `rt-ok` lines are the builder's own storage.
 #include "engine/seq/PatternData.h"
 
+#include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/Pattern.h"
 
@@ -33,11 +34,11 @@ std::uint16_t trackMask(std::span<const bool, base::kTracks> flags) noexcept
     return m;
 }
 
-const PatternData* buildPattern(const model::Pattern& in)
+const PatternData* buildPattern(const model::Pattern& in, int maxSteps)
 {
     auto* p = new PatternObject; // rt-ok: message-thread builder (the swap's object)
     PatternData& d = *p;
-    d.length = static_cast<std::uint8_t>(std::clamp(in.length, 1, base::kStepsPerPattern));
+    d.length = static_cast<std::uint8_t>(model::playedSteps(in.length, maxSteps));
     d.trackMutes = trackMask(in.trackMutes);
     d.trackSolos = trackMask(in.trackSolos);
 

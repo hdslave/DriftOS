@@ -158,4 +158,8 @@ void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t tr
 // UI-155: BAR keys lit inside the pattern length, the shown bar brighter; the position lamp shows the playing bar and
 // pulses on the beat (beatPhase 0…1, on for the first half).
 void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame&) noexcept;
+// BAR MODE 4 BARS (stock, UI-154 / UI-155): the BAR keys lit white inside the pattern length, the shown bar full and the
+// others dim (LENGTH mode: blue up to the length); the position lamp of the playing bar pulses green on the beat
+// (playingBar 0 = not playing).
+void stockBarLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame&) noexcept;
 } // namespace surface

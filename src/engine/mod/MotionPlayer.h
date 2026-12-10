@@ -63,7 +63,8 @@ struct MotionSet
 };
 
 // Message thread: the set of `pattern` in `scene` (null when it has no playable lane); destroyMotion frees it.
-const MotionSet* buildMotion(const model::Scene& scene, int pattern);
+// maxSteps: BAR MODE's longest pattern (model/BarMode.h).
+const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxSteps = base::kStepsPerPattern);
 void destroyMotion(const MotionSet* set) noexcept;
 // A lane's value at `step` (exposed for the tests and the MOTION screen's preview).
 float motionValueAt(const MotionLaneData& lane, double step) noexcept;

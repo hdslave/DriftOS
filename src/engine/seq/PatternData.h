@@ -68,9 +68,10 @@ struct PatternData
     }
 };
 
-// Message thread (allocates). Lengths outside 1–128 are clamped; Off cells are empty; locks of an empty step are kept
-// (a PARAM step needs a trigger to carry them, so they do nothing until one is set).
-const PatternData* buildPattern(const model::Pattern&);
+// Message thread (allocates). Lengths outside 1–maxSteps are clamped (BAR MODE, model/BarMode.h: 64 in 4 BARS, the
+// steps past it kept but not played); Off cells are empty; locks of an empty step are kept (a PARAM step needs a trigger
+// to carry them, so they do nothing until one is set).
+const PatternData* buildPattern(const model::Pattern&, int maxSteps = base::kStepsPerPattern);
 // Frees an object buildPattern made (message thread; the retire queue calls it after the grace period).
 void destroyPattern(const void* object) noexcept;
 // The masks of a model pattern's per-track flags (bit t = track t).

@@ -1,12 +1,13 @@
 #include "engine/seq/ArrangementPlan.h"
 
+#include "model/BarMode.h"
 #include "model/Project.h"
 
 #include <algorithm>
 
 namespace engine::seq
 {
-void buildArrangementPlan(const model::Project& project, ArrangementPlan& out) noexcept
+void buildArrangementPlan(const model::Project& project, ArrangementPlan& out, int maxSteps) noexcept
 {
     const auto& sections = project.arrangement.sections;
     const int count = static_cast<int>(std::min<std::size_t>(sections.size(), kMaxRows));
@@ -20,7 +21,7 @@ void buildArrangementPlan(const model::Project& project, ArrangementPlan& out) n
         r.pattern = static_cast<std::uint8_t>(s.pattern & (base::kPatterns - 1));
         r.repeats = static_cast<std::uint8_t>(std::clamp(s.repeats, 1, kMaxRepeats));
         r.bpm = s.bpm.has_value() && *s.bpm > 0.0 ? static_cast<float>(*s.bpm) : 0.0f;
-        const int length = std::clamp(project.scenes[r.scene].patterns[r.pattern].length, 1, base::kStepsPerPattern);
+        const int length = model::playedSteps(project.scenes[r.scene].patterns[r.pattern].length, maxSteps);
         out.startPpq16[static_cast<std::size_t>(i)] = at;
         at += static_cast<std::int64_t>(r.repeats) * length;
     }

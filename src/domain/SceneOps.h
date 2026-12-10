@@ -71,8 +71,11 @@ public:
     std::unique_ptr<edit::Command> pastePattern(const model::Project&, int scene, int pattern) const;
     // Source step first + i goes to `first` + i, wrapping at the active length if the span fits and starts in it,
     // otherwise in the four- or eight-bar grid. `track` −1 = the copied tracks as they were; a
-    // single-track clip pastes onto `track` (any track when −1: its own).
-    std::unique_ptr<edit::Command> pasteSteps(const model::Project&, int scene, int pattern, int track, int first) const;
+    // single-track clip pastes onto `track` (any track when −1: its own). maxSteps: BAR MODE's longest pattern
+    // (model/BarMode.h): in 4 BARS the active length is the one that plays and the grid is four bars, and a clip longer
+    // than that (copied in 8 BARS) is not pasted.
+    std::unique_ptr<edit::Command> pasteSteps(const model::Project&, int scene, int pattern, int track, int first,
+                                              int maxSteps = base::kStepsPerPattern) const;
     std::unique_ptr<edit::Command> pasteTrack(const model::Project&, int scene, int track, bool withSequence) const;
 
 private:

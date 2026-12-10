@@ -1,6 +1,7 @@
 #include "domain/Arrangement.h"
 
 #include "edit/ChangeSet.h"
+#include "model/BarMode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -175,11 +176,10 @@ Section rowOf(int scene, int pattern) noexcept
     return s;
 }
 
-long length16(const Project& p, const Section& s) noexcept
+long length16(const Project& p, const Section& s, int maxSteps) noexcept
 {
     const auto& pat = p.scenes[at(s.scene & (base::kScenes - 1))].patterns[at(s.pattern & (base::kPatterns - 1))];
-    return static_cast<long>(std::clamp(s.repeats, 1, kMaxRepeats)) *
-           std::clamp(pat.length, 1, base::kStepsPerPattern);
+    return static_cast<long>(std::clamp(s.repeats, 1, kMaxRepeats)) * model::playedSteps(pat.length, maxSteps);
 }
 
 double rowValue(const Project& p, int row, RowField f) noexcept

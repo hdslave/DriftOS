@@ -11,6 +11,7 @@ inline constexpr int kTracks = 16;            // BM: 16 tracks per scene
 inline constexpr int kPatterns = 16;          // A: 16 patterns per scene (stock files store 4 PatternData nodes)
 inline constexpr int kStepsPerBar = 16;
 inline constexpr int kBarsPerPattern = 8;
+inline constexpr int kStockBarsPerPattern = 4; // BM: up to 64 steps (BAR MODE 4 BARS, model/BarMode.h)
 inline constexpr int kStepsPerPattern = kBarsPerPattern * kStepsPerBar;
 inline constexpr int kSlices = 64;           // sample slices
 inline constexpr int kMinPatternSteps = 4;    // A p.83: minimum pattern length 4 steps

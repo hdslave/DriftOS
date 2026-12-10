@@ -89,7 +89,7 @@ struct MidiFxPart
             out.why = "MIDI / EXTERNAL SYNTH TRACKS ONLY";
             return false;
         }
-        auto f = mfx::freezeToPattern(sh.project(), sh.scene(), sh.pattern(), sh.track(), replace);
+        auto f = mfx::freezeToPattern(sh.project(), sh.scene(), sh.pattern(), sh.track(), replace, sh.maxSteps());
         if (! f.command)
         {
             out.why = f.why;

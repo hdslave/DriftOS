@@ -6,6 +6,7 @@
 
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 #include "hal/Input.h"
 #include "surface/ShellPort.h"
@@ -350,6 +351,46 @@ TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGT
     CHECK(length[Control::Bar3].mode == LampMode::Off);
     CHECK(length[Control::Bar4].mode == LampMode::Off);
     CHECK(frame(80, 0.75)[Control::Bar2].mode == LampMode::Off);
+}
+
+TEST_CASE("lamp frame: BAR MODE 4 BARS lights the stock bar lamps", "[bar-mode]")
+{
+    Rig r;
+    REQUIRE(r.perf.setPatternLength(0, 0, 128)); // made in 8 BARS: four bars are played
+    r.perf.setBarMode(model::BarMode::Four);
+    const auto frame = [&](int step, double phase) {
+        r.router.setPlayStep(step);
+        LampFrame f;
+        r.router.lamps(f, {.playing = step >= 0, .playStep = step, .beatPhase = phase}, 0.0);
+        return f;
+    };
+
+    r.tap(Control::Bar3);
+    r.tap(Control::Pattern);
+    const auto playing = frame(20, 0.25); // bar 2 plays, bar 3 is shown
+    CHECK(playing[Control::BarPosition2].mode == LampMode::On);
+    CHECK(playing[Control::BarPosition2].rgb == lampcolour::green);
+    CHECK(playing[Control::BarPosition3].mode == LampMode::Off);
+    CHECK(playing[Control::Bar3].mode == LampMode::On);
+    CHECK(playing[Control::Bar3].rgb == lampcolour::white);
+    for (const auto key : {Control::Bar1, Control::Bar2, Control::Bar4})
+        CHECK(playing[key].mode == LampMode::Dim);
+    CHECK(frame(20, 0.75)[Control::BarPosition2].mode == LampMode::Off);
+    CHECK(frame(63, 0.25)[Control::BarPosition4].mode == LampMode::On); // never a blue bar 5-8 lamp
+
+    REQUIRE(r.perf.setPatternLength(0, 0, 32));
+    const auto two = frame(-1, 0.0); // the shown bar 3 is past the end: the last bar is shown
+    CHECK(two[Control::Bar1].mode == LampMode::Dim);
+    CHECK(two[Control::Bar2].mode == LampMode::On);
+    CHECK(two[Control::Bar3].mode == LampMode::Off); // outside the length
+    CHECK(two[Control::Bar4].mode == LampMode::Off);
+    r.router.handle({.control = Control::Shift}, 0.0);
+    r.tap(Control::Pattern);
+    REQUIRE(r.router.steps().mode() == KeyMode::Length);
+    const auto length = frame(-1, 0.0);
+    CHECK(length[Control::Bar1].rgb == lampcolour::blue);
+    CHECK(length[Control::Bar2].mode == LampMode::On);
+    CHECK(length[Control::Bar3].mode == LampMode::Off);
 }
 
 TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layout", "[scale-lamps]")

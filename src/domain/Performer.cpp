@@ -34,8 +34,8 @@ static_assert(static_cast<int>(PadMode::Scale) == static_cast<int>(engine::notes
               static_cast<int>(PadMode::Slice) == static_cast<int>(engine::notes::PadMode::Slice));
 
 constexpr std::string_view kRecordLabel = "RECORD"; // edit::CommandGroup's recording-pass label
-// The panel range is 4 steps through eight bars. Native files may hold 1–128 steps.
-constexpr int kMinLength = 4, kMaxLength = base::kStepsPerPattern;
+// The panel range is 4 steps through eight bars (four in BAR MODE 4 BARS). Native files may hold 1–128 steps.
+constexpr int kMinLength = 4;
 
 int wrap(int v, int n) noexcept { return ((v % n) + n) % n; }
 base::SceneIndex sceneOf(int s) noexcept { return base::SceneIndex {wrap(s, base::kScenes)}; }
@@ -567,10 +567,10 @@ bool Performer::clearTriggers(int scene, int pattern, int track)
 
 bool Performer::setPatternLength(int scene, int pattern, int steps)
 {
-    const int n = std::clamp(steps, kMinLength, kMaxLength);
+    const int n = std::clamp(steps, kMinLength, maxPatternSteps());
     const auto& src = patternAt(bus_.project(), scene, pattern);
-    if (src.length == n)
-        return false;
+    if (model::playedSteps(src.length, maxPatternSteps()) == n)
+        return false; // as it plays already (4 BARS: a longer stored LENGTH stays for 8 BARS)
     auto copy = std::make_unique<model::Pattern>(src);
     // The added steps repeat the active pattern, including the locks attached to each step.
     const int length = src.length;
@@ -670,8 +670,9 @@ std::uint16_t Performer::patternContent(int scene) const noexcept
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(q)];
         bool any = false;
+        const int length = model::playedSteps(pat.length, maxPatternSteps());
         for (const auto& cells : pat.cells)
-            for (int s = 0; s < pat.length && s < base::kStepsPerPattern && ! any; ++s)
+            for (int s = 0; s < length && ! any; ++s)
                 any = cells[static_cast<std::size_t>(s)].trig == model::Trig::Full ||
                       cells[static_cast<std::size_t>(s)].trig == model::Trig::Half;
         if (any)
@@ -690,19 +691,20 @@ bool Performer::sceneHasContent(int scene) const noexcept
 
 int Performer::patternLength(int scene, int pattern) const noexcept
 {
-    return patternAt(bus_.project(), scene, pattern).length;
+    return model::playedSteps(patternAt(bus_.project(), scene, pattern).length, maxPatternSteps());
 }
 
 bool Performer::setTrackLoop(int scene, int pattern, int track, int start, int steps)
 {
-    return domain::setTrackLoop(bus_, {scene, pattern, wrap(track, base::kTracks)}, start, steps);
+    return domain::setTrackLoop(bus_, {scene, pattern, wrap(track, base::kTracks)}, start, steps, maxPatternSteps());
 }
 
 std::pair<int, int> Performer::trackLoop(int scene, int pattern, int track) const noexcept
 {
     const auto& p = patternAt(bus_.project(), scene, pattern);
     const auto t = static_cast<std::size_t>(wrap(track, base::kTracks));
-    const auto l = model::trackloop::effectiveLoop(p.length, p.loops.start[t], p.loops.length[t]);
+    const auto l = model::trackloop::effectiveLoop(model::playedSteps(p.length, maxPatternSteps()), p.loops.start[t],
+                                                   p.loops.length[t]);
     return {l.start, l.length};
 }
 

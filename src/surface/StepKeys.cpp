@@ -26,9 +26,16 @@ int StepKeys::shownBar() const noexcept
     return shell_.barSelection().shown() + 1;
 }
 
+int StepKeys::maxBars() const noexcept
+{
+    return model::maxBars(perf_.barMode());
+}
+
 void StepKeys::syncBars() noexcept
 {
-    shell_.barSelection().setCount(bars());
+    auto& selection = shell_.barSelection();
+    selection.setFollows(perf_.barMode() == model::BarMode::Eight); // 4 BARS: the chosen bar stays, as stock
+    selection.setCount(bars());
 }
 
 void StepKeys::setPlayStep(int step) noexcept
@@ -181,7 +188,7 @@ bool StepKeys::stepKey(int key, bool pressed, bool shift)
 
 bool StepKeys::barKey(int bar)
 {
-    if (bar < 1 || bar > kBars)
+    if (bar < 1 || bar > maxBars())
         return false;
     if (mode_ == KeyMode::Length)
         perf_.setPatternLength(perf_.currentScene(), perf_.currentPattern(), bar * kKeys);
@@ -199,7 +206,10 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
     std::array<SlotState, kKeys> slots {};
     std::array<std::uint32_t, kKeys> rgb {};
     const int playingBar = playing && playStep >= 0 ? playStep / kKeys + 1 : 0;
-    barLamps(bars(), shownBar(), playingBar, beatPhase, mode_ == KeyMode::Length, f);
+    if (perf_.barMode() == model::BarMode::Four)
+        stockBarLamps(bars(), shownBar(), playingBar, beatPhase, mode_ == KeyMode::Length, f);
+    else
+        barLamps(bars(), shownBar(), playingBar, beatPhase, mode_ == KeyMode::Length, f);
     switch (mode_)
     {
     case KeyMode::Length: lengthModeLamps(f); return;

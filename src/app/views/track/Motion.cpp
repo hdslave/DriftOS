@@ -77,7 +77,7 @@ struct MotionPart
         const int t = sh.track();
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         slots.clear();
-        view.lanes = domain::lockedSlots(pat, t, &view.stepsMask, &view.lanesHi);
+        view.lanes = domain::lockedSlots(pat, t, &view.stepsMask, &view.lanesHi, sh.maxSteps());
         const bool midi = midiType(track.type);
         const bool grain = track.playback.stretch == model::StretchMode::Grain;
         const bool wave = track.playback.stretch == model::StretchMode::Wave;
@@ -112,7 +112,7 @@ struct MotionPart
                 continue;
             slots.push_back({s, spec->key, spec->group});
         }
-        view.length = pat.length;
+        view.length = sh.playedSteps(pat.length);
         if (addedAt != where())
             added = 0, addedHi = 0, addedAt = where();
         added &= ~view.lanes; // a lane with a point is a recorded lane
@@ -120,7 +120,7 @@ struct MotionPart
         view.added = added;
         view.addedHi = addedHi;
         view.slots = slots;
-        view.playStep = sh.playStep(pat.length);
+        view.playStep = sh.playStep(view.length);
         view.recordedSteps.reset();
         for (const auto& lane : track.motion)
             if (lane.pattern == sh.pattern() && lane.enabled)
@@ -176,7 +176,7 @@ struct MotionPart
         const auto& p = sh.project();
         const int sceneIx = sh.scene(), patternIx = sh.pattern(), t = sh.track();
         const auto& scene = p.scenes[static_cast<std::size_t>(sceneIx)];
-        const int length = std::clamp(scene.patterns[static_cast<std::size_t>(patternIx)].length,
+        const int length = std::clamp(sh.playedSteps(scene.patterns[static_cast<std::size_t>(patternIx)].length),
                                       base::kMinPatternSteps, base::kStepsPerPattern);
         const auto& lanes = scene.tracks[static_cast<std::size_t>(t)].motion;
         const std::size_t samples = static_cast<std::size_t>(length * kBuckets + 1);

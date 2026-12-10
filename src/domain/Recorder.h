@@ -123,6 +123,9 @@ public:
     // OFF with the point kept (scenes::recordMotionPoint).
     void setOffLaneTurnsOn(bool on) noexcept { offLaneOn_ = on; }
     bool offLaneTurnsOn() const noexcept { return offLaneOn_; }
+    // UTILITY's BAR MODE (model/BarMode.h): MOTION RECORD places a move on the pattern as it plays (64 steps in 4 BARS).
+    void setMaxPatternSteps(int steps) noexcept { maxSteps_ = steps; }
+    int maxPatternSteps() const noexcept { return maxSteps_; }
     bool motionRecordable(int scene, int track, std::string_view key) const noexcept; // in the current document
     // MOTION RECORD: `key` of `track` stands at `value` now (a change, or the same value still applied). False when
     // nothing records (MOTION RECORD off on the track, an unknown key).
@@ -198,6 +201,7 @@ private:
     };
     std::map<StepKey, Chord> chords_;
     bool offLaneOn_ = true; // REC INTO OFF LANE: TURN ON
+    int maxSteps_ = base::kStepsPerPattern; // BAR MODE
 
     bool where(const MotionClock&, Where&) const;
     void sample(Move&, const Where&, double nowMs);

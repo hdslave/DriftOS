@@ -62,4 +62,8 @@ private:
     std::uint64_t revision_ = 0;
     bool unsaved_ = false;
 };
+
+// BAR MODE (UTILITY › PLAYBACK › SEQUENCE, model/BarMode.h): the most steps a pattern plays and shows, 64 in 4 BARS,
+// 128 in 8 BARS and without settings.
+int maxPatternSteps(const gui::ParamSource* settings) noexcept;
 } // namespace app

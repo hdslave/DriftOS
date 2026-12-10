@@ -1,6 +1,7 @@
 #include "engine/mod/MotionPlayer.h"
 
 #include "engine/ExchangeBits.h"
+#include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "params/Params.h"
 
@@ -22,12 +23,12 @@ struct OwnedMotion final : MotionSet // rt-ok: built and destroyed on the messag
 };
 } // namespace
 
-const MotionSet* buildMotion(const model::Scene& scene, int pattern) // rt-ok: message thread
+const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxSteps) // rt-ok: message thread
 {
     const int pi = pattern & (base::kPatterns - 1);
     auto set = std::make_unique<OwnedMotion>(); // rt-ok: message thread
-    set->length = std::clamp(scene.patterns[static_cast<std::size_t>(pi)].length, base::kMinPatternSteps,
-                             base::kStepsPerPattern);
+    set->length = std::clamp(model::playedSteps(scene.patterns[static_cast<std::size_t>(pi)].length, maxSteps),
+                             base::kMinPatternSteps, base::kStepsPerPattern);
     for (int t = 0; t < kTracks; ++t)
         for (const auto& lane : scene.tracks[static_cast<std::size_t>(t)].motion)
         {

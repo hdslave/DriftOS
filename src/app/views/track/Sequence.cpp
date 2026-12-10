@@ -63,7 +63,8 @@ struct SequencePart
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         const auto& seq = track.seq;
         int slices = -1;
-        view.length = std::clamp(pat.length, base::kMinPatternSteps, base::kStepsPerPattern);
+        view.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
+        view.maxBars = sh.maxSteps() / base::kStepsPerBar;
         const auto& cells = pat.cells[static_cast<std::size_t>(t)];
         for (int s = 0; s < base::kStepsPerPattern; ++s)
         {
@@ -187,11 +188,12 @@ void registerSequence(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("seq.shift", [part](const gui::UiCommand& c) {
-        domain::shiftSteps(part->sh.bus(), part->at(c.a), c.b < 0 ? -1 : std::clamp(c.b, 0, base::kBarsPerPattern - 1), c.c);
+        domain::shiftSteps(part->sh.bus(), part->at(c.a), c.b < 0 ? -1 : std::clamp(c.b, 0, base::kBarsPerPattern - 1), c.c,
+                           part->sh.maxSteps());
         return true;
     });
     r.addCommand("seq.loop", [part](const gui::UiCommand& c) { // POLYMETER
-        domain::setTrackLoop(part->sh.bus(), part->at(c.a), c.b, c.c);
+        domain::setTrackLoop(part->sh.bus(), part->at(c.a), c.b, c.c, part->sh.maxSteps());
         return true;
     });
     r.addCommand("seq.rate", [part](const gui::UiCommand& c) {
