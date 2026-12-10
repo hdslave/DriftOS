@@ -14,8 +14,8 @@
 // is the return (engine inputs kInReturnL/R, one block late like every engine input). On the unit FilterSend is the
 // second AK4452's send & return PCM (hw:ak4452audio,1) through the DSF board; on a computer the interface pairs
 // AFS SEND / AFS RETURN. Without both ports the slot passes the driven signal through (no filter to send to; no digital model).
-// ACTIVE off bypasses every stage, except the DRIVE gain, which stays on the master output as on the reference (F107;
-// unity at DRIVE 0, so bit-transparent there).
+// ACTIVE off bypasses every stage, DRIVE included: the signal passes at unity, bit-transparent, whatever DRIVE says.
+// OVER still watches the master then (its peak on the way to the DAC).
 //
 // A change of the point or loop ports, or ACTIVE with unknown lag, dips the signal 128 samples down and 128 up,
 // at every path the change touches (the old and the new point); the switch happens at the block boundary where the gain
@@ -25,9 +25,9 @@
 // return for the round trip plus the 128-sample send fade, keeping the output dry. It then blends dry and wet over
 // 256 samples. Bypass blends to dry first, then ramps the send down over 128 samples so even a short loop is fed
 // throughout the blend. A reversal during the blend starts at the wet weight already reached. If the send has
-// started fading out, engaging primes the loop again. On MASTER dry is the driven master. At a track point, dry
-// is the undriven track, the send follows the DRIVE ramp, and the master's drive blends from DRIVE
-// to unity with the wet weight. The ramps are computed once per block in beginBlock (fixed buffers).
+// started fading out, engaging primes the loop again. Dry is the undriven signal at the point (ACTIVE off's output)
+// and the send is the driven one, on MASTER as at a track point; the master stays at unity while a track point
+// crossfades. The ramps are computed once per block in beginBlock (fixed buffers).
 //
 // Latency (AFS-005): ping() mutes the send to flush the loop, sends a −20 dBFS click (an
 // 8-sample Hann burst) and captures 4096 frames of the return; the lag of the cross-correlation maximum (computed in
@@ -65,7 +65,7 @@ inline float driveGain(int index1023) noexcept
     const float x = static_cast<float>(index1023 < 0 ? 0 : (index1023 > 1023 ? 1023 : index1023)) / 1023.0f;
     return 1.0f + 3.0f * (x * x);
 }
-constexpr float kOverThreshold = 1.7988709f; // +5.1 dBFS on the drive output (AFS-011 [OBS])
+constexpr float kOverThreshold = 1.7988709f; // +5.1 dBFS at OVER's meter, the drive output (AFS-011 [OBS])
 constexpr int kDipSamples = 128;             // AFS-006
 constexpr int kCrossfadeSamples = 256;       // the primed ACTIVE crossfade (analog loop with a known lag)
 
@@ -139,7 +139,7 @@ public:
     // A configured device lag excludes the one-block engine input latency. The fixed internal loop can also use MEASURE.
     void setLoopLatencyFrames(int frames, bool useMeasuredLatency) noexcept;
     // Lock-free reads (any thread).
-    float overLevel() const noexcept { return overLevel_.load(std::memory_order_relaxed); } // the drive out's held peak
+    float overLevel() const noexcept { return overLevel_.load(std::memory_order_relaxed); } // OVER's held peak
     bool over() const noexcept { return overLevel() >= kOverThreshold; }                      // the OVER lamp
     int measuredLatency() const noexcept { return loop_.measuredLatency(); }
     std::uint32_t pingCount() const noexcept { return loop_.pingCount(); }
@@ -212,15 +212,14 @@ private:
     void steer(bool on) noexcept;                   // start or reverse the primed crossfade toward ACTIVE `on`
     void cancelCrossfade() noexcept;
     void crossfadeCurves() noexcept;                // beginBlock: this block's send and wet ramps
-    void crossfade(Route route, float* l, float* r) noexcept; // at the point while xfBlock_
-    void driveBlend(float* l, float* r) noexcept;   // master drive gain blended to unity by the wet weight (tracks)
+    void crossfade(float* l, float* r) noexcept;    // at the point while xfBlock_
     static std::uint32_t pathBit(const Point& p) noexcept
     {
         return p.route == Route::Master ? 1u << kMasterPath : 1u << (p.track & (kTracks - 1));
     }
     void run(float* l, float* r) noexcept;   // drive → OVER → loop, at the current point
     void rampDriveTo(int index1023) noexcept;
-    void fillDriveGain() noexcept; // advance the ramp once and retain this block's gain curve
+    void fillDriveGain() noexcept; // advance the ramp once, filling this block's gain curve
     void drive(float* l, float* r) noexcept; // the drive gain and its ramp
     void meterOver(const float* l, const float* r) noexcept;
     void applyDip(float* l, float* r) const noexcept;

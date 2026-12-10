@@ -694,7 +694,49 @@ TEST_CASE("afs.crossfade: a route change keeps the previous source out of the ne
     CHECK(settled.main.back() == Catch::Approx(kLevel).margin(1e-5f));
 }
 
-TEST_CASE("afs.crossfade: a track send and the dry master share the DRIVE ramp", "[engine][afs]")
+TEST_CASE("afs.engine: with ACTIVE off DRIVE leaves the master at unity and OVER watches the undriven master",
+          "[engine][afs]")
+{
+    // The report: with the filter off, a loud master lit OVER and the DRIVE pot added drive. ACTIVE off bypasses the
+    // whole section, DRIVE included; OVER still warns of a master that is hot by itself, whatever the point.
+    const int point = GENERATE(-1, 0); // MASTER, then the LINE IN track
+    CAPTURE(point);
+    InvertingDelayLoopRig rig;
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.active = false, .track = static_cast<std::int8_t>(point)});
+    afs.setDrive(1023); // x4 (+6 dBFS here) if it reached the master
+    constexpr float kLoud = 0.5f;
+    const auto loud = rig.stepBlocks(16, [](std::int64_t) { return kLoud; });
+    for (std::size_t i = 4 * kBlockFrames; i < loud.main.size(); ++i)
+        REQUIRE(loud.main[i] == kLoud);
+    CHECK(afs.overLevel() == kLoud);
+    CHECK_FALSE(afs.over());
+
+    constexpr float kHot = 2.0f; // above +5.1 dBFS by itself (an XY FX FILTER resonance upstream, say)
+    rig.stepBlocks(8, [](std::int64_t) { return kHot; });
+    CHECK(afs.overLevel() == kHot);
+    CHECK(afs.over());
+}
+
+TEST_CASE("afs.engine: with ACTIVE on OVER watches the driven filter input", "[engine][afs]")
+{
+    const int point = GENERATE(-1, 0); // MASTER, then the LINE IN track
+    CAPTURE(point);
+    InvertingDelayLoopRig rig;
+    auto& afs = rig.engine->analogFilter();
+    afs.setDrive(1023); // x4
+    afs.setConfig({.active = true, .track = static_cast<std::int8_t>(point)});
+    rig.stepBlocks(40, [](std::int64_t) { return 0.25f; });
+    REQUIRE(afs.looping());
+    CHECK(afs.overLevel() == 1.0f); // 0.25 driven to 1.0: below +5.1 dBFS
+    CHECK_FALSE(afs.over());
+
+    rig.stepBlocks(8, [](std::int64_t) { return 0.5f; });
+    CHECK(afs.overLevel() == 2.0f); // 0.5 driven to 2.0
+    CHECK(afs.over());
+}
+
+TEST_CASE("afs.crossfade: a track send follows the DRIVE ramp while the master stays at unity", "[engine][afs]")
 {
     constexpr float kLevel = 0.125f;
     const auto dc = [](std::int64_t) { return kLevel; };
@@ -712,31 +754,54 @@ TEST_CASE("afs.crossfade: a track send and the dry master share the DRIVE ramp",
         const float drive = 1.0f + 3.0f * static_cast<float>(std::min(i + 1, 100)) / 100.0f;
         const float sendRamp = static_cast<float>(i + 1) / engine::afs::ExternalLoop::kSendFade;
         CHECK(prime.send[static_cast<std::size_t>(i)] == Catch::Approx(kLevel * drive * sendRamp).margin(1e-5f));
-        CHECK(prime.main[static_cast<std::size_t>(i)] == Catch::Approx(kLevel * drive).margin(1e-5f));
+        CHECK(prime.main[static_cast<std::size_t>(i)] == kLevel); // dry: the undriven track, the master at unity
     }
 }
 
-TEST_CASE("afs.crossfade: a track at maximum DRIVE does not gain level during the blend", "[engine][afs]")
+TEST_CASE("afs.crossfade: at maximum DRIVE, ACTIVE blends between the dry and driven levels without a step",
+          "[engine][afs]")
 {
-    constexpr float kLevel = 0.125f;
+    const int point = GENERATE(-1, 0); // MASTER, then the LINE IN track
+    CAPTURE(point);
+    const auto track = static_cast<std::int8_t>(point);
+    constexpr float kLevel = 0.125f, kDriven = 4.0f * kLevel;
+    // The blend's largest step: the level difference over the 256-sample wet ramp.
+    constexpr float kStep = (kDriven - kLevel) / static_cast<float>(engine::afs::kCrossfadeSamples) + 1e-5f;
     const auto dc = [](std::int64_t) { return kLevel; };
     InvertingDelayLoopRig rig;
     auto& afs = rig.engine->analogFilter();
-    afs.setConfig({.track = 0});
+    afs.setConfig({.track = track});
     afs.setDrive(1023);
-    rig.stepBlocks(6, dc);
-    afs.setConfig({.active = true, .track = 0});
+    const auto off = rig.stepBlocks(6, dc);
+    CHECK(off.main.back() == kLevel); // ACTIVE off: DRIVE leaves the output at unity
+    afs.setConfig({.active = true, .track = track});
+    REQUIRE(afs.crossfading());
 
     const auto engage = rig.stepBlocks(24, dc);
     REQUIRE(afs.looping());
+    float previous = kLevel;
     for (float y : engage.main)
-        CHECK(y == Catch::Approx(4.0f * kLevel).margin(1e-5f));
+    {
+        CHECK(y >= previous - 1e-5f); // the wet weight only rises
+        CHECK(y - previous <= kStep);
+        CHECK(y <= kDriven + 1e-5f);
+        previous = y;
+    }
+    CHECK(engage.main.back() == Catch::Approx(kDriven).margin(1e-5f));
 
-    afs.setConfig({.active = false, .track = 0});
+    afs.setConfig({.active = false, .track = track});
+    REQUIRE(afs.crossfading());
     const auto bypass = rig.stepBlocks(8, dc);
     CHECK_FALSE(afs.active());
+    previous = kDriven;
     for (float y : bypass.main)
-        CHECK(y == Catch::Approx(4.0f * kLevel).margin(1e-5f));
+    {
+        CHECK(y <= previous + 1e-5f);
+        CHECK(previous - y <= kStep);
+        CHECK(y >= kLevel - 1e-5f);
+        previous = y;
+    }
+    CHECK(bypass.main.back() == kLevel);
 }
 
 TEST_CASE("afs.controller: a silent track controls the board and restores panel settings on bypass", "[engine][afs-control]")
@@ -758,13 +823,19 @@ TEST_CASE("afs.controller: a silent track controls the board and restores panel 
     CHECK(wet.main.back() == kReturn);
     CHECK(wet.send.back() == Catch::Approx(4.0f * inputAt(2047 - kBlockFrames)));
 
-    // The panel can move while the insert owns the board. Bypass exposes its latest value.
+    // The panel can move while the insert owns the board. Bypass exposes its latest value: the scene's ACTIVE is off,
+    // so DRIVE leaves the master at unity, and engaging the filter sends the master driven by the panel's 512.
     e->analogFilter().setDrive(512);
     e->setFxBypass(0, slot, true);
     const auto dry = run(*e, 2048, 64, true);
     CHECK(e->analogFxHighpass() == -1);
     CHECK_FALSE(e->uiFeed().afsLooping);
-    CHECK(dry.main.back() == Catch::Approx(engine::afs::driveGain(512) * inputAt(2047 - kBlockFrames)));
+    CHECK(dry.main.back() == inputAt(2047 - kBlockFrames));
+    e->analogFilter().setConfig({.active = true});
+    const auto panel = run(*e, 2048, 64, true);
+    CHECK(panel.send.back() == Catch::Approx(engine::afs::driveGain(512) * inputAt(2047 - kBlockFrames)));
+    e->analogFilter().setConfig({.active = false});
+    run(*e, 2048, 64, true);
 
     // Restore the insert and run the real track LFO through the FX modulation matrix on all three knobs.
     e->setFxBypass(0, slot, false);

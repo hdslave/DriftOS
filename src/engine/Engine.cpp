@@ -900,7 +900,7 @@ void Engine::stepMaster() noexcept
     }
     transport_.renderClick(ctx_, b);
     mixer_.processMaster(b, hooks_);
-    afs_.processMaster(b); // MASTER → ANALOG FILTER → MAIN OUT (and the DRIVE gain on the master with ACTIVE off)
+    afs_.processMaster(b); // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off)
 }
 
 void Engine::stepOutputs() noexcept

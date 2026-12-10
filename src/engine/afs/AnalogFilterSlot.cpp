@@ -378,7 +378,7 @@ void AnalogFilterSlot::request() noexcept
             return;
         if (! w.active && ! cur_.active && xf_ == Xfade::None)
         {
-            cur_ = w; // nothing sounds through the slot before or after (the master drive stays where it is)
+            cur_ = w; // nothing sounds through the slot before or after (the master stays at unity)
             return;
         }
         phase_ = Dip::Down; // a running crossfade goes on under the dip; switchPoint() ends it
@@ -579,29 +579,17 @@ void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r) noe
     {
         visited_ = true;
         if (xfBlock_)
-            crossfade(route, l, r);
+            crossfade(l, r);
         else if (cur_.active)
             run(l, r);
     }
     if (route == Route::Master)
     {
-        if (xfBlock_)
-        {
-            if (cur_.route != Route::Master)
-            {
-                // A track point crossfades: the master's drive gain goes from DRIVE (wet 0) to unity (wet 1), once.
-                driveBlend(l, r);
-                if (! overRan_)
-                    meterOver(l, r); // the track point did not run this block: OVER watches the master
-            }
-            // A MASTER crossfade drove and metered at the point above.
-        }
-        else if (! cur_.active)
-        {
-            // ACTIVE off: the DRIVE pot still drives the main output, as on the reference (F107). Unity at DRIVE 0.
-            drive(l, r);
-            meterOver(l, r); // the drive output feeds the DAC here too: OVER watches it whatever ACTIVE says
-        }
+        // DRIVE acts only where the filter is ACTIVE: the master passes at unity with ACTIVE off and while a track
+        // point is used or crossfades. OVER watches the master with ACTIVE off, and while a track point crossfades
+        // without having metered this block (a MASTER crossfade drives and meters at the point above).
+        if (xfBlock_ ? cur_.route != Route::Master && ! overRan_ : ! cur_.active)
+            meterOver(l, r);
     }
     if (dipBlock_)
     {
@@ -624,29 +612,13 @@ void AnalogFilterSlot::run(float* l, float* r) noexcept
     }
 }
 
-void AnalogFilterSlot::crossfade(Route route, float* l, float* r) noexcept
+void AnalogFilterSlot::crossfade(float* l, float* r) noexcept
 {
     // The loop is live (crossfades() asked for both ports at the same point): the send and the return run all along.
-    if (route == Route::Master)
-    {
-        drive(l, r); // the one drive of the block on the master path
-        meterOver(l, r);
-        std::memcpy(dry_.l, l, kBlockBytes); // dry = the driven master (ACTIVE off's output)
-        std::memcpy(dry_.r, r, kBlockBytes);
-    }
-    else
-    {
-        std::memcpy(dry_.l, l, kBlockBytes); // dry = the undriven track (ACTIVE off's track output)
-        std::memcpy(dry_.r, r, kBlockBytes);
-        const bool needsGain = driveLeft_ > 0 || driveCur_ != 1.0f;
-        fillDriveGain(); // the master reuses the same ramp for its blend
-        if (needsGain)
-        {
-            dsp::vec::mulv(l, driveGain_, kBlockFrames);
-            dsp::vec::mulv(r, driveGain_, kBlockFrames);
-        }
-        meterOver(l, r); // the filter input
-    }
+    std::memcpy(dry_.l, l, kBlockBytes); // dry = the undriven signal at the point (ACTIVE off's output)
+    std::memcpy(dry_.r, r, kBlockBytes);
+    drive(l, r);
+    meterOver(l, r); // the filter input
     loop_.process(l, r); // send ← driven signal, l / r ← the return (inverted when invertReturn)
     if (! sendFull_)
         loop_.scaleSend(sendGain_);
@@ -682,24 +654,9 @@ void AnalogFilterSlot::fillDriveGain() noexcept
     }
 }
 
-void AnalogFilterSlot::driveBlend(float* l, float* r) noexcept
-{
-    if (! driveRan_)
-        fillDriveGain(); // the track point was silent or muted
-    for (int i = 0; i < kBlockFrames; ++i)
-    {
-        // The wet track has already been driven. Normalize the combined dry and wet gain so a flat return
-        // cannot peak above the two steady states as master drive moves to unity.
-        const float drive = driveGain_[i];
-        driveGain_[i] = drive / (1.0f + (drive - 1.0f) * mixGain_[i]);
-    }
-    dsp::vec::mulv(l, driveGain_, kBlockFrames);
-    dsp::vec::mulv(r, driveGain_, kBlockFrames);
-}
-
 void AnalogFilterSlot::meterOver(const float* l, const float* r) noexcept
 {
-    // OVER (AFS-011): peak of the drive output (the filter input), held 0.5 s.
+    // OVER (AFS-011): peak of the drive output (the filter input; with ACTIVE off the undriven master), held 0.5 s.
     overRan_ = true;
     const float peak = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
     if (peak >= overPeak_ || overHold_ <= 0)
@@ -747,7 +704,7 @@ void AnalogFilterSlot::endBlock() noexcept
 {
     if (! visited_ || ! cur_.active)
     {
-        // The point was not processed (a silent or muted track, ACTIVE off): the drive ramp (unless the master ran it)
+        // The point was not processed (a silent or muted track, ACTIVE off): the drive ramp (unless a crossfade ran it)
         // and the OVER hold keep time.
         if (driveLeft_ > 0 && ! driveRan_)
         {

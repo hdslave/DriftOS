@@ -64,7 +64,7 @@ struct LampFeed
     int playStep = -1;      // 0-based step of the current pattern, −1 = not playing
     double beatPhase = 0.0; // 0…1 within the beat
     bool afsActive = false; // the analog filter's ACTIVE (red)
-    bool afsOver = false;   // its OVER (amber): the drive output above +5.1 dBFS
+    bool afsOver = false;   // its OVER (amber): the filter input (ACTIVE off: the master) above +5.1 dBFS
     int scaleScene = -1, scaleTrack = -1;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
