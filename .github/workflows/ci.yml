@@ -86,7 +86,9 @@ jobs:
 
   stick:
     name: unit build + stick package
-    needs: [lint, build, sdk]
+    # Runs beside the build and SDK jobs, so a tag's full ARM suite under QEMU overlaps their tests.
+    # The release waits for every job.
+    needs: lint
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -134,7 +136,7 @@ jobs:
   release:
     name: draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: stick
+    needs: [lint, build, sdk, stick]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
