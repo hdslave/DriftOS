@@ -6,6 +6,7 @@
 #include "engine/Topology.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -271,7 +272,9 @@ AnalogFilterSlot::AnalogFilterSlot() noexcept
         hooks_[static_cast<std::size_t>(t)].slot = this;
         hooks_[static_cast<std::size_t>(t)].track = t;
     }
-    std::fill(std::begin(dipGain_), std::end(dipGain_), 1.0f);
+    dipCount_.fill(kDipSamples);
+    for (auto& gain : dipGain_)
+        std::fill(std::begin(gain), std::end(gain), 1.0f);
 }
 
 void AnalogFilterSlot::prepare(double sampleRate) noexcept
@@ -282,10 +285,9 @@ void AnalogFilterSlot::prepare(double sampleRate) noexcept
     fxDrive_ = fxActive_ = -1;
     cur_ = target_ = wanted(); // no dip across a prepare
     phase_ = Dip::None;
-    count_ = kDipSamples;
+    dipCount_.fill(kDipSamples);
     dipPaths_ = 0;
     dipBlock_ = false;
-    std::fill(std::begin(dipGain_), std::end(dipGain_), 1.0f);
     driveCur_ = driveTarget_ = driveGain(drive_);
     driveLeft_ = 0;
     overPeak_ = 0.0f;
@@ -293,7 +295,7 @@ void AnalogFilterSlot::prepare(double sampleRate) noexcept
     overLevel_.store(0.0f, std::memory_order_relaxed);
     sent_ = visited_ = driveRan_ = overRan_ = false;
     cancelCrossfade();
-    xfBlock_ = settleBlock_ = false;
+    xfBlock_ = false;
 }
 
 void AnalogFilterSlot::setLoopLatencyFrames(int frames, bool useMeasuredLatency) noexcept
@@ -376,20 +378,38 @@ void AnalogFilterSlot::request() noexcept
     case Dip::None:
         if (w == cur_ && ! xfDrivenDry_) // a prime after a dip keeps cur_ off until it ends: ACTIVE off there dips
             return;
-        if (! w.active && ! cur_.active && xf_ == Xfade::None)
+        if (! w.active && ! sounds())
         {
             cur_ = w; // nothing sounds through the slot before or after (the master stays at unity)
             return;
         }
         phase_ = Dip::Down; // a running crossfade goes on under the dip; switchPoint() ends it
-        dipPaths_ = pathBit(cur_) | pathBit(w);
+        dipPaths_ = 0;
         break;
-    case Dip::Down: dipPaths_ |= pathBit(w); break;
+    case Dip::Down: break;
     case Dip::Up:
-        phase_ = Dip::Down; // from the gain reached so far
-        dipPaths_ |= pathBit(cur_) | pathBit(w);
+        if (! w.active && ! sounds())
+        {
+            cur_ = w; // as outside a dip: nothing sounds through the slot before or after (the up ramp goes on)
+            return;
+        }
+        phase_ = Dip::Down; // the paths dipped so far turn down from the gain they reached
         break;
     }
+    // Only where the slot's sound changes: the current point if it sounds there (before the switch, or after it while
+    // the dip rises), the new one if it will. A path that joins ramps down from its full level; the switch waits for it.
+    const std::uint32_t join = (sounds() ? pathBit(cur_) : 0u) | (w.active ? pathBit(w) : 0u);
+    for (std::uint32_t m = join & ~dipPaths_; m != 0; m &= m - 1)
+        dipCount_[static_cast<std::size_t>(std::countr_zero(m))] = kDipSamples;
+    dipPaths_ |= join;
+}
+
+bool AnalogFilterSlot::dipSilent() const noexcept
+{
+    for (std::uint32_t m = dipPaths_; m != 0; m &= m - 1)
+        if (dipCount_[static_cast<std::size_t>(std::countr_zero(m))] > 0)
+            return false;
+    return true;
 }
 
 int AnalogFilterSlot::primeLatencyFrames() const noexcept
@@ -437,8 +457,7 @@ void AnalogFilterSlot::cancelCrossfade() noexcept
 {
     xf_ = Xfade::None;
     primeLeft_ = mix_ = sendLevel_ = 0;
-    xfDrivenDry_ = xfFromDriven_ = false;
-    settleW_ = settleG_ = 1.0f;
+    xfDrivenDry_ = false;
 }
 
 void AnalogFilterSlot::crossfadeCurves() noexcept
@@ -481,9 +500,6 @@ void AnalogFilterSlot::switchPoint() noexcept
 {
     const bool toLoop = target_.active && target_.loop;
     const bool sameLoop = cur_.active && cur_.loop && cur_.samePoint(target_) && xf_ == Xfade::None;
-    // ACTIVE's driven signal already sounded at the new point (passing through without the loop, or as the dry of a
-    // prime there; a same-point toggle crossfade counts as the state it left).
-    const bool fromDriven = (cur_.active || xfDrivenDry_) && cur_.samePoint(target_);
     cancelCrossfade(); // the dip reached 0: a running crossfade ends silent
     cur_ = target_;
     if (toLoop && ! sameLoop)
@@ -497,7 +513,6 @@ void AnalogFilterSlot::switchPoint() noexcept
             cur_.active = false;
             steer(true);
             xfDrivenDry_ = true;
-            xfFromDriven_ = fromDriven;
         }
     }
 }
@@ -518,8 +533,8 @@ void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const flo
         request(); // the loop may come or go, with the dip
     }
 
-    // AFS-006: the switch at the block boundary where the gain reached 0, then this block's gain curve.
-    if (phase_ == Dip::Down && count_ == 0)
+    // AFS-006: the switch at the block boundary where every dipped path reached 0, then this block's gain curves.
+    if (phase_ == Dip::Down && dipSilent())
     {
         switchPoint();
         phase_ = Dip::Up;
@@ -527,21 +542,26 @@ void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const flo
     dipBlock_ = phase_ != Dip::None;
     if (dipBlock_)
     {
-        for (int i = 0; i < kBlockFrames; ++i)
+        const bool up = phase_ == Dip::Up;
+        bool full = true;
+        for (std::uint32_t m = dipPaths_; m != 0; m &= m - 1)
         {
-            if (phase_ == Dip::Down)
-                count_ = count_ > 0 ? count_ - 1 : 0;
-            else if (count_ < kDipSamples)
-                ++count_;
-            dipGain_[i] = static_cast<float>(count_) * (1.0f / kDipSamples);
+            const auto p = static_cast<std::size_t>(std::countr_zero(m));
+            int count = dipCount_[p];
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                count = up ? std::min(count + 1, kDipSamples) : std::max(count - 1, 0);
+                dipGain_[p][i] = static_cast<float>(count) * (1.0f / kDipSamples);
+            }
+            dipCount_[p] = count;
+            full = full && count == kDipSamples;
         }
-        if (phase_ == Dip::Up && count_ == kDipSamples)
-            phase_ = Dip::None; // this block's curve still applies to dipPaths_
+        if (up && full)
+            phase_ = Dip::None; // this block's curves still apply to dipPaths_
     }
     else
         dipPaths_ = 0;
     crossfadeCurves(); // the primed crossfade's ramps of this block (or its end)
-    settleCurve();     // every block, also where the point does not run (a muted track)
 }
 
 std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept
@@ -585,13 +605,32 @@ void AnalogFilterSlot::TrackHook::process(float* l, float* r) noexcept
 void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r) noexcept
 {
     const bool point = route == cur_.route && (route == Route::Master || track == cur_.track);
+    const int path = route == Route::Master ? kMasterPath : track & (kTracks - 1);
+    const bool dipped = dipBlock_ && (route == Route::Master || track >= 0) && ((dipPaths_ >> path) & 1u) != 0;
     if (point)
     {
         visited_ = true;
+        // The dip comes after a track's FX: under it a PRE FX point's output moves from its input to what the slot makes
+        // of it with the path's gain, so the FX after the point see no step at the switch.
+        const bool blend = dipped && route == Route::TrackPreFx && (xfBlock_ || cur_.active);
+        if (blend)
+        {
+            std::memcpy(pointIn_.l, l, kBlockBytes);
+            std::memcpy(pointIn_.r, r, kBlockBytes);
+        }
         if (xfBlock_)
             crossfade(l, r);
         else if (cur_.active)
             run(l, r);
+        if (blend)
+        {
+            const float* g = dipGain_[static_cast<std::size_t>(path)];
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                l[i] = pointIn_.l[i] * (1.0f - g[i]) + l[i] * g[i];
+                r[i] = pointIn_.r[i] * (1.0f - g[i]) + r[i] * g[i];
+            }
+        }
     }
     if (route == Route::Master)
     {
@@ -601,14 +640,8 @@ void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r) noe
         if (xfBlock_ ? cur_.route != Route::Master && ! overRan_ : ! cur_.active)
             meterOver(l, r);
     }
-    if (dipBlock_)
-    {
-        const bool master = route == Route::Master && ((dipPaths_ >> kMasterPath) & 1u) != 0;
-        const bool trackPath =
-            route == Route::TrackPostFx && track >= 0 && ((dipPaths_ >> (track & (kTracks - 1))) & 1u) != 0;
-        if (master || trackPath)
-            applyDip(l, r);
-    }
+    if (dipped && route != Route::TrackPreFx)
+        applyDip(path, l, r); // the master, or a track after its FX
 }
 
 void AnalogFilterSlot::run(float* l, float* r) noexcept
@@ -631,17 +664,8 @@ void AnalogFilterSlot::crossfade(float* l, float* r) noexcept
     std::memcpy(dry_.r, r, kBlockBytes);
     drive(l, r);
     meterOver(l, r); // the filter input
-    // For a prime after a dip, under a dip (every dip includes the current point) the whole output is blended with the
-    // undriven signal at the point (settleCurve()): the dip comes after a track's FX, so FX after a PRE FX point would
-    // otherwise see a step at a switch to or from the undriven signal there.
-    const bool dipped = settleBlock_;
     if (xfDrivenDry_)
     {
-        if (dipped)
-        {
-            std::memcpy(undriven_.l, dry_.l, kBlockBytes);
-            std::memcpy(undriven_.r, dry_.r, kBlockBytes);
-        }
         std::memcpy(dry_.l, l, kBlockBytes);
         std::memcpy(dry_.r, r, kBlockBytes);
     }
@@ -663,39 +687,6 @@ void AnalogFilterSlot::crossfade(float* l, float* r) noexcept
             r[i] = dry_.r[i] * (1.0f - a) + r[i] * a;
         }
     }
-    if (dipped)
-    {
-        for (int i = 0; i < kBlockFrames; ++i)
-        {
-            const float w = settleGain_[i];
-            l[i] = undriven_.l[i] * (1.0f - w) + l[i] * w;
-            r[i] = undriven_.r[i] * (1.0f - w) + r[i] * w;
-        }
-    }
-}
-
-void AnalogFilterSlot::settleCurve() noexcept
-{
-    // The output's weight w against the undriven signal ends at the switch (dip gain 0) on what the point carries on
-    // the other side of it: ACTIVE's driven signal (w = 1: the loop ports going or coming back at an ACTIVE point,
-    // ACTIVE off and on again) or the undriven one (w = 0: the point was elsewhere or undriven before, or will be
-    // after, or ACTIVE goes off). Up from the switch, w rises from that end to 1 with the dip's gain. Down, w moves
-    // from where it is to its end in step with the gain, so a later change during the dip bends w rather than
-    // stepping it.
-    settleBlock_ = xfBlock_ && xfDrivenDry_ && dipBlock_;
-    if (! settleBlock_)
-    {
-        settleW_ = settleG_ = 1.0f;
-        return;
-    }
-    const bool down = phase_ == Dip::Down;
-    const bool driven = down ? target_.active && target_.samePoint(cur_) : xfFromDriven_;
-    const float end = driven ? 1.0f : 0.0f;
-    const float scale = ! down ? 1.0f - end : (settleG_ > 0.0f ? (settleW_ - end) / settleG_ : 0.0f);
-    for (int i = 0; i < kBlockFrames; ++i)
-        settleGain_[i] = end + scale * dipGain_[i];
-    settleG_ = dipGain_[kBlockFrames - 1];
-    settleW_ = settleGain_[kBlockFrames - 1];
 }
 
 void AnalogFilterSlot::fillDriveGain() noexcept
@@ -743,10 +734,11 @@ void AnalogFilterSlot::drive(float* l, float* r) noexcept
     }
 }
 
-void AnalogFilterSlot::applyDip(float* l, float* r) const noexcept
+void AnalogFilterSlot::applyDip(int path, float* l, float* r) const noexcept
 {
-    dsp::vec::mulv(l, dipGain_, kBlockFrames);
-    dsp::vec::mulv(r, dipGain_, kBlockFrames);
+    const float* g = dipGain_[static_cast<std::size_t>(path)];
+    dsp::vec::mulv(l, g, kBlockFrames);
+    dsp::vec::mulv(r, g, kBlockFrames);
 }
 
 void AnalogFilterSlot::routeOutputs(BlockBuffers& b) const noexcept
@@ -792,6 +784,8 @@ void AnalogFilterSlot::exchangeTracks(int a, int b) noexcept
         if (*t >= 0)
             *t = static_cast<std::int8_t>(exchangedTrack(*t, a, b));
     dipPaths_ = exchangeBits(dipPaths_, a, b);
+    std::swap(dipCount_[static_cast<std::size_t>(a)], dipCount_[static_cast<std::size_t>(b)]);
+    std::swap(dipGain_[a], dipGain_[b]);
 }
 
 } // namespace engine::afs

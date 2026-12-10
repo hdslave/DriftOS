@@ -716,8 +716,18 @@ TEST_CASE("afs.crossfade: a route change with ACTIVE on keeps the driven level t
     afs.setConfig({.active = true, .track = static_cast<std::int8_t>(to)});
     const auto dip = rig.stepBlocks(4, dc); // 128 samples down, the switch, 128 up
     REQUIRE(afs.priming());
-    for (float y : dip.main)
-        CHECK(y <= kDriven + 1e-5f);
+    // Both paths dip. The PRE FX point (track 0) moves from its input to the driven signal with the gain g before its
+    // FX; the MASTER point needs no such blend (nothing between it and its dip): the return, or the primed driven
+    // master, times the dip.
+    constexpr int kDip = engine::afs::kDipSamples;
+    for (int k = 0; k < 2 * kDip; ++k)
+    {
+        const bool down = k < kDip;
+        const float g = static_cast<float>(down ? kDip - 1 - k : k - kDip + 1) / static_cast<float>(kDip);
+        const float pre = (kLevel * (1.0f - g) + kDriven * g) * g * g;
+        const float master = kDriven * (down ? g : g * g); // down: the return; up: the track's dipped input, driven
+        CHECK(dip.main[static_cast<std::size_t>(k)] == Catch::Approx(down == (from < 0) ? master : pre).margin(1e-6f));
+    }
     CHECK(dip.main.back() == Catch::Approx(kDriven).margin(1e-5f)); // up at ACTIVE on's level
     const auto after = rig.stepBlocks(30, dc); // the prime, then the blend to the return
     for (float y : after.main)
@@ -819,9 +829,9 @@ TEST_CASE("afs.crossfade: two changes a block apart during a prime after a dip m
           "[engine][afs]")
 {
     // POST FX → PRE FX on the LINE IN track with ACTIVE on (one path, dipped after the FX), then two changes one
-    // block apart while it primes. The second turns what the point carries after the switch, and the point's output
-    // (main over the dip's gain) bends toward it from where it is: ACTIVE off then on again comes back to the driven
-    // level, the loop going then ACTIVE off ends at the undriven one.
+    // block apart while it primes. The point's output (main over the dip's gain) moves from the point's input to what
+    // the slot makes of it with the dip's gain, whatever the second change turns that into: ACTIVE off then on again
+    // comes back to the driven level, the loop going then ACTIVE off ends at the undriven one.
     const bool portsGo = GENERATE(false, true);
     CAPTURE(portsGo);
     constexpr float kLevel = 0.125f, kDriven = 4.0f * kLevel;
@@ -861,14 +871,9 @@ TEST_CASE("afs.crossfade: two changes a block apart during a prime after a dip m
     {
         const bool down = k < kDip;
         const float g = static_cast<float>(down ? kDip - 1 - k : k - kDip + 1) / static_cast<float>(kDip);
-        float w = 1.0f; // the point's weight on the driven signal against the undriven one
-        if (down && k < kBlockFrames)
-            w = portsGo ? 1.0f : g; // the first change: the loop going keeps it driven, ACTIVE off falls back
-        else if (down)
-            w = portsGo ? 2.0f * g : 1.0f - g; // the second bends it from 0.5 (or 1) to its new end at the switch
-        else
-            w = portsGo ? 0.0f : 1.0f;
-        const float pointOut = kLevel * (1.0f - w) + kDriven * w;
+        // Down the slot still primes (its output the driven dry; the loop's going only shows at the switch); up it
+        // primes again after ACTIVE off then on, or passes the input untouched with ACTIVE off.
+        const float pointOut = down || ! portsGo ? kLevel * (1.0f - g) + kDriven * g : kLevel;
         CHECK(run.main[static_cast<std::size_t>(start + k)] == Catch::Approx(pointOut * g).margin(1e-6f));
     }
     CHECK(maxSampleStep(run.main, before.main.back()) <= kStep);
@@ -876,14 +881,15 @@ TEST_CASE("afs.crossfade: two changes a block apart during a prime after a dip m
     CHECK(afs.active() == ! portsGo);
 }
 
-TEST_CASE("afs.crossfade: a prime after a dip keeps its weight under the dip while its track is muted",
+TEST_CASE("afs.crossfade: a PRE FX point's blend under a dip needs nothing kept while its track was skipped",
           "[engine][afs]")
 {
     // POST FX → PRE FX on the LINE IN track with ACTIVE on, muting it at once: the mute closes over the dip and the
     // switch's first up block (which the point still runs), then the track is skipped. In the block it sounds again the
-    // loop's ports go (a dip to the driven signal passing through). Its main is the dip's gain times that of the same
-    // run without the ports going (the mute's ramp is the same in both), the point's output the driven signal.
-    constexpr float kLevel = 0.125f;
+    // loop's ports go (a dip to the driven signal passing through). Its main is the dip's gain times the point's output
+    // (its input blended with the driven signal by that gain) times the mute's ramp, which the same run without the
+    // ports going shows (it primes from the driven signal all along).
+    constexpr float kLevel = 0.125f, kDriven = 4.0f * kLevel;
     constexpr int kDip = engine::afs::kDipSamples;
     const auto dc = [](std::int64_t) { return kLevel; };
     const auto run = [&](bool portsGo) {
@@ -910,8 +916,9 @@ TEST_CASE("afs.crossfade: a prime after a dip keeps its weight under the dip whi
     for (int j = 0; j < 2 * kDip; ++j)
     {
         const float g = static_cast<float>(j < kDip ? kDip - 1 - j : j - kDip + 1) / static_cast<float>(kDip);
-        CHECK(gone.main[static_cast<std::size_t>(j)] ==
-              Catch::Approx(g * kept.main[static_cast<std::size_t>(j)]).margin(1e-6f));
+        const float ramp = kept.main[static_cast<std::size_t>(j)] / kDriven;
+        const float point = kLevel * (1.0f - g) + kDriven * g;
+        CHECK(gone.main[static_cast<std::size_t>(j)] == Catch::Approx(g * point * ramp).margin(1e-6f));
     }
 }
 
@@ -943,11 +950,12 @@ TEST_CASE("afs.crossfade: entering a PRE FX point, its output rises with the dip
     }
 }
 
-TEST_CASE("afs.crossfade: the loop going and coming back at an ACTIVE point while it primes keeps the driven level",
+TEST_CASE("afs.crossfade: the loop going and coming back at an ACTIVE PRE FX point passes its input at each switch",
           "[engine][afs]")
 {
     // A PRE FX point on the LINE IN track (one path, dipped after the FX). The driven signal sounds there on both sides
-    // of each switch, so its output stays driven through the dips: only the dip's gain moves.
+    // of each switch, but the FX after the point see its input there (as at any switch of a PRE FX point): the point's
+    // output moves from the input to the driven signal with the dip's gain.
     constexpr float kLevel = 0.125f, kDriven = 4.0f * kLevel;
     constexpr int kDip = engine::afs::kDipSamples;
     const auto dc = [](std::int64_t) { return kLevel; };
@@ -968,8 +976,11 @@ TEST_CASE("afs.crossfade: the loop going and coming back at an ACTIVE point whil
         for (int j = 0; j < kBlockFrames; ++j)
             CHECK(run.main[static_cast<std::size_t>(j)] == Catch::Approx(kDriven).margin(1e-6f));
         for (int j = 0; j < 2 * kDip; ++j)
+        {
+            const float g = dipGain(j);
             CHECK(run.main[static_cast<std::size_t>(kBlockFrames + j)] ==
-                  Catch::Approx(kDriven * dipGain(j)).margin(1e-6f));
+                  Catch::Approx((kLevel * (1.0f - g) + kDriven * g) * g).margin(1e-6f));
+        }
     };
     rig.returnPort = false; // the loop goes while it primes: ACTIVE passes the driven signal through
     const auto gone = rig.stepBlocks(5, dc);
@@ -986,6 +997,216 @@ TEST_CASE("afs.crossfade: the loop going and coming back at an ACTIVE point whil
         CHECK(y == Catch::Approx(kDriven).margin(1e-5f));
     CHECK(afs.looping());
     CHECK_FALSE(afs.crossfading());
+}
+
+TEST_CASE("afs.crossfade: a delay after a PRE FX point replays no step from the switch", "[engine][afs]")
+{
+    // LINE IN (a 440 Hz sine) on track 0 with a wet-only DELAY of 248 ms as its FX1, the filter at the PRE FX point
+    // before it. The dip comes after the DELAY, so what the DELAY hears at the switch comes back one delay time later,
+    // after the dip, at full level. ACTIVE off and on with the loop's lag unknown (dips; on, the return starts from
+    // silence), and a move to POST FX with the lag known (a dip, then a prime there).
+    const int change = GENERATE(0, 1, 2);
+    CAPTURE(change);
+    constexpr float kAmp = 0.25f;
+    const auto sine = [](std::int64_t n) {
+        return kAmp * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 440.0 * static_cast<double>(n) / 44100.0));
+    };
+    InvertingDelayLoopRig rig(change == 2 ? kProphetLoopLatency : 0);
+    auto& bank = rig.engine->fx();
+    const int type = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "delay");
+    REQUIRE(type >= 0);
+    constexpr int slot = engine::fxbank::insertSlot(0, 0);
+    rig.engine->setFxType(0, slot, type);
+    rig.engine->setFxKnob(0, slot, type, 0, 0.24f); // TIME: rint(10 + 990 v) = 248 ms
+    rig.engine->setFxKnob(0, slot, type, 1, 0.0f);  // FEEDBACK off: one echo
+    rig.engine->setFxKnob(0, slot, type, 2, 1.0f);  // HI CUT at its top
+    rig.engine->setFxKnob(0, slot, type, 5, 1.0f);  // MIX: wet only
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.active = change != 1, .track = 0});
+    const auto before = rig.stepBlocks(250, sine); // the loop and the echo run steadily
+    REQUIRE(afs.looping() == (change != 1));
+    REQUIRE(afs.route() == engine::afs::Route::TrackPreFx);
+    if (change == 0)
+        afs.setConfig({.active = false, .track = 0});
+    else if (change == 1)
+        afs.setConfig({.active = true, .track = 0});
+    else
+        afs.setConfig({.active = true, .track = 0, .postFx = true});
+    REQUIRE(afs.dipping());
+    const auto after = rig.stepBlocks(200, sine); // past the echo of the dip (171 blocks later)
+    // The sine's own largest step plus the point's move between its input and the return (each within ±kAmp) over the
+    // dip's 128 samples.
+    const float kStep = kAmp * 2.0f * 3.1415927f * 440.0f / 44100.0f + 2.0f * kAmp / 128.0f + 1e-4f;
+    CHECK(maxSampleStep(after.main, before.main.back()) <= kStep);
+    CHECK_FALSE(afs.dipping());
+}
+
+TEST_CASE("afs.dip: a track joining a running dip ramps down from its own level", "[engine][afs]")
+{
+    // LINE IN on tracks 0, 1 and 2, the filter ACTIVE (DRIVE at unity) at track 0 POST FX with a flat loop. It moves to
+    // track 1, then `late` blocks later, while that dip runs, to track 2: tracks 0 and 1 are halfway down (1), at 0
+    // waiting for the switch (2), or rising again (3: the dip turns back). Track 2 ramps down from its full level, and
+    // the switch waits for it.
+    const int late = GENERATE(1, 2, 3);
+    CAPTURE(late);
+    constexpr int kDip = engine::afs::kDipSamples;
+    const auto dc = [](std::int64_t) { return 0.125f; };
+    InvertingDelayLoopRig rig;
+    thru(*rig.engine, 1);
+    thru(*rig.engine, 2);
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.active = true, .track = 0, .postFx = true});
+    const auto before = rig.stepBlocks(40, dc);
+    REQUIRE(afs.looping());
+    const float level = before.main.back(); // three tracks
+    afs.setConfig({.active = true, .track = 1, .postFx = true});
+    auto run = rig.stepBlocks(late, dc);
+    afs.setConfig({.active = true, .track = 2, .postFx = true});
+    const auto rest = rig.stepBlocks(40, dc);
+    run.main.insert(run.main.end(), rest.main.begin(), rest.main.end());
+    CHECK(maxSampleStep(run.main, level) <= level / static_cast<float>(kDip) + 1e-5f);
+    CHECK(*std::min_element(run.main.begin(), run.main.end()) == 0.0f); // every path silent at the switch
+    CHECK(afs.track() == 2);
+    CHECK(afs.looping());
+    CHECK(run.main.back() == Catch::Approx(level).margin(1e-5f));
+}
+
+TEST_CASE("afs.dip: a PRE FX point blends with its own track's dip while another track joins", "[engine][afs]")
+{
+    // LINE IN on tracks 0, 1 and 2, the filter ACTIVE at track 0 PRE FX with DRIVE at maximum and the lag known. It
+    // moves to track 1, and a block later to track 2. Track 2 joins from its full level while tracks 0 and 1 are halfway;
+    // they wait at 0 while track 2 finishes, then all rise. Track 0's output (the point) moves from its input to the
+    // return with its own track's gain; after the switch track 2 primes from the driven signal the same way.
+    constexpr float kLevel = 0.125f, kDriven = 4.0f * kLevel;
+    constexpr int kDip = engine::afs::kDipSamples;
+    const auto dc = [](std::int64_t) { return kLevel; };
+    InvertingDelayLoopRig rig;
+    thru(*rig.engine, 1);
+    thru(*rig.engine, 2);
+    auto& afs = rig.engine->analogFilter();
+    afs.setDrive(1023);
+    afs.setConfig({.active = true, .track = 0});
+    const auto before = rig.stepBlocks(40, dc);
+    REQUIRE(afs.looping());
+    REQUIRE(before.main.back() == Catch::Approx(kDriven + 2.0f * kLevel).margin(1e-6f));
+    afs.setConfig({.active = true, .track = 1});
+    auto run = rig.stepBlocks(1, dc);
+    afs.setConfig({.active = true, .track = 2});
+    const auto rest = rig.stepBlocks(6, dc);
+    run.main.insert(run.main.end(), rest.main.begin(), rest.main.end());
+    REQUIRE(afs.track() == 2);
+    const auto point = [](float g) { return (kLevel * (1.0f - g) + kDriven * g) * g; }; // a PRE FX point, then its dip
+    const auto ramp = [](int n) {
+        constexpr int full = engine::afs::kDipSamples;
+        return static_cast<float>(std::clamp(n, 0, full)) / static_cast<float>(full);
+    };
+    for (int k = 0; k < 6 * kBlockFrames; ++k)
+    {
+        float expected = 0.0f;
+        if (k < 3 * kBlockFrames) // down: tracks 0 and 1 from the first change, track 2 from the second
+        {
+            const float g01 = ramp(kDip - 1 - k);
+            const float g2 = ramp(k < kBlockFrames ? kDip : kBlockFrames + kDip - 1 - k);
+            expected = point(g01) + kLevel * g01 + kLevel * g2;
+        }
+        else if (k < 5 * kBlockFrames) // the switch when all three are at 0, then up together
+        {
+            const float g = ramp(k - 3 * kBlockFrames + 1);
+            expected = kLevel * g + kLevel * g + point(g);
+        }
+        else
+            expected = 2.0f * kLevel + kDriven;
+        CHECK(run.main[static_cast<std::size_t>(k)] == Catch::Approx(expected).margin(1e-6f));
+    }
+}
+
+TEST_CASE("afs.crossfade: leaving a PRE FX point for POST FX, the POST FX point rises at the driven level",
+          "[engine][afs]")
+{
+    // PRE FX → POST FX on the LINE IN track with ACTIVE on and DRIVE at maximum (one path). Down the PRE FX point moves
+    // from its input to the return with the dip's gain (its FX follow); after the switch the POST FX point primes from
+    // the driven signal, and only the dip shapes it (nothing comes between it and the dip).
+    constexpr float kLevel = 0.125f, kDriven = 4.0f * kLevel;
+    constexpr int kDip = engine::afs::kDipSamples;
+    const auto dc = [](std::int64_t) { return kLevel; };
+    InvertingDelayLoopRig rig;
+    auto& afs = rig.engine->analogFilter();
+    afs.setDrive(1023);
+    afs.setConfig({.active = true, .track = 0});
+    rig.stepBlocks(40, dc);
+    REQUIRE(afs.looping());
+    afs.setConfig({.active = true, .track = 0, .postFx = true});
+    const auto dip = rig.stepBlocks(4, dc);
+    REQUIRE(afs.route() == engine::afs::Route::TrackPostFx);
+    REQUIRE(afs.priming());
+    for (int k = 0; k < 2 * kDip; ++k)
+    {
+        const bool down = k < kDip;
+        const float g = static_cast<float>(down ? kDip - 1 - k : k - kDip + 1) / static_cast<float>(kDip);
+        const float pointOut = down ? kLevel * (1.0f - g) + kDriven * g : kDriven;
+        CHECK(dip.main[static_cast<std::size_t>(k)] == Catch::Approx(pointOut * g).margin(1e-6f));
+    }
+}
+
+TEST_CASE("afs.dip: a track whose sound does not change at the switch does not dip", "[engine][afs]")
+{
+    // LINE IN on tracks 0, 1 and 2, ACTIVE at track 1 POST FX with the loop's lag unknown. ACTIVE off there dips track
+    // 1; `late` blocks later (down, or after the switch while it rises) INSERT TRACK moves to track 2 with ACTIVE still
+    // off: nothing sounds through the slot at track 2 before or after, so track 2 (and track 0) pass untouched while
+    // track 1's dip runs its course once.
+    const int late = GENERATE(1, 3);
+    CAPTURE(late);
+    constexpr int kDip = engine::afs::kDipSamples;
+    const auto dc = [](std::int64_t) { return 0.125f; };
+    InvertingDelayLoopRig rig(0);
+    thru(*rig.engine, 1);
+    thru(*rig.engine, 2);
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.active = true, .track = 1, .postFx = true});
+    const auto before = rig.stepBlocks(40, dc);
+    REQUIRE(afs.looping());
+    const float track = before.main.back() / 3.0f;
+    afs.setConfig({.active = false, .track = 1, .postFx = true});
+    auto run = rig.stepBlocks(late, dc);
+    afs.setConfig({.active = false, .track = 2, .postFx = true});
+    const auto rest = rig.stepBlocks(5, dc);
+    run.main.insert(run.main.end(), rest.main.begin(), rest.main.end());
+    for (int j = 0; j < 2 * kDip; ++j)
+    {
+        const float g = static_cast<float>(j < kDip ? kDip - 1 - j : j - kDip + 1) / static_cast<float>(kDip);
+        CHECK(run.main[static_cast<std::size_t>(j)] == Catch::Approx(track * (2.0f + g)).margin(1e-6f));
+    }
+    CHECK(afs.track() == 2);
+    CHECK_FALSE(afs.dipping());
+}
+
+TEST_CASE("afs.dip: a track exchange during a dip moves the dip with the track", "[engine][afs]")
+{
+    // LINE IN on tracks 0, 1 and 2, ACTIVE at track 1 POST FX with the loop's lag unknown. ACTIVE off dips track 1;
+    // halfway down tracks 1 and 2 exchange lanes (the same source on both, so only the slot's lanes move): the dip goes
+    // on at lane 2 from where it was, lane 1 sounds in full.
+    constexpr int kDip = engine::afs::kDipSamples;
+    const auto dc = [](std::int64_t) { return 0.125f; };
+    InvertingDelayLoopRig rig(0);
+    thru(*rig.engine, 1);
+    thru(*rig.engine, 2);
+    auto& afs = rig.engine->analogFilter();
+    afs.setConfig({.active = true, .track = 1, .postFx = true});
+    const auto before = rig.stepBlocks(40, dc);
+    REQUIRE(afs.looping());
+    const float track = before.main.back() / 3.0f;
+    afs.setConfig({.active = false, .track = 1, .postFx = true});
+    auto run = rig.stepBlocks(1, dc);
+    afs.exchangeTracks(1, 2);
+    const auto rest = rig.stepBlocks(5, dc);
+    run.main.insert(run.main.end(), rest.main.begin(), rest.main.end());
+    for (int j = 0; j < 2 * kDip; ++j)
+    {
+        const float g = static_cast<float>(j < kDip ? kDip - 1 - j : j - kDip + 1) / static_cast<float>(kDip);
+        CHECK(run.main[static_cast<std::size_t>(j)] == Catch::Approx(track * (2.0f + g)).margin(1e-6f));
+    }
+    CHECK(afs.track() == 2);
+    CHECK_FALSE(afs.active());
 }
 
 TEST_CASE("afs.engine: with ACTIVE off DRIVE leaves the master at unity and OVER watches the undriven master",
