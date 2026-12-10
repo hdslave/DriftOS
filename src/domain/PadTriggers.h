@@ -2,8 +2,9 @@
 // release straight to the engine's MPSC note queue, so sound never waits for the UI loop (one engine block instead of
 // up to a UI frame). The velocity goes through the PAD CURVE here (the settings arrive atomically from the message
 // thread); the engine's NoteRouter routes the pad by the pad state the surface posts (mode, selected track, SHIFT).
-// While the fast path is on, domain::Performer posts no pad notes of its own (setDirectPads), and the surface makes
-// the engine's pads silent where a pad must not sound (PATTERN + pad, a screen that takes the pads).
+// While the fast path is on, domain::Performer posts no pad notes of its own (setDirectPads), and the surface makes the
+// engine's pads silent where a pad must not sound (PATTERN + pad, TRACK + pad, SILENT TRACK mode, a screen that takes
+// the pads).
 //
 // padHit / padRelease: [reader thread, real-time safe]; setFeel: [message].
 #pragma once

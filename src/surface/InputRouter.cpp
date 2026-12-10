@@ -48,6 +48,8 @@ void InputRouter::setOptions(const SurfaceOptions& o)
     perf_.setStripApplyTo(o.stripApplyTo);
     perf_.setStripRepeatZones(o.stripRepeatZones);
     pads_.setModeHoldMs(o.modeHoldMs);
+    pads_.setSilentTrack(o.silentTrack);
+    updateSilence(); // TRACK MODE may have changed while TRACK mode is on
 }
 
 void InputRouter::knob(const hal::ControlEvent& e, double nowMs)
@@ -123,6 +125,16 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
             return false;
         pads_.pause(pad, e.value, nowMs);
         return true;
+    case ChordAction::SelectTrack:
+        pads_.selectSilent(pad); // also on a screen that takes the pads: its pad would record (SAMPLING/EDIT)
+        trace("SURFACE chord track+pad%d -> select", pad + 1);
+        if (pads_.muteHeld()) // a screen that takes the pads: the MUTE and PATTERN rows stepped aside, but this pad
+            pads_.usedWhileHeld(); // was their hold's too, so their release switches no mode
+        if (steps_.patternHeld())
+            steps_.padWhilePatternHeld();
+        if ((shell_.captures() & kSharePads) != 0)
+            shell_.forward(e, nowMs); // SCENE MANAGER's tabs follow the pad, as in PLAY (the shell notes the hit)
+        return true;
     case ChordAction::ExitToBootmenu:
         bootmenuExitDownMs_ = nowMs;
         bootmenuExited_ = false;
@@ -148,7 +160,9 @@ void InputRouter::setDirectPads(bool on) noexcept
 
 void InputRouter::updateSilence()
 {
-    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || (shell_.captures() & kCapturePads) != 0));
+    // SILENT TRACK mode: the pads only select, but SHIFT + pad still pauses its track in the engine (A p.89).
+    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
+                                    (shell_.captures() & kCapturePads) != 0));
 }
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
@@ -164,6 +178,13 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
 {
     const bool press = e.kind == Kind::Press, release = e.kind == Kind::Release;
     const auto c = e.control;
+    if (press && c != Control::PadModeTrack) // TRACK held: any other press makes it a modifier, not the mode key
+    {
+        if (hal::isPad(c))
+            pads_.padWhileTrackHeld();
+        else
+            pads_.keyWhileTrackHeld();
+    }
     if (c == Control::Shift && (press || release))
     {
         shift_ = press;
@@ -192,11 +213,12 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     {
         ChordContext ctx;
         ctx.held = static_cast<std::uint8_t>((shift_ ? kHeldShift : 0) | (steps_.patternHeld() ? kHeldPattern : 0) |
-                                             (pads_.muteHeld() ? kHeldMute : 0));
+                                             (pads_.muteHeld() ? kHeldMute : 0) | (pads_.trackHeld() ? kHeldTrack : 0));
         ctx.mode = pads_.mode();
         ctx.captures = cap;
-        if (const auto* ch = findChord(c, ctx); ch != nullptr && chord(*ch, e, nowMs))
-            return;
+        for (const auto* ch = findChord(c, ctx); ch != nullptr; ch = findChord(c, ctx, ch))
+            if (chord(*ch, e, nowMs))
+                return; // a row that refuses the press (a screen takes the pads) leaves it to the next
     }
     if (hal::isPad(c))
     {

@@ -12,6 +12,7 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
+#include "gui/screens/sampling/SamplingView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/ScaleMap.h"
@@ -106,6 +107,66 @@ TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach 
     r.tap(Control::Rec);
     r.frame();
     CHECK(r.gui.shell().state().recArmed);
+}
+
+// No engine here: the silence and the missing hit flash are test_input_router's ([track-select]), over a real engine.
+TEST_CASE("surface in the app: TRACK MODE SILENT: TRACK + pad selects and keeps the screen and the pad mode; "
+          "SAMPLING/EDIT records nothing",
+          "[track-select]")
+{
+    Rig r;
+    const auto mode = [&r] { return r.gui.surface().router().pads().mode(); };
+    CHECK_FALSE(r.gui.surface().router().options().silentTrack); // UTILITY › PADS › TRACK MODE: STANDARD
+    r.ev(Kind::Press, Control::PadModeTrack);
+    CHECK(mode() == domain::PadMode::Track); // the stock TRACK key: on its press
+    r.ev(Kind::Release, Control::PadModeTrack, 0);
+    r.tap(Control::PadModeTrack);
+    REQUIRE(mode() == domain::PadMode::Play);
+    auto& values = r.gui.shell().values();
+    REQUIRE(values.spec("pads.trackMode") != nullptr);
+    values.set("pads.trackMode", 0, 1); // SILENT
+    r.now += 1000;                      // the settings are read every 250 ms
+    r.frame();
+    REQUIRE(r.gui.surface().router().options().silentTrack);
+    REQUIRE(r.gui.shell().open("track.menu"));
+    r.tap(Control::PadModeScale);
+    REQUIRE(mode() == domain::PadMode::Scale);
+    r.ev(Kind::Press, Control::PadModeTrack);
+    r.tap(Control::Pad7);
+    r.tap(Control::Pad9);
+    r.ev(Kind::Release, Control::PadModeTrack, 0);
+    r.frame();
+    CHECK(r.screen() == "track.menu");
+    CHECK(r.gui.shell().state().selectedTrack == 9);
+    CHECK(mode() == domain::PadMode::Scale);
+
+    // SAMPLING/EDIT: a pad records into its track; TRACK + pad only selects.
+    const auto sampling = [&r] {
+        return static_cast<const gui::screens::SamplingView*>(r.gui.router().view("sampling"));
+    };
+    REQUIRE(r.gui.shell().open("sampling.edit"));
+    r.frame();
+    r.ev(Kind::Press, Control::PadModeTrack);
+    r.tap(Control::Pad3);
+    r.ev(Kind::Release, Control::PadModeTrack, 0);
+    r.frame();
+    CHECK(r.screen() == "sampling.edit");
+    CHECK(r.gui.shell().state().selectedTrack == 3);
+    CHECK(mode() == domain::PadMode::Scale);
+    r.ev(Kind::Press, Control::PadModeTrack);
+    r.ev(Kind::Press, Control::Pattern); // PATTERN + pad leaves this screen its pad; TRACK still only selects
+    r.tap(Control::Pad4);
+    r.ev(Kind::Release, Control::Pattern, 0);
+    r.ev(Kind::Release, Control::PadModeTrack, 0);
+    r.frame();
+    CHECK(r.gui.shell().state().selectedTrack == 4);
+    CHECK((sampling() == nullptr || sampling()->hub == nullptr)); // no REC: the ring is allocated by the first one
+    r.tap(Control::PadModeScale); // PLAY
+    r.tap(Control::Pad5); // the control: a plain pad records into track 5
+    r.frame();
+    CHECK(r.gui.shell().state().selectedTrack == 5);
+    REQUIRE(sampling() != nullptr);
+    CHECK(sampling()->hub != nullptr);
 }
 
 TEST_CASE("surface in the app: panel pad pressure reaches the audio engine and clears on release", "[mod-routes]")
