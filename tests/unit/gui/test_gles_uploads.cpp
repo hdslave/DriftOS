@@ -144,6 +144,18 @@ TEST_CASE("GlesRenderer: a frame's vertex bytes are what its draws hand over", "
     CHECK(next.vertexBytes == t.vertexBytes);
 }
 
+TEST_CASE("GlesRenderer: client arrays count the same vertex bytes a VBO is given", "[render][gles-uploads]")
+{
+    Rig vbo(true), arrays(false);
+    gui::DrawList dl;
+    frame(dl, nullptr);
+    const auto given = vbo.render(dl);
+    const auto vboBytes = fakegles::record().bufferBytes;
+    REQUIRE(vboBytes > 0);
+    CHECK(given.vertexBytes == vboBytes);
+    CHECK(arrays.render(dl).vertexBytes == vboBytes);
+}
+
 TEST_CASE("GlesRenderer: a frame with nothing to redraw hands over nothing", "[render][gles-uploads]")
 {
     Rig rig;

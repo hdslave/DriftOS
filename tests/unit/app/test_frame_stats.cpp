@@ -78,11 +78,13 @@ TEST_CASE("FrameStats: frame kinds, late frames and skipped refreshes", "[frame-
     CHECK(s.full() == 2);
     CHECK(s.partial() == 1);
     CHECK(s.unchanged() == 1);
+    CHECK(s.unknown() == 1); // -1: the renderer gave no redraw area
     CHECK(s.interval().count() == 4);
     CHECK(s.late() == 2);
     CHECK(s.skippedRefreshes() == 1 + 2);
     CHECK(s.build().count() == 5);
     CHECK(s.raster().percentileUs(500) == 1000);
+    CHECK(s.present().count() == 4); // the unchanged frame presented nothing: its 0 stays out
     CHECK(s.present().maxUs() == 500);
     CHECK(s.total().maxUs() == 4000);
 }
@@ -117,18 +119,30 @@ TEST_CASE("FrameStats: the summary lines, in the dsp lines' form", "[frame-stats
     t.textureBytes = 1000;
     t.vertexBytes = 4800;
     s.add(sample(-1), t);
+    t.textureBytes = 0; // the mean counts only frames that uploaded
     s.add(sample(33'400 * kUs), t);
     const auto lines = s.summary("gles2");
     REQUIRE(lines.size() == 7);
     CHECK(lines[0] ==
-          "frames: renderer=gles2 drawn=2 unchanged=0 partial=0 full=2 late=1 skipped_refreshes=1 period_us=16666");
+          "frames: renderer=gles2 drawn=2 unchanged=0 partial=0 full=2 unknown=0 late=1 skipped_refreshes=1 "
+          "period_us=16666");
     CHECK(lines[1] == "frame interval: n=1 p50_us=33400 p99_us=33400 p999_us=33400 max_us=33400");
     CHECK(contains(lines[2], "frame build: n=2 p50_us=2000 "));
     CHECK(contains(lines[3], "frame raster: n=2 p50_us=3000 "));
     CHECK(contains(lines[4], "frame present: n=2 p50_us=12000 "));
-    CHECK(contains(lines[5], "frame total: n=2 "));
-    CHECK(lines[6] == "frame upload: texture_frames=2 texture_bytes_mean=1000 texture_bytes_max=1000 texture_allocs=0 "
+    CHECK(contains(lines[5], "frame total: n=2 p50_us=4000 "));
+    CHECK(lines[6] == "frame upload: texture_frames=1 texture_bytes_mean=1000 texture_bytes_max=1000 texture_allocs=0 "
                       "vertex_bytes_mean=4800 vertex_bytes_max=4800");
+}
+
+TEST_CASE("FrameStats: the summary keeps all seven lines after one frame", "[frame-stats]")
+{
+    app::FrameStats s;
+    s.add(sample(-1), timing(0)); // no interval yet, and nothing presented
+    const auto lines = s.summary("soft");
+    REQUIRE(lines.size() == 7);
+    CHECK(lines[1] == "frame interval: n=0 p50_us=0 p99_us=0 p999_us=0 max_us=0");
+    CHECK(lines[4] == "frame present: n=0 p50_us=0 p99_us=0 p999_us=0 max_us=0");
 }
 
 TEST_CASE("GuiHost: frame diagnostics stay off unless asked", "[frame-stats]")
@@ -178,6 +192,8 @@ TEST_CASE("GuiHost: a frame sample per drawn frame, an interval only after a dra
     CHECK(stats.full() == stats.drawn()); // the soft path redraws in full outside text scrolling
     CHECK(stats.build().count() == stats.drawn());
     CHECK(stats.total().count() == stats.drawn());
+    CHECK(stats.build().maxUs() > 0);                     // the build is timed, not left at 0
+    CHECK(stats.total().maxUs() > stats.build().maxUs()); // total = build + raster + present, measured apart
     CHECK(stats.textureBytes() == 0); // software: nothing goes to a GPU
     CHECK(stats.vertexBytes() == 0);
     const auto lines = stats.summary("soft");

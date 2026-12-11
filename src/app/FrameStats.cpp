@@ -48,6 +48,8 @@ void FrameStats::add(const FrameSample& s, const gui::FrameTiming& t) noexcept
         ++partial_;
     else if (t.damagedPixels > 0)
         ++full_;
+    else
+        ++unknown_;
     if (s.intervalNs >= 0)
     {
         interval_.add(s.intervalNs);
@@ -59,7 +61,8 @@ void FrameStats::add(const FrameSample& s, const gui::FrameTiming& t) noexcept
     }
     build_.add(s.buildNs);
     raster_.add(static_cast<std::int64_t>(t.rasterMs * 1e6));
-    present_.add(static_cast<std::int64_t>(t.presentMs * 1e6));
+    if (t.damagedPixels != 0) // an unchanged frame presents nothing: its 0 would hide the wait for the display
+        present_.add(static_cast<std::int64_t>(t.presentMs * 1e6));
     total_.add(s.totalNs);
     if (t.textureBytes != 0)
         ++textureFrames_;
@@ -78,16 +81,15 @@ std::vector<std::string> FrameStats::summary(std::string_view renderer) const
     using ull = unsigned long long;
     char line[256];
     std::snprintf(line, sizeof line,
-                  "frames: renderer=%.*s drawn=%llu unchanged=%llu partial=%llu full=%llu late=%llu "
-                  "skipped_refreshes=%llu period_us=%llu",
+                  "frames: renderer=%.*s drawn=%llu unchanged=%llu partial=%llu full=%llu unknown=%llu "
+                  "late=%llu skipped_refreshes=%llu period_us=%llu",
                   static_cast<int>(renderer.size()), renderer.data(), static_cast<ull>(drawn_),
                   static_cast<ull>(unchanged_), static_cast<ull>(partial_), static_cast<ull>(full_),
-                  static_cast<ull>(late_), static_cast<ull>(skipped_), static_cast<ull>(periodNs_ / 1000));
+                  static_cast<ull>(unknown_), static_cast<ull>(late_), static_cast<ull>(skipped_),
+                  static_cast<ull>(periodNs_ / 1000));
     lines.emplace_back(line);
     const auto times = [&](const char* stage, const FrameHistogram& h)
     {
-        if (h.count() == 0)
-            return;
         std::snprintf(line, sizeof line, "%s: n=%llu p50_us=%llu p99_us=%llu p999_us=%llu max_us=%llu", stage,
                       static_cast<ull>(h.count()), static_cast<ull>(h.percentileUs(500)),
                       static_cast<ull>(h.percentileUs(990)), static_cast<ull>(h.percentileUs(999)),
@@ -102,7 +104,8 @@ std::vector<std::string> FrameStats::summary(std::string_view renderer) const
     std::snprintf(line, sizeof line,
                   "frame upload: texture_frames=%llu texture_bytes_mean=%llu texture_bytes_max=%llu "
                   "texture_allocs=%llu vertex_bytes_mean=%llu vertex_bytes_max=%llu",
-                  static_cast<ull>(textureFrames_), static_cast<ull>(textureBytes_ / drawn_),
+                  static_cast<ull>(textureFrames_),
+                  static_cast<ull>(textureFrames_ != 0 ? textureBytes_ / textureFrames_ : 0), // per uploading frame
                   static_cast<ull>(textureBytesMax_), static_cast<ull>(textureAllocs_),
                   static_cast<ull>(vertexBytes_ / drawn_), static_cast<ull>(vertexBytesMax_));
     lines.emplace_back(line);

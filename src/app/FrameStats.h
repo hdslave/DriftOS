@@ -1,9 +1,9 @@
 // Frame diagnostics (audio_diagnostics=1): what the GUI's frames cost on the UI thread and what they hand the GPU,
 // summed up in the shutdown summary as "gui" lines beside the "dsp" ones (GuiHost::reportFrameStats).
 //
-// GuiHost makes one FrameStats when diagnostics are on and feeds it one FrameSample per drawn frame. Fixed memory, no
-// allocation, clock read or log line per frame; with diagnostics off there is no FrameStats and frame() reads no clock
-// for it. UI thread only.
+// GuiHost makes one FrameStats when diagnostics are on and feeds it one FrameSample per drawn frame. Fixed memory: no
+// allocation or log line per frame. With diagnostics on, frame() reads the clock once per tick and twice more when it
+// draws; with them off there is no FrameStats and frame() reads no clock for it. UI thread only.
 #pragma once
 
 #include "gui/render/Renderer.h"
@@ -17,7 +17,7 @@
 
 namespace app
 {
-// Frame times: 100 µs bins up to 51.2 ms; a longer time goes to the last bin (its exact maximum is kept).
+// Frame times: 100 µs bins; times from 51.1 ms on share the last bin (the exact maximum is kept).
 class FrameHistogram
 {
 public:
@@ -61,6 +61,7 @@ public:
     std::uint64_t unchanged() const noexcept { return unchanged_; } // drawn, but the renderer found nothing to redraw
     std::uint64_t partial() const noexcept { return partial_; }
     std::uint64_t full() const noexcept { return full_; }
+    std::uint64_t unknown() const noexcept { return unknown_; } // the renderer gave no redraw area (a failed frame)
     std::uint64_t late() const noexcept { return late_; }
     std::uint64_t skippedRefreshes() const noexcept { return skipped_; } // display refreshes the late frames missed
     std::uint64_t textureFrames() const noexcept { return textureFrames_; } // frames that uploaded texture pixels
@@ -72,12 +73,12 @@ public:
     const FrameHistogram& interval() const noexcept { return interval_; }
     const FrameHistogram& build() const noexcept { return build_; }
     const FrameHistogram& raster() const noexcept { return raster_; }
-    const FrameHistogram& present() const noexcept { return present_; }
+    const FrameHistogram& present() const noexcept { return present_; } // frames that redrew something (or unknown)
     const FrameHistogram& total() const noexcept { return total_; }
 
 private:
     std::int64_t periodNs_, lateNs_;
-    std::uint64_t drawn_ = 0, unchanged_ = 0, partial_ = 0, full_ = 0, late_ = 0, skipped_ = 0;
+    std::uint64_t drawn_ = 0, unchanged_ = 0, partial_ = 0, full_ = 0, unknown_ = 0, late_ = 0, skipped_ = 0;
     std::uint64_t textureFrames_ = 0, textureBytes_ = 0, textureBytesMax_ = 0, textureAllocs_ = 0;
     std::uint64_t vertexBytes_ = 0, vertexBytesMax_ = 0;
     FrameHistogram interval_, build_, raster_, present_, total_;
