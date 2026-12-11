@@ -92,8 +92,6 @@ class App:
             label = tk.Label(sidebar, text=title, fg=rail_text, bg=rail, anchor="w", font=("TkDefaultFont", 11), pady=9)
             label.pack(fill="x")
             self.steps.append(label)
-        tk.Label(sidebar, text="Your music stays\nyours.", justify="left", fg=rail_text, bg=rail,
-                 font=("TkDefaultFont", 11)).pack(side="bottom", anchor="w")
 
         main = ttk.Frame(window, padding=(26, 24, 26, 20))
         main.pack(side="left", fill="both", expand=True)
